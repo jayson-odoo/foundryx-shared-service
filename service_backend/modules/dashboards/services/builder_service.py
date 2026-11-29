@@ -35,7 +35,8 @@ from ..repositories.connection_repository import ConnectionRepository
 from ..repositories.usage_repository import UsageRepository
 from ..spec import validate_against_catalogue, validate_catalogue, validate_refusals, validate_spec
 from . import ops as ops_mod
-from .builder_prompt import OUTPUT_SCHEMA, SYSTEM_PROMPT
+from ..builder_schema import build_output_schema
+from .builder_prompt import SYSTEM_PROMPT
 from .errors import DashError, spec_invalid
 from .store_service import DashboardStore
 
@@ -43,6 +44,8 @@ AGENT_KEY = "dashboard-builder"
 AGENT_NAME = "Dashboard builder"
 AGENT_DESCRIPTION = "Turns a request into changes to a dashboard specification."
 FEATURE = "dashboard_builder"
+# Said when the model's draft is still unusable after the one retry: plain words, nothing technical.
+CANNOT_REPLY = "I could not make that chart. Try asking in other words."
 # The builder model (owner ruling 28 Nov): set on the seeded agent; an existing agent with no model gets it.
 BUILDER_MODEL = "claude-sonnet-5-5"
 BUILDER_PROVIDER = "anthropic"
@@ -117,9 +120,10 @@ class BuilderService:
             content = [{"type": "image", "source": {"type": "base64", "media_type": i["media_type"], "data": i["data_base64"]}}
                        for i in images] + [{"type": "text", "text": body.message}]
         messages: List[Dict[str, Any]] = [{"role": "user", "content": content}]
+        output_schema = build_output_schema(body.catalogue)
         meter = _Meter()
         try:
-            applied, reply = self._attempt(agent, system, messages, body, meter)
+            applied, reply = self._attempt(agent, system, messages, body, meter, output_schema)
             if applied.problems:
                 messages = messages + [
                     {"role": "assistant", "content": json.dumps({"reply": reply, "operations": meter.last_ops}, ensure_ascii=False)},
@@ -128,14 +132,17 @@ class BuilderService:
                         "instruction": "The changes above were refused for these reasons. Reply again with corrected operations, starting from the same draft.",
                     }, ensure_ascii=False)},
                 ]
-                applied, reply = self._attempt(agent, system, messages, body, meter)
+                applied, reply = self._attempt(agent, system, messages, body, meter, output_schema)
         except LLMError:
             self._log(body, agent, meter, len(images))
             raise DashError(502, "ai_failed", "The builder could not produce a dashboard. Nothing was saved.")
         self._log(body, agent, meter, len(images))
-        if applied.problems:
-            raise DashError(502, "ai_failed", "The builder could not produce a valid dashboard. Nothing was saved.")
         usage = schemas.TurnUsage(tokens_in=meter.tokens_in, tokens_out=meter.tokens_out, model=meter.model or agent.model or "")
+        if applied.problems:  # still unusable after the retry: nothing changes, the person is told in plain words
+            return schemas.TurnResponse(
+                draft=copy.deepcopy(body.draft), operations=[], changed_tile_ids=[], reply=CANNOT_REPLY,
+                question=None, usage=usage,
+            ).model_dump(mode="json", exclude={"need_entities"})
         if applied.need_entities:
             return schemas.TurnResponse(
                 draft=applied.draft, changed_tile_ids=[], reply=None, question=None,
@@ -147,10 +154,10 @@ class BuilderService:
         ).model_dump(mode="json", exclude={"need_entities"})
 
     def _attempt(self, agent: AiAgent, system: str, messages: List[Dict[str, Any]], body: schemas.TurnRequest,
-                 meter: "_Meter") -> Tuple[ops_mod.Applied, str]:
+                 meter: "_Meter", output_schema: Dict[str, Any]) -> Tuple[ops_mod.Applied, str]:
         started = time.monotonic()
         meter.calls += 1  # counted when attempted, so a failed call still shows in the usage row
-        result, trace = self._call_model(agent, system, messages)
+        result, trace = self._call_model(agent, system, messages, output_schema)
         meter.add(result, trace, int((time.monotonic() - started) * 1000))
         out = result.structured if isinstance(result.structured, dict) else {}
         reply = out.get("reply") if isinstance(out.get("reply"), str) else ""
@@ -168,12 +175,12 @@ class BuilderService:
             applied.problems = self._validate(applied, body.catalogue)
         return applied, reply[:1000]
 
-    def _call_model(self, agent: AiAgent, system: str, messages: List[Dict[str, Any]]):
+    def _call_model(self, agent: AiAgent, system: str, messages: List[Dict[str, Any]], output_schema: Dict[str, Any]):
         """The ONE place the LLM is called (core's AiClient). The prompt lives in ``builder_prompt.py``
         and the model is the agent's / connection's default; swap either without touching the rest."""
         return AiClient(self.db).complete(
             tenant_id=self.key.tenant_id, agent=agent, system=system, messages=messages,
-            output_schema=OUTPUT_SCHEMA, actor_id=None,
+            output_schema=output_schema, actor_id=None,
         )
 
     def _validate(self, applied: ops_mod.Applied, catalogue: Dict[str, Any]) -> List[Dict[str, str]]:

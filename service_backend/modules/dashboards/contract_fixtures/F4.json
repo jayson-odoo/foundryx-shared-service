@@ -253,10 +253,23 @@
     }
   },
   "response": {
-    "status": 502,
+    "status": 200,
     "body": {
-      "error": "ai_failed",
-      "message": "A plain sentence."
+      "draft": {
+        "version": 1,
+        "title": "New dashboard",
+        "period": "this_year",
+        "tiles": []
+      },
+      "operations": [],
+      "changed_tile_ids": [],
+      "reply": "I could not make that chart. Try asking in other words.",
+      "question": null,
+      "usage": {
+        "tokens_in": 2140,
+        "tokens_out": 310,
+        "model": "gemini-2.5-flash"
+      }
     }
   }
 }
