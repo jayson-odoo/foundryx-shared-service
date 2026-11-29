@@ -544,3 +544,21 @@ def test_only_non_anthropic_connection_is_409_outside_development(client, dash, 
         db.close()
     monkeypatch.setattr(settings, "environment", "production")
     assert_flat_error(turn(client, dash.sorento, OWNER, "x"), 409, "ai_not_configured")
+
+
+# -- tile drill enum: list | popup | none (crew s19) ------------------------------------------------
+
+@pytest.mark.parametrize("drill", ["list", "popup", "none"])
+def test_drill_values_validate(drill):
+    assert vs(spec_of(t_(1, "pie", drill=drill))) == []
+
+
+def test_drill_popup_saves_and_round_trips(client, dash):
+    spec = spec_of(t_(1, "pie", drill="popup"))
+    res = save(client, dash.sorento, OWNER, "Popup", spec)
+    assert res.status_code == 200, res.text
+    assert get(client, dash.sorento, OWNER, res.json()["id"]).json()["spec"]["tiles"][0]["drill"] == "popup"
+
+
+def test_drill_modal_is_still_refused_plainly():
+    assert_plain(vs(spec_of(t_(1, "pie", drill="modal"))))
