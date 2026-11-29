@@ -146,7 +146,7 @@ class _Tile(_Strict):
     display: Optional[_Display] = None
     size: Optional[_Size] = None
     position: Optional[_Position] = None
-    drill: Optional[Literal["list", "none"]] = None
+    drill: Optional[Literal["list", "popup", "none"]] = None
 
 
 class _Spec(_Strict):
