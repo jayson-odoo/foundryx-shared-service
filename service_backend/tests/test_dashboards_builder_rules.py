@@ -43,7 +43,7 @@ def test_rule_constants_exist_and_say_what_they_must():
     assert "assum" in r1.lower() and "reply" in r1.lower()
     assert "existing" in r2.lower()
     for r in (r1, r2):
-        assert "—" not in r and "–" not in r
+        assert "\u2014" not in r and "\u2013" not in r
 
 
 def test_first_call_system_text_contains_both_rules(client, dash, llm):
