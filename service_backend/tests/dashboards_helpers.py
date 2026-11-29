@@ -398,3 +398,16 @@ def llm(monkeypatch):
 
     monkeypatch.setattr(AiClient, "complete", counting)
     return counter
+
+
+INVALID_REPLY = "I could not make that chart. Try asking in other words."
+
+
+def assert_invalid_draft_reply(res, draft=None) -> Dict[str, Any]:
+    """crew s12: a draft that stays invalid after the retry = 200, draft unchanged, plain reply."""
+    assert res.status_code == 200, res.text
+    body = res.json()
+    assert body["draft"] == (draft if draft is not None else empty_draft()), body["draft"]
+    assert body["operations"] == [] and body["changed_tile_ids"] == [] and body["question"] is None, body
+    assert body["reply"] == INVALID_REPLY, body["reply"]
+    return body

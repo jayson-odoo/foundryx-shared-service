@@ -22,6 +22,7 @@ from tests.dashboards_helpers import (
     VIEWER,
     add_op,
     assert_flat_error,
+    assert_invalid_draft_reply,
     catalogue,
     catalogue_entity,
     catalogue_without,
@@ -258,20 +259,20 @@ def test_the_retry_receives_the_problems(client, dash, llm):
     assert "payroll" in llm.prompt_text(1) and llm.prompt_text(1) != llm.prompt_text(0)
 
 
-def test_f4_invalid_twice_is_502_ai_failed_and_nothing_is_saved(client, dash, llm):
+def test_f4_invalid_twice_is_200_reply_draft_unchanged_and_nothing_is_saved(client, dash, llm):
     bad = ops_out("payroll", add_op(payroll_tile()))
     with stub_fixtures(bad, bad, bad):
         res = turn(client, dash.sorento, OWNER, "use payroll", catalogue_=_hostile_catalogue())
-    assert_flat_error(res, 502, "ai_failed")
+    assert_invalid_draft_reply(res)
     assert llm.n == 2  # one call, one retry, no third
     assert listing(client, dash.sorento, OWNER).json()["total"] == 0
 
 
-def test_f4_catalogue_without_billing_document_is_ai_failed(client, dash):
+def test_f4_catalogue_without_billing_document_is_a_200_reply(client, dash):
     out = ops_out("sales", *[add_op(t) for t in f1_tiles()])
     with stub_fixtures(out, out):
         res = turn(client, dash.sorento, OWNER, MSG, catalogue_=catalogue_without("billing_document"))
-    assert_flat_error(res, 502, "ai_failed")
+    assert_invalid_draft_reply(res)
 
 
 @pytest.mark.parametrize("mutate", [
@@ -286,7 +287,8 @@ def test_model_output_failing_validation_never_reaches_the_draft(client, dash, m
     bad = ops_out("bad", add_op(t))
     with stub_fixtures(bad, bad):
         res = turn(client, dash.sorento, OWNER, "x")
-    assert_flat_error(res, 502, "ai_failed")
+    assert_invalid_draft_reply(res)
+    assert "unknown_key" not in res.text and "salary" not in res.text and "drop table" not in res.text
 
 
 def test_a_tile_whose_show_is_not_in_the_entitys_show_list_is_refused(client, dash):
@@ -295,7 +297,7 @@ def test_a_tile_whose_show_is_not_in_the_entitys_show_list_is_refused(client, da
     bad = ops_out("line", add_op(f1_tiles()[0]))
     with stub_fixtures(bad, bad):
         res = turn(client, dash.sorento, OWNER, "a line", catalogue_=cat)
-    assert_flat_error(res, 502, "ai_failed")
+    assert_invalid_draft_reply(res)
 
 
 def test_llm_error_is_502_ai_failed(client, dash):

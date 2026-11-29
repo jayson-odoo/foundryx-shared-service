@@ -18,6 +18,7 @@ from tests.dashboards_helpers import (
     SALES_ORDER_ENTITY,
     add_op,
     assert_flat_error,
+    assert_invalid_draft_reply,
     assert_plain,
     catalogue,
     create_dash,
@@ -372,7 +373,7 @@ def test_catalogue_v2_validated_against_entities_not_index(client, dash):
     so = {"id": "t1", "title": "Orders", "show": "number",
           "source": {"kind": "query", "spec": {"entity": "sales_order", "aggregates": [{"fn": "count"}]}}}
     with stub_fixtures(ops_out("o", add_op(so)), ops_out("o", add_op(so))):
-        assert_flat_error(turn(client, dash.sorento, OWNER, "orders", catalogue_=cat), 502, "ai_failed")
+        assert_invalid_draft_reply(turn(client, dash.sorento, OWNER, "orders", catalogue_=cat))
 
 
 def test_malformed_v2_catalogue_is_422(client, dash):
@@ -477,7 +478,7 @@ def test_changed_tile_with_entity_missing_from_entities_is_refused(client, dash)
     op = {"op": "change_tile", "tile_id": "t1", "tile": without_id_(_so_tile())}
     with stub_fixtures(ops_out("c", op), ops_out("c", op)):
         res = turn(client, dash.sorento, OWNER, "x", draft=draft, catalogue_=_lookup_cat(False))
-    assert_flat_error(res, 502, "ai_failed")
+    assert_invalid_draft_reply(res, draft)
 
 
 def without_id_(t):
