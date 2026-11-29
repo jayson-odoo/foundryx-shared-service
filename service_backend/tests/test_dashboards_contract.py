@@ -38,7 +38,7 @@ element has the shape of the fixture element at the same index (the last one rep
 (string / number / boolean / null). Values of ids, timestamps and usage numbers are never compared.
 
 Expected outcome per id (asserted against the fixtures themselves, so a fixture cannot quietly drift):
-F1 200, F2 200, F3 200 (question), F4 502 ai_failed, F5 401 invalid_api_key, F6 403 service_not_enabled,
+F1 200, F2 200, F3 200 (question), F4 200 (draft unchanged + plain reply), F5 401 invalid_api_key, F6 403 service_not_enabled,
 F7 403 product_mismatch (a body case and a query case), F8 404 not_found, F9 403 not_owner (save, share, delete),
 F10 422 spec_invalid, F11 409 version_conflict, F12 409 ai_not_configured, F13 200 twice with one version row.
 """
@@ -73,7 +73,7 @@ FIXTURE_DIR = Path(__file__).resolve().parents[1] / "modules" / "dashboards" / "
 EXPECTED_IDS = [f"F{i}" for i in range(1, 18)]
 
 EXPECT = {
-    "F1": (200, None), "F2": (200, None), "F3": (200, None), "F4": (502, "ai_failed"),
+    "F1": (200, None), "F2": (200, None), "F3": (200, None), "F4": (200, None),  # crew s12: invalid draft twice = 200 + plain reply, draft unchanged
     "F5": (401, "invalid_api_key"), "F6": (403, "service_not_enabled"), "F7": (403, "product_mismatch"),
     "F8": (404, "not_found"), "F9": (403, "not_owner"), "F10": (422, "spec_invalid"),
     "F11": (409, "version_conflict"), "F12": (409, "ai_not_configured"), "F13": (200, None),
