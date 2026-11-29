@@ -89,7 +89,7 @@ def build_output_schema(catalogue: Dict[str, Any]) -> Dict[str, Any]:
     return {
         "type": "object",
         "properties": {
-            "reply": {"type": "string"},
+            "reply": {"type": "string", "description": "One or two short sentences for the user. If you assumed a reading, say the assumption in one line."},
             "operations": {"type": "array", "items": {"oneOf": ops}},
             "need_entities": {"type": "array", "items": {"type": "string"}},
         },
