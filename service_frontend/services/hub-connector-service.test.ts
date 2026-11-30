@@ -114,6 +114,29 @@ describe('hub history and scheduled tasks', () => {
   });
 });
 
+describe('sync schedule', () => {
+  it('saves the sync interval with PUT /sync/settings', async () => {
+    apiFetch.mockResolvedValue({ configured: true, intervalMinutes: 30 });
+    const out = await realHubConnectorService.setSyncInterval(30);
+    expect(apiFetch).toHaveBeenLastCalledWith('/hub-connector/sync/settings', {
+      method: 'PUT',
+      body: JSON.stringify({ intervalMinutes: 30 }),
+    });
+    expect(out.intervalMinutes).toBe(30);
+  });
+
+  it('mock: default 10, saved value shows on the Scheduled tasks row, bounds 1-1440', async () => {
+    const svc = createMockHubConnectorService();
+    const row = async () => (await svc.listScheduledTasks()).find((t) => t.key === 'crm-sync');
+    expect((await row())?.schedule).toBe('Every 10 minutes');
+    await svc.setSyncInterval(45);
+    expect((await row())?.schedule).toBe('Every 45 minutes');
+    await expect(svc.setSyncInterval(0)).rejects.toThrow();
+    await expect(svc.setSyncInterval(1441)).rejects.toThrow();
+    expect((await row())?.schedule).toBe('Every 45 minutes');
+  });
+});
+
 describe('hub connector sync and keys', () => {
   it('reads and runs the sync on /sync', async () => {
     apiFetch.mockResolvedValue({ configured: true, products: 3 });
@@ -138,9 +161,11 @@ describe('mock hub connector service', () => {
     const page = await svc.listHubs({ page: 0, pageSize: 10, search: 'two' });
     expect(page.total).toBe(1);
     const preview = await svc.previewCustomer('hub-1', 'hc-1');
-    expect(preview.items.every((i) => i.list_price === undefined)).toBe(true);
+    expect(preview.items.every((i) => i.price === undefined)).toBe(true);
+    expect(preview.items[0].stock).toEqual({ in_stock: expect.any(Boolean) });
+    expect(preview.items[0].incoming).toEqual({ has_incoming: expect.any(Boolean) });
     await svc.updateHub('hub-1', { exposePrice: true });
     const withPrice = await svc.previewCustomer('hub-1', 'hc-1');
-    expect(withPrice.items.every((i) => typeof i.list_price === 'number')).toBe(true);
+    expect(withPrice.items.every((i) => typeof i.price?.list_price === 'string')).toBe(true);
   });
 });
