@@ -79,6 +79,7 @@ export function ChangeScheduleDialog({ open, onOpenChange, onSaved }: ChangeSche
             max={MAX_SYNC_MINUTES}
             step={1}
             autoFocus
+            disabled={minutes === null}
             value={text}
             aria-invalid={error ? true : undefined}
             onChange={(e) => setText(e.target.value)}
