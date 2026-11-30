@@ -63,6 +63,32 @@ export function useSyncNow(): { syncing: boolean; sync: () => Promise<SyncState>
   return { syncing: busy, sync: run };
 }
 
+/** The scheduled sync interval (loaded while `enabled`) + save. */
+export function useSyncInterval(enabled: boolean): {
+  minutes: number | null;
+  saving: boolean;
+  save: (minutes: number) => Promise<SyncState>;
+} {
+  const [minutes, setMinutes] = useState<number | null>(null);
+  const { busy, run } = useBusy(hubConnectorService.setSyncInterval);
+  useEffect(() => {
+    if (!enabled) return;
+    let cancelled = false;
+    hubConnectorService
+      .getSync()
+      .then((s) => {
+        if (!cancelled) setMinutes(s.intervalMinutes);
+      })
+      .catch(() => {
+        if (!cancelled) setMinutes(null);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [enabled]);
+  return { minutes, saving: busy, save: run };
+}
+
 export interface UseHubResult {
   hub: Hub | null;
   isLoading: boolean;

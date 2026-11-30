@@ -11,6 +11,7 @@ vi.mock('sonner', () => ({ toast: { success: vi.fn(), error: vi.fn() } }));
 import { deliveryResult, useDeliveriesListConfig } from './use-deliveries-list-config';
 import { useCustomersListConfig } from './use-customers-list-config';
 import { useScheduledTasksListConfig, RUN_TASK_ACTION } from '../../components/use-scheduled-tasks-list-config';
+import { intervalError } from '../../components/change-schedule-dialog';
 import { useHubsListConfig } from '../../components/use-hubs-list-config';
 
 const delivery = (over: Partial<HubDelivery>): HubDelivery => ({
@@ -65,10 +66,21 @@ describe('list filters', () => {
 });
 
 describe('scheduled tasks list config', () => {
-  it('has the agreed columns and a Run now row action', () => {
-    const { result } = renderHook(() => useScheduledTasksListConfig());
+  it('has the agreed columns, Run now and Change schedule (CRM sync row only)', () => {
+    const open = vi.fn();
+    const { result } = renderHook(() => useScheduledTasksListConfig(open));
     expect(result.current.columns.map((c) => c.id)).toEqual(['name', 'schedule', 'lastRunAt', 'lastError', 'actions']);
-    expect(result.current.actions.map((a) => a.id)).toEqual(['run-now']);
+    expect(result.current.actions.map((a) => a.id)).toEqual(['run-now', 'change-schedule']);
     expect(RUN_TASK_ACTION.permission).toBe('hub_connector.manage');
+    const change = result.current.actions[1];
+    expect(change.permission).toBe('hub_connector.manage');
+    const row = (key: string) => ({ key, name: key, schedule: '', lastRunAt: null, lastError: null });
+    expect(change.isVisible?.([row('crm-sync')])).toBe(true);
+    expect(change.isVisible?.([row('delivery-retries')])).toBe(false);
+  });
+
+  it('checks the typed interval: empty, 0, 1441 and decimals refused; 1 and 1440 accepted', () => {
+    for (const bad of ['', '0', '1441', '2.5', 'abc']) expect(intervalError(bad)).toMatch(/1 to 1440/);
+    for (const ok of ['1', '10', '1440']) expect(intervalError(ok)).toBeNull();
   });
 });

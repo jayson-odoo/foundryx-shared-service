@@ -95,7 +95,15 @@ function seed(): MockState {
         { id: 'd-2', event: 'availability.updated', customerCode: 'CU-002', customerName: 'Example Supplies Ltd', status: 'FAILED', attempt: 4, lastCode: 503, lastError: 'Receiver unavailable', createdAt: NOW, lastAttemptAt: NOW },
       ],
     },
-    sync: { configured: true, lastRunAt: NOW, lastSuccessAt: NOW, lastError: null, products: 3, queued: 0 },
+    sync: {
+      configured: true,
+      lastRunAt: NOW,
+      lastSuccessAt: NOW,
+      lastError: null,
+      products: 3,
+      queued: 0,
+      intervalMinutes: 10,
+    },
     keys: [{ id: 'k-1', name: 'Hub key', masked: 'fxh_live_****abcd', createdAt: NOW, lastUsedAt: null, revokedAt: null }],
   };
 }
@@ -103,8 +111,10 @@ function seed(): MockState {
 export function createMockHubConnectorService(): HubConnectorService & { state: MockState } {
   const state = seed();
   let n = 100;
+  const every = (m: number) => (m === 1 ? 'Every minute' : `Every ${m} minutes`);
   let tasks: ScheduledTask[] = [
-    { key: 'stock_sync', name: 'Stock sync', schedule: 'Every hour', lastRunAt: NOW, lastError: null },
+    { key: 'crm-sync', name: 'Stock sync from the CRM', schedule: every(10), lastRunAt: NOW, lastError: null },
+    { key: 'delivery-retries', name: 'Hub delivery retries', schedule: 'Every minute', lastRunAt: NOW, lastError: null },
   ];
   const nextId = (p: string) => `${p}-${++n}`;
   const hubOf = (id: string): Hub => {
@@ -196,10 +206,10 @@ export function createMockHubConnectorService(): HubConnectorService & { state: 
       const items: PreviewItem[] = row.brands.map((b, i) => ({
         code: `ITM-${b.code}-${i + 1}`,
         name: `${b.name} sample item`,
-        brand_name: b.name,
-        in_stock: i % 2 === 0,
-        incoming: true,
-        ...(hub.exposePrice ? { list_price: 10 + i, currency: 'MYR' } : {}),
+        brand: b.name,
+        stock: { in_stock: i % 2 === 0 },
+        incoming: { has_incoming: true },
+        ...(hub.exposePrice ? { price: { list_price: `${10 + i}.00`, currency: 'MYR' } } : {}),
       }));
       return { items };
     },
@@ -256,6 +266,14 @@ export function createMockHubConnectorService(): HubConnectorService & { state: 
     async syncNow() {
       if (!state.sync.configured) throw new Error('No feed configured');
       state.sync = { ...state.sync, lastRunAt: NOW, lastSuccessAt: NOW };
+      return state.sync;
+    },
+    async setSyncInterval(minutes) {
+      if (!Number.isInteger(minutes) || minutes < 1 || minutes > 1440) {
+        throw new Error('Enter a number of minutes from 1 to 1440.');
+      }
+      state.sync = { ...state.sync, intervalMinutes: minutes };
+      tasks = tasks.map((t) => (t.key === 'crm-sync' ? { ...t, schedule: every(minutes) } : t));
       return state.sync;
     },
   };
