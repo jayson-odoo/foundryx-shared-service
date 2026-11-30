@@ -28,6 +28,7 @@ transaction under the tenant lock.
 from __future__ import annotations
 
 import hashlib
+import hmac
 import logging
 from datetime import datetime, timedelta, timezone
 from decimal import Decimal, InvalidOperation
@@ -37,6 +38,7 @@ from sqlalchemy import or_
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
+from app.config import settings
 from app.models.tenant import Tenant
 from app.repositories.connection_repository import ConnectionRepository
 from app.repositories.module_repository import ModuleRepository
@@ -192,8 +194,11 @@ def _ensure_state(db: Session, tenant_id: str) -> HcSyncState:
     return db.get(HcSyncState, tenant_id)
 
 
-def _claim(db: Session, tenant_id: str) -> bool:
-    """Atomic compare-and-set on ``running_since``: True = this run owns the tenant."""
+def _claim(db: Session, tenant_id: str) -> Optional[datetime]:
+    """Atomic compare-and-set on ``running_since``. Returns the claim stamp
+    this run owns (None = another run holds it). Only the owner of that exact
+    stamp may clear it, so a run that outlived a stale takeover never frees
+    the newer run's claim."""
     _ensure_state(db, tenant_id)
     now = datetime.now(timezone.utc)
     claimed = (
@@ -205,12 +210,16 @@ def _claim(db: Session, tenant_id: str) -> bool:
         .update({HcSyncState.running_since: now}, synchronize_session=False)
     )
     db.commit()
-    return claimed == 1
+    return now if claimed == 1 else None
 
 
-def _release(db: Session, tenant_id: str) -> None:
+def _owned(claim: datetime):
+    return HcSyncState.running_since == claim
+
+
+def _release(db: Session, tenant_id: str, claim: datetime) -> None:
     db.rollback()
-    db.query(HcSyncState).filter(HcSyncState.tenant_id == tenant_id).update(
+    db.query(HcSyncState).filter(HcSyncState.tenant_id == tenant_id, _owned(claim)).update(
         {HcSyncState.running_since: None}, synchronize_session=False
     )
     db.commit()
@@ -222,10 +231,13 @@ def is_running(state: Optional[HcSyncState]) -> bool:
 
 
 def _fingerprint(cfg: Optional[crm_feed.FeedConfig]) -> Optional[str]:
+    """Keyed HMAC of address + company + key: only "did the feed change?",
+    never a hash a leaked DB could test key guesses against."""
     if cfg is None:
         return None
     raw = "\n".join((cfg.base_url.rstrip("/").lower(), cfg.company, cfg.api_key))
-    return hashlib.sha256(raw.encode("utf-8")).hexdigest()
+    pepper = hashlib.sha256(f"hub_connector.feed_fingerprint:{settings.jwt_secret}".encode("utf-8")).digest()
+    return hmac.new(pepper, raw.encode("utf-8"), hashlib.sha256).hexdigest()
 
 
 def _needs_full(state: HcSyncState, fingerprint: Optional[str], now: datetime) -> bool:
@@ -263,17 +275,23 @@ def sync_tenant(
         return _record_failure(db, tenant_id, exc.message)
     if cfg is None and client is None:
         raise HubError(409, "no_feed", "Connect the CRM stock feed in Settings, Integrations first.")
-    if not _claim(db, tenant_id):
+    claim = _claim(db, tenant_id)
+    if claim is None:
         raise HubError(409, "sync_running", "A sync is already running.")
     try:
-        return _run(db, tenant_id, client or crm_feed.FeedClient(cfg), _fingerprint(cfg), full)
+        return _run(db, tenant_id, client or crm_feed.FeedClient(cfg), _fingerprint(cfg), full, claim)
     except BaseException:
-        _release(db, tenant_id)
+        _release(db, tenant_id, claim)
         raise
 
 
 def _run(
-    db: Session, tenant_id: str, feed: crm_feed.FeedClient, fingerprint: Optional[str], force_full: bool
+    db: Session,
+    tenant_id: str,
+    feed: crm_feed.FeedClient,
+    fingerprint: Optional[str],
+    force_full: bool,
+    claim: datetime,
 ) -> HcSyncState:
     started = datetime.now(timezone.utc)
     state = db.get(HcSyncState, tenant_id)
@@ -288,7 +306,7 @@ def _run(
         codes = listed if full else list(dict.fromkeys(list(existing) + listed))
         availability = feed.availability(codes) if codes else {}
     except crm_feed.FeedError as exc:
-        return _record_failure(db, tenant_id, exc.message, started=started)
+        return _record_failure(db, tenant_id, exc.message, started=started, claim=claim)
 
     # An empty list where there was data is far more likely a wrong company code
     # or a CRM misconfiguration than a real "everything is gone": refuse it, so
@@ -297,7 +315,7 @@ def _run(
     had_locations = db.query(HcLocation.id).filter(HcLocation.tenant_id == tenant_id).first() is not None
     if (full and existing and not listed) or (had_locations and not locations):
         return _record_failure(
-            db, tenant_id, "The CRM listed no products or no locations; nothing was changed.", started=started
+            db, tenant_id, "The CRM listed no products or no locations; nothing was changed.", started=started, claim=claim
         )
 
     delivery_service.tenant_lock(db, tenant_id)
@@ -314,6 +332,8 @@ def _run(
             continue
         seen.add(code)
         stamp = _crm_time(raw.get("updated_at"))
+        if stamp is not None and stamp > started + WATERMARK_OVERLAP:
+            stamp = None  # a future CRM time would stall every later incremental run
         if stamp is not None and (newest is None or stamp > newest):
             newest = stamp
         row = existing.get(code)
@@ -330,8 +350,10 @@ def _run(
     for code in removed:
         db.delete(existing.pop(code))
     for code, row in existing.items():
-        row.locations_json, row.incoming_json, row.as_of = _availability(availability.get(code))
-        row.updated_at = started
+        facts = _availability(availability.get(code))
+        if code in seen or (row.locations_json, row.incoming_json, row.as_of) != facts:
+            row.locations_json, row.incoming_json, row.as_of = facts
+            row.updated_at = started  # untouched rows cost no UPDATE
     db.flush()
     delivery_ids = delivery_service.queue_item_changes(db, tenant_id, list(existing), removed_codes=removed)
     state = _state(db, tenant_id)
@@ -347,19 +369,28 @@ def _run(
     state.last_error = None
     state.products = len(existing)
     state.queued = len(delivery_ids)
-    state.running_since = None
+    if state.running_since == claim:
+        state.running_since = None
     db.commit()
     delivery_service.enqueue(delivery_ids)
     db.refresh(state)
     return state
 
 
-def _record_failure(db: Session, tenant_id: str, message: str, *, started: Optional[datetime] = None) -> HcSyncState:
+def _record_failure(
+    db: Session,
+    tenant_id: str,
+    message: str,
+    *,
+    started: Optional[datetime] = None,
+    claim: Optional[datetime] = None,
+) -> HcSyncState:
     db.rollback()
     state = _state(db, tenant_id)
     state.last_run_at = started or datetime.now(timezone.utc)
     state.last_error = message[:500]
-    state.running_since = None
+    if claim is not None and state.running_since == claim:
+        state.running_since = None  # only ever our own claim
     db.commit()
     db.refresh(state)
     return state

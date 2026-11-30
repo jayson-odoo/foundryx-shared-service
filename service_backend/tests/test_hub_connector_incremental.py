@@ -440,3 +440,74 @@ def test_watermark_never_moves_back_when_the_crm_ignores_updated_since(client, h
         assert _state(db).watermark == ahead
     finally:
         db.close()
+
+
+# ── review round 1 ──────────────────────────────────────────────────────────
+
+def test_interval_refuses_coercible_values(client, hc, crm):
+    headers = _ready(client)
+    for bad in (True, "5", 5.0, None):
+        res = client.put("/hub-connector/sync/settings", json={"intervalMinutes": bad}, headers=headers)
+        assert res.status_code == 422, (bad, res.text)
+    assert client.get("/hub-connector/sync", headers=headers).json()["intervalMinutes"] == 10
+
+
+def test_a_run_never_clears_a_claim_it_does_not_own(client, hc, crm):
+    _ready(client)
+    db = hc()
+    try:
+        old = sync_service._claim(db, DEFAULT_TENANT_ID)
+        assert old is not None
+        st = _state(db)
+        st.running_since = datetime.now(timezone.utc) - timedelta(minutes=20)  # A stalls past stale
+        db.commit()
+        newer = sync_service._claim(db, DEFAULT_TENANT_ID)  # B takes over
+        assert newer is not None
+        sync_service._release(db, DEFAULT_TENANT_ID, old)  # A finally gives up
+        assert _state(db).running_since == newer
+        sync_service._release(db, DEFAULT_TENANT_ID, newer)
+        assert _state(db).running_since is None
+    finally:
+        db.close()
+
+
+def test_a_bad_feed_config_does_not_clear_a_running_claim(client, hc, crm, monkeypatch):
+    _ready(client)
+    db = hc()
+    try:
+        claim = sync_service._claim(db, DEFAULT_TENANT_ID)
+
+        def broken(_db, _tenant):
+            raise crm_feed.FeedError("The stored CRM key can no longer be read. Enter it again.")
+
+        monkeypatch.setattr(sync_service, "feed_config", broken)
+        sync_service.sync_tenant(db, DEFAULT_TENANT_ID)
+        assert _state(db).running_since == claim
+    finally:
+        db.close()
+
+
+def test_a_future_crm_time_never_becomes_the_watermark(client, hc, crm):
+    _ready(client)
+    crm.products[0]["updated_at"] = "2099-01-01T00:00:00+00:00"
+    db = hc()
+    try:
+        _beat(db)
+        st = _state(db)
+        assert st.watermark is not None and st.watermark < datetime.now(timezone.utc)
+    finally:
+        db.close()
+
+
+def test_fingerprint_is_keyed_not_a_plain_hash_of_the_key(client, hc, crm):
+    import hashlib
+
+    _ready(client)
+    db = hc()
+    try:
+        fp = _state(db).feed_fingerprint
+        assert fp and len(fp) == 64
+        plain = hashlib.sha256("\n".join(("https://crm.example", "CO-1", "crm-connector-key-123")).encode()).hexdigest()
+        assert fp != plain
+    finally:
+        db.close()
