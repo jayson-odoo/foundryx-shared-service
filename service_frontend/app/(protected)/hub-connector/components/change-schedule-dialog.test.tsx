@@ -27,11 +27,11 @@ describe('Change schedule dialog', () => {
     await waitFor(() => expect((input as HTMLInputElement).value).toBe('10'));
     fireEvent.change(input, { target: { value: '' } });
     expect((input as HTMLInputElement).value).toBe(''); // can be cleared while typing
-    fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Save schedule' }));
     expect(await screen.findByText('Enter a number of minutes from 1 to 1440.')).toBeTruthy();
     expect(setSyncInterval).not.toHaveBeenCalled();
     fireEvent.change(input, { target: { value: '30' } });
-    fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Save schedule' }));
     await waitFor(() => expect(setSyncInterval).toHaveBeenCalledWith(30));
     await waitFor(() => expect(onSaved).toHaveBeenCalled());
   });

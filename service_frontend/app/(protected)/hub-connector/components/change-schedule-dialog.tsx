@@ -106,7 +106,7 @@ export function ChangeScheduleDialog({ open, onOpenChange, onSaved }: ChangeSche
           </Button>
           <Button variant="primary" onClick={() => void submit()} disabled={saving || minutes === null}>
             {saving && <Loader2 className="size-4 animate-spin" />}
-            Save
+            Save schedule
           </Button>
         </DialogFooter>
       </DialogContent>
