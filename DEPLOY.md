@@ -318,7 +318,8 @@ Settings → Secrets and variables → Actions.
   `SSH_PRIVATE_KEY`, `SSH_KNOWN_HOSTS`, `DEPLOY_PATH` (e.g. `/opt/foundryx-ems`).
 - App: `POSTGRES_PASSWORD`, `JWT_SECRET`, `FERNET_KEY`, `OMNICHANNEL_FERNET_KEY`,
   `NEXTAUTH_SECRET`, `META_APP_SECRET`, `META_WEBHOOK_VERIFY_TOKEN`,
-  `PLATFORM_SMTP_USERNAME`, `PLATFORM_SMTP_PASSWORD`.
+  `PLATFORM_SMTP_USERNAME`, `PLATFORM_SMTP_PASSWORD`, `PLANNER3D_WORKER_TOKEN_SHA256`
+  (sha256 hex of the planner3d Mac worker token; empty = no worker, in-process stub).
 - Optional email notify: `SMTP_SERVER`, `SMTP_PORT`, `SMTP_USERNAME`,
   `SMTP_PASSWORD`, `OWNER_EMAIL`.
 
