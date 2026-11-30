@@ -36,7 +36,7 @@ export interface ChangeScheduleDialogProps {
 
 /** Minutes between scheduled CRM stock syncs (stored per company). */
 export function ChangeScheduleDialog({ open, onOpenChange, onSaved }: ChangeScheduleDialogProps) {
-  const { minutes, saving, save } = useSyncInterval(open);
+  const { minutes, loadFailed, retry, saving, save } = useSyncInterval(open);
   const [text, setText] = useState('');
   const [error, setError] = useState<string | null>(null);
 
@@ -91,6 +91,14 @@ export function ChangeScheduleDialog({ open, onOpenChange, onSaved }: ChangeSche
             }}
           />
           {error && <p className="text-sm text-destructive">{error}</p>}
+          {loadFailed && (
+            <div className="flex items-center gap-2 text-sm text-destructive">
+              <span>Could not load the schedule.</span>
+              <Button variant="outline" size="sm" onClick={retry}>
+                Try again
+              </Button>
+            </div>
+          )}
         </DialogBody>
         <DialogFooter>
           <Button variant="outline" onClick={() => onOpenChange(false)} disabled={saving}>
