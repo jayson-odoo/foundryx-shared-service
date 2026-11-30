@@ -3,8 +3,8 @@
 /**
  * Client apps settings (the consumer app that owns a tenant's workspaces and
  * partner keys - client app -> workspaces -> channels). List, create, rename,
- * and move a workspace between client apps. Gated by `partner_keys.manage`,
- * the same permission as the partner-key routes.
+ * move a workspace between client apps, and each client app's partner keys.
+ * Gated by `partner_keys.manage`, the same permission as the partner-key routes.
  */
 import { Fragment, useEffect, useRef, useState } from 'react';
 import type { ClientApp, ClientAppWorkspace } from '@/types/omnichannel';
@@ -15,6 +15,7 @@ import { ResourceList } from '@/components/platform/resource-list';
 import { ClientAppDialog } from './components/client-app-dialog';
 import { ClientAppWorkspacesDialog } from './components/client-app-workspaces-dialog';
 import { MoveWorkspaceDialog } from './components/move-workspace-dialog';
+import { PartnerKeysSections } from './components/partner-keys-sections';
 import { useClientAppList } from './components/use-client-app-list';
 
 function ClientAppsView() {
@@ -65,6 +66,7 @@ function ClientAppsView() {
   return (
     <Fragment>
       <ResourceList key={version} config={config} />
+      <PartnerKeysSections apps={apps} />
       <ClientAppDialog
         open={editDialogOpen}
         onOpenChange={setEditDialogOpen}
