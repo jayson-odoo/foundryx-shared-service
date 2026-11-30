@@ -75,3 +75,12 @@ def test_admin_switch_is_settable_from_a_github_variable(name, backend_env, rend
     assert f"`{name}`" in DEPLOY_DOC_PATH.read_text(), (
         f"DEPLOY.md variables list must mention {name}"
     )
+
+
+def test_planner3d_worker_token_hash_reaches_the_prod_backend(backend_env, rendered_env):
+    """Without it prod worker auth is always 401 (planner3d worker_auth)."""
+    name = "PLANNER3D_WORKER_TOKEN_SHA256"
+    assert name.lower() in Settings.model_fields
+    assert backend_env.get(name) == f"${{{name}:-}}"
+    assert rendered_env.get(name) == f"${{{{ secrets.{name} }}}}"
+    assert f"`{name}`" in DEPLOY_DOC_PATH.read_text()
