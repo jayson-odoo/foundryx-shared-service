@@ -415,14 +415,13 @@ def test_migration_0002_is_additive_idempotent_and_single_head():
         assert col in body
 
 
-# ── public base https://<host>/hub-connector (crew s2/s3) ───────────────────
 
-def test_caddy_maps_the_short_hub_base_to_the_backend_api():
-    script = (ROOT / "scripts/blue_green_deploy.sh").read_text()
-    block = script.split("handle_path /hub-connector/v1/* {", 1)
-    assert len(block) == 2, "missing the /hub-connector/v1 rule"
-    rule = block[1].split("\n\t}\n", 1)[0]
-    assert "rewrite * /api/v1/hub-connector{path}" in rule
-    assert "reverse_proxy 127.0.0.1:${NEW_BE_PORT}" in rule
-    # Must come before the frontend catch-all, which owns the /hub-connector admin screen.
-    assert script.index("handle_path /hub-connector/v1/*") < script.index("\t# Everything else -> frontend")
+# ── public base (crew s4: option (a), no proxy change) ──────────────────────
+
+def test_guide_documents_the_be_base_and_the_nested_row():
+    guide = (ROOT / "documentation/hub-connector/integration-guide.md").read_text()
+    assert "https://chat.foundryx.my/be/api/v1/hub-connector" in guide
+    assert "/be/api/v2" in guide
+    for key in ('"stock"', '"has_incoming"', '"brand"', "next_eta"):
+        assert key in guide
+    assert '"brand_name"' not in guide

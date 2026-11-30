@@ -137,13 +137,15 @@ class FeedClient:
     def brands(self) -> List[Dict[str, Any]]:
         return self._get("/brands", {})["data"]
 
-    def products(self) -> List[Dict[str, Any]]:
+    def products(self, updated_since: Optional[str] = None) -> List[Dict[str, Any]]:
         """Every product the feed offers, paged by ``limit``/``offset``. A page
-        larger than asked for, or more than ``MAX_PAGES`` pages, is refused."""
+        larger than asked for, or more than ``MAX_PAGES`` pages, is refused.
+        ``updated_since`` (ISO-8601 UTC) asks only for products changed since
+        then; a CRM that ignores it answers with everything (still correct)."""
         rows: List[Dict[str, Any]] = []
         offset = 0
         for _ in range(MAX_PAGES):
-            body = self._get("/products", {"limit": PAGE_LIMIT, "offset": offset})
+            body = self._get("/products", {"limit": PAGE_LIMIT, "offset": offset, "updated_since": updated_since})
             page = body["data"]
             if len(page) > PAGE_LIMIT:
                 raise FeedError("The CRM sent more products than asked for.")

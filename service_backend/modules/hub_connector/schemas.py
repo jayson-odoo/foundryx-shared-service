@@ -155,6 +155,13 @@ class SyncStateOut(ApiModel):
     lastError: Optional[str] = None
     products: int = 0
     queued: int = 0
+    lastFullAt: Optional[datetime] = None
+    running: bool = False
+    intervalMinutes: int = 10
+
+
+class SyncSettingsIn(BaseModel):
+    intervalMinutes: int
 
 
 class HistoryItem(ApiModel):

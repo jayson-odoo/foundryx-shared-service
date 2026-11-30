@@ -1,9 +1,24 @@
 """Pull the CRM connector feed into this tenant's facts (AC-17).
 
 One run: ``/locations`` + ``/brands`` (catalogues for the policy pickers),
-every ``/products`` page, then ``/availability`` for those codes in chunks of
-200. Products the feed no longer lists are removed (hubs are told to drop
-them). Afterwards every hub customer whose view changed gets one webhook.
+``/products``, then ``/availability`` for every known code in chunks of 200.
+Afterwards every hub customer whose view changed gets one webhook.
+
+Full vs incremental (lane HUB-SYNC-INCREMENTAL, crew card answers 30 Nov):
+- FULL = every ``/products`` page; products the feed no longer lists are
+  removed (hubs are told to drop them). Runs on the first run, when the feed
+  address/company/key changed, when the last full pull is 24 h old, and on
+  every manual Sync now / Run now.
+- INCREMENTAL (the beat) = ``/products?updated_since=<watermark>``: only
+  changed products are upserted, nothing is removed. Availability still covers
+  every known code (stock moves without a product edit). The watermark is the
+  CRM's own max ``updated_at`` minus a 5 minute overlap, so the SS clock never
+  matters. A CRM that ignores ``updated_since`` answers with everything:
+  still correct.
+
+A run claims the tenant BEFORE any CRM call (``running_since``): a second
+Sync now gets 409 "A sync is already running." and the beat skips the tenant.
+A claim older than 15 minutes is stale (the client deadline is 10).
 
 One bad row never fails the run: it is skipped and counted. A feed error
 (401/403/429/unreachable) stops the run with a plain reason on the sync state
@@ -12,11 +27,14 @@ transaction under the tenant lock.
 """
 from __future__ import annotations
 
+import hashlib
 import logging
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from decimal import Decimal, InvalidOperation
 from typing import Any, Dict, List, Optional, Tuple
 
+from sqlalchemy import or_
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from app.models.tenant import Tenant
@@ -34,6 +52,14 @@ logger = logging.getLogger(__name__)
 MODULE_NAME = "hub_connector"
 MAX_QTY = Decimal("1e12")
 MAX_PRICE = Decimal("1e14")  # Numeric(18, 4)
+
+# Owner 30 Nov: "i think 10 minutes is fine now" / "just make it configurable".
+DEFAULT_INTERVAL_MINUTES = 10
+MIN_INTERVAL_MINUTES = 1
+MAX_INTERVAL_MINUTES = 1440
+WATERMARK_OVERLAP = timedelta(minutes=5)
+FULL_PULL_EVERY = timedelta(hours=24)
+CLAIM_STALE_AFTER = timedelta(minutes=15)
 
 
 def _text(value: Any, limit: int) -> Optional[str]:
@@ -131,21 +157,135 @@ def _upsert_catalog(db: Session, model, tenant_id: str, rows: List[Dict[str, Any
             db.delete(row)
 
 
-def sync_tenant(db: Session, tenant_id: str, *, client: Optional[crm_feed.FeedClient] = None) -> HcSyncState:
-    """One full run. Raises ``HubError`` 409 when no feed is configured."""
+def interval_minutes(state: Optional[HcSyncState]) -> int:
+    value = state.interval_minutes if state is not None else None
+    return value if isinstance(value, int) and value > 0 else DEFAULT_INTERVAL_MINUTES
+
+
+def set_interval(db: Session, tenant_id: str, minutes: Any) -> HcSyncState:
+    if isinstance(minutes, bool) or not isinstance(minutes, int) or not (
+        MIN_INTERVAL_MINUTES <= minutes <= MAX_INTERVAL_MINUTES
+    ):
+        raise HubError(
+            422,
+            "invalid_interval",
+            f"Enter a number of minutes from {MIN_INTERVAL_MINUTES} to {MAX_INTERVAL_MINUTES}.",
+        )
+    state = _ensure_state(db, tenant_id)
+    state.interval_minutes = minutes
+    db.commit()
+    db.refresh(state)
+    return state
+
+
+def _ensure_state(db: Session, tenant_id: str) -> HcSyncState:
+    """The tenant's state row, created (and committed) when missing. Two
+    concurrent first runs both trying to insert: the loser re-reads."""
+    row = db.get(HcSyncState, tenant_id)
+    if row is not None:
+        return row
+    try:
+        db.add(HcSyncState(tenant_id=tenant_id, products=0, queued=0))
+        db.commit()
+    except IntegrityError:
+        db.rollback()
+    return db.get(HcSyncState, tenant_id)
+
+
+def _claim(db: Session, tenant_id: str) -> bool:
+    """Atomic compare-and-set on ``running_since``: True = this run owns the tenant."""
+    _ensure_state(db, tenant_id)
+    now = datetime.now(timezone.utc)
+    claimed = (
+        db.query(HcSyncState)
+        .filter(
+            HcSyncState.tenant_id == tenant_id,
+            or_(HcSyncState.running_since.is_(None), HcSyncState.running_since < now - CLAIM_STALE_AFTER),
+        )
+        .update({HcSyncState.running_since: now}, synchronize_session=False)
+    )
+    db.commit()
+    return claimed == 1
+
+
+def _release(db: Session, tenant_id: str) -> None:
+    db.rollback()
+    db.query(HcSyncState).filter(HcSyncState.tenant_id == tenant_id).update(
+        {HcSyncState.running_since: None}, synchronize_session=False
+    )
+    db.commit()
+
+
+def is_running(state: Optional[HcSyncState]) -> bool:
+    since = state.running_since if state is not None else None
+    return since is not None and since >= datetime.now(timezone.utc) - CLAIM_STALE_AFTER
+
+
+def _fingerprint(cfg: Optional[crm_feed.FeedConfig]) -> Optional[str]:
+    if cfg is None:
+        return None
+    raw = "\n".join((cfg.base_url.rstrip("/").lower(), cfg.company, cfg.api_key))
+    return hashlib.sha256(raw.encode("utf-8")).hexdigest()
+
+
+def _needs_full(state: HcSyncState, fingerprint: Optional[str], now: datetime) -> bool:
+    if state.watermark is None or state.last_full_at is None:
+        return True
+    if state.last_full_at < now - FULL_PULL_EVERY:
+        return True
+    return fingerprint is not None and state.feed_fingerprint != fingerprint
+
+
+def _crm_time(value: Any) -> Optional[datetime]:
+    if not isinstance(value, str) or not value.strip():
+        return None
+    try:
+        parsed = datetime.fromisoformat(value.strip().replace("Z", "+00:00"))
+    except ValueError:
+        return None
+    if parsed.tzinfo is None:
+        return None  # no offset = unknown clock; never guess
+    return parsed.astimezone(timezone.utc)
+
+
+def _since_param(watermark: datetime) -> str:
+    return watermark.astimezone(timezone.utc).replace(microsecond=0).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
+def sync_tenant(
+    db: Session, tenant_id: str, *, client: Optional[crm_feed.FeedClient] = None, full: bool = False
+) -> HcSyncState:
+    """One run (``full=True`` for a person's Sync now / Run now). Raises
+    ``HubError`` 409 when no feed is configured or a run is already going."""
     try:
         cfg = feed_config(db, tenant_id)
     except crm_feed.FeedError as exc:
         return _record_failure(db, tenant_id, exc.message)
     if cfg is None and client is None:
         raise HubError(409, "no_feed", "Connect the CRM stock feed in Settings, Integrations first.")
-    feed = client or crm_feed.FeedClient(cfg)
+    if not _claim(db, tenant_id):
+        raise HubError(409, "sync_running", "A sync is already running.")
+    try:
+        return _run(db, tenant_id, client or crm_feed.FeedClient(cfg), _fingerprint(cfg), full)
+    except BaseException:
+        _release(db, tenant_id)
+        raise
+
+
+def _run(
+    db: Session, tenant_id: str, feed: crm_feed.FeedClient, fingerprint: Optional[str], force_full: bool
+) -> HcSyncState:
     started = datetime.now(timezone.utc)
+    state = db.get(HcSyncState, tenant_id)
+    full = force_full or _needs_full(state, fingerprint, started)
+    since = None if full else _since_param(state.watermark)
+    existing = {r.code: r for r in db.query(HcItem).filter(HcItem.tenant_id == tenant_id).all()}
     try:
         locations = feed.locations()
         brands = feed.brands()
-        products = feed.products()
-        codes = list(dict.fromkeys(c for c in (_text(p.get("code"), 64) for p in products if isinstance(p, dict)) if c))
+        products = feed.products(updated_since=since)
+        listed = list(dict.fromkeys(c for c in (_text(p.get("code"), 64) for p in products if isinstance(p, dict)) if c))
+        codes = listed if full else list(dict.fromkeys(list(existing) + listed))
         availability = feed.availability(codes) if codes else {}
     except crm_feed.FeedError as exc:
         return _record_failure(db, tenant_id, exc.message, started=started)
@@ -153,9 +293,9 @@ def sync_tenant(db: Session, tenant_id: str, *, client: Optional[crm_feed.FeedCl
     # An empty list where there was data is far more likely a wrong company code
     # or a CRM misconfiguration than a real "everything is gone": refuse it, so
     # hubs never see all stock vanish. (Starting from nothing, empty is fine.)
-    had_items = db.query(HcItem.id).filter(HcItem.tenant_id == tenant_id).first() is not None
+    # An incremental run listing no products is normal (nothing changed).
     had_locations = db.query(HcLocation.id).filter(HcLocation.tenant_id == tenant_id).first() is not None
-    if (had_items and not codes) or (had_locations and not locations):
+    if (full and existing and not listed) or (had_locations and not locations):
         return _record_failure(
             db, tenant_id, "The CRM listed no products or no locations; nothing was changed.", started=started
         )
@@ -164,8 +304,8 @@ def sync_tenant(db: Session, tenant_id: str, *, client: Optional[crm_feed.FeedCl
     _upsert_catalog(db, HcLocation, tenant_id, locations, extra=lambda row, raw: setattr(row, "sellable", raw.get("sellable") is not False))
     _upsert_catalog(db, HcBrand, tenant_id, brands)
 
-    existing = {r.code: r for r in db.query(HcItem).filter(HcItem.tenant_id == tenant_id).all()}
     seen = set()
+    newest: Optional[datetime] = None
     for raw in products:
         if not isinstance(raw, dict):
             continue
@@ -173,28 +313,41 @@ def sync_tenant(db: Session, tenant_id: str, *, client: Optional[crm_feed.FeedCl
         if not code or code in seen:
             continue
         seen.add(code)
+        stamp = _crm_time(raw.get("updated_at"))
+        if stamp is not None and (newest is None or stamp > newest):
+            newest = stamp
         row = existing.get(code)
         if row is None:
             row = HcItem(tenant_id=tenant_id, code=code)
             db.add(row)
+            existing[code] = row
         row.name = _text(raw.get("name"), 300) or code
         row.brand_code = _text(raw.get("brand_code"), 64)
         row.brand_name = _text(raw.get("brand_name"), 200)
         row.price = _price(raw.get("list_price"))
         row.currency = _text(raw.get("currency"), 8)
+    removed = [code for code in existing if code not in seen] if full else []
+    for code in removed:
+        db.delete(existing.pop(code))
+    for code, row in existing.items():
         row.locations_json, row.incoming_json, row.as_of = _availability(availability.get(code))
         row.updated_at = started
-    removed = [code for code in existing if code not in seen]
-    for code in removed:
-        db.delete(existing[code])
     db.flush()
-    delivery_ids = delivery_service.queue_item_changes(db, tenant_id, list(seen), removed_codes=removed)
+    delivery_ids = delivery_service.queue_item_changes(db, tenant_id, list(existing), removed_codes=removed)
     state = _state(db, tenant_id)
+    candidate = newest - WATERMARK_OVERLAP if newest is not None else None
+    if full:
+        state.watermark = candidate
+        state.last_full_at = started
+        state.feed_fingerprint = fingerprint
+    elif candidate is not None and (state.watermark is None or candidate > state.watermark):
+        state.watermark = candidate  # never moves back (a CRM ignoring updated_since)
     state.last_run_at = started
     state.last_success_at = datetime.now(timezone.utc)
     state.last_error = None
-    state.products = len(seen)
+    state.products = len(existing)
     state.queued = len(delivery_ids)
+    state.running_since = None
     db.commit()
     delivery_service.enqueue(delivery_ids)
     db.refresh(state)
@@ -206,6 +359,7 @@ def _record_failure(db: Session, tenant_id: str, message: str, *, started: Optio
     state = _state(db, tenant_id)
     state.last_run_at = started or datetime.now(timezone.utc)
     state.last_error = message[:500]
+    state.running_since = None
     db.commit()
     db.refresh(state)
     return state
@@ -215,9 +369,16 @@ def get_state(db: Session, tenant_id: str) -> Optional[HcSyncState]:
     return db.get(HcSyncState, tenant_id)
 
 
+def _due(state: Optional[HcSyncState], now: datetime) -> bool:
+    if state is None or state.last_run_at is None:
+        return True
+    return state.last_run_at + timedelta(minutes=interval_minutes(state)) <= now
+
+
 def run_due(db: Session) -> int:
-    """Beat tick: one run per tenant with the module ACTIVE and a feed
-    connection. One tenant's failure never stops the others."""
+    """Beat tick (every minute): one run per tenant with the module ACTIVE, a
+    feed connection and its own interval passed since the last run. A tenant
+    already running is skipped. One tenant's failure never stops the others."""
     from app.models.connection import Connection
 
     tenant_ids = [
@@ -227,13 +388,21 @@ def run_due(db: Session) -> int:
         .all()
     ]
     ran = 0
+    now = datetime.now(timezone.utc)
     for tenant_id in tenant_ids:
         tenant = db.get(Tenant, tenant_id)
         if tenant is None or not tenant.signin_allowed or not ModuleRepository(db).is_active(tenant_id, MODULE_NAME):
             continue
+        state = get_state(db, tenant_id)
+        if not _due(state, now) or is_running(state):
+            continue
         try:
             sync_tenant(db, tenant_id)
             ran += 1
+        except HubError as exc:
+            if exc.code != "sync_running":
+                logger.warning("hub_connector sync skipped for tenant %s: %s", tenant_id, exc.code)
+            db.rollback()
         except Exception:  # noqa: BLE001 - one tenant never stops the rest
             logger.exception("hub_connector sync failed for tenant %s", tenant_id)
             db.rollback()

@@ -365,7 +365,7 @@ def _sync_out(db: Session, tenant_id: str) -> schemas.SyncStateOut:
         configured = True
     state = sync_service.get_state(db, tenant_id)
     if state is None:
-        return schemas.SyncStateOut(configured=configured)
+        return schemas.SyncStateOut(configured=configured, intervalMinutes=sync_service.interval_minutes(None))
     return schemas.SyncStateOut(
         configured=configured,
         lastRunAt=state.last_run_at,
@@ -373,6 +373,9 @@ def _sync_out(db: Session, tenant_id: str) -> schemas.SyncStateOut:
         lastError=state.last_error,
         products=state.products or 0,
         queued=state.queued or 0,
+        lastFullAt=state.last_full_at,
+        running=sync_service.is_running(state),
+        intervalMinutes=sync_service.interval_minutes(state),
     )
 
 
@@ -384,7 +387,18 @@ def sync_state(user: User = Depends(_VIEW), db: Session = Depends(get_db)) -> sc
 @router.post("/sync", response_model=schemas.SyncStateOut)
 def sync_now(user: User = Depends(_MANAGE), db: Session = Depends(get_db)) -> schemas.SyncStateOut:
     try:
-        sync_service.sync_tenant(db, user.tenant_id)
+        sync_service.sync_tenant(db, user.tenant_id, full=True)  # a person's Sync now = full pull
+    except HubError as exc:
+        raise _http(exc)
+    return _sync_out(db, user.tenant_id)
+
+
+@router.put("/sync/settings", response_model=schemas.SyncStateOut)
+def sync_settings(
+    body: schemas.SyncSettingsIn, user: User = Depends(_MANAGE), db: Session = Depends(get_db)
+) -> schemas.SyncStateOut:
+    try:
+        sync_service.set_interval(db, user.tenant_id, body.intervalMinutes)
     except HubError as exc:
         raise _http(exc)
     return _sync_out(db, user.tenant_id)
