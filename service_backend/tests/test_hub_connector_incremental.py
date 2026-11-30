@@ -425,3 +425,18 @@ def test_guide_documents_the_be_base_and_the_nested_row():
     for key in ('"stock"', '"has_incoming"', '"brand"', "next_eta"):
         assert key in guide
     assert '"brand_name"' not in guide
+
+
+def test_watermark_never_moves_back_when_the_crm_ignores_updated_since(client, hc, crm):
+    _ready(client)
+    crm.honour_since = False  # answers with every (older) product
+    db = hc()
+    try:
+        ahead = datetime(2026, 11, 28, 0, 0, tzinfo=timezone.utc)
+        st = _state(db)
+        st.watermark = ahead
+        db.commit()
+        _beat(db)
+        assert _state(db).watermark == ahead
+    finally:
+        db.close()
