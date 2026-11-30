@@ -118,7 +118,7 @@ export function usePartnerKeyList({
             className="font-medium"
           />
         ),
-        size: 180,
+        size: 145,
         enableSorting: true,
       },
       {
@@ -133,7 +133,7 @@ export function usePartnerKeyList({
             className="font-mono text-sm text-muted-foreground"
           />
         ),
-        size: 200,
+        size: 135,
         enableSorting: false,
       },
       {
@@ -144,7 +144,7 @@ export function usePartnerKeyList({
         cell: () => (
           <ClampedText text={clientAppName} lines={1} className="text-sm" />
         ),
-        size: 140,
+        size: 100,
         enableSorting: false,
       },
       {
@@ -153,12 +153,14 @@ export function usePartnerKeyList({
         meta: { headerTitle: 'Status' },
         header: header('Status'),
         cell: ({ row }) => (
-          <StatusBadge
-            status={row.original.status}
-            registry={PARTNER_KEY_STATUS_REGISTRY}
-          />
+          <div className="flex items-start">
+            <StatusBadge
+              status={row.original.status}
+              registry={PARTNER_KEY_STATUS_REGISTRY}
+            />
+          </div>
         ),
-        size: 110,
+        size: 125,
         enableSorting: true,
       },
       {
@@ -182,7 +184,7 @@ export function usePartnerKeyList({
             emptyText="None"
           />
         ),
-        size: 260,
+        size: 225,
         enableSorting: false,
       },
       {
@@ -191,11 +193,15 @@ export function usePartnerKeyList({
         meta: { headerTitle: 'Last used' },
         header: header('Last used'),
         cell: ({ row }) => (
-          <span className="text-sm text-muted-foreground">
-            {row.original.lastUsedAt
-              ? formatDateTime(row.original.lastUsedAt)
-              : 'Never'}
-          </span>
+          <ClampedText
+            text={
+              row.original.lastUsedAt
+                ? formatDateTime(row.original.lastUsedAt)
+                : 'Never'
+            }
+            lines={1}
+            className="text-sm text-muted-foreground"
+          />
         ),
         size: 170,
         enableSorting: true,
@@ -222,7 +228,7 @@ export function usePartnerKeyList({
             </div>
           );
         },
-        size: 60,
+        size: 50,
         enableSorting: false,
         enableHiding: false,
         enableResizing: false,
@@ -232,17 +238,20 @@ export function usePartnerKeyList({
     const fetcher = async (query: ListQuery): Promise<ListResult<PartnerKey>> =>
       applyClientQuery(keys, query, spec);
 
-    return embeddedListConfig<PartnerKey>({
-      viewKey: `omnichannel.partner-keys.${clientAppId}`,
-      columns,
-      getRowId: (k) => k.id,
-      rowHref: () => '#', // no detail page
-      fetcher,
-      actions,
-      searchPlaceholder: 'Search partner keys…',
-      createLabel: 'Create partner key',
-      createPermission: 'partner_keys.manage',
-      onCreate,
-    });
+    return {
+      ...embeddedListConfig<PartnerKey>({
+        viewKey: `omnichannel.partner-keys.${clientAppId}`,
+        columns,
+        getRowId: (k) => k.id,
+        rowHref: () => '#', // no detail page
+        fetcher,
+        actions,
+        searchPlaceholder: 'Search partner keys…',
+        createLabel: 'Create partner key',
+        createPermission: 'partner_keys.manage',
+        onCreate,
+      }),
+      enableStatusViews: false, // keys are revoked, never trashed
+    };
   }, [clientAppId, clientAppName, keys, actions, onCreate, formatDateTime]);
 }

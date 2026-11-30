@@ -192,6 +192,12 @@ describe('partner keys: list', () => {
     expect(old.getByText('Never')).toBeInTheDocument();
   });
 
+  it('offers no Trashed view: partner keys are revoked, never trashed', async () => {
+    render(<PartnerKeysSections apps={APPS} />);
+    await rowFor('Ecohub', 'Production');
+    expect(screen.queryByText('Trashed')).not.toBeInTheDocument();
+  });
+
   it('a revoked key offers no row action', async () => {
     render(<PartnerKeysSections apps={APPS} />);
     const tr = await rowFor('Ecohub', 'Old staging');
