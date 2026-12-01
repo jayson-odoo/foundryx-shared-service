@@ -55,7 +55,7 @@ export function usePlanner3dJobList(scope: Planner3dJobScope): ResourceListConfi
       {
         id: 'created',
         title: 'Created',
-        size: 170,
+        size: 190,
         cell: (r) => muted(date(r.createdAt)),
         text: (r) => date(r.createdAt),
       },
