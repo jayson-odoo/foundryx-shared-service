@@ -68,6 +68,17 @@ def apply_implied_read(keys: List[str]) -> List[str]:
     return list(result)
 
 
+def is_tenant_admin_role(role: Role) -> bool:
+    """The seeded system Admin role of a (non-platform) tenant."""
+    from app.models.tenant import PLATFORM_TENANT_ID
+
+    return (
+        bool(role.is_system)
+        and role.name == SYSTEM_ADMIN_ROLE_NAME
+        and role.tenant_id != PLATFORM_TENANT_ID
+    )
+
+
 class RoleService:
     def __init__(self, db: Session):
         self.db = db
@@ -252,13 +263,7 @@ class RoleService:
 
     @staticmethod
     def _is_tenant_admin_role(role: Role) -> bool:
-        from app.models.tenant import PLATFORM_TENANT_ID
-
-        return (
-            bool(role.is_system)
-            and role.name == SYSTEM_ADMIN_ROLE_NAME
-            and role.tenant_id != PLATFORM_TENANT_ID
-        )
+        return is_tenant_admin_role(role)
 
     def assign_users(
         self,
@@ -269,7 +274,10 @@ class RoleService:
         caller_keys: Optional[Set[str]] = None,
     ) -> None:
         role = self.get(role_id, tenant_id)
-        ensure_within(caller_keys, role_keys([role]))
+        already = {u.id for u, _ in self.repo.get_assigned_users(role_id, tenant_id, None)}
+        if any(uid not in already for uid in user_ids):
+            # Only NEW assignments count (re-posting an existing one never escalates).
+            ensure_within(caller_keys, role_keys([role]))
         self.repo.assign_users(role, user_ids, tenant_id)
 
     def remove_user(self, role_id: str, user_id: str, tenant_id: str = DEFAULT_TENANT_ID) -> None:

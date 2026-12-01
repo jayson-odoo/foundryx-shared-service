@@ -351,3 +351,40 @@ def test_status_set_through_any_orm_path_revokes(client, session_factory):
     db.commit()
     assert not user_session_valid(user, decode_access_token(raw))
     db.close()
+
+
+def test_status_written_outside_the_orm_still_signs_out(client, session_factory):
+    """The status check itself (not only the revocation stamp) refuses a
+    non-ACTIVE user, e.g. after a raw UPDATE that skips the ORM hook."""
+    from sqlalchemy import text
+
+    h = {"Authorization": f"Bearer {_login(client)}"}
+    db = session_factory()
+    db.execute(text("UPDATE users SET status='BLOCKED' WHERE email=:e"), {"e": ACTIVE_EMAIL})
+    db.commit()
+    db.close()
+    assert client.get("/auth/me", headers=h).status_code == 401
+
+
+def test_reposting_existing_assignment_is_not_an_escalation(client, session_factory):
+    _make_user(session_factory, "reassign@example.com", "Passw0rd!", ["roles.read", "roles.update"])
+    h = _hdr(client, "reassign@example.com", "Passw0rd!")
+    admin_id = _role_id(session_factory, "Admin")
+    admin_uid = _user_id(session_factory, ACTIVE_EMAIL)
+    # The demo user already holds Admin: re-posting is a no-op, not an escalation.
+    assert client.post(f"/roles/{admin_id}/users", json={"userIds": [admin_uid]}, headers=h).status_code == 204
+
+
+def test_workflow_cannot_rename_system_admin_role(session_factory):
+    from app.workflow_engine.actions.entity_actions import ActionError, entity_update
+
+    db = session_factory()
+    admin_id = db.query(Role).filter(Role.tenant_id == DEFAULT_TENANT_ID, Role.name == "Admin").first().id
+    with pytest.raises(ActionError):
+        entity_update(
+            db,
+            DEFAULT_TENANT_ID,
+            {"entityType": "role", "recordId": admin_id, "assignments": [{"field": "name", "value": "Owner"}]},
+            {},
+        )
+    db.close()
