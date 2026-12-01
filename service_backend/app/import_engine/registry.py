@@ -29,6 +29,12 @@ OptionsProvider = Optional[
 
 # A resolver maps a cell (name/email/reference) → a system id, tenant-scoped.
 # find-only (default; unresolvable = cell error) or find_or_create (D18).
+# Reserved key the engine adds to the ctx it hands the importer hooks
+# (validate_prepared / create_rows / update_rows / after_commit): the id of the
+# user who uploaded the job. Never client-settable - job context keys are
+# filtered to ``ImporterDef.context_keys``.
+ACTOR_CTX_KEY = "__actor_user_id__"
+
 RESOLVE_FIND = "find"
 RESOLVE_FIND_OR_CREATE = "find_or_create"
 
@@ -99,7 +105,8 @@ class ImporterDef:
     # constraint (e.g. GA capacity ``sold + held + import_qty <= capacity``) blocks
     # the commit, never oversells. Returns a list of error dicts
     # ``{"row": int|None, "column": str, "message": str}`` (row None = aggregate).
-    # Each row dict also carries ``__op__`` ("create"|"update") so a hook can
+    # Each row dict also carries ``__id__`` (the matched record id on an update
+    # row, else None) and ``__op__`` ("create"|"update") so a hook can
     # apply create-only rules (e.g. a uniqueness check that must not flag a
     # round-tripped export→edit→re-import row against its OWN existing value).
     validate_prepared: Optional[
@@ -122,6 +129,11 @@ class ImporterDef:
     # ``StatusEntity.workflow_entity_type``. None = use ``entity_type`` as-is
     # (every pre-existing importer's behaviour, unchanged).
     workflow_entity_type: Optional[str] = None
+    # Runs AFTER the import's one commit (never inside it), with the update
+    # rows' field diff ``{record_id: {attr: {"from", "to"}}}`` - for follow-up
+    # work that commits on its own (e.g. notification mail). Failure-isolated:
+    # an error here is logged and never undoes the committed import.
+    after_commit: Optional[Callable[[Session, str, Dict[str, dict], dict], None]] = None
 
     def column(self, key: str) -> Optional[ImportColumn]:
         for c in self.columns:

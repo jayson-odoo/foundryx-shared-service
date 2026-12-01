@@ -138,8 +138,9 @@ def test_import_email_taken_by_another_user_is_a_row_error(client, session_facto
     a = _make_user(session_factory, "a-user@example.com", ["users.read"])
     b = _make_user(session_factory, "b-user@example.com", ["users.read"])
     h = _hdr(client, ACTIVE_EMAIL, ACTIVE_PASSWORD)
-    job_id, job = _run(client, h, f"ID,Email,Name\n{a},b-user@example.com,A\n{b},b-user@example.com,B renamed\n")
-    # Row 3 keeps its own email (no change) - only row 2 is refused.
+    job_id, job = _run(client, h, f"ID,Email,Name\n{a},b-user@example.com,A\n{b},,B renamed\n")
+    # Row 2 takes another user's email (would crash the whole commit on the
+    # DB unique index) - refused; row 3 still imports.
     assert job["validRows"] == 1 and job["invalidRows"] == 1
     assert _row_errors(job, 2)[0]["column"] == "email"
     _commit(client, h, job_id)

@@ -21,6 +21,7 @@ from app.db_errors import stored_error_text
 from app.import_engine import readers
 from app.import_engine.coerce import coerce, to_utc
 from app.import_engine.registry import (
+    ACTOR_CTX_KEY,
     ImportColumn,
     ImporterDef,
     RESOLVE_FIND_OR_CREATE,
@@ -455,8 +456,8 @@ class ImportService:
                 importer.validate_prepared(
                     self.db,
                     job.tenant_id,
-                    [{"row": p.index, "__op__": p.op, **p.data} for p in prepared],
-                    job.context_json or {},
+                    [{"row": p.index, "__op__": p.op, "__id__": p.record_id, **p.data} for p in prepared],
+                    self._hook_ctx(job),
                 )
                 or []
             )
@@ -469,6 +470,11 @@ class ImportService:
                     prepared = [p for p in prepared if p.index not in bad_rows]
 
         return prepared, errors, warnings
+
+    @staticmethod
+    def _hook_ctx(job: ImportJob) -> dict:
+        """The job context plus the uploader's id (``ACTOR_CTX_KEY``)."""
+        return {**(job.context_json or {}), ACTOR_CTX_KEY: job.actor_user_id}
 
     def _resolve_op(self, mode: str, raw_id: Optional[str], existing: set):
         if mode == MODE_CREATE_ONLY:
@@ -568,14 +574,14 @@ class ImportService:
                     }
             if creates and importer.create_rows:
                 created_ids = importer.create_rows(
-                    db, job.tenant_id, [p.data for p in creates], job.context_json or {}
+                    db, job.tenant_id, [p.data for p in creates], self._hook_ctx(job)
                 )
             if updates and importer.update_rows:
                 updated_ids = importer.update_rows(
                     db,
                     job.tenant_id,
                     [{**p.data, "id": p.record_id} for p in updates],
-                    job.context_json or {},
+                    self._hook_ctx(job),
                 )
                 for p in updates:
                     ov = old_vals.get(p.record_id, {})
@@ -599,6 +605,12 @@ class ImportService:
             job.finished_at = datetime.now(timezone.utc)
             db.commit()  # ONE transaction over the whole valid set
 
+            if importer.after_commit and update_changes:
+                try:
+                    importer.after_commit(db, job.tenant_id, update_changes, self._hook_ctx(job))
+                except Exception as exc:  # noqa: BLE001 - never undo a committed import
+                    logger.warning("import after-commit hook failed", exc_info=exc)
+                    db.rollback()
             if job.trigger_automations:
                 self._emit_events(db, job, importer, created_ids, updated_ids, update_changes)
         except Exception as exc:  # noqa: BLE001 - D7: roll back EVERYTHING

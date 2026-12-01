@@ -8,13 +8,14 @@ drift-guard test asserts the subset relationship.
 import re
 import uuid
 from datetime import datetime, timezone
-from typing import Dict, List
+from typing import Dict, List, Optional, Set, Tuple
 
 from sqlalchemy.orm import Session
 
 from decimal import Decimal, InvalidOperation
 
 from app.import_engine.registry import (
+    ACTOR_CTX_KEY,
     ImportColumn,
     ImporterDef,
     register_importer,
@@ -81,22 +82,123 @@ def _create_users(db: Session, tenant_id: str, rows: List[dict], ctx: dict) -> L
     return ids
 
 
+def _actor(db: Session, tenant_id: str, ctx: dict):
+    actor_id = ctx.get(ACTOR_CTX_KEY)
+    if not actor_id:
+        return None
+    return db.query(User).filter(User.tenant_id == tenant_id, User.id == actor_id).first()
+
+
+def _users_by_id(db: Session, tenant_id: str, ids: List[str]) -> Dict[str, User]:
+    """Batched, tenant-scoped (trashed included - same scope as existing_ids)."""
+    if not ids:
+        return {}
+    return {
+        u.id: u
+        for u in db.query(User).filter(User.tenant_id == tenant_id, User.id.in_(ids)).all()
+    }
+
+
+def _user_update_error(
+    service, user: User, row: dict, tenant_id: str, actor, caller_keys: Set[str]
+) -> Optional[Tuple[str, str]]:
+    """The user form's rules (``UserService.update``) for one import row.
+    Returns ``(column, message)`` for the first rule the row breaks, else None."""
+    from app.services.grant_ceiling import GRANT_EXCEEDS_CALLER_DETAIL, GrantExceedsCaller
+    from app.services.user_service import (
+        ASSIGNABLE_STATUSES,
+        EmailExists,
+        SelfEmailChange,
+        status_locked,
+    )
+
+    # Same gate as PATCH /users/{id} (the import itself only needs users.create).
+    if "users.update" not in caller_keys:
+        return "id", "You don't have permission to edit users."
+    try:
+        service.guard_email_change(
+            user,
+            row.get("email"),
+            tenant_id,
+            actor_id=actor.id if actor else None,
+            caller_keys=caller_keys,
+        )
+    except SelfEmailChange:
+        return "email", "Change your own email from My Account."
+    except GrantExceedsCaller:
+        return "email", GRANT_EXCEEDS_CALLER_DETAIL
+    except EmailExists:
+        return "email", "a record with this value already exists"
+    status = row.get("status")
+    if status is not None and status != user.status:
+        if status_locked(user):
+            return "status", "An invited user becomes active when they set their password."
+        if status not in ASSIGNABLE_STATUSES:
+            return "status", "Invited is set by the system when a user is invited."
+    return None
+
+
+def _validate_user_rows(db: Session, tenant_id: str, rows: List[dict], ctx: dict) -> List[dict]:
+    """Update rows go through the user form's rules - in Test AND again at
+    commit (``_prepare`` runs this hook both times). A refused row is a row
+    error; every other row still imports."""
+    from app.dependencies import effective_permission_keys
+    from app.services.user_service import UserService
+
+    updates = [r for r in rows if r.get("__op__") == "update"]
+    if not updates:
+        return []
+    actor = _actor(db, tenant_id, ctx)
+    caller_keys = effective_permission_keys(actor) if actor else set()
+    users = _users_by_id(db, tenant_id, [r["__id__"] for r in updates if r.get("__id__")])
+    service = UserService(db)
+    errors = []
+    for r in updates:
+        user = users.get(r.get("__id__"))
+        if user is None:
+            errors.append({"row": r["row"], "column": "id", "message": "no record with this id"})
+            continue
+        err = _user_update_error(service, user, r, tenant_id, actor, caller_keys)
+        if err:
+            errors.append({"row": r["row"], "column": err[0], "message": err[1]})
+    return errors
+
+
 def _update_users(db: Session, tenant_id: str, rows: List[dict], ctx: dict) -> List[str]:
-    """Partial update - only present columns written, absent untouched (D5)."""
+    """Partial update - only present columns written, absent untouched (D5).
+    Writes through the ORM with the user form's helpers so every model hook
+    applies (status → session revocation, email → Verified cleared). Rows were
+    re-checked by ``_validate_user_rows`` in this same commit pass."""
+    from app.services.user_service import apply_email_change, status_locked
+
+    users = _users_by_id(db, tenant_id, [r["id"] for r in rows])
     ids = []
     for r in rows:
-        patch = {k: v for k, v in r.items() if k != "id" and v is not None}
-        if patch.get("status") in (UserStatus.BLOCKED.value, UserStatus.INACTIVE.value):
-            # Same revocation as the User.status hook (bulk UPDATE bypasses it).
-            patch["tokens_valid_after"] = datetime.now(timezone.utc)
-        if not patch:
-            ids.append(r["id"])
+        user = users.get(r["id"])
+        if user is None:
             continue
-        db.query(User).filter(
-            User.tenant_id == tenant_id, User.id == r["id"]
-        ).update(patch, synchronize_session=False)
+        if r.get("name") is not None:
+            user.name = r["name"]
+        email = r.get("email")
+        if email is not None and email.strip().lower() != (user.email or "").lower():
+            apply_email_change(user, email.strip().lower())
+        status = r.get("status")
+        if status is not None and status != user.status and not status_locked(user):
+            user.status = status  # BLOCKED / INACTIVE stamps tokens_valid_after
         ids.append(r["id"])
+    db.flush()
     return ids
+
+
+def _after_user_import(db: Session, tenant_id: str, changes: Dict[str, dict], ctx: dict) -> None:
+    """An email changed by import notifies BOTH addresses, like the user form."""
+    from app.services.user_service import UserService
+
+    service = UserService(db)
+    for diff in changes.values():
+        email = diff.get("email")
+        if email and email.get("from") and email.get("to"):
+            service.notify_email_change(tenant_id, email["from"], email["to"])
 
 
 # ── product importer (core catalog) ──────────────────────────────────────────
@@ -253,6 +355,8 @@ def register_core_importers() -> None:
             create_rows=_create_users,
             update_rows=_update_users,
             existing_ids=_user_existing_ids,
+            validate_prepared=_validate_user_rows,
+            after_commit=_after_user_import,
             module="core",
             write_permission="users.create",
         )
