@@ -200,16 +200,17 @@ def test_gpu_setting_gives_gpu_model_jobs(client, staff, p3):
     assert submit_model(client, staff).json()["engine"] == "gpu"  # the p3 fixture sets GPU
 
 
-def test_an_old_pull_worker_never_claims_a_claude_job(client, staff, claude_tenant):
+def test_a_pull_worker_never_claims_a_claude_job(client, staff, claude_tenant, p3):
     job_id = submit_model(client, staff).json()["id"]
     assert claim(client, ["model"]).status_code == 204  # no engine sent = gpu worker
     res = client.post("/planner3d/worker/claim", json={"kinds": ["model"], "engine": "claude"}, headers=worker_headers())
-    assert res.status_code == 200 and res.json()["jobId"] == job_id
+    assert res.status_code == 409 and err_code(res) == "engine_in_shared_service"  # no cap bypass over HTTP
+    assert _job(p3, job_id).status == "queued"
 
 
-def test_render_jobs_are_claimed_by_any_engine(client, staff, claude_tenant):
+def test_render_jobs_still_go_to_the_gpu_worker(client, staff, claude_tenant):
     job_id = submit_render(client, staff).json()["id"]
-    res = client.post("/planner3d/worker/claim", json={"kinds": ["render"], "engine": "claude"}, headers=worker_headers())
+    res = client.post("/planner3d/worker/claim", json={"kinds": ["render"]}, headers=worker_headers())
     assert res.status_code == 200 and res.json()["jobId"] == job_id
 
 
@@ -628,3 +629,110 @@ def test_grant_sweep_gives_existing_admins_the_settings_key(client, p3):
         assert db.query(Permission).filter(Permission.key == SETTINGS_KEY).count() == 1
     finally:
         db.close()
+
+
+# ── review round 1 ──────────────────────────────────────────────────────────
+
+def test_a_requeued_job_keeps_its_earlier_spend(client, staff, claude_tenant, fakes, p3):
+    from app.models import DEFAULT_TENANT_ID
+    from modules.planner3d.models import P3Job
+
+    _settings(p3, DEFAULT_TENANT_ID, job_cap_usd=USD_PER_CALL * 1.5)
+    job_id = submit_model(client, staff).json()["id"]
+    db = p3()
+    db.get(P3Job, job_id).cost_usd = USD_PER_CALL  # attempt 1 already spent this before its lease was lost
+    db.get(P3Job, job_id).usage_json = {"calls": 1}
+    db.commit()
+    db.close()
+    fakes.client = FakeClient([reply(box("v1")), reply(box("v2"))])
+    _run_next(p3)
+    job = _job(p3, job_id)
+    assert job.error_code == "job_cap" and len(fakes.client.calls) == 1  # cap counts attempt 1
+    assert job.cost_usd == pytest.approx(2 * USD_PER_CALL)
+    assert job.usage_json["calls"] == 2
+
+
+def test_the_soft_time_limit_fails_the_job_cleanly(client, staff, claude_tenant, fakes, p3):
+    class SoftTimeLimitExceeded(Exception):
+        pass
+
+    class Slow(FakeClient):
+        def _stream(self, **kwargs):
+            self.calls.append(kwargs)
+            raise SoftTimeLimitExceeded()
+
+    fakes.client = Slow([])
+    job_id = submit_model(client, staff).json()["id"]
+    _run_next(p3)
+    out = client.get(f"/planner3d/jobs/{job_id}", headers=staff).json()
+    assert out["status"] == "failed"
+    assert out["error"] == {"code": "timeout", "message": "The model took too long to build. Try again."}
+    assert len(fakes.client.calls) == 1
+
+
+def test_each_process_has_its_own_worker_name():
+    import os
+
+    from modules.planner3d.services.claude_worker import WORKER_NAME
+
+    assert WORKER_NAME.startswith("ss-claude:") and WORKER_NAME.endswith(f":{os.getpid()}")
+
+
+def test_runner_sweep_is_off_outside_the_runner_image(monkeypatch):
+    from planner3d_runner import server
+
+    monkeypatch.delenv(server.SWEEP_FLAG, raising=False)
+    assert server.sweep() == 0
+
+
+def test_runner_sweep_kills_a_detached_leftover(monkeypatch, tmp_path):
+    """A process a script detached with setsid (own session, not in the job's process
+    group) is killed by uid before the next job, and stale work dirs are removed."""
+    import os
+    import subprocess
+
+    from planner3d_runner import server
+
+    if not sys.platform.startswith("linux"):
+        pytest.skip("Linux runner")
+    child = subprocess.Popen(["sleep", "60"], start_new_session=True)
+    (tmp_path / "p3run-old").mkdir()
+    runner_uid = 10002  # the runner image's uid; this test box may run as root
+
+    class Leftover:
+        pid = child.pid
+        info = {"pid": child.pid, "uids": SimpleNamespace(real=runner_uid)}
+
+    monkeypatch.setattr(server, "WORK_ROOT", tmp_path)
+    monkeypatch.setenv(server.SWEEP_FLAG, "1")
+    monkeypatch.setattr(server.os, "getuid", lambda: runner_uid)
+    calls = {"n": 0}
+
+    def process_iter(attrs=None):
+        calls["n"] += 1
+        return iter([Leftover()] if calls["n"] == 1 else [])
+
+    monkeypatch.setattr(server.psutil, "process_iter", process_iter)
+    monkeypatch.setattr(server.psutil, "wait_procs", lambda procs, timeout=None: ([], []))
+    assert server.sweep() == 1
+    assert child.wait(5) == -9
+    assert not (tmp_path / "p3run-old").exists()
+    assert os.getpid()  # the test process itself is untouched
+
+
+def test_an_oversized_glb_is_refused_before_it_is_parsed():
+    import json
+    import struct
+
+    from planner3d_engine.claude_procedural import MAX_FACES, glb_face_estimate
+
+    doc = json.dumps({
+        "accessors": [{"count": (MAX_FACES + 1) * 3}],
+        "meshes": [{"primitives": [{"indices": 0, "attributes": {"POSITION": 0}}]}],
+        "nodes": [{"mesh": 0}],
+    }).encode()
+    doc += b" " * (-len(doc) % 4)
+    glb = struct.pack("<4sII", b"glTF", 2, 20 + len(doc)) + struct.pack("<I4s", len(doc), b"JSON") + doc
+    assert glb_face_estimate(glb) == MAX_FACES + 1
+    with pytest.raises(ValueError):
+        glb_face_estimate(b"not a glb at all, sorry")

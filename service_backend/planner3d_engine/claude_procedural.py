@@ -13,9 +13,10 @@ is never logged, written, put in an exception or passed on to the script runner.
 
 from __future__ import annotations
 
-import json
 import io
+import json
 import os
+import struct
 import time
 from datetime import datetime, timezone
 from pathlib import Path
@@ -101,6 +102,32 @@ def _parts(scene, limit: int = 20) -> list[dict]:
     except Exception:  # noqa: BLE001 - the part list is advisory only
         return parts
     return parts
+
+
+def glb_face_estimate(data: bytes) -> int:
+    """Triangles a GLB declares, read from its JSON chunk only (no geometry decoded), so an
+    oversized model is refused before ``trimesh.load`` touches it. Raises ValueError when the
+    bytes are not a GLB this engine accepts."""
+    if len(data) < 20 or data[:4] != b"glTF":
+        raise ValueError("not a GLB file")
+    version, total = struct.unpack_from("<II", data, 4)
+    chunk_len, chunk_type = struct.unpack_from("<I4s", data, 12)
+    if version != 2 or total > len(data) or chunk_type != b"JSON" or chunk_len > min(len(data) - 20, 16 * 1024 * 1024):
+        raise ValueError("not a GLB 2.0 file")
+    doc = json.loads(data[20:20 + chunk_len].decode("utf-8"))
+    accessors = doc.get("accessors") or []
+    faces = 0
+    for mesh in doc.get("meshes") or []:
+        for prim in mesh.get("primitives") or []:
+            idx = prim.get("indices")
+            ref = idx if isinstance(idx, int) else (prim.get("attributes") or {}).get("POSITION")
+            if not isinstance(ref, int) or not 0 <= ref < len(accessors):
+                raise ValueError("a mesh has no readable vertex data")
+            faces += int(accessors[ref].get("count") or 0) // 3
+    # nodes may instance one mesh many times: count every use
+    uses = sum(1 for n in doc.get("nodes") or [] if isinstance(n.get("mesh"), int))
+    meshes = len(doc.get("meshes") or [])
+    return faces * max(1, uses // max(1, meshes))
 
 
 def _text_of(message: Any) -> str:
@@ -236,6 +263,8 @@ class ClaudeProceduralEngine:
             raise
         except Exception as exc:  # noqa: BLE001 - the SDK error text is never relayed (could echo request details)
             name = type(exc).__name__
+            if name == "SoftTimeLimitExceeded":  # the host's time limit: stop now, never retry
+                raise
             if name in ("AuthenticationError", "PermissionDeniedError"):
                 raise EngineFailure("no_api_key", "the Anthropic API rejected the key") from None
             ver.error = f"API call failed ({name})"
@@ -299,6 +328,11 @@ class ClaudeProceduralEngine:
             self._queue_error(messages, content, ver.error)
             return
         try:
+            declared = glb_face_estimate(data)
+            if declared > MAX_FACES:
+                ver.error = f"the model has too many faces ({declared}, at most {MAX_FACES}); simplify it (fewer segments, coarser grid)"
+                self._queue_error(messages, content, ver.error)
+                return
             scene = trimesh.load(io.BytesIO(data), file_type="glb", force="scene", skip_materials=True)
             mesh = scene.to_geometry() if hasattr(scene, "to_geometry") else scene.dump(concatenate=True)
             faces = int(len(mesh.faces))

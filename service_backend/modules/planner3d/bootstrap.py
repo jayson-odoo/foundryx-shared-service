@@ -59,18 +59,23 @@ def install(engine: Engine, db: Session) -> None:
 
 def grant_admins(db: Session) -> int:
     """Grant sweep, run ONCE (the boot that first adds ``planner3d.settings.manage`` to the
-    catalog): every tenant that already has the module gets the module keys on its Admin
-    role through the App Store's own grant (idempotent). Returns the tenants swept."""
+    catalog): the Admin role of every tenant that already has the module gets THAT key only
+    (a key an Admin had removed on purpose is never handed back). Returns the tenants swept."""
+    from app.models import Role
     from app.models.module import Module, TenantModule
-    from app.services.app_store_service import AppStoreService
+    from app.models.permission import Permission
 
     tenants = [
         t for (t,) in db.query(TenantModule.tenant_id).join(Module, Module.id == TenantModule.module_id)
         .filter(Module.name == MODULE_NAME).all()
     ]
-    store = AppStoreService(db)
+    perm = db.query(Permission).filter(Permission.key == SETTINGS_KEY).first()
+    if perm is None:
+        return 0
     for tenant_id in tenants:
-        store._grant_admin(tenant_id, MODULE_NAME)
+        admin = db.query(Role).filter(Role.tenant_id == tenant_id, Role.name == "Admin").first()
+        if admin is not None and perm not in admin.permissions:
+            admin.permissions.append(perm)
     db.flush()
     return len(tenants)
 

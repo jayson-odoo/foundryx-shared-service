@@ -63,11 +63,12 @@ def month_start(now: Optional[datetime] = None) -> datetime:
 
 
 def monthly_spent(db: Session, tenant_id: str, now: Optional[datetime] = None, exclude_job_id: Optional[str] = None) -> float:
-    """US$ of this calendar month (UTC) on Claude jobs, counted by the month the job was created."""
+    """US$ of this calendar month (UTC) on Claude jobs, counted by the month the job started
+    running (a job queued on the 31st and run on the 1st spends in the new month)."""
     q = db.query(func.coalesce(func.sum(P3Job.cost_usd), 0.0)).filter(
         P3Job.tenant_id == tenant_id,
         P3Job.engine == ENGINE_CLAUDE,
-        P3Job.created_at >= month_start(now),
+        func.coalesce(P3Job.started_at, P3Job.created_at) >= month_start(now),
     )
     if exclude_job_id:
         q = q.filter(P3Job.id != exclude_job_id)

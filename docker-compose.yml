@@ -301,6 +301,9 @@ services:
     container_name: foundryx_ss_worker_planner3d
     environment: *backend-env
     command: ["celery", "-A", "app.workflow_engine.worker", "worker", "-Q", "planner3d", "-c", "1", "--loglevel", "info"]
+    # It parses + renders the GLB a script made: a bound keeps a hostile model from
+    # starving the host (an OOM only fails / requeues that one job).
+    mem_limit: 3g
     healthcheck:
       disable: true
     networks:
@@ -321,6 +324,9 @@ services:
       dockerfile: planner3d_runner/Dockerfile
     container_name: foundryx_ss_planner3d_runner
     restart: unless-stopped
+    # tini as PID 1 reaps orphans (zombies must not eat pids_limit); the server
+    # also kills every leftover process of its uid before and after each job.
+    init: true
     read_only: true
     tmpfs:
       - /tmp:size=512m,uid=10002,gid=10002,mode=0700

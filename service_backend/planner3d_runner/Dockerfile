@@ -9,7 +9,7 @@ RUN useradd -r -u 10002 -s /usr/sbin/nologin runner
 WORKDIR /runner
 COPY planner3d_engine /runner/planner3d_engine
 COPY planner3d_runner /runner/planner3d_runner
-ENV PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1 PYTHONPATH=/runner PLANNER3D_RUNNER_CONTAINER=1
+ENV PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1 PYTHONPATH=/runner PLANNER3D_RUNNER_CONTAINER=1 PLANNER3D_RUNNER_SWEEP=1
 USER runner
 EXPOSE 8012
 HEALTHCHECK --interval=30s --timeout=5s --retries=3 \

@@ -62,6 +62,7 @@ class Limits:
     cpu_s: int = 240
     wall_s: int = 300
     mem_mb: int = 3072
+    address_space_mb: int = 3584  # Linux runner only (RLIMIT_AS); the container mem_limit is 4 GB
     file_mb: int = 200
     output_mb: int = 50  # cap on the model.glb the parent reads back
     dir_mb: int = 300  # cap on the total size of the work dir
@@ -251,8 +252,9 @@ CONTAINER_BOOTSTRAP = (
 def _child_limits(limits: Limits, address_space: bool = False):
     def apply() -> None:
         mb = 1024 * 1024
-        if address_space:  # Linux runner: a hard memory ceiling on top of the RSS poll
-            resource.setrlimit(resource.RLIMIT_AS, (limits.mem_mb * 2 * mb, limits.mem_mb * 2 * mb))
+        if address_space:  # Linux runner: a hard ceiling below the container's 4 GB, on top of the RSS poll
+            cap = limits.address_space_mb * mb
+            resource.setrlimit(resource.RLIMIT_AS, (cap, cap))
         resource.setrlimit(resource.RLIMIT_CPU, (limits.cpu_s, limits.cpu_s + 5))
         # Residual bound: a file that is deleted while still open keeps its blocks until the process
         # is killed, so the most such data is NOFILE x FSIZE. The group is killed on every exit path.

@@ -19,6 +19,8 @@ the month total (all Claude jobs created this calendar month UTC) against the mo
 from __future__ import annotations
 
 import logging
+import os
+import socket
 import tempfile
 import threading
 import time
@@ -39,7 +41,9 @@ from .errors import P3Error
 
 logger = logging.getLogger(__name__)
 
-WORKER_NAME = "ss-claude"
+# One name per process: lease checks compare worker_name, so two worker_planner3d
+# processes (blue/green overlap) must never pass each other's heartbeat / finish.
+WORKER_NAME = f"ss-claude:{socket.gethostname()[:40]}:{os.getpid()}"
 HEARTBEAT_S = 60.0
 
 # Plain-words failure messages (behaviour card). The engine's own text is kept for
@@ -49,6 +53,7 @@ MESSAGES = {
     "no_api_key": "The Anthropic key was refused. Check the Anthropic connection.",
     "runner_unavailable": "The 3D script runner is not reachable. Try again later.",
     "worker_failed": "The Claude engine stopped unexpectedly. Try again.",
+    "timeout": "The model took too long to build. Try again.",
 }
 
 
@@ -70,11 +75,15 @@ class JobLedger:
     (own short session, committed at once so the month total sees in-flight spend);
     ``total_usd`` is this job's spend so far."""
 
-    def __init__(self, session_factory: Callable[[], Session], job_id: str):
+    def __init__(self, session_factory: Callable[[], Session], job_id: str, cost_usd: Optional[float] = None, usage: Optional[dict] = None):
+        """Seeded from the job row: a requeued job keeps the spend of its earlier attempt
+        (month total and per-job cap both count it)."""
         self._sf = session_factory
         self.job_id = job_id
-        self.usd = 0.0
+        self.usd = float(cost_usd or 0.0)
         self.usage = {"calls": 0, "inputTokens": 0, "outputTokens": 0, "cacheReadTokens": 0, "cacheCreationTokens": 0, "model": None}
+        if isinstance(usage, dict):
+            self.usage.update({k: v for k, v in usage.items() if k in self.usage})
 
     def total_usd(self) -> float:
         return self.usd
@@ -192,7 +201,7 @@ def _run(db: Session, sf: Callable[[], Session], job_id: str, got: schemas.Claim
         _fail(db, job_id, "no_api_key", MESSAGES["no_connection"])
         return
 
-    ledger = JobLedger(sf, job_id)
+    ledger = JobLedger(sf, job_id, job.cost_usd, job.usage_json)
     heartbeat = _Heartbeat(sf, job_id).start()
 
     def checkpoint() -> None:
@@ -225,6 +234,9 @@ def _run(db: Session, sf: Callable[[], Session], job_id: str, got: schemas.Claim
             params["_jobId"] = job_id
             out = work / "out"
             out.mkdir()
+            # end the read transaction: nothing may hold locks on p3_job / settings /
+            # connections for the 10-50 minutes the engine runs
+            db.commit()
             try:
                 produced = engine.run(KIND_MODEL, inputs, params, out)
             except EngineFailure as exc:
@@ -248,6 +260,14 @@ def _run(db: Session, sf: Callable[[], Session], job_id: str, got: schemas.Claim
         if exc.status_code in (404, 409):
             return
         _fail(db, job_id, exc.code, exc.message)
+    except Exception as exc:
+        if type(exc).__name__ != "SoftTimeLimitExceeded":
+            raise
+        db.rollback()
+        heartbeat.stop()
+        if not heartbeat.cancelled.is_set():
+            _fail(db, job_id, "timeout", MESSAGES["timeout"])
+        return
     finally:
         heartbeat.stop()
 

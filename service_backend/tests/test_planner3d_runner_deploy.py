@@ -24,6 +24,7 @@ def test_runner_is_locked_down(compose):
     assert list(runner["networks"]) == ["foundryx_ss_p3runner"]
     assert compose["networks"]["foundryx_ss_p3runner"]["internal"] is True
     assert "ports" not in runner and "volumes" not in runner
+    assert runner["init"] is True
 
 
 def test_only_the_claude_worker_reaches_the_runner(compose):
@@ -34,6 +35,7 @@ def test_only_the_claude_worker_reaches_the_runner(compose):
 def test_claude_worker_runs_one_job_at_a_time_on_its_queue(compose):
     cmd = compose["services"]["worker_planner3d"]["command"]
     assert cmd[cmd.index("-Q") + 1] == "planner3d" and cmd[cmd.index("-c") + 1] == "1"
+    assert compose["services"]["worker_planner3d"]["mem_limit"]
 
 
 def test_deploy_recreates_the_claude_worker_and_runner():
