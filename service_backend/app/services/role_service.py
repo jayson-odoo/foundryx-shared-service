@@ -212,6 +212,10 @@ class RoleService:
             # never an escalation.
             ensure_within(caller_keys, {p.key for p in new_perms} - current)
         if caller_keys is not None and self._is_tenant_admin_role(role):
+            # The name is a code contract too (App Store grants + the Admin
+            # grant sweep find this role by it).
+            if name is not None and name != role.name:
+                raise AdminRoleLocked()
             if new_perms is not None and {p.key for p in new_perms} != {
                 p.key for p in role.permissions
             }:

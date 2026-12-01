@@ -320,7 +320,7 @@ def update_role(
     except AdminRoleLocked:
         raise HTTPException(
             status.HTTP_403_FORBIDDEN,
-            "The Admin role's permissions are managed by the system.",
+            "The Admin role is managed by the system.",
         )
     return _detail(role, service.user_count(role_id, current_user.tenant_id))
 

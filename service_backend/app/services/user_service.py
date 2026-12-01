@@ -233,11 +233,8 @@ class UserService:
         # INVITED is system-managed - a profile save must not change it.
         if status is not None and user.status != UserStatus.INVITED.value and user.status != status:
             changes["status"] = {"from": user.status, "to": status}
+            # BLOCKED / INACTIVE stamps tokens_valid_after (User.status hook).
             user.status = status
-            if status in (UserStatus.BLOCKED.value, UserStatus.INACTIVE.value):
-                # Signed-out for good: a later reactivation must not revive
-                # tokens issued before the block.
-                revoke_user_tokens(user)
         try:
             saved = self.users.save(user)
         except IntegrityError:

@@ -314,3 +314,40 @@ def test_shared_session_check_honours_revocation(client, session_factory):
     revoke_user_tokens(user)
     assert not user_session_valid(user, payload)
     db.close()
+
+
+def test_tenant_admin_cannot_rename_system_admin_role(client, session_factory):
+    h = _hdr(client, ACTIVE_EMAIL, "demo1234")
+    admin_id = _role_id(session_factory, "Admin")
+    assert client.patch(f"/roles/{admin_id}", json={"name": "Owner"}, headers=h).status_code == 403
+    assert client.patch(f"/roles/{admin_id}", json={"name": "Admin"}, headers=h).status_code == 200
+
+
+def test_trash_then_restore_keeps_old_token_dead(client, session_factory):
+    target_email = "trashme@example.com"
+    _make_user(session_factory, target_email, "Passw0rd!", ["users.read"])
+    old = _hdr(client, target_email, "Passw0rd!")
+    admin = {"Authorization": f"Bearer {_login(client)}"}
+    uid = _user_id(session_factory, target_email)
+    assert client.post("/users/trash", json={"ids": [uid]}, headers=admin).status_code == 204
+    assert client.post("/users/restore", json={"ids": [uid]}, headers=admin).status_code == 204
+    assert client.get("/auth/me", headers=old).status_code == 401
+
+
+def test_status_set_through_any_orm_path_revokes(client, session_factory):
+    """A BLOCKED/INACTIVE status written outside the user form (e.g. a workflow
+    entity.update) still stamps the revocation."""
+    from app.security import decode_access_token
+    from app.dependencies import user_session_valid
+
+    target_email = "wfblock@example.com"
+    _make_user(session_factory, target_email, "Passw0rd!", ["users.read"])
+    raw = _hdr(client, target_email, "Passw0rd!")["Authorization"].split()[1]
+    db = session_factory()
+    user = db.query(User).filter(User.email == target_email).first()
+    user.status = UserStatus.BLOCKED.value
+    db.commit()
+    user.status = UserStatus.ACTIVE.value
+    db.commit()
+    assert not user_session_valid(user, decode_access_token(raw))
+    db.close()
