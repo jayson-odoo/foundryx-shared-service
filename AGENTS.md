@@ -23,7 +23,7 @@ python -m pytest -q                            # pytest + httpx; conftest = in-m
 ```
 - **DB = Postgres everywhere** (native, no Docker): `DATABASE_URL=postgresql://foundryx:foundryx@localhost:5432/foundryx_service`. Module schemas (`app_<name>`) need Postgres. Core migrations = `alembic/` (`alembic revision --autogenerate -m ...` then `upgrade head`); module migrations = `modules/<name>/alembic/` (Postgres-only orchestrator `run_module_migrations`).
 - Port 8001 is deliberate (8000 = sorento_crm). Redis native (`REDIS_URL`), Celery with `CELERY_TASK_ALWAYS_EAGER=true` in local `.env` (tasks inline, no worker). Local `.env` MUST carry `FERNET_KEY` (unset = ephemeral key = stored credentials undecryptable after restart).
-- Demo logins: `demo@example.com`/`demo1234` at `localhost:3001` (tenant `default`); operator `platform@example.com`/`platform1234` at `platform.localhost:3001`.
+- Demo logins are **dev opt-in only**: set `SEED_DEMO_USERS=1` in local `.env` (honored only for a non-prod `ENVIRONMENT` such as development/test) to seed `demo@example.com` at `localhost:3001` (tenant `default`) and operator `platform@example.com` at `platform.localhost:3001`. Passwords come from `SEED_DEMO_PASSWORD` / `SEED_PLATFORM_ADMIN_PASSWORD`, else random ones printed once to the console; the repo holds no seed passwords. Prod boots create no users and existing accounts are never modified.
 - Backend python from the repo root = the absolute `service_backend/.venv/bin/python` (`source activate` silently no-ops from the root).
 
 ### Frontend (`service_frontend/`, port 3001)
