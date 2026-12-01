@@ -209,3 +209,64 @@ def test_import_block_revokes_existing_session(client, session_factory):
     db.close()
     # Reactivating never revives a token issued before the block.
     assert client.get("/auth/me", headers=weak_h).status_code == 401
+
+
+# ── who the rules apply to: the person running each step ────────────────────
+
+
+def test_impersonation_follows_patch_actor_rules(client, session_factory):
+    """Same as PATCH /users/{id}: the own-email check uses the REAL user and the
+    permission check the effective one. An admin impersonating T may change
+    T's email (PATCH allows it); the reserved actor key never reaches the API."""
+    target = _make_user(session_factory, "twin@example.com", IMPORT_KEYS)
+    admin_h = _hdr(client, ACTIVE_EMAIL, ACTIVE_PASSWORD)
+    assert client.post("/impersonation/start", headers=admin_h, json={"targetUserId": target}).status_code == 200
+    h = {**admin_h, "X-Impersonate-User-Id": target}
+    job_id, job = _run(client, h, f"ID,Email\n{target},twin2@example.com\n")
+    assert job["validRows"] == 1 and not job["errors"], job["errors"]
+    assert not any(k.startswith("__") for k in (job.get("context") or {}))
+    _commit(client, h, job_id)
+    assert _user(session_factory, target)["email"] == "twin2@example.com"
+
+
+def test_commit_uses_the_committers_rights(client, session_factory):
+    weak = _make_user(session_factory, "weak6@example.com", ["users.read"])
+    _make_user(session_factory, "createonly2@example.com", ["users.read", "users.create"])
+    admin_h = _hdr(client, ACTIVE_EMAIL, ACTIVE_PASSWORD)
+    job_id, job = _run(client, admin_h, f"ID,Name\n{weak},Renamed by admin\n")
+    assert job["validRows"] == 1
+    # Someone without users.update commits the admin's tested job.
+    h = _hdr(client, "createonly2@example.com")
+    _commit(client, h, job_id)
+    assert _user(session_factory, weak)["name"] == "Weak6"
+
+
+def test_import_by_blocked_uploader_changes_nothing(client, session_factory):
+    _make_user(session_factory, "soon-blocked@example.com", IMPORT_KEYS)
+    weak = _make_user(session_factory, "weak7@example.com", ["users.read"])
+    h = _hdr(client, "soon-blocked@example.com")
+    job_id, job = _run(client, h, f"ID,Name\n{weak},Renamed\n")
+    assert job["validRows"] == 1
+    db = session_factory()
+    db.query(User).filter(User.email == "soon-blocked@example.com").update({User.is_trashed: True})
+    db.commit()
+    db.close()
+    from app.import_engine.service import ImportService
+
+    db = session_factory()
+    ImportService(db).run_commit(db, job_id)
+    db.close()
+    assert _user(session_factory, weak)["name"] == "Weak7"
+
+
+def test_reimport_of_mixed_case_email_sends_no_change_notice(client, session_factory):
+    mixed = _make_user(session_factory, "Mixed.Case@example.com", ["users.read"])
+    h = _hdr(client, ACTIVE_EMAIL, ACTIVE_PASSWORD)
+    job_id, job = _run(client, h, f"ID,Email,Name\n{mixed},mixed.case@example.com,Mixed\n")
+    assert job["validRows"] == 1
+    _commit(client, h, job_id)
+    db = session_factory()
+    sent = db.query(EmailOutbox).filter(func.lower(EmailOutbox.to_email) == "mixed.case@example.com").count()
+    db.close()
+    assert sent == 0
+    assert _user(session_factory, mixed)["verified"] is not None

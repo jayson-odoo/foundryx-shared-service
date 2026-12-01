@@ -16,6 +16,7 @@ from decimal import Decimal, InvalidOperation
 
 from app.import_engine.registry import (
     ACTOR_CTX_KEY,
+    REAL_ACTOR_CTX_KEY,
     ImportColumn,
     ImporterDef,
     register_importer,
@@ -83,10 +84,21 @@ def _create_users(db: Session, tenant_id: str, rows: List[dict], ctx: dict) -> L
 
 
 def _actor(db: Session, tenant_id: str, ctx: dict):
+    """The effective user who triggered this phase - only while they can still
+    sign in (a since-blocked or trashed user's rights don't carry the job)."""
     actor_id = ctx.get(ACTOR_CTX_KEY)
     if not actor_id:
         return None
-    return db.query(User).filter(User.tenant_id == tenant_id, User.id == actor_id).first()
+    return (
+        db.query(User)
+        .filter(
+            User.tenant_id == tenant_id,
+            User.id == actor_id,
+            User.status == UserStatus.ACTIVE.value,
+            User.is_trashed.is_(False),
+        )
+        .first()
+    )
 
 
 def _users_by_id(db: Session, tenant_id: str, ids: List[str]) -> Dict[str, User]:
@@ -100,7 +112,7 @@ def _users_by_id(db: Session, tenant_id: str, ids: List[str]) -> Dict[str, User]
 
 
 def _user_update_error(
-    service, user: User, row: dict, tenant_id: str, actor, caller_keys: Set[str]
+    service, user: User, row: dict, tenant_id: str, real_actor_id: Optional[str], caller_keys: Set[str]
 ) -> Optional[Tuple[str, str]]:
     """The user form's rules (``UserService.update``) for one import row.
     Returns ``(column, message)`` for the first rule the row breaks, else None."""
@@ -120,7 +132,9 @@ def _user_update_error(
             user,
             row.get("email"),
             tenant_id,
-            actor_id=actor.id if actor else None,
+            # The REAL user, like PATCH's get_actor_user_id: an impersonating
+            # admin can't change their own email through the target.
+            actor_id=real_actor_id,
             caller_keys=caller_keys,
         )
     except SelfEmailChange:
@@ -150,6 +164,7 @@ def _validate_user_rows(db: Session, tenant_id: str, rows: List[dict], ctx: dict
         return []
     actor = _actor(db, tenant_id, ctx)
     caller_keys = effective_permission_keys(actor) if actor else set()
+    real_actor_id = (ctx.get(REAL_ACTOR_CTX_KEY) or actor.id) if actor else None
     users = _users_by_id(db, tenant_id, [r["__id__"] for r in updates if r.get("__id__")])
     service = UserService(db)
     errors = []
@@ -158,7 +173,7 @@ def _validate_user_rows(db: Session, tenant_id: str, rows: List[dict], ctx: dict
         if user is None:
             errors.append({"row": r["row"], "column": "id", "message": "no record with this id"})
             continue
-        err = _user_update_error(service, user, r, tenant_id, actor, caller_keys)
+        err = _user_update_error(service, user, r, tenant_id, real_actor_id, caller_keys)
         if err:
             errors.append({"row": r["row"], "column": err[0], "message": err[1]})
     return errors
@@ -197,7 +212,12 @@ def _after_user_import(db: Session, tenant_id: str, changes: Dict[str, dict], ct
     service = UserService(db)
     for diff in changes.values():
         email = diff.get("email")
-        if email and email.get("from") and email.get("to"):
+        if (
+            email
+            and email.get("from")
+            and email.get("to")
+            and str(email["from"]).lower() != str(email["to"]).lower()
+        ):
             service.notify_email_change(tenant_id, email["from"], email["to"])
 
 

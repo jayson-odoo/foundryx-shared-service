@@ -29,11 +29,17 @@ OptionsProvider = Optional[
 
 # A resolver maps a cell (name/email/reference) → a system id, tenant-scoped.
 # find-only (default; unresolvable = cell error) or find_or_create (D18).
-# Reserved key the engine adds to the ctx it hands the importer hooks
-# (validate_prepared / create_rows / update_rows / after_commit): the id of the
-# user who uploaded the job. Never client-settable - job context keys are
+# Reserved keys the engine adds to the ctx it hands the importer hooks
+# (validate_prepared / create_rows / update_rows / after_commit): the user who
+# triggered THIS phase (upload, Test or Import) - the effective user (whose
+# permissions apply) and the real user (differs while impersonating, like
+# ``get_actor_user_id``). Never client-settable - job context keys are
 # filtered to ``ImporterDef.context_keys``.
 ACTOR_CTX_KEY = "__actor_user_id__"
+REAL_ACTOR_CTX_KEY = "__real_actor_user_id__"
+# Where the phase actor is kept on ``import_jobs.context_json`` between the
+# request and the (possibly queued) worker run. Stripped from API output.
+PHASE_ACTOR_KEY = "__phase_actor__"
 
 RESOLVE_FIND = "find"
 RESOLVE_FIND_OR_CREATE = "find_or_create"

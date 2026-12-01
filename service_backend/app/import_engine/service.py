@@ -22,6 +22,8 @@ from app.import_engine import readers
 from app.import_engine.coerce import coerce, to_utc
 from app.import_engine.registry import (
     ACTOR_CTX_KEY,
+    PHASE_ACTOR_KEY,
+    REAL_ACTOR_CTX_KEY,
     ImportColumn,
     ImporterDef,
     RESOLVE_FIND_OR_CREATE,
@@ -106,6 +108,7 @@ class ImportService:
         context: Optional[dict],
         content: bytes,
         ext_hint: str,
+        real_actor_user_id: Optional[str] = None,
     ) -> ImportJob:
         importer = self._require_importer(entity_type)
         if mode not in IMPORT_MODES:
@@ -128,6 +131,7 @@ class ImportService:
             context_json=ctx or None,
             status=STATUS_PENDING,
         )
+        self._record_actor(job, actor_user_id, real_actor_user_id)
         self.repo.add(job)  # need the id for the quarantine key
         store = storage_for_tenant(self.db, tenant_id)
         ext = _EXT.get(fmt, ext_hint or "dat")
@@ -147,8 +151,11 @@ class ImportService:
         sheet_name: Optional[str],
         *,
         context: Optional[dict] = None,
+        actor_user_id: Optional[str] = None,
+        real_actor_user_id: Optional[str] = None,
     ) -> ImportJob:
         job = self._require_job(tenant_id, job_id)
+        self._record_actor(job, actor_user_id, real_actor_user_id)
         job.mapping_json = mapping or {}
         job.sheet_name = sheet_name
         if context:
@@ -175,6 +182,8 @@ class ImportService:
         abort_on_invalid: Optional[bool] = None,
         trigger_automations: Optional[bool] = None,
         context: Optional[dict] = None,
+        actor_user_id: Optional[str] = None,
+        real_actor_user_id: Optional[str] = None,
     ) -> ImportJob:
         job = self._require_job(tenant_id, job_id)
         if job.status != STATUS_VALIDATED:
@@ -187,6 +196,7 @@ class ImportService:
             job.trigger_automations = trigger_automations
         if context:
             self._merge_context(job, context)
+        self._record_actor(job, actor_user_id, real_actor_user_id)
         self.db.commit()
         self._enqueue("commit", job.id)
         return job
@@ -472,9 +482,26 @@ class ImportService:
         return prepared, errors, warnings
 
     @staticmethod
+    def _record_actor(
+        job: ImportJob, actor_user_id: Optional[str], real_actor_user_id: Optional[str]
+    ) -> None:
+        """Remember who triggered this phase (upload / Test / Import): the rules
+        an importer applies use THAT person's rights, never the uploader's."""
+        if not actor_user_id:
+            return
+        job.context_json = {
+            **(job.context_json or {}),
+            PHASE_ACTOR_KEY: {"user": actor_user_id, "real": real_actor_user_id or actor_user_id},
+        }
+
+    @staticmethod
     def _hook_ctx(job: ImportJob) -> dict:
-        """The job context plus the uploader's id (``ACTOR_CTX_KEY``)."""
-        return {**(job.context_json or {}), ACTOR_CTX_KEY: job.actor_user_id}
+        """The job context plus the phase actor (``ACTOR_CTX_KEY`` /
+        ``REAL_ACTOR_CTX_KEY``); falls back to the uploader for older jobs."""
+        ctx = dict(job.context_json or {})
+        phase = ctx.pop(PHASE_ACTOR_KEY, None) or {}
+        user = phase.get("user") or job.actor_user_id
+        return {**ctx, ACTOR_CTX_KEY: user, REAL_ACTOR_CTX_KEY: phase.get("real") or user}
 
     def _resolve_op(self, mode: str, raw_id: Optional[str], existing: set):
         if mode == MODE_CREATE_ONLY:
