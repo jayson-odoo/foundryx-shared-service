@@ -145,6 +145,16 @@ class HcSyncState(HubConnectorBase):
     last_error = Column(String(500), nullable=True)
     products = Column(Integer, nullable=False, default=0)
     queued = Column(Integer, nullable=False, default=0)
+    # Incremental pull (lane HUB-SYNC-INCREMENTAL): the CRM's own max
+    # ``updated_at`` seen, minus an overlap; NULL = next run is a full pull.
+    watermark = Column(UTCDateTime(), nullable=True)
+    last_full_at = Column(UTCDateTime(), nullable=True)
+    # sha256 of address + company + key: a changed feed forces a full pull.
+    feed_fingerprint = Column(String(64), nullable=True)
+    # Run claim taken BEFORE the pull (Sync now + beat never overlap).
+    running_since = Column(UTCDateTime(), nullable=True)
+    # Owner 30 Nov: "just make it configurable"; NULL = the 10 minute default.
+    interval_minutes = Column(Integer, nullable=True)
 
 
 class HcSentView(HubConnectorBase):

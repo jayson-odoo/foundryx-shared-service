@@ -76,11 +76,15 @@ export function makeRunTaskAction(source: ScheduledTaskSource): ResourceAction<S
 }
 
 /** A module's scheduled tasks (gear > Scheduled tasks): a handful, loaded whole and paged client-side. */
-export function useScheduledTasksListConfig(source: ScheduledTaskSource): ResourceListConfig<ScheduledTask> {
+export function useScheduledTasksListConfig(
+  source: ScheduledTaskSource,
+  /** Module-specific row actions after Run now (memoize them: they are a memo dependency). */
+  extraActions?: ResourceAction<ScheduledTask>[],
+): ResourceListConfig<ScheduledTask> {
   const { formatDmyDateTime } = useDatetime();
 
   return useMemo<ResourceListConfig<ScheduledTask>>(() => {
-    const actions = [makeRunTaskAction(source)];
+    const actions = [makeRunTaskAction(source), ...(extraActions ?? [])];
     const col = (
       id: string,
       title: string,
@@ -151,5 +155,5 @@ export function useScheduledTasksListConfig(source: ScheduledTaskSource): Resour
         actions,
       }),
     };
-  }, [formatDmyDateTime, source]);
+  }, [formatDmyDateTime, source, extraActions]);
 }

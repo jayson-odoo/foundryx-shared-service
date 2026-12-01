@@ -10,8 +10,14 @@ Rules (owner rulings 26 Nov ~21:27, frozen with the CRM feed contract #2801):
   nothing until the admin picks);
 - price: only when the HUB's Show price switch is on (default OFF).
 
-Hub-facing row: ``{code, name, brand_name, in_stock, incoming}`` (+
-``list_price`` / ``currency`` behind the switch).
+Hub-facing row, v1 nested blocks (owner 30 Nov: reshape before EcoHub
+builds; extra fields additive and off by default, breaking changes = /v2)::
+
+    {code, name, brand, stock: {in_stock}, incoming: {has_incoming},
+     price: {list_price, currency}}   # price only behind the hub switch
+
+``stock.qty``, ``incoming.next_eta`` and ``incoming.qty`` are reserved in the
+contract and stay ABSENT until a per-customer toggle exists (crew card Q1 (a)).
 
 Pure: no DB, no I/O, so preview, the hub read API, the webhook and the tests
 share it exactly.
@@ -97,13 +103,12 @@ def view_for(item: ItemFacts, policy: Policy) -> Optional[Dict[str, Any]]:
     view: Dict[str, Any] = {
         "code": item.code,
         "name": item.name,
-        "brand_name": item.brand_name or item.brand_code,
-        "in_stock": in_stock(item, policy),
-        "incoming": incoming(item, policy),
+        "brand": item.brand_name or item.brand_code,
+        "stock": {"in_stock": in_stock(item, policy)},
+        "incoming": {"has_incoming": incoming(item, policy)},
     }
     if policy.expose_price and item.price is not None:
-        view["list_price"] = money(item.price)
-        view["currency"] = item.currency
+        view["price"] = {"list_price": money(item.price), "currency": item.currency}
     return view
 
 

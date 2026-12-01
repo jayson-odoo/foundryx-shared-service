@@ -114,9 +114,10 @@ celery_app.conf.beat_schedule = {
     # Hub Connector availability webhooks (AC-18) - re-drives PENDING rows
     # whose retry time passed (a lost self-reschedule). Module-absence safe.
     "hub-connector-deliveries-due": {"task": "hub_connector.deliveries_due", "schedule": 60.0},
-    # Hub Connector CRM stock feed pull (AC-17) - one run per tenant with the
-    # module on and a feed connection. Module-absence safe.
-    "hub-connector-sync-due": {"task": "hub_connector.sync_due", "schedule": 600.0},
+    # Hub Connector CRM stock feed pull (AC-17) - ticks every minute; each
+    # tenant runs only when its own interval (DB, default 10 min) has passed.
+    # Module-absence safe.
+    "hub-connector-sync-due": {"task": "hub_connector.sync_due", "schedule": 60.0},
     # Planner 3D (lane PLANNER-3D-S1, contract 5.4 + 3.2) - re-drives PENDING
     # event deliveries whose retry time passed and removes uploads no job used
     # once they expired. Module-absence safe.
