@@ -27,9 +27,9 @@ encrypted settings. The Mac/GPU pull worker stays as an optional engine.
   `GPU worker`. Each new model job is stamped with the setting's engine at
   submit (staff form and gateway). Render / convert jobs stay `gpu` (Claude only
   makes models).
-- The pull worker (Mac) only claims jobs whose engine it runs. An old worker that
-  sends no engine list claims only `gpu` jobs, so a Mac can never take a Claude
-  job by accident any more.
+- The pull worker (Mac) only claims `gpu` model jobs (plus render / convert). An old
+  worker sends no engine = `gpu`; a worker that asks for `claude` jobs gets 409
+  `engine_in_shared_service` (Claude jobs only run in SS, under the caps).
 - `GET /planner3d/jobs`, the job detail, the gateway job and the webhook event
   all show the job's real engine: `claude` or `gpu`.
 
@@ -59,9 +59,10 @@ stops the run at the next step (no further Claude calls are paid for).
 - **Per-job cap** (default US$2.00; today a model costs about US$0.40). The loop
   checks before every Claude call; a run that already has 2 good candidates
   stops and succeeds, otherwise it fails.
-- **Monthly cap** (default US$50.00, calendar month UTC). Checked when a job is
-  claimed and before every Claude call. Over cap = the job is not started (or
-  stops) and fails cleanly.
+- **Monthly cap** (default US$50.00, calendar month UTC, counted by the month a job
+  started running). Checked when a job is claimed and before every Claude call.
+  Over cap = the job is not started (or stops) and fails cleanly. A requeued job
+  keeps the spend of its earlier attempt.
 - Usage stored per job: input/output/cache tokens, US$ cost, model, versions
   tried. Shown as the job's cost (feeds the Jobs page cost column, ss#372).
 - The monthly total is the sum of the stored per-job cost (no file ledger).
@@ -83,6 +84,7 @@ stops the run at the next step (no further Claude calls are paid for).
 | `job_cap` | This job reached its spend cap of US$2.00. |
 | `runner_unavailable` | The 3D script runner is not reachable. Try again later. |
 | `generation_failed` | Only N of M versions produced a model. |
+| `timeout` | The model took too long to build. Try again. |
 
 All failures keep the job retryable by resubmitting; nothing is charged after
 the failure point.
@@ -93,6 +95,11 @@ Backend pytest: engine stamping, claim filtering by engine, beat tick claims and
 finishes, candidates_ready queued, per-job cap, monthly cap at claim + mid-run,
 no key, runner down, cancel mid-run, cost stored, old Mac worker never claims
 a Claude job. One real x1 run on a dev copy with the eval key, ledgered.
+
+## Rulings
+Q1 runner container, Q2 per-tenant engine setting (default Claude), Q3 per-tenant key
+(tenant Anthropic connection) + caps, Q4 the existing eval key for now (editable in
+Settings > Integrations, never env), Q5 US$2 / US$50 calendar month UTC.
 
 ## Questions (crew-ask, one per comment)
 1. Script sandbox on Linux: separate runner container (recommended) vs rlimits
