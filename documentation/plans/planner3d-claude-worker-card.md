@@ -23,8 +23,10 @@ encrypted settings. The Mac/GPU pull worker stays as an optional engine.
 ## Behaviour
 
 ### Which engine a job gets
-- New setting **Model engine** (Planner 3D settings): `Claude` (default) or
-  `GPU worker`. Each new model job is stamped with the setting's engine at
+- New setting **Model engine** (Planner 3D settings): `Claude` or `GPU worker`.
+  New tenants default to Claude; tenants that already have 3D Planner at deploy
+  get `GPU worker` (owner 1 Dec: never sacrifice function) until an admin switches
+  them after setting the Anthropic connection. Each new model job is stamped with the setting's engine at
   submit (staff form and gateway). Render / convert jobs stay `gpu` (Claude only
   makes models).
 - The pull worker (Mac) only claims `gpu` model jobs (plus render / convert). An old

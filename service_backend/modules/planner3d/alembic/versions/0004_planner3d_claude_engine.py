@@ -1,7 +1,8 @@
 """planner3d Claude engine in Shared Service (SS-PLANNER3D-CLAUDE-WORKER): p3_settings
 (model engine, Anthropic connection, spend caps), p3_job_run (Scheduled tasks list),
 p3_job.usage_json, and the engine label
-backfill (NULL -> gpu; Mac claude runs -> claude). Additive + idempotent.
+backfill (NULL -> gpu; Mac claude runs -> claude), and a GPU-worker settings row for every
+tenant that already has the module (owner 1 Dec). Additive + idempotent.
 
 ``cost_usd`` is also added by 0003 (SS-PLANNER3D-JOBS-LIST, #372); repeated here with
 IF NOT EXISTS so either deploy order is safe. Chained on 0002 while #372 is not on main;
@@ -29,6 +30,7 @@ def upgrade() -> None:
     from modules.planner3d import models  # noqa: F401
     from modules.planner3d.db import PLANNER3D_SCHEMA, Planner3dBase
     from modules.planner3d.services.job_service import backfill_engine_labels
+    from modules.planner3d.services.settings_service import keep_existing_tenants_on_gpu
 
     bind = op.get_bind()
     s = PLANNER3D_SCHEMA
@@ -43,6 +45,9 @@ def upgrade() -> None:
     session = Session(bind=bind, join_transaction_mode="create_savepoint")
     try:
         backfill_engine_labels(session)
+        # tenants that already have 3D Planner stay on the GPU worker until an admin
+        # switches them to Claude (owner 1 Dec); new tenants default to Claude
+        keep_existing_tenants_on_gpu(session)
         session.commit()
     finally:
         session.close()

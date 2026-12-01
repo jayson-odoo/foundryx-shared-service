@@ -137,3 +137,25 @@ def update(db: Session, tenant_id: str, user_id: Optional[str], body: schemas.Se
     row.updated_by = user_id
     db.commit()
     return present(db, tenant_id)
+
+
+def keep_existing_tenants_on_gpu(db: Session) -> int:
+    """Migration backfill (owner 1 Dec, never sacrifice function): every tenant that already
+    has 3D Planner gets a settings row with Model engine = GPU worker, so nothing it submits
+    after the deploy fails for want of an Anthropic connection. Tenants that install the
+    module later have no row and get the Claude default. An existing row is never touched.
+    Does not commit. Returns the rows written."""
+    from app.models.module import Module, TenantModule
+
+    tenants = [
+        t for (t,) in db.query(TenantModule.tenant_id).join(Module, Module.id == TenantModule.module_id)
+        .filter(Module.name == "planner3d").all()
+    ]
+    have = {t for (t,) in db.query(P3Settings.tenant_id).filter(P3Settings.tenant_id.in_(tenants)).all()} if tenants else set()
+    written = 0
+    for tenant_id in tenants:
+        if tenant_id not in have:
+            db.add(P3Settings(tenant_id=tenant_id, model_engine=ENGINE_GPU))
+            written += 1
+    db.flush()
+    return written

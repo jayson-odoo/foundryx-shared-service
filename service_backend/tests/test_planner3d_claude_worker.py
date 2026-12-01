@@ -816,3 +816,45 @@ def test_run_now_runs_the_task_and_needs_the_settings_permission(client, staff, 
     assert {t["key"]: t for t in res.json()["data"]}["claude-models"]["lastRunAt"]
     assert _job(p3, job_id).status == "succeeded"
     assert client.post("/planner3d/scheduled-tasks/nope/run", headers=staff).status_code == 404
+
+
+def test_existing_tenants_stay_on_gpu_after_the_migration(client, staff, p3):
+    """Owner 1 Dec: tenants that already have 3D Planner keep the GPU worker; nothing fails."""
+    from app.models import DEFAULT_TENANT_ID
+    from modules.planner3d.models import P3Settings
+    from modules.planner3d.services.settings_service import keep_existing_tenants_on_gpu
+
+    db = p3()
+    try:
+        db.query(P3Settings).delete()  # as before the migration: no settings rows at all
+        db.commit()
+        assert keep_existing_tenants_on_gpu(db) == 2  # default tenant + tenant B have the module
+        db.commit()
+        assert {r.tenant_id: r.model_engine for r in db.query(P3Settings).all()} == {
+            DEFAULT_TENANT_ID: "gpu", TENANT_B: "gpu"}
+        # an admin who already chose Claude is never overwritten; a re-run writes nothing
+        db.get(P3Settings, DEFAULT_TENANT_ID).model_engine = "claude"
+        db.commit()
+        assert keep_existing_tenants_on_gpu(db) == 0
+        db.commit()
+        assert db.get(P3Settings, DEFAULT_TENANT_ID).model_engine == "claude"
+    finally:
+        db.close()
+    assert submit_model(client, staff_b_headers(client)).json()["engine"] == "gpu"
+
+
+def staff_b_headers(client):
+    from tests.planner3d_helpers import B_EMAIL, PW
+
+    return login(client, B_EMAIL, PW, slug="planner-b")
+
+
+def test_a_tenant_without_a_settings_row_defaults_to_claude(client, staff, p3):
+    from app.models import DEFAULT_TENANT_ID
+    from modules.planner3d.models import P3Settings
+
+    db = p3()
+    db.query(P3Settings).filter(P3Settings.tenant_id == DEFAULT_TENANT_ID).delete()
+    db.commit()
+    db.close()
+    assert submit_model(client, staff).json()["engine"] == "claude"
