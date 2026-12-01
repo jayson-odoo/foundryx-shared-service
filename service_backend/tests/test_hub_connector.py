@@ -81,11 +81,12 @@ def test_hub_row_shape_brand_filter_and_price_switch():
     assert availability.view_for(_facts(brand_code="BR-B"), _policy()) is None
     assert availability.view_for(_facts(brand_code=None), _policy()) is None
     assert availability.view_for(_facts(), _policy()) == {
-        "code": "SR-1", "name": "Item one", "brand_name": "Brand A", "in_stock": False, "incoming": False,
+        "code": "SR-1", "name": "Item one", "brand": "Brand A", "stock": {"in_stock": False},
+        "incoming": {"has_incoming": False},
     }
     shown = availability.view_for(_facts(), _policy(price=True))
-    assert shown["list_price"] == "12.50" and shown["currency"] == "MYR"
-    assert "list_price" not in availability.view_for(_facts(price=None), _policy(price=True))
+    assert shown["price"] == {"list_price": "12.50", "currency": "MYR"}
+    assert "price" not in availability.view_for(_facts(price=None), _policy(price=True))
 
 
 # ── fake CRM feed + stub hub ────────────────────────────────────────────────
@@ -428,13 +429,13 @@ def test_end_to_end_two_customers_different_views(client, hc, crm, stub_hub):
     [mv] = stub_hub.by_customer("C-M")
     assert mv["full"] is True and mv["customer"] == {"code": "C-M", "name": "Customer M"}
     assert mv["items"] == [
-        {"code": "SR-1001", "name": "Basin mixer", "brand_name": "Brand A", "in_stock": False, "incoming": True}
+        {"code": "SR-1001", "name": "Basin mixer", "brand": "Brand A", "stock": {"in_stock": False}, "incoming": {"has_incoming": True}}
     ]
     [tv] = stub_hub.by_customer("C-T")
     by_code = {i["code"]: i for i in tv["items"]}
-    assert by_code["SR-1001"]["in_stock"] is True and by_code["SR-1001"]["incoming"] is True
-    assert by_code["SR-1002"]["in_stock"] is False and by_code["SR-1002"]["incoming"] is True
-    assert all("list_price" not in i for i in mv["items"] + tv["items"])
+    assert by_code["SR-1001"]["stock"]["in_stock"] is True and by_code["SR-1001"]["incoming"]["has_incoming"] is True
+    assert by_code["SR-1002"]["stock"]["in_stock"] is False and by_code["SR-1002"]["incoming"]["has_incoming"] is True
+    assert all("price" not in i for i in mv["items"] + tv["items"])
     assert stub_hub.received[0]["headers"]["X-Hub-Connector-Event"] == "availability.updated"
 
     # A sync that changes nothing sends nothing.
@@ -446,7 +447,7 @@ def test_end_to_end_two_customers_different_views(client, hc, crm, stub_hub):
     crm.availability["SR-1001"]["locations"][0]["available_qty"] = 12
     assert _sync(client, headers)["queued"] == 1
     m2 = stub_hub.by_customer("C-M")[-1]
-    assert m2["full"] is False and m2["items"][0]["in_stock"] is True
+    assert m2["full"] is False and m2["items"][0]["stock"]["in_stock"] is True
     assert len(stub_hub.by_customer("C-T")) == 1
 
     # The product disappears from the feed: hubs are told to drop it.
@@ -458,7 +459,7 @@ def test_end_to_end_two_customers_different_views(client, hc, crm, stub_hub):
     # Show price ON: every customer's full view, with price.
     assert client.patch(f"/hub-connector/hubs/{hub_id}", json={"exposePrice": True}, headers=headers).status_code == 200
     m3 = stub_hub.by_customer("C-M")[-1]
-    assert m3["full"] is True and m3["items"][0]["list_price"] == "120.00"
+    assert m3["full"] is True and m3["items"][0]["price"]["list_price"] == "120.00"
 
     # Policy change: drop brand A for M -> the hub is told to remove SR-1001.
     res = client.patch(f"/hub-connector/hubs/{hub_id}/customers/{m['id']}", json={"brandCodes": []}, headers=headers)
@@ -485,7 +486,7 @@ def test_hub_read_api_serves_one_customer_of_its_own_hub(client, hc, crm, stub_h
 
     page = client.get("/api/v1/hub-connector/products", params={"customer": "C-T"}, headers=key).json()
     assert page["total"] == 2 and [r["code"] for r in page["data"]] == ["SR-1001", "SR-1002"]
-    assert page["data"][0] == {"code": "SR-1001", "name": "Basin mixer", "brand_name": "Brand A", "in_stock": True, "incoming": True}
+    assert page["data"][0] == {"code": "SR-1001", "name": "Basin mixer", "brand": "Brand A", "stock": {"in_stock": True}, "incoming": {"has_incoming": True}}
     one = client.get("/api/v1/hub-connector/products", params={"customer": "C-T", "codes": "SR-1002", "limit": 1}, headers=key).json()
     assert [r["code"] for r in one["data"]] == ["SR-1002"]
     # Another hub's customer and an unknown one look the same.
@@ -564,10 +565,10 @@ def test_price_switch_off_drops_price_again(client, hc, crm, stub_hub):
     headers = _ready(client)
     hub_id = _hub(client, headers, exposePrice=True)["hub"]["id"]
     _add_customer(client, headers, hub_id, "C-T", "Customer T", ["WH-S"], ["BR-A"])
-    assert stub_hub.by_customer("C-T")[-1]["items"][0]["list_price"] == "120.00"
+    assert stub_hub.by_customer("C-T")[-1]["items"][0]["price"]["list_price"] == "120.00"
     client.patch(f"/hub-connector/hubs/{hub_id}", json={"exposePrice": False}, headers=headers)
     last = stub_hub.by_customer("C-T")[-1]
-    assert last["full"] is True and "list_price" not in last["items"][0]
+    assert last["full"] is True and "price" not in last["items"][0]
 
 
 def test_failed_delivery_retries_then_fails_recovers_and_can_be_sent_again(client, hc, crm, stub_hub):
@@ -596,7 +597,7 @@ def test_failed_delivery_retries_then_fails_recovers_and_can_be_sent_again(clien
     finally:
         db.close()
     last = stub_hub.by_customer("C-T")[-1]
-    assert last["full"] is True and last["items"][0]["in_stock"] is False
+    assert last["full"] is True and last["items"][0]["stock"]["in_stock"] is False
     res = client.post(f"/hub-connector/deliveries/{dead_id}/redeliver", headers=headers)
     assert res.status_code == 200 and res.json()["queued"] == 1
     again = stub_hub.by_customer("C-T")[-1]
@@ -626,7 +627,7 @@ def test_a_newer_delivery_waits_for_an_older_retry(client, hc, crm, stub_hub):
     finally:
         db.close()
     sent = stub_hub.by_customer("C-T")
-    assert [d["items"][0]["in_stock"] for d in sent] == [True, False, True]
+    assert [d["items"][0]["stock"]["in_stock"] for d in sent] == [True, False, True]
     assert [d["sequence"] for d in sent] == sorted(d["sequence"] for d in sent)
 
 
@@ -855,7 +856,7 @@ def test_assistant_can_read_a_customer_view_and_run_a_sync(client, hc, crm, stub
         assert "Price: MYR 120.00" in out["summary"] and "·" not in out["summary"]
         # Eval prompt 2: "is SR-1002 in stock for Customer T?"
         one = view.executor(db, DEFAULT_TENANT_ID, {"hubCode": "ecohub", "customerCode": "C-T", "productCodes": "SR-1002"}, {})
-        assert [r["code"] for r in one["rows"]] == ["SR-1002"] and one["rows"][0]["in_stock"] is False
+        assert [r["code"] for r in one["rows"]] == ["SR-1002"] and one["rows"][0]["stock"]["in_stock"] is False
         with pytest.raises(workflow_nodes.ActionError, match="Couldn't find that customer"):
             view.executor(db, DEFAULT_TENANT_ID, {"hubCode": "ecohub", "customerCode": "NOPE"}, {})
         synced = get_action("hub_connector.sync_now").executor(db, DEFAULT_TENANT_ID, {}, {})
@@ -867,7 +868,7 @@ def test_assistant_can_read_a_customer_view_and_run_a_sync(client, hc, crm, stub
 def test_summary_caps_with_a_more_line():
     from modules.hub_connector.workflow_nodes import summary
 
-    rows = [{"code": f"SR-{i}", "name": f"P{i}", "brand_name": "B", "in_stock": True, "incoming": False} for i in range(12)]
+    rows = [{"code": f"SR-{i}", "name": f"P{i}", "brand": "B", "stock": {"in_stock": True}, "incoming": {"has_incoming": False}} for i in range(12)]
     text = summary(rows, 12, limit=10)
     assert text.endswith('Reply "more" to see the next 2.') and "SR-10" not in text
     assert summary([], 0) == "No products to show for this customer."

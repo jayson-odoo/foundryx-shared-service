@@ -1,8 +1,9 @@
 """Hub-facing read API ``/api/v1/hub-connector`` (a hub's own key).
 
 ``GET /products?customer=<code>&codes=&limit=&offset=`` returns exactly what
-that customer may see: ``{code, name, brand_name, in_stock, incoming}`` (+
-``list_price`` / ``currency`` only while the hub shows price). Errors use
+that customer may see, v1 nested row: ``{code, name, brand, stock: {in_stock},
+incoming: {has_incoming}}`` (+ ``price: {list_price, currency}`` only while the
+hub shows price). Additive only; a breaking change is a new path (/v2). Errors use
 core's ``{"error": {"code", "message"}}`` envelope. Contract of record:
 ``documentation/hub-connector/integration-guide.md``.
 """
