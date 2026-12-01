@@ -17,8 +17,8 @@ from jose import JWTError
 
 from app.config import settings
 from app.database import SessionLocal
-from app.dependencies import effective_permission_keys
-from app.models.user import User, UserStatus
+from app.dependencies import effective_permission_keys, user_session_valid
+from app.models.user import User
 from app.security import decode_access_token
 from ..models import Workspace, WorkspaceMember
 from ..services.realtime import channel_for
@@ -99,8 +99,7 @@ def _authorize(token: str, workspace_id: str):
             return agent_id, scope_contact_id
         user = db.query(User).filter(User.id == payload.get("sub")).first()
         if (
-            user is None
-            or user.status != UserStatus.ACTIVE.value
+            not user_session_valid(user, payload)
             or user.tenant is None
             or not user.tenant.signin_allowed
         ):

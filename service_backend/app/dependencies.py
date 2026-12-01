@@ -36,6 +36,21 @@ _TENANT_INACTIVE_EXC = HTTPException(
 )
 
 
+def user_session_valid(user: Optional[User], payload: dict) -> bool:
+    """The ONE per-request liveness check for a staff user token.
+
+    Shared by every path that turns a staff JWT into a user (``_resolve_user``,
+    the omnichannel media route, the omnichannel WS staff branch) so they can
+    never drift: only an ACTIVE user's token authenticates (a user later set
+    BLOCKED / INACTIVE is signed out on their next request).
+    """
+    if user is None:
+        return False
+    if user.status != UserStatus.ACTIVE.value:
+        return False
+    return True
+
+
 def _resolve_user(token: str, db: Session) -> User:
     """Decode the JWT and load the real user (tenant-scoped). No impersonation.
 
@@ -67,7 +82,7 @@ def _resolve_user(token: str, db: Session) -> User:
 
     tenant_id: str = payload.get("tenant_id") or DEFAULT_TENANT_ID
     user = UserRepository(db).get_by_id(user_id, tenant_id)
-    if user is None:
+    if not user_session_valid(user, payload):
         raise _CREDENTIALS_EXC
 
     # user.tenant (and its status) ride the user query via lazy="joined" - the

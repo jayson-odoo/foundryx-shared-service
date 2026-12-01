@@ -24,7 +24,7 @@ from jose import JWTError
 from sqlalchemy.orm import Session
 
 from app.database import get_db
-from app.dependencies import effective_permission_keys
+from app.dependencies import effective_permission_keys, user_session_valid
 from app.models.tenant import DEFAULT_TENANT_ID
 from app.repositories.module_repository import ModuleRepository
 from app.repositories.user_repository import UserRepository
@@ -75,7 +75,7 @@ def _resolve_principal(
         raise HTTPException(status_code=401, detail="Invalid credentials.")
     tenant_id = payload.get("tenant_id") or DEFAULT_TENANT_ID
     user = UserRepository(db).get_by_id(user_id, tenant_id)
-    if user is None:
+    if not user_session_valid(user, payload):
         raise HTTPException(status_code=401, detail="Invalid credentials.")
     # Permission gate: only a conversations reader may fetch media (the same gate
     # that exposes the mediaUrl on /contacts/{id}/messages). Read fresh, not from
