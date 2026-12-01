@@ -5,7 +5,8 @@
 Steps (Postgres):
   1. connect as admin (POSTGRES_ADMIN_URL) and ensure the app role + database
   2. run `alembic upgrade head`
-  3. seed the default tenant + roles + demo users
+  3. seed the default tenant + roles (demo users only on the non-prod
+     SEED_DEMO_USERS opt-in; first operator = scripts.create_platform_operator)
 
 Operators set POSTGRES_ADMIN_URL + DATABASE_URL in .env and run this once; the
 same command handles a blank server and a later upgrade. For SQLite the

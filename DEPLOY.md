@@ -122,6 +122,7 @@ Two Celery apps share the backend image: `app.workflow_engine.worker` (tasks +
 **beat** schedule) and `modules.omnichannel.worker` (inbound WhatsApp). Exactly
 one `beat` runs. DB migrations + seed run **only** on the API container start
 (`start.sh` → `python -m scripts.bootstrap_db`); workers skip it (command override).
+The seed creates **no users** in production; on a fresh database create the first operator once with `docker compose exec <live backend_blue|backend_green> python -m scripts.create_platform_operator <email>` (prefer the hidden prompt: run `exec -it`; `PLATFORM_OPERATOR_PASSWORD` needs `exec -e` and stays in shell history. Refuses if an operator already exists).
 
 **`worker_jobs` (sprint-5/11 S1, AC-11-80..88) - the worker-starvation fix.**
 2026-09-20/21 incident: `worker_workflow` ran `-Q workflow` with no `-c`
