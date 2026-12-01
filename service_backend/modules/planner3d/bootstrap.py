@@ -44,9 +44,40 @@ def create_schema_and_tables(engine: Engine) -> None:
     Planner3dBase.metadata.create_all(bind=engine)
 
 
+SETTINGS_KEY = "planner3d.settings.manage"
+
+
 def install(engine: Engine, db: Session) -> None:
+    from app.models.permission import Permission
+
     create_schema_and_tables(engine)
+    had_settings_key = db.query(Permission.id).filter(Permission.key == SETTINGS_KEY).first() is not None
     PermissionRepository(db).sync(MODULE_NAME, load_csv(MODULE_CSV))
+    if not had_settings_key:
+        grant_admins(db)
+
+
+def grant_admins(db: Session) -> int:
+    """Grant sweep, run ONCE (the boot that first adds ``planner3d.settings.manage`` to the
+    catalog): the Admin role of every tenant that already has the module gets THAT key only
+    (a key an Admin had removed on purpose is never handed back). Returns the tenants swept."""
+    from app.models import Role
+    from app.models.module import Module, TenantModule
+    from app.models.permission import Permission
+
+    tenants = [
+        t for (t,) in db.query(TenantModule.tenant_id).join(Module, Module.id == TenantModule.module_id)
+        .filter(Module.name == MODULE_NAME).all()
+    ]
+    perm = db.query(Permission).filter(Permission.key == SETTINGS_KEY).first()
+    if perm is None:
+        return 0
+    for tenant_id in tenants:
+        admin = db.query(Role).filter(Role.tenant_id == tenant_id, Role.name == "Admin").first()
+        if admin is not None and perm not in admin.permissions:
+            admin.permissions.append(perm)
+    db.flush()
+    return len(tenants)
 
 
 def install_tenant(db: Session, tenant_id: str) -> None:

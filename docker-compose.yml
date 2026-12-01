@@ -22,6 +22,10 @@ x-backend-env: &backend-env
   FERNET_KEY: ${FERNET_KEY:?set in .env}
   OMNICHANNEL_FERNET_KEY: ${OMNICHANNEL_FERNET_KEY:?set in .env}
   PLANNER3D_WORKER_TOKEN_SHA256: ${PLANNER3D_WORKER_TOKEN_SHA256:-}   # sha256 hex of the planner3d Mac worker token; empty = no worker
+  # Claude 3D engine in Shared Service (SS-PLANNER3D-CLAUDE-WORKER). The key is NOT
+  # here: it is the tenant's Anthropic connection (Settings > Integrations, Fernet).
+  PLANNER3D_RUNNER_URL: ${PLANNER3D_RUNNER_URL:-http://planner3d_runner:8012}
+  PLANNER3D_CLAUDE_ENABLED: ${PLANNER3D_CLAUDE_ENABLED:-true}
   API_HOST: 0.0.0.0
   API_PORT: 8001
   WORKERS: ${BACKEND_WORKERS:-4}
@@ -287,6 +291,53 @@ services:
     networks:
       - foundryx_ss_network
 
+  # ---------------- Planner 3D Claude engine (SS-PLANNER3D-CLAUDE-WORKER) ----
+  # One Claude 3D model job at a time (10-50 min each), on its OWN queue so it
+  # never blocks `jobs` / `workflow`. Holds the usual backend env (it needs the
+  # DB and the Fernet key to read the tenant's Anthropic connection) and is the
+  # ONLY service on the runner network.
+  worker_planner3d:
+    <<: *backend-base
+    container_name: foundryx_ss_worker_planner3d
+    environment: *backend-env
+    command: ["celery", "-A", "app.workflow_engine.worker", "worker", "-Q", "planner3d", "-c", "1", "--loglevel", "info"]
+    # It parses + renders the GLB a script made: a bound keeps a hostile model from
+    # starving the host (an OOM only fails / requeues that one job).
+    mem_limit: 3g
+    healthcheck:
+      disable: true
+    networks:
+      - foundryx_ss_network
+      - foundryx_ss_p3runner
+
+  # Runs the Python a Claude model wrote (planner3d_runner/Dockerfile: only
+  # planner3d_engine + planner3d_runner + numpy/scipy/trimesh/manifold3d).
+  # Hardened by deployment: non-root, read-only rootfs, no capabilities, no
+  # privilege gain, memory/pids caps, ONLY the internal runner network (no
+  # internet, no db/redis) and NO environment: no database URL, no Redis, no
+  # Fernet key, no Anthropic key. Not part of the deploy health gate: if it is
+  # down, Claude jobs fail with "The 3D script runner is not reachable".
+  planner3d_runner:
+    image: ${IMAGE_REPO:-jayson1004/foundryx-shared-service}:planner3d-runner-${IMAGE_TAG:-latest}
+    build:
+      context: ./service_backend
+      dockerfile: planner3d_runner/Dockerfile
+    container_name: foundryx_ss_planner3d_runner
+    restart: unless-stopped
+    # tini as PID 1 reaps orphans (zombies must not eat pids_limit); the server
+    # also kills every leftover process of its uid before and after each job.
+    init: true
+    read_only: true
+    tmpfs:
+      - /tmp:size=512m,uid=10002,gid=10002,mode=0700
+    cap_drop: [ALL]
+    security_opt:
+      - no-new-privileges:true
+    mem_limit: 4g
+    pids_limit: 64
+    networks:
+      - foundryx_ss_p3runner
+
   # ---------------- (Code runner removed - workflow Code action not deployed) --
   worker_omni:
     <<: *backend-base
@@ -405,6 +456,11 @@ volumes:
     driver: local
 
 networks:
+  # Planner 3D runner network: internal (no route out), only worker_planner3d and
+  # planner3d_runner are on it.
+  foundryx_ss_p3runner:
+    driver: bridge
+    internal: true
   foundryx_ss_network:
     driver: bridge
     # PINNED so a `docker compose down` / network recreate yields the SAME

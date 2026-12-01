@@ -720,6 +720,26 @@ To change them: edit the host `.env`, then recreate the backend container (a
 restart does not reload env), and set the matching repository variable so the
 next deploy keeps the value.
 
+## Planner 3D Claude engine (SS-PLANNER3D-CLAUDE-WORKER)
+
+Claude 3D model jobs run inside Shared Service, no Mac needed:
+
+- `worker_planner3d` - Celery `-Q planner3d -c 1`; beat ticks `planner3d.claude_run`
+  every 30 s and it runs one queued `engine=claude` model job at a time.
+- `planner3d_runner` - image `planner3d-runner-<sha>` (`service_backend/planner3d_runner/Dockerfile`),
+  runs the Python script Claude wrote. Non-root, read-only, no capabilities, no environment,
+  only on the internal `foundryx_ss_p3runner` network (no internet, no db/redis). Not part of
+  the deploy health gate: if it is down, Claude jobs fail with "The 3D script runner is not
+  reachable" and nothing else is affected.
+- The Anthropic key is NOT an env var: it is the tenant's Anthropic connection
+  (Settings > Integrations, Fernet-encrypted), picked on Planner 3D > Settings together with
+  the model engine (Claude | GPU worker) and the per-job / monthly US$ caps.
+- After the deploy, tenants that already had 3D Planner stay on the GPU worker (migration
+  0004 writes their setting); an admin switches them to Claude on 3D Planner > Settings once
+  the Anthropic connection is set. New tenants default to Claude.
+- Kill switch without a deploy: set the tenant's Model engine to GPU worker (new jobs wait for
+  the Mac), or `PLANNER3D_CLAUDE_ENABLED=false` (queued Claude jobs wait).
+
 ## Notes / gotchas
 
 - `NEXT_PUBLIC_*` are compile-time - changing the public API origin requires a

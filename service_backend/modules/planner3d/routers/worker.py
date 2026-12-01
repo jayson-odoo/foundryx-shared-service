@@ -46,7 +46,14 @@ def claim(
     worker: str = Depends(require_worker),
     db: Session = Depends(get_db),
 ):
-    got = job_service.claim(db, worker, body.kinds)
+    if body.engine == "claude":
+        # Claude model jobs run inside Shared Service (spend caps + the tenant's own
+        # Anthropic connection); a pull worker can no longer take them.
+        raise HTTPException(
+            status_code=409,
+            detail={"code": "engine_in_shared_service", "message": "Claude jobs run in Shared Service."},
+        )
+    got = job_service.claim(db, worker, body.kinds, body.engine)
     if got is None:
         return Response(status_code=204)
     return got

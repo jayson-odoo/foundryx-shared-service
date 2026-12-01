@@ -5,7 +5,7 @@ import numpy as np
 import trimesh
 from PIL import Image
 
-from planner3d_worker.raster import render_views
+from planner3d_engine.raster import render_views
 
 PNG_MAGIC = b"\x89PNG\r\n\x1a\n"
 
@@ -112,7 +112,7 @@ def test_a_white_part_gets_a_dark_silhouette_edge():
 
 
 def test_glb_materials_reads_factors_from_the_json_chunk_only():
-    from planner3d_worker.raster import glb_materials
+    from planner3d_engine.raster import glb_materials
 
     scene = trimesh.Scene()
     scene.add_geometry(_coloured([255, 0, 0, 255], 0.0), node_name="seat", geom_name="seat")
@@ -127,7 +127,7 @@ def test_glb_materials_reads_factors_from_the_json_chunk_only():
 def test_engine_render_uses_the_glb_colours_when_materials_are_skipped():
     import io as _io
 
-    from planner3d_worker.raster import glb_materials
+    from planner3d_engine.raster import glb_materials
 
     scene = trimesh.Scene()
     scene.add_geometry(_coloured([255, 0, 0, 255], 0.0), node_name="seat", geom_name="seat")
@@ -152,7 +152,7 @@ def test_vertex_colours_win_over_a_material_that_has_no_colour():
 
     import numpy as np
 
-    from planner3d_worker.raster import glb_materials
+    from planner3d_engine.raster import glb_materials
 
     m = trimesh.creation.box(extents=(1.2, 0.75, 0.6))
     m.apply_translation((0, 0.375, 0))
@@ -225,7 +225,7 @@ import pytest as _pytest
     ],
 )
 def test_malformed_material_values_never_raise(material):
-    from planner3d_worker.raster import glb_materials
+    from planner3d_engine.raster import glb_materials
 
     out = glb_materials(_glb_with(material))
     assert isinstance(out, dict)
@@ -233,7 +233,7 @@ def test_malformed_material_values_never_raise(material):
 
 
 def test_a_well_formed_material_is_still_read():
-    from planner3d_worker.raster import glb_materials
+    from planner3d_engine.raster import glb_materials
 
     out = glb_materials(_glb_with({"pbrMetallicRoughness": {"baseColorFactor": [1.0, 0.5, 0.2, 1.0], "metallicFactor": 0.0}}))
     assert out["p"] == ((1.0, 0.5, 0.2), 0.0)

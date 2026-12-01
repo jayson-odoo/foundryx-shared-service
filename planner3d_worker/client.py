@@ -137,7 +137,8 @@ class Worker:
             log.info("not claiming: %s", reason)
             return None
         try:
-            res = self._req("POST", "/claim", json={"kinds": list(self.engine.kinds)})
+            body = {"kinds": list(self.engine.kinds), "engine": getattr(self.engine, "model_engine", "gpu")}
+            res = self._req("POST", "/claim", json=body)
             if res.status_code == 204:
                 return None
             res.raise_for_status()

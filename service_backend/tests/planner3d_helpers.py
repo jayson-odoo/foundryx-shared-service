@@ -286,6 +286,13 @@ def p3(session_factory, monkeypatch, worker_token):
         AppStoreService(db).install(TENANT_B, "planner3d")
         make_user_with(db, DEFAULT_TENANT_ID, VIEW_EMAIL, ["planner3d.jobs.read"], "P3 Viewer")
         make_user_with(db, DEFAULT_TENANT_ID, NONE_EMAIL, [], "P3 Nothing")
+        # This suite is the GPU pull-worker contract: both tenants run model jobs on
+        # the GPU worker (the default engine is claude since SS-PLANNER3D-CLAUDE-WORKER;
+        # tests/test_planner3d_claude_worker.py covers that path).
+        from modules.planner3d.models import ENGINE_GPU, P3Settings
+
+        for tenant in (DEFAULT_TENANT_ID, TENANT_B):
+            db.merge(P3Settings(tenant_id=tenant, model_engine=ENGINE_GPU))
         db.commit()
     finally:
         db.close()

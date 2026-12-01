@@ -1,0 +1,109 @@
+import { describe, expect, it, vi, beforeEach } from 'vitest';
+import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { Planner3dSettingsForm, capError, formatUsd } from './planner3d-settings-form';
+import type { Planner3dSettings } from '@/types/planner3d';
+
+const getSettings = vi.fn();
+const updateSettings = vi.fn();
+vi.mock('@/services/planner3d-service', () => ({
+  planner3dService: {
+    getSettings: (...a: unknown[]) => getSettings(...a),
+    updateSettings: (...a: unknown[]) => updateSettings(...a),
+  },
+}));
+vi.mock('sonner', () => ({ toast: { success: vi.fn(), error: vi.fn() } }));
+vi.mock('next/link', () => ({
+  default: ({ href, children, className }: { href: string; children: React.ReactNode; className?: string }) => (
+    <a href={href} className={className}>
+      {children}
+    </a>
+  ),
+}));
+
+const BASE: Planner3dSettings = {
+  modelEngine: 'claude',
+  anthropicConnectionId: 'c1',
+  anthropicConnectionName: 'Eval key',
+  jobCapUsd: 2,
+  monthlyCapUsd: 50,
+  spentThisMonthUsd: 1.2,
+  connections: [{ id: 'c1', name: 'Eval key' }],
+};
+
+beforeEach(() => {
+  vi.clearAllMocks();
+  getSettings.mockResolvedValue(BASE);
+  updateSettings.mockImplementation(async (b: Record<string, unknown>) => ({ ...BASE, ...b }));
+});
+
+describe('capError', () => {
+  it('accepts money and refuses the rest', () => {
+    expect(capError('2')).toBeNull();
+    expect(capError('50.00')).toBeNull();
+    expect(capError('')).toBe('Enter an amount.');
+    expect(capError('0')).toBe('Enter an amount above 0.');
+    expect(capError('1.234')).toBe('Use at most 2 decimal places.');
+    expect(capError('20000')).toBe('Enter an amount up to 10,000.');
+  });
+  it('formats unknown money as -', () => {
+    expect(formatUsd(1.2)).toBe('US$ 1.20');
+    expect(formatUsd(null)).toBe('-');
+  });
+});
+
+describe('Planner3dSettingsForm', () => {
+  it('shows the saved settings and the month spend', async () => {
+    render(<Planner3dSettingsForm />);
+    expect(await screen.findByDisplayValue('2.00')).toBeTruthy();
+    expect(screen.getByDisplayValue('50.00')).toBeTruthy();
+    expect(screen.getByText('US$ 1.20')).toBeTruthy();
+  });
+
+  it('keeps an emptied number field empty and checks it only on Save', async () => {
+    render(<Planner3dSettingsForm />);
+    const job = (await screen.findByDisplayValue('2.00')) as HTMLInputElement;
+    fireEvent.change(job, { target: { value: '' } });
+    expect(job.value).toBe('');
+    expect(screen.queryByText('Enter an amount.')).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: 'Save settings' }));
+    expect(await screen.findByText('Enter an amount.')).toBeTruthy();
+    expect(updateSettings).not.toHaveBeenCalled();
+  });
+
+  it('saves the caps as numbers', async () => {
+    render(<Planner3dSettingsForm />);
+    const monthly = await screen.findByDisplayValue('50.00');
+    fireEvent.change(monthly, { target: { value: '80' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Save settings' }));
+    await waitFor(() =>
+      expect(updateSettings).toHaveBeenCalledWith({
+        modelEngine: 'claude',
+        anthropicConnectionId: 'c1',
+        jobCapUsd: 2,
+        monthlyCapUsd: 80,
+      }),
+    );
+  });
+
+  it('warns when Claude has no Anthropic connection to pick', async () => {
+    getSettings.mockResolvedValue({ ...BASE, anthropicConnectionId: null, anthropicConnectionName: null, connections: [] });
+    render(<Planner3dSettingsForm />);
+    expect(await screen.findByText('No Anthropic connection yet.', { exact: false })).toBeTruthy();
+    expect(screen.getByRole('link', { name: 'Add one in Integrations' }).getAttribute('href')).toBe('/settings/integrations');
+  });
+
+  it('offers Try again when loading fails', async () => {
+    getSettings.mockRejectedValueOnce(new Error('boom'));
+    render(<Planner3dSettingsForm />);
+    fireEvent.click(await screen.findByRole('button', { name: 'Try again' }));
+    expect(await screen.findByDisplayValue('2.00')).toBeTruthy();
+  });
+});
+
+describe('3D Planner scheduled tasks source', () => {
+  it('lists and runs through the planner3d service with the settings permission', async () => {
+    const { PLANNER3D_TASK_SOURCE } = await import('@/hooks/use-planner3d');
+    expect(PLANNER3D_TASK_SOURCE.managePermission).toBe('planner3d.settings.manage');
+    expect(PLANNER3D_TASK_SOURCE.viewKey).toBe('planner3d.scheduled-tasks');
+  });
+});
