@@ -29,6 +29,25 @@ from app.services.email_service import email_service
 from app.services.filter_translator import FilterError, translate_filter
 from app.services.grant_ceiling import ensure_within, role_keys
 
+def status_locked(user: User) -> bool:
+    """INVITED is system-managed: it ends only when the user sets a password,
+    never through a profile save or an import."""
+    return user.status == UserStatus.INVITED.value
+
+
+# Statuses an admin may set on a user (the user form's own choice list).
+ASSIGNABLE_STATUSES = frozenset(
+    {UserStatus.ACTIVE.value, UserStatus.INACTIVE.value, UserStatus.BLOCKED.value}
+)
+
+
+def apply_email_change(user: User, normalized: str) -> None:
+    """Write an admin email change. The new mailbox never proved
+    deliverability - the Verified badge must not carry over (review fix)."""
+    user.email = normalized
+    user.email_verified_at = None
+
+
 def _invite_ttl() -> timedelta:
     """Read at call time so ops can tune Settings without restarts (plan 10 D2)."""
     return timedelta(minutes=settings.invite_token_ttl_minutes)
@@ -208,30 +227,17 @@ class UserService:
             changes["name"] = {"from": user.name, "to": name}
             user.name = name
         old_email: Optional[str] = None
-        if email is not None and email.strip().lower() != (user.email or "").lower():
-            # Admin instant path (plan sprint-2/04): actor ≠ target only - own
-            # email goes through the dual-confirmation ceremony. FAIL CLOSED:
-            # a caller that can't name the actor doesn't get the instant path
-            # (review fix - an omitted Optional kwarg must not bypass the guard).
-            if actor_id is None or actor_id == user.id:
-                raise SelfEmailChange()
-            # Re-pointing the mailbox of an account with more access than the
-            # caller would hand them its reset link - same subset rule.
-            ensure_within(caller_keys, role_keys(user.roles))
-            normalized = email.strip().lower()
-            # include_trashed: mirror uq_users_tenant_email's full scope.
-            if self.users.exists_by_email(normalized, tenant_id, include_trashed=True):
-                raise EmailExists()
+        normalized = self.guard_email_change(
+            user, email, tenant_id, actor_id=actor_id, caller_keys=caller_keys
+        )
+        if normalized is not None:
             old_email = user.email
             changes["email"] = {"from": old_email, "to": normalized}
-            user.email = normalized
-            # The new mailbox never proved deliverability - the Verified badge
-            # must not carry over from the previous address (review fix).
-            user.email_verified_at = None
+            apply_email_change(user, normalized)
         if new_roles is not None:
             user.roles = new_roles
         # INVITED is system-managed - a profile save must not change it.
-        if status is not None and user.status != UserStatus.INVITED.value and user.status != status:
+        if status is not None and not status_locked(user) and user.status != status:
             changes["status"] = {"from": user.status, "to": status}
             # BLOCKED / INACTIVE stamps tokens_valid_after (User.status hook).
             user.status = status
@@ -242,16 +248,50 @@ class UserService:
             raise EmailExists()
         notify_entity_event(self.db, "user", "updated", saved, tenant_id=tenant_id, actor_id=actor_id, changes=changes or None)
         if old_email is not None:
-            # Instant change → notify BOTH addresses (plan 04 decision 2).
-            for recipient in (old_email, saved.email):
-                email_service.send_email_change_notice(
-                    self.db,
-                    recipient,
-                    tenant_id,
-                    old_email=old_email,
-                    new_email=saved.email,
-                )
+            self.notify_email_change(tenant_id, old_email, saved.email)
         return saved
+
+    def guard_email_change(
+        self,
+        user: User,
+        email: Optional[str],
+        tenant_id: str,
+        *,
+        actor_id: Optional[str],
+        caller_keys: Optional[Set[str]],
+    ) -> Optional[str]:
+        """The ONE rule set for an admin changing another user's email (user
+        form AND bulk import). Returns the normalized new address when
+        ``email`` changes it, ``None`` when it doesn't; raises
+        :class:`SelfEmailChange` / ``GrantExceedsCaller`` / :class:`EmailExists`.
+        Pure check - writes nothing."""
+        if email is None or email.strip().lower() == (user.email or "").lower():
+            return None
+        # Admin instant path (plan sprint-2/04): actor ≠ target only - own
+        # email goes through the dual-confirmation ceremony. FAIL CLOSED:
+        # a caller that can't name the actor doesn't get the instant path
+        # (review fix - an omitted Optional kwarg must not bypass the guard).
+        if actor_id is None or actor_id == user.id:
+            raise SelfEmailChange()
+        # Re-pointing the mailbox of an account with more access than the
+        # caller would hand them its reset link - same subset rule.
+        ensure_within(caller_keys, role_keys(user.roles))
+        normalized = email.strip().lower()
+        # include_trashed: mirror uq_users_tenant_email's full scope.
+        if self.users.exists_by_email(normalized, tenant_id, include_trashed=True):
+            raise EmailExists()
+        return normalized
+
+    def notify_email_change(self, tenant_id: str, old_email: str, new_email: str) -> None:
+        """Instant change → notify BOTH addresses (plan 04 decision 2)."""
+        for recipient in (old_email, new_email):
+            email_service.send_email_change_notice(
+                self.db,
+                recipient,
+                tenant_id,
+                old_email=old_email,
+                new_email=new_email,
+            )
 
     def trash(self, ids: List[str], tenant_id: str = DEFAULT_TENANT_ID) -> None:
         self.users.set_trashed(ids, tenant_id, True)

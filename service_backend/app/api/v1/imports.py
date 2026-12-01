@@ -24,10 +24,11 @@ from sqlalchemy.orm import Session
 from app.database import get_db
 from app.dependencies import (
     effective_permission_keys,
+    get_actor_user_id,
     get_current_user,
     require_permission,
 )
-from app.import_engine.registry import get_importer
+from app.import_engine.registry import PHASE_ACTOR_KEY, get_importer
 from app.models.import_job import IMPORT_MODES, MODE_CREATE_ONLY
 from app.models.user import User
 from app.schemas.base import ApiModel
@@ -65,6 +66,8 @@ def _require_entity_write(entity_type: str, user: User, db: Session) -> None:
 
 def _job_out(job, *, include_errors: bool = True) -> ImportJobOut:
     out = ImportJobOut.model_validate(job)
+    if out.context:
+        out.context = {k: v for k, v in out.context.items() if k != PHASE_ACTOR_KEY} or None
     out.hasErrorFile = bool(job.error_report_key) and not job.files_purged
     if not include_errors:
         out.errors = None
@@ -154,6 +157,7 @@ async def create_import(
     triggerAutomations: bool = Form(False),
     context: Optional[str] = Form(None),
     current_user: User = Depends(get_current_user),
+    real_actor_id: str = Depends(get_actor_user_id),
     db: Session = Depends(get_db),
 ):
     _require_entity_write(entityType, current_user, db)
@@ -172,6 +176,7 @@ async def create_import(
         context=ctx,
         content=content,
         ext_hint=ext_hint,
+        real_actor_user_id=real_actor_id,
     )
     return {"jobId": job.id}
 
@@ -193,12 +198,19 @@ def set_mapping(
     job_id: str,
     body: MappingRequest,
     current_user: User = Depends(get_current_user),
+    real_actor_id: str = Depends(get_actor_user_id),
     db: Session = Depends(get_db),
 ):
     job = ImportService(db).get_job(current_user.tenant_id, job_id)
     _require_entity_write(job.entity_type, current_user, db)
     job = ImportService(db).set_mapping(
-        current_user.tenant_id, job_id, body.mapping, body.sheetName, context=body.context
+        current_user.tenant_id,
+        job_id,
+        body.mapping,
+        body.sheetName,
+        context=body.context,
+        actor_user_id=current_user.id,
+        real_actor_user_id=real_actor_id,
     )
     return _job_out(job)
 
@@ -214,6 +226,7 @@ def commit(
     job_id: str,
     body: Optional[CommitRequest] = None,
     current_user: User = Depends(get_current_user),
+    real_actor_id: str = Depends(get_actor_user_id),
     db: Session = Depends(get_db),
 ):
     job = ImportService(db).get_job(current_user.tenant_id, job_id)
@@ -225,6 +238,8 @@ def commit(
         abort_on_invalid=opts.abortOnInvalid,
         trigger_automations=opts.triggerAutomations,
         context=opts.context,
+        actor_user_id=current_user.id,
+        real_actor_user_id=real_actor_id,
     )
     return _job_out(job)
 
