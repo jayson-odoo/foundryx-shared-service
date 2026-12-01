@@ -372,6 +372,19 @@ jobs:
           cache-from: type=gha,scope=backend
           cache-to: type=gha,mode=max,scope=backend
 
+      - name: Build and push planner3d runner
+        uses: docker/build-push-action@v5
+        with:
+          context: ./service_backend
+          file: ./service_backend/planner3d_runner/Dockerfile
+          platforms: linux/amd64
+          push: true
+          tags: |
+            ${{ env.IMAGE_REPO }}:planner3d-runner-${{ env.RELEASE_TAG }}
+            ${{ env.IMAGE_REPO }}:planner3d-runner-${{ github.sha }}
+          cache-from: type=gha,scope=planner3d-runner
+          cache-to: type=gha,mode=max,scope=planner3d-runner
+
       - name: Build and push frontend
         uses: docker/build-push-action@v5
         with:
