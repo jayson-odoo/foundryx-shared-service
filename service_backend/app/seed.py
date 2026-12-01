@@ -286,6 +286,31 @@ def seed_platform_admin(db: Session) -> None:
     db.flush()
 
 
+class PlatformOperatorExists(Exception):
+    """The platform tenant already has a user - the first-operator bootstrap
+    refuses rather than adding a second account or touching the existing one."""
+
+
+def create_platform_operator(db: Session, *, email: str, password: str, name: str) -> User:
+    """Create a Platform Admin user on the platform tenant (flushes, caller
+    commits). Shared by the dev seed and ``scripts.create_platform_operator``.
+    Refuses (``PlatformOperatorExists``) when the platform tenant has any user."""
+    if db.query(User).filter(User.tenant_id == PLATFORM_TENANT_ID).first():
+        raise PlatformOperatorExists()
+    operator = User(
+        tenant_id=PLATFORM_TENANT_ID,
+        email=email.strip().lower(),
+        password=hash_password(password),
+        name=name,
+        status=UserStatus.ACTIVE.value,
+        email_verified_at=func.now(),
+    )
+    operator.roles = [_platform_admin_role(db)]
+    db.add(operator)
+    db.flush()
+    return operator
+
+
 def seed_platform_operator(db: Session, password: Optional[str] = None) -> None:
     """The dev operator login on the platform tenant. Skips if it exists
     (an existing account is never modified). Callers gate this - ``seed_all``
@@ -300,17 +325,14 @@ def seed_platform_operator(db: Session, password: Optional[str] = None) -> None:
         password = _resolve_seed_password(
             settings.seed_platform_admin_password, PLATFORM_ADMIN_EMAIL
         )
-    operator = User(
-        tenant_id=PLATFORM_TENANT_ID,
-        email=PLATFORM_ADMIN_EMAIL,
-        password=hash_password(password),
-        name=PLATFORM_ADMIN_NAME,
-        status=UserStatus.ACTIVE.value,
-        email_verified_at=func.now(),
-    )
-    operator.roles = [_platform_admin_role(db)]
-    db.add(operator)
-    db.flush()
+    try:
+        create_platform_operator(
+            db, email=PLATFORM_ADMIN_EMAIL, password=password, name=PLATFORM_ADMIN_NAME
+        )
+    except PlatformOperatorExists:
+        # Another operator already exists (e.g. created via the CLI) - the dev
+        # seed never adds a second one.
+        return
 
 
 def seed_users(db: Session, roles_by_name: Dict[str, Role]) -> None:

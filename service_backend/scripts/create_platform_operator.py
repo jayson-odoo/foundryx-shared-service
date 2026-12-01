@@ -1,0 +1,102 @@
+"""Create the FIRST platform operator (Platform Admin) on a fresh deployment.
+
+Boot seeding never creates users in production, so the first operator login is
+made once, explicitly:
+
+    python -m scripts.create_platform_operator <email> [--name NAME]
+
+The password is read from ``PLATFORM_OPERATOR_PASSWORD`` when set, otherwise
+prompted for twice (hidden input). It must meet the server password policy.
+Refuses when the platform tenant already has a user - later operators are
+managed from inside the platform. Run after ``bootstrap_db``.
+"""
+import argparse
+import getpass
+import os
+import sys
+from typing import Callable, List, Optional
+
+from sqlalchemy.orm import Session
+
+from app.models import PLATFORM_TENANT_ID, Tenant
+from app.schemas.password import (
+    PASSWORD_MAX_LENGTH,
+    PASSWORD_MIN_LENGTH,
+    validate_password_strength,
+)
+from app.seed import PlatformOperatorExists, create_platform_operator
+
+PASSWORD_ENV = "PLATFORM_OPERATOR_PASSWORD"
+
+
+def _read_password() -> Optional[str]:
+    from_env = os.environ.get(PASSWORD_ENV)
+    if from_env:
+        return from_env
+    first = getpass.getpass("Operator password: ")
+    second = getpass.getpass("Repeat password: ")
+    if first != second:
+        print("error: passwords do not match", file=sys.stderr)
+        return None
+    return first
+
+
+def _policy_error(password: str) -> Optional[str]:
+    if not PASSWORD_MIN_LENGTH <= len(password) <= PASSWORD_MAX_LENGTH:
+        return (
+            f"Password must be {PASSWORD_MIN_LENGTH}-{PASSWORD_MAX_LENGTH} characters."
+        )
+    try:
+        validate_password_strength(password)
+    except ValueError as exc:
+        return str(exc)
+    return None
+
+
+def main(
+    argv: Optional[List[str]] = None,
+    session_factory: Optional[Callable[[], Session]] = None,
+) -> int:
+    parser = argparse.ArgumentParser(description="Create the first platform operator.")
+    parser.add_argument("email")
+    parser.add_argument("--name", default="Platform Operator")
+    args = parser.parse_args(argv)
+
+    if "@" not in args.email:
+        print("error: email looks invalid", file=sys.stderr)
+        return 2
+
+    if session_factory is None:
+        from app.database import SessionLocal
+
+        session_factory = SessionLocal
+
+    db = session_factory()
+    try:
+        if db.get(Tenant, PLATFORM_TENANT_ID) is None:
+            print("error: platform tenant missing - run bootstrap_db first", file=sys.stderr)
+            return 1
+        password = _read_password()
+        if password is None:
+            return 1
+        problem = _policy_error(password)
+        if problem:
+            print(f"error: {problem}", file=sys.stderr)
+            return 1
+        try:
+            operator = create_platform_operator(
+                db, email=args.email, password=password, name=args.name
+            )
+        except PlatformOperatorExists:
+            db.rollback()
+            print("error: a platform operator already exists - nothing changed", file=sys.stderr)
+            return 1
+        db.commit()
+        print(f"created platform operator {operator.email}")
+        return 0
+    finally:
+        db.close()
+
+
+if __name__ == "__main__":
+    sys.exit(main())
