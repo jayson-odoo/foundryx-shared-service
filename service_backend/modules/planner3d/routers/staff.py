@@ -14,6 +14,7 @@ from app.models.user import User
 from .. import schemas
 from ..services import events_service, job_service, key_service
 from ..services.errors import P3Error
+from . import admin_jobs
 
 router = APIRouter()
 
@@ -21,6 +22,9 @@ _READ = require_permission("planner3d.jobs.read")
 _MANAGE = require_permission("planner3d.jobs.manage")
 _KEYS = require_permission("planner3d.keys.manage")
 _HOOKS = require_permission("planner3d.webhooks.manage")
+
+# SS-PLANNER3D-JOBS-LIST: the admin Jobs list + read-only detail, own tenant only.
+router.include_router(admin_jobs.build(_READ, lambda user: user.tenant_id), prefix="/job-list")
 
 _FILE_HEADERS = {
     "X-Content-Type-Options": "nosniff",

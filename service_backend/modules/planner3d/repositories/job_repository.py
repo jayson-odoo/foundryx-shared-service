@@ -13,6 +13,7 @@ from sqlalchemy.orm import Session
 from ..models import (
     DIRECTION_IN,
     DIRECTION_OUT,
+    KIND_MODEL,
     P3Job,
     P3JobFile,
     STATUS_CANCELLED,
@@ -247,5 +248,27 @@ def in_files(db: Session, tenant_id: str, job_id: str) -> List[P3JobFile]:
             P3JobFile.direction == DIRECTION_IN,
         )
         .order_by(P3JobFile.created_at, P3JobFile.name)
+        .all()
+    )
+
+
+def model_jobs_missing_cost(db: Session) -> List[P3Job]:
+    """Maintenance only (the cost backfill, SS-PLANNER3D-JOBS-LIST): model jobs of
+    EVERY tenant with no stored cost that hold at least one candidate report.
+    Each job's follow-up reads use that job's own ``tenant_id``."""
+    has_report = (
+        db.query(P3JobFile.id)
+        .filter(
+            P3JobFile.job_id == P3Job.id,
+            P3JobFile.tenant_id == P3Job.tenant_id,
+            P3JobFile.direction == DIRECTION_OUT,
+            P3JobFile.name.like("candidate-%.json"),
+        )
+        .exists()
+    )
+    return (
+        db.query(P3Job)
+        .filter(P3Job.kind == KIND_MODEL, P3Job.cost_usd.is_(None), has_report)
+        .order_by(P3Job.created_at)
         .all()
     )

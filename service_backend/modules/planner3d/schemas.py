@@ -207,3 +207,67 @@ class ReceiverCreated(ReceiverItem):
 
 class ReceiverList(BaseModel):
     data: List[ReceiverItem]
+
+
+# ── SS-PLANNER3D-JOBS-LIST: admin Jobs list + read-only detail ─────────────
+# Never carries a key, a storage key, a request hash or an idempotency ref.
+
+
+class AdminJobError(BaseModel):
+    code: str
+    message: str
+
+
+class AdminJobRow(ApiModel):
+    id: str
+    tenantId: Optional[str] = None
+    tenantName: Optional[str] = None
+    kind: str
+    status: str
+    engine: Optional[str] = None
+    productCode: Optional[str] = None
+    submittedBy: Optional[str] = None
+    submittedVia: Optional[Literal["key", "user"]] = None
+    createdAt: datetime
+    startedAt: Optional[datetime] = None
+    finishedAt: Optional[datetime] = None
+    durationSeconds: Optional[float] = None
+    attempts: int = 0
+    costUsd: Optional[float] = None
+    candidates: Optional[int] = None
+    error: Optional[AdminJobError] = None
+
+
+class AdminJobList(BaseModel):
+    data: List[AdminJobRow]
+    total: int
+    page: int
+
+
+class AdminJobAt(BaseModel):
+    job: Optional[AdminJobRow] = None
+    total: int
+
+
+class AdminJobFile(BaseModel):
+    name: str
+    role: str
+    mime: str
+    size: int
+    approved: bool = False
+    costUsd: Optional[float] = None
+
+
+class AdminJobDetail(AdminJobRow):
+    company: Optional[str] = None
+    dimensionsMm: Optional[Dict[str, float]] = None
+    computeSeconds: Optional[float] = None
+    approvedCandidate: Optional[str] = None
+    sourceJobId: Optional[str] = None
+    inputs: List[AdminJobFile] = []
+    outputs: List[AdminJobFile] = []
+
+
+class AdminFileLink(BaseModel):
+    url: str
+    expiresAt: str

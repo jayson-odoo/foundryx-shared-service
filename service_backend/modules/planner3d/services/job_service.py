@@ -10,7 +10,9 @@ from __future__ import annotations
 
 import hashlib
 import io
+import json
 import logging
+import math
 import re
 from typing import Dict, List, Optional, Sequence, Tuple
 
@@ -53,6 +55,7 @@ MAX_SIDE_PX = 4096
 
 EXPORT_NAMES = ("model.glb", "model.gltf", "model.obj", "model.mtl", "model.fbx", "model.stl")
 _CANDIDATE = re.compile(r"^candidate-([1-3])\.(glb|json)$")
+_REPORT = re.compile(r"^candidate-([1-3])\.json$")
 _ROLE = re.compile(r"^[A-Za-z0-9_.-]{1,32}$")
 
 
@@ -497,6 +500,31 @@ def put_output(
     return schemas.OutputAck(name=name, size=len(data), sha256=_sha(data))
 
 
+# ── reported cost (SS-PLANNER3D-JOBS-LIST) ──────────────────────────────────
+
+def report_costs(db: Session, job: P3Job) -> Dict[str, float]:
+    """``{candidate-N.glb: usd}`` from the engine's ``candidate-N.json`` reports.
+    A report that is missing, unreadable or carries no number is left out."""
+    out: Dict[str, float] = {}
+    for row in repo.out_files(db, job.tenant_id, job.id):
+        match = _REPORT.match(row.name)
+        if not match:
+            continue
+        try:
+            data, _ = storage_for_tenant(db, job.tenant_id).fetch(row.storage_key)
+            usd = json.loads(data.decode("utf-8")).get("usd")
+        except Exception:  # noqa: BLE001 - a bad report never breaks the job
+            continue
+        if isinstance(usd, bool) or not isinstance(usd, (int, float)) or not math.isfinite(usd) or usd < 0:
+            continue
+        out[f"candidate-{match.group(1)}.glb"] = float(usd)
+    return out
+
+
+def total_cost(costs: Dict[str, float]) -> Optional[float]:
+    return round(sum(costs.values()), 6) if costs else None
+
+
 def _success_problem(db: Session, job: P3Job) -> Optional[Tuple[str, str]]:
     """None when the job's outputs satisfy its kind, else (code, message)."""
     outs = {f.name: f for f in repo.out_files(db, job.tenant_id, job.id)}
@@ -561,6 +589,8 @@ def finish(
             values.update(status=STATUS_FAILED, error_code=problem[0], error_message=problem[1])
         else:
             values.update(status=STATUS_SUCCEEDED, progress=100)
+    if job.kind == KIND_MODEL:
+        values["cost_usd"] = total_cost(report_costs(db, job))
     if not repo.finish(db, job.id, worker, **values):
         db.rollback()
         raise P3Error(404, "job_not_found", "Job not found.")
@@ -569,3 +599,18 @@ def finish(
     done = repo.get_by_id(db, job_id)
     events_service.queue_job_event(db, done)
     return present_one(db, done.tenant_id, done)
+
+
+def backfill_costs(db: Session) -> int:
+    """Store the reported cost on model jobs that finished before the column
+    existed (SS-PLANNER3D-JOBS-LIST). Idempotent: only NULL costs are touched; a
+    job whose reports carry no ``usd`` stays NULL ("-" on screen, never 0).
+    Flushes only - the caller owns the transaction."""
+    filled = 0
+    for job in repo.model_jobs_missing_cost(db):
+        cost = total_cost(report_costs(db, job))
+        if cost is not None:
+            job.cost_usd = cost
+            filled += 1
+    db.flush()
+    return filled

@@ -58,6 +58,9 @@ class P3Job(Planner3dBase):
     error_message = Column(Text, nullable=True)
     progress = Column(Integer, nullable=False, default=0)
     gpu_seconds = Column(Float, nullable=True)
+    # US$ the engine reported for the job's kept candidates (sum of the
+    # ``candidate-N.json`` ``usd``), set at finish; NULL = not reported.
+    cost_usd = Column(Float, nullable=True)
     peak_rss_mb = Column(Integer, nullable=True)
     attempts = Column(Integer, nullable=False, default=0)
     worker_name = Column(String(100), nullable=True)

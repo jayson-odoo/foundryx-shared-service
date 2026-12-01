@@ -106,7 +106,7 @@ def test_list_shows_the_gateway_job_with_every_column(client, staff, key, p3):
     assert row["productCode"] == "ZZT-1"
     assert row["submittedBy"] == "CRM live"
     assert row["submittedVia"] == "key"
-    assert row["attempts"] == 1
+    assert row["attempts"] == 0  # requeues after a lost worker; a clean run is 0
     assert row["candidates"] == 3
     assert row["costUsd"] == pytest.approx(0.25 + 0.5 + 0.75)
     assert row["durationSeconds"] is not None and row["durationSeconds"] >= 0
@@ -240,9 +240,10 @@ def test_detail_has_timeline_inputs_candidates_and_caller(client, staff, key, p3
     assert job["costUsd"] == pytest.approx(1.5)
     assert job["computeSeconds"] == pytest.approx(12.5)
     assert [f["name"] for f in job["inputs"]] and all(f["mime"].startswith("image/") for f in job["inputs"])
-    assert [c["name"] for c in job["candidates"]] == ["candidate-1.glb", "candidate-2.glb", "candidate-3.glb"]
-    assert all(c["size"] > 0 and c["approved"] is False for c in job["candidates"])
-    assert job["candidates"][0]["costUsd"] == pytest.approx(0.25)
+    assert job["candidates"] == 3
+    assert [c["name"] for c in job["outputs"]] == ["candidate-1.glb", "candidate-2.glb", "candidate-3.glb"]
+    assert all(c["size"] > 0 and c["approved"] is False and c["role"] == "candidate" for c in job["outputs"])
+    assert job["outputs"][0]["costUsd"] == pytest.approx(0.25)
     _no_secrets(job)
 
 
@@ -337,3 +338,39 @@ def test_gateway_api_is_unchanged(client, key):
     job_id = gateway_job(client, key, idem="g1")
     res = client.get(f"{BASE}/jobs/{job_id}", headers=bearer(key))
     assert res.status_code == 200 and res.json()["status"] == "succeeded"
+
+
+# ── cost backfill (migration 0003 calls this function) ─────────────────────
+
+def test_backfill_fills_old_jobs_from_their_reports_and_leaves_no_usd_null(client, staff, key, p3):
+    from modules.planner3d.models import P3Job
+    from modules.planner3d.services.job_service import backfill_costs
+
+    priced = gateway_job(client, key, idem="b1")
+    unpriced = gateway_job(client, key, idem="b2", n=2)
+    queued = submit_model(client, staff).json()["id"]
+    db = p3()
+    try:
+        for job_id in (priced, unpriced):
+            db.get(P3Job, job_id).cost_usd = None
+        db.commit()
+        # b2's reports carry no usd (another engine): overwrite them in storage
+        from app.services.storage import storage_for_tenant
+        from modules.planner3d.repositories import job_repository as repo
+
+        job = db.get(P3Job, unpriced)
+        for row in repo.out_files(db, job.tenant_id, job.id):
+            if row.name.endswith(".json"):
+                row.storage_key = storage_for_tenant(db, job.tenant_id).save(
+                    f"planner3d/{job.tenant_id}/{job.id}/x-{row.name}", b'{"engine": "triposr"}', "application/json"
+                )
+        db.commit()
+        assert backfill_costs(db) == 1
+        db.commit()
+        assert backfill_costs(db) == 0  # idempotent
+        db.expire_all()
+        assert db.get(P3Job, priced).cost_usd == pytest.approx(1.5)
+        assert db.get(P3Job, unpriced).cost_usd is None
+        assert db.get(P3Job, queued).cost_usd is None
+    finally:
+        db.close()
