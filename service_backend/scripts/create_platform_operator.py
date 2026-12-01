@@ -6,7 +6,8 @@ made once, explicitly:
     python -m scripts.create_platform_operator <email> [--name NAME]
 
 The password is read from ``PLATFORM_OPERATOR_PASSWORD`` when set, otherwise
-prompted for twice (hidden input). It must meet the server password policy.
+prompted for twice (hidden input - preferred, it leaves nothing in the
+environment or shell history). It must meet the server password policy.
 Refuses when the platform tenant already has a user - later operators are
 managed from inside the platform. Run after ``bootstrap_db``.
 """
@@ -16,6 +17,8 @@ import os
 import sys
 from typing import Callable, List, Optional
 
+from pydantic import EmailStr, TypeAdapter, ValidationError
+from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session
 
 from app.models import PLATFORM_TENANT_ID, Tenant
@@ -27,6 +30,9 @@ from app.schemas.password import (
 from app.seed import PlatformOperatorExists, create_platform_operator
 
 PASSWORD_ENV = "PLATFORM_OPERATOR_PASSWORD"
+# Same validator the login schema uses (LoginRequest.email: EmailStr), so an
+# address accepted here can always sign in.
+_EMAIL = TypeAdapter(EmailStr)
 
 
 def _read_password() -> Optional[str]:
@@ -62,8 +68,10 @@ def main(
     parser.add_argument("--name", default="Platform Operator")
     args = parser.parse_args(argv)
 
-    if "@" not in args.email:
-        print("error: email looks invalid", file=sys.stderr)
+    try:
+        email = _EMAIL.validate_python(args.email.strip()).lower()
+    except ValidationError:
+        print("error: email is not a valid address", file=sys.stderr)
         return 2
 
     if session_factory is None:
@@ -73,7 +81,15 @@ def main(
 
     db = session_factory()
     try:
-        if db.get(Tenant, PLATFORM_TENANT_ID) is None:
+        # Lock the platform tenant row so two concurrent runs can't both pass
+        # the "no operator yet" check (no-op on SQLite).
+        tenant = (
+            db.query(Tenant)
+            .filter(Tenant.id == PLATFORM_TENANT_ID)
+            .with_for_update()
+            .one_or_none()
+        )
+        if tenant is None:
             print("error: platform tenant missing - run bootstrap_db first", file=sys.stderr)
             return 1
         password = _read_password()
@@ -85,13 +101,18 @@ def main(
             return 1
         try:
             operator = create_platform_operator(
-                db, email=args.email, password=password, name=args.name
+                db, email=email, password=password, name=args.name
             )
+            db.commit()
         except PlatformOperatorExists:
             db.rollback()
             print("error: a platform operator already exists - nothing changed", file=sys.stderr)
             return 1
-        db.commit()
+        except SQLAlchemyError:
+            # Generic message: the driver error would echo the INSERT params.
+            db.rollback()
+            print("error: could not create the operator (database error) - nothing changed", file=sys.stderr)
+            return 1
         print(f"created platform operator {operator.email}")
         return 0
     finally:

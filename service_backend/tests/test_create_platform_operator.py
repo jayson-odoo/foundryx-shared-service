@@ -48,10 +48,10 @@ def _operators(factory):
 
 def test_creates_operator_from_env_password(factory, monkeypatch):
     monkeypatch.setenv("PLATFORM_OPERATOR_PASSWORD", GOOD)
-    code = cli.main(["Ops@Example.test", "--name", "Ops"], session_factory=factory)
+    code = cli.main(["Ops@Example.com", "--name", "Ops"], session_factory=factory)
     assert code == 0
     [op] = _operators(factory)
-    assert op.email == "ops@example.test"
+    assert op.email == "ops@example.com"
     assert op.name == "Ops"
     assert verify_password(GOOD, op.password)
     assert [r.name for r in op.roles] == [seed.PLATFORM_ADMIN_ROLE]
@@ -61,7 +61,7 @@ def test_prompts_when_env_unset(factory, monkeypatch):
     monkeypatch.delenv("PLATFORM_OPERATOR_PASSWORD", raising=False)
     answers = iter([GOOD, GOOD])
     monkeypatch.setattr(cli.getpass, "getpass", lambda prompt="": next(answers))
-    assert cli.main(["ops@example.test"], session_factory=factory) == 0
+    assert cli.main(["ops@example.com"], session_factory=factory) == 0
     [op] = _operators(factory)
     assert verify_password(GOOD, op.password)
 
@@ -70,23 +70,30 @@ def test_prompt_mismatch_refuses(factory, monkeypatch):
     monkeypatch.delenv("PLATFORM_OPERATOR_PASSWORD", raising=False)
     answers = iter([GOOD, GOOD + "x"])
     monkeypatch.setattr(cli.getpass, "getpass", lambda prompt="": next(answers))
-    assert cli.main(["ops@example.test"], session_factory=factory) != 0
+    assert cli.main(["ops@example.com"], session_factory=factory) != 0
+    assert _operators(factory) == []
+
+
+@pytest.mark.parametrize("bad", ["no-at-sign", "ops@localhost", "o ps@example.com", "ops@example.test"])
+def test_invalid_email_refuses(factory, monkeypatch, bad):
+    monkeypatch.setenv("PLATFORM_OPERATOR_PASSWORD", GOOD)
+    assert cli.main([bad], session_factory=factory) != 0
     assert _operators(factory) == []
 
 
 def test_weak_password_refuses(factory, monkeypatch):
     monkeypatch.setenv("PLATFORM_OPERATOR_PASSWORD", "short")
-    assert cli.main(["ops@example.test"], session_factory=factory) != 0
+    assert cli.main(["ops@example.com"], session_factory=factory) != 0
     assert _operators(factory) == []
 
 
 def test_refuses_when_an_operator_exists(factory, monkeypatch):
     monkeypatch.setenv("PLATFORM_OPERATOR_PASSWORD", GOOD)
-    assert cli.main(["first@example.test"], session_factory=factory) == 0
+    assert cli.main(["first@example.com"], session_factory=factory) == 0
     monkeypatch.setenv("PLATFORM_OPERATOR_PASSWORD", "An0ther-Pass!")
-    assert cli.main(["second@example.test"], session_factory=factory) != 0
+    assert cli.main(["second@example.com"], session_factory=factory) != 0
     [op] = _operators(factory)
-    assert op.email == "first@example.test"
+    assert op.email == "first@example.com"
     assert verify_password(GOOD, op.password)
 
 
