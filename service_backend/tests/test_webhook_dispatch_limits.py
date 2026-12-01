@@ -766,7 +766,7 @@ def test_ac_51_01_stalled_second_lookup_sends_nothing_after_the_attempt(
         f"the deadline window took {phases['window']}s (attempt {ended - started:.1f}s), phases {phases}"
     )
     assert outcome == "retry"
-    time.sleep(started + STALL + 1.5 - time.monotonic())  # the lookup has finished by now
+    time.sleep(max(0.0, started + STALL + 1.5 - time.monotonic()))  # the lookup has finished by now
     late = [round(t - ended, 2) for t in state["requests"] if t and t > ended]
     assert late == [], f"request bytes reached the server {late} s after the attempt was recorded"
     assert _strays(before, dns) == []
@@ -799,7 +799,7 @@ def test_ac_51_01_body_read_stops_for_a_connection_that_completed_late(
     _eid, did = _seed(session_factory, "pn-d-k4", f"https://{NAME}:{srv.port}/hook")
     started = time.monotonic()
     assert _run(session_factory, did) == "retry"
-    time.sleep(started + STALL + 1.5 - time.monotonic())
+    time.sleep(max(0.0, started + STALL + 1.5 - time.monotonic()))
     assert _strays(before, dns) == [], "a thread is still reading a body after the deadline"
 
 

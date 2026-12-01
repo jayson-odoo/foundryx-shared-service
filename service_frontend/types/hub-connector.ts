@@ -71,15 +71,17 @@ export interface Page<T> {
   pageSize?: number;
 }
 
-/** One row of the hub-facing view (snake_case: it is the hub contract). */
+/**
+ * One row of the hub-facing view, v1 nested blocks (snake_case: it is the hub
+ * contract). `price` only while the hub's Show price is on.
+ */
 export interface PreviewItem {
   code: string;
   name: string;
-  brand_name: string;
-  in_stock: boolean;
-  incoming: boolean;
-  list_price?: number | null;
-  currency?: string | null;
+  brand: string;
+  stock: { in_stock: boolean };
+  incoming: { has_incoming: boolean };
+  price?: { list_price: string; currency: string | null };
 }
 
 export interface CustomerPreview {
@@ -137,4 +139,8 @@ export interface SyncState {
   lastError: string | null;
   products: number;
   queued: number;
+  lastFullAt?: string | null;
+  running?: boolean;
+  /** Minutes between scheduled runs (1-1440, default 10). */
+  intervalMinutes: number;
 }
