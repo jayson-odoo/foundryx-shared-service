@@ -99,3 +99,11 @@ describe('Planner3dSettingsForm', () => {
     expect(await screen.findByDisplayValue('2.00')).toBeTruthy();
   });
 });
+
+describe('3D Planner scheduled tasks source', () => {
+  it('lists and runs through the planner3d service with the settings permission', async () => {
+    const { PLANNER3D_TASK_SOURCE } = await import('@/hooks/use-planner3d');
+    expect(PLANNER3D_TASK_SOURCE.managePermission).toBe('planner3d.settings.manage');
+    expect(PLANNER3D_TASK_SOURCE.viewKey).toBe('planner3d.scheduled-tasks');
+  });
+});

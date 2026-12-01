@@ -12,7 +12,7 @@ from app.dependencies import get_actor_user_id, require_permission
 from app.models.user import User
 
 from .. import schemas
-from ..services import events_service, job_service, key_service, settings_service
+from ..services import events_service, job_service, key_service, settings_service, tasks_service
 from ..services.errors import P3Error
 
 router = APIRouter()
@@ -249,3 +249,24 @@ def put_settings(
         return settings_service.update(db, user.tenant_id, actor_id, body)
     except P3Error as exc:
         raise _http(exc)
+
+
+# ── scheduled tasks (owner standing rule: last run, last error, Run now) ────
+
+def _tasks(db: Session) -> schemas.ScheduledTaskList:
+    return schemas.ScheduledTaskList(data=[schemas.ScheduledTask(**t) for t in tasks_service.list_jobs(db)])
+
+
+@router.get("/scheduled-tasks", response_model=schemas.ScheduledTaskList)
+def scheduled_tasks(user: User = Depends(_READ), db: Session = Depends(get_db)) -> schemas.ScheduledTaskList:
+    return _tasks(db)
+
+
+@router.post("/scheduled-tasks/{job}/run", response_model=schemas.ScheduledTaskList)
+def run_scheduled_task(job: str, user: User = Depends(_SETTINGS), db: Session = Depends(get_db)) -> schemas.ScheduledTaskList:
+    try:
+        tasks_service.run_now(job)
+    except P3Error as exc:
+        raise _http(exc)
+    db.expire_all()
+    return _tasks(db)

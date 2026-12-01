@@ -235,3 +235,15 @@ class SettingsUpdate(BaseModel):
     anthropicConnectionId: Optional[str] = Field(default=None, max_length=64)
     jobCapUsd: float
     monthlyCapUsd: float
+
+
+class ScheduledTask(ApiModel):
+    key: str
+    name: str
+    schedule: str
+    lastRunAt: Optional[datetime] = None
+    lastError: Optional[str] = None
+
+
+class ScheduledTaskList(BaseModel):
+    data: List[ScheduledTask]

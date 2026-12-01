@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useState } from 'react';
 import { ApiError } from '@/lib/api-client';
+import type { ScheduledTaskSource } from '@/components/platform/scheduled-tasks';
 import { planner3dService } from '@/services/planner3d-service';
 import type {
   Planner3dEvent,
@@ -109,3 +110,12 @@ export function usePlanner3dSettings(): UsePlanner3dSettings {
 
   return { settings, loading, error, reload, saving, save };
 }
+
+/** 3D Planner scheduled tasks (Claude 3D models, webhook retries) for the shared Scheduled tasks dialog. */
+export const PLANNER3D_TASK_SOURCE: ScheduledTaskSource = {
+  viewKey: 'planner3d.scheduled-tasks',
+  managePermission: 'planner3d.settings.manage',
+  list: () => planner3dService.listScheduledTasks(),
+  run: (key) => planner3dService.runScheduledTask(key),
+  errorMessage: planner3dErrorMessage,
+};

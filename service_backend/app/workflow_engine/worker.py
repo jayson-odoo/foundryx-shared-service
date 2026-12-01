@@ -582,22 +582,28 @@ def planner3d_deliveries_due() -> dict:
     from app.database import SessionLocal
 
     try:
+        from modules.planner3d.services import tasks_service
         from modules.planner3d.services.events_service import run_due
         from modules.planner3d.services.gateway_service import purge_unused_uploads
     except ImportError:
         return {"redriven": 0, "purged": 0}
     db = SessionLocal()
     out = {"redriven": 0, "purged": 0}
+    failed = False
     try:
         out["redriven"] = run_due(db)
     except Exception:  # noqa: BLE001 - a bad tick never kills the beat loop
         logger.exception("planner3d delivery tick failed")
         db.rollback()
+        failed = True
     try:
         out["purged"] = purge_unused_uploads(db)
     except Exception:  # noqa: BLE001
         logger.exception("planner3d upload purge failed")
         db.rollback()
+        failed = True
+    try:
+        tasks_service.stamp(db, tasks_service.JOB_DELIVERIES, tasks_service.FAILED if failed else None)
     finally:
         db.close()
     return out
@@ -606,22 +612,27 @@ def planner3d_deliveries_due() -> dict:
 @celery_app.task(name="planner3d.claude_run", soft_time_limit=3900, time_limit=4000)
 def planner3d_claude_run() -> dict:
     """Run the next queued Claude 3D model job (at most one per tick, so one task stays
-    inside its time limit; the 30 s beat picks up the next). Failure-isolated."""
+    inside its time limit; the 30 s beat picks up the next). Failure-isolated; each run is
+    stamped for the 3D Planner Scheduled tasks list."""
     from app.config import settings
     from app.database import SessionLocal
 
     if not getattr(settings, "planner3d_claude_enabled", True):
         return {"jobId": None}
     try:
+        from modules.planner3d.services import tasks_service
         from modules.planner3d.services.claude_worker import run_next
     except ImportError:
         return {"jobId": None}
     db = SessionLocal()
     try:
-        return {"jobId": run_next(db)}
+        job_id = run_next(db)
+        tasks_service.stamp(db, tasks_service.JOB_CLAUDE)
+        return {"jobId": job_id}
     except Exception:  # noqa: BLE001 - a bad tick never kills the beat loop
         logger.exception("planner3d claude tick failed")
         db.rollback()
+        tasks_service.stamp(db, tasks_service.JOB_CLAUDE, tasks_service.FAILED)
         return {"jobId": None}
     finally:
         db.close()

@@ -242,3 +242,15 @@ class P3Settings(Planner3dBase):
     monthly_cap_usd = Column(Float, nullable=False, default=DEFAULT_MONTHLY_CAP_USD)
     updated_by = Column(String, nullable=True)
     updated_at = Column(UTCDateTime(), default=_now, onupdate=_now, nullable=False)
+
+
+class P3JobRun(Planner3dBase):
+    """Last run of each 3D Planner scheduled task (owner standing rule: every background
+    job is listed with last run, last error and Run now). Platform-wide ticks, one row each;
+    ``last_error`` is a plain fixed sentence, never exception text (it is shown to every tenant)."""
+
+    __tablename__ = "p3_job_run"
+
+    job = Column(String(64), primary_key=True)
+    last_run_at = Column(UTCDateTime(), nullable=True)
+    last_error = Column(String(500), nullable=True)

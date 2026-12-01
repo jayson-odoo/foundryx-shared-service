@@ -1,5 +1,6 @@
 """planner3d Claude engine in Shared Service (SS-PLANNER3D-CLAUDE-WORKER): p3_settings
-(model engine, Anthropic connection, spend caps), p3_job.usage_json, and the engine label
+(model engine, Anthropic connection, spend caps), p3_job_run (Scheduled tasks list),
+p3_job.usage_json, and the engine label
 backfill (NULL -> gpu; Mac claude runs -> claude). Additive + idempotent.
 
 ``cost_usd`` is added by 0003 (SS-PLANNER3D-JOBS-LIST); repeated here with IF NOT EXISTS
@@ -33,7 +34,9 @@ def upgrade() -> None:
     bind.execute(text(f'ALTER TABLE "{s}".p3_job ADD COLUMN IF NOT EXISTS cost_usd DOUBLE PRECISION'))
     bind.execute(text(f'ALTER TABLE "{s}".p3_job ADD COLUMN IF NOT EXISTS usage_json JSON'))
     Planner3dBase.metadata.create_all(
-        bind=bind, tables=[Planner3dBase.metadata.tables[f"{s}.p3_settings"]], checkfirst=True
+        bind=bind,
+        tables=[Planner3dBase.metadata.tables[f"{s}.{t}"] for t in ("p3_settings", "p3_job_run")],
+        checkfirst=True,
     )
     # Same pattern as 0003: a savepoint on Alembic's own connection, never a real COMMIT.
     session = Session(bind=bind, join_transaction_mode="create_savepoint")
@@ -51,4 +54,5 @@ def downgrade() -> None:
 
     s = PLANNER3D_SCHEMA
     op.get_bind().execute(text(f'DROP TABLE IF EXISTS "{s}".p3_settings'))
+    op.get_bind().execute(text(f'DROP TABLE IF EXISTS "{s}".p3_job_run'))
     op.get_bind().execute(text(f'ALTER TABLE "{s}".p3_job DROP COLUMN IF EXISTS usage_json'))

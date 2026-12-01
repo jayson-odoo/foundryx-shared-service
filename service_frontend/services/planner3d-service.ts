@@ -13,6 +13,7 @@ import type {
   Planner3dSettings,
   Planner3dSettingsUpdate,
 } from '@/types/planner3d';
+import type { ScheduledTask } from '@/components/platform/scheduled-tasks';
 import { realPlanner3dService } from './planner3d-service.real';
 
 export interface Planner3dService {
@@ -24,6 +25,9 @@ export interface Planner3dService {
   createReceiver(url: string, events: Planner3dEvent[]): Promise<Planner3dReceiverCreated>;
   getSettings(): Promise<Planner3dSettings>;
   updateSettings(body: Planner3dSettingsUpdate): Promise<Planner3dSettings>;
+  listScheduledTasks(): Promise<ScheduledTask[]>;
+  /** Starts one task; answers the list after it. */
+  runScheduledTask(key: string): Promise<ScheduledTask[]>;
 }
 
 export const planner3dService: Planner3dService = realPlanner3dService;
