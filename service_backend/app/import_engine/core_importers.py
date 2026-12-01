@@ -86,6 +86,9 @@ def _update_users(db: Session, tenant_id: str, rows: List[dict], ctx: dict) -> L
     ids = []
     for r in rows:
         patch = {k: v for k, v in r.items() if k != "id" and v is not None}
+        if patch.get("status") in (UserStatus.BLOCKED.value, UserStatus.INACTIVE.value):
+            # Same revocation as the User.status hook (bulk UPDATE bypasses it).
+            patch["tokens_valid_after"] = datetime.now(timezone.utc)
         if not patch:
             ids.append(r["id"])
             continue
