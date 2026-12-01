@@ -92,3 +92,149 @@ def test_non_active_user_token_rejected_on_ws_staff_branch(client, session_facto
         realtime.set_client(None)
         ws_module.set_async_redis(None)
         ws_module.set_session_factory(ws_module.SessionLocal)
+
+
+# ---- grant ceiling ----
+
+from sqlalchemy.sql import func  # noqa: E402
+
+from app.models import DEFAULT_TENANT_ID, Role  # noqa: E402
+from app.models.tenant import PLATFORM_TENANT_ID  # noqa: E402
+from app.repositories.permission_repository import PermissionRepository  # noqa: E402
+from app.security import hash_password  # noqa: E402
+
+
+def _make_user(session_factory, email, password, perm_keys, *, tenant_id=DEFAULT_TENANT_ID):
+    db = session_factory()
+    role = Role(tenant_id=tenant_id, name=f"role-{email}")
+    role.permissions = PermissionRepository(db).get_by_keys(perm_keys)
+    db.add(role)
+    db.flush()
+    user = User(
+        tenant_id=tenant_id,
+        email=email,
+        password=hash_password(password),
+        name=email.split("@")[0].title(),
+        status=UserStatus.ACTIVE.value,
+        email_verified_at=func.now(),
+    )
+    user.roles = [role]
+    db.add(user)
+    db.commit()
+    ids = (user.id, role.id)
+    db.close()
+    return ids
+
+
+def _role_id(session_factory, name, tenant_id=DEFAULT_TENANT_ID):
+    db = session_factory()
+    rid = db.query(Role).filter(Role.tenant_id == tenant_id, Role.name == name).first().id
+    db.close()
+    return rid
+
+
+def _user_id(session_factory, email):
+    db = session_factory()
+    uid = db.query(User).filter(User.email == email).first().id
+    db.close()
+    return uid
+
+
+def _hdr(client, email, password, slug=None):
+    body = {"email": email, "password": password}
+    if slug:
+        body["tenantSlug"] = slug
+    res = client.post("/auth/login", json=body)
+    assert res.status_code == 200, res.text
+    return {"Authorization": f"Bearer {res.json()['access_token']}"}
+
+
+def test_roles_update_only_user_cannot_assign_self_admin(client, session_factory):
+    uid, _ = _make_user(session_factory, "roleeditor@example.com", "Passw0rd!", ["roles.read", "roles.update"])
+    h = _hdr(client, "roleeditor@example.com", "Passw0rd!")
+    admin_id = _role_id(session_factory, "Admin")
+    res = client.post(f"/roles/{admin_id}/users", json={"userIds": [uid]}, headers=h)
+    assert res.status_code == 403
+    db = session_factory()
+    assert [r.name for r in db.query(User).get(uid).roles] == ["role-roleeditor@example.com"]
+    db.close()
+
+
+def test_roles_update_only_user_cannot_add_keys_to_own_role(client, session_factory):
+    _, rid = _make_user(session_factory, "roleeditor2@example.com", "Passw0rd!", ["roles.read", "roles.update"])
+    h = _hdr(client, "roleeditor2@example.com", "Passw0rd!")
+    res = client.patch(
+        f"/roles/{rid}",
+        json={"permissionKeys": ["roles.read", "roles.update", "users.create"]},
+        headers=h,
+    )
+    assert res.status_code == 403
+    # Keeping what the role already has (a no-escalation edit) still works.
+    ok = client.patch(f"/roles/{rid}", json={"name": "Renamed", "permissionKeys": ["roles.read", "roles.update"]}, headers=h)
+    assert ok.status_code == 200, ok.text
+
+
+def test_roles_create_cannot_exceed_caller(client, session_factory):
+    _make_user(session_factory, "rolecreator@example.com", "Passw0rd!", ["roles.read", "roles.create"])
+    h = _hdr(client, "rolecreator@example.com", "Passw0rd!")
+    res = client.post("/roles", json={"name": "Escalated", "permissionKeys": ["users.update"]}, headers=h)
+    assert res.status_code == 403
+
+
+def test_tenant_admin_cannot_edit_system_admin_role_keys_or_flag(client, session_factory):
+    h = _hdr(client, ACTIVE_EMAIL, "demo1234")
+    admin_id = _role_id(session_factory, "Admin")
+    current = client.get(f"/roles/{admin_id}", headers=h).json()["permissionKeys"]
+    assert client.patch(f"/roles/{admin_id}", json={"permissionKeys": ["roles.read"]}, headers=h).status_code == 403
+    assert client.patch(f"/roles/{admin_id}", json={"isSystem": False}, headers=h).status_code == 403
+    # Rename/description with the unchanged key set stays allowed.
+    ok = client.patch(f"/roles/{admin_id}", json={"description": "x", "permissionKeys": current}, headers=h)
+    assert ok.status_code == 200, ok.text
+
+
+def test_users_update_user_cannot_change_admin_email(client, session_factory):
+    _make_user(session_factory, "useredit@example.com", "Passw0rd!", ["users.read", "users.update"])
+    h = _hdr(client, "useredit@example.com", "Passw0rd!")
+    admin_uid = _user_id(session_factory, ACTIVE_EMAIL)
+    res = client.patch(f"/users/{admin_uid}", json={"email": "taken-over@example.com"}, headers=h)
+    assert res.status_code == 403
+    db = session_factory()
+    assert db.query(User).get(admin_uid).email == ACTIVE_EMAIL
+    db.close()
+
+
+def test_users_update_user_cannot_give_admin_role(client, session_factory):
+    uid, rid = _make_user(session_factory, "useredit2@example.com", "Passw0rd!", ["users.read", "users.update"])
+    h = _hdr(client, "useredit2@example.com", "Passw0rd!")
+    admin_id = _role_id(session_factory, "Admin")
+    res = client.patch(f"/users/{uid}", json={"roleIds": [rid, admin_id]}, headers=h)
+    assert res.status_code == 403
+
+
+def test_users_create_user_cannot_create_admin(client, session_factory):
+    _make_user(session_factory, "usercreate@example.com", "Passw0rd!", ["users.read", "users.create"])
+    h = _hdr(client, "usercreate@example.com", "Passw0rd!")
+    admin_id = _role_id(session_factory, "Admin")
+    res = client.post(
+        "/users",
+        json={"name": "New Admin", "email": "newadmin@example.com", "roleIds": [admin_id]},
+        headers=h,
+    )
+    assert res.status_code == 403
+
+
+def test_platform_user_cannot_grant_platform_key_they_lack(client, session_factory):
+    _, rid = _make_user(
+        session_factory,
+        "opeditor@example.com",
+        "Passw0rd!",
+        ["roles.read", "roles.update"],
+        tenant_id=PLATFORM_TENANT_ID,
+    )
+    h = _hdr(client, "opeditor@example.com", "Passw0rd!", slug="platform")
+    res = client.patch(
+        f"/roles/{rid}",
+        json={"permissionKeys": ["roles.read", "roles.update", "tenants.read"]},
+        headers=h,
+    )
+    assert res.status_code == 403
