@@ -1,12 +1,6 @@
 'use client';
 
-import { Fragment } from 'react';
-import {
-  Toolbar,
-  ToolbarDescription,
-  ToolbarHeading,
-  ToolbarPageTitle,
-} from '@/partials/common/toolbar';
+import { Fragment, useMemo } from 'react';
 import { Container } from '@/components/common/container';
 import { RequirePermission } from '@/components/common/require-permission';
 import { ResourceList } from '@/components/platform/resource-list';
@@ -18,22 +12,25 @@ import { useStatusEntitiesListConfig } from '@/components/platform/status-engine
  * tabs) editing the PLATFORM DEFAULT sets every un-forked tenant inherits.
  */
 export default function PlatformStatusEnginePage() {
-  const config = useStatusEntitiesListConfig('/platform/status-engine');
+  const base = useStatusEntitiesListConfig('/platform/status-engine');
+  // Foundryx UIUX switch only (slice W3-PLATFORM); ignored while off. The
+  // shared config is left as it is (the tenant settings page uses it too).
+  const config = useMemo(
+    () => ({
+      ...base,
+      fx: {
+        noun: 'entities',
+        copyable: ['entity'],
+        cardLines: [['entity', 'source'], ['module']],
+        phoneHidden: ['statuses', 'transitions'],
+      },
+    }),
+    [base],
+  );
 
   return (
     <RequirePermission permission="statuses.read">
       <Fragment>
-        <Container width="fluid">
-          <Toolbar>
-            <ToolbarHeading>
-              <ToolbarPageTitle />
-              <ToolbarDescription>
-                Platform default statuses and transition flows - tenants inherit these until
-                they customize.
-              </ToolbarDescription>
-            </ToolbarHeading>
-          </Toolbar>
-        </Container>
         <Container width="fluid">
           <ResourceList config={config} />
         </Container>

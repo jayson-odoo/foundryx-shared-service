@@ -5,6 +5,7 @@ import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import {
   CircleCheck,
+  FileStack,
   History,
   Info,
   Layers,
@@ -12,7 +13,7 @@ import {
   TriangleAlert,
 } from 'lucide-react';
 import { useForm } from 'react-hook-form';
-import { toast } from 'sonner';
+import { toast } from '@/lib/toast';
 import { Container } from '@/components/common/container';
 import { Button } from '@/components/ui/button';
 import { Alert, AlertDescription, AlertIcon, AlertTitle } from '@/components/ui/alert';
@@ -38,10 +39,17 @@ import {
   acCompanyHref,
   acMappingHref,
   acReviewHref,
+  acTaskHref,
   entityLabel,
+  sourceKindLabel,
 } from '../../components/autocount-meta';
+import { useAcDone } from './use-ac-done';
+import { AddEntityControl } from './add-entity-control';
 import { DetailRow } from './detail-row';
+import { DocFeedsTab } from './doc-feeds-tab';
+import { DocumentPrerequisiteCard } from './document-prerequisite-card';
 import { EntityLookbackDialog } from './entity-lookback-dialog';
+import { LineNotesSection } from './line-notes-section';
 import { SinkTargetSection } from './sink-target-section';
 import { useAutocountEntitiesListConfig } from './use-entities-list-config';
 import { useAutocountRunsListConfig } from './use-runs-list-config';
@@ -61,7 +69,8 @@ export function AutocountCompanyDetailView({ companyId }: { companyId: string })
   const { can } = useCan();
   const { formatDateTime } = useDatetime();
   const router = useRouter();
-  const form = useForm();
+  const done = useAcDone();
+  const form = useForm({ mode: 'onTouched' });
   const runsConfig = useAutocountRunsListConfig(companyId);
   const [syncing, setSyncing] = useState<string | null>(null);
   const [runsKey, setRunsKey] = useState(0);
@@ -74,8 +83,14 @@ export function AutocountCompanyDetailView({ companyId }: { companyId: string })
   const persistedSink: AutocountSinkImpl =
     loadedCompany?.sinkImpl === 'sorento' ? 'sorento' : 'logging';
   const persistedConnectionId = loadedCompany?.sinkConnectionId ?? null;
+  const persistedCompanyCode = loadedCompany?.sorentoCompanyCode ?? '';
   const [sinkImpl, setSinkImpl] = useState<AutocountSinkImpl>('logging');
   const [sinkConnectionId, setSinkConnectionId] = useState<string | null>(null);
+  const [companyCode, setCompanyCode] = useState('');
+  // Line notes database (plan 74): saved through the same single save.
+  const persistedLineNotes = loadedCompany?.lineNotesConnectionId ?? null;
+  const [lineNotesId, setLineNotesId] = useState<string | null>(null);
+  const [lineNotesError, setLineNotesError] = useState<string | null>(null);
 
   // Re-seed from the persisted values whenever THEY change (after a save/reload).
   // Keyed on the persisted fields, not the whole `detail` object, so a
@@ -84,7 +99,10 @@ export function AutocountCompanyDetailView({ companyId }: { companyId: string })
   useEffect(() => {
     setSinkImpl(persistedSink);
     setSinkConnectionId(persistedConnectionId);
-  }, [persistedSink, persistedConnectionId]);
+    setCompanyCode(persistedCompanyCode);
+    setLineNotesId(persistedLineNotes);
+    setLineNotesError(null);
+  }, [persistedSink, persistedConnectionId, persistedCompanyCode, persistedLineNotes]);
 
   const onSinkChange = useCallback((impl: AutocountSinkImpl) => {
     setSinkImpl(impl);
@@ -93,36 +111,87 @@ export function AutocountCompanyDetailView({ companyId }: { companyId: string })
     if (impl === 'logging') setSinkConnectionId(null);
   }, []);
 
-  const sinkDirty =
+  const pushDirty =
     sinkImpl !== persistedSink ||
-    (sinkImpl === 'sorento' && sinkConnectionId !== persistedConnectionId);
+    (sinkImpl === 'sorento' &&
+      (sinkConnectionId !== persistedConnectionId ||
+        companyCode.trim() !== persistedCompanyCode.trim()));
+  const lineNotesDirty = !!loadedCompany?.writeEnabled && lineNotesId !== persistedLineNotes;
+  const sinkDirty = pushDirty || lineNotesDirty;
 
-  const onSavePushTarget = useCallback(async (): Promise<boolean> => {
-    // Foolproof-UI: a Sorento delivery cannot be saved without a connection.
+  const onSaveOverview = useCallback(async (): Promise<boolean> => {
+    // Foolproof-UI: a Sorento delivery cannot be saved without a connection,
+    // nor without the company code every Sorento call is anchored on (A6).
+    // Checked first: nothing is saved while the form cannot be saved as a whole.
     if (sinkImpl === 'sorento' && !sinkConnectionId) {
       toast.error('Choose a Sorento connection before saving.');
       return false;
+    }
+    if (sinkImpl === 'sorento' && !companyCode.trim()) {
+      toast.error('Enter the Sorento company code before saving.');
+      return false;
+    }
+    let lineNotesSaved = false;
+    if (lineNotesDirty) {
+      try {
+        await autocountService.updateLineNotesConnection(companyId, { connectionId: lineNotesId });
+        setLineNotesError(null);
+        lineNotesSaved = true;
+      } catch (error) {
+        setLineNotesError(
+          error instanceof ApiError ? error.message : 'That line notes database could not be saved.',
+        );
+        return false;
+      }
+    }
+    if (!pushDirty && lineNotesSaved) {
+      done('Line notes database updated.', {
+        what: 'Line notes database updated',
+        forWhom: loadedCompany?.name,
+      });
+      reload();
+      return true;
     }
     try {
       await autocountService.updateSinkTarget(companyId, {
         sinkImpl,
         sinkConnectionId: sinkImpl === 'sorento' ? sinkConnectionId : null,
+        sorentoCompanyCode: sinkImpl === 'sorento' ? companyCode.trim() : null,
       });
-      toast.success('Push target updated.');
+      done('Push target updated.', {
+        what: 'Push target updated',
+        forWhom: loadedCompany?.name,
+      });
       reload();
       return true;
     } catch (error) {
       toast.error(
         error instanceof ApiError ? error.message : 'That push target could not be saved.',
       );
+      // The line notes database is already saved: reload so Cancel never shows the stale value.
+      if (lineNotesSaved) reload();
       return false;
     }
-  }, [companyId, sinkConnectionId, sinkImpl, reload]);
+  }, [
+    companyCode,
+    companyId,
+    done,
+    lineNotesDirty,
+    lineNotesId,
+    loadedCompany?.name,
+    pushDirty,
+    reload,
+    sinkConnectionId,
+    sinkImpl,
+  ]);
 
   const onCancelPushTarget = useCallback(() => {
     setSinkImpl(persistedSink);
     setSinkConnectionId(persistedConnectionId);
-  }, [persistedSink, persistedConnectionId]);
+    setCompanyCode(persistedCompanyCode);
+    setLineNotesId(persistedLineNotes);
+    setLineNotesError(null);
+  }, [persistedSink, persistedConnectionId, persistedCompanyCode, persistedLineNotes]);
 
   const onSync = useCallback(
     async (entityType: string) => {
@@ -133,7 +202,11 @@ export function AutocountCompanyDetailView({ companyId }: { companyId: string })
         // A batch to review routes the operator to the review surface. A batch
         // with nothing in it must NOT pretend there is something to review.
         if (job.status === 'needs_review') {
-          toast.success('Sync finished - the batch is awaiting approval.');
+          done('Sync finished - the batch is awaiting approval.', {
+            what: `${entityLabel(entityType)} sync finished`,
+            forWhom: detail?.company.name,
+            howMany: 'batch awaiting approval',
+          });
           router.push(acReviewHref(job.id, acCompanyHref(companyId)));
           return;
         }
@@ -179,7 +252,7 @@ export function AutocountCompanyDetailView({ companyId }: { companyId: string })
         setSyncing(null);
       }
     },
-    [companyId, reload, router],
+    [companyId, detail?.company.name, done, reload, router],
   );
 
   const onEditLookback = useCallback((entity: AutocountEntityConfig) => {
@@ -188,7 +261,30 @@ export function AutocountCompanyDetailView({ companyId }: { companyId: string })
 
   const onConfigureMapping = useCallback(
     (entity: AutocountEntityConfig) => {
+      // A database-sourced entity maps its preview columns inside the task
+      // editor (plan 22 S2); the API path keeps the standalone mapping page.
+      if (entity.sourceImpl === 'sql_db') {
+        router.push(acTaskHref(companyId, entity.entityType, 'mapping'));
+        return;
+      }
       router.push(acMappingHref(companyId, entity.entityType));
+    },
+    [companyId, router],
+  );
+
+  const onConfigureTask = useCallback(
+    (entity: AutocountEntityConfig) => {
+      router.push(acTaskHref(companyId, entity.entityType));
+    },
+    [companyId, router],
+  );
+
+  // Plan 22 S4 (AC-22-23): a not-yet-configured entity has no row to click on
+  // in the list - "Add entity" opens its task editor directly, where the row
+  // is born on the first query save.
+  const onAddEntity = useCallback(
+    (entityType: string) => {
+      router.push(acTaskHref(companyId, entityType));
     },
     [companyId, router],
   );
@@ -197,7 +293,10 @@ export function AutocountCompanyDetailView({ companyId }: { companyId: string })
     async (entity: AutocountEntityConfig) => {
       try {
         await autocountService.refetchHistory(companyId, entity.entityType);
-        toast.success('History re-fetch scheduled - the next sync re-reads the window.');
+        done('History re-fetch scheduled - the next sync re-reads the window.', {
+          what: `${entityLabel(entity.entityType)} history re-fetch scheduled`,
+          forWhom: detail?.company.name,
+        });
         reload();
       } catch (error) {
         toast.error(
@@ -207,7 +306,7 @@ export function AutocountCompanyDetailView({ companyId }: { companyId: string })
         );
       }
     },
-    [companyId, reload],
+    [companyId, detail?.company.name, done, reload],
   );
 
   const onSaveLookback = useCallback(
@@ -216,7 +315,10 @@ export function AutocountCompanyDetailView({ companyId }: { companyId: string })
         await autocountService.updateEntityConfig(companyId, entityType, {
           initialLookbackDays: days,
         });
-        toast.success('First-run window updated.');
+        done('First-run window updated.', {
+          what: `${entityLabel(entityType)} first-run window set to ${days} days`,
+          forWhom: detail?.company.name,
+        });
         setEditing(null);
         reload();
       } catch (error) {
@@ -227,16 +329,18 @@ export function AutocountCompanyDetailView({ companyId }: { companyId: string })
         );
       }
     },
-    [companyId, reload],
+    [companyId, detail?.company.name, done, reload],
   );
 
   const entitiesConfig = useAutocountEntitiesListConfig({
     entities: detail?.entities ?? [],
     companyActive: detail?.company.isActive ?? false,
+    sourceKind: detail?.company.sourceKind ?? 'api',
     onSync,
     onEditLookback,
     onRefetch,
     onConfigureMapping,
+    onConfigureTask,
   });
 
   const config = useMemo<ResourceFormConfig<AutocountCompany> | null>(() => {
@@ -276,12 +380,19 @@ export function AutocountCompanyDetailView({ companyId }: { companyId: string })
                 </Badge>
               </DetailRow>
               <DetailRow label="Integration">
-                <Link
-                  href={`/settings/integrations/${company.connectionId}`}
-                  className="text-primary hover:underline"
-                >
-                  Open connection
-                </Link>
+                {/* The KIND states how the company is connected (AC-01-16);
+                    the link opens the one connection either way. */}
+                <span className="flex flex-wrap items-center gap-x-3 gap-y-1">
+                  <span data-testid="company-source-kind">
+                    {sourceKindLabel(company.sourceKind)}
+                  </span>
+                  <Link
+                    href={`/settings/integrations/${company.connectionId}`}
+                    className="text-primary hover:underline"
+                  >
+                    Open connection
+                  </Link>
+                </span>
               </DetailRow>
               <DetailRow label="Connected">
                 {company.createdAt ? formatDateTime(company.createdAt) : '-'}
@@ -294,6 +405,15 @@ export function AutocountCompanyDetailView({ companyId }: { companyId: string })
                 connectionId={sinkConnectionId}
                 onSinkChange={onSinkChange}
                 onConnectionChange={setSinkConnectionId}
+                companyCode={companyCode}
+                onCompanyCodeChange={setCompanyCode}
+              />
+              <LineNotesSection
+                company={company}
+                editing={editing && canManage}
+                connectionId={lineNotesId}
+                onChange={setLineNotesId}
+                error={lineNotesError}
               />
             </div>
           ),
@@ -331,7 +451,20 @@ export function AutocountCompanyDetailView({ companyId }: { companyId: string })
                   Syncing {entityLabel(syncing)}…
                 </div>
               )}
-              <ResourceList config={entitiesConfig} />
+              {/* A document whose masters are missing/inactive stays retryable -
+                  warned above the list, never blocked (AC-01-20). */}
+              <DocumentPrerequisiteCard
+                prerequisites={company.documentPrerequisites}
+                onAdd={canManage ? onAddEntity : undefined}
+              />
+              {canManage && (
+                <AddEntityControl
+                  entities={detail?.entities ?? []}
+                  sourceKind={company.sourceKind}
+                  onAdd={onAddEntity}
+                />
+              )}
+              <ResourceList config={entitiesConfig} hideHeader />
             </div>
           ),
         },
@@ -341,9 +474,15 @@ export function AutocountCompanyDetailView({ companyId }: { companyId: string })
           icon: History,
           render: () => (
             <div className="py-2">
-              <ResourceList key={runsKey} config={runsConfig} />
+              <ResourceList key={runsKey} config={runsConfig} hideHeader />
             </div>
           ),
+        },
+        {
+          id: 'feeds',
+          label: 'Document feeds',
+          icon: FileStack,
+          render: () => <DocFeedsTab companyId={companyId} />,
         },
       ],
       initialTabId: 'overview',
@@ -356,21 +495,30 @@ export function AutocountCompanyDetailView({ companyId }: { companyId: string })
       editable: true,
       editPermission: AC_COMPANIES_MANAGE,
       isDirty: sinkDirty,
-      onSave: onSavePushTarget,
+      onSave: onSaveOverview,
       onCancel: onCancelPushTarget,
+      // Foundryx UIUX switch only (slice W5-AC-SETUP); ignored while off.
+      // Edit at rest, Save push target's one save while editing; the sink
+      // target is the only editable part of this record.
+      fx: { mainActionId: 'save', discardName: company.name },
     };
   }, [
     can,
+    companyCode,
+    companyId,
     detail,
     entitiesConfig,
     formatDateTime,
+    onAddEntity,
     onCancelPushTarget,
-    onSavePushTarget,
+    onSaveOverview,
     onSinkChange,
     outcome,
     reload,
     runsConfig,
     runsKey,
+    lineNotesError,
+    lineNotesId,
     sinkConnectionId,
     sinkDirty,
     sinkImpl,

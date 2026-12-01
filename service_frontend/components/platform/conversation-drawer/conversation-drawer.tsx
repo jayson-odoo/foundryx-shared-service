@@ -6,12 +6,13 @@
  * dock into CRM forms unchanged. Header (contact, assign, lifecycle,
  * Messages | Activities tabs) + thread window + CSW-aware composer.
  */
-import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { Fragment, useEffect, useRef } from 'react';
 import {
   CheckCircle2,
   ChevronDown,
   ChevronUp,
   Clock,
+  Contact as ContactIcon,
   Inbox,
   Search,
   UserPlus,
@@ -32,23 +33,21 @@ import {
 } from '@/components/ui/dropdown-menu';
 import { Input } from '@/components/ui/input';
 import { ScrollArea } from '@/components/ui/scroll-area';
+import { Sheet, SheetContent, SheetHeader, SheetTitle } from '@/components/ui/sheet';
 import { Skeleton } from '@/components/ui/skeleton';
 import { Tabs, TabsList, TabsTrigger } from '@/components/ui/tabs';
-import { useMessages } from '@/hooks/use-messages';
-import { conversationService } from '@/services/conversation-service';
-import { workspaceService } from '@/services/workspace-service';
-import type {
-  ConversationMessage,
-  QuickReply,
-  WhatsAppTemplate,
-  WorkspaceMember,
-} from '@/types/omnichannel';
+import { useFx } from '@/hooks/use-fx';
 
+import { ActivityFeed } from './activity-feed';
+import { CloseThreadDialog } from './close-thread-dialog';
 import { Composer } from './composer';
-import { useDatetime } from '@/hooks/use-datetime';
+import { ContactPanel } from './contact-panel';
 import { dateKey, parseUtc } from '@/lib/datetime';
+import { FxConversationDrawer } from './fx/fx-conversation-drawer';
 import { MessageBubble } from './message-bubble';
+import { ShortcutMenu } from './shortcut-menu';
 import { THREAD_PRIORITY_REGISTRY, THREAD_STATUS_REGISTRY } from './thread-status';
+import { useConversationPane } from './use-conversation-pane';
 
 export interface ConversationDrawerProps {
   contactId: string | null;
@@ -61,6 +60,14 @@ export interface ConversationDrawerProps {
    * into a narrow lead-page side panel. Default false (full drawer).
    */
   compact?: boolean;
+  /**
+   * Foundryx UIUX switch only: the host page's header shows the pane's red
+   * action ("Close Lim Wei Jie's conversation" / Reopen), so the pane hands
+   * it to the page (`useRegisterMainAction`) instead of drawing it in its own
+   * header. Leave it off where no page header is drawn. Ignored while the
+   * switch is off and in compact mode.
+   */
+  fxPageHeader?: boolean;
 }
 
 function initials(name: string): string {
@@ -101,12 +108,17 @@ export function dayLabel(
   }
 }
 
-export function ConversationDrawer({ contactId, emptyHint = 'Select a conversation', compact = false }: ConversationDrawerProps) {
+export function ConversationDrawer(props: ConversationDrawerProps) {
+  return useFx() ? <FxConversationDrawer {...props} /> : <ConversationDrawerLegacy {...props} />;
+}
+
+function ConversationDrawerLegacy({ contactId, emptyHint = 'Select a conversation', compact = false }: ConversationDrawerProps) {
   const {
     thread,
     messages,
     isLoading,
     error,
+    erased,
     isSending,
     sendError,
     send,
@@ -120,117 +132,60 @@ export function ConversationDrawer({ contactId, emptyHint = 'Select a conversati
     assign,
     assignToMe,
     setStatus,
-  } = useMessages(contactId);
-
-  const { timeZone, formatTime } = useDatetime();
-  const [tab, setTab] = useState<'messages' | 'activities'>('messages');
-  const [templates, setTemplates] = useState<WhatsAppTemplate[]>([]);
-  const [quickReplies, setQuickReplies] = useState<QuickReply[]>([]);
-  const [members, setMembers] = useState<WorkspaceMember[]>([]);
-  const [replyTo, setReplyTo] = useState<ConversationMessage | null>(null);
-
-  // In-thread search (WhatsApp chat search): term + active-match cursor.
-  const [searchOpen, setSearchOpen] = useState(false);
-  const [searchTerm, setSearchTerm] = useState('');
-  const [matchCursor, setMatchCursor] = useState(0); // 0 = newest match
-
-  // Deep link: ?msg=<id> (the bubble menu's "Copy link to message") - scroll to
-  // + briefly highlight that message once its thread is loaded.
-  const [focusMsgId, setFocusMsgId] = useState<string | null>(null);
-  useEffect(() => {
-    const params = new URLSearchParams(window.location.search);
-    if (params.get('thread') === contactId) setFocusMsgId(params.get('msg'));
-    else setFocusMsgId(null);
-  }, [contactId]);
-
-  // Switching threads drops any in-progress reply + search.
-  useEffect(() => {
-    setReplyTo(null);
-    setSearchOpen(false);
-    setSearchTerm('');
-    setMatchCursor(0);
-  }, [contactId]);
-
-  // CSW lock is a clock comparison - re-evaluate periodically while open.
-  const [nowTick, setNowTick] = useState(() => Date.now());
-  useEffect(() => {
-    const t = setInterval(() => setNowTick(Date.now()), 30_000);
-    return () => clearInterval(t);
-  }, []);
-  const windowOpen = useMemo(
-    () => !!thread?.cswExpiresAt && Date.parse(thread.cswExpiresAt) > nowTick,
-    [thread?.cswExpiresAt, nowTick],
-  );
-
-  useEffect(() => {
-    if (!thread?.channelId) return setTemplates([]);
-    conversationService.listTemplates(thread.channelId).then(setTemplates).catch(() => setTemplates([]));
-  }, [thread?.channelId]);
-
-  useEffect(() => {
-    if (!thread?.workspaceId) return;
-    conversationService.listQuickReplies(thread.workspaceId).then(setQuickReplies).catch(() => setQuickReplies([]));
-    workspaceService.getMembers(thread.workspaceId).then(setMembers).catch(() => setMembers([]));
-  }, [thread?.workspaceId]);
+    closeThread,
+    patchContact,
+    moveLifecycle,
+    events,
+    reloadEvents,
+    closeReasons,
+    closeDialogOpen,
+    setCloseDialogOpen,
+    reopenThread,
+    timeZone,
+    formatTime,
+    tab,
+    setTab,
+    templates,
+    quickReplies,
+    members,
+    replyTo,
+    setReplyTo,
+    teams,
+    handleAssignTeam,
+    contactPanelOpen,
+    isDesktopPanel,
+    setPanelOpen,
+    toggleContactPanel,
+    searchOpen,
+    setSearchOpen,
+    searchTerm,
+    setSearchTerm,
+    matchCursor,
+    focusMsgId,
+    capabilities,
+    hasActiveChannel,
+    windowOpen,
+    humanAgentWindowOpen,
+    visitorPresence,
+    visibleMessages,
+    activeSearch,
+    matchIds,
+    activeMatchId,
+    stepMatch,
+    messageRefs,
+    closeSearch,
+  } = useConversationPane(contactId);
 
   // Pin the thread to the latest message.
   const bottomRef = useRef<HTMLDivElement>(null);
-  const visibleMessages = useMemo(
-    () => (tab === 'activities' ? messages.filter((m) => m.senderType === 'SYSTEM') : messages),
-    [messages, tab],
-  );
-
-  // In-thread search matches (newest → oldest, like WhatsApp's ↑ navigation).
-  const activeSearch = searchOpen ? searchTerm.trim().toLowerCase() : '';
-  const matchIds = useMemo(() => {
-    if (!activeSearch) return [];
-    return visibleMessages
-      .filter((m) => (m.body ?? '').toLowerCase().includes(activeSearch))
-      .map((m) => m.id)
-      .reverse();
-  }, [visibleMessages, activeSearch]);
-  const activeMatchId = matchIds[Math.min(matchCursor, Math.max(matchIds.length - 1, 0))] ?? null;
-  useEffect(() => setMatchCursor(0), [activeSearch]);
-
-  const stepMatch = useCallback(
-    (delta: number) => {
-      if (!matchIds.length) return;
-      setMatchCursor((c) => (c + delta + matchIds.length) % matchIds.length);
-    },
-    [matchIds.length],
-  );
-
-  const messageRefs = useRef(new Map<string, HTMLDivElement>());
-  useEffect(() => {
-    if (activeMatchId) {
-      messageRefs.current.get(activeMatchId)?.scrollIntoView({ block: 'center' });
-    }
-  }, [activeMatchId]);
-
-  // Once the deep-linked message is in view, scroll to it; drop the focus after a
-  // beat so new-message auto-scroll resumes (highlight rides `isActiveMatch`).
-  useEffect(() => {
-    if (!focusMsgId) return;
-    const el = messageRefs.current.get(focusMsgId);
-    if (!el) return;
-    el.scrollIntoView({ block: 'center' });
-    const t = setTimeout(() => setFocusMsgId(null), 2500);
-    return () => clearTimeout(t);
-  }, [focusMsgId, visibleMessages.length]);
-
   useEffect(() => {
     // Don't yank the view to the bottom while jumping matches or focusing a deep link.
     if (activeSearch || focusMsgId) return;
     bottomRef.current?.scrollIntoView({ block: 'end' });
   }, [visibleMessages.length, contactId, activeSearch, focusMsgId]);
 
-  const closeSearch = useCallback(() => {
-    setSearchOpen(false);
-    setSearchTerm('');
-    setMatchCursor(0);
-  }, []);
-
-  if (!contactId) {
+  // An erased contact (plan 56 C) leaves the same empty state as "nothing selected".
+  if (!contactId || erased) {
     return (
       <div className="flex h-full flex-col items-center justify-center gap-2 text-muted-foreground" data-testid="drawer-empty">
         <Inbox className="size-8" />
@@ -270,13 +225,17 @@ export function ConversationDrawer({ contactId, emptyHint = 'Select a conversati
               {thread.name}
             </span>
             <Badge variant="secondary" appearance="light" size="sm">
-              WhatsApp
+              <capabilities.icon className="size-3" />
+              {capabilities.label}
             </Badge>
           </div>
           <div className="text-xs text-muted-foreground">{thread.phone}</div>
         </div>
 
         <div className="ms-auto flex items-center gap-2">
+          {/* In-thread search stays a Messages-tab feature - the merged
+              Activities feed has no per-message body to search against. */}
+          {tab === 'messages' && (
           <Button
             variant="ghost"
             size="icon"
@@ -286,6 +245,17 @@ export function ConversationDrawer({ contactId, emptyHint = 'Select a conversati
           >
             <Search className="size-4" />
           </Button>
+          )}
+          <Button
+            variant={contactPanelOpen ? 'primary' : 'ghost'}
+            size="icon"
+            aria-label="Toggle contact panel"
+            aria-pressed={contactPanelOpen}
+            onClick={toggleContactPanel}
+            data-testid="contact-panel-toggle"
+          >
+            <ContactIcon className="size-4" />
+          </Button>
           <StatusBadge status={thread.priority} registry={THREAD_PRIORITY_REGISTRY} size="sm" />
           <StatusBadge status={thread.status} registry={THREAD_STATUS_REGISTRY} size="sm" />
 
@@ -294,7 +264,13 @@ export function ConversationDrawer({ contactId, emptyHint = 'Select a conversati
             <DropdownMenuTrigger asChild>
               <Button variant="outline" size="sm" data-testid="assign-trigger">
                 <UserPlus className="size-4" />
-                {thread.assignedUserName ?? 'Unassigned'}
+                {thread.assignedTeamId ? (
+                  <span data-testid="assign-team-label">
+                    {thread.assignedTeamName ?? 'Team'} · {thread.assignedUserName ?? 'Unassigned'}
+                  </span>
+                ) : (
+                  (thread.assignedUserName ?? 'Unassigned')
+                )}
                 <ChevronDown className="size-3.5" />
               </Button>
             </DropdownMenuTrigger>
@@ -313,27 +289,62 @@ export function ConversationDrawer({ contactId, emptyHint = 'Select a conversati
               <DropdownMenuItem onClick={() => void assign(null)} data-testid="assign-clear">
                 Unassign
               </DropdownMenuItem>
+              {teams.length > 0 && (
+                <>
+                  <DropdownMenuSeparator />
+                  <DropdownMenuLabel>Teams</DropdownMenuLabel>
+                  {teams.map((t) => (
+                    <DropdownMenuItem
+                      key={t.id}
+                      onClick={() => handleAssignTeam(t.id)}
+                      data-testid={`assign-team-${t.id}`}
+                    >
+                      {t.name}
+                    </DropdownMenuItem>
+                  ))}
+                  {thread.assignedTeamId && (
+                    <DropdownMenuItem onClick={() => handleAssignTeam(null)} data-testid="assign-team-clear">
+                      Clear team
+                    </DropdownMenuItem>
+                  )}
+                </>
+              )}
             </DropdownMenuContent>
           </DropdownMenu>
 
-          {/* Lifecycle */}
+          {/* Status actions - Close opens the reason+note dialog (AC-IVE-30). */}
           {thread.status !== 'SNOOZED' && thread.status !== 'CLOSED' ? (
             <>
               <Button variant="outline" size="sm" onClick={() => void setStatus('SNOOZED')} data-testid="thread-snooze">
                 <Clock className="size-4" /> Snooze
               </Button>
-              <Button variant="outline" size="sm" onClick={() => void setStatus('CLOSED')} data-testid="thread-close">
+              <Button variant="outline" size="sm" onClick={() => setCloseDialogOpen(true)} data-testid="thread-close">
                 <CheckCircle2 className="size-4" /> Close
               </Button>
             </>
           ) : (
-            <Button variant="outline" size="sm" onClick={() => void setStatus('OPEN')} data-testid="thread-reopen">
+            <Button
+              variant="outline"
+              size="sm"
+              onClick={() => void reopenThread()}
+              data-testid="thread-reopen"
+            >
               Reopen
             </Button>
           )}
+
+          {/* Shortcuts - fires a published entity.shortcut workflow (AC-IVE-39). */}
+          <ShortcutMenu contactId={contactId} />
         </div>
 
-        <Tabs value={tab} onValueChange={(v) => setTab(v as 'messages' | 'activities')} className="w-full">
+        <Tabs
+          value={tab}
+          onValueChange={(v) => {
+            setTab(v as 'messages' | 'activities');
+            if (v === 'activities') closeSearch();
+          }}
+          className="w-full"
+        >
           <TabsList>
             <TabsTrigger value="messages" data-testid="tab-messages">
               Messages
@@ -376,57 +387,76 @@ export function ConversationDrawer({ contactId, emptyHint = 'Select a conversati
       </div>
       )}
 
+      <CloseThreadDialog
+        open={closeDialogOpen}
+        onOpenChange={setCloseDialogOpen}
+        reasons={closeReasons}
+        onClose={(closeReasonId, note) =>
+          closeThread({ closeReasonId, note: note || undefined }).then(reloadEvents)
+        }
+      />
+
+      {/* Message column + the Contact panel's right pane (>=1280px) sit
+          side-by-side; below that width the panel opens as a Sheet instead. */}
+      <div className="flex min-h-0 flex-1 overflow-hidden">
+      <div className="flex min-h-0 min-w-0 flex-1 flex-col">
       {/* Thread */}
       <ScrollArea className="min-h-0 flex-1">
         <div className="flex flex-col gap-2.5 p-4" data-testid="thread-window">
-          {visibleMessages.length === 0 && (
-            <p className="py-8 text-center text-sm text-muted-foreground">
-              {tab === 'activities' ? 'No internal notes yet.' : 'No messages yet.'}
-            </p>
-          )}
-          {visibleMessages.map((m, i) => (
-            <Fragment key={m.id}>
-              {/* Day separator pill whenever the calendar day changes. */}
-              {(i === 0 ||
-                dateKey(visibleMessages[i - 1].createdAt, { timeZone }) !==
-                  dateKey(m.createdAt, { timeZone })) && (
-                <div className="flex justify-center py-1">
-                  <span
-                    className="rounded-full bg-muted px-3 py-1 text-xs font-medium text-muted-foreground shadow-xs"
-                    data-testid="day-pill"
-                  >
-                    {dayLabel(m.createdAt, new Date(), timeZone)}
-                  </span>
-                </div>
+          {tab === 'activities' ? (
+            <ActivityFeed
+              messages={messages}
+              events={events}
+              contactName={thread.name}
+              formatTime={formatTime}
+              timeZone={timeZone}
+            />
+          ) : (
+            <>
+              {visibleMessages.length === 0 && (
+                <p className="py-8 text-center text-sm text-muted-foreground">No messages yet.</p>
               )}
-              <div
-                ref={(el) => {
-                  if (el) messageRefs.current.set(m.id, el);
-                  else messageRefs.current.delete(m.id);
-                }}
-              >
-                <MessageBubble
-                  message={m}
-                  contactName={thread.name}
-                  formatTime={formatTime}
-                  highlight={activeSearch || undefined}
-                  isActiveMatch={m.id === activeMatchId || m.id === focusMsgId}
-                  onReply={
-                    tab === 'messages'
-                      ? (msg) => {
-                          setReplyTo(msg);
-                        }
-                      : undefined
-                  }
-                  onReact={
-                    tab === 'messages' && m.senderType !== 'SYSTEM' && windowOpen
-                      ? (msg, emoji) => void react(msg.id, emoji)
-                      : undefined
-                  }
-                />
-              </div>
-            </Fragment>
-          ))}
+              {visibleMessages.map((m, i) => (
+                <Fragment key={m.id}>
+                  {/* Day separator pill whenever the calendar day changes. */}
+                  {(i === 0 ||
+                    dateKey(visibleMessages[i - 1].createdAt, { timeZone }) !==
+                      dateKey(m.createdAt, { timeZone })) && (
+                    <div className="flex justify-center py-1">
+                      <span
+                        className="rounded-full bg-muted px-3 py-1 text-xs font-medium text-muted-foreground shadow-xs"
+                        data-testid="day-pill"
+                      >
+                        {dayLabel(m.createdAt, new Date(), timeZone)}
+                      </span>
+                    </div>
+                  )}
+                  <div
+                    ref={(el) => {
+                      if (el) messageRefs.current.set(m.id, el);
+                      else messageRefs.current.delete(m.id);
+                    }}
+                  >
+                    <MessageBubble
+                      message={m}
+                      contactName={thread.name}
+                      formatTime={formatTime}
+                      highlight={activeSearch || undefined}
+                      isActiveMatch={m.id === activeMatchId || m.id === focusMsgId}
+                      onReply={(msg) => {
+                        setReplyTo(msg);
+                      }}
+                      onReact={
+                        m.senderType !== 'SYSTEM' && windowOpen && capabilities.outboundReaction
+                          ? (msg, emoji) => void react(msg.id, emoji)
+                          : undefined
+                      }
+                    />
+                  </div>
+                </Fragment>
+              ))}
+            </>
+          )}
           <div ref={bottomRef} />
         </div>
       </ScrollArea>
@@ -434,6 +464,9 @@ export function ConversationDrawer({ contactId, emptyHint = 'Select a conversati
       {/* Composer - note mode on the Activities tab */}
       <Composer
         windowOpen={windowOpen}
+        humanAgentWindowOpen={humanAgentWindowOpen}
+        capabilities={capabilities}
+        visitorPresence={visitorPresence}
         templates={templates}
         quickReplies={quickReplies}
         isSending={isSending}
@@ -448,7 +481,36 @@ export function ConversationDrawer({ contactId, emptyHint = 'Select a conversati
         onAddNote={addNote}
         replyTo={replyTo}
         onCancelReply={() => setReplyTo(null)}
+        noChannel={hasActiveChannel === false}
       />
+      </div>
+
+      {!compact && contactPanelOpen && isDesktopPanel && (
+        <div className="w-80 shrink-0 border-s" data-testid="contact-panel-pane">
+          <ContactPanel thread={thread} onPatchContact={patchContact} onMoveLifecycle={moveLifecycle} />
+        </div>
+      )}
+      </div>
+
+      {!compact && (
+        <Sheet
+          open={contactPanelOpen && !isDesktopPanel}
+          onOpenChange={(open) => setPanelOpen(open)}
+        >
+          <SheetContent
+            side="right"
+            className="w-full gap-0 p-0 sm:max-w-sm"
+            data-testid="contact-panel-sheet"
+          >
+            <SheetHeader className="border-b px-4 py-3">
+              <SheetTitle>Contact</SheetTitle>
+            </SheetHeader>
+            <div className="min-h-0 flex-1">
+              <ContactPanel thread={thread} onPatchContact={patchContact} onMoveLifecycle={moveLifecycle} />
+            </div>
+          </SheetContent>
+        </Sheet>
+      )}
     </div>
   );
 }

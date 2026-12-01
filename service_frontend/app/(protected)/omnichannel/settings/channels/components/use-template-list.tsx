@@ -1,9 +1,11 @@
 'use client';
 
+import { useFxActor } from './use-fx-actor';
 import { useMemo } from 'react';
 import type { ColumnDef } from '@tanstack/react-table';
 import { FileText, Pencil, Send, Trash2, Code2 } from 'lucide-react';
-import { toast } from 'sonner';
+import { toast } from '@/lib/toast';
+import { useFx } from '@/hooks/use-fx';
 import { DataGridColumnHeader } from '@/components/ui/data-grid-column-header';
 import {
   DataGridTableRowSelect,
@@ -28,6 +30,13 @@ import { TEMPLATE_LANGUAGES } from '@/lib/whatsapp-template';
 import { templateEditPath } from './paths';
 
 const stop = (e: React.MouseEvent) => e.stopPropagation();
+
+const FX_TEMPLATE_ICONS = {
+  edit: 'edit',
+  submit: 'send',
+  'view-payload': <Code2 aria-hidden="true" className="size-[18px]" />,
+  delete: 'trash',
+} as const;
 
 const FILTER_FIELDS: FilterFieldDef[] = [
   { field: 'name', label: 'Name', type: 'text' },
@@ -65,6 +74,8 @@ export function useTemplateList(
   onEdit: (id: string) => void,
   onViewPayload: (item: TemplateManageItem) => void,
 ): UseTemplateListResult {
+  const fx = useFx();
+  const byWhom = useFxActor();
   const actions = useMemo<ResourceAction<TemplateManageItem>[]>(
     () => [
       {
@@ -89,7 +100,17 @@ export function useTemplateList(
           if (!rows.length) return;
           try {
             await Promise.all(rows.map((t) => whatsappTemplateService.submit(channelId, t.id)));
-            toast.success(`Submitted ${rows.length} template(s) for review.`);
+            if (fx) {
+              toast.fxDone({
+                what:
+                  rows.length === 1
+                    ? `${rows[0].name} submitted to WhatsApp for review`
+                    : `${rows.length} templates submitted to WhatsApp for review`,
+                byWhom,
+              });
+            } else {
+              toast.success(`Submitted ${rows.length} template(s) for review.`);
+            }
             rt.reload();
           } catch {
             toast.error('Could not submit. Your drafts are kept - please retry.');
@@ -113,25 +134,19 @@ export function useTemplateList(
         permission: 'wa_templates.manage',
         surfaces: { row: true, bulk: true },
         isVisible: (rows) => rows.length > 0,
-        confirm: {
-          title: 'Delete template?',
-          description:
-            'A local draft is removed here; a synced template is also deleted on Meta. This cannot be undone.',
-          confirmLabel: 'Delete',
-        },
-        run: async (rows, rt) => {
-          if (!rows.length) return;
-          try {
-            await Promise.all(rows.map((t) => whatsappTemplateService.remove(channelId, t.id)));
-            toast.success(`Deleted ${rows.length} template(s).`);
-            rt.reload();
-          } catch {
-            toast.error('Could not delete. Please retry.');
-          }
+        // Grace-window deferred action (sprint-4/23, T5 fix round 1, item
+        // 15) - no confirm, no `run` (the registered `wa_templates.delete`
+        // handler commits it server-side - it resolves the owning channel
+        // from the template row itself, so `entityId` stays the bare
+        // template id).
+        deferred: {
+          actionKey: 'wa_templates.delete',
+          entityType: 'wa_template',
+          fxName: (rows) => (rows.length === 1 ? rows[0].name : undefined),
         },
       },
     ],
-    [channelId, onEdit, onViewPayload],
+    [channelId, onEdit, onViewPayload, fx, byWhom],
   );
 
   const config = useMemo<ResourceListConfig<TemplateManageItem>>(() => {
@@ -287,11 +302,13 @@ export function useTemplateList(
       searchHints: ['Name'],
       defaultSort: { id: 'created', desc: true },
       enableStatusViews: false,
-      createLabel: 'Submit Template',
+      createLabel: fx ? 'New template' : 'Submit Template',
       createPermission: 'wa_templates.manage',
       onCreate: onSubmitTemplate,
+      // Foundryx UIUX switch only (ignored with it off).
+      fx: { noun: 'templates', compactStates: true, iconFor: FX_TEMPLATE_ICONS },
     };
-  }, [channelId, actions, onSubmitTemplate]);
+  }, [channelId, actions, onSubmitTemplate, fx]);
 
   return { config };
 }
