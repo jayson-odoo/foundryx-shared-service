@@ -622,8 +622,19 @@ def planner3d_claude_run() -> dict:
         return {"jobId": None}
     try:
         from modules.planner3d.services import tasks_service
+    except ImportError:  # module not installed on this deploy
+        return {"jobId": None}
+    try:
         from modules.planner3d.services.claude_worker import run_next
     except ImportError:
+        # The module is here but the engine is not importable (e.g. planner3d_engine off
+        # the path): a broken deploy, never a silent no-op - log it and stamp the error.
+        logger.exception("planner3d claude worker cannot import the engine")
+        db = SessionLocal()
+        try:
+            tasks_service.stamp(db, tasks_service.JOB_CLAUDE, tasks_service.FAILED)
+        finally:
+            db.close()
         return {"jobId": None}
     db = SessionLocal()
     try:

@@ -104,10 +104,12 @@ export function useScheduledTasksListConfig(
       col('schedule', 'Schedule', 160, ({ row }) => (
         <ClampedText text={row.original.schedule} lines={1} className="text-sm" />
       )),
-      col('lastRunAt', 'Last run', 170, ({ row }) => (
-        <span className="text-sm text-muted-foreground">
-          {row.original.lastRunAt ? formatDmyDateTime(row.original.lastRunAt) : '-'}
-        </span>
+      col('lastRunAt', 'Last run', 190, ({ row }) => (
+        <ClampedText
+          text={row.original.lastRunAt ? formatDmyDateTime(row.original.lastRunAt) : '-'}
+          lines={1}
+          className="text-sm text-muted-foreground"
+        />
       )),
       col('lastError', 'Last error', 240, ({ row }) => (
         <ClampedText text={row.original.lastError || '-'} lines={1} className="text-sm" />

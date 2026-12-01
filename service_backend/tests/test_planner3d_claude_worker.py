@@ -858,3 +858,23 @@ def test_a_tenant_without_a_settings_row_defaults_to_claude(client, staff, p3):
     db.commit()
     db.close()
     assert submit_model(client, staff).json()["engine"] == "claude"
+
+
+def test_an_engine_that_cannot_be_imported_is_stamped_not_silent(client, staff, p3, monkeypatch):
+    """Crew pass F-note: a worker without planner3d_engine on its path used to return quietly."""
+    import builtins
+
+    from app.workflow_engine.worker import planner3d_claude_run
+
+    real_import = builtins.__import__
+
+    def fake_import(name, *args, **kwargs):
+        if name == "modules.planner3d.services.claude_worker":
+            raise ModuleNotFoundError("No module named 'planner3d_engine'")
+        return real_import(name, *args, **kwargs)
+
+    monkeypatch.setattr(builtins, "__import__", fake_import)
+    assert planner3d_claude_run() == {"jobId": None}
+    monkeypatch.setattr(builtins, "__import__", real_import)
+    row = {t["key"]: t for t in client.get("/planner3d/scheduled-tasks", headers=staff).json()["data"]}["claude-models"]
+    assert row["lastRunAt"] and row["lastError"] == "The task stopped with an error. It runs again on its next turn."
