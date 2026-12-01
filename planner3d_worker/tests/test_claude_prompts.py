@@ -5,8 +5,8 @@ import io
 import pytest
 from PIL import Image
 
-from planner3d_worker.claude.prompts import SYSTEM_PROMPT, extract_script, first_turn, refine_turn
-from planner3d_worker.claude.routing import Profile
+from planner3d_engine.prompts import SYSTEM_PROMPT, extract_script, first_turn, refine_turn
+from planner3d_engine.routing import Profile
 
 PRIMS = Profile(model="claude-sonnet-5-5", approach="primitives", max_versions=2, effort="medium")
 SDF = Profile(model="claude-opus-5-5", approach="sdf", max_versions=3, effort="high")
@@ -131,7 +131,7 @@ def test_refine_turn_lists_triangles_parts_and_orientation_first():
 
 
 def test_a_huge_pixel_count_is_rejected_before_it_is_decoded(tmp_path):
-    from planner3d_worker.claude.prompts import ImageTooLarge
+    from planner3d_engine.prompts import ImageTooLarge
 
     path = tmp_path / "photo-1.png"
     Image.new("1", (11000, 11000)).save(path, "PNG")  # 121 MP, tiny on disk
