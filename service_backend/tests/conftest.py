@@ -721,6 +721,7 @@ def _meetings_session_factory_template():
     seed_platform_tenant(db)
     seed_permissions(db)
     seed_platform_admin(db)
+    seed_platform_operator(db, password=PLATFORM_PASSWORD)
     from app.template_engine.seed_templates import seed_platform_templates
 
     seed_platform_templates(db)
@@ -834,6 +835,7 @@ def connector_session_factory():
     seed_platform_tenant(db)
     seed_permissions(db)
     seed_platform_admin(db)
+    seed_platform_operator(db, password=PLATFORM_PASSWORD)
     from app.template_engine.seed_templates import seed_platform_templates
 
     seed_platform_templates(db)
