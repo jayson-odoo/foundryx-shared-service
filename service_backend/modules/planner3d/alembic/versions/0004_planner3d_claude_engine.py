@@ -3,11 +3,12 @@
 p3_job.usage_json, and the engine label
 backfill (NULL -> gpu; Mac claude runs -> claude). Additive + idempotent.
 
-``cost_usd`` is added by 0003 (SS-PLANNER3D-JOBS-LIST); repeated here with IF NOT EXISTS
-so either deploy order is safe.
+``cost_usd`` is also added by 0003 (SS-PLANNER3D-JOBS-LIST, #372); repeated here with
+IF NOT EXISTS so either deploy order is safe. Chained on 0002 while #372 is not on main;
+whichever of the two lands second re-points its ``down_revision`` at the other (one head).
 
 Revision ID: 0004_planner3d_claude_engine   (28 chars <= 32)
-Revises: 0003_planner3d_job_cost
+Revises: 0002_planner3d_s1_gateway
 Create Date: 2026-12-01
 """
 
@@ -16,7 +17,7 @@ from __future__ import annotations
 from alembic import op
 
 revision = "0004_planner3d_claude_engine"
-down_revision = "0003_planner3d_job_cost"
+down_revision = "0002_planner3d_s1_gateway"
 branch_labels = None
 depends_on = None
 

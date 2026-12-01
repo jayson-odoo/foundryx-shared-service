@@ -65,7 +65,7 @@ describe('Planner3dSettingsForm', () => {
     fireEvent.change(job, { target: { value: '' } });
     expect(job.value).toBe('');
     expect(screen.queryByText('Enter an amount.')).toBeNull();
-    fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Save settings' }));
     expect(await screen.findByText('Enter an amount.')).toBeTruthy();
     expect(updateSettings).not.toHaveBeenCalled();
   });
@@ -74,7 +74,7 @@ describe('Planner3dSettingsForm', () => {
     render(<Planner3dSettingsForm />);
     const monthly = await screen.findByDisplayValue('50.00');
     fireEvent.change(monthly, { target: { value: '80' } });
-    fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Save settings' }));
     await waitFor(() =>
       expect(updateSettings).toHaveBeenCalledWith({
         modelEngine: 'claude',

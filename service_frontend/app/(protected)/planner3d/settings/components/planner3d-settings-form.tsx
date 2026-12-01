@@ -8,6 +8,7 @@ import { Alert, AlertIcon, AlertTitle } from '@/components/ui/alert';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent } from '@/components/ui/card';
 import { Input } from '@/components/ui/input';
+import { Skeleton } from '@/components/ui/skeleton';
 import { FormRow } from '@/components/platform/resource-form';
 import { SearchSelect } from '@/components/platform/search-select';
 import { planner3dErrorMessage, usePlanner3dSettings } from '@/hooks/use-planner3d';
@@ -78,7 +79,11 @@ export function Planner3dSettingsForm() {
   if (loading || !settings || !draft) {
     return (
       <Card>
-        <CardContent className="py-6 text-sm text-muted-foreground">Loading...</CardContent>
+        <CardContent className="flex flex-col gap-3 py-6" aria-busy="true">
+          <Skeleton className="h-8 w-full sm:max-w-md" />
+          <Skeleton className="h-8 w-full sm:max-w-md" />
+          <Skeleton className="h-8 w-full sm:max-w-md" />
+        </CardContent>
       </Card>
     );
   }
@@ -180,7 +185,7 @@ export function Planner3dSettingsForm() {
         <FormRow label="Spent this month">{formatUsd(settings.spentThisMonthUsd)}</FormRow>
         <div className="py-3.5">
           <Button onClick={() => void onSave()} disabled={saving || !dirty || noConnection}>
-            Save
+            Save settings
           </Button>
         </div>
       </CardContent>
