@@ -33,6 +33,7 @@ from planner3d_engine.raster import glb_materials, render_views
 MAX_TOKENS = 32000
 MIN_GOOD = 2
 MAX_FACES = 300_000
+MAX_NODES = 5_000
 RENDER_FACES = 60_000  # a model over this is decimated (on a copy) before the four renders
 DEFAULT_TIME_BUDGET_S = 3000.0
 BAD_STOPS = {"refusal": "the model refused the request", "max_tokens": "the reply hit the output token limit"}
@@ -116,18 +117,36 @@ def glb_face_estimate(data: bytes) -> int:
         raise ValueError("not a GLB 2.0 file")
     doc = json.loads(data[20:20 + chunk_len].decode("utf-8"))
     accessors = doc.get("accessors") or []
-    faces = 0
-    for mesh in doc.get("meshes") or []:
+    meshes = doc.get("meshes") or []
+    nodes = doc.get("nodes") or []
+    if len(nodes) > MAX_NODES:
+        raise ValueError(f"the model has too many nodes ({len(nodes)}, at most {MAX_NODES})")
+    per_mesh: list[int] = []
+    for mesh in meshes:
+        faces = 0
         for prim in mesh.get("primitives") or []:
             idx = prim.get("indices")
             ref = idx if isinstance(idx, int) else (prim.get("attributes") or {}).get("POSITION")
             if not isinstance(ref, int) or not 0 <= ref < len(accessors):
                 raise ValueError("a mesh has no readable vertex data")
             faces += int(accessors[ref].get("count") or 0) // 3
-    # nodes may instance one mesh many times: count every use
-    uses = sum(1 for n in doc.get("nodes") or [] if isinstance(n.get("mesh"), int))
-    meshes = len(doc.get("meshes") or [])
-    return faces * max(1, uses // max(1, meshes))
+        per_mesh.append(faces)
+    # glTF nodes form a tree: a node listed as a child twice (or a cycle) would make the
+    # loader copy a mesh many times over, so it is refused outright.
+    seen_children: set = set()
+    for node in nodes:
+        for child in node.get("children") or []:
+            if not isinstance(child, int) or child in seen_children or not 0 <= child < len(nodes):
+                raise ValueError("the node tree reuses a node")
+            seen_children.add(child)
+    total = 0
+    for node in nodes:  # every node that places a mesh is one more copy of it
+        mesh = node.get("mesh")
+        if isinstance(mesh, int):
+            if not 0 <= mesh < len(per_mesh):
+                raise ValueError("a node points at a missing mesh")
+            total += per_mesh[mesh]
+    return total
 
 
 def _text_of(message: Any) -> str:

@@ -736,3 +736,37 @@ def test_an_oversized_glb_is_refused_before_it_is_parsed():
     assert glb_face_estimate(glb) == MAX_FACES + 1
     with pytest.raises(ValueError):
         glb_face_estimate(b"not a glb at all, sorry")
+
+
+def _glb(doc: dict) -> bytes:
+    import json
+    import struct
+
+    raw = json.dumps(doc).encode()
+    raw += b" " * (-len(raw) % 4)
+    return struct.pack("<4sII", b"glTF", 2, 20 + len(raw)) + struct.pack("<I4s", len(raw), b"JSON") + raw
+
+
+def test_instancing_cannot_dilute_the_triangle_count():
+    from planner3d_engine.claude_procedural import MAX_FACES, glb_face_estimate
+
+    n = 50
+    big = (MAX_FACES // 10) * 3
+    doc = {
+        "accessors": [{"count": big}, {"count": 3}],
+        "meshes": [{"primitives": [{"indices": 0}]}] + [{"primitives": [{"indices": 1}]} for _ in range(n)],
+        "nodes": [{"mesh": 0} for _ in range(n)],  # one big mesh placed n times, n tiny unused meshes
+    }
+    assert glb_face_estimate(_glb(doc)) == n * (big // 3) > MAX_FACES
+
+
+def test_a_node_tree_that_reuses_a_node_is_refused():
+    from planner3d_engine.claude_procedural import glb_face_estimate
+
+    doc = {
+        "accessors": [{"count": 3}],
+        "meshes": [{"primitives": [{"indices": 0}]}],
+        "nodes": [{"children": [2]}, {"children": [2]}, {"mesh": 0}],
+    }
+    with pytest.raises(ValueError):
+        glb_face_estimate(_glb(doc))
