@@ -17,6 +17,7 @@ import re
 from typing import Dict, List, Optional, Sequence, Tuple
 
 from PIL import Image
+from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session
 
 from app.config import settings
@@ -502,23 +503,33 @@ def put_output(
 
 # ── reported cost (SS-PLANNER3D-JOBS-LIST) ──────────────────────────────────
 
-def report_costs(db: Session, job: P3Job) -> Dict[str, float]:
-    """``{candidate-N.glb: usd}`` from the engine's ``candidate-N.json`` reports.
-    A report that is missing, unreadable or carries no number is left out."""
+def report_usd(db: Session, tenant_id: str, files: Sequence[Tuple[str, str]]) -> Dict[str, float]:
+    """``{candidate-N.glb: usd}`` from ``(name, storage_key)`` pairs of the engine's
+    ``candidate-N.json`` reports. A report that is missing, unreadable or carries
+    no number is left out; a database error is NOT swallowed (it would leave the
+    transaction aborted)."""
+    reports = [(n, k) for n, k in files if _REPORT.match(n)]
+    if not reports:
+        return {}
+    storage = storage_for_tenant(db, tenant_id)
     out: Dict[str, float] = {}
-    for row in repo.out_files(db, job.tenant_id, job.id):
-        match = _REPORT.match(row.name)
-        if not match:
-            continue
+    for name, key in reports:
         try:
-            data, _ = storage_for_tenant(db, job.tenant_id).fetch(row.storage_key)
+            data, _ = storage.fetch(key)
             usd = json.loads(data.decode("utf-8")).get("usd")
-        except Exception:  # noqa: BLE001 - a bad report never breaks the job
+        except SQLAlchemyError:
+            raise
+        except Exception:  # noqa: BLE001 - a missing/bad report blob never breaks the job
             continue
         if isinstance(usd, bool) or not isinstance(usd, (int, float)) or not math.isfinite(usd) or usd < 0:
             continue
-        out[f"candidate-{match.group(1)}.glb"] = float(usd)
+        out[f"candidate-{_REPORT.match(name).group(1)}.glb"] = float(usd)
     return out
+
+
+def report_costs(db: Session, job: P3Job) -> Dict[str, float]:
+    rows = repo.out_files(db, job.tenant_id, job.id)
+    return report_usd(db, job.tenant_id, [(r.name, r.storage_key) for r in rows])
 
 
 def total_cost(costs: Dict[str, float]) -> Optional[float]:
@@ -603,14 +614,49 @@ def finish(
 
 def backfill_costs(db: Session) -> int:
     """Store the reported cost on model jobs that finished before the column
-    existed (SS-PLANNER3D-JOBS-LIST). Idempotent: only NULL costs are touched; a
-    job whose reports carry no ``usd`` stays NULL ("-" on screen, never 0).
-    Flushes only - the caller owns the transaction."""
+    existed (SS-PLANNER3D-JOBS-LIST; migration 0003 calls this). Idempotent: only
+    NULL costs are touched; a job whose reports carry no ``usd`` stays NULL ("-"
+    on screen, never 0). Uses frozen Core table shapes, not the live ORM models,
+    so a later model column can never break the old migration. Flushes only -
+    the caller owns the transaction."""
+    from sqlalchemy import Column, Float, MetaData, String, Table, and_, exists, select, update
+
+    from ..db import PLANNER3D_SCHEMA
+
+    meta = MetaData()
+    jobs = Table(
+        "p3_job", meta,
+        Column("id", String, primary_key=True), Column("tenant_id", String),
+        Column("kind", String), Column("cost_usd", Float),
+        schema=PLANNER3D_SCHEMA,
+    )
+    files = Table(
+        "p3_job_file", meta,
+        Column("id", String, primary_key=True), Column("tenant_id", String), Column("job_id", String),
+        Column("direction", String), Column("name", String), Column("storage_key", String),
+        schema=PLANNER3D_SCHEMA,
+    )
+    report = and_(
+        files.c.job_id == jobs.c.id,
+        files.c.tenant_id == jobs.c.tenant_id,
+        files.c.direction == DIRECTION_OUT,
+        files.c.name.like("candidate-%.json"),
+    )
+    todo = db.execute(
+        select(jobs.c.id, jobs.c.tenant_id).where(
+            jobs.c.kind == KIND_MODEL, jobs.c.cost_usd.is_(None), exists().where(report)
+        )
+    ).all()
     filled = 0
-    for job in repo.model_jobs_missing_cost(db):
-        cost = total_cost(report_costs(db, job))
+    for job_id, tenant_id in todo:
+        pairs = db.execute(
+            select(files.c.name, files.c.storage_key).where(
+                files.c.job_id == job_id, files.c.tenant_id == tenant_id, files.c.direction == DIRECTION_OUT
+            )
+        ).all()
+        cost = total_cost(report_usd(db, tenant_id, [(n, k) for n, k in pairs]))
         if cost is not None:
-            job.cost_usd = cost
+            db.execute(update(jobs).where(jobs.c.id == job_id, jobs.c.tenant_id == tenant_id).values(cost_usd=cost))
             filled += 1
     db.flush()
     return filled

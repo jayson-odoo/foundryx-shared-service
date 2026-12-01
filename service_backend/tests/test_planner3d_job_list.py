@@ -374,3 +374,44 @@ def test_backfill_fills_old_jobs_from_their_reports_and_leaves_no_usd_null(clien
         assert db.get(P3Job, queued).cost_usd is None
     finally:
         db.close()
+
+
+def test_cost_duration_and_submitter_sort_order_with_unknowns_last(client, staff, key, p3):
+    cheap = gateway_job(client, key, idem="o1", n=1)   # cost 0.25
+    dear = gateway_job(client, key, idem="o2", n=3)    # cost 1.5
+    queued = submit_model(client, staff).json()["id"]  # no cost, no duration
+    from modules.planner3d.models import P3Job
+
+    db = p3()
+    try:
+        db.get(P3Job, cheap).finished_at = db.get(P3Job, cheap).started_at + timedelta(seconds=900)
+        db.get(P3Job, dear).finished_at = db.get(P3Job, dear).started_at + timedelta(seconds=60)
+        db.commit()
+    finally:
+        db.close()
+
+    def ids(col, direction):
+        res = client.get(LIST, params={"sort_by": col, "sort_dir": direction}, headers=staff).json()["data"]
+        return [r["id"] for r in res]
+
+    assert ids("cost", "asc") == [cheap, dear, queued]
+    assert ids("cost", "desc") == [dear, cheap, queued]
+    assert ids("duration", "asc") == [dear, cheap, queued]
+    assert ids("duration", "desc") == [cheap, dear, queued]
+    by = client.get(LIST, params={"sort_by": "submittedBy", "sort_dir": "asc"}, headers=staff).json()["data"]
+    assert [r["submittedBy"] for r in by][:2] == ["CRM live", "CRM live"]
+
+
+def test_search_treats_wildcards_literally(client, staff, key):
+    gateway_job(client, key, idem="w1", product="ABC-1")
+    assert client.get(LIST, params={"search": "%"}, headers=staff).json()["total"] == 0
+    assert client.get(LIST, params={"search": "_"}, headers=staff).json()["total"] == 0
+
+
+def test_thumbnail_refuses_a_huge_canvas_without_decoding(client, staff, p3, monkeypatch):
+    from modules.planner3d.services import job_admin_service
+
+    job_id = submit_model(client, staff).json()["id"]
+    name = client.get(f"{LIST}/{job_id}", headers=staff).json()["inputs"][0]["name"]
+    monkeypatch.setattr(job_admin_service, "THUMB_MAX_PIXELS", 4)  # the 4x4 fixture is 16 px
+    assert client.get(f"{LIST}/{job_id}/files/{name}", params={"variant": "thumb"}, headers=staff).status_code == 404

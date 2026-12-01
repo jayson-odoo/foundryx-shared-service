@@ -117,8 +117,10 @@ def apply(
         q = q.filter(clause)
     term = (search or "").strip()
     if term:
-        like = f"%{term}%"
-        q = q.filter(or_(_product().ilike(like), P3Job.id.ilike(f"{term}%")))
+        safe = term.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
+        q = q.filter(
+            or_(_product().ilike(f"%{safe}%", escape="\\"), P3Job.id.ilike(f"{safe}%", escape="\\"))
+        )
     if sort_expr is None:
         sort_expr, sort_desc = P3Job.created_at, True
     primary = sort_expr.desc() if sort_desc else sort_expr.asc()

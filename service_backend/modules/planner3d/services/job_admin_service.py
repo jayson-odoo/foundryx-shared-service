@@ -28,6 +28,7 @@ from . import gateway_service, job_service, signed_files
 from .errors import P3Error
 
 THUMB_SIDE = 320
+THUMB_MAX_PIXELS = 40_000_000
 _IMAGE_MIMES = ("image/png", "image/jpeg", "image/webp")
 
 
@@ -211,6 +212,11 @@ def file_link(db: Session, tenant_id: Optional[str], job_id: str, name: str) -> 
 
 def _thumb(data: bytes) -> bytes:
     with Image.open(io.BytesIO(data)) as img:
+        # Size check BEFORE decoding: a tiny file can claim a huge canvas
+        # (Pillow only refuses far above this), and thumbnails decode per view.
+        if max(img.size) > job_service.MAX_SIDE_PX * 2 or img.size[0] * img.size[1] > THUMB_MAX_PIXELS:
+            raise ValueError("image too large for a preview")
+        img.draft("RGB", (THUMB_SIDE, THUMB_SIDE))
         img.thumbnail((THUMB_SIDE, THUMB_SIDE))
         if img.mode not in ("RGB", "RGBA"):
             img = img.convert("RGBA")

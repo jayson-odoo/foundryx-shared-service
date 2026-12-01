@@ -99,6 +99,20 @@ describe('usePlanner3dJobList', () => {
   });
 });
 
+describe('export paging', () => {
+  it('exports every row of the filtered list, not just the first 200', async () => {
+    listJobs.mockReset();
+    const page0 = Array.from({ length: 200 }, (_, i) => ({ ...PROD_ROW, id: `a${i}` }));
+    listJobs
+      .mockResolvedValueOnce({ data: page0, total: 201, page: 0 })
+      .mockResolvedValueOnce({ data: [{ ...PROD_ROW, id: 'last', productCode: 'LAST-1' }], total: 201, page: 1 });
+    const { result } = renderHook(() => usePlanner3dJobList('tenant'));
+    const csv = await result.current.exporter!({ page: 3, pageSize: 25 }, ['product'], ['last']);
+    expect(listJobs).toHaveBeenCalledTimes(2);
+    expect(csv.split(/\r?\n/).filter(Boolean)).toEqual(['"Product"', '"LAST-1"']);
+  });
+});
+
 describe('job-format', () => {
   it('shows "-" for values that cannot be worked out, never 0', () => {
     expect(formatUsd(null)).toBe('-');

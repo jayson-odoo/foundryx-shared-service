@@ -19,9 +19,9 @@ import {
   usePlanner3dFileFetcher,
   usePlanner3dFileLink,
   usePlanner3dJob,
+  usePlanner3dJobAt,
 } from '@/hooks/use-planner3d';
 import { toast } from '@/lib/toast';
-import { planner3dService } from '@/services/planner3d-service';
 import type { IdeaAttachment } from '@/types/ideation';
 import {
   PLANNER3D_JOB_KIND_LABELS,
@@ -29,7 +29,6 @@ import {
   type Planner3dJobFile,
   type Planner3dJobScope,
 } from '@/types/planner3d';
-import type { ListQuery } from '@/types/resource';
 import {
   JOBS_PATH,
   PLANNER3D_JOB_STATUS,
@@ -74,9 +73,16 @@ function ResultFiles({ scope, job }: { scope: Planner3dJobScope; job: Planner3dJ
   const { busyName, open } = usePlanner3dFileLink(scope, job.id);
   const download = useCallback(
     async (file: Planner3dJobFile) => {
+      // Open the tab inside the click (popup blockers), then point it at the
+      // fresh signed link once it arrives.
+      const tab = window.open('about:blank', '_blank');
+      if (tab) tab.opener = null;
       try {
-        window.open(await open(file.name), '_blank', 'noopener');
+        const url = await open(file.name);
+        if (tab) tab.location.href = url;
+        else window.location.href = url;
       } catch (err) {
+        tab?.close();
         toast.error(planner3dErrorMessage(err, 'The file could not be opened. Please try again.'));
       }
     },
@@ -128,11 +134,7 @@ export function JobDetailView({ scope, jobId }: { scope: Planner3dJobScope; jobI
   const form = useForm({ mode: 'onTouched' });
   const listPath = JOBS_PATH[scope];
 
-  const fetchRecordAt = useCallback(
-    (query: ListQuery, index: number) =>
-      planner3dService.jobAt(scope, query, index).then((r) => ({ recordId: r.job?.id ?? null, total: r.total })),
-    [scope],
-  );
+  const fetchRecordAt = usePlanner3dJobAt(scope);
   const buildRecordHref = useCallback(
     (recordId: string, ctx: string, index: number) => jobDetailHref(scope, recordId, { ctx, index }),
     [scope],

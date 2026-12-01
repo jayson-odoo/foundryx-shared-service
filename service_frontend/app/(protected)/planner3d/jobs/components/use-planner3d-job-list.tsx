@@ -175,7 +175,13 @@ export function usePlanner3dJobList(scope: Planner3dJobScope): ResourceListConfi
     }
 
     const exporter = async (query: ListQuery, columnIds: string[], ids?: string[]): Promise<string> => {
-      const { data } = await planner3dService.listJobs(scope, { ...query, page: 0, pageSize: 200 });
+      // Every row of the filtered list, page by page (the endpoint caps a page at 200).
+      const data: Planner3dJobRow[] = [];
+      for (let page = 0; ; page += 1) {
+        const res = await planner3dService.listJobs(scope, { ...query, page, pageSize: 200 });
+        data.push(...res.data);
+        if (res.data.length === 0 || data.length >= res.total) break;
+      }
       const rows = ids && ids.length ? data.filter((r) => ids.includes(r.id)) : data;
       const picked = columnIds
         .map((id) => visible.find((c) => c.id === id))

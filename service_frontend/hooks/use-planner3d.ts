@@ -11,6 +11,7 @@ import type {
   Planner3dKeyCreated,
   Planner3dReceiverCreated,
 } from '@/types/planner3d';
+import type { ListQuery } from '@/types/resource';
 
 /**
  * Planner 3D hooks (lane PLANNER-3D-S1) - the Keys / Receivers screens' way to the
@@ -96,6 +97,15 @@ export function usePlanner3dJob(scope: Planner3dJobScope, id: string): UsePlanne
   return { job, loading, error, reload };
 }
 
+/** Record prev/next: the job id at `index` of the list's filtered, sorted order. */
+export function usePlanner3dJobAt(scope: Planner3dJobScope) {
+  return useCallback(
+    (query: ListQuery, index: number) =>
+      planner3dService.jobAt(scope, query, index).then((r) => ({ recordId: r.job?.id ?? null, total: r.total })),
+    [scope],
+  );
+}
+
 /** Opens a result file through a fresh signed link (asked for at click time). */
 export function usePlanner3dFileLink(scope: Planner3dJobScope, jobId: string) {
   const [busyName, setBusyName] = useState<string | null>(null);
@@ -128,12 +138,15 @@ export function usePlanner3dTenantOptions(enabled: boolean): { value: string; la
   useEffect(() => {
     if (!enabled) return;
     let active = true;
-    tenantAdminService
-      .list({ page: 0, pageSize: 200 })
-      .then((res) => {
-        if (active) setOptions(res.data.map((t) => ({ value: t.id, label: t.name })));
-      })
-      .catch(() => undefined);
+    (async () => {
+      const all: { value: string; label: string }[] = [];
+      for (let page = 0; ; page += 1) {
+        const res = await tenantAdminService.list({ page, pageSize: 200 });
+        all.push(...res.data.map((t) => ({ value: t.id, label: t.name })));
+        if (res.data.length === 0 || all.length >= res.total) break;
+      }
+      if (active) setOptions(all);
+    })().catch(() => undefined);
     return () => {
       active = false;
     };
