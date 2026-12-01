@@ -136,6 +136,11 @@ async function saveOn(days: string) {
   const view = render(<DeveloperLogSettingsPage />, { wrapper: look(true) });
   const input = await screen.findByRole('spinbutton');
   await waitFor(() => expect(input).not.toBeDisabled());
+  // Sent twice on purpose (same race as workflows.fx.test.tsx typeInto): the
+  // render that first shows the loaded value runs the stepper's text sync on a
+  // later scheduler task, and on a loaded runner the first change can land
+  // before it, which puts the loaded value back. The second change sticks.
+  fireEvent.change(input, { target: { value: days } });
   fireEvent.change(input, { target: { value: days } });
   fireEvent.blur(input);
   const main = document.querySelector('[data-fx-main-action] button') as HTMLElement;
