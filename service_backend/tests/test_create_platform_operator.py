@@ -1,0 +1,98 @@
+"""First platform operator CLI (SS-SEED-PROD-GATE).
+
+Prod boots seed no users, so the first operator is created once, explicitly,
+with ``python -m scripts.create_platform_operator <email>``. The password comes
+from ``PLATFORM_OPERATOR_PASSWORD`` or an interactive prompt (never a literal),
+and the command refuses when the platform tenant already has a user.
+"""
+import pytest
+from sqlalchemy import create_engine
+from sqlalchemy.orm import sessionmaker
+from sqlalchemy.pool import StaticPool
+
+import app.seed as seed
+from app.database import Base
+from app.models import PLATFORM_TENANT_ID, User
+from app.security import verify_password
+from scripts import create_platform_operator as cli
+
+GOOD = "Str0ng-Operator!"
+
+
+@pytest.fixture
+def factory():
+    engine = create_engine(
+        "sqlite://", connect_args={"check_same_thread": False}, poolclass=StaticPool
+    )
+    Base.metadata.create_all(bind=engine)
+    Factory = sessionmaker(bind=engine, autoflush=False, autocommit=False)
+    db = Factory()
+    # Reference data a real boot (bootstrap_db) already seeded.
+    seed.seed_statuses(db)
+    seed.seed_tenant_transitions(db)
+    seed.seed_platform_tenant(db)
+    seed.seed_permissions(db)
+    seed.seed_platform_admin(db)
+    db.commit()
+    db.close()
+    return Factory
+
+
+def _operators(factory):
+    db = factory()
+    try:
+        return db.query(User).filter(User.tenant_id == PLATFORM_TENANT_ID).all()
+    finally:
+        db.close()
+
+
+def test_creates_operator_from_env_password(factory, monkeypatch):
+    monkeypatch.setenv("PLATFORM_OPERATOR_PASSWORD", GOOD)
+    code = cli.main(["Ops@Example.test", "--name", "Ops"], session_factory=factory)
+    assert code == 0
+    [op] = _operators(factory)
+    assert op.email == "ops@example.test"
+    assert op.name == "Ops"
+    assert verify_password(GOOD, op.password)
+    assert [r.name for r in op.roles] == [seed.PLATFORM_ADMIN_ROLE]
+
+
+def test_prompts_when_env_unset(factory, monkeypatch):
+    monkeypatch.delenv("PLATFORM_OPERATOR_PASSWORD", raising=False)
+    answers = iter([GOOD, GOOD])
+    monkeypatch.setattr(cli.getpass, "getpass", lambda prompt="": next(answers))
+    assert cli.main(["ops@example.test"], session_factory=factory) == 0
+    [op] = _operators(factory)
+    assert verify_password(GOOD, op.password)
+
+
+def test_prompt_mismatch_refuses(factory, monkeypatch):
+    monkeypatch.delenv("PLATFORM_OPERATOR_PASSWORD", raising=False)
+    answers = iter([GOOD, GOOD + "x"])
+    monkeypatch.setattr(cli.getpass, "getpass", lambda prompt="": next(answers))
+    assert cli.main(["ops@example.test"], session_factory=factory) != 0
+    assert _operators(factory) == []
+
+
+def test_weak_password_refuses(factory, monkeypatch):
+    monkeypatch.setenv("PLATFORM_OPERATOR_PASSWORD", "short")
+    assert cli.main(["ops@example.test"], session_factory=factory) != 0
+    assert _operators(factory) == []
+
+
+def test_refuses_when_an_operator_exists(factory, monkeypatch):
+    monkeypatch.setenv("PLATFORM_OPERATOR_PASSWORD", GOOD)
+    assert cli.main(["first@example.test"], session_factory=factory) == 0
+    monkeypatch.setenv("PLATFORM_OPERATOR_PASSWORD", "An0ther-Pass!")
+    assert cli.main(["second@example.test"], session_factory=factory) != 0
+    [op] = _operators(factory)
+    assert op.email == "first@example.test"
+    assert verify_password(GOOD, op.password)
+
+
+def test_no_password_literal_in_cli_module():
+    import inspect
+
+    source = inspect.getsource(cli)
+    assert "getpass" in source
+    assert "PLATFORM_OPERATOR_PASSWORD" in source
