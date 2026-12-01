@@ -15,7 +15,7 @@ from urllib.parse import urlparse
 import pytest
 from PIL import Image
 
-from app.seed import PLATFORM_ADMIN_EMAIL, PLATFORM_ADMIN_PASSWORD
+from tests.conftest import PLATFORM_EMAIL, PLATFORM_PASSWORD
 from tests.planner3d_helpers import (  # noqa: F401 - pytest fixtures
     NONE_EMAIL,
     VIEW_EMAIL,
@@ -81,7 +81,7 @@ def key(client, staff):
 
 @pytest.fixture
 def operator(client, p3):
-    return login(client, PLATFORM_ADMIN_EMAIL, PLATFORM_ADMIN_PASSWORD, slug="platform")
+    return login(client, PLATFORM_EMAIL, PLATFORM_PASSWORD, slug="platform")
 
 
 def _no_secrets(payload) -> None:
