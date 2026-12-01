@@ -154,4 +154,10 @@ export const realHubConnectorService: HubConnectorService = {
   syncNow() {
     return apiFetch<SyncState>(`${BASE}/sync`, { method: 'POST' });
   },
+  setSyncInterval(minutes) {
+    return apiFetch<SyncState>(`${BASE}/sync/settings`, {
+      method: 'PUT',
+      body: JSON.stringify({ intervalMinutes: minutes }),
+    });
+  },
 };

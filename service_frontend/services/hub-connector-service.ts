@@ -66,6 +66,8 @@ export interface HubConnectorService {
   getSync(): Promise<SyncState>;
   /** Runs one sync now; rejects (409) when no feed is configured. */
   syncNow(): Promise<SyncState>;
+  /** Saves the minutes between scheduled runs (1-1440); rejects (422) outside. */
+  setSyncInterval(minutes: number): Promise<SyncState>;
 }
 
 export const hubConnectorService: HubConnectorService = realHubConnectorService;

@@ -2,7 +2,7 @@
 
 import { useMemo } from 'react';
 import type { ColumnDef } from '@tanstack/react-table';
-import { Play } from 'lucide-react';
+import { CalendarClock, Play } from 'lucide-react';
 import { toast } from '@/lib/toast';
 import { DataGridColumnHeader } from '@/components/ui/data-grid-column-header';
 import { ClampedText } from '@/components/platform/clamped-text';
@@ -58,12 +58,28 @@ export const RUN_TASK_ACTION: ResourceAction<ScheduledTask> = {
   },
 };
 
+/** The task whose interval a person may change (the CRM stock sync). */
+export const CONFIGURABLE_TASK = 'crm-sync';
+
+/** "Change schedule" on the CRM stock sync row: opens the interval dialog. */
+export function changeScheduleAction(open: () => void): ResourceAction<ScheduledTask> {
+  return {
+    id: 'change-schedule',
+    label: 'Change schedule',
+    icon: CalendarClock,
+    permission: HUB_MANAGE,
+    surfaces: { row: true },
+    isVisible: (rows) => rows.length === 1 && rows[0].key === CONFIGURABLE_TASK,
+    run: () => open(),
+  };
+}
+
 /** Scheduled tasks inside the hubs gear dialog: a handful, loaded whole and paged client-side. */
-export function useScheduledTasksListConfig(): ResourceListConfig<ScheduledTask> {
+export function useScheduledTasksListConfig(onChangeSchedule: () => void): ResourceListConfig<ScheduledTask> {
   const { formatDmyDateTime } = useDatetime();
 
   return useMemo<ResourceListConfig<ScheduledTask>>(() => {
-    const actions = [RUN_TASK_ACTION];
+    const actions = [RUN_TASK_ACTION, changeScheduleAction(onChangeSchedule)];
     const col = (
       id: string,
       title: string,
@@ -134,5 +150,5 @@ export function useScheduledTasksListConfig(): ResourceListConfig<ScheduledTask>
         actions,
       }),
     };
-  }, [formatDmyDateTime]);
+  }, [formatDmyDateTime, onChangeSchedule]);
 }
