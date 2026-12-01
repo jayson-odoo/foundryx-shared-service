@@ -3,9 +3,11 @@ import { cva, type VariantProps } from 'class-variance-authority';
 import { ChevronDown, LucideIcon } from 'lucide-react';
 import { Slot as SlotPrimitive } from 'radix-ui';
 import { cn } from '@/lib/utils';
+import { COARSE_HIT_TARGET_CLASS, PRESSED_CLASS } from '@/components/ui/primitive-classes';
 
 const buttonVariants = cva(
-  'cursor-pointer group whitespace-nowrap focus-visible:outline-hidden inline-flex items-center justify-center has-data-[arrow=true]:justify-between whitespace-nowrap text-sm font-medium ring-offset-background transition-[color,box-shadow] disabled:pointer-events-none disabled:opacity-60 [&_svg]:shrink-0',
+  PRESSED_CLASS +
+    ' cursor-pointer group whitespace-nowrap focus-visible:outline-hidden inline-flex items-center justify-center has-data-[arrow=true]:justify-between whitespace-nowrap text-sm font-medium ring-offset-background disabled:pointer-events-none disabled:opacity-60 [&_svg]:shrink-0',
   {
     variants: {
       variant: {
@@ -22,6 +24,17 @@ const buttonVariants = cva(
         dim: 'text-muted-foreground hover:text-foreground data-[state=open]:text-foreground',
         foreground: '',
         inverse: '',
+        // Foundryx UIUX switch only (playbook-uiux.md): used by components/fx,
+        // which render only while the switch is on. Colours, shape and hover;
+        // the fx component sets its own size.
+        'fx-main':
+          'bg-(--fx-act) text-(--fx-act-ink) rounded-(--fx-r-pill) font-semibold shadow-[0_2px_8px_rgba(var(--fx-act-rgb),0.22)] hover:shadow-[0_10px_26px_rgba(var(--fx-act-rgb),0.4)] focus-visible:ring-0 focus-visible:ring-offset-0 aria-disabled:cursor-not-allowed aria-disabled:opacity-45 aria-disabled:shadow-none',
+        'fx-icon':
+          'rounded-(--fx-r-pill) border border-(--fx-line-2) bg-(--fx-surface) text-(--fx-ink-2) transition-[translate,transform,scale,color,background-color,border-color,box-shadow] duration-(--fx-t-hover) ease-(--fx-ease-out) hover:-translate-y-0.5 hover:border-(--fx-ink-3) hover:text-(--fx-ink) hover:shadow-[0_4px_12px_var(--fx-shade)] in-data-[fx-lift=off]:hover:translate-y-0 focus-visible:ring-0 focus-visible:ring-offset-0 aria-disabled:cursor-not-allowed aria-disabled:opacity-45',
+        'fx-text':
+          'bg-transparent text-(--fx-link) font-semibold transition-[translate,transform,scale,color,text-shadow] duration-(--fx-t-hover) ease-(--fx-ease-out) hover:-translate-y-0.5 hover:[text-shadow:0_4px_10px_rgba(var(--fx-shade-rgb),0.18)] in-data-[fx-lift=off]:hover:translate-y-0 focus-visible:ring-0 focus-visible:ring-offset-0',
+        'fx-quiet':
+          'rounded-(--fx-r-pill) border border-(--fx-line-2) bg-(--fx-surface) text-(--fx-ink-2) font-semibold transition-[translate,transform,scale,color,background-color,border-color,box-shadow] duration-(--fx-t-hover) ease-(--fx-ease-out) hover:-translate-y-0.5 hover:border-(--fx-ink-3) hover:text-(--fx-ink) hover:shadow-[0_4px_12px_var(--fx-shade)] in-data-[fx-lift=off]:hover:translate-y-0 focus-visible:ring-0 focus-visible:ring-offset-0',
       },
       appearance: {
         default: '',
@@ -36,10 +49,14 @@ const buttonVariants = cva(
         dashed: '',
       },
       size: {
-        lg: 'h-10 rounded-md px-4 text-sm gap-1.5 [&_svg:not([class*=size-])]:size-4',
-        md: 'h-8.5 rounded-md px-3 gap-1.5 text-[0.8125rem] leading-(--text-sm--line-height) [&_svg:not([class*=size-])]:size-4',
+        lg: 'h-10 rounded-md px-4 text-sm gap-1.5 [&_svg:not([class*=size-])]:size-4 ' + COARSE_HIT_TARGET_CLASS,
+        md:
+          'h-8.5 rounded-md px-3 gap-1.5 text-[0.8125rem] leading-(--text-sm--line-height) [&_svg:not([class*=size-])]:size-4 ' +
+          COARSE_HIT_TARGET_CLASS,
+        // Dense clusters (pagination) - no coarse-pointer target, it would
+        // overlap the neighbouring button's box.
         sm: 'h-7 rounded-md px-2.5 gap-1.25 text-xs [&_svg:not([class*=size-])]:size-3.5',
-        icon: 'size-8.5 rounded-md [&_svg:not([class*=size-])]:size-4 shrink-0',
+        icon: 'size-8.5 rounded-md [&_svg:not([class*=size-])]:size-4 shrink-0 ' + COARSE_HIT_TARGET_CLASS,
       },
       autoHeight: {
         true: '',

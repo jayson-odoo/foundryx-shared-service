@@ -1,16 +1,12 @@
 'use client';
 
 import { Fragment } from 'react';
-import {
-  Toolbar,
-  ToolbarDescription,
-  ToolbarHeading,
-  ToolbarPageTitle,
-} from '@/partials/common/toolbar';
 import { Container } from '@/components/common/container';
-import { ResourceList } from '@/components/platform/resource-list';
 import { RequirePermission } from '@/components/common/require-permission';
+import { ResourceList } from '@/components/platform/resource-list';
 import { useConnectionsListConfig } from './components/use-connections-list-config';
+import { FxIntegrationsPage } from './components/fx-integrations-page';
+import { useFx } from '@/hooks/use-fx';
 
 /**
  * Integrations (plan 09; Resource shell since plan 06 D6) - the tenant's
@@ -19,21 +15,22 @@ import { useConnectionsListConfig } from './components/use-connections-list-conf
  * connect/edit/test/disconnect additionally need integrations.manage.
  */
 export default function IntegrationsPage() {
+  // Foundryx UIUX switch: connected services while on; today's list while off.
+  return useFx() ? (
+    <RequirePermission permission="integrations.read">
+      <FxIntegrationsPage />
+    </RequirePermission>
+  ) : (
+    <IntegrationsPageLegacy />
+  );
+}
+
+function IntegrationsPageLegacy() {
   const config = useConnectionsListConfig();
 
   return (
     <RequirePermission permission="integrations.read">
       <Fragment>
-        <Container width="fluid">
-          <Toolbar>
-            <ToolbarHeading>
-              <ToolbarPageTitle />
-              <ToolbarDescription>
-                Connect external services - email, storage and more.
-              </ToolbarDescription>
-            </ToolbarHeading>
-          </Toolbar>
-        </Container>
         <Container width="fluid">
           <ResourceList config={config} />
         </Container>

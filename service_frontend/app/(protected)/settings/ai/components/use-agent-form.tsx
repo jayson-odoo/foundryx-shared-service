@@ -4,8 +4,10 @@ import { useCallback, useEffect, useMemo, useState } from 'react';
 import { useRouter } from 'next/navigation';
 import { Bot } from 'lucide-react';
 import { useForm, type UseFormReturn } from 'react-hook-form';
-import { toast } from 'sonner';
+import { toast } from '@/lib/toast';
+import { useFx } from '@/hooks/use-fx';
 import type { ResourceFormConfig } from '@/components/platform/resource-form';
+import type { ListQuery } from '@/types/resource';
 import { useAiModels } from '@/hooks/use-ai-models';
 import { useAiPrerequisite } from '@/hooks/use-ai-prerequisite';
 import { aiService } from '@/services/ai-service';
@@ -51,6 +53,9 @@ export function useAgentForm(
   const router = useRouter();
   const actions = useAgentActions();
   const isNew = agentId === undefined;
+  // Foundryx UIUX switch only: the red action and the done toasts. Every
+  // request (name, model, temperature, skills) is the same in both looks.
+  const fx = useFx();
 
   const [agent, setAgent] = useState<AiAgent | null>(null);
   const [isLoading, setIsLoading] = useState(!isNew);
@@ -100,20 +105,28 @@ export function useAgentForm(
     try {
       if (isNew) {
         const created = await aiService.createAgent(input);
-        toast.success(`Agent "${created.name}" created.`);
+        if (fx) {
+          toast.fxDone({ what: `Agent ${created.name} created`, byWhom: 'you' });
+        } else {
+          toast.success(`Agent "${created.name}" created.`);
+        }
         router.replace(agentPath(created.id));
       } else {
         const updated = await aiService.updateAgent(agentId, input);
         setAgent(updated);
         form.reset(toValues(updated));
-        toast.success('Agent saved.');
+        if (fx) {
+          toast.fxDone({ what: `Agent ${updated.name} saved`, byWhom: 'you' });
+        } else {
+          toast.success('Agent saved.');
+        }
       }
       return true;
     } catch (e) {
       toast.error(e instanceof Error ? e.message : 'Save failed.');
       return false;
     }
-  }, [form, isNew, router, agentId]);
+  }, [form, isNew, router, agentId, fx]);
 
   const onCancel = useCallback(() => {
     if (isNew) {
@@ -123,6 +136,23 @@ export function useAgentForm(
     if (agent) form.reset(toValues(agent));
   }, [agent, form, isNew, router]);
 
+  // Stable across renders (fix round 2, AC-DLA-30/31 D7) - see use-user-form.tsx.
+  const fetchRecordAt = useCallback(
+    (query: ListQuery, index: number) =>
+      aiService.getAgentAt(query, index).then((r) => ({
+        recordId: r.agent?.id ?? null,
+        total: r.total,
+      })),
+    [],
+  );
+  const buildRecordHref = useCallback(
+    (recordId: string, ctx: string, index: number) => agentFormHref(recordId, { ctx, index }),
+    [],
+  );
+
+  // Read outside the memo and listed in its deps: read inside, the config
+  // kept the first value and the discard guard never saw typed changes.
+  const formDirty = form.formState.isDirty;
   const config = useMemo<ResourceFormConfig<AiAgent> | null>(() => {
     if (!isNew && !agent) return null;
     return {
@@ -158,21 +188,26 @@ export function useAgentForm(
       editable: true,
       editPermission: 'ai_agents.manage',
       initialEditing: isNew ? true : initialEditing,
-      isDirty: form.formState.isDirty,
+      isDirty: formDirty,
       onSave,
       onCancel,
       recordNav: isNew
         ? undefined
-        : {
-            fetchAt: (query, index) =>
-              aiService.getAgentAt(query, index).then((r) => ({
-                recordId: r.agent?.id ?? null,
-                total: r.total,
-              })),
-            buildHref: (recordId, ctx, index) => agentFormHref(recordId, { ctx, index }),
-          },
+        : { fetchAt: fetchRecordAt, buildHref: buildRecordHref },
+      // Foundryx UIUX switch only (ignored while off): Save is the red action
+      // while editing (as today, a new agent saves too), Edit at rest;
+      // Delete is an icon action.
+      // The red action's noun, switch on only (the shell would lower-case "AI").
+      entityNoun: fx ? 'agent' : undefined,
+      fx: {
+        mainActionId: 'save',
+        fullLabel: () => (isNew ? 'Save new agent' : `Save ${agent?.name ?? 'agent'}`),
+        iconFor: { delete: 'trash' },
+        discardName: isNew ? 'the new agent' : agent?.name,
+      },
     };
   }, [
+    formDirty,
     actions,
     agent,
     connections,
@@ -186,6 +221,9 @@ export function useAgentForm(
     onCancel,
     onSave,
     skills,
+    fetchRecordAt,
+    buildRecordHref,
+    fx,
   ]);
 
   return { config, form, isLoading, notFound };
