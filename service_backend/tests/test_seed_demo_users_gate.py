@@ -70,9 +70,10 @@ def test_flag_is_off_by_default():
     assert Settings(_env_file=None).seed_demo_users is False
 
 
-def test_production_never_seeds_users_even_with_flag(db, gate):
+@pytest.mark.parametrize("env", ["production", "prod", "staging", "prd", ""])
+def test_non_dev_environment_never_seeds_users_even_with_flag(db, gate, env):
     gate.seed_demo_users = True
-    gate.environment = "production"
+    gate.environment = env
     seed.seed_all(db)
     assert db.query(User).count() == 0
 

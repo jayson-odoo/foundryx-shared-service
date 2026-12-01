@@ -235,13 +235,18 @@ def sweep_tenant_admin_grants(db: Session) -> None:
     db.flush()
 
 
+# Environments where demo seeding may run (allowlist - an unknown/misspelt
+# environment such as "staging" or "prd" never seeds users).
+DEMO_SEED_ENVIRONMENTS = frozenset({"development", "dev", "local", "test"})
+
+
 def demo_user_seeding_enabled() -> bool:
     """Login accounts are seeded only on explicit non-prod opt-in.
 
-    ``SEED_DEMO_USERS`` must be set AND the environment must not be
-    production - a production boot never creates users."""
+    ``SEED_DEMO_USERS`` must be set AND the environment must be a known
+    non-prod one - a production boot never creates users."""
     return bool(settings.seed_demo_users) and (
-        (settings.environment or "").strip().lower() not in ("production", "prod")
+        (settings.environment or "").strip().lower() in DEMO_SEED_ENVIRONMENTS
     )
 
 
