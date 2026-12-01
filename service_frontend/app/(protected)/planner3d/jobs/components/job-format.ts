@@ -13,7 +13,7 @@ export const PLANNER3D_JOB_STATUS: StatusRegistry<Planner3dJobStatus> = {
 /** Plain names for the stored engine keys; an unknown key shows as stored. */
 const ENGINE_LABELS: Record<string, string> = {
   gpu: 'GPU worker',
-  'claude-procedural': 'Claude',
+  claude: 'Claude',
   triposr: 'TripoSR',
   stub: 'Test engine',
 };

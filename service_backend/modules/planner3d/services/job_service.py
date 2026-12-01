@@ -600,8 +600,12 @@ def finish(
             values.update(status=STATUS_FAILED, error_code=problem[0], error_message=problem[1])
         else:
             values.update(status=STATUS_SUCCEEDED, progress=100)
-    if job.kind == KIND_MODEL:
-        values["cost_usd"] = total_cost(report_costs(db, job))
+    # Fill the cost only when nothing set it yet: an engine that records the full
+    # job spend itself (SS-run Claude jobs, lane SS-PLANNER3D-CLAUDE-WORKER) keeps it.
+    if job.kind == KIND_MODEL and job.cost_usd is None:
+        cost = total_cost(report_costs(db, job))
+        if cost is not None:
+            values["cost_usd"] = cost
     if not repo.finish(db, job.id, worker, **values):
         db.rollback()
         raise P3Error(404, "job_not_found", "Job not found.")

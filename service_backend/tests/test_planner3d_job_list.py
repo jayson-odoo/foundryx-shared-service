@@ -415,3 +415,25 @@ def test_thumbnail_refuses_a_huge_canvas_without_decoding(client, staff, p3, mon
     name = client.get(f"{LIST}/{job_id}", headers=staff).json()["inputs"][0]["name"]
     monkeypatch.setattr(job_admin_service, "THUMB_MAX_PIXELS", 4)  # the 4x4 fixture is 16 px
     assert client.get(f"{LIST}/{job_id}/files/{name}", params={"variant": "thumb"}, headers=staff).status_code == 404
+
+
+def test_finish_keeps_a_cost_the_engine_already_set(client, staff, key, p3):
+    """A job whose full spend was recorded before finish keeps it (SS-PLANNER3D-CLAUDE-WORKER)."""
+    from modules.planner3d.models import P3Job
+
+    upl = upload(client, key).json()["id"]
+    body = {"productCode": "KEEP-1", "uploadIds": [upl], "dimensionsMm": {"length": 1.0, "width": 1.0, "height": 1.0}}
+    job_id = create(client, key, [upl], idem="keep", body=body).json()["id"]
+    assert claim(client, ["model"]).json()["jobId"] == job_id
+    for i in (1, 2):
+        put_output(client, job_id, f"candidate-{i}.glb", glb_bytes(f"k{i}"), role="candidate")
+        put_output(client, job_id, f"candidate-{i}.json", _report(0.25), role="report")
+    db = p3()
+    try:
+        db.get(P3Job, job_id).cost_usd = 3.21
+        db.commit()
+    finally:
+        db.close()
+    assert finish(client, job_id).status_code == 200
+    row = client.get(f"{LIST}/{job_id}", headers=staff).json()
+    assert row["costUsd"] == pytest.approx(3.21)
