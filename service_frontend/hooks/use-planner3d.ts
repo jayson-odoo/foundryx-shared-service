@@ -1,9 +1,16 @@
 'use client';
 
-import { useCallback, useState } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 import { ApiError } from '@/lib/api-client';
+import type { ScheduledTaskSource } from '@/components/platform/scheduled-tasks';
 import { planner3dService } from '@/services/planner3d-service';
-import type { Planner3dEvent, Planner3dKeyCreated, Planner3dReceiverCreated } from '@/types/planner3d';
+import type {
+  Planner3dEvent,
+  Planner3dKeyCreated,
+  Planner3dReceiverCreated,
+  Planner3dSettings,
+  Planner3dSettingsUpdate,
+} from '@/types/planner3d';
 
 /**
  * Planner 3D hooks (lane PLANNER-3D-S1) - the Keys / Receivers screens' way to the
@@ -49,3 +56,66 @@ export function useCreatePlanner3dReceiver(): {
   const { busy, run } = useBusy(planner3dService.createReceiver);
   return { creating: busy, create: run };
 }
+
+export interface UsePlanner3dSettings {
+  settings: Planner3dSettings | null;
+  loading: boolean;
+  /** Load failure, shown with Try again. */
+  error: string | null;
+  reload: () => void;
+  saving: boolean;
+  save: (body: Planner3dSettingsUpdate) => Promise<Planner3dSettings>;
+}
+
+/** Planner 3D > Settings (SS-PLANNER3D-CLAUDE-WORKER): model engine, Anthropic connection, caps. */
+export function usePlanner3dSettings(): UsePlanner3dSettings {
+  const [settings, setSettings] = useState<Planner3dSettings | null>(null);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState<string | null>(null);
+  const [nonce, setNonce] = useState(0);
+  const [saving, setSaving] = useState(false);
+
+  useEffect(() => {
+    let live = true;
+    setLoading(true);
+    setError(null);
+    planner3dService
+      .getSettings()
+      .then((s) => {
+        if (live) setSettings(s);
+      })
+      .catch((err: unknown) => {
+        if (live) setError(planner3dErrorMessage(err, 'Could not load the settings.'));
+      })
+      .finally(() => {
+        if (live) setLoading(false);
+      });
+    return () => {
+      live = false;
+    };
+  }, [nonce]);
+
+  const reload = useCallback(() => setNonce((n) => n + 1), []);
+
+  const save = useCallback(async (body: Planner3dSettingsUpdate) => {
+    setSaving(true);
+    try {
+      const next = await planner3dService.updateSettings(body);
+      setSettings(next);
+      return next;
+    } finally {
+      setSaving(false);
+    }
+  }, []);
+
+  return { settings, loading, error, reload, saving, save };
+}
+
+/** 3D Planner scheduled tasks (Claude 3D models, webhook retries) for the shared Scheduled tasks dialog. */
+export const PLANNER3D_TASK_SOURCE: ScheduledTaskSource = {
+  viewKey: 'planner3d.scheduled-tasks',
+  managePermission: 'planner3d.settings.manage',
+  list: () => planner3dService.listScheduledTasks(),
+  run: (key) => planner3dService.runScheduledTask(key),
+  errorMessage: planner3dErrorMessage,
+};

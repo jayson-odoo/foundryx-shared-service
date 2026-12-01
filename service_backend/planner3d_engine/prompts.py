@@ -12,7 +12,7 @@ from typing import Optional
 
 from PIL import Image, ImageOps
 
-from planner3d_worker.claude.routing import Profile
+from planner3d_engine.routing import Profile
 
 SYSTEM_PROMPT = """\
 You are a procedural CAD modeller. From product photos, an optional technical drawing and exact dimensions you write ONE self-contained Python script that builds the product as a 3D model.

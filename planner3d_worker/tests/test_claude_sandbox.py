@@ -10,8 +10,8 @@ from pathlib import Path
 
 import pytest
 
-from planner3d_worker.claude import sandbox
-from planner3d_worker.claude.sandbox import Limits, SandboxUnavailable, ScriptRejected, check_script, run_script
+from planner3d_engine import sandbox
+from planner3d_engine.sandbox import Limits, SandboxUnavailable, ScriptRejected, check_script, run_script
 
 needs_sandbox = pytest.mark.skipif(not sandbox.available(), reason="macOS sandbox-exec not available")
 
