@@ -1,9 +1,16 @@
 'use client';
 
-import { useCallback, useState } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 import { ApiError } from '@/lib/api-client';
 import { planner3dService } from '@/services/planner3d-service';
-import type { Planner3dEvent, Planner3dKeyCreated, Planner3dReceiverCreated } from '@/types/planner3d';
+import { tenantAdminService } from '@/services/tenant-admin-service';
+import type {
+  Planner3dEvent,
+  Planner3dJobDetail,
+  Planner3dJobScope,
+  Planner3dKeyCreated,
+  Planner3dReceiverCreated,
+} from '@/types/planner3d';
 
 /**
  * Planner 3D hooks (lane PLANNER-3D-S1) - the Keys / Receivers screens' way to the
@@ -48,4 +55,88 @@ export function useCreatePlanner3dReceiver(): {
 } {
   const { busy, run } = useBusy(planner3dService.createReceiver);
   return { creating: busy, create: run };
+}
+
+/* ── SS-PLANNER3D-JOBS-LIST: read-only job detail ──────────────────────────── */
+
+export interface UsePlanner3dJob {
+  job: Planner3dJobDetail | null;
+  loading: boolean;
+  /** A load that failed for a reason other than "not found". */
+  error: string | null;
+  reload: () => void;
+}
+
+/** One job's detail; `job` null + no error = not found (or another tenant's). */
+export function usePlanner3dJob(scope: Planner3dJobScope, id: string): UsePlanner3dJob {
+  const [job, setJob] = useState<Planner3dJobDetail | null>(null);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState<string | null>(null);
+  const [nonce, setNonce] = useState(0);
+  useEffect(() => {
+    let active = true;
+    setLoading(true);
+    setError(null);
+    planner3dService
+      .getJob(scope, id)
+      .then((row) => {
+        if (active) setJob(row);
+      })
+      .catch((err: unknown) => {
+        if (active) setError(planner3dErrorMessage(err, 'The job could not be loaded.'));
+      })
+      .finally(() => {
+        if (active) setLoading(false);
+      });
+    return () => {
+      active = false;
+    };
+  }, [scope, id, nonce]);
+  const reload = useCallback(() => setNonce((n) => n + 1), []);
+  return { job, loading, error, reload };
+}
+
+/** Opens a result file through a fresh signed link (asked for at click time). */
+export function usePlanner3dFileLink(scope: Planner3dJobScope, jobId: string) {
+  const [busyName, setBusyName] = useState<string | null>(null);
+  const open = useCallback(
+    async (name: string): Promise<string> => {
+      setBusyName(name);
+      try {
+        const link = await planner3dService.fileLink(scope, jobId, name);
+        return link.url;
+      } finally {
+        setBusyName(null);
+      }
+    },
+    [scope, jobId],
+  );
+  return { busyName, open };
+}
+
+/** Bytes of a job file through the authed route (thumbnails, previews). */
+export function usePlanner3dFileFetcher(scope: Planner3dJobScope, jobId: string) {
+  return useCallback(
+    (name: string, thumb: boolean) => planner3dService.fileBlob(scope, jobId, name, thumb),
+    [scope, jobId],
+  );
+}
+
+/** Tenant names for the operator view's Tenant filter. */
+export function usePlanner3dTenantOptions(enabled: boolean): { value: string; label: string }[] {
+  const [options, setOptions] = useState<{ value: string; label: string }[]>([]);
+  useEffect(() => {
+    if (!enabled) return;
+    let active = true;
+    tenantAdminService
+      .list({ page: 0, pageSize: 200 })
+      .then((res) => {
+        if (active) setOptions(res.data.map((t) => ({ value: t.id, label: t.name })));
+      })
+      .catch(() => undefined);
+    return () => {
+      active = false;
+    };
+  }, [enabled]);
+  return options;
 }

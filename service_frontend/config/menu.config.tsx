@@ -39,6 +39,12 @@ export const MENU_SIDEBAR: MenuConfig = [
         path: '/platform/tenants',
         permission: 'tenants.read',
       },
+      // SS-PLANNER3D-JOBS-LIST: every tenant's 3D Planner jobs (read-only).
+      {
+        title: '3D Planner jobs',
+        path: '/platform/planner3d-jobs',
+        permission: 'tenants.read',
+      },
     ],
   },
   // Platform engines (sprint-2) - Status now; Workflow/Rule/Template later.
@@ -432,6 +438,7 @@ export const MENU_SIDEBAR: MenuConfig = [
     icon: Box,
     module: 'planner3d',
     children: [
+      { title: 'Jobs', path: '/planner3d/jobs', permission: 'planner3d.jobs.read' },
       { title: 'Keys', path: '/planner3d/keys', permission: 'planner3d.keys.manage' },
       { title: 'Receivers', path: '/planner3d/receivers', permission: 'planner3d.webhooks.manage' },
     ],
@@ -659,6 +666,7 @@ export const MENU_MEGA: MenuConfig = [
         children: [
           {
             children: [
+              { title: 'Jobs', path: '/planner3d/jobs', permission: 'planner3d.jobs.read' },
               { title: 'Keys', path: '/planner3d/keys', permission: 'planner3d.keys.manage' },
               { title: 'Receivers', path: '/planner3d/receivers', permission: 'planner3d.webhooks.manage' },
             ],
@@ -896,6 +904,7 @@ export const MENU_MEGA_MOBILE: MenuConfig = [
     icon: Box,
     module: 'planner3d',
     children: [
+      { title: 'Jobs', path: '/planner3d/jobs', permission: 'planner3d.jobs.read' },
       { title: 'Keys', path: '/planner3d/keys', permission: 'planner3d.keys.manage' },
       { title: 'Receivers', path: '/planner3d/receivers', permission: 'planner3d.webhooks.manage' },
     ],
