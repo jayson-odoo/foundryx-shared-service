@@ -13,7 +13,9 @@ import type {
   Planner3dKeyItem,
   Planner3dReceiverCreated,
   Planner3dReceiverItem,
+  Planner3dSettings,
 } from '@/types/planner3d';
+import type { ScheduledTask } from '@/components/platform/scheduled-tasks';
 import type { Planner3dService } from './planner3d-service';
 
 const BASE = '/planner3d';
@@ -83,5 +85,24 @@ export const realPlanner3dService: Planner3dService = {
   },
   fileBlob(scope, id, name, thumb) {
     return apiFetchBlob(`${JOBS[scope]}/${enc(id)}/files/${enc(name)}${thumb ? '?variant=thumb' : ''}`);
+  },
+  getSettings() {
+    return apiFetch<Planner3dSettings>(`${BASE}/settings`);
+  },
+  async listScheduledTasks() {
+    return (await apiFetch<{ data: ScheduledTask[] }>(`${BASE}/scheduled-tasks`)).data;
+  },
+  async runScheduledTask(key) {
+    const res = await apiFetch<{ data: ScheduledTask[] }>(
+      `${BASE}/scheduled-tasks/${encodeURIComponent(key)}/run`,
+      { method: 'POST' },
+    );
+    return res.data;
+  },
+  updateSettings(body) {
+    return apiFetch<Planner3dSettings>(`${BASE}/settings`, {
+      method: 'PUT',
+      body: JSON.stringify(body),
+    });
   },
 };

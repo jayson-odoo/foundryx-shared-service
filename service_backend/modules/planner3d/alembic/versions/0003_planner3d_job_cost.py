@@ -6,8 +6,13 @@ The backfill runs on Alembic's OWN connection inside a SAVEPOINT session
 the savepoint, so it never COMMITs Alembic's transaction mid-run (the
 storage-migration lesson in CLAUDE.md), and it sees the column added just above.
 
+Chained AFTER 0004_planner3d_claude_engine (#373 landed on main first, so this
+one is re-pointed to keep a single head). 0004 already adds ``cost_usd`` with
+IF NOT EXISTS; this revision's ADD COLUMN is a no-op then, and its job is the
+backfill of jobs whose cost is still NULL (an engine-set cost is never touched).
+
 Revision ID: 0003_planner3d_job_cost
-Revises: 0002_planner3d_s1_gateway
+Revises: 0004_planner3d_claude_engine
 Create Date: 2026-12-01
 """
 
@@ -15,7 +20,7 @@ from __future__ import annotations
 from alembic import op
 
 revision = "0003_planner3d_job_cost"
-down_revision = "0002_planner3d_s1_gateway"
+down_revision = "0004_planner3d_claude_engine"
 branch_labels = None
 depends_on = None
 

@@ -66,3 +66,12 @@ docker>=7
 imageio-ffmpeg>=0.5.1   # bundles a static ffmpeg binary → voice-note transcode (AC-12-04) works on a native local boot with no system ffmpeg; the Docker image still ships a full system ffmpeg and is preferred at runtime
 jsonschema>=4.0
 Pillow==13.0.0   # image thumbnails for idea attachments (lazy, ?variant=thumb)
+# ---- Planner 3D Claude engine in Shared Service (SS-PLANNER3D-CLAUDE-WORKER) ----
+# The engine loop (planner3d_engine) runs in the `planner3d` Celery worker: Anthropic
+# SDK for the streamed, thinking-enabled calls; trimesh + numpy to measure and render the
+# returned GLB. The model-written script itself never runs here (planner3d_runner image).
+anthropic==2.15.0
+numpy==2.5.5
+trimesh==5.2.2
+psutil==7.2.2
+fast-simplification==0.2.0

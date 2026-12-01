@@ -103,3 +103,34 @@ export const PLANNER3D_JOB_KIND_LABELS: Record<Planner3dJobKind, string> = {
   render: 'Render',
   convert: 'Convert',
 };
+
+/** Planner 3D settings (SS-PLANNER3D-CLAUDE-WORKER) - `GET/PUT /planner3d/settings`. */
+export type Planner3dEngine = 'claude' | 'gpu';
+
+export interface Planner3dConnectionOption {
+  id: string;
+  name: string;
+}
+
+export interface Planner3dSettings {
+  modelEngine: Planner3dEngine;
+  anthropicConnectionId: string | null;
+  anthropicConnectionName: string | null;
+  jobCapUsd: number;
+  monthlyCapUsd: number;
+  spentThisMonthUsd: number;
+  /** The tenant's Anthropic connections (the key itself never leaves the backend). */
+  connections: Planner3dConnectionOption[];
+}
+
+export interface Planner3dSettingsUpdate {
+  modelEngine: Planner3dEngine;
+  anthropicConnectionId: string | null;
+  jobCapUsd: number;
+  monthlyCapUsd: number;
+}
+
+export const PLANNER3D_ENGINE_LABELS: Record<Planner3dEngine, string> = {
+  claude: 'Claude',
+  gpu: 'GPU worker',
+};

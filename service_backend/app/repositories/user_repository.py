@@ -122,7 +122,14 @@ class UserRepository:
             return
         self.db.query(User).filter(
             User.tenant_id == tenant_id, User.id.in_(ids)
-        ).update({User.is_trashed: trashed}, synchronize_session=False)
+        ).update(
+            # Trashing ends every live session; a later restore must not revive
+            # tokens issued before it.
+            {User.is_trashed: trashed, User.tokens_valid_after: datetime.now(timezone.utc)}
+            if trashed
+            else {User.is_trashed: trashed},
+            synchronize_session=False,
+        )
         self.db.commit()
 
     def rollback(self) -> None:

@@ -1,7 +1,7 @@
 """Dominant foreground colours of a photo (numpy only, deterministic)."""
 from PIL import Image, ImageDraw
 
-from planner3d_worker.claude.colours import photo_colours
+from planner3d_engine.colours import photo_colours
 
 
 def _photo(tmp_path):

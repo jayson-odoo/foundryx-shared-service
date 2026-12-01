@@ -4,7 +4,7 @@ from __future__ import annotations
 from datetime import datetime
 from typing import Any, Dict, List, Optional
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, StrictInt
 
 from app.schemas.base import ApiModel
 
@@ -155,6 +155,14 @@ class SyncStateOut(ApiModel):
     lastError: Optional[str] = None
     products: int = 0
     queued: int = 0
+    lastFullAt: Optional[datetime] = None
+    running: bool = False
+    intervalMinutes: int = 10
+
+
+class SyncSettingsIn(BaseModel):
+    # Strict: true / "5" / 5.0 are refused (422), never coerced.
+    intervalMinutes: StrictInt
 
 
 class HistoryItem(ApiModel):

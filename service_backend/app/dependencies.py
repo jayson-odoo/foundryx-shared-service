@@ -20,7 +20,7 @@ from app.database import get_db
 from app.models.tenant import DEFAULT_TENANT_ID, Tenant
 from app.models.user import User, UserStatus
 from app.repositories.user_repository import UserRepository
-from app.security import decode_access_token
+from app.security import decode_access_token, token_issued_before
 
 oauth2_scheme = OAuth2PasswordBearer(tokenUrl="/auth/login", auto_error=True)
 
@@ -109,6 +109,25 @@ async def read_body_after_token_check(request: Request, token: str = Depends(oau
     await read_request_body(request)
 
 
+def user_session_valid(user: Optional[User], payload: dict) -> bool:
+    """The ONE per-request liveness check for a staff user token.
+
+    Shared by every path that turns a staff JWT into a user (``_resolve_user``,
+    the omnichannel media route, the omnichannel WS staff branch) so they can
+    never drift: only an ACTIVE user's token authenticates (a user later set
+    BLOCKED / INACTIVE is signed out on their next request), and only a token
+    issued after the user's last revocation stamp.
+    """
+    if user is None:
+        return False
+    if user.status != UserStatus.ACTIVE.value:
+        return False
+    # Revoked by a password set/reset, block or logout after this token was issued.
+    if token_issued_before(payload, user.tokens_valid_after):
+        return False
+    return True
+
+
 def _resolve_user(token: str, db: Session) -> User:
     """Decode the JWT and load the real user (tenant-scoped). No impersonation.
 
@@ -128,7 +147,7 @@ def _resolve_user(token: str, db: Session) -> User:
 
     tenant_id: str = payload.get("tenant_id") or DEFAULT_TENANT_ID
     user = UserRepository(db).get_by_id(user_id, tenant_id)
-    if user is None:
+    if not user_session_valid(user, payload):
         raise _credentials_exc()
 
     assert_tenant_signin_allowed(user)

@@ -21,7 +21,7 @@ import type { HubCustomer, PreviewItem } from '@/types/hub-connector';
 import type { ListQuery, ListResult } from '@/types/resource';
 
 const spec: ClientListSpec<PreviewItem> = {
-  searchText: (i) => [i.name, i.code, i.brand_name],
+  searchText: (i) => [i.name, i.code, i.brand],
   value: (i, field) => {
     switch (field) {
       case 'item':
@@ -29,13 +29,13 @@ const spec: ClientListSpec<PreviewItem> = {
       case 'code':
         return i.code.toLowerCase();
       case 'brand':
-        return i.brand_name.toLowerCase();
+        return (i.brand ?? '').toLowerCase();
       case 'inStock':
-        return i.in_stock ? 1 : 0;
+        return i.stock.in_stock ? 1 : 0;
       case 'incoming':
-        return i.incoming ? 1 : 0;
+        return i.incoming.has_incoming ? 1 : 0;
       case 'price':
-        return i.list_price ?? null;
+        return i.price ? Number(i.price.list_price) : null;
       default:
         return null;
     }
@@ -70,15 +70,15 @@ export function usePreviewListConfig(
     const columns: ColumnDef<PreviewItem>[] = [
       col('item', 'Item', 220, ({ row }) => <ClampedText text={row.original.name} lines={1} className="font-medium" />),
       col('code', 'Code', 130, ({ row }) => <ClampedText text={row.original.code} lines={1} className="font-mono text-sm" />),
-      col('brand', 'Brand', 160, ({ row }) => <ClampedText text={row.original.brand_name} lines={1} className="text-sm" />),
-      col('inStock', 'In stock', 110, ({ row }) => <YesNo yes={row.original.in_stock} />),
-      col('incoming', 'Incoming', 130, ({ row }) => <YesNo yes={row.original.incoming} />),
+      col('brand', 'Brand', 160, ({ row }) => <ClampedText text={row.original.brand} lines={1} className="text-sm" />),
+      col('inStock', 'In stock', 110, ({ row }) => <YesNo yes={row.original.stock.in_stock} />),
+      col('incoming', 'Incoming', 130, ({ row }) => <YesNo yes={row.original.incoming.has_incoming} />),
     ];
     if (showPrice) {
       columns.push(
         col('price', 'Price', 120, ({ row }) => (
           <span className="text-sm">
-            {row.original.list_price == null ? '-' : `${row.original.currency ?? ''} ${row.original.list_price}`.trim()}
+            {row.original.price ? `${row.original.price.currency ?? ''} ${row.original.price.list_price}`.trim() : '-'}
           </span>
         )),
       );

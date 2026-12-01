@@ -3,7 +3,7 @@ import json
 
 import pytest
 
-from planner3d_worker.claude.routing import Profile, Routing
+from planner3d_engine.routing import Profile, Routing
 
 PRICES = {
     "claude-sonnet-5-5": {"input": 2.0, "output": 10.0, "cacheRead": 0.10},
@@ -59,7 +59,7 @@ def test_prices_and_cap(tmp_path):
 def test_shipped_default_file_is_opus_primitives_with_no_categories():
     from pathlib import Path
 
-    import planner3d_worker.claude.routing as mod
+    import planner3d_engine.routing as mod
 
     path = Path(mod.__file__).with_name("routing.default.json")
     raw = json.loads(path.read_text())
@@ -74,7 +74,7 @@ def test_shipped_default_file_is_opus_primitives_with_no_categories():
 def test_default_load_uses_env_then_home_file_then_shipped(tmp_path, monkeypatch):
     from pathlib import Path
 
-    import planner3d_worker.claude.routing as mod
+    import planner3d_engine.routing as mod
 
     custom = _file(tmp_path, spendCapUsd=123)
     monkeypatch.setenv("PLANNER3D_CLAUDE_ROUTING", str(custom))
@@ -90,7 +90,7 @@ def test_default_load_uses_env_then_home_file_then_shipped(tmp_path, monkeypatch
 
 
 def test_spend_cap_is_clamped_to_the_hard_cap_in_code(tmp_path):
-    from planner3d_worker.claude.routing import HARD_SPEND_CAP_USD
+    from planner3d_engine.routing import HARD_SPEND_CAP_USD
 
     assert HARD_SPEND_CAP_USD == 700.0
     assert Routing.load(_file(tmp_path, spendCapUsd=5000)).spend_cap_usd == 700.0

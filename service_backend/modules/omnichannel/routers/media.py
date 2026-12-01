@@ -30,6 +30,7 @@ from app.dependencies import (
     assert_staff_token,
     assert_tenant_signin_allowed,
     effective_permission_keys,
+    user_session_valid,
 )
 from app.models.tenant import DEFAULT_TENANT_ID
 from app.repositories.user_repository import UserRepository
@@ -104,7 +105,7 @@ def _resolve_principal(
     assert_staff_token(payload)
     tenant_id = payload.get("tenant_id") or DEFAULT_TENANT_ID
     user = UserRepository(db).get_by_id(user_id, tenant_id)
-    if user is None:
+    if not user_session_valid(user, payload):
         raise HTTPException(status_code=401, detail="Invalid credentials.")
     # Same tenant lifecycle check as every other session route.
     assert_tenant_signin_allowed(user)

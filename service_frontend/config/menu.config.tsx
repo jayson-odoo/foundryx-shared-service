@@ -441,6 +441,7 @@ export const MENU_SIDEBAR: MenuConfig = [
       { title: 'Jobs', path: '/planner3d/jobs', permission: 'planner3d.jobs.read' },
       { title: 'Keys', path: '/planner3d/keys', permission: 'planner3d.keys.manage' },
       { title: 'Receivers', path: '/planner3d/receivers', permission: 'planner3d.webhooks.manage' },
+      { title: 'Settings', path: '/planner3d/settings', permission: 'planner3d.settings.manage' },
     ],
   },
   // Meetings (sprint-5 S0) - module menu block, visible only while the
@@ -669,6 +670,7 @@ export const MENU_MEGA: MenuConfig = [
               { title: 'Jobs', path: '/planner3d/jobs', permission: 'planner3d.jobs.read' },
               { title: 'Keys', path: '/planner3d/keys', permission: 'planner3d.keys.manage' },
               { title: 'Receivers', path: '/planner3d/receivers', permission: 'planner3d.webhooks.manage' },
+              { title: 'Settings', path: '/planner3d/settings', permission: 'planner3d.settings.manage' },
             ],
           },
         ],
@@ -907,6 +909,7 @@ export const MENU_MEGA_MOBILE: MenuConfig = [
       { title: 'Jobs', path: '/planner3d/jobs', permission: 'planner3d.jobs.read' },
       { title: 'Keys', path: '/planner3d/keys', permission: 'planner3d.keys.manage' },
       { title: 'Receivers', path: '/planner3d/receivers', permission: 'planner3d.webhooks.manage' },
+      { title: 'Settings', path: '/planner3d/settings', permission: 'planner3d.settings.manage' },
     ],
   },
   // Meetings (sprint-5 S0) - third menu copy; same module + permission tags so

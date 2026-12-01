@@ -34,7 +34,7 @@ from ..models import (
     P3Upload,
 )
 from ..repositories import job_repository as repo
-from . import signed_files, sniff
+from . import settings_service, signed_files, sniff
 from .errors import P3Error
 
 logger = logging.getLogger(__name__)
@@ -223,7 +223,7 @@ def create_model(
         tenant_id=tenant_id,
         kind=KIND_MODEL,
         status=STATUS_QUEUED,
-        engine="gpu",  # the pull worker (contract 6); the in-process stub is a later slice
+        engine=settings_service.engine_for(db, tenant_id, KIND_MODEL),  # tenant's Model engine setting
         params_json=body,
         api_key_id=key_id,
         idempotency_ref=idempotency_key or None,

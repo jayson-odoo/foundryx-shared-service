@@ -10,9 +10,9 @@ import pytest
 import trimesh
 from PIL import Image
 
-from planner3d_worker.claude.ledger import Ledger
-from planner3d_worker.claude.routing import Routing
-from planner3d_worker.claude.sandbox import RunResult
+from planner3d_engine.ledger import Ledger
+from planner3d_engine.routing import Routing
+from planner3d_engine.sandbox import RunResult
 from planner3d_worker.engines.claude_procedural import ClaudeProceduralEngine, EngineFailure
 
 CANARY = "sk-ant-api03-CANARY-KEY-0123456789"
@@ -338,7 +338,7 @@ def test_build_engine_claude_knows_the_model_kind():
 
 
 def test_a_model_with_too_many_faces_fails_the_version_and_is_never_rendered(tmp_path, monkeypatch):
-    import planner3d_worker.engines.claude_procedural as mod
+    import planner3d_engine.claude_procedural as mod
 
     monkeypatch.setattr(mod, "MAX_FACES", 5)  # a box has 12
     rendered = []
@@ -385,7 +385,7 @@ def test_job_id_from_params_is_the_ledger_job_ref(tmp_path):
 
 
 def test_over_budget_but_under_cap_is_accepted_and_flagged_in_the_refine_turn(tmp_path, monkeypatch):
-    import planner3d_worker.claude.prompts as prompts_mod
+    import planner3d_engine.prompts as prompts_mod
 
     monkeypatch.setattr(prompts_mod, "TRIANGLE_BUDGET", 5)  # a box has 12 faces
     engine, client, _, _ = _make(tmp_path, [reply(box_script("v1")), reply(box_script("v2"))])
@@ -493,7 +493,7 @@ def test_an_existing_trail_dir_fails_that_version_instead_of_being_reused(tmp_pa
 
 
 def test_a_model_over_the_render_budget_is_decimated_before_rendering(tmp_path, monkeypatch):
-    import planner3d_worker.engines.claude_procedural as mod
+    import planner3d_engine.claude_procedural as mod
 
     monkeypatch.setattr(mod, "RENDER_FACES", 6)  # a box has 12
     seen = []

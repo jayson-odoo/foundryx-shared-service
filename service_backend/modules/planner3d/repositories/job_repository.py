@@ -7,7 +7,7 @@ from __future__ import annotations
 from datetime import datetime, timedelta, timezone
 from typing import List, Optional, Sequence, Tuple
 
-from sqlalchemy import update
+from sqlalchemy import func, or_, update
 from sqlalchemy.orm import Session
 
 from ..models import (
@@ -141,14 +141,19 @@ def requeue_stale(db: Session, lease_minutes: int, failed_out: Optional[List[str
     return requeued
 
 
-def claim_oldest(db: Session, kinds: Sequence[str], worker_name: str) -> Optional[P3Job]:
+def claim_oldest(db: Session, kinds: Sequence[str], worker_name: str, engine: str = "gpu") -> Optional[P3Job]:
     """Oldest queued job of the wanted kinds: ``FOR UPDATE SKIP LOCKED`` to find
     it, then a guarded UPDATE (status must still be queued, rowcount 1) so two
-    workers can never both win it."""
+    workers can never both win it. A model job is only handed to a worker of its
+    engine (NULL engine = gpu); render / convert jobs to any worker."""
     for _ in range(CLAIM_RETRIES):
         cand = (
             db.query(P3Job.id)
-            .filter(P3Job.status == STATUS_QUEUED, P3Job.kind.in_(list(kinds)))
+            .filter(
+                P3Job.status == STATUS_QUEUED,
+                P3Job.kind.in_(list(kinds)),
+                or_(P3Job.kind != "model", func.coalesce(P3Job.engine, "gpu") == engine),
+            )
             .order_by(P3Job.created_at, P3Job.id)
             .with_for_update(skip_locked=True)
             .first()
