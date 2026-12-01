@@ -8,6 +8,7 @@ import type {
   Planner3dKeyItem,
   Planner3dReceiverCreated,
   Planner3dReceiverItem,
+  Planner3dSettings,
 } from '@/types/planner3d';
 import type { Planner3dService } from './planner3d-service';
 
@@ -32,6 +33,15 @@ export const realPlanner3dService: Planner3dService = {
     return apiFetch<Planner3dReceiverCreated>(`${BASE}/receivers`, {
       method: 'POST',
       body: JSON.stringify({ url, events }),
+    });
+  },
+  getSettings() {
+    return apiFetch<Planner3dSettings>(`${BASE}/settings`);
+  },
+  updateSettings(body) {
+    return apiFetch<Planner3dSettings>(`${BASE}/settings`, {
+      method: 'PUT',
+      body: JSON.stringify(body),
     });
   },
 };
