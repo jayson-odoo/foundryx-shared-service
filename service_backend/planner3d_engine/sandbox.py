@@ -13,7 +13,12 @@ Defence in depth, outermost last:
 5. A parent monitor: wall clock and RSS polling; the whole process group is killed on breach.
 
 Non-darwin or no ``/usr/bin/sandbox-exec``: ``run_script`` raises ``SandboxUnavailable``
-(fail closed, the engine refuses to run model code).
+(fail closed, the engine refuses to run model code) - with ONE exception: inside the
+``planner3d_runner`` container (Linux, ``PLANNER3D_RUNNER_CONTAINER=1`` set by its image)
+layer 4 is the container itself (non-root, read-only root, no capabilities, no network,
+no secrets in it) plus an address-space rlimit; layers 1, 2, 3 and 5 are the same code.
+Shared Service never runs model code in its own processes: it sends the script to that
+container (``modules/planner3d/services/runner_client.py``).
 """
 
 from __future__ import annotations
@@ -36,6 +41,7 @@ from typing import Optional
 import psutil
 
 SANDBOX_EXEC = "/usr/bin/sandbox-exec"
+RUNNER_FLAG = "PLANNER3D_RUNNER_CONTAINER"
 POLL_S = 0.1
 NOFILE = 16
 ALLOWED_IMPORTS = {"numpy", "math", "trimesh", "manifold3d", "scipy", "json", "itertools", "functools", "collections"}
@@ -131,6 +137,12 @@ def available() -> bool:
     return sys.platform == "darwin" and os.path.exists(SANDBOX_EXEC)
 
 
+def container_available() -> bool:
+    """True only inside the planner3d_runner image (it sets the flag); never in the
+    Shared Service backend or worker containers, which hold secrets."""
+    return sys.platform.startswith("linux") and os.environ.get(RUNNER_FLAG) == "1"
+
+
 # ── 4. sandbox profile ──────────────────────────────────────────────────────
 
 # Every allow line, and why. Anything not listed is denied (deny default), so
@@ -224,14 +236,23 @@ def _profile_params(work: Path) -> list[str]:
 # CPython itself injects LC_CTYPE (locale coercion) into an empty environment at start-up;
 # clear it so the script sees a truly empty os.environ, then run gen.py as __main__.
 BOOTSTRAP = "import os, runpy; os.environ.clear(); runpy.run_path('gen.py', run_name='__main__')"
+# Linux runner: RLIMIT_NPROC counts threads, so the BLAS pools stay single-threaded (set after
+# the clear, before gen.py imports numpy; these are the only variables the script sees).
+CONTAINER_BOOTSTRAP = (
+    "import os, runpy; os.environ.clear(); "
+    "os.environ.update(OPENBLAS_NUM_THREADS='1', OMP_NUM_THREADS='1', MKL_NUM_THREADS='1'); "
+    "runpy.run_path('gen.py', run_name='__main__')"
+)
 
 
 # ── 3. rlimits (run in the child between fork and exec) ─────────────────────
 
 
-def _child_limits(limits: Limits):
+def _child_limits(limits: Limits, address_space: bool = False):
     def apply() -> None:
         mb = 1024 * 1024
+        if address_space:  # Linux runner: a hard memory ceiling on top of the RSS poll
+            resource.setrlimit(resource.RLIMIT_AS, (limits.mem_mb * 2 * mb, limits.mem_mb * 2 * mb))
         resource.setrlimit(resource.RLIMIT_CPU, (limits.cpu_s, limits.cpu_s + 5))
         # Residual bound: a file that is deleted while still open keeps its blocks until the process
         # is killed, so the most such data is NOFILE x FSIZE. The group is killed on every exit path.
@@ -341,8 +362,11 @@ def read_regular_file(path: Path, cap_bytes: int) -> Optional[bytes]:
 def run_script(src: str, work_dir: Path, limits: Limits, check: bool = True) -> RunResult:
     if check:
         check_script(src)  # pure: writes nothing, runs nothing
+    in_container = False
     if not available():
-        raise SandboxUnavailable("the macOS sandbox is not available; model code is never run unsandboxed")
+        if not container_available():
+            raise SandboxUnavailable("the script sandbox is not available; model code is never run unsandboxed")
+        in_container = True
     work = Path(work_dir)
     work.mkdir(parents=True, exist_ok=True)
     (work / "gen.py").write_text(src, encoding="utf-8")
@@ -350,8 +374,11 @@ def run_script(src: str, work_dir: Path, limits: Limits, check: bool = True) -> 
     glb = work / "model.glb"
     glb.unlink(missing_ok=True)
 
-    args, profile = _profile_for(work)
-    cmd = [SANDBOX_EXEC, *args, "-p", profile, sys.executable, "-I", "-c", BOOTSTRAP]
+    if in_container:
+        cmd = [sys.executable, "-I", "-c", CONTAINER_BOOTSTRAP]
+    else:
+        args, profile = _profile_for(work)
+        cmd = [SANDBOX_EXEC, *args, "-p", profile, sys.executable, "-I", "-c", BOOTSTRAP]
     started = time.monotonic()
     reason: Optional[str] = None
     with tempfile.TemporaryFile() as err:
@@ -363,7 +390,7 @@ def run_script(src: str, work_dir: Path, limits: Limits, check: bool = True) -> 
             stdout=subprocess.DEVNULL,
             stderr=err,
             start_new_session=True,
-            preexec_fn=_child_limits(limits),
+            preexec_fn=_child_limits(limits, address_space=in_container),
         )
         try:
             while proc.poll() is None:

@@ -12,7 +12,7 @@ from app.dependencies import get_actor_user_id, require_permission
 from app.models.user import User
 
 from .. import schemas
-from ..services import events_service, job_service, key_service
+from ..services import events_service, job_service, key_service, settings_service
 from ..services.errors import P3Error
 
 router = APIRouter()
@@ -21,6 +21,7 @@ _READ = require_permission("planner3d.jobs.read")
 _MANAGE = require_permission("planner3d.jobs.manage")
 _KEYS = require_permission("planner3d.keys.manage")
 _HOOKS = require_permission("planner3d.webhooks.manage")
+_SETTINGS = require_permission("planner3d.settings.manage")
 
 _FILE_HEADERS = {
     "X-Content-Type-Options": "nosniff",
@@ -228,3 +229,23 @@ def delete_receiver(receiver_id: str, user: User = Depends(_HOOKS), db: Session 
     except P3Error as exc:
         raise _http(exc)
     return Response(status_code=204)
+
+
+# ── settings (SS-PLANNER3D-CLAUDE-WORKER) ────────────────────────────────────
+
+@router.get("/settings", response_model=schemas.SettingsOut)
+def get_settings(user: User = Depends(_SETTINGS), db: Session = Depends(get_db)) -> schemas.SettingsOut:
+    return settings_service.present(db, user.tenant_id)
+
+
+@router.put("/settings", response_model=schemas.SettingsOut)
+def put_settings(
+    body: schemas.SettingsUpdate,
+    user: User = Depends(_SETTINGS),
+    actor_id: str = Depends(get_actor_user_id),
+    db: Session = Depends(get_db),
+) -> schemas.SettingsOut:
+    try:
+        return settings_service.update(db, user.tenant_id, actor_id, body)
+    except P3Error as exc:
+        raise _http(exc)

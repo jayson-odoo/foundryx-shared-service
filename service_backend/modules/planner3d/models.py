@@ -26,6 +26,13 @@ STATUS_FAILED = "failed"
 STATUS_CANCELLED = "cancelled"
 STATUSES = (STATUS_QUEUED, STATUS_RUNNING, STATUS_SUCCEEDED, STATUS_FAILED, STATUS_CANCELLED)
 
+# Engine of a job (SS-PLANNER3D-CLAUDE-WORKER). A model job takes the tenant's
+# "Model engine" setting at submit; render / convert jobs always run on the GPU
+# pull worker. NULL on rows from before the column was filled = gpu.
+ENGINE_GPU = "gpu"
+ENGINE_CLAUDE = "claude"
+ENGINES = (ENGINE_GPU, ENGINE_CLAUDE)
+
 DIRECTION_IN = "in"
 DIRECTION_OUT = "out"
 
@@ -71,6 +78,11 @@ class P3Job(Planner3dBase):
     api_key_id = Column(String, nullable=True)
     idempotency_ref = Column(String(128), nullable=True)
     request_hash = Column(String(64), nullable=True)
+    # US$ the job spent (SS-PLANNER3D-JOBS-LIST adds the column; a Claude job run in
+    # Shared Service writes its FULL spend here as each API call returns, failed
+    # versions included). ``usage_json``: tokens / calls / model of that spend.
+    cost_usd = Column(Float, nullable=True)
+    usage_json = Column(_JSON, nullable=True)
     created_at = Column(UTCDateTime(), default=_now, nullable=False)
     started_at = Column(UTCDateTime(), nullable=True)
     finished_at = Column(UTCDateTime(), nullable=True)
@@ -207,3 +219,26 @@ class P3Delivery(Planner3dBase):
     last_error = Column(String(500), nullable=True)
     last_attempt_at = Column(UTCDateTime(), nullable=True)
     created_at = Column(UTCDateTime(), default=_now, nullable=False)
+
+
+# ── Claude engine in Shared Service (SS-PLANNER3D-CLAUDE-WORKER) ────────────
+
+DEFAULT_JOB_CAP_USD = 2.0
+DEFAULT_MONTHLY_CAP_USD = 50.0
+
+
+class P3Settings(Planner3dBase):
+    """One row per tenant, created on the first save; no row = the defaults
+    (engine claude, US$2 per job, US$50 per calendar month UTC, no connection).
+    The Anthropic key itself stays in the core ``connections`` row (Fernet);
+    only that row's id is kept here."""
+
+    __tablename__ = "p3_settings"
+
+    tenant_id = Column(String, primary_key=True)
+    model_engine = Column(String(16), nullable=False, default=ENGINE_CLAUDE)
+    anthropic_connection_id = Column(String, nullable=True)
+    job_cap_usd = Column(Float, nullable=False, default=DEFAULT_JOB_CAP_USD)
+    monthly_cap_usd = Column(Float, nullable=False, default=DEFAULT_MONTHLY_CAP_USD)
+    updated_by = Column(String, nullable=True)
+    updated_at = Column(UTCDateTime(), default=_now, onupdate=_now, nullable=False)

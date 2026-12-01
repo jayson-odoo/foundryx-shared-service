@@ -73,7 +73,10 @@ celery_app.conf.update(
     # queue ROUTING, not a second Celery app (D15/AC-11-80). An explicit
     # `apply_async(queue=...)` override (a `JobHandlerDef.queue` type like
     # `stt`/`bots`) still wins over this routing table.
-    task_routes={"jobs.run": {"queue": "jobs"}},
+    # `planner3d.claude_run` (a 10-50 minute Claude 3D model run) gets its own
+    # `planner3d` queue + `worker_planner3d` service (-c 1, SS-PLANNER3D-CLAUDE-WORKER)
+    # so it never blocks the `jobs` / `workflow` ticks.
+    task_routes={"jobs.run": {"queue": "jobs"}, "planner3d.claude_run": {"queue": "planner3d"}},
     # Never hold a second message hostage (AC-11-81): the default prefetch
     # of 4 is exactly what let one blocked child hold several beat messages
     # in its buffer during the incident ("received by MainProcess, never
@@ -118,6 +121,11 @@ celery_app.conf.beat_schedule = {
     # event deliveries whose retry time passed and removes uploads no job used
     # once they expired. Module-absence safe.
     "planner3d-deliveries-due": {"task": "planner3d.deliveries_due", "schedule": 60.0},
+    # Planner 3D Claude engine in Shared Service (SS-PLANNER3D-CLAUDE-WORKER) - every
+    # 30 s, run the next queued `engine=claude` model job on the `planner3d` queue. A
+    # tick that waited behind a running job expires (it would only find the queue the
+    # running job already empties). Module-absence safe.
+    "planner3d-claude-due": {"task": "planner3d.claude_run", "schedule": 30.0, "options": {"expires": 25}},
     # Resume workflow runs parked by an omnichannel Ask-a-question / Wait step
     # whose deadline passed (plan sprint-4/31 S4, D-A5-10/F8). Module-owned
     # work, defined + scheduled HERE (the sole beat host) and guarded exactly
@@ -593,6 +601,30 @@ def planner3d_deliveries_due() -> dict:
     finally:
         db.close()
     return out
+
+
+@celery_app.task(name="planner3d.claude_run", soft_time_limit=3900, time_limit=4000)
+def planner3d_claude_run() -> dict:
+    """Run the next queued Claude 3D model job (at most one per tick, so one task stays
+    inside its time limit; the 30 s beat picks up the next). Failure-isolated."""
+    from app.config import settings
+    from app.database import SessionLocal
+
+    if not getattr(settings, "planner3d_claude_enabled", True):
+        return {"jobId": None}
+    try:
+        from modules.planner3d.services.claude_worker import run_next
+    except ImportError:
+        return {"jobId": None}
+    db = SessionLocal()
+    try:
+        return {"jobId": run_next(db)}
+    except Exception:  # noqa: BLE001 - a bad tick never kills the beat loop
+        logger.exception("planner3d claude tick failed")
+        db.rollback()
+        return {"jobId": None}
+    finally:
+        db.close()
 
 
 @celery_app.task(name="omnichannel.wait_sweep")

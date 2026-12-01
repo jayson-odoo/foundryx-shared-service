@@ -46,7 +46,7 @@ def claim(
     worker: str = Depends(require_worker),
     db: Session = Depends(get_db),
 ):
-    got = job_service.claim(db, worker, body.kinds)
+    got = job_service.claim(db, worker, body.kinds, body.engine)
     if got is None:
         return Response(status_code=204)
     return got

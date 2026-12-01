@@ -487,6 +487,12 @@ class Settings(BaseSettings):
     # S1 gateway (contract 4): jobs of one tenant that may wait as `queued`; one
     # more submit answers 429 queue_full.
     planner3d_max_queued_jobs: int = 20
+    # Claude engine inside Shared Service (SS-PLANNER3D-CLAUDE-WORKER): the
+    # `planner3d` Celery worker runs the loop and posts each model-written script
+    # to the separate, secret-free, no-internet planner3d_runner container. Off =
+    # the beat tick claims nothing (queued Claude jobs wait).
+    planner3d_claude_enabled: bool = True
+    planner3d_runner_url: str = "http://planner3d_runner:8012"
     # Fernet key for encrypting channel credentials at rest. A throwaway dev
     # key is generated per-process if unset (NEVER rely on that in prod - set
     # OMNICHANNEL_FERNET_KEY so encrypted credentials survive a restart).

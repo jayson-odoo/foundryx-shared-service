@@ -44,9 +44,35 @@ def create_schema_and_tables(engine: Engine) -> None:
     Planner3dBase.metadata.create_all(bind=engine)
 
 
+SETTINGS_KEY = "planner3d.settings.manage"
+
+
 def install(engine: Engine, db: Session) -> None:
+    from app.models.permission import Permission
+
     create_schema_and_tables(engine)
+    had_settings_key = db.query(Permission.id).filter(Permission.key == SETTINGS_KEY).first() is not None
     PermissionRepository(db).sync(MODULE_NAME, load_csv(MODULE_CSV))
+    if not had_settings_key:
+        grant_admins(db)
+
+
+def grant_admins(db: Session) -> int:
+    """Grant sweep, run ONCE (the boot that first adds ``planner3d.settings.manage`` to the
+    catalog): every tenant that already has the module gets the module keys on its Admin
+    role through the App Store's own grant (idempotent). Returns the tenants swept."""
+    from app.models.module import Module, TenantModule
+    from app.services.app_store_service import AppStoreService
+
+    tenants = [
+        t for (t,) in db.query(TenantModule.tenant_id).join(Module, Module.id == TenantModule.module_id)
+        .filter(Module.name == MODULE_NAME).all()
+    ]
+    store = AppStoreService(db)
+    for tenant_id in tenants:
+        store._grant_admin(tenant_id, MODULE_NAME)
+    db.flush()
+    return len(tenants)
 
 
 def install_tenant(db: Session, tenant_id: str) -> None:

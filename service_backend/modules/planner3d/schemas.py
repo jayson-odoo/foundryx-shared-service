@@ -34,6 +34,7 @@ class JobOut(ApiModel):
     error: Optional[JobErrorOut] = None
     gpuSeconds: Optional[float] = None
     peakRssMb: Optional[int] = None
+    costUsd: Optional[float] = None
     attempts: int = 0
     approvedCandidate: Optional[str] = None
     sourceJobId: Optional[str] = None
@@ -56,6 +57,9 @@ class ApproveRequest(BaseModel):
 
 class ClaimRequest(BaseModel):
     kinds: List[Literal["model", "render", "convert"]] = Field(min_length=1)
+    # The model engine this worker runs: it only gets model jobs of that engine
+    # (render / convert are engine-free). Absent = "gpu" (a worker from before engines).
+    engine: Literal["gpu", "claude"] = "gpu"
 
 
 class ClaimInput(BaseModel):
@@ -207,3 +211,27 @@ class ReceiverCreated(ReceiverItem):
 
 class ReceiverList(BaseModel):
     data: List[ReceiverItem]
+
+
+# ── settings (SS-PLANNER3D-CLAUDE-WORKER) ────────────────────────────────────
+
+class ConnectionOption(BaseModel):
+    id: str
+    name: str
+
+
+class SettingsOut(BaseModel):
+    modelEngine: Literal["gpu", "claude"]
+    anthropicConnectionId: Optional[str] = None
+    anthropicConnectionName: Optional[str] = None
+    jobCapUsd: float
+    monthlyCapUsd: float
+    spentThisMonthUsd: float
+    connections: List[ConnectionOption] = []
+
+
+class SettingsUpdate(BaseModel):
+    modelEngine: Literal["gpu", "claude"]
+    anthropicConnectionId: Optional[str] = Field(default=None, max_length=64)
+    jobCapUsd: float
+    monthlyCapUsd: float
