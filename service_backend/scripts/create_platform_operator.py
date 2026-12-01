@@ -21,7 +21,7 @@ from pydantic import EmailStr, TypeAdapter, ValidationError
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session
 
-from app.models import PLATFORM_TENANT_ID, Tenant
+from app.models import PLATFORM_TENANT_ID, Tenant, User
 from app.schemas.password import (
     PASSWORD_MAX_LENGTH,
     PASSWORD_MIN_LENGTH,
@@ -91,6 +91,11 @@ def main(
         )
         if tenant is None:
             print("error: platform tenant missing - run bootstrap_db first", file=sys.stderr)
+            return 1
+        # Early, read-only check so nobody types a password just to be refused;
+        # create_platform_operator re-checks under the lock (authoritative).
+        if db.query(User).filter(User.tenant_id == PLATFORM_TENANT_ID).first():
+            print("error: a platform operator already exists - nothing changed", file=sys.stderr)
             return 1
         password = _read_password()
         if password is None:

@@ -103,3 +103,36 @@ def test_no_password_literal_in_cli_module():
     source = inspect.getsource(cli)
     assert "getpass" in source
     assert "PLATFORM_OPERATOR_PASSWORD" in source
+
+
+def test_refuses_before_prompting_when_operator_exists(factory, monkeypatch):
+    monkeypatch.setenv("PLATFORM_OPERATOR_PASSWORD", GOOD)
+    assert cli.main(["first@example.com"], session_factory=factory) == 0
+    monkeypatch.delenv("PLATFORM_OPERATOR_PASSWORD")
+
+    def _no_prompt(prompt=""):
+        raise AssertionError("prompted although an operator exists")
+
+    monkeypatch.setattr(cli.getpass, "getpass", _no_prompt)
+    assert cli.main(["second@example.com"], session_factory=factory) != 0
+
+
+def test_dev_seed_leaves_cli_operator_alone(factory, monkeypatch):
+    from app.config import settings
+
+    monkeypatch.setenv("PLATFORM_OPERATOR_PASSWORD", GOOD)
+    assert cli.main(["first@example.com"], session_factory=factory) == 0
+    monkeypatch.setattr(settings, "seed_demo_users", True)
+    monkeypatch.setattr(settings, "environment", "development")
+    monkeypatch.setattr(settings, "seed_demo_password", "Dev-Seed-Pass-1")
+    monkeypatch.setattr(settings, "seed_platform_admin_password", "Dev-Op-Pass-2")
+    monkeypatch.setattr(settings, "platform_smtp_host", "")
+    monkeypatch.setattr(settings, "platform_llm_api_key", "")
+    db = factory()
+    try:
+        seed.seed_all(db)
+    finally:
+        db.close()
+    [op] = _operators(factory)
+    assert op.email == "first@example.com"
+    assert verify_password(GOOD, op.password)
