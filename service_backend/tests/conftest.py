@@ -17,10 +17,10 @@ from app.models import (
 from app.config import settings
 from app.seed import (
     PLATFORM_ADMIN_EMAIL,
-    PLATFORM_ADMIN_PASSWORD,
     seed_default_tenant,
     seed_permissions,
     seed_platform_admin,
+    seed_platform_operator,
     seed_platform_tenant,
     seed_statuses,
     seed_tenant_transitions,
@@ -50,7 +50,8 @@ ACTIVE_PASSWORD = "demo1234"
 INACTIVE_EMAIL = "inactive@example.com"
 INACTIVE_PASSWORD = "inactive1234"
 PLATFORM_EMAIL = PLATFORM_ADMIN_EMAIL
-PLATFORM_PASSWORD = PLATFORM_ADMIN_PASSWORD
+# Test-only credential for the in-memory DB (seeding itself has no literals).
+PLATFORM_PASSWORD = "platform1234"
 
 
 @pytest.fixture(scope="session", autouse=True)
@@ -105,6 +106,7 @@ def session_factory():
     seed_platform_tenant(db)
     seed_permissions(db)
     seed_platform_admin(db)
+    seed_platform_operator(db, password=PLATFORM_PASSWORD)
     # Template engine (plan 07): platform-tier system templates - the suite's
     # email flows render through the engine like production.
     from app.template_engine.seed_templates import seed_platform_templates
@@ -206,6 +208,7 @@ def ideation_session_factory():
     seed_platform_tenant(db)
     seed_permissions(db)
     seed_platform_admin(db)
+    seed_platform_operator(db, password=PLATFORM_PASSWORD)
     from app.template_engine.seed_templates import seed_platform_templates
 
     seed_platform_templates(db)

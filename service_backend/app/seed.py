@@ -1,5 +1,5 @@
 """Idempotent seed: statuses + tenants (default + platform) + permission
-catalog + roles + demo users.
+catalog + roles (+ demo users, non-prod opt-in only).
 
 Shared by scripts/bootstrap_db.py (canonical) and scripts/init_db.py. Safe to
 run repeatedly - every step checks for existing rows first. The permission
@@ -11,11 +11,13 @@ modules INSTALLED for that tenant (AppStoreService grants/revokes on
 install/uninstall); the platform tenant's Platform Admin holds the full
 catalog including platform keys.
 """
-from typing import Dict, List, Tuple
+import secrets
+from typing import Dict, List, Optional, Tuple
 
 from sqlalchemy.orm import Session
 from sqlalchemy.sql import func
 
+from app.config import settings
 from app.models import (
     DEFAULT_TENANT_ID,
     DEFAULT_TENANT_NAME,
@@ -50,18 +52,19 @@ SEED_ROLES: List[Tuple[str, str]] = [
     ("Viewer", "Read-only access to dashboards and reports"),
 ]
 
-# (email, password, name, [role names]) - all ACTIVE under the default tenant.
+# (email, name, [role names]) - all ACTIVE under the default tenant. Created
+# only when demo seeding is enabled (``demo_user_seeding_enabled``); there are
+# deliberately no passwords here - see ``_resolve_seed_password``.
 SEED_USERS = [
-    ("demo@example.com", "demo1234", "Demo User", ["Admin"]),
-    ("demo@kt.com", "demo1234", "KT Demo", ["Member"]),
-    ("admin@foundryx.com", "admin1234", "Admin User", ["Admin"]),
-    ("manager@foundryx.com", "manager1234", "Event Manager", ["Event Manager"]),
-    ("staff@foundryx.com", "staff1234", "Event Staff", ["Coordinator", "Member"]),
+    ("demo@example.com", "Demo User", ["Admin"]),
+    ("demo@kt.com", "KT Demo", ["Member"]),
+    ("admin@foundryx.com", "Admin User", ["Admin"]),
+    ("manager@foundryx.com", "Event Manager", ["Event Manager"]),
+    ("staff@foundryx.com", "Event Staff", ["Coordinator", "Member"]),
 ]
 
-# The operator team's first login (change in prod).
+# The dev operator login (non-prod opt-in only, like SEED_USERS).
 PLATFORM_ADMIN_EMAIL = "platform@example.com"
-PLATFORM_ADMIN_PASSWORD = "platform1234"
 PLATFORM_ADMIN_NAME = "Platform Operator"
 PLATFORM_ADMIN_ROLE = "Platform Admin"
 
@@ -232,8 +235,27 @@ def sweep_tenant_admin_grants(db: Session) -> None:
     db.flush()
 
 
-def seed_platform_admin(db: Session) -> None:
-    """Platform Admin role (full catalog incl. platform keys) + operator user."""
+def demo_user_seeding_enabled() -> bool:
+    """Login accounts are seeded only on explicit non-prod opt-in.
+
+    ``SEED_DEMO_USERS`` must be set AND the environment must not be
+    production - a production boot never creates users."""
+    return bool(settings.seed_demo_users) and (
+        (settings.environment or "").strip().lower() not in ("production", "prod")
+    )
+
+
+def _resolve_seed_password(configured: str, email: str) -> str:
+    """Env-provided password, else a random one printed once to the dev
+    console (only reached on the non-prod opt-in path)."""
+    if configured:
+        return configured
+    generated = secrets.token_urlsafe(16)
+    print(f"seed: generated password for {email}: {generated}")
+    return generated
+
+
+def _platform_admin_role(db: Session) -> Role:
     role = (
         db.query(Role)
         .filter(Role.tenant_id == PLATFORM_TENANT_ID, Role.name == PLATFORM_ADMIN_ROLE)
@@ -248,36 +270,56 @@ def seed_platform_admin(db: Session) -> None:
         )
         db.add(role)
         db.flush()
+    return role
+
+
+def seed_platform_admin(db: Session) -> None:
+    """Platform Admin role (full catalog incl. platform keys) - reference data,
+    seeded on every boot. Creates NO user (see ``seed_platform_operator``)."""
+    role = _platform_admin_role(db)
     role.permissions = PermissionRepository(db).list_all()
     db.flush()
 
+
+def seed_platform_operator(db: Session, password: Optional[str] = None) -> None:
+    """The dev operator login on the platform tenant. Skips if it exists
+    (an existing account is never modified). Callers gate this - ``seed_all``
+    only reaches it when ``demo_user_seeding_enabled()``."""
     if (
         db.query(User)
         .filter(User.email == PLATFORM_ADMIN_EMAIL, User.tenant_id == PLATFORM_TENANT_ID)
         .first()
     ):
         return
+    if password is None:
+        password = _resolve_seed_password(
+            settings.seed_platform_admin_password, PLATFORM_ADMIN_EMAIL
+        )
     operator = User(
         tenant_id=PLATFORM_TENANT_ID,
         email=PLATFORM_ADMIN_EMAIL,
-        password=hash_password(PLATFORM_ADMIN_PASSWORD),
+        password=hash_password(password),
         name=PLATFORM_ADMIN_NAME,
         status=UserStatus.ACTIVE.value,
         email_verified_at=func.now(),
     )
-    operator.roles = [role]
+    operator.roles = [_platform_admin_role(db)]
     db.add(operator)
     db.flush()
 
 
 def seed_users(db: Session, roles_by_name: Dict[str, Role]) -> None:
-    for email, password, name, role_names in SEED_USERS:
+    """Default-tenant demo users. Existing accounts are never modified.
+    Callers gate this - ``seed_all`` only reaches it on non-prod opt-in."""
+    shared_password: Optional[str] = settings.seed_demo_password or None
+    for email, name, role_names in SEED_USERS:
         if (
             db.query(User)
             .filter(User.email == email, User.tenant_id == DEFAULT_TENANT_ID)
             .first()
         ):
             continue
+        password = shared_password or _resolve_seed_password("", email)
         user = User(
             tenant_id=DEFAULT_TENANT_ID,
             email=email,
@@ -472,8 +514,11 @@ def seed_all(db: Session) -> None:
     seed_platform_tenant(db)
     seed_permissions(db)
     roles_by_name = seed_roles(db)
-    seed_users(db, roles_by_name)
     seed_platform_admin(db)
+    # Login accounts: explicit non-prod opt-in only (never on a prod boot).
+    if demo_user_seeding_enabled():
+        seed_users(db, roles_by_name)
+        seed_platform_operator(db)
     # DoD #4: reach Admin roles of tenants provisioned before a new core perm.
     sweep_tenant_admin_grants(db)
     seed_platform_smtp_connection(db)

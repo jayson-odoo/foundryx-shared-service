@@ -98,6 +98,13 @@ class Settings(BaseSettings):
     # Environment
     environment: str = "development"
     debug: bool = False
+    # Demo/operator login accounts are created at boot ONLY when this explicit
+    # non-prod flag is set (default off) and never when environment is
+    # "production". Passwords come from the two env vars below; when blank a
+    # random one is generated and printed once to the dev console.
+    seed_demo_users: bool = False
+    seed_demo_password: str = ""
+    seed_platform_admin_password: str = ""
 
     # ── Integration core (plan 09) ──────────────────────────────────────────
     # Core Fernet key for encrypting connection credentials at rest
