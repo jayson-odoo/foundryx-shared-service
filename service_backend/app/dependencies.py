@@ -20,7 +20,7 @@ from app.database import get_db
 from app.models.tenant import DEFAULT_TENANT_ID, Tenant
 from app.models.user import User, UserStatus
 from app.repositories.user_repository import UserRepository
-from app.security import decode_access_token
+from app.security import decode_access_token, token_issued_before
 
 oauth2_scheme = OAuth2PasswordBearer(tokenUrl="/auth/login", auto_error=True)
 
@@ -115,11 +115,15 @@ def user_session_valid(user: Optional[User], payload: dict) -> bool:
     Shared by every path that turns a staff JWT into a user (``_resolve_user``,
     the omnichannel media route, the omnichannel WS staff branch) so they can
     never drift: only an ACTIVE user's token authenticates (a user later set
-    BLOCKED / INACTIVE is signed out on their next request).
+    BLOCKED / INACTIVE is signed out on their next request), and only a token
+    issued after the user's last revocation stamp.
     """
     if user is None:
         return False
     if user.status != UserStatus.ACTIVE.value:
+        return False
+    # Revoked by a password set/reset, block or logout after this token was issued.
+    if token_issued_before(payload, user.tokens_valid_after):
         return False
     return True
 

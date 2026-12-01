@@ -53,6 +53,10 @@ class User(Base):
     )
     last_sign_in_at = Column(UTCDateTime(), nullable=True)
     email_verified_at = Column(UTCDateTime(), nullable=True)
+    # Session revocation: a staff token whose `iat` is before this instant no
+    # longer authenticates (stamped on password set/reset, block, logout).
+    # NULL = never revoked.
+    tokens_valid_after = Column(UTCDateTime(), nullable=True)
     is_trashed = Column(Boolean, default=False, nullable=False)
 
     # Many-to-many roles. selectin avoids N+1 when listing users.

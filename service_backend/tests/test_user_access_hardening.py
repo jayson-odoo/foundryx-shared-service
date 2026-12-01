@@ -238,3 +238,79 @@ def test_platform_user_cannot_grant_platform_key_they_lack(client, session_facto
         headers=h,
     )
     assert res.status_code == 403
+
+
+# ---- revocation ----
+
+
+def _reset_token(session_factory, email):
+    """Issue a reset/invite token for ``email`` the same way the service does."""
+    from app.models.invite_token import InviteToken
+    from app.services.user_service import UserService
+
+    db = session_factory()
+    user = db.query(User).filter(User.email == email).first()
+    uid = user.id
+    UserService(db)._issue_reset(user)
+    db.close()
+    db = session_factory()
+    token = (
+        db.query(InviteToken)
+        .filter(InviteToken.user_id == uid, InviteToken.used_at.is_(None))
+        .order_by(InviteToken.created_at.desc())
+        .first()
+        .token
+    )
+    db.close()
+    return token
+
+
+def test_token_issued_before_password_reset_is_rejected(client, session_factory):
+    old = {"Authorization": f"Bearer {_login(client)}"}
+    assert client.get("/auth/me", headers=old).status_code == 200
+
+    token = _reset_token(session_factory, ACTIVE_EMAIL)
+    res = client.post("/auth/set-password", json={"token": token, "password": "NewPassw0rd!"})
+    assert res.status_code == 200, res.text
+
+    assert client.get("/auth/me", headers=old).status_code == 401
+    assert client.get("/users", headers=old).status_code == 401
+    # A fresh sign-in with the new password works.
+    fresh = {"Authorization": f"Bearer {_login(client, password='NewPassw0rd!')}"}
+    assert client.get("/auth/me", headers=fresh).status_code == 200
+
+
+def test_logout_revokes_token(client, session_factory):
+    h = {"Authorization": f"Bearer {_login(client)}"}
+    assert client.post("/auth/logout", headers=h).status_code == 204
+    assert client.get("/auth/me", headers=h).status_code == 401
+    fresh = {"Authorization": f"Bearer {_login(client)}"}
+    assert client.get("/auth/me", headers=fresh).status_code == 200
+
+
+def test_block_then_reactivate_keeps_old_token_dead(client, session_factory):
+    target_email = "blockme@example.com"
+    _make_user(session_factory, target_email, "Passw0rd!", ["users.read"])
+    old = _hdr(client, target_email, "Passw0rd!")
+    admin = {"Authorization": f"Bearer {_login(client)}"}
+    uid = _user_id(session_factory, target_email)
+    assert client.patch(f"/users/{uid}", json={"status": "BLOCKED"}, headers=admin).status_code == 200
+    assert client.patch(f"/users/{uid}", json={"status": "ACTIVE"}, headers=admin).status_code == 200
+    assert client.get("/auth/me", headers=old).status_code == 401
+    assert client.get("/auth/me", headers=_hdr(client, target_email, "Passw0rd!")).status_code == 200
+
+
+def test_shared_session_check_honours_revocation(client, session_factory):
+    from app.security import decode_access_token
+
+    raw = _login(client)
+    db = session_factory()
+    user = db.query(User).filter(User.email == ACTIVE_EMAIL).first()
+    from app.security import revoke_user_tokens
+    from app.dependencies import user_session_valid
+
+    payload = decode_access_token(raw)
+    assert user_session_valid(user, payload)
+    revoke_user_tokens(user)
+    assert not user_session_valid(user, payload)
+    db.close()

@@ -24,7 +24,7 @@ from app.repositories.user_repository import UserRepository
 from app.workflow_engine.entity_events import notify_entity_event
 from app.schemas.filters import FilterCondition
 from app.schemas.user import FilterGroup
-from app.security import hash_password
+from app.security import hash_password, revoke_user_tokens
 from app.services.email_service import email_service
 from app.services.filter_translator import FilterError, translate_filter
 from app.services.grant_ceiling import ensure_within, role_keys
@@ -234,6 +234,10 @@ class UserService:
         if status is not None and user.status != UserStatus.INVITED.value and user.status != status:
             changes["status"] = {"from": user.status, "to": status}
             user.status = status
+            if status in (UserStatus.BLOCKED.value, UserStatus.INACTIVE.value):
+                # Signed-out for good: a later reactivation must not revive
+                # tokens issued before the block.
+                revoke_user_tokens(user)
         try:
             saved = self.users.save(user)
         except IntegrityError:
@@ -294,6 +298,11 @@ class UserService:
             self.db, user.email, f"{settings.frontend_url}/verify-email", tenant_id
         )
 
+    def logout(self, user: User) -> None:
+        """End every session of ``user`` (all tokens issued so far)."""
+        revoke_user_tokens(user)
+        self.users.save(user)
+
     def set_password(self, token: str, password: str) -> User:
         row = self.invites.get_active(token)
         if row is None:
@@ -302,6 +311,8 @@ class UserService:
         if user is None:
             raise InvalidToken()
         user.password = hash_password(password)
+        # Every session issued under the old password ends.
+        revoke_user_tokens(user)
         if user.status == UserStatus.INVITED.value:
             user.status = UserStatus.ACTIVE.value
         if user.email_verified_at is None:
