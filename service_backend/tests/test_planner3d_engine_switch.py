@@ -167,3 +167,36 @@ def test_the_repair_migration_is_chained_on_the_head():
 @pytest.mark.parametrize("engine", ["claude", "gpu"])
 def test_settings_save_still_returns_the_settings(client, staff, p3, engine):
     assert _save(client, staff, engine).json()["modelEngine"] == engine
+
+
+# ── review round 1 ──────────────────────────────────────────────────────────
+
+def test_a_job_running_at_the_switch_requeues_under_the_new_engine(client, staff, p3):
+    from tests.planner3d_helpers import age_job
+
+    job_id = submit_model(client, staff).json()["id"]
+    assert claim(client, ["model"]).json()["jobId"] == job_id  # running on the GPU worker
+    _save(client, staff, "claude")
+    assert _job(p3, job_id).engine == "gpu"  # still running: left alone
+    age_job(p3, job_id, heartbeat_minutes_ago=11)  # the GPU worker died
+
+    assert claim(client, ["model"]).status_code == 204  # requeued, but not for the GPU worker
+    job = _job(p3, job_id)
+    assert job.status == "queued" and job.engine == "claude"
+
+
+def test_a_save_during_the_upload_does_not_strand_the_new_job(client, staff, p3, monkeypatch):
+    """The engine is read again, under the settings row lock, just before the submit commits."""
+    from app.models import DEFAULT_TENANT_ID
+    from modules.planner3d.models import P3Settings
+    from modules.planner3d.services import job_service
+
+    real_store = job_service._store
+
+    def store_then_admin_switches(db, *args, **kwargs):
+        db.get(P3Settings, DEFAULT_TENANT_ID).model_engine = "claude"  # the save lands mid-upload
+        return real_store(db, *args, **kwargs)
+
+    monkeypatch.setattr(job_service, "_store", store_then_admin_switches)
+    job_id = submit_model(client, staff).json()["id"]
+    assert _job(p3, job_id).engine == "claude"

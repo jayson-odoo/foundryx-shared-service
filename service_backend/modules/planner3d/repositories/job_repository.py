@@ -91,6 +91,12 @@ def delete_file(db: Session, row: P3JobFile) -> None:
     db.flush()
 
 
+def tenants_of(db: Session, job_ids: Sequence[str]) -> List[str]:
+    if not job_ids:
+        return []
+    return [t for (t,) in db.query(P3Job.tenant_id).filter(P3Job.id.in_(list(job_ids))).distinct().all()]
+
+
 def restamp_queued_models(db: Session, tenant_id: str, engine: str) -> List[str]:
     """Queued model jobs of ``tenant_id`` stamped with another engine (NULL = gpu) move
     to ``engine``, so that engine's worker claims them. Running / finished jobs and
