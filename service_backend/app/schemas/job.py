@@ -6,7 +6,7 @@ list; the storage-migration start takes the new-bucket connection config.
 from datetime import datetime
 from typing import Any, Dict, List, Optional
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from app.schemas.base import ApiModel
 
@@ -17,6 +17,9 @@ class JobOut(ApiModel):
     id: str
     tenantId: str = Field(validation_alias="tenant_id")
     type: str
+    # The plain label the screen shows for ``type`` (the registered handler's
+    # label) - the same text the list search matches on.
+    typeLabel: Optional[str] = None
     status: str
     actorUserId: Optional[str] = Field(default=None, validation_alias="actor_user_id")
     payload: Optional[Dict[str, Any]] = Field(default=None, validation_alias="payload_json")
@@ -29,6 +32,14 @@ class JobOut(ApiModel):
     createdAt: datetime = Field(validation_alias="created_at")
     startedAt: Optional[datetime] = Field(default=None, validation_alias="started_at")
     finishedAt: Optional[datetime] = Field(default=None, validation_alias="finished_at")
+
+    @model_validator(mode="after")
+    def _fill_type_label(self) -> "JobOut":
+        if self.typeLabel is None:
+            from app.jobs.registry import job_type_label
+
+            self.typeLabel = job_type_label(self.type)
+        return self
 
 
 class JobListResponse(ApiModel):

@@ -271,6 +271,8 @@ def _create_with_inputs(
                     storage_key=key,
                 ),
             )
+        # re-read under the settings lock: a save during the upload must not strand it
+        job.engine = settings_service.engine_for(db, tenant_id, kind, lock=True)
         db.commit()
     except Exception:
         db.rollback()
@@ -398,6 +400,9 @@ def claim(db: Session, worker: str, kinds: Sequence[str], engine: str = "gpu") -
     requeued = repo.requeue_stale(db, int(getattr(settings, "planner3d_lease_minutes", 10) or 10), lost)
     for job_id in requeued:
         _void_outputs(db, job_id)
+    if requeued:
+        # a job that was running at an engine switch comes back under the CURRENT engine
+        settings_service.restamp_tenants(db, repo.tenants_of(db, requeued), "lease expired")
     job = repo.claim_oldest(db, kinds, worker, engine)
     db.commit()
     for lost_id in lost:
