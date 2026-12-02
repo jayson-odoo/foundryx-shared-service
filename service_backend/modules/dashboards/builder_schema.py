@@ -104,4 +104,3 @@ def build_output_schema(catalogue: Dict[str, Any]) -> Dict[str, Any]:
         "properties": props,
         "required": ["operations"],
     }
-

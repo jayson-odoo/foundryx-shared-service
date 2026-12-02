@@ -245,7 +245,7 @@ def _lookup_names(asked: List[Any], catalogue: Dict[str, Any]) -> List[Dict[str,
         if ((item["entity"], item["field"]) in resolvable and isinstance(item["text"], str)
                 and 0 < len(item["text"]) <= 120 and item not in kept):
             kept.append(item)
-    return kept
+    return kept[:5]  # the schema caps it too; this holds if a model ignores the schema
 
 
 def _images_invalid(message: str) -> DashError:
