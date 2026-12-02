@@ -90,7 +90,10 @@ def build_output_schema(catalogue: Dict[str, Any]) -> Dict[str, Any]:
         "reply": {"type": "string", "description": (
             "One or two short sentences for the user. Talk about charts by their title and about data by its label "
             "as the user sees it, never by chart ids such as t1 or field keys such as sales_amount. If you assumed a "
-            "reading, name the assumed basis in one line using the label words (for example invoiced sales).")},
+            "reading, state it in one line that starts with the basis: the kind of document the figure is counted "
+            "from, in the plain words of that data's label (figures counted from invoices or billing documents are "
+            "invoiced sales, from orders are ordered, from deliveries are delivered), then the field's note, for "
+            "example: Showing invoiced sales (net of tax, credit notes deducted) by month for this year.")},
         "operations": {"type": "array", "items": {"oneOf": ops}},
         "need_entities": {"type": "array", "items": {"type": "string"}},
     }
