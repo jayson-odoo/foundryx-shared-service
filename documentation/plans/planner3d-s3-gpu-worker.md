@@ -1,5 +1,11 @@
 # PLANNER-3D-S3 plan: 3D generation worker on the Mac mini
 
+> **Superseded in part (2/12/2026, lane SS-PLANNER3D-REMOVE-GPU-ENGINE):** the owner dropped TripoSR
+> ("we don't need tripoSR"). Model jobs run only on the Claude engine inside SS; the Mac pull worker
+> keeps render and convert jobs. The TripoSR engine, its model requirements and its Mac run evidence
+> are removed; the rest of this document is history. Current contract: `documentation/planner3d/module-contract.md` v0.8.
+
+
 UAC: `planner3d-s3-gpu-worker-acceptance-criteria.md`. Size L. Branch `crew/planner-3d-s3`.
 
 ## Decisions (crew, 26 Nov, all four recommendations approved)

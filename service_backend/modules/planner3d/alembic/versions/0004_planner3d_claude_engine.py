@@ -32,7 +32,6 @@ def upgrade() -> None:
     from modules.planner3d import models  # noqa: F401
     from modules.planner3d.db import PLANNER3D_SCHEMA, Planner3dBase
     from modules.planner3d.services.job_service import backfill_engine_labels
-    from modules.planner3d.services.settings_service import keep_existing_tenants_on_gpu
 
     bind = op.get_bind()
     s = PLANNER3D_SCHEMA
@@ -47,9 +46,8 @@ def upgrade() -> None:
     session = Session(bind=bind, join_transaction_mode="create_savepoint")
     try:
         backfill_engine_labels(session)
-        # tenants that already have 3D Planner stay on the GPU worker until an admin
-        # switches them to Claude (owner 1 Dec); new tenants default to Claude
-        keep_existing_tenants_on_gpu(session)
+        # (this step also kept existing tenants on the GPU engine; that engine is dropped
+        # and migration 0006 moves every such row to Claude, so it is gone here too)
         session.commit()
     finally:
         session.close()

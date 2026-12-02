@@ -26,10 +26,6 @@ def build_engine(name: str) -> MultiEngine:
         from .stub import StubEngine
 
         return MultiEngine([StubEngine(), RenderEngine(), ConvertEngine()])
-    if name == "triposr":
-        from .triposr import TripoSREngine
-
-        return MultiEngine([TripoSREngine(), RenderEngine(), ConvertEngine()])
     if name == "claude":
         from .claude_procedural import ClaudeProceduralEngine
 

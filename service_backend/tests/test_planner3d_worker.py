@@ -24,6 +24,7 @@ from tests.planner3d_helpers import (  # noqa: F401 - pytest fixtures
     jpeg_bytes,
     p3,
     png_bytes,
+    pull_claim,
     put_output,
     scene_mask_arrays,
     sha,
@@ -57,17 +58,17 @@ def test_ac03_claim_with_wrong_token_is_401_and_claims_nothing(client, staff, p3
 def test_ac03_unset_server_hash_is_401_even_with_a_token(client, staff, p3, monkeypatch):
     from app.config import settings
 
-    job_id = submit_model(client, staff).json()["id"]
+    job_id = submit_render(client, staff).json()["id"]
     for unset in ("", None):
         monkeypatch.setattr(settings, "planner3d_worker_token_sha256", unset, raising=False)
-        res = claim(client)
+        res = pull_claim(client)
         assert res.status_code == 401, unset
     assert client.get(f"/planner3d/jobs/{job_id}", headers=staff).json()["status"] == "queued"
 
 
 def test_ac03_correct_token_is_accepted_control(client, staff, p3):
-    submit_model(client, staff)
-    assert claim(client).status_code == 200
+    submit_render(client, staff)
+    assert pull_claim(client).status_code == 200
 
 
 def test_ac03_every_worker_route_requires_the_token(client, staff, p3):
@@ -84,7 +85,7 @@ def test_ac03_every_worker_route_requires_the_token(client, staff, p3):
 # ── AC-S3-04 / 05 claim ─────────────────────────────────────────────────────
 
 def test_ac04_empty_queue_is_204(client, p3):
-    res = claim(client)
+    res = pull_claim(client)
     assert res.status_code == 204 and res.content == b""
 
 
@@ -136,11 +137,11 @@ def test_ac04_claim_respects_requested_kinds(client, staff, p3):
 
 
 def test_ac04_claim_stamps_worker_name(client, staff, p3):
-    job_id = submit_model(client, staff).json()["id"]
-    claim(client, name=OTHER_WORKER)
+    job_id = submit_render(client, staff).json()["id"]
+    pull_claim(client, name=OTHER_WORKER)
     # only the stamped worker can read the inputs
-    assert client.get(f"/planner3d/worker/jobs/{job_id}/inputs/photo-1.png", headers=worker_headers(OTHER_WORKER)).status_code == 200
-    assert client.get(f"/planner3d/worker/jobs/{job_id}/inputs/photo-1.png", headers=worker_headers(WORKER)).status_code == 404
+    assert client.get(f"/planner3d/worker/jobs/{job_id}/inputs/scene.png", headers=worker_headers(OTHER_WORKER)).status_code == 200
+    assert client.get(f"/planner3d/worker/jobs/{job_id}/inputs/scene.png", headers=worker_headers(WORKER)).status_code == 404
 
 
 def test_ac05_jobs_queued_while_no_worker_polls_are_served_later_in_order(client, staff, p3):
@@ -156,10 +157,9 @@ def test_ac05_jobs_queued_while_no_worker_polls_are_served_later_in_order(client
 # ── AC-S3-06 input download ─────────────────────────────────────────────────
 
 def test_ac06_held_job_input_downloads_bytes(client, staff, p3):
-    job_id = submit_model(client, staff).json()["id"]
-    claim(client)
-    res = client.get(f"/planner3d/worker/jobs/{job_id}/inputs/photo-1.png", headers=worker_headers())
-    assert res.status_code == 200 and res.content == png_bytes()
+    job_id = _running_render(client, staff)
+    res = client.get(f"/planner3d/worker/jobs/{job_id}/inputs/scene.png", headers=worker_headers())
+    assert res.status_code == 200 and res.content == array_png(scene_mask_arrays()[0])
     assert client.get(f"/planner3d/worker/jobs/{job_id}/inputs/missing.png", headers=worker_headers()).status_code == 404
 
 
@@ -190,22 +190,30 @@ def _running_model(client, staff):
     return job_id
 
 
+def _running_render(client, staff):
+    """A render job held by WORKER over the real pull API (the Mac worker's job kind)."""
+    job_id = submit_render(client, staff).json()["id"]
+    got = pull_claim(client, ["render"])
+    assert got.status_code == 200 and got.json()["jobId"] == job_id, got.text
+    return job_id
+
+
 def test_ac07_output_upload_stores_and_sha256_is_computed_by_ss(client, staff, p3):
-    job_id = _running_model(client, staff)
-    data = glb_bytes("one")
+    job_id = _running_render(client, staff)
+    data = png_bytes()
     res = client.put(
-        f"/planner3d/worker/jobs/{job_id}/outputs/candidate-1.glb",
-        params={"role": "candidate"},
+        f"/planner3d/worker/jobs/{job_id}/outputs/render.png",
+        params={"role": "render"},
         content=data,
         headers={**worker_headers(), "X-Sha256": "0" * 64},  # a client-claimed hash must be ignored
     )
     assert res.status_code == 201, res.text
-    assert res.json() == {"name": "candidate-1.glb", "size": len(data), "sha256": sha(data)}
+    assert res.json() == {"name": "render.png", "size": len(data), "sha256": sha(data)}
     files = client.get(f"/planner3d/jobs/{job_id}", headers=staff).json()["files"]
     out = [f for f in files if f["direction"] == "out"]
-    assert out == [{"direction": "out", "role": "candidate", "name": "candidate-1.glb",
+    assert out == [{"direction": "out", "role": "render", "name": "render.png",
                     "mime": out[0]["mime"], "size": len(data), "sha256": sha(data)}]
-    got = client.get(f"/planner3d/jobs/{job_id}/files/candidate-1.glb", headers=staff)
+    got = client.get(f"/planner3d/jobs/{job_id}/files/render.png", headers=staff)
     assert got.status_code == 200 and got.content == data
 
 
@@ -252,7 +260,7 @@ def test_ac07_oversize_json_is_refused_and_stores_nothing(client, staff, p3):
 # ── AC-S3-08 heartbeat + lease ──────────────────────────────────────────────
 
 def test_ac08_heartbeat_updates_progress(client, staff, p3):
-    job_id = _running_model(client, staff)
+    job_id = _running_render(client, staff)
     res = client.post(f"/planner3d/worker/jobs/{job_id}/heartbeat", json={"progress": 55}, headers=worker_headers())
     assert res.status_code == 200
     assert client.get(f"/planner3d/jobs/{job_id}", headers=staff).json()["progress"] == 55

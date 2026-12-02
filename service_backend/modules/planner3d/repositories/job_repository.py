@@ -176,18 +176,19 @@ def requeue_stale(db: Session, lease_minutes: int, failed_out: Optional[List[str
     return requeued
 
 
-def claim_oldest(db: Session, kinds: Sequence[str], worker_name: str, engine: str = "gpu") -> Optional[P3Job]:
+def claim_oldest(db: Session, kinds: Sequence[str], worker_name: str, engine: Optional[str] = None) -> Optional[P3Job]:
     """Oldest queued job of the wanted kinds: ``FOR UPDATE SKIP LOCKED`` to find
     it, then a guarded UPDATE (status must still be queued, rowcount 1) so two
     workers can never both win it. A model job is only handed to a worker of its
-    engine (NULL engine = gpu); render / convert jobs to any worker."""
+    engine (an exact match: a legacy gpu / NULL stamp matches no worker); render /
+    convert jobs to any worker. ``engine=None`` (the pull worker) = no model jobs."""
     for _ in range(CLAIM_RETRIES):
         cand = (
             db.query(P3Job.id)
             .filter(
                 P3Job.status == STATUS_QUEUED,
                 P3Job.kind.in_(list(kinds)),
-                or_(P3Job.kind != "model", func.coalesce(P3Job.engine, "gpu") == engine),
+                or_(P3Job.kind != "model", P3Job.engine == engine) if engine else P3Job.kind != "model",
             )
             .order_by(P3Job.created_at, P3Job.id)
             .with_for_update(skip_locked=True)

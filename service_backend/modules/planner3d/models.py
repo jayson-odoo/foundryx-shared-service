@@ -26,12 +26,14 @@ STATUS_FAILED = "failed"
 STATUS_CANCELLED = "cancelled"
 STATUSES = (STATUS_QUEUED, STATUS_RUNNING, STATUS_SUCCEEDED, STATUS_FAILED, STATUS_CANCELLED)
 
-# Engine of a job (SS-PLANNER3D-CLAUDE-WORKER). A model job takes the tenant's
-# "Model engine" setting at submit; render / convert jobs always run on the GPU
-# pull worker. NULL on rows from before the column was filled = gpu.
-ENGINE_GPU = "gpu"
+# Engine of a job. Model jobs run only on the Claude engine inside Shared Service
+# (SS-PLANNER3D-REMOVE-GPU-ENGINE: the GPU / TripoSR engine is dropped). Render /
+# convert jobs run on the Mac pull worker and carry the ``LEGACY_ENGINE_GPU`` label,
+# as do history rows from before the drop (NULL on rows older than the column = gpu).
+# ``LEGACY_ENGINE_GPU`` is a history label only: no model job and no setting gets it.
 ENGINE_CLAUDE = "claude"
-ENGINES = (ENGINE_GPU, ENGINE_CLAUDE)
+ENGINES = (ENGINE_CLAUDE,)
+LEGACY_ENGINE_GPU = "gpu"
 
 DIRECTION_IN = "in"
 DIRECTION_OUT = "out"

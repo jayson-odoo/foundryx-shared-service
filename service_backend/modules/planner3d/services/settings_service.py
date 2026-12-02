@@ -1,5 +1,6 @@
-"""Planner 3D tenant settings (SS-PLANNER3D-CLAUDE-WORKER): the model engine, the
-Anthropic connection the Claude engine uses, and the per-job / monthly spend caps.
+"""Planner 3D tenant settings (SS-PLANNER3D-CLAUDE-WORKER): the model engine (Claude only
+since SS-PLANNER3D-REMOVE-GPU-ENGINE), the Anthropic connection the Claude engine uses,
+and the per-job / monthly spend caps.
 
 No row = the defaults. The Anthropic key is never read or returned here except by
 ``anthropic_key`` (the Claude worker, at run time): it stays Fernet-encrypted in the core
@@ -11,7 +12,7 @@ from __future__ import annotations
 import logging
 from dataclasses import dataclass
 from datetime import datetime, timezone
-from typing import List, Optional
+from typing import List, Optional, Tuple
 
 from cryptography.fernet import InvalidToken
 from sqlalchemy import func
@@ -26,9 +27,8 @@ from ..models import (
     DEFAULT_JOB_CAP_USD,
     DEFAULT_MONTHLY_CAP_USD,
     ENGINE_CLAUDE,
-    ENGINE_GPU,
-    ENGINES,
     KIND_MODEL,
+    LEGACY_ENGINE_GPU,
     P3Job,
     P3Settings,
     STATUS_QUEUED,
@@ -65,13 +65,14 @@ def effective(db: Session, tenant_id: str, lock: bool = False) -> Effective:
     row = _settings_row(db, tenant_id, lock)
     if row is None:
         return Effective(ENGINE_CLAUDE, None, DEFAULT_JOB_CAP_USD, DEFAULT_MONTHLY_CAP_USD)
-    return Effective(row.model_engine, row.anthropic_connection_id, float(row.job_cap_usd), float(row.monthly_cap_usd))
+    # Claude is the only model engine: a row not yet moved by migration 0006 reads as Claude
+    return Effective(ENGINE_CLAUDE, row.anthropic_connection_id, float(row.job_cap_usd), float(row.monthly_cap_usd))
 
 
-def engine_for(db: Session, tenant_id: str, kind: str, lock: bool = False) -> str:
-    """The engine a NEW job of ``kind`` gets: the setting for a model job, gpu otherwise.
-    ``lock`` = read it under the settings row lock (call right before the submit commits)."""
-    return effective(db, tenant_id, lock).model_engine if kind == KIND_MODEL else ENGINE_GPU
+def engine_for(kind: str) -> str:
+    """The engine a NEW job of ``kind`` gets: Claude for a model job (the only model
+    engine); render / convert jobs run on the Mac pull worker and keep its label."""
+    return ENGINE_CLAUDE if kind == KIND_MODEL else LEGACY_ENGINE_GPU
 
 
 def month_start(now: Optional[datetime] = None) -> datetime:
@@ -135,8 +136,6 @@ def present(db: Session, tenant_id: str) -> schemas.SettingsOut:
 
 
 def update(db: Session, tenant_id: str, user_id: Optional[str], body: schemas.SettingsUpdate) -> schemas.SettingsOut:
-    if body.modelEngine not in ENGINES:
-        raise P3Error(422, "model_engine", "Choose Claude or GPU worker.")
     for field, value in (("jobCapUsd", body.jobCapUsd), ("monthlyCapUsd", body.monthlyCapUsd)):
         if not (0 < value <= MAX_CAP_USD):
             raise P3Error(422, field, f"Enter an amount between 0.01 and {MAX_CAP_USD:,.0f}.")
@@ -152,10 +151,8 @@ def update(db: Session, tenant_id: str, user_id: Optional[str], body: schemas.Se
     row.job_cap_usd = round(float(body.jobCapUsd), 2)
     row.monthly_cap_usd = round(float(body.monthlyCapUsd), 2)
     row.updated_by = user_id
-    # a queued model job follows the saved engine (same transaction): a job queued under
-    # the old engine would otherwise wait for a worker that no longer takes it. Running
-    # jobs keep their engine. Re-saving the same engine also repairs jobs stamped with
-    # the other one.
+    # a queued model job follows the saved engine (same transaction). With Claude the only
+    # engine this also repairs any job still stamped with the dropped GPU engine.
     engine = row.model_engine
     moved = job_repo.restamp_queued_models(db, tenant_id, engine)
     db.commit()
@@ -198,23 +195,20 @@ def restamp_all_queued(db: Session) -> int:
     return restamp_tenants(db, tenants, "repair")
 
 
-def keep_existing_tenants_on_gpu(db: Session) -> int:
-    """Migration backfill (owner 1 Dec, never sacrifice function): every tenant that already
-    has 3D Planner gets a settings row with Model engine = GPU worker, so nothing it submits
-    after the deploy fails for want of an Anthropic connection. Tenants that install the
-    module later have no row and get the Claude default. An existing row is never touched.
-    Does not commit. Returns the rows written."""
-    from app.models.module import Module, TenantModule
+def retire_gpu_engine(db: Session) -> Tuple[int, int]:
+    """One-off data step (migration 0006, SS-PLANNER3D-REMOVE-GPU-ENGINE): every settings
+    row on the dropped GPU engine moves to Claude, then every queued model job not stamped
+    Claude follows it (NULL / gpu stamps included). Running and finished jobs keep their
+    label (history); render / convert jobs are never touched. Idempotent. Does not commit.
+    Returns (settings rows moved, jobs moved)."""
+    from sqlalchemy import update
 
-    tenants = [
-        t for (t,) in db.query(TenantModule.tenant_id).join(Module, Module.id == TenantModule.module_id)
-        .filter(Module.name == "planner3d").all()
-    ]
-    have = {t for (t,) in db.query(P3Settings.tenant_id).filter(P3Settings.tenant_id.in_(tenants)).all()} if tenants else set()
-    written = 0
-    for tenant_id in tenants:
-        if tenant_id not in have:
-            db.add(P3Settings(tenant_id=tenant_id, model_engine=ENGINE_GPU))
-            written += 1
+    res = db.execute(
+        update(P3Settings).where(P3Settings.model_engine != ENGINE_CLAUDE)
+        .values(model_engine=ENGINE_CLAUDE).execution_options(synchronize_session=False)
+    )
     db.flush()
-    return written
+    moved_settings = int(res.rowcount or 0)
+    if moved_settings:
+        logger.info("planner3d gpu engine retired: %d settings row(s) moved to claude", moved_settings)
+    return moved_settings, restamp_all_queued(db)
