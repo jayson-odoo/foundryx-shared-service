@@ -6,8 +6,6 @@ from __future__ import annotations
 
 import subprocess
 
-HF_ACCOUNT = "planner3d"
-HF_SERVICE = "huggingface-read-token"
 WORKER_TOKEN_ACCOUNT = "planner3d"
 WORKER_TOKEN_SERVICE = "planner3d-worker-token"
 
@@ -30,10 +28,6 @@ def read_secret(account: str, service: str) -> str:
     if proc.returncode != 0 or not value:
         raise KeychainError(f"no keychain item for service {service}")
     return value
-
-
-def hugging_face_token() -> str:
-    return read_secret(HF_ACCOUNT, HF_SERVICE)
 
 
 def worker_token() -> str:

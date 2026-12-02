@@ -13,15 +13,8 @@ unchanged), `convert` (one GLB to glb, gltf, obj+mtl, fbx, stl).
 # Python 3.11 or newer (for example `brew install python@3.13`, then python3.13)
 python3.13 -m venv ~/planner3d/venv
 ~/planner3d/venv/bin/pip install -r planner3d_worker/requirements.txt
-# model jobs only:
-~/planner3d/venv/bin/pip install -r planner3d_worker/requirements-model.txt
-git clone https://github.com/VAST-AI-Research/TripoSR.git ~/planner3d/triposr_src
 brew install assimp          # FBX export
 ```
-
-Environment (optional): `PLANNER3D_TRIPOSR_SRC` (default `~/planner3d/triposr_src`),
-`PLANNER3D_TRIPOSR_WEIGHTS` (default the Hugging Face repo `stabilityai/TripoSR`; or a local folder with
-`config.yaml` + `model.ckpt`).
 
 ## Secrets (login keychain)
 
@@ -35,9 +28,6 @@ security add-generic-password -a planner3d -s planner3d-worker-token -w
 
 # Hash for the server (PLANNER3D_WORKER_TOKEN_SHA256), computed straight from the keychain:
 security find-generic-password -a planner3d -s planner3d-worker-token -w | tr -d '\n' | shasum -a 256
-
-# Hugging Face read token, read only by the model child process (prompts for the value).
-security add-generic-password -a planner3d -s huggingface-read-token -w
 ```
 
 Shared Service stores only the sha256. The worker sends the token only to an `https` base URL
@@ -49,13 +39,13 @@ Shared Service stores only the sha256. The worker sends the token only to an `ht
 
 ```bash
 python -m planner3d_worker --base-url https://SHARED_SERVICE_HOST --name mac-mini --engine stub --once
-python -m planner3d_worker --base-url https://SHARED_SERVICE_HOST --name mac-mini --engine triposr --loop
+python -m planner3d_worker --base-url https://SHARED_SERVICE_HOST --name mac-mini --engine stub --loop
 ```
 
 `--engine claude` writes the model with the Anthropic API (model jobs only; job timeout 3600 s). Setup:
 
 ```bash
-~/planner3d/venv/bin/pip install -r planner3d_worker/requirements-model.txt
+~/planner3d/venv/bin/pip install anthropic manifold3d
 security add-generic-password -a planner3d -s anthropic-api-key -w   # prompts for the value
 ```
 
