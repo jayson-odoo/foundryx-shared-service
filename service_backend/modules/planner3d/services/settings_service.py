@@ -8,6 +8,7 @@ No row = the defaults. The Anthropic key is never read or returned here except b
 
 from __future__ import annotations
 
+import logging
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from typing import List, Optional
@@ -30,8 +31,12 @@ from ..models import (
     KIND_MODEL,
     P3Job,
     P3Settings,
+    STATUS_QUEUED,
 )
+from ..repositories import job_repository as job_repo
 from .errors import P3Error
+
+logger = logging.getLogger(__name__)
 
 ANTHROPIC_PROVIDER = "anthropic"
 MAX_CAP_USD = 10000.0
@@ -45,16 +50,28 @@ class Effective:
     monthly_cap_usd: float
 
 
-def effective(db: Session, tenant_id: str) -> Effective:
-    row = db.get(P3Settings, tenant_id)
+def _settings_row(db: Session, tenant_id: str, lock: bool = False) -> Optional[P3Settings]:
+    if not lock:
+        return db.get(P3Settings, tenant_id)
+    # FOR UPDATE: a submit and a settings save on the same tenant serialize, so a job
+    # never commits stamped with an engine a concurrent save is moving away from
+    return (
+        db.query(P3Settings).filter(P3Settings.tenant_id == tenant_id)
+        .with_for_update().populate_existing().first()
+    )
+
+
+def effective(db: Session, tenant_id: str, lock: bool = False) -> Effective:
+    row = _settings_row(db, tenant_id, lock)
     if row is None:
         return Effective(ENGINE_CLAUDE, None, DEFAULT_JOB_CAP_USD, DEFAULT_MONTHLY_CAP_USD)
     return Effective(row.model_engine, row.anthropic_connection_id, float(row.job_cap_usd), float(row.monthly_cap_usd))
 
 
-def engine_for(db: Session, tenant_id: str, kind: str) -> str:
-    """The engine a NEW job of ``kind`` gets: the setting for a model job, gpu otherwise."""
-    return effective(db, tenant_id).model_engine if kind == KIND_MODEL else ENGINE_GPU
+def engine_for(db: Session, tenant_id: str, kind: str, lock: bool = False) -> str:
+    """The engine a NEW job of ``kind`` gets: the setting for a model job, gpu otherwise.
+    ``lock`` = read it under the settings row lock (call right before the submit commits)."""
+    return effective(db, tenant_id, lock).model_engine if kind == KIND_MODEL else ENGINE_GPU
 
 
 def month_start(now: Optional[datetime] = None) -> datetime:
@@ -126,7 +143,7 @@ def update(db: Session, tenant_id: str, user_id: Optional[str], body: schemas.Se
     conn_id = body.anthropicConnectionId or None
     if conn_id and _connection(db, tenant_id, conn_id) is None:
         raise P3Error(422, "anthropicConnectionId", "Choose one of your Anthropic connections.")
-    row = db.get(P3Settings, tenant_id)
+    row = _settings_row(db, tenant_id, lock=True)
     if row is None:
         row = P3Settings(tenant_id=tenant_id)
         db.add(row)
@@ -135,8 +152,50 @@ def update(db: Session, tenant_id: str, user_id: Optional[str], body: schemas.Se
     row.job_cap_usd = round(float(body.jobCapUsd), 2)
     row.monthly_cap_usd = round(float(body.monthlyCapUsd), 2)
     row.updated_by = user_id
+    # a queued model job follows the saved engine (same transaction): a job queued under
+    # the old engine would otherwise wait for a worker that no longer takes it. Running
+    # jobs keep their engine. Re-saving the same engine also repairs jobs stamped with
+    # the other one.
+    engine = row.model_engine
+    moved = job_repo.restamp_queued_models(db, tenant_id, engine)
     db.commit()
+    _log_moved(f"settings saved by user {user_id}", tenant_id, engine, moved)
     return present(db, tenant_id)
+
+
+LOG_IDS = 20
+
+
+def _log_moved(reason: str, tenant_id: str, engine: str, moved: List[str]) -> None:
+    """The audit line for queued jobs moved onto another engine (the module's history is
+    its log). Ids are capped so a big backlog stays one short line."""
+    if not moved:
+        return
+    more = f" (+{len(moved) - LOG_IDS} more)" if len(moved) > LOG_IDS else ""
+    logger.info(
+        "planner3d %s: tenant %s model engine %s; %d queued job(s) moved: %s%s",
+        reason, tenant_id, engine, len(moved), ",".join(moved[:LOG_IDS]), more,
+    )
+
+
+def restamp_tenants(db: Session, tenant_ids, reason: str) -> int:
+    """Queued model jobs of these tenants follow each tenant's current Model engine
+    setting (no row = the Claude default), exactly as a settings save does. Idempotent.
+    Does not commit. Returns the jobs moved."""
+    moved = 0
+    for tenant_id in sorted(set(tenant_ids)):
+        engine = effective(db, tenant_id).model_engine
+        ids = job_repo.restamp_queued_models(db, tenant_id, engine)
+        _log_moved(reason, tenant_id, engine, ids)
+        moved += len(ids)
+    return moved
+
+
+def restamp_all_queued(db: Session) -> int:
+    """One-off repair (migration 0005) for jobs stranded before this fix: every tenant
+    with a queued model job. Does not commit."""
+    tenants = [t for (t,) in db.query(P3Job.tenant_id).filter(P3Job.status == STATUS_QUEUED, P3Job.kind == KIND_MODEL).distinct().all()]
+    return restamp_tenants(db, tenants, "repair")
 
 
 def keep_existing_tenants_on_gpu(db: Session) -> int:

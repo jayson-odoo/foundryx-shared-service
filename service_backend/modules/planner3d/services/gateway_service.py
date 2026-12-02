@@ -249,6 +249,8 @@ def create_model(
             )
             if row.used_at is None:
                 row.used_at = now
+        # re-read under the settings lock: a save meanwhile must not strand the job
+        job.engine = settings_service.engine_for(db, tenant_id, KIND_MODEL, lock=True)
         db.commit()
     except IntegrityError:
         # A concurrent submit with the same Idempotency-Key won the insert.

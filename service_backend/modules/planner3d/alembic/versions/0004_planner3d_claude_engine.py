@@ -7,6 +7,8 @@ tenant that already has the module (owner 1 Dec). Additive + idempotent.
 ``cost_usd`` is also added by 0003 (SS-PLANNER3D-JOBS-LIST, #372); repeated here with
 IF NOT EXISTS so either deploy order is safe. Chained on 0002 while #372 is not on main;
 whichever of the two lands second re-points its ``down_revision`` at the other (one head).
+Since 0005 (SS-PLANNER3D-ENGINE-SWITCH-QUEUED) revises 0004, a later 0003 must revise
+the current head (0005), not 0004, or there are two heads.
 
 Revision ID: 0004_planner3d_claude_engine   (28 chars <= 32)
 Revises: 0002_planner3d_s1_gateway
