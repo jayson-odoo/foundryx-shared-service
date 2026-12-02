@@ -100,6 +100,13 @@ describe('Planner3dSettingsForm', () => {
   });
 });
 
+describe('Model engine', () => {
+  it('offers Claude only (the GPU worker engine is dropped)', async () => {
+    const { PLANNER3D_ENGINE_LABELS } = await import('@/types/planner3d');
+    expect(Object.values(PLANNER3D_ENGINE_LABELS)).toEqual(['Claude']);
+  });
+});
+
 describe('3D Planner scheduled tasks source', () => {
   it('lists and runs through the planner3d service with the settings permission', async () => {
     const { PLANNER3D_TASK_SOURCE } = await import('@/hooks/use-planner3d');
