@@ -24,6 +24,7 @@ class Applied:
     question: Optional[Dict[str, Any]] = None
     problems: List[Dict[str, str]] = field(default_factory=list)
     need_entities: List[str] = field(default_factory=list)  # a lookup round: the model asked for these entries
+    need_names: List[Dict[str, str]] = field(default_factory=list)  # a lookup round: names to resolve
 
 
 def next_free_id(tiles: List[Dict[str, Any]]) -> str:

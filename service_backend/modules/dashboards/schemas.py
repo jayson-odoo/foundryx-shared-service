@@ -35,7 +35,7 @@ class TurnRequest(BaseModel):
     actor_ref: ActorRef
     dashboard_id: Optional[str] = Field(default=None, max_length=64)
     draft: Dict[str, Any]
-    message: str = Field(min_length=1, max_length=2000)
+    message: str = Field(default="", max_length=2000)  # may be empty when images are attached
     turn_id: str = Field(min_length=1, max_length=64)
     images: List[Any] = Field(default_factory=list)  # checked by the builder: 422 images_invalid, not spec_invalid
     catalogue: Dict[str, Any]
@@ -140,6 +140,7 @@ class TurnResponse(BaseModel):
     reply: Optional[str] = None
     question: Optional[Question] = None
     need_entities: Optional[List[str]] = None  # lookup round (contract 3.1): only this, the draft and usage
+    need_names: Optional[List[Dict[str, str]]] = None  # name lookup round: same shape rule as need_entities
     usage: TurnUsage
 
 

@@ -33,7 +33,7 @@ from ..gateway_auth import DashKey
 from ..models import DashUsage
 from ..repositories.connection_repository import ConnectionRepository
 from ..repositories.usage_repository import UsageRepository
-from ..spec import validate_against_catalogue, validate_catalogue, validate_refusals, validate_spec
+from ..spec import _Catalogue, validate_against_catalogue, validate_catalogue, validate_refusals, validate_spec
 from . import ops as ops_mod
 from ..builder_schema import build_output_schema
 from .builder_prompt import SYSTEM_PROMPT
@@ -57,6 +57,9 @@ MAX_IMAGE_BYTES = 5 * 1024 * 1024
 MAX_IMAGES_TOTAL_BYTES = 15 * 1024 * 1024
 MAX_IMAGE_BASE64_CHARS = -(-MAX_IMAGE_BYTES * 4 // 3) + 4  # ceil(5 MB * 4/3) + padding
 IMAGE_TYPES = ("image/png", "image/jpeg", "image/webp")
+
+_LOOKUPS = {"need_entities", "need_names"}  # lookup-round keys, only on a lookup response
+
 
 class BuilderService:
     def __init__(self, db: Session, key: DashKey):
@@ -102,6 +105,8 @@ class BuilderService:
         if problems:
             raise spec_invalid(problems, "The list of available data is not valid.")
         images = _check_images(body.images)  # before any model call
+        if not body.message.strip() and not images:
+            raise spec_invalid([{"path": "message", "reason": "Type a message or attach an image."}], "Type a message or attach an image.")
         problems = validate_refusals(body.refusals)
         if problems:
             raise spec_invalid(problems, "The refused charts sent with the request are not valid.")
@@ -118,7 +123,7 @@ class BuilderService:
         content: Any = body.message
         if images:
             content = [{"type": "image", "source": {"type": "base64", "media_type": i["media_type"], "data": i["data_base64"]}}
-                       for i in images] + [{"type": "text", "text": body.message}]
+                       for i in images] + ([{"type": "text", "text": body.message}] if body.message.strip() else [])
         messages: List[Dict[str, Any]] = [{"role": "user", "content": content}]
         output_schema = build_output_schema(body.catalogue)
         meter = _Meter()
@@ -142,16 +147,16 @@ class BuilderService:
             return schemas.TurnResponse(
                 draft=copy.deepcopy(body.draft), operations=[], changed_tile_ids=[], reply=CANNOT_REPLY,
                 question=None, usage=usage,
-            ).model_dump(mode="json", exclude={"need_entities"})
-        if applied.need_entities:
+            ).model_dump(mode="json", exclude=_LOOKUPS)
+        if applied.need_entities or applied.need_names:
             return schemas.TurnResponse(
                 draft=applied.draft, changed_tile_ids=[], reply=None, question=None,
-                need_entities=applied.need_entities, usage=usage,
-            ).model_dump(mode="json", exclude={"operations"})
+                need_entities=applied.need_entities or None, need_names=applied.need_names or None, usage=usage,
+            ).model_dump(mode="json", exclude={"operations"} | (_LOOKUPS - ({"need_entities"} if applied.need_entities else {"need_names"})))
         return schemas.TurnResponse(
             draft=applied.draft, operations=applied.operations, changed_tile_ids=applied.changed_tile_ids,
             reply=reply, question=schemas.Question(**applied.question) if applied.question else None, usage=usage,
-        ).model_dump(mode="json", exclude={"need_entities"})
+        ).model_dump(mode="json", exclude=_LOOKUPS)
 
     def _attempt(self, agent: AiAgent, system: str, messages: List[Dict[str, Any]], body: schemas.TurnRequest,
                  meter: "_Meter", output_schema: Dict[str, Any]) -> Tuple[ops_mod.Applied, str]:
@@ -170,6 +175,13 @@ class BuilderService:
                 return ops_mod.Applied(draft=copy.deepcopy(body.draft), need_entities=allowed), ""
             return ops_mod.Applied(draft=copy.deepcopy(body.draft), problems=[
                 {"path": "need_entities", "reason": "Those kinds of data are not available to this user."}]), ""
+        asked = out.get("need_names")
+        if isinstance(asked, list) and asked:
+            names = _lookup_names(asked, body.catalogue)
+            if names:
+                return ops_mod.Applied(draft=copy.deepcopy(body.draft), need_names=names), ""
+            return ops_mod.Applied(draft=copy.deepcopy(body.draft), problems=[
+                {"path": "need_names", "reason": "Those names cannot be looked up."}]), ""
         applied = ops_mod.apply_operations(body.draft, operations)
         if not applied.problems and applied.question is None:
             applied.problems = self._validate(applied, body.catalogue)
@@ -220,6 +232,20 @@ def _lookup_ids(wanted: List[Any], catalogue: Dict[str, Any]) -> List[str]:
         if isinstance(e, str) and e in indexed and e not in have and e not in seen:
             seen.append(e)
     return seen
+
+
+def _lookup_names(asked: List[Any], catalogue: Dict[str, Any]) -> List[Dict[str, str]]:
+    """The name lookups the model asked for on a resolvable (entity, field), bounded and de-duplicated."""
+    resolvable = _Catalogue(catalogue).resolvable
+    kept: List[Dict[str, str]] = []
+    for n in asked:
+        if not isinstance(n, dict):
+            continue
+        item = {k: n.get(k) for k in ("entity", "field", "text")}
+        if ((item["entity"], item["field"]) in resolvable and isinstance(item["text"], str)
+                and 0 < len(item["text"]) <= 120 and item not in kept):
+            kept.append(item)
+    return kept
 
 
 def _images_invalid(message: str) -> DashError:

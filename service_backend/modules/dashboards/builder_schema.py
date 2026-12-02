@@ -86,12 +86,22 @@ def build_output_schema(catalogue: Dict[str, Any]) -> Dict[str, Any]:
                     "options": {"type": "array", "minItems": 2, "maxItems": 5,
                                 "items": {"type": "string", "minLength": 1, "maxLength": 60}}}, ["text", "options"]),
     ]
+    props: Dict[str, Any] = {
+        "reply": {"type": "string", "description": (
+            "One or two short sentences for the user. Talk about charts by their title and about data by its label "
+            "as the user sees it, never by chart ids such as t1 or field keys such as sales_amount. If you assumed a "
+            "reading, name the assumed basis in one line using the label words (for example invoiced sales).")},
+        "operations": {"type": "array", "items": {"oneOf": ops}},
+        "need_entities": {"type": "array", "items": {"type": "string"}},
+    }
+    if any(isinstance(f, dict) and f.get("resolvable") is True for e in catalogue.get("entities") or [] if isinstance(e, dict)
+           for f in [*(e.get("fields") or []), *(f for r in e.get("relations") or [] if isinstance(r, dict) for f in r.get("fields") or [])]):
+        props["need_names"] = {"type": "array", "minItems": 1, "maxItems": 5, "items": _obj(
+            {"entity": {"type": "string"}, "field": {"type": "string"}, "text": {"type": "string", "maxLength": 120}},
+            ["entity", "field", "text"])}
     return {
         "type": "object",
-        "properties": {
-            "reply": {"type": "string", "description": "One or two short sentences for the user. If you assumed a reading, say the assumption in one line."},
-            "operations": {"type": "array", "items": {"oneOf": ops}},
-            "need_entities": {"type": "array", "items": {"type": "string"}},
-        },
+        "properties": props,
         "required": ["operations"],
     }
+

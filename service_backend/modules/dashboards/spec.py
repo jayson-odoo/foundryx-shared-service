@@ -445,6 +445,32 @@ def validate_catalogue(catalogue: Any) -> List[Problem]:
             out.append({"path": f"{base}.relations", "reason": "The related data is not written in the expected form."})
         if "show" in ent and not (isinstance(ent["show"], list) and all(isinstance(s, str) for s in ent["show"])):
             out.append({"path": f"{base}.show", "reason": "The chart types are not written in the expected form."})
+    out.extend(_validate_names(catalogue.get("names")))
+    return out
+
+
+def _validate_names(names: Any) -> List[Problem]:
+    """``catalogue.names``: resolved name lookups (<= 10), each entity/field/text/exact/matches, bounded and plain."""
+    if names is None:
+        return []
+    base = "catalogue.names"
+    if not isinstance(names, list) or len(names) > 10:
+        return [{"path": base, "reason": "At most 10 looked-up names can be sent."}]
+    out: List[Problem] = []
+    for i, n in enumerate(names):
+        b = f"{base}[{i}]"
+        if not isinstance(n, dict) or set(n) - {"entity", "field", "text", "exact", "matches"}:
+            out.append({"path": b, "reason": "A looked-up name is not written in the expected form."})
+            continue
+        def text(v: Any, cap: int) -> bool:
+            return isinstance(v, str) and 1 <= len(v) <= cap
+        matches = n.get("matches", [])
+        if not (text(n.get("entity"), 64) and text(n.get("field"), 128) and text(n.get("text"), 120)
+                and (n.get("exact") is None or text(n["exact"], 120))
+                and isinstance(matches, list) and len(matches) <= 5 and all(text(m, 120) for m in matches)):
+            out.append({"path": b, "reason": "A looked-up name is too long, too many, or not written in the expected form."})
+            continue
+        _scan_strings(n, b, out)
     return out
 
 
@@ -495,6 +521,12 @@ class _Catalogue:
 
     def __init__(self, catalogue: Dict[str, Any]):
         self.entities: Dict[str, Dict[str, Any]] = {}
+        self.resolvable: set = set()  # (entity, field path) pairs whose string values must be looked up first
+        self.names: Dict[tuple, set] = {}  # (entity, field path) -> the spellings a lookup resolved
+        for n in catalogue.get("names") or []:
+            if isinstance(n, dict):
+                allowed = self.names.setdefault((n.get("entity"), n.get("field")), set())
+                allowed.update(x for x in [n.get("exact"), *(n.get("matches") or [])] if isinstance(x, str))
         for ent in catalogue.get("entities") or []:
             if not isinstance(ent, dict) or not isinstance(ent.get("entity"), str):
                 continue
@@ -503,6 +535,13 @@ class _Catalogue:
             for r in ent.get("relations") or []:
                 if isinstance(r, dict) and isinstance(r.get("name"), str):
                     rels[r["name"]] = {f["field"]: str(f.get("type", "")) for f in r.get("fields") or [] if isinstance(f, dict) and isinstance(f.get("field"), str)}
+            for f in ent.get("fields") or []:
+                if isinstance(f, dict) and f.get("resolvable") is True and isinstance(f.get("field"), str):
+                    self.resolvable.add((ent["entity"], f["field"]))
+            for r in ent.get("relations") or []:
+                for f in (r.get("fields") or []) if isinstance(r, dict) else []:
+                    if isinstance(f, dict) and f.get("resolvable") is True and isinstance(f.get("field"), str):
+                        self.resolvable.add((ent["entity"], f"{r.get('name')}.{f['field']}"))
             self.entities[ent["entity"]] = {"fields": fields, "relations": rels, "show": ent.get("show"),
                                             "totals_allowed": ent.get("totals_allowed", True)}
 
@@ -579,6 +618,11 @@ def _check_source(cat: "_Catalogue", tile: Dict[str, Any], source: Dict[str, Any
     for j, f in enumerate(q.get("filters") or []):
         if isinstance(f, dict):
             check(f.get("field"), f"{qb}.filters[{j}].field")
+            if (name, f.get("field")) in cat.resolvable:
+                v = f.get("value")
+                strings = [x for x in (v if isinstance(v, list) else [v]) if isinstance(x, str)]
+                if any(x not in cat.names.get((name, f["field"]), ()) for x in strings):
+                    out.append({"path": f"{qb}.filters[{j}].value", "reason": "Look this name up before using it in a chart."})
     for j, g in enumerate(q.get("group_by") or []):
         parts = _group_parts(g)
         if parts is None:
