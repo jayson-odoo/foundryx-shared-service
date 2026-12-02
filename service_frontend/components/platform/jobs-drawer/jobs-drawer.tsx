@@ -12,8 +12,8 @@ import { JOB_IN_FLIGHT, type Job } from '@/types/jobs';
 import {
   JOB_STATUS_LABEL,
   JOB_STATUS_TONE,
-  jobProgressPct,
-  jobTypeLabel,
+  jobLabel,
+  jobProgress,
 } from './job-display';
 
 export interface JobsDrawerProps {
@@ -91,12 +91,13 @@ export function JobsList({
 function JobRow({ job }: { job: Job }) {
   const { formatDateTime } = useDatetime();
   const inFlight = JOB_IN_FLIGHT.has(job.status);
-  const pct = jobProgressPct(job.progressDone, job.progressTotal);
+  const progress = jobProgress(job);
+  const pct = progress.pct;
 
   return (
     <div className="min-w-0 flex-1">
       <div className="flex items-center gap-2">
-        <p className="truncate text-sm font-medium">{jobTypeLabel(job.type)}</p>
+        <p className="truncate text-sm font-medium">{jobLabel(job)}</p>
         <Badge variant={JOB_STATUS_TONE[job.status]} appearance="light" size="sm">
           {JOB_STATUS_LABEL[job.status]}
         </Badge>
@@ -106,8 +107,8 @@ function JobRow({ job }: { job: Job }) {
       )}
       <p className="text-muted-foreground mt-1 text-xs">
         {job.progressTotal > 0
-          ? `${job.progressDone}/${job.progressTotal} copied${
-              job.progressFailed ? ` · ${job.progressFailed} failed` : ''
+          ? `${progress.done}/${progress.total} copied${
+              progress.failed ? ` · ${progress.failed} failed` : ''
             }`
           : formatDateTime(job.createdAt)}
       </p>

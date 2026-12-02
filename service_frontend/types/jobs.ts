@@ -44,6 +44,8 @@ export interface Job {
   id: string;
   tenantId: string;
   type: JobType;
+  /** Plain label for `type` (the registered handler's label). */
+  typeLabel?: string | null;
   status: JobStatus;
   actorUserId: string | null;
   payload: Record<string, unknown> | null;
@@ -70,6 +72,8 @@ export interface JobListQuery {
   status?: JobStatus;
   page?: number; // 0-based
   pageSize?: number;
+  /** Matches the type label and the status label, on the server. */
+  search?: string;
 }
 
 /** Start a storage migration onto a new bucket B (`POST /storage/migrations`). */

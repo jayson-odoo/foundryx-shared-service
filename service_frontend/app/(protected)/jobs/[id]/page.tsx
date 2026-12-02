@@ -15,8 +15,9 @@ import { ClampedText } from '@/components/platform/clamped-text';
 import {
   JOB_STATUS_LABEL,
   JOB_STATUS_TONE,
-  jobProgressPct,
-  jobTypeLabel,
+  JOB_PROGRESS_INDICATOR,
+  jobLabel,
+  jobProgress,
 } from '@/components/platform/jobs-drawer';
 import { useDatetime } from '@/hooks/use-datetime';
 import { jobsService } from '@/services/jobs-service';
@@ -95,13 +96,14 @@ function JobDetailPageLegacy({ params }: { params: Promise<{ id: string }> }) {
   }
 
   const failures = (job.result?.failures as JobFailure[] | undefined) ?? [];
+  const shown = jobProgress(job);
   const payload = job.payload ?? {};
   const logs: JobLogEntry[] = job.logs ?? [];
 
   return (
     <Container width="fluid">
       <PageHeader
-        title={jobTypeLabel(job.type)}
+        title={jobLabel(job)}
         description={
           <div className="flex items-center gap-2">
             <Badge variant={JOB_STATUS_TONE[job.status]} appearance="light">
@@ -132,10 +134,13 @@ function JobDetailPageLegacy({ params }: { params: Promise<{ id: string }> }) {
           <CardContent className="space-y-4">
             {job.progressTotal > 0 ? (
               <>
-                <Progress value={jobProgressPct(job.progressDone, job.progressTotal)} />
+                <Progress
+                  value={shown.pct}
+                  indicatorClassName={JOB_PROGRESS_INDICATOR[shown.tone]}
+                />
                 <div className="flex flex-wrap gap-2">
                   <Badge variant="secondary" appearance="light">
-                    {job.progressDone}/{job.progressTotal} copied
+                    {shown.done}/{shown.total} copied
                   </Badge>
                   {job.progressFailed > 0 && (
                     <Badge variant="destructive" appearance="light">
@@ -160,7 +165,7 @@ function JobDetailPageLegacy({ params }: { params: Promise<{ id: string }> }) {
             </CardHeading>
           </CardHeader>
           <CardContent className="space-y-2 text-sm">
-            <Row label="Type" value={jobTypeLabel(job.type)} />
+            <Row label="Type" value={jobLabel(job)} />
             <Row label="Status" value={JOB_STATUS_LABEL[job.status]} />
             <Row label="Started" value={job.startedAt ? formatDateTime(job.startedAt) : '-'} />
             <Row label="Finished" value={job.finishedAt ? formatDateTime(job.finishedAt) : '-'} />
