@@ -393,3 +393,30 @@ def test_guide_documents_updated_since():
     guide = (ROOT / "documentation/hub-connector/integration-guide.md").read_text()
     for needle in ("updated_since", "as_of", '"removed"', "full_resync_required", "next_updated_since", "30 days"):
         assert needle in guide, needle
+
+
+def test_stamps_never_go_below_an_as_of_already_handed_out(client, hc, crm, session_factory):
+    """Clock skew between app servers: a later diff with an EARLIER wall clock
+    still stamps after the last as_of, so a stored cursor never misses it."""
+    from modules.hub_connector.models import HcHub, HcHubCustomer, HcItem
+
+    headers = _ready(client)
+    _, customer_id, key = _pull_only(client, headers)
+    as_of = _get(client, key, updated_since=EPOCH)["as_of"]
+    db = session_factory()
+    try:
+        customer = db.get(HcHubCustomer, customer_id)
+        hub = db.get(HcHub, customer.hub_id)
+        item = db.query(HcItem).filter(HcItem.code == "SR-1001").one()
+        item.name = "Renamed"
+        item.updated_at = datetime.now(timezone.utc)
+        db.flush()
+        _, new_as_of = changes_service.refresh(db, hub, customer, now=datetime.now(timezone.utc) - timedelta(hours=1))
+        db.commit()
+        row = db.query(HcViewState).filter(HcViewState.item_code == "SR-1001").one()
+        assert changes_service.iso(row.changed_at) > as_of
+        assert changes_service.iso(new_as_of) >= changes_service.iso(row.changed_at)
+    finally:
+        db.close()
+    page = _get(client, key, updated_since=as_of)
+    assert [r["name"] for r in page["data"]] == ["Renamed"]
