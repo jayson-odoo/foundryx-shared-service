@@ -38,7 +38,8 @@ def _query() -> Dict[str, Any]:
             {"fn": {"type": "string", "enum": list(AGGREGATES)}, "field": _path()}, ["fn"])},
         "fields": {"type": "array", "maxItems": 8, "items": _path()},
         "sort": {"type": "array", "maxItems": 4, "items": _obj(
-            {"field": {"type": "string", "pattern": r"^[a-z][a-z0-9_]{0,127}$"},
+            {"field": {"type": "string", "pattern": r"^[a-z][a-z0-9_]{0,127}$",
+                       "description": "In a chart that groups or adds up, sort by a column it shows: a group field, or an aggregate named fn_field such as sum_sales_amount or count."},
              "dir": {"type": "string", "enum": ["asc", "desc"]}}, ["field"])},
         "limit": {"type": "integer", "minimum": 1, "maximum": 200},
     }, ["entity"])

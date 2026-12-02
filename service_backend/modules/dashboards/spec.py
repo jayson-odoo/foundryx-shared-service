@@ -651,5 +651,9 @@ def _check_source(cat: "_Catalogue", tile: Dict[str, Any], source: Dict[str, Any
         if not isinstance(s, dict) or not isinstance(s.get("field"), str):
             continue
         sf = s["field"]
-        if sf not in known_aliases and cat.resolve(ent, sf) is None:
+        if q.get("group_by") or q.get("aggregates"):
+            if sf not in known_aliases:
+                cols = ", ".join(_short(a) for a in sorted(known_aliases)[:12])
+                out.append({"path": f"{qb}.sort[{j}].field", "reason": f"A chart that groups or adds up can only be sorted by a column it shows: {cols}."})
+        elif sf not in known_aliases and cat.resolve(ent, sf) is None:
             out.append({"path": f"{qb}.sort[{j}].field", "reason": f'"{_short(sf)}" is not something this chart shows, so it cannot be sorted on.'})
