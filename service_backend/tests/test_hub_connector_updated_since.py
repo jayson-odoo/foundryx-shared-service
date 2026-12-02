@@ -148,7 +148,7 @@ def test_name_change_bumps_the_row_and_codes_filter_still_applies(client, hc, cr
 def test_brand_unticked_and_item_leaving_the_catalogue_show_in_removed(client, hc, crm):
     headers = _ready(client)
     hub_id, customer_id, key = _pull_only(client, headers)
-    since = _get(client, key, updated_since=EPOCH)["as_of"]
+    since = start = _get(client, key, updated_since=EPOCH)["as_of"]
 
     client.patch(f"/hub-connector/hubs/{hub_id}/customers/{customer_id}", json={"brandCodes": ["BR-A"]}, headers=headers)
     page = _get(client, key, updated_since=since)
@@ -162,7 +162,7 @@ def test_brand_unticked_and_item_leaving_the_catalogue_show_in_removed(client, h
     page = _get(client, key, updated_since=since)
     assert page["data"] == [] and page["removed"] == ["SR-1001"]
     # A pull from before both removals hears about both.
-    assert sorted(_get(client, key, updated_since=EPOCH)["removed"]) == ["SR-1001", "SR-1002"]
+    assert sorted(_get(client, key, updated_since=start)["removed"]) == ["SR-1001", "SR-1002"]
 
 
 def test_item_coming_back_is_a_changed_row_not_a_removal(client, hc, crm):
@@ -311,34 +311,49 @@ def test_rate_limit_is_unchanged_for_updated_since(client, hc, crm, monkeypatch)
 
 # ── AC-7 tombstone retention + stale cursor ─────────────────────────────────
 
-def test_cursor_older_than_kept_tombstones_requires_full_resync(client, hc, crm, session_factory):
+def test_tombstones_are_kept_and_only_a_pre_tracking_cursor_needs_full_resync(client, hc, crm, session_factory):
     headers = _ready(client)
     hub_id, customer_id, key = _pull_only(client, headers)
     since = _get(client, key, updated_since=EPOCH)["as_of"]
     client.patch(f"/hub-connector/hubs/{hub_id}/customers/{customer_id}", json={"brandCodes": ["BR-A"]}, headers=headers)
     assert _get(client, key, updated_since=since)["removed"] == ["SR-1002"]
-    assert changes_service.TOMBSTONE_DAYS >= 30
+    assert changes_service.TOMBSTONE_MIN_DAYS >= 30
 
-    # Age the tombstone past retention; the next pull prunes it.
-    old = datetime.now(timezone.utc) - timedelta(days=changes_service.TOMBSTONE_DAYS + 1)
+    # A tombstone far older than 30 days is still answered (never pruned).
+    old = datetime.now(timezone.utc) - timedelta(days=90)
     db = session_factory()
     try:
-        db.query(HcViewState).filter(HcViewState.item_code == "SR-1002").update({"changed_at": old})
-        # As if the customer had been tracked long before (tracking start is a horizon too).
-        db.query(HcPullState).update({"horizon": old - timedelta(days=5)})
+        db.query(HcViewState).update({"changed_at": old})
+        db.query(HcPullState).update({"horizon": old - timedelta(days=1), "clock": old})
         db.commit()
     finally:
         db.close()
-    stale = _get(client, key, updated_since=_iso(old - timedelta(days=1)))
+    page = _get(client, key, updated_since=_iso(old - timedelta(seconds=1)))
+    assert page["full_resync_required"] is False and page["removed"] == ["SR-1002"]
+
+    # A cursor from before tracking started: full list to replace with.
+    stale = _get(client, key, updated_since=_iso(old - timedelta(days=2)))
     assert stale["full_resync_required"] is True
-    assert [r["code"] for r in stale["data"]] == ["SR-1001"]  # the full list to replace with
-    db = session_factory()
-    try:
-        assert db.query(HcViewState).filter(HcViewState.item_code == "SR-1002").count() == 0
-    finally:
-        db.close()
-    # A cursor after the pruned tombstone is still fine.
-    assert _get(client, key, updated_since=_iso(old + timedelta(seconds=1)))["full_resync_required"] is False
+    assert [r["code"] for r in stale["data"]] == ["SR-1001"] and stale["removed"] == []
+
+
+def test_full_resync_pages_with_the_keyset_and_then_flows_normally(client, hc, crm):
+    _many(crm, 5)
+    headers = _ready(client)
+    _, _, key = _pull_only(client, headers, brands=("BR-A",))
+    pages, as_of = _drain(client, key, EPOCH, limit=2)
+    assert [p["full_resync_required"] for p in pages] == [True, False, False]
+    assert [r["code"] for p in pages for r in p["data"]] == [f"SR-{i}" for i in range(1, 6)]
+
+
+def test_customer_re_added_starts_tracking_again(client, hc, crm):
+    headers = _ready(client)
+    hub_id, customer_id, key = _pull_only(client, headers)
+    since = _get(client, key, updated_since=EPOCH)["as_of"]
+    client.delete(f"/hub-connector/hubs/{hub_id}/customers/{customer_id}", headers=headers)
+    _add_customer(client, headers, hub_id, "C-T", "Customer T", ["WH-S"], ["BR-A"])
+    page = _get(client, key, updated_since=since)
+    assert page["full_resync_required"] is True and [r["code"] for r in page["data"]] == ["SR-1001"]
 
 
 def test_removed_customer_change_state_goes_with_it(client, hc, crm, session_factory):
