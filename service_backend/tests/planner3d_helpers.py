@@ -221,11 +221,15 @@ def claim(client, kinds=("model", "render", "convert"), name: str = WORKER):
     return _in_process(lambda db: job_service.claim(db, name, list(kinds), ENGINE_CLAUDE))
 
 
-def put_output(client, job_id, name, data: bytes, role: str | None = None, worker: str = WORKER):
+def put_output(client, job_id, name, data: bytes, role: str | None = None, worker: str = WORKER, no_role: bool = False):
     if _is_model(job_id):
         from modules.planner3d.services import job_service
 
-        return _in_process(lambda db: job_service.put_output(db, worker, job_id, name, role or name, data))
+        sent = None if no_role else (role or name)
+        res = _in_process(lambda db: job_service.put_output(db, worker, job_id, name, sent, data))
+        if res.status_code == 200:
+            res.status_code = 201  # the route's created status
+        return res
     return client.put(
         f"/planner3d/worker/jobs/{job_id}/outputs/{name}",
         params={"role": role or name},

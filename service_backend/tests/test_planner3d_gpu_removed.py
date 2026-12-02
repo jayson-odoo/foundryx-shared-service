@@ -147,3 +147,24 @@ def test_gateway_job_has_no_gpu_seconds(client, staff, p3):
     finally:
         db.close()
     assert "gpuSeconds" not in out["usage"]
+
+
+def test_every_pull_route_refuses_a_model_job(client, staff, p3):
+    """A pull-token holder naming itself like the in-SS worker still cannot feed a model job."""
+    from modules.planner3d.models import ENGINE_CLAUDE, KIND_MODEL
+    from modules.planner3d.services import job_service
+    from tests.planner3d_helpers import glb_bytes, worker_headers
+
+    job_id = submit_model(client, staff).json()["id"]
+    db = p3()
+    try:
+        assert job_service.claim(db, "ss-claude:x", [KIND_MODEL], ENGINE_CLAUDE).jobId == job_id
+    finally:
+        db.close()
+    h = worker_headers("ss-claude:x")
+    base = f"/planner3d/worker/jobs/{job_id}"
+    assert client.get(f"{base}/inputs/photo-1.png", headers=h).status_code == 404
+    assert client.post(f"{base}/heartbeat", json={"progress": 5}, headers=h).status_code == 404
+    assert client.put(f"{base}/outputs/candidate-1.glb", content=glb_bytes("x"), headers=h).status_code == 404
+    assert client.post(f"{base}/finish", json={"status": "failed"}, headers=h).status_code == 404
+    assert _job(p3, job_id).status == "running"

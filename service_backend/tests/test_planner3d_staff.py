@@ -295,7 +295,7 @@ def test_ac13_cancel_finished_job_is_409(client, staff, p3):
 def test_ac13_cancel_running_job_then_heartbeat_is_409_cancelled(client, staff, p3):
     from tests.planner3d_helpers import worker_headers
 
-    job_id = submit_model(client, staff).json()["id"]
+    job_id = submit_render(client, staff).json()["id"]  # a pull-worker job: heartbeats go over HTTP
     assert claim(client).status_code == 200
     hb = client.post(f"/planner3d/worker/jobs/{job_id}/heartbeat", json={"progress": 10}, headers=worker_headers())
     assert hb.status_code == 200  # control: heartbeat works before the cancel
