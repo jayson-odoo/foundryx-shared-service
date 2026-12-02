@@ -7,6 +7,8 @@ tenant that already has the module (owner 1 Dec). Additive + idempotent.
 ``cost_usd`` is also added by 0003 (SS-PLANNER3D-JOBS-LIST, #372); repeated here with
 IF NOT EXISTS so either deploy order is safe. Chained on 0002 while #372 is not on main;
 whichever of the two lands second re-points its ``down_revision`` at the other (one head).
+Since 0005 (SS-PLANNER3D-ENGINE-SWITCH-QUEUED) revises 0004, a later 0003 must revise
+the current head (0005), not 0004, or there are two heads.
 
 Revision ID: 0004_planner3d_claude_engine   (28 chars <= 32)
 Revises: 0002_planner3d_s1_gateway
@@ -30,7 +32,6 @@ def upgrade() -> None:
     from modules.planner3d import models  # noqa: F401
     from modules.planner3d.db import PLANNER3D_SCHEMA, Planner3dBase
     from modules.planner3d.services.job_service import backfill_engine_labels
-    from modules.planner3d.services.settings_service import keep_existing_tenants_on_gpu
 
     bind = op.get_bind()
     s = PLANNER3D_SCHEMA
@@ -45,9 +46,8 @@ def upgrade() -> None:
     session = Session(bind=bind, join_transaction_mode="create_savepoint")
     try:
         backfill_engine_labels(session)
-        # tenants that already have 3D Planner stay on the GPU worker until an admin
-        # switches them to Claude (owner 1 Dec); new tenants default to Claude
-        keep_existing_tenants_on_gpu(session)
+        # (this step also kept existing tenants on the GPU engine; that engine is dropped
+        # and migration 0006 moves every such row to Claude, so it is gone here too)
         session.commit()
     finally:
         session.close()

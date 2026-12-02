@@ -196,15 +196,10 @@ def test_a_model_job_takes_the_tenant_engine_and_render_stays_gpu(client, staff,
     assert listed[model["id"]] == "claude" and listed[render["id"]] == "gpu"
 
 
-def test_gpu_setting_gives_gpu_model_jobs(client, staff, p3):
-    assert submit_model(client, staff).json()["engine"] == "gpu"  # the p3 fixture sets GPU
-
-
 def test_a_pull_worker_never_claims_a_claude_job(client, staff, claude_tenant, p3):
     job_id = submit_model(client, staff).json()["id"]
-    assert claim(client, ["model"]).status_code == 204  # no engine sent = gpu worker
     res = client.post("/planner3d/worker/claim", json={"kinds": ["model"], "engine": "claude"}, headers=worker_headers())
-    assert res.status_code == 409 and err_code(res) == "engine_in_shared_service"  # no cap bypass over HTTP
+    assert res.status_code == 204  # no cap bypass over HTTP: model jobs never leave SS
     assert _job(p3, job_id).status == "queued"
 
 
@@ -214,9 +209,15 @@ def test_render_jobs_still_go_to_the_gpu_worker(client, staff, claude_tenant):
     assert res.status_code == 200 and res.json()["jobId"] == job_id
 
 
-def test_the_ss_worker_does_not_take_gpu_jobs(client, staff, p3, fakes):
+def test_the_ss_worker_does_not_take_legacy_gpu_jobs(client, staff, p3, fakes):
+    from modules.planner3d.models import P3Job
+
     job_id = submit_model(client, staff).json()["id"]
-    assert _run_next(p3) is None
+    db = p3()
+    db.get(P3Job, job_id).engine = "gpu"  # stamped before the GPU engine was dropped
+    db.commit()
+    db.close()
+    assert _run_next(p3) is None  # migration 0006 / a settings save moves it first
     assert _job(p3, job_id).status == "queued"
 
 
@@ -587,7 +588,7 @@ def test_backfill_labels_old_jobs(client, staff, p3):
     claude_id, _ = finished_model_job(client, staff)
     gpu_id = submit_model(client, staff).json()["id"]
     # the Mac claude engine's report on the first job; the second has no report
-    res = client.post("/planner3d/worker/claim", json={"kinds": ["model"]}, headers=worker_headers())
+    res = claim(client, ["model"])
     assert res.status_code == 200 and res.json()["jobId"] == gpu_id
     db = p3()
     db.query(P3Job).update({P3Job.engine: None})
@@ -817,30 +818,6 @@ def test_run_now_runs_the_task_and_needs_the_settings_permission(client, staff, 
     assert _job(p3, job_id).status == "succeeded"
     assert client.post("/planner3d/scheduled-tasks/nope/run", headers=staff).status_code == 404
 
-
-def test_existing_tenants_stay_on_gpu_after_the_migration(client, staff, p3):
-    """Owner 1 Dec: tenants that already have 3D Planner keep the GPU worker; nothing fails."""
-    from app.models import DEFAULT_TENANT_ID
-    from modules.planner3d.models import P3Settings
-    from modules.planner3d.services.settings_service import keep_existing_tenants_on_gpu
-
-    db = p3()
-    try:
-        db.query(P3Settings).delete()  # as before the migration: no settings rows at all
-        db.commit()
-        assert keep_existing_tenants_on_gpu(db) == 2  # default tenant + tenant B have the module
-        db.commit()
-        assert {r.tenant_id: r.model_engine for r in db.query(P3Settings).all()} == {
-            DEFAULT_TENANT_ID: "gpu", TENANT_B: "gpu"}
-        # an admin who already chose Claude is never overwritten; a re-run writes nothing
-        db.get(P3Settings, DEFAULT_TENANT_ID).model_engine = "claude"
-        db.commit()
-        assert keep_existing_tenants_on_gpu(db) == 0
-        db.commit()
-        assert db.get(P3Settings, DEFAULT_TENANT_ID).model_engine == "claude"
-    finally:
-        db.close()
-    assert submit_model(client, staff_b_headers(client)).json()["engine"] == "gpu"
 
 
 def staff_b_headers(client):

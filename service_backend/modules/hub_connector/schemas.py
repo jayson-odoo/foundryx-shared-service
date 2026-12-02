@@ -142,10 +142,18 @@ class KeyCreate(BaseModel):
 # ── hub read API ────────────────────────────────────────────────────────────
 
 class HubProductPage(BaseModel):
+    """Served with ``response_model_exclude_unset``: the four ``updated_since``
+    fields are only SET (and so only on the wire) when the caller sent
+    ``updated_since`` - without it the body is byte-identical to v1."""
+
     data: List[Dict[str, Any]]
     total: int
     limit: int
     offset: int
+    removed: Optional[List[str]] = None
+    as_of: Optional[str] = None
+    full_resync_required: Optional[bool] = None
+    next_updated_since: Optional[str] = None
 
 
 class SyncStateOut(ApiModel):

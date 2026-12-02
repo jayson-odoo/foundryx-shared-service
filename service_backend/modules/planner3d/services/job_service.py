@@ -250,7 +250,7 @@ def _create_with_inputs(
         tenant_id=tenant_id,
         kind=kind,
         status=STATUS_QUEUED,
-        engine=settings_service.engine_for(db, tenant_id, kind),
+        engine=settings_service.engine_for(kind),
         params_json=params,
         created_by_user_id=user_id,
         source_job_id=source_job_id,
@@ -351,7 +351,7 @@ def _create_with_inputs_no_commit(
         tenant_id=tenant_id,
         kind=KIND_CONVERT,
         status=STATUS_QUEUED,
-        engine=settings_service.engine_for(db, tenant_id, KIND_CONVERT),
+        engine=settings_service.engine_for(KIND_CONVERT),
         params_json=params,
         created_by_user_id=user_id,
         source_job_id=source_job_id,
@@ -389,6 +389,15 @@ def cancel(db: Session, tenant_id: str, job_id: str) -> schemas.JobOut:
 
 # ── worker ──────────────────────────────────────────────────────────────────
 
+def pull_guard(db: Session, job_id: str) -> None:
+    """The Mac pull worker may only touch render / convert jobs: a model job (Claude
+    engine, run inside SS) is ``404`` on every pull route, as if it did not exist, so a
+    pull-token holder naming itself like the in-SS worker cannot feed a model job."""
+    job = repo.get_by_id(db, job_id)
+    if job is not None and job.kind == KIND_MODEL:
+        raise P3Error(404, "job_not_found", "Job not found.")
+
+
 def _held_job(db: Session, job_id: str, worker: str) -> P3Job:
     """A job the worker holds right now (running + its name), else 404."""
     job = repo.get_by_id(db, job_id)
@@ -397,11 +406,17 @@ def _held_job(db: Session, job_id: str, worker: str) -> P3Job:
     return job
 
 
-def claim(db: Session, worker: str, kinds: Sequence[str], engine: str = "gpu") -> Optional[schemas.ClaimResponse]:
+def claim(db: Session, worker: str, kinds: Sequence[str], engine: Optional[str] = None) -> Optional[schemas.ClaimResponse]:
+    """The oldest queued job of ``kinds`` for ``worker``. Model jobs go only to the
+    Claude engine (``engine="claude"``, the in-SS worker); a pull worker passes no engine
+    and gets render / convert jobs only."""
     lost: List[str] = []
     requeued = repo.requeue_stale(db, int(getattr(settings, "planner3d_lease_minutes", 10) or 10), lost)
     for job_id in requeued:
         _void_outputs(db, job_id)
+    if requeued:
+        # a job that was running at an engine switch comes back under the CURRENT engine
+        settings_service.restamp_tenants(db, repo.tenants_of(db, requeued), "lease expired")
     job = repo.claim_oldest(db, kinds, worker, engine)
     db.commit()
     for lost_id in lost:
@@ -680,7 +695,7 @@ def backfill_engine_labels(db: Session) -> int:
 
     from sqlalchemy import update as _update
 
-    from ..models import ENGINE_CLAUDE, ENGINE_GPU
+    from ..models import ENGINE_CLAUDE, LEGACY_ENGINE_GPU as ENGINE_GPU
 
     db.execute(_update(P3Job).where(P3Job.engine.is_(None)).values(engine=ENGINE_GPU))
     rows = (

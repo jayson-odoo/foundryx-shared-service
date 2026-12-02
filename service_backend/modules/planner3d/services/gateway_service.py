@@ -223,7 +223,7 @@ def create_model(
         tenant_id=tenant_id,
         kind=KIND_MODEL,
         status=STATUS_QUEUED,
-        engine=settings_service.engine_for(db, tenant_id, KIND_MODEL),  # tenant's Model engine setting
+        engine=settings_service.engine_for(KIND_MODEL),
         params_json=body,
         api_key_id=key_id,
         idempotency_ref=idempotency_key or None,
@@ -338,15 +338,8 @@ def present(db: Session, job: P3Job) -> Dict[str, Any]:
         "error": error_out(job),
         "sourceJobId": job.source_job_id,
         "approvedCandidate": job.approved_candidate,
-        "usage": {"gpuSeconds": _gpu_seconds(job.gpu_seconds), "paidCost": None},
+        "usage": {"paidCost": None},
     }
-
-
-def _gpu_seconds(value: Optional[float]) -> Optional[int]:
-    if value is None:
-        return None
-    whole = int(value)
-    return whole if whole == value else whole + 1
 
 
 # ── signed file links ───────────────────────────────────────────────────────

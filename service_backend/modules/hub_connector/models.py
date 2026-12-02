@@ -173,6 +173,48 @@ class HcSentView(HubConnectorBase):
     updated_at = _updated()
 
 
+class HcViewState(HubConnectorBase):
+    """When this hub customer's view of an item last changed (the pull API's
+    ``updated_since``). Kept apart from ``hc_sent_views`` on purpose: that is
+    DELIVERY state and exists only for hubs with a receiver URL; this is what
+    the customer could see, for every hub. Same detector though: the hash is
+    ``availability.view_hash(view_for(...))``. A hidden row (``removed``) is a
+    tombstone, kept while the customer stays on the hub.
+
+    ``changed_at`` is stamped explicitly and is unique per customer (strictly
+    increasing), so ``(changed_at, item_code)`` is a stable keyset."""
+
+    __tablename__ = "hc_view_states"
+    __table_args__ = (
+        UniqueConstraint("hub_customer_id", "item_code", name="uq_hc_view_states_customer_item"),
+        Index("ix_hc_view_states_stream", "hub_customer_id", "changed_at", "item_code"),
+    )
+
+    id = Column(String, primary_key=True, default=_uuid)
+    tenant_id = Column(String, nullable=False, index=True)
+    hub_customer_id = Column(String, ForeignKey("hc_hub_customers.id", ondelete="CASCADE"), nullable=False)
+    item_code = Column(String(64), nullable=False)
+    view_hash = Column(String(64), nullable=False)
+    removed = Column(Boolean, nullable=False, default=False, server_default="false")
+    changed_at = Column(UTCDateTime(), nullable=False)
+
+
+class HcPullState(HubConnectorBase):
+    """Per hub customer bookkeeping for the pull API: ``marker`` = fingerprint
+    of every input of the view (skip the diff when nothing moved); ``clock`` =
+    the last instant handed out (stamp or ``as_of``), so stamps never go back;
+    ``horizon`` = tracking start: the earliest cursor that still sees every
+    removal."""
+
+    __tablename__ = "hc_pull_states"
+
+    hub_customer_id = Column(String, ForeignKey("hc_hub_customers.id", ondelete="CASCADE"), primary_key=True)
+    tenant_id = Column(String, nullable=False, index=True)
+    marker = Column(String(64), nullable=True)
+    clock = Column(UTCDateTime(), nullable=False)
+    horizon = Column(UTCDateTime(), nullable=False)
+
+
 class HcApiKey(HubConnectorBase):
     """A hub's key for the hub-facing read API (one hub per key)."""
 

@@ -5,8 +5,9 @@ code exists yet. v0.2 applied the review of v0.1; v0.3 takes in the C1 lane's dr
 v0.4 takes in the owner's ruling on the CRM key (one key for the whole Sorento CRM product) and C1's
 `company` parameter, so the planner path now names a CRM company (section 7.1); v0.5 closes open point
 11 (the company code stays in the URL and QR only); v0.6 applies the crew ruling of 26/11/2026 (the
-GPU worker pulls its jobs, a model job yields candidates, convert exports). Section 13 lists what changed for lanes that read
-an earlier version.
+GPU worker pulls its jobs, a model job yields candidates, convert exports); v0.8 (owner 2/12/2026) drops
+the GPU / TripoSR model engine: model jobs run only on the Claude engine inside SS, the pull worker keeps
+render and convert jobs. Section 13 lists what changed for lanes that read an earlier version.
 S1 builds the module to this document; S2, S3, S4 and the CRM slices C1, C3, C4, C5 build against it.
 A change to any wire shape here is a change to this file in the same commit (the same rule the
 omnichannel guide carries, `documentation/engineering/omnichannel-service.md`).
@@ -25,11 +26,13 @@ Words used here:
 
 Owner rulings this contract rests on:
 
-- **D7**: SS holds the GPU jobs and the planner; the catalogue and prices stay in the CRM and reach
+- **D7**: SS holds the 3D jobs and the planner; the catalogue and prices stay in the CRM and reach
   SS through an integration API, never copied; leads and quotations stay in the CRM.
-- **D8**: the GPU worker is host-agnostic: it pulls its jobs from SS (section 6.2, crew ruling 26/11/2026),
-  with a CPU stub so everything runs with no GPU.
-- **D9**: open models on our own GPU by default; a paid API only as a switch per client, off by default.
+- **D8**: the pull worker is host-agnostic: it pulls its render and convert jobs from SS (section 6.2,
+  crew ruling 26/11/2026), with a CPU stub so everything runs with no worker.
+- **D9** (superseded 2/12/2026): the open-model GPU engine (TripoSR) is dropped (owner: "we don't need
+  tripoSR"). Model jobs run only on the Claude engine inside SS, under the tenant's Anthropic connection
+  and its per-job and monthly spend caps (3D Planner > Settings).
 - Render only after Save. Catalogue products only. The AI never changes a product. Save creates a lead
   (channel `planner`) and never creates or renames a contact.
 - **CRM key (21/11/2026)**: one CRM key for the whole Sorento CRM product, held by the planner in SS.
@@ -146,7 +149,7 @@ All routes take the tenant key. All ids are tenant-scoped; another tenant's id a
     ]
   },
   "error": null,
-  "usage": {"gpuSeconds": 0, "paidCost": null}
+  "usage": {"paidCost": null}
 }
 ```
 
@@ -154,7 +157,7 @@ All routes take the tenant key. All ids are tenant-scoped; another tenant's id a
 |---|---|
 | `kind` | `render`, `model`, `convert` (the exports of one approved candidate, 3.3) |
 | `status` | `queued`, `running`, `succeeded`, `failed`, `cancelled` |
-| `engine` | `stub` (CPU stub), `gpu` (open models on a worker that pulls the job, section 6.2), `paid` (paid API, per-tenant switch) |
+| `engine` | `claude` (a model job: the Claude engine inside SS, the only model engine since v0.8), `gpu` (a render or convert job on the pull worker, section 6.2, and history rows of model jobs from before v0.8), `stub` (CPU stub), `paid` (paid API, per-tenant switch) |
 | `error` | `null`, or `{"code", "message"}` with a fixed sentence, never an exception text |
 | `usage.paidCost` | `null` unless `engine` is `paid`; then `{"amount": "0.42", "currency": "USD"}` |
 
@@ -167,7 +170,7 @@ days and only carry the short work steps (section 4.1), so nothing on the wire r
 `spend_cap` (the model engine's spend limit is reached), `generation_failed` (no usable model after the allowed attempts),
 `no_api_key` (the model engine has no key configured), `sandbox_unavailable` (the model engine cannot run its scripts on this worker).
 
-`usage.gpuSeconds` is a whole number, the worker's figure rounded up.
+`usage.gpuSeconds` is gone since v0.8 (the GPU model engine is dropped).
 
 Result file `url` is a signed, time-limited link (1 hour) that opens without the key, the same design
 as the omnichannel signed media link (`modules/omnichannel/security.py:58-82`). A consumer downloads
@@ -205,7 +208,7 @@ Multipart, one part named `file`. Stores an input image for a later job.
   repeat across companies (open point 10); SS never checks it against the company registry.
 - `uploadIds`: 1 to 3 photos of the one product (v0.7: the worker and the CRM picker take at most 3).
 - `dimensionsMm` is required. The model is scaled so its bounding box equals these three values.
-- `engine`: `default` (the tenant's default: `gpu`, or `stub` when no worker is configured, section 6.1) or `paid`.
+- `engine`: `default` (Claude, the only model engine since v0.8) or `paid`.
 - Answer `202` with the job object, `status: "queued"`. A submit only records the job; a separate tick
   starts it (section 4.1), so the answer is `queued` in every environment, tests included.
 - Result, two steps (crew ruling 26/11/2026). The model job finishes with 2 or 3 candidates:
@@ -279,11 +282,11 @@ Multipart, one part named `file`. Stores an input image for a later job.
 ```json
 {
   "from": "2026-11-01", "to": "2026-11-30",
-  "totals": {"jobs": 42, "succeeded": 39, "failed": 3, "gpuSeconds": 1260, "paidCost": {"amount": "0.00", "currency": "USD"}},
-  "byKind": {"render": {"jobs": 30, "gpuSeconds": 900}, "model": {"jobs": 12, "gpuSeconds": 360}},
-  "byEngine": {"stub": {"jobs": 0}, "gpu": {"jobs": 42}, "paid": {"jobs": 0}},
-  "limits": {"maxConcurrentJobs": 1, "maxQueuedJobs": 20, "monthlyGpuSeconds": 36000, "monthlyPaidCap": null, "paidEngineEnabled": false},
-  "remaining": {"gpuSeconds": 34740, "paidCap": null}
+  "totals": {"jobs": 42, "succeeded": 39, "failed": 3, "paidCost": {"amount": "0.00", "currency": "USD"}},
+  "byKind": {"render": {"jobs": 30}, "model": {"jobs": 12}},
+  "byEngine": {"stub": {"jobs": 0}, "claude": {"jobs": 12}, "gpu": {"jobs": 30}, "paid": {"jobs": 0}},
+  "limits": {"maxConcurrentJobs": 1, "maxQueuedJobs": 20, "monthlyPaidCap": null, "paidEngineEnabled": false},
+  "remaining": {"paidCap": null}
 }
 ```
 
@@ -314,7 +317,8 @@ One `p3_settings` row per tenant, edited by SS staff on the module's settings sc
 |---|---|---|
 | `maxConcurrentJobs` | 1 | jobs of this tenant running at once; the rest wait as `queued` |
 | `maxQueuedJobs` | 20 | waiting jobs; one more answers `429 queue_full` |
-| `monthlyGpuSeconds` | 36000 (10 hours) | GPU time per UTC calendar month; at the cap a submit answers `429 spend_cap_reached` |
+| `modelEngine` | `claude` | the model engine; Claude is the only value since v0.8 (`gpu` answers `422`) |
+| `jobCapUsd` / `monthlyCapUsd` | 2 / 50 | the Claude engine's spend caps per job and per UTC calendar month |
 | `paidEngineEnabled` | `false` | D9: the paid API is a per-client switch and is OFF by default |
 | `monthlyPaidCap` | not set | money cap for the paid engine; required before `paidEngineEnabled` can be turned on |
 | `publicRendersPerDesign` | 3 | renders one saved design may start from the hosted planner |
@@ -327,7 +331,7 @@ Rules:
   by the cap, so a month can end above it by at most the jobs that were waiting (accepted).
 - The public planner has its own budgets (`publicDailyRenders`, `publicDailySaves`, plus per-IP limits,
   section 7.3), so strangers on the public page cannot use up the month and block the CRM's `/models` jobs.
-- Stub jobs use 0 GPU seconds and no money, so development and tests never reach a cap.
+- Stub jobs use no money, so development and tests never reach a cap.
 - With `paidEngineEnabled` off, `engine: "paid"` answers `403 paid_engine_off` and `default` never
   falls back to the paid engine. With no worker configured (6.1), `default` is the stub; it is never the paid engine.
 - Per-key request budget: 600 requests per 5 minutes, the lead-capture defaults
@@ -558,7 +562,11 @@ C1 may return the URL once `model.ready` has landed. SS does not decide which ca
 
 ---
 
-## 6. GPU worker endpoint and the CPU stub
+## 6. Pull worker endpoint (render and convert) and the CPU stub
+
+Since v0.8 the pull worker takes only `render` and `convert` jobs. A model job runs on the Claude engine
+inside SS: `claim` never hands one out (a `"model"` entry in `kinds` and any `engine` field are ignored),
+and the other worker calls answer `404` for a model job.
 
 ### 6.1 Configuration
 
@@ -587,7 +595,7 @@ it with `PLANNER3D_WORKER_TOKEN_SHA256` in constant time; a missing or wrong tok
 
 | Call | Purpose |
 |---|---|
-| `POST /planner3d/worker/claim` | body `{"kinds": ["model","render","convert"]}`. Answer `200 {"jobId", "kind", "params", "inputs": [{"role", "name", "mime", "size", "sha256"}]}`, or `204` when nothing waits. Takes the oldest `queued` job of an accepted kind across all tenants (per-tenant fairness and the queue caps of section 4 are S1 scope), with `FOR UPDATE SKIP LOCKED` and a guarded `UPDATE`; sets `running`, the worker name and `claimed_at`. |
+| `POST /planner3d/worker/claim` | body `{"kinds": ["render","convert"]}` (`"model"` is ignored since v0.8). Answer `200 {"jobId", "kind", "params", "inputs": [{"role", "name", "mime", "size", "sha256"}]}`, or `204` when nothing waits. Takes the oldest `queued` job of an accepted kind across all tenants (per-tenant fairness and the queue caps of section 4 are S1 scope), with `FOR UPDATE SKIP LOCKED` and a guarded `UPDATE`; sets `running`, the worker name and `claimed_at`. |
 | `GET /planner3d/worker/jobs/{id}/inputs/{name}` | the input bytes. `404` unless the job is `running` and held by this worker name. |
 | `POST /planner3d/worker/jobs/{id}/heartbeat` | body `{"progress": 0-100}`; the worker sends it about every 15 seconds. `200`, or `409 {"detail": {"code": "cancelled", "message": "..."}}` (the house error envelope) when the job was cancelled (the worker stops). |
 | `PUT /planner3d/worker/jobs/{id}/outputs/{name}?role=<role>` | raw body. `201 {"name", "size", "sha256"}`. |
@@ -1023,3 +1031,4 @@ For lanes that started from an earlier version (C1, C3, C6 were sent v0.1):
 | C3, S4 | v0.6, 3.4: the worker composites and returns `render.png` and `diff.json`; SS re-runs `product_diff` on the stored PNG and fails `product_changed` on any non-zero product diff. The wire (`render.ready`) is unchanged. |
 | C5 | v0.6, 3.3 and 5.7: a model job yields 2 or 3 `candidate-N.glb` (role `candidate`) and sends the NEW event `model.candidates_ready`; a person approves one; approval queues a `convert` job (new `kind: "convert"`, `sourceJobId`, `approvedCandidate`). `model.ready` now fires for the convert result only, with `model.glb` (role `model`) plus `model.gltf`, `model.obj`, `model.mtl`, `model.fbx`, `model.stl` (role `export`). A receiver that stored the single GLB from `model.ready` keeps working; it now gets `jobId` of the convert job and the extra `sourceJobId`, `approvedCandidate` fields. |
 | C5, S1 | v0.7 (lane PLANNER-3D-S1, crew answers 27/11/2026): S1 ships the gateway subset the CRM uses: `POST /uploads`, `POST /models`, `GET /jobs/{id}`, the `files` signed links, tenant keys, webhook receivers and the `model.candidates_ready` / `model.ready` push. 3.3 `uploadIds` is 1 to 3 (was 1 to 6). The job object also carries `sourceJobId` and `approvedCandidate` (null on a model job). On a model job `result.files` lists only the candidate GLBs (the worker's `candidate-N.json` reports stay internal). With no worker configured jobs wait `queued`; the CPU stub (6.3), `POST /renders`, `GET /jobs`, cancel on the gateway, `/usage`, the monthly GPU cap and the paid engine are later slices. Limits shipped: 600 requests per 5 minutes per key, 20 failed keys per IP per 15 minutes, 20 waiting jobs per tenant (`429 queue_full`, a soft cap), uploads 20 MB with a `Content-Length` (`411 length_required` without one), PNG / JPEG / WebP by their bytes, at most 8192 px a side and 50 MP (`422 image_too_large`); an upload expires for new jobs after 24 hours even when a job used it. A cancelled job carries `error: {"code": "cancelled"}`. |
+| S1, S3, C5 | v0.8 (owner 2/12/2026, lane SS-PLANNER3D-REMOVE-GPU-ENGINE): the GPU / TripoSR model engine is dropped. Model jobs run only on the Claude engine inside SS; 3D Planner > Settings > Model engine offers Claude only (`gpu` answers `422`). The pull worker keeps `render` and `convert` jobs (`claim` ignores `"model"` and `engine`; other worker calls answer `404` for a model job). Gateway `usage.gpuSeconds` and the planned `monthlyGpuSeconds` cap are removed. Migration 0006 moves every GPU settings row and every queued GPU model job to Claude (they then follow the Claude spend caps); finished and running rows keep their `engine` label. |

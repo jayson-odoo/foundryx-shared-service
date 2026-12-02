@@ -14,7 +14,7 @@
     <string>--name</string>
     <string>mac-mini</string>
     <string>--engine</string>
-    <string>triposr</string>
+    <string>stub</string>
     <string>--loop</string>
   </array>
   <key>WorkingDirectory</key>

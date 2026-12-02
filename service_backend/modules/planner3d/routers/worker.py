@@ -46,14 +46,12 @@ def claim(
     worker: str = Depends(require_worker),
     db: Session = Depends(get_db),
 ):
-    if body.engine == "claude":
-        # Claude model jobs run inside Shared Service (spend caps + the tenant's own
-        # Anthropic connection); a pull worker can no longer take them.
-        raise HTTPException(
-            status_code=409,
-            detail={"code": "engine_in_shared_service", "message": "Claude jobs run in Shared Service."},
-        )
-    got = job_service.claim(db, worker, body.kinds, body.engine)
+    # Model jobs run only on the Claude engine inside Shared Service; a pull worker
+    # gets render / convert jobs (SS-PLANNER3D-REMOVE-GPU-ENGINE).
+    kinds = [k for k in body.kinds if k != "model"]
+    if not kinds:
+        return Response(status_code=204)
+    got = job_service.claim(db, worker, kinds)
     if got is None:
         return Response(status_code=204)
     return got
@@ -64,6 +62,7 @@ def get_input(
     job_id: str, name: str, worker: str = Depends(require_worker), db: Session = Depends(get_db)
 ) -> Response:
     try:
+        job_service.pull_guard(db, job_id)
         data, mime = job_service.input_bytes(db, worker, job_id, name)
     except P3Error as exc:
         raise _http(exc)
@@ -78,6 +77,7 @@ def heartbeat(
     db: Session = Depends(get_db),
 ) -> dict:
     try:
+        job_service.pull_guard(db, job_id)
         job_service.heartbeat(db, worker, job_id, body.progress)
     except P3Error as exc:
         raise _http(exc)
@@ -96,6 +96,7 @@ async def put_output(
     cap = job_service.cap_for(name)
     declared = request.headers.get("content-length")
     try:
+        await run_in_threadpool(job_service.pull_guard, db, job_id)
         if declared and declared.isdigit() and int(declared) > cap:
             raise P3Error(413, "file_too_large", "The file is over the size limit.")
         chunks = []
@@ -120,6 +121,7 @@ def finish(
     db: Session = Depends(get_db),
 ) -> schemas.JobOut:
     try:
+        job_service.pull_guard(db, job_id)
         return job_service.finish(
             db, worker, job_id, body.status, body.error, body.gpuSeconds, body.peakRssMb
         )

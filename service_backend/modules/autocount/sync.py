@@ -349,6 +349,11 @@ def run_autocount_sync(db: Session, job: BackgroundJob) -> None:
     propagated), so nothing here can break a triggering request (AC-13-43).
     """
     service = JobService(db)
+    # Every pass of this handler starts from the first document (it keeps no
+    # per-job resume point), so its counters start from zero too: a
+    # redelivered task re-entering a RUNNING job must not add a second pass's
+    # counts on top of the first one's (the 3/2 on a Done row).
+    service.reset_progress(job)
     payload = dict(job.payload_json or {})
     tenant_id = job.tenant_id
     company_id = str(payload.get("companyId") or "")

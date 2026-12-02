@@ -13,6 +13,7 @@ from sqlalchemy.orm import Session
 from ..models import (
     DIRECTION_IN,
     DIRECTION_OUT,
+    KIND_MODEL,
     P3Job,
     P3JobFile,
     STATUS_CANCELLED,
@@ -90,6 +91,40 @@ def delete_file(db: Session, row: P3JobFile) -> None:
     db.flush()
 
 
+def tenants_of(db: Session, job_ids: Sequence[str]) -> List[str]:
+    if not job_ids:
+        return []
+    return [t for (t,) in db.query(P3Job.tenant_id).filter(P3Job.id.in_(list(job_ids))).distinct().all()]
+
+
+def restamp_queued_models(db: Session, tenant_id: str, engine: str) -> List[str]:
+    """Queued model jobs of ``tenant_id`` stamped with another engine (NULL = gpu) move
+    to ``engine``, so that engine's worker claims them. Running / finished jobs and
+    render / convert jobs are never touched. Guarded on status in the UPDATE itself, so
+    a job claimed meanwhile keeps its engine. Returns the moved ids. Does not commit."""
+    ids = [
+        i for (i,) in db.query(P3Job.id).filter(
+            P3Job.tenant_id == tenant_id,
+            P3Job.status == STATUS_QUEUED,
+            P3Job.kind == KIND_MODEL,
+            func.coalesce(P3Job.engine, "gpu") != engine,
+        ).all()
+    ]
+    if not ids:
+        return []
+    res = db.execute(
+        update(P3Job)
+        .where(P3Job.id.in_(ids), P3Job.tenant_id == tenant_id, P3Job.status == STATUS_QUEUED)
+        .values(engine=engine)
+        .execution_options(synchronize_session=False)
+    )
+    db.flush()
+    db.expire_all()
+    return ids if res.rowcount == len(ids) else [
+        i for (i,) in db.query(P3Job.id).filter(P3Job.id.in_(ids), P3Job.engine == engine).all()
+    ]
+
+
 # ── claim + lease ───────────────────────────────────────────────────────────
 
 def requeue_stale(db: Session, lease_minutes: int, failed_out: Optional[List[str]] = None) -> List[str]:
@@ -141,18 +176,19 @@ def requeue_stale(db: Session, lease_minutes: int, failed_out: Optional[List[str
     return requeued
 
 
-def claim_oldest(db: Session, kinds: Sequence[str], worker_name: str, engine: str = "gpu") -> Optional[P3Job]:
+def claim_oldest(db: Session, kinds: Sequence[str], worker_name: str, engine: Optional[str] = None) -> Optional[P3Job]:
     """Oldest queued job of the wanted kinds: ``FOR UPDATE SKIP LOCKED`` to find
     it, then a guarded UPDATE (status must still be queued, rowcount 1) so two
     workers can never both win it. A model job is only handed to a worker of its
-    engine (NULL engine = gpu); render / convert jobs to any worker."""
+    engine (an exact match: a legacy gpu / NULL stamp matches no worker); render /
+    convert jobs to any worker. ``engine=None`` (the pull worker) = no model jobs."""
     for _ in range(CLAIM_RETRIES):
         cand = (
             db.query(P3Job.id)
             .filter(
                 P3Job.status == STATUS_QUEUED,
                 P3Job.kind.in_(list(kinds)),
-                or_(P3Job.kind != "model", func.coalesce(P3Job.engine, "gpu") == engine),
+                or_(P3Job.kind != "model", P3Job.engine == engine) if engine else P3Job.kind != "model",
             )
             .order_by(P3Job.created_at, P3Job.id)
             .with_for_update(skip_locked=True)

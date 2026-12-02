@@ -1,5 +1,7 @@
 """Planner 3D wire shapes (camelCase, ISO-Z). Contract of record: the Phase 1
-contract block of documentation/plans/planner3d-s3-gpu-worker.md."""
+contract block of documentation/plans/planner3d-s3-gpu-worker.md (the GPU / TripoSR model
+engine in it is dropped: SS-PLANNER3D-REMOVE-GPU-ENGINE; documentation/planner3d/module-contract.md
+is current)."""
 from __future__ import annotations
 
 from datetime import datetime
@@ -56,10 +58,9 @@ class ApproveRequest(BaseModel):
 # ── worker wire ─────────────────────────────────────────────────────────────
 
 class ClaimRequest(BaseModel):
+    # A pull worker only ever gets render / convert jobs: "model" is accepted (older
+    # workers send it) and ignored, and so is an "engine" field they may send.
     kinds: List[Literal["model", "render", "convert"]] = Field(min_length=1)
-    # The model engine this worker runs: it only gets model jobs of that engine
-    # (render / convert are engine-free). Absent = "gpu" (a worker from before engines).
-    engine: Literal["gpu", "claude"] = "gpu"
 
 
 class ClaimInput(BaseModel):
@@ -147,7 +148,6 @@ class GatewayInput(BaseModel):
 
 
 class GatewayUsage(BaseModel):
-    gpuSeconds: Optional[int] = None
     paidCost: Optional[Dict[str, str]] = None
 
 
@@ -285,7 +285,7 @@ class ConnectionOption(BaseModel):
 
 
 class SettingsOut(BaseModel):
-    modelEngine: Literal["gpu", "claude"]
+    modelEngine: Literal["claude"]
     anthropicConnectionId: Optional[str] = None
     anthropicConnectionName: Optional[str] = None
     jobCapUsd: float
@@ -295,7 +295,7 @@ class SettingsOut(BaseModel):
 
 
 class SettingsUpdate(BaseModel):
-    modelEngine: Literal["gpu", "claude"]
+    modelEngine: Literal["claude"]
     anthropicConnectionId: Optional[str] = Field(default=None, max_length=64)
     jobCapUsd: float
     monthlyCapUsd: float

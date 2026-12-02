@@ -1,5 +1,11 @@
 # PLANNER-3D-S3 acceptance criteria: 3D generation worker on the Mac mini
 
+> **Superseded in part (2/12/2026, lane SS-PLANNER3D-REMOVE-GPU-ENGINE):** the owner dropped TripoSR
+> ("we don't need tripoSR"). Model jobs run only on the Claude engine inside SS; the Mac pull worker
+> keeps render and convert jobs. The TripoSR engine, its model requirements and its Mac run evidence
+> are removed; the rest of this document is history. Current contract: `documentation/planner3d/module-contract.md` v0.8.
+
+
 Lane PLANNER-3D-S3, branch `crew/planner-3d-s3`. Plan: `planner3d-s3-gpu-worker.md`.
 Contract: `documentation/planner3d/module-contract.md` (v0.5, ss#332); amended by this lane where marked.
 Proof: sorento-crm#2632 `documentation/plans/PLANNER-3D-PROOF/BUILD-SPLIT-INPUT.md` S3 + C5.

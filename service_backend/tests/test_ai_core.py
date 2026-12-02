@@ -1444,7 +1444,7 @@ def test_platform_llm_seed_is_idempotent_and_refuses_without_fernet_key(
         == 0
     )
 
-    monkeypatch.setattr(settings, "fernet_key", "hkPQ0Yq5r3vXk7l9m2n4o6p8q0s2t4u6w8y0z2A4B6C=")
+    monkeypatch.setattr(settings, "fernet_key", "hkPQ0Yq5r3vXk7l9m2n4o6p8q0s2t4u6w8y0z2A4B6A=")
     seed_platform_llm_connection(db)
     db.commit()
     seed_platform_llm_connection(db)  # idempotent

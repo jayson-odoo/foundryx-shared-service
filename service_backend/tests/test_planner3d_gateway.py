@@ -235,7 +235,7 @@ def test_create_model_job_matches_the_crm_contract_and_feeds_the_worker(client, 
     res = create(client, key, [upl])
     assert res.status_code == 202, res.text
     job = res.json()
-    assert job["id"] and job["kind"] == "model" and job["status"] == "queued" and job["engine"] == "gpu"
+    assert job["id"] and job["kind"] == "model" and job["status"] == "queued" and job["engine"] == "claude"
     assert job["input"] == {"productCode": "ZZT-1", "company": "SRT", "uploadIds": [upl], "dimensionsMm": DIMS}
     assert job["result"] == {"files": []} and job["error"] is None
     got = claim(client, ["model"])
@@ -244,8 +244,14 @@ def test_create_model_job_matches_the_crm_contract_and_feeds_the_worker(client, 
     assert body["jobId"] == job["id"]
     assert body["params"]["dimensionsMm"] == DIMS
     assert [i["name"] for i in body["inputs"]] == ["photo-1.jpg"]
-    data = client.get(f"/planner3d/worker/jobs/{job['id']}/inputs/photo-1.jpg", headers=worker_headers())
-    assert data.status_code == 200 and data.content == jpeg_bytes()
+    # the Claude worker reads the inputs in process; the pull API never serves a model job
+    from tests.planner3d_helpers import WORKER, _in_process
+    from modules.planner3d.services import job_service
+
+    data = _in_process(lambda db: job_service.input_bytes(db, WORKER, job["id"], "photo-1.jpg"))
+    assert data.status_code == 200 and data.json()[0] == jpeg_bytes()
+    pulled = client.get(f"/planner3d/worker/jobs/{job['id']}/inputs/photo-1.jpg", headers=worker_headers())
+    assert pulled.status_code == 404
 
 
 def test_idempotent_repeat_returns_the_first_job(client, key):
@@ -580,9 +586,7 @@ def test_candidates_read_as_candidate_even_when_the_worker_sent_no_role(client, 
     job_id = create(client, key, [upl]).json()["id"]
     assert claim(client, ["model"]).status_code == 200
     for i in (1, 2):
-        res = client.put(
-            f"/planner3d/worker/jobs/{job_id}/outputs/candidate-{i}.glb", content=glb_bytes(f"r{i}"), headers=worker_headers()
-        )
+        res = put_output(client, job_id, f"candidate-{i}.glb", glb_bytes(f"r{i}"), no_role=True)
         assert res.status_code == 201
     assert finish(client, job_id).status_code == 200
     assert {f["role"] for f in _job(client, key, job_id)["result"]["files"]} == {"candidate"}
