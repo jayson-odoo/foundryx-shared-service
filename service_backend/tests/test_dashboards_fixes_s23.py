@@ -249,3 +249,18 @@ def test_guard_unqualified_sales_by_month_adds_the_chart_with_no_question(client
     with stub_fixtures(ops_out("Added Invoiced sales by month.", add_op(t))):
         body = ok(turn(client, dash.sorento, OWNER, "sales by month", catalogue_=cat))
     assert body["changed_tile_ids"] == ["t1"] and body["question"] is None
+
+
+# -- s26: the stated assumption names the basis (owner 2 Dec: unqualified "sales" = invoiced) -------------
+
+def test_reply_description_names_the_basis_from_the_kind_of_document():
+    """The pair pass saw "Showing sales (net of tax, credit notes deducted) by month": the field label
+    ("Sales (RM)") has no basis word, the basis lives in the entity label ("Billing documents (invoices,
+    ...)"). The tool contract must send the model there: name the kind of document the figure is counted
+    from, in the data's own label words, and lead the stated assumption with it."""
+    from modules.dashboards.builder_schema import build_output_schema
+
+    desc = build_output_schema(catalogue())["properties"]["reply"]["description"].lower()
+    assert "kind of document" in desc
+    assert "counted from" in desc
+    assert "showing invoiced sales" in desc
