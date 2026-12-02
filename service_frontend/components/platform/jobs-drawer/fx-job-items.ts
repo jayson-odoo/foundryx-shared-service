@@ -10,7 +10,7 @@
 import type { DownloadJob, UploadFileItem } from '@/types/documents';
 import type { ImportJob } from '@/types/import';
 import { JOB_IN_FLIGHT, type Job } from '@/types/jobs';
-import { jobTypeLabel } from './job-display';
+import { jobLabel, jobProgress } from './job-display';
 
 export type FxJobKind = 'upload' | 'import' | 'job' | 'download';
 
@@ -72,12 +72,13 @@ function plural(n: number, one: string, many = `${one}s`): string {
 // ── Background jobs (storage migration and future types) ────────────────
 
 export function jobItem(job: Job): FxJobItem {
-  const failed = job.progressFailed;
+  const shown = jobProgress(job);
+  const failed = shown.failed;
   const base = {
     key: `job:${job.id}`,
     id: job.id,
     kind: 'job' as const,
-    title: jobTypeLabel(job.type),
+    title: jobLabel(job),
     href: `/jobs/${job.id}`,
     sortAt: job.createdAt,
     at: job.createdAt,
@@ -87,17 +88,17 @@ export function jobItem(job: Job): FxJobItem {
   const progress =
     JOB_IN_FLIGHT.has(job.status) && job.progressTotal > 0
       ? {
-          done: job.progressDone,
-          total: job.progressTotal,
-          pct: pct(job.progressDone, job.progressTotal),
-          text: `${fmtCount(job.progressDone)} of ${fmtCount(job.progressTotal)}${
+          done: shown.done,
+          total: shown.total,
+          pct: shown.pct,
+          text: `${fmtCount(shown.done)} of ${fmtCount(shown.total)}${
             failed ? ` · ${fmtCount(failed)} failed` : ''
           }`,
         }
       : undefined;
   const counts =
     job.progressTotal > 0
-      ? `${fmtCount(job.progressDone)} of ${fmtCount(job.progressTotal)}${
+      ? `${fmtCount(shown.done)} of ${fmtCount(shown.total)}${
           failed ? ` · ${fmtCount(failed)} failed` : ''
         }`
       : undefined;
