@@ -1,4 +1,5 @@
-"""Shared builders for the planner3d suite (plan planner3d-s3-gpu-worker).
+"""Shared builders for the planner3d suite (plan planner3d-s3-gpu-worker; model jobs run
+on the in-SS Claude engine since SS-PLANNER3D-REMOVE-GPU-ENGINE).
 
 Fixture bytes are tiny and built in memory: real PNG/JPEG/WebP via Pillow and a
 hand-built minimal GLB (trimesh is not in the venv). Every test seeds its own
@@ -156,11 +157,75 @@ def submit_render(client, headers, *, scene=None, mask=None, depth=None, prompt=
     return client.post("/planner3d/jobs/renders", files=files, data=data, headers=headers)
 
 
+class _Res:
+    """A response-like result of an in-process worker step (status_code / json / text)."""
+
+    def __init__(self, status_code: int, body=None):
+        self.status_code = status_code
+        self._body = body
+
+    def json(self):
+        return self._body
+
+    @property
+    def text(self) -> str:
+        return json.dumps(self._body)
+
+
+def _in_process(fn):
+    """Run a job_service worker step on the test DB (the p3 fixture points
+    ``app.database.SessionLocal`` at it), mapping P3Error like the routers do."""
+    import app.database as database
+    from modules.planner3d.services.errors import P3Error
+
+    db = database.SessionLocal()
+    try:
+        out = fn(db)
+    except P3Error as exc:
+        db.rollback()
+        return _Res(exc.status_code, {"detail": {"code": exc.code, "message": exc.message}})
+    finally:
+        db.close()
+    if out is None:
+        return _Res(204)
+    if isinstance(out, (tuple, dict)):
+        return _Res(200, out)
+    return _Res(200, out.model_dump(mode="json", by_alias=True))
+
+
+def _is_model(job_id: str) -> bool:
+    import app.database as database
+    from modules.planner3d.models import KIND_MODEL, P3Job
+
+    db = database.SessionLocal()
+    try:
+        job = db.get(P3Job, job_id)
+        return job is not None and job.kind == KIND_MODEL
+    finally:
+        db.close()
+
+
+def pull_claim(client, kinds=("model", "render", "convert"), name: str = WORKER, **extra):
+    """The Mac pull worker's real HTTP claim (render / convert jobs only)."""
+    return client.post("/planner3d/worker/claim", json={"kinds": list(kinds), **extra}, headers=worker_headers(name))
+
+
 def claim(client, kinds=("model", "render", "convert"), name: str = WORKER):
-    return client.post("/planner3d/worker/claim", json={"kinds": list(kinds)}, headers=worker_headers(name))
+    """Oldest queued job of ``kinds`` through the shared claim path, as the in-SS Claude
+    engine claims it (model jobs run only there since SS-PLANNER3D-REMOVE-GPU-ENGINE).
+    A job claimed here is held under ``name``: render / convert steps then go over the
+    pull API, model steps in process (``put_output`` / ``finish`` / ``heartbeat`` below)."""
+    from modules.planner3d.models import ENGINE_CLAUDE
+    from modules.planner3d.services import job_service
+
+    return _in_process(lambda db: job_service.claim(db, name, list(kinds), ENGINE_CLAUDE))
 
 
 def put_output(client, job_id, name, data: bytes, role: str | None = None, worker: str = WORKER):
+    if _is_model(job_id):
+        from modules.planner3d.services import job_service
+
+        return _in_process(lambda db: job_service.put_output(db, worker, job_id, name, role or name, data))
     return client.put(
         f"/planner3d/worker/jobs/{job_id}/outputs/{name}",
         params={"role": role or name},
@@ -169,13 +234,35 @@ def put_output(client, job_id, name, data: bytes, role: str | None = None, worke
     )
 
 
+def heartbeat(client, job_id, progress=None, worker: str = WORKER):
+    if _is_model(job_id):
+        from modules.planner3d.services import job_service
+
+        return _in_process(lambda db: job_service.heartbeat(db, worker, job_id, progress) or {"ok": True})
+    body = {} if progress is None else {"progress": progress}
+    return client.post(f"/planner3d/worker/jobs/{job_id}/heartbeat", json=body, headers=worker_headers(worker))
+
+
 def finish(client, job_id, status="succeeded", worker: str = WORKER, **extra):
     body = {"status": status, "gpuSeconds": 12.5, "peakRssMb": 4096, **extra}
+    if _is_model(job_id):
+        from pydantic import ValidationError
+
+        from modules.planner3d import schemas
+        from modules.planner3d.services import job_service
+
+        try:
+            req = schemas.FinishRequest(**body)
+        except ValidationError as exc:
+            return _Res(422, {"detail": exc.errors(include_url=False, include_context=False)})
+        return _in_process(
+            lambda db: job_service.finish(db, worker, job_id, req.status, req.error, req.gpuSeconds, req.peakRssMb)
+        )
     return client.post(f"/planner3d/worker/jobs/{job_id}/finish", json=body, headers=worker_headers(worker))
 
 
 def finished_model_job(client, staff, n_candidates: int = 3) -> tuple[str, dict]:
-    """Submit a model job, run it through the worker, return (job id, {name: bytes})."""
+    """Submit a model job, run it through the shared worker steps, return (job id, {name: bytes})."""
     job_id = submit_model(client, staff).json()["id"]
     got = claim(client, ["model"])
     assert got.status_code == 200 and got.json()["jobId"] == job_id, got.text
@@ -286,13 +373,6 @@ def p3(session_factory, monkeypatch, worker_token):
         AppStoreService(db).install(TENANT_B, "planner3d")
         make_user_with(db, DEFAULT_TENANT_ID, VIEW_EMAIL, ["planner3d.jobs.read"], "P3 Viewer")
         make_user_with(db, DEFAULT_TENANT_ID, NONE_EMAIL, [], "P3 Nothing")
-        # This suite is the GPU pull-worker contract: both tenants run model jobs on
-        # the GPU worker (the default engine is claude since SS-PLANNER3D-CLAUDE-WORKER;
-        # tests/test_planner3d_claude_worker.py covers that path).
-        from modules.planner3d.models import ENGINE_GPU, P3Settings
-
-        for tenant in (DEFAULT_TENANT_ID, TENANT_B):
-            db.merge(P3Settings(tenant_id=tenant, model_engine=ENGINE_GPU))
         db.commit()
     finally:
         db.close()
