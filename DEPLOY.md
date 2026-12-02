@@ -733,12 +733,12 @@ Claude 3D model jobs run inside Shared Service, no Mac needed:
   reachable" and nothing else is affected.
 - The Anthropic key is NOT an env var: it is the tenant's Anthropic connection
   (Settings > Integrations, Fernet-encrypted), picked on Planner 3D > Settings together with
-  the model engine (Claude | GPU worker) and the per-job / monthly US$ caps.
-- After the deploy, tenants that already had 3D Planner stay on the GPU worker (migration
-  0004 writes their setting); an admin switches them to Claude on 3D Planner > Settings once
-  the Anthropic connection is set. New tenants default to Claude.
-- Kill switch without a deploy: set the tenant's Model engine to GPU worker (new jobs wait for
-  the Mac), or `PLANNER3D_CLAUDE_ENABLED=false` (queued Claude jobs wait).
+  the per-job / monthly US$ caps. Claude is the only model engine: the GPU / TripoSR engine
+  is dropped (owner 2/12/2026); migration 0006 moves every tenant on it, and every queued GPU
+  model job, to Claude (those jobs then follow the Claude spend caps and need the tenant's
+  Anthropic connection). The Mac pull worker (`PLANNER3D_WORKER_TOKEN_SHA256`) still runs
+  render and convert jobs.
+- Kill switch without a deploy: `PLANNER3D_CLAUDE_ENABLED=false` (queued Claude jobs wait).
 
 ## Notes / gotchas
 

@@ -4,8 +4,10 @@ The pull worker for the Planner 3D module. It runs on a Mac, asks the Shared Ser
 (`/planner3d/worker/claim`), runs them one at a time and sends the files back. Shared Service never calls
 the Mac, so jobs queue while the Mac is off.
 
-Job kinds: `model` (photos to 2-3 candidate GLBs), `render` (repaint a room, product pixels pasted back
-unchanged), `convert` (one GLB to glb, gltf, obj+mtl, fbx, stl).
+Job kinds it gets: `render` (repaint a room, product pixels pasted back unchanged) and `convert` (one GLB
+to glb, gltf, obj+mtl, fbx, stl). Model jobs (photos to candidate GLBs) run only on the Claude engine
+inside Shared Service; the GPU / TripoSR engine is dropped (owner 2/12/2026), and Shared Service never
+hands this worker a model job.
 
 ## Setup
 

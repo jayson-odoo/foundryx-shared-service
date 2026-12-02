@@ -1,7 +1,8 @@
 # 3D Planner gateway runbook (PLANNER-3D-S1)
 
-How crew wires a CRM copy to the Shared Service (SS) so a product's 3D model tab gets real TripoSR
-candidates. Contract: `module-contract.md` v0.7. Never paste a real key, token or secret into a PR,
+How crew wires a CRM copy to the Shared Service (SS) so a product's 3D model tab gets real candidates
+(the Claude engine inside SS; the GPU / TripoSR engine is dropped, owner 2/12/2026). Contract:
+`module-contract.md` v0.8. Never paste a real key, token or secret into a PR,
 an issue or a chat; each one below is shown once on screen or lives in a keychain / secret store.
 
 ## 0. What talks to what
@@ -45,19 +46,18 @@ shell history):
 
 ```bash
 security add-generic-password -a planner3d -s planner3d-worker-token -w     # once
-security add-generic-password -a planner3d -s huggingface-read-token -w     # once
 # the hash for PLANNER3D_WORKER_TOKEN_SHA256 (step 1), straight from the keychain:
 security find-generic-password -a planner3d -s planner3d-worker-token -w | tr -d '\n' | shasum -a 256
 ```
 
-Run (setup of the venv and TripoSR: `planner3d_worker/README.md`):
+Run (setup of the venv: `planner3d_worker/README.md`). The Mac worker takes render and convert jobs
+only; model jobs run on the Claude engine inside SS (3D Planner > Settings).
 
 ```bash
-~/planner3d/venv/bin/python -m planner3d_worker --base-url https://<ss host>/be --name mac-mini --engine stub --once     # smoke: box candidates
-~/planner3d/venv/bin/python -m planner3d_worker --base-url https://<ss host>/be --name mac-mini --engine triposr --loop # real
+~/planner3d/venv/bin/python -m planner3d_worker --base-url https://<ss host>/be --name mac-mini --engine stub --loop
 ```
 
-The worker reads both tokens from the keychain at runtime and never prints them. While it is off,
+The worker reads its token from the keychain at runtime and never prints it. While it is off,
 jobs wait `queued` and nothing fails; at 20 waiting jobs per tenant a new one answers `429 queue_full`.
 
 ## 4. Point the CRM copy at SS
