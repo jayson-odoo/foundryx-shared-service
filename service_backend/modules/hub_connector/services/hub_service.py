@@ -214,16 +214,17 @@ def rotate_secret(db: Session, tenant_id: str, hub_id: str) -> str:
 
 
 def delete_hub(db: Session, tenant_id: str, hub_id: str) -> None:
-    from ..models import HcDelivery, HcSentView
+    from ..models import HcDelivery, HcPullState, HcSentView, HcViewState
 
     hub = get_hub(db, tenant_id, hub_id)
     customer_ids = [
         cid for (cid,) in db.query(HcHubCustomer.id).filter(HcHubCustomer.hub_id == hub.id, HcHubCustomer.tenant_id == tenant_id)
     ]
     if customer_ids:
-        db.query(HcSentView).filter(HcSentView.tenant_id == tenant_id, HcSentView.hub_customer_id.in_(customer_ids)).delete(
-            synchronize_session=False
-        )
+        for model in (HcSentView, HcViewState, HcPullState):
+            db.query(model).filter(model.tenant_id == tenant_id, model.hub_customer_id.in_(customer_ids)).delete(
+                synchronize_session=False
+            )
     db.query(HcDelivery).filter(HcDelivery.tenant_id == tenant_id, HcDelivery.hub_id == hub.id).delete(synchronize_session=False)
     db.query(HcApiKey).filter(HcApiKey.tenant_id == tenant_id, HcApiKey.hub_id == hub.id).delete(synchronize_session=False)
     from ..models import HcHistory
@@ -353,12 +354,13 @@ def remove_customer(
 ) -> HcHubCustomer:
     """Removed customers get nothing more; the hub is told to drop every item
     the customer could see (queued by the caller before the row goes)."""
-    from ..models import HcSentView
+    from ..models import HcPullState, HcSentView, HcViewState
 
     row = get_hub_customer(db, tenant_id, hub_id, hub_customer_id)
-    db.query(HcSentView).filter(HcSentView.tenant_id == tenant_id, HcSentView.hub_customer_id == row.id).delete(
-        synchronize_session=False
-    )
+    for model in (HcSentView, HcViewState, HcPullState):
+        db.query(model).filter(model.tenant_id == tenant_id, model.hub_customer_id == row.id).delete(
+            synchronize_session=False
+        )
     db.delete(row)
     if commit:
         db.commit()
@@ -477,6 +479,12 @@ def hub_api_rows(
     """The hub read API: one customer of THIS hub. An unknown, removed or
     paused customer is a uniform 404 (the key never learns other hubs'
     customers)."""
+    hub, customer = api_customer(db, tenant_id, hub_id, customer_code)
+    return customer_rows(db, hub, customer, codes=api_codes(codes), limit=limit, offset=offset)
+
+
+def api_customer(db: Session, tenant_id: str, hub_id: str, customer_code: str) -> Tuple[HcHub, HcHubCustomer]:
+    """The key's own hub + one ACTIVE customer of it, else a uniform 404."""
     hub = get_hub(db, tenant_id, hub_id)
     customer = (
         db.query(HcHubCustomer)
@@ -490,10 +498,14 @@ def hub_api_rows(
     )
     if customer is None:
         raise HubError(404, "customer_not_found", "This customer is not on this hub.")
+    return hub, customer
+
+
+def api_codes(codes: Optional[str]) -> Optional[List[str]]:
     code_list = [c.strip() for c in (codes or "").split(",") if c.strip()]
     if len(code_list) > MAX_API_CODES:
         raise HubError(422, "too_many_codes", f"At most {MAX_API_CODES} codes per call.")
-    return customer_rows(db, hub, customer, codes=code_list or None, limit=limit, offset=offset)
+    return code_list or None
 
 
 # ── picker options (fed by what the CRM pushed) ─────────────────────────────

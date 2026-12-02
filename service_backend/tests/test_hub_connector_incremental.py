@@ -406,10 +406,8 @@ def test_migration_0002_is_additive_idempotent_and_single_head():
         downs.append(vals["down_revision"])
     heads = set(revs) - set(downs)
     assert len(heads) == 1, heads
-    head = revs[heads.pop()]
-    assert head.name.startswith("0002")
     assert all(len(r) <= 32 for r in revs)
-    body = head.read_text()
+    body = revs["0002_hc_sync_incremental"].read_text()
     assert "ADD COLUMN IF NOT EXISTS" in body and "DROP TABLE" not in body
     for col in ("watermark", "last_full_at", "feed_fingerprint", "running_since", "interval_minutes"):
         assert col in body
