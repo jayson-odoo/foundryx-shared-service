@@ -77,10 +77,12 @@ def list_jobs(
     page_size: int = Query(25, ge=1, le=200),
     type: Optional[str] = None,
     status_filter: Optional[str] = Query(None, alias="status"),
+    search: Optional[str] = Query(None, max_length=200),
 ) -> JobListResponse:
     rows, total = JobService(db).list(
         user.tenant_id, job_type=type,
         status=status_filter,
+        search=search,
         page=page,
         page_size=page_size,
         types=readable_job_types(effective_permission_keys(user)),

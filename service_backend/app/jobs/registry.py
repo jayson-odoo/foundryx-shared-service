@@ -6,7 +6,7 @@ Mirrors the engine registries (status entities / rule facts / importers): a
 for the same ``type`` is a loud error too (mirrors the capability registry).
 """
 from dataclasses import dataclass
-from typing import Callable, Collection, Dict, List, Optional, Set
+from typing import Callable, Collection, Dict, List, Optional, Set, Tuple
 
 from sqlalchemy.orm import Session
 
@@ -113,6 +113,52 @@ def queue_for_job(job: BackgroundJob) -> Optional[str]:
         if routed:
             return routed
     return handler_def.queue
+
+
+# What the Jobs screen shows for each status (both the classic and the
+# Foundryx UIUX labels), so a search typed from the screen matches on the
+# server. Mirror of ``JOB_STATUS_LABEL`` + ``jobItem`` in the frontend.
+JOB_STATUS_SEARCH_LABELS: Dict[str, tuple] = {
+    "pending": ("Pending", "Queued"),
+    "running": ("Running",),
+    "needs_review": ("Needs review",),
+    "done": ("Done",),
+    "failed": ("Failed",),
+    "aborted": ("Aborted", "Stopped"),
+}
+
+
+def job_type_label(job_type: str) -> str:
+    """The plain label a job type shows on screen: the registered handler's
+    label, else the type key with underscores as spaces."""
+    handler_def = _REGISTRY.get(job_type)
+    if handler_def is not None and handler_def.label:
+        return handler_def.label
+    return job_type.replace("_", " ").replace(".", " ").strip().capitalize()
+
+
+def search_matches(
+    term: str, candidate_types: Collection[str]
+) -> Tuple[Set[str], Set[str]]:
+    """The job types and statuses a Jobs-list search ``term`` matches.
+
+    A type matches on its screen label, its raw key, or the key with
+    underscores as spaces (case-insensitive substring); a status matches on
+    any label the screen shows for it. Returns ``(types, statuses)``."""
+    needle = " ".join(term.lower().split())
+    types: Set[str] = set()
+    for job_type in candidate_types:
+        haystack = " ".join(
+            (job_type_label(job_type), job_type, job_type.replace("_", " "))
+        ).lower()
+        if needle in haystack:
+            types.add(job_type)
+    statuses = {
+        status
+        for status, labels in JOB_STATUS_SEARCH_LABELS.items()
+        if any(needle in label.lower() for label in labels) or needle in status
+    }
+    return types, statuses
 
 
 def _reset_registry_for_tests() -> None:
