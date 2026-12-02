@@ -105,3 +105,22 @@ def test_schema_sort_field_description_names_the_shown_column_example():
     sort_field = _query()["properties"]["sort"]["items"]["properties"]["field"]
     assert sort_field.get("description"), sort_field
     assert "sum_sales_amount" in sort_field["description"]
+
+
+# -- 7. repeated turns: whichever way the model starts, the saved sort is an output column -------------
+
+def test_top_customers_turn_repeated_never_keeps_a_raw_field_sort(client, dash, llm):
+    outputs = {"customer_name", "sum_sales_amount"}
+    for run in range(5):
+        wrong_first = run % 2 == 0
+        good = ops_out("Added.", add_op(grouped("sum_sales_amount")))
+        seq = [ops_out("Added.", add_op(grouped("sales_amount"))), good] if wrong_first else [good]
+        before = llm.n
+        with stub_fixtures(*seq):
+            body = ok(turn(client, dash.sorento, OWNER, "Top 10 customers by sales", catalogue_=catalogue()))
+        assert llm.n - before == len(seq), run
+        tiles = body["draft"]["tiles"]
+        assert len(tiles) == 1, (run, tiles)
+        sorts = tiles[0]["source"]["spec"]["sort"]
+        assert sorts and all(s["field"] in outputs for s in sorts), (run, sorts)
+        assert all(s["field"] != "sales_amount" for s in sorts), (run, sorts)
