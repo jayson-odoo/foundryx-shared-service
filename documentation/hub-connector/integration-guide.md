@@ -103,7 +103,8 @@ The pull alternative to the webhook (both are always available; use either or bo
   every row whose view changed (price: every row); there is no separate flag for it.
 - `removed`: products this customer could see before and can no longer see (brand unticked, left the catalogue,
   location/brand policy change): drop them. Removals are kept for as long as the customer stays on the hub (at
-  least 30 days).
+  least 30 days), so a cursor from before a brand was unticked still learns those codes left (codes only, and only
+  codes this customer could see before).
 - `as_of`: server time of this answer. Store it and send it as the next `updated_since` (no clock skew: every later
   change gets a later `updated_at` than an `as_of` already handed out).
 - `next_updated_since`: set when more changes remain; send it as `updated_since` for the next page. Page this way

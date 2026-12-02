@@ -8,8 +8,9 @@ only for hubs with a receiver URL, and a pull-only hub has none).
 
 How it stays correct without hooking every writer:
 
-- every pull takes the tenant lock (the same one the CRM sync and policy
-  edits take), then re-diffs this customer's view when any input moved
+- every pull locks ONLY this customer's ``hc_pull_states`` row (never the
+  tenant lock, so the CRM sync, policy edits and other hubs never wait on a
+  pull), then re-diffs this customer's view when any input moved
   (``marker`` = item count + newest item change + Show price + the policy);
 - a changed / new / gone row gets a fresh ``changed_at``: strictly increasing
   per customer (one microsecond apart), never below anything handed out
@@ -37,11 +38,12 @@ from datetime import datetime, timedelta, timezone
 from typing import Any, Dict, List, Optional, Sequence, Tuple
 
 from sqlalchemy import func
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from ..models import HcHub, HcHubCustomer, HcItem, HcPullState, HcViewState
 from . import availability, hub_service
-from .delivery_service import HIDDEN_HASH, tenant_lock
+from .delivery_service import HIDDEN_HASH
 
 TOMBSTONE_MIN_DAYS = 30  # contract floor; actual: while the customer stays on the hub
 VIEW_VERSION = "1"  # bump when view_for's output changes shape: forces a re-diff
@@ -58,13 +60,18 @@ def parse_since(raw: str) -> datetime:
     value = (raw or "").strip()
     if not value:
         raise InvalidSince("Enter an ISO 8601 date-time with a time zone, e.g. 2026-12-02T01:50:00Z.")
+    if "\x00" in value:
+        raise InvalidSince("Not an ISO 8601 date-time, e.g. 2026-12-02T01:50:00Z.")
     try:
         parsed = datetime.fromisoformat(value.replace("z", "Z"))
-    except ValueError:
+        if parsed.tzinfo is None:
+            raise InvalidSince("Add the time zone (Z for UTC), e.g. 2026-12-02T01:50:00Z.")
+        # An offset can push year 1 / 9999 out of range (OverflowError).
+        return parsed.astimezone(timezone.utc)
+    except (ValueError, OverflowError) as exc:
+        if isinstance(exc, InvalidSince):
+            raise
         raise InvalidSince("Not an ISO 8601 date-time, e.g. 2026-12-02T01:50:00Z.") from None
-    if parsed.tzinfo is None:
-        raise InvalidSince("Add the time zone (Z for UTC), e.g. 2026-12-02T01:50:00Z.")
-    return parsed.astimezone(timezone.utc)
 
 
 def iso(dt: datetime) -> str:
@@ -91,13 +98,29 @@ def _marker(db: Session, hub: HcHub, customer: HcHubCustomer) -> str:
     return hashlib.sha256(raw.encode("utf-8")).hexdigest()
 
 
-def _state(db: Session, customer: HcHubCustomer, now: datetime) -> HcPullState:
-    state = db.get(HcPullState, customer.id)
+def _locked_state(db: Session, customer: HcHubCustomer, now: datetime) -> HcPullState:
+    """This customer's state row, locked (``FOR UPDATE``) until the request's
+    transaction ends: two pulls of ONE customer serialise; other customers,
+    other hubs, the CRM sync and policy edits never wait on a pull."""
+
+    def _get() -> Optional[HcPullState]:
+        return (
+            db.query(HcPullState)
+            .filter(HcPullState.hub_customer_id == customer.id, HcPullState.tenant_id == customer.tenant_id)
+            .with_for_update()
+            .populate_existing()
+            .first()
+        )
+
+    state = _get()
     if state is None:
         # Tracking starts now: removals before this instant are unknown.
-        state = HcPullState(hub_customer_id=customer.id, tenant_id=customer.tenant_id, clock=now, horizon=now)
-        db.add(state)
-        db.flush()
+        try:
+            with db.begin_nested():
+                db.add(HcPullState(hub_customer_id=customer.id, tenant_id=customer.tenant_id, clock=now, horizon=now))
+        except IntegrityError:
+            pass  # a concurrent first pull created it; lock that one
+        state = _get()
     return state
 
 
@@ -145,9 +168,8 @@ def _rediff(db: Session, hub: HcHub, customer: HcHubCustomer, state: HcPullState
 def refresh(db: Session, hub: HcHub, customer: HcHubCustomer, now: Optional[datetime] = None) -> Tuple[HcPullState, datetime]:
     """Bring this customer's change state up to date; returns ``(state, as_of)``.
     Flushes, never commits (the caller owns the transaction)."""
-    tenant_lock(db, hub.tenant_id)
     now = now or datetime.now(timezone.utc)
-    state = _state(db, customer, now)
+    state = _locked_state(db, customer, now)
     marker = _marker(db, hub, customer)
     if state.marker != marker:
         _rediff(db, hub, customer, state, now)

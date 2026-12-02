@@ -274,7 +274,10 @@ def test_order_is_updated_at_then_code_with_offset(client, hc, crm):
 def test_invalid_updated_since_is_422_invalid_request(client, hc, crm):
     headers = _ready(client)
     _, _, key = _pull_only(client, headers)
-    for bad in ("yesterday", "2026-12-01T10:00:00", "2026-13-01T00:00:00Z", ""):
+    for bad in (
+        "yesterday", "2026-12-01T10:00:00", "2026-13-01T00:00:00Z", "",
+        "9999-12-31T23:59:59-14:00", "0001-01-01T00:00:00+14:00", "2026-12-01T00:00:00\x00Z",
+    ):
         res = client.get(API, params={"customer": "C-T", "updated_since": bad}, headers=key)
         assert res.status_code == 422, (bad, res.text)
         err = res.json()["error"]
