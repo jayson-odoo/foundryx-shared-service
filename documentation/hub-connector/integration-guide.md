@@ -68,10 +68,64 @@ bare `https://chat.foundryx.my/hub-connector` is the admin screen, not the API).
 `https://chat.foundryx.my/be/api/v2/hub-connector`. Auth `Authorization: Bearer fxh_live_...` - a key created on the hub
 (Hub Connector -> hub -> Hub keys), shown once, bound to that hub. Errors: `{"error": {"code", "message"}}`;
 `401 invalid_api_key`, `403 service_not_enabled` / `hub_inactive`, `404 customer_not_found` (unknown, paused, or
-another hub's customer - all the same), `422 too_many_codes`, `429 rate_limited` with `Retry-After`.
+another hub's customer - all the same), `422 too_many_codes`, `422 invalid_request` (bad `updated_since`, with
+`details`), `429 rate_limited` with `Retry-After`.
 
 `GET /products?customer=<customer code>&codes=<comma list, max 200>&limit=1..200&offset=0`
 -> `{"data": [ROW, ...], "total": N, "limit": 100, "offset": 0}`, ordered by product name.
+
+### 3.1 Only what changed: `updated_since`
+
+The pull alternative to the webhook (both are always available; use either or both).
+
+`GET /products?customer=<code>&updated_since=<ISO 8601 date-time with Z or an offset>&limit=1..200`
+
+```json
+{
+  "data": [
+    {"code": "SR-1001", "name": "Basin mixer", "brand": "Brand A",
+     "stock": {"in_stock": true}, "incoming": {"has_incoming": true},
+     "updated_at": "2026-12-02T01:50:00.000003Z"}
+  ],
+  "total": 1, "limit": 200, "offset": 0,
+  "removed": ["SR-1007"],
+  "as_of": "2026-12-02T01:50:00.000003Z",
+  "full_resync_required": false,
+  "next_updated_since": null
+}
+```
+
+- Without `updated_since` the response is exactly as above (no new fields). With it, the list is this customer's
+  CHANGES after that instant, ordered by `updated_at`, then `code`.
+- `updated_at` (UTC, microseconds) = the last time anything this customer can see of the product changed: in stock
+  yes/no for their locations, incoming yes/no, name, brand, and price while Show price is on. It is unique per
+  customer, so it is a safe cursor. A location/brand policy change or the Show price switch moves `updated_at` on
+  every row whose view changed (price: every row); there is no separate flag for it.
+- `removed`: products this customer could see before and can no longer see (brand unticked, left the catalogue,
+  location/brand policy change): drop them. Removals are kept for as long as the customer stays on the hub (at
+  least 30 days).
+- `as_of`: server time of this answer. Store it and send it as the next `updated_since` (no clock skew: every later
+  change gets a later `updated_at` than an `as_of` already handed out).
+- `next_updated_since`: set when more changes remain; send it as `updated_since` for the next page. Page this way
+  (not with `offset`): a product that changes while you page moves to the end instead of shifting the pages.
+- `full_resync_required: true`: your `updated_since` is older than this customer's change history (first pull, or
+  the customer was removed and added again). `data` is then the customer's COMPLETE list: replace everything you
+  hold for this customer, then keep paging with `next_updated_since`. First pull: `updated_since=1970-01-01T00:00:00Z`.
+- `codes`, `limit`, rate limits and errors are the same as the plain list. A time without a zone (`2026-12-02T09:50:00`)
+  or a non-date is `422 invalid_request`.
+
+Client loop:
+
+```
+since = stored as_of, or "1970-01-01T00:00:00Z"
+repeat:
+  page = GET /products?customer=C&updated_since=since&limit=200
+  if page.full_resync_required: clear what you hold for C
+  upsert page.data; delete page.removed
+  since = page.next_updated_since or page.as_of
+until page.next_updated_since is null
+store since
+```
 
 ## 4. Hub webhook
 
