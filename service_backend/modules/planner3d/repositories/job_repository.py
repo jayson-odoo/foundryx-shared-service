@@ -13,6 +13,7 @@ from sqlalchemy.orm import Session
 from ..models import (
     DIRECTION_IN,
     DIRECTION_OUT,
+    KIND_MODEL,
     P3Job,
     P3JobFile,
     STATUS_CANCELLED,
@@ -88,6 +89,34 @@ def add(db: Session, row) -> None:
 def delete_file(db: Session, row: P3JobFile) -> None:
     db.delete(row)
     db.flush()
+
+
+def restamp_queued_models(db: Session, tenant_id: str, engine: str) -> List[str]:
+    """Queued model jobs of ``tenant_id`` stamped with another engine (NULL = gpu) move
+    to ``engine``, so that engine's worker claims them. Running / finished jobs and
+    render / convert jobs are never touched. Guarded on status in the UPDATE itself, so
+    a job claimed meanwhile keeps its engine. Returns the moved ids. Does not commit."""
+    ids = [
+        i for (i,) in db.query(P3Job.id).filter(
+            P3Job.tenant_id == tenant_id,
+            P3Job.status == STATUS_QUEUED,
+            P3Job.kind == KIND_MODEL,
+            func.coalesce(P3Job.engine, "gpu") != engine,
+        ).all()
+    ]
+    if not ids:
+        return []
+    res = db.execute(
+        update(P3Job)
+        .where(P3Job.id.in_(ids), P3Job.tenant_id == tenant_id, P3Job.status == STATUS_QUEUED)
+        .values(engine=engine)
+        .execution_options(synchronize_session=False)
+    )
+    db.flush()
+    db.expire_all()
+    return ids if res.rowcount == len(ids) else [
+        i for (i,) in db.query(P3Job.id).filter(P3Job.id.in_(ids), P3Job.engine == engine).all()
+    ]
 
 
 # ── claim + lease ───────────────────────────────────────────────────────────

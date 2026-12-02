@@ -8,6 +8,7 @@ No row = the defaults. The Anthropic key is never read or returned here except b
 
 from __future__ import annotations
 
+import logging
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from typing import List, Optional
@@ -30,8 +31,12 @@ from ..models import (
     KIND_MODEL,
     P3Job,
     P3Settings,
+    STATUS_QUEUED,
 )
+from ..repositories import job_repository as job_repo
 from .errors import P3Error
+
+logger = logging.getLogger(__name__)
 
 ANTHROPIC_PROVIDER = "anthropic"
 MAX_CAP_USD = 10000.0
@@ -135,8 +140,32 @@ def update(db: Session, tenant_id: str, user_id: Optional[str], body: schemas.Se
     row.job_cap_usd = round(float(body.jobCapUsd), 2)
     row.monthly_cap_usd = round(float(body.monthlyCapUsd), 2)
     row.updated_by = user_id
+    # a queued model job follows the saved engine (same transaction): a job queued under
+    # the old engine would otherwise wait for a worker that no longer takes it. Running
+    # jobs keep their engine. Re-saving the same engine also repairs jobs stamped with
+    # the other one.
+    moved = job_repo.restamp_queued_models(db, tenant_id, row.model_engine)
     db.commit()
+    if moved:
+        logger.info(
+            "planner3d settings: tenant %s model engine %s by user %s; %d queued job(s) moved: %s",
+            tenant_id, row.model_engine, user_id, len(moved), ",".join(moved),
+        )
     return present(db, tenant_id)
+
+
+def restamp_all_queued(db: Session) -> int:
+    """One-off repair (migration 0005): every tenant's queued model jobs follow its current
+    Model engine setting (no row = the Claude default), exactly as a settings save does.
+    Idempotent. Does not commit. Returns the jobs moved."""
+    tenants = {t for (t,) in db.query(P3Job.tenant_id).filter(P3Job.status == STATUS_QUEUED, P3Job.kind == KIND_MODEL).distinct().all()}
+    moved = 0
+    for tenant_id in sorted(tenants):
+        ids = job_repo.restamp_queued_models(db, tenant_id, effective(db, tenant_id).model_engine)
+        if ids:
+            logger.info("planner3d repair: tenant %s; %d queued job(s) moved: %s", tenant_id, len(ids), ",".join(ids))
+        moved += len(ids)
+    return moved
 
 
 def keep_existing_tenants_on_gpu(db: Session) -> int:
