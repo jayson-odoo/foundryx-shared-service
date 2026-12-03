@@ -251,3 +251,68 @@ def test_builder_turn_adds_a_pivot_chart(client, dash):
     assert [t["show"] for t in body["draft"]["tiles"]] == ["pivot"]
     assert body["draft"]["tiles"][0]["source"]["spec"]["group_by"] == ["customer_name", MONTH]
     assert body["changed_tile_ids"] == ["t1"]
+
+
+# -- 8. display.horizontal (owner Q3: both horizontal and vertical bars, crew s2) ---------------------------
+
+HORIZONTAL_REASON = "Only a bar chart can be drawn sideways."
+
+
+def with_display(t, **display):
+    t["display"] = display
+    return t
+
+
+@pytest.mark.parametrize("show, group_by", [("bar", ["customer_name"]), ("stacked_bar", [MONTH, "customer_name"])])
+@pytest.mark.parametrize("value", [True, False])
+def test_horizontal_is_accepted_on_bar_and_stacked_bar(show, group_by, value):
+    assert vs(spec_with(with_display(tile(show, group_by, [SUM]), horizontal=value))) == []
+
+
+@pytest.mark.parametrize("show, group_by", [("line", [MONTH]), ("pie", ["customer_name"]),
+                                            ("pivot", ["customer_name", MONTH]), ("table", ["customer_name"])])
+def test_horizontal_true_is_refused_on_other_charts(show, group_by):
+    problems = vs(spec_with(with_display(tile(show, group_by, [SUM]), horizontal=True)))
+    assert_plain(problems)
+    assert {"path": "tiles[0].display.horizontal", "reason": HORIZONTAL_REASON} in problems
+
+
+def test_horizontal_false_or_absent_is_fine_anywhere():
+    assert vs(spec_with(with_display(tile("line", [MONTH], [SUM]), horizontal=False))) == []
+    assert vs(spec_with(tile("line", [MONTH], [SUM]))) == []
+
+
+@pytest.mark.parametrize("bad", ["yes", 1])
+def test_horizontal_must_be_true_or_false(bad):
+    assert_plain(vs(spec_with(with_display(tile("bar", ["customer_name"], [SUM]), horizontal=bad))))
+
+
+def _tile_schema(schema, op):
+    b = next(b for b in schema["properties"]["operations"]["items"]["oneOf"] if b["properties"]["op"]["const"] == op)
+    return b["properties"]["tile"]
+
+
+@pytest.mark.parametrize("op", ["add_tile", "change_tile"])
+def test_tool_schema_offers_display_horizontal_only(op):
+    from modules.dashboards.builder_schema import build_output_schema
+
+    t = _tile_schema(build_output_schema(s2_catalogue()), op)
+    display = t["properties"]["display"]
+    assert display["type"] == "object" and display["additionalProperties"] is False
+    assert display["properties"] == {"horizontal": {"type": "boolean"}}
+    assert "display" not in t["required"]
+
+
+def test_prompt_ranking_example_is_horizontal():
+    lines = [line for line in _prompt().EXAMPLES.splitlines() if '"limit": 5' in line]
+    assert len(lines) == 1 and '"display": {"horizontal": true}' in lines[0]
+
+
+def test_builder_turn_keeps_a_horizontal_ranking(client, dash):
+    rank = {"title": "Top 5 customers", "show": "bar", "display": {"horizontal": True},
+            "source": {"kind": "query", "spec": {"entity": "billing_document", "group_by": ["customer_name"],
+                       "aggregates": [SUM], "sort": [{"field": "sum_sales_amount", "dir": "desc"}], "limit": 5}}}
+    with stub_fixtures(ops_out("Top 5 customers by invoiced sales.", add_op(rank))):
+        res = turn(client, dash.sorento, OWNER, "top 5 customers", catalogue_=s2_catalogue(), draft=empty_draft())
+    assert res.status_code == 200, res.text
+    assert res.json()["draft"]["tiles"][0]["display"] == {"horizontal": True}
