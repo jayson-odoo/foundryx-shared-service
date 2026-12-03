@@ -116,6 +116,7 @@ class _Display(_Strict):
     axis_max: Optional[_Number] = None
     top_n: Optional[StrictInt] = Field(default=None, ge=1, le=50)
     other_bucket: Optional[StrictBool] = None
+    horizontal: Optional[StrictBool] = None  # S2a: bars drawn sideways; bar and stacked_bar only
 
 
 class _Size(_Strict):
@@ -345,7 +346,10 @@ def _check_query_rules(show: str, q: Dict[str, Any], base: str, out: List[Proble
 
 
 def _check_tile_extras(tile: Dict[str, Any], base: str, out: List[Problem]) -> None:
-    """Hand-checked parts of a tile: the target (value XOR source), unique series / calc keys."""
+    """Hand-checked parts of a tile: the target (value XOR source), unique series / calc keys, sideways bars."""
+    display = tile.get("display")
+    if isinstance(display, dict) and display.get("horizontal") is True and tile.get("show") not in ("bar", "stacked_bar"):
+        out.append({"path": f"{base}.display.horizontal", "reason": "Only a bar chart can be drawn sideways."})
     if tile.get("target") is not None:
         target = tile["target"]
         if not isinstance(target, dict) or set(target) not in ({"value"}, {"source"}):

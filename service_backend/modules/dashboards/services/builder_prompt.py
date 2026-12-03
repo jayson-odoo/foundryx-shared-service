@@ -30,10 +30,12 @@ EXAMPLES = "\n".join((
     'date grouping across, one total: {"show": "pivot", "source": {"kind": "query", "spec": {"entity": '
     '"billing_document", "group_by": ["agent", {"field": "doc_date", "bucket": "month"}], "aggregates": '
     '[{"fn": "sum", "field": "signed_amount"}]}}}',
-    '- "top 5 salesmen" -> a ranking is a bar with one grouping, sorted by its total, biggest first, with a limit: '
-    '{"show": "bar", "source": {"kind": "query", "spec": {"entity": "billing_document", "group_by": ["agent"], '
-    '"aggregates": [{"fn": "sum", "field": "signed_amount"}], "sort": [{"field": "sum_signed_amount", "dir": '
-    '"desc"}], "limit": 5}}}',
+    '- "top 5 salesmen" -> a ranking is a bar with one grouping, sorted by its total, biggest first, with a limit, '
+    'drawn sideways so the names stay readable: {"show": "bar", "display": {"horizontal": true}, "source": {"kind": '
+    '"query", "spec": {"entity": "billing_document", "group_by": ["agent"], "aggregates": [{"fn": "sum", "field": '
+    '"signed_amount"}], "sort": [{"field": "sum_signed_amount", "dir": "desc"}], "limit": 5}}}',
+    "Bars (bar and stacked_bar only) are drawn sideways with display.horizontal true when the ask reads as a "
+    "ranking or the user asks for sideways bars; otherwise leave display out and the bars stand upright.",
     '- "share of sales by brand" -> a pie: one grouping without a date step, one total: {"show": "pie", "source": '
     '{"kind": "query", "spec": {"entity": "billing_document", "group_by": ["brand"], "aggregates": [{"fn": "sum", '
     '"field": "signed_amount"}]}}}',

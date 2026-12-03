@@ -113,7 +113,8 @@ tile `title` 1-80 chars, tile `id` matches `^t[0-9]{1,3}$` and is unique within 
         "legend": {"type": "boolean"}, "values": {"type": "boolean"}, "stacked": {"type": "boolean"},
         "axis_min": {"type": "number"}, "axis_max": {"type": "number"},
         "top_n": {"type": "integer", "minimum": 1, "maximum": 50},
-        "other_bucket": {"type": "boolean"}
+        "other_bucket": {"type": "boolean"},
+        "horizontal": {"type": "boolean"}
       }
     },
     "source": {
@@ -191,6 +192,9 @@ Rules on top of the schema (both sides check them; SS on save, builder turn and 
   `pie` = exactly 1 `group_by` without a `bucket`, exactly 1 aggregate ("A pie needs one grouping and one total.");
   `stacked_bar` = exactly 2 `group_by`, exactly 1 aggregate ("A stacked bar needs two groupings and one total.").
   A ranking is a `bar` with one group, sorted by its total desc, with a `limit` (no new `show` word).
+  `display.horizontal` (boolean, absent = false = upright bars) draws the bars sideways; `true` is accepted on `bar`
+  and `stacked_bar` only, on any other chart it is refused ("Only a bar chart can be drawn sideways."). The builder
+  sets it when the ask reads as a ranking or the user asks for sideways bars (model judgement, no keyword rule).
 - Meaning of the later options (fixed now so later slices add renderers, not schema): `series` = up to 4 sources on
   one chart (combo, two-source over registered relations, each its own `run_query` as the viewer); `as` = how a
   series draws on a combo; `calc` = a computed column over the chart's aggregates or series (`args` name an
@@ -462,7 +466,7 @@ tenant `t-default`, product `ecohub`; `ss-test-key-off` = product with dashboard
 | F15 | builder/turn | 6 images, or one over 5 MB, or `image/gif` | 422 `images_invalid` |
 | F16 | builder/turn | message "make it look like this" + 1 image | 200, the stub ignores the image bytes and returns F1's tiles (image count logged) |
 | F17 | save | a tile with `show: "pie"` / `series` / `calc` | 200 (valid schema; from slice 2 the CRM draws the pie; the combo shows "This chart type is not available yet.") |
-| F18 | save | a `pivot` tile: `group_by` `["customer_name", {"field": "doc_date", "bucket": "month"}]`, `sum sales_amount` | 200 (slice 2; the same tile with one grouping is 422 `spec_invalid`, see the pivot rule in section 2) |
+| F18 | save | a `pivot` tile: `group_by` `["customer_name", {"field": "doc_date", "bucket": "month"}]`, `sum sales_amount`; and a ranking `bar` (top 5 customers, `display.horizontal: true`) | 200 (slice 2; the pivot with one grouping is 422 `spec_invalid`, see the pivot rule in section 2) |
 
 F1 tiles:
 ```json

@@ -38,6 +38,36 @@
                 ]
               }
             }
+          },
+          {
+            "id": "t2",
+            "title": "Top 5 customers",
+            "show": "bar",
+            "display": {
+              "horizontal": true
+            },
+            "source": {
+              "kind": "query",
+              "spec": {
+                "entity": "billing_document",
+                "group_by": [
+                  "customer_name"
+                ],
+                "aggregates": [
+                  {
+                    "fn": "sum",
+                    "field": "sales_amount"
+                  }
+                ],
+                "sort": [
+                  {
+                    "field": "sum_sales_amount",
+                    "dir": "desc"
+                  }
+                ],
+                "limit": 5
+              }
+            }
           }
         ]
       },
@@ -79,6 +109,36 @@
                     "field": "sales_amount"
                   }
                 ]
+              }
+            }
+          },
+          {
+            "id": "t2",
+            "title": "Top 5 customers",
+            "show": "bar",
+            "display": {
+              "horizontal": true
+            },
+            "source": {
+              "kind": "query",
+              "spec": {
+                "entity": "billing_document",
+                "group_by": [
+                  "customer_name"
+                ],
+                "aggregates": [
+                  {
+                    "fn": "sum",
+                    "field": "sales_amount"
+                  }
+                ],
+                "sort": [
+                  {
+                    "field": "sum_sales_amount",
+                    "dir": "desc"
+                  }
+                ],
+                "limit": 5
               }
             }
           }
