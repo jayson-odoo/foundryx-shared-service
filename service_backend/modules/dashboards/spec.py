@@ -40,8 +40,9 @@ PERIODS = ("today", "yesterday", "this_week", "last_week", "this_month", "last_m
            "this_quarter", "last_quarter", "this_year", "last_year")
 SHOWS_ALL = ("number", "kpi_target", "gauge", "line", "area", "bar", "stacked_bar", "combo", "pie",
              "scatter", "heatmap", "table", "pivot", "map", "widget")
-# The four charts whose shape rules SS checks (the rest are valid vocabulary; the product draws what it can).
-SHOWS_NOW = ("number", "line", "bar", "table")
+# The charts whose shape rules SS checks (the rest are valid vocabulary; the product draws what it can).
+# Slice 2 adds pivot, pie and stacked_bar (pair plan sorento #3151 section 4); a ranking is a bar.
+SHOWS_NOW = ("number", "line", "bar", "table", "pivot", "pie", "stacked_bar")
 CALC_OPS = ("difference", "ratio", "percent_of_total", "percent_change", "running_total", "average_of",
             "sum_of", "percent_of_target")
 BUCKETS = ("day", "week", "month", "quarter", "year")
@@ -115,6 +116,7 @@ class _Display(_Strict):
     axis_max: Optional[_Number] = None
     top_n: Optional[StrictInt] = Field(default=None, ge=1, le=50)
     other_bucket: Optional[StrictBool] = None
+    horizontal: Optional[StrictBool] = None  # S2a: bars drawn sideways; bar and stacked_bar only
 
 
 class _Size(_Strict):
@@ -325,6 +327,17 @@ def _check_query_rules(show: str, q: Dict[str, Any], base: str, out: List[Proble
     elif show in ("line", "bar"):
         if len(groups) != 1 or len(aggs) < 1:
             out.append({"path": base, "reason": f"A {show} chart needs one group and at least one calculation."})
+    elif show == "pivot":
+        bucketed = [p for p in map(_group_parts, groups) if p is not None and p[1] is not None]
+        if len(groups) != 2 or len(bucketed) != 1 or len(aggs) != 1:
+            out.append({"path": base, "reason": "This table needs one grouping down, one date grouping across and one total."})
+    elif show == "pie":
+        part = _group_parts(groups[0]) if len(groups) == 1 else None
+        if len(groups) != 1 or (part is not None and part[1] is not None) or len(aggs) != 1:
+            out.append({"path": base, "reason": "A pie needs one grouping and one total."})
+    elif show == "stacked_bar":
+        if len(groups) != 2 or len(aggs) != 1:
+            out.append({"path": base, "reason": "A stacked bar needs two groupings and one total."})
     elif show == "table":
         if fields and (groups or aggs):
             out.append({"path": base, "reason": "A table shows either rows or groups, not both."})
@@ -333,7 +346,10 @@ def _check_query_rules(show: str, q: Dict[str, Any], base: str, out: List[Proble
 
 
 def _check_tile_extras(tile: Dict[str, Any], base: str, out: List[Problem]) -> None:
-    """Hand-checked parts of a tile: the target (value XOR source), unique series / calc keys."""
+    """Hand-checked parts of a tile: the target (value XOR source), unique series / calc keys, sideways bars."""
+    display = tile.get("display")
+    if isinstance(display, dict) and display.get("horizontal") is True and tile.get("show") not in ("bar", "stacked_bar"):
+        out.append({"path": f"{base}.display.horizontal", "reason": "Only a bar chart can be drawn sideways."})
     if tile.get("target") is not None:
         target = tile["target"]
         if not isinstance(target, dict) or set(target) not in ({"value"}, {"source"}):

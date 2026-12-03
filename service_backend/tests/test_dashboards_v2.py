@@ -50,6 +50,8 @@ def src(entity="billing_document"):
 
 def t_(n=1, show="pie", **extra):
     t = {"id": f"t{n}", "title": f"Chart {n}", "show": show, "source": copy.deepcopy(SRC)}
+    if show in ("pivot", "stacked_bar"):  # S2 CHANGED: shape-checked now, two groupings (one by month)
+        t["source"]["spec"]["group_by"] = ["customer_name", {"field": "doc_date", "bucket": "month"}]
     t.update(extra)
     return t
 
@@ -226,12 +228,12 @@ def test_not_available_yet_is_no_longer_a_save_refusal():
 
 # -- 3. shape rules constrain only number/line/bar/table -------------------------------------------
 
-def test_shape_rules_still_apply_to_the_four_and_not_to_the_rest():
+def test_shape_rules_apply_to_the_drawn_shows_and_not_to_the_rest():  # S2 CHANGED: pie is shape-checked now
     bad_number = t_(1, "number")  # grouped, so refused as a number
     assert_plain(vs(spec_of(bad_number)))
     pie_ungrouped = t_(1, "pie")
     pie_ungrouped["source"]["spec"].pop("group_by")
-    assert vs(spec_of(pie_ungrouped)) == []
+    assert_plain(vs(spec_of(pie_ungrouped)))
     scatter_one_agg = t_(2, "scatter")
     assert vs(spec_of(scatter_one_agg)) == []
 

@@ -21,4 +21,27 @@ RULE_ADD_DONT_CHANGE = (
     "asks for that change."
 )
 
-SYSTEM_PROMPT = f"{SYSTEM_PROMPT} {RULE_ASSUME_AND_STATE} {RULE_ADD_DONT_CHANGE}"
+# Slice 2 (pair plan sorento #3151 section 4): one example per chart shape, the owner's own ask first. The
+# examples teach SHAPES; understanding stays the model's (no keyword rules), and spec.py stays the gate.
+EXAMPLES = "\n".join((
+    "Chart shapes, one example each. Offer a shape only when it is in catalogue.draws, and always use the field "
+    "names of the catalogue in DATA (the names below are only an illustration):",
+    '- "I want to see a table of salesman sales then the columns are months" -> a pivot: one grouping down, one '
+    'date grouping across, one total: {"show": "pivot", "source": {"kind": "query", "spec": {"entity": '
+    '"billing_document", "group_by": ["agent", {"field": "doc_date", "bucket": "month"}], "aggregates": '
+    '[{"fn": "sum", "field": "signed_amount"}]}}}',
+    '- "top 5 salesmen" -> a ranking is a bar with one grouping, sorted by its total, biggest first, with a limit, '
+    'drawn sideways so the names stay readable: {"show": "bar", "display": {"horizontal": true}, "source": {"kind": '
+    '"query", "spec": {"entity": "billing_document", "group_by": ["agent"], "aggregates": [{"fn": "sum", "field": '
+    '"signed_amount"}], "sort": [{"field": "sum_signed_amount", "dir": "desc"}], "limit": 5}}}',
+    "Bars (bar and stacked_bar only) are drawn sideways with display.horizontal true when the ask reads as a "
+    "ranking or the user asks for sideways bars; otherwise leave display out and the bars stand upright.",
+    '- "share of sales by brand" -> a pie: one grouping without a date step, one total: {"show": "pie", "source": '
+    '{"kind": "query", "spec": {"entity": "billing_document", "group_by": ["brand"], "aggregates": [{"fn": "sum", '
+    '"field": "signed_amount"}]}}}',
+    '- "monthly sales by channel" -> a stacked bar: two groupings, one total: {"show": "stacked_bar", "source": '
+    '{"kind": "query", "spec": {"entity": "billing_document", "group_by": [{"field": "doc_date", "bucket": '
+    '"month"}, "channel"], "aggregates": [{"fn": "sum", "field": "signed_amount"}]}}}',
+))
+
+SYSTEM_PROMPT = f"{SYSTEM_PROMPT} {RULE_ASSUME_AND_STATE} {RULE_ADD_DONT_CHANGE}\n{EXAMPLES}"

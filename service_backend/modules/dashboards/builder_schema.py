@@ -50,6 +50,7 @@ def _tile(draws: List[str], with_id: bool) -> Dict[str, Any]:
         "title": {"type": "string", "minLength": 1, "maxLength": 80},
         "show": {"type": "string", "enum": list(draws)},
         "source": _obj({"kind": {"type": "string", "enum": ["query"]}, "spec": _query()}, ["kind", "spec"]),
+        "display": _obj({"horizontal": {"type": "boolean"}}, []),
     }
     required = ["title", "show", "source"]
     if with_id:

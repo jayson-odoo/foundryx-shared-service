@@ -2,7 +2,7 @@
 
 Status: v2, written by lane AI-DASHBOARD-BUILDER-S1-CRM (28 Nov 2026). v2 = owner 28 Nov ~13:45: up to 5 images per
 builder message, catalogue lookup on demand (no full dump per turn), the spec shape ready for every chart kind,
-formula, layout, drill-down and two-source chart (slice 1 still draws number / line / bar / table only). Committed byte for byte in BOTH repos
+formula, layout, drill-down and two-source chart (slice 1 draws number / line / bar / table; slice 2 adds pivot / pie / stacked_bar). Committed byte for byte in BOTH repos
 (jayson-odoo/sorento-crm and jayson-odoo/foundryx-shared-service) at `documentation/plans/ai-builder/SS-dashboards-contract.md`.
 A change goes through a crew-ask to both lanes and changes the sha256 posted on both PRs; never one-sided.
 Plan: `PLAN-ai-dashboard-builder.md` sections 3, 4.3-4.5, 6. UAC: AC-1..AC-16b.
@@ -113,7 +113,8 @@ tile `title` 1-80 chars, tile `id` matches `^t[0-9]{1,3}$` and is unique within 
         "legend": {"type": "boolean"}, "values": {"type": "boolean"}, "stacked": {"type": "boolean"},
         "axis_min": {"type": "number"}, "axis_max": {"type": "number"},
         "top_n": {"type": "integer", "minimum": 1, "maximum": 50},
-        "other_bucket": {"type": "boolean"}
+        "other_bucket": {"type": "boolean"},
+        "horizontal": {"type": "boolean"}
       }
     },
     "source": {
@@ -185,6 +186,15 @@ Rules on top of the schema (both sides check them; SS on save, builder turn and 
   `target` / `position` / `drill` is valid schema that slice 1 answers per chart with the plain reason "This chart
   type is not available yet." (the CRM shows it in the chart frame; SS never refuses to SAVE it). The builder model
   is told in its prompt which subset the product draws today (`catalogue.draws`, section 4) and offers only those.
+- Slice 2 (S2a, 3 Dec 2026) also DRAWS `pivot | pie | stacked_bar`; both sides check their shape (SS on save and
+  builder turn, CRM on load and run), plain reasons: `pivot` = exactly 2 `group_by`, exactly one of them with a
+  `bucket`, exactly 1 aggregate ("This table needs one grouping down, one date grouping across and one total.");
+  `pie` = exactly 1 `group_by` without a `bucket`, exactly 1 aggregate ("A pie needs one grouping and one total.");
+  `stacked_bar` = exactly 2 `group_by`, exactly 1 aggregate ("A stacked bar needs two groupings and one total.").
+  A ranking is a `bar` with one group, sorted by its total desc, with a `limit` (no new `show` word).
+  `display.horizontal` (boolean, absent = false = upright bars) draws the bars sideways; `true` is accepted on `bar`
+  and `stacked_bar` only, on any other chart it is refused ("Only a bar chart can be drawn sideways."). The builder
+  sets it when the ask reads as a ranking or the user asks for sideways bars (model judgement, no keyword rule).
 - Meaning of the later options (fixed now so later slices add renderers, not schema): `series` = up to 4 sources on
   one chart (combo, two-source over registered relations, each its own `run_query` as the viewer); `as` = how a
   series draws on a combo; `calc` = a computed column over the chart's aggregates or series (`args` name an
@@ -219,7 +229,7 @@ Request:
   "message": "monthly invoiced sales this year and top 10 customers",
   "images": [{"name": "mockup.png", "media_type": "image/png", "data_base64": "<base64>"}],
   "turn_id": "9b1c7e2a-0000-4000-8000-0000000000a1",
-  "catalogue": {"version": 2, "index": [ "... section 4 ..." ], "entities": [ "... section 4 ..." ], "draws": ["number", "line", "bar", "table"]},
+  "catalogue": {"version": 2, "index": [ "... section 4 ..." ], "entities": [ "... section 4 ..." ], "draws": ["number", "line", "bar", "table", "pivot", "pie", "stacked_bar"]},
   "refusals": [{"tile_id": "t2", "code": "no_access", "reason": "Billing documents are outside this user's access."}],
   "history": [{"role": "user", "text": "..."}, {"role": "assistant", "text": "..."}]
 }
@@ -368,7 +378,7 @@ is left OUT, not flagged.
 ```json
 {
   "version": 2,
-  "draws": ["number", "line", "bar", "table"],
+  "draws": ["number", "line", "bar", "table", "pivot", "pie", "stacked_bar"],
   "index": [
     {"entity": "billing_document", "label": "Billing documents (invoices, cash sales, debit and credit notes)", "module": "finance"},
     {"entity": "retail_quotation", "label": "Quotations", "module": "sales"}
@@ -455,7 +465,8 @@ tenant `t-default`, product `ecohub`; `ss-test-key-off` = product with dashboard
 | F14 | builder/turn | message "add sales orders by month", `catalogue.entities` without `sales_order` (in `index`) | 200 `need_entities: ["sales_order"]`, draft unchanged; repeated with it: 200, one tile added |
 | F15 | builder/turn | 6 images, or one over 5 MB, or `image/gif` | 422 `images_invalid` |
 | F16 | builder/turn | message "make it look like this" + 1 image | 200, the stub ignores the image bytes and returns F1's tiles (image count logged) |
-| F17 | save | a tile with `show: "pie"` / `series` / `calc` | 200 (valid schema; the CRM draws it as "This chart type is not available yet.") |
+| F17 | save | a tile with `show: "pie"` / `series` / `calc` | 200 (valid schema; from slice 2 the CRM draws the pie; the combo shows "This chart type is not available yet.") |
+| F18 | save | a `pivot` tile: `group_by` `["customer_name", {"field": "doc_date", "bucket": "month"}]`, `sum sales_amount`; and a ranking `bar` (top 5 customers, `display.horizontal: true`) | 200 (slice 2; the pivot with one grouping is 422 `spec_invalid`, see the pivot rule in section 2) |
 
 F1 tiles:
 ```json
