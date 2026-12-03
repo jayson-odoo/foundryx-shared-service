@@ -170,9 +170,13 @@ class BuilderService:
         meter.last_ops = operations if isinstance(operations, list) else []
         wanted = out.get("need_entities")
         asked = out.get("need_names")
-        if final_lookup_round(body.catalogue) and ((isinstance(wanted, list) and wanted) or (isinstance(asked, list) and asked)):
-            return ops_mod.Applied(draft=copy.deepcopy(body.draft), problems=[{"path": "need_names" if asked else "need_entities", "reason": (
-                "No lookups are left. Answer with charts, one question or a reply, using the data already given.")}]), ""
+        if final_lookup_round(body.catalogue):
+            lookups = [k for k, v in (("need_entities", wanted), ("need_names", asked)) if isinstance(v, list) and v]
+            if lookups and not (isinstance(operations, list) and operations):
+                return ops_mod.Applied(draft=copy.deepcopy(body.draft), problems=[{"path": k, "reason": (
+                    "No lookups are left. Answer with charts, one question or a reply, using the data already given.")}
+                    for k in lookups]), ""
+            wanted = asked = None  # the last call: usable operations win over a lookup that can no longer happen
         if isinstance(wanted, list) and wanted:
             allowed = _lookup_ids(wanted, body.catalogue)
             if allowed:

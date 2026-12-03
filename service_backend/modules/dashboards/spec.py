@@ -503,7 +503,9 @@ def _validate_names(names: Any) -> List[Problem]:
                                            and all(text(v, 120) for v in n["values"])))):
             out.append({"path": b, "reason": "A looked-up name is too long, too many, or not written in the expected form."})
             continue
-        _scan_strings(n, b, out)
+        # ``values`` are real example values shown to the model as data; they can never reach a chart (a filter
+        # uses only exact / matches), so a real name holding ";" or "--" must not fail the whole turn.
+        _scan_strings({k: v for k, v in n.items() if k != "values"}, b, out)
     return out
 
 

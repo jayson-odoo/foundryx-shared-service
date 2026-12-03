@@ -164,3 +164,43 @@ def test_bad_v4_keys_are_422(client, dash, llm):
         res = turn(client, dash.sorento, OWNER, OWNER_ASK, catalogue_=cat)
         assert res.status_code == 422, (cat.get("lookups_left"), cat.get("names"), res.text)
     assert llm.n == 0
+
+
+# -- 5. review fixes ----------------------------------------------------------------------------------
+
+def test_real_values_with_code_like_characters_do_not_fail_the_turn(client, dash, llm):
+    """``values`` are real names shown as data; "Tan -- North" or "ABC; KL" must not 422 the turn."""
+    entry = {**no_match(), "values": ["ABC Sdn Bhd; KL", "Tan -- North", "Agent C"]}
+    with stub_fixtures(ops_out("Added.", add_op(pivot_tile()))):
+        body = ok(turn(client, dash.sorento, OWNER, OWNER_ASK, catalogue_=agent_cat([entry], lookups_left=0)))
+    assert body["changed_tile_ids"] == ["t1"]
+    bad_label = {**no_match(), "field_label": "Agent; drop"}
+    res = turn(client, dash.sorento, OWNER, OWNER_ASK, catalogue_=agent_cat([bad_label], lookups_left=0))
+    assert res.status_code == 422, res.text
+
+
+def test_final_call_with_operations_and_a_lookup_applies_the_operations(client, dash, llm):
+    both = StubResponse(structured={"need_names": [lookup_item("Salesman")], "reply": "Added.",
+                                    "operations": [add_op(pivot_tile())]})
+    with stub_fixtures(both):
+        body = ok(turn(client, dash.sorento, OWNER, OWNER_ASK, catalogue_=agent_cat([no_match()], lookups_left=0)))
+    assert llm.n == 1 and body["changed_tile_ids"] == ["t1"]
+    assert "need_names" not in body
+
+
+def test_final_call_with_both_lookups_reports_both_problems(client, dash, llm):
+    cat = agent_cat([no_match()], lookups_left=0)
+    cat["index"].append({"entity": "sales_order", "label": "Sales orders", "module": "sales"})
+    both = StubResponse(structured={"need_entities": ["sales_order"], "need_names": [lookup_item("Salesman")],
+                                    "reply": None, "operations": []})
+    with stub_fixtures(both, ops_out("Added.", add_op(pivot_tile()))):
+        body = ok(turn(client, dash.sorento, OWNER, OWNER_ASK, catalogue_=cat))
+    retry = json.dumps(llm.calls[1]["messages"], default=str)
+    assert "need_entities" in retry and "need_names" in retry
+    assert body["changed_tile_ids"] == ["t1"]
+
+
+def test_without_lookups_left_a_lookup_round_is_answered_as_before(client, dash, llm):
+    with stub_fixtures(names_out(lookup_item("Agent A"))):
+        body = ok(turn(client, dash.sorento, OWNER, "sales of Agent A", catalogue_=agent_cat()))
+    assert body["need_names"] == [lookup_item("Agent A")]

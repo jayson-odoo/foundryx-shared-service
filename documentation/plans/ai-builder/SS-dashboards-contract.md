@@ -280,11 +280,13 @@ Response 200:
   `"field_label"` (the field's catalogue label, e.g. "Agent"), `"value_count"` (distinct readable values of that
   field for this viewer, an integer >= 0) and `"values"` (up to 5 real readable values, most frequent first, each at
   most 120 chars). These three keys are allowed on any entry; `values` are examples for the model, never a resolved
-  spelling a filter may use. At most 10 entries. Any other key, or a value out of these bounds, is 422 `spec_invalid`.
+  spelling a filter may use, so they are not held to the "no code or links" character rule (a real name may hold
+  `;` or `--`). At most 10 entries in total across the rounds of one `turn_id`. Any other key, or a value out of these bounds, is 422 `spec_invalid`.
 - v4, the last call: the CRM sends `catalogue.lookups_left` on every call (2, then 1, then 0; an integer 0-10;
   absent = as v3). Instead of a 502 at the cap, the CRM sends one final call with the names and `lookups_left` 0;
   SS then answers with a draft, a question or a reply, NEVER `need_entities` / `need_names` (a lookup asked anyway
-  is retried once with the problem, then the plain "could not make that chart" reply). A `need_*` answer on the
+  is retried once with the problem, then the plain "could not make that chart" reply; a lookup sent alongside usable
+  operations is ignored and the operations are applied). A `need_*` answer on the
   final call is still 502 `ai_failed` at the CRM.
 - `question` is null or ONE clarifying question: `{"text": "Invoiced or delivered sales?", "options": ["Invoiced sales", "Delivered orders"]}`
   (2-5 options, each at most 60 chars, real names only). When `question` is set, `draft` is unchanged and
