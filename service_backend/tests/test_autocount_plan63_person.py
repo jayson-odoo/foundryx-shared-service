@@ -130,7 +130,7 @@ def test_ac_63_23_there_is_a_single_module_migration_head():
         if d:
             downs.add(d.group(1))
     heads = revisions - downs
-    assert heads == {"0051_autocount_run_pages"}, heads  # SS-STOCK-PAGE-PAUSE-CONFIG ships 0051 on top of 0050
+    assert heads == {"0052_autocount_write_mode"}, heads  # SS-AUTOCOUNT-SIMULATE ships 0052 on top of 0051
 
 
 # ------------------------------------------------------------------ rig
