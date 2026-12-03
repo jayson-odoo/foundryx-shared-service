@@ -188,7 +188,7 @@ Rules on top of the schema (both sides check them; SS on save, builder turn and 
   is told in its prompt which subset the product draws today (`catalogue.draws`, section 4) and offers only those.
 - Slice 2 (S2a, 3 Dec 2026) also DRAWS `pivot | pie | stacked_bar`; both sides check their shape (SS on save and
   builder turn, CRM on load and run), plain reasons: `pivot` = exactly 2 `group_by`, exactly one of them with a
-  `bucket`, exactly 1 aggregate ("A pivot needs one grouping down, one date grouping across and one total.");
+  `bucket`, exactly 1 aggregate ("This table needs one grouping down, one date grouping across and one total.");
   `pie` = exactly 1 `group_by` without a `bucket`, exactly 1 aggregate ("A pie needs one grouping and one total.");
   `stacked_bar` = exactly 2 `group_by`, exactly 1 aggregate ("A stacked bar needs two groupings and one total.").
   A ranking is a `bar` with one group, sorted by its total desc, with a `limit` (no new `show` word).

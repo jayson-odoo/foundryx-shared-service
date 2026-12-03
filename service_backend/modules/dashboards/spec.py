@@ -330,7 +330,7 @@ def _check_query_rules(show: str, q: Dict[str, Any], base: str, out: List[Proble
     elif show == "pivot":
         bucketed = [p for p in map(_group_parts, groups) if p is not None and p[1] is not None]
         if len(groups) != 2 or len(bucketed) != 1 or len(aggs) != 1:
-            out.append({"path": base, "reason": "A pivot needs one grouping down, one date grouping across and one total."})
+            out.append({"path": base, "reason": "This table needs one grouping down, one date grouping across and one total."})
     elif show == "pie":
         part = _group_parts(groups[0]) if len(groups) == 1 else None
         if len(groups) != 1 or (part is not None and part[1] is not None) or len(aggs) != 1:
