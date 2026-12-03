@@ -33,7 +33,7 @@ from ..gateway_auth import DashKey
 from ..models import DashUsage
 from ..repositories.connection_repository import ConnectionRepository
 from ..repositories.usage_repository import UsageRepository
-from ..spec import _Catalogue, validate_against_catalogue, validate_catalogue, validate_refusals, validate_spec
+from ..spec import _Catalogue, final_lookup_round, validate_against_catalogue, validate_catalogue, validate_refusals, validate_spec
 from . import ops as ops_mod
 from ..builder_schema import build_output_schema
 from .builder_prompt import SYSTEM_PROMPT
@@ -169,19 +169,28 @@ class BuilderService:
         operations = out.get("operations", [])
         meter.last_ops = operations if isinstance(operations, list) else []
         wanted = out.get("need_entities")
+        asked = out.get("need_names")
+        if final_lookup_round(body.catalogue):
+            lookups = [k for k, v in (("need_entities", wanted), ("need_names", asked)) if isinstance(v, list) and v]
+            if lookups and not (isinstance(operations, list) and operations):
+                return ops_mod.Applied(draft=copy.deepcopy(body.draft), problems=[{"path": k, "reason": (
+                    "No lookups are left. Answer with charts, one question or a reply, using the data already given.")}
+                    for k in lookups]), ""
+            wanted = asked = None  # the last call: usable operations win over a lookup that can no longer happen
         if isinstance(wanted, list) and wanted:
             allowed = _lookup_ids(wanted, body.catalogue)
             if allowed:
                 return ops_mod.Applied(draft=copy.deepcopy(body.draft), need_entities=allowed), ""
             return ops_mod.Applied(draft=copy.deepcopy(body.draft), problems=[
                 {"path": "need_entities", "reason": "Those kinds of data are not available to this user."}]), ""
-        asked = out.get("need_names")
         if isinstance(asked, list) and asked:
             names = _lookup_names(asked, body.catalogue)
             if names:
                 return ops_mod.Applied(draft=copy.deepcopy(body.draft), need_names=names), ""
-            return ops_mod.Applied(draft=copy.deepcopy(body.draft), problems=[
-                {"path": "need_names", "reason": "Those names cannot be looked up."}]), ""
+            reason = "Those names cannot be looked up."
+            if _answered(asked, body.catalogue):
+                reason = "Those names were already looked up: the answer is in catalogue.names."
+            return ops_mod.Applied(draft=copy.deepcopy(body.draft), problems=[{"path": "need_names", "reason": reason}]), ""
         applied = ops_mod.apply_operations(body.draft, operations)
         if not applied.problems and applied.question is None:
             applied.problems = self._validate(applied, body.catalogue)
@@ -234,16 +243,29 @@ def _lookup_ids(wanted: List[Any], catalogue: Dict[str, Any]) -> List[str]:
     return seen
 
 
+def _answered_keys(catalogue: Dict[str, Any]) -> set:
+    """(entity, field, text) of every lookup the CRM already answered in ``catalogue.names``, match or not."""
+    return {(n.get("entity"), n.get("field"), n.get("text")) for n in catalogue.get("names") or [] if isinstance(n, dict)}
+
+
+def _answered(asked: List[Any], catalogue: Dict[str, Any]) -> bool:
+    done = _answered_keys(catalogue)
+    return any(isinstance(n, dict) and (n.get("entity"), n.get("field"), n.get("text")) in done for n in asked)
+
+
 def _lookup_names(asked: List[Any], catalogue: Dict[str, Any]) -> List[Dict[str, str]]:
-    """The name lookups the model asked for on a resolvable (entity, field), bounded and de-duplicated."""
+    """The name lookups the model asked for on a resolvable (entity, field), bounded and de-duplicated. A lookup
+    already answered in ``catalogue.names`` (v4: a no-match comes back as data too) is not asked again."""
     resolvable = _Catalogue(catalogue).resolvable
+    done = _answered_keys(catalogue)
     kept: List[Dict[str, str]] = []
     for n in asked:
         if not isinstance(n, dict):
             continue
         item = {k: n.get(k) for k in ("entity", "field", "text")}
         if ((item["entity"], item["field"]) in resolvable and isinstance(item["text"], str)
-                and 0 < len(item["text"]) <= 120 and item not in kept):
+                and 0 < len(item["text"]) <= 120 and item not in kept
+                and (item["entity"], item["field"], item["text"]) not in done):
             kept.append(item)
     return kept[:5]  # the schema caps it too; this holds if a model ignores the schema
 

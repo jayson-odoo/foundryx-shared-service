@@ -1,6 +1,9 @@
-# Contract: shared service dashboards (builder + store), v2
+# Contract: shared service dashboards (builder + store), v4
 
-Status: v2, written by lane AI-DASHBOARD-BUILDER-S1-CRM (28 Nov 2026). v2 = owner 28 Nov ~13:45: up to 5 images per
+Status: v4 (3 Dec 2026, lanes AI-DASHBOARD-BUILDER-S2 + SS-DASHBOARD-LOOKUP-NOMATCH): a name lookup with no match
+comes back as data (`field_label` / `value_count` / `values` on a `catalogue.names` entry) and the CRM sends
+`catalogue.lookups_left` (2, 1, 0) so the last call never stops at a cap; see 3.1 and 4. v3: the name lookup round
+(`resolvable` fields, `catalogue.names`, `need_names`). v2 written by lane AI-DASHBOARD-BUILDER-S1-CRM (28 Nov 2026). v2 = owner 28 Nov ~13:45: up to 5 images per
 builder message, catalogue lookup on demand (no full dump per turn), the spec shape ready for every chart kind,
 formula, layout, drill-down and two-source chart (slice 1 draws number / line / bar / table; slice 2 adds pivot / pie / stacked_bar). Committed byte for byte in BOTH repos
 (jayson-odoo/sorento-crm and jayson-odoo/foundryx-shared-service) at `documentation/plans/ai-builder/SS-dashboards-contract.md`.
@@ -265,6 +268,26 @@ Response 200:
   most 2 lookup rounds per `turn_id`; a third `need_entities` is answered by the CRM with 502 `ai_failed`. An entity
   in `need_entities` that is not in `index` is dropped by the CRM (the viewer cannot read it). Each round's tokens
   are logged under the same `turn_id`.
+- Name lookup (v3, v4): a field marked `"resolvable": true` holds names; a chart may FILTER on it only with a
+  spelling the CRM resolved. The model answers `{"need_names": [{"entity", "field", "text"}], "draft": <unchanged>,
+  "changed_tile_ids": [], "reply": null, "question": null, "usage": {...}}` (1-5 items, `text` at most 120 chars, on
+  a resolvable field of an entity in `catalogue.entities`); grouping by or showing that field needs no lookup. The
+  CRM repeats the SAME request with `catalogue.names` holding one entry per asked item (below). SS never echoes a
+  lookup already answered in `catalogue.names`.
+- v4, every asked item is answered, match or not: the CRM answers EVERY well-formed `need_names` item whose entity
+  is in the catalogue sent. An entry is `{"entity", "field", "text", "exact": "<stored spelling>" | null,
+  "matches": ["<close real name>", ...]}` (0-5 matches); a no-match (`exact` null, `matches` []) adds
+  `"field_label"` (the field's catalogue label, e.g. "Agent"), `"value_count"` (distinct readable values of that
+  field for this viewer, an integer >= 0) and `"values"` (up to 5 real readable values, most frequent first, each at
+  most 120 chars). These three keys are allowed on any entry; `values` are examples for the model, never a resolved
+  spelling a filter may use, so they are not held to the "no code or links" character rule (a real name may hold
+  `;` or `--`). At most 10 entries in total across the rounds of one `turn_id`. Any other key, or a value out of these bounds, is 422 `spec_invalid`.
+- v4, the last call: the CRM sends `catalogue.lookups_left` on every call (2, then 1, then 0; an integer 0-10;
+  absent = as v3). Instead of a 502 at the cap, the CRM sends one final call with the names and `lookups_left` 0;
+  SS then answers with a draft, a question or a reply, NEVER `need_entities` / `need_names` (a lookup asked anyway
+  is retried once with the problem, then the plain "could not make that chart" reply; a lookup sent alongside usable
+  operations is ignored and the operations are applied). A `need_*` answer on the
+  final call is still 502 `ai_failed` at the CRM.
 - `question` is null or ONE clarifying question: `{"text": "Invoiced or delivered sales?", "options": ["Invoiced sales", "Delivered orders"]}`
   (2-5 options, each at most 60 chars, real names only). When `question` is set, `draft` is unchanged and
   `changed_tile_ids` is empty (AC-4: nothing is guessed).
@@ -406,6 +429,8 @@ is left OUT, not flagged.
 - `period_field` is the date field the dashboard period filters on (the CRM keeps one per entity), or null.
 - `totals_allowed` false (no `aggregate_permission`) = `show` is `["table"]` only.
 - Size: `index` at most 20 kB, each full entry at most 20 kB; the CRM drops `note`s first, then lookup-only relations, to fit.
+- A field (or a relation's field) may carry `"resolvable": true` (v3): its values are names a filter must look up first.
+- `names` (v3, v4) and `lookups_left` (v4) ride in the catalogue on lookup rounds; shapes in section 3.1.
 
 ## 5. Operations the model may emit (SS internal, echoed in `operations`)
 
@@ -467,6 +492,7 @@ tenant `t-default`, product `ecohub`; `ss-test-key-off` = product with dashboard
 | F16 | builder/turn | message "make it look like this" + 1 image | 200, the stub ignores the image bytes and returns F1's tiles (image count logged) |
 | F17 | save | a tile with `show: "pie"` / `series` / `calc` | 200 (valid schema; from slice 2 the CRM draws the pie; the combo shows "This chart type is not available yet.") |
 | F18 | save | a `pivot` tile: `group_by` `["customer_name", {"field": "doc_date", "bucket": "month"}]`, `sum sales_amount`; and a ranking `bar` (top 5 customers, `display.horizontal: true`) | 200 (slice 2; the pivot with one grouping is 422 `spec_invalid`, see the pivot rule in section 2) |
+| F19 | builder/turn | "I want to see a table of salesman sales then the columns are months"; `catalogue.names` = `[{"entity": "billing_document", "field": "agent", "text": "Agent", "exact": null, "matches": [], "field_label": "Agent", "value_count": 7, "values": ["Agent A", ...]}]`, `lookups_left` 0 | 200, a `pivot` draft (`group_by` `["agent", {"field": "doc_date", "bucket": "month"}]`), no `need_*` (v4) |
 
 F1 tiles:
 ```json

@@ -21,6 +21,17 @@ RULE_ADD_DONT_CHANGE = (
     "asks for that change."
 )
 
+# Contract v4 (owner ask 3 Dec, the salesman pivot): how to read the lookup data. Facts about the data, no word lists.
+RULE_LOOKUPS = (
+    "A field marked resolvable holds names. Only a filter on such a field needs a lookup: to filter on a name the "
+    "user typed, reply {\"need_names\": [{\"entity\", \"field\", \"text\"}]} with the text as the user wrote it. "
+    "Grouping by a field, or showing it, needs no lookup. catalogue.names holds the answers: exact is the stored "
+    "spelling, matches are close real names; when nothing matched, field_label, value_count and values describe the "
+    "field (values are a few real examples, not a match for the text). Never ask the same lookup twice. "
+    "catalogue.lookups_left is how many lookup rounds remain; at 0 there is no lookup, so answer with operations, "
+    "one ask or a reply from the data you have."
+)
+
 # Slice 2 (pair plan sorento #3151 section 4): one example per chart shape, the owner's own ask first. The
 # examples teach SHAPES; understanding stays the model's (no keyword rules), and spec.py stays the gate.
 EXAMPLES = "\n".join((
@@ -44,4 +55,4 @@ EXAMPLES = "\n".join((
     '"month"}, "channel"], "aggregates": [{"fn": "sum", "field": "signed_amount"}]}}}',
 ))
 
-SYSTEM_PROMPT = f"{SYSTEM_PROMPT} {RULE_ASSUME_AND_STATE} {RULE_ADD_DONT_CHANGE}\n{EXAMPLES}"
+SYSTEM_PROMPT = f"{SYSTEM_PROMPT} {RULE_ASSUME_AND_STATE} {RULE_ADD_DONT_CHANGE} {RULE_LOOKUPS}\n{EXAMPLES}"

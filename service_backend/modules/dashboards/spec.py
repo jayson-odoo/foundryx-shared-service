@@ -32,6 +32,8 @@ MAX_ENTITIES = 40
 MAX_REFUSAL_REASON = 300
 MAX_CANDIDATES = 5
 MAX_CANDIDATE_CHARS = 80
+MAX_LOOKUPS_LEFT = 10
+NAME_KEYS = frozenset({"entity", "field", "text", "exact", "matches", "field_label", "value_count", "values"})
 
 FORBIDDEN = "Only names and values can be used in a chart, not code or links."
 FORBIDDEN_SEQUENCES = ("<", ">", "://", ";", "--", "/*")
@@ -462,11 +464,20 @@ def validate_catalogue(catalogue: Any) -> List[Problem]:
         if "show" in ent and not (isinstance(ent["show"], list) and all(isinstance(s, str) for s in ent["show"])):
             out.append({"path": f"{base}.show", "reason": "The chart types are not written in the expected form."})
     out.extend(_validate_names(catalogue.get("names")))
+    left = catalogue.get("lookups_left")
+    if left is not None and not (isinstance(left, int) and not isinstance(left, bool) and 0 <= left <= MAX_LOOKUPS_LEFT):
+        out.append({"path": "catalogue.lookups_left", "reason": f"The lookups left must be a whole number from 0 to {MAX_LOOKUPS_LEFT}."})
     return out
 
 
+def final_lookup_round(catalogue: Any) -> bool:
+    """v4: the CRM sends ``lookups_left`` 2, 1, 0; at 0 the answer is a draft, a question or a reply, never need_*."""
+    return isinstance(catalogue, dict) and catalogue.get("lookups_left") == 0 and not isinstance(catalogue.get("lookups_left"), bool)
+
+
 def _validate_names(names: Any) -> List[Problem]:
-    """``catalogue.names``: resolved name lookups (<= 10), each entity/field/text/exact/matches, bounded and plain."""
+    """``catalogue.names``: resolved name lookups (<= 10), each entity/field/text/exact/matches (+ v4 field_label /
+    value_count / values on any entry, sent by the CRM for a no-match), bounded and plain."""
     if names is None:
         return []
     base = "catalogue.names"
@@ -475,7 +486,7 @@ def _validate_names(names: Any) -> List[Problem]:
     out: List[Problem] = []
     for i, n in enumerate(names):
         b = f"{base}[{i}]"
-        if not isinstance(n, dict) or set(n) - {"entity", "field", "text", "exact", "matches"}:
+        if not isinstance(n, dict) or set(n) - NAME_KEYS:
             out.append({"path": b, "reason": "A looked-up name is not written in the expected form."})
             continue
         def text(v: Any, cap: int) -> bool:
@@ -483,10 +494,18 @@ def _validate_names(names: Any) -> List[Problem]:
         matches = n.get("matches", [])
         if not (text(n.get("entity"), 64) and text(n.get("field"), 128) and text(n.get("text"), 120)
                 and (n.get("exact") is None or text(n["exact"], 120))
-                and isinstance(matches, list) and len(matches) <= 5 and all(text(m, 120) for m in matches)):
+                and isinstance(matches, list) and len(matches) <= 5 and all(text(m, 120) for m in matches)
+                # v4, a no-match answer: the field's label, how many readable values it has, up to 5 of them
+                and ("field_label" not in n or text(n["field_label"], 120))
+                and ("value_count" not in n or (isinstance(n["value_count"], int) and not isinstance(n["value_count"], bool)
+                                                and n["value_count"] >= 0))
+                and ("values" not in n or (isinstance(n["values"], list) and len(n["values"]) <= 5
+                                           and all(text(v, 120) for v in n["values"])))):
             out.append({"path": b, "reason": "A looked-up name is too long, too many, or not written in the expected form."})
             continue
-        _scan_strings(n, b, out)
+        # ``values`` are real example values shown to the model as data; they can never reach a chart (a filter
+        # uses only exact / matches), so a real name holding ";" or "--" must not fail the whole turn.
+        _scan_strings({k: v for k, v in n.items() if k != "values"}, b, out)
     return out
 
 
