@@ -10,7 +10,7 @@ from __future__ import annotations
 
 from typing import Any, Dict, List
 
-from .spec import AGGREGATES, BUCKETS, FILTER_OPS, PERIODS, SHOWS_NOW
+from .spec import AGGREGATES, BUCKETS, FILTER_OPS, PERIODS, SHOWS_NOW, final_lookup_round
 
 DEFAULT_DRAWS = list(SHOWS_NOW)
 _PATH = r"^[a-z][a-z0-9_]{0,63}(\.[a-z][a-z0-9_]{0,63}){0,2}$"
@@ -97,8 +97,10 @@ def build_output_schema(catalogue: Dict[str, Any]) -> Dict[str, Any]:
             "invoiced sales, from orders are ordered, from deliveries are delivered), then the field's note, for "
             "example: Showing invoiced sales (net of tax, credit notes deducted) by month for this year.")},
         "operations": {"type": "array", "items": {"oneOf": ops}},
-        "need_entities": {"type": "array", "items": {"type": "string"}},
     }
+    if final_lookup_round(catalogue):  # v4: the last call offers no lookup, so the model answers from what it has
+        return {"type": "object", "properties": props, "required": ["operations"]}
+    props["need_entities"] = {"type": "array", "items": {"type": "string"}}
     if any(isinstance(f, dict) and f.get("resolvable") is True for e in catalogue.get("entities") or [] if isinstance(e, dict)
            for f in [*(e.get("fields") or []), *(f for r in e.get("relations") or [] if isinstance(r, dict) for f in r.get("fields") or [])]):
         props["need_names"] = {"type": "array", "minItems": 1, "maxItems": 5, "items": _obj(

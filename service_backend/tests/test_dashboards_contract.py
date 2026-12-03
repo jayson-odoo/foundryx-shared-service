@@ -41,7 +41,7 @@ Expected outcome per id (asserted against the fixtures themselves, so a fixture 
 F1 200, F2 200, F3 200 (question), F4 200 (draft unchanged + plain reply), F5 401 invalid_api_key, F6 403 service_not_enabled,
 F7 403 product_mismatch (a body case and a query case), F8 404 not_found, F9 403 not_owner (save, share, delete),
 F10 422 spec_invalid, F11 409 version_conflict, F12 409 ai_not_configured, F13 200 twice with one version row,
-F18 200 (slice 2: a pivot tile saves).
+F18 200 (slice 2: a pivot tile saves), F19 200 (v4: no-match lookup answered as data, final call = a pivot draft).
 """
 from __future__ import annotations
 
@@ -71,7 +71,7 @@ from tests.dashboards_helpers import (
 from tests.meetings_helpers import make_admin_user, make_tenant
 
 FIXTURE_DIR = Path(__file__).resolve().parents[1] / "modules" / "dashboards" / "contract_fixtures"
-EXPECTED_IDS = [f"F{i}" for i in range(1, 19)]
+EXPECTED_IDS = [f"F{i}" for i in range(1, 20)]
 
 EXPECT = {
     "F1": (200, None), "F2": (200, None), "F3": (200, None), "F4": (200, None),  # crew s12: invalid draft twice = 200 + plain reply, draft unchanged
@@ -80,6 +80,7 @@ EXPECT = {
     "F11": (409, "version_conflict"), "F12": (409, "ai_not_configured"), "F13": (200, None),
     "F14": (200, None), "F15": (422, "images_invalid"), "F16": (200, None), "F17": (200, None),
     "F18": (200, None),  # S2a: a pivot tile saves
+    "F19": (200, None),  # v4: the owner's salesman pivot from a no-match name lookup on the final call
 }
 
 
@@ -141,7 +142,7 @@ def assert_same_shape(actual: Any, expected: Any, path: str = "$") -> None:
 
 # -- fixture self-checks ---------------------------------------------------------------------------
 
-def test_fixture_files_cover_f1_to_f18():
+def test_fixture_files_cover_f1_to_f19():
     fixtures = load_fixtures()
     assert sorted(fixtures, key=lambda s: int(s[1:])) == EXPECTED_IDS, sorted(fixtures)
     assert len(list(FIXTURE_DIR.glob("*.json"))) == len(EXPECTED_IDS), "one file per fixture"
@@ -174,6 +175,11 @@ def test_fixtures_follow_the_documented_format_and_expected_outcomes():
     assert cases("F1")[0]["response"]["body"]["changed_tile_ids"] == ["t1", "t2"]
     assert cases("F2")[0]["response"]["body"]["changed_tile_ids"] == ["t1"]
     assert cases("F3")[0]["response"]["body"]["changed_tile_ids"] == []
+    f19 = cases("F19")[0]
+    assert f19["request"]["body"]["catalogue"]["lookups_left"] == 0
+    assert f19["request"]["body"]["catalogue"]["names"][0]["exact"] is None
+    assert not {"need_names", "need_entities"} & set(f19["response"]["body"])
+    assert f19["response"]["body"]["draft"]["tiles"][0]["show"] == "pivot"
 
 
 # -- replay ----------------------------------------------------------------------------------------
