@@ -23,6 +23,7 @@ import httpx
 from app.services.url_guard import UrlGuardError
 
 from modules.autocount.http_client import shared_autocount_client
+from modules.autocount.http_source import server_gate
 from modules.autocount.write_back import auth, call_log as cl
 from modules.autocount.write_back.doc_kinds import KINDS
 
@@ -106,7 +107,7 @@ class AutoCountDocReader:
                 timeout=self._timeout
             )
             path = cl.vendor_path(self.base_url, request.url.raw_path.decode("ascii"))
-            response = http.send(request)
+            response = self._dispatch(http, request)
         except httpx.TimeoutException:
             self._log(path, started, None, None, cl.TIMEOUT, READ_FAILED)
             raise
@@ -117,6 +118,13 @@ class AutoCountDocReader:
                   auth.mask(response.text, self._secrets) if self._secrets else response.text,
                   cl.OK if response.is_success else cl.HTTP_ERROR, None if response.is_success else READ_FAILED)
         return response
+
+    def _dispatch(self, http: httpx.Client, request: httpx.Request) -> httpx.Response:
+        """Send one GET through the server gate (``simulate.SimulatedDocReader`` sends to its book)."""
+        return server_gate.send_as_person(
+            http, request, self.base_url, self._timeout,
+            tenant_id=self._call_log.context.tenant_id if self._call_log is not None else "",
+        )
 
     def _log(self, path: str, started: object, status: Optional[int], text: Optional[str], outcome: str,
              code: Optional[str]) -> None:

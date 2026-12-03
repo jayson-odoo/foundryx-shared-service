@@ -3,7 +3,7 @@
   "version": "0.2.0",
   "author": "Foundryx",
   "title": "Planner 3D",
-  "description": "Turn product photos into 3D models and render saved room designs on a GPU worker.",
+  "description": "Turn product photos into 3D models and render saved room designs.",
   "icon": "cube",
   "required_core_version": ">=1.0.0",
   "schema": "app_planner3d",

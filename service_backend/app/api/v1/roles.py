@@ -9,7 +9,7 @@ from pydantic import ValidationError
 from sqlalchemy.orm import Session
 
 from app.database import get_db
-from app.dependencies import get_current_user, require_permission
+from app.dependencies import effective_permission_keys, get_current_user, require_permission
 from app.models.role import Role
 from app.models.user import User
 from app.schemas.role import (
@@ -27,7 +27,9 @@ from app.schemas.role import (
 )
 from app.schemas.filters import FilterGroup
 from app.services.filter_translator import FilterError
+from app.services.grant_ceiling import GRANT_EXCEEDS_CALLER_DETAIL, GrantExceedsCaller
 from app.services.role_service import (
+    AdminRoleLocked,
     RoleNameExists,
     RoleNotFound,
     RoleService,
@@ -223,9 +225,16 @@ def assign_users(
     db: Session = Depends(get_db),
 ) -> Response:
     try:
-        RoleService(db).assign_users(role_id, payload.userIds, current_user.tenant_id)
+        RoleService(db).assign_users(
+            role_id,
+            payload.userIds,
+            current_user.tenant_id,
+            caller_keys=effective_permission_keys(current_user),
+        )
     except RoleNotFound:
         raise HTTPException(status.HTTP_404_NOT_FOUND, "Role not found.")
+    except GrantExceedsCaller:
+        raise HTTPException(status.HTTP_403_FORBIDDEN, GRANT_EXCEEDS_CALLER_DETAIL)
     return Response(status_code=status.HTTP_204_NO_CONTENT)
 
 
@@ -260,9 +269,12 @@ def create_role(
             description=payload.description,
             permission_keys=payload.permissionKeys,
             is_system=payload.isSystem,
+            caller_keys=effective_permission_keys(current_user),
         )
     except RoleNameExists:
         raise HTTPException(status.HTTP_409_CONFLICT, "A role with this name already exists.")
+    except GrantExceedsCaller:
+        raise HTTPException(status.HTTP_403_FORBIDDEN, GRANT_EXCEEDS_CALLER_DETAIL)
     return _detail(role, 0)
 
 
@@ -297,11 +309,19 @@ def update_role(
             permission_keys=payload.permissionKeys,
             is_system=payload.isSystem,
             description_set="description" in payload.model_fields_set,
+            caller_keys=effective_permission_keys(current_user),
         )
     except RoleNotFound:
         raise HTTPException(status.HTTP_404_NOT_FOUND, "Role not found.")
     except RoleNameExists:
         raise HTTPException(status.HTTP_409_CONFLICT, "A role with this name already exists.")
+    except GrantExceedsCaller:
+        raise HTTPException(status.HTTP_403_FORBIDDEN, GRANT_EXCEEDS_CALLER_DETAIL)
+    except AdminRoleLocked:
+        raise HTTPException(
+            status.HTTP_403_FORBIDDEN,
+            "The Admin role is managed by the system.",
+        )
     return _detail(role, service.user_count(role_id, current_user.tenant_id))
 
 

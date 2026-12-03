@@ -42,10 +42,10 @@ from app.models import (
 from app.config import settings
 from app.seed import (
     PLATFORM_ADMIN_EMAIL,
-    PLATFORM_ADMIN_PASSWORD,
     seed_default_tenant,
     seed_permissions,
     seed_platform_admin,
+    seed_platform_operator,
     seed_platform_tenant,
     seed_statuses,
     seed_tenant_transitions,
@@ -85,7 +85,8 @@ ACTIVE_PASSWORD = "demo1234"
 INACTIVE_EMAIL = "inactive@example.com"
 INACTIVE_PASSWORD = "inactive1234"
 PLATFORM_EMAIL = PLATFORM_ADMIN_EMAIL
-PLATFORM_PASSWORD = PLATFORM_ADMIN_PASSWORD
+# Test-only credential for the in-memory DB (seeding itself has no literals).
+PLATFORM_PASSWORD = "platform1234"
 
 
 def _capture_sqlite_databases(engine, names):
@@ -230,6 +231,7 @@ def _session_factory_template():
     seed_platform_tenant(db)
     seed_permissions(db)
     seed_platform_admin(db)
+    seed_platform_operator(db, password=PLATFORM_PASSWORD)
     # Template engine (plan 07): platform-tier system templates - the suite's
     # email flows render through the engine like production.
     from app.template_engine.seed_templates import seed_platform_templates
@@ -384,6 +386,7 @@ def _ideation_session_factory_template():
     seed_platform_tenant(db)
     seed_permissions(db)
     seed_platform_admin(db)
+    seed_platform_operator(db, password=PLATFORM_PASSWORD)
     from app.template_engine.seed_templates import seed_platform_templates
 
     seed_platform_templates(db)
@@ -511,6 +514,21 @@ def _reset_activity_volume_guard():
 
     _activity_service._guard_window_start = 0.0
     _activity_service._guard_window_count = 0
+    yield
+
+
+@pytest.fixture(autouse=True)
+def _autocount_write_mode_default_real(request, monkeypatch):
+    """SS-AUTOCOUNT-SIMULATE: off production a company with no write-mode setting is SIMULATED. The write-back
+    suites predate that default and drive their own fake vendor through injected factories against a test-book
+    company, i.e. the explicit ``real`` setting an admin would give a db3 company. So suite-wide the no-setting
+    default reads ``real``; a test marked ``simulate_default`` keeps the true default (the simulate suite)."""
+    if request.node.get_closest_marker("simulate_default") is not None:
+        yield
+        return
+    from modules.autocount.write_back import simulate as _simulate
+
+    monkeypatch.setattr(_simulate, "default_mode", lambda: _simulate.REAL)
     yield
 
 
@@ -721,6 +739,7 @@ def _meetings_session_factory_template():
     seed_platform_tenant(db)
     seed_permissions(db)
     seed_platform_admin(db)
+    seed_platform_operator(db, password=PLATFORM_PASSWORD)
     from app.template_engine.seed_templates import seed_platform_templates
 
     seed_platform_templates(db)
@@ -835,6 +854,7 @@ def connector_session_factory():
     seed_platform_tenant(db)
     seed_permissions(db)
     seed_platform_admin(db)
+    seed_platform_operator(db, password=PLATFORM_PASSWORD)
     from app.template_engine.seed_templates import seed_platform_templates
 
     seed_platform_templates(db)
@@ -939,6 +959,39 @@ def key_limit_redis(monkeypatch):
     monkeypatch.setattr(key_limits, "get_redis", lambda: fake, raising=False)
     yield fake
     _reset_key_limit_state(key_limits)
+
+
+@pytest.fixture(autouse=True)
+def autocount_server_gate_off():
+    """AUTOCOUNT-LOAD-STRATEGY: the one-request-per-server gate and safety
+    stop are off unless a test switches them on with its own fakeredis
+    (``tests/test_autocount_load_strategy.py``) - no test reaches a real Redis."""
+    try:
+        from modules.autocount.http_source import server_gate
+    except ImportError:
+        yield
+        return
+    server_gate.set_client(False)
+    yield
+    server_gate.set_client(False)
+
+
+@pytest.fixture(autouse=True)
+def autocount_office_hours_offline(monkeypatch):
+    """AUTOCOUNT-LOAD-STRATEGY: no test reads a real Sorento CRM work calendar;
+    the read answers "no calendar" (every hour is office hours) unless a test
+    puts the real reader back (``tests/test_autocount_office_hours.py``)."""
+    try:
+        from modules.autocount import office_hours
+    except ImportError:
+        yield
+        return
+    office_hours.clear_cache()
+    monkeypatch.setattr(
+        office_hours, "_fetch", lambda *a, **k: office_hours.CalendarRead(hours=None, error=None),
+    )
+    yield
+    office_hours.clear_cache()
 
 
 class _EchoDocDb:

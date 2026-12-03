@@ -122,6 +122,7 @@ Two Celery apps share the backend image: `app.workflow_engine.worker` (tasks +
 **beat** schedule) and `modules.omnichannel.worker` (inbound WhatsApp). Exactly
 one `beat` runs. DB migrations + seed run **only** on the API container start
 (`start.sh` → `python -m scripts.bootstrap_db`); workers skip it (command override).
+The seed creates **no users** in production; on a fresh database create the first operator once with `docker compose exec <live backend_blue|backend_green> python -m scripts.create_platform_operator <email>` (prefer the hidden prompt: run `exec -it`; `PLATFORM_OPERATOR_PASSWORD` needs `exec -e` and stays in shell history. Refuses if an operator already exists).
 
 **`worker_jobs` (sprint-5/11 S1, AC-11-80..88) - the worker-starvation fix.**
 2026-09-20/21 incident: `worker_workflow` ran `-Q workflow` with no `-c`
@@ -318,7 +319,8 @@ Settings → Secrets and variables → Actions.
   `SSH_PRIVATE_KEY`, `SSH_KNOWN_HOSTS`, `DEPLOY_PATH` (e.g. `/opt/foundryx-ems`).
 - App: `POSTGRES_PASSWORD`, `JWT_SECRET`, `FERNET_KEY`, `OMNICHANNEL_FERNET_KEY`,
   `NEXTAUTH_SECRET`, `META_APP_SECRET`, `META_WEBHOOK_VERIFY_TOKEN`,
-  `PLATFORM_SMTP_USERNAME`, `PLATFORM_SMTP_PASSWORD`.
+  `PLATFORM_SMTP_USERNAME`, `PLATFORM_SMTP_PASSWORD`, `PLANNER3D_WORKER_TOKEN_SHA256`
+  (sha256 hex of the planner3d Mac worker token; empty = no worker, in-process stub).
 - Optional email notify: `SMTP_SERVER`, `SMTP_PORT`, `SMTP_USERNAME`,
   `SMTP_PASSWORD`, `OWNER_EMAIL`.
 
@@ -717,6 +719,26 @@ default is used.
 To change them: edit the host `.env`, then recreate the backend container (a
 restart does not reload env), and set the matching repository variable so the
 next deploy keeps the value.
+
+## Planner 3D Claude engine (SS-PLANNER3D-CLAUDE-WORKER)
+
+Claude 3D model jobs run inside Shared Service, no Mac needed:
+
+- `worker_planner3d` - Celery `-Q planner3d -c 1`; beat ticks `planner3d.claude_run`
+  every 30 s and it runs one queued `engine=claude` model job at a time.
+- `planner3d_runner` - image `planner3d-runner-<sha>` (`service_backend/planner3d_runner/Dockerfile`),
+  runs the Python script Claude wrote. Non-root, read-only, no capabilities, no environment,
+  only on the internal `foundryx_ss_p3runner` network (no internet, no db/redis). Not part of
+  the deploy health gate: if it is down, Claude jobs fail with "The 3D script runner is not
+  reachable" and nothing else is affected.
+- The Anthropic key is NOT an env var: it is the tenant's Anthropic connection
+  (Settings > Integrations, Fernet-encrypted), picked on Planner 3D > Settings together with
+  the per-job / monthly US$ caps. Claude is the only model engine: the GPU / TripoSR engine
+  is dropped (owner 2/12/2026); migration 0006 moves every tenant on it, and every queued GPU
+  model job, to Claude (those jobs then follow the Claude spend caps and need the tenant's
+  Anthropic connection). The Mac pull worker (`PLANNER3D_WORKER_TOKEN_SHA256`) still runs
+  render and convert jobs.
+- Kill switch without a deploy: `PLANNER3D_CLAUDE_ENABLED=false` (queued Claude jobs wait).
 
 ## Notes / gotchas
 

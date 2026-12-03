@@ -38,6 +38,7 @@ from app.seed import (
     seed_default_tenant,
     seed_permissions,
     seed_platform_admin,
+    seed_platform_operator,
     seed_platform_tenant,
     seed_statuses,
     seed_tenant_transitions,
@@ -81,6 +82,7 @@ def build_session_factory():
     seed_platform_tenant(db)
     seed_permissions(db)
     seed_platform_admin(db)
+    seed_platform_operator(db, password=conftest.PLATFORM_PASSWORD)
     from app.template_engine.seed_templates import seed_platform_templates
 
     seed_platform_templates(db)

@@ -34,7 +34,7 @@ from ..models import (
     P3Upload,
 )
 from ..repositories import job_repository as repo
-from . import signed_files, sniff
+from . import settings_service, signed_files, sniff
 from .errors import P3Error
 
 logger = logging.getLogger(__name__)
@@ -223,7 +223,7 @@ def create_model(
         tenant_id=tenant_id,
         kind=KIND_MODEL,
         status=STATUS_QUEUED,
-        engine="gpu",  # the pull worker (contract 6); the in-process stub is a later slice
+        engine=settings_service.engine_for(KIND_MODEL),
         params_json=body,
         api_key_id=key_id,
         idempotency_ref=idempotency_key or None,
@@ -338,15 +338,8 @@ def present(db: Session, job: P3Job) -> Dict[str, Any]:
         "error": error_out(job),
         "sourceJobId": job.source_job_id,
         "approvedCandidate": job.approved_candidate,
-        "usage": {"gpuSeconds": _gpu_seconds(job.gpu_seconds), "paidCost": None},
+        "usage": {"paidCost": None},
     }
-
-
-def _gpu_seconds(value: Optional[float]) -> Optional[int]:
-    if value is None:
-        return None
-    whole = int(value)
-    return whole if whole == value else whole + 1
 
 
 # ── signed file links ───────────────────────────────────────────────────────

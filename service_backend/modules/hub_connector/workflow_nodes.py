@@ -5,7 +5,7 @@ workflow's own authority (authorised at publish with ``workflows.manage``
 plus this module's permission) and always inside the workflow's tenant.
 
 - ``hub_connector.customer_view`` (read): what one customer of one hub sees,
-  as the hub row ({code, name, brand_name, in_stock, incoming} + price only
+  as the hub row ({code, name, brand, stock, incoming} + price only
   behind the hub's switch) and as a reply-ready ``summary``: one fact per
   line, "Label: value", code on its own line, capped with a "more" line.
 - ``hub_connector.sync_now`` (do): run the CRM stock feed sync now.
@@ -52,12 +52,13 @@ def summary(rows: List[Dict[str, Any]], total: int, limit: int = SUMMARY_LIMIT) 
         lines = [
             row["code"],
             f"Name: {row['name']}",
-            f"Brand: {row['brand_name']}",
-            f"In stock: {_yes_no(row['in_stock'])}",
-            f"Incoming: {_yes_no(row['incoming'])}",
+            f"Brand: {row['brand']}",
+            f"In stock: {_yes_no(row['stock']['in_stock'])}",
+            f"Incoming: {_yes_no(row['incoming']['has_incoming'])}",
         ]
-        if "list_price" in row:
-            lines.append(f"Price: {row.get('currency') or ''} {row['list_price']}".replace("  ", " ").strip())
+        if "price" in row:
+            price = row["price"]
+            lines.append(f"Price: {price.get('currency') or ''} {price['list_price']}".replace("  ", " ").strip())
         blocks.append("\n".join(lines))
     text = "\n\n".join(blocks)
     remaining = total - min(len(rows), limit)
@@ -94,7 +95,7 @@ def customer_view(db: Session, tenant_id: str, config: Dict[str, Any], ctx: Dict
     return {
         "customerName": customer.customer_name,
         "total": total,
-        "inStockCount": sum(1 for r in rows if r["in_stock"]),
+        "inStockCount": sum(1 for r in rows if r["stock"]["in_stock"]),
         "rows": rows,
         "summary": summary(rows, max(0, total - offset)),
         "nextOffset": offset + len(rows) if offset + len(rows) < total else None,
@@ -104,7 +105,7 @@ def customer_view(db: Session, tenant_id: str, config: Dict[str, Any], ctx: Dict
 def sync_now(db: Session, tenant_id: str, config: Dict[str, Any], ctx: Dict[str, Any]) -> Dict[str, Any]:
     _require_active(db, tenant_id)
     try:
-        state = sync_service.sync_tenant(db, tenant_id)
+        state = sync_service.sync_tenant(db, tenant_id, full=True)
     except HubError as exc:
         raise ActionError(exc.message) from None
     if state.last_error:

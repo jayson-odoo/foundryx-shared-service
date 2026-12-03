@@ -7,7 +7,7 @@ assignment. Routers translate outcomes to HTTP; the repository does the SQL.
 import csv
 import io
 from datetime import datetime
-from typing import Dict, List, Optional, Tuple
+from typing import Dict, List, Optional, Set, Tuple
 
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
@@ -19,6 +19,7 @@ from app.repositories.permission_repository import PermissionRepository
 from app.repositories.role_repository import RoleRepository
 from app.schemas.filters import FilterGroup
 from app.services.filter_translator import translate_filter
+from app.services.grant_ceiling import ensure_within, role_keys
 from app.workflow_engine.entity_events import emit_entity_event, notify_entity_event
 
 # Whitelisted filter columns for the roles list (field -> column).
@@ -47,6 +48,16 @@ class SystemRoleProtected(RoleServiceError):
     """Attempted to delete a system (protected) role."""
 
 
+class AdminRoleLocked(RoleServiceError):
+    """A tenant caller tried to change the system Admin role's keys or flag."""
+
+
+# The seeded tenant Admin role (``seed.ROLES``). Its grant is computed by the
+# platform (``tenant_admin_grant`` + App Store install/uninstall), never edited
+# by tenant users.
+SYSTEM_ADMIN_ROLE_NAME = "Admin"
+
+
 def apply_implied_read(keys: List[str]) -> List[str]:
     """Any granted non-read action on a resource implies `<resource>.read`."""
     result = set(keys)
@@ -55,6 +66,17 @@ def apply_implied_read(keys: List[str]) -> List[str]:
         if action and action != "read":
             result.add(f"{resource}.read")
     return list(result)
+
+
+def is_tenant_admin_role(role: Role) -> bool:
+    """The seeded system Admin role of a (non-platform) tenant."""
+    from app.models.tenant import PLATFORM_TENANT_ID
+
+    return (
+        bool(role.is_system)
+        and role.name == SYSTEM_ADMIN_ROLE_NAME
+        and role.tenant_id != PLATFORM_TENANT_ID
+    )
 
 
 class RoleService:
@@ -144,6 +166,8 @@ class RoleService:
 
         perms = self.permissions.get_by_keys(keys)
         if tenant_id == PLATFORM_TENANT_ID:
+            # Operator catalog (platform keys included) - still capped by the
+            # caller's own keys in create/update (grant_ceiling).
             return perms
         installed = ModuleRepository(self.db).installed_module_names(tenant_id)
         return [
@@ -161,10 +185,13 @@ class RoleService:
         description: Optional[str] = None,
         permission_keys: Optional[List[str]] = None,
         is_system: bool = False,
+        caller_keys: Optional[Set[str]] = None,
     ) -> Role:
         role = Role(tenant_id=tenant_id, name=name, description=description, is_system=is_system)
         keys = apply_implied_read(permission_keys or [])
-        role.permissions = self._grantable(keys, tenant_id)
+        perms = self._grantable(keys, tenant_id)
+        ensure_within(caller_keys, (p.key for p in perms))
+        role.permissions = perms
         try:
             saved = self.repo.add(role)
         except IntegrityError:
@@ -183,8 +210,29 @@ class RoleService:
         permission_keys: Optional[List[str]] = None,
         is_system: Optional[bool] = None,
         description_set: bool = False,
+        caller_keys: Optional[Set[str]] = None,
     ) -> Role:
         role = self.get(role_id, tenant_id)
+        new_perms = None
+        if permission_keys is not None:
+            keys = apply_implied_read(permission_keys)
+            new_perms = self._grantable(keys, tenant_id)
+            current = {p.key for p in role.permissions}
+            # Only keys being ADDED count: keys the role already carries stay
+            # (an edit by a narrower caller must not strip them), removals are
+            # never an escalation.
+            ensure_within(caller_keys, {p.key for p in new_perms} - current)
+        if caller_keys is not None and self._is_tenant_admin_role(role):
+            # The name is a code contract too (App Store grants + the Admin
+            # grant sweep find this role by it).
+            if name is not None and name != role.name:
+                raise AdminRoleLocked()
+            if new_perms is not None and {p.key for p in new_perms} != {
+                p.key for p in role.permissions
+            }:
+                raise AdminRoleLocked()
+            if is_system is not None and bool(is_system) != bool(role.is_system):
+                raise AdminRoleLocked()
         changes: dict = {}
         if name is not None and role.name != name:
             changes["name"] = {"from": role.name, "to": name}
@@ -194,9 +242,8 @@ class RoleService:
             role.description = description
         if is_system is not None:
             role.is_system = is_system
-        if permission_keys is not None:
-            keys = apply_implied_read(permission_keys)
-            role.permissions = self._grantable(keys, tenant_id)
+        if new_perms is not None:
+            role.permissions = new_perms
         try:
             saved = self.repo.save(role)
         except IntegrityError:
@@ -214,10 +261,23 @@ class RoleService:
         emit_entity_event(self.db, "role", "deleted", role, tenant_id=tenant_id)
         self.repo.delete(role)
 
+    @staticmethod
+    def _is_tenant_admin_role(role: Role) -> bool:
+        return is_tenant_admin_role(role)
+
     def assign_users(
-        self, role_id: str, user_ids: List[str], tenant_id: str = DEFAULT_TENANT_ID
+        self,
+        role_id: str,
+        user_ids: List[str],
+        tenant_id: str = DEFAULT_TENANT_ID,
+        *,
+        caller_keys: Optional[Set[str]] = None,
     ) -> None:
         role = self.get(role_id, tenant_id)
+        already = {u.id for u, _ in self.repo.get_assigned_users(role_id, tenant_id, None)}
+        if any(uid not in already for uid in user_ids):
+            # Only NEW assignments count (re-posting an existing one never escalates).
+            ensure_within(caller_keys, role_keys([role]))
         self.repo.assign_users(role, user_ids, tenant_id)
 
     def remove_user(self, role_id: str, user_id: str, tenant_id: str = DEFAULT_TENANT_ID) -> None:

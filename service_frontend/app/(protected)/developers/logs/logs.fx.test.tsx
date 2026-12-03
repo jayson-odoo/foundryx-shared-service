@@ -136,6 +136,11 @@ async function saveOn(days: string) {
   const view = render(<DeveloperLogSettingsPage />, { wrapper: look(true) });
   const input = await screen.findByRole('spinbutton');
   await waitFor(() => expect(input).not.toBeDisabled());
+  // Sent twice on purpose (same race as workflows.fx.test.tsx typeInto): the
+  // render that first shows the loaded value runs the stepper's text sync on a
+  // later scheduler task, and on a loaded runner the first change can land
+  // before it, which puts the loaded value back. The second change sticks.
+  fireEvent.change(input, { target: { value: days } });
   fireEvent.change(input, { target: { value: days } });
   fireEvent.blur(input);
   const main = document.querySelector('[data-fx-main-action] button') as HTMLElement;
@@ -177,6 +182,8 @@ describe('log retention: the same save in both looks', () => {
         { path: '/integration-logs/settings', method: 'PUT', body: JSON.stringify({ retentionDays: 3650 }) },
       ]),
     );
+    // Let this save's done toast land here, never in the next test.
+    await waitFor(() => expect(toasts.fxDone).toHaveBeenCalled());
   });
 
   it('a value that is not a whole number of days sends nothing and says why', async () => {
@@ -189,8 +196,11 @@ describe('log retention: the same save in both looks', () => {
   it('Undo writes the old custom window back; there is no Undo for the deployment default', async () => {
     stored = { retentionDays: 14, isDefault: false };
     await saveOn('45');
-    await waitFor(() => expect(toasts.fxDone).toHaveBeenCalled());
-    const { undo } = toasts.fxDone.mock.calls[0][0] as { undo?: () => void };
+    type Done = { what: string; undo?: () => void };
+    const mine = () =>
+      toasts.fxDone.mock.calls.map((c) => c[0] as Done).find((d) => d.what === 'Developer logs kept for 45 days');
+    await waitFor(() => expect(mine()).toBeDefined());
+    const { undo } = mine()!;
     expect(undo).toBeTypeOf('function');
     net.apiFetch.mockClear();
     await act(async () => {

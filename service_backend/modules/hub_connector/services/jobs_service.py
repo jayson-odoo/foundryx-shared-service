@@ -19,9 +19,13 @@ from .hub_service import HubError
 JOB_SYNC = "crm-sync"
 JOB_RETRIES = "delivery-retries"
 JOBS = {
-    JOB_SYNC: {"name": "Stock sync from the CRM", "schedule": "Every 10 minutes"},
+    JOB_SYNC: {"name": "Stock sync from the CRM"},
     JOB_RETRIES: {"name": "Hub delivery retries", "schedule": "Every minute"},
 }
+
+
+def every(minutes: int) -> str:
+    return "Every minute" if minutes == 1 else f"Every {minutes} minutes"
 
 
 def stamp(db: Session, job: str, error: Optional[str]) -> None:
@@ -41,6 +45,7 @@ def list_jobs(db: Session, tenant_id: str) -> List[Dict[str, Any]]:
         {
             "key": JOB_SYNC,
             **JOBS[JOB_SYNC],
+            "schedule": every(sync_service.interval_minutes(state)),
             "lastRunAt": state.last_run_at if state else None,
             "lastError": state.last_error if state else None,
         },
@@ -55,7 +60,7 @@ def list_jobs(db: Session, tenant_id: str) -> List[Dict[str, Any]]:
 
 def run_now(db: Session, tenant_id: str, job: str) -> None:
     if job == JOB_SYNC:
-        sync_service.sync_tenant(db, tenant_id)
+        sync_service.sync_tenant(db, tenant_id, full=True)  # a person's Run now = full pull
         return
     if job == JOB_RETRIES:
         delivery_service.run_due(db, tenant_id=tenant_id)

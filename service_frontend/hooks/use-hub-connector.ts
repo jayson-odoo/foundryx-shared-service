@@ -63,6 +63,41 @@ export function useSyncNow(): { syncing: boolean; sync: () => Promise<SyncState>
   return { syncing: busy, sync: run };
 }
 
+/** The scheduled sync interval (loaded while `enabled`) + save. */
+export function useSyncInterval(enabled: boolean): {
+  minutes: number | null;
+  loadFailed: boolean;
+  retry: () => void;
+  saving: boolean;
+  save: (minutes: number) => Promise<SyncState>;
+} {
+  const [minutes, setMinutes] = useState<number | null>(null);
+  const [loadFailed, setLoadFailed] = useState(false);
+  const [attempt, setAttempt] = useState(0);
+  const retry = useCallback(() => setAttempt((n) => n + 1), []);
+  const { busy, run } = useBusy(hubConnectorService.setSyncInterval);
+  useEffect(() => {
+    if (!enabled) return;
+    let cancelled = false;
+    setLoadFailed(false);
+    hubConnectorService
+      .getSync()
+      .then((s) => {
+        if (!cancelled) setMinutes(s.intervalMinutes);
+      })
+      .catch(() => {
+        if (!cancelled) {
+          setMinutes(null);
+          setLoadFailed(true);
+        }
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [enabled, attempt]);
+  return { minutes, loadFailed, retry, saving: busy, save: run };
+}
+
 export interface UseHubResult {
   hub: Hub | null;
   isLoading: boolean;

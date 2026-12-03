@@ -242,6 +242,13 @@ class Settings(BaseSettings):
     # Environment
     environment: str = "development"
     debug: bool = False
+    # Demo/operator login accounts are created at boot ONLY when this explicit
+    # non-prod flag is set (default off) and never when environment is
+    # "production". Passwords come from the two env vars below; when blank a
+    # random one is generated and printed once to the dev console.
+    seed_demo_users: bool = False
+    seed_demo_password: str = ""
+    seed_platform_admin_password: str = ""
 
     # ── Integration core (plan 09) ──────────────────────────────────────────
     # Core Fernet key for encrypting connection credentials at rest
@@ -476,7 +483,7 @@ class Settings(BaseSettings):
     # verified the app for the Google Ads scope (plan 68 risk 1); ON without a
     # client id = simulated sign-in for dev / test copies.
     lead_capture_google_signin: bool = False
-    # Planner 3D GPU worker (pull API). SS keeps ONLY the sha256 hex of the
+    # Planner 3D Mac pull worker (render / convert jobs). SS keeps ONLY the sha256 hex of the
     # worker token; unset = every worker call is 401. A job whose worker stops
     # heart-beating for this many minutes is handed out again.
     planner3d_worker_token_sha256: str = ""
@@ -484,6 +491,12 @@ class Settings(BaseSettings):
     # S1 gateway (contract 4): jobs of one tenant that may wait as `queued`; one
     # more submit answers 429 queue_full.
     planner3d_max_queued_jobs: int = 20
+    # Claude engine inside Shared Service (SS-PLANNER3D-CLAUDE-WORKER): the
+    # `planner3d` Celery worker runs the loop and posts each model-written script
+    # to the separate, secret-free, no-internet planner3d_runner container. Off =
+    # the beat tick claims nothing (queued Claude jobs wait).
+    planner3d_claude_enabled: bool = True
+    planner3d_runner_url: str = "http://planner3d_runner:8012"
     # Fernet key for encrypting channel credentials at rest. A throwaway dev
     # key is generated per-process if unset (NEVER rely on that in prod - set
     # OMNICHANNEL_FERNET_KEY so encrypted credentials survive a restart).

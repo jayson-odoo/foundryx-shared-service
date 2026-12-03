@@ -1,0 +1,214 @@
+"""Planner 3D tenant settings (SS-PLANNER3D-CLAUDE-WORKER): the model engine (Claude only
+since SS-PLANNER3D-REMOVE-GPU-ENGINE), the Anthropic connection the Claude engine uses,
+and the per-job / monthly spend caps.
+
+No row = the defaults. The Anthropic key is never read or returned here except by
+``anthropic_key`` (the Claude worker, at run time): it stays Fernet-encrypted in the core
+``connections`` row the setting points at, resolved WITH the tenant id.
+"""
+
+from __future__ import annotations
+
+import logging
+from dataclasses import dataclass
+from datetime import datetime, timezone
+from typing import List, Optional, Tuple
+
+from cryptography.fernet import InvalidToken
+from sqlalchemy import func
+from sqlalchemy.orm import Session
+
+from app.models.connection import Connection
+from app.repositories.connection_repository import ConnectionRepository
+from app.secrets import decrypt_secret
+
+from .. import schemas
+from ..models import (
+    DEFAULT_JOB_CAP_USD,
+    DEFAULT_MONTHLY_CAP_USD,
+    ENGINE_CLAUDE,
+    KIND_MODEL,
+    LEGACY_ENGINE_GPU,
+    P3Job,
+    P3Settings,
+    STATUS_QUEUED,
+)
+from ..repositories import job_repository as job_repo
+from .errors import P3Error
+
+logger = logging.getLogger(__name__)
+
+ANTHROPIC_PROVIDER = "anthropic"
+MAX_CAP_USD = 10000.0
+
+
+@dataclass(frozen=True)
+class Effective:
+    model_engine: str
+    anthropic_connection_id: Optional[str]
+    job_cap_usd: float
+    monthly_cap_usd: float
+
+
+def _settings_row(db: Session, tenant_id: str, lock: bool = False) -> Optional[P3Settings]:
+    if not lock:
+        return db.get(P3Settings, tenant_id)
+    # FOR UPDATE: a submit and a settings save on the same tenant serialize, so a job
+    # never commits stamped with an engine a concurrent save is moving away from
+    return (
+        db.query(P3Settings).filter(P3Settings.tenant_id == tenant_id)
+        .with_for_update().populate_existing().first()
+    )
+
+
+def effective(db: Session, tenant_id: str, lock: bool = False) -> Effective:
+    row = _settings_row(db, tenant_id, lock)
+    if row is None:
+        return Effective(ENGINE_CLAUDE, None, DEFAULT_JOB_CAP_USD, DEFAULT_MONTHLY_CAP_USD)
+    # Claude is the only model engine: a row not yet moved by migration 0006 reads as Claude
+    return Effective(ENGINE_CLAUDE, row.anthropic_connection_id, float(row.job_cap_usd), float(row.monthly_cap_usd))
+
+
+def engine_for(kind: str) -> str:
+    """The engine a NEW job of ``kind`` gets: Claude for a model job (the only model
+    engine); render / convert jobs run on the Mac pull worker and keep its label."""
+    return ENGINE_CLAUDE if kind == KIND_MODEL else LEGACY_ENGINE_GPU
+
+
+def month_start(now: Optional[datetime] = None) -> datetime:
+    now = now or datetime.now(timezone.utc)
+    return now.replace(day=1, hour=0, minute=0, second=0, microsecond=0)
+
+
+def monthly_spent(db: Session, tenant_id: str, now: Optional[datetime] = None, exclude_job_id: Optional[str] = None) -> float:
+    """US$ of this calendar month (UTC) on Claude jobs, counted by the month the job started
+    running (a job queued on the 31st and run on the 1st spends in the new month)."""
+    q = db.query(func.coalesce(func.sum(P3Job.cost_usd), 0.0)).filter(
+        P3Job.tenant_id == tenant_id,
+        P3Job.engine == ENGINE_CLAUDE,
+        func.coalesce(P3Job.started_at, P3Job.created_at) >= month_start(now),
+    )
+    if exclude_job_id:
+        q = q.filter(P3Job.id != exclude_job_id)
+    return float(q.scalar() or 0.0)
+
+
+def anthropic_connections(db: Session, tenant_id: str) -> List[Connection]:
+    rows = ConnectionRepository(db).list_for_tenant(tenant_id)
+    return [c for c in rows if c.provider == ANTHROPIC_PROVIDER and c.is_active]
+
+
+def _connection(db: Session, tenant_id: str, connection_id: Optional[str]) -> Optional[Connection]:
+    if not connection_id:
+        return None
+    row = ConnectionRepository(db).get(connection_id, tenant_id)  # tenant-scoped (target_id rule)
+    if row is None or row.provider != ANTHROPIC_PROVIDER or not row.is_active:
+        return None
+    return row
+
+
+def anthropic_key(db: Session, tenant_id: str) -> Optional[str]:
+    """The decrypted key of the tenant's chosen connection, or None (no setting, the row
+    is gone / inactive / another provider, no key, or undecryptable)."""
+    row = _connection(db, tenant_id, effective(db, tenant_id).anthropic_connection_id)
+    if row is None or not row.credentials_json:
+        return None
+    try:
+        creds = decrypt_secret(row.credentials_json)
+    except InvalidToken:
+        return None
+    key = str((creds or {}).get("apiKey") or "").strip()
+    return key or None
+
+
+def present(db: Session, tenant_id: str) -> schemas.SettingsOut:
+    eff = effective(db, tenant_id)
+    conn = _connection(db, tenant_id, eff.anthropic_connection_id)
+    return schemas.SettingsOut(
+        modelEngine=eff.model_engine,
+        anthropicConnectionId=conn.id if conn else None,
+        anthropicConnectionName=conn.name if conn else None,
+        jobCapUsd=round(eff.job_cap_usd, 2),
+        monthlyCapUsd=round(eff.monthly_cap_usd, 2),
+        spentThisMonthUsd=round(monthly_spent(db, tenant_id), 2),
+        connections=[schemas.ConnectionOption(id=c.id, name=c.name) for c in anthropic_connections(db, tenant_id)],
+    )
+
+
+def update(db: Session, tenant_id: str, user_id: Optional[str], body: schemas.SettingsUpdate) -> schemas.SettingsOut:
+    for field, value in (("jobCapUsd", body.jobCapUsd), ("monthlyCapUsd", body.monthlyCapUsd)):
+        if not (0 < value <= MAX_CAP_USD):
+            raise P3Error(422, field, f"Enter an amount between 0.01 and {MAX_CAP_USD:,.0f}.")
+    conn_id = body.anthropicConnectionId or None
+    if conn_id and _connection(db, tenant_id, conn_id) is None:
+        raise P3Error(422, "anthropicConnectionId", "Choose one of your Anthropic connections.")
+    row = _settings_row(db, tenant_id, lock=True)
+    if row is None:
+        row = P3Settings(tenant_id=tenant_id)
+        db.add(row)
+    row.model_engine = body.modelEngine
+    row.anthropic_connection_id = conn_id
+    row.job_cap_usd = round(float(body.jobCapUsd), 2)
+    row.monthly_cap_usd = round(float(body.monthlyCapUsd), 2)
+    row.updated_by = user_id
+    # a queued model job follows the saved engine (same transaction). With Claude the only
+    # engine this also repairs any job still stamped with the dropped GPU engine.
+    engine = row.model_engine
+    moved = job_repo.restamp_queued_models(db, tenant_id, engine)
+    db.commit()
+    _log_moved(f"settings saved by user {user_id}", tenant_id, engine, moved)
+    return present(db, tenant_id)
+
+
+LOG_IDS = 20
+
+
+def _log_moved(reason: str, tenant_id: str, engine: str, moved: List[str]) -> None:
+    """The audit line for queued jobs moved onto another engine (the module's history is
+    its log). Ids are capped so a big backlog stays one short line."""
+    if not moved:
+        return
+    more = f" (+{len(moved) - LOG_IDS} more)" if len(moved) > LOG_IDS else ""
+    logger.info(
+        "planner3d %s: tenant %s model engine %s; %d queued job(s) moved: %s%s",
+        reason, tenant_id, engine, len(moved), ",".join(moved[:LOG_IDS]), more,
+    )
+
+
+def restamp_tenants(db: Session, tenant_ids, reason: str) -> int:
+    """Queued model jobs of these tenants follow each tenant's current Model engine
+    setting (no row = the Claude default), exactly as a settings save does. Idempotent.
+    Does not commit. Returns the jobs moved."""
+    moved = 0
+    for tenant_id in sorted(set(tenant_ids)):
+        engine = effective(db, tenant_id).model_engine
+        ids = job_repo.restamp_queued_models(db, tenant_id, engine)
+        _log_moved(reason, tenant_id, engine, ids)
+        moved += len(ids)
+    return moved
+
+
+def restamp_all_queued(db: Session) -> int:
+    """One-off repair (migration 0005) for jobs stranded before this fix: every tenant
+    with a queued model job. Does not commit."""
+    tenants = [t for (t,) in db.query(P3Job.tenant_id).filter(P3Job.status == STATUS_QUEUED, P3Job.kind == KIND_MODEL).distinct().all()]
+    return restamp_tenants(db, tenants, "repair")
+
+
+def retire_gpu_engine(db: Session) -> Tuple[int, int]:
+    """One-off data step (migration 0006, SS-PLANNER3D-REMOVE-GPU-ENGINE): every settings
+    row on the dropped GPU engine moves to Claude, then every queued model job not stamped
+    Claude follows it (NULL / gpu stamps included). Running and finished jobs keep their
+    label (history); render / convert jobs are never touched. Idempotent. Does not commit.
+    Returns (settings rows moved, jobs moved)."""
+    from sqlalchemy import update
+
+    res = db.execute(
+        update(P3Settings).where(P3Settings.model_engine != ENGINE_CLAUDE)
+        .values(model_engine=ENGINE_CLAUDE).execution_options(synchronize_session=False)
+    )
+    db.flush()
+    moved_settings = int(res.rowcount or 0)
+    if moved_settings:
+        logger.info("planner3d gpu engine retired: %d settings row(s) moved to claude", moved_settings)
+    return moved_settings, restamp_all_queued(db)

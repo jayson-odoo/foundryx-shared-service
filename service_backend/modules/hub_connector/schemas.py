@@ -4,7 +4,7 @@ from __future__ import annotations
 from datetime import datetime
 from typing import Any, Dict, List, Optional
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, StrictInt
 
 from app.schemas.base import ApiModel
 
@@ -142,10 +142,18 @@ class KeyCreate(BaseModel):
 # ── hub read API ────────────────────────────────────────────────────────────
 
 class HubProductPage(BaseModel):
+    """Served with ``response_model_exclude_unset``: the four ``updated_since``
+    fields are only SET (and so only on the wire) when the caller sent
+    ``updated_since`` - without it the body is byte-identical to v1."""
+
     data: List[Dict[str, Any]]
     total: int
     limit: int
     offset: int
+    removed: Optional[List[str]] = None
+    as_of: Optional[str] = None
+    full_resync_required: Optional[bool] = None
+    next_updated_since: Optional[str] = None
 
 
 class SyncStateOut(ApiModel):
@@ -155,6 +163,14 @@ class SyncStateOut(ApiModel):
     lastError: Optional[str] = None
     products: int = 0
     queued: int = 0
+    lastFullAt: Optional[datetime] = None
+    running: bool = False
+    intervalMinutes: int = 10
+
+
+class SyncSettingsIn(BaseModel):
+    # Strict: true / "5" / 5.0 are refused (422), never coerced.
+    intervalMinutes: StrictInt
 
 
 class HistoryItem(ApiModel):

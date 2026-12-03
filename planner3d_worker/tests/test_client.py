@@ -71,7 +71,7 @@ def test_ac_s3_20_happy_model_job(tmp_path):
     ss = FakeSS("model")
     assert _worker(ss, tmp_path).run_once() == JOB
     claim = json.loads(ss.calls[0].content)
-    assert claim == {"kinds": ["model", "render", "convert"]}
+    assert claim == {"kinds": ["model", "render", "convert"], "engine": "gpu"}
     outs = ss.outputs()
     cands = [n for n in outs if n.endswith(".glb")]
     assert sorted(cands) == ["candidate-1.glb", "candidate-2.glb", "candidate-3.glb"]
@@ -158,3 +158,16 @@ def test_ac_s3_20_heartbeat_cancelled_stops_without_finish(tmp_path):
     _worker(ss, tmp_path).run_once()
     assert any(r.url.path.endswith("/heartbeat") for r in ss.calls)
     assert ss.finish() == []
+
+
+def test_the_claude_engine_claims_only_claude_model_jobs(tmp_path):
+    from planner3d_worker.engines import build_engine
+
+    ss = FakeSS("model")
+    engine = build_engine("claude")
+    assert engine.model_engine == "claude"
+    assert build_engine("stub").model_engine == "gpu"
+    worker = _worker(ss, tmp_path, engine=FakeEngine())
+    worker.engine.model_engine = "claude"
+    worker.run_once()
+    assert json.loads(ss.calls[0].content)["engine"] == "claude"

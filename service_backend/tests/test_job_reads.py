@@ -329,7 +329,7 @@ def test_ac_45_07_export_poller_reads_its_job_by_the_exports_key(client, session
     body = res.json()
     assert body["id"] == job_id and body["type"] == "omnichannel.contacts_export"
     assert set(body) == {
-        "id", "tenantId", "type", "status", "actorUserId", "payload", "result", "logs",
+        "id", "tenantId", "type", "typeLabel", "status", "actorUserId", "payload", "result", "logs",
         "progressTotal", "progressDone", "progressFailed", "error",
         "createdAt", "startedAt", "finishedAt",
     }

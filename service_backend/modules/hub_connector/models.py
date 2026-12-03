@@ -145,6 +145,16 @@ class HcSyncState(HubConnectorBase):
     last_error = Column(String(500), nullable=True)
     products = Column(Integer, nullable=False, default=0)
     queued = Column(Integer, nullable=False, default=0)
+    # Incremental pull (lane HUB-SYNC-INCREMENTAL): the CRM's own max
+    # ``updated_at`` seen, minus an overlap; NULL = next run is a full pull.
+    watermark = Column(UTCDateTime(), nullable=True)
+    last_full_at = Column(UTCDateTime(), nullable=True)
+    # sha256 of address + company + key: a changed feed forces a full pull.
+    feed_fingerprint = Column(String(64), nullable=True)
+    # Run claim taken BEFORE the pull (Sync now + beat never overlap).
+    running_since = Column(UTCDateTime(), nullable=True)
+    # Owner 30 Nov: "just make it configurable"; NULL = the 10 minute default.
+    interval_minutes = Column(Integer, nullable=True)
 
 
 class HcSentView(HubConnectorBase):
@@ -161,6 +171,48 @@ class HcSentView(HubConnectorBase):
     item_code = Column(String(64), nullable=False)
     view_hash = Column(String(64), nullable=False)
     updated_at = _updated()
+
+
+class HcViewState(HubConnectorBase):
+    """When this hub customer's view of an item last changed (the pull API's
+    ``updated_since``). Kept apart from ``hc_sent_views`` on purpose: that is
+    DELIVERY state and exists only for hubs with a receiver URL; this is what
+    the customer could see, for every hub. Same detector though: the hash is
+    ``availability.view_hash(view_for(...))``. A hidden row (``removed``) is a
+    tombstone, kept while the customer stays on the hub.
+
+    ``changed_at`` is stamped explicitly and is unique per customer (strictly
+    increasing), so ``(changed_at, item_code)`` is a stable keyset."""
+
+    __tablename__ = "hc_view_states"
+    __table_args__ = (
+        UniqueConstraint("hub_customer_id", "item_code", name="uq_hc_view_states_customer_item"),
+        Index("ix_hc_view_states_stream", "hub_customer_id", "changed_at", "item_code"),
+    )
+
+    id = Column(String, primary_key=True, default=_uuid)
+    tenant_id = Column(String, nullable=False, index=True)
+    hub_customer_id = Column(String, ForeignKey("hc_hub_customers.id", ondelete="CASCADE"), nullable=False)
+    item_code = Column(String(64), nullable=False)
+    view_hash = Column(String(64), nullable=False)
+    removed = Column(Boolean, nullable=False, default=False, server_default="false")
+    changed_at = Column(UTCDateTime(), nullable=False)
+
+
+class HcPullState(HubConnectorBase):
+    """Per hub customer bookkeeping for the pull API: ``marker`` = fingerprint
+    of every input of the view (skip the diff when nothing moved); ``clock`` =
+    the last instant handed out (stamp or ``as_of``), so stamps never go back;
+    ``horizon`` = tracking start: the earliest cursor that still sees every
+    removal."""
+
+    __tablename__ = "hc_pull_states"
+
+    hub_customer_id = Column(String, ForeignKey("hc_hub_customers.id", ondelete="CASCADE"), primary_key=True)
+    tenant_id = Column(String, nullable=False, index=True)
+    marker = Column(String(64), nullable=True)
+    clock = Column(UTCDateTime(), nullable=False)
+    horizon = Column(UTCDateTime(), nullable=False)
 
 
 class HcApiKey(HubConnectorBase):

@@ -298,7 +298,8 @@ class ProjectRegistrationService(WriteFrame):
                 raise self._refuse(row, code, message)
             raise _Stop(WriteActionResult(None, OUTCOME_REFUSED, code, message))
         try:
-            guard.assert_test_company(self.db, company.tenant_id, company.id, book=self._company_book(company))
+            if not self.simulating(company):  # SS-AUTOCOUNT-SIMULATE: a simulated book is never a live book
+                guard.assert_test_company(self.db, company.tenant_id, company.id, book=self._company_book(company))
         except WriteConnectionError as exc:
             if row is not None:
                 raise self._refuse(row, exc.code) from None

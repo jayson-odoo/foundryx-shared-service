@@ -33,6 +33,7 @@ from ..write_back.call_log import (
     person_of,
     request_id_of,
 )
+from ..write_back import simulate
 from ..write_back.deps import get_operation_service, get_primitive_service
 from ..write_back.operations import MAX_BATCH_LINKS, OperationResult, OperationService
 from ..write_back.primitives import PrimitiveService
@@ -269,6 +270,7 @@ def _frame(
     ``Idempotency-Key``; plan 61 section 4.8)."""
     ctx = _CallContext()
     company_code: Optional[str] = None
+    simulated = False
     try:
         key_row = resolve_pull_key(request, db)
         ctx.key_row = key_row
@@ -287,16 +289,22 @@ def _frame(
             raise _bad("INVALID_REQUEST", "companyCode is required.")
         company = PullGatewayService(db).resolve_company(key_row, company_code)
         ctx.company_id = company.id
+        # SS-AUTOCOUNT-SIMULATE: the company's mode, resolved ONCE and pinned on every service of this request
+        simulated = simulate.is_simulated(db, company)
+        simulate.pin(services, company.id, simulated)
         status, answer = run(raw, key_row, company, idem)
         _finalize(db, ctx, action, status)
+        if simulated:
+            return _json_response(status, simulate.mark(answer), {simulate.MARKER_HEADER: "true"})
         return _json_response(status, answer)
     except PullGatewayError as exc:
         _merge_error_context(ctx, exc)
         exc.with_context(company_code=company_code)
         _finalize_quietly(db, ctx, action, exc.status_code)
-        return exc.to_response()
+        return simulate.mark_response(exc.to_response()) if simulated else exc.to_response()
     except Exception:  # noqa: BLE001 - the last-resort net, as for every gateway route
-        return _internal_error_response(db, ctx, action, company_code=company_code)
+        failed = _internal_error_response(db, ctx, action, company_code=company_code)
+        return simulate.mark_response(failed) if simulated else failed
 
 
 # ── primitives ───────────────────────────────────────────────────────────────

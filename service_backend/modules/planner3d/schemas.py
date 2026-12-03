@@ -1,5 +1,7 @@
 """Planner 3D wire shapes (camelCase, ISO-Z). Contract of record: the Phase 1
-contract block of documentation/plans/planner3d-s3-gpu-worker.md."""
+contract block of documentation/plans/planner3d-s3-gpu-worker.md (the GPU / TripoSR model
+engine in it is dropped: SS-PLANNER3D-REMOVE-GPU-ENGINE; documentation/planner3d/module-contract.md
+is current)."""
 from __future__ import annotations
 
 from datetime import datetime
@@ -34,6 +36,7 @@ class JobOut(ApiModel):
     error: Optional[JobErrorOut] = None
     gpuSeconds: Optional[float] = None
     peakRssMb: Optional[int] = None
+    costUsd: Optional[float] = None
     attempts: int = 0
     approvedCandidate: Optional[str] = None
     sourceJobId: Optional[str] = None
@@ -55,6 +58,8 @@ class ApproveRequest(BaseModel):
 # ── worker wire ─────────────────────────────────────────────────────────────
 
 class ClaimRequest(BaseModel):
+    # A pull worker only ever gets render / convert jobs: "model" is accepted (older
+    # workers send it) and ignored, and so is an "engine" field they may send.
     kinds: List[Literal["model", "render", "convert"]] = Field(min_length=1)
 
 
@@ -143,7 +148,6 @@ class GatewayInput(BaseModel):
 
 
 class GatewayUsage(BaseModel):
-    gpuSeconds: Optional[int] = None
     paidCost: Optional[Dict[str, str]] = None
 
 
@@ -207,3 +211,39 @@ class ReceiverCreated(ReceiverItem):
 
 class ReceiverList(BaseModel):
     data: List[ReceiverItem]
+
+
+# ── settings (SS-PLANNER3D-CLAUDE-WORKER) ────────────────────────────────────
+
+class ConnectionOption(BaseModel):
+    id: str
+    name: str
+
+
+class SettingsOut(BaseModel):
+    modelEngine: Literal["claude"]
+    anthropicConnectionId: Optional[str] = None
+    anthropicConnectionName: Optional[str] = None
+    jobCapUsd: float
+    monthlyCapUsd: float
+    spentThisMonthUsd: float
+    connections: List[ConnectionOption] = []
+
+
+class SettingsUpdate(BaseModel):
+    modelEngine: Literal["claude"]
+    anthropicConnectionId: Optional[str] = Field(default=None, max_length=64)
+    jobCapUsd: float
+    monthlyCapUsd: float
+
+
+class ScheduledTask(ApiModel):
+    key: str
+    name: str
+    schedule: str
+    lastRunAt: Optional[datetime] = None
+    lastError: Optional[str] = None
+
+
+class ScheduledTaskList(BaseModel):
+    data: List[ScheduledTask]
