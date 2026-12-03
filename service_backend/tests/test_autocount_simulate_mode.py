@@ -362,9 +362,24 @@ def test_unavailable_book_is_a_transport_error_not_a_500(db, h, monkeypatch):
         book.handle(httpx.Request("GET", simulate.SIM_BASE_URL + "/location"))
 
 
-def test_split_link_inherits_the_request_mode(db, h):
-    from modules.autocount.write_back.operations import OperationService
+def test_a_link_request_never_re_reads_the_mode(client, gw, db, no_autocount, monkeypatch):
+    """No mixing inside one request: after the gateway resolved the mode, every later read of the setting
+    answers REAL; the link (its split-link inner service included) must still run fully simulated."""
+    so = client.post(f"{PREFIX}/documents/sales-orders", json=create_body("SO"), headers=gw.hdr("m-so")).json()
+    po = client.post(f"{PREFIX}/documents/purchase-orders", json=create_body("PO"), headers=gw.hdr("m-po")).json()
+    calls = []
+    real_is_simulated = simulate.is_simulated
 
-    ops = OperationService(db, **h.factories())
-    simulate.pin((ops,), h.company.id, True)
-    assert ops.prims._sim_pins[h.company.id] is True
+    def flips(db_, company):
+        calls.append(company.id)
+        return real_is_simulated(db_, company) if len(calls) == 1 else False
+
+    monkeypatch.setattr(simulate, "is_simulated", flips)
+    r = client.post(f"{PREFIX}/po-links", headers=gw.hdr("m-link"), json={
+        "companyCode": "SRT", "poDocKey": po["docKey"], "poDtlKey": po["document"]["Details"][0]["DtlKey"],
+        "soDocKey": so["docKey"], "soDtlKey": so["document"]["Details"][0]["DtlKey"], "qty": 1,  # part of the row: the split link
+    })
+    assert r.status_code == 200, r.text
+    assert r.json()[simulate.MARKER_FIELD] is True and r.json()["outcome"] == "done"
+    gw.h.no_http()
+    assert no_autocount == []
