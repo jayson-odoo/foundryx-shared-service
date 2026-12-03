@@ -26,7 +26,7 @@ from tests.dashboards_helpers import (
 )
 
 NEW = ("pivot", "pie", "stacked_bar")
-PIVOT_REASON = "A pivot needs one grouping down, one date grouping across and one total."
+PIVOT_REASON = "This table needs one grouping down, one date grouping across and one total."  # plain words: the screen calls a pivot a table (plan s7)
 PIE_REASON = "A pie needs one grouping and one total."
 STACKED_REASON = "A stacked bar needs two groupings and one total."
 OWNER_ASK = "I want to see a table of salesman sales then the columns are months"
@@ -316,3 +316,12 @@ def test_builder_turn_keeps_a_horizontal_ranking(client, dash):
         res = turn(client, dash.sorento, OWNER, "top 5 customers", catalogue_=s2_catalogue(), draft=empty_draft())
     assert res.status_code == 200, res.text
     assert res.json()["draft"]["tiles"][0]["display"] == {"horizontal": True}
+
+
+def test_no_reason_says_pivot_or_an_internal_show_word():
+    """Plan s7: no 'pivot', 'spec' or 'tile' on screen; reasons reach the user."""
+    bad = [tile("pivot", [MONTH], [SUM], n=1), tile("pie", [MONTH], [SUM], n=2), tile("stacked_bar", [MONTH], [SUM], n=3),
+           with_display(tile("line", [MONTH], [SUM], n=4), horizontal=True)]
+    for r in reasons(vs(spec_with(*bad))):
+        low = r.lower()
+        assert not any(w in low for w in ("pivot", "spec", "tile", "stacked_bar", "horizontal")), r
