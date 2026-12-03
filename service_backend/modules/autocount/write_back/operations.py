@@ -37,7 +37,7 @@ from sqlalchemy.orm import Session
 from modules.autocount.alerts import _safe_subject, alert_recipients
 from modules.autocount.models import AcCompany, AcSpoPoLink, AcWriteAction, AcWriteOperation
 from modules.autocount.repositories import CompanyRepository
-from modules.autocount.write_back import call_log as cl, capabilities, frame, guard, payloads
+from modules.autocount.write_back import call_log as cl, capabilities, frame, guard, payloads, simulate
 from modules.autocount.write_back.guard import WriteConnectionError
 from modules.autocount.write_back.constants import EDIT_PO_PATH
 from modules.autocount.write_back.frame import (
@@ -2704,6 +2704,7 @@ class OperationService:
             operation_id=row.id,
         )
         legacy.use_trace(self.prims.request_id, (self.prims.acting_user_id, self.prims.acting_user_name))
+        legacy._sim_pins.update(self.prims._sim_pins)  # SS-AUTOCOUNT-SIMULATE: same mode as this request, never re-read
         legacy.so_lock_held = True  # _execute holds the SO row lock around this call
         legacy.location_checked = True  # plan 70: ``_check_locations`` already checked it (one GET)
         qty = Decimal(str(params["qty"]))
@@ -3011,6 +3012,8 @@ class OperationService:
         (a refused book is never named, AC-57-47). Lets a consumer refuse an edit of
         a document keyed to another book (SS-WRITECAP-BOOK)."""
         base_url, _ = self.prims._resolve_write_base_url(company)
+        if base_url == simulate.SIM_BASE_URL:  # SS-AUTOCOUNT-SIMULATE: the simulated book, never a real one
+            return simulate.SIM_BOOK
         return None if base_url is None else guard.assert_write_allowed(base_url)
 
     def capabilities(self, company: AcCompany) -> List[Dict[str, Any]]:

@@ -31,7 +31,10 @@ import logging
 from datetime import date, datetime, timezone
 from typing import Any, Callable, Dict, Optional, Tuple
 
+import json
+
 import httpx
+from sqlalchemy.exc import IntegrityError, SQLAlchemyError
 from sqlalchemy.orm import Session
 
 from app.config import settings
@@ -50,6 +53,8 @@ MODES = (SIMULATE, REAL)
 # The base URL every simulated client / reader carries. ``.invalid`` never resolves and its host is not on the
 # write allowlist, so even a real client handed this URL refuses before sending (defence in depth).
 SIM_BASE_URL = "https://autocount-simulated.invalid/api/simulate"
+# What ``write-capabilities`` names as the book a simulated company writes to.
+SIM_BOOK = "simulate"
 # The marker field every simulated gateway answer carries, and the response header beside it.
 MARKER_FIELD = "simulated"
 MARKER_HEADER = "X-AutoCount-Simulated"
@@ -61,10 +66,10 @@ DEFAULT_DEBTOR_TERM = "C.B.D."
 
 SIMULATE_NOT_ALLOWED_IN_PRODUCTION = "SIMULATE_NOT_ALLOWED_IN_PRODUCTION"
 REAL_WRITE_TEST_BOOK_ONLY = "REAL_WRITE_TEST_BOOK_ONLY"
+WRITES_OPEN = "WRITES_OPEN"
 INVALID_MODE = "INVALID_MODE"
 COMPANY_SIMULATED = "COMPANY_SIMULATED"
 
-_PRODUCTION_NAMES = frozenset({"production", "prod"})
 
 MESSAGES = {
     SIMULATE_NOT_ALLOWED_IN_PRODUCTION: "Simulate mode cannot be turned on in production.",
@@ -73,6 +78,10 @@ MESSAGES = {
         "Point this company at the test book first, or keep simulate mode on."
     ),
     INVALID_MODE: "Mode must be simulate or real.",
+    WRITES_OPEN: (
+        "This company has AutoCount changes that are still being saved or need attention. "
+        "Finish or close them first, then switch the mode."
+    ),
 }
 
 # The plain reason a real write is refused off production (the write guard's WRITE_NOT_ALLOWED).
@@ -92,9 +101,9 @@ class WriteModeError(Exception):
 
 
 def is_production() -> bool:
-    """The environment flag, read per call. Lenient on purpose (``prod`` counts): the stricter reading only
-    ever makes simulate harder to turn on in production."""
-    return str(settings.environment or "").strip().casefold() in _PRODUCTION_NAMES
+    """The environment flag, read per call: the write guard's own definition (``guard.is_production``), so the
+    default mode, the simulate refusal and the writable books can never disagree."""
+    return guard.is_production()
 
 
 def default_mode() -> str:
@@ -119,12 +128,33 @@ class WriteModeRepository:
         return query.one_or_none()
 
     def get_or_add(self, tenant_id: str, company_id: str, *, lock: bool = False) -> AcWriteMode:
+        """The company's row, created when absent. Two first calls racing: the loser's insert hits the UNIQUE,
+        is rolled back to its savepoint, and it reads (and locks) the winner's row."""
         row = self.get(tenant_id, company_id, lock=lock)
-        if row is None:
-            row = AcWriteMode(tenant_id=tenant_id, company_id=company_id, mode=None)
-            self.db.add(row)
-            self.db.flush()
-        return row
+        if row is not None:
+            return row
+        try:
+            with self.db.begin_nested():
+                self.db.add(AcWriteMode(tenant_id=tenant_id, company_id=company_id, mode=None))
+        except IntegrityError:
+            pass
+        return self.get(tenant_id, company_id, lock=lock)  # type: ignore[return-value]
+
+    def has_open_writes(self, tenant_id: str, company_id: str) -> bool:
+        """An operation not finished (in progress / unknown outcome / needs attention) or an action in flight:
+        switching the mode under it would resume or verify it against the other book."""
+        from modules.autocount.models import AcWriteAction, AcWriteOperation
+
+        open_op = self.db.query(AcWriteOperation.id).filter(
+            AcWriteOperation.tenant_id == tenant_id, AcWriteOperation.company_id == company_id,
+            AcWriteOperation.status.in_(("in_progress", "pending_verification", "needs_attention")),
+        ).first()
+        if open_op is not None:
+            return True
+        return self.db.query(AcWriteAction.id).filter(
+            AcWriteAction.tenant_id == tenant_id, AcWriteAction.company_id == company_id,
+            AcWriteAction.outcome == "in_flight",
+        ).first() is not None
 
 
 def stored_mode(db: Session, company: AcCompany) -> Optional[str]:
@@ -165,7 +195,10 @@ def set_mode(db: Session, company: AcCompany, mode: str, *, actor_id: Optional[s
         raise WriteModeError(SIMULATE_NOT_ALLOWED_IN_PRODUCTION)
     if mode == REAL and not is_production() and _company_book(db, company) not in guard.TEST_BOOKS:
         raise WriteModeError(REAL_WRITE_TEST_BOOK_ONLY)
-    row = WriteModeRepository(db).get_or_add(company.tenant_id, company.id)
+    repo = WriteModeRepository(db)
+    if effective_mode(db, company) != mode and repo.has_open_writes(company.tenant_id, company.id):
+        raise WriteModeError(WRITES_OPEN)  # no operation is ever finished against the other book
+    row = repo.get_or_add(company.tenant_id, company.id)
     row.mode = mode
     row.updated_at = datetime.now(timezone.utc)
     row.updated_by = actor_id
@@ -207,14 +240,20 @@ class SimulatedBook:
         self.transport = httpx.MockTransport(self.handle)
 
     def handle(self, request: httpx.Request) -> httpx.Response:
-        with Session(bind=self._bind) as session:
-            row = WriteModeRepository(session).get_or_add(self.tenant_id, self.company_id, lock=True)
-            vendor = FakeAutoCountVendor.from_state(row.state_json, learn_locations=True, today=date.today())
-            request.read()
-            response = vendor.transport.handle_request(request)
-            if request.method.upper() != "GET":
-                row.state_json = vendor.to_state()
-            session.commit()
+        try:
+            with Session(bind=self._bind) as session:
+                row = WriteModeRepository(session).get_or_add(self.tenant_id, self.company_id, lock=True)
+                vendor = FakeAutoCountVendor.from_state(row.state_json, learn_locations=True, today=date.today())
+                before = vendor.to_state()
+                request.read()
+                response = vendor.transport.handle_request(request)
+                after = vendor.to_state()
+                if after != before:  # a write, or a GET that taught the book something
+                    row.state_json = after
+                session.commit()
+        except SQLAlchemyError:  # the book could not be read or saved: nothing applied, an unclear transport
+            logger.warning("%s autocount book unavailable company=%s", LOG_TAG, self.company_id)
+            raise httpx.ConnectError("simulated book unavailable", request=request) from None
         logger.info("%s autocount %s %s company=%s status=%s", LOG_TAG, request.method,
                     request.url.path, self.company_id, response.status_code)
         return response
@@ -283,7 +322,17 @@ def pin(services: Any, company_id: str, simulated: bool) -> None:
 
 
 def mark_response(response: Any) -> Any:
-    """A refusal answered before the service ran (already a response): the simulate header only."""
+    """A gateway answer that is already a response (a refusal or the last-resort error): the marker field added
+    to its JSON object body, and the header."""
+    from fastapi.responses import JSONResponse
+
+    try:
+        body = json.loads(bytes(response.body))
+    except (AttributeError, TypeError, ValueError):
+        body = None
+    if isinstance(body, dict):
+        headers = {k: v for k, v in response.headers.items() if k.lower() not in ("content-length", "content-type")}
+        response = JSONResponse(status_code=response.status_code, content=mark(body), headers=headers)
     try:
         response.headers[MARKER_HEADER] = "true"
     except (AttributeError, TypeError):

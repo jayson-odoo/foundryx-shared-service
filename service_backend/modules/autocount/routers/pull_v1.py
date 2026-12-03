@@ -650,7 +650,8 @@ def _write_route(
         _finalize_quietly(db, ctx, action, exc.status_code)
         return simulate.mark_response(exc.to_response()) if simulated else exc.to_response()
     except Exception:  # noqa: BLE001 - the last-resort net, as for every route
-        return _internal_error_response(db, ctx, action, company_code=company_code_hint)
+        failed = _internal_error_response(db, ctx, action, company_code=company_code_hint)
+        return simulate.mark_response(failed) if simulated else failed
 
 
 @router.post("/po-links")

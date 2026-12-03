@@ -50,7 +50,7 @@ def no_autocount(monkeypatch):
     line-notes SQL source. Any use fails the test."""
     from modules.autocount import http_client
     from modules.autocount.http_source import server_gate
-    from modules.autocount.write_back import frame as frame_mod
+    from modules.autocount.write_back import client as client_mod, frame as frame_mod, reader as reader_mod
 
     hits_ref: list = []
 
@@ -62,14 +62,16 @@ def no_autocount(monkeypatch):
 
     real = (server_gate.send_as_person, http_client.shared_autocount_client)
     monkeypatch.setattr(server_gate, "send_as_person", boom("server_gate.send_as_person"))
-    monkeypatch.setattr(http_client, "shared_autocount_client", boom("shared_autocount_client"))
+    for mod in (http_client, client_mod, reader_mod):  # the name is imported directly into client / reader
+        monkeypatch.setattr(mod, "shared_autocount_client", boom("shared_autocount_client"))
     monkeypatch.setattr(frame_mod.WriteFrame, "_line_notes_source", boom("line_notes_source"))
 
     class Spy(list):
         def release(self) -> None:
             """Real roads back (the line-notes source stays off: no SQL database in the rig)."""
             monkeypatch.setattr(server_gate, "send_as_person", real[0])
-            monkeypatch.setattr(http_client, "shared_autocount_client", real[1])
+            for mod in (http_client, client_mod, reader_mod):
+                monkeypatch.setattr(mod, "shared_autocount_client", real[1])
             monkeypatch.setattr(frame_mod.WriteFrame, "_line_notes_source", lambda self, company: None)
 
     spy = Spy()
@@ -176,12 +178,20 @@ def test_production_refuses_to_turn_simulate_on(db, gw, monkeypatch):
     assert _mode_row(db, gw.h.company) is None
 
 
-@pytest.mark.parametrize("env", ["production", "PROD", " Production "])
-def test_production_never_simulates_even_with_a_stored_simulate_row(db, gw, monkeypatch, env):
+def test_production_never_simulates_even_with_a_stored_simulate_row(db, gw, monkeypatch):
     simulate.set_mode(db, gw.h.company, simulate.SIMULATE)  # e.g. a database copied from dev
-    monkeypatch.setattr(settings, "environment", env)
+    monkeypatch.setattr(settings, "environment", "production")
     assert simulate.default_mode() == simulate.REAL
     assert simulate.effective_mode(db, gw.h.company) == simulate.REAL
+
+
+@pytest.mark.parametrize("env", ["prod", "Production", "staging", "development"])
+def test_one_production_check_for_the_guard_and_simulate(monkeypatch, env):
+    """Anything but exactly ``production`` is not production for BOTH the write guard and simulate mode."""
+    monkeypatch.setattr(settings, "environment", env)
+    monkeypatch.setattr(settings, "autocount_write_allowed_books", "db1,db3")
+    assert simulate.is_production() is guard.is_production() is False
+    assert simulate.default_mode() == simulate.SIMULATE and guard.writable_books() == frozenset({"db3"})
 
 
 def test_production_route_refuses_simulate(client, gw, db, monkeypatch, auth_headers):
@@ -291,3 +301,70 @@ def test_vendor_state_round_trips():
     again = FakeAutoCountVendor.from_state(copy.deepcopy(v.to_state()))
     assert again.to_state() == v.to_state()
     assert FakeAutoCountVendor.from_state({"v": 999}).to_state() == FakeAutoCountVendor().to_state()
+
+
+# ── review round 1 ──────────────────────────────────────────────────────────
+
+def test_write_capabilities_names_the_simulated_book(client, gw, db, no_autocount):
+    r = client.get(f"{PREFIX}/write-capabilities?companyCode=SRT", headers=gw.hdr(None))
+    assert r.status_code == 200, r.text
+    body = r.json()
+    assert body[simulate.MARKER_FIELD] is True
+    assert simulate.SIM_BOOK in r.text and "db3" not in r.text
+
+
+def test_read_back_works_for_a_company_with_a_live_sql_source(client, gw, db, no_autocount, monkeypatch):
+    """A crew copy of a real company has an SQL source (a live book for the test-company check): simulated, its
+    create AND its read-back both run."""
+    from modules.autocount.write_back import guard as guard_mod
+
+    def live(*_a, **_kw):
+        raise guard_mod.WriteConnectionError("WRITE_COMPANY_NOT_TEST")
+
+    monkeypatch.setattr(guard_mod, "assert_test_company", live)
+    made = client.post(f"{PREFIX}/documents/sales-orders", json=create_body("SO"), headers=gw.hdr("sql-1"))
+    assert made.status_code == 200, made.text
+    got = client.get(f"{PREFIX}/documents/so/{made.json()['docKey']}?companyCode=SRT", headers=gw.hdr(None))
+    assert got.status_code == 200 and got.json()["outcome"] == "done", got.text
+
+
+def test_mode_switch_refused_while_a_write_is_open(db, h):
+    from datetime import datetime, timezone
+
+    from modules.autocount.models import AcWriteAction
+
+    db.add(AcWriteAction(tenant_id=DEFAULT_TENANT_ID, company_id=h.company.id, action="edit_doc", doc_type="SO",
+                         doc_key=1, outcome="in_flight", created_at=datetime.now(timezone.utc)))
+    db.commit()
+    with pytest.raises(simulate.WriteModeError) as exc:
+        simulate.set_mode(db, h.company, simulate.REAL)
+    assert exc.value.code == simulate.WRITES_OPEN
+    simulate.set_mode(db, h.company, simulate.SIMULATE)  # no change of mode: allowed
+
+
+def test_refusal_before_the_service_carries_the_marker_field(client, gw, db, no_autocount):
+    r = client.post(f"{PREFIX}/documents/sales-orders/abc/cancel", json={"companyCode": "SRT"}, headers=gw.hdr("bad-1"))
+    assert 400 <= r.status_code < 500
+    assert r.json()[simulate.MARKER_FIELD] is True and r.headers[simulate.MARKER_HEADER] == "true"
+
+
+def test_unavailable_book_is_a_transport_error_not_a_500(db, h, monkeypatch):
+    import httpx
+    from sqlalchemy.exc import OperationalError
+
+    book = simulate.SimulatedBook(db.get_bind(), DEFAULT_TENANT_ID, h.company.id)
+
+    def broken(*_a, **_kw):
+        raise OperationalError("SELECT", {}, Exception("lock timeout"))
+
+    monkeypatch.setattr(simulate.WriteModeRepository, "get_or_add", broken)
+    with pytest.raises(httpx.ConnectError):
+        book.handle(httpx.Request("GET", simulate.SIM_BASE_URL + "/location"))
+
+
+def test_split_link_inherits_the_request_mode(db, h):
+    from modules.autocount.write_back.operations import OperationService
+
+    ops = OperationService(db, **h.factories())
+    simulate.pin((ops,), h.company.id, True)
+    assert ops.prims._sim_pins[h.company.id] is True
