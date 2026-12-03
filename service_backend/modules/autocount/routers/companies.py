@@ -9,6 +9,7 @@ from typing import Any, Optional, Union
 from fastapi import APIRouter, Depends, HTTPException, Query, status
 from fastapi.responses import JSONResponse
 from sqlalchemy.orm import Session
+from pydantic import BaseModel
 
 from app.database import get_db
 from app.dependencies import get_actor_user_id, require_permission
@@ -972,3 +973,63 @@ def list_etl_runs(
         total=total,
         page=page,
     )
+
+
+# ── SS-AUTOCOUNT-SIMULATE: the per-company AutoCount write mode (admin setting) ──
+
+class WriteModeUpdate(BaseModel):
+    mode: str
+
+
+def _write_mode_call(fn):
+    from ..write_back import simulate
+
+    try:
+        return fn()
+    except simulate.CompanyNotFoundForMode:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Not found.") from None
+    except simulate.WriteModeError as exc:
+        code = status.HTTP_422_UNPROCESSABLE_ENTITY if exc.code == simulate.INVALID_MODE else status.HTTP_409_CONFLICT
+        raise HTTPException(status_code=code, detail={"code": exc.code, "message": exc.message}) from None
+
+
+@router.get("/{company_id}/write-mode")
+def get_write_mode(
+    company_id: str,
+    current_user: User = Depends(require_permission("autocount.companies.read")),
+    db: Session = Depends(get_db),
+) -> dict:
+    """The company's AutoCount write mode: ``simulate`` (answers from a simulated book, AutoCount never
+    called) or ``real``. No setting = simulate off production, real in production."""
+    from ..write_back.simulate import WriteModeService
+
+    return _write_mode_call(lambda: WriteModeService(db).view(current_user.tenant_id, company_id))
+
+
+@router.put("/{company_id}/write-mode")
+def set_write_mode(
+    company_id: str,
+    body: WriteModeUpdate,
+    current_user: User = Depends(require_permission("autocount.companies.manage")),
+    actor_id: str = Depends(get_actor_user_id),
+    db: Session = Depends(get_db),
+) -> dict:
+    """Admin switch. 409 ``SIMULATE_NOT_ALLOWED_IN_PRODUCTION`` / ``REAL_WRITE_TEST_BOOK_ONLY``; reuses
+    ``autocount.companies.manage`` (no new permission, no grant sweep)."""
+    from ..write_back.simulate import WriteModeService
+
+    return _write_mode_call(
+        lambda: WriteModeService(db).set(current_user.tenant_id, company_id, body.mode, actor_id))
+
+
+@router.post("/{company_id}/write-mode/reset-book")
+def reset_simulated_book(
+    company_id: str,
+    current_user: User = Depends(require_permission("autocount.companies.manage")),
+    actor_id: str = Depends(get_actor_user_id),
+    db: Session = Depends(get_db),
+) -> dict:
+    """Empty the company's simulated book (documents, numbers, project registrations); the mode is kept."""
+    from ..write_back.simulate import WriteModeService
+
+    return _write_mode_call(lambda: WriteModeService(db).reset(current_user.tenant_id, company_id, actor_id))

@@ -938,6 +938,8 @@ class OperationService:
         return row is not None and _dec(row.get("Qty")) != _dec(params["qty"])
 
     def _check_test_company(self, company: AcCompany, restore: Optional[str] = None) -> None:
+        if self.prims.simulating(company):  # SS-AUTOCOUNT-SIMULATE: a simulated book is never a live book
+            return
         try:
             guard.assert_test_company(
                 self.db, company.tenant_id, company.id, book=self.prims._company_book(company))
