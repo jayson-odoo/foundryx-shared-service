@@ -254,7 +254,9 @@ class SimulatedBook:
         except SQLAlchemyError:  # the book could not be read or saved: nothing applied, an unclear transport
             logger.warning("%s autocount book unavailable company=%s", LOG_TAG, self.company_id)
             raise httpx.ConnectError("simulated book unavailable", request=request) from None
-        logger.info("%s autocount %s %s company=%s status=%s", LOG_TAG, request.method,
+        # WARNING, not INFO: uvicorn sets no root handler, so a module logger's INFO line is dropped and the
+        # SIMULATED trail never reached the process log (crew E2E run, 3 Dec). Loud on purpose.
+        logger.warning("%s autocount %s %s company=%s status=%s", LOG_TAG, request.method,
                     request.url.path, self.company_id, response.status_code)
         return response
 

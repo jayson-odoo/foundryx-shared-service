@@ -13,6 +13,7 @@ seeing a call, the server gate or the pooled client being touched = AutoCount wo
 from __future__ import annotations
 
 import copy
+import logging
 from typing import Any, Dict
 
 import pytest
@@ -94,7 +95,7 @@ def _mode_row(db, company) -> AcWriteMode:
 def test_off_prod_default_is_simulate_and_autocount_is_never_called(client, gw, db, no_autocount, caplog):
     assert settings.environment != "production"
     assert simulate.effective_mode(db, gw.h.company) == simulate.SIMULATE
-    caplog.set_level("INFO", logger="modules.autocount.write_back.simulate")
+    caplog.set_level("WARNING", logger="modules.autocount.write_back.simulate")
     r = client.post(f"{PREFIX}/documents/sales-orders", json=create_body("SO"), headers=gw.hdr("sim-1"))
     assert r.status_code == 200, r.text
     body = r.json()
@@ -104,7 +105,8 @@ def test_off_prod_default_is_simulate_and_autocount_is_never_called(client, gw, 
     gw.h.no_http()  # the injected real-mode vendor saw nothing
     assert gw.h.factory_urls == []  # the injected client factory was never even built
     assert no_autocount == []
-    assert any(simulate.LOG_TAG in rec.getMessage() for rec in caplog.records)
+    # WARNING+ so it survives a server with no root log handler (uvicorn's default): an INFO line was dropped.
+    assert any(simulate.LOG_TAG in rec.getMessage() and rec.levelno >= logging.WARNING for rec in caplog.records)
 
 
 def test_simulated_read_back_survives_a_restart(client, gw, db, no_autocount, session_factory):
