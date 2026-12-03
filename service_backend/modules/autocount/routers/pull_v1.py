@@ -44,7 +44,7 @@ from ..doc_feed.clock import myt_date
 from ..models import AcPullApiKey
 from ..pull_auth import PullGatewayError, resolve_pull_key
 from ..services.pull_key_service import SCOPE_PULL, SCOPE_WRITE_BACK
-from ..write_back import payloads
+from ..write_back import payloads, simulate
 from ..write_back.call_log import (
     ACTING_USER_ID_HEADER,
     ACTING_USER_NAME_HEADER,
@@ -613,6 +613,7 @@ def _write_route(
     else the ``Idempotency-Key``; plan 61 section 4.8)."""
     ctx = _CallContext()
     company_code_hint: Optional[str] = None
+    simulated = False
     try:
         key_row = resolve_pull_key(request, db)
         ctx.key_row = key_row
@@ -632,18 +633,25 @@ def _write_route(
             raise PullGatewayError(422, "INVALID_REQUEST", "companyCode is required.")
         company = PullGatewayService(db).resolve_company(key_row, company_code_hint)
         ctx.company_id = company.id
+        # SS-AUTOCOUNT-SIMULATE: the company's mode, resolved ONCE and pinned on every service of this request
+        simulated = simulate.is_simulated(db, company)
+        simulate.pin((service, operations), company.id, simulated)
         result = call(service, raw, key_row.tenant_id, company.id, key_row.id)
         status_code = _write_status(result)
         _finalize(db, ctx, action, status_code)
         detail = with_detail(raw) if callable(with_detail) else with_detail
-        return _json_response(status_code, _write_body(result, with_detail=detail))
+        body = _write_body(result, with_detail=detail)
+        if simulated:
+            return _json_response(status_code, simulate.mark(body), {simulate.MARKER_HEADER: "true"})
+        return _json_response(status_code, body)
     except PullGatewayError as exc:
         _merge_error_context(ctx, exc)
         exc.with_context(company_code=company_code_hint)
         _finalize_quietly(db, ctx, action, exc.status_code)
-        return exc.to_response()
+        return simulate.mark_response(exc.to_response()) if simulated else exc.to_response()
     except Exception:  # noqa: BLE001 - the last-resort net, as for every route
-        return _internal_error_response(db, ctx, action, company_code=company_code_hint)
+        failed = _internal_error_response(db, ctx, action, company_code=company_code_hint)
+        return simulate.mark_response(failed) if simulated else failed
 
 
 @router.post("/po-links")

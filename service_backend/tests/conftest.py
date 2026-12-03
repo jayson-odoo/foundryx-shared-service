@@ -515,6 +515,21 @@ def _reset_activity_volume_guard():
     yield
 
 
+@pytest.fixture(autouse=True)
+def _autocount_write_mode_default_real(request, monkeypatch):
+    """SS-AUTOCOUNT-SIMULATE: off production a company with no write-mode setting is SIMULATED. The write-back
+    suites predate that default and drive their own fake vendor through injected factories against a test-book
+    company, i.e. the explicit ``real`` setting an admin would give a db3 company. So suite-wide the no-setting
+    default reads ``real``; a test marked ``simulate_default`` keeps the true default (the simulate suite)."""
+    if request.node.get_closest_marker("simulate_default") is not None:
+        yield
+        return
+    from modules.autocount.write_back import simulate as _simulate
+
+    monkeypatch.setattr(_simulate, "default_mode", lambda: _simulate.REAL)
+    yield
+
+
 _HTTP_RETRY_TEST_FILE_RE = re.compile(r"^test_(autocount_http_|s10_|s11_)")
 
 

@@ -1319,3 +1319,26 @@ class AcPoSoLink(AutocountBase):
     po_dtl_key = Column(BigInteger, nullable=True)
     so_dtl_key = Column(BigInteger, nullable=False)
     qty = Column(Numeric(20, 8), nullable=False)
+
+
+class AcWriteMode(AutocountBase):
+    """SS-AUTOCOUNT-SIMULATE: a company's AutoCount write mode, set by an admin (never by env alone).
+
+    ``mode``: ``simulate`` = every write-back route answers from the in-memory fake vendor and
+    AutoCount is never called; ``real`` = the company's write connection. No row = the environment's
+    default (``write_back/simulate.py``: SIMULATE outside production, REAL in production).
+    ``state_json`` = the simulated book (``FakeAutoCountVendor.to_state``), so a simulated session
+    survives restarts."""
+
+    __tablename__ = "ac_write_mode"
+    __table_args__ = (
+        UniqueConstraint("tenant_id", "company_id", name="uq_ac_write_mode_company"),
+    )
+
+    id = Column(String, primary_key=True, default=_uuid)
+    tenant_id = Column(String, nullable=False, index=True)
+    company_id = Column(String, nullable=False, index=True)
+    mode = Column(String, nullable=True)  # simulate | real | NULL = the environment default
+    state_json = Column(_JSON, nullable=True)
+    updated_at = Column(UTCDateTime, nullable=True)
+    updated_by = Column(String, nullable=True)  # the admin user id who set the mode
