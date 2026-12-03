@@ -1,0 +1,48 @@
+# TEMPORARY (lane SS-FLAKY-WEBHOOK-DEADLINE): runs the deflaked test 20x under
+# CPU load on a runner with IPv6 loopback. Removed before the PR leaves draft.
+name: tmp-deflake-repeat
+on:
+  push:
+    branches: [crew/ss-flaky-webhook-deadline]
+jobs:
+  repeat:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      DATABASE_URL: postgresql://x:x@localhost/x
+      JWT_SECRET: ci-dummy-secret
+      FERNET_KEY: MDEyMzQ1Njc4OTAxMjM0NTY3ODkwMTIzNDU2Nzg5MDE=
+      OMNICHANNEL_FERNET_KEY: MDEyMzQ1Njc4OTAxMjM0NTY3ODkwMTIzNDU2Nzg5MDE=
+      REDIS_URL: redis://localhost:6379/0
+      CELERY_TASK_ALWAYS_EAGER: "true"
+      ENVIRONMENT: development
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: service_backend/requirements.txt
+      - name: Install WeasyPrint native dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            libglib2.0-0 libpango-1.0-0 libpangoft2-1.0-0 libpangocairo-1.0-0 \
+            libgdk-pixbuf-2.0-0 libcairo2 libffi-dev shared-mime-info fonts-dejavu-core
+      - name: Install backend dependencies
+        working-directory: service_backend
+        run: pip install -r requirements.txt
+      - name: Run the late-connect test 20x under CPU load
+        working-directory: service_backend
+        run: |
+          for i in $(seq "$(nproc)"); do python -c "while True: pass" & done
+          pass=0; fail=0
+          for i in $(seq 20); do
+            if python -m pytest -q -rs -p no:cacheprovider \
+              "tests/test_webhook_dispatch_limits.py::test_ac_51_01_connect_that_completes_after_the_deadline_sends_nothing" \
+              > "run$i.log" 2>&1; then pass=$((pass+1)); else fail=$((fail+1)); cat "run$i.log"; fi
+            echo "run $i: $(tail -1 run$i.log)"
+          done
+          kill $(jobs -p) || true
+          echo "PASS=$pass FAIL=$fail"
+          test "$fail" = 0
