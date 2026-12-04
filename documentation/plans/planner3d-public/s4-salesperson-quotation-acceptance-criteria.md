@@ -20,6 +20,12 @@ Tags: [BE] backend test, [FE] vitest, [E2E] browser pass at 375 and 1280 px, [T]
 - **S4-AC-04 [BE]** Save again never changes `ref`: the design keeps the planner code of its first
   Save, whatever `ref` the PUT body carries (the answer's `shareUrl` and `design.saved` keep it).
 
-## B. Salesperson QR + quotation
+## B. Salesperson QR + quotation (crew answer s1 on #393: option (a))
 
-Pending the design crew-note and its crew-ask on the PR (flow v2 mock not readable from this lane).
+The salesperson page, its QR and the quotation are in the CRM (build split piece C4, ruling D7), built
+by the paired CRM lane PLANNER-3D-C4. This slice changes no screen in SS.
+
+- **S4-AC-05 [BE][T]** Contract 5.5 lists what C4 reads from `design.saved`: `designId`, `revision`,
+  `company`, `plannerCode`, `shareUrl` (absolute, `/p/<company>/planner?design=<id>&ref=<plannerCode>`,
+  the same on every revision) and `lines[]` (`productCode`, `quantity`, `zone`; no price, no name). A
+  backend test pins those fields (`test_c4_*`).

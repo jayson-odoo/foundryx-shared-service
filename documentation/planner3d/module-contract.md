@@ -1,6 +1,6 @@
 # 3D module contract (PLANNER-3D-S0)
 
-Status: contract v1.0, written 20/11/2026, updated 4/12/2026, against `main` at `9fe0099c`. No module
+Status: contract v1.1, written 20/11/2026, updated 4/12/2026, against `main` at `9fe0099c`. No module
 code exists yet. v0.2 applied the review of v0.1; v0.3 takes in the C1 lane's draft shape (section 7.2);
 v0.4 takes in the owner's ruling on the CRM key (one key for the whole Sorento CRM product) and C1's
 `company` parameter, so the planner path now names a CRM company (section 7.1); v0.5 closes open point
@@ -9,7 +9,9 @@ GPU worker pulls its jobs, a model job yields candidates, convert exports); v0.8
 the GPU / TripoSR model engine: model jobs run only on the Claude engine inside SS, the pull worker keeps
 render and convert jobs; v0.9 (lane PLANNER-3D-PUBLIC-S1) offers only products with an approved model on
 the public page and rebuilds every catalogue row from a field whitelist (7.2); v1.0 (lane PLANNER-3D-PUB-S3)
-ships the public Save, save again and share read (7.3) and the `design.saved` push (5.5). Section 13 lists what changed for lanes that read an earlier version.
+ships the public Save, save again and share read (7.3) and the `design.saved` push (5.5); v1.1 (lane
+PLANNER-3D-PUB-S4) rebuilds the stored scene from a whitelist, cleans the name, fixes `plannerCode` at the
+first Save and writes down what C4 reads from `design.saved` (5.5). Section 13 lists what changed for lanes that read an earlier version.
 S1 builds the module to this document; S2, S3, S4 and the CRM slices C1, C3, C4, C5 build against it.
 A change to any wire shape here is a change to this file in the same commit (the same rule the
 omnichannel guide carries, `documentation/engineering/omnichannel-service.md`).
@@ -477,16 +479,34 @@ renames a contact.
   the CRM company code from the page's path (section 7.1), spelt as registered in SS (`CO1` here is a
   made-up code); the CRM files the lead under that company and matches the code trimmed and in any
   letter case, as C1 does.
-- `plannerCode` is the `ref` the page was opened with, or `null`. The CRM decides the lead owner from it.
+- `plannerCode` is the `ref` the page was opened with at the FIRST Save, or `null`. The CRM decides the
+  lead owner from it. v1.1: a later Save of the same design never changes it (a `ref` in a `PUT` body is
+  ignored), so a design can never move to another salesperson by being saved again.
 - `shareUrl` keeps the `ref`, so a design passed on to someone else still opens under the same
   salesperson. The planner code is not a secret (it is printed in the QR).
-- `person` is exactly what the customer typed. `mobile` is normalised to E.164 when it was typed with a
+- `person` is what the customer typed; v1.1: control characters and invisible format characters
+  (bidi marks, isolates, zero-width, BOM; Unicode categories Cc and Cf) are removed from `name`, and a
+  name left empty by that is refused (`422`, field `name`). `mobile` is normalised to E.164 when it was typed with a
   country code (`+`); without one it is sent as typed (SS assumes no default country; the CRM knows its
   market). `email` is `null` when left empty.
 - `lines` hold catalogue codes and quantities only. There is no price, no name and no free-text line:
   the CRM prices the lead from its own catalogue.
 - `consent.text` is the sentence the customer saw, so the CRM stores what was agreed to. It names the
   company that will contact the customer (section 7.1).
+
+What C4 (the salesperson page in the CRM: QR to the saved design, priced quotation) reads, pinned by
+`service_backend/tests/test_planner3d_designs_s4.py` (`test_c4_*`):
+
+| Field | C4 uses it for |
+|---|---|
+| `designId`, `revision` | the lead that the design belongs to and its latest version (5.4) |
+| `company` | the CRM company the quotation is made under |
+| `plannerCode` | the salesperson who owns the lead; fixed at the first Save |
+| `shareUrl` | the QR and the link to the customer's saved design; absolute, under `/p/<company>/planner`, with `design=<designId>` and, when the design has one, `ref=<plannerCode>`; the same on every revision |
+| `lines[]` | the quotation lines: `productCode` (a catalogue code the company's page offered at Save) and `quantity` (1 to 99), plus `zone` (may be `null`). No price, no name: C4 prices each line from the CRM catalogue (the retail quotation) |
+
+SS adds no field for C4 and keeps no price. A product that left the catalogue after the Save still
+arrives as a line; the CRM decides how to quote it.
 
 ### 5.6 `render.ready`
 
@@ -827,8 +847,18 @@ under another company answers the same `404`.
   `details.unavailableCodes`. A line is `{lineId, productCode, quantity 1..99, zone}`, 1 to 200 lines.
   A wrong or missing `editToken` on `PUT` answers the same `404 not_found` as an unknown design.
 - `GET /designs/{id}` answers `{designId, revision, ref, room, lines, scene, savedAt}`.
-- `scene` is the planner's own scene document (positions, rotations, finishes); S2 owns its shape and SS
-  stores it as is, capped at 512 KB. It holds no price and no product name.
+- `scene` is the planner's own scene document; S2 owns its shape (`service_frontend/lib/planner3d/room.ts`
+  `Design`), capped at 512 KB. It holds no price and no product name. v1.1: SS rebuilds it from a field
+  whitelist before storing it, the same way the page reads it back (`lib/planner3d/storage.ts`
+  `readDesign`): `room` is the checked body room (`widthMm`, `lengthMm`, `heightMm`); `openings[]` keeps
+  `kind` (door, window), `wall` (north, west, east, south), `centreMm`, `widthMm` (> 0), at most one door
+  and one window; `items[]` keeps `id` and `code` (1 to 64 and 1 to 100 characters), `categoryCode`,
+  `alongMm`, `depthMm`, `heightMm` (> 0), `mountMm` (>= 0), `x`, `z`, `rotation` (0, 90, 180, 270) and
+  `wall` (a wall or `null`). Numbers must be finite. Any other key is dropped; an entry with a wrong type
+  or a repeated item id is dropped; an item code that is not among the lines still refuses the Save
+  (`422`, field `scene`). `GET /designs/{id}` returns the rebuilt scene.
+- v1.1: a `PUT` with no `editToken` (missing or blank) answers the `404` before the body is checked or
+  the catalogue is asked.
 - `POST /designs/{id}/renders` body: `{"view": "hero", "prompt": "..."}`. A public caller can send only
   these two fields; `engine` and `stubOutcome` are not accepted here, and the paid engine is never used
   for a public render.
@@ -1061,3 +1091,4 @@ For lanes that started from an earlier version (C1, C3, C6 were sent v0.1):
 | C1, S2 | v0.9 (lane PLANNER-3D-PUBLIC-S1, 4/12/2026): `/catalogue/products` returns placeable products only (approved `model_url` over `https` plus all three sizes), each rebuilt from the 7.2 whitelist; `null` or 0 prices go out as `null`; SS walks at most 3 C1 pages of 200 (C1 follow-up: a `has_model` filter). `/config` answers `{displayName, logoUrl, primaryColor, rendersEnabled}`. The public page is behind the tenant switch `publicPlannerEnabled` (3D Planner > Settings, OFF by default), part of the same uniform `404`. The operator routes are `GET/POST /planner3d/platform/tenants/{tenantId}/companies` and `PATCH .../companies/{id}` (display name, active). Development only: with no catalogue connection the routes answer a neutral sample catalogue. |
 | S1, S3, C5 | v0.8 (owner 2/12/2026, lane SS-PLANNER3D-REMOVE-GPU-ENGINE): the GPU / TripoSR model engine is dropped. Model jobs run only on the Claude engine inside SS; 3D Planner > Settings > Model engine offers Claude only (`gpu` answers `422`). The pull worker keeps `render` and `convert` jobs (`claim` ignores `"model"` and `engine`; other worker calls answer `404` for a model job). Gateway `usage.gpuSeconds` and the planned `monthlyGpuSeconds` cap are removed. Migration 0006 moves every GPU settings row and every queued GPU model job to Claude (they then follow the Claude spend caps); finished and running rows keep their `engine` label. |
 | S2, S4, C3 | v1.0 (lane PLANNER-3D-PUB-S3, 4/12/2026): public `POST/PUT/GET /designs` and the `design.saved` push are live. Save is JSON only until the render slice adds the captures; one consent tick on screen (`/config` `consentText`), `consent.marketing` optional and `false` by default; refusal codes `invalid_design` (`details.fields`) and `unavailable_products` (`details.unavailableCodes`); `mobile` is E.164 only when typed with `+`, else as typed; `email` may be `null`. Receivers can subscribe to `design.saved`. `p3_settings.public_daily_saves` (default 200) carries `publicDailySaves`; Save is also limited to 10 per IP per hour. |
+| S4, C3, C4 | v1.1 (lane PLANNER-3D-PUB-S4, 4/12/2026, security review of #392): the stored scene is rebuilt from a field whitelist (7.3); control and format characters are removed from `person.name`; `plannerCode` is fixed at the first Save and a `ref` in a later Save is ignored; a `PUT` without a token answers `404` before the catalogue call. 5.5 lists the fields C4 reads (`shareUrl` with `ref`, `lines` with codes and quantities); no new field. |

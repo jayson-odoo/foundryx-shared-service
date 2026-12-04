@@ -198,3 +198,40 @@ def test_ac04_first_save_without_ref_stays_without_ref(client, planner):
     )
     assert res.json()["shareUrl"] == first["shareUrl"]
     assert _designs(planner)[0].planner_code is None
+
+
+# ── C4 reads (contract 5.5): the fields the CRM salesperson page builds its QR and quotation from ──
+
+def test_c4_design_saved_carries_what_the_salesperson_page_reads(client, planner, staff, sent):
+    from urllib.parse import parse_qs, urlparse
+
+    _receiver(client, staff, ["design.saved"])
+    lines = [
+        {"lineId": "i1", "productCode": "SMP-VAN-80", "quantity": 2, "zone": "vanity"},
+    ]
+    first = _save(client, lines=lines, scene=_scene(items=[_item(), _item(id="i2", x=1400)])).json()
+    data = json.loads(sent[-1]["body"])["data"]
+    assert {"designId", "revision", "company", "plannerCode", "shareUrl", "lines"} <= set(data)
+    assert data["designId"] == first["designId"] and data["revision"] == 1
+    assert data["company"] == "Acme-Bath" and data["plannerCode"] == "K7QX2"
+    url = urlparse(data["shareUrl"])
+    assert url.scheme in ("http", "https") and url.netloc
+    assert url.path == "/p/Acme-Bath/planner"
+    assert parse_qs(url.query) == {"design": [first["designId"]], "ref": ["K7QX2"]}
+    assert data["shareUrl"] == first["shareUrl"]
+    # Quotation lines: codes and quantities only, never a price or a name.
+    assert data["lines"] == [{"productCode": "SMP-VAN-80", "quantity": 2, "zone": "vanity"}]
+    text = json.dumps(data["lines"]).lower()
+    assert "price" not in text and "name" not in text and "amount" not in text
+
+
+def test_c4_share_url_is_the_same_on_every_revision(client, planner, staff, sent):
+    _receiver(client, staff, ["design.saved"])
+    first = _save(client).json()
+    client.put(
+        f"{BASE}/designs/{first['designId']}", json=_payload(ref="ELSE1"),
+        headers={"X-Planner3d-Edit-Token": first["editToken"]},
+    )
+    urls = [json.loads(c["body"])["data"]["shareUrl"] for c in sent]
+    revisions = [json.loads(c["body"])["data"]["revision"] for c in sent]
+    assert revisions == [1, 2] and urls == [first["shareUrl"]] * 2
