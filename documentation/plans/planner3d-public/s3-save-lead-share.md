@@ -6,8 +6,8 @@ UAC: `s3-save-lead-share-acceptance-criteria.md`. Builds on slices 1 (#387) and 
 
 | # | Decision | Why |
 |---|---|---|
-| D1 | One filled button per step state: Suggest a layout while the room is empty, "Send to a salesperson" once it holds a product | one main button per step; flow v2 order |
-| D2 | Send is a centred dialog (3 fields + 2 ticks), success state in the same dialog | quick decision; the next step lives inside the popup |
+| D1 | One filled button per step state: Suggest a layout while the room is empty, "Save design" once it holds a product | one main button per step; flow v2 wording (crew answer s1) |
+| D2 | "Save your design" is a centred dialog (Name, Mobile, Email, one consent tick), success state ("Your design link" + priced list) in the same dialog | quick decision; the next step lives inside the popup |
 | D3 | `p3_design` table; person Fernet-encrypted JSON; consent stored with the sentence shown; token hash only | contract 5.5, 7.3, 9 |
 | D4 | Catalogue check reuses `catalogue_service.placeable_rows` (the rows the page can show) | one catalogue function; a code the page cannot place cannot be saved |
 | D5 | `design.saved` goes through the existing `events_service` delivery (dispatch, retries, encryption) | no second sender |
