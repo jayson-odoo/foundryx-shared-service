@@ -37,7 +37,8 @@ Tags: [FE] vitest, [E2E] browser pass at 375 and 1280 px, [T] manual check.
 - **S2-AC-11 [FE][E2E]** One Undo takes the whole suggestion back out (one history step).
 - **S2-AC-12 [FE]** Categories left out are named in one short notice ("No space for: <category names>");
   when nothing at all could be added the notice says "No free space for a layout" and the design is
-  unchanged. No notice when everything was placed.
+  unchanged; when every kind is already in the room it says "Your room already has one of each". No notice
+  when everything was placed.
 - **S2-AC-13 [FE]** The suggestion is kept in this browser like any other change (reload keeps it); nothing
   is sent to the server.
 
