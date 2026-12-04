@@ -31,7 +31,15 @@ def _payload(**over):
         "consent": {"contact": True},
         "room": {"shape": "rectangle", "widthMm": 2400, "lengthMm": 1800, "heightMm": 2600},
         "lines": [{"lineId": "i1", "productCode": "SMP-VAN-80", "quantity": 1, "zone": None}],
-        "scene": {"items": [{"id": "i1", "code": "SMP-VAN-80", "xMm": 400, "yMm": 230, "rotation": 0}]},
+        # The page's own scene shape (service_frontend/lib/planner3d/room.ts `Design`).
+        "scene": {
+            "room": {"widthMm": 2400, "lengthMm": 1800, "heightMm": 2600},
+            "openings": [],
+            "items": [{
+                "id": "i1", "code": "SMP-VAN-80", "categoryCode": "vanity", "alongMm": 800, "depthMm": 460,
+                "heightMm": 850, "mountMm": 0, "x": 400, "z": 230, "rotation": 0, "wall": "north",
+            }],
+        },
     }
     body.update(over)
     return body
