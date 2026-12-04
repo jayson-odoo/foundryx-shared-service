@@ -36,6 +36,75 @@ export const PLANNER3D_EVENT_LABELS: Record<Planner3dEvent, string> = {
   'design.saved': 'Design saved',
 };
 
+/* ── SS-PLANNER3D-JOBS-LIST: admin Jobs list + read-only detail ──────────────
+ * Backend: `AdminJobRow` / `AdminJobDetail` in modules/planner3d/schemas.py. */
+
+export type Planner3dJobKind = 'model' | 'render' | 'convert';
+export type Planner3dJobStatus = 'queued' | 'running' | 'succeeded' | 'failed' | 'cancelled';
+
+/** Which list: the signed-in tenant's own jobs, or every tenant's (operator). */
+export type Planner3dJobScope = 'tenant' | 'platform';
+
+export interface Planner3dJobError {
+  code: string;
+  message: string;
+}
+
+export interface Planner3dJobRow {
+  id: string;
+  /** Operator view only. */
+  tenantId: string | null;
+  tenantName: string | null;
+  kind: Planner3dJobKind;
+  status: Planner3dJobStatus;
+  engine: string | null;
+  productCode: string | null;
+  /** API key name (gateway jobs) or user name (staff jobs) - never the key itself. */
+  submittedBy: string | null;
+  submittedVia: 'key' | 'user' | null;
+  createdAt: string;
+  startedAt: string | null;
+  finishedAt: string | null;
+  durationSeconds: number | null;
+  /** Requeues after a lost worker; a clean run is 0. */
+  attempts: number;
+  /** US$ the engine reported for the kept candidates; null = not reported. */
+  costUsd: number | null;
+  /** Candidate .glb count on a model job; null for render/convert. */
+  candidates: number | null;
+  error: Planner3dJobError | null;
+}
+
+export interface Planner3dJobFile {
+  name: string;
+  role: string;
+  mime: string;
+  size: number;
+  approved: boolean;
+  costUsd: number | null;
+}
+
+export interface Planner3dJobDetail extends Planner3dJobRow {
+  company: string | null;
+  dimensionsMm: { length: number; width: number; height: number } | null;
+  computeSeconds: number | null;
+  approvedCandidate: string | null;
+  sourceJobId: string | null;
+  inputs: Planner3dJobFile[];
+  outputs: Planner3dJobFile[];
+}
+
+export interface Planner3dFileLink {
+  url: string;
+  expiresAt: string;
+}
+
+export const PLANNER3D_JOB_KIND_LABELS: Record<Planner3dJobKind, string> = {
+  model: 'Model',
+  render: 'Render',
+  convert: 'Convert',
+};
+
 /** Planner 3D settings (SS-PLANNER3D-CLAUDE-WORKER) - `GET/PUT /planner3d/settings`.
  * Claude is the only model engine (the GPU / TripoSR engine is dropped). */
 export type Planner3dEngine = 'claude';
