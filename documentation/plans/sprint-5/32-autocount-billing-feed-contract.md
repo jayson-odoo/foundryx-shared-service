@@ -107,6 +107,21 @@ keys and advertising 2.13, (2) deploy this shared-service change, (3) the first 
 every billing document once (its canonical gained keys) and pushes them with the keys. If the shared service
 was deployed first, run **Re-push** on each company's Invoices task after the CRM advertises 2.13.
 
+**Posting account (contract 2.17, SS-ACCOUNT-NO, partner of the CRM's SALES-FIGURE-PARITY B).** The CRM counts
+a billing line as sales by its AutoCount posting account (500*, 510*). One additive line key on every IV / CS /
+CN / DN line, sent ONLY when the CRM advertises contract >= 2.17 (the ingest refuses unknown keys). Once 2.17 is
+advertised every line carries the key on every push (a push is the whole document; a missing key stores null):
+
+| key | type | meaning |
+|---|---|---|
+| `account_no` | string or null, max 20 | The LINE's own `AccNo` (`IVDTL/CSDTL/CNDTL/DNDTL.AccNo`), trimmed, as AutoCount holds it (e.g. `500-0000`). Blank = null. Never the item's, the debtor's or GL's account. |
+
+Stored task queries move to the new text through module 0.25.0 / Alembic 0053 (`backfill_billing_account_no`):
+only a `lineQuery` byte-identical to the frozen pre-lane preset is rewritten; a customised one is left alone with
+one WARNING naming the task. The header fingerprint does not read `AccNo` (an account edit is expected to bump
+`LastModified`; unverified, to be checked on the live book). Past documents reach the CRM with the key only
+through **Re-push all** on each company's Invoice / Credit Note / Debit Note task after both sides are deployed.
+
 ## 14. ar_outstanding (contract 2.10) and the billing pull
 
 | Call | Slug | Body |
