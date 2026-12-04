@@ -53,6 +53,15 @@ export interface PlannerAppProps {
   company: string;
 }
 
+/**
+ * A refused move. Unlike a real error it closes on its own, replaces the previous one and shows at the bottom:
+ * a sticky error toast would sit over the header Undo at phone width and stack on laptop.
+ */
+export const REFUSAL_TOAST = { id: 'planner-refusal', duration: 4000, position: 'bottom-center' } as const;
+function refuse(message: string) {
+  toast.error(message, REFUSAL_TOAST);
+}
+
 export function PlannerApp({ company }: PlannerAppProps) {
   const { load, retry } = usePlannerPublic(company);
   if (load.status === 'loading') return <PlannerStatus kind="loading" />;
@@ -116,7 +125,7 @@ export function PlannerWorkspace({ company, config, products, categories }: Work
     const id = newItemId();
     const result = addItem(design, product, id);
     if (!result.placedId) {
-      toast.error('No free space for this item');
+      refuse('No free space for this item');
       return;
     }
     commit(result.design);
@@ -133,7 +142,7 @@ export function PlannerWorkspace({ company, config, products, categories }: Work
   const onTurn = () => {
     if (!selected) return;
     const result = turnItem(design, selected.id);
-    if (!result.ok) toast.error('No room to turn here');
+    if (!result.ok) refuse('No room to turn here');
     else commit(result.design);
   };
 
@@ -141,7 +150,7 @@ export function PlannerWorkspace({ company, config, products, categories }: Work
     setSwapOpen(false);
     if (!selected) return;
     const result = swapItem(design, selected.id, product);
-    if (!result.ok) toast.error('No free space for this item');
+    if (!result.ok) refuse('No free space for this item');
     else commit(result.design);
   };
 
@@ -228,7 +237,7 @@ export function PlannerWorkspace({ company, config, products, categories }: Work
               label={openingKind === 'door' ? 'Room plan: place the door' : 'Room plan: place the window'}
               onWallTap={(wall, along) => {
                 if (!openingFits(design, openingKind, wall, along)) {
-                  toast.error('An item is in the way');
+                  refuse('An item is in the way');
                   return;
                 }
                 commit(placeOpening(design, openingKind, wall, along));

@@ -10,7 +10,8 @@ vi.mock('next/dynamic', () => ({
 }));
 vi.mock('@/lib/toast', () => ({ toast: { error: vi.fn(), success: vi.fn() } }));
 
-import { PlannerWorkspace } from './planner-app';
+import { toast } from '@/lib/toast';
+import { PlannerWorkspace, REFUSAL_TOAST } from './planner-app';
 import { RoomPlan, nearestWallAt } from './room-plan';
 import { parseMetres } from './room-size-step';
 import { emptyDesign } from '@/lib/planner3d/room';
@@ -78,6 +79,20 @@ describe('public planner steps', () => {
     first.unmount();
     render(<PlannerWorkspace company="acme" config={SAMPLE_CONFIG} products={cat.products} categories={cat.categories} />);
     expect(within(screen.getByRole('region', { name: 'In your room' })).getByText('Sample floor toilet')).toBeInTheDocument();
+  });
+
+  it('a refused move shows a toast that closes on its own and replaces the last one (Undo stays tappable at 375)', async () => {
+    const cat = await catalogue();
+    vi.mocked(toast.error).mockClear();
+    render(<PlannerWorkspace company="acme" config={SAMPLE_CONFIG} products={cat.products} categories={cat.categories} />);
+    fireEvent.click(screen.getByRole('button', { name: /Small/ }));
+    fireEvent.click(screen.getByRole('button', { name: 'Next' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Next' }));
+    for (let i = 0; i < 12; i += 1) fireEvent.click(screen.getByRole('button', { name: 'Add Sample bathtub' }));
+    expect(toast.error).toHaveBeenCalledWith('No free space for this item', REFUSAL_TOAST);
+    expect(REFUSAL_TOAST.duration).toBeLessThanOrEqual(5000);
+    expect(REFUSAL_TOAST.id).toBeTruthy();
+    expect(REFUSAL_TOAST.position).toMatch(/^bottom/);
   });
 
   it('never offers a product without a model (catalogue is pre-filtered)', () => {
