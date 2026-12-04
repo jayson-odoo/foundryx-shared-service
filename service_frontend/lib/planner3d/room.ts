@@ -294,14 +294,21 @@ function replaceItem(design: Design, next: PlacedItem): Design {
   return { ...design, items: design.items.map((item) => (item.id === next.id ? next : item)) };
 }
 
-/** The first spot with the item's back to a wall (north, west, east, south, each from its start), or null. */
-export function wallSpot(design: Design, item: PlacedItem): PlacedItem | null {
+/**
+ * The first spot with the item's back to a wall (north, west, east, south, each from its start), or null.
+ * `accept` can turn down a spot that fits (the layout suggestion keeps a mirror off floor items).
+ */
+export function wallSpot(
+  design: Design,
+  item: PlacedItem,
+  accept: (candidate: PlacedItem) => boolean = () => true,
+): PlacedItem | null {
   const probe: Design = { ...design, items: design.items.filter((other) => other.id !== item.id) };
   for (const wall of WALLS) {
     const length = wallLength(design.room, wall);
     for (let along = item.alongMm / 2; along <= length - item.alongMm / 2 + EPS; along += SEARCH_STEP_MM) {
       const candidate = againstWall(design.room, item, wall, along);
-      if (fits(probe, candidate)) return candidate;
+      if (fits(probe, candidate) && accept(candidate)) return candidate;
     }
   }
   return null;

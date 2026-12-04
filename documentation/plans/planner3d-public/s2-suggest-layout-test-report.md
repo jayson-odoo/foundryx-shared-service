@@ -1,6 +1,6 @@
 # Test report: public bathroom planner, slice 2 - Suggest a layout (PLANNER-3D-PUB-S2)
 
-Head: `335eac81`. Vitest: `npx vitest run lib/planner3d components/planner3d-public` -> 70 passed.
+Head: `335eac81`. Vitest: `npx vitest run lib/planner3d components/planner3d-public` -> 71 passed.
 Browser pass: production build of this head (`rm -rf .next && npm run build`, `next start -p 3001`),
 Playwright at 1280 x 800 and 375 x 812, real clicks from the room-size step. The two public catalogue
 routes were answered with the backend's development sample catalogue (same rows as
@@ -13,7 +13,7 @@ routes were answered with the backend's development sample catalogue (same rows 
 | S2-AC-03 | PASS | `suggest.test.ts` "places at most one product per category"; browser: 6 kinds, one each |
 | S2-AC-04 | PASS | `suggest.test.ts` "tries a category in catalogue order" |
 | S2-AC-05 | PASS | `suggest.test.ts` "packs floor items largest footprint first" (bathtub first, north wall) |
-| S2-AC-06 | PASS (fixed at 335eac81) | crew-pass found the mirror falling through to the shower tray in 6x6 (door south, window north); now only the narrowest wide-enough host is tried, then a free wall spot. `suggest.test.ts` "never moves the mirror on to a wider floor item" (red before the fix, green after) |
+| S2-AC-06 | PASS (fixed at 335eac81) | crew-pass found the mirror falling through to the shower tray in 6x6 (door south, window north); now only the narrowest wide-enough host is tried, then a free wall spot. `suggest.test.ts` "never moves the mirror on to a wider floor item" (red before the fix, green after); crew re-pass found the host-less mirror over the bathtub, fixed: it now keeps off every floor item when a wall spot allows ("keeps a mirror that has no host off every other floor item", red then green) |
 | S2-AC-07 | PASS | `expectValid` on every `suggest.test.ts` result; door test |
 | S2-AC-08 | PASS | `suggest.test.ts` "keeps items already in the room" |
 | S2-AC-09 | PASS | `suggest.test.ts` "is deterministic" |

@@ -165,6 +165,24 @@ describe('suggestLayout', () => {
     expectValid(result.design);
   });
 
+  it('keeps a mirror that has no host off every other floor item (crew-pass 6x6 re-check)', () => {
+    let design = placeOpening(room(6000, 6000), 'door', 'south', 3000);
+    design = placeOpening(design, 'window', 'north', 3000);
+    const result = suggestLayout(design, PRODUCTS, SAMPLE_CATEGORIES, counter());
+    const items = added(result.design, result.addedIds);
+    const mirror = items.find((item) => item.categoryCode === 'mirrors');
+    expect(mirror).toBeDefined();
+    if (!mirror) return;
+    const m = boxOf(mirror);
+    const under = items.filter((item) => {
+      if (item.mountMm > 0) return false;
+      const b = boxOf(item);
+      return m.minX < b.maxX && b.minX < m.maxX && m.minZ < b.maxZ && b.minZ < m.maxZ;
+    });
+    expect(under.map((item) => item.categoryCode)).toEqual([]);
+    expectValid(result.design);
+  });
+
   it('puts a mounted item on a free wall spot when no floor item is wide enough', () => {
     const products = [product('NARROW', 'stools', [300, 300, 450]), product('MIR', 'mirrors', [600, 140, 700], 1150)];
     const categories: SuggestCategory[] = [{ code: 'stools', name: 'Stools' }, { code: 'mirrors', name: 'Mirrors' }];

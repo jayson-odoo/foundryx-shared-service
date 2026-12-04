@@ -11,7 +11,8 @@
  * - Floor items first, largest footprint first, each with its back to a wall
  *   (the middle of the floor stays free). Wall-mounted items follow and hang
  *   above the narrowest floor item at least as wide (a mirror over a basin
- *   cabinet), else at the first free wall spot.
+ *   cabinet), else at the first free wall spot with no floor item under it,
+ *   else at the first free wall spot.
  * - Additive: the items already in the room stay where they are and their
  *   categories are not added again.
  * - Deterministic: the same room, openings and catalogue give the same layout.
@@ -19,6 +20,7 @@
 import {
   againstWall,
   alongOf,
+  boxOf,
   fits,
   isPlaceable,
   itemFromProduct,
@@ -114,6 +116,16 @@ function aboveFloorItem(design: Design, item: PlacedItem): PlacedItem | null {
   return null;
 }
 
+/** True when no floor item stands under the wall-mounted spot (seen from above). */
+function clearOfFloorItems(design: Design, spot: PlacedItem): boolean {
+  const a = boxOf(spot);
+  return design.items.every((other) => {
+    if (other.mountMm > 0) return true;
+    const b = boxOf(other);
+    return !(a.minX < b.maxX - EPS && b.minX < a.maxX - EPS && a.minZ < b.maxZ - EPS && b.minZ < a.maxZ - EPS);
+  });
+}
+
 export function suggestLayout(
   design: Design,
   products: SuggestProduct[],
@@ -127,7 +139,9 @@ export function suggestLayout(
     let placed: PlacedItem | null = null;
     for (const product of candidate.products) {
       const item = itemFromProduct(product, '');
-      placed = (isMounted(product) ? aboveFloorItem(next, item) : null) ?? wallSpot(next, item);
+      placed = isMounted(product)
+        ? (aboveFloorItem(next, item) ?? wallSpot(next, item, (spot) => clearOfFloorItems(next, spot)) ?? wallSpot(next, item))
+        : wallSpot(next, item);
       if (placed) break;
     }
     if (!placed) {

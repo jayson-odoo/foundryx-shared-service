@@ -23,8 +23,9 @@ Tags: [FE] vitest, [E2E] browser pass at 375 and 1280 px, [T] manual check.
 - **S2-AC-05 [FE]** Floor items are packed largest footprint first, each with its back to a wall, facing
   the room; a suggested item never stands free in the middle of the floor.
 - **S2-AC-06 [FE]** A wall-mounted item (mounting height above 0) hangs above the narrowest floor item on
-  a wall that is at least as wide as it (a mirror above a basin cabinet), else at the first free wall spot;
-  it is never moved on to a wider floor item when the narrowest one's spot is blocked (e.g. by a window).
+  a wall that is at least as wide as it (a mirror above a basin cabinet); it is never moved on to a wider
+  floor item when the narrowest one's spot is blocked (e.g. by a window). Without that spot it goes to the first
+  free wall spot with no floor item under it, and only when the walls have none, to the first free wall spot.
 - **S2-AC-07 [FE]** Every suggested item obeys the slice-1 rules: inside the room, no overlap (3D box), clear
   of the door swing and the window.
 - **S2-AC-08 [FE]** Items already in the room are kept exactly where they are; a category already in the
