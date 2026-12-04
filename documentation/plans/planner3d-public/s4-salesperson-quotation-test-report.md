@@ -1,6 +1,6 @@
 # Test report: public bathroom planner, slice 4 (PLANNER-3D-PUB-S4)
 
-UAC: `s4-salesperson-quotation-acceptance-criteria.md`. Head under test: `527ce979`.
+UAC: `s4-salesperson-quotation-acceptance-criteria.md`. Heads under test: `527ce979`; browser pass repeated on `7abbf9af` (same results; no frontend change after the build).
 
 ## Scope (crew answer s1 on #393: option (a))
 
