@@ -71,6 +71,17 @@ and nothing advanced. One copy per DocKey (greatest `LastModified`), pushed olde
 cursor advances **only on a fully successful live tick**; a dry run never advances it, never
 writes the ledger and never writes issue rows. A record with no integer DocKey is `skippedNoKey`, never sent.
 
+**Only changed documents are sent (SS-ACCOUNT-NO s10).** The poll keeps a document back through
+the SAME filter as the re-check (`runner.needs_push_filter`, §4): its `content_digest` equals the
+ledger's last delivered digest, or an open issue already holds this exact content. So an edit
+(header, line, cancel, re-open, a deleted line), a ledger row with no digest yet, no ledger row,
+or a push that never got a verdict (sink error) is sent; an unchanged document is not. A read
+document whose `retryable` row holds the same content goes out as this tick's fresh copy (D9,
+not counted as `resent`). The digest is over the record the sink posts (`RawVendorRecord`
+sends the vendor record verbatim; a registration's wire is a pure function of it). A dry run
+applies the same filter. Poll summary: `read` (documents read), `sent` (pushed, D9 re-sends
+included), `notChanged` (kept back), then the CRM verdict counts. Backfill never filters.
+
 ## 3. Verdicts, ledger, issues, D9 re-send
 
 Verdicts match by `source_ref` (`{book}:DO|GRN:{DocKey}`).

@@ -99,8 +99,9 @@ class Crm:
     """Answers ``outcome`` for every ingested record (or ``status`` for the
     whole POST); records every DocKey it saw and every POST it got."""
 
-    def __init__(self, outcome: str = "updated", status: int = 200):
+    def __init__(self, outcome: str = "updated", status: int = 200, prefix: str = "DO"):
         self.outcome = outcome
+        self.prefix = prefix
         self.status = status
         self.ingested: List[int] = []
         self.bodies: List[Dict[str, Any]] = []
@@ -120,7 +121,7 @@ class Crm:
             return httpx.Response(200, json={
                 "dry_run": False, "summary": {self.outcome: len(recs)},
                 "records": [
-                    {"source_ref": f"db1:DO:{r.get('DocKey')}", "outcome": self.outcome,
+                    {"source_ref": f"db1:{self.prefix}:{r.get('DocKey')}", "outcome": self.outcome,
                      "warnings": [], "entity_id": "x"}
                     for r in recs
                 ],
@@ -473,9 +474,9 @@ def test_goods_receive_notes_are_held_the_same_way(session_factory, monkeypatch)
     feed = _feed(db, co, ac_conn, feed="goods_receive_notes")
     grn = {k: v for k, v in _doc(51).items()}
     grn["DocNo"] = "GRN-51"
-    first = Crm("created")
+    first = Crm("created", prefix="GRN")
     _poll(db, feed, [grn], first)
     assert first.ingested == [51]
-    again = Crm("unchanged")
+    again = Crm("unchanged", prefix="GRN")
     _poll(db, feed, [grn], again, at=_later(15))
     assert again.ingested == []

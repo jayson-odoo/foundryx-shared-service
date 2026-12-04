@@ -135,6 +135,12 @@ describe('summary null (crew DOCFEED-NULL-SUMMARY)', () => {
     expect(screen.getByText('2 created, 1 updated, 0 unchanged')).toBeTruthy();
   });
 
+  it('a poll row that kept unchanged documents back says read, sent and not changed', async () => {
+    const column = await summaryColumn();
+    const row = { ...pollRow, summary: { read: 450, sent: 2, notChanged: 448, updated: 2 } };
+    expect(column.accessorFn(row, 0)).toBe('450 read, 2 sent, 448 not changed, 0 created, 2 updated, 0 unchanged');
+  });
+
   it('control: a sweep row keeps its candidates label', async () => {
     const column = await summaryColumn();
     expect(column.accessorFn(sweepRow, 0)).toBe('3 candidate(s), 1 deactivated, 0 not found');

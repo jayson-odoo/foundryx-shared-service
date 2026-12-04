@@ -49,7 +49,12 @@ function summaryLabel(run: DocFeedRun): string {
     const deleteFailed = s.deleteFailed ? `, ${s.deleteFailed} delete failed` : '';
     return `${parts.join(', ')}, ${deletions}${deleteFailed}`;
   }
+  // SS-ACCOUNT-NO s10 - a poll keeps unchanged documents back: what it read,
+  // what it sent and what it held. A pre-filter poll row has none of the keys.
+  const read =
+    s.read === undefined ? [] : [`${s.read} read`, `${s.sent ?? 0} sent`, `${s.notChanged ?? 0} not changed`];
   const parts = [
+    ...read,
     `${s.created ?? 0} created`,
     `${s.updated ?? 0} updated`,
     `${s.unchanged ?? 0} unchanged`,

@@ -10,7 +10,7 @@ import logging
 import time
 from dataclasses import dataclass
 from datetime import date, datetime, timedelta, timezone
-from typing import Any, Dict, List, Optional
+from typing import Any, Callable, Dict, List, Optional
 
 from celery.exceptions import SoftTimeLimitExceeded
 from cryptography.fernet import InvalidToken
@@ -650,24 +650,51 @@ def run_poll(
             resolved.vendor_client.close()
         return _finish_failed(db, run, exc.code, str(exc))
 
-    deduped = dedupe_latest(all_records, feed_row.feed)
+    read = dedupe_latest(all_records, feed_row.feed)
+
+    # SS-ACCOUNT-NO s10 - the poll sends only what the re-check's own filter
+    # (`needs_push_filter`, ONE rule) says the CRM does not hold yet: a
+    # document whose content digest matches the ledger's last delivered
+    # digest, or an open issue already holding this exact content, is kept
+    # back. Before this every poll re-sent every document of its window.
+    read_by_key = {
+        doc_key(r, feed_row.feed): r for r in read if doc_key(r, feed_row.feed) is not None
+    }
+    needs_push = needs_push_filter(
+        db, feed_row, resolved.book, list(read_by_key.values()),
+    )
+    deduped = [r for r in read if doc_key(r, feed_row.feed) is None or needs_push(r)]
+    not_changed = len(read) - len(deduped)
 
     # N3 (review round 1) - `resent` counts the retryable issue rows appended
     # here (D9: the stored record, not a refetch) so a run's own summary
     # says how many of this tick's pushes were a re-send, not a fresh read.
     resent_count = 0
     if not dry_run:
-        read_keys = {doc_key(r, feed_row.feed) for r in deduped if doc_key(r, feed_row.feed) is not None}
+        fresh_keys = {doc_key(r, feed_row.feed) for r in deduped if doc_key(r, feed_row.feed) is not None}
         for issue in DocFeedIssueRepository(db).list_retryable(
             feed_row.tenant_id, feed_row.company_id, feed_row.feed, resolved.book
         ):
-            if issue.doc_key not in read_keys and issue.record_json:
-                deduped.append(issue.record_json)
-                resent_count += 1
+            if issue.doc_key in fresh_keys or not issue.record_json:
+                continue  # superseded by this tick's fresh push
+            fresh_read = read_by_key.get(issue.doc_key)
+            if fresh_read is not None and content_digest(fresh_read) != content_digest(issue.record_json):
+                continue  # the read is newer and the CRM already holds it
+            if fresh_read is not None:
+                # Read again with the same content the retryable row holds:
+                # the filter left it to D9; it goes out as this tick's fresh
+                # copy (never double-counted as a `resent`).
+                deduped.append(fresh_read)
+                not_changed -= 1
+                continue
+            deduped.append(issue.record_json)
+            resent_count += 1
 
     ordered = push_order(deduped)
     summary = _new_summary()
     summary["resent"] = resent_count
+    summary["read"] = len(read)
+    summary["notChanged"] = not_changed
     failed_refs: List[Dict[str, Any]] = []
     to_send: List[RawVendorRecord] = []
     for record in ordered:
@@ -677,6 +704,7 @@ def run_poll(
             continue
         ref = source_ref(feed_row.feed, resolved.book, record)
         to_send.append(RawVendorRecord(source_ref=ref, entity_type=feed_row.feed, raw=record))
+    summary["sent"] = len(to_send)
 
     chunk_error: Optional[BaseException] = None
 
@@ -740,6 +768,39 @@ def _parse_deletion_doc_key(ref: str) -> Optional[int]:
         return None
 
 
+def needs_push_filter(
+    db, feed_row: AcDocFeed, book: str, records: List[Dict[str, Any]],
+) -> Callable[[Dict[str, Any]], bool]:
+    """The ONE rule for "does the CRM still need this document" (DOC-FEED-
+    WINDOW, shared by the poll and the re-check since SS-ACCOUNT-NO s10).
+
+    A document is kept back when the ledger's last DELIVERED digest equals
+    its content digest (sha256 of the whole record, header + ``Details``,
+    which is exactly the body the sink posts), or when an open issue already
+    holds this exact content (review R2: ``failed`` is never re-sent until
+    the document changes, contract section 3; a ``retryable`` one is the
+    poll's D9 re-send). Everything else is pushed: an edit, a ledger row with
+    no digest yet, no ledger row at all, a push that never got a verdict."""
+    keys = [doc_key(r, feed_row.feed) for r in records]
+    keys = [k for k in keys if k is not None]
+    known = DocFeedLedgerRepository(db).digests_for(
+        feed_row.tenant_id, feed_row.company_id, feed_row.feed, book, keys,
+    )
+    issue_records = DocFeedIssueRepository(db).records_for(
+        feed_row.tenant_id, feed_row.company_id, feed_row.feed, book, keys,
+    )
+
+    def needs_push(record: Dict[str, Any]) -> bool:
+        digest = content_digest(record)
+        key = doc_key(record, feed_row.feed)
+        if known.get(key) == digest:
+            return False
+        held = issue_records.get(key)
+        return not (held and content_digest(held) == digest)
+
+    return needs_push
+
+
 def _recheck_push(
     db, feed_row: AcDocFeed, resolved: _Resolved, fetched: List[Dict[str, Any]],
     ledger_repo: DocFeedLedgerRepository, *, dry_run: bool, run: AcDocFeedRun,
@@ -753,24 +814,7 @@ def _recheck_push(
     summary["skippedNoKey"] += sum(1 for r in fetched if doc_key(r, feed_row.feed) is None)
     deduped = dedupe_latest(fetched, feed_row.feed)
     summary["rechecked"] = len(deduped)
-    keys = [doc_key(r, feed_row.feed) for r in deduped]
-    known = ledger_repo.digests_for(
-        feed_row.tenant_id, feed_row.company_id, feed_row.feed, resolved.book, keys,
-    )
-    # Review R2 - an open issue already holding THIS content is not re-sent:
-    # `failed` is never re-sent until the document changes (§3), and a
-    # `retryable` one is the poll's D9 re-send to make.
-    issue_records = DocFeedIssueRepository(db).records_for(
-        feed_row.tenant_id, feed_row.company_id, feed_row.feed, resolved.book, keys,
-    )
-
-    def needs_push(record: Dict[str, Any]) -> bool:
-        digest = content_digest(record)
-        if known.get(doc_key(record, feed_row.feed)) == digest:
-            return False
-        held = issue_records.get(doc_key(record, feed_row.feed))
-        return not (held and content_digest(held) == digest)
-
+    needs_push = needs_push_filter(db, feed_row, resolved.book, deduped)
     changed = [r for r in deduped if needs_push(r)]
     summary["changed"] = len(changed)
     if not changed:
