@@ -35,6 +35,15 @@ DASHBOARDS_TURN_PATH = "/api/v1/dashboards/builder/turn"
 DASHBOARDS_TURN_CAP = 24 * 1024 * 1024
 DASHBOARDS_BODY_CAP = 1024 * 1024
 
+# Hub Connector Events E2: the CRM's signed signals / standing reads
+# (`/crm/v1/`, no session, HMAC only) and the hubs' event pushes. Capped while
+# streaming so an unsigned multi-GB body is never held in memory; refused
+# with the core envelope's 413 ``body_too_large``.
+CRM_EVENTS_PREFIX = "/crm/v1/"
+CRM_EVENTS_BODY_CAP = 16 * 1024
+HUB_EVENTS_PREFIX = "/api/v1/hub-connector/events/"
+HUB_EVENTS_BODY_CAP = 1024 * 1024
+
 
 def _route_path(scope: Scope) -> str:
     """The request path with `root_path` stripped. Mirrors Starlette's
@@ -72,9 +81,15 @@ class GatewayBodyCapMiddleware:
             return
         path = _route_path(scope)  # root_path stripped, so a configured root cannot skip the cap
         dashboards = path == DASHBOARDS_PREFIX or path.startswith(DASHBOARDS_PREFIX + "/")
-        if not path.startswith(GATEWAY_PREFIX) and not dashboards:
+        events_cap = (
+            CRM_EVENTS_BODY_CAP if path.startswith(CRM_EVENTS_PREFIX)
+            else HUB_EVENTS_BODY_CAP if path.startswith(HUB_EVENTS_PREFIX)
+            else None
+        )
+        if not path.startswith(GATEWAY_PREFIX) and not dashboards and events_cap is None:
             await self.app(scope, receive, send)
             return
+        style = "dashboards" if dashboards else "events" if events_cap is not None else "gateway"
 
         # The multipart allowance is for the send route's file only; the client's
         # content type never raises the cap of any other route.
@@ -84,12 +99,14 @@ class GatewayBodyCapMiddleware:
         if dashboards:
             is_turn = scope.get("method") == "POST" and path.rstrip("/") == DASHBOARDS_TURN_PATH
             cap = DASHBOARDS_TURN_CAP if is_turn else DASHBOARDS_BODY_CAP
+        if events_cap is not None:
+            cap = events_cap
 
         declared = _header(scope, b"content-length")
         if declared is not None:
             try:
                 if int(declared) > cap:
-                    await self._refuse(scope, receive, send, dashboards)
+                    await self._refuse(scope, receive, send, style)
                     return
             except ValueError:
                 pass  # a malformed length is left to the server and the stream count
@@ -108,7 +125,7 @@ class GatewayBodyCapMiddleware:
                     # The framework turns an error raised from receive() into its
                     # own 400, so answer here, then end the stream for the app.
                     refused = True
-                    await self._refuse(scope, receive, send, dashboards)
+                    await self._refuse(scope, receive, send, style)
                     return {"type": "http.disconnect"}
             return message
 
@@ -125,8 +142,12 @@ class GatewayBodyCapMiddleware:
                 raise
 
     @staticmethod
-    async def _refuse(scope: Scope, receive: Receive, send: Send, dashboards: bool = False) -> None:
-        if dashboards:  # the dashboards contract's flat error body (3.8)
+    async def _refuse(scope: Scope, receive: Receive, send: Send, style: str = "gateway") -> None:
+        if style == "events":
+            body = ApiError(413, "body_too_large", TOO_LARGE).to_body()
+            await JSONResponse(status_code=413, content=body, headers={"connection": "close"})(scope, receive, send)
+            return
+        if style == "dashboards":  # the dashboards contract's flat error body (3.8)
             await JSONResponse(status_code=413, content={"error": "payload_too_large", "message": TOO_LARGE},
                                headers={"connection": "close"})(scope, receive, send)
             return

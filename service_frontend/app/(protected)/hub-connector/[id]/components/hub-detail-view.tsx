@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import Link from 'next/link';
-import { Info, LoaderCircleIcon, RefreshCw, Send, History, KeyRound, Users, KeySquare } from 'lucide-react';
+import { Info, LoaderCircleIcon, RefreshCw, Send, History, KeyRound, Users, KeySquare, Trophy } from 'lucide-react';
 import { useForm } from 'react-hook-form';
 import { toast } from '@/lib/toast';
 import { Container } from '@/components/common/container';
@@ -41,6 +41,7 @@ import { CustomerDialog } from './customer-dialog';
 import { PreviewDialog } from './preview-dialog';
 import { useCustomersListConfig } from './use-customers-list-config';
 import { useDeliveriesListConfig } from './use-deliveries-list-config';
+import { useWinsListConfig } from './use-wins-list-config';
 
 export function HubDetailView({ hubId }: { hubId: string }) {
   const { hub, isLoading, notFound, reload } = useHub(hubId);
@@ -50,6 +51,8 @@ export function HubDetailView({ hubId }: { hubId: string }) {
   const [url, setUrl] = useState('');
   const [exposePrice, setExposePrice] = useState(false);
   const [active, setActive] = useState(true);
+  const [sendEvents, setSendEvents] = useState(false);
+  const [sendWins, setSendWins] = useState(false);
   const [secret, setSecret] = useState<string | null>(null);
   const [customerOpen, setCustomerOpen] = useState(false);
   const [editingCustomer, setEditingCustomer] = useState<HubCustomer | null>(null);
@@ -67,6 +70,8 @@ export function HubDetailView({ hubId }: { hubId: string }) {
     setUrl(h.callbackUrl ?? '');
     setExposePrice(h.exposePrice);
     setActive(h.active);
+    setSendEvents(h.sendEvents);
+    setSendWins(h.sendWins);
   }, []);
   useEffect(() => {
     if (loaded) seed(loaded);
@@ -77,7 +82,9 @@ export function HubDetailView({ hubId }: { hubId: string }) {
     (name.trim() !== loaded.name ||
       url.trim() !== (loaded.callbackUrl ?? '') ||
       exposePrice !== loaded.exposePrice ||
-      active !== loaded.active);
+      active !== loaded.active ||
+      sendEvents !== loaded.sendEvents ||
+      sendWins !== loaded.sendWins);
 
   const onSave = useCallback(async (): Promise<boolean> => {
     if (!name.trim()) {
@@ -90,6 +97,8 @@ export function HubDetailView({ hubId }: { hubId: string }) {
         callbackUrl: url.trim(),
         exposePrice,
         active,
+        sendEvents,
+        sendWins,
       });
       toast.success('Hub saved.');
       reload();
@@ -99,7 +108,7 @@ export function HubDetailView({ hubId }: { hubId: string }) {
       toast.error(hubConnectorErrorMessage(err, 'Could not save the hub. Please try again.'));
       return false;
     }
-  }, [active, bumpHistory, exposePrice, hubId, name, reload, url]);
+  }, [active, bumpHistory, exposePrice, hubId, name, reload, sendEvents, sendWins, url]);
 
   const onCancel = useCallback(() => {
     if (loaded) seed(loaded);
@@ -123,6 +132,7 @@ export function HubDetailView({ hubId }: { hubId: string }) {
     refreshKey: customersKey,
   });
   const deliveriesConfig = useDeliveriesListConfig(hubId);
+  const winsConfig = useWinsListConfig(hubId, loaded?.sendWins ?? false);
 
   const config = useMemo<ResourceFormConfig<Hub> | null>(() => {
     if (!loaded) return null;
@@ -211,6 +221,20 @@ export function HubDetailView({ hubId }: { hubId: string }) {
                   <span>{loaded.exposePrice ? 'Yes' : 'No'}</span>
                 )}
               </FormRow>
+              <FormRow label="Send events">
+                {editing ? (
+                  <Switch checked={sendEvents} onCheckedChange={setSendEvents} aria-label="Send events" />
+                ) : (
+                  <span>{loaded.sendEvents ? 'On' : 'Off'}</span>
+                )}
+              </FormRow>
+              <FormRow label="Send winners">
+                {editing ? (
+                  <Switch checked={sendWins} onCheckedChange={setSendWins} aria-label="Send winners" />
+                ) : (
+                  <span>{loaded.sendWins ? 'On' : 'Off'}</span>
+                )}
+              </FormRow>
               <FormRow label="Active">
                 {editing ? (
                   <Switch checked={active} onCheckedChange={setActive} aria-label="Active" />
@@ -244,6 +268,16 @@ export function HubDetailView({ hubId }: { hubId: string }) {
           ),
         },
         {
+          id: 'winners',
+          label: 'Winners',
+          icon: Trophy,
+          render: () => (
+            <div className="py-2">
+              <ResourceList config={winsConfig} hideHeader />
+            </div>
+          ),
+        },
+        {
           id: 'history',
           label: 'History',
           icon: History,
@@ -261,7 +295,7 @@ export function HubDetailView({ hubId }: { hubId: string }) {
       onSave,
       onCancel,
     };
-  }, [active, bumpHistory, customersConfig, deliveriesConfig, dirty, exposePrice, historyVersion, hubId, loadHistory, loaded, name, onCancel, onSave, reload, url]);
+  }, [active, bumpHistory, customersConfig, deliveriesConfig, dirty, exposePrice, historyVersion, hubId, loadHistory, loaded, name, onCancel, onSave, reload, sendEvents, sendWins, url, winsConfig]);
 
   if (isLoading && !hub) {
     return (

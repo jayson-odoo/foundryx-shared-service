@@ -19,7 +19,8 @@ from __future__ import annotations
 
 from typing import Optional
 
-from fastapi import APIRouter, Depends, Query
+from fastapi.concurrency import run_in_threadpool
+from fastapi import APIRouter, Depends, Query, Request
 from sqlalchemy.orm import Session
 
 from app.api_errors import ApiError
@@ -27,7 +28,7 @@ from app.database import get_db
 
 from .. import schemas
 from ..gateway_auth import HubKey, get_hub_key
-from ..services import changes_service, hub_service
+from ..services import changes_service, events_service, hub_service
 from ..services.hub_service import HubError
 
 router = APIRouter()
@@ -68,3 +69,30 @@ def products(
         raise ApiError(exc.status_code, exc.code, exc.message)
     db.commit()
     return schemas.HubProductPage(**body)
+
+
+# ── Events E2: the hub reports standing and winners ─────────────────────────
+async def _body(request: Request) -> bytes:
+    return await request.body()  # capped at 1 MB while streaming (app/gateway_body_cap.py)
+
+
+@router.put("/events/{code}/standing")
+async def push_standing(
+    code: str, request: Request, key: HubKey = Depends(get_hub_key), db: Session = Depends(get_db)
+) -> dict:
+    raw = await _body(request)
+    try:
+        return await run_in_threadpool(events_service.push_standing, db, key.tenant_id, key.hub_id, events_service.event_code(code), raw)
+    except HubError as exc:
+        raise ApiError(exc.status_code, exc.code, exc.message)
+
+
+@router.post("/events/{code}/wins")
+async def report_wins(
+    code: str, request: Request, key: HubKey = Depends(get_hub_key), db: Session = Depends(get_db)
+) -> dict:
+    raw = await _body(request)
+    try:
+        return await run_in_threadpool(events_service.receive_wins, db, key.tenant_id, key.hub_id, events_service.event_code(code), raw)
+    except HubError as exc:
+        raise ApiError(exc.status_code, exc.code, exc.message)
