@@ -345,15 +345,30 @@ def test_operator_mapping_rows_are_never_touched(db):
     assert _uom_fields(_source(db, config.id))[-1] == {"remote": "ReOQty", "as": QTY_ALIAS}
 
 
-def test_remote_match_ignores_case_and_spaces(db):
+def test_near_spelled_remote_is_left_alone_with_a_warning(db, caplog):
+    """The lookup engine matches the remote column EXACTLY at run time, so a
+    field reading `` reoqty `` never yields a value: never reused (a silent
+    dead mapping), never doubled; the operator is told."""
     company = _company(db, database="RO_CASE")
     lookup = copy.deepcopy(OLD_UOM_LOOKUP)
     lookup["fields"].append({"remote": " reoqty ", "as": "MyQty"})
     config = _task(db, company, lookups=[lookup])
-    _backfill()(db, schema=None)
+    with caplog.at_level(logging.WARNING):
+        _backfill()(db, schema=None)
     fields = _uom_fields(_source(db, config.id))
     assert [f["as"] for f in fields] == ["BaseUOMPrice", "MyQty", LEVEL_ALIAS]
-    assert [r.source_path for r in _rows(db, company.id, "reorder_qty")] == ["MyQty"]
+    assert _rows(db, company.id, "reorder_qty") == []
+    assert len(_rows(db, company.id, "reorder_level")) == 1
+    assert len([r for r in caplog.records if config.id in r.getMessage()]) == 1
+
+
+def test_non_list_compared_fields_is_left_alone(db):
+    company = _company(db, database="RO_CMPBAD")
+    config = _task(db, company, lookups=[copy.deepcopy(OLD_UOM_LOOKUP)], compared="Description")
+    _backfill()(db, schema=None)
+    source = _source(db, config.id)
+    assert source["comparedFields"] == "Description"
+    assert len(_uom_fields(source)) == 3
 
 
 def test_explicit_compared_fields_gain_the_aliases(db):

@@ -44,10 +44,12 @@ base unit row), which so far brought in only `Price` as `BaseUOMPrice`.
 Only `autocount_http` product tasks on `/itembypage`. Per task:
 
 1. Find the unit lookup (`/itemuombypage`, join exactly `ItemCode` + `BaseUOM = UOM`).
-2. For each of `ReOLevel` / `ReOQty`: if a field already reads it (case and spaces ignored),
-   reuse that field and its name (the owner's own `ReorderLevel`, for example). Otherwise append
-   it under the stock name. A stock name already taken by another field or a source column:
-   that remote is skipped with one WARNING.
+2. For each of `ReOLevel` / `ReOQty`: if a field already reads it (exact column name, as the
+   lookup engine matches at run time), reuse that field and its name (the owner's own
+   `ReorderLevel`, for example). A field whose remote differs only in case or spaces never
+   yields a value, so it is left alone with one WARNING. Otherwise append the remote under the
+   stock name. A stock name already taken by another field or a source column: that remote is
+   skipped with one WARNING.
 3. A non-empty `comparedFields` gains the alias, so the reconcile row comparison sees a reorder
    change. An empty list already means every column, aliases included.
 4. A header row `alias -> reorder_level|reorder_qty` (`decimal`, enabled, source-owned) is added

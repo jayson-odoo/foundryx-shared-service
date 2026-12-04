@@ -3944,10 +3944,12 @@ def backfill_product_reorder(
     ``BaseUOM = UOM``). Per task, tenant-scoped, company resolved under the
     config's own tenant:
 
-    1. Each remote the lookup does not already read (case and spaces ignored)
-       is appended as a field under the stock alias. A field that already
-       reads it under ANOTHER name (an operator's own) is reused, never
-       doubled or renamed. A stock alias already taken by a different field
+    1. Each remote the lookup does not already read is appended as a field
+       under the stock alias. A field that already reads it (exact name, as
+       the lookup engine matches) under ANOTHER alias (an operator's own) is
+       reused, never doubled or renamed. A field whose remote differs only
+       in case or spaces is left alone with one WARNING (it never yields a
+       value at run time). A stock alias already taken by a different field
        or by a source column is skipped with one WARNING.
     2. A non-empty ``comparedFields`` gains the alias, so the reconcile row
        comparison sees a reorder change. An empty list (= every column,
@@ -4074,17 +4076,36 @@ def backfill_product_reorder(
                  for f in (spec.get("fields") or []) if isinstance(f, dict)}
         taken |= {str(c) for c in (result_columns or [])}
         compared = source_config.get("comparedFields")
-        new_compared = list(compared) if isinstance(compared, list) else compared
+        # A non-list (hand-edited data) is left alone, never appended to.
+        new_compared = list(compared) if isinstance(compared, list) else None
 
         task_changed = False
         aliases: Dict[str, str] = {}
         for remote, stock_alias, canonical_field in _REORDER_FIELDS:
+            # EXACT remote match: the lookup engine matches the remote column
+            # name exactly at run time, so a near spelling never yields a value.
             existing = next(
-                (f for f in unit_fields if _reorder_norm(f.get("remote")) == _reorder_norm(remote)),
+                (f for f in unit_fields
+                 if f.get("remote") == remote and isinstance(f.get("as"), str)),
                 None,
             )
-            if existing is not None and isinstance(existing.get("as"), str):
+            near = next(
+                (f for f in unit_fields
+                 if f.get("remote") != remote
+                 and _reorder_norm(f.get("remote")) == _reorder_norm(remote)),
+                None,
+            )
+            if existing is not None:
                 alias = existing["as"]
+            elif near is not None:
+                logger.warning(
+                    "Product task %s's unit lookup reads %r, which is not the "
+                    "AutoCount column %s - the reorder backfill left it alone. "
+                    "Pick %s as the remote column and map it to %s on the "
+                    "Mapping tab.",
+                    config_id, near.get("remote"), remote, remote, canonical_field,
+                )
+                continue
             elif stock_alias in taken:
                 logger.warning(
                     "Product task %s already uses the name %s for something else - "
