@@ -16,8 +16,10 @@ changed since its watermark; the next RECONCILE run re-reads every debtor and
 re-sends, once, each one with a non-blank AreaCode (the new key enters the
 payload hash). A blank area is omitted, so those rows keep their hash.
 
-Deploy order: free. ``region`` is already an accepted key of the CRM's
-customer ingest.
+Deploy order: the CRM's customer ingest must accept ``region`` first (it
+does on CRM main, ``master_ingest_service.py``; there is no contract gate on
+this key). Crew deploys after Sat 5 Dec 18:00 MYT so the reconcile re-send
+falls outside office hours.
 
 Frozen ``sa.table`` backfill, never the live ORM model; does not commit -
 Alembic's own transaction owns that (0035 precedent).

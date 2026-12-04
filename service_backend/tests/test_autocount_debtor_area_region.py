@@ -335,7 +335,7 @@ def test_backfill_enables_on_the_vendor_api_source(db):
     assert [r.is_enabled for r in _rows(db, company.id)] == [True]
 
 
-def test_backfill_enables_when_result_columns_carry_debtor_type(db):
+def test_backfill_enables_when_result_columns_carry_area_code(db):
     company = _company(db, database="AED_AR_SQL_OK")
     _customer_config(db, company, source_impl=SOURCE_IMPL_SQL_DB,
                      result_columns=["AccNo", "CompanyName", "AreaCode"])
@@ -344,7 +344,7 @@ def test_backfill_enables_when_result_columns_carry_debtor_type(db):
     assert [r.is_enabled for r in _rows(db, company.id)] == [True]
 
 
-def test_backfill_seeds_disabled_with_a_warning_when_source_lacks_debtor_type(db, caplog):
+def test_backfill_seeds_disabled_with_a_warning_when_source_lacks_area_code(db, caplog):
     company = _company(db, database="AED_AR_SQL_NO")
     config = _customer_config(db, company, source_impl=SOURCE_IMPL_SQL_DB,
                               result_columns=["AccNo", "CompanyName"])

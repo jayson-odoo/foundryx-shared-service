@@ -207,7 +207,8 @@ cut RTF is broken RTF. An ingest POST also closes early once its documents' RTF 
 ## 8. Customer area as `region` (SS-DEBTOR-AREA-REGION)
 
 The customer feed carries the AutoCount Debtor `AreaCode` (Text, 12) as `region`, a key the CRM's
-customer ingest already accepts. The CRM lane DEALER-COST-S1 maps it to local / outstation; the
+customer ingest already accepts (no contract gate: the CRM must accept `region` before the Shared
+Service sends it). The CRM lane DEALER-COST-S1 maps it to local / outstation; the
 Shared Service keeps no area list and does no translation.
 
 | Wire key | Source | Rule |
