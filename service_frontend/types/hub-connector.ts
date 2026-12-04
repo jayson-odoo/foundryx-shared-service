@@ -16,6 +16,10 @@ export interface Hub {
   callbackUrl: string | null;
   exposePrice: boolean;
   active: boolean;
+  /** Pass CRM events to this hub (OFF by default). */
+  sendEvents: boolean;
+  /** Send this hub's winners to the CRM (OFF by default). */
+  sendWins: boolean;
   customerCount: number;
   lastSuccessAt: string | null;
   createdAt: string;
@@ -41,7 +45,9 @@ export interface HubDelivery {
   id: string;
   event: string;
   customerCode: string;
-  customerName: string;
+  customerName: string | null;
+  /** The CRM event code of an `event.changed` delivery. */
+  eventCode: string | null;
   status: HubDeliveryStatus;
   attempt: number;
   lastCode: number | null;
@@ -104,6 +110,8 @@ export interface HubUpdateInput {
   callbackUrl?: string;
   exposePrice?: boolean;
   active?: boolean;
+  sendEvents?: boolean;
+  sendWins?: boolean;
 }
 
 export interface HubCustomerCreateInput {
@@ -143,4 +151,30 @@ export interface SyncState {
   running?: boolean;
   /** Minutes between scheduled runs (1-1440, default 10). */
   intervalMinutes: number;
+}
+
+export type WinStatus = 'won' | 'paid' | 'lapsed';
+export type WinSendStatus = 'HELD' | 'PENDING' | 'SENT' | 'FAILED';
+
+/** One winner a hub reported, as staff see it: never the winner's name or phone. */
+export interface HubWin {
+  id: string;
+  eventCode: string;
+  orderRef: string;
+  productCode: string;
+  qty: string;
+  price: string;
+  status: WinStatus;
+  sendStatus: WinSendStatus;
+  attempt: number;
+  lastError: string | null;
+  lastAttemptAt: string | null;
+  sentAt: string | null;
+  createdAt: string;
+}
+
+export interface WinSendResult {
+  sent: number;
+  skipped: number;
+  failed: number;
 }

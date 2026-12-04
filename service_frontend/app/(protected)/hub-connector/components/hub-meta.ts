@@ -1,5 +1,5 @@
 import type { StatusRegistry } from '@/components/platform/status-badge';
-import type { HubDeliveryStatus } from '@/types/hub-connector';
+import type { HubDeliveryStatus, WinSendStatus, WinStatus } from '@/types/hub-connector';
 import type { FilterFieldDef } from '@/types/resource';
 
 export const HUB_VIEW = 'hub_connector.view';
@@ -52,4 +52,33 @@ export const DELIVERY_STATUS_FILTER: FilterFieldDef = {
   type: 'enum',
   operators: ['in'],
   options: Object.entries(DELIVERY_STATUS_REGISTRY).map(([value, meta]) => ({ value, label: meta.label })),
+};
+
+export const WIN_STATUS_REGISTRY: StatusRegistry<WinStatus> = {
+  won: { label: 'Won', tone: 'info' },
+  paid: { label: 'Paid', tone: 'success' },
+  lapsed: { label: 'Lapsed', tone: 'secondary' },
+};
+
+export const WIN_SEND_STATUS_REGISTRY: StatusRegistry<WinSendStatus> = {
+  HELD: { label: 'Held', tone: 'secondary' },
+  PENDING: { label: 'Waiting', tone: 'warning' },
+  SENT: { label: 'Sent', tone: 'success' },
+  FAILED: { label: 'Failed', tone: 'destructive' },
+};
+
+export const WIN_STATUS_FILTER: FilterFieldDef = {
+  field: 'status',
+  label: 'Result',
+  type: 'enum',
+  operators: ['in'],
+  options: Object.entries(WIN_STATUS_REGISTRY).map(([value, meta]) => ({ value, label: meta.label })),
+};
+
+export const WIN_SEND_STATUS_FILTER: FilterFieldDef = {
+  field: 'sendStatus',
+  label: 'Sent to CRM',
+  type: 'enum',
+  operators: ['in'],
+  options: Object.entries(WIN_SEND_STATUS_REGISTRY).map(([value, meta]) => ({ value, label: meta.label })),
 };
