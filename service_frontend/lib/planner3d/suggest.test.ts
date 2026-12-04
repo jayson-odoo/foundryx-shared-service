@@ -133,6 +133,22 @@ describe('suggestLayout', () => {
     expectValid(result.design);
   });
 
+  it('moves the mirror to a free wall spot when a window takes the place above the basin', () => {
+    const products = [product('BAS', 'basins', [800, 460, 850]), product('MIR', 'mirrors', [600, 140, 700], 1150)];
+    const categories: SuggestCategory[] = [{ code: 'basins', name: 'Basin cabinets' }, { code: 'mirrors', name: 'Mirrors' }];
+    // The basin lands first on the north wall at 400 mm (below the 900 mm sill); the window sits above it.
+    const withWindow = placeOpening(room(3000, 3000), 'window', 'north', 400);
+    const result = suggestLayout(withWindow, products, categories, counter());
+    const items = added(result.design, result.addedIds);
+    const basin = items.find((item) => item.code === 'BAS');
+    const mirror = items.find((item) => item.code === 'MIR');
+    expect(basin?.wall).toBe('north');
+    expect(basin?.x).toBe(400);
+    expect(mirror).toBeDefined();
+    expect(mirror && mirror.wall === 'north' && mirror.x === 400).toBe(false);
+    expectValid(result.design);
+  });
+
   it('puts a mounted item on a free wall spot when no floor item is wide enough', () => {
     const products = [product('NARROW', 'stools', [300, 300, 450]), product('MIR', 'mirrors', [600, 140, 700], 1150)];
     const categories: SuggestCategory[] = [{ code: 'stools', name: 'Stools' }, { code: 'mirrors', name: 'Mirrors' }];

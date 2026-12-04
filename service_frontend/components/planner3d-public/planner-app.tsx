@@ -167,7 +167,7 @@ export function PlannerWorkspace({ company, config, products, categories }: Work
   const onSuggest = () => {
     const result = suggestLayout(design, products, categories, newItemId);
     if (result.addedIds.length === 0 && result.leftOut.length === 0) {
-      refuse('Your room already has one of each');
+      refuse(design.items.length > 0 ? 'Your room already has one of each' : 'No free space for a layout');
       return;
     }
     if (result.addedIds.length === 0) {

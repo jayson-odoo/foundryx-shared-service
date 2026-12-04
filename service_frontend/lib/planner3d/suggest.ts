@@ -17,19 +17,19 @@
  * - Deterministic: the same room, openings and catalogue give the same layout.
  */
 import {
-  SEARCH_STEP_MM,
-  WALLS,
   againstWall,
+  alongOf,
   fits,
   isPlaceable,
   itemFromProduct,
-  wallLength,
+  wallSpot,
   type Design,
   type PlacedItem,
   type ProductShape,
   type Wall,
 } from './room';
 
+/** Rounding slack (mm), as in room.ts. */
 const EPS = 0.5;
 
 export interface SuggestCategory {
@@ -97,22 +97,6 @@ function candidatesFor(design: Design, products: SuggestProduct[], categories: S
   return [...floor, ...mounted];
 }
 
-/** First spot along the walls (north, west, east, south, each from its start) where the item fits. */
-function firstWallSpot(design: Design, item: PlacedItem): PlacedItem | null {
-  for (const wall of WALLS) {
-    const length = wallLength(design.room, wall);
-    for (let along = item.alongMm / 2; along <= length - item.alongMm / 2 + EPS; along += SEARCH_STEP_MM) {
-      const candidate = againstWall(design.room, item, wall, along);
-      if (fits(design, candidate)) return candidate;
-    }
-  }
-  return null;
-}
-
-function alongOn(wall: Wall, item: PlacedItem): number {
-  return wall === 'north' || wall === 'south' ? item.x : item.z;
-}
-
 /** Above the narrowest floor item on a wall that is at least as wide; else null. */
 function aboveFloorItem(design: Design, item: PlacedItem): PlacedItem | null {
   const hosts = design.items
@@ -120,7 +104,7 @@ function aboveFloorItem(design: Design, item: PlacedItem): PlacedItem | null {
     .sort((a, b) => a.alongMm - b.alongMm);
   for (const host of hosts) {
     const wall = host.wall as Wall;
-    const candidate = againstWall(design.room, item, wall, alongOn(wall, host));
+    const candidate = againstWall(design.room, item, wall, alongOf(wall, host));
     if (fits(design, candidate)) return candidate;
   }
   return null;
@@ -139,7 +123,7 @@ export function suggestLayout(
     let placed: PlacedItem | null = null;
     for (const product of candidate.products) {
       const item = itemFromProduct(product, '');
-      placed = (isMounted(product) ? aboveFloorItem(next, item) : null) ?? firstWallSpot(next, item);
+      placed = (isMounted(product) ? aboveFloorItem(next, item) : null) ?? wallSpot(next, item);
       if (placed) break;
     }
     if (!placed) {
