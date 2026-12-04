@@ -124,7 +124,7 @@ describe('public planner steps', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Next' }));
     fireEvent.click(screen.getByRole('button', { name: 'Next' }));
     fireEvent.click(screen.getByRole('button', { name: 'Suggest a layout' }));
-    expect(toast.error).toHaveBeenCalledWith(expect.stringMatching(/^No space for: .*Bathtubs/), REFUSAL_TOAST);
+    expect(toast.error).toHaveBeenCalledWith('No space for: Showers', REFUSAL_TOAST);
   });
 
   it('offers no Suggest a layout without products (S2-AC-02)', () => {
