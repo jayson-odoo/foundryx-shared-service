@@ -235,3 +235,60 @@ def test_c4_share_url_is_the_same_on_every_revision(client, planner, staff, sent
     urls = [json.loads(c["body"])["data"]["shareUrl"] for c in sent]
     revisions = [json.loads(c["body"])["data"]["revision"] for c in sent]
     assert revisions == [1, 2] and urls == [first["shareUrl"]] * 2
+
+
+# ── review round 1 ──────────────────────────────────────────────────────────
+
+def _raw_save(client, raw):
+    return client.post(f"{BASE}/designs", content=raw, headers={"content-type": "application/json"})
+
+
+@pytest.mark.parametrize("bad", ['"alongMm": ' + "1" * 400, '"x": NaN', '"z": -1e400', '"x": 10000001'])
+def test_r1_huge_or_not_a_number_is_dropped_never_a_500(client, planner, bad):
+    body = _payload(scene=_scene(items=[_item(), _item(id="i2", alongMm=7, x=8, z=9)]))
+    raw = json.dumps(body)
+    key = bad.split(":")[0]
+    raw = raw.replace({'"alongMm"': '"alongMm": 7', '"x"': '"x": 8', '"z"': '"z": 9'}[key], bad)
+    res = _raw_save(client, raw)
+    assert res.status_code == 201, res.text
+    assert [i["id"] for i in _read(client, res.json()["designId"])["items"]] == ["i1"]
+
+
+def test_r1_bool_rotation_is_dropped(client, planner):
+    got = _read(client, _save(client, scene=_scene(items=[_item(), _item(id="i2", rotation=False)])).json()["designId"])
+    assert [i["id"] for i in got["items"]] == ["i1"]
+
+
+def test_r1_a_design_stored_before_the_whitelist_is_served_rebuilt(client, planner):
+    first = _save(client).json()
+    db = planner()
+    try:
+        row = db.query(design_service.P3Design).first()
+        row.scene_json = {**_scene(), "html": "<script>x</script>", "items": [_item(price="1")]}
+        db.commit()
+    finally:
+        db.close()
+    assert _read(client, first["designId"]) == _scene(openings=[])
+
+
+def test_r1_line_separators_are_stripped_from_the_name(client, planner):
+    _save(client, person={"name": "Test Per son", "mobile": "+60120000000"})
+    assert decrypt_secret(_designs(planner)[0].person_encrypted)["name"] == "TestPerson"
+
+
+def test_r1_a_200_char_name_padded_with_zero_width_is_kept(client, planner):
+    name = "A" * 200
+    res = _save(client, person={"name": name + "​" * 50, "mobile": "+60120000000"})
+    assert res.status_code == 201
+    assert decrypt_secret(_designs(planner)[0].person_encrypted)["name"] == name
+
+
+def test_r1_zone_is_cleaned_before_it_reaches_the_crm(client, planner):
+    lines = [{"lineId": "i1", "productCode": "SMP-VAN-80", "quantity": 1, "zone": "van‮ity\x00"}]
+    _save(client, lines=lines)
+    assert _designs(planner)[0].lines_json[0]["zone"] == "vanity"
+
+
+def test_r1_email_with_invisible_characters_is_refused(client, planner):
+    res = _save(client, person={"name": "A", "mobile": "+60120000000", "email": "a‮@example.com"})
+    assert res.status_code == 422 and res.json()["error"]["details"]["fields"] == ["email"]
