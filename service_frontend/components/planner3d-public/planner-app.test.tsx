@@ -98,6 +98,41 @@ describe('public planner steps', () => {
     expect(REFUSAL_TOASTER.mobileOffset.bottom).toBeGreaterThanOrEqual(72);
   });
 
+  it('Suggest a layout fills the room in one step and one Undo takes it back (S2-AC-01/10/11)', async () => {
+    const cat = await catalogue();
+    vi.mocked(toast.error).mockClear();
+    render(<PlannerWorkspace company="acme" config={SAMPLE_CONFIG} products={cat.products} categories={cat.categories} />);
+    fireEvent.click(screen.getByRole('button', { name: /Large/ }));
+    fireEvent.click(screen.getByRole('button', { name: 'Next' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Next' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Suggest a layout' }));
+    const list = screen.getByRole('region', { name: 'In your room' });
+    expect(within(list).getByText('Sample floor toilet')).toBeInTheDocument();
+    expect(within(list).getByText('Sample basin cabinet 800')).toBeInTheDocument();
+    expect(within(list).getByText('Sample mirror cabinet')).toBeInTheDocument();
+    // One of each kind: the second basin cabinet is not added.
+    expect(within(list).queryByText('Sample basin cabinet 600')).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Undo' }));
+    expect(screen.queryByRole('region', { name: 'In your room' })).not.toBeInTheDocument();
+  });
+
+  it('Suggest a layout names the kinds that did not fit, by name (S2-AC-12)', async () => {
+    const cat = await catalogue();
+    vi.mocked(toast.error).mockClear();
+    render(<PlannerWorkspace company="acme" config={SAMPLE_CONFIG} products={cat.products} categories={cat.categories} />);
+    fireEvent.click(screen.getByRole('button', { name: /Small/ }));
+    fireEvent.click(screen.getByRole('button', { name: 'Next' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Next' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Suggest a layout' }));
+    expect(toast.error).toHaveBeenCalledWith('No space for: Showers', REFUSAL_TOAST);
+  });
+
+  it('offers no Suggest a layout without products (S2-AC-02)', () => {
+    render(<PlannerWorkspace company="acme" config={SAMPLE_CONFIG} products={[]} categories={[]} />);
+    fireEvent.click(screen.getByRole('button', { name: '3.Products' }));
+    expect(screen.queryByRole('button', { name: 'Suggest a layout' })).not.toBeInTheDocument();
+  });
+
   it('never offers a product without a model (catalogue is pre-filtered)', () => {
     expect(SAMPLE_PRODUCTS.every((p) => p.modelUrl)).toBe(true);
   });

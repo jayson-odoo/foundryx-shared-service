@@ -9,7 +9,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import dynamic from 'next/dynamic';
 import { toast } from '@/lib/toast';
 import { Toaster } from '@/components/ui/sonner';
-import { AppWindow, DoorOpen, RotateCw, Replace, Trash2, Undo2 } from 'lucide-react';
+import { AppWindow, DoorOpen, LayoutGrid, RotateCw, Replace, Trash2, Undo2 } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { ClampedText } from '@/components/platform/clamped-text';
 import { primaryBrandStyle } from '@/lib/board-brand';
@@ -29,6 +29,7 @@ import {
   type OpeningKind,
 } from '@/lib/planner3d/room';
 import { loadDesign, saveDesign } from '@/lib/planner3d/storage';
+import { suggestLayout } from '@/lib/planner3d/suggest';
 import type { PlannerProduct, PlannerPublicConfig } from '@/types/planner3d-public';
 import { ProductRail } from './product-rail';
 import { RoomPlan } from './room-plan';
@@ -82,7 +83,7 @@ interface WorkspaceProps {
   company: string;
   config: PlannerPublicConfig;
   products: PlannerProduct[];
-  categories: { code: string; name: string }[];
+  categories: { code: string; name: string; displayOrder?: number | null }[];
 }
 
 let idCounter = 0;
@@ -160,6 +161,26 @@ export function PlannerWorkspace({ company, config, products, categories }: Work
     const result = swapItem(design, selected.id, product);
     if (!result.ok) refuse('No free space for this item');
     else commit(result.design);
+  };
+
+  // Suggest a layout (S2): one of each kind, packed by the room rules; one Undo step; kinds that did not fit are named.
+  const onSuggest = () => {
+    const result = suggestLayout(design, products, categories, newItemId);
+    if (result.addedIds.length === 0 && result.leftOut.length === 0) {
+      refuse(design.items.length > 0 ? 'Your room already has one of each' : 'No free space for a layout');
+      return;
+    }
+    if (result.addedIds.length === 0) {
+      refuse('No free space for a layout');
+      return;
+    }
+    commit(result.design);
+    setSelectedId(null);
+    if (result.leftOut.length > 0) {
+      const names = new Map(products.map((p) => [p.categoryCode, p.categoryName]));
+      for (const c of categories) names.set(c.code, c.name);
+      refuse(`No space for: ${result.leftOut.map((code) => names.get(code)).join(', ')}`);
+    }
   };
 
   const onRemove = () => {
@@ -294,6 +315,14 @@ export function PlannerWorkspace({ company, config, products, categories }: Work
             )}
           </div>
           <aside className="flex w-full flex-col border-t border-border lg:min-h-0 lg:w-[380px] lg:overflow-y-auto lg:border-s lg:border-t-0">
+            {products.length > 0 && (
+              <div className="shrink-0 px-3 pt-3">
+                <Button variant="primary" size="lg" className="h-12 w-full" onClick={onSuggest}>
+                  <LayoutGrid />
+                  Suggest a layout
+                </Button>
+              </div>
+            )}
             <ProductRail products={products} categories={categories} onPlace={onPlace} />
             <RoomList design={design} byCode={byCode} selectedId={selectedId} onSelect={setSelectedId} />
           </aside>

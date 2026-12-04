@@ -227,7 +227,7 @@ export function againstWall(room: RoomSize, item: PlacedItem, wall: Wall, along:
   }
 }
 
-function alongOf(wall: Wall, point: Point): number {
+export function alongOf(wall: Wall, point: Point): number {
   return wall === 'north' || wall === 'south' ? point.x : point.z;
 }
 
@@ -294,16 +294,31 @@ function replaceItem(design: Design, next: PlacedItem): Design {
   return { ...design, items: design.items.map((item) => (item.id === next.id ? next : item)) };
 }
 
-/** A free spot for a new item: along each wall from its start, then anywhere on the floor. */
-export function findFreeSpot(design: Design, item: PlacedItem): PlacedItem | null {
+/**
+ * The first spot with the item's back to a wall (north, west, east, south, each from its start), or null.
+ * `accept` can turn down a spot that fits (the layout suggestion keeps a mirror off floor items).
+ */
+export function wallSpot(
+  design: Design,
+  item: PlacedItem,
+  accept: (candidate: PlacedItem) => boolean = () => true,
+): PlacedItem | null {
   const probe: Design = { ...design, items: design.items.filter((other) => other.id !== item.id) };
   for (const wall of WALLS) {
     const length = wallLength(design.room, wall);
     for (let along = item.alongMm / 2; along <= length - item.alongMm / 2 + EPS; along += SEARCH_STEP_MM) {
       const candidate = againstWall(design.room, item, wall, along);
-      if (fits(probe, candidate)) return candidate;
+      if (fits(probe, candidate) && accept(candidate)) return candidate;
     }
   }
+  return null;
+}
+
+/** A free spot for a new item: along each wall from its start, then anywhere on the floor. */
+export function findFreeSpot(design: Design, item: PlacedItem): PlacedItem | null {
+  const probe: Design = { ...design, items: design.items.filter((other) => other.id !== item.id) };
+  const onWall = wallSpot(probe, item);
+  if (onWall) return onWall;
   if (item.mountMm > 0) return null;
   for (const rotation of [0, 90] as Rotation[]) {
     const turned: PlacedItem = { ...item, rotation, wall: null };
