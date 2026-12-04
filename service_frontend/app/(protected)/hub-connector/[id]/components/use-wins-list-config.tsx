@@ -31,7 +31,7 @@ const sendable = (w: HubWin) => w.sendStatus !== 'SENT';
 /** What happened to the send, in plain words. */
 export function winResult(w: HubWin): string {
   if (w.sendStatus === 'SENT') return 'Sent to the CRM';
-  if (w.sendStatus === 'HELD') return 'Held: Send winners is off';
+  if (w.sendStatus === 'HELD') return 'Held, not sent yet';
   return w.lastError ?? '-';
 }
 

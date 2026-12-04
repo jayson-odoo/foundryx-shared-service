@@ -72,8 +72,8 @@ export function useDeliveriesListConfig(hubId: string): ResourceListConfig<HubDe
       {
         id: 'customerName',
         accessorFn: (r) => r.customerName,
-        meta: { headerTitle: 'Customer' },
-        header: ({ column }) => <DataGridColumnHeader title="Customer" column={column} />,
+        meta: { headerTitle: 'Customer or event' },
+        header: ({ column }) => <DataGridColumnHeader title="Customer or event" column={column} />,
         cell: ({ row }) => (
           <ClampedText
             text={row.original.customerName ?? row.original.eventCode ?? '-'}

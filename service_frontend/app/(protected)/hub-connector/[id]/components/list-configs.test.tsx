@@ -115,7 +115,7 @@ describe('winners list config', () => {
 
   it('says what happened to the send in plain words', () => {
     expect(winResult(win({ sendStatus: 'SENT' }))).toBe('Sent to the CRM');
-    expect(winResult(win({ sendStatus: 'HELD' }))).toBe('Held: Send winners is off');
+    expect(winResult(win({ sendStatus: 'HELD' }))).toBe('Held, not sent yet');
     expect(winResult(win({ sendStatus: 'FAILED', lastError: 'The CRM skipped it.' }))).toBe('The CRM skipped it.');
   });
 });
