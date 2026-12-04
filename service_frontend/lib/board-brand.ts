@@ -31,7 +31,12 @@ function foregroundOn(hex: string): string {
  * colour. Shades mix with the theme's own background/foreground so light and
  * dark both stay correct. `undefined` (= default look) without a valid colour. */
 export function boardBrandStyle(brand: PortalBrand | null | undefined): CSSProperties | undefined {
-  const color = brand?.color?.trim().toLowerCase();
+  return primaryBrandStyle(brand?.color);
+}
+
+/** The same primary family from one tenant colour (also the public planner page's). */
+export function primaryBrandStyle(raw: string | null | undefined): CSSProperties | undefined {
+  const color = raw?.trim().toLowerCase();
   if (!color || !HEX.test(color)) return undefined;
   return {
     '--primary': color,

@@ -200,3 +200,16 @@ describe('middleware: hosted Lead Capture wizard (plan 64 L-C)', () => {
     vi.unstubAllGlobals();
   });
 });
+
+describe('middleware: public bathroom planner (PLANNER-3D-PUBLIC-S1)', () => {
+  it('can never be framed and sends no referrer', async () => {
+    const fetchSpy = vi.fn();
+    vi.stubGlobal('fetch', fetchSpy);
+    const res = await middleware(new NextRequest('http://localhost:3001/p/acme/planner'));
+    expect(res.headers.get('Content-Security-Policy')).toBe("frame-ancestors 'none'");
+    expect(res.headers.get('X-Frame-Options')).toBe('DENY');
+    expect(res.headers.get('Referrer-Policy')).toBe('no-referrer');
+    expect(fetchSpy).not.toHaveBeenCalled();
+    vi.unstubAllGlobals();
+  });
+});

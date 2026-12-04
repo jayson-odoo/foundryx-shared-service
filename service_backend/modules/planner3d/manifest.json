@@ -15,7 +15,9 @@
     {"name": "staff", "prefix": "/planner3d"},
     {"name": "worker", "prefix": "/planner3d/worker", "public": true},
     {"name": "gateway", "prefix": "/api/v1/planner3d", "public": true},
-    {"name": "files", "prefix": "/planner3d/files", "public": true}
+    {"name": "files", "prefix": "/planner3d/files", "public": true},
+    {"name": "planner_public", "prefix": "/public/planner3d", "public": true},
+    {"name": "operator", "prefix": "/planner3d/platform", "public": true}
   ],
   "storage_locations": [
     {"model": "P3JobFile", "column": "storage_key", "tenantColumn": "tenant_id"},

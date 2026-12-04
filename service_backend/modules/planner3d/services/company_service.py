@@ -1,0 +1,122 @@
+"""Company codes of the public planner (PLANNER-3D-PUBLIC-S1, contract 7.1 and 9).
+
+``resolve_public`` is the ONE query in the module with no ``tenant_id``: it reads the
+unique lookup form of the code, and everything after it is scoped to the tenant it
+returns. Unknown code, inactive company, switch off, module off or tenant suspended all
+give ``None`` - the router answers the same 404 for every case (no enumeration).
+"""
+from __future__ import annotations
+
+import re
+from dataclasses import dataclass
+from typing import List, Optional
+
+from sqlalchemy.exc import IntegrityError
+from sqlalchemy.orm import Session
+
+from app.models.tenant import Tenant
+
+from ..gateway_auth import module_enabled
+from ..models import COMPANY_CODE_MAX, P3Company
+from . import settings_service
+from .errors import P3Error
+
+CODE_RE = re.compile(r"^[A-Za-z0-9_-]{1,%d}$" % COMPANY_CODE_MAX)
+
+
+@dataclass(frozen=True)
+class PublicPlanner:
+    tenant_id: str
+    company_id: str
+    code: str
+    display_name: str
+
+
+def lookup_form(code: str) -> str:
+    return code.strip().lower()
+
+
+def valid_code(code: Optional[str]) -> bool:
+    return bool(code) and bool(CODE_RE.match(code.strip()))
+
+
+def resolve_public(db: Session, code: str) -> Optional[PublicPlanner]:
+    if not valid_code(code):
+        return None
+    company = db.query(P3Company).filter(P3Company.code_lookup == lookup_form(code)).first()
+    if company is None or not company.active:
+        return None
+    if not module_enabled(db, company.tenant_id):
+        return None
+    if not settings_service.public_planner_enabled(db, company.tenant_id):
+        return None
+    tenant = db.get(Tenant, company.tenant_id)
+    name = (company.display_name or "").strip() or (tenant.name if tenant else "")
+    return PublicPlanner(company.tenant_id, company.id, company.code, name)
+
+
+# ── operator registry (contract 8) ──────────────────────────────────────────
+
+def list_for_tenant(db: Session, tenant_id: str) -> List[P3Company]:
+    return (
+        db.query(P3Company).filter(P3Company.tenant_id == tenant_id).order_by(P3Company.code_lookup).all()
+    )
+
+
+def register(db: Session, tenant_id: str, code: str, display_name: Optional[str]) -> P3Company:
+    if db.get(Tenant, tenant_id) is None:
+        raise P3Error(404, "tenant", "Not found.")
+    if not valid_code(code):
+        raise P3Error(422, "code", "Use 1 to 32 letters, digits, - or _.")
+    form = lookup_form(code)
+    if db.query(P3Company.id).filter(P3Company.code_lookup == form).first() is not None:
+        raise P3Error(409, "code", "This code is already registered.")
+    row = P3Company(
+        tenant_id=tenant_id,
+        code=code.strip(),
+        code_lookup=form,
+        display_name=(display_name or "").strip()[:200] or None,
+        active=True,
+    )
+    db.add(row)
+    try:
+        db.commit()
+    except IntegrityError:
+        db.rollback()
+        raise P3Error(409, "code", "This code is already registered.")
+    db.refresh(row)
+    return row
+
+
+def update(db: Session, tenant_id: str, company_id: str, *, display_name: Optional[str], active: Optional[bool]) -> P3Company:
+    row = (
+        db.query(P3Company).filter(P3Company.tenant_id == tenant_id, P3Company.id == company_id).first()
+    )
+    if row is None:
+        raise P3Error(404, "company", "Not found.")
+    if display_name is not None:
+        row.display_name = display_name.strip()[:200] or None
+    if active is not None:
+        row.active = bool(active)
+    db.commit()
+    db.refresh(row)
+    return row
+
+
+def public_config(db: Session, planner: PublicPlanner) -> dict:
+    """What the public page may show about the company: its display name, the tenant's
+    own logo and primary colour (white-label: never the platform's). No ids, no codes,
+    no tenant fields beyond these three (AC-20)."""
+    from app.services.branding_service import BrandingService
+
+    branding = BrandingService(db).get(planner.tenant_id)
+    tokens = branding.get("tokens") or {}
+    light = tokens.get("light") if isinstance(tokens, dict) else None
+    colour = light.get("primary") if isinstance(light, dict) else None
+    app_name = (branding.get("appName") or "").strip()
+    return {
+        "displayName": planner.display_name or app_name,
+        "logoUrl": branding.get("logoUrl"),
+        "primaryColor": colour if isinstance(colour, str) else None,
+        "rendersEnabled": False,
+    }

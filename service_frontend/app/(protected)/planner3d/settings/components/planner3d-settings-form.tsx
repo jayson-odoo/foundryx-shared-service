@@ -9,6 +9,7 @@ import { Button } from '@/components/ui/button';
 import { Card, CardContent } from '@/components/ui/card';
 import { Input } from '@/components/ui/input';
 import { Skeleton } from '@/components/ui/skeleton';
+import { Switch } from '@/components/ui/switch';
 import { FormRow } from '@/components/platform/resource-form';
 import { SearchSelect } from '@/components/platform/search-select';
 import { planner3dErrorMessage, usePlanner3dSettings } from '@/hooks/use-planner3d';
@@ -55,8 +56,9 @@ export function Planner3dSettingsForm() {
   const [draft, setDraft] = useState<Draft | null>(null);
   const [errors, setErrors] = useState<{ jobCap?: string; monthlyCap?: string; connection?: string }>({});
 
+  // Start the draft once; a later save (the planner switch saves on its own) must not wipe typed values.
   useEffect(() => {
-    if (settings) setDraft(draftOf(settings));
+    if (settings) setDraft((current) => current ?? draftOf(settings));
   }, [settings]);
 
   const connectionOptions = useMemo(
@@ -92,6 +94,23 @@ export function Planner3dSettingsForm() {
   const noConnection = claude && connectionOptions.length === 0;
   const dirty = JSON.stringify(draft) !== JSON.stringify(draftOf(settings));
 
+  // The public page switch saves on its own, at once, with the SAVED values of the rest:
+  // it must work for a tenant with no Anthropic connection, and never carry an unsaved draft.
+  const onPublicPlanner = async (on: boolean) => {
+    try {
+      await save({
+        modelEngine: settings.modelEngine,
+        anthropicConnectionId: settings.anthropicConnectionId,
+        jobCapUsd: settings.jobCapUsd,
+        monthlyCapUsd: settings.monthlyCapUsd,
+        publicPlannerEnabled: on,
+      });
+      toast.success(on ? 'Public bathroom planner is on.' : 'Public bathroom planner is off.');
+    } catch (err) {
+      toast.error(planner3dErrorMessage(err, 'Could not save the settings.'));
+    }
+  };
+
   const onSave = async () => {
     const next = {
       jobCap: capError(draft.jobCap) ?? undefined,
@@ -101,12 +120,14 @@ export function Planner3dSettingsForm() {
     setErrors(next);
     if (next.jobCap || next.monthlyCap || next.connection) return;
     try {
-      await save({
+      const saved = await save({
         modelEngine: draft.modelEngine,
         anthropicConnectionId: draft.anthropicConnectionId,
         jobCapUsd: Number(draft.jobCap),
         monthlyCapUsd: Number(draft.monthlyCap),
+        publicPlannerEnabled: settings.publicPlannerEnabled,
       });
+      setDraft(draftOf(saved));
       toast.success('Settings saved.');
     } catch (err) {
       toast.error(planner3dErrorMessage(err, 'Could not save the settings.'));
@@ -181,6 +202,15 @@ export function Planner3dSettingsForm() {
             />
             {errors.monthlyCap && <p className="text-xs text-destructive">{errors.monthlyCap}</p>}
           </div>
+        </FormRow>
+        <FormRow label="Public bathroom planner">
+          <Switch
+            id="p3-public-planner"
+            aria-label="Public bathroom planner"
+            checked={settings.publicPlannerEnabled}
+            disabled={saving}
+            onCheckedChange={(checked) => void onPublicPlanner(checked === true)}
+          />
         </FormRow>
         <FormRow label="Spent this month">{formatUsd(settings.spentThisMonthUsd)}</FormRow>
         <div className="py-3.5">
