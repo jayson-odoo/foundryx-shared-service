@@ -670,23 +670,24 @@ def run_poll(
     # here (D9: the stored record, not a refetch) so a run's own summary
     # says how many of this tick's pushes were a re-send, not a fresh read.
     resent_count = 0
-    if not dry_run:
-        fresh_keys = {doc_key(r, feed_row.feed) for r in deduped if doc_key(r, feed_row.feed) is not None}
-        for issue in DocFeedIssueRepository(db).list_retryable(
-            feed_row.tenant_id, feed_row.company_id, feed_row.feed, resolved.book
-        ):
-            if issue.doc_key in fresh_keys or not issue.record_json:
-                continue  # superseded by this tick's fresh push
-            fresh_read = read_by_key.get(issue.doc_key)
-            if fresh_read is not None and content_digest(fresh_read) != content_digest(issue.record_json):
-                continue  # the read is newer and the CRM already holds it
-            if fresh_read is not None:
-                # Read again with the same content the retryable row holds:
-                # the filter left it to D9; it goes out as this tick's fresh
-                # copy (never double-counted as a `resent`).
-                deduped.append(fresh_read)
-                not_changed -= 1
-                continue
+    fresh_keys = {doc_key(r, feed_row.feed) for r in deduped if doc_key(r, feed_row.feed) is not None}
+    for issue in DocFeedIssueRepository(db).list_retryable(
+        feed_row.tenant_id, feed_row.company_id, feed_row.feed, resolved.book
+    ):
+        if issue.doc_key in fresh_keys:
+            continue  # superseded by this tick's fresh push
+        fresh_read = read_by_key.get(issue.doc_key)
+        if fresh_read is not None:
+            # Read again but held by the filter (the retryable row holds this
+            # content, or the ledger already matches while the row holds an
+            # older copy): it goes out as this tick's fresh copy, so its
+            # delivery closes the row (never double-counted as a `resent`).
+            # A dry run previews the same send.
+            deduped.append(fresh_read)
+            fresh_keys.add(issue.doc_key)
+            not_changed -= 1
+            continue
+        if not dry_run and issue.record_json:
             deduped.append(issue.record_json)
             resent_count += 1
 

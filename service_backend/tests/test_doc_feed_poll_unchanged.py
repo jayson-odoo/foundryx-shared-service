@@ -271,6 +271,45 @@ def test_a_retryable_document_no_longer_read_is_still_re_sent_from_its_stored_co
     assert run.summary_json["resent"] == 1
 
 
+def test_a_retryable_row_with_an_older_copy_is_closed_by_the_fresh_read(session_factory):
+    """Review should-fix 1: the ledger already holds the read content but an
+    open retryable row holds a different copy. The fresh read is sent (as
+    before this lane), its delivery closes the row, and the stored copy is
+    never sent later."""
+    from modules.autocount.models import AcDocFeedIssue
+
+    db = session_factory()
+    co, ac_conn, _ = wired_company(db)
+    feed = _feed(db, co, ac_conn)
+    current = _doc(22)
+    _poll(db, feed, [current], Crm("created"))
+    db.add(AcDocFeedIssue(
+        tenant_id=feed.tenant_id, company_id=feed.company_id, feed=feed.feed, book="db1",
+        doc_key=22, kind="retryable", doc_no="DO-22", doc_date=TODAY,
+        record_json=_doc(22, qty=99), attempts=1,
+    ))
+    db.commit()
+    crm = Crm("unchanged")
+    run = _poll(db, feed, [current], crm, at=_later(15))
+    assert crm.ingested == [22]
+    assert crm.bodies[0]["Details"][0]["Qty"] == 1.0
+    assert run.summary_json["resent"] == 0
+    db.expire_all()
+    assert db.query(AcDocFeedIssue).filter(AcDocFeedIssue.doc_key == 22).first() is None
+
+
+def test_a_dry_run_counts_the_retryable_fresh_copy_as_sent(session_factory):
+    """Review should-fix 2: a dry run previews what a live tick sends."""
+    db = session_factory()
+    co, ac_conn, _ = wired_company(db)
+    feed = _feed(db, co, ac_conn)
+    _poll(db, feed, [_doc(23)], Crm("retryable"))
+    crm = Crm("created")
+    run = _poll(db, feed, [_doc(23)], crm, at=_later(15), dry_run=True)
+    assert crm.ingested == [23]
+    assert (run.summary_json["sent"], run.summary_json["notChanged"]) == (1, 0)
+
+
 def test_a_sink_error_leaves_the_document_to_be_sent_again(session_factory):
     db = session_factory()
     co, ac_conn, _ = wired_company(db)
