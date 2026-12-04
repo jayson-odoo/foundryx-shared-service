@@ -1,0 +1,3 @@
+resource,resource_label,action,action_label,description
+events_relay.links,EcoHub Company Links,read,View,View which CRM companies pass events to EcoHub and their send history
+events_relay.links,EcoHub Company Links,manage,Manage,Link CRM companies to this workspace, switch sends on or off and retry failed sends

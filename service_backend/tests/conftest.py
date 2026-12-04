@@ -73,6 +73,7 @@ def session_factory():
     # the module schema onto it - keeps module tables isolated from core (the
     # module's `statuses` must not collide with the core `statuses`, plan 07).
     from modules.autocount.db import AUTOCOUNT_SCHEMA, AutocountBase
+    from modules.events_relay.db import EVENTS_RELAY_SCHEMA, EventsRelayBase
     from modules.omnichannel.db import OMNI_SCHEMA, OmniBase
 
     engine = create_engine(
@@ -84,7 +85,9 @@ def session_factory():
         # names; no collisions) - module tables stay isolated from core's.
         # autocount (sprint-4/13) maps onto the same attached db: its tables are
         # ``ac_``-prefixed, so they cannot collide with omnichannel's.
-        schema_translate_map={OMNI_SCHEMA: "omni", AUTOCOUNT_SCHEMA: "omni"}
+        schema_translate_map={
+            OMNI_SCHEMA: "omni", AUTOCOUNT_SCHEMA: "omni", EVENTS_RELAY_SCHEMA: "omni"
+        }
     )
     with engine.connect() as conn:
         conn.exec_driver_sql("ATTACH ':memory:' AS omni")
@@ -92,6 +95,7 @@ def session_factory():
     Base.metadata.create_all(bind=engine)
     OmniBase.metadata.create_all(bind=engine)
     AutocountBase.metadata.create_all(bind=engine)
+    EventsRelayBase.metadata.create_all(bind=engine)
     TestingSessionLocal = sessionmaker(
         bind=engine, autoflush=False, autocommit=False
     )
@@ -171,6 +175,7 @@ def ideation_session_factory():
     installed exactly like production.
     """
     from modules.autocount.db import AUTOCOUNT_SCHEMA, AutocountBase
+    from modules.events_relay.db import EVENTS_RELAY_SCHEMA, EventsRelayBase
     from modules.ideation.db import IDEATION_SCHEMA, IdeationBase
     from modules.omnichannel.db import OMNI_SCHEMA, OmniBase
 
@@ -186,6 +191,7 @@ def ideation_session_factory():
         schema_translate_map={
             OMNI_SCHEMA: "omni",
             AUTOCOUNT_SCHEMA: "omni",
+            EVENTS_RELAY_SCHEMA: "omni",
             IDEATION_SCHEMA: "ideation",
         }
     )
@@ -196,6 +202,7 @@ def ideation_session_factory():
     Base.metadata.create_all(bind=engine)
     OmniBase.metadata.create_all(bind=engine)
     AutocountBase.metadata.create_all(bind=engine)
+    EventsRelayBase.metadata.create_all(bind=engine)
     IdeationBase.metadata.create_all(bind=engine)
     TestingSessionLocal = sessionmaker(bind=engine, autoflush=False, autocommit=False)
 
