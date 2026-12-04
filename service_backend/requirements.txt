@@ -1,4 +1,7 @@
 fastapi>=0.104.1
+# fastapi 0.165 calls opentelemetry._logs.get_logger(name, version, provider, schema_url=...) positionally;
+# opentelemetry-api 1.46.0 made those arguments keyword-only, so every request raises TypeError. Lift when fastapi follows.
+opentelemetry-api<1.46
 uvicorn[standard]>=0.24.0
 gunicorn>=21.2.0   # prod process manager (UvicornWorker) - see Dockerfile/start.sh
 # Pinned below 2.1: SQLAlchemy 2.1 makes psycopg (v3) the default driver for a
