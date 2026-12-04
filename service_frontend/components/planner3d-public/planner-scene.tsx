@@ -48,6 +48,14 @@ export interface PlannerSceneProps {
 
 const WALL_THICKNESS = 0.08;
 const FADED_OPACITY = 0.12;
+const BASE_FOV = 45;
+const MAX_FOV = 80;
+
+/** The vertical field of view that shows `horizontalDeg` across at this aspect. */
+function verticalFov(horizontalDeg: number, aspect: number): number {
+  const h = (horizontalDeg * Math.PI) / 180;
+  return (2 * Math.atan(Math.tan(h / 2) / aspect) * 180) / Math.PI;
+}
 const SELECTED_COLOR = 0xff5a00;
 const OUTLINE_COLOR = 0x8a8f98;
 
@@ -59,6 +67,8 @@ interface SceneState {
   roomGroup: THREE.Group;
   itemsGroup: THREE.Group;
   walls: Map<Wall, THREE.MeshStandardMaterial>;
+  /** Door and window panes: they fade with their wall. */
+  panes: { wall: Wall; material: THREE.MeshStandardMaterial; base: number }[];
   itemNodes: Map<string, { group: THREE.Group; outline: THREE.LineSegments; key: string }>;
   quality: Quality;
   roomKey: string;
@@ -148,6 +158,7 @@ function buildRoom(state: SceneState, design: Design): void {
   disposeObject(roomGroup);
   roomGroup.clear();
   state.walls.clear();
+  state.panes = [];
   const { room } = design;
   const w = room.widthMm / 1000;
   const l = room.lengthMm / 1000;
@@ -182,9 +193,10 @@ function buildRoom(state: SceneState, design: Design): void {
     const material = new THREE.MeshStandardMaterial({
       color: isDoor ? 0xb9a58c : 0xbfd8e6,
       roughness: isDoor ? 0.7 : 0.05,
-      transparent: !isDoor,
+      transparent: true,
       opacity: isDoor ? 1 : 0.35,
     });
+    state.panes.push({ wall: opening.wall, material, base: material.opacity });
     const pane = wallPartMesh(opening.wall, room, hole, material);
     pane.scale.set(
       opening.wall === 'north' || opening.wall === 'south' ? 1 : 0.25,
@@ -357,7 +369,7 @@ export default function PlannerScene({ design, products, selectedId, onSelect, o
     scene.add(sun);
     scene.add(sun.target);
 
-    const camera = new THREE.PerspectiveCamera(45, 1, 0.05, 100);
+    const camera = new THREE.PerspectiveCamera(BASE_FOV, 1, 0.05, 100);
     const roomGroup = new THREE.Group();
     const itemsGroup = new THREE.Group();
     scene.add(roomGroup, itemsGroup);
@@ -449,6 +461,7 @@ export default function PlannerScene({ design, products, selectedId, onSelect, o
       roomGroup,
       itemsGroup,
       walls: new Map(),
+      panes: [],
       itemNodes: new Map(),
       quality: startQuality(window.devicePixelRatio || 1),
       roomKey: '',
@@ -461,6 +474,9 @@ export default function PlannerScene({ design, products, selectedId, onSelect, o
       const height = host.clientHeight || 1;
       renderer.setSize(width, height, false);
       camera.aspect = width / height;
+      // On a tall phone screen keep about the same SIDEWAYS view as on a laptop,
+      // so the room is not cut to a sliver (capped so the picture does not bend).
+      camera.fov = camera.aspect >= 1 ? BASE_FOV : Math.min(MAX_FOV, verticalFov(BASE_FOV * 0.9, camera.aspect));
       camera.updateProjectionMatrix();
     };
     resize();
@@ -480,6 +496,11 @@ export default function PlannerScene({ design, products, selectedId, onSelect, o
         const opacity = faded.has(wall) ? FADED_OPACITY : 1;
         material.opacity = opacity;
         material.depthWrite = opacity === 1;
+      }
+      for (const pane of state.panes) {
+        const fadedPane = faded.has(pane.wall);
+        pane.material.opacity = fadedPane ? pane.base * FADED_OPACITY : pane.base;
+        pane.material.depthWrite = !fadedPane && pane.base === 1;
       }
       renderer.render(scene, camera);
       frames += 1;

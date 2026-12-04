@@ -36,7 +36,7 @@ export function ProductRail({ products, categories, onPlace }: ProductRailProps)
   }
 
   return (
-    <div className="flex min-h-0 flex-col gap-3 p-3">
+    <div className="flex shrink-0 flex-col gap-3 p-3">
       <div className="relative">
         <Search className="pointer-events-none absolute start-3 top-1/2 size-4 -translate-y-1/2 text-muted-foreground" />
         <Input

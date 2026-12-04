@@ -1,7 +1,8 @@
 import type { Metadata } from 'next';
 import { PlannerApp } from '@/components/planner3d-public/planner-app';
 
-export const metadata: Metadata = { title: 'Bathroom planner', robots: { index: false, follow: false } };
+// `absolute`: the root layout's title template would add the platform's name (white-label rule).
+export const metadata: Metadata = { title: { absolute: 'Bathroom planner' }, robots: { index: false, follow: false } };
 
 /**
  * Public bathroom planner (PLANNER-3D-PUBLIC-S1, contract 7.1): no sign-in.

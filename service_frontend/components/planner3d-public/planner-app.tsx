@@ -8,7 +8,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import dynamic from 'next/dynamic';
 import { toast } from '@/lib/toast';
-import { DoorOpen, RotateCw, Replace, Trash2, Undo2 } from 'lucide-react';
+import { AppWindow, DoorOpen, RotateCw, Replace, Trash2, Undo2 } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { ClampedText } from '@/components/platform/clamped-text';
 import { primaryBrandStyle } from '@/lib/board-brand';
@@ -98,6 +98,11 @@ export function PlannerWorkspace({ company, config, products, categories }: Work
     if (restored.current) saveDesign(company, design);
   }, [company, design]);
 
+  // The tab names the company (its display name, never its code), never the platform.
+  useEffect(() => {
+    if (config.displayName) document.title = `${config.displayName} | Bathroom planner`;
+  }, [config.displayName]);
+
   const byCode = useMemo(() => new Map(products.map((p) => [p.code, p])), [products]);
 
   const commit = useCallback((next: Design) => setHistory((h) => record(h, next)), []);
@@ -149,7 +154,7 @@ export function PlannerWorkspace({ company, config, products, categories }: Work
   const stepIndex = STEPS.findIndex((s) => s.key === step);
 
   return (
-    <div className="flex min-h-dvh min-w-0 flex-col bg-background" style={primaryBrandStyle(config.primaryColor)}>
+    <div className="flex min-h-dvh min-w-0 flex-col bg-background lg:h-dvh" style={primaryBrandStyle(config.primaryColor)}>
       <header className="flex items-center gap-3 border-b border-border px-4 py-2">
         {config.logoUrl ? (
           <img src={config.logoUrl} alt={config.displayName} className="h-8 w-auto max-w-[140px] object-contain" />
@@ -212,7 +217,7 @@ export function PlannerWorkspace({ company, config, products, categories }: Work
                 aria-pressed={openingKind === kind}
                 onClick={() => setOpeningKind(kind)}
               >
-                {kind === 'door' ? <DoorOpen /> : null}
+                {kind === 'door' ? <DoorOpen /> : <AppWindow />}
                 {kind === 'door' ? 'Door' : 'Window'}
               </Button>
             ))}
@@ -238,7 +243,7 @@ export function PlannerWorkspace({ company, config, products, categories }: Work
 
       {step === 'products' && (
         <section className="flex min-h-0 flex-1 flex-col lg:flex-row">
-          <div className="relative h-[52dvh] min-h-[280px] w-full lg:h-auto lg:min-h-[560px] lg:flex-1">
+          <div className="relative h-[52dvh] min-h-[280px] w-full lg:h-auto lg:min-h-0 lg:flex-1">
             <PlannerScene
               design={design}
               products={byCode}
@@ -271,7 +276,7 @@ export function PlannerWorkspace({ company, config, products, categories }: Work
               </div>
             )}
           </div>
-          <aside className="flex min-h-0 w-full flex-col border-t border-border lg:w-[380px] lg:border-s lg:border-t-0">
+          <aside className="flex w-full flex-col border-t border-border lg:min-h-0 lg:w-[380px] lg:overflow-y-auto lg:border-s lg:border-t-0">
             <ProductRail products={products} categories={categories} onPlace={onPlace} />
             <RoomList design={design} byCode={byCode} selectedId={selectedId} onSelect={setSelectedId} />
           </aside>

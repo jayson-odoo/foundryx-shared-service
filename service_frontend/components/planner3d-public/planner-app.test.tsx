@@ -102,3 +102,13 @@ describe('room plan helpers', () => {
     expect(screen.getByRole('img', { name: 'Room plan' })).toBeInTheDocument();
   });
 });
+
+describe('white-label', () => {
+  it('never lets the platform name into the tab title', async () => {
+    const { metadata } = await import('@/app/(public)/p/[company]/planner/page');
+    expect(metadata.title).toEqual({ absolute: 'Bathroom planner' });
+    const cat = await catalogue();
+    render(<PlannerWorkspace company="acme" config={SAMPLE_CONFIG} products={cat.products} categories={cat.categories} />);
+    expect(document.title).toBe('Sample Bathrooms | Bathroom planner');
+  });
+});
