@@ -22,7 +22,9 @@ export type IntegrationType =
   // distinct type (D-A6-2, not reused `erp`/`consumer`) so a tenant can hold
   // it alongside every other connection type without tripping the
   // one-active-per-type index.
-  | 'migration';
+  | 'migration'
+  // PLANNER-3D-PUBLIC-S1: the public planner's product catalogue (CRM C1).
+  | 'catalogue';
 
 /** Connection health - UNVERIFIED until a test passes, ERROR on failures. */
 export type ConnectionStatus = 'ACTIVE' | 'UNVERIFIED' | 'ERROR';

@@ -132,7 +132,14 @@ def present(db: Session, tenant_id: str) -> schemas.SettingsOut:
         monthlyCapUsd=round(eff.monthly_cap_usd, 2),
         spentThisMonthUsd=round(monthly_spent(db, tenant_id), 2),
         connections=[schemas.ConnectionOption(id=c.id, name=c.name) for c in anthropic_connections(db, tenant_id)],
+        publicPlannerEnabled=public_planner_enabled(db, tenant_id),
     )
+
+
+def public_planner_enabled(db: Session, tenant_id: str) -> bool:
+    """The per-tenant switch of the public planner page (PLANNER-3D-PUBLIC-S1); no row = OFF."""
+    row = _settings_row(db, tenant_id)
+    return bool(row is not None and row.public_planner_enabled)
 
 
 def update(db: Session, tenant_id: str, user_id: Optional[str], body: schemas.SettingsUpdate) -> schemas.SettingsOut:
@@ -150,6 +157,10 @@ def update(db: Session, tenant_id: str, user_id: Optional[str], body: schemas.Se
     row.anthropic_connection_id = conn_id
     row.job_cap_usd = round(float(body.jobCapUsd), 2)
     row.monthly_cap_usd = round(float(body.monthlyCapUsd), 2)
+    if body.publicPlannerEnabled is not None:
+        row.public_planner_enabled = bool(body.publicPlannerEnabled)
+    elif row.public_planner_enabled is None:
+        row.public_planner_enabled = False
     row.updated_by = user_id
     # a queued model job follows the saved engine (same transaction). With Claude the only
     # engine this also repairs any job still stamped with the dropped GPU engine.

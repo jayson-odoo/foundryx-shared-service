@@ -242,6 +242,8 @@ class P3Settings(Planner3dBase):
     anthropic_connection_id = Column(String, nullable=True)
     job_cap_usd = Column(Float, nullable=False, default=DEFAULT_JOB_CAP_USD)
     monthly_cap_usd = Column(Float, nullable=False, default=DEFAULT_MONTHLY_CAP_USD)
+    # PLANNER-3D-PUBLIC-S1: the public bathroom planner page. OFF until staff turn it on.
+    public_planner_enabled = Column(Boolean, nullable=False, default=False, server_default="false")
     updated_by = Column(String, nullable=True)
     updated_at = Column(UTCDateTime(), default=_now, onupdate=_now, nullable=False)
 
@@ -256,3 +258,31 @@ class P3JobRun(Planner3dBase):
     job = Column(String(64), primary_key=True)
     last_run_at = Column(UTCDateTime(), nullable=True)
     last_error = Column(String(500), nullable=True)
+
+
+# ── Public planner (PLANNER-3D-PUBLIC-S1, contract 7.1) ─────────────────────
+
+COMPANY_CODE_MAX = 32
+
+
+class P3Company(Planner3dBase):
+    """A CRM company code that names a public planner page (``/p/<code>/planner``).
+
+    ``code`` is kept as the CRM spells it; ``code_lookup`` (trimmed, lower case) is unique
+    across SS, so the code alone finds the tenant. Only a platform operator registers,
+    changes or removes a code (contract 7.1, 8); tenant staff set the active flag and the
+    display name."""
+
+    __tablename__ = "p3_company"
+    __table_args__ = (
+        UniqueConstraint("code_lookup", name="uq_p3_company_code_lookup"),
+        Index("ix_p3_company_tenant", "tenant_id"),
+    )
+
+    id = Column(String, primary_key=True, default=_uuid)
+    tenant_id = Column(String, nullable=False)
+    code = Column(String(COMPANY_CODE_MAX), nullable=False)
+    code_lookup = Column(String(COMPANY_CODE_MAX), nullable=False)
+    display_name = Column(String(200), nullable=True)
+    active = Column(Boolean, nullable=False, default=True)
+    created_at = Column(UTCDateTime(), default=_now, nullable=False)

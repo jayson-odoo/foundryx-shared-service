@@ -1,13 +1,14 @@
 # 3D module contract (PLANNER-3D-S0)
 
-Status: contract v0.7, written 20/11/2026, updated 27/11/2026, against `main` at `9fe0099c`. No module
+Status: contract v0.9, written 20/11/2026, updated 4/12/2026, against `main` at `9fe0099c`. No module
 code exists yet. v0.2 applied the review of v0.1; v0.3 takes in the C1 lane's draft shape (section 7.2);
 v0.4 takes in the owner's ruling on the CRM key (one key for the whole Sorento CRM product) and C1's
 `company` parameter, so the planner path now names a CRM company (section 7.1); v0.5 closes open point
 11 (the company code stays in the URL and QR only); v0.6 applies the crew ruling of 26/11/2026 (the
 GPU worker pulls its jobs, a model job yields candidates, convert exports); v0.8 (owner 2/12/2026) drops
 the GPU / TripoSR model engine: model jobs run only on the Claude engine inside SS, the pull worker keeps
-render and convert jobs. Section 13 lists what changed for lanes that read an earlier version.
+render and convert jobs; v0.9 (lane PLANNER-3D-PUBLIC-S1) offers only products with an approved model on
+the public page and rebuilds every catalogue row from a field whitelist (7.2). Section 13 lists what changed for lanes that read an earlier version.
 S1 builds the module to this document; S2, S3, S4 and the CRM slices C1, C3, C4, C5 build against it.
 A change to any wire shape here is a change to this file in the same commit (the same rule the
 omnichannel guide carries, `documentation/engineering/omnichannel-service.md`).
@@ -732,8 +733,10 @@ SS       -> GET <crm base url>/api/v1/external/planner/categories?company=<code>
   match, at most 200 per call), `limit` (1 to 200, default 100) and `offset`. SS uses `codes` at Save to
   check that every line is a product of that company's catalogue, and the share link uses it to load a
   saved design's products. A code missing from C1's answer is not in that company's catalogue.
-- C1's shape (the C1 lane owns it: its v0.2 notes plus the company change of 21/11/2026). SS passes the
-  body through unchanged, so the planner page reads C1's snake_case names on these two routes only:
+- C1's shape (the C1 lane owns it: its v0.2 notes plus the company change of 21/11/2026). Since v0.9 SS
+  rebuilds every row from the field whitelist below (C1's snake_case names, nothing else), so a field C1
+  adds later never reaches the public page; the planner page reads these snake_case names on these two
+  routes only:
   - products: `{"data": [...], "total", "limit", "offset"}`, each product `code`, `name`,
     `category_code`, `category_name`, `length_mm`, `width_mm`, `height_mm`, `thumbnail_url`, `model_url`,
     `list_price` (decimal string), `currency`. The sizes, both links and the price can be `null`;
@@ -751,8 +754,18 @@ SS       -> GET <crm base url>/api/v1/external/planner/categories?company=<code>
   is not an admin.
 - The page downloads thumbnails and GLB files straight from the URLs C1 returns. C1's file host must
   allow cross-origin reads (CORS) from the planner host, or three.js cannot load the models.
-- A `list_price` of `null` or 0 shows as no price. A product with no `model_url` is shown as a plain box
-  of its three sizes; a product with a size missing cannot be placed and is not offered.
+- A `list_price` of `null` or 0 shows as no price (SS sends `list_price` and `currency` as `null`).
+- Placeable only (v0.9, owner rule for the public planner: no grey boxes): SS returns only products with
+  a `model_url` (absolute `https`) and all three sizes. Until C1 offers a "has model" filter, SS reads
+  up to 3 pages of 200 from C1 and keeps the placeable rows, so a catalogue with more than 600 products
+  shows the placeable ones among the first 600 (suggested C1 follow-up: `has_model=true`). Slice 1's page
+  sends no `query`, `category` or `codes` and filters in the browser. The answer is
+  `{"data", "total", "limit", "offset"}` with `total` = the placeable rows returned. Also kept:
+  `front_side` (`length` or `width`), `mounting_height_mm` and `facing_deg` (0, 90, 180 or 270) when C1
+  sends them, else `null`. A model C5 approves shows on the next page load, with no deploy.
+- The connection Test (v0.9) reads the catalogue the way the page does, for the company code typed on
+  the connection, and reports "N products have an approved 3D model". Naming every active registered
+  company C1 refuses (above) is still to come: the integrations Test has no tenant to list the companies of.
 - A product can leave the catalogue after a design was saved. When a Save holds a code C1 no longer
   returns, the Save answers `422` with `details.unavailableCodes`, and the page marks those products as
   no longer available so the customer can remove them and save (the wording is S2's, see section 12).
@@ -1031,4 +1044,5 @@ For lanes that started from an earlier version (C1, C3, C6 were sent v0.1):
 | C3, S4 | v0.6, 3.4: the worker composites and returns `render.png` and `diff.json`; SS re-runs `product_diff` on the stored PNG and fails `product_changed` on any non-zero product diff. The wire (`render.ready`) is unchanged. |
 | C5 | v0.6, 3.3 and 5.7: a model job yields 2 or 3 `candidate-N.glb` (role `candidate`) and sends the NEW event `model.candidates_ready`; a person approves one; approval queues a `convert` job (new `kind: "convert"`, `sourceJobId`, `approvedCandidate`). `model.ready` now fires for the convert result only, with `model.glb` (role `model`) plus `model.gltf`, `model.obj`, `model.mtl`, `model.fbx`, `model.stl` (role `export`). A receiver that stored the single GLB from `model.ready` keeps working; it now gets `jobId` of the convert job and the extra `sourceJobId`, `approvedCandidate` fields. |
 | C5, S1 | v0.7 (lane PLANNER-3D-S1, crew answers 27/11/2026): S1 ships the gateway subset the CRM uses: `POST /uploads`, `POST /models`, `GET /jobs/{id}`, the `files` signed links, tenant keys, webhook receivers and the `model.candidates_ready` / `model.ready` push. 3.3 `uploadIds` is 1 to 3 (was 1 to 6). The job object also carries `sourceJobId` and `approvedCandidate` (null on a model job). On a model job `result.files` lists only the candidate GLBs (the worker's `candidate-N.json` reports stay internal). With no worker configured jobs wait `queued`; the CPU stub (6.3), `POST /renders`, `GET /jobs`, cancel on the gateway, `/usage`, the monthly GPU cap and the paid engine are later slices. Limits shipped: 600 requests per 5 minutes per key, 20 failed keys per IP per 15 minutes, 20 waiting jobs per tenant (`429 queue_full`, a soft cap), uploads 20 MB with a `Content-Length` (`411 length_required` without one), PNG / JPEG / WebP by their bytes, at most 8192 px a side and 50 MP (`422 image_too_large`); an upload expires for new jobs after 24 hours even when a job used it. A cancelled job carries `error: {"code": "cancelled"}`. |
+| C1, S2 | v0.9 (lane PLANNER-3D-PUBLIC-S1, 4/12/2026): `/catalogue/products` returns placeable products only (approved `model_url` over `https` plus all three sizes), each rebuilt from the 7.2 whitelist; `null` or 0 prices go out as `null`; SS walks at most 3 C1 pages of 200 (C1 follow-up: a `has_model` filter). `/config` answers `{displayName, logoUrl, primaryColor, rendersEnabled}`. The public page is behind the tenant switch `publicPlannerEnabled` (3D Planner > Settings, OFF by default), part of the same uniform `404`. The operator routes are `GET/POST /planner3d/platform/tenants/{tenantId}/companies` and `PATCH .../companies/{id}` (display name, active). Development only: with no catalogue connection the routes answer a neutral sample catalogue. |
 | S1, S3, C5 | v0.8 (owner 2/12/2026, lane SS-PLANNER3D-REMOVE-GPU-ENGINE): the GPU / TripoSR model engine is dropped. Model jobs run only on the Claude engine inside SS; 3D Planner > Settings > Model engine offers Claude only (`gpu` answers `422`). The pull worker keeps `render` and `convert` jobs (`claim` ignores `"model"` and `engine`; other worker calls answer `404` for a model job). Gateway `usage.gpuSeconds` and the planned `monthlyGpuSeconds` cap are removed. Migration 0006 moves every GPU settings row and every queued GPU model job to Claude (they then follow the Claude spend caps); finished and running rows keep their `engine` label. |

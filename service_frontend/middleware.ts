@@ -30,6 +30,7 @@ export const config = {
     '/public/feedback/board/:path*',
     '/public/feedback/share/:path*',
     '/public/lead-capture/:path*',
+    '/p/:path*',
   ],
 };
 
@@ -38,6 +39,7 @@ const BOARD_PREFIX = '/public/feedback/board/';
 // page exactly like the board (lane FEEDBACK-SHARE-SS-HOST).
 const SHARE_PREFIX = '/public/feedback/share/';
 const LEAD_CAPTURE_PREFIX = '/public/lead-capture/';
+const PUBLIC_PLANNER_PREFIX = '/p/';
 const DEFAULT_BOARD_FRAME_ANCESTORS = 'https://fe-sorento.foundryx.my';
 
 /**
@@ -99,6 +101,15 @@ async function fetchAllowedOrigins(url: string): Promise<string[]> {
 export async function middleware(req: NextRequest): Promise<NextResponse> {
   const res = NextResponse.next();
   const { pathname, searchParams } = req.nextUrl;
+
+  if (pathname.startsWith(PUBLIC_PLANNER_PREFIX)) {
+    // The public bathroom planner (PLANNER-3D-PUBLIC-S1) is a top-level page in
+    // slice 1: nothing may frame it, and its URL never leaves as a Referer.
+    res.headers.set('Content-Security-Policy', "frame-ancestors 'none'");
+    res.headers.set('X-Frame-Options', 'DENY');
+    res.headers.set('Referrer-Policy', 'no-referrer');
+    return res;
+  }
 
   if (pathname.startsWith(LEAD_CAPTURE_PREFIX)) {
     // The hosted Lead Capture wizard opens as a top-level popup only (plan 64

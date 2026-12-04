@@ -122,6 +122,8 @@ export interface Planner3dSettings {
   spentThisMonthUsd: number;
   /** The tenant's Anthropic connections (the key itself never leaves the backend). */
   connections: Planner3dConnectionOption[];
+  /** The public bathroom planner page (PLANNER-3D-PUBLIC-S1); OFF until turned on. */
+  publicPlannerEnabled: boolean;
 }
 
 export interface Planner3dSettingsUpdate {
@@ -129,6 +131,7 @@ export interface Planner3dSettingsUpdate {
   anthropicConnectionId: string | null;
   jobCapUsd: number;
   monthlyCapUsd: number;
+  publicPlannerEnabled: boolean;
 }
 
 export const PLANNER3D_ENGINE_LABELS: Record<Planner3dEngine, string> = {

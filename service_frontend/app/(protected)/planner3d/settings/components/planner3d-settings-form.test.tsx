@@ -28,6 +28,7 @@ const BASE: Planner3dSettings = {
   monthlyCapUsd: 50,
   spentThisMonthUsd: 1.2,
   connections: [{ id: 'c1', name: 'Eval key' }],
+  publicPlannerEnabled: false,
 };
 
 beforeEach(() => {
@@ -81,7 +82,38 @@ describe('Planner3dSettingsForm', () => {
         anthropicConnectionId: 'c1',
         jobCapUsd: 2,
         monthlyCapUsd: 80,
+        publicPlannerEnabled: false,
       }),
+    );
+    expect(await screen.findByDisplayValue('80.00')).toBeTruthy();
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Save settings' })).toBeDisabled());
+  });
+
+  it('shows the public planner switch OFF and saves it at once with the saved values', async () => {
+    render(<Planner3dSettingsForm />);
+    const monthly = await screen.findByDisplayValue('50.00');
+    fireEvent.change(monthly, { target: { value: '80' } }); // an unsaved draft is never sent by the switch
+    const toggle = screen.getByRole('switch', { name: 'Public bathroom planner' });
+    expect(toggle.getAttribute('aria-checked')).toBe('false');
+    fireEvent.click(toggle);
+    await waitFor(() =>
+      expect(updateSettings).toHaveBeenCalledWith({
+        modelEngine: 'claude',
+        anthropicConnectionId: 'c1',
+        jobCapUsd: 2,
+        monthlyCapUsd: 50,
+        publicPlannerEnabled: true,
+      }),
+    );
+    expect((screen.getByDisplayValue('80') as HTMLInputElement).value).toBe('80');
+  });
+
+  it('lets a tenant with no Anthropic connection turn the public planner on', async () => {
+    getSettings.mockResolvedValue({ ...BASE, anthropicConnectionId: null, anthropicConnectionName: null, connections: [] });
+    render(<Planner3dSettingsForm />);
+    fireEvent.click(await screen.findByRole('switch', { name: 'Public bathroom planner' }));
+    await waitFor(() =>
+      expect(updateSettings).toHaveBeenCalledWith(expect.objectContaining({ anthropicConnectionId: null, publicPlannerEnabled: true })),
     );
   });
 
