@@ -35,3 +35,16 @@ describe('stored design is untrusted', () => {
     expect(readDesign({ room: { widthMm: 2000, lengthMm: 2000 }, openings: [], items: [], __proto__: { x: 1 } })?.items).toEqual([]);
   });
 });
+
+describe('edit key (slice 3)', () => {
+  it('keeps only the design id and token, and rejects odd copies', async () => {
+    const { loadEditKey, storeEditKey } = await import('./storage');
+    window.localStorage.clear();
+    expect(loadEditKey('acme')).toBeNull();
+    storeEditKey('acme', { designId: 'dsn_a', editToken: 't' });
+    expect(loadEditKey('acme')).toEqual({ designId: 'dsn_a', editToken: 't' });
+    expect(window.localStorage.getItem('planner3d.public.saved.acme')).toBe('{"designId":"dsn_a","editToken":"t"}');
+    window.localStorage.setItem('planner3d.public.saved.acme', '{"designId":"x","editToken":"t"}');
+    expect(loadEditKey('acme')).toBeNull();
+  });
+});

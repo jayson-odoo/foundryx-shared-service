@@ -135,3 +135,31 @@ export function saveDesign(company: string, design: Design): void {
     // Private window or full storage: the design simply is not kept.
   }
 }
+
+/**
+ * The edit key of the design this browser saved (PLANNER-3D-PUB-S3): Save again updates
+ * that design. Only the design id and its edit token are kept; the person's name, mobile
+ * and email are NEVER written to the browser (a showroom tablet is shared by visitors).
+ */
+const SAVED_PREFIX = 'planner3d.public.saved.';
+
+export function loadEditKey(company: string): { designId: string; editToken: string } | null {
+  try {
+    const raw = window.localStorage.getItem(SAVED_PREFIX + company);
+    if (!raw) return null;
+    const value = JSON.parse(raw) as Record<string, unknown>;
+    if (typeof value.designId !== 'string' || typeof value.editToken !== 'string') return null;
+    if (!value.designId.startsWith('dsn_')) return null;
+    return { designId: value.designId, editToken: value.editToken };
+  } catch {
+    return null;
+  }
+}
+
+export function storeEditKey(company: string, key: { designId: string; editToken: string }): void {
+  try {
+    window.localStorage.setItem(SAVED_PREFIX + company, JSON.stringify(key));
+  } catch {
+    // Private window or full storage: the next Save makes a new design.
+  }
+}

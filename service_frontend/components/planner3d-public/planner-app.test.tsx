@@ -249,7 +249,7 @@ describe('save design (slice 3)', () => {
     expect(JSON.stringify(input)).not.toContain('1450');
 
     fireEvent.keyDown(dialog, { key: 'Escape' });
-    fireEvent.click(screen.getByRole('button', { name: 'Save design' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Save design' }));
     dialog = screen.getByRole('dialog', { name: 'Save your design' });
     expect(within(dialog).getByLabelText('Name')).toHaveValue('Test Person');
     fireEvent.click(within(dialog).getByRole('checkbox'));
@@ -295,7 +295,7 @@ describe('save design (slice 3)', () => {
       ref: 'K7QX2',
       design: {
         ...design,
-        items: [{ id: 'a', code: 'SMP-VAN-80', categoryCode: 'basins', alongMm: 800, depthMm: 460, heightMm: 850, mountMm: 0, x: 400, z: 230, rotation: 0, wall: 'north' as const }],
+        items: [{ id: 'a', code: 'SMP-VAN-80', categoryCode: 'basins', alongMm: 800, depthMm: 460, heightMm: 850, mountMm: 0, x: 400, z: 230, rotation: 0 as const, wall: 'north' as const }],
       },
     };
     render(

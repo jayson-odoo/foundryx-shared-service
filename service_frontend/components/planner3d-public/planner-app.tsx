@@ -9,11 +9,14 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import dynamic from 'next/dynamic';
 import { toast } from '@/lib/toast';
 import { Toaster } from '@/components/ui/sonner';
-import { AppWindow, DoorOpen, LayoutGrid, RotateCw, Replace, Trash2, Undo2 } from 'lucide-react';
+import { AppWindow, DoorOpen, LayoutGrid, RotateCw, Replace, Save, Trash2, Undo2 } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { ClampedText } from '@/components/platform/clamped-text';
 import { primaryBrandStyle } from '@/lib/board-brand';
-import { usePlannerPublic } from '@/hooks/use-planner-public';
+import { usePlannerPublic, type PlannerSharedOpen } from '@/hooks/use-planner-public';
+import { usePlannerSave } from '@/hooks/use-planner-save';
+import { designLines, roomLines } from '@/lib/planner3d/save';
+import { plannerPublicService, type PlannerPublicService } from '@/services/planner-public-service';
 import { canUndo, record, startHistory, undo, type History } from '@/lib/planner3d/history';
 import {
   addItem,
@@ -30,13 +33,14 @@ import {
 } from '@/lib/planner3d/room';
 import { loadDesign, saveDesign } from '@/lib/planner3d/storage';
 import { suggestLayout } from '@/lib/planner3d/suggest';
-import type { PlannerProduct, PlannerPublicConfig } from '@/types/planner3d-public';
+import type { PlannerPerson, PlannerProduct, PlannerPublicConfig } from '@/types/planner3d-public';
 import { ProductRail } from './product-rail';
 import { RoomPlan } from './room-plan';
 import { RoomSizeStep } from './room-size-step';
 import { RoomList } from './room-list';
 import { SwapDialog } from './swap-dialog';
 import { PlannerStatus } from './planner-status';
+import { SaveDialog } from './save-dialog';
 
 const PlannerScene = dynamic(() => import('./planner-scene'), {
   ssr: false,
@@ -53,6 +57,10 @@ const STEPS: { key: PlannerStep; label: string }[] = [
 
 export interface PlannerAppProps {
   company: string;
+  /** `?design=` of a share link (PLANNER-3D-PUB-S3). */
+  designId?: string | null;
+  /** `?ref=`: the planner code the page was opened with; sent with Save, never shown. */
+  plannerRef?: string | null;
 }
 
 /**
@@ -71,12 +79,21 @@ function refuse(message: string) {
   toast.error(message, REFUSAL_TOAST);
 }
 
-export function PlannerApp({ company }: PlannerAppProps) {
-  const { load, retry } = usePlannerPublic(company);
+export function PlannerApp({ company, designId = null, plannerRef = null }: PlannerAppProps) {
+  const { load, retry } = usePlannerPublic(company, designId);
   if (load.status === 'loading') return <PlannerStatus kind="loading" />;
   if (load.status === 'notFound') return <PlannerStatus kind="notFound" />;
   if (load.status === 'error') return <PlannerStatus kind="error" onRetry={retry} />;
-  return <PlannerWorkspace company={company} config={load.config} products={load.catalogue.products} categories={load.catalogue.categories} />;
+  return (
+    <PlannerWorkspace
+      company={company}
+      config={load.config}
+      products={load.catalogue.products}
+      categories={load.catalogue.categories}
+      shared={load.shared}
+      plannerRef={plannerRef}
+    />
+  );
 }
 
 interface WorkspaceProps {
@@ -84,7 +101,13 @@ interface WorkspaceProps {
   config: PlannerPublicConfig;
   products: PlannerProduct[];
   categories: { code: string; name: string; displayOrder?: number | null }[];
+  /** A saved design opened through its share link. */
+  shared?: PlannerSharedOpen | null;
+  plannerRef?: string | null;
+  service?: PlannerPublicService;
 }
+
+const REF = /^[A-Za-z0-9_-]{1,64}$/;
 
 let idCounter = 0;
 function newItemId(): string {
@@ -92,9 +115,21 @@ function newItemId(): string {
   return `i${Date.now().toString(36)}${idCounter}`;
 }
 
-export function PlannerWorkspace({ company, config, products, categories }: WorkspaceProps) {
-  const [history, setHistory] = useState<History<Design>>(() => startHistory(emptyDesign()));
-  const [step, setStep] = useState<PlannerStep>('room');
+export function PlannerWorkspace({
+  company,
+  config,
+  products,
+  categories,
+  shared = null,
+  plannerRef = null,
+  service = plannerPublicService,
+}: WorkspaceProps) {
+  const [history, setHistory] = useState<History<Design>>(() => startHistory(shared?.design ?? emptyDesign()));
+  const [step, setStep] = useState<PlannerStep>(shared ? 'products' : 'room');
+  const [saveOpen, setSaveOpen] = useState(false);
+  const { save } = usePlannerSave(company, shared?.designId ?? null, service);
+  // The link's own ref wins; a shared design keeps the ref it was saved with (contract 5.5).
+  const ref = [plannerRef, shared?.ref].find((r): r is string => typeof r === 'string' && REF.test(r)) ?? null;
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [openingKind, setOpeningKind] = useState<OpeningKind>('door');
   const [swapOpen, setSwapOpen] = useState(false);
@@ -105,12 +140,13 @@ export function PlannerWorkspace({ company, config, products, categories }: Work
   useEffect(() => {
     if (restored.current) return;
     restored.current = true;
+    if (shared) return; // a share link shows the saved design, not this browser's copy
     const saved = loadDesign(company);
     if (saved) {
       setHistory(startHistory(saved));
       if (saved.items.length > 0) setStep('products');
     }
-  }, [company]);
+  }, [company, shared]);
 
   useEffect(() => {
     if (restored.current) saveDesign(company, design);
@@ -190,6 +226,17 @@ export function PlannerWorkspace({ company, config, products, categories }: Work
   };
 
   const stepIndex = STEPS.findIndex((s) => s.key === step);
+  const hasItems = design.items.length > 0;
+  const lines = useMemo(() => roomLines(design, byCode), [design, byCode]);
+
+  const onSave = (person: PlannerPerson) =>
+    save({
+      ref,
+      person,
+      room: { shape: 'rectangle', ...design.room },
+      lines: designLines(design),
+      scene: design,
+    });
 
   return (
     <div className="flex min-h-dvh min-w-0 flex-col bg-background lg:h-dvh" style={primaryBrandStyle(config.primaryColor)}>
@@ -317,7 +364,7 @@ export function PlannerWorkspace({ company, config, products, categories }: Work
           <aside className="flex w-full flex-col border-t border-border lg:min-h-0 lg:w-[380px] lg:overflow-y-auto lg:border-s lg:border-t-0">
             {products.length > 0 && (
               <div className="shrink-0 px-3 pt-3">
-                <Button variant="primary" size="lg" className="h-12 w-full" onClick={onSuggest}>
+                <Button variant={hasItems ? 'outline' : 'primary'} size="lg" className="h-12 w-full" onClick={onSuggest}>
                   <LayoutGrid />
                   Suggest a layout
                 </Button>
@@ -325,11 +372,27 @@ export function PlannerWorkspace({ company, config, products, categories }: Work
             )}
             <ProductRail products={products} categories={categories} onPlace={onPlace} />
             <RoomList design={design} byCode={byCode} selectedId={selectedId} onSelect={setSelectedId} />
+            {hasItems && (
+              <div className="shrink-0 px-3 pb-3">
+                <Button variant="primary" size="lg" className="h-12 w-full" onClick={() => setSaveOpen(true)}>
+                  <Save />
+                  Save design
+                </Button>
+              </div>
+            )}
           </aside>
         </section>
       )}
 
       <Toaster {...REFUSAL_TOASTER} />
+      <SaveDialog
+        open={saveOpen}
+        onOpenChange={setSaveOpen}
+        consentText={config.consentText}
+        lines={lines}
+        nameOf={(code) => byCode.get(code)?.name ?? 'a product'}
+        onSave={onSave}
+      />
       {selected && selectedProduct && (
         <SwapDialog
           open={swapOpen}

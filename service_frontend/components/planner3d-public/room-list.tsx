@@ -4,6 +4,7 @@ import { ClampedText } from '@/components/platform/clamped-text';
 import { useMemo } from 'react';
 import { Button } from '@/components/ui/button';
 import { priceText, totalText } from '@/lib/planner3d/money';
+import { roomLines } from '@/lib/planner3d/save';
 import { cn } from '@/lib/utils';
 import type { Design } from '@/lib/planner3d/room';
 import type { PlannerProduct } from '@/types/planner3d-public';
@@ -15,39 +16,9 @@ export interface RoomListProps {
   onSelect: (id: string) => void;
 }
 
-interface Line {
-  code: string;
-  name: string;
-  quantity: number;
-  firstId: string;
-  amount: string | null;
-  currency: string | null;
-  available: boolean;
-}
-
 /** What is in the room, one line per product with its quantity, and the total of the priced lines. */
 export function RoomList({ design, byCode, selectedId, onSelect }: RoomListProps) {
-  const lines = useMemo(() => {
-    const out = new Map<string, Line>();
-    for (const item of design.items) {
-      const product = byCode.get(item.code);
-      const line = out.get(item.code);
-      if (line) {
-        line.quantity += 1;
-        continue;
-      }
-      out.set(item.code, {
-        code: item.code,
-        name: product?.name ?? 'No longer available',
-        quantity: 1,
-        firstId: item.id,
-        amount: product?.listPrice ?? null,
-        currency: product?.currency ?? null,
-        available: Boolean(product),
-      });
-    }
-    return Array.from(out.values());
-  }, [design.items, byCode]);
+  const lines = useMemo(() => roomLines(design, byCode), [design, byCode]);
 
   if (lines.length === 0) return null;
   const selectedCode = design.items.find((i) => i.id === selectedId)?.code;
