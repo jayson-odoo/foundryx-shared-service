@@ -23,6 +23,9 @@ from ..services.errors import P3Error
 
 router = APIRouter()
 
+# Contract section 1 and 8: the existing platform key for operating a tenant's modules.
+MANAGE = "tenants.manage_modules"
+
 
 class CompanyOut(BaseModel):
     model_config = ConfigDict(from_attributes=True, populate_by_name=True)
@@ -51,7 +54,7 @@ def _api(exc: P3Error) -> ApiError:
 def list_companies(
     tenant_id: str,
     db: Session = Depends(get_db),
-    _user: User = Depends(require_platform_permission("tenants.read")),
+    _user: User = Depends(require_platform_permission(MANAGE)),
 ):
     return company_service.list_for_tenant(db, tenant_id)
 
@@ -61,7 +64,7 @@ def create_company(
     tenant_id: str,
     body: CompanyCreate,
     db: Session = Depends(get_db),
-    _user: User = Depends(require_platform_permission("tenants.update")),
+    _user: User = Depends(require_platform_permission(MANAGE)),
 ):
     try:
         return company_service.register(db, tenant_id, body.code, body.displayName)
@@ -75,7 +78,7 @@ def update_company(
     company_id: str,
     body: CompanyUpdate,
     db: Session = Depends(get_db),
-    _user: User = Depends(require_platform_permission("tenants.update")),
+    _user: User = Depends(require_platform_permission(MANAGE)),
 ):
     try:
         return company_service.update(db, tenant_id, company_id, display_name=body.displayName, active=body.active)
