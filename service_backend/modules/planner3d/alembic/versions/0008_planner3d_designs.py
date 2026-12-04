@@ -9,7 +9,7 @@ Additive only:
 Idempotent (``IF NOT EXISTS`` / ``checkfirst``).
 
 Revision ID: 0008_planner3d_designs   (22 chars <= 32)
-Revises: 0007_planner3d_public_planner
+Revises: 0003_planner3d_job_cost (chained after the job-cost revision from #372 so planner3d keeps a single head)
 Create Date: 2026-12-04
 """
 
@@ -18,7 +18,7 @@ from __future__ import annotations
 from alembic import op
 
 revision = "0008_planner3d_designs"
-down_revision = "0007_planner3d_public_planner"
+down_revision = "0003_planner3d_job_cost"
 branch_labels = None
 depends_on = None
 

@@ -43,7 +43,7 @@ Head: `162c7ffe`.
 | S3-AC-17 | PASS | `test_ac17_honeypot_stores_nothing_and_answers_a_normal_shape`, `test_r1_*` honeypot shape |
 | S3-AC-18 | PASS | `test_ac18_*` (5) |
 | S3-AC-19 | PASS | `test_ac19_*` (2); live: `/config` `consentText` and the stored consent text are the sentence shown in the browser |
-| S3-AC-20 | PASS | migration 0007 -> 0008 on Postgres 16 with 2000 settings rows: upgrade 0.015 s, downgrade 0.016 s, re-upgrade 0.019 s; every row got `public_daily_saves = 200` (crew-note on the PR) |
+| S3-AC-20 | PASS | after merging main (#372), 0008 chains on `0003_planner3d_job_cost`; `scripts/check_migration_heads.py` reports one planner3d head. On a fresh Postgres 16 scratch database with 2000 settings rows: 0007 -> head (0003, 0008) 0.017 s, downgrade one step (to 0003; `p3_design` gone, `cost_usd` kept) 0.014 s, upgrade again 0.016 s; every row got `public_daily_saves = 200` |
 
 ## Review rounds (each finding fixed with a test first)
 
