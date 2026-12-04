@@ -1,0 +1,379 @@
+"""Designs saved from the public planner (PLANNER-3D-PUB-S3, contract 5.5, 7.3, 9).
+
+Save = check the body, check every product code against the company's catalogue (the
+same placeable rows the page shows), then store the design AND queue its ``design.saved``
+lead event in ONE commit, so a stored design always has its event and a refused one
+leaves nothing behind. Person details are Fernet-encrypted at rest, never returned by a
+public route and never logged. Prices are never accepted or stored: the CRM prices the
+lead from its own catalogue, the page prices the list live.
+"""
+from __future__ import annotations
+
+import hashlib
+import hmac
+import json
+import re
+import secrets
+from dataclasses import dataclass
+from datetime import datetime, timezone
+from typing import Any, Dict, List, Optional
+from urllib.parse import urlencode
+
+from sqlalchemy import func
+from sqlalchemy.orm import Session
+
+from app.config import settings
+from app.models.form import FORM_HONEYPOT_FIELD
+from app.models.tenant import Tenant
+from app.secrets import decrypt_secret, encrypt_secret
+
+from ..models import P3Design
+from . import catalogue_service, company_service, events_service, settings_service
+from .company_service import PublicPlanner
+from .errors import P3Error
+
+SCENE_MAX_BYTES = 512 * 1024
+MAX_LINES = 200
+MAX_QUANTITY = 99
+MIN_ROOM_MM, MAX_ROOM_MM = 1000, 6000
+MIN_HEIGHT_MM, MAX_HEIGHT_MM = 1800, 4000
+REF_RE = re.compile(r"^[A-Za-z0-9_-]{1,64}$")
+EMAIL_RE = re.compile(r"^[^@\s]{1,64}@[^@\s]{1,190}\.[^@\s.]{2,}$")
+MOBILE_CHARS = set("0123456789+ -().")
+DESIGN_PREFIX = "dsn_"
+# The same words as the router's unknown-company 404 (no enumeration through the message).
+NOT_FOUND_MESSAGE = "This page is not available."
+
+
+@dataclass(frozen=True)
+class Saved:
+    design_id: str
+    revision: int
+    edit_token: str
+    share_url: str
+
+    def out(self) -> Dict[str, Any]:
+        return {
+            "designId": self.design_id,
+            "revision": self.revision,
+            "editToken": self.edit_token,
+            "shareUrl": self.share_url,
+        }
+
+
+def consent_sentence(display_name: str) -> str:
+    """The one contact-consent sentence the page shows and the design stores (flow v2,
+    crew answer s1 of 4/12/2026). No privacy link exists in SS, so that part is left out."""
+    return f"I agree to {display_name} contacting me about this design."
+
+
+def _now() -> datetime:
+    return datetime.now(timezone.utc)
+
+
+def _token_hash(token: str) -> str:
+    return hashlib.sha256(token.encode("utf-8")).hexdigest()
+
+
+def _iso(value: datetime) -> str:
+    return value.astimezone(timezone.utc).isoformat().replace("+00:00", "Z")
+
+
+def share_url(code: str, design_id: str, ref: Optional[str]) -> str:
+    query = {"design": design_id}
+    if ref:
+        query["ref"] = ref
+    return f"{settings.frontend_url.rstrip('/')}/p/{code}/planner?{urlencode(query)}"
+
+
+# ── body checks ─────────────────────────────────────────────────────────────
+
+def is_honeypot(body: Any) -> bool:
+    if not isinstance(body, dict):
+        return False
+    value = body.get(FORM_HONEYPOT_FIELD)
+    return isinstance(value, str) and value.strip() != ""
+
+
+def _int(value: Any) -> Optional[int]:
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        return None
+    if isinstance(value, float) and not value.is_integer():
+        return None
+    return int(value)
+
+
+def _mobile(raw: str) -> Optional[str]:
+    """E.164 when typed with a country code (``+``); else as typed. No default country is
+    assumed: the CRM knows its market. ``None`` when it cannot be a phone number."""
+    text = raw.strip()
+    if not text or len(text) > 32 or any(c not in MOBILE_CHARS for c in text):
+        return None
+    digits = "".join(c for c in text if c.isdigit())
+    if not 7 <= len(digits) <= 15:
+        return None
+    if text.startswith("+"):
+        return "+" + digits
+    return text
+
+
+def _scene_codes_ok(scene: Dict[str, Any], codes: set) -> bool:
+    """Every product placed in the scene is one of the checked lines, so the stored scene
+    never names a product the catalogue check did not see."""
+    items = scene.get("items", [])
+    if not isinstance(items, list):
+        return False
+    for item in items:
+        code = item.get("code") if isinstance(item, dict) else None
+        if not isinstance(code, str) or code.strip() not in codes:
+            return False
+    return True
+
+
+@dataclass
+class _Clean:
+    ref: Optional[str]
+    person: Dict[str, Optional[str]]
+    marketing: bool
+    room: Dict[str, Any]
+    lines: List[Dict[str, Any]]
+    scene: Optional[Dict[str, Any]]
+
+
+def _clean(body: Any) -> _Clean:
+    if not isinstance(body, dict):
+        raise P3Error(422, "invalid_design", "The design could not be read.", {"fields": ["body"]})
+    bad: List[str] = []
+
+    ref_raw = body.get("ref")
+    ref = ref_raw.strip() if isinstance(ref_raw, str) and REF_RE.match(ref_raw.strip()) else None
+
+    person_raw = body.get("person") if isinstance(body.get("person"), dict) else {}
+    name = person_raw.get("name").strip() if isinstance(person_raw.get("name"), str) else ""
+    if not name or len(name) > 200:
+        bad.append("name")
+    mobile = _mobile(person_raw.get("mobile")) if isinstance(person_raw.get("mobile"), str) else None
+    if mobile is None:
+        bad.append("mobile")
+    email_raw = person_raw.get("email")
+    email = email_raw.strip() if isinstance(email_raw, str) else ""
+    if email and not EMAIL_RE.match(email):
+        bad.append("email")
+
+    consent = body.get("consent") if isinstance(body.get("consent"), dict) else {}
+    if consent.get("contact") is not True:
+        bad.append("consent")
+    marketing = consent.get("marketing") is True
+
+    room_raw = body.get("room") if isinstance(body.get("room"), dict) else {}
+    width, length = _int(room_raw.get("widthMm")), _int(room_raw.get("lengthMm"))
+    height = _int(room_raw.get("heightMm"))
+    room_ok = (
+        room_raw.get("shape", "rectangle") == "rectangle"
+        and width is not None and MIN_ROOM_MM <= width <= MAX_ROOM_MM
+        and length is not None and MIN_ROOM_MM <= length <= MAX_ROOM_MM
+        and height is not None and MIN_HEIGHT_MM <= height <= MAX_HEIGHT_MM
+    )
+    if not room_ok:
+        bad.append("room")
+
+    lines: List[Dict[str, Any]] = []
+    lines_raw = body.get("lines")
+    if not isinstance(lines_raw, list) or not 1 <= len(lines_raw) <= MAX_LINES:
+        bad.append("lines")
+    else:
+        for raw in lines_raw:
+            code = raw.get("productCode") if isinstance(raw, dict) else None
+            qty = _int(raw.get("quantity")) if isinstance(raw, dict) else None
+            if not isinstance(code, str) or not code.strip() or len(code.strip()) > 100:
+                bad.append("lines")
+                break
+            if qty is None or not 1 <= qty <= MAX_QUANTITY:
+                bad.append("lines")
+                break
+            line_id = raw.get("lineId")
+            zone = raw.get("zone")
+            lines.append({
+                "lineId": line_id[:64] if isinstance(line_id, str) and line_id else None,
+                "productCode": code.strip(),
+                "quantity": qty,
+                "zone": zone[:40] if isinstance(zone, str) and zone else None,
+            })
+
+    scene = body.get("scene")
+    if scene is not None and not isinstance(scene, dict):
+        bad.append("scene")
+    elif scene is not None and len(json.dumps(scene, separators=(",", ":")).encode("utf-8")) > SCENE_MAX_BYTES:
+        bad.append("scene")
+    elif scene is not None and not _scene_codes_ok(scene, {l["productCode"] for l in lines}):
+        bad.append("scene")
+
+    if bad:
+        fields = list(dict.fromkeys(bad))
+        raise P3Error(422, "invalid_design", "Some details are missing or not valid.", {"fields": fields})
+    return _Clean(
+        ref=ref,
+        person={"name": name, "mobile": mobile, "email": email or None},
+        marketing=marketing,
+        room={"shape": "rectangle", "widthMm": width, "lengthMm": length, "heightMm": height},
+        lines=lines,
+        scene=scene,
+    )
+
+
+def _check_catalogue(db: Session, planner: PublicPlanner, lines: List[Dict[str, Any]]) -> None:
+    """Every code must be a product the company's page can place (the catalogue service's
+    placeable rows). ``CatalogueUnavailable`` propagates: the router answers 503."""
+    offered = {row["code"] for row in catalogue_service.products(db, planner.tenant_id, planner.code)["data"]}
+    missing = list(dict.fromkeys(l["productCode"] for l in lines if l["productCode"] not in offered))
+    if missing:
+        raise P3Error(
+            422, "unavailable_products", "Some products are no longer available.", {"unavailableCodes": missing}
+        )
+
+
+def _check_daily_budget(db: Session, tenant_id: str) -> None:
+    start = _now().replace(hour=0, minute=0, second=0, microsecond=0)
+    count = (
+        db.query(func.count(P3Design.id))
+        .filter(P3Design.tenant_id == tenant_id, P3Design.created_at >= start)
+        .scalar()
+    ) or 0
+    if count >= settings_service.public_daily_saves(db, tenant_id):
+        raise P3Error(429, "rate_limited", "Too many designs were saved today. Try again tomorrow.")
+
+
+# ── lead event ──────────────────────────────────────────────────────────────
+
+def event_data(db: Session, planner: PublicPlanner, row: P3Design) -> Dict[str, Any]:
+    tenant = db.get(Tenant, row.tenant_id)
+    consent = row.consent_json or {}
+    return {
+        "designId": row.id,
+        "revision": row.revision,
+        "tenant": tenant.slug if tenant else None,
+        "company": planner.code,
+        "plannerCode": row.planner_code,
+        "savedAt": _iso(row.saved_at),
+        "shareUrl": share_url(planner.code, row.id, row.planner_code),
+        "person": decrypt_secret(row.person_encrypted),
+        "consent": {
+            "contact": bool(consent.get("contact")),
+            "marketing": bool(consent.get("marketing")),
+            "text": consent.get("text"),
+            "acceptedAt": consent.get("acceptedAt"),
+        },
+        "room": row.room_json,
+        "lines": [
+            {"productCode": l["productCode"], "quantity": l["quantity"], "zone": l.get("zone")}
+            for l in (row.lines_json or [])
+        ],
+    }
+
+
+# ── save / save again / read ────────────────────────────────────────────────
+
+def _fake(planner: PublicPlanner, clean: _Clean) -> Saved:
+    """The honeypot answer: the exact shape of a real one (same company link, same ref),
+    nothing stored, nothing sent. The body is checked first, so a bad body is refused the
+    same way with or without the honeypot."""
+    design_id = DESIGN_PREFIX + secrets.token_urlsafe(16)
+    return Saved(design_id, 1, secrets.token_urlsafe(24), share_url(planner.code, design_id, clean.ref))
+
+
+def _write(db: Session, planner: PublicPlanner, row: P3Design, clean: _Clean) -> List[str]:
+    now = _now()
+    row.planner_code = clean.ref
+    row.person_encrypted = encrypt_secret(clean.person)
+    row.consent_json = {
+        "contact": True,
+        "marketing": clean.marketing,
+        "text": consent_sentence(company_service.shown_name(db, planner)),
+        "acceptedAt": _iso(now),
+    }
+    row.room_json = clean.room
+    row.lines_json = clean.lines
+    row.scene_json = clean.scene
+    row.saved_at = now
+    db.add(row)
+    db.flush()
+    return events_service.add_event_deliveries(
+        db, planner.tenant_id, events_service.EVENT_DESIGN_SAVED, event_data(db, planner, row)
+    )
+
+
+def create(db: Session, planner: PublicPlanner, body: Any) -> Saved:
+    clean = _clean(body)
+    # A bot meets every refusal a person would (budget, products) before the made-up answer,
+    # so the answer never tells it apart from a real save.
+    _check_daily_budget(db, planner.tenant_id)
+    _check_catalogue(db, planner, clean.lines)
+    if is_honeypot(body):
+        return _fake(planner, clean)
+    token = secrets.token_urlsafe(24)
+    row = P3Design(
+        id=DESIGN_PREFIX + secrets.token_urlsafe(16),
+        tenant_id=planner.tenant_id,
+        company_id=planner.company_id,
+        revision=1,
+        edit_token_hash=_token_hash(token),
+        created_at=_now(),
+    )
+    try:
+        ids = _write(db, planner, row, clean)
+        db.commit()
+    except Exception:
+        db.rollback()
+        raise
+    events_service.enqueue(ids)
+    return Saved(row.id, row.revision, token, share_url(planner.code, row.id, row.planner_code))
+
+
+def _find(db: Session, planner: PublicPlanner, design_id: str, *, lock: bool = False) -> Optional[P3Design]:
+    if not isinstance(design_id, str) or not design_id.startswith(DESIGN_PREFIX) or len(design_id) > 64:
+        return None
+    query = db.query(P3Design).filter(
+        P3Design.tenant_id == planner.tenant_id,
+        P3Design.company_id == planner.company_id,
+        P3Design.id == design_id,
+    )
+    if lock:
+        # Two Saves of the same design at once must get revisions n+1 and n+2, never both n+1.
+        query = query.with_for_update()
+    return query.first()
+
+
+def update(db: Session, planner: PublicPlanner, design_id: str, token: Optional[str], body: Any) -> Saved:
+    if is_honeypot(body):
+        raise P3Error(404, "not_found", NOT_FOUND_MESSAGE)
+    clean = _clean(body)
+    # The CRM catalogue call can take seconds: run it before the row is locked.
+    _check_catalogue(db, planner, clean.lines)
+    row = _find(db, planner, design_id, lock=True)
+    if row is None or not token or not hmac.compare_digest(row.edit_token_hash, _token_hash(token)):
+        raise P3Error(404, "not_found", NOT_FOUND_MESSAGE)
+    row.revision = (row.revision or 1) + 1
+    try:
+        ids = _write(db, planner, row, clean)
+        db.commit()
+    except Exception:
+        db.rollback()
+        raise
+    events_service.enqueue(ids)
+    return Saved(row.id, row.revision, token, share_url(planner.code, row.id, row.planner_code))
+
+
+def read(db: Session, planner: PublicPlanner, design_id: str) -> Dict[str, Any]:
+    """The saved scene for the share link. Never person, consent, token or tenant ids."""
+    row = _find(db, planner, design_id)
+    if row is None:
+        raise P3Error(404, "not_found", NOT_FOUND_MESSAGE)
+    return {
+        "designId": row.id,
+        "revision": row.revision,
+        "ref": row.planner_code,
+        "room": row.room_json,
+        "lines": row.lines_json,
+        "scene": row.scene_json,
+        "savedAt": _iso(row.saved_at),
+    }

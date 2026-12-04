@@ -15,7 +15,7 @@ export interface Planner3dKeyCreated extends Planner3dKeyItem {
   key: string;
 }
 
-export type Planner3dEvent = 'model.candidates_ready' | 'model.ready';
+export type Planner3dEvent = 'model.candidates_ready' | 'model.ready' | 'design.saved';
 
 export interface Planner3dReceiverItem {
   id: string;
@@ -33,6 +33,7 @@ export interface Planner3dReceiverCreated extends Planner3dReceiverItem {
 export const PLANNER3D_EVENT_LABELS: Record<Planner3dEvent, string> = {
   'model.candidates_ready': 'Candidate models ready',
   'model.ready': 'Approved model ready',
+  'design.saved': 'Design saved',
 };
 
 /* ── SS-PLANNER3D-JOBS-LIST: admin Jobs list + read-only detail ──────────────

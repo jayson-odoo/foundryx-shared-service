@@ -135,3 +135,28 @@ export function saveDesign(company: string, design: Design): void {
     // Private window or full storage: the design simply is not kept.
   }
 }
+
+/**
+ * The design this tab saved (PLANNER-3D-PUB-S3): reopening that design's own link keeps the
+ * customer's edits in this browser. Only the design id, in sessionStorage (this tab only,
+ * gone when it closes); never the edit token and never the person's details.
+ */
+const SAVED_PREFIX = 'planner3d.public.saved.';
+const DESIGN_ID = /^dsn_[A-Za-z0-9_-]{1,60}$/;
+
+export function loadOwnDesignId(company: string): string | null {
+  try {
+    const value = window.sessionStorage.getItem(SAVED_PREFIX + company);
+    return value && DESIGN_ID.test(value) ? value : null;
+  } catch {
+    return null;
+  }
+}
+
+export function storeOwnDesignId(company: string, designId: string): void {
+  try {
+    window.sessionStorage.setItem(SAVED_PREFIX + company, designId);
+  } catch {
+    // Private window or full storage: reopening the link shows it as a shared design.
+  }
+}

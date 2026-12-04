@@ -103,6 +103,16 @@ def update(db: Session, tenant_id: str, company_id: str, *, display_name: Option
     return row
 
 
+def shown_name(db: Session, planner: PublicPlanner) -> str:
+    """The name the page shows for the company: its display name, else the tenant's, else
+    the tenant's app name. The ONE source for the header and the consent sentence."""
+    if planner.display_name:
+        return planner.display_name
+    from app.services.branding_service import BrandingService
+
+    return (BrandingService(db).get(planner.tenant_id).get("appName") or "").strip()
+
+
 def public_config(db: Session, planner: PublicPlanner) -> dict:
     """What the public page may show about the company: its display name, the tenant's
     own logo and primary colour (white-label: never the platform's). No ids, no codes,
@@ -114,9 +124,14 @@ def public_config(db: Session, planner: PublicPlanner) -> dict:
     light = tokens.get("light") if isinstance(tokens, dict) else None
     colour = light.get("primary") if isinstance(light, dict) else None
     app_name = (branding.get("appName") or "").strip()
+    from .design_service import consent_sentence
+
+    name = planner.display_name or app_name  # == shown_name(db, planner), branding already read
     return {
-        "displayName": planner.display_name or app_name,
+        "displayName": name,
         "logoUrl": branding.get("logoUrl"),
         "primaryColor": colour if isinstance(colour, str) else None,
         "rendersEnabled": False,
+        # PLANNER-3D-PUB-S3: the one consent tick of the Save dialog, naming the company.
+        "consentText": consent_sentence(name),
     }

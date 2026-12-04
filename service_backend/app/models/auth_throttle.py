@@ -94,6 +94,8 @@ THROTTLE_SCOPE_PLANNER3D_GATEWAY_KEY = "planner3d_gateway_key"
 # Public bathroom planner (PLANNER-3D-PUBLIC-S1, contract 7.3): no key, every request
 # counts per IP, its own bucket (never the login or gateway one).
 THROTTLE_SCOPE_PLANNER3D_PUBLIC = "planner3d_public"
+# Public planner Save (PLANNER-3D-PUB-S3, contract 7.3): at most 10 Saves per IP per hour.
+THROTTLE_SCOPE_PLANNER3D_SAVE = "planner3d_save"
 
 # Dashboards gateway (AI dashboard builder S1) - same pattern as Planner 3D.
 THROTTLE_SCOPE_DASHBOARDS_GATEWAY = "dashboards_gateway"

@@ -163,6 +163,9 @@ class Settings(BaseSettings):
     planner3d_sample_catalogue: bool = False
     throttle_planner3d_public_max_requests: int = 120
     throttle_planner3d_public_window_minutes: int = 5
+    # Public planner Save (PLANNER-3D-PUB-S3, contract 7.3): every Save attempt counts.
+    throttle_planner3d_save_max_requests: int = 10
+    throttle_planner3d_save_window_minutes: int = 60
     throttle_dashboards_gateway_max_fails: int = 20
     throttle_dashboards_gateway_window_minutes: int = 15
     throttle_dashboards_gateway_key_max_requests: int = 600

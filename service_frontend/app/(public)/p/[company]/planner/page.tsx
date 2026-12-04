@@ -8,7 +8,15 @@ export const metadata: Metadata = { title: { absolute: 'Bathroom planner' }, rob
  * Public bathroom planner (PLANNER-3D-PUBLIC-S1, contract 7.1): no sign-in.
  * The company code is only ever in the URL; the page names the company by its display name.
  */
-export default async function PublicPlannerPage({ params }: { params: Promise<{ company: string }> }) {
+export default async function PublicPlannerPage({
+  params,
+  searchParams,
+}: {
+  params: Promise<{ company: string }>;
+  searchParams: Promise<{ design?: string | string[]; ref?: string | string[] }>;
+}) {
   const { company } = await params;
-  return <PlannerApp company={company} />;
+  const query = await searchParams;
+  const one = (v: string | string[] | undefined) => (typeof v === 'string' ? v : null);
+  return <PlannerApp company={company} designId={one(query.design)} plannerRef={one(query.ref)} />;
 }

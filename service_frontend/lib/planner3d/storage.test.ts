@@ -35,3 +35,17 @@ describe('stored design is untrusted', () => {
     expect(readDesign({ room: { widthMm: 2000, lengthMm: 2000 }, openings: [], items: [], __proto__: { x: 1 } })?.items).toEqual([]);
   });
 });
+
+describe('own saved design (slice 3)', () => {
+  it('keeps only the design id, for this tab only, never the token, and rejects odd copies', async () => {
+    const { loadOwnDesignId, storeOwnDesignId } = await import('./storage');
+    window.sessionStorage.clear();
+    expect(loadOwnDesignId('acme')).toBeNull();
+    storeOwnDesignId('acme', 'dsn_a');
+    expect(loadOwnDesignId('acme')).toBe('dsn_a');
+    expect(window.localStorage.getItem('planner3d.public.saved.acme')).toBeNull();
+    expect(window.sessionStorage.getItem('planner3d.public.saved.acme')).toBe('dsn_a');
+    window.sessionStorage.setItem('planner3d.public.saved.acme', 'x');
+    expect(loadOwnDesignId('acme')).toBeNull();
+  });
+});

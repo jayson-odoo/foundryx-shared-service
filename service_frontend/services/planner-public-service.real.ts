@@ -4,6 +4,9 @@ import type {
   PlannerCategory,
   PlannerProduct,
   PlannerPublicConfig,
+  PlannerSaveResult,
+  PlannerSavedDesign,
+  PlannerSharedDesign,
 } from '@/types/planner3d-public';
 import type { PlannerPublicService } from './planner-public-service';
 
@@ -82,6 +85,24 @@ function base(company: string): string {
 /** The same shape the backend accepts; anything else (`..`, `/`, spaces) is not a page. */
 const COMPANY_CODE = /^[A-Za-z0-9_-]{1,32}$/;
 
+const DESIGN_ID = /^dsn_[A-Za-z0-9_-]{1,60}$/;
+
+function stringList(value: unknown, key: string): string[] {
+  const list = value && typeof value === 'object' ? (value as Record<string, unknown>)[key] : null;
+  return Array.isArray(list) ? list.filter((v): v is string => typeof v === 'string') : [];
+}
+
+function saveFailure(error: unknown): PlannerSaveResult {
+  if (!(error instanceof ApiError)) return { ok: false, kind: 'error' };
+  if (error.status === 422 && error.code === 'unavailable_products') {
+    return { ok: false, kind: 'unavailable', codes: stringList(error.details, 'unavailableCodes') };
+  }
+  if (error.status === 422) return { ok: false, kind: 'fields', fields: stringList(error.details, 'fields') };
+  if (error.status === 429) return { ok: false, kind: 'busy' };
+  if (error.status === 404) return { ok: false, kind: 'gone' };
+  return { ok: false, kind: 'error' };
+}
+
 export const realPlannerPublicService: PlannerPublicService = {
   async config(company) {
     if (!COMPANY_CODE.test(company.trim())) return null;
@@ -102,5 +123,33 @@ export const realPlannerPublicService: PlannerPublicService = {
       .map(toPlannerProduct)
       .filter((p): p is PlannerProduct => p !== null);
     return { products: placeable, categories: placeableCategories(categories.data, placeable) };
+  },
+
+  async saveDesign(company, input, edit) {
+    // Contact consent is the dialog's required tick; marketing has no tick on screen (contract 7.3).
+    // The honeypot field rides empty, as on the public forms.
+    const body = JSON.stringify({ ...input, consent: { contact: true, marketing: false }, _hp_company: '' });
+    try {
+      const saved = edit
+        ? await publicFetch<PlannerSavedDesign>(`${base(company)}/designs/${encodeURIComponent(edit.designId)}`, {
+            method: 'PUT',
+            body,
+            headers: { 'X-Planner3d-Edit-Token': edit.editToken },
+          })
+        : await publicFetch<PlannerSavedDesign>(`${base(company)}/designs`, { method: 'POST', body });
+      return { ok: true, saved };
+    } catch (error) {
+      return saveFailure(error);
+    }
+  },
+
+  async design(company, designId) {
+    if (!COMPANY_CODE.test(company.trim()) || !DESIGN_ID.test(designId)) return null;
+    try {
+      return await publicFetch<PlannerSharedDesign>(`${base(company)}/designs/${encodeURIComponent(designId)}`);
+    } catch (error) {
+      if (error instanceof ApiError && error.status === 404) return null;
+      throw error;
+    }
   },
 };

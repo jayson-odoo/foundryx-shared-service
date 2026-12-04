@@ -4,7 +4,14 @@
  * (contract 7.1); unknown code, switch off or module off = a uniform 404,
  * surfaced as `null` from `config` (no enumeration).
  */
-import type { PlannerCatalogue, PlannerPublicConfig } from '@/types/planner3d-public';
+import type {
+  PlannerCatalogue,
+  PlannerEditKey,
+  PlannerPublicConfig,
+  PlannerSaveInput,
+  PlannerSaveResult,
+  PlannerSharedDesign,
+} from '@/types/planner3d-public';
 import { realPlannerPublicService } from './planner-public-service.real';
 
 export interface PlannerPublicService {
@@ -12,6 +19,10 @@ export interface PlannerPublicService {
   config(company: string): Promise<PlannerPublicConfig | null>;
   /** Placeable products (approved model + three sizes) and their categories. */
   catalogue(company: string): Promise<PlannerCatalogue>;
+  /** Save (new when `edit` is null, else save again with the edit token). Never throws. */
+  saveDesign(company: string, input: PlannerSaveInput, edit: PlannerEditKey | null): Promise<PlannerSaveResult>;
+  /** A saved design for its share link; `null` = not found. */
+  design(company: string, designId: string): Promise<PlannerSharedDesign | null>;
 }
 
 export const plannerPublicService: PlannerPublicService = realPlannerPublicService;

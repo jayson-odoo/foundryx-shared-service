@@ -142,6 +142,15 @@ def public_planner_enabled(db: Session, tenant_id: str) -> bool:
     return bool(row is not None and row.public_planner_enabled)
 
 
+def public_daily_saves(db: Session, tenant_id: str) -> int:
+    """Saves the public planner accepts per UTC day for this tenant (PLANNER-3D-PUB-S3); no row = default."""
+    from ..models import DEFAULT_PUBLIC_DAILY_SAVES
+
+    row = _settings_row(db, tenant_id)
+    value = row.public_daily_saves if row is not None else None
+    return int(value) if isinstance(value, int) and value >= 0 else DEFAULT_PUBLIC_DAILY_SAVES
+
+
 def update(db: Session, tenant_id: str, user_id: Optional[str], body: schemas.SettingsUpdate) -> schemas.SettingsOut:
     for field, value in (("jobCapUsd", body.jobCapUsd), ("monthlyCapUsd", body.monthlyCapUsd)):
         if not (0 < value <= MAX_CAP_USD):

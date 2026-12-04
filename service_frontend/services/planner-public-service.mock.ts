@@ -69,6 +69,7 @@ export const SAMPLE_CONFIG: PlannerPublicConfig = {
   logoUrl: null,
   primaryColor: null,
   rendersEnabled: false,
+  consentText: 'I agree to Sample Bathrooms contacting me about this design.',
 };
 
 export const mockPlannerPublicService: PlannerPublicService = {
@@ -81,5 +82,20 @@ export const mockPlannerPublicService: PlannerPublicService = {
       if (!seen.has(p.categoryCode)) seen.set(p.categoryCode, { code: p.categoryCode, name: p.categoryName, displayOrder: seen.size });
     }
     return { products: SAMPLE_PRODUCTS, categories: Array.from(seen.values()) };
+  },
+  async saveDesign(company, _input, edit) {
+    const designId = edit?.designId ?? 'dsn_sample';
+    return {
+      ok: true,
+      saved: {
+        designId,
+        revision: edit ? 2 : 1,
+        editToken: edit?.editToken ?? 'sample-token',
+        shareUrl: `/p/${company}/planner?design=${designId}`,
+      },
+    };
+  },
+  async design() {
+    return null;
   },
 };
