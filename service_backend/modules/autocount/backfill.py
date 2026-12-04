@@ -3896,3 +3896,261 @@ def backfill_further_desc_fields(
             if not enabled:
                 warn_disabled("Purchase-order", config_id)
     return touched
+
+
+# ── Item reorder level / qty (partner of sorento-crm #3183) ─────────────────
+
+# FROZEN here (never read off the live preset): the unit lookup every product
+# task got from the sprint-5/10 seed, and the two remote columns plus the
+# names a stock task gets for them.
+_REORDER_ITEM_PATH = "/itembypage"
+_REORDER_UNIT_PATH = "/itemuombypage"
+_REORDER_UNIT_JOIN = (("ItemCode", "ItemCode"), ("BaseUOM", "UOM"))
+_REORDER_FIELDS = (
+    # (remote column, alias on a stock task, canonical field)
+    ("ReOLevel", "BaseUOMReorderLevel", "reorder_level"),
+    ("ReOQty", "BaseUOMReorderQty", "reorder_qty"),
+)
+
+
+def _reorder_norm(value: Any) -> str:
+    return str(value or "").strip().casefold()
+
+
+def _is_reorder_unit_lookup(spec: Any) -> bool:
+    """The product task's unit lookup: ``/itemuombypage`` joined on exactly
+    ``ItemCode = ItemCode`` and ``BaseUOM = UOM`` (the base unit row)."""
+    if not isinstance(spec, dict) or _reorder_norm(spec.get("path")) != _REORDER_UNIT_PATH:
+        return False
+    pairs = set()
+    for clause in spec.get("on") or []:
+        if not isinstance(clause, dict):
+            return False
+        pairs.add((_reorder_norm(clause.get("local")), _reorder_norm(clause.get("remote"))))
+    return pairs == {(_reorder_norm(a), _reorder_norm(b)) for a, b in _REORDER_UNIT_JOIN}
+
+
+def backfill_product_reorder(
+    bind: Any,
+    *,
+    schema: Optional[str] = AUTOCOUNT_SCHEMA,
+    tenant_id: Optional[str] = None,
+) -> int:
+    """Bring AutoCount's item reorder level / qty to every EXISTING product
+    task on the open REST API (``/itembypage``).
+
+    The values live on ``/itemuombypage`` (``ReOLevel``/``ReOQty``), so they
+    come through the task's EXISTING unit lookup (joined ``ItemCode`` +
+    ``BaseUOM = UOM``). Per task, tenant-scoped, company resolved under the
+    config's own tenant:
+
+    1. Each remote the lookup does not already read (case and spaces ignored)
+       is appended as a field under the stock alias. A field that already
+       reads it under ANOTHER name (an operator's own) is reused, never
+       doubled or renamed. A stock alias already taken by a different field
+       or by a source column is skipped with one WARNING.
+    2. A non-empty ``comparedFields`` gains the alias, so the reconcile row
+       comparison sees a reorder change. An empty list (= every column,
+       aliases included) is left empty.
+    3. A header mapping row ``alias -> reorder_level|reorder_qty``
+       (``decimal``, enabled, source-owned, next ``sort_order``) is added only
+       when NO row targets that field in any state; an operator's row is never
+       touched. A task with no header rows at all is left to its first-save
+       preset seed (BL-SS-300), which carries both rows.
+
+    A task with no such unit lookup (removed, or joined differently) is left
+    untouched with one WARNING naming the config id. SQL tasks and other
+    paths are skipped silently. Safe to run twice. Returns the number of
+    tasks changed; 0 on a schema predating these tables. Does not commit.
+    Module Alembic 0053 runs it once; ``update_tenant`` from below 0.25.0."""
+    needed = {
+        "ac_entity_config": _ITEM_TYPE_ENTITY_CONFIG_COLUMNS,
+        "ac_company": _ITEM_TYPE_COMPANY_COLUMNS,
+        "ac_field_mapping": _ITEM_TYPE_FIELD_MAPPING_COLUMNS,
+    }
+    for table, columns in needed.items():
+        have = existing_columns(bind, table, schema=schema)
+        if have is None or not columns <= have:
+            return 0
+
+    entity_config = sa.table(
+        "ac_entity_config",
+        sa.column("id", sa.String),
+        sa.column("tenant_id", sa.String),
+        sa.column("company_id", sa.String),
+        sa.column("entity_type", sa.String),
+        sa.column("source_impl", sa.String),
+        sa.column("source_config", sa.JSON(none_as_null=True)),
+        sa.column("result_columns", sa.JSON(none_as_null=True)),
+        schema=schema,
+    )
+    company_table = sa.table(
+        "ac_company",
+        sa.column("id", sa.String),
+        sa.column("tenant_id", sa.String),
+        schema=schema,
+    )
+    field_mapping = sa.table(
+        "ac_field_mapping",
+        sa.column("id", sa.String),
+        sa.column("tenant_id", sa.String),
+        sa.column("company_id", sa.String),
+        sa.column("entity_type", sa.String),
+        sa.column("scope", sa.String),
+        sa.column("source_path", sa.String),
+        sa.column("canonical_field", sa.String),
+        sa.column("transform", sa.String),
+        sa.column("formula", sa.Text),
+        sa.column("is_required", sa.Boolean),
+        sa.column("is_enabled", sa.Boolean),
+        sa.column("is_source_owned", sa.Boolean),
+        sa.column("sort_order", sa.Integer),
+        schema=schema,
+    )
+
+    connectable = bind.connection() if hasattr(bind, "get_bind") else bind
+
+    config_query = sa.select(
+        entity_config.c.id, entity_config.c.tenant_id, entity_config.c.company_id,
+        entity_config.c.source_impl, entity_config.c.source_config,
+        entity_config.c.result_columns,
+    ).where(entity_config.c.entity_type == ENTITY_PRODUCT)
+    if tenant_id is not None:
+        config_query = config_query.where(entity_config.c.tenant_id == tenant_id)
+    configs = connectable.execute(config_query).fetchall()
+
+    changed_tasks = 0
+    for config_id, cfg_tenant, company_id, source_impl, source_config, result_columns in configs:
+        source_config = source_config or {}
+        if source_impl != SOURCE_IMPL_AUTOCOUNT_HTTP or source_config.get("path") != _REORDER_ITEM_PATH:
+            continue
+        company_ok = connectable.execute(
+            sa.select(company_table.c.id).where(
+                company_table.c.id == company_id,
+                company_table.c.tenant_id == cfg_tenant,
+            )
+        ).first() is not None
+        if not company_ok:
+            logger.warning(
+                "Product task %s's company could not be resolved under its own "
+                "tenant - the reorder backfill skipped it.", config_id,
+            )
+            continue
+
+        def header_rows_where(*extra):
+            return sa.select(field_mapping.c.id).where(
+                field_mapping.c.tenant_id == cfg_tenant,
+                field_mapping.c.company_id == company_id,
+                field_mapping.c.entity_type == ENTITY_PRODUCT,
+                field_mapping.c.scope == SCOPE_HEADER,
+                *extra,
+            )
+
+        has_header_rows = connectable.execute(header_rows_where()).first() is not None
+        lookups = source_config.get("lookups") or []
+        if not isinstance(lookups, list):
+            lookups = []
+        unit_index = next(
+            (i for i, spec in enumerate(lookups) if _is_reorder_unit_lookup(spec)), None
+        )
+        if unit_index is None:
+            if not lookups and not has_header_rows:
+                # A newborn task: its first save seeds the preset lookup
+                # (fields included) and the preset rows together.
+                continue
+            logger.warning(
+                "Product task %s has no unit lookup on %s joined on ItemCode + "
+                "BaseUOM = UOM - the reorder backfill left it untouched. Add "
+                "ReOLevel and ReOQty to the task's unit lookup and map them to "
+                "reorder_level / reorder_qty on the Mapping tab.",
+                config_id, _REORDER_UNIT_PATH,
+            )
+            continue
+
+        new_lookups = [dict(spec) if isinstance(spec, dict) else spec for spec in lookups]
+        unit = new_lookups[unit_index]
+        unit_fields = [dict(f) for f in (unit.get("fields") or []) if isinstance(f, dict)]
+        taken = {str(f.get("as")) for spec in new_lookups if isinstance(spec, dict)
+                 for f in (spec.get("fields") or []) if isinstance(f, dict)}
+        taken |= {str(c) for c in (result_columns or [])}
+        compared = source_config.get("comparedFields")
+        new_compared = list(compared) if isinstance(compared, list) else compared
+
+        task_changed = False
+        aliases: Dict[str, str] = {}
+        for remote, stock_alias, canonical_field in _REORDER_FIELDS:
+            existing = next(
+                (f for f in unit_fields if _reorder_norm(f.get("remote")) == _reorder_norm(remote)),
+                None,
+            )
+            if existing is not None and isinstance(existing.get("as"), str):
+                alias = existing["as"]
+            elif stock_alias in taken:
+                logger.warning(
+                    "Product task %s already uses the name %s for something else - "
+                    "the reorder backfill did not bring in %s. Add it to the unit "
+                    "lookup under a free name and map it to %s on the Mapping tab.",
+                    config_id, stock_alias, remote, canonical_field,
+                )
+                continue
+            else:
+                alias = stock_alias
+                unit_fields.append({"remote": remote, "as": alias})
+                taken.add(alias)
+                task_changed = True
+            aliases[canonical_field] = alias
+            if new_compared and alias not in new_compared:
+                new_compared.append(alias)
+                task_changed = True
+
+        if task_changed:
+            unit["fields"] = unit_fields
+            new_source = {**source_config, "lookups": new_lookups}
+            if new_compared is not None and "comparedFields" in source_config:
+                new_source["comparedFields"] = new_compared
+            connectable.execute(
+                sa.update(entity_config)
+                .where(entity_config.c.id == config_id, entity_config.c.tenant_id == cfg_tenant)
+                .values(source_config=new_source)
+            )
+
+        if has_header_rows:
+            for _remote, _stock, canonical_field in _REORDER_FIELDS:
+                alias = aliases.get(canonical_field)
+                if alias is None:
+                    continue
+                if connectable.execute(
+                    header_rows_where(field_mapping.c.canonical_field == canonical_field)
+                ).first() is not None:
+                    continue
+                sort_order = connectable.execute(
+                    sa.select(sa.func.coalesce(sa.func.max(field_mapping.c.sort_order), -1) + 1)
+                    .where(
+                        field_mapping.c.tenant_id == cfg_tenant,
+                        field_mapping.c.company_id == company_id,
+                        field_mapping.c.entity_type == ENTITY_PRODUCT,
+                        field_mapping.c.scope == SCOPE_HEADER,
+                    )
+                ).scalar()
+                connectable.execute(
+                    sa.insert(field_mapping).values(
+                        id=str(uuid.uuid4()),
+                        tenant_id=cfg_tenant,
+                        company_id=company_id,
+                        entity_type=ENTITY_PRODUCT,
+                        scope=SCOPE_HEADER,
+                        source_path=alias,
+                        canonical_field=canonical_field,
+                        transform="decimal",
+                        formula=None,
+                        is_required=False,
+                        is_enabled=True,
+                        is_source_owned=True,
+                        sort_order=sort_order,
+                    )
+                )
+                task_changed = True
+
+        if task_changed:
+            changed_tasks += 1
+    return changed_tasks
