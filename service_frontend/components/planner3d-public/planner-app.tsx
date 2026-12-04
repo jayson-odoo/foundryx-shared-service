@@ -1,0 +1,281 @@
+'use client';
+
+/**
+ * The public bathroom planner (PLANNER-3D-PUBLIC-S1): no sign-in, three steps,
+ * one thing to do per step - Room size, Door and window, Products. The design
+ * stays in this browser (no Save in slice 1). UI -> hook -> service.
+ */
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import dynamic from 'next/dynamic';
+import { toast } from 'sonner';
+import { DoorOpen, RotateCw, Replace, Trash2, Undo2 } from 'lucide-react';
+import { Button } from '@/components/ui/button';
+import { usePlannerPublic } from '@/hooks/use-planner-public';
+import { canUndo, record, startHistory, undo, type History } from '@/lib/planner3d/history';
+import {
+  addItem,
+  emptyDesign,
+  placeOpening,
+  removeItem,
+  resizeRoom,
+  swapItem,
+  turnItem,
+  type Design,
+  type OpeningKind,
+} from '@/lib/planner3d/room';
+import { loadDesign, saveDesign } from '@/lib/planner3d/storage';
+import type { PlannerProduct, PlannerPublicConfig } from '@/types/planner3d-public';
+import { ProductRail } from './product-rail';
+import { RoomPlan } from './room-plan';
+import { RoomSizeStep } from './room-size-step';
+import { RoomList } from './room-list';
+import { SwapDialog } from './swap-dialog';
+import { PlannerStatus } from './planner-status';
+
+const PlannerScene = dynamic(() => import('./planner-scene'), {
+  ssr: false,
+  loading: () => <div className="h-full w-full animate-pulse bg-muted" />,
+});
+
+export type PlannerStep = 'room' | 'openings' | 'products';
+
+const STEPS: { key: PlannerStep; label: string }[] = [
+  { key: 'room', label: 'Room size' },
+  { key: 'openings', label: 'Door and window' },
+  { key: 'products', label: 'Products' },
+];
+
+export interface PlannerAppProps {
+  company: string;
+}
+
+export function PlannerApp({ company }: PlannerAppProps) {
+  const { load, retry } = usePlannerPublic(company);
+  if (load.status === 'loading') return <PlannerStatus kind="loading" />;
+  if (load.status === 'notFound') return <PlannerStatus kind="notFound" />;
+  if (load.status === 'error') return <PlannerStatus kind="error" onRetry={retry} />;
+  return <PlannerWorkspace company={company} config={load.config} products={load.catalogue.products} categories={load.catalogue.categories} />;
+}
+
+interface WorkspaceProps {
+  company: string;
+  config: PlannerPublicConfig;
+  products: PlannerProduct[];
+  categories: { code: string; name: string }[];
+}
+
+let idCounter = 0;
+function newItemId(): string {
+  idCounter += 1;
+  return `i${Date.now().toString(36)}${idCounter}`;
+}
+
+export function PlannerWorkspace({ company, config, products, categories }: WorkspaceProps) {
+  const [history, setHistory] = useState<History<Design>>(() => startHistory(emptyDesign()));
+  const [step, setStep] = useState<PlannerStep>('room');
+  const [selectedId, setSelectedId] = useState<string | null>(null);
+  const [openingKind, setOpeningKind] = useState<OpeningKind>('door');
+  const [swapOpen, setSwapOpen] = useState(false);
+  const restored = useRef(false);
+  const design = history.present;
+
+  // Restore the browser copy once (client only; the server render has no storage).
+  useEffect(() => {
+    if (restored.current) return;
+    restored.current = true;
+    const saved = loadDesign(company);
+    if (saved) {
+      setHistory(startHistory(saved));
+      if (saved.items.length > 0) setStep('products');
+    }
+  }, [company]);
+
+  useEffect(() => {
+    if (restored.current) saveDesign(company, design);
+  }, [company, design]);
+
+  const byCode = useMemo(() => new Map(products.map((p) => [p.code, p])), [products]);
+
+  const commit = useCallback((next: Design) => setHistory((h) => record(h, next)), []);
+
+  const onUndo = () => {
+    setHistory((h) => undo(h));
+    setSelectedId(null);
+  };
+
+  const onPlace = (product: PlannerProduct) => {
+    const id = newItemId();
+    const result = addItem(design, product, id);
+    if (!result.placedId) {
+      toast.error('No free space for this item');
+      return;
+    }
+    commit(result.design);
+    setSelectedId(id);
+  };
+
+  const selected = design.items.find((i) => i.id === selectedId) ?? null;
+  const selectedProduct = selected ? byCode.get(selected.code) : undefined;
+
+  const onTurn = () => {
+    if (!selected) return;
+    const result = turnItem(design, selected.id);
+    if (!result.ok) toast.error('No room to turn here');
+    else commit(result.design);
+  };
+
+  const onSwap = (product: PlannerProduct) => {
+    setSwapOpen(false);
+    if (!selected) return;
+    const result = swapItem(design, selected.id, product);
+    if (!result.ok) toast.error('No free space for this item');
+    else commit(result.design);
+  };
+
+  const onRemove = () => {
+    if (!selected) return;
+    commit(removeItem(design, selected.id));
+    setSelectedId(null);
+  };
+
+  const stepIndex = STEPS.findIndex((s) => s.key === step);
+
+  return (
+    <div className="flex min-h-dvh min-w-0 flex-col bg-background">
+      <header className="flex items-center gap-3 border-b border-border px-4 py-2">
+        {config.logoUrl ? (
+          // eslint-disable-next-line @next/next/no-img-element -- tenant logo from the public branding route
+          <img src={config.logoUrl} alt={config.displayName} className="h-8 w-auto max-w-[140px] object-contain" />
+        ) : (
+          <span className="min-w-0 truncate text-sm font-semibold" title={config.displayName}>
+            {config.displayName}
+          </span>
+        )}
+        <nav aria-label="Steps" className="ms-auto hidden items-center gap-1 sm:flex">
+          {STEPS.map((s, index) => (
+            <Button
+              key={s.key}
+              variant={s.key === step ? 'secondary' : 'ghost'}
+              size="lg"
+              aria-current={s.key === step ? 'step' : undefined}
+              onClick={() => setStep(s.key)}
+            >
+              <span className="tabular-nums">{index + 1}.</span>
+              {s.label}
+            </Button>
+          ))}
+        </nav>
+        <Button
+          variant="outline"
+          size="lg"
+          className="ms-auto sm:ms-2"
+          onClick={onUndo}
+          disabled={!canUndo(history)}
+        >
+          <Undo2 />
+          Undo
+        </Button>
+      </header>
+      <div className="flex items-center justify-between border-b border-border px-4 py-2 sm:hidden">
+        <span className="text-sm font-medium">
+          {stepIndex + 1} of {STEPS.length}: {STEPS[stepIndex].label}
+        </span>
+        {stepIndex > 0 && (
+          <Button variant="ghost" size="lg" onClick={() => setStep(STEPS[stepIndex - 1].key)}>
+            Back
+          </Button>
+        )}
+      </div>
+
+      {step === 'room' && (
+        <RoomSizeStep
+          design={design}
+          onSize={(w, l) => commit(resizeRoom(design, w, l))}
+          onNext={() => setStep('openings')}
+        />
+      )}
+
+      {step === 'openings' && (
+        <section className="mx-auto flex w-full max-w-3xl flex-1 flex-col gap-4 p-4">
+          <div className="grid grid-cols-2 gap-2" role="group" aria-label="Door or window">
+            {(['door', 'window'] as OpeningKind[]).map((kind) => (
+              <Button
+                key={kind}
+                variant={openingKind === kind ? 'secondary' : 'outline'}
+                size="lg"
+                className="h-12"
+                aria-pressed={openingKind === kind}
+                onClick={() => setOpeningKind(kind)}
+              >
+                {kind === 'door' ? <DoorOpen /> : null}
+                {kind === 'door' ? 'Door' : 'Window'}
+              </Button>
+            ))}
+          </div>
+          <div className="aspect-[4/3] w-full rounded-lg border border-border p-2">
+            <RoomPlan
+              design={design}
+              label={openingKind === 'door' ? 'Room plan: place the door' : 'Room plan: place the window'}
+              onWallTap={(wall, along) => commit(placeOpening(design, openingKind, wall, along))}
+            />
+          </div>
+          <Button variant="primary" size="lg" className="h-12 w-full sm:ms-auto sm:w-48" onClick={() => setStep('products')}>
+            Next
+          </Button>
+        </section>
+      )}
+
+      {step === 'products' && (
+        <section className="flex min-h-0 flex-1 flex-col lg:flex-row">
+          <div className="relative h-[52dvh] min-h-[280px] w-full lg:h-auto lg:min-h-[560px] lg:flex-1">
+            <PlannerScene
+              design={design}
+              products={byCode}
+              selectedId={selectedId}
+              onSelect={setSelectedId}
+              onChange={commit}
+            />
+            {selected && (
+              <div className="absolute inset-x-2 bottom-2 flex flex-wrap items-center justify-center gap-2">
+                <div className="flex items-center gap-1 rounded-lg border border-border bg-background/95 p-1 shadow-sm">
+                  <Button variant="ghost" size="lg" className="h-11" onClick={onTurn}>
+                    <RotateCw />
+                    Turn
+                  </Button>
+                  <Button
+                    variant="ghost"
+                    size="lg"
+                    className="h-11"
+                    onClick={() => setSwapOpen(true)}
+                    disabled={!selectedProduct}
+                  >
+                    <Replace />
+                    Swap
+                  </Button>
+                  <Button variant="ghost" size="lg" className="h-11" onClick={onRemove}>
+                    <Trash2 />
+                    Remove
+                  </Button>
+                </div>
+              </div>
+            )}
+          </div>
+          <aside className="flex min-h-0 w-full flex-col border-t border-border lg:w-[380px] lg:border-s lg:border-t-0">
+            <ProductRail products={products} categories={categories} onPlace={onPlace} />
+            <RoomList design={design} byCode={byCode} selectedId={selectedId} onSelect={setSelectedId} />
+          </aside>
+        </section>
+      )}
+
+      {selected && selectedProduct && (
+        <SwapDialog
+          open={swapOpen}
+          onOpenChange={setSwapOpen}
+          current={selectedProduct}
+          options={products.filter((p) => p.categoryCode === selectedProduct.categoryCode && p.code !== selectedProduct.code)}
+          onPick={onSwap}
+        />
+      )}
+    </div>
+  );
+}

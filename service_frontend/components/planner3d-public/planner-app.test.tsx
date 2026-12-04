@@ -1,0 +1,94 @@
+import { describe, expect, it, vi, beforeEach } from 'vitest';
+import { fireEvent, render, screen, within } from '@testing-library/react';
+import { SAMPLE_CONFIG, SAMPLE_PRODUCTS, mockPlannerPublicService } from '@/services/planner-public-service.mock';
+
+vi.mock('next/dynamic', () => ({
+  default: () =>
+    function SceneStub() {
+      return <div data-testid="planner-scene" />;
+    },
+}));
+vi.mock('sonner', () => ({ toast: { error: vi.fn() } }));
+
+import { PlannerWorkspace } from './planner-app';
+import { RoomPlan, nearestWallAt } from './room-plan';
+import { parseMetres } from './room-size-step';
+import { emptyDesign } from '@/lib/planner3d/room';
+
+async function catalogue() {
+  return mockPlannerPublicService.catalogue('acme');
+}
+
+describe('public planner steps', () => {
+  beforeEach(() => window.localStorage.clear());
+
+  it('walks room size, door and window, then places and undoes a product', async () => {
+    const cat = await catalogue();
+    render(<PlannerWorkspace company="acme" config={SAMPLE_CONFIG} products={cat.products} categories={cat.categories} />);
+
+    fireEvent.click(screen.getByRole('button', { name: /Medium/ }));
+    fireEvent.click(screen.getByRole('button', { name: 'Next' }));
+    expect(screen.getByRole('button', { name: 'Door' })).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Next' }));
+
+    expect(screen.getByTestId('planner-scene')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Add Sample basin cabinet 800' }));
+    const list = screen.getByRole('region', { name: 'In your room' });
+    expect(within(list).getByText('Sample basin cabinet 800')).toBeInTheDocument();
+    expect(within(list).getAllByText('MYR 1,450.00').length).toBeGreaterThan(0);
+
+    fireEvent.click(screen.getByRole('button', { name: 'Undo' }));
+    expect(screen.queryByRole('region', { name: 'In your room' })).not.toBeInTheDocument();
+  });
+
+  it('shows "-" for a product with no price', async () => {
+    const cat = await catalogue();
+    render(<PlannerWorkspace company="acme" config={SAMPLE_CONFIG} products={cat.products} categories={cat.categories} />);
+    fireEvent.click(screen.getByRole('button', { name: '3.Products' }));
+    const tall = screen.getByRole('button', { name: 'Add Sample tall cabinet' });
+    expect(within(tall).getByText('-')).toBeInTheDocument();
+  });
+
+  it('filters the rail by category and by search on name and code', async () => {
+    const cat = await catalogue();
+    render(<PlannerWorkspace company="acme" config={SAMPLE_CONFIG} products={cat.products} categories={cat.categories} />);
+    fireEvent.click(screen.getByRole('button', { name: '3.Products' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Mirrors' }));
+    expect(screen.getAllByRole('button', { name: /^Add / })).toHaveLength(1);
+    fireEvent.click(screen.getByRole('button', { name: 'All' }));
+    fireEvent.change(screen.getByLabelText('Search products'), { target: { value: 'smp-van' } });
+    expect(screen.getAllByRole('button', { name: /^Add / })).toHaveLength(2);
+  });
+
+  it('keeps the design after a remount (browser only)', async () => {
+    const cat = await catalogue();
+    const first = render(<PlannerWorkspace company="acme" config={SAMPLE_CONFIG} products={cat.products} categories={cat.categories} />);
+    fireEvent.click(screen.getByRole('button', { name: '3.Products' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Add Sample floor toilet' }));
+    first.unmount();
+    render(<PlannerWorkspace company="acme" config={SAMPLE_CONFIG} products={cat.products} categories={cat.categories} />);
+    expect(within(screen.getByRole('region', { name: 'In your room' })).getByText('Sample floor toilet')).toBeInTheDocument();
+  });
+
+  it('never offers a product without a model (catalogue is pre-filtered)', () => {
+    expect(SAMPLE_PRODUCTS.every((p) => p.modelUrl)).toBe(true);
+  });
+});
+
+describe('room plan helpers', () => {
+  it('picks the nearest wall for a tap', () => {
+    const d = emptyDesign();
+    expect(nearestWallAt(d, 1200, 50)).toEqual({ wall: 'north', alongMm: 1200 });
+    expect(nearestWallAt(d, 2380, 900).wall).toBe('east');
+  });
+
+  it('parses typed metres and leaves an empty field empty', () => {
+    expect(parseMetres('2,4')).toBe(2400);
+    expect(Number.isNaN(parseMetres(''))).toBe(true);
+  });
+
+  it('renders the plan', () => {
+    render(<RoomPlan design={emptyDesign()} label="Room plan" />);
+    expect(screen.getByRole('img', { name: 'Room plan' })).toBeInTheDocument();
+  });
+});

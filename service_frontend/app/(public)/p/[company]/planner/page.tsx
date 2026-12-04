@@ -1,0 +1,13 @@
+import type { Metadata } from 'next';
+import { PlannerApp } from '@/components/planner3d-public/planner-app';
+
+export const metadata: Metadata = { title: 'Bathroom planner', robots: { index: false, follow: false } };
+
+/**
+ * Public bathroom planner (PLANNER-3D-PUBLIC-S1, contract 7.1): no sign-in.
+ * The company code is only ever in the URL; the page names the company by its display name.
+ */
+export default async function PublicPlannerPage({ params }: { params: Promise<{ company: string }> }) {
+  const { company } = await params;
+  return <PlannerApp company={company} />;
+}
