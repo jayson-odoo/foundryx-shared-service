@@ -405,3 +405,54 @@ def test_ac19_marketing_can_be_sent_and_defaults_false(client, planner):
 def test_design_routes_on_an_unknown_company_are_404(client, planner):
     assert client.post("/public/planner3d/nope/designs", json=_payload()).status_code == 404
     assert client.get("/public/planner3d/nope/designs/dsn_x").status_code == 404
+
+
+# ── review round 1 (reviewer + security review) ─────────────────────────────
+
+def test_r1_oversized_body_is_413_and_never_parsed(client, planner):
+    big = b'{"scene": "' + b"x" * (700 * 1024) + b'"}'
+    res = client.post(f"{BASE}/designs", content=big, headers={"Content-Type": "application/json"})
+    assert res.status_code == 413 and err_code(res) == "body_too_large"
+    assert _designs(planner) == []
+
+
+def test_r1_unknown_company_is_404_before_the_body_is_read(client, planner):
+    res = client.post("/public/planner3d/nope/designs", content=b"{nope", headers={"Content-Type": "application/json"})
+    assert res.status_code == 404
+
+
+def test_r1_throttled_ip_is_refused_before_the_body(client, planner, monkeypatch):
+    monkeypatch.setattr(settings, "throttle_planner3d_save_max_requests", 1)
+    _save(client)
+    res = client.post(f"{BASE}/designs", content=b"{nope", headers={"Content-Type": "application/json"})
+    assert res.status_code == 429
+
+
+def test_r1_honeypot_answer_matches_a_real_answer_shape(client, planner):
+    real = _save(client).json()
+    fake = _save(client, _hp_company="bot").json()
+    assert fake["shareUrl"].split("?")[0] == real["shareUrl"].split("?")[0]
+    assert fake["shareUrl"].endswith("&ref=K7QX2")
+
+
+def test_r1_honeypot_with_a_bad_body_is_refused_like_any_bad_body(client, planner):
+    res = _save(client, _hp_company="bot", consent={"contact": False})
+    assert res.status_code == 422
+
+
+def test_r1_scene_items_must_be_products_of_the_lines(client, planner):
+    res = _save(client, scene={"items": [{"id": "x", "code": "NOT-IN-LINES"}]})
+    assert res.status_code == 422
+    assert res.json()["error"]["details"]["fields"] == ["scene"]
+
+
+def test_r1_design_404_reads_like_an_unknown_page(client, planner):
+    unknown_company = client.get("/public/planner3d/nope/designs/dsn_x").json()
+    unknown_design = client.get(f"{BASE}/designs/dsn_x").json()
+    assert unknown_company == unknown_design
+
+
+def test_r1_consent_sentence_stored_equals_config(client, planner):
+    shown = client.get(f"{BASE}/config").json()["consentText"]
+    _save(client)
+    assert _designs(planner)[0].consent_json["text"] == shown
