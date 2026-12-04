@@ -97,12 +97,16 @@ function candidatesFor(design: Design, products: SuggestProduct[], categories: S
   return [...floor, ...mounted];
 }
 
-/** Above the narrowest floor item on a wall that is at least as wide; else null. */
+/**
+ * Above the narrowest floor item on a wall that is at least as wide (items of that same width tie); else null.
+ * A wider item is never tried instead: a mirror goes above the basin cabinet or on its own wall spot, never
+ * above a shower tray because a window blocks the basin spot.
+ */
 function aboveFloorItem(design: Design, item: PlacedItem): PlacedItem | null {
-  const hosts = design.items
-    .filter((host) => host.wall !== null && host.mountMm === 0 && host.alongMm + EPS >= item.alongMm)
-    .sort((a, b) => a.alongMm - b.alongMm);
-  for (const host of hosts) {
+  const hosts = design.items.filter((host) => host.wall !== null && host.mountMm === 0 && host.alongMm + EPS >= item.alongMm);
+  if (hosts.length === 0) return null;
+  const narrowest = Math.min(...hosts.map((host) => host.alongMm));
+  for (const host of hosts.filter((candidate) => candidate.alongMm <= narrowest + EPS)) {
     const wall = host.wall as Wall;
     const candidate = againstWall(design.room, item, wall, alongOf(wall, host));
     if (fits(design, candidate)) return candidate;

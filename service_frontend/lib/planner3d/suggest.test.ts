@@ -149,6 +149,22 @@ describe('suggestLayout', () => {
     expectValid(result.design);
   });
 
+  it('never moves the mirror on to a wider floor item when the narrowest one is blocked (crew-pass 6x6 case)', () => {
+    let design = placeOpening(room(6000, 6000), 'door', 'south', 3000);
+    design = placeOpening(design, 'window', 'north', 3000);
+    const result = suggestLayout(design, PRODUCTS, SAMPLE_CATEGORIES, counter());
+    const items = added(result.design, result.addedIds);
+    const mirror = items.find((item) => item.categoryCode === 'mirrors');
+    const basin = items.find((item) => item.categoryCode === 'basins');
+    expect(mirror && basin).toBeTruthy();
+    if (!mirror || !basin || !basin.wall || !mirror.wall) return;
+    const hosts = items.filter((item) => item.mountMm === 0 && item.code !== basin.code && item.wall === mirror.wall);
+    // Above the basin cabinet, or on its own: never above another floor item.
+    const aboveOther = hosts.some((host) => along(mirror.wall as Wall, host) === along(mirror.wall as Wall, mirror));
+    expect(aboveOther).toBe(false);
+    expectValid(result.design);
+  });
+
   it('puts a mounted item on a free wall spot when no floor item is wide enough', () => {
     const products = [product('NARROW', 'stools', [300, 300, 450]), product('MIR', 'mirrors', [600, 140, 700], 1150)];
     const categories: SuggestCategory[] = [{ code: 'stools', name: 'Stools' }, { code: 'mirrors', name: 'Mirrors' }];
