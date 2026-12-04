@@ -1,25 +1,34 @@
 # Test report: public bathroom planner, slice 3 - Save, lead with consent, share link (PLANNER-3D-PUB-S3)
 
-Head: `8f0e25ea`.
+Head: `162c7ffe`.
 
-- Backend: `python -m pytest -q -n auto tests/ -k "planner3d or throttle"` -> 358 passed;
-  `tests/test_planner3d_designs.py` -> 49 passed.
-- Frontend: `npx vitest run components/planner3d-public lib/planner3d services/planner-public-service.test.ts`
-  -> 96 passed; eslint and `tsc --noEmit` clean on the touched files.
-- Browser pass: production build of this head (`rm -rf .next && npm run build`, `next start -p 3001`)
-  against the backend of this head on :8001 (local Postgres 16, own throwaway database, module
-  migrations to `0008_planner3d_designs`, development sample catalogue, company code `Demo-Bath`
-  with display name "Demo Bathrooms"). Real clicks driven by the preinstalled Playwright Chromium
-  (the `agent-browser` CLI is not installed in this container), at 1280 x 800 and 375 x 812, from
-  the room step to the share link. Test person: "Test Visitor", a made-up local mobile number.
-  Screenshots stayed in the session scratchpad; none is committed.
+- Backend: `python -m pytest -q -n auto tests/ -k "planner3d or throttle"` -> 361 passed;
+  `tests/test_planner3d_designs.py` -> 52 passed.
+- Frontend: `npx vitest run components/planner3d-public lib/planner3d services/planner-public-service.test.ts hooks`
+  -> 460 passed; eslint and `tsc --noEmit` clean on the touched files.
+- Browser pass: a production build of this head (`rm -rf .next && npm run build`, `next start -p 3001`),
+  run against this head's backend on :8001. Setup:
+  - local Postgres 16, in its own throwaway database;
+  - module migrations at `0008_planner3d_designs`;
+  - the development sample catalogue;
+  - company code `Demo-Bath`, display name "Demo Bathrooms".
+
+  The run used real clicks with the `agent-browser` CLI (a local install, driving the preinstalled
+  Chromium), at 1280 x 800 and 375 x 812. It went from the room step to the share link, then opened
+  that link in a second browser. Test people: "Test Visitor" and "Other Visitor", with made-up
+  local mobile numbers. The recordings stay in the session scratchpad and are not committed:
+  they show the test details and sample prices.
+
+  Between the two widths, the per-IP save limit (10 an hour) was reset in that throwaway database.
+  One run reached the limit and showed "Too many saves. Try again later." in the dialog, which
+  confirms S3-AC-18 in a real browser.
 
 | AC | Result | Evidence |
 |---|---|---|
-| S3-AC-01 | PASS | browser, both widths: empty room = "Suggest a layout" filled, no "Save design"; after one product = "Save design" is the only filled button on the page (computed background of every visible button); vitest "Suggest a layout is the main button while empty; Save design once a product is in the room" |
+| S3-AC-01 | PASS | agent-browser, both widths: with an empty room there is no "Save design"; after one product, "Save design" is the only filled button on the page (computed background of every visible button). Vitest "Suggest a layout is the main button while empty; Save design once a product is in the room" |
 | S3-AC-02 | PASS | browser: dialog "Save your design", Name, Mobile, Email, one tick reading "I agree to Demo Bathrooms contacting me about this design.", unticked at open; Save with nothing filled shows "Enter your name", "Enter your mobile number", "Tick to agree" next to the fields; vitest "the dialog has Name, Mobile, Email ..." and "nothing is sent without the tick ..." |
 | S3-AC-03 | PASS | browser: after Save the same dialog shows "Your design link" (read-only, Copy link icon button) and the priced list "Sample floor toilet, 1, MYR 890.00, Total MYR 890.00"; dialog inside the viewport and no sideways page scroll at both widths |
-| S3-AC-04 | PASS | browser: a second Save from the same tab keeps the same design id, revision 2 in the database; the address bar moves to the saved link; neither localStorage nor sessionStorage holds the name or mobile; vitest "saves, then shows the design link ...; saving again sends the token", "after Save the address bar holds the design link" |
+| S3-AC-04 | PASS | agent-browser, both widths: after a Save the dialog opens with Name, Mobile and Email empty. The same person typing again keeps the same design id. Another person on the same tab gets a new design id. The address bar moves to the saved link. Browser storage never holds the name or mobile; the tab keeps only the design id. Vitest "review round 2" (4 tests) and "after a Save the next visitor never sees the earlier details" |
 | S3-AC-05 | PASS (vitest only) | "names products that left the catalogue and keeps the design"; a product cannot be taken out of the development sample catalogue at run time, so this refusal was not clicked in the browser |
 | S3-AC-06 | PASS | browser, both widths: the share link opened in a fresh browser shows the saved room with its product and "Save design"; an unknown design id shows "This page is not available"; vitest "a shared design opens on Products with its priced list ..." |
 | S3-AC-07 | PASS | browser, both widths: Save from the second browser gives a new design id; vitest same test; "a share link never overwrites this browser's own design until the customer saves" |
@@ -36,7 +45,9 @@ Head: `8f0e25ea`.
 | S3-AC-19 | PASS | `test_ac19_*` (2); live: `/config` `consentText` and the stored consent text are the sentence shown in the browser |
 | S3-AC-20 | PASS | migration 0007 -> 0008 on Postgres 16 with 2000 settings rows: upgrade 0.015 s, downgrade 0.016 s, re-upgrade 0.019 s; every row got `public_daily_saves = 200` (crew-note on the PR) |
 
-## Review round 1 (all fixed at `e2c8d78a` and `8f0e25ea`, each with a test first)
+## Review rounds (each finding fixed with a test first)
+
+Round 1 (`e2c8d78a`, `8f0e25ea`):
 
 - The body is read only after the company check and the save throttle, and is capped at 640 KB.
 - The honeypot answer has the same shape as a real save.
@@ -47,6 +58,20 @@ Head: `8f0e25ea`.
 - The edit key is kept for this tab only (sessionStorage).
 - After a save, the address bar shows the saved link.
 - A refused room or product list gets a plain reason.
+
+Round 2 (`0c747569`):
+
+- Save again sends the edit token only when the same person saves again on the same page. Another visitor, or a Save after a reload, makes a new design.
+- The honeypot meets every refusal a person would meet (daily budget, products) before the made-up answer.
+- The catalogue is checked before the design row is locked.
+- The customer's own link, reopened in the tab, keeps the edits.
+
+Round 3 (`162c7ffe`):
+
+- The person's details are cleared once a Save succeeds, so the next visitor of a shared tablet never sees them.
+- The tab keeps the design id only, never the edit token.
+
+Limit: the row lock (`with_for_update`) is not visible to the SQLite suite.
 
 ## Accepted or deferred (stated in the PR)
 
@@ -70,4 +95,8 @@ Head: `8f0e25ea`.
 11. No em or en dashes.
 12. Layering: no database access in the router, no fetch in a component.
 13. The migration is additive and timed; the module does not alter core tables.
-14. Checked at 375 and 1280 px.
+14. Checked at 375 and 1280 px with agent-browser.
+
+## Review result
+
+Round 3 re-review of `0c747569..162c7ffe`: clean, no findings at major or above.
