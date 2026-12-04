@@ -11,7 +11,7 @@ vi.mock('next/dynamic', () => ({
 vi.mock('@/lib/toast', () => ({ toast: { error: vi.fn(), success: vi.fn() } }));
 
 import { toast } from '@/lib/toast';
-import { PlannerWorkspace, REFUSAL_TOAST } from './planner-app';
+import { PlannerWorkspace, REFUSAL_TOAST, REFUSAL_TOASTER } from './planner-app';
 import { RoomPlan, nearestWallAt } from './room-plan';
 import { parseMetres } from './room-size-step';
 import { emptyDesign } from '@/lib/planner3d/room';
@@ -81,7 +81,7 @@ describe('public planner steps', () => {
     expect(within(screen.getByRole('region', { name: 'In your room' })).getByText('Sample floor toilet')).toBeInTheDocument();
   });
 
-  it('a refused move shows a toast that closes on its own and replaces the last one (Undo stays tappable at 375)', async () => {
+  it('a refused move goes to the planner toaster: bottom, lifted clear of the item bar, closes on its own (crew-pass 6b)', async () => {
     const cat = await catalogue();
     vi.mocked(toast.error).mockClear();
     render(<PlannerWorkspace company="acme" config={SAMPLE_CONFIG} products={cat.products} categories={cat.categories} />);
@@ -90,9 +90,12 @@ describe('public planner steps', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Next' }));
     for (let i = 0; i < 12; i += 1) fireEvent.click(screen.getByRole('button', { name: 'Add Sample bathtub' }));
     expect(toast.error).toHaveBeenCalledWith('No free space for this item', REFUSAL_TOAST);
+    expect(REFUSAL_TOAST.toasterId).toBe(REFUSAL_TOASTER.id);
     expect(REFUSAL_TOAST.duration).toBeLessThanOrEqual(5000);
-    expect(REFUSAL_TOAST.id).toBeTruthy();
-    expect(REFUSAL_TOAST.position).toMatch(/^bottom/);
+    expect(REFUSAL_TOASTER.position).toBe('bottom-center');
+    // The Turn / Swap / Remove bar is 8 px off the bottom of the 3D view and about 54 px tall.
+    expect(REFUSAL_TOASTER.offset.bottom).toBeGreaterThanOrEqual(72);
+    expect(REFUSAL_TOASTER.mobileOffset.bottom).toBeGreaterThanOrEqual(72);
   });
 
   it('never offers a product without a model (catalogue is pre-filtered)', () => {

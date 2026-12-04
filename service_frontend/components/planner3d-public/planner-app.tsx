@@ -8,6 +8,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import dynamic from 'next/dynamic';
 import { toast } from '@/lib/toast';
+import { Toaster } from '@/components/ui/sonner';
 import { AppWindow, DoorOpen, RotateCw, Replace, Trash2, Undo2 } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { ClampedText } from '@/components/platform/clamped-text';
@@ -54,10 +55,17 @@ export interface PlannerAppProps {
 }
 
 /**
- * A refused move. Unlike a real error it closes on its own, replaces the previous one and shows at the bottom:
- * a sticky error toast would sit over the header Undo at phone width and stack on laptop.
+ * A refused move. Unlike a real error it closes on its own and replaces the previous one. It goes to the
+ * planner's own toaster at the bottom (Undo is at the top), lifted 72 px so it clears the Turn / Swap /
+ * Remove bar that sits at the bottom of the 3D view on a laptop; the house toaster is left as it is.
  */
-export const REFUSAL_TOAST = { id: 'planner-refusal', duration: 4000, position: 'bottom-center' } as const;
+export const REFUSAL_TOASTER = {
+  id: 'planner-refusal',
+  position: 'bottom-center',
+  offset: { bottom: 72 },
+  mobileOffset: { bottom: 72 },
+} as const;
+export const REFUSAL_TOAST = { id: 'planner-refusal', toasterId: REFUSAL_TOASTER.id, duration: 4000 } as const;
 function refuse(message: string) {
   toast.error(message, REFUSAL_TOAST);
 }
@@ -292,6 +300,7 @@ export function PlannerWorkspace({ company, config, products, categories }: Work
         </section>
       )}
 
+      <Toaster {...REFUSAL_TOASTER} />
       {selected && selectedProduct && (
         <SwapDialog
           open={swapOpen}
