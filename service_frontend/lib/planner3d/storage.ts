@@ -137,8 +137,8 @@ export function saveDesign(company: string, design: Design): void {
 }
 
 /**
- * The edit key of the design this tab saved (PLANNER-3D-PUB-S3): Save again updates that
- * design. Kept in sessionStorage (this tab only, gone when it closes), so the next visitor
+ * The edit key of the design this tab saved (PLANNER-3D-PUB-S3): reopening that design's own
+ * link keeps the customer's edits in this browser. Kept in sessionStorage (this tab only, gone when it closes), so the next visitor
  * of a shared showroom tablet does not save over an earlier visitor's design. Only the
  * design id and its edit token are kept; the person's details are NEVER written here.
  */

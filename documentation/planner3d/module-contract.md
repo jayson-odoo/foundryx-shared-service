@@ -834,7 +834,8 @@ under another company answers the same `404`.
   for a public render.
 - `designId` is the only thing the share link needs, so it carries at least 128 bits of randomness.
 - `editToken` is a random secret (at least 128 bits) returned once at the first Save and kept by the
-  page in the browser. It is sent as the header `X-Planner3d-Edit-Token`, stored only as a hash, and
+  page in memory. The page sends it only when the same person saves again on the same page; another
+  person, or a Save after a reload, makes a new design (a showroom tablet is shared). It is sent as the header `X-Planner3d-Edit-Token`, stored only as a hash, and
   stays valid as long as the design exists.
   The share link carries no token: it opens the design read-only, and saving from it makes a new design.
 - Save requires the contact consent to be ticked; without it the answer is `422`.

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { checkPerson, designLines, roomLines } from './save';
+import { checkPerson, designLines, roomLines, samePerson } from './save';
 import { emptyDesign, type Design } from './room';
 import { SAMPLE_PRODUCTS } from '@/services/planner-public-service.mock';
 
@@ -56,5 +56,13 @@ describe('save form check', () => {
     expect(checkPerson({ ...ok, mobile: 'call me' }, true)).toEqual(['mobile']);
     expect(checkPerson({ ...ok, mobile: '12345' }, true)).toEqual(['mobile']);
     expect(checkPerson({ ...ok, mobile: '012-000 0000' }, true)).toEqual([]);
+  });
+});
+
+describe('samePerson', () => {
+  it('ignores spaces and case, not a different mobile', () => {
+    const a = { name: 'Test  Person', mobile: '+60 12-000 0000', email: 'A@example.com' };
+    expect(samePerson(a, { name: 'test person', mobile: '+60120000000', email: 'a@example.com' })).toBe(true);
+    expect(samePerson(a, { ...a, mobile: '+60 12-000 0001' })).toBe(false);
   });
 });

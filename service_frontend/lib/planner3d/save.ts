@@ -3,7 +3,7 @@
  * product codes and quantities only (never a price, contract 5.5); the priced list on
  * screen is built from the live catalogue.
  */
-import type { PlannerProduct, PlannerSaveLine } from '@/types/planner3d-public';
+import type { PlannerPerson, PlannerProduct, PlannerSaveLine } from '@/types/planner3d-public';
 import type { Design } from './room';
 
 export interface RoomLine {
@@ -67,4 +67,11 @@ export function checkPerson(person: { name: string; mobile: string; email: strin
   if (email && !EMAIL.test(email)) bad.push('email');
   if (!consent) bad.push('consent');
   return bad;
+}
+
+/** The same person as typed before: names and mobiles compared without spaces or case. */
+export function samePerson(a: PlannerPerson, b: PlannerPerson): boolean {
+  const norm = (v: string) => v.replace(/\s+/g, '').toLowerCase();
+  const digits = (v: string) => v.replace(/[^\d+]/g, '');
+  return norm(a.name) === norm(b.name) && digits(a.mobile) === digits(b.mobile) && norm(a.email) === norm(b.email);
 }

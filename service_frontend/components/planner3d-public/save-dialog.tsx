@@ -80,13 +80,9 @@ export function SaveDialog({ open, onOpenChange, consentText, lines, nameOf, onS
         setPhase({ kind: 'form' });
         return;
       }
-      // Room, products or layout refused: say which, no retry (the same design would fail again).
-      const message = result.fields.includes('lines')
-        ? 'Add a product to your room.'
-        : result.fields.includes('room')
-          ? 'Check the room size.'
-          : 'Your design could not be saved.';
-      setPhase({ kind: 'failed', message, retry: message === 'Your design could not be saved.' });
+      // Room, products or layout refused: no retry, the same design would fail again.
+      const message = result.fields.includes('room') ? 'Check the room size.' : 'Your design could not be saved.';
+      setPhase({ kind: 'failed', message, retry: false });
       return;
     }
     if (result.kind === 'unavailable') {

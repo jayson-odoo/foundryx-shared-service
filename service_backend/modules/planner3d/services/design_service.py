@@ -304,10 +304,12 @@ def _write(db: Session, planner: PublicPlanner, row: P3Design, clean: _Clean) ->
 
 def create(db: Session, planner: PublicPlanner, body: Any) -> Saved:
     clean = _clean(body)
-    if is_honeypot(body):
-        return _fake(planner, clean)
+    # A bot meets every refusal a person would (budget, products) before the made-up answer,
+    # so the answer never tells it apart from a real save.
     _check_daily_budget(db, planner.tenant_id)
     _check_catalogue(db, planner, clean.lines)
+    if is_honeypot(body):
+        return _fake(planner, clean)
     token = secrets.token_urlsafe(24)
     row = P3Design(
         id=DESIGN_PREFIX + secrets.token_urlsafe(16),
@@ -342,13 +344,14 @@ def _find(db: Session, planner: PublicPlanner, design_id: str, *, lock: bool = F
 
 
 def update(db: Session, planner: PublicPlanner, design_id: str, token: Optional[str], body: Any) -> Saved:
-    row = _find(db, planner, design_id, lock=True)
-    if row is None or not token or not hmac.compare_digest(row.edit_token_hash, _token_hash(token)):
-        raise P3Error(404, "not_found", NOT_FOUND_MESSAGE)
     if is_honeypot(body):
         raise P3Error(404, "not_found", NOT_FOUND_MESSAGE)
     clean = _clean(body)
+    # The CRM catalogue call can take seconds: run it before the row is locked.
     _check_catalogue(db, planner, clean.lines)
+    row = _find(db, planner, design_id, lock=True)
+    if row is None or not token or not hmac.compare_digest(row.edit_token_hash, _token_hash(token)):
+        raise P3Error(404, "not_found", NOT_FOUND_MESSAGE)
     row.revision = (row.revision or 1) + 1
     try:
         ids = _write(db, planner, row, clean)

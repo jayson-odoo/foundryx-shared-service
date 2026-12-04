@@ -1,17 +1,11 @@
 'use client';
 
 import { useCallback, useEffect, useRef } from 'react';
-import { loadEditKey, storeEditKey } from '@/lib/planner3d/storage';
+import { samePerson } from '@/lib/planner3d/save';
+import { storeEditKey } from '@/lib/planner3d/storage';
 import { plannerPublicService, type PlannerPublicService } from '@/services/planner-public-service';
-import type { PlannerEditKey, PlannerSaveInput, PlannerSaveResult } from '@/types/planner3d-public';
+import type { PlannerEditKey, PlannerPerson, PlannerSaveInput, PlannerSaveResult } from '@/types/planner3d-public';
 
-/**
- * Save for the public planner (PLANNER-3D-PUB-S3). The first Save makes a design; later
- * Saves from this browser update it with the edit token kept here. A design opened
- * through someone else's share link has no token in this browser, so its first Save
- * makes a new design (contract 7.3). After a Save the address bar is moved to the saved
- * design's link (no reload), so a reload keeps saving the same design.
- */
 function followLink(shareUrl: string): void {
   try {
     const url = new URL(shareUrl, window.location.href);
@@ -21,20 +15,30 @@ function followLink(shareUrl: string): void {
   }
 }
 
+/**
+ * Save for the public planner (PLANNER-3D-PUB-S3). The first Save makes a design. Saving
+ * again updates it only when the SAME person saves again on this page (the person is held
+ * in memory only, never in the browser's storage): a showroom tablet is shared, so another
+ * visitor, or anyone after a reload, makes a new design and never overwrites an earlier
+ * visitor's lead. A design opened through a share link saves as a new design (contract 7.3).
+ * After a Save the address bar is moved to the saved design's link (no reload).
+ */
 export function usePlannerSave(
   company: string,
-  sharedId: string | null,
   service: PlannerPublicService = plannerPublicService,
 ): { save: (input: PlannerSaveInput) => Promise<PlannerSaveResult> } {
+  // The design saved on this page and who saved it; memory only.
   const key = useRef<PlannerEditKey | null>(null);
+  const savedBy = useRef<PlannerPerson | null>(null);
 
   useEffect(() => {
-    const stored = loadEditKey(company);
-    key.current = stored && (sharedId === null || stored.designId === sharedId) ? stored : null;
-  }, [company, sharedId]);
+    key.current = null;
+    savedBy.current = null;
+  }, [company]);
 
   const save = useCallback(
     async (input: PlannerSaveInput) => {
+      if (savedBy.current && !samePerson(savedBy.current, input.person)) key.current = null;
       let result = await service.saveDesign(company, input, key.current);
       if (!result.ok && result.kind === 'gone' && key.current) {
         // The kept design is gone (or its token no longer matches): save as a new design.
@@ -43,6 +47,7 @@ export function usePlannerSave(
       }
       if (result.ok) {
         key.current = { designId: result.saved.designId, editToken: result.saved.editToken };
+        savedBy.current = { ...input.person };
         storeEditKey(company, key.current);
         followLink(result.saved.shareUrl);
       }

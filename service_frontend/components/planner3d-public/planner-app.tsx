@@ -31,7 +31,7 @@ import {
   type Design,
   type OpeningKind,
 } from '@/lib/planner3d/room';
-import { loadDesign, saveDesign } from '@/lib/planner3d/storage';
+import { loadDesign, loadEditKey, saveDesign } from '@/lib/planner3d/storage';
 import { suggestLayout } from '@/lib/planner3d/suggest';
 import type { PlannerPerson, PlannerProduct, PlannerPublicConfig } from '@/types/planner3d-public';
 import { ProductRail } from './product-rail';
@@ -128,9 +128,11 @@ export function PlannerWorkspace({
   const [step, setStep] = useState<PlannerStep>(shared ? 'products' : 'room');
   const [saveOpen, setSaveOpen] = useState(false);
   // While a share link shows someone's saved design, this browser's own copy is left as it
-  // is; once the customer saves, the design is theirs and is kept in the browser again.
-  const [viewingShared, setViewingShared] = useState(Boolean(shared));
-  const { save } = usePlannerSave(company, shared?.designId ?? null, service);
+  // is; once the customer saves (or the link is the one this tab saved), it is theirs again.
+  const [viewingShared, setViewingShared] = useState(
+    () => Boolean(shared) && loadEditKey(company)?.designId !== shared?.designId,
+  );
+  const { save } = usePlannerSave(company, service);
   // The link's own ref wins; a shared design keeps the ref it was saved with (contract 5.5).
   const ref = [plannerRef, shared?.ref].find((r): r is string => typeof r === 'string' && REF.test(r)) ?? null;
   const [selectedId, setSelectedId] = useState<string | null>(null);

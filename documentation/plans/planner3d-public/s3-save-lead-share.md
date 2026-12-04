@@ -13,7 +13,7 @@ UAC: `s3-save-lead-share-acceptance-criteria.md`. Builds on slices 1 (#387) and 
 | D5 | `design.saved` goes through the existing `events_service` delivery (dispatch, retries, encryption) | no second sender |
 | D6 | Save throttle = new scope `planner3d_save` (10 / IP / hour); daily budget = designs saved today per tenant vs `p3_settings.public_daily_saves` (200) | contract 7.3 |
 | D7 | Captures (PNG views) optional until the render slice; S3 sends JSON | render after Save is a later slice; contract v1.0 notes it |
-| D8 | Edit token + last person details kept in localStorage per company; share link opens read-only copy that saves as new | contract 7.3 |
+| D8 | Edit token held by the page; Save again updates only for the same person on the same page (review rounds 1 and 2: a shared showroom tablet must never let one visitor overwrite another's lead). Person details never in browser storage; share link opens a read-only copy that saves as new | contract 7.3 |
 | D9 | Prices never stored; the priced list is the existing RoomList, priced live from the catalogue | SS keeps no price (D7 ruling) |
 
 ## Files
