@@ -356,15 +356,22 @@ export interface ChangeResult {
   ok: boolean;
 }
 
-/** A quarter turn in place; refused (nothing changes) when the turned item would not fit. */
+/**
+ * Whether Turn means anything for this item. An item against a wall already
+ * faces the room (its wall sets its rotation), so only an item standing free
+ * on the floor can turn.
+ */
+export function canTurn(item: PlacedItem): boolean {
+  return item.wall === null && item.mountMm === 0;
+}
+
+/** A quarter turn in place for a free-standing item; refused (nothing changes) when it would not fit. */
 export function turnItem(design: Design, id: string): ChangeResult {
   const item = design.items.find((candidate) => candidate.id === id);
-  if (!item) return { design, ok: false };
-  const rotation = ((item.rotation + 90) % 360) as Rotation;
-  const turned = landingFor(design.room, { ...item, rotation, wall: item.mountMm > 0 ? item.wall : null }, item);
-  const next = item.mountMm > 0 ? item : turned;
-  if (item.mountMm > 0 || !fits(design, next)) return { design, ok: false };
-  return { design: replaceItem(design, next), ok: true };
+  if (!item || !canTurn(item)) return { design, ok: false };
+  const turned: PlacedItem = { ...item, rotation: ((item.rotation + 90) % 360) as Rotation };
+  if (!fits(design, turned)) return { design, ok: false };
+  return { design: replaceItem(design, turned), ok: true };
 }
 
 /** Another product in the same place; else the nearest free spot; refused when none. */
@@ -393,11 +400,25 @@ export function removeItem(design: Design, id: string): Design {
   return { ...design, items: design.items.filter((item) => item.id !== id) };
 }
 
-/** Put the door or the window on a wall (one of each; placing again moves it). */
-export function placeOpening(design: Design, kind: OpeningKind, wall: Wall, centreMm: number): Design {
+function openingAt(room: RoomSize, kind: OpeningKind, wall: Wall, centreMm: number): Opening {
   const widthMm = kind === 'door' ? DOOR_WIDTH_MM : WINDOW_WIDTH_MM;
-  const length = wallLength(design.room, wall);
-  const opening: Opening = { kind, wall, widthMm, centreMm: clamp(centreMm, widthMm / 2, length - widthMm / 2) };
+  const length = wallLength(room, wall);
+  return { kind, wall, widthMm, centreMm: clamp(centreMm, widthMm / 2, length - widthMm / 2) };
+}
+
+/** False when the door or window there would cover an item already in the room. */
+export function openingFits(design: Design, kind: OpeningKind, wall: Wall, centreMm: number): boolean {
+  const zone = openingZone(design.room, openingAt(design.room, kind, wall, centreMm));
+  return design.items.every((item) => !overlaps(boxOf(item), zone));
+}
+
+/**
+ * Put the door or the window on a wall (one of each; placing again moves it).
+ * Refused (nothing changes) when it would cover an item: furniture is never moved silently.
+ */
+export function placeOpening(design: Design, kind: OpeningKind, wall: Wall, centreMm: number): Design {
+  if (!openingFits(design, kind, wall, centreMm)) return design;
+  const opening = openingAt(design.room, kind, wall, centreMm);
   return { ...design, openings: [...design.openings.filter((o) => o.kind !== kind), opening] };
 }
 

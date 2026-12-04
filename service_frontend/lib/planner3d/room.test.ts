@@ -4,7 +4,10 @@ import {
   ROOM_HEIGHT_MM,
   addItem,
   boxOf,
+  canTurn,
   emptyDesign,
+  fits,
+  openingFits,
   findFreeSpot,
   isPlaceable,
   itemFromProduct,
@@ -140,6 +143,30 @@ describe('placing', () => {
     expect(Math.abs(moved.x - vanity.x) + Math.abs(moved.z - vanity.z)).toBeLessThan(400);
   });
 
+  it('keeps the whole door swing clear, not only the wall line', () => {
+    const d = placeOpening(room(2000, 2000), 'door', 'north', 1000);
+    const small: PlacedItem = { ...itemFromProduct(WC, 's'), wall: null, rotation: 0, x: 1000, z: 600 };
+    expect(fits(d, small)).toBe(false);
+    expect(fits(d, { ...small, z: 1500 })).toBe(true);
+  });
+
+  it('never lets an item stand outside the room', () => {
+    const d = room(2000, 2000);
+    const item: PlacedItem = { ...itemFromProduct(WC, 's'), wall: null, rotation: 0, x: 1000, z: 1000 };
+    expect(fits(d, item)).toBe(true);
+    expect(fits(d, { ...item, x: 1900 })).toBe(false);
+    expect(fits(d, { ...item, z: -10 })).toBe(false);
+  });
+
+  it('refuses a door that would cover an item, and changes nothing', () => {
+    let d = room(2000, 2000);
+    d = addItem(d, VANITY, 'v').design;
+    const item = d.items[0];
+    const along = item.wall === 'north' || item.wall === 'south' ? item.x : item.z;
+    expect(openingFits(d, 'door', item.wall!, along)).toBe(false);
+    expect(placeOpening(d, 'door', item.wall!, along)).toBe(d);
+  });
+
   it('returns null placement when the room is full', () => {
     let d = room(1000, 1000);
     let last: string | null = 'x';
@@ -213,13 +240,41 @@ describe('moving', () => {
 });
 
 describe('turn, swap, remove', () => {
-  it('turns a quarter turn when it fits', () => {
+  it('turns a free-standing item a quarter turn in place, and it stays free', () => {
     let d = room(3000, 3000);
     d = addItem(d, VANITY, 'a').design;
     d = moveItem(d, 'a', { x: 1500, z: 1500 });
+    expect(d.items[0].wall).toBeNull();
     const r = turnItem(d, 'a');
     expect(r.ok).toBe(true);
-    expect(r.design.items[0].rotation).toBe(90);
+    expect(r.design.items[0].rotation).toBe((d.items[0].rotation + 90) % 360);
+    expect(r.design.items[0].wall).toBeNull();
+    expect(r.design.items[0].x).toBe(1500);
+  });
+
+  it('offers no turn for an item against a wall (its wall sets the facing)', () => {
+    let d = room(3000, 3000);
+    d = addItem(d, VANITY, 'a').design;
+    expect(d.items[0].wall).not.toBeNull();
+    expect(canTurn(d.items[0])).toBe(false);
+    const r = turnItem(d, 'a');
+    expect(r.ok).toBe(false);
+    expect(r.design).toBe(d);
+    // A square item would still fit after a turn; it is refused all the same.
+    let sq = room(3000, 3000);
+    sq = addItem(sq, { ...VANITY, code: 'SQ', lengthMm: 900, widthMm: 900, heightMm: 60 }, 'q').design;
+    expect(sq.items[0].wall).not.toBeNull();
+    expect(turnItem(sq, 'q').ok).toBe(false);
+  });
+
+  it('refuses a turn that would hit another item', () => {
+    // 'a' is 800 along x and 460 deep in z (rotation 0); a quarter turn makes it 800 in z.
+    const a: PlacedItem = { ...itemFromProduct(VANITY, 'a'), wall: null, rotation: 0, x: 1500, z: 1500 };
+    const blocker: PlacedItem = { ...itemFromProduct(VANITY, 'b'), wall: null, rotation: 0, x: 1500, z: 2110 };
+    const d: Design = { ...room(3000, 3000), items: [a, blocker] };
+    expect(fits(d, a)).toBe(true);
+    expect(fits(d, blocker)).toBe(true);
+    expect(turnItem(d, 'a').ok).toBe(false);
   });
 
   it('swaps a product keeping the place when it fits', () => {

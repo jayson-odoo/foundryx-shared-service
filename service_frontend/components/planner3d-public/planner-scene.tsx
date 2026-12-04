@@ -76,8 +76,14 @@ function loadModel(url: string): Promise<THREE.Group> {
   return pending;
 }
 
+/**
+ * Free what this scene owns. Meshes cloned from a cached model share their
+ * geometry, materials and textures with the cache and every other copy, so
+ * they are marked `shared` and left alone (the cache keeps them for reuse).
+ */
 function disposeObject(root: THREE.Object3D): void {
   root.traverse((node) => {
+    if (node.userData.shared) return;
     const mesh = node as THREE.Mesh;
     if (mesh.geometry) mesh.geometry.dispose();
     const material = mesh.material as THREE.Material | THREE.Material[] | undefined;
@@ -244,6 +250,7 @@ function buildItem(item: PlacedItem, product: PlannerProduct | undefined): { gro
         holder.position.set(-centre.x, -bounds.min.y, -centre.z);
         fitted.traverse((node) => {
           const mesh = node as THREE.Mesh;
+          node.userData.shared = true;
           if (mesh.isMesh) {
             mesh.castShadow = true;
             mesh.receiveShadow = true;
@@ -503,6 +510,8 @@ export default function PlannerScene({ design, products, selectedId, onSelect, o
       environment.dispose();
       pmrem.dispose();
       renderer.dispose();
+      // Hand the GL context back now: going back and forth between steps must not pile them up.
+      renderer.forceContextLoss();
       renderer.domElement.remove();
       stateRef.current = null;
     };

@@ -4,7 +4,9 @@ No sign-in. Every request: per-IP throttle (own bucket ``planner3d_public``), th
 company code resolves to ONE tenant (``company_service.resolve_public``). Unknown code,
 inactive company, switch off (the default), module off or tenant suspended all answer
 the SAME 404 ``not_found`` (no enumeration). Responses carry display data only: no ids,
-no tenant slug, no internal fields. HTTP only; the work is in the services.
+no tenant id or slug as a field (the logo link is the tenant's public
+branding asset URL, which names its host slug, as the public branding route always has),
+no internal fields. HTTP only; the work is in the services.
 """
 from __future__ import annotations
 

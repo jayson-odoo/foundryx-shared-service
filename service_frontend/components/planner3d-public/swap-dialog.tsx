@@ -1,5 +1,6 @@
 'use client';
 
+import { ClampedText } from '@/components/platform/clamped-text';
 import { Dialog, DialogBody, DialogContent, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import { Button } from '@/components/ui/button';
 import { priceText } from '@/lib/planner3d/money';
@@ -31,9 +32,7 @@ export function SwapDialog({ open, onOpenChange, current, options, onPick }: Swa
               className="h-auto justify-between gap-3 py-3 text-start"
               onClick={() => onPick(p)}
             >
-              <span className="min-w-0 truncate" title={p.name}>
-                {p.name}
-              </span>
+              <ClampedText text={p.name} lines={1} className="min-w-0" />
               <span className="shrink-0 tabular-nums text-muted-foreground">{priceText(p.listPrice, p.currency)}</span>
             </Button>
           ))}

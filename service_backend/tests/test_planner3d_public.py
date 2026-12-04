@@ -102,6 +102,7 @@ def prod_env(monkeypatch):
 @pytest.fixture
 def dev_env(monkeypatch):
     monkeypatch.setattr(settings, "environment", "development")
+    monkeypatch.setattr(settings, "planner3d_sample_catalogue", True)
 
 
 # ── AC-01 / AC-02 uniform 404 ───────────────────────────────────────────────
@@ -401,3 +402,82 @@ def test_provider_test_names_the_failure(crm):
         {"baseUrl": "https://crm.example.com", "companyCode": CODE}, {"apiKey": "k"})
     assert result.ok is False
     assert PlannerCatalogueProvider().test({"baseUrl": "http://crm.example.com", "companyCode": CODE}, {"apiKey": "k"}).ok is False
+
+
+# ── security review follow-ups ──────────────────────────────────────────────
+
+def test_ac19_development_without_the_opt_in_is_503(client, p3, monkeypatch):
+    monkeypatch.setattr(settings, "environment", "development")
+    monkeypatch.setattr(settings, "planner3d_sample_catalogue", False)
+    _company(p3)
+    assert client.get(f"{BASE}/catalogue/products").status_code == 503
+
+
+def test_ac19_opt_in_outside_development_is_503(client, p3, monkeypatch, prod_env):
+    monkeypatch.setattr(settings, "planner3d_sample_catalogue", True)
+    _company(p3)
+    assert client.get(f"{BASE}/catalogue/products").status_code == 503
+
+
+def test_ac08_non_finite_numbers_drop_the_row_not_the_list(client, p3, monkeypatch, prod_env):
+    body = (
+        '{"data": [' + json.dumps(_row(1)) + ', '
+        + json.dumps(_row(2)).replace('"length_mm": 600', '"length_mm": Infinity') + ', '
+        + json.dumps(_row(3)).replace('"width_mm": 450', '"width_mm": NaN') + ', '
+        + json.dumps(_row(4)).replace('"height_mm": 850', '"height_mm": 1e999')
+        + '], "total": 4}'
+    )
+    monkeypatch.setattr(catalogue_service, "TRANSPORT", httpx.MockTransport(
+        lambda r: httpx.Response(200, content=body.encode(), headers={"content-type": "application/json"})))
+    monkeypatch.setattr(catalogue_service, "assert_deliverable", lambda url, subject="": None)
+    _company(p3)
+    _connection(p3)
+    res = client.get(f"{BASE}/catalogue/products")
+    assert res.status_code == 200, res.text
+    assert [p["code"] for p in res.json()["data"]] == ["P1"]
+
+
+def test_ac18_a_trickling_crm_is_cut_at_the_total_budget(client, p3, monkeypatch, prod_env):
+    import time as _time
+
+    monkeypatch.setattr(catalogue_service, "TIMEOUT_SECONDS", 0.5)
+
+    class Trickle(httpx.SyncByteStream):
+        def __iter__(self):
+            yield b'{"data": ['
+            for _ in range(50):
+                _time.sleep(0.05)
+                yield b" "
+            yield b"]}"
+
+    monkeypatch.setattr(catalogue_service, "TRANSPORT", httpx.MockTransport(lambda r: httpx.Response(200, stream=Trickle())))
+    monkeypatch.setattr(catalogue_service, "assert_deliverable", lambda url, subject="": None)
+    _company(p3)
+    _connection(p3)
+    started = _time.monotonic()
+    res = client.get(f"{BASE}/catalogue/products")
+    assert res.status_code == 503
+    assert _time.monotonic() - started < 2.0
+
+
+def test_ac18_busy_tenant_answers_503_at_once(client, p3, crm, prod_env, monkeypatch):
+    monkeypatch.setattr(catalogue_service, "MAX_CONCURRENT_PER_TENANT", 0)
+    monkeypatch.setattr(catalogue_service, "_slots", {})
+    _company(p3)
+    _connection(p3)
+    crm["pages"] = lambda offset: [_row(1)]
+    assert client.get(f"{BASE}/catalogue/products").status_code == 503
+    assert crm["calls"] == []
+
+
+def test_ac08_enum_and_range_fields_are_checked(client, p3, crm, prod_env):
+    _company(p3)
+    _connection(p3)
+    crm["pages"] = lambda offset: [
+        _row(1, front_side="diagonal", facing_deg=45, mounting_height_mm=99999, currency="MYR", list_price="abc"),
+        _row(2, front_side="width", facing_deg=270, mounting_height_mm=1150),
+    ] if offset == 0 else []
+    rows = client.get(f"{BASE}/catalogue/products").json()["data"]
+    assert (rows[0]["front_side"], rows[0]["facing_deg"], rows[0]["mounting_height_mm"]) == (None, None, None)
+    assert rows[0]["list_price"] is None and rows[0]["currency"] is None
+    assert (rows[1]["front_side"], rows[1]["facing_deg"], rows[1]["mounting_height_mm"]) == ("width", 270, 1150)

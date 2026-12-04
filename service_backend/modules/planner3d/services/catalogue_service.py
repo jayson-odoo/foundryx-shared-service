@@ -12,7 +12,7 @@ no model filter yet, so SS reads up to ``MAX_PAGES`` pages of ``PAGE_SIZE`` and 
 placeable rows. Every row is rebuilt from a field whitelist: nothing else C1 might add
 reaches the public page.
 
-Development only (``settings.environment == "development"``) with no connection: a small
+Sandbox only (``PLANNER3D_SAMPLE_CATALOGUE=true`` AND ``ENVIRONMENT=development``) with no connection: a small
 sample catalogue with neutral sample models (``/planner3d-samples/*.glb`` on the frontend)
 answers, so the sandbox page works. Never in any other environment.
 """
@@ -20,7 +20,11 @@ from __future__ import annotations
 
 import json
 import logging
-from typing import Any, Dict, List, Optional
+import math
+import threading
+import time
+from contextlib import contextmanager
+from typing import Any, Dict, Iterator, List, Optional
 
 import httpx
 from sqlalchemy.orm import Session
@@ -36,7 +40,12 @@ PROVIDER_KEY = "planner_catalogue"
 CONNECTION_TYPE = "catalogue"
 PRODUCTS_PATH = "/api/v1/external/planner/products"
 CATEGORIES_PATH = "/api/v1/external/planner/categories"
+# ONE wall-clock budget for everything a public request asks of the CRM (all pages
+# together), not a per-read timeout: a CRM that trickles bytes is cut off at the budget.
 TIMEOUT_SECONDS = 8.0
+# At most this many CRM reads at once per tenant (per backend process); one more answers
+# 503 at once, so a slow CRM cannot hold the shared worker threads.
+MAX_CONCURRENT_PER_TENANT = 4
 PAGE_SIZE = 200
 MAX_PAGES = 3
 MAX_RESPONSE_BYTES = 8 * 1024 * 1024
@@ -47,6 +56,27 @@ TRANSPORT: Optional[httpx.BaseTransport] = None
 
 class CatalogueUnavailable(Exception):
     """No connection, or the CRM did not answer usefully. The router answers 503."""
+
+
+_slots_lock = threading.Lock()
+_slots: Dict[str, threading.BoundedSemaphore] = {}
+
+
+@contextmanager
+def _tenant_slot(tenant_id: str) -> Iterator[None]:
+    with _slots_lock:
+        slot = _slots.setdefault(tenant_id, threading.BoundedSemaphore(MAX_CONCURRENT_PER_TENANT))
+    if not slot.acquire(blocking=False):
+        raise CatalogueUnavailable("busy")
+    try:
+        yield
+    finally:
+        slot.release()
+
+
+def _no_constants(name: str) -> Any:
+    """``NaN`` / ``Infinity`` in the CRM's JSON read as ``null``: that row is dropped, not the list."""
+    return None
 
 
 # ── source ──────────────────────────────────────────────────────────────────
@@ -63,6 +93,7 @@ class _CrmSource(_Source):
     def __init__(self, base_url: str, api_key: str) -> None:
         self.base_url = base_url.rstrip("/")
         self.api_key = api_key
+        self.deadline = time.monotonic() + TIMEOUT_SECONDS
 
     def _get(self, path: str, params: Dict[str, Any]) -> Dict[str, Any]:
         url = f"{self.base_url}{path}"
@@ -70,10 +101,22 @@ class _CrmSource(_Source):
             assert_deliverable(url, subject="Catalogue base URL")
         except UrlGuardError:
             raise CatalogueUnavailable("blocked target") from None
-        transport = TRANSPORT if TRANSPORT is not None else GuardedTransport(subject="Catalogue base URL")
+        remaining = self.deadline - time.monotonic()
+        if remaining <= 0:
+            raise CatalogueUnavailable("over budget")
+        guarded = None
+        if TRANSPORT is None:
+            guarded = GuardedTransport(subject="Catalogue base URL", budget=remaining)
+        transport = TRANSPORT if TRANSPORT is not None else guarded
+        # The budget is total: when it runs out, every socket is shut, so a read that
+        # trickles one byte at a time fails at once instead of resetting a read timeout.
+        stopper = threading.Timer(remaining, guarded.abort_connections) if guarded is not None else None
         release_read_transactions()
         try:
-            with httpx.Client(transport=transport, timeout=TIMEOUT_SECONDS, follow_redirects=False) as client:
+            if stopper is not None:
+                stopper.daemon = True
+                stopper.start()
+            with httpx.Client(transport=transport, timeout=remaining, follow_redirects=False) as client:
                 with client.stream(
                     "GET", url, params=params, headers={"X-API-Key": self.api_key, "Accept": "application/json"}
                 ) as resp:
@@ -85,11 +128,16 @@ class _CrmSource(_Source):
                         size += len(chunk)
                         if size > MAX_RESPONSE_BYTES:
                             raise CatalogueUnavailable("response too large")
+                        if time.monotonic() > self.deadline:
+                            raise CatalogueUnavailable("over budget")
                         chunks.append(chunk)
-        except (httpx.HTTPError, UrlGuardError):
+        except (httpx.HTTPError, UrlGuardError, OSError):
             raise CatalogueUnavailable("transport") from None
+        finally:
+            if stopper is not None:
+                stopper.cancel()
         try:
-            body = json.loads(b"".join(chunks))
+            body = json.loads(b"".join(chunks), parse_constant=_no_constants)
         except ValueError:
             raise CatalogueUnavailable("not json") from None
         if not isinstance(body, dict) or not isinstance(body.get("data"), list):
@@ -178,13 +226,12 @@ def _source(db: Session, tenant_id: str) -> _Source:
         api_key = str((creds or {}).get("apiKey") or "").strip()
         if not base_url or not api_key:
             raise CatalogueUnavailable("incomplete connection")
-        # The key travels in a header: https only, except a local CRM in development.
-        if not base_url.lower().startswith("https://") and not (
-            settings.environment == "development" and base_url.lower().startswith("http://")
-        ):
+        # The key travels in a header: https only (the URL guard refuses anything else too).
+        if not base_url.lower().startswith("https://"):
             raise CatalogueUnavailable("not https")
         return _CrmSource(base_url, api_key)
-    if settings.environment == "development":
+    # Sandbox only: an explicit opt-in AND a development environment, never the default alone.
+    if settings.planner3d_sample_catalogue and settings.environment == "development":
         return _SampleSource()
     raise CatalogueUnavailable("no connection")
 
@@ -199,7 +246,7 @@ def _text(value: Any, limit: int) -> Optional[str]:
 
 
 def _mm(value: Any) -> Optional[int]:
-    if isinstance(value, bool) or not isinstance(value, (int, float)):
+    if isinstance(value, bool) or not isinstance(value, (int, float)) or not math.isfinite(value):
         return None
     number = int(round(value))
     return number if 0 < number <= 20000 else None
@@ -261,7 +308,9 @@ def public_product(row: Any, *, allow_relative: bool = False) -> Optional[Dict[s
 
 
 def products(db: Session, tenant_id: str, company: str) -> Dict[str, Any]:
-    rows = placeable_rows(_source(db, tenant_id), company)
+    source = _source(db, tenant_id)
+    with _tenant_slot(tenant_id):
+        rows = placeable_rows(source, company)
     return {"data": rows, "total": len(rows), "limit": len(rows), "offset": 0}
 
 
@@ -289,7 +338,9 @@ def placeable_rows(source: _Source, company: str) -> List[Dict[str, Any]]:
 
 
 def categories(db: Session, tenant_id: str, company: str) -> Dict[str, Any]:
-    body = _source(db, tenant_id).categories(company)
+    source = _source(db, tenant_id)
+    with _tenant_slot(tenant_id):
+        body = source.categories(company)
     out: List[Dict[str, Any]] = []
     for raw in body.get("data") or []:
         if not isinstance(raw, dict):

@@ -158,6 +158,9 @@ class Settings(BaseSettings):
     throttle_planner3d_gateway_key_window_minutes: int = 5
     # Public bathroom planner page (PLANNER-3D-PUBLIC-S1): every request counts per IP.
     # One visit is about 3 calls; 120 per 5 minutes leaves room for retries and reloads.
+    # Public planner (PLANNER-3D-PUBLIC-S1): serve the neutral sample catalogue when a tenant
+    # has no catalogue connection. Honoured only with ENVIRONMENT=development.
+    planner3d_sample_catalogue: bool = False
     throttle_planner3d_public_max_requests: int = 120
     throttle_planner3d_public_window_minutes: int = 5
     throttle_dashboards_gateway_max_fails: int = 20

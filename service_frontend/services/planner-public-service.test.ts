@@ -1,5 +1,18 @@
-import { describe, expect, it } from 'vitest';
-import { placeableCategories, toPlannerProduct, type CatalogueProductRow } from './planner-public-service.real';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { ApiError } from '@/lib/api-client';
+
+const publicFetch = vi.fn();
+vi.mock('@/lib/api-client', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@/lib/api-client')>()),
+  publicFetch: (...a: unknown[]) => publicFetch(...a),
+}));
+
+import {
+  placeableCategories,
+  realPlannerPublicService,
+  toPlannerProduct,
+  type CatalogueProductRow,
+} from './planner-public-service.real';
 
 const ROW: CatalogueProductRow = {
   code: 'WC-1',
@@ -40,5 +53,25 @@ describe('planner catalogue mapping', () => {
       [product],
     );
     expect(cats.map((c) => c.code)).toEqual(['wc']);
+  });
+});
+
+describe('planner config call', () => {
+  afterEach(() => publicFetch.mockReset());
+
+  it('maps the uniform 404 to "not available" (null), and rethrows anything else', async () => {
+    publicFetch.mockRejectedValueOnce(new ApiError('This page is not available.', 404));
+    await expect(realPlannerPublicService.config('acme')).resolves.toBeNull();
+    publicFetch.mockRejectedValueOnce(new ApiError('Too many requests.', 429));
+    await expect(realPlannerPublicService.config('acme')).rejects.toBeInstanceOf(ApiError);
+  });
+
+  it('never calls the backend for a code the backend would refuse', async () => {
+    await expect(realPlannerPublicService.config('..')).resolves.toBeNull();
+    await expect(realPlannerPublicService.config('a/b')).resolves.toBeNull();
+    expect(publicFetch).not.toHaveBeenCalled();
+    publicFetch.mockResolvedValueOnce({ displayName: 'X', logoUrl: null, primaryColor: null, rendersEnabled: false });
+    await realPlannerPublicService.config('Acme-Bath');
+    expect(publicFetch).toHaveBeenCalledWith('/public/planner3d/Acme-Bath/config');
   });
 });

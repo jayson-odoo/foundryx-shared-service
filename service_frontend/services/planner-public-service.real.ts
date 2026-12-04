@@ -79,8 +79,12 @@ function base(company: string): string {
   return `/public/planner3d/${encodeURIComponent(company)}`;
 }
 
+/** The same shape the backend accepts; anything else (`..`, `/`, spaces) is not a page. */
+const COMPANY_CODE = /^[A-Za-z0-9_-]{1,32}$/;
+
 export const realPlannerPublicService: PlannerPublicService = {
   async config(company) {
+    if (!COMPANY_CODE.test(company.trim())) return null;
     try {
       return await publicFetch<PlannerPublicConfig>(`${base(company)}/config`);
     } catch (error) {

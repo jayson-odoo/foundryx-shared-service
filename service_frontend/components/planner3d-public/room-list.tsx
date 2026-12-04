@@ -1,5 +1,6 @@
 'use client';
 
+import { ClampedText } from '@/components/platform/clamped-text';
 import { useMemo } from 'react';
 import { Button } from '@/components/ui/button';
 import { priceText, totalText } from '@/lib/planner3d/money';
@@ -70,9 +71,7 @@ export function RoomList({ design, byCode, selectedId, onSelect }: RoomListProps
               )}
               onClick={() => onSelect(line.firstId)}
             >
-              <span className="min-w-0 flex-1 truncate" title={line.name}>
-                {line.name}
-              </span>
+              <ClampedText text={line.name} lines={1} className="min-w-0 flex-1" />
               <span className="w-8 shrink-0 text-end tabular-nums">{line.quantity}</span>
               <span className="w-28 shrink-0 text-end tabular-nums">
                 {priceText(line.amount === null ? null : (Number(line.amount) * line.quantity).toFixed(2), line.currency)}

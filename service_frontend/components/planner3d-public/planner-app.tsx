@@ -10,11 +10,15 @@ import dynamic from 'next/dynamic';
 import { toast } from '@/lib/toast';
 import { DoorOpen, RotateCw, Replace, Trash2, Undo2 } from 'lucide-react';
 import { Button } from '@/components/ui/button';
+import { ClampedText } from '@/components/platform/clamped-text';
+import { primaryBrandStyle } from '@/lib/board-brand';
 import { usePlannerPublic } from '@/hooks/use-planner-public';
 import { canUndo, record, startHistory, undo, type History } from '@/lib/planner3d/history';
 import {
   addItem,
+  canTurn,
   emptyDesign,
+  openingFits,
   placeOpening,
   removeItem,
   resizeRoom,
@@ -145,14 +149,12 @@ export function PlannerWorkspace({ company, config, products, categories }: Work
   const stepIndex = STEPS.findIndex((s) => s.key === step);
 
   return (
-    <div className="flex min-h-dvh min-w-0 flex-col bg-background">
+    <div className="flex min-h-dvh min-w-0 flex-col bg-background" style={primaryBrandStyle(config.primaryColor)}>
       <header className="flex items-center gap-3 border-b border-border px-4 py-2">
         {config.logoUrl ? (
           <img src={config.logoUrl} alt={config.displayName} className="h-8 w-auto max-w-[140px] object-contain" />
         ) : (
-          <span className="min-w-0 truncate text-sm font-semibold" title={config.displayName}>
-            {config.displayName}
-          </span>
+          <ClampedText text={config.displayName} lines={1} className="min-w-0 text-sm font-semibold" />
         )}
         <nav aria-label="Steps" className="ms-auto hidden items-center gap-1 sm:flex">
           {STEPS.map((s, index) => (
@@ -219,7 +221,13 @@ export function PlannerWorkspace({ company, config, products, categories }: Work
             <RoomPlan
               design={design}
               label={openingKind === 'door' ? 'Room plan: place the door' : 'Room plan: place the window'}
-              onWallTap={(wall, along) => commit(placeOpening(design, openingKind, wall, along))}
+              onWallTap={(wall, along) => {
+                if (!openingFits(design, openingKind, wall, along)) {
+                  toast.error('An item is in the way');
+                  return;
+                }
+                commit(placeOpening(design, openingKind, wall, along));
+              }}
             />
           </div>
           <Button variant="primary" size="lg" className="h-12 w-full sm:ms-auto sm:w-48" onClick={() => setStep('products')}>
@@ -241,7 +249,7 @@ export function PlannerWorkspace({ company, config, products, categories }: Work
             {selected && (
               <div className="absolute inset-x-2 bottom-2 flex flex-wrap items-center justify-center gap-2">
                 <div className="flex items-center gap-1 rounded-lg border border-border bg-background/95 p-1 shadow-sm">
-                  <Button variant="ghost" size="lg" className="h-11" onClick={onTurn}>
+                  <Button variant="ghost" size="lg" className="h-11" onClick={onTurn} disabled={!canTurn(selected)}>
                     <RotateCw />
                     Turn
                   </Button>
