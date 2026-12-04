@@ -228,6 +228,7 @@ class SettingsOut(BaseModel):
     monthlyCapUsd: float
     spentThisMonthUsd: float
     connections: List[ConnectionOption] = []
+    publicPlannerEnabled: bool = False
 
 
 class SettingsUpdate(BaseModel):
@@ -235,6 +236,8 @@ class SettingsUpdate(BaseModel):
     anthropicConnectionId: Optional[str] = Field(default=None, max_length=64)
     jobCapUsd: float
     monthlyCapUsd: float
+    # PLANNER-3D-PUBLIC-S1: absent = keep the stored value
+    publicPlannerEnabled: Optional[bool] = None
 
 
 class ScheduledTask(ApiModel):

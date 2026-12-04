@@ -30,9 +30,14 @@ def register_capabilities() -> None:
 
 
 def register_engine_entities() -> None:
+    from app.integrations import register_provider
+
+    from .catalogue_provider import PlannerCatalogueProvider
     from .deferred_actions import register_planner3d_deferred_actions
 
     register_planner3d_deferred_actions()
+    # The public planner's catalogue connection (PLANNER-3D-PUBLIC-S1).
+    register_provider(PlannerCatalogueProvider())
 
 
 def create_schema_and_tables(engine: Engine) -> None:
