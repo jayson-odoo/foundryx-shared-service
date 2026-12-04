@@ -9,6 +9,7 @@ import { Button } from '@/components/ui/button';
 import { Card, CardContent } from '@/components/ui/card';
 import { Input } from '@/components/ui/input';
 import { Skeleton } from '@/components/ui/skeleton';
+import { Switch } from '@/components/ui/switch';
 import { FormRow } from '@/components/platform/resource-form';
 import { SearchSelect } from '@/components/platform/search-select';
 import { planner3dErrorMessage, usePlanner3dSettings } from '@/hooks/use-planner3d';
@@ -39,6 +40,7 @@ interface Draft {
   anthropicConnectionId: string | null;
   jobCap: string;
   monthlyCap: string;
+  publicPlanner: boolean;
 }
 
 function draftOf(s: Planner3dSettings): Draft {
@@ -47,6 +49,7 @@ function draftOf(s: Planner3dSettings): Draft {
     anthropicConnectionId: s.anthropicConnectionId,
     jobCap: s.jobCapUsd.toFixed(2),
     monthlyCap: s.monthlyCapUsd.toFixed(2),
+    publicPlanner: s.publicPlannerEnabled,
   };
 }
 
@@ -106,6 +109,7 @@ export function Planner3dSettingsForm() {
         anthropicConnectionId: draft.anthropicConnectionId,
         jobCapUsd: Number(draft.jobCap),
         monthlyCapUsd: Number(draft.monthlyCap),
+        publicPlannerEnabled: draft.publicPlanner,
       });
       toast.success('Settings saved.');
     } catch (err) {
@@ -181,6 +185,14 @@ export function Planner3dSettingsForm() {
             />
             {errors.monthlyCap && <p className="text-xs text-destructive">{errors.monthlyCap}</p>}
           </div>
+        </FormRow>
+        <FormRow label="Public bathroom planner">
+          <Switch
+            id="p3-public-planner"
+            aria-label="Public bathroom planner"
+            checked={draft.publicPlanner}
+            onCheckedChange={(checked) => setDraft({ ...draft, publicPlanner: checked === true })}
+          />
         </FormRow>
         <FormRow label="Spent this month">{formatUsd(settings.spentThisMonthUsd)}</FormRow>
         <div className="py-3.5">

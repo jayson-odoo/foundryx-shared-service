@@ -28,6 +28,7 @@ const BASE: Planner3dSettings = {
   monthlyCapUsd: 50,
   spentThisMonthUsd: 1.2,
   connections: [{ id: 'c1', name: 'Eval key' }],
+  publicPlannerEnabled: false,
 };
 
 beforeEach(() => {
@@ -81,7 +82,19 @@ describe('Planner3dSettingsForm', () => {
         anthropicConnectionId: 'c1',
         jobCapUsd: 2,
         monthlyCapUsd: 80,
+        publicPlannerEnabled: false,
       }),
+    );
+  });
+
+  it('shows the public planner switch OFF and saves it turned on', async () => {
+    render(<Planner3dSettingsForm />);
+    const toggle = await screen.findByRole('switch', { name: 'Public bathroom planner' });
+    expect(toggle.getAttribute('aria-checked')).toBe('false');
+    fireEvent.click(toggle);
+    fireEvent.click(screen.getByRole('button', { name: 'Save settings' }));
+    await waitFor(() =>
+      expect(updateSettings).toHaveBeenCalledWith(expect.objectContaining({ publicPlannerEnabled: true })),
     );
   });
 

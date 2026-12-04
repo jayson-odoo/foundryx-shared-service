@@ -8,7 +8,7 @@ vi.mock('next/dynamic', () => ({
       return <div data-testid="planner-scene" />;
     },
 }));
-vi.mock('sonner', () => ({ toast: { error: vi.fn() } }));
+vi.mock('@/lib/toast', () => ({ toast: { error: vi.fn(), success: vi.fn() } }));
 
 import { PlannerWorkspace } from './planner-app';
 import { RoomPlan, nearestWallAt } from './room-plan';

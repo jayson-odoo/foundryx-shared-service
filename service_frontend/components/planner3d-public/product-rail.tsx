@@ -77,7 +77,6 @@ export function ProductRail({ products, categories, onPlace }: ProductRailProps)
                 aria-label={`Add ${p.name}`}
               >
                 {p.thumbnailUrl ? (
-                  // eslint-disable-next-line @next/next/no-img-element -- signed catalogue thumbnail, expires in an hour
                   <img src={p.thumbnailUrl} alt="" className="aspect-square w-full rounded-md bg-muted object-contain" loading="lazy" />
                 ) : null}
                 <ClampedText text={p.name} lines={2} className="text-sm font-medium" />

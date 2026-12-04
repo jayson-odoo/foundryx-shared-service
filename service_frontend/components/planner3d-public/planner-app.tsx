@@ -7,7 +7,7 @@
  */
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import dynamic from 'next/dynamic';
-import { toast } from 'sonner';
+import { toast } from '@/lib/toast';
 import { DoorOpen, RotateCw, Replace, Trash2, Undo2 } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { usePlannerPublic } from '@/hooks/use-planner-public';
@@ -144,7 +144,6 @@ export function PlannerWorkspace({ company, config, products, categories }: Work
     <div className="flex min-h-dvh min-w-0 flex-col bg-background">
       <header className="flex items-center gap-3 border-b border-border px-4 py-2">
         {config.logoUrl ? (
-          // eslint-disable-next-line @next/next/no-img-element -- tenant logo from the public branding route
           <img src={config.logoUrl} alt={config.displayName} className="h-8 w-auto max-w-[140px] object-contain" />
         ) : (
           <span className="min-w-0 truncate text-sm font-semibold" title={config.displayName}>
