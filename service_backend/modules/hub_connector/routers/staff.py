@@ -13,7 +13,7 @@ from app.models.user import User
 
 from .. import schemas
 from ..models import HcHub, HcHubCustomer
-from ..services import delivery_service, history_service, hub_service, jobs_service, key_service, sync_service
+from ..services import delivery_service, events_service, history_service, hub_service, jobs_service, key_service, sync_service
 from ..services.hub_service import HubError
 
 router = APIRouter()
@@ -39,6 +39,8 @@ def _hub_item(hub: HcHub, count: int = 0) -> schemas.HubItem:
         callbackUrl=hub.callback_url,
         exposePrice=bool(hub.expose_price),
         active=bool(hub.active),
+        sendEvents=bool(hub.send_events),
+        sendWins=bool(hub.send_wins),
         customerCount=count,
         lastSuccessAt=hub.last_success_at,
         createdAt=hub.created_at,
@@ -318,6 +320,7 @@ def list_deliveries(
                 event=d.event,
                 customerCode=d.customer_code,
                 customerName=d.customer_name,
+                eventCode=d.subject_code,
                 itemCount=d.item_count or 0,
                 status=d.status,
                 attempt=d.attempt,
@@ -339,6 +342,41 @@ def redeliver(delivery_id: str, user: User = Depends(_MANAGE), db: Session = Dep
     except HubError as exc:
         raise _http(exc)
     return schemas.QueuedOut(queued=1 if new_id else 0)
+
+
+# ── Events E2: winners passed to the CRM ────────────────────────────────────
+@router.get("/hubs/{hub_id}/wins", response_model=schemas.EventWinPage)
+def list_wins(
+    hub_id: str,
+    status: Optional[List[str]] = Query(default=None),
+    sendStatus: Optional[List[str]] = Query(default=None),
+    search: Optional[str] = Query(default=None, max_length=200),
+    sort: Optional[str] = Query(default=None, max_length=32),
+    order: str = Query(default="desc", pattern="^(asc|desc)$"),
+    page: int = Query(default=0, ge=0),
+    pageSize: int = Query(default=25, ge=1, le=200),
+    user: User = Depends(_VIEW),
+    db: Session = Depends(get_db),
+) -> schemas.EventWinPage:
+    try:
+        rows, total = events_service.list_wins(
+            db, user.tenant_id, hub_id, statuses=status or (), send_statuses=sendStatus or (),
+            search=search, sort=sort, order=order, page=page, page_size=pageSize,
+        )
+    except HubError as exc:
+        raise _http(exc)
+    return schemas.EventWinPage(data=[schemas.EventWinItem.model_validate(w) for w in rows], total=total)
+
+
+@router.post("/hubs/{hub_id}/wins/send", response_model=schemas.EventWinSendOut)
+def send_wins_now(
+    hub_id: str, body: schemas.EventWinIds, user: User = Depends(_MANAGE), db: Session = Depends(get_db)
+) -> schemas.EventWinSendOut:
+    try:
+        result = events_service.send_now(db, user.tenant_id, hub_id, body.ids)
+    except HubError as exc:
+        raise _http(exc)
+    return schemas.EventWinSendOut(**result)
 
 
 # ── picker options ──────────────────────────────────────────────────────────

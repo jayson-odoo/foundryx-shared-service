@@ -3520,7 +3520,7 @@ export const mockAutocountService: AutocountService & MockOnlyPreviewMethods = {
     // A lookup endpoint nobody has Tested yet through the main preview -
     // return a plausible column set so the editor's remote-column pickers
     // are never permanently empty for the mock's own preset endpoints.
-    if (path === '/itemuombypage') return ['ItemCode', 'UOM', 'Rate', 'Price'];
+    if (path === '/itemuombypage') return ['ItemCode', 'UOM', 'Rate', 'Price', 'ReOLevel', 'ReOQty'];
     if (path === '/itembypage') return ['ItemCode', 'Description', 'Desc2', 'BaseUOM', 'ItemGroup', 'ItemType', 'ItemClass', 'ItemBrand'];
     return [];
   },
@@ -4535,6 +4535,9 @@ const MAPPING_RESET_PRESETS: Record<string, MappingResetPreset> = {
         required: false,
         enabled: true,
       },
+      // Item reorder level / qty - the unit lookup's `ReOLevel` / `ReOQty` aliases.
+      { sourcePath: 'BaseUOMReorderLevel', canonicalField: 'reorder_level', transform: 'decimal', formula: null, required: false, enabled: true },
+      { sourcePath: 'BaseUOMReorderQty', canonicalField: 'reorder_qty', transform: 'decimal', formula: null, required: false, enabled: true },
     ],
   },
   customer: {

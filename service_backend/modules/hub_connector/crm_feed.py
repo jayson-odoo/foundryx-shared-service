@@ -202,6 +202,11 @@ class HubSourceProvider:
              "placeholder": "https://crm.example.com"},
             {"key": "company", "label": "Company code", "type": "text", "required": True},
             {"key": "apiKey", "label": "Connector key", "type": "password", "required": True, "secret": True},
+            # Events E2: the CRM install's one signing secret - checks the
+            # event signals and standing reads the CRM sends here. Optional:
+            # without it the stock feed works as before and events are refused.
+            {"key": "signingSecret", "label": "Signing secret", "type": "password", "required": False,
+             "secret": True},
         ]
 
     def test(self, config: Dict[str, Any], credentials: Dict[str, Any], target: Optional[str] = None) -> TestResult:
@@ -211,3 +216,88 @@ class HubSourceProvider:
         except FeedError as exc:
             return TestResult(ok=False, message=exc.message)
         return TestResult(ok=True, message=f"Connected. The CRM lists {count} locations for this company.")
+
+
+# ── Events E2 (connector v1): R1 read one event, R2 send winners ────────────
+EVENT_PATH = FEED_PATH + "/events/{company}/{code}"
+WINS_PATH = FEED_PATH + "/events/{company}/{code}/wins"
+EVENT_TIMEOUT_SECONDS = 4.0  # the CRM gives a signal 10 s; the read must fit inside it
+WINS_TIMEOUT_SECONDS = 15.0
+MAX_EVENT_RESPONSE_BYTES = 2 * 1024 * 1024
+
+
+def _event_url(cfg: FeedConfig, template: str, code: str) -> str:
+    from urllib.parse import quote
+
+    return cfg.base_url.rstrip("/") + template.format(
+        company=quote(cfg.company, safe=""), code=quote(code, safe="")
+    )
+
+
+def _send(method: str, url: str, api_key: str, *, json_body: Optional[Dict[str, Any]], timeout: float):
+    """One R1 / R2 call, streamed: the answer is capped while it arrives and
+    the WHOLE call (connect + every read) must finish within ``timeout``; a
+    server that drips bytes cannot hold the worker."""
+    deadline = time.monotonic() + timeout
+    release_read_transactions()
+    client = _http()
+    try:
+        with client.stream(
+            method, url, json=json_body, timeout=timeout,
+            headers={"X-API-Key": api_key, "Accept": "application/json"},
+        ) as response:
+            status, headers = response.status_code, response.headers
+            raw = bytearray()
+            for chunk in response.iter_bytes():
+                raw.extend(chunk)
+                if len(raw) > MAX_EVENT_RESPONSE_BYTES:
+                    raise FeedError("The CRM answer was too large.")
+                if time.monotonic() > deadline:
+                    raise FeedError("The CRM took too long to answer.")
+    except httpx.HTTPError as exc:
+        raise FeedError("Could not reach the CRM.") from exc
+    finally:
+        client.close()
+    try:
+        body = json.loads(bytes(raw)) if raw else {}
+    except ValueError:
+        body = {}
+    return status, headers, body if isinstance(body, dict) else {}
+
+
+def _event_error(status: int, body: Dict[str, Any], retry: Optional[str]) -> FeedError:
+    """Fixed words per status / code only: never the CRM's own text, which on
+    a wins call may name the value it refused (a winner's phone)."""
+    code = body.get("code")
+    if status == 404 and code == "event_not_found":
+        message = "The CRM has no such event for this company."
+    elif status == 403 and code == "planner_company_unresolved":
+        message = "The CRM does not know this company code."
+    elif status == 422:
+        message = "The CRM refused the request."
+    else:
+        message = _explain(status, {})
+    return FeedError(message, retry_after=int(retry) if retry and retry.isdigit() else None, status=status)
+
+
+def read_event(cfg: FeedConfig, code: str) -> Dict[str, Any]:
+    """R1: the event as the CRM holds it now (content is a pull)."""
+    status, headers, body = _send("GET", _event_url(cfg, EVENT_PATH, code), cfg.api_key,
+                                  json_body=None, timeout=EVENT_TIMEOUT_SECONDS)
+    if status != 200:
+        raise _event_error(status, body, headers.get("Retry-After"))
+    if body.get("v") != 1 or str(body.get("code", "")) != code:
+        raise FeedError("The CRM answered in an unexpected shape.")
+    return body
+
+
+def send_wins(cfg: FeedConfig, code: str, wins: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
+    """R2: 1..200 wins; returns the CRM's per-order results."""
+    status, headers, body = _send("POST", _event_url(cfg, WINS_PATH, code), cfg.api_key,
+                                  json_body={"v": 1, "wins": wins}, timeout=WINS_TIMEOUT_SECONDS)
+    if status != 200:
+        raise _event_error(status, body, headers.get("Retry-After"))
+    results = body.get("results")
+    if body.get("v") != 1 or not isinstance(results, list):
+        raise FeedError("The CRM answered in an unexpected shape.")
+    return [r for r in results if isinstance(r, dict)]
