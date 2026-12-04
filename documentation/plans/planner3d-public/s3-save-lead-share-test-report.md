@@ -1,0 +1,73 @@
+# Test report: public bathroom planner, slice 3 - Save, lead with consent, share link (PLANNER-3D-PUB-S3)
+
+Head: `8f0e25ea`.
+
+- Backend: `python -m pytest -q -n auto tests/ -k "planner3d or throttle"` -> 358 passed;
+  `tests/test_planner3d_designs.py` -> 49 passed.
+- Frontend: `npx vitest run components/planner3d-public lib/planner3d services/planner-public-service.test.ts`
+  -> 96 passed; eslint and `tsc --noEmit` clean on the touched files.
+- Browser pass: production build of this head (`rm -rf .next && npm run build`, `next start -p 3001`)
+  against the backend of this head on :8001 (local Postgres 16, own throwaway database, module
+  migrations to `0008_planner3d_designs`, development sample catalogue, company code `Demo-Bath`
+  with display name "Demo Bathrooms"). Real clicks driven by the preinstalled Playwright Chromium
+  (the `agent-browser` CLI is not installed in this container), at 1280 x 800 and 375 x 812, from
+  the room step to the share link. Test person: "Test Visitor", a made-up local mobile number.
+  Screenshots stayed in the session scratchpad; none is committed.
+
+| AC | Result | Evidence |
+|---|---|---|
+| S3-AC-01 | PASS | browser, both widths: empty room = "Suggest a layout" filled, no "Save design"; after one product = "Save design" is the only filled button on the page (computed background of every visible button); vitest "Suggest a layout is the main button while empty; Save design once a product is in the room" |
+| S3-AC-02 | PASS | browser: dialog "Save your design", Name, Mobile, Email, one tick reading "I agree to Demo Bathrooms contacting me about this design.", unticked at open; Save with nothing filled shows "Enter your name", "Enter your mobile number", "Tick to agree" next to the fields; vitest "the dialog has Name, Mobile, Email ..." and "nothing is sent without the tick ..." |
+| S3-AC-03 | PASS | browser: after Save the same dialog shows "Your design link" (read-only, Copy link icon button) and the priced list "Sample floor toilet, 1, MYR 890.00, Total MYR 890.00"; dialog inside the viewport and no sideways page scroll at both widths |
+| S3-AC-04 | PASS | browser: a second Save from the same tab keeps the same design id, revision 2 in the database; the address bar moves to the saved link; neither localStorage nor sessionStorage holds the name or mobile; vitest "saves, then shows the design link ...; saving again sends the token", "after Save the address bar holds the design link" |
+| S3-AC-05 | PASS (vitest only) | "names products that left the catalogue and keeps the design"; a product cannot be taken out of the development sample catalogue at run time, so this refusal was not clicked in the browser |
+| S3-AC-06 | PASS | browser, both widths: the share link opened in a fresh browser shows the saved room with its product and "Save design"; an unknown design id shows "This page is not available"; vitest "a shared design opens on Products with its priced list ..." |
+| S3-AC-07 | PASS | browser, both widths: Save from the second browser gives a new design id; vitest same test; "a share link never overwrites this browser's own design until the customer saves" |
+| S3-AC-08 | PASS | browser: opened with `?ref=ad-test`, the design link keeps `&ref=ad-test`; backend `test_ac10_share_url_without_ref`, `test_ac10_bad_ref_is_dropped_not_refused` |
+| S3-AC-10 | PASS | `test_ac10_save_stores_the_design_and_answers_token_and_link` |
+| S3-AC-11 | PASS | `test_ac11_*` (3) |
+| S3-AC-12 | PASS | `test_ac12_*` (3) |
+| S3-AC-13 | PASS | `test_ac13_*` (3) |
+| S3-AC-14 | PASS | `test_ac14_*` (3) |
+| S3-AC-15 | PASS | `test_ac15_*` (4) |
+| S3-AC-16 | PASS | `test_ac16_*` (2); live database: 3 saved designs, the stored person text holds neither the test name nor the mobile |
+| S3-AC-17 | PASS | `test_ac17_honeypot_stores_nothing_and_answers_a_normal_shape`, `test_r1_*` honeypot shape |
+| S3-AC-18 | PASS | `test_ac18_*` (5) |
+| S3-AC-19 | PASS | `test_ac19_*` (2); live: `/config` `consentText` and the stored consent text are the sentence shown in the browser |
+| S3-AC-20 | PASS | migration 0007 -> 0008 on Postgres 16 with 2000 settings rows: upgrade 0.015 s, downgrade 0.016 s, re-upgrade 0.019 s; every row got `public_daily_saves = 200` (crew-note on the PR) |
+
+## Review round 1 (all fixed at `e2c8d78a` and `8f0e25ea`, each with a test first)
+
+- The body is read only after the company check and the save throttle, and is capped at 640 KB.
+- The honeypot answer has the same shape as a real save.
+- The revision update takes a row lock, and the edit token is compared in constant time.
+- Every refusal of a missing design gives the same 404 body.
+- Products placed in the room must also be among the saved lines.
+- Opening a share link never overwrites the browser's own design until the customer saves.
+- The edit key is kept for this tab only (sessionStorage).
+- After a save, the address bar shows the saved link.
+- A refused room or product list gets a plain reason.
+
+## Accepted or deferred (stated in the PR)
+
+- The daily save budget is a soft cap: it checks the count, then inserts. Many IPs together can use it up. A captcha is contract open point 7.
+- The per-IP throttle keys on the full address, not on an IPv6 /64 block.
+- `ref` is a label only and is not trusted.
+- No privacy link exists on the company or in settings, so the sentence leaves out "the privacy notice and to" (crew answer s1).
+
+## Standing rules: 14 checked, 0 open
+
+1. One filled main button per step.
+2. Plain words, no how-to text.
+3. "-" for an unknown price (priced list uses `priceText`).
+4. Every failure gives a reason, and Try again where a retry can work.
+5. Existing functions reused (`roomLines`, `priceText`, `totalText`, events delivery, throttle).
+6. Personal data only with consent, encrypted at rest, never in browser storage.
+7. White-label: the company display name; the platform name is never shown.
+8. Every dropdown searchable (none added).
+9. `ClampedText` for truncation.
+10. No raw CSS and no `<style>`.
+11. No em or en dashes.
+12. Layering: no database access in the router, no fetch in a component.
+13. The migration is additive and timed; the module does not alter core tables.
+14. Checked at 375 and 1280 px.
