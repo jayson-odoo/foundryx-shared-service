@@ -116,6 +116,10 @@ export function PlannerWorkspace({ company, config, products, categories }: Work
 
   const selected = design.items.find((i) => i.id === selectedId) ?? null;
   const selectedProduct = selected ? byCode.get(selected.code) : undefined;
+  // Swap is offered only when another product of the same kind exists.
+  const swapOptions = selectedProduct
+    ? products.filter((p) => p.categoryCode === selectedProduct.categoryCode && p.code !== selectedProduct.code)
+    : [];
 
   const onTurn = () => {
     if (!selected) return;
@@ -211,7 +215,7 @@ export function PlannerWorkspace({ company, config, products, categories }: Work
               </Button>
             ))}
           </div>
-          <div className="aspect-[4/3] w-full rounded-lg border border-border p-2">
+          <div className="h-[52dvh] min-h-[240px] w-full rounded-lg border border-border p-2">
             <RoomPlan
               design={design}
               label={openingKind === 'door' ? 'Room plan: place the door' : 'Room plan: place the window'}
@@ -246,7 +250,7 @@ export function PlannerWorkspace({ company, config, products, categories }: Work
                     size="lg"
                     className="h-11"
                     onClick={() => setSwapOpen(true)}
-                    disabled={!selectedProduct}
+                    disabled={swapOptions.length === 0}
                   >
                     <Replace />
                     Swap
@@ -271,7 +275,7 @@ export function PlannerWorkspace({ company, config, products, categories }: Work
           open={swapOpen}
           onOpenChange={setSwapOpen}
           current={selectedProduct}
-          options={products.filter((p) => p.categoryCode === selectedProduct.categoryCode && p.code !== selectedProduct.code)}
+          options={swapOptions}
           onPick={onSwap}
         />
       )}

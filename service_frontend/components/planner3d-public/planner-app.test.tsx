@@ -49,6 +49,16 @@ describe('public planner steps', () => {
     expect(within(tall).getByText('-')).toBeInTheDocument();
   });
 
+  it('offers Swap only when another product of the same kind exists', async () => {
+    const cat = await catalogue();
+    render(<PlannerWorkspace company="acme" config={SAMPLE_CONFIG} products={cat.products} categories={cat.categories} />);
+    fireEvent.click(screen.getByRole('button', { name: '3.Products' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Add Sample bathtub' }));
+    expect(screen.getByRole('button', { name: 'Swap' })).toBeDisabled();
+    fireEvent.click(screen.getByRole('button', { name: 'Add Sample basin cabinet 800' }));
+    expect(screen.getByRole('button', { name: 'Swap' })).toBeEnabled();
+  });
+
   it('filters the rail by category and by search on name and code', async () => {
     const cat = await catalogue();
     render(<PlannerWorkspace company="acme" config={SAMPLE_CONFIG} products={cat.products} categories={cat.categories} />);

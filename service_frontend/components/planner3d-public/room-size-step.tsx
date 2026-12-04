@@ -121,7 +121,7 @@ export function RoomSizeStep({ design, onSize, onNext }: RoomSizeStepProps) {
           </div>
         </div>
       )}
-      <div className="aspect-[4/3] w-full rounded-lg border border-border p-2">
+      <div className="h-[34dvh] min-h-[180px] w-full rounded-lg border border-border p-2">
         <RoomPlan design={design} label="Room plan" />
       </div>
       <Button

@@ -148,7 +148,7 @@ function buildRoom(state: SceneState, design: Design): void {
 
   const floor = new THREE.Mesh(
     new THREE.PlaneGeometry(w, l),
-    new THREE.MeshStandardMaterial({ color: 0xe9e6e1, roughness: 0.8 }),
+    new THREE.MeshStandardMaterial({ color: 0xd8d1c7, roughness: 0.75 }),
   );
   floor.rotation.x = -Math.PI / 2;
   floor.position.set(w / 2, 0, l / 2);
@@ -156,13 +156,13 @@ function buildRoom(state: SceneState, design: Design): void {
   floor.name = 'floor';
   roomGroup.add(floor);
 
-  const grid = new THREE.GridHelper(Math.max(w, l), Math.round(Math.max(w, l) / 0.3), 0xd8d4ce, 0xd8d4ce);
+  const grid = new THREE.GridHelper(Math.max(w, l), Math.round(Math.max(w, l) / 0.3), 0xc4bbaf, 0xc4bbaf);
   grid.position.set(w / 2, 0.001, l / 2);
   grid.scale.set(w / Math.max(w, l), 1, l / Math.max(w, l));
   roomGroup.add(grid);
 
   for (const wall of ['north', 'south', 'west', 'east'] as Wall[]) {
-    const material = new THREE.MeshStandardMaterial({ color: 0xf7f6f3, roughness: 0.9, transparent: true });
+    const material = new THREE.MeshStandardMaterial({ color: 0xefebe5, roughness: 0.9, transparent: true });
     state.walls.set(wall, material);
     const parts = wallSegments(wallLength(room, wall), room.heightMm, openingHoles(room, design.openings, wall));
     for (const part of parts) roomGroup.add(wallPartMesh(wall, room, part, material));
@@ -191,7 +191,7 @@ function buildRoom(state: SceneState, design: Design): void {
   const controls = state.controls;
   controls.target.set(w / 2, 0.6, l / 2);
   const span = Math.max(w, l);
-  state.camera.position.set(w / 2 + span * 0.55, span * 1.25 + 1.2, l + span * 0.95);
+  state.camera.position.set(w / 2 + span * 0.45, span * 0.85 + 1.4, l + span * 0.75);
   controls.minDistance = 1;
   controls.maxDistance = span * 3.5 + 3;
   controls.update();
@@ -327,14 +327,14 @@ export default function PlannerScene({ design, products, selectedId, onSelect, o
     if (!host) return undefined;
     const renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: 'high-performance' });
     renderer.toneMapping = THREE.ACESFilmicToneMapping;
-    renderer.toneMappingExposure = 1.0;
+    renderer.toneMappingExposure = 0.85;
     renderer.outputColorSpace = THREE.SRGBColorSpace;
-    renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+    renderer.shadowMap.type = THREE.PCFShadowMap;
     renderer.domElement.className = 'block h-full w-full touch-none';
     host.appendChild(renderer.domElement);
 
     const scene = new THREE.Scene();
-    scene.background = new THREE.Color(0xf3f2ef);
+    scene.background = new THREE.Color(0xe4e0da);
     const pmrem = new THREE.PMREMGenerator(renderer);
     const environment = pmrem.fromScene(new RoomEnvironment(), 0.04).texture;
     scene.environment = environment;

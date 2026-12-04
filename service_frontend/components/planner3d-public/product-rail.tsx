@@ -48,7 +48,7 @@ export function ProductRail({ products, categories, onPlace }: ProductRailProps)
         />
       </div>
       {categories.length > 1 && (
-        <div className="-mx-3 flex gap-2 overflow-x-auto px-3 pb-1" role="group" aria-label="Categories">
+        <div className="-mx-3 flex gap-2 overflow-x-auto px-3 pb-1 lg:flex-wrap lg:overflow-visible" role="group" aria-label="Categories">
           {[{ code: ALL, name: 'All' }, ...categories].map((c) => (
             <Button
               key={c.code || 'all'}

@@ -15,7 +15,8 @@ export interface RoomPlanProps {
   label: string;
 }
 
-const PAD = 40;
+/** Margin around the room for the size labels, as a share of the longer side. */
+const PAD_SHARE = 0.12;
 
 export function nearestWallAt(design: Design, xMm: number, zMm: number): { wall: Wall; alongMm: number } {
   const { widthMm, lengthMm } = design.room;
@@ -48,7 +49,9 @@ function openingLine(design: Design, wall: Wall, from: number, to: number) {
 export function RoomPlan({ design, onWallTap, label }: RoomPlanProps) {
   const svgRef = useRef<SVGSVGElement | null>(null);
   const { widthMm: w, lengthMm: l } = design.room;
-  const pad = PAD * Math.max(w, l) / 1000;
+  const longest = Math.max(w, l);
+  const pad = longest * PAD_SHARE;
+  const fontSize = pad * 0.42;
 
   const handleClick = (event: React.MouseEvent<SVGSVGElement>) => {
     if (!onWallTap || !svgRef.current) return;
@@ -105,20 +108,20 @@ export function RoomPlan({ design, onWallTap, label }: RoomPlanProps) {
       })}
       <text
         x={w / 2}
-        y={-pad / 3}
+        y={-pad * 0.35}
         textAnchor="middle"
         className="fill-muted-foreground"
-        fontSize={Math.max(w, l) / 22}
+        fontSize={fontSize}
       >
         {(w / 1000).toFixed(2)} m
       </text>
       <text
-        x={-pad / 3}
+        x={-pad * 0.35}
         y={l / 2}
         textAnchor="middle"
         className="fill-muted-foreground"
-        fontSize={Math.max(w, l) / 22}
-        transform={`rotate(-90 ${-pad / 3} ${l / 2})`}
+        fontSize={fontSize}
+        transform={`rotate(-90 ${-pad * 0.35} ${l / 2})`}
       >
         {(l / 1000).toFixed(2)} m
       </text>
