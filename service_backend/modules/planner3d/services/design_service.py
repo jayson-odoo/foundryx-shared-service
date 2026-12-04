@@ -52,8 +52,10 @@ SCENE_ID_MAX, SCENE_CODE_MAX = 64, 100
 # from reaching float maths (OverflowError -> 500).
 SCENE_NUMBER_MAX = 1_000_000
 # Removed from text that reaches the CRM: controls (Cc), format characters such as bidi
-# marks, isolates, zero-width and BOM (Cf), and the line / paragraph separators (Zl, Zp).
-_INVISIBLE = ("Cc", "Cf", "Zl", "Zp")
+# marks, isolates, zero-width and BOM (Cf), the line / paragraph separators (Zl, Zp), and
+# lone surrogates, private-use and unassigned code points (Cs, Co, Cn: a strict JSON parser
+# in the CRM refuses a lone surrogate).
+_INVISIBLE = ("Cc", "Cf", "Zl", "Zp", "Cs", "Co", "Cn")
 # The same words as the router's unknown-company 404 (no enumeration through the message).
 NOT_FOUND_MESSAGE = "This page is not available."
 

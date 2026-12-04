@@ -485,7 +485,8 @@ renames a contact.
 - `shareUrl` keeps the `ref`, so a design passed on to someone else still opens under the same
   salesperson. The planner code is not a secret (it is printed in the QR).
 - `person` is what the customer typed; v1.1: control characters, invisible format characters (bidi
-  marks, isolates, zero-width, BOM) and line / paragraph separators (Unicode categories Cc, Cf, Zl, Zp)
+  marks, isolates, zero-width, BOM), line / paragraph separators, lone surrogates, private-use and
+  unassigned code points (Unicode categories Cc, Cf, Zl, Zp, Cs, Co, Cn)
   are removed from `name`, and a name left empty by that is refused (`422`, field `name`). An `email`
   holding any of them is refused (`422`, field `email`). The same characters are removed from each
   line's `zone`. `mobile` is normalised to E.164 when it was typed with a

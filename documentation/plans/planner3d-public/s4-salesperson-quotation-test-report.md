@@ -18,7 +18,7 @@ from `design.saved`, pinned by a test. The salesperson page, its QR and the quot
 | S4-AC-04 ref fixed | PASS | `test_ac04_*`, `test_c4_share_url_is_the_same_on_every_revision` |
 | S4-AC-05 C4 fields | PASS | `test_c4_design_saved_carries_what_the_salesperson_page_reads`; contract 5.5 table |
 
-Review round 1 also cleaned `lines[].zone` and refuses an `email` holding invisible characters (`test_r1_zone_*`, `test_r1_email_*`).
+Review round 1 also cleaned `lines[].zone` and refuses an `email` holding invisible characters (`test_r1_zone_*`, `test_r1_email_*`). Security re-check round 2: all four points FIXED, nothing at medium or above; its should-fix (lone surrogates reaching the CRM) is closed red-first (`test_r2_lone_surrogates_*`); the looser email pattern is logged as BL-SS-377 (both layers share it).
 
 ## Red proof
 
@@ -27,7 +27,7 @@ Review round 1 red commit: 6 failed, 4 passed (NaN and -1e400 were already dropp
 
 ## Suites
 
-- `tests/test_planner3d_designs_s4.py` + `tests/test_planner3d_designs.py`: 87 passed (on `527ce979`).
+- `tests/test_planner3d_designs_s4.py` + `tests/test_planner3d_designs.py`: 87 passed (on `527ce979`), 88 after security round 2.
 - All `tests/test_planner3d_*.py` (before round 1): 343 passed.
 - `scripts.bootstrap_db` on a fresh local Postgres 16, including the planner3d module migrations: OK (no new migration in this slice).
 
