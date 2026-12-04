@@ -203,3 +203,27 @@ cut RTF is broken RTF. An ingest POST also closes early once its documents' RTF 
   line-notes database connection. If no connection is set, or the read fails, the rows carry no
   `FurtherDescription` key at all, never a guessed value. Repush on the task is the SS-side
   alternative.
+
+## 8. Customer area as `region` (SS-DEBTOR-AREA-REGION)
+
+The customer feed carries the AutoCount Debtor `AreaCode` (Text, 12) as `region`, a key the CRM's
+customer ingest already accepts. The CRM lane DEALER-COST-S1 maps it to local / outstation; the
+Shared Service keeps no area list and does no translation.
+
+| Wire key | Source | Rule |
+|---|---|---|
+| `region` | Debtor `AreaCode` | Sent as AutoCount holds it, trimmed only (no case folding). Blank or absent: the key is left out, never `null`, so the CRM keeps the region it has (including one typed by hand in the CRM). |
+
+- The `/debtorbypage` preset and the vendor default customer mapping carry `AreaCode -> region`
+  (`string`). `AreaCode` is offered in the customer source list.
+- Module migration `0054_autocount_area_region` (and `update_tenant` from a pre-0.26.0 version)
+  adds the row to every existing customer task that has no `region` row in any state, by the
+  DebtorType rules (`backfill_customer_debtor_type`): enabled on the vendor Debtor API, on the
+  `/debtorbypage` preset path, or when the task's result columns list `AreaCode`; otherwise added
+  DISABLED with one warning naming the config id. Existing rows, including ones an admin changed
+  by hand, are never edited. A task with no mapping rows is left to its first-save seed.
+- Nothing is sent at deploy. An incremental run re-sends only the debtors AutoCount changed since
+  the watermark. The task's next RECONCILE run re-reads every debtor and re-sends, once, each one
+  with a non-blank area (the new key changes its payload hash), in ingest batches of
+  `AUTOCOUNT_SINK_BATCH_SIZE` (default 200) at the connection's sink concurrency. Debtors with a
+  blank area keep their hash and are not re-sent.
