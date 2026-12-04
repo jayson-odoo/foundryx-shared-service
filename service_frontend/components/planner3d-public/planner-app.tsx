@@ -31,7 +31,7 @@ import {
   type Design,
   type OpeningKind,
 } from '@/lib/planner3d/room';
-import { loadDesign, loadEditKey, saveDesign } from '@/lib/planner3d/storage';
+import { loadDesign, loadOwnDesignId, saveDesign } from '@/lib/planner3d/storage';
 import { suggestLayout } from '@/lib/planner3d/suggest';
 import type { PlannerPerson, PlannerProduct, PlannerPublicConfig } from '@/types/planner3d-public';
 import { ProductRail } from './product-rail';
@@ -130,7 +130,7 @@ export function PlannerWorkspace({
   // While a share link shows someone's saved design, this browser's own copy is left as it
   // is; once the customer saves (or the link is the one this tab saved), it is theirs again.
   const [viewingShared, setViewingShared] = useState(
-    () => Boolean(shared) && loadEditKey(company)?.designId !== shared?.designId,
+    () => Boolean(shared) && loadOwnDesignId(company) !== shared?.designId,
   );
   const { save } = usePlannerSave(company, service);
   // The link's own ref wins; a shared design keeps the ref it was saved with (contract 5.5).

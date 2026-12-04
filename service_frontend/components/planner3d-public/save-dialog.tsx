@@ -37,6 +37,8 @@ const FIELD_ERROR: Record<PersonField, string> = {
 
 const PERSON_FIELDS: PersonField[] = ['name', 'mobile', 'email', 'consent'];
 
+const EMPTY_PERSON: PlannerPerson = { name: '', mobile: '', email: '' };
+
 type Phase =
   | { kind: 'form' }
   | { kind: 'saving' }
@@ -44,8 +46,9 @@ type Phase =
   | { kind: 'failed'; message: string; retry: boolean };
 
 export function SaveDialog({ open, onOpenChange, consentText, lines, nameOf, onSave }: SaveDialogProps) {
-  // The person stays filled in for this visit only; nothing here is written to the browser.
-  const [person, setPerson] = useState<PlannerPerson>({ name: '', mobile: '', email: '' });
+  // The person is never written to the browser, and is cleared once a Save succeeds: the next
+  // visitor of a shared showroom tablet never sees, or saves under, the earlier details.
+  const [person, setPerson] = useState<PlannerPerson>(EMPTY_PERSON);
   const [consent, setConsent] = useState(false);
   const [errors, setErrors] = useState<PersonField[]>([]);
   const [phase, setPhase] = useState<Phase>({ kind: 'form' });
@@ -70,6 +73,7 @@ export function SaveDialog({ open, onOpenChange, consentText, lines, nameOf, onS
     setPhase({ kind: 'saving' });
     const result = await onSave(person);
     if (result.ok) {
+      setPerson(EMPTY_PERSON);
       setPhase({ kind: 'done', shareUrl: result.saved.shareUrl });
       return;
     }

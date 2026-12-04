@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useRef } from 'react';
 import { samePerson } from '@/lib/planner3d/save';
-import { storeEditKey } from '@/lib/planner3d/storage';
+import { storeOwnDesignId } from '@/lib/planner3d/storage';
 import { plannerPublicService, type PlannerPublicService } from '@/services/planner-public-service';
 import type { PlannerEditKey, PlannerPerson, PlannerSaveInput, PlannerSaveResult } from '@/types/planner3d-public';
 
@@ -48,7 +48,7 @@ export function usePlannerSave(
       if (result.ok) {
         key.current = { designId: result.saved.designId, editToken: result.saved.editToken };
         savedBy.current = { ...input.person };
-        storeEditKey(company, key.current);
+        storeOwnDesignId(company, result.saved.designId);
         followLink(result.saved.shareUrl);
       }
       return result;

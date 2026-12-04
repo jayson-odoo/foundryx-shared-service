@@ -137,30 +137,26 @@ export function saveDesign(company: string, design: Design): void {
 }
 
 /**
- * The edit key of the design this tab saved (PLANNER-3D-PUB-S3): reopening that design's own
- * link keeps the customer's edits in this browser. Kept in sessionStorage (this tab only, gone when it closes), so the next visitor
- * of a shared showroom tablet does not save over an earlier visitor's design. Only the
- * design id and its edit token are kept; the person's details are NEVER written here.
+ * The design this tab saved (PLANNER-3D-PUB-S3): reopening that design's own link keeps the
+ * customer's edits in this browser. Only the design id, in sessionStorage (this tab only,
+ * gone when it closes); never the edit token and never the person's details.
  */
 const SAVED_PREFIX = 'planner3d.public.saved.';
+const DESIGN_ID = /^dsn_[A-Za-z0-9_-]{1,60}$/;
 
-export function loadEditKey(company: string): { designId: string; editToken: string } | null {
+export function loadOwnDesignId(company: string): string | null {
   try {
-    const raw = window.sessionStorage.getItem(SAVED_PREFIX + company);
-    if (!raw) return null;
-    const value = JSON.parse(raw) as Record<string, unknown>;
-    if (typeof value.designId !== 'string' || typeof value.editToken !== 'string') return null;
-    if (!value.designId.startsWith('dsn_')) return null;
-    return { designId: value.designId, editToken: value.editToken };
+    const value = window.sessionStorage.getItem(SAVED_PREFIX + company);
+    return value && DESIGN_ID.test(value) ? value : null;
   } catch {
     return null;
   }
 }
 
-export function storeEditKey(company: string, key: { designId: string; editToken: string }): void {
+export function storeOwnDesignId(company: string, designId: string): void {
   try {
-    window.sessionStorage.setItem(SAVED_PREFIX + company, JSON.stringify(key));
+    window.sessionStorage.setItem(SAVED_PREFIX + company, designId);
   } catch {
-    // Private window or full storage: the next Save makes a new design.
+    // Private window or full storage: reopening the link shows it as a shared design.
   }
 }

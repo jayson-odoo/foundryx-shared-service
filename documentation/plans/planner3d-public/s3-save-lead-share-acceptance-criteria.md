@@ -20,10 +20,11 @@ Tags: [BE] backend test, [FE] vitest, [E2E] browser pass at 375 and 1280 px, [T]
 - **S3-AC-03 [FE][E2E]** While saving the button shows busy; on success the same dialog shows
   "Your design link" (read-only field with a Copy link icon button), then the priced list (one line per product, quantity, line price, Total;
   "-" when unpriced). On a failure the plain reason shows with "Try again"; the design stays on screen.
-- **S3-AC-04 [FE]** Saving again on the same page by the same person updates the same design (edit
-  token kept in this browser only). Another person, or a Save after a reload, makes a new design and
-  never updates an earlier visitor's design (review round 2). The person's details stay filled in for this visit only and are never written
-  to the browser's storage (a showroom tablet is shared by visitors).
+- **S3-AC-04 [FE]** Saving again on the same page by the same person updates the same design. The
+  edit token is held by the page only; the tab keeps just the saved design id. The person's details
+  are never written to the browser's storage and are cleared once a Save succeeds. Another person,
+  or a Save after a reload, makes a new design and never updates an earlier visitor's design (review
+  rounds 2 and 3: a showroom tablet is shared by visitors).
 - **S3-AC-05 [FE][E2E]** A product that left the catalogue (422 `unavailableCodes`) is named; the
   customer removes it and sends again.
 
