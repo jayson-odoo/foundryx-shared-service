@@ -182,7 +182,7 @@ def test_ac12_crm_codes_checked_against_the_company_catalogue(client, p3, crm, p
     _company(p3)
     _connection(p3)
     crm["pages"] = lambda offset: [_row(1)] if offset == 0 else []
-    ok = _save(client, lines=[{"lineId": "a", "productCode": "P1", "quantity": 2}])
+    ok = _save(client, lines=[{"lineId": "a", "productCode": "P1", "quantity": 2}], scene={"items": [{"code": "P1"}]})
     assert ok.status_code == 201, ok.text
     assert all(c.url.params.get("company") == CODE for c in crm["calls"])
 
@@ -193,7 +193,7 @@ def test_ac13_put_with_token_bumps_revision(client, planner):
     first = _save(client).json()
     res = client.put(
         f"{BASE}/designs/{first['designId']}",
-        json=_payload(lines=[{"lineId": "i1", "productCode": "SMP-VAN-60", "quantity": 1}]),
+        json=_payload(lines=[{"lineId": "i1", "productCode": "SMP-VAN-60", "quantity": 1}], scene={"items": [{"code": "SMP-VAN-60"}]}),
         headers={"X-Planner3d-Edit-Token": first["editToken"]},
     )
     assert res.status_code == 200, res.text

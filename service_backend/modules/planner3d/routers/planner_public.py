@@ -10,6 +10,7 @@ no internal fields. HTTP only; the work is in the services.
 """
 from __future__ import annotations
 
+import json
 from typing import Optional
 
 from fastapi import APIRouter, Depends, Header, Request
@@ -91,9 +92,26 @@ def _save_throttle(request: Request, db: Session) -> None:
     throttle.record_planner3d_save(ip=ip)
 
 
+# A Save body is the 512 KB scene plus a few KB of room, lines and contact: anything over this
+# is refused while streaming, before it is parsed (this route is not under the gateway body cap).
+BODY_MAX_BYTES = 640 * 1024
+
+
+def _too_large() -> ApiError:
+    return ApiError(413, "body_too_large", "The design is too large to save.")
+
+
 async def _body(request: Request):
+    declared = request.headers.get("content-length")
+    if declared and declared.isdigit() and int(declared) > BODY_MAX_BYTES:
+        raise _too_large()
+    raw = bytearray()
+    async for chunk in request.stream():
+        raw.extend(chunk)
+        if len(raw) > BODY_MAX_BYTES:
+            raise _too_large()
     try:
-        return await request.json()
+        return json.loads(bytes(raw))
     except Exception:  # noqa: BLE001 - a malformed body is a 422, never a 500
         raise ApiError(422, "invalid_design", "The design could not be read.", {"fields": ["body"]})
 
@@ -109,9 +127,10 @@ def _run(fn, *args):
 
 @router.post("/{company}/designs", status_code=201)
 async def create_design(company: str, request: Request, db: Session = Depends(get_db)):
-    body = await _body(request)
+    # Order: per-IP limit and company (uniform 404), then the Save limit, and only then the body.
     planner = await run_in_threadpool(_planner, request, company, db)
     await run_in_threadpool(_save_throttle, request, db)
+    body = await _body(request)
     saved = await run_in_threadpool(_run, design_service.create, db, planner, body)
     return saved.out()
 
@@ -124,9 +143,10 @@ async def update_design(
     db: Session = Depends(get_db),
     edit_token: Optional[str] = Header(default=None, alias="X-Planner3d-Edit-Token"),
 ):
-    body = await _body(request)
+    # Order: per-IP limit and company (uniform 404), then the Save limit, and only then the body.
     planner = await run_in_threadpool(_planner, request, company, db)
     await run_in_threadpool(_save_throttle, request, db)
+    body = await _body(request)
     saved = await run_in_threadpool(_run, design_service.update, db, planner, design_id, edit_token, body)
     return saved.out()
 

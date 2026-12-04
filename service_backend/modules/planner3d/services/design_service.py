@@ -28,7 +28,7 @@ from app.models.tenant import Tenant
 from app.secrets import decrypt_secret, encrypt_secret
 
 from ..models import P3Design
-from . import catalogue_service, events_service, settings_service
+from . import catalogue_service, company_service, events_service, settings_service
 from .company_service import PublicPlanner
 from .errors import P3Error
 
@@ -41,6 +41,8 @@ REF_RE = re.compile(r"^[A-Za-z0-9_-]{1,64}$")
 EMAIL_RE = re.compile(r"^[^@\s]{1,64}@[^@\s]{1,190}\.[^@\s.]{2,}$")
 MOBILE_CHARS = set("0123456789+ -().")
 DESIGN_PREFIX = "dsn_"
+# The same words as the router's unknown-company 404 (no enumeration through the message).
+NOT_FOUND_MESSAGE = "This page is not available."
 
 
 @dataclass(frozen=True)
@@ -113,6 +115,19 @@ def _mobile(raw: str) -> Optional[str]:
     if text.startswith("+"):
         return "+" + digits
     return text
+
+
+def _scene_codes_ok(scene: Dict[str, Any], codes: set) -> bool:
+    """Every product placed in the scene is one of the checked lines, so the stored scene
+    never names a product the catalogue check did not see."""
+    items = scene.get("items", [])
+    if not isinstance(items, list):
+        return False
+    for item in items:
+        code = item.get("code") if isinstance(item, dict) else None
+        if not isinstance(code, str) or code.strip() not in codes:
+            return False
+    return True
 
 
 @dataclass
@@ -190,6 +205,8 @@ def _clean(body: Any) -> _Clean:
         bad.append("scene")
     elif scene is not None and len(json.dumps(scene, separators=(",", ":")).encode("utf-8")) > SCENE_MAX_BYTES:
         bad.append("scene")
+    elif scene is not None and not _scene_codes_ok(scene, {l["productCode"] for l in lines}):
+        bad.append("scene")
 
     if bad:
         fields = list(dict.fromkeys(bad))
@@ -256,10 +273,12 @@ def event_data(db: Session, planner: PublicPlanner, row: P3Design) -> Dict[str, 
 
 # ── save / save again / read ────────────────────────────────────────────────
 
-def _fake() -> Saved:
-    """The honeypot answer: the normal shape, nothing stored, nothing sent."""
+def _fake(planner: PublicPlanner, clean: _Clean) -> Saved:
+    """The honeypot answer: the exact shape of a real one (same company link, same ref),
+    nothing stored, nothing sent. The body is checked first, so a bad body is refused the
+    same way with or without the honeypot."""
     design_id = DESIGN_PREFIX + secrets.token_urlsafe(16)
-    return Saved(design_id, 1, secrets.token_urlsafe(24), share_url("x", design_id, None))
+    return Saved(design_id, 1, secrets.token_urlsafe(24), share_url(planner.code, design_id, clean.ref))
 
 
 def _write(db: Session, planner: PublicPlanner, row: P3Design, clean: _Clean) -> List[str]:
@@ -269,7 +288,7 @@ def _write(db: Session, planner: PublicPlanner, row: P3Design, clean: _Clean) ->
     row.consent_json = {
         "contact": True,
         "marketing": clean.marketing,
-        "text": consent_sentence(planner.display_name),
+        "text": consent_sentence(company_service.shown_name(db, planner)),
         "acceptedAt": _iso(now),
     }
     row.room_json = clean.room
@@ -284,9 +303,9 @@ def _write(db: Session, planner: PublicPlanner, row: P3Design, clean: _Clean) ->
 
 
 def create(db: Session, planner: PublicPlanner, body: Any) -> Saved:
-    if is_honeypot(body):
-        return _fake()
     clean = _clean(body)
+    if is_honeypot(body):
+        return _fake(planner, clean)
     _check_daily_budget(db, planner.tenant_id)
     _check_catalogue(db, planner, clean.lines)
     token = secrets.token_urlsafe(24)
@@ -308,26 +327,26 @@ def create(db: Session, planner: PublicPlanner, body: Any) -> Saved:
     return Saved(row.id, row.revision, token, share_url(planner.code, row.id, row.planner_code))
 
 
-def _find(db: Session, planner: PublicPlanner, design_id: str) -> Optional[P3Design]:
+def _find(db: Session, planner: PublicPlanner, design_id: str, *, lock: bool = False) -> Optional[P3Design]:
     if not isinstance(design_id, str) or not design_id.startswith(DESIGN_PREFIX) or len(design_id) > 64:
         return None
-    return (
-        db.query(P3Design)
-        .filter(
-            P3Design.tenant_id == planner.tenant_id,
-            P3Design.company_id == planner.company_id,
-            P3Design.id == design_id,
-        )
-        .first()
+    query = db.query(P3Design).filter(
+        P3Design.tenant_id == planner.tenant_id,
+        P3Design.company_id == planner.company_id,
+        P3Design.id == design_id,
     )
+    if lock:
+        # Two Saves of the same design at once must get revisions n+1 and n+2, never both n+1.
+        query = query.with_for_update()
+    return query.first()
 
 
 def update(db: Session, planner: PublicPlanner, design_id: str, token: Optional[str], body: Any) -> Saved:
-    row = _find(db, planner, design_id)
+    row = _find(db, planner, design_id, lock=True)
     if row is None or not token or not hmac.compare_digest(row.edit_token_hash, _token_hash(token)):
-        raise P3Error(404, "not_found", "This design is not available.")
+        raise P3Error(404, "not_found", NOT_FOUND_MESSAGE)
     if is_honeypot(body):
-        raise P3Error(404, "not_found", "This design is not available.")
+        raise P3Error(404, "not_found", NOT_FOUND_MESSAGE)
     clean = _clean(body)
     _check_catalogue(db, planner, clean.lines)
     row.revision = (row.revision or 1) + 1
@@ -345,7 +364,7 @@ def read(db: Session, planner: PublicPlanner, design_id: str) -> Dict[str, Any]:
     """The saved scene for the share link. Never person, consent, token or tenant ids."""
     row = _find(db, planner, design_id)
     if row is None:
-        raise P3Error(404, "not_found", "This design is not available.")
+        raise P3Error(404, "not_found", NOT_FOUND_MESSAGE)
     return {
         "designId": row.id,
         "revision": row.revision,
