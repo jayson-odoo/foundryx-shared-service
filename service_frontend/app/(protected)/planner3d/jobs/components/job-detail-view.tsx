@@ -13,15 +13,14 @@ import { FormRow } from '@/components/platform/resource-form/form-row';
 import { StatusBadge } from '@/components/platform/status-badge';
 import { ClampedText } from '@/components/platform/clamped-text';
 import { AttachmentThumbs } from '@/components/platform/attachment-preview/attachment-thumbs';
+import { useDownloads } from '@/components/platform/document-drive/downloads-manager';
 import { useDatetime } from '@/hooks/use-datetime';
 import {
-  planner3dErrorMessage,
   usePlanner3dFileFetcher,
   usePlanner3dFileLink,
   usePlanner3dJob,
   usePlanner3dJobAt,
 } from '@/hooks/use-planner3d';
-import { toast } from '@/lib/toast';
 import type { IdeaAttachment } from '@/types/ideation';
 import {
   PLANNER3D_JOB_KIND_LABELS,
@@ -44,6 +43,7 @@ const THUMB_SUFFIX = '?variant=thumb';
 /** The job's input photos in the shared thumbnail strip + lightbox. */
 function InputPhotos({ scope, job }: { scope: Planner3dJobScope; job: Planner3dJobDetail }) {
   const fetchFile = usePlanner3dFileFetcher(scope, job.id);
+  const { requestFile } = useDownloads();
   const attachments = useMemo<IdeaAttachment[]>(
     () =>
       job.inputs.map((f) => ({
@@ -64,29 +64,35 @@ function InputPhotos({ scope, job }: { scope: Planner3dJobScope; job: Planner3dJ
     },
     [fetchFile],
   );
+  // Download goes through My downloads (owner rule, 2 Dec). An input photo never
+  // gets a bearer-less link, so its bytes come through the authed route.
+  const onDownload = useCallback(
+    (a: IdeaAttachment) =>
+      requestFile({
+        key: `planner3d:${job.id}:in:${a.name}`,
+        filename: a.name,
+        resolve: async () => URL.createObjectURL(await fetchFile(a.name, false)),
+      }),
+    [requestFile, fetchFile, job.id],
+  );
   if (attachments.length === 0) return <span className="text-sm text-muted-foreground">-</span>;
-  return <AttachmentThumbs attachments={attachments} fetchContent={fetchContent} />;
+  return <AttachmentThumbs attachments={attachments} fetchContent={fetchContent} onDownload={onDownload} />;
 }
 
 /** Result files (candidate models, renders, exports), one line each. */
 function ResultFiles({ scope, job }: { scope: Planner3dJobScope; job: Planner3dJobDetail }) {
-  const { busyName, open } = usePlanner3dFileLink(scope, job.id);
+  const { open } = usePlanner3dFileLink(scope, job.id);
+  const { requestFile } = useDownloads();
+  // Download goes through My downloads (owner rule, 2 Dec): the file is added
+  // there and the drawer opens; its Download fetches a fresh signed link.
   const download = useCallback(
-    async (file: Planner3dJobFile) => {
-      // Open the tab inside the click (popup blockers), then point it at the
-      // fresh signed link once it arrives.
-      const tab = window.open('about:blank', '_blank');
-      if (tab) tab.opener = null;
-      try {
-        const url = await open(file.name);
-        if (tab) tab.location.href = url;
-        else window.location.href = url;
-      } catch (err) {
-        tab?.close();
-        toast.error(planner3dErrorMessage(err, 'The file could not be opened. Please try again.'));
-      }
-    },
-    [open],
+    (file: Planner3dJobFile) =>
+      requestFile({
+        key: `planner3d:${job.id}:out:${file.name}`,
+        filename: file.name,
+        resolve: () => open(file.name),
+      }),
+    [requestFile, open, job.id],
   );
   if (job.outputs.length === 0) return <span className="text-sm text-muted-foreground">-</span>;
   return (
@@ -104,11 +110,10 @@ function ResultFiles({ scope, job }: { scope: Planner3dJobScope; job: Planner3dJ
             type="button"
             size="sm"
             variant="outline"
-            onClick={() => void download(f)}
-            disabled={busyName === f.name}
+            onClick={() => download(f)}
             aria-label={`Download ${f.name}`}
           >
-            {busyName === f.name ? <LoaderCircleIcon className="size-4 animate-spin" /> : <Download className="size-4" />}
+            <Download className="size-4" />
             Download
           </Button>
         </li>

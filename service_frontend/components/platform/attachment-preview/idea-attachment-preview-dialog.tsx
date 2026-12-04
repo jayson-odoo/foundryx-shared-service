@@ -20,6 +20,9 @@ export interface IdeaAttachmentPreviewDialogProps {
    * route is auth-gated, so a bare `src` would 401). Unused for a URL-backed
    * WhatsApp capture. */
   fetchContent?: (attachment: IdeaAttachment) => Promise<Blob>;
+  /** When set, Download hands the attachment to the caller (e.g. My downloads)
+   * instead of saving the previewed copy. */
+  onDownload?: (attachment: IdeaAttachment) => void;
 }
 
 function saveAs(url: string, name: string): void {
@@ -45,6 +48,7 @@ export function IdeaAttachmentPreviewDialog({
   attachment,
   onClose,
   fetchContent,
+  onDownload,
 }: IdeaAttachmentPreviewDialogProps) {
   const [blobUrl, setBlobUrl] = useState<string | null>(null);
   const [blobType, setBlobType] = useState<string | null>(null);
@@ -89,7 +93,12 @@ export function IdeaAttachmentPreviewDialog({
       <DialogContent className="max-w-3xl gap-3" aria-describedby={undefined}>
         <DialogHeader className="flex-row items-center justify-between pr-8">
           <DialogTitle className="min-w-0 break-all">{a?.name}</DialogTitle>
-          {a?.url &&
+          {attachment && onDownload ? (
+            <Button variant="outline" size="sm" onClick={() => onDownload(attachment)}>
+              <Download className="size-3.5" /> Download
+            </Button>
+          ) : (
+            a?.url &&
             (contentPath ? (
               // An uploaded file: the blob URL is same-origin, so a real button
               // saves it under the file's own name.
@@ -102,7 +111,8 @@ export function IdeaAttachmentPreviewDialog({
                   <Download className="size-3.5" /> Download
                 </a>
               </Button>
-            ))}
+            ))
+          )}
         </DialogHeader>
 
         <div className="flex min-h-[24rem] items-center justify-center overflow-hidden rounded-md border bg-muted/30">
@@ -126,6 +136,11 @@ export function IdeaAttachmentPreviewDialog({
               <p className="text-sm text-muted-foreground">
                 This file type can&apos;t be previewed inline.
               </p>
+              {attachment && onDownload ? (
+                <Button variant="outline" size="sm" onClick={() => onDownload(attachment)}>
+                  Download
+                </Button>
+              ) : (
               <Button variant="outline" size="sm" asChild>
                 {contentPath ? (
                   <a href={a.url} download={a.name}>
@@ -137,6 +152,7 @@ export function IdeaAttachmentPreviewDialog({
                   </a>
                 )}
               </Button>
+              )}
             </div>
           )}
         </div>
