@@ -384,3 +384,29 @@ def test_module_migration_0053_runs_the_pass():
     assert len(revision) <= 32
     assert re.search(r'^down_revision[^=]*= "0052_autocount_write_mode"', text, re.M)
     assert "backfill_billing_account_no" in text
+
+
+def test_update_tenant_chains_the_package_pass_into_this_one(db):
+    """A stock invoice task still on the pre-package text (module < 0.22)
+    ends on today's preset after one update_tenant: package-lines first,
+    then this pass reads its output."""
+    from modules.autocount.backfill import _PRE_PACKAGE_BILLING_LINE_QUERIES
+    from modules.autocount.bootstrap import update_tenant
+
+    company = _company(db, "FAKE_DB_ACC_CHAIN")
+    config_id = _config(
+        db, company, ENTITY_INVOICE,
+        line_query=_PRE_PACKAGE_BILLING_LINE_QUERIES[ENTITY_INVOICE].replace(
+            "{database}", company.database_name,
+        ),
+    )
+    update_tenant(db, DEFAULT_TENANT_ID, "0.21.0")
+    db.commit()
+    db.expire_all()
+    assert db.get(AcEntityConfig, config_id).source_config["lineQuery"] == (
+        DOCUMENT_PRESETS[ENTITY_INVOICE].line_query.replace("{database}", company.database_name)
+    )
+    fields = {r.canonical_field for r in db.query(AcFieldMapping).filter(
+        AcFieldMapping.company_id == company.id, AcFieldMapping.scope == SCOPE_LINE,
+    )}
+    assert {"parent_dtl_key", "account_no"} <= fields
