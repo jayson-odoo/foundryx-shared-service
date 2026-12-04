@@ -26,6 +26,7 @@ from modules.autocount.write_back import auth
 from modules.autocount.write_back import call_log as cl
 from modules.autocount.write_back import guard
 from modules.autocount.write_back import payloads
+from modules.autocount.write_back import simulate
 from modules.autocount.write_back.line_notes import NotesReader, SqlDocDb
 from modules.autocount.write_back.guard import WriteConnectionError, WriteNotAllowed, assert_write_allowed
 from modules.autocount.write_back.reader import AutoCountDocReader
@@ -184,6 +185,10 @@ class WriteFrame:
         self._deadline = 0.0
         self._put_sent = False
         self._staged_memo: Optional[Dict[Any, Any]] = None  # C.d: see ``staged_memo``
+        # SS-AUTOCOUNT-SIMULATE: company id -> simulated?, resolved once per frame (or pinned by the gateway
+        # frame before any call) so one request never mixes simulated and real calls for a company
+        self._sim_pins: Dict[str, bool] = {}
+        self._sim_book: Optional[Any] = None  # the simulated book of the company last resolved, else None
 
     def use_trace(
         self, request_id: Optional[str], person: "Tuple[Optional[str], Optional[str]]" = (None, None)
@@ -213,13 +218,34 @@ class WriteFrame:
         return {"request_id": self.request_id, "acting_user_id": self.acting_user_id,
                 "acting_user_name": self.acting_user_name}
 
+    def simulating(self, company: AcCompany) -> bool:
+        """SS-AUTOCOUNT-SIMULATE: whether ``company`` runs simulated in this frame (pinned on first use)."""
+        if company.id not in self._sim_pins:
+            self._sim_pins[company.id] = simulate.is_simulated(self.db, company)
+        return self._sim_pins[company.id]
+
+    def _simulated_target(self, base_url: str) -> Optional[Any]:
+        """The simulated book behind ``base_url``, None for a real URL. The simulated URL with no book is
+        refused (never sent anywhere)."""
+        if base_url != simulate.SIM_BASE_URL:
+            return None
+        if self._sim_book is None:
+            raise WriteNotAllowed("")
+        return self._sim_book
+
     def _reader_for(self, base_url: str, log: Optional[cl.CallLog] = None) -> Any:
+        book = self._simulated_target(base_url)
+        if book is not None:  # simulated: the injected factories are never used, nothing leaves the process
+            return NotesReader(cl.attach_call_log(simulate.SimulatedDocReader(base_url, book), log or self._call_log), None)
         reader = auth.attach_headers(self._reader_factory(base_url), self._read_headers)
         reader = cl.attach_call_log(reader, log or self._call_log)
         # plan 73 D1: every PO / SPO read carries the values stored in the AutoCount DB (header + rows + FurtherDescription)
         return NotesReader(reader, self._notes_extra)
 
     def _client_for(self, base_url: str, log: Optional[cl.CallLog] = None) -> Any:
+        book = self._simulated_target(base_url)
+        if book is not None:
+            return cl.attach_call_log(simulate.SimulatedWriteClient(base_url, book), log or self._call_log)
         client = auth.attach_headers(self._client_factory(base_url), self._write_headers)
         return cl.attach_call_log(client, log or self._call_log)
 
@@ -288,6 +314,14 @@ class WriteFrame:
         """``(url, None)`` or ``(None, (code, message))``: the company's write
         connection URL resolved WITH tenant_id and the write guard applied."""
         self._refused_base_url = None
+        self._sim_book = None
+        if self.simulating(company):  # SS-AUTOCOUNT-SIMULATE: no connection, no key, no line-notes SQL read
+            self._notes_extra = None
+            self._write_headers, self._read_headers = {}, {}
+            if not company.is_active:
+                return None, (WRITE_DISABLED, "")
+            self._sim_book = simulate.SimulatedBook(self.db.get_bind(), company.tenant_id, company.id)
+            return simulate.SIM_BASE_URL, None
         self._notes_extra = self._line_notes_source(company)
         conn = self._write_connection(company)
         if conn is None:
@@ -297,7 +331,8 @@ class WriteFrame:
             assert_write_allowed(base_url)
         except WriteNotAllowed as exc:
             self._refused_base_url = base_url  # kept for the guard_refused call-log row only
-            return None, (exc.code, "")  # the code only: never the book name (AC-57-47)
+            # the code only, never the book name (AC-57-47); off production the plain reason (SS-AUTOCOUNT-SIMULATE)
+            return None, (exc.code, "" if simulate.is_production() else simulate.OFF_PROD_WRITE_REFUSED)
         try:  # the optional API key, read fresh on every action (no cache: rotation = next action)
             self._write_headers, self._read_headers = auth.write_headers(conn), auth.read_headers(conn)
         except auth.AuthConfigInvalid as exc:
@@ -326,6 +361,8 @@ class WriteFrame:
         """AC-57-47: the write-time test-company check, through the guard module's one
         function, before any request (a company can gain SQL data after its connection
         was set)."""
+        if self.simulating(company):  # a simulated book is never a live book
+            return
         try:
             guard.assert_test_company(self.db, company.tenant_id, company.id, book=self._company_book(company))
         except WriteConnectionError as exc:

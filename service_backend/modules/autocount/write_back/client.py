@@ -78,14 +78,26 @@ class AutoCountWriteClient:
         transport: Optional[httpx.BaseTransport] = None,
         timeout: float = 90.0,
     ) -> None:
-        assert_write_allowed(base_url)
         self.base_url = base_url
+        self._guard()
         self._transport = transport
         self._timeout = timeout
         self._call_log: Optional[cl.CallLog] = None
         self._auth_headers: Dict[str, str] = {}
         self._secrets: Tuple[str, ...] = ()
         self._extra_headers: Dict[str, str] = {}
+
+    def _guard(self) -> None:
+        """The allowlist guard, run at construction and before every request (a simulated client,
+        ``simulate.SimulatedWriteClient``, overrides it: its base URL is never a real book)."""
+        assert_write_allowed(self.base_url)
+
+    def _dispatch(self, http: httpx.Client, request: httpx.Request) -> httpx.Response:
+        """Send one request through the server gate (``simulate.SimulatedWriteClient`` sends to its book)."""
+        return server_gate.send_as_person(
+            http, request, self.base_url, self._timeout,
+            tenant_id=self._call_log.context.tenant_id if self._call_log is not None else "",
+        )
 
     def set_user_agent(self, user_agent: str) -> None:
         """Send ``user_agent`` on every request (plan 71: the ESB client's own User-Agent)."""
@@ -128,7 +140,7 @@ class AutoCountWriteClient:
         started = self._call_log.started() if self._call_log else None
         sent_path = path if params is None else str(httpx.URL(path, params=dict(params)))
         try:
-            assert_write_allowed(self.base_url)
+            self._guard()
         except WriteNotAllowed as exc:  # refused before sending: logged, nothing sent
             self._log(method, sent_path, body, started, None, None, cl.GUARD_REFUSED, exc.code)
             raise
@@ -143,10 +155,7 @@ class AutoCountWriteClient:
                     request = http.build_request(method, url, json=body, headers={**self._extra_headers, **self._auth_headers},
                                                  timeout=self._timeout)
                 sent_path = cl.vendor_path(self.base_url, request.url.raw_path.decode("ascii"))
-                response = server_gate.send_as_person(
-                    http, request, self.base_url, self._timeout,
-                    tenant_id=self._call_log.context.tenant_id if self._call_log is not None else "",
-                )
+                response = self._dispatch(http, request)
         except httpx.TimeoutException:
             self._log(method, sent_path, body, started, None, None, cl.TIMEOUT, "WRITE_TIMEOUT")
             raise WriteTransportError("WRITE_TIMEOUT") from None

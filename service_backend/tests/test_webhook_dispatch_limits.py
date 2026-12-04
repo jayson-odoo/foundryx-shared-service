@@ -672,6 +672,12 @@ def _time_phases(monkeypatch):
     return phases
 
 
+# Slack on the late-connect test's wall-clock bounds. Larger than the file's usual
+# 2.0 s on purpose: that test has no bounded stall to stay under (unlike STALL above),
+# and a CI runner stall pushed its window to 4.51 s with the deadline working.
+LATE_CONNECT_SLACK = 6.0
+
+
 @pytest.mark.parametrize("tls", [False, True], ids=["http", "tls"])
 def test_ac_51_01_connect_that_completes_after_the_deadline_sends_nothing(
     tls, session_factory, local_server, monkeypatch, request
@@ -699,11 +705,21 @@ def test_ac_51_01_connect_that_completes_after_the_deadline_sends_nothing(
         started = time.monotonic()
         outcome = _run(session_factory, did)
         ended = time.monotonic()
-        assert phases["window"] < LOW_DEADLINE + 2.0, (
+        # The outcome is the clock-free proof: the attempt was ended BY the deadline.
+        assert outcome == "retry"
+        assert _row(session_factory, did).error == wd.DEADLINE_ERROR.format(
+            seconds=wd.DELIVERY_DEADLINE_SECONDS
+        )
+        # Wall-clock bounds carry runner slack: nothing in this test stalls for a bounded
+        # time (the blackholed IPv4 connect never completes, the 200-byte head trickles
+        # at 0.5 s a byte = ~100 s), so a missing deadline still overshoots these bounds
+        # by 10x+, while a starved CI runner (-n auto) no longer fails them (4.51 s seen).
+        assert phases["window"] < LOW_DEADLINE + LATE_CONNECT_SLACK, (
             f"the deadline window took {phases['window']}s (attempt {ended - started:.1f}s), phases {phases}"
         )
-        assert phases["_post"] < LOW_DEADLINE + 1.0, f"the post alone took {phases['_post']:.1f}s, phases {phases}"
-        assert outcome == "retry"
+        assert phases["_post"] < LOW_DEADLINE + LATE_CONNECT_SLACK, (
+            f"the post alone took {phases['_post']:.1f}s, phases {phases}"
+        )
         time.sleep(1.0)
         assert _strays(before, dns) == [], "threads still working one second after the attempt"
         time.sleep(1.5)

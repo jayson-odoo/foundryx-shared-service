@@ -287,7 +287,8 @@ def test_ac_12_32_no_new_autocount_migration_added():
     AC-DB1-READY (plan 63) ships `0046_autocount_call_person` (acting person columns), moving it to 46, and
     AUTOCOUNT-STRANDED-OPS C.d ships `0047_autocount_spo_po_link` + `0048_autocount_so_row_index` (the SPO / SO row indexes), moving it to 48, and
     AC-LINE-NOTES-SETTING (plan 74) ships `0049_autocount_line_notes_conn` (ac_company.line_notes_connection_id), moving it to 49, and
-    SS-STOCK-PAGE-PAUSE-CONFIG ships `0051_autocount_run_pages` (run pages + pause columns), moving it to 51; a
+    SS-STOCK-PAGE-PAUSE-CONFIG ships `0051_autocount_run_pages` (run pages + pause columns), moving it to 51, and
+    SS-AUTOCOUNT-SIMULATE ships `0052_autocount_write_mode` (the per-company write mode table), moving it to 52; a
     reviewer/coder adding one beyond THAT for a schema-free slice still trips
     this guard rather than the drift going unnoticed."""
     versions_dir = (
@@ -299,9 +300,9 @@ def test_ac_12_32_no_new_autocount_migration_added():
         match = re.match(r"^(\d+)_", path.name)
         if match:
             highest = max(highest, int(match.group(1)))
-    assert highest <= 51, (
-        f"a new autocount migration (>0051) exists ({highest}) - AC-12-32 "
+    assert highest <= 53, (
+        f"a new autocount migration (>0053) exists ({highest}) - AC-12-32 "
         "says THIS plan ships no schema change (a later plan may legitimately "
         "move this ceiling again, as AC-CONSIGN-PULL just did from 29 to 30, and "
-        "SS-INTEGRATION-ALERT (plan 33) did from 30 to 31, SS-FURTHER-DESC-SEND from 49 to 50, SS-STOCK-PAGE-PAUSE-CONFIG from 50 to 51)"
+        "SS-INTEGRATION-ALERT (plan 33) did from 30 to 31, SS-FURTHER-DESC-SEND from 49 to 50, SS-STOCK-PAGE-PAUSE-CONFIG from 50 to 51, item reorder from 52 to 53)"
     )

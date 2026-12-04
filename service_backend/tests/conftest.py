@@ -201,6 +201,7 @@ def _session_factory_template():
         LEAD_CAPTURE_SCHEMA: "connector",
         HUB_CONNECTOR_SCHEMA: "connector",
         PLANNER3D_SCHEMA: "connector",
+        "app_dashboards": "connector",
     }
     engine = create_engine(
         "sqlite://",
@@ -357,6 +358,7 @@ def _ideation_session_factory_template():
         LEAD_CAPTURE_SCHEMA: "connector",
         HUB_CONNECTOR_SCHEMA: "connector",
         PLANNER3D_SCHEMA: "connector",
+        "app_dashboards": "connector",
     }
     engine = create_engine(
         "sqlite://",
@@ -512,6 +514,21 @@ def _reset_activity_volume_guard():
 
     _activity_service._guard_window_start = 0.0
     _activity_service._guard_window_count = 0
+    yield
+
+
+@pytest.fixture(autouse=True)
+def _autocount_write_mode_default_real(request, monkeypatch):
+    """SS-AUTOCOUNT-SIMULATE: off production a company with no write-mode setting is SIMULATED. The write-back
+    suites predate that default and drive their own fake vendor through injected factories against a test-book
+    company, i.e. the explicit ``real`` setting an admin would give a db3 company. So suite-wide the no-setting
+    default reads ``real``; a test marked ``simulate_default`` keeps the true default (the simulate suite)."""
+    if request.node.get_closest_marker("simulate_default") is not None:
+        yield
+        return
+    from modules.autocount.write_back import simulate as _simulate
+
+    monkeypatch.setattr(_simulate, "default_mode", lambda: _simulate.REAL)
     yield
 
 
@@ -694,6 +711,7 @@ def _meetings_session_factory_template():
         LEAD_CAPTURE_SCHEMA: "connector",
         HUB_CONNECTOR_SCHEMA: "connector",
         PLANNER3D_SCHEMA: "connector",
+        "app_dashboards": "connector",
     }
     engine = create_engine(
         "sqlite://",
@@ -812,6 +830,7 @@ def connector_session_factory():
             LEAD_CAPTURE_SCHEMA: "connector",
             HUB_CONNECTOR_SCHEMA: "connector",
             PLANNER3D_SCHEMA: "connector",
+            "app_dashboards": "connector",
         }
     )
     with engine.connect() as conn:
