@@ -368,6 +368,9 @@ def dispatch(db: Session, delivery_id: str) -> str:
     if not _service_enabled(db, tenant_id):
         _fail(db, delivery, "Hub Connector is not enabled for this tenant.")
         return "skip"
+    if delivery.event == "event.changed" and not hub.send_events:
+        _fail(db, delivery, "Send events is switched off for this hub.")
+        return "skip"
     older = _older_pending(db, delivery)
     if older is not None:
         # Oldest first per customer: wait just past the older one's next try.
@@ -459,6 +462,12 @@ def redeliver(db: Session, tenant_id: str, delivery_id: str) -> Optional[str]:
         raise HubError(404, "delivery_not_found", "Delivery not found.")
     if row.status == DELIVERY_PENDING:
         raise HubError(409, "delivery_pending", "This delivery is still being sent.")
+    if row.event == "event.changed":
+        from . import events_service
+
+        new_id = events_service.resend_event(db, row)
+        enqueue([new_id])
+        return new_id
     hub = hub_service.get_hub(db, tenant_id, row.hub_id)
     customer = (
         db.query(HcHubCustomer)
@@ -540,6 +549,7 @@ def list_deliveries(
             or_(
                 func.lower(func.coalesce(HcDelivery.customer_code, "")).like(pattern, escape="\\"),
                 func.lower(func.coalesce(HcDelivery.customer_name, "")).like(pattern, escape="\\"),
+                func.lower(func.coalesce(HcDelivery.subject_code, "")).like(pattern, escape="\\"),
             )
         )
     total = q.count()

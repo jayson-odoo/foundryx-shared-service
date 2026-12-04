@@ -21,6 +21,7 @@ const stop = (e: React.MouseEvent) => e.stopPropagation();
 
 const EVENT_LABELS: Record<string, string> = {
   'availability.updated': 'Availability update',
+  'event.changed': 'Event change',
 };
 
 /** The receiver's answer in plain words (never the raw technical error). */
@@ -73,7 +74,13 @@ export function useDeliveriesListConfig(hubId: string): ResourceListConfig<HubDe
         accessorFn: (r) => r.customerName,
         meta: { headerTitle: 'Customer' },
         header: ({ column }) => <DataGridColumnHeader title="Customer" column={column} />,
-        cell: ({ row }) => <ClampedText text={row.original.customerName} lines={1} className="font-medium" />,
+        cell: ({ row }) => (
+          <ClampedText
+            text={row.original.customerName ?? row.original.eventCode ?? '-'}
+            lines={1}
+            className="font-medium"
+          />
+        ),
         size: 200,
         enableSorting: true,
       },

@@ -1,0 +1,563 @@
+"""Events E2 - pass CRM events to hubs (connector v1, Shared Service half).
+
+  S1  CRM -> SS  ``POST /crm/v1/signals``: check ``X-Connector-Signature``
+                 against the CRM install's signing secret, dedupe on the
+                 signal id, re-read the event from the CRM (R1, content is a
+                 pull) and queue it to every hub of every tenant whose CRM
+                 feed connection names that company and whose "Send events"
+                 switch is on. The queue is the hub delivery ledger (signed,
+                 retried, "Send again", listed on Scheduled Tasks).
+  S2  CRM -> SS  ``GET /crm/v1/events/{company}/{code}/standing``: what the
+                 hubs last pushed, aggregates only - never a bidder.
+  H1  hub -> SS  ``PUT /api/v1/hub-connector/events/{code}/standing`` (hub key).
+  H2  hub -> SS  ``POST /api/v1/hub-connector/events/{code}/wins`` (hub key):
+                 each win stored (name + phone encrypted) and sent to the CRM
+                 wins intake (R2), idempotent on order ref.
+
+The company -> tenant map is the tenant's own CRM feed connection
+(``company`` on Settings > Integrations); the CRM stores no tenant ids.
+
+Every send sits behind a per-hub switch that is OFF by default. Nothing here
+logs a body; a winner's name and phone exist in clear text only while the R2
+request body is built.
+"""
+from __future__ import annotations
+
+import json
+import logging
+import uuid
+from datetime import datetime, timedelta, timezone
+from decimal import Decimal
+from typing import Any, Dict, List, Optional, Sequence, Tuple
+
+from pydantic import ValidationError
+from sqlalchemy.exc import IntegrityError
+from sqlalchemy.orm import Session
+
+from app.models.connection import Connection
+from app.models.tenant import Tenant
+from app.repositories.module_repository import ModuleRepository
+from app.secrets import decrypt_secret, encrypt_secret
+
+from .. import crm_feed, schemas
+from ..models import (
+    DELIVERY_FAILED,
+    DELIVERY_PENDING,
+    WIN_FAILED,
+    WIN_HELD,
+    WIN_PENDING,
+    WIN_SENT,
+    HcDelivery,
+    HcEventSignal,
+    HcEventStanding,
+    HcEventWin,
+    HcHub,
+)
+from . import delivery_service, hub_service
+from .hub_service import HubError
+
+logger = logging.getLogger(__name__)
+
+MODULE_NAME = "hub_connector"
+EVENT_CHANGED = "event.changed"
+WINS_PER_CALL = 200  # R2 accepts 1..200
+WIN_RETRY_LADDER = [60, 300, 1800, 7200, 21600, 86400]
+WIN_MAX_ATTEMPTS = len(WIN_RETRY_LADDER) + 1
+
+UNAUTHORIZED = HubError(401, "invalid_signature", "Invalid or missing signature.")
+
+
+def _now() -> datetime:
+    return datetime.now(timezone.utc)
+
+
+def _iso_z(dt: Optional[datetime]) -> Optional[str]:
+    return None if dt is None else dt.astimezone(timezone.utc).isoformat().replace("+00:00", "Z")
+
+
+def _enabled(db: Session, tenant_id: str) -> bool:
+    tenant = db.get(Tenant, tenant_id)
+    if tenant is None or not tenant.signin_allowed:
+        return False
+    return ModuleRepository(db).is_active(tenant_id, MODULE_NAME)
+
+
+def event_code(value: str) -> str:
+    value = (value or "").strip()
+    if not value or len(value) > 64:
+        raise HubError(422, "invalid_code", "The event code must be 1-64 characters.")
+    return value
+
+
+def safe_errors(exc: ValidationError) -> str:
+    """Field path + message only - NEVER the input value (it may be a phone)."""
+    parts = []
+    for err in exc.errors(include_input=False, include_url=False)[:5]:
+        loc = ".".join(str(p) for p in err.get("loc", ()))
+        msg = str(err.get("msg", "invalid"))
+        parts.append(f"{loc}: {msg}" if loc else msg)
+    return "; ".join(parts)[:300] or "Invalid."
+
+
+# ── who sent this: the CRM install's signing secret ─────────────────────────
+def _crm_sources(db: Session, company: str, header: Optional[str], payload: bytes) -> List[Tuple[str, crm_feed.FeedConfig]]:
+    """Every tenant whose CRM feed connection names ``company`` AND whose
+    signing secret verifies the request. The cross-tenant connection scan only
+    picks candidate secrets; nothing is read or written for a tenant until its
+    own secret has verified the request."""
+    if not header:
+        return []
+    wanted = company.strip().casefold()
+    rows = (
+        db.query(Connection)
+        .filter(Connection.provider == crm_feed.PROVIDER_KEY, Connection.is_active.is_(True))
+        .all()
+    )
+    out: List[Tuple[str, crm_feed.FeedConfig]] = []
+    for conn in rows:
+        if str((conn.config_json or {}).get("company") or "").strip().casefold() != wanted:
+            continue
+        try:
+            credentials = decrypt_secret(conn.credentials_json) or {}
+        except Exception:  # noqa: BLE001 - undecryptable = cannot verify
+            continue
+        secret = str(credentials.get("signingSecret") or "")
+        if not secret or not delivery_service.verify(secret, header, payload):
+            continue
+        if not _enabled(db, conn.tenant_id):
+            continue
+        try:
+            cfg = crm_feed.config_from(conn.config_json or {}, credentials)
+        except crm_feed.FeedError:
+            continue
+        out.append((conn.tenant_id, cfg))
+    return out
+
+
+# ── S1: the CRM says an event changed ────────────────────────────────────────
+def _event_hubs(db: Session, tenant_id: str) -> List[HcHub]:
+    return (
+        db.query(HcHub)
+        .filter(
+            HcHub.tenant_id == tenant_id,
+            HcHub.active.is_(True),
+            HcHub.send_events.is_(True),
+            HcHub.callback_url.isnot(None),
+        )
+        .order_by(HcHub.created_at.asc(), HcHub.id.asc())
+        .all()
+    )
+
+
+def queue_event(db: Session, hub: HcHub, company: str, code: str, event: Dict[str, Any]) -> str:
+    """Queue ONE ``event.changed`` delivery for this hub. An older one for the
+    same event still waiting is replaced (a late retry must never overwrite
+    newer content on the hub). Flushes, never commits."""
+    now = _now()
+    db.query(HcDelivery).filter(
+        HcDelivery.tenant_id == hub.tenant_id,
+        HcDelivery.hub_id == hub.id,
+        HcDelivery.event == EVENT_CHANGED,
+        HcDelivery.subject_code == code,
+        HcDelivery.status == DELIVERY_PENDING,
+    ).update(
+        {"status": DELIVERY_FAILED, "next_at": None, "last_error": "Replaced by a newer change."},
+        synchronize_session=False,
+    )
+    envelope = {
+        "v": 1,
+        "id": "evt_" + uuid.uuid4().hex,
+        "type": EVENT_CHANGED,
+        "created_at": _iso_z(now),
+        "data": {"hub": {"code": hub.code}, "company": company, "code": code, "event": event},
+    }
+    row = HcDelivery(
+        tenant_id=hub.tenant_id,
+        hub_id=hub.id,
+        event=EVENT_CHANGED,
+        subject_code=code,
+        seq=0,
+        full=True,
+        body_encrypted=encrypt_secret({"body": json.dumps(envelope, separators=(",", ":"), ensure_ascii=False)}),
+        item_count=len(event.get("items") or []),
+        attempt=0,
+        next_at=now,
+        status=DELIVERY_PENDING,
+    )
+    db.add(row)
+    db.flush()
+    return row.id
+
+
+def receive_signal(db: Session, raw: bytes, header: Optional[str]) -> Tuple[int, Dict[str, Any]]:
+    try:
+        signal = schemas.EventSignal.model_validate_json(raw)
+    except ValidationError:
+        # The body names the company whose secret verifies it; a body we
+        # cannot read cannot be authenticated either.
+        raise HubError(422, "invalid_body", "The body is not a v1 event.changed signal.")
+    company, code = signal.data.company, signal.data.code
+    sources = _crm_sources(db, company, header, raw)
+    if not sources:
+        raise UNAUTHORIZED
+
+    queued: List[str] = []
+    duplicate = switched_off = 0
+    read_errors: List[str] = []
+    for tenant_id, cfg in sources:
+        seen = (
+            db.query(HcEventSignal)
+            .filter(HcEventSignal.tenant_id == tenant_id, HcEventSignal.signal_id == signal.id)
+            .first()
+        )
+        if seen is not None:
+            duplicate += 1
+            continue
+        hubs = _event_hubs(db, tenant_id)
+        if not hubs:
+            switched_off += 1
+            continue
+        try:
+            event = crm_feed.read_event(cfg, code)
+        except crm_feed.FeedError as exc:
+            read_errors.append(exc.message)
+            logger.info("hub_connector event read failed for tenant %s (%s)", tenant_id, exc.status)
+            continue
+        delivery_service.tenant_lock(db, tenant_id)
+        # The signal row goes in first: a second copy of the same signal
+        # racing this one hits the unique key and queues nothing.
+        db.add(HcEventSignal(tenant_id=tenant_id, signal_id=signal.id, event_code=code))
+        try:
+            db.flush()
+        except IntegrityError:
+            db.rollback()
+            duplicate += 1
+            continue
+        ids = [queue_event(db, hub, cfg.company, code, event) for hub in hubs]
+        db.commit()
+        queued.extend(ids)
+    delivery_service.enqueue(queued)
+
+    body: Dict[str, Any] = {"v": 1, "id": signal.id}
+    if read_errors:
+        return 502, {**body, "code": "event_read_failed", "message": read_errors[0]}
+    if switched_off and not queued and not duplicate:
+        return 503, {**body, "code": "relay_switched_off",
+                     "message": "Sending events to EcoHub is switched off."}
+    return 200, {**body, "queued": len(queued), "duplicate": duplicate > 0}
+
+
+def resend_event(db: Session, delivery: HcDelivery) -> str:
+    """"Send again" for an event delivery: re-read the CURRENT event (never the
+    old body) and queue it. Commits."""
+    hub = hub_service.get_hub(db, delivery.tenant_id, delivery.hub_id)
+    if not hub.active or not hub.callback_url or not hub.send_events:
+        raise HubError(409, "hub_inactive", "Switch the hub and Send events on, and add a receiver URL first.")
+    from .sync_service import feed_config
+
+    try:
+        cfg = feed_config(db, delivery.tenant_id)
+        if cfg is None:
+            raise HubError(409, "feed_missing", "Connect the CRM feed under Settings > Integrations first.")
+        event = crm_feed.read_event(cfg, delivery.subject_code or "")
+    except crm_feed.FeedError as exc:
+        raise HubError(502, "event_read_failed", exc.message)
+    new_id = queue_event(db, hub, cfg.company, delivery.subject_code or "", event)
+    db.commit()
+    return new_id
+
+
+# ── S2: the CRM reads the live standing ─────────────────────────────────────
+def read_standing(db: Session, company: str, code: str, path: str, header: Optional[str]) -> Dict[str, Any]:
+    sources = _crm_sources(db, company, header, path.encode("utf-8"))
+    if not sources:
+        raise UNAUTHORIZED
+    tenant_ids = [t for t, _ in sources]
+    rows = (
+        db.query(HcEventStanding)
+        .filter(HcEventStanding.tenant_id.in_(tenant_ids), HcEventStanding.event_code == code)
+        .all()
+    )
+    latest = max((r.as_of for r in rows), default=None)
+    return schemas.EventStandingOut(
+        company=sources[0][1].company,
+        code=code,
+        as_of=_iso_z(latest),
+        items=merge_standing([r.items_json or [] for r in rows]),
+    ).model_dump()
+
+
+def merge_standing(snapshots: Sequence[Sequence[Dict[str, Any]]]) -> List[schemas.EventStandingItem]:
+    """One row per product across every hub: bids and units add up, the
+    lowest / highest winning bid is the min / max. One snapshot passes through."""
+    merged: Dict[str, Dict[str, Any]] = {}
+    for items in snapshots:
+        for raw in items:
+            item = schemas.EventStandingItem.model_validate(raw)
+            cur = merged.get(item.product_code)
+            if cur is None:
+                merged[item.product_code] = item.model_dump()
+                continue
+            cur["bids"] += item.bids
+            cur["units_with_winning_bid"] = format(
+                Decimal(cur["units_with_winning_bid"]) + Decimal(item.units_with_winning_bid), "f"
+            )
+            for key, pick in (("lowest_winning_bid", min), ("highest_winning_bid", max)):
+                values = [Decimal(v) for v in (cur[key], getattr(item, key)) if v is not None]
+                cur[key] = format(pick(values), "f") if values else None
+    return [schemas.EventStandingItem.model_validate(v) for v in merged.values()]
+
+
+# ── H1: a hub pushes the standing ────────────────────────────────────────────
+def push_standing(db: Session, tenant_id: str, hub_id: str, code: str, raw: bytes) -> Dict[str, Any]:
+    try:
+        push = schemas.EventStandingPush.model_validate_json(raw)
+    except ValidationError as exc:
+        raise HubError(422, "invalid_body", safe_errors(exc))
+    as_of = datetime.fromisoformat(push.as_of.replace("Z", "+00:00")).astimezone(timezone.utc)
+    row = (
+        db.query(HcEventStanding)
+        .filter(HcEventStanding.tenant_id == tenant_id, HcEventStanding.hub_id == hub_id,
+                HcEventStanding.event_code == code)
+        .first()
+    )
+    items = [item.model_dump() for item in push.items]
+    if row is None:
+        db.add(HcEventStanding(tenant_id=tenant_id, hub_id=hub_id, event_code=code, items_json=items, as_of=as_of))
+    elif as_of >= row.as_of:
+        # An older snapshot arriving late never overwrites a newer one.
+        row.items_json, row.as_of = items, as_of
+    db.commit()
+    return {"v": 1, "accepted": True}
+
+
+# ── H2: a hub reports wins ───────────────────────────────────────────────────
+def _differs(win: HcEventWin, line: schemas.EventWinLine) -> bool:
+    try:
+        winner = decrypt_secret(win.winner_encrypted) or {}
+    except Exception:  # noqa: BLE001
+        return True
+    return (
+        (win.product_code, win.qty, win.price, win.status, win.won_at, win.paid_at, win.lapsed_at)
+        != (line.product_code, line.qty, line.price, line.status, line.won_at, line.paid_at, line.lapsed_at)
+        or winner.get("name") != line.winner_name
+        or winner.get("phone") != line.winner_phone
+    )
+
+
+def receive_wins(db: Session, tenant_id: str, hub_id: str, code: str, raw: bytes) -> Dict[str, Any]:
+    """Store each win line on its own: one bad line never fails the batch."""
+    try:
+        push = schemas.EventWinsPush.model_validate_json(raw)
+    except ValidationError as exc:
+        raise HubError(422, "invalid_body", safe_errors(exc))
+    hub = hub_service.get_hub(db, tenant_id, hub_id)
+
+    results: List[Dict[str, Any]] = []
+    lines: List[Tuple[int, schemas.EventWinLine]] = []
+    for index, payload in enumerate(push.wins):
+        try:
+            lines.append((index, schemas.EventWinLine.model_validate(payload)))
+        except ValidationError as exc:
+            ref = payload.get("order_ref") if isinstance(payload, dict) else None
+            results.append({"index": index, "order_ref": str(ref)[:64] if ref else None,
+                            "outcome": "rejected", "reason": safe_errors(exc)})
+    refs = list(dict.fromkeys(line.order_ref for _, line in lines))
+    existing = {
+        w.order_ref: w
+        for w in db.query(HcEventWin).filter(HcEventWin.tenant_id == tenant_id, HcEventWin.order_ref.in_(refs)).all()
+    } if refs else {}
+    now = _now()
+    changed: List[HcEventWin] = []
+    for index, line in lines:
+        win = existing.get(line.order_ref)
+        if win is not None and (win.hub_id != hub.id or win.event_code != code):
+            results.append({"index": index, "order_ref": line.order_ref, "outcome": "rejected",
+                            "reason": "This order ref belongs to another event."})
+            continue
+        if win is not None and not _differs(win, line):
+            results.append({"index": index, "order_ref": line.order_ref, "outcome": "unchanged", "reason": None})
+            continue
+        if win is None:
+            win = HcEventWin(tenant_id=tenant_id, hub_id=hub.id, event_code=code, order_ref=line.order_ref)
+            db.add(win)
+            existing[line.order_ref] = win
+        win.product_code, win.qty, win.price = line.product_code, line.qty, line.price
+        win.status, win.won_at, win.paid_at, win.lapsed_at = line.status, line.won_at, line.paid_at, line.lapsed_at
+        win.winner_encrypted = encrypt_secret({"name": line.winner_name, "phone": line.winner_phone})
+        win.attempt, win.last_error = 0, None
+        win.send_status = WIN_PENDING if hub.send_wins else WIN_HELD
+        win.next_at = now if hub.send_wins else None
+        changed.append(win)
+        results.append({"index": index, "order_ref": line.order_ref, "outcome": "accepted", "reason": None})
+    db.commit()
+    if changed and hub.send_wins:
+        send_wins(db, changed)
+    results.sort(key=lambda r: r["index"])
+    return {"v": 1, "results": results}
+
+
+# ── R2: send wins to the CRM ─────────────────────────────────────────────────
+def _schedule_failure(win: HcEventWin, message: str, *, now: datetime) -> None:
+    win.last_error = message[:500]
+    if win.attempt < WIN_MAX_ATTEMPTS:
+        win.send_status = WIN_PENDING
+        win.next_at = now + timedelta(seconds=WIN_RETRY_LADDER[win.attempt - 1])
+    else:
+        win.send_status, win.next_at = WIN_FAILED, None
+
+
+def _send_chunk(cfg: Optional[crm_feed.FeedConfig], hub_code: str, code: str, chunk: List[HcEventWin]) -> None:
+    """ONE R2 call for up to 200 wins; updates each win's send state."""
+    now = _now()
+    for win in chunk:
+        win.attempt = (win.attempt or 0) + 1
+        win.last_attempt_at = now
+    if cfg is None:
+        for win in chunk:
+            win.send_status, win.next_at = WIN_FAILED, None
+            win.last_error = "Connect the CRM feed under Settings > Integrations first."
+        return
+    sendable: List[HcEventWin] = []
+    lines: List[Dict[str, Any]] = []
+    for win in chunk:
+        try:
+            winner = decrypt_secret(win.winner_encrypted) or {}
+        except Exception:  # noqa: BLE001
+            win.send_status, win.next_at, win.last_error = WIN_FAILED, None, "The stored win could not be read."
+            continue
+        sendable.append(win)
+        lines.append({
+            "order_ref": win.order_ref, "product_code": win.product_code, "qty": win.qty, "price": win.price,
+            "winner_name": winner.get("name", ""), "winner_phone": winner.get("phone", ""),
+            "status": win.status, "won_at": win.won_at, "paid_at": win.paid_at, "lapsed_at": win.lapsed_at,
+        })
+    if not sendable:
+        return
+    try:
+        results = crm_feed.send_wins(cfg, code, lines)
+    except crm_feed.FeedError as exc:
+        for win in sendable:
+            _schedule_failure(win, exc.message, now=now)
+        logger.info("hub_connector wins to the CRM failed (hub %s, %s wins, status %s)", hub_code, len(sendable), exc.status)
+        return
+    finally:
+        lines.clear()  # the only clear-text copy of names and phones
+    by_ref = {str(r.get("order_ref")): r for r in results}
+    for win in sendable:
+        result = by_ref.get(win.order_ref) or {}
+        outcome = result.get("outcome")
+        if outcome in ("created", "updated", "unchanged"):
+            win.send_status, win.next_at, win.last_error, win.sent_at = WIN_SENT, None, None, now
+        elif outcome == "skipped":
+            # A refusal, not a fault: sending the same state again cannot help.
+            reason = "".join(ch for ch in str(result.get("reason") or "") if ch.isprintable())[:200]
+            win.send_status, win.next_at = WIN_FAILED, None
+            win.last_error = f"The CRM skipped it: {reason}" if reason else "The CRM skipped it."
+        else:
+            _schedule_failure(win, "The CRM did not report a result for it.", now=now)
+    logger.info("hub_connector wins to the CRM: %s in one call (hub %s)", len(sendable), hub_code)
+
+
+def send_wins(db: Session, wins: Sequence[HcEventWin]) -> None:
+    """Send these wins: grouped per (tenant, hub, event), chunked at the R2
+    limit - one request per chunk, never one per win. Commits."""
+    from .sync_service import feed_config
+
+    groups: Dict[Tuple[str, str, str], List[HcEventWin]] = {}
+    for win in wins:
+        groups.setdefault((win.tenant_id, win.hub_id, win.event_code), []).append(win)
+    configs: Dict[str, Optional[crm_feed.FeedConfig]] = {}
+    for (tenant_id, hub_id, code), group in groups.items():
+        if tenant_id not in configs:
+            try:
+                configs[tenant_id] = feed_config(db, tenant_id)
+            except crm_feed.FeedError:
+                configs[tenant_id] = None
+        hub = db.query(HcHub).filter(HcHub.id == hub_id, HcHub.tenant_id == tenant_id).first()
+        for start in range(0, len(group), WINS_PER_CALL):
+            _send_chunk(configs[tenant_id], hub.code if hub else "", code, group[start:start + WINS_PER_CALL])
+        db.commit()
+
+
+def send_due_wins(db: Session, *, tenant_id: Optional[str] = None, limit: int = 1000) -> int:
+    """Send every PENDING win whose time has come, on hubs whose switch is on.
+    The beat tick runs it for every tenant; ``tenant_id`` limits it to one."""
+    now = _now()
+    q = (
+        db.query(HcEventWin)
+        .join(HcHub, HcHub.id == HcEventWin.hub_id)
+        .filter(HcEventWin.send_status == WIN_PENDING, HcEventWin.next_at <= now, HcHub.send_wins.is_(True))
+    )
+    if tenant_id is not None:
+        q = q.filter(HcEventWin.tenant_id == tenant_id)
+    due = [w for w in q.order_by(HcEventWin.next_at.asc()).limit(limit).all() if _enabled(db, w.tenant_id)]
+    error = None
+    try:
+        send_wins(db, due)
+    except Exception:  # noqa: BLE001 - the tick must stamp and survive
+        logger.exception("hub_connector wins run failed")
+        db.rollback()
+        error = "Some winners could not be sent."
+    if tenant_id is None:
+        from . import jobs_service
+
+        jobs_service.stamp(db, jobs_service.JOB_WINS, error)
+    return len(due)
+
+
+def send_now(db: Session, tenant_id: str, hub_id: str, ids: Sequence[str]) -> Dict[str, int]:
+    """Staff "Send now" on chosen wins (held or failed). Skipped while the hub's
+    "Send winners" switch is off, or when already sent. One set-based read."""
+    hub = hub_service.get_hub(db, tenant_id, hub_id)
+    unique = list(dict.fromkeys(ids))
+    rows = (
+        db.query(HcEventWin)
+        .filter(HcEventWin.tenant_id == tenant_id, HcEventWin.hub_id == hub.id, HcEventWin.id.in_(unique))
+        .all()
+    ) if unique else []
+    picked = [w for w in rows if hub.send_wins and w.send_status != WIN_SENT]
+    skipped = len(unique) - len(picked)
+    for win in picked:
+        win.attempt = 0
+    send_wins(db, picked)
+    sent = sum(1 for w in picked if w.send_status == WIN_SENT)
+    return {"sent": sent, "skipped": skipped, "failed": len(picked) - sent}
+
+
+_WIN_SORT = {
+    "createdAt": HcEventWin.created_at,
+    "updatedAt": HcEventWin.updated_at,
+    "eventCode": HcEventWin.event_code,
+    "orderRef": HcEventWin.order_ref,
+    "productCode": HcEventWin.product_code,
+    "status": HcEventWin.status,
+    "sendStatus": HcEventWin.send_status,
+    "attempt": HcEventWin.attempt,
+    "sentAt": HcEventWin.sent_at,
+}
+
+
+def list_wins(db: Session, tenant_id: str, hub_id: str, *, statuses: Sequence[str] = (),
+              send_statuses: Sequence[str] = (), search: Optional[str] = None, sort: Optional[str] = None,
+              order: str = "desc", page: int = 0, page_size: int = 25):
+    from sqlalchemy import func, or_
+
+    hub_service.get_hub(db, tenant_id, hub_id)
+    q = db.query(HcEventWin).filter(HcEventWin.tenant_id == tenant_id, HcEventWin.hub_id == hub_id)
+    if statuses:
+        q = q.filter(HcEventWin.status.in_(list(statuses)))
+    if send_statuses:
+        q = q.filter(HcEventWin.send_status.in_(list(send_statuses)))
+    if search and search.strip():
+        pattern = hub_service._like(search.strip())
+        q = q.filter(or_(
+            func.lower(HcEventWin.order_ref).like(pattern, escape="\\"),
+            func.lower(HcEventWin.event_code).like(pattern, escape="\\"),
+            func.lower(HcEventWin.product_code).like(pattern, escape="\\"),
+        ))
+    total = q.count()
+    offset, size = hub_service._page(page, page_size)
+    column = _WIN_SORT.get(sort or "", HcEventWin.created_at)
+    primary = column.asc() if order == "asc" else column.desc()
+    return q.order_by(primary, HcEventWin.id.asc()).offset(offset).limit(size).all(), total

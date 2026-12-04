@@ -202,7 +202,6 @@ def _session_factory_template():
         HUB_CONNECTOR_SCHEMA: "connector",
         PLANNER3D_SCHEMA: "connector",
         "app_dashboards": "connector",
-        "app_events_relay": "connector",
     }
     engine = create_engine(
         "sqlite://",

@@ -202,6 +202,11 @@ class HubSourceProvider:
              "placeholder": "https://crm.example.com"},
             {"key": "company", "label": "Company code", "type": "text", "required": True},
             {"key": "apiKey", "label": "Connector key", "type": "password", "required": True, "secret": True},
+            # Events E2: the CRM install's one signing secret - checks the
+            # event signals and standing reads the CRM sends here. Optional:
+            # without it the stock feed works as before and events are refused.
+            {"key": "signingSecret", "label": "Signing secret", "type": "password", "required": False,
+             "secret": True},
         ]
 
     def test(self, config: Dict[str, Any], credentials: Dict[str, Any], target: Optional[str] = None) -> TestResult:
@@ -211,3 +216,73 @@ class HubSourceProvider:
         except FeedError as exc:
             return TestResult(ok=False, message=exc.message)
         return TestResult(ok=True, message=f"Connected. The CRM lists {count} locations for this company.")
+
+
+# ── Events E2 (connector v1): R1 read one event, R2 send winners ────────────
+EVENT_PATH = FEED_PATH + "/events/{company}/{code}"
+WINS_PATH = FEED_PATH + "/events/{company}/{code}/wins"
+EVENT_TIMEOUT_SECONDS = 4.0  # the CRM gives a signal 10 s; the read must fit inside it
+WINS_TIMEOUT_SECONDS = 15.0
+
+
+def _event_url(cfg: FeedConfig, template: str, code: str) -> str:
+    from urllib.parse import quote
+
+    return cfg.base_url.rstrip("/") + template.format(
+        company=quote(cfg.company, safe=""), code=quote(code, safe="")
+    )
+
+
+def _send(method: str, url: str, api_key: str, *, json_body: Optional[Dict[str, Any]], timeout: float):
+    release_read_transactions()
+    client = _http()
+    try:
+        response = client.request(
+            method, url, json=json_body, timeout=timeout,
+            headers={"X-API-Key": api_key, "Accept": "application/json"},
+        )
+    except httpx.HTTPError as exc:
+        raise FeedError("Could not reach the CRM.") from exc
+    finally:
+        client.close()
+    if len(response.content) > MAX_RESPONSE_BYTES:
+        raise FeedError("The CRM answer was too large.")
+    try:
+        body = response.json() if response.content else {}
+    except ValueError:
+        body = {}
+    return response, body if isinstance(body, dict) else {}
+
+
+def _event_error(status: int, body: Dict[str, Any], retry: Optional[str]) -> FeedError:
+    code = body.get("code")
+    if status == 404 and code == "event_not_found":
+        message = "The CRM has no such event for this company."
+    elif status == 403 and code == "planner_company_unresolved":
+        message = "The CRM does not know this company code."
+    else:
+        message = _explain(status, body)
+    return FeedError(message, retry_after=int(retry) if retry and retry.isdigit() else None, status=status)
+
+
+def read_event(cfg: FeedConfig, code: str) -> Dict[str, Any]:
+    """R1: the event as the CRM holds it now (content is a pull)."""
+    response, body = _send("GET", _event_url(cfg, EVENT_PATH, code), cfg.api_key,
+                           json_body=None, timeout=EVENT_TIMEOUT_SECONDS)
+    if response.status_code != 200:
+        raise _event_error(response.status_code, body, response.headers.get("Retry-After"))
+    if body.get("v") != 1 or str(body.get("code", "")) != code:
+        raise FeedError("The CRM answered in an unexpected shape.")
+    return body
+
+
+def send_wins(cfg: FeedConfig, code: str, wins: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
+    """R2: 1..200 wins; returns the CRM's per-order results."""
+    response, body = _send("POST", _event_url(cfg, WINS_PATH, code), cfg.api_key,
+                           json_body={"v": 1, "wins": wins}, timeout=WINS_TIMEOUT_SECONDS)
+    if response.status_code != 200:
+        raise _event_error(response.status_code, body, response.headers.get("Retry-After"))
+    results = body.get("results")
+    if body.get("v") != 1 or not isinstance(results, list):
+        raise FeedError("The CRM answered in an unexpected shape.")
+    return [r for r in results if isinstance(r, dict)]

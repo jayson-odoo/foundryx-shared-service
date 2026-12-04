@@ -1,19 +1,28 @@
 # EVENTS-E2-SS - pass an event to EcoHub (Shared Service half) - behaviour card
 
-Status: DRAFT (building to the CRM lane's v1 contract file once it is pushed; until then red tests against the shapes below).
-Source: sorento-crm PLAN-b2b-ecom-01dec.md section 3 (D3, D7, D8) + 4, NOTE-ecohub-asks-02dec.md. Where this card and the plan differ, the plan wins.
+Status: BUILT on Hub Connector (lane EVENTS-E2-SS). Shapes follow the CRM lane's connector v1 contract, which is the contract of record; this card covers only what that contract leaves to the Shared Service.
 
-## What the Shared Service does (the "SS pair" bullet only)
-1. **Relay the `event.changed` signal** - CRM POSTs a signed `{v, company, code}` signal; SS verifies the signature, maps company -> tenant, records it, and relays it to EcoHub.
-2. **Company -> tenant mapping** in SS admin - an explicit link a person sets (never matched by name).
-3. **Standing read** - `GET /crm/v1/events/{company}/{code}/standing` - per item: current top bids / units taken, NO bidder identity.
-4. **Forward OrderSink wins** - EcoHub wins (order ref, product code, qty, price, winner name + phone, status Won/Paid/Lapsed) are forwarded to the CRM wins intake, idempotent on order ref.
+## Where it lives
+Inside `modules/hub_connector`, not a separate module (reuse first):
+- **The hub is the receiver.** EcoHub is a Hub Connector hub: its receiver URL, signing secret, hub keys, delivery ledger (retry ladder, Send again) and Scheduled Tasks are reused as they are.
+- **Company -> tenant map = the tenant's CRM feed connection** (Settings > Integrations, `company` field). The CRM stores no tenant ids. The same connection carries the CRM install's **Signing secret** (new optional, write-only field), which checks every signal and standing read the CRM sends.
+
+## Behaviour
+1. **Signal (`POST /crm/v1/signals`).** Accepted only when a tenant whose feed connection names that company verifies the signature with its own signing secret (case-insensitive company match; the 300 s window). Deduped on the signal id per tenant. The event content is then read from the CRM (content is a pull) and one `event.changed` delivery is queued per hub whose **Send events** switch is on. A newer change replaces an older one still waiting for the same hub and event.
+   - Send events off on every hub: 503 `relay_switched_off`; nothing read, nothing recorded (the same signal can come again later).
+   - CRM read fails: 502 `event_read_failed`; nothing recorded.
+   - Hub down: the signal still answers 200 (delivered to SS); the ledger retries. **Send again** re-reads the current event, never re-sends the old body. Switching Send events off stops a queued event.
+2. **Standing.** A hub pushes `PUT /api/v1/hub-connector/events/{code}/standing` with its hub key; only the aggregate fields are kept (anything else a hub adds is dropped before storage). An older snapshot never overwrites a newer one. `GET /crm/v1/events/{company}/{code}/standing` sums bids and units across the tenant's hubs and takes the min / max winning bid. Never a bidder.
+3. **Winners.** A hub posts `POST /api/v1/hub-connector/events/{code}/wins` with its hub key. Each line is checked on its own (one bad line never fails the batch; a rejection reason never echoes the value). Stored per order ref; the same state again is `unchanged`; an order ref already used by another event is rejected.
+   - **Send winners** switch off: stored as HELD, nothing sent. Staff **Send now** sends chosen held or failed winners once the switch is on.
+   - Switch on: sent to the CRM wins intake right away, up to 200 per call. A CRM `skipped` result = FAILED with the CRM's reason (no retry: the same state cannot help). Errors and missing results retry on a ladder (1 min to 24 h); the Scheduled Task **Winners to the CRM** runs due retries every minute.
+   - `pay_where` offline or ecohub: both accepted; won, paid and lapsed are all accepted as sent by the hub (no payment provider here).
+
+## Personal data (winner name and phone)
+- Held only for winners, Fernet-encrypted at rest, decrypted only while the CRM request body is built.
+- Never logged, never in the staff list, never in an error or a rejection reason, never in hub history.
+- Deleted with the hub, and with the tenant's module data on uninstall.
 
 ## Safety
-- Every outbound send (to EcoHub and to CRM) sits behind a per-link switch that is OFF by default. OFF = recorded, not sent.
-- Tests use a fake receiver (httpx MockTransport); nothing reaches a real EcoHub or CRM.
-- Winner name + phone are personal data: phone stored encrypted (Fernet, `app/secrets.py`), never logged, only winners are held.
-- Keyed by company code + event code, never CRM ids. Contract version `v1` in every body.
-
-## Open (asked on the PR)
-- Exact field names of the v1 contract (CRM lane file).
+- Both switches OFF by default on every hub, existing hubs included (migration `0004_hc_events` adds them as `false`).
+- Tests use a fake CRM and a stub hub with invented values; nothing reaches a real CRM or EcoHub.

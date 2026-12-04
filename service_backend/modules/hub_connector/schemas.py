@@ -2,9 +2,10 @@
 from __future__ import annotations
 
 from datetime import datetime
-from typing import Any, Dict, List, Optional
+from decimal import ROUND_HALF_UP, Decimal, InvalidOperation
+from typing import Annotated, Any, Dict, List, Literal, Optional
 
-from pydantic import BaseModel, Field, StrictInt
+from pydantic import AfterValidator, BaseModel, ConfigDict, Field, StrictInt, model_validator
 
 from app.schemas.base import ApiModel
 
@@ -25,6 +26,8 @@ class HubItem(ApiModel):
     callbackUrl: Optional[str] = None
     exposePrice: bool
     active: bool
+    sendEvents: bool = False
+    sendWins: bool = False
     customerCount: int = 0
     lastSuccessAt: Optional[datetime] = None
     createdAt: Optional[datetime] = None
@@ -53,6 +56,8 @@ class HubUpdate(BaseModel):
     callbackUrl: Optional[str] = Field(default=None, max_length=2000)
     exposePrice: Optional[bool] = None
     active: Optional[bool] = None
+    sendEvents: Optional[bool] = None
+    sendWins: Optional[bool] = None
 
 
 class SecretOut(BaseModel):
@@ -104,6 +109,7 @@ class DeliveryItem(ApiModel):
     event: str
     customerCode: Optional[str] = None
     customerName: Optional[str] = None
+    eventCode: Optional[str] = None
     itemCount: int = 0
     status: str
     attempt: int
@@ -199,3 +205,167 @@ class ScheduledTask(ApiModel):
 
 class ScheduledTaskList(BaseModel):
     data: List[ScheduledTask]
+
+
+# ── Events E2 (connector v1) ─────────────────────────────────────────────────
+# snake_case plain models matching the connector contract: "v": 1 on every
+# payload, codes not ids, money a string with 2 places, qty a string with 4,
+# times ISO 8601 with an offset. ``extra="ignore"`` inbound: whatever a sender
+# adds beyond these fields (a bidder name on a standing row) is dropped here
+# and never stored.
+EVENTS_VERSION = 1
+MAX_WINS_PER_PUSH = 200
+
+
+def _code(value: str) -> str:
+    value = (value or "").strip()
+    if not value or len(value) > 64:
+        raise ValueError("must be 1-64 characters")
+    return value
+
+
+def _decimal_places(places: int):
+    quantum = Decimal(1).scaleb(-places)
+
+    def check(value: str) -> str:
+        try:
+            d = Decimal(str(value).strip())
+        except (InvalidOperation, ValueError):
+            raise ValueError(f"must be a decimal string with {places} places")
+        if not d.is_finite() or d < 0:
+            raise ValueError(f"must be a decimal string with {places} places")
+        q = d.quantize(quantum, rounding=ROUND_HALF_UP)
+        if q != d:
+            raise ValueError(f"must have at most {places} decimal places")
+        return format(q, "f")
+
+    return check
+
+
+def _iso_with_offset(value: str) -> str:
+    value = (value or "").strip()
+    try:
+        parsed = datetime.fromisoformat(value.replace("Z", "+00:00"))
+    except ValueError:
+        raise ValueError("must be an ISO 8601 time with an offset")
+    if parsed.tzinfo is None:
+        raise ValueError("must be an ISO 8601 time with an offset")
+    return value
+
+
+EvCode = Annotated[str, AfterValidator(_code)]
+Money = Annotated[str, AfterValidator(_decimal_places(2))]
+Qty = Annotated[str, AfterValidator(_decimal_places(4))]
+IsoTime = Annotated[str, AfterValidator(_iso_with_offset)]
+
+
+class EventSignalData(BaseModel):
+    model_config = ConfigDict(extra="ignore")
+
+    company: EvCode
+    code: EvCode
+
+
+class EventSignal(BaseModel):
+    model_config = ConfigDict(extra="ignore")
+
+    v: Literal[1]
+    id: Annotated[str, Field(pattern=r"^evt_[0-9a-f]{32}$")]
+    type: Literal["event.changed"]
+    created_at: IsoTime
+    data: EventSignalData
+
+
+class EventStandingItem(BaseModel):
+    """Aggregates only - never a bidder."""
+
+    model_config = ConfigDict(extra="ignore")
+
+    product_code: EvCode
+    bids: int = Field(ge=0)
+    lowest_winning_bid: Optional[Money] = None
+    highest_winning_bid: Optional[Money] = None
+    units_with_winning_bid: Qty = "0.0000"
+
+
+class EventStandingPush(BaseModel):
+    model_config = ConfigDict(extra="ignore")
+
+    v: Literal[1]
+    as_of: IsoTime
+    items: List[EventStandingItem] = Field(default_factory=list, max_length=2000)
+
+
+class EventStandingOut(BaseModel):
+    v: int = EVENTS_VERSION
+    company: str
+    code: str
+    as_of: Optional[str] = None
+    items: List[EventStandingItem]
+
+
+class EventWinLine(BaseModel):
+    """One won line, applied line by line: one bad line never fails the batch."""
+
+    model_config = ConfigDict(extra="ignore")
+
+    order_ref: EvCode
+    product_code: EvCode
+    qty: Qty
+    price: Money
+    winner_name: Annotated[str, Field(min_length=1, max_length=200)]
+    winner_phone: Annotated[str, Field(min_length=3, max_length=40)]
+    status: Literal["won", "paid", "lapsed"]
+    won_at: IsoTime
+    paid_at: Optional[IsoTime] = None
+    lapsed_at: Optional[IsoTime] = None
+
+    @model_validator(mode="after")
+    def _status_times(self) -> "EventWinLine":
+        if self.status == "paid" and not self.paid_at:
+            raise ValueError("paid_at is required when status is paid")
+        if self.status == "lapsed" and not self.lapsed_at:
+            raise ValueError("lapsed_at is required when status is lapsed")
+        return self
+
+
+class EventWinsPush(BaseModel):
+    model_config = ConfigDict(extra="ignore")
+
+    v: Literal[1]
+    wins: List[Any] = Field(min_length=1, max_length=MAX_WINS_PER_PUSH)
+
+
+class EventWinItem(ApiModel):
+    """Staff list row: never the winner's name or phone."""
+
+    model_config = ConfigDict(from_attributes=True, populate_by_name=True)
+
+    id: str
+    eventCode: str = Field(validation_alias="event_code")
+    orderRef: str = Field(validation_alias="order_ref")
+    productCode: str = Field(validation_alias="product_code")
+    qty: str
+    price: str
+    status: str
+    sendStatus: str = Field(validation_alias="send_status")
+    attempt: int = 0
+    lastError: Optional[str] = Field(default=None, validation_alias="last_error")
+    lastAttemptAt: Optional[datetime] = Field(default=None, validation_alias="last_attempt_at")
+    sentAt: Optional[datetime] = Field(default=None, validation_alias="sent_at")
+    createdAt: Optional[datetime] = Field(default=None, validation_alias="created_at")
+
+
+class EventWinPage(BaseModel):
+    data: List[EventWinItem]
+    total: int
+
+
+class EventWinIds(BaseModel):
+    ids: List[str] = Field(min_length=1, max_length=500)
+
+
+class EventWinSendOut(BaseModel):
+    sent: int
+    skipped: int
+    failed: int
