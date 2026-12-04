@@ -114,9 +114,14 @@ def public_config(db: Session, planner: PublicPlanner) -> dict:
     light = tokens.get("light") if isinstance(tokens, dict) else None
     colour = light.get("primary") if isinstance(light, dict) else None
     app_name = (branding.get("appName") or "").strip()
+    from .design_service import consent_sentence
+
+    name = planner.display_name or app_name
     return {
-        "displayName": planner.display_name or app_name,
+        "displayName": name,
         "logoUrl": branding.get("logoUrl"),
         "primaryColor": colour if isinstance(colour, str) else None,
         "rendersEnabled": False,
+        # PLANNER-3D-PUB-S3: the one consent tick of the Save dialog, naming the company.
+        "consentText": consent_sentence(name),
     }

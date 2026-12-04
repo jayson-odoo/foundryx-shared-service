@@ -172,7 +172,7 @@ def test_ac01_every_unavailable_case_is_the_same_404(client, p3, case):
 def test_ac20_config_returns_display_fields_only(client, p3):
     _company(p3)
     body = client.get(f"{BASE}/config").json()
-    assert set(body) == {"displayName", "logoUrl", "primaryColor", "rendersEnabled"}
+    assert set(body) == {"displayName", "logoUrl", "primaryColor", "rendersEnabled", "consentText"}  # consentText: S3
     assert body["rendersEnabled"] is False
     text = json.dumps(body)
     assert DEFAULT_TENANT_ID not in text

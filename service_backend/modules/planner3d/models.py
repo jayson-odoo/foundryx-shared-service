@@ -227,6 +227,9 @@ class P3Delivery(Planner3dBase):
 
 DEFAULT_JOB_CAP_USD = 2.0
 DEFAULT_MONTHLY_CAP_USD = 50.0
+# PLANNER-3D-PUB-S3 (contract 4, 7.3): Saves (so leads) one tenant's public planner accepts per
+# UTC day, all its companies together.
+DEFAULT_PUBLIC_DAILY_SAVES = 200
 
 
 class P3Settings(Planner3dBase):
@@ -244,6 +247,10 @@ class P3Settings(Planner3dBase):
     monthly_cap_usd = Column(Float, nullable=False, default=DEFAULT_MONTHLY_CAP_USD)
     # PLANNER-3D-PUBLIC-S1: the public bathroom planner page. OFF until staff turn it on.
     public_planner_enabled = Column(Boolean, nullable=False, default=False, server_default="false")
+    # PLANNER-3D-PUB-S3: daily Save budget of the public planner (contract 4).
+    public_daily_saves = Column(
+        Integer, nullable=False, default=DEFAULT_PUBLIC_DAILY_SAVES, server_default=str(DEFAULT_PUBLIC_DAILY_SAVES)
+    )
     updated_by = Column(String, nullable=True)
     updated_at = Column(UTCDateTime(), default=_now, onupdate=_now, nullable=False)
 
@@ -286,3 +293,33 @@ class P3Company(Planner3dBase):
     display_name = Column(String(200), nullable=True)
     active = Column(Boolean, nullable=False, default=True)
     created_at = Column(UTCDateTime(), default=_now, nullable=False)
+
+
+class P3Design(Planner3dBase):
+    """A design saved from the public planner (PLANNER-3D-PUB-S3, contract 5.5 and 7.3).
+
+    ``id`` is ``dsn_`` + 128 random bits (the share link needs nothing else). Only the
+    edit token's sha256 is kept. ``person_encrypted`` is the Fernet-encrypted name /
+    mobile / email the customer typed: never a plain column, never returned by a
+    public route, never logged. ``consent_json`` holds the ticks and the exact sentence
+    shown. Lines and scene hold product codes and positions only, never a price."""
+
+    __tablename__ = "p3_design"
+    __table_args__ = (
+        Index("ix_p3_design_tenant_created", "tenant_id", "created_at"),
+        Index("ix_p3_design_company", "company_id"),
+    )
+
+    id = Column(String(64), primary_key=True)
+    tenant_id = Column(String, nullable=False)
+    company_id = Column(String, ForeignKey("p3_company.id"), nullable=False)
+    revision = Column(Integer, nullable=False, default=1)
+    edit_token_hash = Column(String(64), nullable=False)
+    planner_code = Column(String(64), nullable=True)
+    person_encrypted = Column(Text, nullable=False)
+    consent_json = Column(_JSON, nullable=False)
+    room_json = Column(_JSON, nullable=False)
+    lines_json = Column(_JSON, nullable=False)
+    scene_json = Column(_JSON, nullable=True)
+    created_at = Column(UTCDateTime(), default=_now, nullable=False)
+    saved_at = Column(UTCDateTime(), default=_now, nullable=False)
