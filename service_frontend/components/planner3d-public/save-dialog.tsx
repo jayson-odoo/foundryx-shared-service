@@ -23,8 +23,8 @@ export interface SaveDialogProps {
   onOpenChange: (open: boolean) => void;
   consentText: string;
   lines: RoomLine[];
-  /** Product names by code, to name products that left the catalogue. */
-  nameOf: (code: string) => string;
+  /** A product's name by code while the catalogue still has it, else null. */
+  nameOf: (code: string) => string | null;
   onSave: (person: PlannerPerson) => Promise<PlannerSaveResult>;
 }
 
@@ -80,12 +80,22 @@ export function SaveDialog({ open, onOpenChange, consentText, lines, nameOf, onS
         setPhase({ kind: 'form' });
         return;
       }
-      setPhase({ kind: 'failed', message: 'Your design could not be saved.', retry: true });
+      // Room, products or layout refused: say which, no retry (the same design would fail again).
+      const message = result.fields.includes('lines')
+        ? 'Add a product to your room.'
+        : result.fields.includes('room')
+          ? 'Check the room size.'
+          : 'Your design could not be saved.';
+      setPhase({ kind: 'failed', message, retry: message === 'Your design could not be saved.' });
       return;
     }
     if (result.kind === 'unavailable') {
-      const names = result.codes.map(nameOf).join(', ');
-      setPhase({ kind: 'failed', message: `No longer available: ${names}. Remove it from your room and save again.`, retry: false });
+      const names = result.codes.map(nameOf).filter((n): n is string => Boolean(n));
+      const message =
+        names.length > 0
+          ? `No longer available: ${names.join(', ')}. Remove from your room and save again.`
+          : 'Some products are no longer available. Remove them from your room and save again.';
+      setPhase({ kind: 'failed', message, retry: false });
       return;
     }
     if (result.kind === 'busy') {

@@ -127,6 +127,9 @@ export function PlannerWorkspace({
   const [history, setHistory] = useState<History<Design>>(() => startHistory(shared?.design ?? emptyDesign()));
   const [step, setStep] = useState<PlannerStep>(shared ? 'products' : 'room');
   const [saveOpen, setSaveOpen] = useState(false);
+  // While a share link shows someone's saved design, this browser's own copy is left as it
+  // is; once the customer saves, the design is theirs and is kept in the browser again.
+  const [viewingShared, setViewingShared] = useState(Boolean(shared));
   const { save } = usePlannerSave(company, shared?.designId ?? null, service);
   // The link's own ref wins; a shared design keeps the ref it was saved with (contract 5.5).
   const ref = [plannerRef, shared?.ref].find((r): r is string => typeof r === 'string' && REF.test(r)) ?? null;
@@ -149,8 +152,8 @@ export function PlannerWorkspace({
   }, [company, shared]);
 
   useEffect(() => {
-    if (restored.current) saveDesign(company, design);
-  }, [company, design]);
+    if (restored.current && !viewingShared) saveDesign(company, design);
+  }, [company, design, viewingShared]);
 
   // The tab names the company (its display name, never its code), never the platform.
   useEffect(() => {
@@ -229,14 +232,17 @@ export function PlannerWorkspace({
   const hasItems = design.items.length > 0;
   const lines = useMemo(() => roomLines(design, byCode), [design, byCode]);
 
-  const onSave = (person: PlannerPerson) =>
-    save({
+  const onSave = async (person: PlannerPerson) => {
+    const result = await save({
       ref,
       person,
       room: { shape: 'rectangle', ...design.room },
       lines: designLines(design),
       scene: design,
     });
+    if (result.ok) setViewingShared(false);
+    return result;
+  };
 
   return (
     <div className="flex min-h-dvh min-w-0 flex-col bg-background lg:h-dvh" style={primaryBrandStyle(config.primaryColor)}>
@@ -390,7 +396,7 @@ export function PlannerWorkspace({
         onOpenChange={setSaveOpen}
         consentText={config.consentText}
         lines={lines}
-        nameOf={(code) => byCode.get(code)?.name ?? 'a product'}
+        nameOf={(code) => byCode.get(code)?.name ?? null}
         onSave={onSave}
       />
       {selected && selectedProduct && (

@@ -167,7 +167,10 @@ describe('white-label', () => {
 });
 
 describe('save design (slice 3)', () => {
-  beforeEach(() => window.localStorage.clear());
+  beforeEach(() => {
+    window.localStorage.clear();
+    window.sessionStorage.clear();
+  });
   const saved = { designId: 'dsn_abc', revision: 1, editToken: 'tok', shareUrl: 'https://planner.example/p/acme/planner?design=dsn_abc' };
 
   function service(result: unknown = { ok: true, saved }) {
@@ -267,7 +270,7 @@ describe('save design (slice 3)', () => {
     fireEvent.change(within(dialog).getByLabelText('Mobile'), { target: { value: '0120000000' } });
     fireEvent.click(within(dialog).getByRole('checkbox'));
     fireEvent.click(within(dialog).getByRole('button', { name: 'Save' }));
-    expect(await within(dialog).findByText(/No longer available: Sample basin cabinet 800/)).toBeInTheDocument();
+    expect(await within(dialog).findByText(/No longer available: Sample basin cabinet 800\. Remove from your room/)).toBeInTheDocument();
     expect(svc.saveDesign).toHaveBeenCalledTimes(1);
   });
 
@@ -312,5 +315,62 @@ describe('save design (slice 3)', () => {
     await within(dialog).findByLabelText('Your design link');
     expect(svc.saveDesign.mock.calls[0][2]).toBeNull();
     expect(svc.saveDesign.mock.calls[0][1].ref).toBe('K7QX2');
+  });
+});
+
+describe('save design review round 1', () => {
+  beforeEach(() => {
+    window.localStorage.clear();
+    window.sessionStorage.clear();
+  });
+
+  it('a share link never overwrites this browser\'s own design until the customer saves', async () => {
+    const cat = await catalogue();
+    window.localStorage.setItem('planner3d.public.design.acme', JSON.stringify(emptyDesign()));
+    const before = window.localStorage.getItem('planner3d.public.design.acme');
+    const shared = {
+      designId: 'dsn_other',
+      ref: null,
+      design: {
+        ...emptyDesign(),
+        items: [{ id: 'a', code: 'SMP-VAN-80', categoryCode: 'basins', alongMm: 800, depthMm: 460, heightMm: 850, mountMm: 0, x: 400, z: 230, rotation: 0 as const, wall: 'north' as const }],
+      },
+    };
+    render(<PlannerWorkspace company="acme" config={SAMPLE_CONFIG} products={cat.products} categories={cat.categories} shared={shared} />);
+    expect(window.localStorage.getItem('planner3d.public.design.acme')).toBe(before);
+  });
+
+  it('a refused room or product list says what to fix, with no Try again', async () => {
+    const cat = await catalogue();
+    const svc = { ...mockPlannerPublicService, saveDesign: vi.fn().mockResolvedValue({ ok: false, kind: 'fields', fields: ['lines'] }) };
+    render(<PlannerWorkspace company="acme" config={SAMPLE_CONFIG} products={cat.products} categories={cat.categories} service={svc} />);
+    fireEvent.click(screen.getByRole('button', { name: '3.Products' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Add Sample basin cabinet 800' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Save design' }));
+    const dialog = screen.getByRole('dialog', { name: 'Save your design' });
+    fireEvent.change(within(dialog).getByLabelText('Name'), { target: { value: 'A' } });
+    fireEvent.change(within(dialog).getByLabelText('Mobile'), { target: { value: '0120000000' } });
+    fireEvent.click(within(dialog).getByRole('checkbox'));
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Save' }));
+    expect(await within(dialog).findByText('Add a product to your room.')).toBeInTheDocument();
+    expect(within(dialog).queryByRole('button', { name: 'Try again' })).not.toBeInTheDocument();
+  });
+
+  it('after Save the address bar holds the design link', async () => {
+    const cat = await catalogue();
+    const saved = { designId: 'dsn_new', revision: 1, editToken: 'tok', shareUrl: 'https://planner.example/p/acme/planner?design=dsn_new' };
+    const svc = { ...mockPlannerPublicService, saveDesign: vi.fn().mockResolvedValue({ ok: true, saved }) };
+    render(<PlannerWorkspace company="acme" config={SAMPLE_CONFIG} products={cat.products} categories={cat.categories} service={svc} />);
+    fireEvent.click(screen.getByRole('button', { name: '3.Products' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Add Sample basin cabinet 800' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Save design' }));
+    const dialog = screen.getByRole('dialog', { name: 'Save your design' });
+    fireEvent.change(within(dialog).getByLabelText('Name'), { target: { value: 'A' } });
+    fireEvent.change(within(dialog).getByLabelText('Mobile'), { target: { value: '0120000000' } });
+    fireEvent.click(within(dialog).getByRole('checkbox'));
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Save' }));
+    await within(dialog).findByLabelText('Your design link');
+    expect(window.location.search).toBe('?design=dsn_new');
+    expect(window.sessionStorage.getItem('planner3d.public.saved.acme')).toContain('dsn_new');
   });
 });

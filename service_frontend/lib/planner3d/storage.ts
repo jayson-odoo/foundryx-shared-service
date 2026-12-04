@@ -137,15 +137,16 @@ export function saveDesign(company: string, design: Design): void {
 }
 
 /**
- * The edit key of the design this browser saved (PLANNER-3D-PUB-S3): Save again updates
- * that design. Only the design id and its edit token are kept; the person's name, mobile
- * and email are NEVER written to the browser (a showroom tablet is shared by visitors).
+ * The edit key of the design this tab saved (PLANNER-3D-PUB-S3): Save again updates that
+ * design. Kept in sessionStorage (this tab only, gone when it closes), so the next visitor
+ * of a shared showroom tablet does not save over an earlier visitor's design. Only the
+ * design id and its edit token are kept; the person's details are NEVER written here.
  */
 const SAVED_PREFIX = 'planner3d.public.saved.';
 
 export function loadEditKey(company: string): { designId: string; editToken: string } | null {
   try {
-    const raw = window.localStorage.getItem(SAVED_PREFIX + company);
+    const raw = window.sessionStorage.getItem(SAVED_PREFIX + company);
     if (!raw) return null;
     const value = JSON.parse(raw) as Record<string, unknown>;
     if (typeof value.designId !== 'string' || typeof value.editToken !== 'string') return null;
@@ -158,7 +159,7 @@ export function loadEditKey(company: string): { designId: string; editToken: str
 
 export function storeEditKey(company: string, key: { designId: string; editToken: string }): void {
   try {
-    window.localStorage.setItem(SAVED_PREFIX + company, JSON.stringify(key));
+    window.sessionStorage.setItem(SAVED_PREFIX + company, JSON.stringify(key));
   } catch {
     // Private window or full storage: the next Save makes a new design.
   }
