@@ -576,3 +576,31 @@ def test_deleting_a_hub_removes_its_wins_and_standing(client, staff, crm, hub_rx
     db = hc()
     assert db.query(HcEventWin).count() == 0 and db.query(HcEventStanding).count() == 0
     db.close()
+
+
+# ── security review fixes ─────────────────────────────────────────────────────
+def test_an_oversized_unsigned_signal_is_refused_while_streaming(client, staff, crm):
+    def chunks():
+        for _ in range(40):
+            yield b"x" * 1024
+
+    res = client.post("/crm/v1/signals", content=chunks(), headers={"Content-Type": "application/json"})
+    assert res.status_code == 413 and res.json()["error"]["code"] == "body_too_large"
+    assert crm.requests == []
+
+
+def test_an_oversized_hub_push_is_refused(client, staff, hub_rx):
+    hub = _hub(client, staff, hub_rx)
+    res = client.post(f"/api/v1/hub-connector/events/{EVENT}/wins", headers=hub["key"],
+                      content=b"x" * (1024 * 1024 + 1))
+    assert res.status_code == 413
+
+
+def test_the_crms_own_error_text_never_reaches_the_staff_list(client, staff, crm, hub_rx):
+    hub = _hub(client, staff, hub_rx, sendWins=True)
+    crm.wins_responder = lambda body: httpx.Response(
+        422, json={"detail": {"message": f"winner_phone {PHONE} invalid"}})
+    _push_wins(client, hub, [_win()])
+    listing = client.get(f"/hub-connector/hubs/{hub['id']}/wins", headers=staff)
+    assert listing.json()["data"][0]["lastError"] == "The CRM refused the request."
+    assert PHONE not in listing.text
