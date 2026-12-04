@@ -359,6 +359,9 @@ class HcEventWin(HubConnectorBase):
     lapsed_at = Column(String(40), nullable=True)
     winner_encrypted = Column(Text, nullable=False)
     send_status = Column(String(16), nullable=False, default=WIN_HELD)
+    # One send at a time: set when a send takes the row, cleared when the hub
+    # reports a new state; an outcome is written only while it still holds.
+    claim = Column(String(32), nullable=True)
     attempt = Column(Integer, nullable=False, default=0)
     next_at = Column(UTCDateTime(), nullable=True)
     last_error = Column(String(500), nullable=True)

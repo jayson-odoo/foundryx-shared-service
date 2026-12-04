@@ -532,11 +532,11 @@ def test_held_wins_send_now_in_chunks_of_200(client, staff, crm, hub_rx):
 def test_crm_skip_is_failed_with_the_reason_and_no_personal_data_is_logged(client, staff, crm, hub_rx, caplog):
     hub = _hub(client, staff, hub_rx, sendWins=True)
     crm.wins_responder = lambda body: httpx.Response(200, json={"v": 1, "results": [
-        {"order_ref": "SO-1", "outcome": "skipped", "status": "paid", "reason": "paid to won not allowed"}]})
+        {"order_ref": "SO-1", "outcome": "skipped", "status": "paid", "reason": "status_change_not_allowed"}]})
     with caplog.at_level(logging.DEBUG):
         _push_wins(client, hub, [_win()])
     row = client.get(f"/hub-connector/hubs/{hub['id']}/wins", headers=staff).json()["data"][0]
-    assert row["sendStatus"] == "FAILED" and "skipped" in row["lastError"] and "paid to won" in row["lastError"]
+    assert row["sendStatus"] == "FAILED" and row["lastError"] == "The CRM skipped it: status_change_not_allowed"
     assert NAME not in caplog.text and PHONE not in caplog.text
 
 
@@ -604,3 +604,186 @@ def test_the_crms_own_error_text_never_reaches_the_staff_list(client, staff, crm
     listing = client.get(f"/hub-connector/hubs/{hub['id']}/wins", headers=staff)
     assert listing.json()["data"][0]["lastError"] == "The CRM refused the request."
     assert PHONE not in listing.text
+
+
+# ── review fixes ──────────────────────────────────────────────────────────────
+def _due(db):
+    db.query(HcEventWin).update({"next_at": datetime.now(timezone.utc) - timedelta(seconds=1)})
+    db.commit()
+
+
+def test_the_tick_never_sends_once_send_winners_is_switched_off(client, staff, crm, hub_rx, hc):
+    hub = _hub(client, staff, hub_rx, sendWins=True)
+    crm.wins_responder = lambda body: httpx.Response(503, json={})
+    _push_wins(client, hub, [_win()])
+    assert len(crm.wins_posts()) == 1
+    client.patch(f"/hub-connector/hubs/{hub['id']}", headers=staff, json={"sendWins": False})
+    crm.wins_responder = None
+    db = hc()
+    _due(db)
+    assert events_service.send_due_wins(db) == 0
+    assert len(crm.wins_posts()) == 1
+    db.close()
+
+
+def test_the_tick_never_sends_for_a_tenant_whose_service_is_off(client, staff, crm, hub_rx, hc):
+    from app.services.app_store_service import AppStoreService
+
+    hub = _hub(client, staff, hub_rx, sendWins=True)
+    crm.wins_responder = lambda body: httpx.Response(503, json={})
+    _push_wins(client, hub, [_win()])
+    crm.wins_responder = None
+    db = hc()
+    AppStoreService(db).deactivate(DEFAULT_TENANT_ID, "hub_connector")
+    db.commit()
+    _due(db)
+    assert events_service.send_due_wins(db) == 0
+    assert len(crm.wins_posts()) == 1
+    db.close()
+
+
+def test_a_slow_send_never_overwrites_a_newer_state_from_the_hub(client, staff, crm, hub_rx, hc):
+    hub = _hub(client, staff, hub_rx)  # held: nothing sent inline
+    _push_wins(client, hub, [_win()])
+    client.patch(f"/hub-connector/hubs/{hub['id']}", headers=staff, json={"sendWins": True})
+    db = hc()
+    stale = db.query(HcEventWin).one()
+
+    def mid_send(body):
+        # While this send is out, the hub reports "paid" (switch off again so
+        # it is stored, not sent inline).
+        client.patch(f"/hub-connector/hubs/{hub['id']}", headers=staff, json={"sendWins": False})
+        _push_wins(client, hub, [_win(status="paid", paid_at="2026-12-11T12:00:00+08:00")])
+        return httpx.Response(200, json={"v": 1, "results": [
+            {"order_ref": "SO-1", "outcome": "created", "status": "won", "reason": None}]})
+
+    crm.wins_responder = mid_send
+    events_service.send_wins(db, [stale])
+    db.expire_all()
+    win = db.query(HcEventWin).one()
+    assert win.status == "paid" and win.send_status == "HELD"  # the newer state stands, not SENT
+    db.close()
+
+
+def test_two_senders_never_post_the_same_claimed_win_twice(client, staff, crm, hub_rx, hc):
+    hub = _hub(client, staff, hub_rx)
+    _push_wins(client, hub, [_win()])
+    client.patch(f"/hub-connector/hubs/{hub['id']}", headers=staff, json={"sendWins": True})
+    db1, db2 = hc(), hc()
+    a, b = db1.query(HcEventWin).one(), db2.query(HcEventWin).one()
+    events_service.send_wins(db1, [a])
+    events_service.send_wins(db2, [b])  # read before the first claim: its claim misses
+    assert len(crm.wins_posts()) == 1
+    db1.close()
+    db2.close()
+
+
+def test_event_deliveries_carry_an_increasing_seq_per_event(client, staff, crm, hub_rx):
+    _hub(client, staff, hub_rx, sendEvents=True)
+    _signal(client)
+    _signal(client, signal_id="evt_" + "d" * 32)
+    seqs = [r["body"]["data"]["seq"] for r in hub_rx.received]
+    assert seqs == [1, 2]
+
+
+def test_repeated_bad_signatures_are_throttled_before_any_scan(client, staff, crm, hub_rx, monkeypatch):
+    from app.config import settings
+
+    monkeypatch.setattr(settings, "throttle_hub_api_max_fails", 3)
+    _hub(client, staff, hub_rx, sendEvents=True)
+    codes = [_signal(client, secret="wrong").status_code for _ in range(4)]
+    assert codes == [401, 401, 401, 429]
+    assert _signal(client).status_code == 429  # the same IP waits, even when right
+
+
+def test_a_malformed_or_stale_header_is_401_not_500(client, staff, crm, hub_rx):
+    raw = json.dumps({"v": 1, "id": SIGNAL_ID, "type": "event.changed", "created_at": "2026-12-04T10:00:00+08:00",
+                      "data": {"company": COMPANY, "code": EVENT}}).encode()
+    for header in ("t=\u00b2,v1=ab".encode("utf-8"), "t=" + "9" * 5000 + ",v1=ab", "garbage", "t=1,v1=ab"):
+        res = client.post("/crm/v1/signals", content=raw,
+                          headers={"Content-Type": "application/json", "X-Connector-Signature": header})
+        assert res.status_code == 401
+
+
+def test_huge_or_exotic_numbers_reject_the_line_not_the_batch(client, staff, crm, hub_rx):
+    hub = _hub(client, staff, hub_rx)
+    res = _push_wins(client, hub, [_win("SO-1", price="1E+30"), _win("SO-2", qty="1" * 40), _win("SO-3")])
+    assert res.status_code == 200
+    assert [r["outcome"] for r in res.json()["results"]] == ["rejected", "rejected", "accepted"]
+
+
+def test_standing_leaves_out_a_switched_off_hub(client, staff, hub_rx):
+    hub = _hub(client, staff, hub_rx)
+    _push_standing(client, hub, [{"product_code": "P-1", "bids": 2, "lowest_winning_bid": "1.00",
+                                  "highest_winning_bid": "2.00", "units_with_winning_bid": "1.0000"}])
+    client.patch(f"/hub-connector/hubs/{hub['id']}", headers=staff, json={"active": False})
+    assert _standing(client).json()["items"] == []
+
+
+def test_winner_data_is_wiped_30_days_after_it_was_sent(client, staff, crm, hub_rx, hc):
+    hub = _hub(client, staff, hub_rx, sendWins=True)
+    _push_wins(client, hub, [_win()])
+    db = hc()
+    db.query(HcEventWin).update({"sent_at": datetime.now(timezone.utc) - timedelta(days=31)})
+    db.commit()
+    events_service.send_due_wins(db)
+    assert db.query(HcEventWin).one().winner_encrypted == ""
+    db.close()
+    # the hub sending the same win again stores it again (and the CRM answers unchanged)
+    assert _push_wins(client, hub, [_win()]).json()["results"][0]["outcome"] == "accepted"
+
+
+def test_one_tenant_failing_its_read_does_not_fail_the_signal_for_the_rest(client, staff, crm, hub_rx, hc):
+    _hub(client, staff, hub_rx, sendEvents=True)
+    db = hc()
+    other = make_tenant(db, "tenant-ev-c", "ev-c")
+    from app.services.app_store_service import AppStoreService
+
+    AppStoreService(db).install(other.id, "hub_connector")
+    db.add(Connection(tenant_id=other.id, provider=crm_feed.PROVIDER_KEY, type=crm_feed.CONNECTION_TYPE, name="CRM",
+                      config_json={"baseUrl": "https://other-crm.example.test", "company": COMPANY},
+                      credentials_json=encrypt_secret({"apiKey": CRM_KEY, "signingSecret": CRM_SECRET})))
+    db.add(HcHub(tenant_id=other.id, name="C hub", code="c-hub", callback_url=HUB_URL,
+                 secret_encrypted=encrypt_secret({"secret": "c"}), send_events=True))
+    db.commit()
+    db.close()
+    original = crm.handle
+
+    def handle(request):
+        if request.url.host == "other-crm.example.test":
+            return httpx.Response(500, json={})
+        return original(request)
+
+    crm.handle = handle
+    res = _signal(client)
+    assert res.status_code == 200 and res.json()["queued"] == 1
+
+
+def test_a_free_text_skip_reason_from_the_crm_is_never_stored(client, staff, crm, hub_rx):
+    hub = _hub(client, staff, hub_rx, sendWins=True)
+    crm.wins_responder = lambda body: httpx.Response(200, json={"v": 1, "results": [
+        {"order_ref": "SO-1", "outcome": "skipped", "status": "won", "reason": f"phone {PHONE} is blocked"}]})
+    _push_wins(client, hub, [_win()])
+    row = client.get(f"/hub-connector/hubs/{hub['id']}/wins", headers=staff).json()["data"][0]
+    assert row["lastError"] == "The CRM skipped it."
+
+
+def test_a_second_sender_with_a_stale_read_never_posts_a_win_in_flight(client, staff, crm, hub_rx, hc):
+    hub = _hub(client, staff, hub_rx)
+    _push_wins(client, hub, [_win()])
+    client.patch(f"/hub-connector/hubs/{hub['id']}", headers=staff, json={"sendWins": True})
+    db1, db2 = hc(), hc()
+    a, b = db1.query(HcEventWin).one(), db2.query(HcEventWin).one()
+    inner = []
+
+    def first_send(body):
+        crm.wins_responder = None
+        events_service.send_wins(db2, [b])  # stale read, while the first send is out
+        inner.append(len(crm.wins_posts()))
+        return httpx.Response(503, json={})
+
+    crm.wins_responder = first_send
+    events_service.send_wins(db1, [a])
+    assert inner == [1]  # the second sender posted nothing
+    db1.close()
+    db2.close()

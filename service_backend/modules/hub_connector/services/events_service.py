@@ -25,19 +25,24 @@ from __future__ import annotations
 
 import json
 import logging
+import re
+import time
 import uuid
 from datetime import datetime, timedelta, timezone
 from decimal import Decimal
 from typing import Any, Dict, List, Optional, Sequence, Tuple
 
 from pydantic import ValidationError
+from sqlalchemy import func
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
+from app.models.auth_throttle import THROTTLE_SCOPE_HUB_API
 from app.models.connection import Connection
 from app.models.tenant import Tenant
 from app.repositories.module_repository import ModuleRepository
 from app.secrets import decrypt_secret, encrypt_secret
+from app.services.throttle import ThrottleService
 
 from .. import crm_feed, schemas
 from ..models import (
@@ -61,8 +66,11 @@ logger = logging.getLogger(__name__)
 MODULE_NAME = "hub_connector"
 EVENT_CHANGED = "event.changed"
 WINS_PER_CALL = 200  # R2 accepts 1..200
+MAX_COMPANY_CONNECTIONS = 50  # candidate secrets per company, at most
+WINNER_RETENTION_DAYS = 30  # name + phone wiped this long after a win is sent
 WIN_RETRY_LADDER = [60, 300, 1800, 7200, 21600, 86400]
 WIN_MAX_ATTEMPTS = len(WIN_RETRY_LADDER) + 1
+SAFE_REASON = re.compile(r"[a-z][a-z_]{0,63}")  # a reason CODE, never free text
 
 UNAUTHORIZED = HubError(401, "invalid_signature", "Invalid or missing signature.")
 
@@ -100,37 +108,62 @@ def safe_errors(exc: ValidationError) -> str:
 
 
 # ── who sent this: the CRM install's signing secret ─────────────────────────
-def _crm_sources(db: Session, company: str, header: Optional[str], payload: bytes) -> List[Tuple[str, crm_feed.FeedConfig]]:
+SIGNATURE_WINDOW_SECONDS = 300
+CRM_THROTTLE_PREFIX = "crm:"
+
+
+def _fresh_header(header: Optional[str]) -> bool:
+    """Shape + 300 s window, checked BEFORE any database read: a stale or
+    malformed header never costs a connection scan."""
+    parts = dict(p.split("=", 1) for p in (header or "").split(",") if "=" in p)
+    t, v1 = parts.get("t", ""), parts.get("v1", "")
+    if not (t.isascii() and t.isdigit() and 0 < len(t) <= 12) or not v1:
+        return False
+    return abs(int(time.time()) - int(t)) <= SIGNATURE_WINDOW_SECONDS
+
+
+def _crm_sources(
+    db: Session, company: str, header: Optional[str], payload: bytes, ip: str
+) -> List[Tuple[str, crm_feed.FeedConfig]]:
     """Every tenant whose CRM feed connection names ``company`` AND whose
-    signing secret verifies the request. The cross-tenant connection scan only
-    picks candidate secrets; nothing is read or written for a tenant until its
-    own secret has verified the request."""
-    if not header:
-        return []
-    wanted = company.strip().casefold()
-    rows = (
-        db.query(Connection)
-        .filter(Connection.provider == crm_feed.PROVIDER_KEY, Connection.is_active.is_(True))
-        .all()
-    )
+    signing secret verifies the request. The connection scan only picks
+    candidate secrets; nothing is read or written for a tenant until its own
+    secret has verified the request. Failures are throttled per IP."""
+    store = ThrottleService(db).store
+    throttle_key = CRM_THROTTLE_PREFIX + ip
+    if store.check(THROTTLE_SCOPE_HUB_API, throttle_key) is not None:
+        raise HubError(429, "rate_limited", "Too many failed attempts. Try again shortly.")
     out: List[Tuple[str, crm_feed.FeedConfig]] = []
-    for conn in rows:
-        if str((conn.config_json or {}).get("company") or "").strip().casefold() != wanted:
-            continue
-        try:
-            credentials = decrypt_secret(conn.credentials_json) or {}
-        except Exception:  # noqa: BLE001 - undecryptable = cannot verify
-            continue
-        secret = str(credentials.get("signingSecret") or "")
-        if not secret or not delivery_service.verify(secret, header, payload):
-            continue
-        if not _enabled(db, conn.tenant_id):
-            continue
-        try:
-            cfg = crm_feed.config_from(conn.config_json or {}, credentials)
-        except crm_feed.FeedError:
-            continue
-        out.append((conn.tenant_id, cfg))
+    if _fresh_header(header):
+        wanted = company.strip().lower()
+        rows = (
+            db.query(Connection)
+            .filter(
+                Connection.provider == crm_feed.PROVIDER_KEY,
+                Connection.is_active.is_(True),
+                func.lower(func.trim(Connection.config_json["company"].as_string())) == wanted,
+            )
+            .limit(MAX_COMPANY_CONNECTIONS)
+            .all()
+        )
+        for conn in rows:
+            try:
+                credentials = decrypt_secret(conn.credentials_json) or {}
+            except Exception:  # noqa: BLE001 - undecryptable = cannot verify
+                continue
+            secret = str(credentials.get("signingSecret") or "")
+            if not secret or not delivery_service.verify(secret, header or "", payload):
+                continue
+            if not _enabled(db, conn.tenant_id):
+                continue
+            try:
+                cfg = crm_feed.config_from(conn.config_json or {}, credentials)
+            except crm_feed.FeedError:
+                continue
+            out.append((conn.tenant_id, cfg))
+    if not out:
+        store.record_failure(THROTTLE_SCOPE_HUB_API, throttle_key)
+        db.commit()
     return out
 
 
@@ -154,6 +187,13 @@ def queue_event(db: Session, hub: HcHub, company: str, code: str, event: Dict[st
     same event still waiting is replaced (a late retry must never overwrite
     newer content on the hub). Flushes, never commits."""
     now = _now()
+    last_seq = (
+        db.query(func.max(HcDelivery.seq))
+        .filter(HcDelivery.tenant_id == hub.tenant_id, HcDelivery.hub_id == hub.id,
+                HcDelivery.event == EVENT_CHANGED, HcDelivery.subject_code == code)
+        .scalar()
+    )
+    seq = (last_seq or 0) + 1
     db.query(HcDelivery).filter(
         HcDelivery.tenant_id == hub.tenant_id,
         HcDelivery.hub_id == hub.id,
@@ -169,14 +209,14 @@ def queue_event(db: Session, hub: HcHub, company: str, code: str, event: Dict[st
         "id": "evt_" + uuid.uuid4().hex,
         "type": EVENT_CHANGED,
         "created_at": _iso_z(now),
-        "data": {"hub": {"code": hub.code}, "company": company, "code": code, "event": event},
+        "data": {"hub": {"code": hub.code}, "company": company, "code": code, "seq": seq, "event": event},
     }
     row = HcDelivery(
         tenant_id=hub.tenant_id,
         hub_id=hub.id,
         event=EVENT_CHANGED,
         subject_code=code,
-        seq=0,
+        seq=seq,
         full=True,
         body_encrypted=encrypt_secret({"body": json.dumps(envelope, separators=(",", ":"), ensure_ascii=False)}),
         item_count=len(event.get("items") or []),
@@ -189,7 +229,7 @@ def queue_event(db: Session, hub: HcHub, company: str, code: str, event: Dict[st
     return row.id
 
 
-def receive_signal(db: Session, raw: bytes, header: Optional[str]) -> Tuple[int, Dict[str, Any]]:
+def receive_signal(db: Session, raw: bytes, header: Optional[str], ip: str = "") -> Tuple[int, Dict[str, Any]]:
     try:
         signal = schemas.EventSignal.model_validate_json(raw)
     except ValidationError:
@@ -197,7 +237,7 @@ def receive_signal(db: Session, raw: bytes, header: Optional[str]) -> Tuple[int,
         # cannot read cannot be authenticated either.
         raise HubError(422, "invalid_body", "The body is not a v1 event.changed signal.")
     company, code = signal.data.company, signal.data.code
-    sources = _crm_sources(db, company, header, raw)
+    sources = _crm_sources(db, company, header, raw, ip)
     if not sources:
         raise UNAUTHORIZED
 
@@ -239,7 +279,7 @@ def receive_signal(db: Session, raw: bytes, header: Optional[str]) -> Tuple[int,
     delivery_service.enqueue(queued)
 
     body: Dict[str, Any] = {"v": 1, "id": signal.id}
-    if read_errors:
+    if read_errors and not queued:
         return 502, {**body, "code": "event_read_failed", "message": read_errors[0]}
     if switched_off and not queued and not duplicate:
         return 503, {**body, "code": "relay_switched_off",
@@ -268,14 +308,16 @@ def resend_event(db: Session, delivery: HcDelivery) -> str:
 
 
 # ── S2: the CRM reads the live standing ─────────────────────────────────────
-def read_standing(db: Session, company: str, code: str, path: str, header: Optional[str]) -> Dict[str, Any]:
-    sources = _crm_sources(db, company, header, path.encode("utf-8"))
+def read_standing(db: Session, company: str, code: str, path: str, header: Optional[str], ip: str = "") -> Dict[str, Any]:
+    sources = _crm_sources(db, company, header, path.encode("utf-8"), ip)
     if not sources:
         raise UNAUTHORIZED
     tenant_ids = [t for t, _ in sources]
     rows = (
         db.query(HcEventStanding)
-        .filter(HcEventStanding.tenant_id.in_(tenant_ids), HcEventStanding.event_code == code)
+        .join(HcHub, HcHub.id == HcEventStanding.hub_id)
+        .filter(HcEventStanding.tenant_id.in_(tenant_ids), HcEventStanding.event_code == code,
+                HcHub.tenant_id == HcEventStanding.tenant_id, HcHub.active.is_(True))
         .all()
     )
     latest = max((r.as_of for r in rows), default=None)
@@ -308,6 +350,16 @@ def merge_standing(snapshots: Sequence[Sequence[Dict[str, Any]]]) -> List[schema
     return [schemas.EventStandingItem.model_validate(v) for v in merged.values()]
 
 
+def _commit_or_busy(db: Session) -> None:
+    """Two pushes of the same new row at once: the loser gets a plain 409 to
+    send again (the next attempt sees the row), never a 500."""
+    try:
+        db.commit()
+    except IntegrityError:
+        db.rollback()
+        raise HubError(409, "busy", "Another push for the same rows is in progress. Send it again.")
+
+
 # ── H1: a hub pushes the standing ────────────────────────────────────────────
 def push_standing(db: Session, tenant_id: str, hub_id: str, code: str, raw: bytes) -> Dict[str, Any]:
     try:
@@ -327,7 +379,7 @@ def push_standing(db: Session, tenant_id: str, hub_id: str, code: str, raw: byte
     elif as_of >= row.as_of:
         # An older snapshot arriving late never overwrites a newer one.
         row.items_json, row.as_of = items, as_of
-    db.commit()
+    _commit_or_busy(db)
     return {"v": 1, "accepted": True}
 
 
@@ -385,12 +437,12 @@ def receive_wins(db: Session, tenant_id: str, hub_id: str, code: str, raw: bytes
         win.product_code, win.qty, win.price = line.product_code, line.qty, line.price
         win.status, win.won_at, win.paid_at, win.lapsed_at = line.status, line.won_at, line.paid_at, line.lapsed_at
         win.winner_encrypted = encrypt_secret({"name": line.winner_name, "phone": line.winner_phone})
-        win.attempt, win.last_error = 0, None
+        win.attempt, win.last_error, win.claim = 0, None, None
         win.send_status = WIN_PENDING if hub.send_wins else WIN_HELD
         win.next_at = now if hub.send_wins else None
         changed.append(win)
         results.append({"index": index, "order_ref": line.order_ref, "outcome": "accepted", "reason": None})
-    db.commit()
+    _commit_or_busy(db)
     if changed and hub.send_wins:
         send_wins(db, changed)
     results.sort(key=lambda r: r["index"])
@@ -398,64 +450,111 @@ def receive_wins(db: Session, tenant_id: str, hub_id: str, code: str, raw: bytes
 
 
 # ── R2: send wins to the CRM ─────────────────────────────────────────────────
-def _schedule_failure(win: HcEventWin, message: str, *, now: datetime) -> None:
-    win.last_error = message[:500]
-    if win.attempt < WIN_MAX_ATTEMPTS:
-        win.send_status = WIN_PENDING
-        win.next_at = now + timedelta(seconds=WIN_RETRY_LADDER[win.attempt - 1])
-    else:
-        win.send_status, win.next_at = WIN_FAILED, None
+_SENDABLE = (WIN_HELD, WIN_PENDING, WIN_FAILED)
+UNREADABLE = "The stored win could not be read."
 
 
-def _send_chunk(cfg: Optional[crm_feed.FeedConfig], hub_code: str, code: str, chunk: List[HcEventWin]) -> None:
-    """ONE R2 call for up to 200 wins; updates each win's send state."""
+def _failure_values(attempt: int, message: str, now: datetime) -> Dict[str, Any]:
+    if attempt < WIN_MAX_ATTEMPTS:
+        return {"send_status": WIN_PENDING, "next_at": now + timedelta(seconds=WIN_RETRY_LADDER[attempt - 1]),
+                "last_error": message[:500]}
+    return {"send_status": WIN_FAILED, "next_at": None, "last_error": message[:500]}
+
+
+def _claim(db: Session, win: HcEventWin, now: datetime) -> Optional[Tuple[str, str, int]]:
+    """Take the row for ONE send: only if nobody claimed or changed it since it
+    was read (a new state from the hub clears ``claim``). Returns
+    ``(id, token, attempt)``; the outcome is written only while the token
+    still holds, so a slow send never overwrites a newer state."""
+    token = uuid.uuid4().hex
+    seen = win.claim
+    taken = (
+        db.query(HcEventWin)
+        .filter(
+            HcEventWin.id == win.id,
+            HcEventWin.send_status.in_(_SENDABLE),
+            HcEventWin.claim.is_(None) if seen is None else HcEventWin.claim == seen,
+            HcEventWin.attempt == win.attempt,
+        )
+        .update({"claim": token, "attempt": HcEventWin.attempt + 1, "last_attempt_at": now},
+                synchronize_session=False)
+    )
+    return (win.id, token, (win.attempt or 0) + 1) if taken == 1 else None
+
+
+def _settle(db: Session, claimed: Tuple[str, str, int], values: Dict[str, Any]) -> None:
+    win_id, token, _ = claimed
+    db.query(HcEventWin).filter(HcEventWin.id == win_id, HcEventWin.claim == token).update(
+        values, synchronize_session=False
+    )
+
+
+def _send_chunk(db: Session, cfg: Optional[crm_feed.FeedConfig], hub_code: str, code: str,
+                chunk: List[HcEventWin]) -> None:
+    """ONE R2 call for up to 200 wins. Claims each row first (committed), sends,
+    then settles each row only if its claim still holds. Commits."""
     now = _now()
-    for win in chunk:
-        win.attempt = (win.attempt or 0) + 1
-        win.last_attempt_at = now
-    if cfg is None:
-        for win in chunk:
-            win.send_status, win.next_at = WIN_FAILED, None
-            win.last_error = "Connect the CRM feed under Settings > Integrations first."
+    claimed = [c for c in (_claim(db, w, now) for w in chunk) if c is not None]
+    db.commit()
+    if not claimed:
         return
-    sendable: List[HcEventWin] = []
+    if cfg is None:
+        for c in claimed:
+            _settle(db, c, {"send_status": WIN_FAILED, "next_at": None,
+                            "last_error": "Connect the CRM feed under Settings > Integrations first."})
+        db.commit()
+        return
+    rows = {w.id: w for w in db.query(HcEventWin).filter(HcEventWin.id.in_([c[0] for c in claimed])).all()}
+    sendable: List[Tuple[Tuple[str, str, int], HcEventWin]] = []
     lines: List[Dict[str, Any]] = []
-    for win in chunk:
+    for c in claimed:
+        win = rows.get(c[0])
+        if win is None or win.claim != c[1]:
+            continue
         try:
             winner = decrypt_secret(win.winner_encrypted) or {}
-        except Exception:  # noqa: BLE001
-            win.send_status, win.next_at, win.last_error = WIN_FAILED, None, "The stored win could not be read."
+            name, phone = winner["name"], winner["phone"]
+        except Exception:  # noqa: BLE001 - undecryptable or wiped
+            _settle(db, c, {"send_status": WIN_FAILED, "next_at": None, "last_error": UNREADABLE})
             continue
-        sendable.append(win)
+        sendable.append((c, win))
         lines.append({
             "order_ref": win.order_ref, "product_code": win.product_code, "qty": win.qty, "price": win.price,
-            "winner_name": winner.get("name", ""), "winner_phone": winner.get("phone", ""),
+            "winner_name": name, "winner_phone": phone,
             "status": win.status, "won_at": win.won_at, "paid_at": win.paid_at, "lapsed_at": win.lapsed_at,
         })
+    db.commit()  # ends the read transaction before the network call
     if not sendable:
         return
     try:
         results = crm_feed.send_wins(cfg, code, lines)
     except crm_feed.FeedError as exc:
-        for win in sendable:
-            _schedule_failure(win, exc.message, now=now)
+        now = _now()
+        for c, _ in sendable:
+            _settle(db, c, _failure_values(c[2], exc.message, now))
+        db.commit()
         logger.info("hub_connector wins to the CRM failed (hub %s, %s wins, status %s)", hub_code, len(sendable), exc.status)
         return
     finally:
         lines.clear()  # the only clear-text copy of names and phones
+    now = _now()
     by_ref = {str(r.get("order_ref")): r for r in results}
-    for win in sendable:
+    for c, win in sendable:
         result = by_ref.get(win.order_ref) or {}
         outcome = result.get("outcome")
         if outcome in ("created", "updated", "unchanged"):
-            win.send_status, win.next_at, win.last_error, win.sent_at = WIN_SENT, None, None, now
+            _settle(db, c, {"send_status": WIN_SENT, "next_at": None, "last_error": None, "sent_at": now})
         elif outcome == "skipped":
             # A refusal, not a fault: sending the same state again cannot help.
-            reason = "".join(ch for ch in str(result.get("reason") or "") if ch.isprintable())[:200]
-            win.send_status, win.next_at = WIN_FAILED, None
-            win.last_error = f"The CRM skipped it: {reason}" if reason else "The CRM skipped it."
+            # Only a code-like reason is kept: free text from the CRM may name
+            # the value it refused.
+            reason = str(result.get("reason") or "")
+            safe = reason if SAFE_REASON.fullmatch(reason) else ""
+            _settle(db, c, {"send_status": WIN_FAILED, "next_at": None,
+                            "last_error": f"The CRM skipped it: {safe}" if safe else "The CRM skipped it."})
         else:
-            _schedule_failure(win, "The CRM did not report a result for it.", now=now)
+            _settle(db, c, _failure_values(c[2], "The CRM did not report a result for it.", now))
+    db.commit()
     logger.info("hub_connector wins to the CRM: %s in one call (hub %s)", len(sendable), hub_code)
 
 
@@ -475,19 +574,36 @@ def send_wins(db: Session, wins: Sequence[HcEventWin]) -> None:
             except crm_feed.FeedError:
                 configs[tenant_id] = None
         hub = db.query(HcHub).filter(HcHub.id == hub_id, HcHub.tenant_id == tenant_id).first()
+        hub_code = hub.code if hub else ""
         for start in range(0, len(group), WINS_PER_CALL):
-            _send_chunk(configs[tenant_id], hub.code if hub else "", code, group[start:start + WINS_PER_CALL])
-        db.commit()
+            _send_chunk(db, configs[tenant_id], hub_code, code, group[start:start + WINS_PER_CALL])
+    db.expire_all()
+
+
+def purge_old_winners(db: Session, *, now: Optional[datetime] = None) -> int:
+    """Wipe the winner's name and phone WINNER_RETENTION_DAYS after the win
+    reached the CRM (the CRM holds it from then on). Commits."""
+    cutoff = (now or _now()) - timedelta(days=WINNER_RETENTION_DAYS)
+    count = (
+        db.query(HcEventWin)
+        .filter(HcEventWin.send_status == WIN_SENT, HcEventWin.sent_at < cutoff, HcEventWin.winner_encrypted != "")
+        .update({"winner_encrypted": ""}, synchronize_session=False)
+    )
+    db.commit()
+    return count
 
 
 def send_due_wins(db: Session, *, tenant_id: Optional[str] = None, limit: int = 1000) -> int:
-    """Send every PENDING win whose time has come, on hubs whose switch is on.
-    The beat tick runs it for every tenant; ``tenant_id`` limits it to one."""
+    """Send every PENDING win whose time has come, on hubs whose "Send
+    winners" switch is on, for tenants with the service enabled. The beat
+    tick runs it for every tenant (and wipes old winner data); ``tenant_id``
+    limits it to one."""
     now = _now()
     q = (
         db.query(HcEventWin)
         .join(HcHub, HcHub.id == HcEventWin.hub_id)
-        .filter(HcEventWin.send_status == WIN_PENDING, HcEventWin.next_at <= now, HcHub.send_wins.is_(True))
+        .filter(HcEventWin.send_status == WIN_PENDING, HcEventWin.next_at <= now, HcHub.send_wins.is_(True),
+                HcHub.tenant_id == HcEventWin.tenant_id)
     )
     if tenant_id is not None:
         q = q.filter(HcEventWin.tenant_id == tenant_id)
@@ -495,6 +611,8 @@ def send_due_wins(db: Session, *, tenant_id: Optional[str] = None, limit: int = 
     error = None
     try:
         send_wins(db, due)
+        if tenant_id is None:
+            purge_old_winners(db)
     except Exception:  # noqa: BLE001 - the tick must stamp and survive
         logger.exception("hub_connector wins run failed")
         db.rollback()
@@ -507,8 +625,8 @@ def send_due_wins(db: Session, *, tenant_id: Optional[str] = None, limit: int = 
 
 
 def send_now(db: Session, tenant_id: str, hub_id: str, ids: Sequence[str]) -> Dict[str, int]:
-    """Staff "Send now" on chosen wins (held or failed). Skipped while the hub's
-    "Send winners" switch is off, or when already sent. One set-based read."""
+    """Staff "Send now" on chosen wins not yet sent. Skipped while the hub's
+    "Send winners" switch is off. One set-based read."""
     hub = hub_service.get_hub(db, tenant_id, hub_id)
     unique = list(dict.fromkeys(ids))
     rows = (
@@ -518,10 +636,12 @@ def send_now(db: Session, tenant_id: str, hub_id: str, ids: Sequence[str]) -> Di
     ) if unique else []
     picked = [w for w in rows if hub.send_wins and w.send_status != WIN_SENT]
     skipped = len(unique) - len(picked)
-    for win in picked:
-        win.attempt = 0
+    picked_ids = [w.id for w in picked]
     send_wins(db, picked)
-    sent = sum(1 for w in picked if w.send_status == WIN_SENT)
+    sent = (
+        db.query(HcEventWin).filter(HcEventWin.id.in_(picked_ids), HcEventWin.send_status == WIN_SENT).count()
+        if picked_ids else 0
+    )
     return {"sent": sent, "skipped": skipped, "failed": len(picked) - sent}
 
 

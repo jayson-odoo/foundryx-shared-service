@@ -100,11 +100,12 @@ describe('winners list config', () => {
     expect(result.current.filterFields.map((f) => f.field)).toEqual(['status', 'sendStatus']);
   });
 
-  it('Send now: held or failed only, greyed while Send winners is off', () => {
+  it('Send now: anything not yet sent, greyed while Send winners is off', () => {
     const on = renderHook(() => useWinsListConfig('h1', true)).result.current.actions[0];
     expect(on.surfaces).toEqual({ row: true, bulk: true });
     expect(on.permission).toBe('hub_connector.manage');
     expect(on.isVisible?.([win({ sendStatus: 'HELD' }), win({ sendStatus: 'FAILED' })])).toBe(true);
+    expect(on.isVisible?.([win({ sendStatus: 'PENDING' })])).toBe(true);
     expect(on.isVisible?.([win({ sendStatus: 'SENT' })])).toBe(false);
     expect(on.isDisabled?.([win({})])).toBe(false);
     const off = renderHook(() => useWinsListConfig('h1', false)).result.current.actions[0];

@@ -80,7 +80,7 @@ def verify(secret: str, header: str, body: bytes, *, tolerance: int = 300, now: 
     """Hub-side check (the stub hub in the tests uses it)."""
     parts = dict(p.split("=", 1) for p in (header or "").split(",") if "=" in p)
     t, v1 = parts.get("t", ""), parts.get("v1", "")
-    if not t.isdigit() or not v1:
+    if not (t.isascii() and t.isdigit() and len(t) <= 12) or not v1:
         return False
     if abs((now if now is not None else int(time.time())) - int(t)) > tolerance:
         return False

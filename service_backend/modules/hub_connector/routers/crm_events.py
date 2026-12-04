@@ -21,14 +21,12 @@ from sqlalchemy.orm import Session
 
 from app.api_errors import ApiError
 from app.database import get_db
+from app.services.throttle import client_ip
 
 from ..services import events_service
 from ..services.hub_service import HubError
 
 router = APIRouter()
-
-MAX_SIGNAL_BYTES = 16 * 1024
-
 
 @router.post("/signals")
 async def receive_signal(
@@ -36,11 +34,9 @@ async def receive_signal(
     x_connector_signature: Optional[str] = Header(default=None),
     db: Session = Depends(get_db),
 ) -> JSONResponse:
-    raw = await request.body()
-    if len(raw) > MAX_SIGNAL_BYTES:
-        raise ApiError(413, "body_too_large", "The signal body is too large.")
+    raw = await request.body()  # capped at 16 KB while streaming (app/gateway_body_cap.py)
     try:
-        status, body = await run_in_threadpool(events_service.receive_signal, db, raw, x_connector_signature)
+        status, body = await run_in_threadpool(events_service.receive_signal, db, raw, x_connector_signature, client_ip(request))
     except HubError as exc:
         raise ApiError(exc.status_code, exc.code, exc.message)
     return JSONResponse(status_code=status, content=body)
@@ -55,6 +51,8 @@ def read_standing(
     db: Session = Depends(get_db),
 ) -> dict:
     try:
-        return events_service.read_standing(db, company, code, request.url.path, x_connector_signature)
+        return events_service.read_standing(
+            db, company, code, request.url.path, x_connector_signature, client_ip(request)
+        )
     except HubError as exc:
         raise ApiError(exc.status_code, exc.code, exc.message)

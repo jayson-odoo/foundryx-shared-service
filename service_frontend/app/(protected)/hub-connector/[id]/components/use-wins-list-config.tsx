@@ -26,7 +26,7 @@ import {
 
 const stop = (e: React.MouseEvent) => e.stopPropagation();
 
-const sendable = (w: HubWin) => w.sendStatus === 'HELD' || w.sendStatus === 'FAILED';
+const sendable = (w: HubWin) => w.sendStatus !== 'SENT';
 
 /** What happened to the send, in plain words. */
 export function winResult(w: HubWin): string {

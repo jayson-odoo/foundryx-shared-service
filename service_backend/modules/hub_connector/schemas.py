@@ -228,11 +228,12 @@ def _decimal_places(places: int):
     quantum = Decimal(1).scaleb(-places)
 
     def check(value: str) -> str:
+        text = str(value).strip()
         try:
-            d = Decimal(str(value).strip())
+            d = Decimal(text)
         except (InvalidOperation, ValueError):
             raise ValueError(f"must be a decimal string with {places} places")
-        if not d.is_finite() or d < 0:
+        if not d.is_finite() or d < 0 or d >= Decimal(10) ** 15:
             raise ValueError(f"must be a decimal string with {places} places")
         q = d.quantize(quantum, rounding=ROUND_HALF_UP)
         if q != d:

@@ -72,14 +72,8 @@ def products(
 
 
 # ── Events E2: the hub reports standing and winners ─────────────────────────
-MAX_EVENT_BODY_BYTES = 1024 * 1024
-
-
 async def _body(request: Request) -> bytes:
-    raw = await request.body()
-    if len(raw) > MAX_EVENT_BODY_BYTES:
-        raise ApiError(413, "body_too_large", "The body is too large.")
-    return raw
+    return await request.body()  # capped at 1 MB while streaming (app/gateway_body_cap.py)
 
 
 @router.put("/events/{code}/standing")
