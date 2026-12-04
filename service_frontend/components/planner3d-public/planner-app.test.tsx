@@ -254,7 +254,11 @@ describe('save design (slice 3)', () => {
     fireEvent.keyDown(dialog, { key: 'Escape' });
     fireEvent.click(await screen.findByRole('button', { name: 'Save design' }));
     dialog = screen.getByRole('dialog', { name: 'Save your design' });
-    expect(within(dialog).getByLabelText('Name')).toHaveValue('Test Person');
+    // The details are cleared after a Save (the next visitor of a shared tablet never sees them);
+    // the same person typing them again updates the same design.
+    expect(within(dialog).getByLabelText('Name')).toHaveValue('');
+    fireEvent.change(within(dialog).getByLabelText('Name'), { target: { value: 'Test Person' } });
+    fireEvent.change(within(dialog).getByLabelText('Mobile'), { target: { value: '+60 12-000 0000' } });
     fireEvent.click(within(dialog).getByRole('checkbox'));
     fireEvent.click(within(dialog).getByRole('button', { name: 'Save' }));
     await within(dialog).findByLabelText('Your design link');
@@ -406,8 +410,28 @@ describe('save design review round 2', () => {
     expect(svc.saveDesign.mock.calls[1][2]).toBeNull();
   });
 
+  it('after a Save the next visitor never sees the earlier details', async () => {
+    const cat = await catalogue();
+    const svc = { ...mockPlannerPublicService, saveDesign: vi.fn().mockResolvedValue({ ok: true, saved }) };
+    render(<PlannerWorkspace company="acme" config={SAMPLE_CONFIG} products={cat.products} categories={cat.categories} service={svc} />);
+    fireEvent.click(screen.getByRole('button', { name: '3.Products' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Add Sample basin cabinet 800' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Save design' }));
+    let dialog = screen.getByRole('dialog', { name: 'Save your design' });
+    fireEvent.change(within(dialog).getByLabelText('Email'), { target: { value: 'first@example.com' } });
+    fill(dialog, 'First Visitor', '0120000001');
+    await within(dialog).findByLabelText('Your design link');
+    expect(window.sessionStorage.getItem('planner3d.public.saved.acme')).toBe('dsn_a');
+    fireEvent.keyDown(dialog, { key: 'Escape' });
+    fireEvent.click(await screen.findByRole('button', { name: 'Save design' }));
+    dialog = screen.getByRole('dialog', { name: 'Save your design' });
+    expect(within(dialog).getByLabelText('Name')).toHaveValue('');
+    expect(within(dialog).getByLabelText('Mobile')).toHaveValue('');
+    expect(within(dialog).getByLabelText('Email')).toHaveValue('');
+  });
+
   it('after a reload the edit key alone never updates a design: Save makes a new one', async () => {
-    window.sessionStorage.setItem('planner3d.public.saved.acme', JSON.stringify({ designId: 'dsn_a', editToken: 'tok_a' }));
+    window.sessionStorage.setItem('planner3d.public.saved.acme', 'dsn_a');
     const cat = await catalogue();
     const svc = { ...mockPlannerPublicService, saveDesign: vi.fn().mockResolvedValue({ ok: true, saved }) };
     render(<PlannerWorkspace company="acme" config={SAMPLE_CONFIG} products={cat.products} categories={cat.categories} service={svc} />);
@@ -420,7 +444,7 @@ describe('save design review round 2', () => {
   });
 
   it('reopening your own saved link keeps your edits in this browser', async () => {
-    window.sessionStorage.setItem('planner3d.public.saved.acme', JSON.stringify({ designId: 'dsn_a', editToken: 'tok_a' }));
+    window.sessionStorage.setItem('planner3d.public.saved.acme', 'dsn_a');
     const cat = await catalogue();
     const shared = { designId: 'dsn_a', ref: null, design: emptyDesign() };
     render(<PlannerWorkspace company="acme" config={SAMPLE_CONFIG} products={cat.products} categories={cat.categories} shared={shared} />);
