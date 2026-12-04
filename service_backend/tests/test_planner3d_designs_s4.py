@@ -292,3 +292,17 @@ def test_r1_zone_is_cleaned_before_it_reaches_the_crm(client, planner):
 def test_r1_email_with_invisible_characters_is_refused(client, planner):
     res = _save(client, person={"name": "A", "mobile": "+60120000000", "email": "a‮@example.com"})
     assert res.status_code == 422 and res.json()["error"]["details"]["fields"] == ["email"]
+
+
+# ── security re-check round 2 ───────────────────────────────────────────────
+
+def test_r2_lone_surrogates_never_reach_the_crm(client, planner):
+    body = _payload(
+        person={"name": "Test\ud800Person", "mobile": "+60120000000"},
+        lines=[{"lineId": "i1", "productCode": "SMP-VAN-80", "quantity": 1, "zone": "van\udfffity"}],
+    )
+    res = client.post(f"{BASE}/designs", content=json.dumps(body), headers={"content-type": "application/json"})
+    assert res.status_code == 201, res.text
+    row = _designs(planner)[0]
+    assert decrypt_secret(row.person_encrypted)["name"] == "TestPerson"
+    assert row.lines_json[0]["zone"] == "vanity"
