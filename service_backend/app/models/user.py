@@ -2,7 +2,7 @@
 import enum
 import uuid
 
-from sqlalchemy import Boolean, Column, ForeignKey, Integer, String, UniqueConstraint
+from sqlalchemy import Boolean, Column, ForeignKey, Integer, String, UniqueConstraint, event
 from sqlalchemy.orm import relationship
 from sqlalchemy.sql import func
 from app.models.utc_datetime import UTCDateTime
@@ -53,6 +53,10 @@ class User(Base):
     )
     last_sign_in_at = Column(UTCDateTime(), nullable=True)
     email_verified_at = Column(UTCDateTime(), nullable=True)
+    # Session revocation: a staff token whose `iat` is before this instant no
+    # longer authenticates (stamped on password set/reset, block, logout).
+    # NULL = never revoked.
+    tokens_valid_after = Column(UTCDateTime(), nullable=True)
     is_trashed = Column(Boolean, default=False, nullable=False)
 
     # Many-to-many roles. selectin avoids N+1 when listing users.
@@ -74,3 +78,18 @@ class User(Base):
         from app.config import settings
 
         return f"{settings.public_base_url}/public/avatars/{self.id}?v={self.avatar_version}"
+
+
+# Session revocation (access hardening): moving a user to a signed-out status
+# (BLOCKED / INACTIVE) through ANY ORM path - user form, workflow entity.update,
+# ... - stamps tokens_valid_after, so a later reactivation never revives tokens
+# issued before the block. Bulk UPDATE paths stamp the column themselves.
+_REVOKING_STATUSES = frozenset({UserStatus.BLOCKED.value, UserStatus.INACTIVE.value})
+
+
+@event.listens_for(User.status, "set")
+def _revoke_on_block(target: User, value, oldvalue, initiator) -> None:
+    if value in _REVOKING_STATUSES and value != oldvalue and target.id is not None:
+        from app.security import revoke_user_tokens
+
+        revoke_user_tokens(target)

@@ -21,15 +21,40 @@ x-backend-env: &backend-env
   ACCESS_TOKEN_EXPIRE_MINUTES: ${ACCESS_TOKEN_EXPIRE_MINUTES:-1440}
   FERNET_KEY: ${FERNET_KEY:?set in .env}
   OMNICHANNEL_FERNET_KEY: ${OMNICHANNEL_FERNET_KEY:?set in .env}
+  PLANNER3D_WORKER_TOKEN_SHA256: ${PLANNER3D_WORKER_TOKEN_SHA256:-}   # sha256 hex of the planner3d Mac worker token; empty = no worker
+  # Claude 3D engine in Shared Service (SS-PLANNER3D-CLAUDE-WORKER). The key is NOT
+  # here: it is the tenant's Anthropic connection (Settings > Integrations, Fernet).
+  PLANNER3D_RUNNER_URL: ${PLANNER3D_RUNNER_URL:-http://planner3d_runner:8012}
+  PLANNER3D_CLAUDE_ENABLED: ${PLANNER3D_CLAUDE_ENABLED:-true}
   API_HOST: 0.0.0.0
   API_PORT: 8001
   WORKERS: ${BACKEND_WORKERS:-4}
-  ENVIRONMENT: production
+  API_DB_LOCK_TIMEOUT_SECONDS: ${API_DB_LOCK_TIMEOUT_SECONDS:-10}
+  API_DB_LONG_LOCK_TIMEOUT_SECONDS: ${API_DB_LONG_LOCK_TIMEOUT_SECONDS:-300}
+  # SS-AUTOCOUNT-SIMULATE: production stays the default so the prod host keeps running even if a deploy could not
+  # rewrite its .env (deploy.yml also writes ENVIRONMENT=production explicitly). Any NON-prod host started from this
+  # file (dev, crew copy, sandbox) MUST set ENVIRONMENT (e.g. staging): only then is every AutoCount company
+  # simulated by default and a real write limited to the test book.
+  ENVIRONMENT: ${ENVIRONMENT:-production}
   DEBUG: "false"
   # Behind Caddy (sets X-Forwarded-*). Real client IP for the auth throttle +
-  # correct scheme/host for generated links & secure cookies.
+  # connector IP allowlist, correct scheme/host for generated links & cookies.
+  # Only peers in these ranges may set X-Forwarded-For (issue #118): containers
+  # bind 127.0.0.1, so a peer is always host Caddy (via the docker gateway) or a
+  # sibling container - never the internet. NEVER "*": uvicorn then takes the
+  # LEFTMOST (client-forgeable) hop.
   TRUST_PROXY_HEADERS: "true"
-  FORWARDED_ALLOW_IPS: "*"
+  TRUSTED_PROXIES: ${TRUSTED_PROXIES:-127.0.0.1,::1,172.16.0.0/12,10.0.0.0/8,192.168.0.0/16}
+  FORWARDED_ALLOW_IPS: ${FORWARDED_ALLOW_IPS:-127.0.0.1,::1,172.16.0.0/12,10.0.0.0/8,192.168.0.0/16}
+  # Container-start bootstrap controls (start.sh; issue #89). This anchor is an
+  # allow-list, so without these lines the documented SKIP_MIGRATIONS=1 bypass
+  # and the lock-timeout/retry tuning never reached the container. Defaults =
+  # start.sh / bootstrap_db defaults. SKIP_MIGRATIONS=1 is the ONLY bypass and
+  # never disables the module schema drift guard.
+  SKIP_MIGRATIONS: ${SKIP_MIGRATIONS:-0}
+  BOOTSTRAP_LOCK_TIMEOUT: ${BOOTSTRAP_LOCK_TIMEOUT:-20s}
+  BOOTSTRAP_ATTEMPTS: ${BOOTSTRAP_ATTEMPTS:-4}
+  BOOTSTRAP_RETRY_DELAY: ${BOOTSTRAP_RETRY_DELAY:-8}
   FRONTEND_URL: ${FRONTEND_URL:?set in .env}
   CORS_ORIGINS: ${CORS_ORIGINS:?set in .env}
   # External backend base INCLUDING the /be path prefix - backend self-built
@@ -39,6 +64,17 @@ x-backend-env: &backend-env
   META_APP_ID: ${META_APP_ID:-}
   META_APP_SECRET: ${META_APP_SECRET:-}
   META_ES_CONFIG_ID: ${META_ES_CONFIG_ID:-}
+  LEAD_CAPTURE_LOGIN_CONFIG_ID: ${LEAD_CAPTURE_LOGIN_CONFIG_ID:-}
+  # Partner hosted connect (WhatsApp and Facebook Page). Empty redirect URI =
+  # the partner connect routes answer 503 connect_not_configured.
+  OMNI_PARTNER_WA_REDIRECT_URI: ${OMNI_PARTNER_WA_REDIRECT_URI:-}
+  META_ES_DIALOG_VERSION: ${META_ES_DIALOG_VERSION:-}
+  OMNI_PARTNER_META_CONFIG_ID: ${OMNI_PARTNER_META_CONFIG_ID:-}
+  LEAD_CAPTURE_GOOGLE_SIGNIN: ${LEAD_CAPTURE_GOOGLE_SIGNIN:-false}
+  GOOGLE_ADS_CLIENT_ID: ${GOOGLE_ADS_CLIENT_ID:-}
+  GOOGLE_ADS_CLIENT_SECRET: ${GOOGLE_ADS_CLIENT_SECRET:-}
+  GOOGLE_ADS_DEVELOPER_TOKEN: ${GOOGLE_ADS_DEVELOPER_TOKEN:-}
+  GOOGLE_ADS_LOGIN_CUSTOMER_ID: ${GOOGLE_ADS_LOGIN_CUSTOMER_ID:-}
   META_GRAPH_VERSION: ${META_GRAPH_VERSION:-v19.0}
   META_WEBHOOK_VERIFY_TOKEN: ${META_WEBHOOK_VERIFY_TOKEN:-}
   # Platform-default SMTP (seeded into the platform tenant connection)
@@ -49,6 +85,37 @@ x-backend-env: &backend-env
   PLATFORM_SMTP_PASSWORD: ${PLATFORM_SMTP_PASSWORD:-}
   PLATFORM_SMTP_FROM_EMAIL: ${PLATFORM_SMTP_FROM_EMAIL:-}
   PLATFORM_SMTP_FROM_NAME: ${PLATFORM_SMTP_FROM_NAME:-Foundryx EMS}
+  # AutoCount ESB -> Sorento sink (module autocount). This block is an explicit
+  # allow-list with no env_file, so a setting missing here NEVER reaches the
+  # container (batch-size lane review, 2026-09-06). Defaults match app/config.py.
+  # Settings is an import-time singleton: a change needs the containers
+  # RECREATED (`docker compose up -d`), a `restart` keeps the old environment.
+  AUTOCOUNT_WRITE_ALLOWED_BOOKS: ${AUTOCOUNT_WRITE_ALLOWED_BOOKS:-db3}
+  AUTOCOUNT_PROJECT_REGISTRATION_ENABLED: ${AUTOCOUNT_PROJECT_REGISTRATION_ENABLED:-false}
+  AUTOCOUNT_PROJECT_REGISTRATIONS_FEED_BOOKS: ${AUTOCOUNT_PROJECT_REGISTRATIONS_FEED_BOOKS:-db3}
+  AUTOCOUNT_SINK_BATCH_SIZE: ${AUTOCOUNT_SINK_BATCH_SIZE:-200}
+  AUTOCOUNT_SINK_TIMEOUT_SECONDS: ${AUTOCOUNT_SINK_TIMEOUT_SECONDS:-300}
+  # Ceiling 4; Sorento accepted 2 after measuring #710 (4 async ingest workers
+  # at ~14s per 200 row batch), but the deployed default stays 1 - raise push
+  # concurrency per tenant from that Sorento connection's own Push concurrency
+  # field instead (feat/sink-concurrency-ui), not by editing this default.
+  AUTOCOUNT_SINK_CONCURRENCY: ${AUTOCOUNT_SINK_CONCURRENCY:-1}
+  # SS-SO-FAST-QUEUE - the queue document incrementals are published on
+  # (consumed by worker_jobs_docs). `-` not `:-` on purpose: an EMPTY value is
+  # the rollback lever (documents ride `jobs` again), it must not be replaced
+  # by the default.
+  AUTOCOUNT_DOCS_QUEUE: ${AUTOCOUNT_DOCS_QUEUE-jobs_docs}
+  # Per-key limits on the API key routes (plan 50). Empty = the default in
+  # app/config.py (10 in flight, 600 per minute, no overrides). Overrides =
+  # JSON {"<key id>": {"max_per_minute": n, "max_in_flight": n}}.
+  OMNI_KEY_MAX_IN_FLIGHT: ${OMNI_KEY_MAX_IN_FLIGHT:-}
+  OMNI_KEY_MAX_PER_MINUTE: ${OMNI_KEY_MAX_PER_MINUTE:-}
+  OMNI_KEY_LIMIT_OVERRIDES: ${OMNI_KEY_LIMIT_OVERRIDES:-}
+  # The running commit, reported by GET /health as `git_sha`. blue_green_deploy.sh
+  # exports IMAGE_TAG (the full sha CI pushed) before `up`, so every
+  # backend-image container (API colours + workers + beat) carries it. Empty
+  # outside a deploy = /health reports null (never fingerprints a guess).
+  GIT_SHA: ${IMAGE_TAG:-}
 
 x-backend-base: &backend-base
   image: ${IMAGE_REPO:-jayson1004/foundryx-shared-service}:backend-${IMAGE_TAG:-latest}
@@ -61,11 +128,31 @@ x-backend-base: &backend-base
     redis:
       condition: service_started
   restart: unless-stopped
+  # `host.docker.internal` -> the compose network gateway (the HOST). Backend +
+  # workers dial host-side relays through it (e.g. the socat relay that carries
+  # the Sorento AutoCount SQL connection over the host's ZeroTier link - see
+  # documentation/ops/sorento-sql-relay.md). A NAME, so the integration config
+  # never embeds a Docker-assigned IP.
+  extra_hosts:
+    - "host.docker.internal:host-gateway"
   # NOTE: the `backend` network alias is added ONLY on the API colors below, not
   # here - otherwise the workers/beat would also answer to `backend:8001` and the
   # frontend's BACKEND_API_URL could resolve to a process with no HTTP server.
   networks:
     - foundryx_ss_network
+
+# Frontend least-privilege (both colors): no capabilities, no privilege gain, a
+# read-only root filesystem with two small writable tmpfs mounts (/tmp and the
+# Next.js cache; the image runs as uid/gid 1001).
+x-frontend-hardening: &frontend-hardening
+  cap_drop:
+    - ALL
+  security_opt:
+    - "no-new-privileges:true"
+  read_only: true
+  tmpfs:
+    - /tmp:size=64m
+    - /app/.next/cache:size=128m,uid=1001,gid=1001,mode=0755
 
 services:
   # ---------------- Infra (NOT blue/green) ----------------
@@ -98,6 +185,10 @@ services:
     image: redis:7-alpine
     container_name: foundryx_ss_redis
     command: redis-server --appendonly yes
+    # Loopback-only, for the SSH-tunneled pilot stt/bots workers (Mac Mini) -
+    # see DEPLOY.md; never expose publicly.
+    ports:
+      - "127.0.0.1:6379:6379"
     volumes:
       - foundryx_ss_redis:/data
     restart: unless-stopped
@@ -131,11 +222,127 @@ services:
   worker_workflow:
     <<: *backend-base
     container_name: foundryx_ss_worker_workflow
-    environment: *backend-env
+    environment:
+      <<: *backend-env
+      # sprint-5/11 S1 (AC-11-85) - worker-only Postgres session bounds via
+      # app/database.py's `worker_connect_args()`; NEVER added to the shared
+      # `x-backend-env` anchor (backend_blue/backend_green must stay
+      # unbounded, today's API behaviour, per AC-11-85). SHIP INERT (0 = no
+      # timeout, review round 1): S0 could not complete the slowest-statement
+      # measurement of a full SRT build on the shared dev Postgres (see
+      # 11-evidence/s0-baseline/README.md (c)), so R10's numbers are NOT yet
+      # confirmed - guessing a live ceiling here risks killing a legitimate
+      # long-running statement. Enable only after that measurement lands, and
+      # then keep idle-in-transaction >= 3x AUTOCOUNT_SINK_TIMEOUT_SECONDS
+      # (default 300s): sync_service.auto_push holds an open transaction
+      # across the sink POST, so idle-in-transaction must outlive it.
+      # Recommended hot values once enabling: statement >= 600, idle >= 900.
+      WORKER_DB_STATEMENT_TIMEOUT_SECONDS: ${WORKER_DB_STATEMENT_TIMEOUT_SECONDS:-0}
+      WORKER_DB_LOCK_TIMEOUT_SECONDS: ${WORKER_DB_LOCK_TIMEOUT_SECONDS:-0}
+      WORKER_DB_IDLE_IN_TRANSACTION_SESSION_TIMEOUT_SECONDS: ${WORKER_DB_IDLE_IN_TRANSACTION_SESSION_TIMEOUT_SECONDS:-0}
     command: ["celery", "-A", "app.workflow_engine.worker", "worker", "-Q", "workflow", "--loglevel", "info"]
     healthcheck:
       disable: true
+    networks:
+      - foundryx_ss_network
 
+  # AutoCount ETL / meetings-transcode-class long jobs (sprint-5/11 S1,
+  # AC-11-80) - `jobs.run` routes here exclusively (task_routes in
+  # app/workflow_engine/worker.py), never onto `worker_workflow`'s shared
+  # `workflow` queue, so a single hung build can no longer starve every beat
+  # tick on the platform (the 2026-09-20/21 incident). `-c 2` (R9): this
+  # work is I/O-bound (vendor HTTP, Sorento HTTP, Postgres), so two prefork
+  # children use a single vCPU well; drop to `-c 1` if the host is
+  # memory-tight rather than CPU-bound. `worker_workflow` keeps the task
+  # registered too (lossless rollout - a message already queued on
+  # `workflow` at deploy time still executes there).
+  worker_jobs:
+    <<: *backend-base
+    container_name: foundryx_ss_worker_jobs
+    environment:
+      <<: *backend-env
+      # Inert defaults (0 = no timeout) - see worker_workflow's comment above;
+      # measured before enabling (AC-11-85), and idle-in-transaction must stay
+      # >= 3x AUTOCOUNT_SINK_TIMEOUT_SECONDS once it is turned on.
+      WORKER_DB_STATEMENT_TIMEOUT_SECONDS: ${WORKER_DB_STATEMENT_TIMEOUT_SECONDS:-0}
+      WORKER_DB_LOCK_TIMEOUT_SECONDS: ${WORKER_DB_LOCK_TIMEOUT_SECONDS:-0}
+      WORKER_DB_IDLE_IN_TRANSACTION_SESSION_TIMEOUT_SECONDS: ${WORKER_DB_IDLE_IN_TRANSACTION_SESSION_TIMEOUT_SECONDS:-0}
+    command: ["celery", "-A", "app.workflow_engine.worker", "worker", "-Q", "jobs", "-c", "2", "--loglevel", "info"]
+    healthcheck:
+      disable: true
+    networks:
+      - foundryx_ss_network
+
+  # SS-SO-FAST-QUEUE (owner 8 Nov) - document incrementals (SO/PO/IV/CN/DN/
+  # CS/DO/consignment/cancel_*, mode=incremental) are published on their OWN
+  # `jobs_docs` queue (`autocount_sync_queue_for`, modules/autocount/sync.py)
+  # so an AutoCount SO edit never waits behind a ~4-minute stock_balance or
+  # ~15-minute product walk on `worker_jobs` (prod 1-8 Nov: SO queue wait
+  # 231 s p90, 38% of SO ticks skipped). Reconciles, manual runs, masters,
+  # product and stock stay on `jobs`. Same image + Celery app as worker_jobs.
+  # Rollback: set AUTOCOUNT_DOCS_QUEUE= (empty) - routing falls back to `jobs`.
+  worker_jobs_docs:
+    <<: *backend-base
+    container_name: foundryx_ss_worker_jobs_docs
+    environment:
+      <<: *backend-env
+      WORKER_DB_STATEMENT_TIMEOUT_SECONDS: ${WORKER_DB_STATEMENT_TIMEOUT_SECONDS:-0}
+      WORKER_DB_LOCK_TIMEOUT_SECONDS: ${WORKER_DB_LOCK_TIMEOUT_SECONDS:-0}
+      WORKER_DB_IDLE_IN_TRANSACTION_SESSION_TIMEOUT_SECONDS: ${WORKER_DB_IDLE_IN_TRANSACTION_SESSION_TIMEOUT_SECONDS:-0}
+    command: ["celery", "-A", "app.workflow_engine.worker", "worker", "-Q", "jobs_docs", "-c", "2", "--loglevel", "info"]
+    healthcheck:
+      disable: true
+    networks:
+      - foundryx_ss_network
+
+  # ---------------- Planner 3D Claude engine (SS-PLANNER3D-CLAUDE-WORKER) ----
+  # One Claude 3D model job at a time (10-50 min each), on its OWN queue so it
+  # never blocks `jobs` / `workflow`. Holds the usual backend env (it needs the
+  # DB and the Fernet key to read the tenant's Anthropic connection) and is the
+  # ONLY service on the runner network.
+  worker_planner3d:
+    <<: *backend-base
+    container_name: foundryx_ss_worker_planner3d
+    environment: *backend-env
+    command: ["celery", "-A", "app.workflow_engine.worker", "worker", "-Q", "planner3d", "-c", "1", "--loglevel", "info"]
+    # It parses + renders the GLB a script made: a bound keeps a hostile model from
+    # starving the host (an OOM only fails / requeues that one job).
+    mem_limit: 3g
+    healthcheck:
+      disable: true
+    networks:
+      - foundryx_ss_network
+      - foundryx_ss_p3runner
+
+  # Runs the Python a Claude model wrote (planner3d_runner/Dockerfile: only
+  # planner3d_engine + planner3d_runner + numpy/scipy/trimesh/manifold3d).
+  # Hardened by deployment: non-root, read-only rootfs, no capabilities, no
+  # privilege gain, memory/pids caps, ONLY the internal runner network (no
+  # internet, no db/redis) and NO environment: no database URL, no Redis, no
+  # Fernet key, no Anthropic key. Not part of the deploy health gate: if it is
+  # down, Claude jobs fail with "The 3D script runner is not reachable".
+  planner3d_runner:
+    image: ${IMAGE_REPO:-jayson1004/foundryx-shared-service}:planner3d-runner-${IMAGE_TAG:-latest}
+    build:
+      context: ./service_backend
+      dockerfile: planner3d_runner/Dockerfile
+    container_name: foundryx_ss_planner3d_runner
+    restart: unless-stopped
+    # tini as PID 1 reaps orphans (zombies must not eat pids_limit); the server
+    # also kills every leftover process of its uid before and after each job.
+    init: true
+    read_only: true
+    tmpfs:
+      - /tmp:size=512m,uid=10002,gid=10002,mode=0700
+    cap_drop: [ALL]
+    security_opt:
+      - no-new-privileges:true
+    mem_limit: 4g
+    pids_limit: 64
+    networks:
+      - foundryx_ss_p3runner
+
+  # ---------------- (Code runner removed - workflow Code action not deployed) --
   worker_omni:
     <<: *backend-base
     container_name: foundryx_ss_worker_omni
@@ -143,6 +350,24 @@ services:
     command: ["celery", "-A", "modules.omnichannel.worker", "worker", "-Q", "omni", "--loglevel", "info"]
     healthcheck:
       disable: true
+
+  # The bot fleet (sprint-5 S2). NOT part of *backend-base: it is the only
+  # service that needs the Docker socket, and the pilot runs it on a separate
+  # host entirely (the Mac Mini) rather than here. Left commented until the bot
+  # image is published and a host is chosen - a worker with no reachable Docker
+  # refuses to boot by design (AC-S2-14), so enabling it early breaks a deploy.
+  #
+  # worker_bots:
+  #   <<: *backend-base
+  #   container_name: foundryx_ss_worker_bots
+  #   environment:
+  #     <<: *backend-env
+  #     MEETINGS_BOT_IMAGE: ${MEETINGS_BOT_IMAGE:-jayson1004/foundryx-shared-service:bot-latest}
+  #   command: ["celery", "-A", "modules.meetings.worker", "worker", "-Q", "bots", "-c", "2", "--loglevel", "info"]
+  #   volumes:
+  #     - /var/run/docker.sock:/var/run/docker.sock
+  #   healthcheck:
+  #     disable: true
 
   beat:
     <<: *backend-base
@@ -190,12 +415,16 @@ services:
         NEXT_PUBLIC_META_GRAPH_VERSION: ${NEXT_PUBLIC_META_GRAPH_VERSION:-v19.0}
     container_name: foundryx_ss_frontend_blue
     profiles: ["blue"]
+    <<: *frontend-hardening
     environment: &frontend-env
       NODE_ENV: production
       PORT: 3001
       HOSTNAME: 0.0.0.0
       # Server-side (NextAuth authorize() + branding SSR) - internal cluster URL.
       BACKEND_API_URL: http://backend:8001
+      # Who may iframe the personal feedback board (/public/feedback/board/**):
+      # the Sorento CRM public page. Bare origins, comma/space separated.
+      FEEDBACK_BOARD_FRAME_ANCESTORS: ${FEEDBACK_BOARD_FRAME_ANCESTORS:-https://fe-sorento.foundryx.my}
       NEXTAUTH_URL: ${NEXTAUTH_URL:?set in .env}
       NEXTAUTH_SECRET: ${NEXTAUTH_SECRET:?set in .env}
     restart: unless-stopped
@@ -216,6 +445,7 @@ services:
         NEXT_PUBLIC_META_GRAPH_VERSION: ${NEXT_PUBLIC_META_GRAPH_VERSION:-v19.0}
     container_name: foundryx_ss_frontend_green
     profiles: ["green"]
+    <<: *frontend-hardening
     environment: *frontend-env
     restart: unless-stopped
     networks:
@@ -230,5 +460,19 @@ volumes:
     driver: local
 
 networks:
+  # Planner 3D runner network: internal (no route out), only worker_planner3d and
+  # planner3d_runner are on it.
+  foundryx_ss_p3runner:
+    driver: bridge
+    internal: true
   foundryx_ss_network:
     driver: bridge
+    # PINNED so a `docker compose down` / network recreate yields the SAME
+    # gateway (172.21.0.1). Host-side services bind to that gateway (the
+    # Sorento SQL relay) and its firewall rule is keyed on this subnet - a
+    # Docker-chosen pool address would silently move both. Matches the subnet
+    # prod was already given by the default pool (verified 2026-09-04).
+    ipam:
+      config:
+        - subnet: 172.21.0.0/16
+          gateway: 172.21.0.1

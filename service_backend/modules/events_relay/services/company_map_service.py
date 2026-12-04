@@ -5,7 +5,8 @@ from typing import Dict, List, Optional, Sequence, Tuple
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
-from app.outbound_url import OutboundUrlError, validate_outbound_url
+from app.services.url_guard import UrlGuardError as OutboundUrlError
+from app.services.url_guard import validate_public_https_url
 from app.secrets import encrypt_secret
 
 from .. import signing
@@ -25,7 +26,7 @@ class CompanyMapService:
         if not url:
             return ""
         try:
-            return validate_outbound_url(url, label="EcoHub address")
+            return validate_public_https_url(url, subject="EcoHub address")
         except OutboundUrlError as exc:
             raise RelayError(422, "invalid_url", str(exc))
 

@@ -1,19 +1,22 @@
 'use client';
 
-import { useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 import { useRouter } from 'next/navigation';
 import { zodResolver } from '@hookform/resolvers/zod';
 import { useSession } from 'next-auth/react';
 import { useForm, type UseFormReturn } from 'react-hook-form';
 import { KeyRound, Shield, User as UserIcon } from 'lucide-react';
-import { toast } from 'sonner';
+import { toast } from '@/lib/toast';
+import { ApiError } from '@/lib/api-client';
 import type { ResourceFormConfig } from '@/components/platform/resource-form';
+import type { ListQuery } from '@/types/resource';
 import { userService } from '@/services/user-service';
 import { rolesService } from '@/services/roles-service';
 import type { Role, User } from '@/types/user';
 import { AvatarUpload } from '@/components/platform/avatar-upload';
 import { UserAvatar } from '@/components/platform/user-avatar';
 import { useCan } from '@/hooks/use-can';
+import { useFx } from '@/hooks/use-fx';
 import { useUserAvatar } from '@/hooks/use-avatar';
 import { ProfileTab, SecurityTab, ActivityTab } from './user-form-fields';
 import { useUserActions } from './use-user-actions';
@@ -35,6 +38,14 @@ export interface UseUserFormResult {
   form: UseFormReturn<UserFormValues>;
   isLoading: boolean;
   notFound: boolean;
+  /**
+   * Set only for a genuine load failure that ISN'T a 404 (500, network,
+   * 403, ...) - fix round 1 item 2. `UserFormView` throws this during
+   * render so `app/(protected)/error.tsx` (Reset, chrome intact) catches
+   * it, instead of the record silently vanishing into Next's terminal
+   * not-found boundary.
+   */
+  loadError: Error | null;
 }
 
 /** Loads the record + roles, wires RHF, and assembles the form config. */
@@ -42,6 +53,9 @@ export function useUserForm(userId: string | undefined, initialEditing: boolean)
   const router = useRouter();
   const actions = useUserActions();
   const creating = !userId;
+  // Foundryx UIUX switch only: done toasts. Every request is the same in
+  // both looks.
+  const fx = useFx();
   const { data: session } = useSession();
   // Own record: email locked on this form - the /account ceremony owns it
   // (plan sprint-2/04, no self-bypass; the backend 409s it anyway).
@@ -53,8 +67,10 @@ export function useUserForm(userId: string | undefined, initialEditing: boolean)
   const [roles, setRoles] = useState<Role[]>([]);
   const [isLoading, setIsLoading] = useState(true);
   const [notFound, setNotFound] = useState(false);
+  const [loadError, setLoadError] = useState<Error | null>(null);
 
   const form = useForm<UserFormValues>({
+    mode: 'onTouched',
     resolver: zodResolver(userFormSchema),
     defaultValues: toFormValues(null),
   });
@@ -74,6 +90,8 @@ export function useUserForm(userId: string | undefined, initialEditing: boolean)
       return;
     }
     setIsLoading(true);
+    setNotFound(false);
+    setLoadError(null);
     userService
       .get(userId)
       .then((u) => {
@@ -82,7 +100,17 @@ export function useUserForm(userId: string | undefined, initialEditing: boolean)
         form.reset(toFormValues(u));
         setNotFound(false);
       })
-      .catch(() => active && setNotFound(true))
+      .catch((err: unknown) => {
+        if (!active) return;
+        // Only a REAL 404 renders not-found - a 500/network/403 must surface
+        // as a recoverable error, not the record silently vanishing (fix
+        // round 1 item 2).
+        if (err instanceof ApiError && err.status === 404) {
+          setNotFound(true);
+        } else {
+          setLoadError(err instanceof Error ? err : new Error('Failed to load user.'));
+        }
+      })
       .finally(() => active && setIsLoading(false));
     return () => {
       active = false;
@@ -90,8 +118,28 @@ export function useUserForm(userId: string | undefined, initialEditing: boolean)
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [userId, creating]);
 
+  // Stable across renders (fix round 2, AC-DLA-30/31 D7) - use-record-nav.ts's
+  // prefetch effect lists these in its deps array; an inline closure here
+  // would recreate them every render and re-arm the prefetch/total-resolve
+  // fetch on every render instead of only on ctx/index changes.
+  const fetchRecordAt = useCallback(
+    (query: ListQuery, index: number) =>
+      userService.getAt(query, index).then((r) => ({
+        recordId: r.user?.id ?? null,
+        total: r.total,
+      })),
+    [],
+  );
+  const buildRecordHref = useCallback(
+    (recordId: string, ctx: string, index: number) => userFormHref(recordId, { ctx, index }),
+    [],
+  );
+
+  // Read outside the memo and listed in its deps: read inside, the config
+  // kept the first value and the discard guard never saw typed changes.
+  const formDirty = form.formState.isDirty;
   const config = useMemo<ResourceFormConfig<User> | null>(() => {
-    if (isLoading || notFound) return null;
+    if (isLoading || notFound || loadError) return null;
 
     const onSave = async (): Promise<boolean> => {
       let ok = false;
@@ -103,7 +151,15 @@ export function useUserForm(userId: string | undefined, initialEditing: boolean)
             roleIds: values.roleIds,
             status: values.status,
           });
-          toast.success('User created - invitation sent.');
+          if (fx) {
+            toast.fxDone({
+              what: `${created.name || values.name} invited`,
+              forWhom: created.email || values.email,
+              byWhom: 'you',
+            });
+          } else {
+            toast.success('User created - invitation sent.');
+          }
           router.push(userFormPath(created.id));
         } else {
           const updated = await userService.update(userId, {
@@ -116,7 +172,11 @@ export function useUserForm(userId: string | undefined, initialEditing: boolean)
           });
           setUser(updated);
           form.reset(toFormValues(updated));
-          toast.success('User updated.');
+          if (fx) {
+            toast.fxDone({ what: `${updated.name || updated.email} saved`, byWhom: 'you' });
+          } else {
+            toast.success('User updated.');
+          }
         }
         ok = true;
       })();
@@ -210,21 +270,43 @@ export function useUserForm(userId: string | undefined, initialEditing: boolean)
       editable: !creating,
       editPermission: 'users.update',
       initialEditing: creating ? true : initialEditing,
-      isDirty: form.formState.isDirty,
+      isDirty: formDirty,
       onSave,
       onCancel,
       recordNav: creating
         ? undefined
+        : { fetchAt: fetchRecordAt, buildHref: buildRecordHref },
+      // Foundryx UIUX switch only (ignored while off): Edit / Save user is
+      // the red action; the account actions sit in More (FX-22).
+      fx: creating
+        ? { mainActionId: 'save' }
         : {
-            fetchAt: (query, index) =>
-              userService.getAt(query, index).then((r) => ({
-                recordId: r.user?.id ?? null,
-                total: r.total,
-              })),
-            buildHref: (recordId, ctx, index) => userFormHref(recordId, { ctx, index }),
+            mainActionId: 'save',
+            fullLabel: (rows) => (rows[0]?.name ? `Save ${rows[0].name}` : ''),
+            iconFor: { 'send-invitation': 'send', trash: 'trash' },
+            moreActionIds: ['reset-password', 'resend-verification', 'impersonate'],
           },
     };
-  }, [isLoading, notFound, creating, isSelf, user, roles, actions, form, initialEditing, userId, router, can, userAvatar]);
+  }, [
+    fx,
+    formDirty,
+    isLoading,
+    notFound,
+    loadError,
+    creating,
+    isSelf,
+    user,
+    roles,
+    actions,
+    form,
+    initialEditing,
+    userId,
+    router,
+    can,
+    userAvatar,
+    fetchRecordAt,
+    buildRecordHref,
+  ]);
 
-  return { config, form, isLoading, notFound };
+  return { config, form, isLoading, notFound, loadError };
 }

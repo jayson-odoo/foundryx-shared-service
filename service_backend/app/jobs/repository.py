@@ -1,7 +1,8 @@
 """Background-job repository (sprint-4/10) - pure SQLAlchemy, tenant-scoped."""
 from datetime import datetime, timezone
-from typing import Iterable, List, Optional, Tuple
+from typing import Collection, Iterable, List, Optional, Tuple
 
+from sqlalchemy import or_
 from sqlalchemy.orm import Session
 
 from app.models.background_job import (
@@ -20,12 +21,15 @@ class BackgroundJobRepository:
         self.db.flush()
         return job
 
-    def get(self, tenant_id: str, job_id: str) -> Optional[BackgroundJob]:
-        return (
-            self.db.query(BackgroundJob)
-            .filter(BackgroundJob.tenant_id == tenant_id, BackgroundJob.id == job_id)
-            .first()
+    def get(
+        self, tenant_id: str, job_id: str, *, types: Optional[Collection[str]] = None
+    ) -> Optional[BackgroundJob]:
+        q = self.db.query(BackgroundJob).filter(
+            BackgroundJob.tenant_id == tenant_id, BackgroundJob.id == job_id
         )
+        if types is not None:
+            q = q.filter(BackgroundJob.type.in_(list(types)))
+        return q.first()
 
     def get_unscoped(self, job_id: str) -> Optional[BackgroundJob]:
         """For the worker - it re-scopes inside the job's tenant."""
@@ -39,8 +43,23 @@ class BackgroundJobRepository:
         status: Optional[str] = None,
         page: int = 0,
         page_size: int = 25,
+        types: Optional[Collection[str]] = None,
+        search_types: Optional[Collection[str]] = None,
+        search_statuses: Optional[Collection[str]] = None,
     ) -> Tuple[List[BackgroundJob], int]:
+        """``search_types``/``search_statuses`` (both given together) keep only
+        rows whose type OR status is in them - the server side of the list
+        search, so the total and paging follow it."""
         q = self.db.query(BackgroundJob).filter(BackgroundJob.tenant_id == tenant_id)
+        if search_types is not None or search_statuses is not None:
+            q = q.filter(
+                or_(
+                    BackgroundJob.type.in_(list(search_types or [])),
+                    BackgroundJob.status.in_(list(search_statuses or [])),
+                )
+            )
+        if types is not None:
+            q = q.filter(BackgroundJob.type.in_(list(types)))
         if job_type:
             q = q.filter(BackgroundJob.type == job_type)
         if status:

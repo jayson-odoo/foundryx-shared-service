@@ -1,0 +1,194 @@
+'use client';
+
+import { useEffect, useMemo, useState } from 'react';
+import Link from 'next/link';
+import { TriangleAlert } from 'lucide-react';
+import { toast } from '@/lib/toast';
+import { Alert, AlertIcon, AlertTitle } from '@/components/ui/alert';
+import { Button } from '@/components/ui/button';
+import { Card, CardContent } from '@/components/ui/card';
+import { Input } from '@/components/ui/input';
+import { Skeleton } from '@/components/ui/skeleton';
+import { FormRow } from '@/components/platform/resource-form';
+import { SearchSelect } from '@/components/platform/search-select';
+import { planner3dErrorMessage, usePlanner3dSettings } from '@/hooks/use-planner3d';
+import { PLANNER3D_ENGINE_LABELS, type Planner3dEngine, type Planner3dSettings } from '@/types/planner3d';
+
+/** A money input's text, or the error shown next to it on Save (never while typing). */
+export function capError(text: string): string | null {
+  const t = text.trim();
+  if (!t) return 'Enter an amount.';
+  const n = Number(t);
+  if (!Number.isFinite(n) || n <= 0) return 'Enter an amount above 0.';
+  if (n > 10000) return 'Enter an amount up to 10,000.';
+  if (!/^\d+(\.\d{1,2})?$/.test(t)) return 'Use at most 2 decimal places.';
+  return null;
+}
+
+export function formatUsd(value: number | null | undefined): string {
+  return typeof value === 'number' && Number.isFinite(value) ? `US$ ${value.toFixed(2)}` : '-';
+}
+
+const ENGINE_OPTIONS = (Object.keys(PLANNER3D_ENGINE_LABELS) as Planner3dEngine[]).map((value) => ({
+  value,
+  label: PLANNER3D_ENGINE_LABELS[value],
+}));
+
+interface Draft {
+  modelEngine: Planner3dEngine;
+  anthropicConnectionId: string | null;
+  jobCap: string;
+  monthlyCap: string;
+}
+
+function draftOf(s: Planner3dSettings): Draft {
+  return {
+    modelEngine: s.modelEngine,
+    anthropicConnectionId: s.anthropicConnectionId,
+    jobCap: s.jobCapUsd.toFixed(2),
+    monthlyCap: s.monthlyCapUsd.toFixed(2),
+  };
+}
+
+export function Planner3dSettingsForm() {
+  const { settings, loading, error, reload, saving, save } = usePlanner3dSettings();
+  const [draft, setDraft] = useState<Draft | null>(null);
+  const [errors, setErrors] = useState<{ jobCap?: string; monthlyCap?: string; connection?: string }>({});
+
+  useEffect(() => {
+    if (settings) setDraft(draftOf(settings));
+  }, [settings]);
+
+  const connectionOptions = useMemo(
+    () => (settings?.connections ?? []).map((c) => ({ value: c.id, label: c.name })),
+    [settings],
+  );
+
+  if (error) {
+    return (
+      <Card>
+        <CardContent className="flex flex-col items-start gap-3 py-6">
+          <p className="text-sm">{error}</p>
+          <Button variant="outline" onClick={reload}>
+            Try again
+          </Button>
+        </CardContent>
+      </Card>
+    );
+  }
+  if (loading || !settings || !draft) {
+    return (
+      <Card>
+        <CardContent className="flex flex-col gap-3 py-6" aria-busy="true">
+          <Skeleton className="h-8 w-full sm:max-w-md" />
+          <Skeleton className="h-8 w-full sm:max-w-md" />
+          <Skeleton className="h-8 w-full sm:max-w-md" />
+        </CardContent>
+      </Card>
+    );
+  }
+
+  const claude = draft.modelEngine === 'claude';
+  const noConnection = claude && connectionOptions.length === 0;
+  const dirty = JSON.stringify(draft) !== JSON.stringify(draftOf(settings));
+
+  const onSave = async () => {
+    const next = {
+      jobCap: capError(draft.jobCap) ?? undefined,
+      monthlyCap: capError(draft.monthlyCap) ?? undefined,
+      connection: claude && !draft.anthropicConnectionId ? 'Choose an Anthropic connection.' : undefined,
+    };
+    setErrors(next);
+    if (next.jobCap || next.monthlyCap || next.connection) return;
+    try {
+      await save({
+        modelEngine: draft.modelEngine,
+        anthropicConnectionId: draft.anthropicConnectionId,
+        jobCapUsd: Number(draft.jobCap),
+        monthlyCapUsd: Number(draft.monthlyCap),
+      });
+      toast.success('Settings saved.');
+    } catch (err) {
+      toast.error(planner3dErrorMessage(err, 'Could not save the settings.'));
+    }
+  };
+
+  return (
+    <Card>
+      <CardContent className="flex flex-col py-2">
+        <FormRow label="Model engine" required>
+          <SearchSelect
+            id="p3-model-engine"
+            ariaLabel="Model engine"
+            options={ENGINE_OPTIONS}
+            value={draft.modelEngine}
+            onChange={(v) => setDraft({ ...draft, modelEngine: v as Planner3dEngine })}
+            className="w-full sm:max-w-xs"
+          />
+        </FormRow>
+        {claude && (
+          <FormRow label="Anthropic connection" required>
+            <div className="flex flex-col gap-1.5">
+              {noConnection ? (
+                <Alert variant="warning" appearance="light" size="sm">
+                  <AlertIcon>
+                    <TriangleAlert />
+                  </AlertIcon>
+                  <AlertTitle>
+                    No Anthropic connection yet.{' '}
+                    <Link href="/settings/integrations" className="underline">
+                      Add one in Integrations
+                    </Link>
+                  </AlertTitle>
+                </Alert>
+              ) : (
+                <SearchSelect
+                  id="p3-anthropic-connection"
+                  ariaLabel="Anthropic connection"
+                  options={connectionOptions}
+                  value={draft.anthropicConnectionId}
+                  onChange={(v) => setDraft({ ...draft, anthropicConnectionId: v || null })}
+                  placeholder="Choose a connection"
+                  className="w-full sm:max-w-xs"
+                />
+              )}
+              {errors.connection && !noConnection && <p className="text-xs text-destructive">{errors.connection}</p>}
+            </div>
+          </FormRow>
+        )}
+        <FormRow label="Spend cap per job (US$)" required>
+          <div className="flex flex-col gap-1.5">
+            <Input
+              id="p3-job-cap"
+              inputMode="decimal"
+              className="w-full sm:max-w-xs"
+              value={draft.jobCap}
+              onChange={(e) => setDraft({ ...draft, jobCap: e.target.value })}
+              aria-invalid={!!errors.jobCap}
+            />
+            {errors.jobCap && <p className="text-xs text-destructive">{errors.jobCap}</p>}
+          </div>
+        </FormRow>
+        <FormRow label="Monthly spend cap (US$)" required>
+          <div className="flex flex-col gap-1.5">
+            <Input
+              id="p3-monthly-cap"
+              inputMode="decimal"
+              className="w-full sm:max-w-xs"
+              value={draft.monthlyCap}
+              onChange={(e) => setDraft({ ...draft, monthlyCap: e.target.value })}
+              aria-invalid={!!errors.monthlyCap}
+            />
+            {errors.monthlyCap && <p className="text-xs text-destructive">{errors.monthlyCap}</p>}
+          </div>
+        </FormRow>
+        <FormRow label="Spent this month">{formatUsd(settings.spentThisMonthUsd)}</FormRow>
+        <div className="py-3.5">
+          <Button onClick={() => void onSave()} disabled={saving || !dirty || noConnection}>
+            Save settings
+          </Button>
+        </div>
+      </CardContent>
+    </Card>
+  );
+}

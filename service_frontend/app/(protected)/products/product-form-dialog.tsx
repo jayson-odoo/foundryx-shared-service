@@ -1,6 +1,5 @@
 'use client';
 
-import { useEffect, useState } from 'react';
 import {
   Dialog,
   DialogBody,
@@ -15,20 +14,18 @@ import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { Switch } from '@/components/ui/switch';
 import { SearchSelect } from '@/components/platform/search-select';
-import {
-  productService,
-  type Product,
-  type ProductKind,
-} from '@/services/productService';
+import { useFx } from '@/hooks/use-fx';
+import type { Product, ProductKind } from '@/services/productService';
+import { FxProductFormDialog } from './fx-product-form-dialog';
+import { BOARD_COLOR_RE, useProductForm, type ProductSaveResult } from './use-product-form';
 
-const SOFTWARE_KIND = 'software';
-
-/** Parse a money input to a number, or null when blank/invalid. */
-function toMoney(raw: string): number | null {
-  const t = raw.trim();
-  if (t.length === 0) return null;
-  const n = Number(t);
-  return Number.isFinite(n) ? n : null;
+export interface ProductFormDialogProps {
+  /** Edit target, or undefined for create. */
+  product?: Product;
+  /** Selectable kinds (software only present when Ideation is installed). */
+  kinds: ProductKind[];
+  onClose: () => void;
+  onSaved: (result: ProductSaveResult) => void;
 }
 
 /**
@@ -39,116 +36,57 @@ function toMoney(raw: string): number | null {
  * (GET/PUT /ideation/products/{id}/delivery). It is saved AFTER the product on
  * create (needs the new id) and only when it changed on edit. Every section is
  * always rendered; the software section shows a helper note.
+ *
+ * With the Foundryx UIUX switch on the same form and save render as
+ * `FxProductFormDialog`; with it off this is today's dialog, unchanged
+ * (pinned by `__parity__/products.parity.test.tsx`).
  */
-export function ProductFormDialog({
-  product,
-  kinds,
-  onClose,
-  onSaved,
-}: {
-  /** Edit target, or undefined for create. */
-  product?: Product;
-  /** Selectable kinds (software only present when Ideation is installed). */
-  kinds: ProductKind[];
-  onClose: () => void;
-  onSaved: () => void;
-}) {
-  const isEdit = Boolean(product);
+export function ProductFormDialog(props: ProductFormDialogProps) {
+  return useFx() ? <FxProductFormDialog {...props} /> : <ProductFormDialogLegacy {...props} />;
+}
 
-  const [name, setName] = useState(product?.name ?? '');
-  const [kind, setKind] = useState<string>(
-    product?.kind ?? kinds[0]?.key ?? 'service',
-  );
-  const [sku, setSku] = useState(product?.sku ?? '');
-  const [defaultPrice, setDefaultPrice] = useState(
-    product?.defaultPrice != null ? String(product.defaultPrice) : '',
-  );
-  const [tax, setTax] = useState(product?.tax != null ? String(product.tax) : '');
-  const [currency, setCurrency] = useState(product?.currency ?? '');
-  const [uom, setUom] = useState(product?.uom ?? '');
-  const [isActive, setIsActive] = useState(product?.isActive ?? true);
+function ProductFormDialogLegacy({ product, kinds, onClose, onSaved }: ProductFormDialogProps) {
+  const {
+    isEdit,
+    isSoftware,
+    valid,
+    kindOptions,
+    name,
+    setName,
+    kind,
+    setKind,
+    sku,
+    setSku,
+    defaultPrice,
+    setDefaultPrice,
+    tax,
+    setTax,
+    currency,
+    setCurrency,
+    uom,
+    setUom,
+    isActive,
+    setIsActive,
+    domainBase,
+    setDomainBase,
+    buildRepo,
+    setBuildRepo,
+    buildRepoError,
+    setBuildRepoError,
+    boardColor,
+    setBoardColor,
+    boardColorError,
+    setBoardColorError,
+    boardName,
+    setBoardName,
+    deliveryLoading,
+    deliveryError,
+    saving,
+    error,
+    handleSave: save,
+  } = useProductForm(product, kinds);
 
-  // Software-only delivery config (product-domain base).
-  const [domainBase, setDomainBase] = useState('');
-  const [initialDomainBase, setInitialDomainBase] = useState<string | null>(null);
-  const [deliveryLoading, setDeliveryLoading] = useState(false);
-  const [deliveryError, setDeliveryError] = useState<string | null>(null);
-
-  const [saving, setSaving] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-
-  const isSoftware = kind === SOFTWARE_KIND;
-
-  // On edit of an existing software product, load its delivery config so the
-  // field prefills. A 403 (caller lacks ideation.products.manage) degrades to a
-  // read-only note rather than blocking the whole form.
-  useEffect(() => {
-    if (!isEdit || !product || product.kind !== SOFTWARE_KIND) return;
-    let cancelled = false;
-    setDeliveryLoading(true);
-    setDeliveryError(null);
-    productService
-      .getDelivery(product.id)
-      .then((cfg) => {
-        if (cancelled) return;
-        setDomainBase(cfg.productDomainBase ?? '');
-        setInitialDomainBase(cfg.productDomainBase ?? '');
-      })
-      .catch((e) => {
-        if (cancelled) return;
-        setDeliveryError(
-          e instanceof Error ? e.message : 'Could not load the delivery config.',
-        );
-      })
-      .finally(() => {
-        if (!cancelled) setDeliveryLoading(false);
-      });
-    return () => {
-      cancelled = true;
-    };
-  }, [isEdit, product]);
-
-  const valid = name.trim().length > 0 && kind.trim().length > 0;
-
-  const kindOptions = kinds.map((k) => ({ label: k.label, value: k.key }));
-
-  const handleSave = async () => {
-    if (!valid) return;
-    setSaving(true);
-    setError(null);
-    try {
-      const payload = {
-        name: name.trim(),
-        kind,
-        sku: sku.trim() || null,
-        defaultPrice: toMoney(defaultPrice),
-        tax: toMoney(tax),
-        currency: currency.trim() || null,
-        uom: uom.trim() || null,
-        isActive,
-      };
-
-      const saved = product
-        ? await productService.updateProduct(product.id, payload)
-        : await productService.createProduct(payload);
-
-      // Persist the software delivery base when applicable. On create we always
-      // write a provided base; on edit only when it actually changed.
-      if (isSoftware) {
-        const trimmed = domainBase.trim();
-        const changed = isEdit ? trimmed !== (initialDomainBase ?? '') : trimmed.length > 0;
-        if (changed && trimmed.length > 0) {
-          await productService.setDelivery(saved.id, { productDomainBase: trimmed });
-        }
-      }
-
-      onSaved();
-      onClose();
-    } catch (e) {
-      setError(e instanceof Error ? e.message : 'Could not save the product.');
-      setSaving(false);
-    }
-  };
+  const handleSave = () => save(onSaved, onClose);
 
   return (
     <Dialog open onOpenChange={(o) => !o && onClose()}>
@@ -270,16 +208,75 @@ export function ProductFormDialog({
                 disabled={deliveryLoading || Boolean(deliveryError)}
               />
               <p className="text-xs text-muted-foreground">
-                The absolute origin of this software product&apos;s app. Ideation
-                uses it to mint idea links (e.g. an idea captured on WhatsApp
-                deep-links back here). Set it once the app has a hosted URL.
+                The absolute origin of this software product&apos;s app. Feedback
+                links use it (e.g. feedback captured on WhatsApp deep-links back
+                here). Set it once the app has a hosted URL.
               </p>
+              <Label htmlFor="prod-build-repo" className="pt-2">
+                Build repository
+              </Label>
+              <Input
+                id="prod-build-repo"
+                value={buildRepo}
+                onChange={(e) => {
+                  setBuildRepo(e.target.value);
+                  setBuildRepoError(null);
+                }}
+                placeholder="owner/repository"
+                aria-invalid={buildRepoError ? true : undefined}
+                disabled={deliveryLoading || Boolean(deliveryError)}
+              />
+              {buildRepoError && <p className="text-xs text-destructive">{buildRepoError}</p>}
+              <Label htmlFor="prod-board-color" className="pt-2">
+                Board colour
+              </Label>
+              <div className="flex items-center gap-2">
+                <label
+                  className="relative size-9 shrink-0 cursor-pointer rounded-md border border-input"
+                  style={{ background: BOARD_COLOR_RE.test(boardColor.trim().toLowerCase()) ? boardColor.trim() : undefined }}
+                >
+                  <input
+                    type="color"
+                    aria-label="Pick board colour"
+                    className="absolute inset-0 size-full cursor-pointer opacity-0"
+                    value={BOARD_COLOR_RE.test(boardColor.trim().toLowerCase()) ? boardColor.trim().toLowerCase() : '#000000'}
+                    onChange={(e) => {
+                      setBoardColor(e.target.value);
+                      setBoardColorError(null);
+                    }}
+                    disabled={deliveryLoading || Boolean(deliveryError)}
+                  />
+                </label>
+                <Input
+                  id="prod-board-color"
+                  value={boardColor}
+                  onChange={(e) => {
+                    setBoardColor(e.target.value);
+                    setBoardColorError(null);
+                  }}
+                  placeholder="#3b82f6"
+                  aria-invalid={boardColorError ? true : undefined}
+                  disabled={deliveryLoading || Boolean(deliveryError)}
+                />
+              </div>
+              {boardColorError && <p className="text-xs text-destructive">{boardColorError}</p>}
+              <Label htmlFor="prod-board-name" className="pt-2">
+                Board name
+              </Label>
+              <Input
+                id="prod-board-name"
+                value={boardName}
+                onChange={(e) => setBoardName(e.target.value)}
+                maxLength={80}
+                placeholder={name.trim() || undefined}
+                disabled={deliveryLoading || Boolean(deliveryError)}
+              />
               {deliveryLoading && (
                 <p className="text-xs text-muted-foreground">Loading delivery config…</p>
               )}
               {deliveryError && (
                 <p className="text-xs text-destructive">
-                  {deliveryError} (requires the ideation.products.manage permission)
+                  {deliveryError} (requires the Feedback Products: Manage permission)
                 </p>
               )}
             </div>

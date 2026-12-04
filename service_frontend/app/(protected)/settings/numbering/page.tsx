@@ -1,19 +1,15 @@
 'use client';
 
 import { Fragment, useState } from 'react';
-import {
-  Toolbar,
-  ToolbarDescription,
-  ToolbarHeading,
-  ToolbarPageTitle,
-} from '@/partials/common/toolbar';
-import { Container } from '@/components/common/container';
-import { ResourceList } from '@/components/platform/resource-list';
-import { RequirePermission } from '@/components/common/require-permission';
-import { numberingService } from '@/services/numbering-service';
 import type { NumberCatalogItem, NumberReset } from '@/types/numbering';
-import { useNumberingListConfig } from './use-numbering-list-config';
+import { numberingService } from '@/services/numbering-service';
+import { Container } from '@/components/common/container';
+import { RequirePermission } from '@/components/common/require-permission';
+import { ResourceList } from '@/components/platform/resource-list';
 import { NumberEditDialog } from './number-edit-dialog';
+import { useNumberingListConfig } from './use-numbering-list-config';
+import { useFx } from '@/hooks/use-fx';
+import { FxNumberingPage } from './fx-numbering-page';
 
 /**
  * Numbering settings (sprint-4/07, Cluster F - AC-07-07) - the per-tenant
@@ -23,6 +19,10 @@ import { NumberEditDialog } from './number-edit-dialog';
  * number reflects it.
  */
 export default function NumberingPage() {
+  return useFx() ? <FxNumberingPage /> : <NumberingPageLegacy />;
+}
+
+function NumberingPageLegacy() {
   const [editing, setEditing] = useState<NumberCatalogItem | null>(null);
   // Bumping the key remounts ResourceList → refetch the catalog after a save.
   const [nonce, setNonce] = useState(0);
@@ -43,16 +43,6 @@ export default function NumberingPage() {
   return (
     <RequirePermission permission="numbering.read">
       <Fragment>
-        <Container width="fluid">
-          <Toolbar>
-            <ToolbarHeading>
-              <ToolbarPageTitle />
-              <ToolbarDescription>
-                Set the prefix, format and reset cadence for each numbered document.
-              </ToolbarDescription>
-            </ToolbarHeading>
-          </Toolbar>
-        </Container>
         <Container width="fluid">
           <ResourceList key={nonce} config={config} />
         </Container>

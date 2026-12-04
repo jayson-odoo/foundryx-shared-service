@@ -30,7 +30,8 @@ from cryptography.fernet import InvalidToken
 from pydantic import ValidationError
 from sqlalchemy.orm import Session
 
-from app.outbound_url import OutboundUrlError, validate_outbound_url
+from app.services.url_guard import UrlGuardError as OutboundUrlError
+from app.services.url_guard import validate_public_https_url
 from app.repositories.connection_repository import ConnectionRepository
 from app.repositories.module_repository import ModuleRepository
 from app.secrets import decrypt_secret, encrypt_secret
@@ -271,8 +272,8 @@ class RelayService:
         if not cmap.ecohub_url or not secret:
             return "The EcoHub address is missing for this company."
         try:
-            validate_outbound_url(crm.base_url, label="CRM address")
-            validate_outbound_url(cmap.ecohub_url, label="EcoHub address")
+            validate_public_https_url(crm.base_url, subject="CRM address")
+            validate_public_https_url(cmap.ecohub_url, subject="EcoHub address")
         except OutboundUrlError as exc:
             return str(exc)
 
@@ -467,7 +468,7 @@ class RelayService:
         if crm is None or not crm.base_url or not crm.wins_key:
             return fail_all("The CRM connection is missing. Add it under Settings > Integrations.")
         try:
-            validate_outbound_url(crm.base_url, label="CRM address")
+            validate_public_https_url(crm.base_url, subject="CRM address")
         except OutboundUrlError as exc:
             return fail_all(str(exc))
 

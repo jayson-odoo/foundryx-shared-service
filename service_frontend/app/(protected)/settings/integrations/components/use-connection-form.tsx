@@ -1,12 +1,15 @@
 'use client';
 
-import { useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 import { useRouter } from 'next/navigation';
 import { zodResolver } from '@hookform/resolvers/zod';
 import { useForm, type UseFormReturn } from 'react-hook-form';
-import { Plug } from 'lucide-react';
-import { toast } from 'sonner';
+import { CircleCheck, HardDriveDownload, Plug, PlugZap, Unplug } from 'lucide-react';
+import { toast } from '@/lib/toast';
+import { useFx } from '@/hooks/use-fx';
+import { useFxActor } from '@/components/fx/pages/w4-templates/use-fx-actor';
 import type { ResourceFormConfig } from '@/components/platform/resource-form';
+import type { ListQuery } from '@/types/resource';
 import { integrationService } from '@/services/integration-service';
 import type { Connection, IntegrationProvider } from '@/types/integration';
 import { ConfigurationTab, HealthCard } from './connection-form-fields';
@@ -21,6 +24,13 @@ import {
   type ConnectionFormValues,
 } from './connection-schema';
 
+const FX_FORM_ICONS = {
+  test: <PlugZap aria-hidden="true" className="size-[18px]" />,
+  'set-active': <CircleCheck aria-hidden="true" className="size-[18px]" />,
+  'migrate-storage': <HardDriveDownload aria-hidden="true" className="size-[18px]" />,
+  disconnect: <Unplug aria-hidden="true" className="size-[18px]" />,
+};
+
 const BLANK: ConnectionFormValues = { provider: '', name: '', config: {}, credentials: {} };
 
 export interface UseConnectionFormResult {
@@ -34,10 +44,13 @@ export interface UseConnectionFormResult {
 export function useConnectionForm(
   connectionId: string | undefined,
   initialEditing: boolean,
+  initialProvider?: string,
 ): UseConnectionFormResult {
   const router = useRouter();
   const actions = useConnectionActions();
   const creating = !connectionId;
+  const fx = useFx();
+  const byWhom = useFxActor();
 
   const [connection, setConnection] = useState<Connection | null>(null);
   const [providers, setProviders] = useState<IntegrationProvider[]>([]);
@@ -45,6 +58,7 @@ export function useConnectionForm(
   const [notFound, setNotFound] = useState(false);
 
   const form = useForm<ConnectionFormValues>({
+    mode: 'onTouched',
     resolver: zodResolver(connectionFormSchema),
     defaultValues: BLANK,
   });
@@ -85,6 +99,17 @@ export function useConnectionForm(
     };
   }, [connectionId, creating, form]);
 
+  // Create with a provider already chosen (a module's settings page deep-links
+  // straight to its own connection kind, so the operator is never offered a
+  // provider that is wrong for the page they came from). Runs once, and only
+  // while the picker is still untouched.
+  useEffect(() => {
+    if (!creating || !initialProvider) return;
+    if (form.getValues('provider')) return;
+    const p = providers.find((x) => x.provider === initialProvider);
+    if (p) form.reset(defaultsForProvider(p));
+  }, [creating, initialProvider, providers, form]);
+
   // Prefill once BOTH the record and its provider schema are known.
   useEffect(() => {
     if (!connection) return;
@@ -115,17 +140,20 @@ export function useConnectionForm(
       return false;
     }
     try {
-      const input = toConnectionInput(values);
+      const input = toConnectionInput(values, provider);
       if (creating) {
         const created = await integrationService.create(input);
-        toast.success(`${created.name} connected - run a test to verify it.`);
+        // Foundryx UIUX switch only: the done toast names what and who.
+        if (fx) toast.fxDone({ what: `${created.name} connected`, byWhom });
+        else toast.success(`${created.name} connected - run a test to verify it.`);
         router.push(connectionFormPath(created.id));
         return true;
       }
       const updated = await integrationService.update(connection!.id, input);
       setConnection(updated);
       form.reset(valuesForConnection(provider, updated));
-      toast.success('Connection saved.');
+      if (fx) toast.fxDone({ what: `${updated.name} saved`, byWhom });
+      else toast.success('Connection saved.');
       return true;
     } catch (e) {
       toast.error(e instanceof Error ? e.message : 'Save failed.');
@@ -133,6 +161,23 @@ export function useConnectionForm(
     }
   };
 
+  // Stable across renders (fix round 2, AC-DLA-30/31 D7) - see use-user-form.tsx.
+  const fetchRecordAt = useCallback(
+    (query: ListQuery, index: number) =>
+      integrationService.getAt(query, index).then((r) => ({
+        recordId: r.connection?.id ?? null,
+        total: r.total,
+      })),
+    [],
+  );
+  const buildRecordHref = useCallback(
+    (recordId: string, ctx: string, index: number) => connectionFormHref(recordId, { ctx, index }),
+    [],
+  );
+
+  // Read outside the memo and listed in its deps: read inside, the config
+  // kept the first value and the discard guard never saw typed changes.
+  const formDirty = form.formState.isDirty;
   const config = useMemo<ResourceFormConfig<Connection> | null>(() => {
     if (isLoading || notFound) return null;
 
@@ -191,7 +236,7 @@ export function useConnectionForm(
       editable: !creating,
       editPermission: 'integrations.manage',
       initialEditing: creating ? true : initialEditing,
-      isDirty: form.formState.isDirty,
+      isDirty: formDirty,
       onSave,
       onCancel: () => {
         if (creating) {
@@ -202,18 +247,34 @@ export function useConnectionForm(
       },
       recordNav: creating
         ? undefined
-        : {
-            fetchAt: (query, index) =>
-              integrationService.getAt(query, index).then((r) => ({
-                recordId: r.connection?.id ?? null,
-                total: r.total,
-              })),
-            buildHref: (recordId, ctx, index) =>
-              connectionFormHref(recordId, { ctx, index }),
-          },
+        : { fetchAt: fetchRecordAt, buildHref: buildRecordHref },
+      // Foundryx UIUX switch only (ignored with it off): Save / Edit is the
+      // red action; Test connection, Set as active, Migrate storage and
+      // Disconnect are icon actions.
+      fx: {
+        mainActionId: 'save',
+        discardName: creating ? undefined : connection?.name,
+        iconFor: FX_FORM_ICONS,
+      },
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [isLoading, notFound, creating, connection, providers, provider, actions, form, initialEditing, router]);
+  }, [
+    fx,
+    byWhom,
+    formDirty,
+    isLoading,
+    notFound,
+    creating,
+    connection,
+    providers,
+    provider,
+    actions,
+    form,
+    initialEditing,
+    router,
+    fetchRecordAt,
+    buildRecordHref,
+  ]);
 
   return { config, form, isLoading, notFound };
 }
