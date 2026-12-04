@@ -100,3 +100,22 @@ Limit: the row lock (`with_for_update`) is not visible to the SQLite suite.
 ## Review result
 
 Round 3 re-review of `0c747569..162c7ffe`: clean, no findings at major or above.
+
+## After merging main (#372)
+
+- Commit `af6d8a5d` merges main and chains `0008_planner3d_designs` on `0003_planner3d_job_cost`. There is no merge revision, and `scripts/check_migration_heads.py` reports one planner3d head.
+- Tests:
+  - backend planner3d and throttle: 386 passed, including #372's `test_planner3d_job_list.py`;
+  - vitest: 545 passed (planner public, lib, hooks, the #372 jobs pages, downloads, attachment preview);
+  - tsc and eslint report nothing in a file this branch changes. The remaining tsc errors are in autocount and other test files that came from main.
+- Live check: the backend restarted on this commit serves `/planner3d/job-list` and `/platform/planner3d/jobs` beside the design routes.
+- agent-browser pass on `af6d8a5d` at 1280 x 800 and 375 x 812: every check above passed again, with no page errors.
+
+## Security review
+
+The security-reviewer seat ran on `af6d8a5d` over `dab83522..af6d8a5d`, covering the save, the customer details and the share link. Verdict: clean, with nothing at medium or above. Four lows are left for a follow-up:
+
+1. Apart from the product codes, the scene is stored and served as sent. The server should rebuild it from a whitelist.
+2. Control and bidi characters in the name reach the CRM. They should be stripped before saving.
+3. A PUT with no token still fetches the catalogue before its 404.
+4. A token holder can change `ref` on Save again.
