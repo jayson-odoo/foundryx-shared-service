@@ -113,7 +113,11 @@ def test_first_clean_save_seeds_nine_mapping_rows_for_product(db):
     # refuses on a PUT and every ordinary Save swept away.
     # ITEM-TYPE-SS - 9: the `ItemType -> item_type_code` row joins.
     # ITEM-CLASS - 10: the `ItemClass -> item_class_code` row joins.
-    assert len(rows) == 10, sorted(pairs)
+    # Item reorder (sorento-crm #3183) - 12: the unit lookup's
+    # `BaseUOMReorderLevel` / `BaseUOMReorderQty` rows join.
+    assert len(rows) == 12, sorted(pairs)
+    assert ("BaseUOMReorderLevel", "reorder_level") in pairs
+    assert ("BaseUOMReorderQty", "reorder_qty") in pairs
     assert ("ItemType", "item_type_code") in pairs
     assert ("BaseUOMPrice", "list_price") in pairs
     assert ("Description", "description") in pairs
@@ -152,5 +156,9 @@ def test_first_clean_save_seeds_source_config_lookups_from_preset(db):
     seeded_lookups = config.source_config.get("lookups") or []
     assert len(seeded_lookups) == 1, seeded_lookups
     assert seeded_lookups[0]["path"] == "/itemuombypage"
-    assert seeded_lookups[0]["fields"] == [{"remote": "Price", "as": "BaseUOMPrice"}]
+    assert seeded_lookups[0]["fields"] == [
+        {"remote": "Price", "as": "BaseUOMPrice"},
+        {"remote": "ReOLevel", "as": "BaseUOMReorderLevel"},
+        {"remote": "ReOQty", "as": "BaseUOMReorderQty"},
+    ]
     assert list(seeded_lookups) == [dict(lookup) for lookup in PRODUCT_HTTP_PRESET.lookups]

@@ -116,7 +116,7 @@ advertised every line carries the key on every push (a push is the whole documen
 |---|---|---|
 | `account_no` | string or null, max 20 | The LINE's own `AccNo` (`IVDTL/CSDTL/CNDTL/DNDTL.AccNo`), trimmed, as AutoCount holds it (e.g. `500-0000`). Blank = null. Never the item's, the debtor's or GL's account. |
 
-Stored task queries move to the new text through module 0.25.0 / Alembic 0053 (`backfill_billing_account_no`):
+Stored task queries move to the new text through module 0.26.0 / Alembic 0054 (`backfill_billing_account_no`):
 only a `lineQuery` byte-identical to the frozen pre-lane preset is rewritten; a customised one is left alone with
 one WARNING naming the task. The header fingerprint does not read `AccNo` (an account edit is expected to bump
 `LastModified`; unverified, to be checked on the live book). Past documents reach the CRM with the key only

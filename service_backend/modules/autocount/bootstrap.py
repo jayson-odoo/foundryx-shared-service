@@ -237,6 +237,7 @@ def update_tenant(db: Session, tenant_id: str, from_version: str) -> None:
         backfill_customer_debtor_type,
         backfill_customer_display_term,
         backfill_further_desc_fields,
+        backfill_product_reorder,
         backfill_customer_sales_agent,
         backfill_product_item_class,
         backfill_product_item_type,
@@ -382,13 +383,19 @@ def update_tenant(db: Session, tenant_id: str, from_version: str) -> None:
     # Module Alembic 0050 runs the same repair once on deploy.
     if parse_version(from_version) < (0, 24, 0):
         backfill_further_desc_fields(db, schema=schema, tenant_id=tenant_id)
-    # 0.24.0 -> 0.25.0 (SS-ACCOUNT-NO, partner of the CRM's SALES-FIGURE-PARITY
+    # 0.24.0 -> 0.25.0 (item reorder level / qty, partner of sorento-crm
+    # #3183): every existing `/itembypage` product task's unit lookup brings
+    # in `ReOLevel` / `ReOQty`, mapped to `reorder_level` / `reorder_qty`.
+    # Module Alembic 0053 runs the same repair once on deploy.
+    if parse_version(from_version) < (0, 25, 0):
+        backfill_product_reorder(db, schema=schema, tenant_id=tenant_id)
+    # 0.25.0 -> 0.26.0 (SS-ACCOUNT-NO, partner of the CRM's SALES-FIGURE-PARITY
     # B, contract 2.17): every existing invoice / cash sale / credit note /
     # debit note task still on the preset line query also selects the line's
     # `AccNo` and gets its `account_no` line row; a customised query is left
     # alone with one WARNING. Runs AFTER the package-lines pass, whose output
-    # is this pass's invoice input. Module Alembic 0053 runs it on deploy.
-    if parse_version(from_version) < (0, 25, 0):
+    # is this pass's invoice input. Module Alembic 0054 runs it on deploy.
+    if parse_version(from_version) < (0, 26, 0):
         backfill_billing_account_no(db, schema=schema, tenant_id=tenant_id)
 
     service = CompanyService(db)

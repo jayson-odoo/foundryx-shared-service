@@ -442,7 +442,7 @@ matching CRM change is a review finding.
 - **Posting account** (SS-ACCOUNT-NO). Every IV/CS/CN/DN line query selects the line's own
   `d.AccNo AS AccNo` (mapped `AccNo -> account_no`, string, not required). `account_no` goes on the wire
   only when the CRM advertises 2.17 (`advertises_account_no`). Not in the header fingerprint. Module
-  0.25.0 / Alembic 0053 (`backfill_billing_account_no`) moves stored line queries that are byte-identical
+  0.26.0 / Alembic 0054 (`backfill_billing_account_no`) moves stored line queries that are byte-identical
   to the frozen pre-lane text; a customised query is left alone with one WARNING. The package-lines and
   account-no passes share `_backfill_billing_line_columns`.
 - **Drafts and `DocStatus`** (REF check 6.2, scout 27 Oct). `D` = draft: every IV/CS/CN/DN preset carries

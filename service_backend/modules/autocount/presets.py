@@ -1482,7 +1482,16 @@ PRODUCT_HTTP_PRESET = HttpPreset(
                 {"local": "ItemCode", "remote": "ItemCode"},
                 {"local": "BaseUOM", "remote": "UOM", "match": "casefold_trim"},
             ],
-            "fields": [{"remote": "Price", "as": "BaseUOMPrice"}],
+            # Item reorder level / qty (partner of sorento-crm #3183): the
+            # API carries ``ReOLevel``/``ReOQty`` on the UNIT row only (never
+            # on ``/itembypage``); the base unit row is the right one.
+            # Existing tasks get these two fields from
+            # ``backfill_product_reorder`` (module Alembic 0053).
+            "fields": [
+                {"remote": "Price", "as": "BaseUOMPrice"},
+                {"remote": "ReOLevel", "as": "BaseUOMReorderLevel"},
+                {"remote": "ReOQty", "as": "BaseUOMReorderQty"},
+            ],
         },
     ),
     rows=(
@@ -1545,6 +1554,12 @@ PRODUCT_HTTP_PRESET = HttpPreset(
             "BaseUOMPrice", "list_price", "string",
             formula="if(number(value) <= 0, 0, number(value))",
         ),
+        # The unit lookup's reorder aliases. ``decimal``: the API sends JSON
+        # numbers (a blank AutoCount cell arrives as 0 and is sent as 0); an
+        # item with no base unit row never gets the alias, so the key is left
+        # out and the CRM keeps its value.
+        PresetField("BaseUOMReorderLevel", "reorder_level", "decimal"),
+        PresetField("BaseUOMReorderQty", "reorder_qty", "decimal"),
     ),
 )
 

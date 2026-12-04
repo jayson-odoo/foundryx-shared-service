@@ -130,7 +130,7 @@ def test_ac_63_23_there_is_a_single_module_migration_head():
         if d:
             downs.add(d.group(1))
     heads = revisions - downs
-    assert heads == {"0053_autocount_account_no"}, heads  # SS-ACCOUNT-NO ships 0053 on top of 0052
+    assert heads == {"0054_autocount_account_no"}, heads  # SS-ACCOUNT-NO ships 0054 on top of item reorder 0053
 
 
 # ------------------------------------------------------------------ rig

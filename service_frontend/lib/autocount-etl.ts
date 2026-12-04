@@ -860,6 +860,10 @@ export const HTTP_PRESETS: Record<string, HttpPreset> = {
       { sourcePath: 'BaseUOM', transform: 'string', canonicalField: 'uom_code' },
       { sourcePath: 'IsActive', transform: 't_f_bool', canonicalField: 'is_active', required: true },
       { sourcePath: 'Discontinued', transform: 't_f_bool', canonicalField: 'is_discontinued' },
+      // Item reorder level / qty - mirrors `PRODUCT_HTTP_PRESET`: the unit
+      // lookup's `ReOLevel` / `ReOQty` aliases.
+      { sourcePath: 'BaseUOMReorderLevel', transform: 'decimal', canonicalField: 'reorder_level' },
+      { sourcePath: 'BaseUOMReorderQty', transform: 'decimal', canonicalField: 'reorder_qty' },
     ],
   },
   customer: {
