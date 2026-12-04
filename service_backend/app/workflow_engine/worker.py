@@ -118,6 +118,10 @@ celery_app.conf.beat_schedule = {
     # tenant runs only when its own interval (DB, default 10 min) has passed.
     # Module-absence safe.
     "hub-connector-sync-due": {"task": "hub_connector.sync_due", "schedule": 60.0},
+    # Hub Connector Events E2 - sends hub winners to the CRM wins intake whose
+    # retry time has come (only on hubs whose "Send winners" switch is on).
+    # Module-absence safe.
+    "hub-connector-wins-due": {"task": "hub_connector.wins_due", "schedule": 60.0},
     # Planner 3D (lane PLANNER-3D-S1, contract 5.4 + 3.2) - re-drives PENDING
     # event deliveries whose retry time passed and removes uploads no job used
     # once they expired. Module-absence safe.
@@ -541,6 +545,25 @@ def hub_connector_deliveries_due() -> dict:
         logger.exception("hub_connector deliveries_due failed")
         db.rollback()
         return {"redriven": 0}
+    finally:
+        db.close()
+
+
+@celery_app.task(name="hub_connector.wins_due")
+def hub_connector_wins_due() -> dict:
+    from app.database import SessionLocal
+
+    try:
+        from modules.hub_connector.services.events_service import send_due_wins
+    except ImportError:
+        return {"wins": 0}
+    db = SessionLocal()
+    try:
+        return {"wins": send_due_wins(db)}
+    except Exception:  # noqa: BLE001 - a bad tick never kills the beat loop
+        logger.exception("hub_connector wins_due failed")
+        db.rollback()
+        return {"wins": 0}
     finally:
         db.close()
 

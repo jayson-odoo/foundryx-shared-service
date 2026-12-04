@@ -92,6 +92,8 @@ _HUB_FIELDS = (
     ("callback_url", "Receiver URL changed"),
     ("expose_price", "Show price changed"),
     ("active", "Active changed"),
+    ("send_events", "Send events changed"),
+    ("send_wins", "Send winners changed"),
 )
 
 

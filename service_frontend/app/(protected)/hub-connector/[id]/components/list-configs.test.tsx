@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
 import { renderHook } from '@testing-library/react';
-import type { HubCustomer, HubDelivery } from '@/types/hub-connector';
+import type { HubWin, HubCustomer, HubDelivery } from '@/types/hub-connector';
 
 vi.mock('@/hooks/use-datetime', () => ({
   useDatetime: () => ({ formatDmyDateTime: (v: string) => v }),
@@ -10,12 +10,13 @@ vi.mock('sonner', () => ({ toast: { success: vi.fn(), error: vi.fn() } }));
 
 import { deliveryResult, useDeliveriesListConfig } from './use-deliveries-list-config';
 import { useCustomersListConfig } from './use-customers-list-config';
+import { useWinsListConfig, winResult } from './use-wins-list-config';
 import { useScheduledTasksListConfig, RUN_TASK_ACTION } from '../../components/use-scheduled-tasks-list-config';
 import { intervalError } from '../../components/change-schedule-dialog';
 import { useHubsListConfig } from '../../components/use-hubs-list-config';
 
 const delivery = (over: Partial<HubDelivery>): HubDelivery => ({
-  id: 'd', event: 'availability.updated', customerCode: 'C', customerName: 'Customer', status: 'SUCCESS',
+  id: 'd', event: 'availability.updated', customerCode: 'C', customerName: 'Customer', eventCode: null, status: 'SUCCESS',
   attempt: 1, lastCode: 200, lastError: null, createdAt: '', lastAttemptAt: null, ...over,
 });
 
@@ -82,5 +83,39 @@ describe('scheduled tasks list config', () => {
   it('checks the typed interval: empty, 0, 1441 and decimals refused; 1 and 1440 accepted', () => {
     for (const bad of ['', '0', '1441', '2.5', 'abc']) expect(intervalError(bad)).toMatch(/1 to 1440/);
     for (const ok of ['1', '10', '1440']) expect(intervalError(ok)).toBeNull();
+  });
+});
+
+describe('winners list config', () => {
+  const win = (over: Partial<HubWin>): HubWin => ({
+    id: 'w', eventCode: 'EV-1', orderRef: 'SO-1', productCode: 'P-1', qty: '1.0000', price: '100.00',
+    status: 'won', sendStatus: 'HELD', attempt: 0, lastError: null, lastAttemptAt: null, sentAt: null,
+    createdAt: '', ...over,
+  });
+
+  it('never has a name or phone column, filters result and send state', () => {
+    const { result } = renderHook(() => useWinsListConfig('h1', true));
+    const ids = result.current.columns.map((c) => c.id);
+    expect(ids).toEqual(['select', 'orderRef', 'eventCode', 'productCode', 'price', 'status', 'sendStatus', 'result', 'createdAt', 'actions']);
+    expect(result.current.filterFields.map((f) => f.field)).toEqual(['status', 'sendStatus']);
+  });
+
+  it('Send now: anything not yet sent, greyed while Send winners is off', () => {
+    const on = renderHook(() => useWinsListConfig('h1', true)).result.current.actions[0];
+    expect(on.surfaces).toEqual({ row: true, bulk: true });
+    expect(on.permission).toBe('hub_connector.manage');
+    expect(on.isVisible?.([win({ sendStatus: 'HELD' }), win({ sendStatus: 'FAILED' })])).toBe(true);
+    expect(on.isVisible?.([win({ sendStatus: 'PENDING' })])).toBe(true);
+    expect(on.isVisible?.([win({ sendStatus: 'SENT' })])).toBe(false);
+    expect(on.isDisabled?.([win({})])).toBe(false);
+    const off = renderHook(() => useWinsListConfig('h1', false)).result.current.actions[0];
+    expect(off.isDisabled?.([win({})])).toBe(true);
+    expect(off.fxDisabledReason?.([win({})])).toBe('Send winners is off for this hub');
+  });
+
+  it('says what happened to the send in plain words', () => {
+    expect(winResult(win({ sendStatus: 'SENT' }))).toBe('Sent to the CRM');
+    expect(winResult(win({ sendStatus: 'HELD' }))).toBe('Held, not sent yet');
+    expect(winResult(win({ sendStatus: 'FAILED', lastError: 'The CRM skipped it.' }))).toBe('The CRM skipped it.');
   });
 });
