@@ -24,8 +24,8 @@ For each candidate category (not yet in the room) the packer takes the category'
 size key. Floor categories are sorted by footprint (along x depth) descending, ties by category order;
 wall-mounted categories follow in category order. For each category it tries the products in catalogue
 order: a floor product walks every wall (north, west, east, south) from the wall's start in 50 mm steps
-and takes the first spot where `fits` holds; a mounted product first tries the centre of each floor item
-on the wall that is at least as wide (narrowest first), then the same wall walk. The first fitting
+and takes the first spot where `fits` holds; a mounted product first tries the centre of the narrowest floor item
+that is at least as wide (only that width; a wider item is never tried), then the same wall walk. The first fitting
 product is placed; else the category is reported as left out.
 
 ## Files
