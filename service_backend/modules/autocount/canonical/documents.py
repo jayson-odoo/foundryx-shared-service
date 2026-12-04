@@ -236,6 +236,26 @@ def advertises_package_lines(advertised: Any) -> bool:
     return (int(major), int(minor)) >= PACKAGE_LINES_MIN_CONTRACT
 
 
+# SS-ACCOUNT-NO: billing lines carry ``account_no`` (the LINE's own AutoCount
+# posting account, ``IVDTL/CSDTL/CNDTL/DNDTL.AccNo``) only to a consumer
+# advertising at least this (the CRM's billing ingest is ``extra="forbid"``).
+# Once advertised, every line carries the key on every push (a push is the
+# whole document; a missing key would store null).
+# ``sinks_sorento.ACCOUNT_NO_CONTRACT_VERSION`` is the same number.
+ACCOUNT_NO_MIN_CONTRACT: Tuple[int, int] = (2, 17)
+
+
+def advertises_account_no(advertised: Any) -> bool:
+    """True when the advertised contract is known and >= 2.17 (same
+    float-safe comparison as ``advertises_replaces_line_ref``)."""
+    if advertised is None:
+        return False
+    major, minor = getattr(advertised, "major", None), getattr(advertised, "minor", None)
+    if major is None or minor is None:
+        major, minor = int(advertised), 0
+    return (int(major), int(minor)) >= ACCOUNT_NO_MIN_CONTRACT
+
+
 # SS-FURTHER-DESC-SEND: ``further_description_rtf`` (the raw AutoCount line
 # ``FurtherDescription``, RTF) on SO and PO lines reaches Sorento only when the
 # consumer's ADVERTISED contract is at least this (line ingest is
@@ -1140,6 +1160,10 @@ class CanonicalBillingDocumentLine(CanonicalDocumentLine):
     line_type: Optional[str] = Field(None, max_length=20)
     parent_line_ref: Optional[str] = Field(None, max_length=255)
     parent_dtl_key: Optional[int] = None
+    # SS-ACCOUNT-NO (contract 2.17) - the line's own AutoCount posting account
+    # (`AccNo`, e.g. "500-0000"), as AutoCount holds it, trimmed by the
+    # `string` transform; blank -> null. The CRM counts a line as sales by it.
+    account_no: Optional[str] = Field(None, max_length=20)
 
     SINK_FIELDS: ClassVar[Tuple[str, ...]] = (
         "source_ref", "line_number", "product_ref", "product_code", "description", "uom",
@@ -1149,6 +1173,8 @@ class CanonicalBillingDocumentLine(CanonicalDocumentLine):
     # Sent only to a CRM that advertises contract >= 2.13: its ingest is
     # `extra="forbid"`, so an older CRM would reject the whole document.
     PACKAGE_FIELDS: ClassVar[Tuple[str, ...]] = ("line_type", "parent_line_ref")
+    # Sent only to a CRM that advertises contract >= 2.17 (same reason).
+    ACCOUNT_FIELDS: ClassVar[Tuple[str, ...]] = ("account_no",)
     FALLBACK_FIELDS: ClassVar[Tuple[str, ...]] = ()
     LINK_INPUT_FIELDS: ClassVar[Tuple[str, ...]] = (
         "from_doc_line_key", "link_so_doc_key", "link_do_doc_key", "link_iv_doc_key",
@@ -1162,6 +1188,8 @@ class CanonicalBillingDocumentLine(CanonicalDocumentLine):
         keys = self.SINK_FIELDS
         if advertises_package_lines(advertised_contract):
             keys = keys + self.PACKAGE_FIELDS
+        if advertises_account_no(advertised_contract):
+            keys = keys + self.ACCOUNT_FIELDS
         return {key: _wire_number(data.get(key)) for key in keys}
 
 

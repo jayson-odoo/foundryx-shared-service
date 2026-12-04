@@ -230,6 +230,7 @@ def update_tenant(db: Session, tenant_id: str, from_version: str) -> None:
         backfill_entity_config_defaults,
         backfill_etl_defaults,
         backfill_billing_do_link_queries,
+        backfill_billing_account_no,
         backfill_billing_package_lines,
         backfill_billing_preset_fix,
         backfill_consignment_transferred_qty,
@@ -381,6 +382,14 @@ def update_tenant(db: Session, tenant_id: str, from_version: str) -> None:
     # Module Alembic 0050 runs the same repair once on deploy.
     if parse_version(from_version) < (0, 24, 0):
         backfill_further_desc_fields(db, schema=schema, tenant_id=tenant_id)
+    # 0.24.0 -> 0.25.0 (SS-ACCOUNT-NO, partner of the CRM's SALES-FIGURE-PARITY
+    # B, contract 2.17): every existing invoice / cash sale / credit note /
+    # debit note task still on the preset line query also selects the line's
+    # `AccNo` and gets its `account_no` line row; a customised query is left
+    # alone with one WARNING. Runs AFTER the package-lines pass, whose output
+    # is this pass's invoice input. Module Alembic 0053 runs it on deploy.
+    if parse_version(from_version) < (0, 25, 0):
+        backfill_billing_account_no(db, schema=schema, tenant_id=tenant_id)
 
     service = CompanyService(db)
     page = 0
