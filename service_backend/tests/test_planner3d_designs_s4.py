@@ -268,7 +268,7 @@ def test_r1_a_design_stored_before_the_whitelist_is_served_rebuilt(client, plann
         db.commit()
     finally:
         db.close()
-    assert _read(client, first["designId"]) == _scene(openings=[])
+    assert _read(client, first["designId"]) == _scene()
 
 
 def test_r1_line_separators_are_stripped_from_the_name(client, planner):

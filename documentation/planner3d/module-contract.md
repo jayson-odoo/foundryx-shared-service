@@ -484,9 +484,11 @@ renames a contact.
   ignored), so a design can never move to another salesperson by being saved again.
 - `shareUrl` keeps the `ref`, so a design passed on to someone else still opens under the same
   salesperson. The planner code is not a secret (it is printed in the QR).
-- `person` is what the customer typed; v1.1: control characters and invisible format characters
-  (bidi marks, isolates, zero-width, BOM; Unicode categories Cc and Cf) are removed from `name`, and a
-  name left empty by that is refused (`422`, field `name`). `mobile` is normalised to E.164 when it was typed with a
+- `person` is what the customer typed; v1.1: control characters, invisible format characters (bidi
+  marks, isolates, zero-width, BOM) and line / paragraph separators (Unicode categories Cc, Cf, Zl, Zp)
+  are removed from `name`, and a name left empty by that is refused (`422`, field `name`). An `email`
+  holding any of them is refused (`422`, field `email`). The same characters are removed from each
+  line's `zone`. `mobile` is normalised to E.164 when it was typed with a
   country code (`+`); without one it is sent as typed (SS assumes no default country; the CRM knows its
   market). `email` is `null` when left empty.
 - `lines` hold catalogue codes and quantities only. There is no price, no name and no free-text line:
@@ -852,11 +854,12 @@ under another company answers the same `404`.
   whitelist before storing it, the same way the page reads it back (`lib/planner3d/storage.ts`
   `readDesign`): `room` is the checked body room (`widthMm`, `lengthMm`, `heightMm`); `openings[]` keeps
   `kind` (door, window), `wall` (north, west, east, south), `centreMm`, `widthMm` (> 0), at most one door
-  and one window; `items[]` keeps `id` and `code` (1 to 64 and 1 to 100 characters), `categoryCode`,
-  `alongMm`, `depthMm`, `heightMm` (> 0), `mountMm` (>= 0), `x`, `z`, `rotation` (0, 90, 180, 270) and
-  `wall` (a wall or `null`). Numbers must be finite. Any other key is dropped; an entry with a wrong type
-  or a repeated item id is dropped; an item code that is not among the lines still refuses the Save
-  (`422`, field `scene`). `GET /designs/{id}` returns the rebuilt scene.
+  and one window; `items[]` keeps `id` (1 to 64 characters), `code` and `categoryCode` (1 to 100
+  characters each), `alongMm`, `depthMm`, `heightMm` (> 0), `mountMm` (>= 0), `x`, `z`, `rotation` (0, 90,
+  180, 270) and `wall` (a wall or `null`). Numbers must be finite and at most 1,000,000 either way. Any
+  other key is dropped; an entry with a wrong type, an out-of-range number or a repeated item id is
+  dropped; an item code that is not among the lines still refuses the Save (`422`, field `scene`).
+  `GET /designs/{id}` returns the scene rebuilt the same way, also for designs stored before v1.1.
 - v1.1: a `PUT` with no `editToken` (missing or blank) answers the `404` before the body is checked or
   the catalogue is asked.
 - `POST /designs/{id}/renders` body: `{"view": "hero", "prompt": "..."}`. A public caller can send only

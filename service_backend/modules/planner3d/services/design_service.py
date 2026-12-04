@@ -48,6 +48,12 @@ DESIGN_PREFIX = "dsn_"
 WALLS = ("north", "west", "east", "south")
 ROTATIONS = (0, 90, 180, 270)
 SCENE_ID_MAX, SCENE_CODE_MAX = 64, 100
+# No scene number (mm or degrees) is anywhere near this; it also keeps a 400-digit integer
+# from reaching float maths (OverflowError -> 500).
+SCENE_NUMBER_MAX = 1_000_000
+# Removed from text that reaches the CRM: controls (Cc), format characters such as bidi
+# marks, isolates, zero-width and BOM (Cf), and the line / paragraph separators (Zl, Zp).
+_INVISIBLE = ("Cc", "Cf", "Zl", "Zp")
 # The same words as the router's unknown-company 404 (no enumeration through the message).
 NOT_FOUND_MESSAGE = "This page is not available."
 
@@ -103,11 +109,15 @@ def is_honeypot(body: Any) -> bool:
 
 
 def _clean_name(raw: Any) -> str:
-    """The name without control (Cc) or format (Cf: bidi marks, isolates, zero-width, BOM)
-    characters, so nothing invisible or direction-flipping reaches the CRM."""
+    """The text without control, format or line-separator characters (``_INVISIBLE``), so
+    nothing invisible or direction-flipping reaches the CRM."""
     if not isinstance(raw, str):
         return ""
-    return "".join(c for c in raw if unicodedata.category(c) not in ("Cc", "Cf")).strip()
+    return "".join(c for c in raw if unicodedata.category(c) not in _INVISIBLE).strip()
+
+
+def _has_invisible(text: str) -> bool:
+    return any(unicodedata.category(c) in _INVISIBLE for c in text)
 
 
 def _int(value: Any) -> Optional[int]:
@@ -147,7 +157,11 @@ def _scene_codes_ok(scene: Dict[str, Any], codes: set) -> bool:
 
 
 def _num(value: Any) -> bool:
-    return isinstance(value, (int, float)) and not isinstance(value, bool) and math.isfinite(value)
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        return False
+    if isinstance(value, int):
+        return abs(value) <= SCENE_NUMBER_MAX
+    return math.isfinite(value) and abs(value) <= SCENE_NUMBER_MAX
 
 
 def _text(value: Any, limit: int) -> bool:
@@ -239,7 +253,7 @@ def _clean(body: Any) -> _Clean:
         bad.append("mobile")
     email_raw = person_raw.get("email")
     email = email_raw.strip() if isinstance(email_raw, str) else ""
-    if email and not EMAIL_RE.match(email):
+    if email and (not EMAIL_RE.match(email) or _has_invisible(email)):
         bad.append("email")
 
     consent = body.get("consent") if isinstance(body.get("consent"), dict) else {}
@@ -274,7 +288,7 @@ def _clean(body: Any) -> _Clean:
                 bad.append("lines")
                 break
             line_id = raw.get("lineId")
-            zone = raw.get("zone")
+            zone = _clean_name(raw.get("zone"))
             lines.append({
                 "lineId": line_id[:64] if isinstance(line_id, str) and line_id else None,
                 "productCode": code.strip(),
@@ -463,6 +477,7 @@ def read(db: Session, planner: PublicPlanner, design_id: str) -> Dict[str, Any]:
         "ref": row.planner_code,
         "room": row.room_json,
         "lines": row.lines_json,
-        "scene": row.scene_json,
+        # Rebuilt on read too: a design stored before the whitelist is served the same way.
+        "scene": _rebuild_scene(row.scene_json, row.room_json) if isinstance(row.scene_json, dict) else None,
         "savedAt": _iso(row.saved_at),
     }
