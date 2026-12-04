@@ -96,7 +96,13 @@ def test_product_preset_ships_the_pre_filled_item_uom_lookup():
         {"local": "ItemCode", "remote": "ItemCode"},
         {"local": "BaseUOM", "remote": "UOM", "match": "casefold_trim"},
     ]
-    assert lookup["fields"] == [{"remote": "Price", "as": "BaseUOMPrice"}]
+    # Item reorder (sorento-crm #3183): the base unit row also brings in
+    # the reorder level / qty.
+    assert lookup["fields"] == [
+        {"remote": "Price", "as": "BaseUOMPrice"},
+        {"remote": "ReOLevel", "as": "BaseUOMReorderLevel"},
+        {"remote": "ReOQty", "as": "BaseUOMReorderQty"},
+    ]
 
 
 def _product_preset_lookup_aliases() -> set:

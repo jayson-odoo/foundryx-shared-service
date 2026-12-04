@@ -385,6 +385,8 @@ describe('getMapping - HTTP preset rows (AC-08-16/21) vs the legacy vendor custo
       ['BaseUOM', 'uom_code'],
       ['IsActive', 'is_active'],
       ['Discontinued', 'is_discontinued'],
+      ['BaseUOMReorderLevel', 'reorder_level'],
+      ['BaseUOMReorderQty', 'reorder_qty'],
     ]);
   });
 

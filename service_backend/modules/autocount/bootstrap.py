@@ -236,6 +236,7 @@ def update_tenant(db: Session, tenant_id: str, from_version: str) -> None:
         backfill_customer_debtor_type,
         backfill_customer_display_term,
         backfill_further_desc_fields,
+        backfill_product_reorder,
         backfill_customer_sales_agent,
         backfill_product_item_class,
         backfill_product_item_type,
@@ -381,6 +382,12 @@ def update_tenant(db: Session, tenant_id: str, from_version: str) -> None:
     # Module Alembic 0050 runs the same repair once on deploy.
     if parse_version(from_version) < (0, 24, 0):
         backfill_further_desc_fields(db, schema=schema, tenant_id=tenant_id)
+    # 0.24.0 -> 0.25.0 (item reorder level / qty, partner of sorento-crm
+    # #3183): every existing `/itembypage` product task's unit lookup brings
+    # in `ReOLevel` / `ReOQty`, mapped to `reorder_level` / `reorder_qty`.
+    # Module Alembic 0053 runs the same repair once on deploy.
+    if parse_version(from_version) < (0, 25, 0):
+        backfill_product_reorder(db, schema=schema, tenant_id=tenant_id)
 
     service = CompanyService(db)
     page = 0
