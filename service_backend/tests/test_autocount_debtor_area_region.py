@@ -182,7 +182,8 @@ def test_default_vendor_mapping_maps_area_code_onto_the_wire():
         list(DEFAULT_CUSTOMER_MAPPING), entity_type=ENTITY_CUSTOMER, database_name="AED_EXAMPLE",
     )
     raw = {"AccNo": "300-X001", "CompanyName": "Example Trading", "IsActive": "T",
-           "AreaCode": "EAST COAST"}
+           "AreaCode": "EAST COAST",
+           "Data": [{"AutoKey": 1, "LastModified": "2026/12/01 10:00:00"}]}
     mapped = engine.map_document(raw)
     assert mapped.ok, [e.message() for e in mapped.errors]
     assert mapped.record.sink_payload()["region"] == "EAST COAST"
