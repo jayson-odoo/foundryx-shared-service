@@ -71,6 +71,10 @@ Pillow==13.0.0   # image thumbnails for idea attachments (lazy, ?variant=thumb)
 # SDK for the streamed, thinking-enabled calls; trimesh + numpy to measure and render the
 # returned GLB. The model-written script itself never runs here (planner3d_runner image).
 anthropic==2.15.0
+# opentelemetry-api 1.46 made logs.get_logger() keyword-only; fastapi's built-in
+# telemetry (fastapi/telemetry/_asgi.py) still passes positional args -> TypeError on
+# every request. Hold below 1.46 until fastapi catches up.
+opentelemetry-api>=1.1.0,<1.46
 numpy==2.5.5
 trimesh==5.2.2
 psutil==7.2.2
