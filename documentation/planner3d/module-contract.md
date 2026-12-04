@@ -1,6 +1,6 @@
 # 3D module contract (PLANNER-3D-S0)
 
-Status: contract v0.9, written 20/11/2026, updated 4/12/2026, against `main` at `9fe0099c`. No module
+Status: contract v1.0, written 20/11/2026, updated 4/12/2026, against `main` at `9fe0099c`. No module
 code exists yet. v0.2 applied the review of v0.1; v0.3 takes in the C1 lane's draft shape (section 7.2);
 v0.4 takes in the owner's ruling on the CRM key (one key for the whole Sorento CRM product) and C1's
 `company` parameter, so the planner path now names a CRM company (section 7.1); v0.5 closes open point
@@ -8,7 +8,8 @@ v0.4 takes in the owner's ruling on the CRM key (one key for the whole Sorento C
 GPU worker pulls its jobs, a model job yields candidates, convert exports); v0.8 (owner 2/12/2026) drops
 the GPU / TripoSR model engine: model jobs run only on the Claude engine inside SS, the pull worker keeps
 render and convert jobs; v0.9 (lane PLANNER-3D-PUBLIC-S1) offers only products with an approved model on
-the public page and rebuilds every catalogue row from a field whitelist (7.2). Section 13 lists what changed for lanes that read an earlier version.
+the public page and rebuilds every catalogue row from a field whitelist (7.2); v1.0 (lane PLANNER-3D-PUB-S3)
+ships the public Save, save again and share read (7.3) and the `design.saved` push (5.5). Section 13 lists what changed for lanes that read an earlier version.
 S1 builds the module to this document; S2, S3, S4 and the CRM slices C1, C3, C4, C5 build against it.
 A change to any wire shape here is a change to this file in the same commit (the same rule the
 omnichannel guide carries, `documentation/engineering/omnichannel-service.md`).
@@ -371,7 +372,8 @@ limit and no way to pick up a job again after a deploy. So the waiting line live
 
 ### 5.1 Receiver
 
-A tenant registers up to 5 receivers (URL plus the events it wants). Each receiver has its own signing
+A tenant registers up to 5 receivers (URL plus the events it wants: `model.candidates_ready`,
+`model.ready`, `design.saved`). Each receiver has its own signing
 secret, shown once. The URL must be public `https`; it is re-checked before every attempt and the
 connection opens only to an address that passed the check (`app/services/url_guard.py`,
 `app/services/webhook_post.py`, the same functions the lead-capture and omnichannel pushes use).
@@ -478,7 +480,9 @@ renames a contact.
 - `plannerCode` is the `ref` the page was opened with, or `null`. The CRM decides the lead owner from it.
 - `shareUrl` keeps the `ref`, so a design passed on to someone else still opens under the same
   salesperson. The planner code is not a secret (it is printed in the QR).
-- `person` is exactly what the customer typed. `mobile` is normalised to E.164 when it parses, else sent as typed.
+- `person` is exactly what the customer typed. `mobile` is normalised to E.164 when it was typed with a
+  country code (`+`); without one it is sent as typed (SS assumes no default country; the CRM knows its
+  market). `email` is `null` when left empty.
 - `lines` hold catalogue codes and quantities only. There is no price, no name and no free-text line:
   the CRM prices the lead from its own catalogue.
 - `consent.text` is the sentence the customer saw, so the CRM stores what was agreed to. It names the
@@ -813,7 +817,16 @@ under another company answers the same `404`.
 ```
 
 - File parts are named `capture:<view>:scene`, `capture:<view>:depth`, `capture:<view>:mask`, PNG only,
-  at most 5 MB each, at most three views (`hero`, `top`, `current`). `hero` is required.
+  at most 5 MB each, at most three views (`hero`, `top`, `current`). v1.0: the captures arrive with the
+  render slice; until then Save is a plain JSON body (no file parts, no `views`) and `hero` is not required.
+- v1.0 (approved flow v2): the page shows ONE consent tick, the contact consent, whose sentence is
+  `/config` `consentText` ("I agree to <display name> contacting me about this design."; SS holds no
+  privacy link, so none is named). `consent.marketing` is optional and defaults to `false`; the stored
+  `consent.text` is that sentence. Refusals: `422 invalid_design` with `details.fields` (any of `name`,
+  `mobile`, `email`, `consent`, `room`, `lines`, `scene`, `body`), `422 unavailable_products` with
+  `details.unavailableCodes`. A line is `{lineId, productCode, quantity 1..99, zone}`, 1 to 200 lines.
+  A wrong or missing `editToken` on `PUT` answers the same `404 not_found` as an unknown design.
+- `GET /designs/{id}` answers `{designId, revision, ref, room, lines, scene, savedAt}`.
 - `scene` is the planner's own scene document (positions, rotations, finishes); S2 owns its shape and SS
   stores it as is, capped at 512 KB. It holds no price and no product name.
 - `POST /designs/{id}/renders` body: `{"view": "hero", "prompt": "..."}`. A public caller can send only
@@ -1046,3 +1059,4 @@ For lanes that started from an earlier version (C1, C3, C6 were sent v0.1):
 | C5, S1 | v0.7 (lane PLANNER-3D-S1, crew answers 27/11/2026): S1 ships the gateway subset the CRM uses: `POST /uploads`, `POST /models`, `GET /jobs/{id}`, the `files` signed links, tenant keys, webhook receivers and the `model.candidates_ready` / `model.ready` push. 3.3 `uploadIds` is 1 to 3 (was 1 to 6). The job object also carries `sourceJobId` and `approvedCandidate` (null on a model job). On a model job `result.files` lists only the candidate GLBs (the worker's `candidate-N.json` reports stay internal). With no worker configured jobs wait `queued`; the CPU stub (6.3), `POST /renders`, `GET /jobs`, cancel on the gateway, `/usage`, the monthly GPU cap and the paid engine are later slices. Limits shipped: 600 requests per 5 minutes per key, 20 failed keys per IP per 15 minutes, 20 waiting jobs per tenant (`429 queue_full`, a soft cap), uploads 20 MB with a `Content-Length` (`411 length_required` without one), PNG / JPEG / WebP by their bytes, at most 8192 px a side and 50 MP (`422 image_too_large`); an upload expires for new jobs after 24 hours even when a job used it. A cancelled job carries `error: {"code": "cancelled"}`. |
 | C1, S2 | v0.9 (lane PLANNER-3D-PUBLIC-S1, 4/12/2026): `/catalogue/products` returns placeable products only (approved `model_url` over `https` plus all three sizes), each rebuilt from the 7.2 whitelist; `null` or 0 prices go out as `null`; SS walks at most 3 C1 pages of 200 (C1 follow-up: a `has_model` filter). `/config` answers `{displayName, logoUrl, primaryColor, rendersEnabled}`. The public page is behind the tenant switch `publicPlannerEnabled` (3D Planner > Settings, OFF by default), part of the same uniform `404`. The operator routes are `GET/POST /planner3d/platform/tenants/{tenantId}/companies` and `PATCH .../companies/{id}` (display name, active). Development only: with no catalogue connection the routes answer a neutral sample catalogue. |
 | S1, S3, C5 | v0.8 (owner 2/12/2026, lane SS-PLANNER3D-REMOVE-GPU-ENGINE): the GPU / TripoSR model engine is dropped. Model jobs run only on the Claude engine inside SS; 3D Planner > Settings > Model engine offers Claude only (`gpu` answers `422`). The pull worker keeps `render` and `convert` jobs (`claim` ignores `"model"` and `engine`; other worker calls answer `404` for a model job). Gateway `usage.gpuSeconds` and the planned `monthlyGpuSeconds` cap are removed. Migration 0006 moves every GPU settings row and every queued GPU model job to Claude (they then follow the Claude spend caps); finished and running rows keep their `engine` label. |
+| S2, S4, C3 | v1.0 (lane PLANNER-3D-PUB-S3, 4/12/2026): public `POST/PUT/GET /designs` and the `design.saved` push are live. Save is JSON only until the render slice adds the captures; one consent tick on screen (`/config` `consentText`), `consent.marketing` optional and `false` by default; refusal codes `invalid_design` (`details.fields`) and `unavailable_products` (`details.unavailableCodes`); `mobile` is E.164 only when typed with `+`, else as typed; `email` may be `null`. Receivers can subscribe to `design.saved`. `p3_settings.public_daily_saves` (default 200) carries `publicDailySaves`; Save is also limited to 10 per IP per hour. |
