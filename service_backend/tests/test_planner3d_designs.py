@@ -456,3 +456,45 @@ def test_r1_consent_sentence_stored_equals_config(client, planner):
     shown = client.get(f"{BASE}/config").json()["consentText"]
     _save(client)
     assert _designs(planner)[0].consent_json["text"] == shown
+
+
+# ── review round 2 ──────────────────────────────────────────────────────────
+
+def test_r2_honeypot_answers_like_a_real_save_when_a_product_is_gone(client, planner):
+    """A bot is refused exactly as a person would be: the honeypot must not tell it apart."""
+    lines = [{"lineId": "b", "productCode": "GONE-1", "quantity": 1}]
+    real = _save(client, lines=lines, scene=None)
+    bot = _save(client, lines=lines, scene=None, _hp_company="bot")
+    assert real.status_code == bot.status_code == 422
+    assert err_code(bot) == "unavailable_products"
+    assert _designs(planner) == []
+
+
+def test_r2_honeypot_answers_like_a_real_save_over_the_daily_budget(client, planner):
+    db = planner()
+    try:
+        db.query(P3Settings).filter(P3Settings.tenant_id == DEFAULT_TENANT_ID).first().public_daily_saves = 1
+        db.commit()
+    finally:
+        db.close()
+    assert _save(client).status_code == 201
+    bot = _save(client, _hp_company="bot")
+    assert bot.status_code == 429 and err_code(bot) == "rate_limited"
+    assert len(_designs(planner)) == 1
+
+
+def test_r2_save_again_checks_the_catalogue_before_locking_the_design(client, planner, monkeypatch):
+    """The CRM catalogue call can take seconds: it must not run while the design row is locked."""
+    from modules.planner3d.services import design_service
+
+    first = _save(client).json()
+    order = []
+    real_find, real_check = design_service._find, design_service._check_catalogue
+    monkeypatch.setattr(design_service, "_find", lambda *a, **k: order.append(("find", k.get("lock"))) or real_find(*a, **k))
+    monkeypatch.setattr(design_service, "_check_catalogue", lambda *a, **k: order.append(("catalogue", None)) or real_check(*a, **k))
+    res = client.put(
+        f"{BASE}/designs/{first['designId']}", json=_payload(),
+        headers={"X-Planner3d-Edit-Token": first["editToken"]},
+    )
+    assert res.status_code == 200
+    assert order.index(("catalogue", None)) < order.index(("find", True))

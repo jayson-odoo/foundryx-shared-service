@@ -340,9 +340,9 @@ describe('save design review round 1', () => {
     expect(window.localStorage.getItem('planner3d.public.design.acme')).toBe(before);
   });
 
-  it('a refused room or product list says what to fix, with no Try again', async () => {
+  it('a refused room size says what to fix, with no Try again', async () => {
     const cat = await catalogue();
-    const svc = { ...mockPlannerPublicService, saveDesign: vi.fn().mockResolvedValue({ ok: false, kind: 'fields', fields: ['lines'] }) };
+    const svc = { ...mockPlannerPublicService, saveDesign: vi.fn().mockResolvedValue({ ok: false, kind: 'fields', fields: ['room'] }) };
     render(<PlannerWorkspace company="acme" config={SAMPLE_CONFIG} products={cat.products} categories={cat.categories} service={svc} />);
     fireEvent.click(screen.getByRole('button', { name: '3.Products' }));
     fireEvent.click(screen.getByRole('button', { name: 'Add Sample basin cabinet 800' }));
@@ -352,7 +352,7 @@ describe('save design review round 1', () => {
     fireEvent.change(within(dialog).getByLabelText('Mobile'), { target: { value: '0120000000' } });
     fireEvent.click(within(dialog).getByRole('checkbox'));
     fireEvent.click(within(dialog).getByRole('button', { name: 'Save' }));
-    expect(await within(dialog).findByText('Add a product to your room.')).toBeInTheDocument();
+    expect(await within(dialog).findByText('Check the room size.')).toBeInTheDocument();
     expect(within(dialog).queryByRole('button', { name: 'Try again' })).not.toBeInTheDocument();
   });
 
@@ -372,5 +372,85 @@ describe('save design review round 1', () => {
     await within(dialog).findByLabelText('Your design link');
     expect(window.location.search).toBe('?design=dsn_new');
     expect(window.sessionStorage.getItem('planner3d.public.saved.acme')).toContain('dsn_new');
+  });
+});
+
+describe('save design review round 2', () => {
+  beforeEach(() => {
+    window.localStorage.clear();
+    window.sessionStorage.clear();
+  });
+  const saved = { designId: 'dsn_a', revision: 1, editToken: 'tok_a', shareUrl: 'https://planner.example/p/acme/planner?design=dsn_a' };
+  const fill = (dialog: HTMLElement, name: string, mobile: string) => {
+    fireEvent.change(within(dialog).getByLabelText('Name'), { target: { value: name } });
+    fireEvent.change(within(dialog).getByLabelText('Mobile'), { target: { value: mobile } });
+    fireEvent.click(within(dialog).getByRole('checkbox'));
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Save' }));
+  };
+
+  it('another person saving on the same tablet makes a new design, never updates the earlier one', async () => {
+    const cat = await catalogue();
+    const svc = { ...mockPlannerPublicService, saveDesign: vi.fn().mockResolvedValue({ ok: true, saved }) };
+    render(<PlannerWorkspace company="acme" config={SAMPLE_CONFIG} products={cat.products} categories={cat.categories} service={svc} />);
+    fireEvent.click(screen.getByRole('button', { name: '3.Products' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Add Sample basin cabinet 800' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Save design' }));
+    let dialog = screen.getByRole('dialog', { name: 'Save your design' });
+    fill(dialog, 'First Visitor', '0120000001');
+    await within(dialog).findByLabelText('Your design link');
+    fireEvent.keyDown(dialog, { key: 'Escape' });
+    fireEvent.click(await screen.findByRole('button', { name: 'Save design' }));
+    dialog = screen.getByRole('dialog', { name: 'Save your design' });
+    fill(dialog, 'Second Visitor', '0120000002');
+    await within(dialog).findByLabelText('Your design link');
+    expect(svc.saveDesign.mock.calls[1][2]).toBeNull();
+  });
+
+  it('after a reload the edit key alone never updates a design: Save makes a new one', async () => {
+    window.sessionStorage.setItem('planner3d.public.saved.acme', JSON.stringify({ designId: 'dsn_a', editToken: 'tok_a' }));
+    const cat = await catalogue();
+    const svc = { ...mockPlannerPublicService, saveDesign: vi.fn().mockResolvedValue({ ok: true, saved }) };
+    render(<PlannerWorkspace company="acme" config={SAMPLE_CONFIG} products={cat.products} categories={cat.categories} service={svc} />);
+    fireEvent.click(screen.getByRole('button', { name: '3.Products' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Add Sample basin cabinet 800' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Save design' }));
+    fill(screen.getByRole('dialog', { name: 'Save your design' }), 'Second Visitor', '0120000002');
+    await screen.findByLabelText('Your design link');
+    expect(svc.saveDesign.mock.calls[0][2]).toBeNull();
+  });
+
+  it('reopening your own saved link keeps your edits in this browser', async () => {
+    window.sessionStorage.setItem('planner3d.public.saved.acme', JSON.stringify({ designId: 'dsn_a', editToken: 'tok_a' }));
+    const cat = await catalogue();
+    const shared = { designId: 'dsn_a', ref: null, design: emptyDesign() };
+    render(<PlannerWorkspace company="acme" config={SAMPLE_CONFIG} products={cat.products} categories={cat.categories} shared={shared} />);
+    fireEvent.click(screen.getByRole('button', { name: 'Add Sample basin cabinet 800' }));
+    expect(window.localStorage.getItem('planner3d.public.design.acme')).toContain('SMP-VAN-80');
+  });
+
+  it('a refused product list with products in the room gives the plain reason, no Try again', async () => {
+    const cat = await catalogue();
+    const svc = { ...mockPlannerPublicService, saveDesign: vi.fn().mockResolvedValue({ ok: false, kind: 'fields', fields: ['lines'] }) };
+    render(<PlannerWorkspace company="acme" config={SAMPLE_CONFIG} products={cat.products} categories={cat.categories} service={svc} />);
+    fireEvent.click(screen.getByRole('button', { name: '3.Products' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Add Sample basin cabinet 800' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Save design' }));
+    const dialog = screen.getByRole('dialog', { name: 'Save your design' });
+    fill(dialog, 'A', '0120000000');
+    expect(await within(dialog).findByText('Your design could not be saved.')).toBeInTheDocument();
+    expect(within(dialog).queryByText('Add a product to your room.')).not.toBeInTheDocument();
+    expect(within(dialog).queryByRole('button', { name: 'Try again' })).not.toBeInTheDocument();
+  });
+
+  it('a product that left the catalogue and has no name gets the general sentence', async () => {
+    const cat = await catalogue();
+    const svc = { ...mockPlannerPublicService, saveDesign: vi.fn().mockResolvedValue({ ok: false, kind: 'unavailable', codes: ['GONE-1'] }) };
+    render(<PlannerWorkspace company="acme" config={SAMPLE_CONFIG} products={cat.products} categories={cat.categories} service={svc} />);
+    fireEvent.click(screen.getByRole('button', { name: '3.Products' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Add Sample basin cabinet 800' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Save design' }));
+    const dialog = screen.getByRole('dialog', { name: 'Save your design' });
+    fill(dialog, 'A', '0120000000');
+    expect(await within(dialog).findByText('Some products are no longer available. Remove them from your room and save again.')).toBeInTheDocument();
   });
 });
