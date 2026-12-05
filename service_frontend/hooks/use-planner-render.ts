@@ -5,7 +5,7 @@ import { plannerPublicService, type PlannerPublicService } from '@/services/plan
 import type { PlannerEditKey, PlannerRender, PlannerRenderResult } from '@/types/planner3d-public';
 
 export const RENDER_MESSAGES = {
-  limit: 'No more pictures for this design right now.',
+  limit: 'No more pictures right now.',
   failed: 'The picture could not be made.',
   error: 'Something went wrong.',
 } as const;

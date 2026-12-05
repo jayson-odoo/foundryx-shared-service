@@ -64,16 +64,16 @@ export function RenderBlock({ company, editKey, picture, lines, nameOf, service 
         }}
       >
         <Label htmlFor="planner-render-prompt">Change the look</Label>
-        <div className="flex items-center gap-2">
+        <div className="flex flex-col gap-2 sm:flex-row sm:items-center">
           <Input
             id="planner-render-prompt"
             value={text}
             maxLength={PROMPT_MAX}
             placeholder="e.g. warmer lighting, grey stone walls"
-            className="min-w-0 flex-1"
+            className="w-full min-w-0 sm:flex-1"
             onChange={(e) => setText(e.target.value)}
           />
-          <Button type="submit" variant="primary" size="lg" className="h-10 shrink-0" disabled={busy}>
+          <Button type="submit" variant="primary" size="lg" className="h-10 w-full shrink-0 sm:w-auto" disabled={busy}>
             {busy && <LoaderCircleIcon className="animate-spin" />}
             {label}
           </Button>
