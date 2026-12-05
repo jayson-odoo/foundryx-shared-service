@@ -2116,6 +2116,10 @@ DEFAULT_CUSTOMER_MAPPING: Tuple[MappingRow, ...] = _MASTER_COMMON + (
     # above now applies to suppliers only; the push still strips it for an
     # older consumer (``CanonicalCustomer.sink_payload``).
     MappingRow("DisplayTerm", "payment_terms_code", "string", SCOPE_HEADER),
+    # SS-DEBTOR-AREA-REGION - Debtor ``AreaCode`` -> ``region``, verbatim;
+    # existing tasks get this row from ``backfill_customer_area_region``
+    # (module Alembic 0054). A source without the column just omits the key.
+    MappingRow("AreaCode", "region", "string", SCOPE_HEADER),
 )
 
 DEFAULT_MAPPINGS: Dict[str, Tuple[MappingRow, ...]] = {

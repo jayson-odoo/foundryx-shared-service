@@ -233,6 +233,7 @@ def update_tenant(db: Session, tenant_id: str, from_version: str) -> None:
         backfill_billing_package_lines,
         backfill_billing_preset_fix,
         backfill_consignment_transferred_qty,
+        backfill_customer_area_region,
         backfill_customer_debtor_type,
         backfill_customer_display_term,
         backfill_further_desc_fields,
@@ -388,6 +389,12 @@ def update_tenant(db: Session, tenant_id: str, from_version: str) -> None:
     # Module Alembic 0053 runs the same repair once on deploy.
     if parse_version(from_version) < (0, 25, 0):
         backfill_product_reorder(db, schema=schema, tenant_id=tenant_id)
+    # 0.25.0 -> 0.26.0 (SS-DEBTOR-AREA-REGION, partner of the CRM lane
+    # DEALER-COST-S1): every existing `customer` task gets an `AreaCode ->
+    # region` row (the DebtorType rules). Module Alembic 0054 runs the same
+    # repair once on deploy.
+    if parse_version(from_version) < (0, 26, 0):
+        backfill_customer_area_region(db, schema=schema, tenant_id=tenant_id)
 
     service = CompanyService(db)
     page = 0
