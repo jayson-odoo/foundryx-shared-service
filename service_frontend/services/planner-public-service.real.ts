@@ -4,9 +4,12 @@ import type {
   PlannerCategory,
   PlannerProduct,
   PlannerPublicConfig,
+  PlannerRender,
+  PlannerRenderResult,
   PlannerSaveResult,
   PlannerSavedDesign,
   PlannerSharedDesign,
+  PlannerViewCapture,
 } from '@/types/planner3d-public';
 import type { PlannerPublicService } from './planner-public-service';
 
@@ -103,6 +106,33 @@ function saveFailure(error: unknown): PlannerSaveResult {
   return { ok: false, kind: 'error' };
 }
 
+function renderFailure(error: unknown): PlannerRenderResult {
+  if (!(error instanceof ApiError)) return { ok: false, kind: 'error' };
+  if (error.status === 429) return { ok: false, kind: 'limit' };
+  if (error.status === 409 && error.code === 'renders_unavailable') return { ok: false, kind: 'unavailable' };
+  if (error.status === 404) return { ok: false, kind: 'gone' };
+  return { ok: false, kind: 'error' };
+}
+
+/** The multipart Save body: `payload` JSON (with `views`) and three PNG parts per view (S5-AC-01). */
+export function captureForm(body: Record<string, unknown>, captures: PlannerViewCapture[]): FormData {
+  const form = new FormData();
+  form.append(
+    'payload',
+    JSON.stringify({ ...body, views: captures.map((c) => ({ name: c.name, maskColours: c.maskColours })) }),
+  );
+  for (const capture of captures) {
+    for (const role of ['scene', 'depth', 'mask'] as const) {
+      form.append(`capture:${capture.name}:${role}`, capture[role], `${capture.name}-${role}.png`);
+    }
+  }
+  return form;
+}
+
+function designPath(company: string, designId: string): string {
+  return `${base(company)}/designs/${encodeURIComponent(designId)}`;
+}
+
 export const realPlannerPublicService: PlannerPublicService = {
   async config(company) {
     if (!COMPANY_CODE.test(company.trim())) return null;
@@ -125,10 +155,12 @@ export const realPlannerPublicService: PlannerPublicService = {
     return { products: placeable, categories: placeableCategories(categories.data, placeable) };
   },
 
-  async saveDesign(company, input, edit) {
+  async saveDesign(company, input, edit, captures = null) {
     // Contact consent is the dialog's required tick; marketing has no tick on screen (contract 7.3).
     // The honeypot field rides empty, as on the public forms.
-    const body = JSON.stringify({ ...input, consent: { contact: true, marketing: false }, _hp_company: '' });
+    const fields = { ...input, consent: { contact: true, marketing: false }, _hp_company: '' };
+    // publicFetch leaves Content-Type off a FormData body (the browser sets the boundary).
+    const body = captures && captures.length > 0 ? captureForm(fields, captures) : JSON.stringify(fields);
     try {
       const saved = edit
         ? await publicFetch<PlannerSavedDesign>(`${base(company)}/designs/${encodeURIComponent(edit.designId)}`, {
@@ -150,6 +182,31 @@ export const realPlannerPublicService: PlannerPublicService = {
     } catch (error) {
       if (error instanceof ApiError && error.status === 404) return null;
       throw error;
+    }
+  },
+
+  async startRender(company, edit, input) {
+    try {
+      const render = await publicFetch<PlannerRender>(`${designPath(company, edit.designId)}/renders`, {
+        method: 'POST',
+        body: JSON.stringify({ view: input.view, prompt: input.prompt }),
+        headers: { 'X-Planner3d-Edit-Token': edit.editToken },
+      });
+      return { ok: true, render };
+    } catch (error) {
+      return renderFailure(error);
+    }
+  },
+
+  async render(company, edit, jobId) {
+    try {
+      const render = await publicFetch<PlannerRender>(
+        `${designPath(company, edit.designId)}/renders/${encodeURIComponent(jobId)}`,
+        { headers: { 'X-Planner3d-Edit-Token': edit.editToken } },
+      );
+      return { ok: true, render };
+    } catch (error) {
+      return renderFailure(error);
     }
   },
 };

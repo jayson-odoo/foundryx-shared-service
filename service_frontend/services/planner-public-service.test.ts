@@ -136,3 +136,97 @@ describe('planner save and share (slice 3)', () => {
     expect(await realPlannerPublicService.design('acme', '../x')).toBeNull();
   });
 });
+
+describe('planner captures and renders (slice 5)', () => {
+  afterEach(() => publicFetch.mockReset());
+  const input = {
+    ref: null,
+    person: { name: 'A', mobile: '+60120000000', email: '' },
+    room: { shape: 'rectangle' as const, widthMm: 2400, lengthMm: 1800, heightMm: 2600 },
+    lines: [{ lineId: 'i0', productCode: 'P1', quantity: 1, zone: null }],
+    scene: {},
+  };
+  const saved = { designId: 'dsn_a', revision: 1, editToken: 't', shareUrl: 'https://x/p/acme/planner?design=dsn_a' };
+  const png = () => new Blob([new Uint8Array([137, 80, 78, 71])], { type: 'image/png' });
+  const views = [
+    { name: 'hero' as const, maskColours: { i0: '#ff1234' }, scene: png(), depth: png(), mask: png() },
+    { name: 'top' as const, maskColours: {}, scene: png(), depth: png(), mask: png() },
+  ];
+  const edit = { designId: 'dsn_a', editToken: 't' };
+  const job = {
+    jobId: 'job_1',
+    status: 'queued',
+    view: 'hero',
+    revision: 1,
+    prompt: 'warmer lighting',
+    files: [],
+    products: [],
+    error: null,
+  };
+
+  it('sends captures as multipart: payload JSON with views, three PNG parts per view', async () => {
+    publicFetch.mockResolvedValueOnce(saved);
+    await realPlannerPublicService.saveDesign('acme', input, null, views);
+    const [path, init] = publicFetch.mock.calls[0];
+    expect(path).toBe('/public/planner3d/acme/designs');
+    expect(init.body).toBeInstanceOf(FormData);
+    const form = init.body as FormData;
+    const payload = JSON.parse(form.get('payload') as string);
+    expect(payload.views).toEqual([
+      { name: 'hero', maskColours: { i0: '#ff1234' } },
+      { name: 'top', maskColours: {} },
+    ]);
+    expect(payload.consent).toEqual({ contact: true, marketing: false });
+    expect(payload.lines).toEqual(input.lines);
+    const names = Array.from(form.keys()).filter((k) => k !== 'payload').sort();
+    expect(names).toEqual(
+      ['capture:hero:depth', 'capture:hero:mask', 'capture:hero:scene', 'capture:top:depth', 'capture:top:mask', 'capture:top:scene'],
+    );
+    expect(form.get('capture:hero:scene')).toBeInstanceOf(Blob);
+  });
+
+  it('saves again with captures as a multipart PUT with the token; no captures = plain JSON', async () => {
+    publicFetch.mockResolvedValueOnce(saved);
+    await realPlannerPublicService.saveDesign('acme', input, edit, views);
+    expect(publicFetch.mock.calls[0][1].method).toBe('PUT');
+    expect(publicFetch.mock.calls[0][1].headers).toEqual({ 'X-Planner3d-Edit-Token': 't' });
+    expect(publicFetch.mock.calls[0][1].body).toBeInstanceOf(FormData);
+    publicFetch.mockResolvedValueOnce(saved);
+    await realPlannerPublicService.saveDesign('acme', input, null, []);
+    expect(typeof publicFetch.mock.calls[1][1].body).toBe('string');
+    expect(JSON.parse(publicFetch.mock.calls[1][1].body).views).toBeUndefined();
+  });
+
+  it('starts a render with the edit token and reads it back', async () => {
+    publicFetch.mockResolvedValueOnce(job);
+    expect(await realPlannerPublicService.startRender('acme', edit, { view: 'hero', prompt: 'warmer lighting' })).toEqual({
+      ok: true,
+      render: job,
+    });
+    const [path, init] = publicFetch.mock.calls[0];
+    expect(path).toBe('/public/planner3d/acme/designs/dsn_a/renders');
+    expect(init.method).toBe('POST');
+    expect(init.headers).toEqual({ 'X-Planner3d-Edit-Token': 't' });
+    expect(JSON.parse(init.body)).toEqual({ view: 'hero', prompt: 'warmer lighting' });
+
+    publicFetch.mockResolvedValueOnce({ ...job, status: 'running' });
+    const read = await realPlannerPublicService.render('acme', edit, 'job_1');
+    expect(read.ok && read.render.status).toBe('running');
+    expect(publicFetch.mock.calls[1][0]).toBe('/public/planner3d/acme/designs/dsn_a/renders/job_1');
+    expect(publicFetch.mock.calls[1][1].headers).toEqual({ 'X-Planner3d-Edit-Token': 't' });
+  });
+
+  it('maps render refusals to plain results', async () => {
+    const start = () => realPlannerPublicService.startRender('acme', edit, { view: 'hero', prompt: '' });
+    publicFetch.mockRejectedValueOnce(new ApiError('x', 429, 60, undefined, 'rate_limited'));
+    expect(await start()).toEqual({ ok: false, kind: 'limit' });
+    publicFetch.mockRejectedValueOnce(new ApiError('x', 409, null, undefined, 'renders_unavailable'));
+    expect(await start()).toEqual({ ok: false, kind: 'unavailable' });
+    publicFetch.mockRejectedValueOnce(new ApiError('x', 404, null, undefined, 'not_found'));
+    expect(await start()).toEqual({ ok: false, kind: 'gone' });
+    publicFetch.mockRejectedValueOnce(new ApiError('x', 422, null, undefined, 'view_not_saved'));
+    expect(await start()).toEqual({ ok: false, kind: 'error' });
+    publicFetch.mockRejectedValueOnce(new Error('network'));
+    expect(await realPlannerPublicService.render('acme', edit, 'job_1')).toEqual({ ok: false, kind: 'error' });
+  });
+});

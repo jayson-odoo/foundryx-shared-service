@@ -94,3 +94,47 @@ export interface PlannerSharedDesign {
   scene: unknown;
   savedAt: string;
 }
+
+/** The three views drawn from the 3D scene at Save (PLANNER-3D-PUB-S5, contract 7.3). */
+export type PlannerCaptureView = 'hero' | 'top' | 'current';
+
+/** One view's three same-size PNGs; `maskColours` lists only the lines with pixels in the mask. */
+export interface PlannerViewCapture {
+  name: PlannerCaptureView;
+  maskColours: Record<string, string>;
+  scene: Blob;
+  depth: Blob;
+  mask: Blob;
+}
+
+export type PlannerRenderStatus = 'queued' | 'running' | 'succeeded' | 'failed' | 'cancelled';
+
+export interface PlannerRenderFile {
+  role: 'before' | 'render';
+  url: string;
+  expiresAt: string;
+}
+
+/** A render of a saved design (contract 3.4). */
+export interface PlannerRender {
+  jobId: string;
+  status: PlannerRenderStatus;
+  view: PlannerCaptureView;
+  revision: number;
+  prompt: string;
+  files: PlannerRenderFile[];
+  products: { productCode: string; unchanged: boolean }[];
+  error: { code: string; message: string } | null;
+}
+
+export interface PlannerRenderInput {
+  view: 'hero';
+  prompt: string;
+}
+
+export type PlannerRenderResult =
+  | { ok: true; render: PlannerRender }
+  | { ok: false; kind: 'limit' }
+  | { ok: false; kind: 'unavailable' }
+  | { ok: false; kind: 'gone' }
+  | { ok: false; kind: 'error' };
