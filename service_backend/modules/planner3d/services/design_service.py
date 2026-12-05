@@ -12,8 +12,10 @@ from __future__ import annotations
 import hashlib
 import hmac
 import json
+import math
 import re
 import secrets
+import unicodedata
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from typing import Any, Dict, List, Optional
@@ -41,6 +43,19 @@ REF_RE = re.compile(r"^[A-Za-z0-9_-]{1,64}$")
 EMAIL_RE = re.compile(r"^[^@\s]{1,64}@[^@\s]{1,190}\.[^@\s.]{2,}$")
 MOBILE_CHARS = set("0123456789+ -().")
 DESIGN_PREFIX = "dsn_"
+# Scene whitelist (PLANNER-3D-PUB-S4, security review of #392): the page's own shape,
+# `service_frontend/lib/planner3d/room.ts` `Design`, read the way its `readDesign` reads it.
+WALLS = ("north", "west", "east", "south")
+ROTATIONS = (0, 90, 180, 270)
+SCENE_ID_MAX, SCENE_CODE_MAX = 64, 100
+# No scene number (mm or degrees) is anywhere near this; it also keeps a 400-digit integer
+# from reaching float maths (OverflowError -> 500).
+SCENE_NUMBER_MAX = 1_000_000
+# Removed from text that reaches the CRM: controls (Cc), format characters such as bidi
+# marks, isolates, zero-width and BOM (Cf), the line / paragraph separators (Zl, Zp), and
+# lone surrogates, private-use and unassigned code points (Cs, Co, Cn: a strict JSON parser
+# in the CRM refuses a lone surrogate).
+_INVISIBLE = ("Cc", "Cf", "Zl", "Zp", "Cs", "Co", "Cn")
 # The same words as the router's unknown-company 404 (no enumeration through the message).
 NOT_FOUND_MESSAGE = "This page is not available."
 
@@ -95,6 +110,18 @@ def is_honeypot(body: Any) -> bool:
     return isinstance(value, str) and value.strip() != ""
 
 
+def _clean_name(raw: Any) -> str:
+    """The text without control, format or line-separator characters (``_INVISIBLE``), so
+    nothing invisible or direction-flipping reaches the CRM."""
+    if not isinstance(raw, str):
+        return ""
+    return "".join(c for c in raw if unicodedata.category(c) not in _INVISIBLE).strip()
+
+
+def _has_invisible(text: str) -> bool:
+    return any(unicodedata.category(c) in _INVISIBLE for c in text)
+
+
 def _int(value: Any) -> Optional[int]:
     if isinstance(value, bool) or not isinstance(value, (int, float)):
         return None
@@ -118,16 +145,87 @@ def _mobile(raw: str) -> Optional[str]:
 
 
 def _scene_codes_ok(scene: Dict[str, Any], codes: set) -> bool:
-    """Every product placed in the scene is one of the checked lines, so the stored scene
-    never names a product the catalogue check did not see."""
+    """Every product named in the scene is one of the checked lines, so the stored scene
+    never names a product the catalogue check did not see. An entry with no readable code
+    is not refused here: the whitelist rebuild drops it."""
     items = scene.get("items", [])
     if not isinstance(items, list):
         return False
     for item in items:
         code = item.get("code") if isinstance(item, dict) else None
-        if not isinstance(code, str) or code.strip() not in codes:
+        if isinstance(code, str) and code.strip() not in codes:
             return False
     return True
+
+
+def _num(value: Any) -> bool:
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        return False
+    if isinstance(value, int):
+        return abs(value) <= SCENE_NUMBER_MAX
+    return math.isfinite(value) and abs(value) <= SCENE_NUMBER_MAX
+
+
+def _text(value: Any, limit: int) -> bool:
+    return isinstance(value, str) and 0 < len(value) <= limit
+
+
+def _opening(raw: Any) -> Optional[Dict[str, Any]]:
+    if not isinstance(raw, dict):
+        return None
+    if raw.get("kind") not in ("door", "window") or raw.get("wall") not in WALLS:
+        return None
+    if not _num(raw.get("centreMm")) or not _num(raw.get("widthMm")) or raw["widthMm"] <= 0:
+        return None
+    return {"kind": raw["kind"], "wall": raw["wall"], "centreMm": raw["centreMm"], "widthMm": raw["widthMm"]}
+
+
+def _item(raw: Any) -> Optional[Dict[str, Any]]:
+    if not isinstance(raw, dict):
+        return None
+    if not (_text(raw.get("id"), SCENE_ID_MAX) and _text(raw.get("code"), SCENE_CODE_MAX)
+            and _text(raw.get("categoryCode"), SCENE_CODE_MAX)):
+        return None
+    sizes = ("alongMm", "depthMm", "heightMm")
+    if not all(_num(raw.get(k)) and raw[k] > 0 for k in sizes):
+        return None
+    if not (_num(raw.get("mountMm")) and raw["mountMm"] >= 0 and _num(raw.get("x")) and _num(raw.get("z"))):
+        return None
+    if raw.get("rotation") not in ROTATIONS or isinstance(raw.get("rotation"), bool):
+        return None
+    if raw.get("wall") is not None and raw.get("wall") not in WALLS:
+        return None
+    return {
+        "id": raw["id"], "code": raw["code"].strip(), "categoryCode": raw["categoryCode"],
+        "alongMm": raw["alongMm"], "depthMm": raw["depthMm"], "heightMm": raw["heightMm"],
+        "mountMm": raw["mountMm"], "x": raw["x"], "z": raw["z"],
+        "rotation": int(raw["rotation"]), "wall": raw.get("wall"),
+    }
+
+
+def _rebuild_scene(scene: Dict[str, Any], room: Dict[str, Any]) -> Dict[str, Any]:
+    """The scene as stored and served: only whitelisted fields, rebuilt key by key. The
+    room is the checked room of the body; at most one door and one window; an item with a
+    wrong type or a repeated id is dropped (the page drops them the same way)."""
+    openings_raw = scene.get("openings") if isinstance(scene.get("openings"), list) else []
+    openings: List[Dict[str, Any]] = []
+    for kind in ("door", "window"):
+        found = next((o for o in map(_opening, openings_raw) if o and o["kind"] == kind), None)
+        if found:
+            openings.append(found)
+    items: List[Dict[str, Any]] = []
+    ids: set = set()
+    for raw in scene.get("items") if isinstance(scene.get("items"), list) else []:
+        item = _item(raw)
+        if item is None or item["id"] in ids:
+            continue
+        ids.add(item["id"])
+        items.append(item)
+    return {
+        "room": {"widthMm": room["widthMm"], "lengthMm": room["lengthMm"], "heightMm": room["heightMm"]},
+        "openings": openings,
+        "items": items,
+    }
 
 
 @dataclass
@@ -149,7 +247,7 @@ def _clean(body: Any) -> _Clean:
     ref = ref_raw.strip() if isinstance(ref_raw, str) and REF_RE.match(ref_raw.strip()) else None
 
     person_raw = body.get("person") if isinstance(body.get("person"), dict) else {}
-    name = person_raw.get("name").strip() if isinstance(person_raw.get("name"), str) else ""
+    name = _clean_name(person_raw.get("name"))
     if not name or len(name) > 200:
         bad.append("name")
     mobile = _mobile(person_raw.get("mobile")) if isinstance(person_raw.get("mobile"), str) else None
@@ -157,7 +255,7 @@ def _clean(body: Any) -> _Clean:
         bad.append("mobile")
     email_raw = person_raw.get("email")
     email = email_raw.strip() if isinstance(email_raw, str) else ""
-    if email and not EMAIL_RE.match(email):
+    if email and (not EMAIL_RE.match(email) or _has_invisible(email)):
         bad.append("email")
 
     consent = body.get("consent") if isinstance(body.get("consent"), dict) else {}
@@ -192,7 +290,7 @@ def _clean(body: Any) -> _Clean:
                 bad.append("lines")
                 break
             line_id = raw.get("lineId")
-            zone = raw.get("zone")
+            zone = _clean_name(raw.get("zone"))
             lines.append({
                 "lineId": line_id[:64] if isinstance(line_id, str) and line_id else None,
                 "productCode": code.strip(),
@@ -211,13 +309,14 @@ def _clean(body: Any) -> _Clean:
     if bad:
         fields = list(dict.fromkeys(bad))
         raise P3Error(422, "invalid_design", "Some details are missing or not valid.", {"fields": fields})
+    room = {"shape": "rectangle", "widthMm": width, "lengthMm": length, "heightMm": height}
     return _Clean(
         ref=ref,
         person={"name": name, "mobile": mobile, "email": email or None},
         marketing=marketing,
-        room={"shape": "rectangle", "widthMm": width, "lengthMm": length, "heightMm": height},
+        room=room,
         lines=lines,
-        scene=scene,
+        scene=_rebuild_scene(scene, room) if scene is not None else None,
     )
 
 
@@ -282,8 +381,9 @@ def _fake(planner: PublicPlanner, clean: _Clean) -> Saved:
 
 
 def _write(db: Session, planner: PublicPlanner, row: P3Design, clean: _Clean) -> List[str]:
+    """Store one Save. ``planner_code`` (the ``ref``) is set by ``create`` only: it decides the
+    lead owner in the CRM (5.5), so a Save again never moves the lead to another salesperson."""
     now = _now()
-    row.planner_code = clean.ref
     row.person_encrypted = encrypt_secret(clean.person)
     row.consent_json = {
         "contact": True,
@@ -317,6 +417,7 @@ def create(db: Session, planner: PublicPlanner, body: Any) -> Saved:
         company_id=planner.company_id,
         revision=1,
         edit_token_hash=_token_hash(token),
+        planner_code=clean.ref,
         created_at=_now(),
     )
     try:
@@ -346,11 +447,15 @@ def _find(db: Session, planner: PublicPlanner, design_id: str, *, lock: bool = F
 def update(db: Session, planner: PublicPlanner, design_id: str, token: Optional[str], body: Any) -> Saved:
     if is_honeypot(body):
         raise P3Error(404, "not_found", NOT_FOUND_MESSAGE)
+    token = token.strip() if isinstance(token, str) else ""
+    if not token:
+        # No token can never match: answer before the body checks and the CRM catalogue call.
+        raise P3Error(404, "not_found", NOT_FOUND_MESSAGE)
     clean = _clean(body)
     # The CRM catalogue call can take seconds: run it before the row is locked.
     _check_catalogue(db, planner, clean.lines)
     row = _find(db, planner, design_id, lock=True)
-    if row is None or not token or not hmac.compare_digest(row.edit_token_hash, _token_hash(token)):
+    if row is None or not hmac.compare_digest(row.edit_token_hash, _token_hash(token)):
         raise P3Error(404, "not_found", NOT_FOUND_MESSAGE)
     row.revision = (row.revision or 1) + 1
     try:
@@ -374,6 +479,7 @@ def read(db: Session, planner: PublicPlanner, design_id: str) -> Dict[str, Any]:
         "ref": row.planner_code,
         "room": row.room_json,
         "lines": row.lines_json,
-        "scene": row.scene_json,
+        # Rebuilt on read too: a design stored before the whitelist is served the same way.
+        "scene": _rebuild_scene(row.scene_json, row.room_json) if isinstance(row.scene_json, dict) else None,
         "savedAt": _iso(row.saved_at),
     }
