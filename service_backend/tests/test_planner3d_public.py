@@ -173,7 +173,9 @@ def test_ac20_config_returns_display_fields_only(client, p3):
     _company(p3)
     body = client.get(f"{BASE}/config").json()
     assert set(body) == {"displayName", "logoUrl", "primaryColor", "rendersEnabled", "consentText"}  # consentText: S3
-    assert body["rendersEnabled"] is False
+    # PLANNER-3D-PUB-S5 (contract v1.2): the p3 fixture configures a worker, so Render shows;
+    # with no worker and the test-tenant switch off it is false (test_planner3d_renders_s5).
+    assert body["rendersEnabled"] is True
     text = json.dumps(body)
     assert DEFAULT_TENANT_ID not in text
 
