@@ -1182,8 +1182,12 @@ AR_OUTSTANDING_PRESET = DocumentPreset(
 #   settles nothing.
 # * Watermark = the later of the AR row's and its paying documents'
 #   `LastModified` (a new or edited payment re-sends); the fingerprint sweep
-#   (count, sum, latest paying LastModified, total) catches a deleted payment,
-#   which moves no `LastModified` at all.
+#   (count, sum, latest paying LastModified, total, outstanding, cancelled)
+#   catches a deleted payment, which moves no `LastModified` at all.
+# * Crew ruling s4 (live book: 63 invoices settle outside the knock-off
+#   tables): fully paid = AutoCount's own `Outstanding` 0, so every record
+#   carries `Outstanding` and `Cancelled`; a cancelled AR document is SENT,
+#   flagged, never cut.
 
 _KO_ITEMS = (
     "SELECT ko.KnockOffDocType AS KoType, ko.KnockOffDocKey AS KoDocKey, "
@@ -1206,19 +1210,24 @@ _KO_ITEMS = (
 _KO_DOCUMENTS = (
     "SELECT CONCAT('IV:', m.IvKey) AS DocRef, 'RI' AS KoType, i.DocKey AS ArDocKey, "
     "i.DocNo AS DocNo, i.DocDate AS DocDate, i.NetTotal AS Total, "
+    "i.Outstanding AS Outstanding, COALESCE(i.Cancelled, 'F') AS Cancelled, "
     f"COALESCE(i.LastModified, {_AR_NO_MODIFIED}) AS ArModified "
     "FROM {database}.dbo.ARInvoice AS i "
     f"CROSS APPLY (SELECT {_ar_match('IV', 'i', 'Iv')}, {_ar_match('CS', 'i', 'Cs')}, "
     f"{_ar_side_hits('ARInvoice', 'i')}) AS m "
-    "WHERE COALESCE(i.Cancelled, 'F') <> 'T' "
-    "AND m.IvHits = 1 AND m.CsHits = 0 AND m.ArHits = 1 "
+    "WHERE m.IvHits = 1 AND m.CsHits = 0 AND m.ArHits = 1 "
     "UNION ALL SELECT CONCAT('DN:', m.DnKey), 'RD', n.DocKey, n.DocNo, n.DocDate, n.NetTotal, "
+    "n.Outstanding, COALESCE(n.Cancelled, 'F'), "
     f"COALESCE(n.LastModified, {_AR_NO_MODIFIED}) "
     "FROM {database}.dbo.ARDN AS n "
     f"CROSS APPLY (SELECT {_ar_match('DN', 'n', 'Dn')}, {_ar_side_hits('ARDN', 'n')}) AS m "
-    "WHERE COALESCE(n.Cancelled, 'F') <> 'T' AND m.DnHits = 1 AND m.ArHits = 1"
+    "WHERE m.DnHits = 1 AND m.ArHits = 1"
 )
 
+# The fingerprint deliberately counts and sums the RAW knock-off rows (review
+# should-fix 1), not the grouped lines: every change to a sent line moves a raw
+# row's count, sum or the latest LastModified, so the sweep never misses one;
+# at worst a zero-amount row re-stages an unchanged record.
 _KO_AGGREGATES = (
     "SELECT COUNT(*) AS KoCount, SUM(o.Amount) AS KoAmount, MAX(o.PayingModified) AS KoModified "
     f"FROM ({_KO_ITEMS}) AS o WHERE o.KoType = x.KoType AND o.KoDocKey = x.ArDocKey"
@@ -1226,6 +1235,7 @@ _KO_AGGREGATES = (
 
 _KO_HEADER_QUERY = (
     "SELECT x.DocRef AS DocRef, x.DocNo AS DocNo, x.DocDate AS DocDate, x.Total AS Total, "
+    "x.Outstanding AS Outstanding, x.Cancelled AS Cancelled, "
     "COALESCE(k.KoCount, 0) AS KoCount, COALESCE(k.KoAmount, 0) AS KoAmount, "
     "CASE WHEN k.KoModified > x.ArModified THEN k.KoModified ELSE x.ArModified END "
     "AS LastModified "
@@ -1259,7 +1269,8 @@ _KO_LINE_QUERY = (
 # exact name); its value is the `DocRef` key.
 _KO_FINGERPRINT_QUERY = (
     "SELECT x.DocRef AS DocKey, COALESCE(k.KoCount, 0) AS FpKoCount, "
-    "COALESCE(k.KoAmount, 0) AS FpKoAmount, k.KoModified AS FpKoModified, x.Total AS FpTotal "
+    "COALESCE(k.KoAmount, 0) AS FpKoAmount, k.KoModified AS FpKoModified, x.Total AS FpTotal, "
+    "x.Outstanding AS FpOutstanding, x.Cancelled AS FpCancelled "
     f"FROM ({_KO_DOCUMENTS}) AS x OUTER APPLY ({_KO_AGGREGATES}) AS k "
     "WHERE x.DocDate >= :from_date"
 )
@@ -1279,6 +1290,10 @@ AR_KNOCKOFFS_PRESET = DocumentPreset(
     header=(
         PresetField("DocNo", "doc_no", "string"),
         PresetField("Total", "gross_total", "decimal", required=True),
+        # Crew ruling s4 - AutoCount's own figure (fully paid = 0); a NULL is
+        # a named error, never read as paid.
+        PresetField("Outstanding", "outstanding", "decimal", required=True),
+        PresetField("Cancelled", "cancelled", "bool", required=True),
     ),
     line=(
         PresetField("KoRef", "source_ref", "string"),

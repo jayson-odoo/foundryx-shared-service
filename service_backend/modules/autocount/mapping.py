@@ -838,12 +838,14 @@ def flat_source_ref(
         code, _, key = parts[0].partition(":")
         code = code.strip().upper()
         key = key.strip()
-        if code not in AR_KNOCKOFF_REF_CODES or not key.isdigit():
+        # ASCII digits only (security review: `isdigit` alone admits '²' and
+        # other scripts' digits), normalised so `IV:007` and `IV:7` are one ref.
+        if code not in AR_KNOCKOFF_REF_CODES or not (key.isascii() and key.isdigit()):
             raise IdentityError(
                 f"'{parts[0]}' is not an invoice or debit note key "
                 f"({' or '.join(AR_KNOCKOFF_REF_CODES)} followed by ':' and the DocKey)"
             )
-        return f"{company}:{code}:{key}"
+        return f"{company}:{code}:{int(key)}"
     return f"{company}:{KEY_PART_SEPARATOR.join(parts)}"
 
 

@@ -4282,7 +4282,7 @@ const AR_KNOCKOFFS_PRESET: DocumentPresetSpec = {
   label: 'AutoCount AR Knock-offs',
   headerQuery:
     'SELECT x.DocRef AS DocRef, x.DocNo AS DocNo, x.DocDate AS DocDate, x.Total AS Total, ' +
-    'k.KoCount AS KoCount, k.KoAmount AS KoAmount, x.LastModified AS LastModified FROM ar_documents AS x',
+    'x.Outstanding AS Outstanding, x.Cancelled AS Cancelled, k.KoCount AS KoCount, k.KoAmount AS KoAmount, x.LastModified AS LastModified FROM ar_documents AS x',
   lineQuery:
     'SELECT o.KoRef AS KoRef, o.Kind AS Kind, o.PayingDocNo AS PayingDocNo, o.PayingDate AS PayingDate, ' +
     'SUM(o.Amount) AS Amount FROM ar_knockoff_rows AS o WHERE o.DocRef = :doc_key',
@@ -4294,6 +4294,8 @@ const AR_KNOCKOFFS_PRESET: DocumentPresetSpec = {
   header: [
     { sourcePath: 'DocNo', sorentoField: 'doc_no', transform: 'string' },
     { sourcePath: 'Total', sorentoField: 'gross_total', transform: 'decimal', required: true },
+    { sourcePath: 'Outstanding', sorentoField: 'outstanding', transform: 'decimal', required: true },
+    { sourcePath: 'Cancelled', sorentoField: 'cancelled', transform: 'bool', required: true },
   ],
   line: [
     { sourcePath: 'KoRef', sorentoField: 'source_ref', transform: 'string' },

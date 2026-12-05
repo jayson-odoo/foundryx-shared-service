@@ -510,6 +510,10 @@ matching CRM change is a review finding.
     `COALESCE(Amount, 0) + COALESCE(DiscountAmt, 0)`, `credit_note` amount `COALESCE(Amount, 0)`, date =
     the paying document's `DocDate`, `HAVING SUM > 0`. Only `KnockOffDocType` `RI` / `RD`. Cancelled and
     draft paying documents are cut.
+  - Crew ruling s4: the record also carries the AR row's own `Outstanding` and `Cancelled` (fully paid =
+    Outstanding 0; some documents settle outside the knock-off tables). A cancelled AR document is sent,
+    flagged. Both are in the fingerprint, so a contra settlement that bumps no `LastModified` still re-sends.
+    The fingerprint counts raw knock-off rows on purpose, not the grouped lines.
   - `AR_SNAPSHOT_ENTITY_TYPES` (`ar_outstanding`, `ar_knockoffs`) is the one list every "not an edit
     stream" check reads: hourly default cadence, no seconds cadence, not on the docs queue, not a fast
     document. `ar_knockoffs` is in `NO_DELETION_ENTITY_TYPES` and `PUSH_REFUSES_LOGGING_FALLBACK`, and

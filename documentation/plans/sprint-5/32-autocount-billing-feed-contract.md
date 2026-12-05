@@ -169,6 +169,8 @@ advertised entity). An older CRM gets nothing: the logging fallback is refused, 
   "source_ref": "ABC_DB:IV:88213",
   "as_of": "2026-10-26T09:00:00+08:00",
   "gross_total": 2000.00,
+  "outstanding": 0.00,
+  "cancelled": false,
   "knockoffs": [
     {"kind": "payment", "doc_no": "OR-0001", "date": "2026-03-10", "amount": 1200.00},
     {"kind": "credit_note", "doc_no": "CN-0001", "date": "2026-04-15", "amount": 800.00}
@@ -180,23 +182,27 @@ advertised entity). An older CRM gets nothing: the logging fallback is refused, 
   (one-to-one both ways, the 2.10 rule; an `ARInvoice` that also matches a cash sale is left out). Its
   `source_ref` is that billing document's own 2.6 ref `{db}:{IV|DN}:{DocKey}`. Cash sales never carry
   knock-offs.
+- `outstanding` = the AR document's own `Outstanding` (AutoCount's figure, never derived from the list) and
+  `cancelled` = its `Cancelled = 'T'` (crew ruling s4, 5 Dec: fully paid = Outstanding 0, because some
+  documents settle outside the knock-off tables; 63 of 50910 on the live book). A cancelled AR document is sent,
+  flagged, not left out. A NULL `Outstanding` is a named mapping error, never read as paid. Field names proposed
+  to the CRM lane on sorento-crm #3259 (to be confirmed in its contract file).
 - `gross_total` = the AR document's `NetTotal`. `as_of` = read time in MYT, stamped at mapping time. Money is a
   JSON number; every key is sent every time; `knockoffs: []` when nothing is knocked off.
 - `knockoffs[]`: one row per paying document. `payment` = `ARPaymentKnockOff` + `ARPayment`, amount
   `Amount + DiscountAmt` (a settlement discount settles the invoice too); `credit_note` = `ARCNKnockOff` +
   `ARCN`, amount `Amount`. `date` = the PAYING document's own `DocDate`. Rows of one paying document onto one
   AR document are summed; a non-positive sum is dropped. Only `KnockOffDocType` `RI` (ARInvoice) and `RD`
-  (ARDN) attach. Cancelled (`Cancelled='T'`) and draft (`DocStatus='D'`) paying documents are left out; a
-  cancelled AR document sends no record.
-- The CRM derives `paid_on` (the latest knock-off date once the sum reaches `gross_total`); the shared
-  service never computes it.
+  (ARDN) attach. Cancelled (`Cancelled='T'`) and draft (`DocStatus='D'`) paying documents are left out.
+- The CRM derives `paid_on` (proposed: the latest knock-off date when `outstanding` is 0 and not
+  `cancelled`); the shared service never computes it.
 
 **14a.1 What the shared service adds.** One SQL preset (`AR_KNOCKOFFS_PRESET`, read-only SELECTs over the
 `sql_db` path, never a write), `key_columns=("DocRef",)` where `DocRef` is `IV:{DocKey}` / `DN:{DocKey}` of
 the matched billing document, watermark `LastModified` = the later of the AR document's and its paying
 documents' `LastModified`, `doc_date_column="DocDate"`, `from_date` 2026-01-01 (the earliest open target
-window; the first run of the task is the one-off history backfill). Fingerprint sweep `COUNT`, `SUM(amount)`,
-`MAX(paying LastModified)`, `NetTotal` per document, so a reversed payment re-sends the shorter list. Pushed
+window; the first run of the task is the one-off history backfill). Fingerprint sweep `COUNT`, `SUM(amount)` (raw
+knock-off rows), `MAX(paying LastModified)`, `NetTotal`, `Outstanding`, `Cancelled` per document, so a reversed payment re-sends the shorter list. Pushed
 after every billing document (`sweep_order_key` 2), hourly incremental plus the daily reconcile, never on the
 seconds-cadence docs queue. Re-sends are safe (same refs, `as_of` stale guard on the CRM).
 

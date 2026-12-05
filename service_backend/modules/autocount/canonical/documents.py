@@ -1399,18 +1399,25 @@ class CanonicalArKnockoffs(CanonicalDocument):
     (contract 2.17): the WHOLE knock-off list for that document, so a resend
     without a reversed payment clears the CRM's ``paid_on``. ``gross_total``
     is the AR row's ``NetTotal`` (tax included), the amount AutoCount knocks
-    off against. ``as_of`` is stamped at mapping time, exactly like 2.10."""
+    off against. ``as_of`` is stamped at mapping time, exactly like 2.10.
+    Crew ruling s4: fully paid = AutoCount's own ``outstanding`` 0 (some
+    documents settle outside the knock-off tables), so the record carries it
+    and ``cancelled`` (a cancelled document is sent, flagged)."""
 
     entity_type: str = ENTITY_AR_KNOCKOFFS
 
     doc_no: Optional[str] = Field(None, max_length=100)
     as_of: datetime = Field(default_factory=_now_utc)
     gross_total: Optional[Decimal] = None
+    outstanding: Optional[Decimal] = None
+    cancelled: bool = False
     lines: List[CanonicalArKnockoffLine] = Field(default_factory=list)
 
     CONTRACT_1_STRIPS_LINES: ClassVar[bool] = False
 
-    SINK_FIELDS: ClassVar[Tuple[str, ...]] = ("source_ref", "as_of", "gross_total")
+    SINK_FIELDS: ClassVar[Tuple[str, ...]] = (
+        "source_ref", "as_of", "gross_total", "outstanding", "cancelled",
+    )
     UNMAPPED_FIELDS: ClassVar[Tuple[str, ...]] = ("source_ref", "as_of")
 
     def sink_payload(self, *, contract_version: int = 1) -> Dict[str, Any]:
@@ -1418,5 +1425,7 @@ class CanonicalArKnockoffs(CanonicalDocument):
             "source_ref": self.source_ref,
             "as_of": self.as_of.astimezone(MYT).isoformat(),
             "gross_total": _wire_number(self.gross_total),
+            "outstanding": _wire_number(self.outstanding),
+            "cancelled": self.cancelled,
             "knockoffs": [line.sink_payload() for line in self.lines],
         }

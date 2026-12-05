@@ -43,13 +43,20 @@ AutoCount and sends the facts; it decides nothing about "paid".
 - **D8 Scheduling like the AR snapshot.** Hourly incremental + daily reconcile; never the seconds-cadence docs queue
   (`AR_SNAPSHOT_ENTITY_TYPES` replaces the four `!= ENTITY_AR_OUTSTANDING` checks). Pushed after every billing
   document (`sweep_order_key` 2, after the notes' 1).
-- **D9 Wire = the CRM contract record** `{source_ref, as_of, gross_total, knockoffs: [{kind, doc_no, date, amount}]}`
+- **D10 Outstanding + Cancelled (crew ruling s4).** Fully paid = AutoCount `Outstanding` 0, not the knock-off sum
+  (63 live-book documents settle outside the knock-off tables). Every record carries `outstanding` (the AR row's
+  own, required, NULL = named error) and `cancelled`; a cancelled AR document is sent, flagged. Both feed the
+  fingerprint. Names proposed to the CRM lane on sorento-crm #3259.
+- **D9 Wire = the CRM contract record** `{source_ref, as_of, gross_total, outstanding, cancelled, knockoffs: [{kind, doc_no, date, amount}]}`
   (sorento-crm `CONTRACT-ar-knockoffs-feed.md`, PR #3259); `doc_no` stays a staging display field, never sent.
 
 ## Open (crew verifies read-only on the live book, ruling s1 (a))
 Columns, `KnockOffDocType` values (`RI` / `RD`), cancelled payments (no knock-off rows) and duplicates (none) were
 confirmed by the crew data (s2). Still to check on the live book: that `Amount + DiscountAmt` reproduces AutoCount's own
-outstanding on a document with a non-zero `DiscountAmt`, and the preset's timing on the full book.
+outstanding on a document with a non-zero `DiscountAmt` (live book s3: none exist; the rule is kept, ruling s4),
+the preset's timing (s3: 23.2 s for 16915 rows from 2026-01-01, accepted), and whether a foreign-currency payment's
+knock-off `Amount` is in the invoice's currency (review should-fix 3; the CRM now reads `outstanding`, so this no
+longer decides `paid_on`).
 
 ## Tests (red first)
 `tests/test_autocount_ar_knockoffs.py`: gate (2.16 shut, 2.17 open, entity advertised), registration in every catalogue,

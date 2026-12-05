@@ -367,7 +367,8 @@ SORENTO_LINE_FIELDS[ENTITY_AR_OUTSTANDING] = _accepted_line(
 # the wire). A line's `source_ref` is its paying document (`PAY|CN:{DocKey}`),
 # identity only.
 SORENTO_FIELDS[ENTITY_AR_KNOCKOFFS] = _accepted(
-    ("doc_no", "gross_total"), frozenset({"gross_total"}),
+    ("doc_no", "gross_total", "outstanding", "cancelled"),
+    frozenset({"gross_total", "outstanding", "cancelled"}),
 )
 SORENTO_LINE_FIELDS[ENTITY_AR_KNOCKOFFS] = _accepted_line(
     ("source_ref", "kind", "doc_no", "doc_date", "amount"),
