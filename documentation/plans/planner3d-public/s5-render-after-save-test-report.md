@@ -1,50 +1,63 @@
-# Test report (DRAFT, early browser pass): PLANNER-3D-PUB-S5 render after Save
+# Test report: PLANNER-3D-PUB-S5 render after Save (final browser pass)
 
-Tested head: `f7eac302` (branch claude/3d-bathroom-planner-7413cg). Early pass only; the final pass on the
-exact head after review fixes is still to come. Section D plus live behaviour of A-C. Unit suites were not
-re-run in this pass.
+Head tested: `bca0e5da` (branch claude/3d-bathroom-planner-7413cg; backend restarted and frontend rebuilt from it).
+Widths: 1280x800 and 375x812. Date 2026-12-05.
+
+Screenshots are local only and NOT committed (the folder is excluded by `.git/info/exclude`):
+`/home/user/foundryx-shared-service/documentation/plans/planner3d-public/s5-evidence/` (`1280-*`, `375-*`, `396-*`).
+Fake data only (sample catalogue, "Test Person", example.com addresses).
 
 ## Rig
 
-- Postgres local `foundryx_s5` (migrated to 0009 by `scripts.bootstrap_db`). Backend uvicorn :8001 from the
-  lane worktree with `ENVIRONMENT=development`, `PLANNER3D_SAMPLE_CATALOGUE=true` (sample catalogue; no CRM
-  connection), eager Celery, throwaway demo passwords via the environment. Frontend prod build
-  (`rm -rf .next && npm run build`, `npm start -p 3001`).
-- Tenant `default` with planner3d installed, company code `demo-bath` (operator API), public switch on,
-  `stubRendersOnPublicPage` on (staff settings API). Fake data only: "Test Person", test@example.com, sample products.
-- Browser: `agent-browser` not installed; Playwright chromium headless with
-  `--use-gl=angle --use-angle=swiftshader --enable-unsafe-swiftshader --ignore-gpu-blocklist`
-  (WebGL2 available; the 3D canvas renders). Real clicks throughout.
-- Evidence: `s5-evidence/` (`1280-*`, `375-*`, `396-*` PNGs).
+- Postgres local `foundryx_s5` (0009 applied by `scripts.bootstrap_db`). Backend :8001 (`ENVIRONMENT=development`,
+  `PLANNER3D_SAMPLE_CATALOGUE=true`, eager Celery). Frontend prod build `rm -rf .next && npm run build`, `npm start -p 3001`.
+- Tenant `default`, planner3d installed, company `demo-bath`, public switch on, `stubRendersOnPublicPage` on (no worker).
+  `publicDailyRenders` raised to 200 for the run. IP throttle rows (`auth_throttle`, scopes planner3d_public / planner3d_save /
+  render) cleared between runs (local DB only).
+- Browser: `agent-browser` not installed; Playwright chromium headless, `--use-gl=angle --use-angle=swiftshader
+  --enable-unsafe-swiftshader --ignore-gpu-blocklist`. Real clicks. A real GPU was not tried.
 
-## Results
+## Suites at this head
+
+- Backend: `.venv/bin/python -m pytest -q tests/test_planner3d_*.py tests/test_storage_migration_registry.py -p no:cacheprovider -n 4 --dist loadfile`
+  -> `449 passed, 24 warnings in 175.10s (0:02:55)`.
+- Frontend: `npx vitest run components/planner3d-public lib/planner3d hooks services/planner-public-service 'app/(protected)/planner3d'`
+  -> `Test Files  74 passed (74)`, `Tests  523 passed (523)`.
+
+## Results by AC
+
+Backend ACs cite `service_backend/tests/test_planner3d_renders_s5.py` (green in the 449 above, tests named `test_s5_acNN...`).
 
 | AC | Result | Evidence |
 |---|---|---|
-| S5-AC-30 captures at Save | PASS | Save (multipart) answered 201. DB after Save: 9 `p3_design_capture` rows per design (hero/top/current x scene/depth/mask), all `image/png`, 1536 x 1268 (long side 1536). Server accepted the REAL (swiftshader) GPU mask colours: no 422 `captures` in any of 8 saves across 1280 and 375. Query: `select view,role,mime,width,height,size from app_planner3d.p3_design_capture where design_id=...` -> 9 rows. Caveat: Playwright cannot read the multipart body (postDataBuffer empty), so part names were proven by the backend accepting them and storing the 9 rows, not by sniffing the request. A real GPU (not swiftshader) was not tried. |
-| S5-AC-31 frame 6a | PASS | `1280-3-saved.png`, `375-3-saved.png`: label "Change the look", placeholder "e.g. warmer lighting, grey stone walls", button "Render", 3D picture, product names with green ticks, priced list below. No "Sample picture", no products heading. With stub off (`1280-7-stub-off.png`, `375-7-stub-off.png`): `/config` `rendersEnabled:false`, no input, no Render button, no "Change the look" (script output `OFF render block: input count 0 ... Render button 0`). |
-| S5-AC-32 frame 6b | PASS | `1280-5-before-after.png`, `375-5-before-after.png`: typed text kept, chips "warmer lighting" and "grey stone walls", button "Render again", "Before" and "After" side by side, same ticked list, no heading, no "Sample picture". Visual check: product pixels (toilet, cabinet) identical in After; only the room tint differs. Not pixel-diffed in the browser pass. |
-| S5-AC-33 states end in content or plain error | PASS | Busy: with the POST delayed 4 s the button is disabled with a spinner (`1280-8-busy-during.png`), then Before/After. Limit: renders 1-3 succeed, 4th answers 429, UI shows "Try again" and "No more pictures for this design right now." (`1280-6-iter2.png`, `375-6-iter2.png`), nothing hangs. Network failure (request aborted): button becomes "Try again", text "Something went wrong." (`1280-8-neterr-after.png`). |
-| S5-AC-34 browser pass, no horizontal scroll | PASS (early head) | `scrollWidth <= clientWidth` at 375 and 1280 at room, products, saved, render, limit and error states (script output `... scroll [375, 375] OK`). |
-| S5-AC-20 stub live | PASS | `select count(*),engine,status from app_planner3d.p3_job group by 2,3` -> `9 | stub | succeeded`; each render finished when the submit answered. |
-| S5-AC-12 / 22 | PASS | Stub off: `/config` `rendersEnabled:false`, UI block absent. On: true. |
-| S5-AC-14 limits | PASS (live) | Per-design limit 3 (4th = 429). IP limit: after 4 renders from one IP the next 375 run's FIRST render got 429 immediately (same "No more pictures" message); cleared by deleting the local `auth_throttle` render row, then passed. The UI cannot tell the IP limit from the design limit (same wording): acceptable, noted. |
-| S5-AC-10, 11, 13, 15-17, 21, 23-25 | NOT RE-RUN | Covered by the backend suites; not part of this browser pass. 0009 ran on real Postgres via `bootstrap_db` (S5-AC-25 PASS for the live apply). |
+| S5-AC-01 captures stored, plain JSON still works | PASS | `test_s5_ac01*`; live: each browser Save stored 9 `p3_design_capture` rows (hero/top/current x scene/depth/mask, image/png, 1536x1268); total 126 rows over 14 designs at the end |
+| S5-AC-02 invalid captures refused 422 | PASS | `test_s5_ac02*`; live: no 422 `captures` in any Save, so the real swiftshader mask colours were accepted |
+| S5-AC-03 multipart 46 MB cap | PASS | `test_s5_ac03*` |
+| S5-AC-04 re-save replaces captures | PASS | `test_s5_ac04*` |
+| S5-AC-05 honeypot stores none | PASS | `test_s5_ac05*` |
+| S5-AC-06 storage key registered | PASS | `test_s5_ac06*`, `tests/test_storage_migration_registry.py` |
+| S5-AC-10..17 render routes | PASS | `test_s5_ac10`..`ac17*`; live: Render answered 202/201 flow, files ordered before then render, 4th render per design answered 429 |
+| S5-AC-20 stub engine | PASS | `test_s5_ac20*`; live: `select engine,status,count(*) from app_planner3d.p3_job group by 1,2` -> `stub | succeeded | 15+` (all succeeded) |
+| S5-AC-21 worker leaves job queued | PASS | `test_s5_ac21*` (no worker in the browser rig) |
+| S5-AC-22 `rendersEnabled` | PASS | `test_s5_ac22*`; live `/config` true with stub on, false with stub off |
+| S5-AC-23 settings fields | PASS | `test_s5_ac23*`; live: staff page save persisted (below) |
+| S5-AC-24 `render.ready` event | PASS | `test_s5_ac24*` (not exercised in the browser) |
+| S5-AC-25 migration 0009 on Postgres | PASS | `bootstrap_db` applied 0009 on the real local Postgres; module orchestrator ran |
+| S5-AC-30 captures at Save | PASS | 9 rows per Save at 1280 and 375 (above); Playwright cannot read the multipart body, so part names are proven by the backend accepting and storing them |
+| S5-AC-31 frame 6a | PASS | `1280-3-saved.png`, `375-3-saved.png`: label "Change the look", placeholder fully visible (no clipping at 375: `placeholder clipped: false`; input 325 px wide with the full-width Render button stacked below, y 256 then 298), button "Render", 3D picture, exactly one product list (the priced list), green ticks on both rows (`priced ticks 2 priced rows 2`), no "Sample picture", no separate ticked list. Stub off: no input, no button, no "Change the look", priced list `ticks 0` (`OFF priced ticks 0`) |
+| S5-AC-32 frame 6b | PASS | `1280-5-before-after.png`, `375-5-before-after.png`: typed text, chips "warmer lighting" / "grey stone walls", "Render again", "Before" and "After" side by side, same ticked priced list. Product pixels in After look unchanged (visual check only) |
+| S5-AC-33 every state ends in content or plain error | PASS | Busy: POST delayed 4 s, button disabled with spinner (`1280-8-busy-during.png`, `375-8-busy-during.png`), then Before/After. Limit: render 4 -> "Try again" + "No more pictures right now." (`1280-6-iter2.png`, `375-6-iter2.png`). Network abort: "Try again" + "Something went wrong." (`*-8-neterr-after.png`) |
+| S5-AC-34 browser pass | PASS | `scrollWidth <= clientWidth` at 1280 and 375 in room, products, saved, render, limit, busy, error, and stub-off states |
+| Stub off: plain JSON Save, 0 new captures | PASS | At 1280 and 375 the Save request `content-type` was `application/json` (resp 201); `p3_design_capture` count 126 before and 126 after |
+| Staff settings page | PASS | `1280-9-staff-settings.png`, `375-9-staff-settings.png`: "Renders per design", "Renders per day", "Sample renders on the public page" switch show (no worker; API `workerConfigured:false`). Saved 4 at 1280 and reload showed 4; 375 save persisted too (`publicRendersPerDesign` read back via API). Note: Save is disabled until an Anthropic connection is chosen (existing form rule); a fake local connection (no network call) was added to test it |
 
-## Findings (no product code changed)
+## Observations (non-blocking)
 
-1. Minor: at 375 the placeholder is clipped ("e.g. warmer lighting, grey stone wa"); still readable as a placeholder, no overflow.
-2. Minor: the ticked name list and the priced list show the same product names twice in the Save dialog (by design of frames 6a/6b? confirm with captain).
-3. The IP throttle store is the DB (`auth_throttle`), not Redis: restarting the backend does NOT reset it.
-4. Console in the planner flow: only WebGL "GPU stall due to ReadPixels" performance warnings (swiftshader, from capture readback) and the expected 429. No page errors.
+- Per-IP render and save throttles live in the `auth_throttle` table; a backend restart does not reset them.
+- The IP limit and the design limit show the same UI message.
+- Not run: AC-24 event delivery and AC-21 worker path in a browser (no worker here).
 
-## #396 Planner companies tab (branch claude/planner3d-company-codes-screen, head 9ad35c61)
+## #396 (separate report in that worktree)
 
-Frontend-only build in the worktree `.claude/worktrees/agent-a9f854a4e0fa7356d`, prod build on :3002 (own throwaway `.env.local`,
-gitignored, NEXTAUTH_URL http://platform.localhost:3002) against the same :8001 backend. Logged in as the platform operator at
-`platform.localhost:3002`. Opened tenant `default` (record page `/platform/tenants/<id>`).
-
-- Tab "Planner companies" shows after Details / Modules / Branding: PASS (`396-1280-1-tab.png`). Existing `demo-bath` listed.
-- Create: "New company code" dialog (Code *, Display name, Cancel, Create) (`396-1280-2-dialog.png`); creating `demo-spa-1280` lists it, 2 of 2 (`396-1280-4-listed.png`); the 375 run added `demo-spa-375` and lists 3 (`396-375-4-listed.png`). Operator API calls answered 2xx. No horizontal scroll at 1280 or 375 (`scroll [375, 375]`). PASS.
-- Not checked: hidden on the platform tenant itself; permission denial for an operator without tenants.manage_modules; edit / deactivate actions.
-- Unrelated noise: ~22 static `/media/...` 404s (avatars, brand logos) in that worktree build; not caused by the tab.
+See `.claude/worktrees/agent-a9f854a4e0fa7356d/documentation/plans/planner3d-public/s5-first-item-company-codes-test-report.md`
+(head `47bc7227`, keyed by CC-AC-01..06).
