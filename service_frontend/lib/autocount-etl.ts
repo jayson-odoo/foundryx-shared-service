@@ -111,6 +111,8 @@ const DOCUMENT_ENTITY_TYPES = new Set([
   'credit_note',
   'debit_note',
   'ar_outstanding',
+  // SS-AR-KNOCKOFFS (2.17) - a record's lines are its paying documents.
+  'ar_knockoffs',
 ]);
 
 /** True for header+lines document entities (SO/PO). Code constants, never a

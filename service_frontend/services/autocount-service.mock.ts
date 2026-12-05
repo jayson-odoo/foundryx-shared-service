@@ -1520,6 +1520,8 @@ const DOCUMENT_PREREQUISITES: Record<string, string[]> = {
   credit_note: ['customer', 'product'],
   debit_note: ['customer', 'product'],
   ar_outstanding: ['customer'],
+  // SS-AR-KNOCKOFFS - the invoices and debit notes it names.
+  ar_knockoffs: ['invoice', 'debit_note'],
 };
 
 /** Display order of a DB company's rows - the ten `sql_db` entities in dependency order. */
@@ -1543,6 +1545,7 @@ const DB_ENTITY_ORDER = [
   'credit_note',
   'debit_note',
   'ar_outstanding',
+  'ar_knockoffs',
 ];
 
 /** The pure function the backend's `document_prerequisites(company)` must mirror. */
@@ -4273,6 +4276,36 @@ const AR_OUTSTANDING_PRESET: DocumentPresetSpec = {
   ],
 };
 
+/** SS-AR-KNOCKOFFS - the per-document knock-off record (contract 2.17). Mirrors
+ *  the backend's `AR_KNOCKOFFS_PRESET`; the SQL text here is abbreviated (mock only). */
+const AR_KNOCKOFFS_PRESET: DocumentPresetSpec = {
+  label: 'AutoCount AR Knock-offs',
+  headerQuery:
+    'SELECT x.DocRef AS DocRef, x.DocNo AS DocNo, x.DocDate AS DocDate, x.Total AS Total, ' +
+    'x.Outstanding AS Outstanding, x.Cancelled AS Cancelled, k.KoCount AS KoCount, k.KoAmount AS KoAmount, x.LastModified AS LastModified FROM ar_documents AS x',
+  lineQuery:
+    'SELECT o.KoRef AS KoRef, o.Kind AS Kind, o.PayingDocNo AS PayingDocNo, o.PayingDate AS PayingDate, ' +
+    'SUM(o.Amount) AS Amount FROM ar_knockoff_rows AS o WHERE o.DocRef = :doc_key',
+  keyColumns: ['DocRef'],
+  watermarkColumn: 'LastModified',
+  docDateColumn: 'DocDate',
+  fromDate: '2026-01-01',
+  filterFormula: null,
+  header: [
+    { sourcePath: 'DocNo', sorentoField: 'doc_no', transform: 'string' },
+    { sourcePath: 'Total', sorentoField: 'gross_total', transform: 'decimal', required: true },
+    { sourcePath: 'Outstanding', sorentoField: 'outstanding', transform: 'decimal', required: true },
+    { sourcePath: 'Cancelled', sorentoField: 'cancelled', transform: 'bool', required: true },
+  ],
+  line: [
+    { sourcePath: 'KoRef', sorentoField: 'source_ref', transform: 'string' },
+    { sourcePath: 'Kind', sorentoField: 'kind', transform: 'string', required: true },
+    { sourcePath: 'PayingDocNo', sorentoField: 'doc_no', transform: 'string', required: true },
+    { sourcePath: 'PayingDate', sorentoField: 'doc_date', transform: 'date', required: true },
+    { sourcePath: 'Amount', sorentoField: 'amount', transform: 'decimal', required: true },
+  ],
+};
+
 const DOCUMENT_PRESETS: Record<string, DocumentPresetSpec> = {
   sales_order: SO_PRESET,
   purchase_order: purchaseFamilyPreset('purchase_order'),
@@ -4291,6 +4324,7 @@ const DOCUMENT_PRESETS: Record<string, DocumentPresetSpec> = {
   credit_note: billingDocumentPreset('AutoCount Credit Note', 'CN', 'CNDTL', ['IV'], true),
   debit_note: billingDocumentPreset('AutoCount Debit Note', 'DN', 'DNDTL', [], true),
   ar_outstanding: AR_OUTSTANDING_PRESET,
+  ar_knockoffs: AR_KNOCKOFFS_PRESET,
 };
 
 /** The entity's fulfilled-quantity line field (AC-02-07) - `qty_delivered`

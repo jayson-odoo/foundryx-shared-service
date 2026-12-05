@@ -66,7 +66,9 @@ from ..doc_feed.constants import FEED_DELIVERY_ORDERS
 from ..canonical.documents import (
     BILLING_DOCUMENT_ENTITY_TYPES,
     BILLING_DO_LINKED_ENTITY_TYPES,
+    ENTITY_AR_KNOCKOFFS,
     ENTITY_AR_OUTSTANDING,
+    ENTITY_DEBIT_NOTE,
     ENTITY_INVOICE,
     LINKED_DOCUMENT_ENTITY_TYPES,
     is_document_entity,
@@ -125,6 +127,7 @@ from ..sinks_sorento import (
     DOC_FEED_CONTRACT_VERSION,
     doc_feed_contract_version,
     LINKED_DOCUMENTS_CONTRACT_VERSION,
+    AR_KNOCKOFFS_CONTRACT_VERSION,
     AR_OUTSTANDING_CONTRACT_VERSION,
     BILLING_DOCUMENTS_CONTRACT_VERSION,
     ITEM_CLASSES_CONTRACT_VERSION,
@@ -229,6 +232,9 @@ DOCUMENT_PREREQUISITES: Dict[str, Tuple[str, ...]] = {
     # warning); the AR snapshot needs the customer (unresolved = `failed`).
     **{entity_type: (ENTITY_CUSTOMER, "product") for entity_type in BILLING_DOCUMENT_ENTITY_TYPES},
     ENTITY_AR_OUTSTANDING: (ENTITY_CUSTOMER,),
+    # SS-AR-KNOCKOFFS - a knock-off names an invoice / debit note the CRM must
+    # already hold (an unknown ref is skipped by the CRM, never held).
+    ENTITY_AR_KNOCKOFFS: (ENTITY_INVOICE, ENTITY_DEBIT_NOTE),
 }
 
 # AC-CANCEL-PULL - a Sorento push of a linked document with no doc-feed book.
@@ -1142,6 +1148,8 @@ class CompanyService:
             for entity_type in BILLING_DOCUMENT_ENTITY_TYPES
         },
         ENTITY_AR_OUTSTANDING: AR_OUTSTANDING_CONTRACT_VERSION,
+        # SS-AR-KNOCKOFFS (2.17).
+        ENTITY_AR_KNOCKOFFS: AR_KNOCKOFFS_CONTRACT_VERSION,
         # Plan 37 - item classes (2.11).
         ENTITY_ITEM_CLASS: ITEM_CLASSES_CONTRACT_VERSION,
         # Plan 60 - payment terms (2.14).
