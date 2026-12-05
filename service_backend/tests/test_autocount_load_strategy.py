@@ -268,7 +268,17 @@ def test_switched_off_the_requests_do_not_wait(gate):
     assert client.get("/location", {}).status_code == 200
 
 
-def test_a_persons_call_goes_ahead_of_waiting_sync_pages(gate):
+def _wait_until(condition, timeout=5.0):
+    """Wait for a real condition (bounded), never a fixed sleep: a slow runner
+    must not change what the test sees."""
+    deadline = time.monotonic() + timeout
+    while not condition():
+        if time.monotonic() >= deadline:
+            raise AssertionError("condition not reached within %.1f s" % timeout)
+        time.sleep(0.001)
+
+
+def test_a_persons_call_goes_ahead_of_waiting_sync_pages(gate, monkeypatch):
     """Owner 27 Nov: a person's call (Link PO, a lookup from a screen) waits
     at most for the one page already in flight; queued sync pages go after."""
     keys = server_gate._keys(BASE_URL)
@@ -280,18 +290,30 @@ def test_a_persons_call_goes_ahead_of_waiting_sync_pages(gate):
             return httpx.Response(200, json=[])
         return handler
 
+    # The sync page is queued once it has asked for the turn and gone to wait.
+    sync_waiting = threading.Event()
+    real_sleep = server_gate._sleep
+
+    def sleep(seconds):
+        if threading.current_thread().name == "sync-page":
+            sync_waiting.set()
+        real_sleep(seconds)
+
+    monkeypatch.setattr(server_gate, "_sleep", sleep)
     gate.set(keys["lock"], "page-in-flight", px=60_000)
     sync = _client(record("sync"), priority=PRIORITY_SYNC)
     user = _client(record("user"), priority=PRIORITY_USER)
-    t_sync = threading.Thread(target=lambda: sync.get("/itembatchbalqtybypage", {"page": 2}))
+    t_sync = threading.Thread(target=lambda: sync.get("/itembatchbalqtybypage", {"page": 2}), name="sync-page")
     t_sync.start()
-    time.sleep(0.03)
-    t_user = threading.Thread(target=lambda: user.get("/deliveryorderbydocdate", {}))
+    assert sync_waiting.wait(5), "the sync page never queued at the gate"
+    t_user = threading.Thread(target=lambda: user.get("/deliveryorderbydocdate", {}), name="person")
     t_user.start()
-    time.sleep(0.03)
+    # The person's call is registered as waiting at the gate.
+    _wait_until(lambda: int(gate.get(keys["urgent"]) or 0) >= 1)
     gate.delete(keys["lock"])  # the page in flight ends
-    t_user.join(2)
-    t_sync.join(2)
+    t_user.join(5)
+    t_sync.join(5)
+    assert not t_user.is_alive() and not t_sync.is_alive()
     assert order == ["user", "sync"]
 
 
