@@ -18,8 +18,12 @@ Conditions (crew brief):
 * run counts (read / sent / not changed / CRM verdicts) are true;
 * backfill is unchanged (it never filters).
 
-`failed` (a permanent CRM refusal) follows contract section 3, as the
-re-check does: never re-sent until the document changes.
+s13: the poll also sends every document it read that has an open issue of
+any kind (the CRM answers some temporary faults as final); the nightly
+re-check keeps contract section 3 (a `failed` document waits for a change).
+No digest holds back what the CRM did not really store: a vanished ledger
+row, or an answer warning `history_live_kept` / `customer_unresolved` (sent
+again at most once per 20 hours until the CRM stores it).
 """
 from __future__ import annotations
 
@@ -99,8 +103,11 @@ class Crm:
     """Answers ``outcome`` for every ingested record (or ``status`` for the
     whole POST); records every DocKey it saw and every POST it got."""
 
-    def __init__(self, outcome: str = "updated", status: int = 200, prefix: str = "DO"):
+    def __init__(self, outcome: str = "updated", status: int = 200, prefix: str = "DO",
+                 warnings: List[str] = None, errors: Dict[str, Any] = None):
         self.outcome = outcome
+        self.warnings = list(warnings or [])
+        self.errors = errors
         self.prefix = prefix
         self.status = status
         self.ingested: List[int] = []
@@ -122,7 +129,8 @@ class Crm:
                 "dry_run": False, "summary": {self.outcome: len(recs)},
                 "records": [
                     {"source_ref": f"db1:{self.prefix}:{r.get('DocKey')}", "outcome": self.outcome,
-                     "warnings": [], "entity_id": "x"}
+                     "warnings": list(self.warnings), "entity_id": "x",
+                     **({"errors": self.errors} if self.errors else {})}
                     for r in recs
                 ],
             })
@@ -322,18 +330,174 @@ def test_a_sink_error_leaves_the_document_to_be_sent_again(session_factory):
     assert crm.ingested == [14]
 
 
-def test_a_permanently_failed_document_is_not_re_sent_until_it_changes(session_factory):
-    """Contract section 3, the same rule the re-check applies."""
+def test_a_permanently_failed_document_read_again_is_sent_again(session_factory):
+    """s13 FIX A (reverses the s10 test): the CRM answers some temporary
+    faults as final, so the poll sends every document it read that has an
+    open issue of ANY kind, also when it did not change."""
     db = session_factory()
     co, ac_conn, _ = wired_company(db)
     feed = _feed(db, co, ac_conn)
     _poll(db, feed, [_doc(15)], Crm("failed"))
     same = Crm("failed")
-    _poll(db, feed, [_doc(15)], same, at=_later(15))
-    assert same.ingested == []
-    edited = Crm("created")
-    _poll(db, feed, [_doc(15, qty=9)], edited, at=_later(30))
-    assert edited.ingested == [15]
+    run = _poll(db, feed, [_doc(15)], same, at=_later(15))
+    assert same.ingested == [15]
+    assert (run.summary_json["sent"], run.summary_json["notChanged"]) == (1, 0)
+    landed = Crm("created")
+    _poll(db, feed, [_doc(15)], landed, at=_later(30))
+    assert landed.ingested == [15]
+    held = Crm("unchanged")
+    _poll(db, feed, [_doc(15)], held, at=_later(45))
+    assert held.ingested == []
+
+
+@pytest.mark.parametrize("errors", [
+    {"needs_review": "a person must look at this"},
+    {"doc_no": "DO-16 is held by another document"},
+    {"database": "deadlock detected"},
+])
+def test_any_failed_issue_kind_is_sent_again_by_the_poll(session_factory, errors):
+    db = session_factory()
+    co, ac_conn, _ = wired_company(db)
+    feed = _feed(db, co, ac_conn)
+    _poll(db, feed, [_doc(16)], Crm("failed", errors=errors))
+    again = Crm("created")
+    _poll(db, feed, [_doc(16)], again, at=_later(15))
+    assert again.ingested == [16]
+
+
+def test_the_nightly_recheck_still_holds_an_unchanged_failed_document(session_factory):
+    """s13 FIX A: the re-check rule stays as it is (contract section 3)."""
+    db = session_factory()
+    co, ac_conn, _ = wired_company(db)
+    feed = _feed(db, co, ac_conn)
+    _poll(db, feed, [_doc(17)], Crm("failed"))
+    sweep_crm = Crm("failed")
+    run_sweep(db, feed, dry_run=False, now=_later(30),
+              vendor_transport=Vendor({TODAY: [_doc(17)]}).client(),
+              sink_transport=sweep_crm.transport())
+    assert sweep_crm.ingested == []
+
+
+def test_a_dry_run_counts_a_failed_document_it_would_send_again(session_factory):
+    db = session_factory()
+    co, ac_conn, _ = wired_company(db)
+    feed = _feed(db, co, ac_conn)
+    _poll(db, feed, [_doc(18)], Crm("failed"))
+    crm = Crm("created")
+    run = _poll(db, feed, [_doc(18)], crm, at=_later(15), dry_run=True)
+    assert run.summary_json["sent"] == 1
+
+
+# ── s13 FIX B: no digest holds back what the CRM did not really store ────────
+
+
+def _ledger(db, feed, key) -> AcDocFeedLedger:
+    db.expire_all()
+    return db.query(AcDocFeedLedger).filter_by(company_id=feed.company_id, doc_key=key).one()
+
+
+def test_a_vanished_document_that_comes_back_unchanged_is_sent(session_factory):
+    """The sweep cancelled it in the CRM (`vanished_at` set); the same content
+    read again must be sent, or the CRM keeps it cancelled for good."""
+    db = session_factory()
+    co, ac_conn, _ = wired_company(db)
+    feed = _feed(db, co, ac_conn)
+    _poll(db, feed, [_doc(40)], Crm("created"))
+    row = _ledger(db, feed, 40)
+    row.vanished_at = _later(5)
+    db.commit()
+    crm = Crm("updated")
+    _poll(db, feed, [_doc(40)], crm, at=_later(15))
+    assert crm.ingested == [40]
+    assert _ledger(db, feed, 40).vanished_at is None
+    held = Crm("unchanged")
+    _poll(db, feed, [_doc(40)], held, at=_later(30))
+    assert held.ingested == []
+
+
+@pytest.mark.parametrize("warning", ["history_live_kept", "customer_unresolved"])
+def test_a_not_stored_answer_saves_no_digest(session_factory, warning):
+    db = session_factory()
+    co, ac_conn, _ = wired_company(db)
+    feed = _feed(db, co, ac_conn)
+    _poll(db, feed, [_doc(41)], Crm("updated", warnings=[warning]))
+    assert _ledger(db, feed, 41).content_digest != content_digest(_doc(41))
+
+
+@pytest.mark.parametrize("warning", ["history_live_kept", "customer_unresolved"])
+def test_a_not_stored_document_is_sent_again_once_a_day(session_factory, warning):
+    """Bounded: the same content goes again at most once per 20 hours (poll
+    or re-check), until the CRM answers without the warning."""
+    db = session_factory()
+    co, ac_conn, _ = wired_company(db)
+    feed = _feed(db, co, ac_conn)
+    _poll(db, feed, [_doc(42)], Crm("updated", warnings=[warning]))
+    soon = Crm("updated", warnings=[warning])
+    _poll(db, feed, [_doc(42)], soon, at=_later(15))
+    assert soon.ingested == []
+    next_day = Crm("updated", warnings=[warning])
+    _poll(db, feed, [_doc(42)], next_day, at=_later(21 * 60))
+    assert next_day.ingested == [42]
+    clean = Crm("updated")
+    sweep_at = _later(42 * 60)
+    run_sweep(db, feed, dry_run=False, now=sweep_at,
+              vendor_transport=Vendor({TODAY: [_doc(42)]}).client(),
+              sink_transport=clean.transport())
+    assert clean.ingested == [42]
+    assert _ledger(db, feed, 42).content_digest == content_digest(_doc(42))
+    after = Crm("unchanged")
+    run_sweep(db, feed, dry_run=False, now=_later(66 * 60),
+              vendor_transport=Vendor({TODAY: [_doc(42)]}).client(),
+              sink_transport=after.transport())
+    assert after.ingested == []
+
+
+@pytest.mark.parametrize("vanished", [False, True])
+def test_a_stale_ignored_not_stored_answer_saves_the_marker_and_stamps_the_push(
+    session_factory, vanished,
+):
+    """s13 review: `stale_ignored` + a not-stored warning saves the marker
+    (never the digest), stamps `pushed_at` so the 20 h limit counts from this
+    push, and clears `vanished_at` (the CRM holds the document)."""
+    db = session_factory()
+    co, ac_conn, _ = wired_company(db)
+    feed = _feed(db, co, ac_conn)
+    _poll(db, feed, [_doc(45)], Crm("created"))
+    row = _ledger(db, feed, 45)
+    row.content_digest = None
+    row.pushed_at = NOW - timedelta(days=3)
+    if vanished:
+        row.vanished_at = NOW - timedelta(days=2)
+    db.commit()
+    _poll(db, feed, [_doc(45)], Crm("unchanged", warnings=["stale_ignored", "customer_unresolved"]),
+          at=_later(5))
+    row = _ledger(db, feed, 45)
+    assert row.content_digest != content_digest(_doc(45))
+    assert row.vanished_at is None
+    soon = Crm("unchanged")
+    _poll(db, feed, [_doc(45)], soon, at=_later(15))
+    assert soon.ingested == []
+
+
+def test_a_not_stored_document_that_changes_is_sent_at_once(session_factory):
+    db = session_factory()
+    co, ac_conn, _ = wired_company(db)
+    feed = _feed(db, co, ac_conn)
+    _poll(db, feed, [_doc(43)], Crm("updated", warnings=["customer_unresolved"]))
+    edited = Crm("updated")
+    _poll(db, feed, [_doc(43, qty=7)], edited, at=_later(15))
+    assert edited.ingested == [43]
+
+
+def test_other_warnings_still_save_the_digest(session_factory):
+    db = session_factory()
+    co, ac_conn, _ = wired_company(db)
+    feed = _feed(db, co, ac_conn)
+    _poll(db, feed, [_doc(44)], Crm("updated", warnings=["customer_created"]))
+    assert _ledger(db, feed, 44).content_digest == content_digest(_doc(44))
+    held = Crm("unchanged")
+    _poll(db, feed, [_doc(44)], held, at=_later(15))
+    assert held.ingested == []
 
 
 # ── never confirmed by the CRM ───────────────────────────────────────────────
