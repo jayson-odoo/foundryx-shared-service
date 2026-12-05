@@ -164,6 +164,8 @@ export function usePlannerCompaniesListConfig({
         onCreate,
         actions,
       }),
+      // A row click opens the record: the same Edit dialog as the row menu's Edit.
+      onRowSelect: (row) => onEdit(row),
     };
   }, [list, refreshKey, onCreate, onEdit, onSetActive]);
 }
