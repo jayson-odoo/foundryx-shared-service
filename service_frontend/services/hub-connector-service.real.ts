@@ -11,10 +11,12 @@ import type {
   HubCreated,
   HubCustomer,
   HubDelivery,
+  HubWin,
   Option,
   Page,
   ScheduledTask,
   SyncState,
+  WinSendResult,
 } from '@/types/hub-connector';
 import type { HistoryEntry } from '@/types/record-history';
 import type { FilterGroup, FilterRule, ListQuery } from '@/types/resource';
@@ -58,6 +60,7 @@ export function filteredParams(query: ListQuery, fields: readonly string[]): URL
 const HUB_FILTERS = ['status', 'showPrice'] as const;
 const CUSTOMER_FILTERS = ['status'] as const;
 const DELIVERY_FILTERS = ['status'] as const;
+const WIN_FILTERS = ['status', 'sendStatus'] as const;
 
 const enc = encodeURIComponent;
 const json = (body: unknown): RequestInit => ({ method: 'POST', body: JSON.stringify(body) });
@@ -116,6 +119,13 @@ export const realHubConnectorService: HubConnectorService = {
   },
   async redeliver(deliveryId) {
     await apiFetch(`${BASE}/deliveries/${enc(deliveryId)}/redeliver`, { method: 'POST' });
+  },
+
+  listWins(hubId, query) {
+    return apiFetch<Page<HubWin>>(`${BASE}/hubs/${enc(hubId)}/wins?${filteredParams(query, WIN_FILTERS).toString()}`);
+  },
+  sendWins(hubId, ids) {
+    return apiFetch<WinSendResult>(`${BASE}/hubs/${enc(hubId)}/wins/send`, json({ ids }));
   },
 
   async listOptions(kind, search) {

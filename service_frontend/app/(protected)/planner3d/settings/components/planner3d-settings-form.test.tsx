@@ -28,6 +28,11 @@ const BASE: Planner3dSettings = {
   monthlyCapUsd: 50,
   spentThisMonthUsd: 1.2,
   connections: [{ id: 'c1', name: 'Eval key' }],
+  publicPlannerEnabled: false,
+  publicRendersPerDesign: 3,
+  publicDailyRenders: 20,
+  stubRendersOnPublicPage: false,
+  workerConfigured: false,
 };
 
 beforeEach(() => {
@@ -81,7 +86,91 @@ describe('Planner3dSettingsForm', () => {
         anthropicConnectionId: 'c1',
         jobCapUsd: 2,
         monthlyCapUsd: 80,
+        publicPlannerEnabled: false,
+        publicRendersPerDesign: 3,
+        publicDailyRenders: 20,
       }),
+    );
+    expect(await screen.findByDisplayValue('80.00')).toBeTruthy();
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Save settings' })).toBeDisabled());
+  });
+
+  it('shows the public planner switch OFF and saves it at once with the saved values', async () => {
+    render(<Planner3dSettingsForm />);
+    const monthly = await screen.findByDisplayValue('50.00');
+    fireEvent.change(monthly, { target: { value: '80' } }); // an unsaved draft is never sent by the switch
+    const toggle = screen.getByRole('switch', { name: 'Public bathroom planner' });
+    expect(toggle.getAttribute('aria-checked')).toBe('false');
+    fireEvent.click(toggle);
+    await waitFor(() =>
+      expect(updateSettings).toHaveBeenCalledWith({
+        modelEngine: 'claude',
+        anthropicConnectionId: 'c1',
+        jobCapUsd: 2,
+        monthlyCapUsd: 50,
+        publicPlannerEnabled: true,
+      }),
+    );
+    expect((screen.getByDisplayValue('80') as HTMLInputElement).value).toBe('80');
+  });
+
+  it('shows the render limits and saves them as whole numbers (PLANNER-3D-PUB-S5)', async () => {
+    render(<Planner3dSettingsForm />);
+    const perDesign = (await screen.findByRole('textbox', { name: 'Renders per design' })) as HTMLInputElement;
+    const perDay = screen.getByRole('textbox', { name: 'Renders per day' }) as HTMLInputElement;
+    expect(perDesign.value).toBe('3');
+    expect(perDay.value).toBe('20');
+    fireEvent.change(perDesign, { target: { value: '5' } });
+    fireEvent.change(perDay, { target: { value: '40' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Save settings' }));
+    await waitFor(() =>
+      expect(updateSettings).toHaveBeenCalledWith(expect.objectContaining({ publicRendersPerDesign: 5, publicDailyRenders: 40 })),
+    );
+  });
+
+  it('refuses a render limit outside 0 to 100 next to the field, only on Save', async () => {
+    render(<Planner3dSettingsForm />);
+    const perDesign = await screen.findByRole('textbox', { name: 'Renders per design' });
+    fireEvent.change(perDesign, { target: { value: '' } });
+    expect((perDesign as HTMLInputElement).value).toBe('');
+    fireEvent.change(perDesign, { target: { value: '101' } });
+    expect(screen.queryByText('Enter a whole number from 0 to 100.')).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: 'Save settings' }));
+    expect(await screen.findByText('Enter a whole number from 0 to 100.')).toBeTruthy();
+    expect(updateSettings).not.toHaveBeenCalled();
+  });
+
+  it('saves the sample renders switch at once with the saved values', async () => {
+    render(<Planner3dSettingsForm />);
+    const toggle = await screen.findByRole('switch', { name: 'Sample renders on the public page' });
+    expect(toggle.getAttribute('aria-checked')).toBe('false');
+    fireEvent.click(toggle);
+    await waitFor(() =>
+      expect(updateSettings).toHaveBeenCalledWith({
+        modelEngine: 'claude',
+        anthropicConnectionId: 'c1',
+        jobCapUsd: 2,
+        monthlyCapUsd: 50,
+        publicPlannerEnabled: false,
+        stubRendersOnPublicPage: true,
+      }),
+    );
+  });
+
+  it('hides the sample renders switch when a worker is configured (it would do nothing)', async () => {
+    getSettings.mockResolvedValue({ ...BASE, workerConfigured: true });
+    render(<Planner3dSettingsForm />);
+    await screen.findByText('Spent this month');
+    expect(screen.queryByRole('switch', { name: 'Sample renders on the public page' })).not.toBeInTheDocument();
+    expect(screen.queryByText('Sample renders on the public page')).not.toBeInTheDocument();
+  });
+
+  it('lets a tenant with no Anthropic connection turn the public planner on', async () => {
+    getSettings.mockResolvedValue({ ...BASE, anthropicConnectionId: null, anthropicConnectionName: null, connections: [] });
+    render(<Planner3dSettingsForm />);
+    fireEvent.click(await screen.findByRole('switch', { name: 'Public bathroom planner' }));
+    await waitFor(() =>
+      expect(updateSettings).toHaveBeenCalledWith(expect.objectContaining({ anthropicConnectionId: null, publicPlannerEnabled: true })),
     );
   });
 

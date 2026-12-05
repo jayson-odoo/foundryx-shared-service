@@ -1834,6 +1834,10 @@ export interface DocFeedRunSummary {
   deactivated?: number;
   notFound?: number;
   candidates?: number;
+  /** SS-ACCOUNT-NO s10 - poll: documents read / sent / kept back as not changed. */
+  read?: number;
+  sent?: number;
+  notChanged?: number;
   /** DOC-FEED-WINDOW - re-check: documents read / documents re-pushed. */
   rechecked?: number;
   changed?: number;

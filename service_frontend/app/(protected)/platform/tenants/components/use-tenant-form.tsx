@@ -4,16 +4,20 @@ import { useCallback, useEffect, useMemo, useState } from 'react';
 import { useRouter } from 'next/navigation';
 import { useSession } from 'next-auth/react';
 import { zodResolver } from '@hookform/resolvers/zod';
-import { Blocks, Building2, Palette } from 'lucide-react';
+import { Blocks, Building2, Palette, Store } from 'lucide-react';
 import { useForm, type UseFormReturn } from 'react-hook-form';
 import { toast } from '@/lib/toast';
 import { useFx } from '@/hooks/use-fx';
+import { useCan } from '@/hooks/use-can';
 import type { TenantDetail, TenantListItem } from '@/types/tenant-admin';
 import { tenantAdminService } from '@/services/tenant-admin-service';
 import type { ResourceFormConfig } from '@/components/platform/resource-form';
 import type { ListQuery } from '@/types/resource';
 import { tenantFormHref, tenantFormPath, tenantsListPath } from './paths';
 import { BrandingTab, DetailsTab, ModulesTab } from './tenant-form-fields';
+import { PlannerCompaniesTab } from './planner-companies-tab';
+import { PLANNER_COMPANIES_PERMISSION } from './use-planner-companies-list-config';
+import { useTenantModuleActive } from './use-tenant-module-active';
 import {
   tenantProvisionSchema,
   tenantUpdateSchema,
@@ -52,6 +56,13 @@ export function useTenantForm(
   const router = useRouter();
   const actions = useTenantActions();
   const fx = useFx();
+  const { can } = useCan();
+  // The tab only works for a tenant with planner3d ACTIVE (foolproof-UI).
+  const plannerActive = useTenantModuleActive(
+    tenantId,
+    'planner3d',
+    can(PLANNER_COMPANIES_PERMISSION),
+  );
   const byWhom = useSession().data?.user?.name ?? undefined;
   const creating = !tenantId;
 
@@ -184,6 +195,16 @@ export function useTenantForm(
         icon: Palette,
         render: () => <BrandingTab tenant={tenant} />,
       },
+      ...(tenant && !tenant.isPlatform && plannerActive
+        ? [
+            {
+              id: 'planner-companies',
+              label: 'Planner companies',
+              icon: Store,
+              render: () => <PlannerCompaniesTab tenantId={tenant.id} />,
+            },
+          ]
+        : []),
     ];
 
     return {
@@ -224,6 +245,7 @@ export function useTenantForm(
   }, [
     fx,
     byWhom,
+    plannerActive,
     formDirty,
     isLoading,
     notFound,

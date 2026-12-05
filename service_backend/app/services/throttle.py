@@ -51,6 +51,9 @@ from app.models.auth_throttle import (
     THROTTLE_SCOPE_HUB_API_KEY,
     THROTTLE_SCOPE_PLANNER3D_GATEWAY,
     THROTTLE_SCOPE_PLANNER3D_GATEWAY_KEY,
+    THROTTLE_SCOPE_PLANNER3D_PUBLIC,
+    THROTTLE_SCOPE_PLANNER3D_RENDER,
+    THROTTLE_SCOPE_PLANNER3D_SAVE,
     THROTTLE_SCOPE_PORTAL,
     THROTTLE_SCOPE_PULL,
     THROTTLE_SCOPE_PULL_KEY,
@@ -235,6 +238,24 @@ def _scope_policy(scope: str) -> tuple[int, timedelta, Optional[timedelta]]:
         return (
             settings.throttle_planner3d_gateway_key_max_requests,
             timedelta(minutes=settings.throttle_planner3d_gateway_key_window_minutes),
+            None,
+        )
+    if scope == THROTTLE_SCOPE_PLANNER3D_PUBLIC:
+        return (
+            settings.throttle_planner3d_public_max_requests,
+            timedelta(minutes=settings.throttle_planner3d_public_window_minutes),
+            None,
+        )
+    if scope == THROTTLE_SCOPE_PLANNER3D_RENDER:
+        return (
+            settings.throttle_planner3d_render_max_requests,
+            timedelta(minutes=settings.throttle_planner3d_render_window_minutes),
+            None,
+        )
+    if scope == THROTTLE_SCOPE_PLANNER3D_SAVE:
+        return (
+            settings.throttle_planner3d_save_max_requests,
+            timedelta(minutes=settings.throttle_planner3d_save_window_minutes),
             None,
         )
     if scope == THROTTLE_SCOPE_PULL_KEY:
@@ -614,6 +635,32 @@ class ThrottleService:
 
     def record_planner3d_gateway_key_request(self, *, key_id: str) -> None:
         self.store.record_failure(THROTTLE_SCOPE_PLANNER3D_GATEWAY_KEY, key_id)
+
+    # ---- Public bathroom planner (own bucket, PLANNER-3D-PUBLIC-S1) ----
+
+    def enforce_planner3d_public(self, *, ip: str) -> None:
+        retry = self.store.check(THROTTLE_SCOPE_PLANNER3D_PUBLIC, ip)
+        if retry is not None:
+            raise Throttled(retry)
+
+    def record_planner3d_public_request(self, *, ip: str) -> None:
+        self.store.record_failure(THROTTLE_SCOPE_PLANNER3D_PUBLIC, ip)
+
+    def enforce_planner3d_save(self, *, ip: str) -> None:
+        retry = self.store.check(THROTTLE_SCOPE_PLANNER3D_SAVE, ip)
+        if retry is not None:
+            raise Throttled(retry)
+
+    def record_planner3d_save(self, *, ip: str) -> None:
+        self.store.record_failure(THROTTLE_SCOPE_PLANNER3D_SAVE, ip)
+
+    def enforce_planner3d_render(self, *, ip: str) -> None:
+        retry = self.store.check(THROTTLE_SCOPE_PLANNER3D_RENDER, ip)
+        if retry is not None:
+            raise Throttled(retry)
+
+    def record_planner3d_render(self, *, ip: str) -> None:
+        self.store.record_failure(THROTTLE_SCOPE_PLANNER3D_RENDER, ip)
 
     # ---- Omnichannel replace-token (own bucket, plan 42) ----
 

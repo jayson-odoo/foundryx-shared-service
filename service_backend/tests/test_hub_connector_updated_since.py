@@ -386,9 +386,8 @@ def test_migration_0003_creates_the_change_tables_and_is_the_single_head():
         downs.append(vals["down_revision"])
     heads = set(revs) - set(downs)
     assert len(heads) == 1 and all(len(r) <= 32 for r in revs)
-    head = revs[heads.pop()]
-    assert head.name.startswith("0003")
-    body = head.read_text()
+    assert revs[heads.pop()].name.startswith("0004")  # Events E2 builds on 0003
+    body = revs["0003_hc_pull_changes"].read_text()
     assert "hc_view_states" in body and "hc_pull_states" in body and "DROP TABLE" not in body
 
 

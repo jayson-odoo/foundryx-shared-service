@@ -213,6 +213,70 @@ class ReceiverList(BaseModel):
     data: List[ReceiverItem]
 
 
+# ── SS-PLANNER3D-JOBS-LIST: admin Jobs list + read-only detail ─────────────
+# Never carries a key, a storage key, a request hash or an idempotency ref.
+
+
+class AdminJobError(BaseModel):
+    code: str
+    message: str
+
+
+class AdminJobRow(ApiModel):
+    id: str
+    tenantId: Optional[str] = None
+    tenantName: Optional[str] = None
+    kind: str
+    status: str
+    engine: Optional[str] = None
+    productCode: Optional[str] = None
+    submittedBy: Optional[str] = None
+    submittedVia: Optional[Literal["key", "user"]] = None
+    createdAt: datetime
+    startedAt: Optional[datetime] = None
+    finishedAt: Optional[datetime] = None
+    durationSeconds: Optional[float] = None
+    attempts: int = 0
+    costUsd: Optional[float] = None
+    candidates: Optional[int] = None
+    error: Optional[AdminJobError] = None
+
+
+class AdminJobList(BaseModel):
+    data: List[AdminJobRow]
+    total: int
+    page: int
+
+
+class AdminJobAt(BaseModel):
+    job: Optional[AdminJobRow] = None
+    total: int
+
+
+class AdminJobFile(BaseModel):
+    name: str
+    role: str
+    mime: str
+    size: int
+    approved: bool = False
+    costUsd: Optional[float] = None
+
+
+class AdminJobDetail(AdminJobRow):
+    company: Optional[str] = None
+    dimensionsMm: Optional[Dict[str, float]] = None
+    computeSeconds: Optional[float] = None
+    approvedCandidate: Optional[str] = None
+    sourceJobId: Optional[str] = None
+    inputs: List[AdminJobFile] = []
+    outputs: List[AdminJobFile] = []
+
+
+class AdminFileLink(BaseModel):
+    url: str
+    expiresAt: str
+
+
 # ── settings (SS-PLANNER3D-CLAUDE-WORKER) ────────────────────────────────────
 
 class ConnectionOption(BaseModel):
@@ -228,6 +292,13 @@ class SettingsOut(BaseModel):
     monthlyCapUsd: float
     spentThisMonthUsd: float
     connections: List[ConnectionOption] = []
+    publicPlannerEnabled: bool = False
+    # PLANNER-3D-PUB-S5 (contract 4, 6.3)
+    publicRendersPerDesign: int = 3
+    publicDailyRenders: int = 20
+    stubRendersOnPublicPage: bool = False
+    # Read only: with a pull worker the stub switch has no effect (the settings form hides it).
+    workerConfigured: bool = False
 
 
 class SettingsUpdate(BaseModel):
@@ -235,6 +306,12 @@ class SettingsUpdate(BaseModel):
     anthropicConnectionId: Optional[str] = Field(default=None, max_length=64)
     jobCapUsd: float
     monthlyCapUsd: float
+    # PLANNER-3D-PUBLIC-S1: absent = keep the stored value
+    publicPlannerEnabled: Optional[bool] = None
+    # PLANNER-3D-PUB-S5: absent = keep the stored value
+    publicRendersPerDesign: Optional[int] = Field(default=None, ge=0, le=100)
+    publicDailyRenders: Optional[int] = Field(default=None, ge=0, le=10000)
+    stubRendersOnPublicPage: Optional[bool] = None
 
 
 class ScheduledTask(ApiModel):

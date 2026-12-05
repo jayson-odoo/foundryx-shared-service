@@ -13,8 +13,8 @@ one WARNING naming the task.
 Pure DATA, no column added; does not commit (Alembic's transaction owns that).
 The new wire field reaches only a CRM advertising contract >= 2.17.
 
-Revision ID: 0054_autocount_account_no   (25 chars <= 32)
-Revises: 0053_autocount_item_reorder
+Revision ID: 0055_autocount_account_no   (25 chars <= 32)
+Revises: 0054_autocount_area_region
 Create Date: 2026-12-04
 """
 from typing import Sequence, Union
@@ -23,8 +23,8 @@ from alembic import op
 
 from modules.autocount.backfill import backfill_billing_account_no
 
-revision: str = "0054_autocount_account_no"
-down_revision: Union[str, Sequence[str], None] = "0053_autocount_item_reorder"
+revision: str = "0055_autocount_account_no"
+down_revision: Union[str, Sequence[str], None] = "0054_autocount_area_region"
 branch_labels: Union[str, Sequence[str], None] = None
 depends_on: Union[str, Sequence[str], None] = None
 

@@ -165,3 +165,69 @@ Verify with the hub's signing secret (shown once at create / rotate); reject a `
 - Answer any 2xx within 10 seconds. Anything else is retried after 1 min, 5 min, 30 min, 2 h, 6 h and 24 h, then
   marked failed and the customer's full view is queued once. "Send again" on the Deliveries tab sends the current
   full view.
+
+## 5. Events (bidding)
+
+Off until the hub's **Send events** switch is on (events to the hub) and **Send winners** is on (winners to the CRM).
+Both are off on every hub by default. Codes, never ids: company code, event code, product code. Money is a string
+with 2 places, qty a string with 4 places, times ISO 8601 with an offset. Every body carries `"v": 1`; a breaking
+change ships as `v: 2` beside `v: 1`.
+
+### 5.1 Event changed (webhook)
+
+Same receiver, headers and signature as section 4, with `X-Hub-Connector-Event: event.changed`:
+
+```json
+{
+  "v": 1,
+  "id": "evt_<32 hex>",
+  "type": "event.changed",
+  "created_at": "2026-12-04T02:00:00Z",
+  "data": {
+    "hub": {"code": "ecohub"},
+    "company": "CO-1",
+    "code": "EV-0001",
+    "seq": 3,
+    "event": {"v": 1, "company": "CO-1", "code": "EV-0001", "status": "live", "...": "the event as the CRM holds it now"}
+  }
+}
+```
+
+- `data.event` is the CRM's event, read fresh when the change arrived (content, not a diff). `status` `withdrawn` or
+  `cancelled` means take the listing down. `rules.pay_where` is `offline` (payment outside the system: report only
+  `won` and `lapsed`) or `ecohub`.
+- `seq` increases per hub and event: ignore one lower than the last you applied (an older change still in flight
+  can arrive after a newer one).
+- Retries as in section 4. "Send again" on the Deliveries tab re-reads the event and sends the current one.
+
+### 5.2 Standing: `PUT /api/v1/hub-connector/events/{code}/standing`
+
+Hub key (section 3). Push the event's live standing whenever it changes; aggregates only, never a bidder:
+
+```json
+{"v": 1, "as_of": "2026-12-10T03:00:00Z",
+ "items": [{"product_code": "P-1", "bids": 7, "lowest_winning_bid": "130.00",
+            "highest_winning_bid": "150.00", "units_with_winning_bid": "3.0000"}]}
+```
+
+- A product with no bids: `bids` 0, both bid fields `null`, units `"0.0000"`, or leave it out.
+- Any other field is dropped before storage. A push older (`as_of`) than the one held is ignored.
+- `200 {"v": 1, "accepted": true}`. Body at most 1 MB (413 above).
+
+### 5.3 Winners: `POST /api/v1/hub-connector/events/{code}/wins`
+
+Hub key. 1 to 200 wins per call; send a win again whenever its status changes (`won` then `paid` or `lapsed`):
+
+```json
+{"v": 1, "wins": [{"order_ref": "SO-0001", "product_code": "P-1", "qty": "1.0000", "price": "130.00",
+                   "winner_name": "...", "winner_phone": "...", "status": "won",
+                   "won_at": "2026-12-10T04:00:00Z", "paid_at": null, "lapsed_at": null}]}
+```
+
+- `winner_name` at most 200, `winner_phone` 3 to 40 characters. `paid_at` is required for `paid`, `lapsed_at` for
+  `lapsed`. `order_ref` identifies the win across the tenant: reuse it only for the same win.
+- Each line is checked on its own: one bad line never fails the call.
+  `200 {"v": 1, "results": [{"index": 0, "order_ref": "SO-0001", "outcome": "accepted|unchanged|rejected", "reason": null}]}`.
+  A `reason` names the field and the rule, never the value sent.
+- `409 busy`: another push for the same new rows was in progress; send the call again.
+- Name and phone are held encrypted, only for winners, and wiped 30 days after the win reached the CRM.

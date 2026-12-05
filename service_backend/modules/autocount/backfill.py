@@ -2628,6 +2628,54 @@ def backfill_customer_display_term(
     )
 
 
+# ── SS-DEBTOR-AREA-REGION (partner of the CRM lane DEALER-COST-S1) ──────────
+
+# FROZEN like the DebtorType pair above.
+_AREA_CODE_HTTP_PATH = "/debtorbypage"
+_AREA_CODE_SOURCE_COLUMN = "AreaCode"
+
+
+def backfill_customer_area_region(
+    bind: Any,
+    *,
+    schema: Optional[str] = AUTOCOUNT_SCHEMA,
+    tenant_id: Optional[str] = None,
+) -> int:
+    """Give every EXISTING ``customer`` task an ``AreaCode -> region`` header
+    row (``string``, not required, source-owned, next ``sort_order``) when no
+    ``region`` row exists in ANY state. The DebtorType rules exactly
+    (``backfill_customer_debtor_type``): ENABLED on the vendor
+    ``autocount_read`` Debtor API, an ``autocount_http`` task still on the
+    preset's ``/debtorbypage`` path, or any task whose cached
+    ``result_columns`` list ``AreaCode``; DISABLED with one WARNING otherwise.
+    A task with NO mapping rows is left to its empty-gated default/preset
+    seed, which already carries the row. Existing rows are never edited, so a
+    row an admin changed by hand stays exactly as it is.
+
+    Version-gated (module Alembic 0054 once, ``update_tenant`` only from below
+    0.26.0 and only for THAT tenant) so an operator's deliberate delete is
+    never reseeded.
+    """
+    return _backfill_source_owned_header_row(
+        bind,
+        schema=schema,
+        tenant_id=tenant_id,
+        entity_type=ENTITY_CUSTOMER,
+        source_column=_AREA_CODE_SOURCE_COLUMN,
+        canonical_field="region",
+        known_good=lambda source_impl, source_config: (
+            source_impl == SOURCE_IMPL_AUTOCOUNT_READ
+            or (
+                source_impl == SOURCE_IMPL_AUTOCOUNT_HTTP
+                and source_config.get("path") == _AREA_CODE_HTTP_PATH
+            )
+        ),
+        task_label="Customer",
+        known_good_label="the AutoCount Debtor API or the `/debtorbypage` preset",
+        skip_unmapped=True,
+    )
+
+
 # ── AC-CONSIGN-PULL - consignment `TransferedQty` (CRM contract 2.9) ────────
 #
 # The #122 consignment preset texts, pinned VERBATIM (the frozen-text rule of
@@ -4070,7 +4118,7 @@ def backfill_product_reorder(
     untouched with one WARNING naming the config id. SQL tasks and other
     paths are skipped silently. Safe to run twice. Returns the number of
     tasks changed; 0 on a schema predating these tables. Does not commit.
-    Module Alembic 0054 runs it once; ``update_tenant`` from below 0.26.0."""
+    Module Alembic 0053 runs it once; ``update_tenant`` from below 0.25.0."""
     needed = {
         "ac_entity_config": _ITEM_TYPE_ENTITY_CONFIG_COLUMNS,
         "ac_company": _ITEM_TYPE_COMPANY_COLUMNS,

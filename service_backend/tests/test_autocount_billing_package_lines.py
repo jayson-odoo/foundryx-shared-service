@@ -329,7 +329,7 @@ def _run(db, **kwargs) -> int:
 
 def _preset_before_account_no(entity_type: str) -> str:
     """Today's preset minus SS-ACCOUNT-NO's one column: this pass's frozen
-    target predates that lane, whose own pass (0054) adds `AccNo` after it."""
+    target predates that lane, whose own pass (0055) adds `AccNo` after it."""
     return DOCUMENT_PRESETS[entity_type].line_query.replace(", d.AccNo AS AccNo", "", 1)
 
 

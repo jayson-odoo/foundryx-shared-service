@@ -48,7 +48,10 @@ function ownsChromePath(pathname: string | null): boolean {
       pathname?.startsWith('/portal/feedback') ||
       // The hosted Lead Capture wizard: its tenant comes from the session, not
       // the host, so it draws the tenant's own brand (AC-64-11).
-      pathname?.startsWith('/public/lead-capture/'),
+      pathname?.startsWith('/public/lead-capture/') ||
+      // The public bathroom planner (PLANNER-3D-PUBLIC-S1): its own header from
+      // the company in the path, never the host's.
+      pathname?.startsWith('/p/'),
   );
 }
 

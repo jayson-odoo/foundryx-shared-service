@@ -4,7 +4,7 @@ The CRM counts a billing line as sales by its posting account (500*, 510*), so
 each IV / CS / CN / DN line carries the LINE's own ``AccNo`` as ``account_no``
 (never the item's, the debtor's, or GL). Sent only to a CRM advertising
 contract >= 2.17 (its ingest is ``extra="forbid"``). Existing tasks keep a
-stored ``lineQuery``: the backfill (module Alembic 0054) rewrites it only when
+stored ``lineQuery``: the backfill (module Alembic 0055) rewrites it only when
 it is byte-identical to the frozen pre-lane preset text. All values are fake.
 """
 from __future__ import annotations
@@ -190,7 +190,7 @@ def test_the_sink_sends_the_account_on_the_advertised_contract(advertised, expec
         assert line["account_no"] == "500-0000"
 
 
-# ── backfill (module 0.26.0 / Alembic 0054) ──────────────────────────────────
+# ── backfill (module 0.27.0 / Alembic 0055) ──────────────────────────────────
 
 
 @pytest.fixture()
@@ -357,8 +357,8 @@ def test_the_pass_scopes_to_one_tenant(db):
     assert _run(db, tenant_id=DEFAULT_TENANT_ID) == 2
 
 
-@pytest.mark.parametrize("from_version,rewritten", [("0.24.0", True), ("0.25.0", True), ("0.26.0", False)])
-def test_update_tenant_runs_the_pass_below_0_26_only(db, from_version, rewritten):
+@pytest.mark.parametrize("from_version,rewritten", [("0.25.0", True), ("0.26.0", True), ("0.27.0", False)])
+def test_update_tenant_runs_the_pass_below_0_27_only(db, from_version, rewritten):
     from modules.autocount.bootstrap import update_tenant
 
     company = _company(db, f"FAKE_DB_ACC_UPD_{from_version.replace('.', '')}")
@@ -370,19 +370,19 @@ def test_update_tenant_runs_the_pass_below_0_26_only(db, from_version, rewritten
     assert ("d.AccNo AS AccNo" in after.source_config["lineQuery"]) is rewritten
 
 
-def test_the_manifest_is_at_least_0_26_0():
+def test_the_manifest_is_at_least_0_27_0():
     manifest = Path(__file__).resolve().parents[1] / "modules" / "autocount" / "manifest.json"
     version = json.loads(manifest.read_text())["version"]
-    assert tuple(int(p) for p in version.split(".")) >= (0, 26, 0)
+    assert tuple(int(p) for p in version.split(".")) >= (0, 27, 0)
 
 
-def test_module_migration_0054_runs_the_pass():
+def test_module_migration_0055_runs_the_pass():
     versions = Path(__file__).resolve().parents[1] / "modules" / "autocount" / "alembic" / "versions"
-    [path] = list(versions.glob("0054_*.py"))
+    [path] = list(versions.glob("0055_*.py"))
     text = path.read_text()
     revision = re.search(r'^revision: str = "([^"]+)"', text, re.M).group(1)
     assert len(revision) <= 32
-    assert re.search(r'^down_revision[^=]*= "0053_autocount_item_reorder"', text, re.M)
+    assert re.search(r'^down_revision[^=]*= "0054_autocount_area_region"', text, re.M)
     assert "backfill_billing_account_no" in text
 
 
