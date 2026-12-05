@@ -44,8 +44,6 @@ function block(service: ReturnType<typeof svc>) {
       company="acme"
       editKey={edit}
       picture="blob:hero"
-      lines={lines}
-      nameOf={(c) => names.get(c) ?? null}
       service={service}
     />
   );
@@ -56,16 +54,16 @@ async function type(text: string) {
 }
 
 describe('render after Save: frame 6a', () => {
-  it('shows the label, the input, one filled Render button, the saved picture and ticked names', () => {
+  it('shows the label, the input, one filled Render button and the saved picture, no product list of its own', () => {
     render(block(svc(async () => ({ ok: true, render: succeeded('') }))));
     const input = screen.getByLabelText('Change the look');
     expect(input).toHaveAttribute('placeholder', 'e.g. warmer lighting, grey stone walls');
     const button = screen.getByRole('button', { name: 'Render' });
     expect(button.className).toContain('bg-primary');
     expect(screen.getByRole('img', { name: 'Your design' })).toHaveAttribute('src', 'blob:hero');
-    const list = screen.getByRole('list');
-    expect(within(list).getAllByRole('listitem').map((li) => li.textContent)).toEqual(['Sample basin', 'Sample mirror']);
-    expect(list.querySelectorAll('svg.text-success')).toHaveLength(2);
+    // The products are ticked on the dialog's priced list, never a second list here.
+    expect(screen.queryByRole('list')).not.toBeInTheDocument();
+    expect(screen.queryByText('Sample basin')).not.toBeInTheDocument();
     expect(screen.queryByRole('heading')).not.toBeInTheDocument();
     expect(screen.queryByText(/Sample picture/)).not.toBeInTheDocument();
   });
@@ -87,7 +85,7 @@ describe('render after Save: phone layout', () => {
 });
 
 describe('render after Save: frame 6b', () => {
-  it('keeps the text, shows chips per phrase, Render again, Before and After and the ticked list', async () => {
+  it('keeps the text, shows chips per phrase, Render again, Before and After, no product list of its own', async () => {
     const service = svc(async (prompt) => ({ ok: true, render: succeeded(prompt) }));
     render(block(service));
     await type('warmer lighting, grey stone walls,');
@@ -103,10 +101,7 @@ describe('render after Save: frame 6b', () => {
     expect(screen.getByText('Before')).toBeInTheDocument();
     expect(screen.getByText('After')).toBeInTheDocument();
     expect(screen.queryByRole('img', { name: 'Your design' })).not.toBeInTheDocument();
-    // The same ticked list as 6a: the design's lines, even when the render names fewer products.
-    const list = screen.getByRole('list');
-    expect(within(list).getAllByRole('listitem').map((li) => li.textContent)).toEqual(['Sample basin', 'Sample mirror']);
-    expect(list.querySelectorAll('svg.text-success')).toHaveLength(2);
+    expect(screen.queryByRole('list')).not.toBeInTheDocument();
     expect(screen.queryByText(/Sample picture|unchanged/i)).not.toBeInTheDocument();
     expect(screen.queryByRole('heading')).not.toBeInTheDocument();
   });
@@ -181,6 +176,25 @@ describe('save dialog with the render block', () => {
     return dialog;
   }
 
+  it('with the render block the priced list rows carry green ticks (6a and 6b alike)', async () => {
+    const service = svc(async (prompt) => ({ ok: true, render: succeeded(prompt) }));
+    const dialog = await saveThrough(block(service));
+    const ticked = () => {
+      const priced = within(dialog).getByRole('region', { name: 'Priced list' });
+      return within(priced)
+        .getAllByRole('listitem')
+        .map((li) => [li.textContent?.includes('Sample') ? li.querySelector('svg.text-success') !== null : null]);
+    };
+    expect(ticked()).toEqual([[true], [true]]);
+    expect(within(dialog).getAllByRole('list')).toHaveLength(1);
+    await act(async () => {
+      fireEvent.click(within(dialog).getByRole('button', { name: 'Render' }));
+    });
+    expect(await within(dialog).findByRole('button', { name: 'Render again' })).toBeInTheDocument();
+    expect(ticked()).toEqual([[true], [true]]);
+    expect(within(dialog).getAllByRole('list')).toHaveLength(1);
+  });
+
   it('shows the render block in the success state, with the link and the priced list', async () => {
     const dialog = await saveThrough(block(svc(async () => ({ ok: true, render: succeeded('') }))));
     expect(within(dialog).getByLabelText('Your design link')).toHaveValue(saved.shareUrl);
@@ -188,9 +202,11 @@ describe('save dialog with the render block', () => {
     expect(within(dialog).getByRole('region', { name: 'Priced list' })).toBeInTheDocument();
   });
 
-  it('without a render block the success state is unchanged', async () => {
+  it('without a render block the success state is unchanged: the priced list has no ticks', async () => {
     const dialog = await saveThrough(null);
     expect(within(dialog).getByLabelText('Your design link')).toBeInTheDocument();
     expect(within(dialog).queryByLabelText('Change the look')).not.toBeInTheDocument();
+    const priced = within(dialog).getByRole('region', { name: 'Priced list' });
+    expect(priced.querySelectorAll('svg')).toHaveLength(0);
   });
 });
