@@ -130,7 +130,7 @@ def test_ac_63_23_there_is_a_single_module_migration_head():
         if d:
             downs.add(d.group(1))
     heads = revisions - downs
-    assert heads == {"0053_autocount_item_reorder"}, heads  # item reorder ships 0053 on top of 0052
+    assert heads == {"0054_autocount_area_region"}, heads  # area region ships 0054 on top of 0053
 
 
 # ------------------------------------------------------------------ rig

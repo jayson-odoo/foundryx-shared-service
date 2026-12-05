@@ -880,6 +880,8 @@ export const HTTP_PRESETS: Record<string, HttpPreset> = {
       { sourcePath: 'DebtorType', transform: 'string', canonicalField: 'market_segment_code' },
       // SS-PAYMENT-TERMS - mirrors `CUSTOMER_HTTP_PRESET`'s `DisplayTerm -> payment_terms_code` row.
       { sourcePath: 'DisplayTerm', transform: 'string', canonicalField: 'payment_terms_code' },
+      // SS-DEBTOR-AREA-REGION - mirrors `CUSTOMER_HTTP_PRESET`'s `AreaCode -> region` row.
+      { sourcePath: 'AreaCode', transform: 'string', canonicalField: 'region' },
       { sourcePath: 'IsActive', transform: 't_f_bool', canonicalField: 'is_active', required: true },
     ],
   },
