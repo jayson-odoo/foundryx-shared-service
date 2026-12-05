@@ -17,6 +17,7 @@ import { tenantFormHref, tenantFormPath, tenantsListPath } from './paths';
 import { BrandingTab, DetailsTab, ModulesTab } from './tenant-form-fields';
 import { PlannerCompaniesTab } from './planner-companies-tab';
 import { PLANNER_COMPANIES_PERMISSION } from './use-planner-companies-list-config';
+import { useTenantModuleActive } from './use-tenant-module-active';
 import {
   tenantProvisionSchema,
   tenantUpdateSchema,
@@ -56,7 +57,12 @@ export function useTenantForm(
   const actions = useTenantActions();
   const fx = useFx();
   const { can } = useCan();
-  const canManagePlanner = can(PLANNER_COMPANIES_PERMISSION);
+  // The tab only works for a tenant with planner3d ACTIVE (foolproof-UI).
+  const plannerActive = useTenantModuleActive(
+    tenantId,
+    'planner3d',
+    can(PLANNER_COMPANIES_PERMISSION),
+  );
   const byWhom = useSession().data?.user?.name ?? undefined;
   const creating = !tenantId;
 
@@ -189,7 +195,7 @@ export function useTenantForm(
         icon: Palette,
         render: () => <BrandingTab tenant={tenant} />,
       },
-      ...(tenant && !tenant.isPlatform && canManagePlanner
+      ...(tenant && !tenant.isPlatform && plannerActive
         ? [
             {
               id: 'planner-companies',
@@ -239,7 +245,7 @@ export function useTenantForm(
   }, [
     fx,
     byWhom,
-    canManagePlanner,
+    plannerActive,
     formDirty,
     isLoading,
     notFound,

@@ -15,6 +15,9 @@ import { Label } from '@/components/ui/label';
 import { Switch } from '@/components/ui/switch';
 import type { Planner3dCompany } from '@/types/planner3d-companies';
 
+/** Mirrors the backend CODE_RE (company_service.py): 1 to 32 letters, digits, - or _. */
+const CODE_RE = /^[A-Za-z0-9_-]{1,32}$/;
+
 export interface PlannerCompanyDialogValues {
   code: string;
   displayName: string | null;
@@ -39,16 +42,20 @@ export function PlannerCompanyDialog({ company, onClose, onSave }: PlannerCompan
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
-  const valid = code.trim().length > 0;
+  // A registered code is fixed, so only a new one is checked.
+  const valid = editing || CODE_RE.test(code.trim());
 
   const handleSave = async () => {
     if (!valid) return;
     setSaving(true);
     setError(null);
     try {
+      const name = displayName.trim();
       await onSave({
         code: code.trim(),
-        displayName: displayName.trim() ? displayName.trim() : null,
+        // Edit clears with "" (the backend reads null as "leave as is");
+        // create has nothing to keep, so an empty name stays null.
+        displayName: name || (editing ? '' : null),
         active,
       });
     } catch (e) {

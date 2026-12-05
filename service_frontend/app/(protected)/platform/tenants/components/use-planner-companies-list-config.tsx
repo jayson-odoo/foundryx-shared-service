@@ -41,8 +41,6 @@ const spec: ClientListSpec<Planner3dCompany> = {
   },
 };
 
-const stop = (e: React.MouseEvent) => e.stopPropagation();
-
 export interface PlannerCompaniesListOptions {
   list: () => Promise<Planner3dCompany[]>;
   refreshKey: number;
@@ -131,7 +129,7 @@ export function usePlannerCompaniesListConfig({
         meta: { reorderable: false },
         header: () => null,
         cell: ({ row, table }) => (
-          <div onClick={stop} className="flex justify-end">
+          <div className="flex justify-end">
             <ActionMenu
               actions={actions}
               rows={[row.original]}
