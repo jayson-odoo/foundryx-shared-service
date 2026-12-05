@@ -32,6 +32,7 @@ const BASE: Planner3dSettings = {
   publicRendersPerDesign: 3,
   publicDailyRenders: 20,
   stubRendersOnPublicPage: false,
+  workerConfigured: false,
 };
 
 beforeEach(() => {
@@ -154,6 +155,14 @@ describe('Planner3dSettingsForm', () => {
         stubRendersOnPublicPage: true,
       }),
     );
+  });
+
+  it('hides the sample renders switch when a worker is configured (it would do nothing)', async () => {
+    getSettings.mockResolvedValue({ ...BASE, workerConfigured: true });
+    render(<Planner3dSettingsForm />);
+    await screen.findByText('Spent this month');
+    expect(screen.queryByRole('switch', { name: 'Sample renders on the public page' })).not.toBeInTheDocument();
+    expect(screen.queryByText('Sample renders on the public page')).not.toBeInTheDocument();
   });
 
   it('lets a tenant with no Anthropic connection turn the public planner on', async () => {

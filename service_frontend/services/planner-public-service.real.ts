@@ -106,9 +106,10 @@ function saveFailure(error: unknown): PlannerSaveResult {
   return { ok: false, kind: 'error' };
 }
 
-function renderFailure(error: unknown): PlannerRenderResult {
+function renderFailure(error: unknown, poll = false): PlannerRenderResult {
   if (!(error instanceof ApiError)) return { ok: false, kind: 'error' };
-  if (error.status === 429) return { ok: false, kind: 'limit' };
+  // A 429 on the POST is the render limit; on the GET poll it only means "slow down".
+  if (error.status === 429) return poll ? { ok: false, kind: 'busy' } : { ok: false, kind: 'limit' };
   if (error.status === 409 && error.code === 'renders_unavailable') return { ok: false, kind: 'unavailable' };
   if (error.status === 404) return { ok: false, kind: 'gone' };
   return { ok: false, kind: 'error' };
@@ -206,7 +207,7 @@ export const realPlannerPublicService: PlannerPublicService = {
       );
       return { ok: true, render };
     } catch (error) {
-      return renderFailure(error);
+      return renderFailure(error, true);
     }
   },
 };

@@ -229,5 +229,8 @@ describe('planner captures and renders (slice 5)', () => {
     expect(await start()).toEqual({ ok: false, kind: 'error' });
     publicFetch.mockRejectedValueOnce(new Error('network'));
     expect(await realPlannerPublicService.render('acme', edit, 'job_1')).toEqual({ ok: false, kind: 'error' });
+    // A 429 on the poll is "slow down", never the render limit.
+    publicFetch.mockRejectedValueOnce(new ApiError('x', 429, 60, undefined, 'rate_limited'));
+    expect(await realPlannerPublicService.render('acme', edit, 'job_1')).toEqual({ ok: false, kind: 'busy' });
   });
 });

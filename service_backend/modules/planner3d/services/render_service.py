@@ -24,6 +24,7 @@ from .company_service import PublicPlanner
 from .errors import P3Error
 
 BODY_KEYS = {"view", "prompt"}
+FILE_ORDER = {"before": 0, "render": 1}
 MAX_PROMPT = job_service.MAX_PROMPT
 
 
@@ -79,11 +80,17 @@ def start(db: Session, planner: PublicPlanner, design_id: str, token: Optional[s
     captures = capture_service.for_view(db, planner.tenant_id, design.id, design.revision, clean["view"])
     if set(captures) != {"scene", "depth", "mask"}:
         raise P3Error(422, "view_not_saved", "This view was not saved with the design.")
+    try:
+        inputs = [
+            (f"{role}.png", f"{role}.png", capture_service.fetch(db, captures[role]), sniff.MIME_PNG)
+            for role in ("scene", "mask", "depth")
+        ]
+    except Exception:  # noqa: BLE001 - a blob gone after a concurrent Save again is "not saved", never a 500
+        raise P3Error(422, "view_not_saved", "This view was not saved with the design.")
+    # Count and insert under the design row's lock, so two renders at once cannot both pass
+    # the last place of the budget (SQLite ignores the lock; Postgres holds it to the commit).
+    design_service.lock_design(db, planner.tenant_id, design.id)
     _check_budgets(db, planner.tenant_id, design.id)
-    inputs = [
-        (f"{role}.png", f"{role}.png", capture_service.fetch(db, captures[role]), sniff.MIME_PNG)
-        for role in ("scene", "mask", "depth")
-    ]
     out = job_service._create_with_inputs(
         db,
         planner.tenant_id,
@@ -117,10 +124,14 @@ def read(db: Session, planner: PublicPlanner, design_id: str, token: Optional[st
 
 def present(db: Session, job: P3Job) -> Dict[str, Any]:
     """The render object of the public routes. No engine, no ids beyond the job id."""
-    files = [
-        {"role": f["role"], "url": f["url"], "expiresAt": f["expiresAt"]}
-        for f in gateway_service.result_files(db, job)
-    ]
+    # Always before, then render: the stored rows carry no order of their own.
+    files = sorted(
+        (
+            {"role": f["role"], "url": f["url"], "expiresAt": f["expiresAt"]}
+            for f in gateway_service.result_files(db, job)
+        ),
+        key=lambda f: FILE_ORDER.get(f["role"], len(FILE_ORDER)),
+    )
     return {
         "jobId": job.id,
         "status": job.status,

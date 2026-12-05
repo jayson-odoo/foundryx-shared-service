@@ -402,11 +402,21 @@ def _write(db: Session, planner: PublicPlanner, row: P3Design, clean: _Clean) ->
     )
 
 
+def _capture_parts(
+    db: Session, planner: PublicPlanner, body: Any, files: Optional[Dict[str, bytes]], lines: List[Dict[str, Any]]
+) -> List[Any]:
+    """The checked capture parts, or none when the tenant has no renders: then the file parts
+    and ``views`` are ignored and the design saves as a plain Save (contract 7.3)."""
+    if not settings_service.renders_enabled(db, planner.tenant_id):
+        return []
+    return capture_service.check(body, files or {}, lines)
+
+
 def create(db: Session, planner: PublicPlanner, body: Any, files: Optional[Dict[str, bytes]] = None) -> Saved:
     clean = _clean(body)
     # PLANNER-3D-PUB-S5: the capture PNGs are checked with the body, before any budget or the
     # catalogue, so a bad capture is refused the same way with or without the honeypot.
-    parts = capture_service.check(body, files or {}, clean.lines)
+    parts = _capture_parts(db, planner, body, files, clean.lines)
     # A bot meets every refusal a person would (budget, products) before the made-up answer,
     # so the answer never tells it apart from a real save.
     _check_daily_budget(db, planner.tenant_id)
@@ -465,7 +475,7 @@ def update(
         # No token can never match: answer before the body checks and the CRM catalogue call.
         raise P3Error(404, "not_found", NOT_FOUND_MESSAGE)
     clean = _clean(body)
-    parts = capture_service.check(body, files or {}, clean.lines)
+    parts = _capture_parts(db, planner, body, files, clean.lines)
     # The CRM catalogue call can take seconds: run it before the row is locked.
     _check_catalogue(db, planner, clean.lines)
     row = _find(db, planner, design_id, lock=True)
@@ -486,6 +496,12 @@ def update(
     capture_service.drop_blobs(db, planner.tenant_id, old_keys)
     events_service.enqueue(ids)
     return Saved(row.id, row.revision, token, share_url(planner.code, row.id, row.planner_code))
+
+
+def lock_design(db: Session, tenant_id: str, design_id: str) -> None:
+    """Take the design row's lock until the caller's commit (PLANNER-3D-PUB-S5: the render
+    budget count and the job insert run under it)."""
+    db.query(P3Design.id).filter(P3Design.tenant_id == tenant_id, P3Design.id == design_id).with_for_update().first()
 
 
 def find_for_editor(db: Session, planner: PublicPlanner, design_id: str, token: Optional[str]) -> P3Design:

@@ -412,6 +412,7 @@ function captureScene(
     background: scene.background,
     environment: scene.environment,
     toneMapping: renderer.toneMapping,
+    roomVisible: roomGroup.visible,
     visible: new Map<THREE.Object3D, boolean>(),
   };
   const hide = (node: THREE.Object3D) => {
@@ -522,7 +523,7 @@ function captureScene(
     scene.environment = saved.environment;
     renderer.toneMapping = saved.toneMapping;
     renderer.setRenderTarget(null);
-    roomGroup.visible = true;
+    roomGroup.visible = saved.roomVisible;
     for (const [node, visible] of Array.from(saved.visible.entries())) node.visible = visible;
     target.dispose();
     depthMaterial.dispose();

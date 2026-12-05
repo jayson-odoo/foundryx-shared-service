@@ -297,6 +297,8 @@ class SettingsOut(BaseModel):
     publicRendersPerDesign: int = 3
     publicDailyRenders: int = 20
     stubRendersOnPublicPage: bool = False
+    # Read only: with a pull worker the stub switch has no effect (the settings form hides it).
+    workerConfigured: bool = False
 
 
 class SettingsUpdate(BaseModel):

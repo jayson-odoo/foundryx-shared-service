@@ -23,12 +23,14 @@ export interface PlannerRenderOptions {
   maxMs?: number;
 }
 
-const POLL_MS = 2000;
+const POLL_MS = 3000;
+/** The longest wait between polls after a 429 on the poll. */
+const MAX_POLL_MS = 10_000;
 const MAX_MS = 180_000;
 
 /**
  * Render after Save (PLANNER-3D-PUB-S5): starts a render of the hero view of the design this
- * page just saved, polls it every ~2 s while queued or running (stopped on unmount, given up
+ * page just saved, polls it every ~3 s while queued or running (backing off up to 10 s after a 429 on the poll) (stopped on unmount, given up
  * after ~3 minutes) and ends in the picture or a plain message. Never throws.
  */
 export function usePlannerRender(
@@ -92,15 +94,24 @@ export function usePlannerRender(
       if (settle(first) || !first.ok) return;
       const jobId = first.render.jobId;
 
-      const poll = () => {
+      const poll = (wait: number) => {
         timer.current = setTimeout(async () => {
           timer.current = null;
           if (mine !== run.current) return;
           const next = await service.render(company, edit, jobId);
-          if (!settle(next)) poll();
-        }, pollMs);
+          if (!next.ok && next.kind === 'busy') {
+            if (mine !== run.current) return;
+            if (Date.now() - startedAt >= maxMs) {
+              fail(RENDER_MESSAGES.failed);
+              return;
+            }
+            poll(Math.min(wait * 2, Math.max(MAX_POLL_MS, pollMs)));
+            return;
+          }
+          if (!settle(next)) poll(pollMs);
+        }, wait);
       };
-      poll();
+      poll(pollMs);
     },
     [company, edit, service, stop, pollMs, maxMs],
   );

@@ -65,7 +65,7 @@ describe('render after Save: frame 6a', () => {
     expect(screen.getByRole('img', { name: 'Your design' })).toHaveAttribute('src', 'blob:hero');
     const list = screen.getByRole('list');
     expect(within(list).getAllByRole('listitem').map((li) => li.textContent)).toEqual(['Sample basin', 'Sample mirror']);
-    expect(list.querySelectorAll('svg')).toHaveLength(2);
+    expect(list.querySelectorAll('svg.text-success')).toHaveLength(2);
     expect(screen.queryByRole('heading')).not.toBeInTheDocument();
     expect(screen.queryByText(/Sample picture/)).not.toBeInTheDocument();
   });
@@ -88,8 +88,10 @@ describe('render after Save: frame 6b', () => {
     expect(screen.getByText('Before')).toBeInTheDocument();
     expect(screen.getByText('After')).toBeInTheDocument();
     expect(screen.queryByRole('img', { name: 'Your design' })).not.toBeInTheDocument();
+    // The same ticked list as 6a: the design's lines, even when the render names fewer products.
     const list = screen.getByRole('list');
-    expect(within(list).getAllByRole('listitem').map((li) => li.textContent)).toEqual(['Sample basin']);
+    expect(within(list).getAllByRole('listitem').map((li) => li.textContent)).toEqual(['Sample basin', 'Sample mirror']);
+    expect(list.querySelectorAll('svg.text-success')).toHaveLength(2);
     expect(screen.queryByText(/Sample picture|unchanged/i)).not.toBeInTheDocument();
     expect(screen.queryByRole('heading')).not.toBeInTheDocument();
   });

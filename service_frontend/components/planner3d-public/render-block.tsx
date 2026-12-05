@@ -24,7 +24,7 @@ export interface RenderBlockProps {
   editKey: PlannerEditKey | null;
   /** The saved hero capture (an object URL). */
   picture: string;
-  /** The design's room lines (names when the render lists no products). */
+  /** The design's room lines: the ticked product list. */
   lines: RoomLine[];
   nameOf: (code: string) => string | null;
   service?: PlannerPublicService;
@@ -36,10 +36,9 @@ function fileUrl(render: PlannerRender, role: 'before' | 'render'): string | nul
   return render.files.find((f) => f.role === role)?.url ?? null;
 }
 
-function productNames(render: PlannerRender | null, lines: RoomLine[], nameOf: (code: string) => string | null): string[] {
-  if (!render || render.products.length === 0) return lines.map((l) => l.name);
-  const byCode = new Map(lines.map((l) => [l.code, l.name]));
-  return render.products.map((p) => nameOf(p.productCode) ?? byCode.get(p.productCode) ?? p.productCode);
+/** The ticked list of 6a AND 6b (S5-AC-32): the design's products, one per line, in line order. */
+function productNames(lines: RoomLine[], nameOf: (code: string) => string | null): string[] {
+  return lines.map((l) => nameOf(l.code) ?? l.name);
 }
 
 export function RenderBlock({ company, editKey, picture, lines, nameOf, service = plannerPublicService }: RenderBlockProps) {
@@ -53,7 +52,7 @@ export function RenderBlock({ company, editKey, picture, lines, nameOf, service 
   const before = shown ? fileUrl(shown, 'before') : null;
   const after = shown ? fileUrl(shown, 'render') : null;
   const chips = shown ? splitPhrases(shown.prompt) : [];
-  const names = productNames(shown, lines, nameOf);
+  const names = productNames(lines, nameOf);
 
   return (
     <section aria-label="Render" className="flex flex-col gap-3">
@@ -112,7 +111,7 @@ export function RenderBlock({ company, editKey, picture, lines, nameOf, service 
       <ul className="flex flex-col">
         {names.map((name, index) => (
           <li key={`${index}-${name}`} className="flex h-9 items-center gap-2 px-2 text-sm">
-            <CircleCheck aria-hidden="true" className="size-4 shrink-0 text-green-600" />
+            <CircleCheck aria-hidden="true" className="size-4 shrink-0 text-success" />
             <ClampedText text={name} lines={1} className="min-w-0 flex-1" />
           </li>
         ))}

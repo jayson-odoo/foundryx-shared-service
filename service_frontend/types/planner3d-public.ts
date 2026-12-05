@@ -135,6 +135,8 @@ export interface PlannerRenderInput {
 export type PlannerRenderResult =
   | { ok: true; render: PlannerRender }
   | { ok: false; kind: 'limit' }
+  /** A 429 on reading a render back: slow the poll down; never the render limit. */
+  | { ok: false; kind: 'busy' }
   | { ok: false; kind: 'unavailable' }
   | { ok: false; kind: 'gone' }
   | { ok: false; kind: 'error' };

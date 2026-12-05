@@ -144,6 +144,7 @@ def present(db: Session, tenant_id: str) -> schemas.SettingsOut:
         publicRendersPerDesign=public_renders_per_design(db, tenant_id),
         publicDailyRenders=public_daily_renders(db, tenant_id),
         stubRendersOnPublicPage=stub_renders_on_public_page(db, tenant_id),
+        workerConfigured=worker_configured(),
     )
 
 

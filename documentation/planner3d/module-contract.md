@@ -850,6 +850,8 @@ under another company answers the same `404`.
   part that is not a PNG by its bytes, over 5 MB or over 1536 px) answers `422 invalid_design` with
   `details.fields` `["captures"]`. A multipart Save is capped at 46 MB while streaming (`413
   body_too_large`). Only the newest revision's captures are kept: Save again replaces them.
+  When `rendersEnabled` is false for the tenant, SS ignores the file parts and `views` without checking
+  them and stores the design as a plain Save.
 - v1.0 (approved flow v2): the page shows ONE consent tick, the contact consent, whose sentence is
   `/config` `consentText` ("I agree to <display name> contacting me about this design."; SS holds no
   privacy link, so none is named). `consent.marketing` is optional and defaults to `false`; the stored

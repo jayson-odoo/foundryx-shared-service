@@ -271,15 +271,17 @@ export function Planner3dSettingsForm() {
             </div>
           </FormRow>
         ))}
-        <FormRow label="Sample renders on the public page">
-          <Switch
-            id="p3-sample-renders"
-            aria-label="Sample renders on the public page"
-            checked={settings.stubRendersOnPublicPage}
-            disabled={saving}
-            onCheckedChange={(checked) => void onSampleRenders(checked === true)}
-          />
-        </FormRow>
+        {!settings.workerConfigured && (
+          <FormRow label="Sample renders on the public page">
+            <Switch
+              id="p3-sample-renders"
+              aria-label="Sample renders on the public page"
+              checked={settings.stubRendersOnPublicPage}
+              disabled={saving}
+              onCheckedChange={(checked) => void onSampleRenders(checked === true)}
+            />
+          </FormRow>
+        )}
         <FormRow label="Spent this month">{formatUsd(settings.spentThisMonthUsd)}</FormRow>
         <div className="py-3.5">
           <Button onClick={() => void onSave()} disabled={saving || !dirty || noConnection}>

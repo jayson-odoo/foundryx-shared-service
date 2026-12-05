@@ -131,6 +131,8 @@ export interface Planner3dSettings {
   publicDailyRenders: number;
   /** Test tenants: Render shows on the public page with sample pictures (no worker needed). */
   stubRendersOnPublicPage: boolean;
+  /** Read only: with a pull worker configured the sample renders switch has no effect. */
+  workerConfigured: boolean;
 }
 
 export interface Planner3dSettingsUpdate {

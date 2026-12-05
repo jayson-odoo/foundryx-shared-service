@@ -82,6 +82,9 @@ describe('captures at Save and the render block', () => {
     const svc = { ...mockPlannerPublicService, saveDesign: vi.fn().mockResolvedValue({ ok: true, saved }) };
     const dialog = await saveFlow(false, svc);
     expect(within(dialog).queryByLabelText('Change the look')).not.toBeInTheDocument();
+    // Renders off: no pictures are drawn and the Save is plain JSON.
+    expect(sceneMode.capture).not.toHaveBeenCalled();
+    expect(svc.saveDesign.mock.calls[0][3]).toBeNull();
   });
 
   it('a failed capture never stops the Save: it goes as plain JSON', async () => {

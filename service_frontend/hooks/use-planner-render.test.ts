@@ -27,7 +27,7 @@ describe('usePlannerRender', () => {
   beforeEach(() => vi.useFakeTimers());
   afterEach(() => vi.useRealTimers());
 
-  it('polls every 2 s while queued or running, then shows the render', async () => {
+  it('polls every 3 s while queued or running, then shows the render', async () => {
     const done = job('succeeded', { files: [{ role: 'render', url: 'https://x/r.png', expiresAt: 'x' }] });
     const svc = service({ ok: true, render: job('queued') }, [{ ok: true, render: job('running') }, { ok: true, render: done }]);
     const { result } = renderHook(() => usePlannerRender('acme', edit, svc));
@@ -37,18 +37,55 @@ describe('usePlannerRender', () => {
     expect(svc.startRender).toHaveBeenCalledWith('acme', edit, { view: 'hero', prompt: 'warmer lighting' });
     expect(result.current.state.kind).toBe('running');
     await act(async () => {
-      await vi.advanceTimersByTimeAsync(2000);
+      await vi.advanceTimersByTimeAsync(3000);
     });
     expect(svc.render).toHaveBeenCalledTimes(1);
     expect(result.current.state.kind).toBe('running');
     await act(async () => {
-      await vi.advanceTimersByTimeAsync(2000);
+      await vi.advanceTimersByTimeAsync(3000);
     });
     expect(result.current.state).toEqual({ kind: 'done', render: done });
     await act(async () => {
       await vi.advanceTimersByTimeAsync(10_000);
     });
     expect(svc.render).toHaveBeenCalledTimes(2);
+  });
+
+  it('a 429 on the poll backs off and keeps polling; it is not the limit message', async () => {
+    const done = job('succeeded');
+    const svc = service({ ok: true, render: job('queued') }, [
+      { ok: false, kind: 'busy' },
+      { ok: false, kind: 'busy' },
+      { ok: true, render: done },
+    ]);
+    const { result } = renderHook(() => usePlannerRender('acme', edit, svc));
+    await act(async () => {
+      await result.current.start('x');
+    });
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(3000);
+    });
+    expect(svc.render).toHaveBeenCalledTimes(1);
+    expect(result.current.state.kind).toBe('running');
+    // backed off: 6 s, not 3 s, to the next poll
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(3000);
+    });
+    expect(svc.render).toHaveBeenCalledTimes(1);
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(3000);
+    });
+    expect(svc.render).toHaveBeenCalledTimes(2);
+    expect(result.current.state.kind).toBe('running');
+    // then 10 s (capped), and the render arrives
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(9000);
+    });
+    expect(svc.render).toHaveBeenCalledTimes(2);
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(1000);
+    });
+    expect(result.current.state).toEqual({ kind: 'done', render: done });
   });
 
   it('a render that is already finished at submit needs no poll', async () => {

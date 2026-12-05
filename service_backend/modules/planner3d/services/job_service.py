@@ -607,13 +607,24 @@ def _success_problem(db: Session, job: P3Job) -> Optional[Tuple[str, str]]:
     return "bad_kind", "Unknown job kind."
 
 
+def _reencode_png(raw: bytes) -> bytes:
+    with Image.open(io.BytesIO(raw)) as img:
+        pixels = img.convert("RGB")
+    buf = io.BytesIO()
+    pixels.save(buf, "PNG")
+    return buf.getvalue()
+
+
 def _store_before(db: Session, job: P3Job) -> None:
     """The ``before`` result file (contract 3.4): SS's own copy of the scene capture the render
-    was guided by, stored as an output so it rides the same signed links as the render."""
+    was guided by, stored as an output so it rides the same signed links as the render. The
+    customer's PNG is re-encoded (pixels only), so its text chunks or trailing bytes never
+    reach a receiver."""
     scene = repo.find_file(db, job.tenant_id, job.id, "scene.png", DIRECTION_IN)
     if scene is None or repo.find_file(db, job.tenant_id, job.id, "before.png", DIRECTION_OUT) is not None:
         return
-    data, _ = _fetch(db, job.tenant_id, scene)
+    raw, _ = _fetch(db, job.tenant_id, scene)
+    data = _reencode_png(raw)
     key = _store(db, job.tenant_id, job.id, "before.png", data, sniff.MIME_PNG)
     repo.add(
         db,

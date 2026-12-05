@@ -21,7 +21,7 @@ from app.api_errors import ApiError
 from app.database import get_db
 from app.services.throttle import Throttled, ThrottleService, client_ip
 
-from ..services import catalogue_service, company_service, design_service, render_service
+from ..services import capture_service, catalogue_service, company_service, design_service, render_service
 from ..services.errors import P3Error
 
 router = APIRouter()
@@ -108,7 +108,7 @@ def _unreadable() -> ApiError:
     return ApiError(422, "invalid_design", "The design could not be read.", {"fields": ["body"]})
 
 
-async def _read_capped(request: Request, cap: int) -> bytes:
+async def _read_capped(request: Request, cap: int) -> bytearray:
     declared = request.headers.get("content-length")
     if declared and declared.isdigit() and int(declared) > cap:
         raise _too_large()
@@ -117,7 +117,8 @@ async def _read_capped(request: Request, cap: int) -> bytes:
         raw.extend(chunk)
         if len(raw) > cap:
             raise _too_large()
-    return bytes(raw)
+    # Handed on as is (no bytes() copy): a 46 MB multipart body is held once, not twice.
+    return raw
 
 
 async def _body(request: Request):
@@ -143,7 +144,9 @@ async def _body(request: Request):
         elif hasattr(value, "read"):
             if key in files:
                 raise ApiError(422, "invalid_design", "Some details are missing or not valid.", {"fields": ["captures"]})
-            files[key] = await value.read()
+            # One byte over the part cap is enough for the 5 MB check to refuse it; an
+            # oversized part is never read in full.
+            files[key] = await value.read(capture_service.PART_MAX_BYTES + 1)
         else:
             raise _unreadable()
     if payload is None:

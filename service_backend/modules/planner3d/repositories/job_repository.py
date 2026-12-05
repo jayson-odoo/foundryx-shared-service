@@ -288,6 +288,7 @@ def out_files(db: Session, tenant_id: str, job_id: str) -> List[P3JobFile]:
             P3JobFile.job_id == job_id,
             P3JobFile.direction == DIRECTION_OUT,
         )
+        .order_by(P3JobFile.name)
         .all()
     )
 

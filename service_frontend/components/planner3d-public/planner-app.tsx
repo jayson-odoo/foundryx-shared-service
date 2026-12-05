@@ -265,7 +265,8 @@ export function PlannerWorkspace({
     };
     // A picture never stops a Save: no WebGL, a drawing error or refused captures = plain JSON.
     let captures: PlannerViewCapture[] | null = null;
-    if (capture.current) {
+    // Pictures are drawn only when the company has renders; else the Save is plain JSON.
+    if (config.rendersEnabled && capture.current) {
       try {
         captures = await capture.current(design);
       } catch {
