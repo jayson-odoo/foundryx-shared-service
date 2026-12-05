@@ -131,7 +131,7 @@ def public_config(db: Session, planner: PublicPlanner) -> dict:
         "displayName": name,
         "logoUrl": branding.get("logoUrl"),
         "primaryColor": colour if isinstance(colour, str) else None,
-        "rendersEnabled": False,
+        "rendersEnabled": settings_service.renders_enabled(db, planner.tenant_id),
         # PLANNER-3D-PUB-S3: the one consent tick of the Save dialog, naming the company.
         "consentText": consent_sentence(name),
     }

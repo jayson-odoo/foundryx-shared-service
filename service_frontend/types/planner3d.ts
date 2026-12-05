@@ -125,6 +125,14 @@ export interface Planner3dSettings {
   connections: Planner3dConnectionOption[];
   /** The public bathroom planner page (PLANNER-3D-PUBLIC-S1); OFF until turned on. */
   publicPlannerEnabled: boolean;
+  /** Renders one saved design may start from the public page (PLANNER-3D-PUB-S5). */
+  publicRendersPerDesign: number;
+  /** Design renders the public page may start per UTC day, all designs together. */
+  publicDailyRenders: number;
+  /** Test tenants: Render shows on the public page with sample pictures (no worker needed). */
+  stubRendersOnPublicPage: boolean;
+  /** Read only: with a pull worker configured the sample renders switch has no effect. */
+  workerConfigured: boolean;
 }
 
 export interface Planner3dSettingsUpdate {
@@ -133,6 +141,10 @@ export interface Planner3dSettingsUpdate {
   jobCapUsd: number;
   monthlyCapUsd: number;
   publicPlannerEnabled: boolean;
+  /** PLANNER-3D-PUB-S5: absent = keep the saved value. */
+  publicRendersPerDesign?: number;
+  publicDailyRenders?: number;
+  stubRendersOnPublicPage?: boolean;
 }
 
 export const PLANNER3D_ENGINE_LABELS: Record<Planner3dEngine, string> = {

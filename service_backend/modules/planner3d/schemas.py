@@ -293,6 +293,12 @@ class SettingsOut(BaseModel):
     spentThisMonthUsd: float
     connections: List[ConnectionOption] = []
     publicPlannerEnabled: bool = False
+    # PLANNER-3D-PUB-S5 (contract 4, 6.3)
+    publicRendersPerDesign: int = 3
+    publicDailyRenders: int = 20
+    stubRendersOnPublicPage: bool = False
+    # Read only: with a pull worker the stub switch has no effect (the settings form hides it).
+    workerConfigured: bool = False
 
 
 class SettingsUpdate(BaseModel):
@@ -302,6 +308,10 @@ class SettingsUpdate(BaseModel):
     monthlyCapUsd: float
     # PLANNER-3D-PUBLIC-S1: absent = keep the stored value
     publicPlannerEnabled: Optional[bool] = None
+    # PLANNER-3D-PUB-S5: absent = keep the stored value
+    publicRendersPerDesign: Optional[int] = Field(default=None, ge=0, le=100)
+    publicDailyRenders: Optional[int] = Field(default=None, ge=0, le=10000)
+    stubRendersOnPublicPage: Optional[bool] = None
 
 
 class ScheduledTask(ApiModel):

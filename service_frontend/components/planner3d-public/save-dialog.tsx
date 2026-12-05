@@ -6,7 +6,7 @@
  * design link with a copy button, then the priced list. Every state ends in the link, a
  * refusal next to its field, or a plain reason with Try again; the design is never lost.
  */
-import { useEffect, useState } from 'react';
+import { useEffect, useState, type ReactNode } from 'react';
 import { Check, Copy, LoaderCircleIcon } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Checkbox } from '@/components/ui/checkbox';
@@ -26,6 +26,8 @@ export interface SaveDialogProps {
   /** A product's name by code while the catalogue still has it, else null. */
   nameOf: (code: string) => string | null;
   onSave: (person: PlannerPerson) => Promise<PlannerSaveResult>;
+  /** Shown in the success state between the link and the priced list (render after Save, S5). */
+  renderBlock?: ReactNode;
 }
 
 const FIELD_ERROR: Record<PersonField, string> = {
@@ -45,7 +47,7 @@ type Phase =
   | { kind: 'done'; shareUrl: string }
   | { kind: 'failed'; message: string; retry: boolean };
 
-export function SaveDialog({ open, onOpenChange, consentText, lines, nameOf, onSave }: SaveDialogProps) {
+export function SaveDialog({ open, onOpenChange, consentText, lines, nameOf, onSave, renderBlock = null }: SaveDialogProps) {
   // The person is never written to the browser, and is cleared once a Save succeeds: the next
   // visitor of a shared showroom tablet never sees, or saves under, the earlier details.
   const [person, setPerson] = useState<PlannerPerson>(EMPTY_PERSON);
@@ -137,7 +139,8 @@ export function SaveDialog({ open, onOpenChange, consentText, lines, nameOf, onS
                 </div>
                 {copyError && <p className="text-sm text-destructive">Copy did not work. Select the link and copy it.</p>}
               </div>
-              <PricedList lines={lines} />
+              {renderBlock}
+              <PricedList lines={lines} ticked={Boolean(renderBlock)} />
             </>
           ) : (
             <form

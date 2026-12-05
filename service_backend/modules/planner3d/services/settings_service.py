@@ -27,7 +27,9 @@ from ..models import (
     DEFAULT_JOB_CAP_USD,
     DEFAULT_MONTHLY_CAP_USD,
     ENGINE_CLAUDE,
+    ENGINE_STUB,
     KIND_MODEL,
+    KIND_RENDER,
     LEGACY_ENGINE_GPU,
     P3Job,
     P3Settings,
@@ -71,8 +73,14 @@ def effective(db: Session, tenant_id: str, lock: bool = False) -> Effective:
 
 def engine_for(kind: str) -> str:
     """The engine a NEW job of ``kind`` gets: Claude for a model job (the only model
-    engine); render / convert jobs run on the Mac pull worker and keep its label."""
-    return ENGINE_CLAUDE if kind == KIND_MODEL else LEGACY_ENGINE_GPU
+    engine); render / convert jobs run on the Mac pull worker and keep its label. A render
+    job with no worker configured runs on the in-process CPU stub (contract 6.3,
+    PLANNER-3D-PUB-S5): it would otherwise wait for a worker that does not exist."""
+    if kind == KIND_MODEL:
+        return ENGINE_CLAUDE
+    if kind == KIND_RENDER and not worker_configured():
+        return ENGINE_STUB
+    return LEGACY_ENGINE_GPU
 
 
 def month_start(now: Optional[datetime] = None) -> datetime:
@@ -133,6 +141,10 @@ def present(db: Session, tenant_id: str) -> schemas.SettingsOut:
         spentThisMonthUsd=round(monthly_spent(db, tenant_id), 2),
         connections=[schemas.ConnectionOption(id=c.id, name=c.name) for c in anthropic_connections(db, tenant_id)],
         publicPlannerEnabled=public_planner_enabled(db, tenant_id),
+        publicRendersPerDesign=public_renders_per_design(db, tenant_id),
+        publicDailyRenders=public_daily_renders(db, tenant_id),
+        stubRendersOnPublicPage=stub_renders_on_public_page(db, tenant_id),
+        workerConfigured=worker_configured(),
     )
 
 
@@ -149,6 +161,45 @@ def public_daily_saves(db: Session, tenant_id: str) -> int:
     row = _settings_row(db, tenant_id)
     value = row.public_daily_saves if row is not None else None
     return int(value) if isinstance(value, int) and value >= 0 else DEFAULT_PUBLIC_DAILY_SAVES
+
+
+def _int_setting(db: Session, tenant_id: str, attr: str, default: int) -> int:
+    row = _settings_row(db, tenant_id)
+    value = getattr(row, attr, None) if row is not None else None
+    return int(value) if isinstance(value, int) and value >= 0 else default
+
+
+def public_renders_per_design(db: Session, tenant_id: str) -> int:
+    """Renders one saved design may start from the public planner (PLANNER-3D-PUB-S5, contract 4)."""
+    from ..models import DEFAULT_PUBLIC_RENDERS_PER_DESIGN
+
+    return _int_setting(db, tenant_id, "public_renders_per_design", DEFAULT_PUBLIC_RENDERS_PER_DESIGN)
+
+
+def public_daily_renders(db: Session, tenant_id: str) -> int:
+    """Design renders the tenant's public planner may start per UTC day (contract 4)."""
+    from ..models import DEFAULT_PUBLIC_DAILY_RENDERS
+
+    return _int_setting(db, tenant_id, "public_daily_renders", DEFAULT_PUBLIC_DAILY_RENDERS)
+
+
+def stub_renders_on_public_page(db: Session, tenant_id: str) -> bool:
+    """Staff-only test-tenant switch: Render shows on the public page with the stub (contract 6.3)."""
+    row = _settings_row(db, tenant_id)
+    return bool(row is not None and row.stub_renders_on_public_page)
+
+
+def worker_configured() -> bool:
+    """A pull worker is configured when its token hash is set (contract 6.1); else the stub runs."""
+    from app.config import settings as app_settings
+
+    return bool((getattr(app_settings, "planner3d_worker_token_sha256", "") or "").strip())
+
+
+def renders_enabled(db: Session, tenant_id: str) -> bool:
+    """``/config`` ``rendersEnabled``: a customer never sees a stub render (crew ruling 20/11/2026),
+    so Render shows only with a worker, or on a test tenant with the staff switch on."""
+    return worker_configured() or stub_renders_on_public_page(db, tenant_id)
 
 
 def update(db: Session, tenant_id: str, user_id: Optional[str], body: schemas.SettingsUpdate) -> schemas.SettingsOut:
@@ -170,6 +221,12 @@ def update(db: Session, tenant_id: str, user_id: Optional[str], body: schemas.Se
         row.public_planner_enabled = bool(body.publicPlannerEnabled)
     elif row.public_planner_enabled is None:
         row.public_planner_enabled = False
+    if body.publicRendersPerDesign is not None:
+        row.public_renders_per_design = int(body.publicRendersPerDesign)
+    if body.publicDailyRenders is not None:
+        row.public_daily_renders = int(body.publicDailyRenders)
+    if body.stubRendersOnPublicPage is not None:
+        row.stub_renders_on_public_page = bool(body.stubRendersOnPublicPage)
     row.updated_by = user_id
     # a queued model job follows the saved engine (same transaction). With Claude the only
     # engine this also repairs any job still stamped with the dropped GPU engine.

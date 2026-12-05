@@ -30,6 +30,7 @@ from ..models import (
     KIND_CONVERT,
     KIND_MODEL,
     KIND_RENDER,
+    ENGINE_STUB,
     P3Job,
     P3JobFile,
     STATUS_CANCELLED,
@@ -245,6 +246,7 @@ def _create_with_inputs(
     params: dict,
     inputs: Sequence[Tuple[str, str, bytes, str]],
     source_job_id: Optional[str] = None,
+    design: Optional[Tuple[str, int, str]] = None,
 ) -> schemas.JobOut:
     job = P3Job(
         tenant_id=tenant_id,
@@ -255,6 +257,8 @@ def _create_with_inputs(
         created_by_user_id=user_id,
         source_job_id=source_job_id,
     )
+    if design is not None:  # PLANNER-3D-PUB-S5: (design id, revision, view)
+        job.design_id, job.design_revision, job.view = design
     saved: List[str] = []
     try:
         repo.add(db, job)
@@ -281,8 +285,19 @@ def _create_with_inputs(
         for key in saved:
             _drop_blob(db, tenant_id, key)
         raise
+    run_if_stub(db, job)
     db.refresh(job)
     return present_one(db, tenant_id, job)
+
+
+def run_if_stub(db: Session, job: P3Job) -> None:
+    """A render job on the stub engine (no worker configured, contract 6.3) runs in process
+    now, through the same claim / outputs / finish handler a worker drives."""
+    if job.kind == KIND_RENDER and job.engine == ENGINE_STUB:
+        from . import stub_render
+
+        stub_render.run(db, job)
+        db.expire_all()
 
 
 # ── staff: read ─────────────────────────────────────────────────────────────
@@ -592,6 +607,34 @@ def _success_problem(db: Session, job: P3Job) -> Optional[Tuple[str, str]]:
     return "bad_kind", "Unknown job kind."
 
 
+def _reencode_png(raw: bytes) -> bytes:
+    with Image.open(io.BytesIO(raw)) as img:
+        pixels = img.convert("RGB")
+    buf = io.BytesIO()
+    pixels.save(buf, "PNG")
+    return buf.getvalue()
+
+
+def _store_before(db: Session, job: P3Job) -> None:
+    """The ``before`` result file (contract 3.4): SS's own copy of the scene capture the render
+    was guided by, stored as an output so it rides the same signed links as the render. The
+    customer's PNG is re-encoded (pixels only), so its text chunks or trailing bytes never
+    reach a receiver."""
+    scene = repo.find_file(db, job.tenant_id, job.id, "scene.png", DIRECTION_IN)
+    if scene is None or repo.find_file(db, job.tenant_id, job.id, "before.png", DIRECTION_OUT) is not None:
+        return
+    raw, _ = _fetch(db, job.tenant_id, scene)
+    data = _reencode_png(raw)
+    key = _store(db, job.tenant_id, job.id, "before.png", data, sniff.MIME_PNG)
+    repo.add(
+        db,
+        P3JobFile(
+            tenant_id=job.tenant_id, job_id=job.id, direction=DIRECTION_OUT, role="before",
+            name="before.png", mime=sniff.MIME_PNG, size=len(data), sha256=_sha(data), storage_key=key,
+        ),
+    )
+
+
 def finish(
     db: Session,
     worker: str,
@@ -618,6 +661,8 @@ def finish(
             values.update(status=STATUS_FAILED, error_code=problem[0], error_message=problem[1])
         else:
             values.update(status=STATUS_SUCCEEDED, progress=100)
+            if job.kind == KIND_RENDER:
+                _store_before(db, job)
     # Fill the cost only when nothing set it yet: an engine that records the full
     # job spend itself (SS-run Claude jobs, lane SS-PLANNER3D-CLAUDE-WORKER) keeps it.
     if job.kind == KIND_MODEL and job.cost_usd is None:

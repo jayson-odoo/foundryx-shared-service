@@ -16,6 +16,7 @@ import { primaryBrandStyle } from '@/lib/board-brand';
 import { usePlannerPublic, type PlannerSharedOpen } from '@/hooks/use-planner-public';
 import { usePlannerSave } from '@/hooks/use-planner-save';
 import { designLines, roomLines } from '@/lib/planner3d/save';
+import type { SceneCapture } from '@/lib/planner3d/capture';
 import { plannerPublicService, type PlannerPublicService } from '@/services/planner-public-service';
 import { canUndo, record, startHistory, undo, type History } from '@/lib/planner3d/history';
 import {
@@ -33,7 +34,13 @@ import {
 } from '@/lib/planner3d/room';
 import { loadDesign, loadOwnDesignId, saveDesign } from '@/lib/planner3d/storage';
 import { suggestLayout } from '@/lib/planner3d/suggest';
-import type { PlannerPerson, PlannerProduct, PlannerPublicConfig } from '@/types/planner3d-public';
+import type {
+  PlannerPerson,
+  PlannerProduct,
+  PlannerPublicConfig,
+  PlannerSaveInput,
+  PlannerViewCapture,
+} from '@/types/planner3d-public';
 import { ProductRail } from './product-rail';
 import { RoomPlan } from './room-plan';
 import { RoomSizeStep } from './room-size-step';
@@ -41,6 +48,7 @@ import { RoomList } from './room-list';
 import { SwapDialog } from './swap-dialog';
 import { PlannerStatus } from './planner-status';
 import { SaveDialog } from './save-dialog';
+import { RenderBlock } from './render-block';
 
 const PlannerScene = dynamic(() => import('./planner-scene'), {
   ssr: false,
@@ -132,7 +140,20 @@ export function PlannerWorkspace({
   const [viewingShared, setViewingShared] = useState(
     () => Boolean(shared) && loadOwnDesignId(company) !== shared?.designId,
   );
-  const { save } = usePlannerSave(company, service);
+  const { save, editKey } = usePlannerSave(company, service);
+  // The scene's capture function (S5): the Save draws its pictures from the 3D view.
+  const capture = useRef<SceneCapture | null>(null);
+  const onCaptureReady = useCallback((fn: SceneCapture | null) => {
+    capture.current = fn;
+  }, []);
+  // The saved hero picture (object URL) shown in the render block after Save.
+  const [savedPicture, setSavedPicture] = useState<string | null>(null);
+  useEffect(
+    () => () => {
+      if (savedPicture) URL.revokeObjectURL(savedPicture);
+    },
+    [savedPicture],
+  );
   // The link's own ref wins; a shared design keeps the ref it was saved with (contract 5.5).
   const ref = [plannerRef, shared?.ref].find((r): r is string => typeof r === 'string' && REF.test(r)) ?? null;
   const [selectedId, setSelectedId] = useState<string | null>(null);
@@ -235,14 +256,33 @@ export function PlannerWorkspace({
   const lines = useMemo(() => roomLines(design, byCode), [design, byCode]);
 
   const onSave = async (person: PlannerPerson) => {
-    const result = await save({
+    const input: PlannerSaveInput = {
       ref,
       person,
       room: { shape: 'rectangle', ...design.room },
       lines: designLines(design),
       scene: design,
-    });
-    if (result.ok) setViewingShared(false);
+    };
+    // A picture never stops a Save: no WebGL, a drawing error or refused captures = plain JSON.
+    let captures: PlannerViewCapture[] | null = null;
+    // Pictures are drawn only when the company has renders; else the Save is plain JSON.
+    if (config.rendersEnabled && capture.current) {
+      try {
+        captures = await capture.current(design);
+      } catch {
+        captures = null;
+      }
+    }
+    let result = await save(input, captures);
+    if (captures && !result.ok && result.kind === 'fields' && result.fields.includes('captures')) {
+      captures = null;
+      result = await save(input, null);
+    }
+    if (result.ok) {
+      setViewingShared(false);
+      const hero = captures?.find((c) => c.name === 'hero');
+      setSavedPicture(hero ? URL.createObjectURL(hero.scene) : null);
+    }
     return result;
   };
 
@@ -343,6 +383,7 @@ export function PlannerWorkspace({
               selectedId={selectedId}
               onSelect={setSelectedId}
               onChange={commit}
+              onCaptureReady={onCaptureReady}
             />
             {selected && (
               <div className="absolute inset-x-2 bottom-2 flex flex-wrap items-center justify-center gap-2">
@@ -400,6 +441,16 @@ export function PlannerWorkspace({
         lines={lines}
         nameOf={(code) => byCode.get(code)?.name ?? null}
         onSave={onSave}
+        renderBlock={
+          config.rendersEnabled && savedPicture ? (
+            <RenderBlock
+              company={company}
+              editKey={editKey}
+              picture={savedPicture}
+              service={service}
+            />
+          ) : null
+        }
       />
       {selected && selectedProduct && (
         <SwapDialog

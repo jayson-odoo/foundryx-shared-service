@@ -54,6 +54,15 @@ describe('PlannerCompaniesTab', () => {
     expect(list).toHaveBeenCalledWith('t1');
   });
 
+  it('a row click opens the Edit dialog for that code (no Open/View column)', async () => {
+    render(<PlannerCompaniesTab tenantId="t1" />);
+    const cell = await screen.findByText('beta');
+    fireEvent.click(cell.closest('tr') as HTMLElement);
+    const dialog = await screen.findByRole('dialog');
+    expect(within(dialog).getByText('Company beta')).toBeInTheDocument();
+    expect(within(dialog).getByLabelText(/Code/)).toHaveValue('beta');
+  });
+
   it('creates a code and refreshes the list', async () => {
     const gamma = { id: 'c3', tenantId: 't1', code: 'gamma', displayName: 'Gamma', active: true };
     create.mockResolvedValue(gamma);
