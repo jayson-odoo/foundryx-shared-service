@@ -93,6 +93,10 @@ from .canonical.documents import (
     ENTITY_AR_OUTSTANDING,
     CanonicalArOutstanding,
     CanonicalArOutstandingDocument,
+    AR_KNOCKOFF_REF_CODES,
+    ENTITY_AR_KNOCKOFFS,
+    CanonicalArKnockoffLine,
+    CanonicalArKnockoffs,
     CanonicalBillingDocumentLine,
     billing_document_ref,
 )
@@ -825,6 +829,21 @@ def flat_source_ref(
         if len(parts) != 1:
             raise IdentityError("an AR outstanding record is keyed on the debtor alone")
         return f"{company}:{AR_OUTSTANDING_REF_MARKER}:{parts[0]}"
+    if entity_type == ENTITY_AR_KNOCKOFFS:
+        # SS-AR-KNOCKOFFS - the key column carries `{IV|DN}:{DocKey}` of the
+        # one billing document the AR row matches; the record IS that
+        # document's 2.6 ref (CRM contract 2.17 section 2).
+        if len(parts) != 1:
+            raise IdentityError("an AR knock-off record is keyed on its document alone")
+        code, _, key = parts[0].partition(":")
+        code = code.strip().upper()
+        key = key.strip()
+        if code not in AR_KNOCKOFF_REF_CODES or not key.isdigit():
+            raise IdentityError(
+                f"'{parts[0]}' is not an invoice or debit note key "
+                f"({' or '.join(AR_KNOCKOFF_REF_CODES)} followed by ':' and the DocKey)"
+            )
+        return f"{company}:{code}:{key}"
     return f"{company}:{KEY_PART_SEPARATOR.join(parts)}"
 
 
@@ -1340,6 +1359,21 @@ AR_OUTSTANDING_PROFILE = EntityProfile(
     ar_document_refs=True,
 )
 
+# SS-AR-KNOCKOFFS - one knocked-off invoice / debit note per record, its
+# paying documents as the lines (`{record ref}:{PAY|CN}:{DocKey}`, identity
+# only - never on the wire).
+AR_KNOCKOFFS_PROFILE = EntityProfile(
+    entity_type=ENTITY_AR_KNOCKOFFS,
+    record_model=CanonicalArKnockoffs,
+    identity=doc_key_identity,
+    display_path="DocNo",
+    line_model=CanonicalArKnockoffLine,
+    detail_key=SQL_DOC_LINES_KEY,
+    identity_path="DocRef",
+    line_ref_prefix=True,
+    line_ordered_field="amount",
+)
+
 ENTITY_PROFILES: Dict[str, EntityProfile] = {
     GRN_PROFILE.entity_type: GRN_PROFILE,
     SUPPLIER_PROFILE.entity_type: SUPPLIER_PROFILE,
@@ -1360,6 +1394,7 @@ ENTITY_PROFILES: Dict[str, EntityProfile] = {
     **LINKED_DOCUMENT_PROFILES,
     **BILLING_DOCUMENT_PROFILES,
     AR_OUTSTANDING_PROFILE.entity_type: AR_OUTSTANDING_PROFILE,
+    AR_KNOCKOFFS_PROFILE.entity_type: AR_KNOCKOFFS_PROFILE,
 }
 
 

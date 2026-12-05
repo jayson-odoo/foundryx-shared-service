@@ -54,7 +54,7 @@ from modules.autocount.sinks_sorento import (
 )
 from modules.autocount.sync import NO_DELETION_ENTITY_TYPES
 
-from tests.test_autocount_billing_feed import DB, _engine, _ok, _staged
+from tests.test_autocount_billing_feed import DB, _engine, _ok
 from tests.test_s13_stock_push_contract_gate import _stock_gate_rig  # noqa: F401
 
 KO = ENTITY_AR_KNOCKOFFS
@@ -256,7 +256,7 @@ def test_a_null_last_modified_reads_as_the_floor_date():
 
 def test_catalog():
     assert required_field_names(KO) == {"gross_total"}
-    assert line_required_field_names(KO) == {"kind", "doc_no", "date", "amount"}
+    assert line_required_field_names(KO) == {"kind", "doc_no", "doc_date", "amount"}
     assert "as_of" not in accepted_field_names(KO)
     assert "source_ref" not in accepted_field_names(KO)
 
@@ -368,6 +368,31 @@ def test_posts_to_its_own_door_with_no_book():
     assert set(body) == {"companyCode", "records"}
     assert set(body["records"][0]) == {"source_ref", "as_of", "gross_total", "knockoffs"}
     assert result.delivered is True
+
+
+def _staged(db, company_id, entity_type):
+    """A STAGED knock-off row (the billing feed helper's shape, this record)."""
+    from app.models.background_job import JOB_RUNNING, BackgroundJob
+    from modules.autocount.models import AcStagedRecord
+    from modules.autocount.sync import AUTOCOUNT_SYNC
+
+    job = BackgroundJob(
+        tenant_id=DEFAULT_TENANT_ID, type=AUTOCOUNT_SYNC, status=JOB_RUNNING,
+        payload_json={"companyId": company_id, "entityType": entity_type},
+    )
+    db.add(job)
+    db.commit()
+    record = _engine(entity_type).map_document(_ko_row()).record
+    row = AcStagedRecord(
+        tenant_id=DEFAULT_TENANT_ID, company_id=company_id, entity_type=entity_type,
+        job_id=job.id, source_ref=record.source_ref, doc_no=record.doc_no,
+        raw_json={"DocRef": "IV:88213"}, canonical_json=record.model_dump(mode="json"),
+        status=STAGED,
+    )
+    db.add(row)
+    db.commit()
+    db.refresh(row)
+    return row, job
 
 
 @pytest.mark.parametrize("version,entities", [

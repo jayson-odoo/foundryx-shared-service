@@ -47,7 +47,7 @@ from ..canonical.documents import (
     ORDER_DOCUMENT_ENTITY_TYPES,
     is_document_entity,
     BILLING_DOCUMENT_ENTITY_TYPES,
-    ENTITY_AR_OUTSTANDING,
+    AR_SNAPSHOT_ENTITY_TYPES,
 )
 from ..canonical.grn import ENTITY_GOODS_RECEIVED_NOTE
 from ..alerts import resolve_alert_settings, validate_alert_settings
@@ -196,9 +196,9 @@ ETL_ENTITY_TYPES = (
     # Return: DB-source documents exactly like SO/PO/SPO (contract 2.8).
 ) + LINKED_DOCUMENT_ENTITY_TYPES + BILLING_DOCUMENT_ENTITY_TYPES + (
     # Plan 32 - billing documents (contract 2.6) + the AR snapshot (2.10),
-    # DB-source documents.
-    ENTITY_AR_OUTSTANDING,
-)
+    # DB-source documents. SS-AR-KNOCKOFFS - the knock-off record (2.17)
+    # rides with the AR snapshot.
+) + AR_SNAPSHOT_ENTITY_TYPES
 
 # sprint-5/10 (AC-10-11/15) - entities a task may be switched to ``pull``
 # for. ``stock_balance`` joins this set in S5b (a pull-only entity, gated by
@@ -556,7 +556,7 @@ def default_source_config(entity_type: str, *, today: Optional[date] = None) -> 
         "filterFormula": None,
         "incrementalMinutes": (
             DEFAULT_DOCUMENT_INCREMENTAL_MINUTES
-            if document and entity_type != ENTITY_AR_OUTSTANDING
+            if document and entity_type not in AR_SNAPSHOT_ENTITY_TYPES
             else DEFAULT_INCREMENTAL_MINUTES
         ),
         "reconcileMode": RECONCILE_MODE_DAILY_AT,
@@ -666,7 +666,7 @@ def seconds_cadence_allowed(entity_type: str, *, has_watermark: bool) -> bool:
     return (
         has_watermark
         and is_document_entity(entity_type)
-        and entity_type != ENTITY_AR_OUTSTANDING
+        and entity_type not in AR_SNAPSHOT_ENTITY_TYPES
         and bool((settings.autocount_docs_queue or "").strip())
     )
 
