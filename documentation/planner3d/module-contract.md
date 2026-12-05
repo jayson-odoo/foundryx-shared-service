@@ -1,13 +1,18 @@
 # 3D module contract (PLANNER-3D-S0)
 
-Status: contract v0.7, written 20/11/2026, updated 27/11/2026, against `main` at `9fe0099c`. No module
+Status: contract v1.2, written 20/11/2026, updated 5/12/2026, against `main` at `9fe0099c`. No module
 code exists yet. v0.2 applied the review of v0.1; v0.3 takes in the C1 lane's draft shape (section 7.2);
 v0.4 takes in the owner's ruling on the CRM key (one key for the whole Sorento CRM product) and C1's
 `company` parameter, so the planner path now names a CRM company (section 7.1); v0.5 closes open point
 11 (the company code stays in the URL and QR only); v0.6 applies the crew ruling of 26/11/2026 (the
 GPU worker pulls its jobs, a model job yields candidates, convert exports); v0.8 (owner 2/12/2026) drops
 the GPU / TripoSR model engine: model jobs run only on the Claude engine inside SS, the pull worker keeps
-render and convert jobs. Section 13 lists what changed for lanes that read an earlier version.
+render and convert jobs; v0.9 (lane PLANNER-3D-PUBLIC-S1) offers only products with an approved model on
+the public page and rebuilds every catalogue row from a field whitelist (7.2); v1.0 (lane PLANNER-3D-PUB-S3)
+ships the public Save, save again and share read (7.3) and the `design.saved` push (5.5); v1.1 (lane
+PLANNER-3D-PUB-S4) rebuilds the stored scene from a whitelist, cleans the name, fixes `plannerCode` at the
+first Save and writes down what C4 reads from `design.saved` (5.5); v1.2 (lane PLANNER-3D-PUB-S5) ships the
+captures at Save, the CPU stub for renders, the public render routes and `render.ready` (3.4, 5.6, 6.3, 7.3). Section 13 lists what changed for lanes that read an earlier version.
 S1 builds the module to this document; S2, S3, S4 and the CRM slices C1, C3, C4, C5 build against it.
 A change to any wire shape here is a change to this file in the same commit (the same rule the
 omnichannel guide carries, `documentation/engineering/omnichannel-service.md`).
@@ -370,7 +375,8 @@ limit and no way to pick up a job again after a deploy. So the waiting line live
 
 ### 5.1 Receiver
 
-A tenant registers up to 5 receivers (URL plus the events it wants). Each receiver has its own signing
+A tenant registers up to 5 receivers (URL plus the events it wants: `model.candidates_ready`,
+`model.ready`, `design.saved`). Each receiver has its own signing
 secret, shown once. The URL must be public `https`; it is re-checked before every attempt and the
 connection opens only to an address that passed the check (`app/services/url_guard.py`,
 `app/services/webhook_post.py`, the same functions the lead-capture and omnichannel pushes use).
@@ -474,14 +480,37 @@ renames a contact.
   the CRM company code from the page's path (section 7.1), spelt as registered in SS (`CO1` here is a
   made-up code); the CRM files the lead under that company and matches the code trimmed and in any
   letter case, as C1 does.
-- `plannerCode` is the `ref` the page was opened with, or `null`. The CRM decides the lead owner from it.
+- `plannerCode` is the `ref` the page was opened with at the FIRST Save, or `null`. The CRM decides the
+  lead owner from it. v1.1: a later Save of the same design never changes it (a `ref` in a `PUT` body is
+  ignored), so a design can never move to another salesperson by being saved again.
 - `shareUrl` keeps the `ref`, so a design passed on to someone else still opens under the same
   salesperson. The planner code is not a secret (it is printed in the QR).
-- `person` is exactly what the customer typed. `mobile` is normalised to E.164 when it parses, else sent as typed.
+- `person` is what the customer typed; v1.1: control characters, invisible format characters (bidi
+  marks, isolates, zero-width, BOM), line / paragraph separators, lone surrogates, private-use and
+  unassigned code points (Unicode categories Cc, Cf, Zl, Zp, Cs, Co, Cn)
+  are removed from `name`, and a name left empty by that is refused (`422`, field `name`). An `email`
+  holding any of them is refused (`422`, field `email`). The same characters are removed from each
+  line's `zone`. `mobile` is normalised to E.164 when it was typed with a
+  country code (`+`); without one it is sent as typed (SS assumes no default country; the CRM knows its
+  market). `email` is `null` when left empty.
 - `lines` hold catalogue codes and quantities only. There is no price, no name and no free-text line:
   the CRM prices the lead from its own catalogue.
 - `consent.text` is the sentence the customer saw, so the CRM stores what was agreed to. It names the
   company that will contact the customer (section 7.1).
+
+What C4 (the salesperson page in the CRM: QR to the saved design, priced quotation) reads, pinned by
+`service_backend/tests/test_planner3d_designs_s4.py` (`test_c4_*`):
+
+| Field | C4 uses it for |
+|---|---|
+| `designId`, `revision` | the lead that the design belongs to and its latest version (5.4) |
+| `company` | the CRM company the quotation is made under |
+| `plannerCode` | the salesperson who owns the lead; fixed at the first Save |
+| `shareUrl` | the QR and the link to the customer's saved design; absolute, under `/p/<company>/planner`, with `design=<designId>` and, when the design has one, `ref=<plannerCode>`; the same on every revision |
+| `lines[]` | the quotation lines: `productCode` (a catalogue code the company's page offered at Save) and `quantity` (1 to 99), plus `zone` (may be `null`). No price, no name: C4 prices each line from the CRM catalogue (the retail quotation) |
+
+SS adds no field for C4 and keeps no price. A product that left the catalogue after the Save still
+arrives as a line; the CRM decides how to quote it.
 
 ### 5.6 `render.ready`
 
@@ -646,8 +675,9 @@ tenant with no worker, not a fallback for a slow or absent worker. Everything el
 - A request field `stubOutcome` (`"failed"` or `"timeout"`) is accepted on the gateway only, and only
   when the engine is the stub, so C3, C5 and S4 can test their failure handling. With a real worker the
   field is ignored. The public planner routes never accept it.
-- Stub output is labelled wherever a person sees it: the SS Jobs screen shows the engine, and the
-  planner page shows "Sample picture" on a stub render.
+- Stub output is labelled where staff see it: the SS Jobs screen shows the engine. v1.2: the planner
+  page shows no "Sample picture" label (crew answer s1 on #395: flow v2 frames 6a / 6b have none); a
+  customer never sees a stub render anyway (next point).
 - **A customer never sees a stub render (crew ruling, 20/11/2026).** While no GPU worker is
   configured, `GET /config` answers `rendersEnabled: false` and the public planner hides Render; Save,
   the share link and the lead work as normal. A tenant marked as a test tenant (a staff-only setting,
@@ -732,8 +762,10 @@ SS       -> GET <crm base url>/api/v1/external/planner/categories?company=<code>
   match, at most 200 per call), `limit` (1 to 200, default 100) and `offset`. SS uses `codes` at Save to
   check that every line is a product of that company's catalogue, and the share link uses it to load a
   saved design's products. A code missing from C1's answer is not in that company's catalogue.
-- C1's shape (the C1 lane owns it: its v0.2 notes plus the company change of 21/11/2026). SS passes the
-  body through unchanged, so the planner page reads C1's snake_case names on these two routes only:
+- C1's shape (the C1 lane owns it: its v0.2 notes plus the company change of 21/11/2026). Since v0.9 SS
+  rebuilds every row from the field whitelist below (C1's snake_case names, nothing else), so a field C1
+  adds later never reaches the public page; the planner page reads these snake_case names on these two
+  routes only:
   - products: `{"data": [...], "total", "limit", "offset"}`, each product `code`, `name`,
     `category_code`, `category_name`, `length_mm`, `width_mm`, `height_mm`, `thumbnail_url`, `model_url`,
     `list_price` (decimal string), `currency`. The sizes, both links and the price can be `null`;
@@ -751,8 +783,18 @@ SS       -> GET <crm base url>/api/v1/external/planner/categories?company=<code>
   is not an admin.
 - The page downloads thumbnails and GLB files straight from the URLs C1 returns. C1's file host must
   allow cross-origin reads (CORS) from the planner host, or three.js cannot load the models.
-- A `list_price` of `null` or 0 shows as no price. A product with no `model_url` is shown as a plain box
-  of its three sizes; a product with a size missing cannot be placed and is not offered.
+- A `list_price` of `null` or 0 shows as no price (SS sends `list_price` and `currency` as `null`).
+- Placeable only (v0.9, owner rule for the public planner: no grey boxes): SS returns only products with
+  a `model_url` (absolute `https`) and all three sizes. Until C1 offers a "has model" filter, SS reads
+  up to 3 pages of 200 from C1 and keeps the placeable rows, so a catalogue with more than 600 products
+  shows the placeable ones among the first 600 (suggested C1 follow-up: `has_model=true`). Slice 1's page
+  sends no `query`, `category` or `codes` and filters in the browser. The answer is
+  `{"data", "total", "limit", "offset"}` with `total` = the placeable rows returned. Also kept:
+  `front_side` (`length` or `width`), `mounting_height_mm` and `facing_deg` (0, 90, 180 or 270) when C1
+  sends them, else `null`. A model C5 approves shows on the next page load, with no deploy.
+- The connection Test (v0.9) reads the catalogue the way the page does, for the company code typed on
+  the connection, and reports "N products have an approved 3D model". Naming every active registered
+  company C1 refuses (above) is still to come: the integrations Test has no tenant to list the companies of.
 - A product can leave the catalogue after a design was saved. When a Save holds a code C1 no longer
   returns, the Save answers `422` with `details.unavailableCodes`, and the page marks those products as
   no longer available so the customer can remove them and save (the wording is S2's, see section 12).
@@ -800,15 +842,54 @@ under another company answers the same `404`.
 ```
 
 - File parts are named `capture:<view>:scene`, `capture:<view>:depth`, `capture:<view>:mask`, PNG only,
-  at most 5 MB each, at most three views (`hero`, `top`, `current`). `hero` is required.
-- `scene` is the planner's own scene document (positions, rotations, finishes); S2 owns its shape and SS
-  stores it as is, capped at 512 KB. It holds no price and no product name.
+  at most 5 MB each, at most three views (`hero`, `top`, `current`). v1.2: a Save may still be a plain
+  JSON body (no file parts, no `views`; that revision then cannot be rendered). A Save with captures must
+  hold `hero`; every view named in `views` has all three parts and every view sent as files is named in
+  `views`. `views[].maskColours` maps a `lineId` of the lines to a `#rrggbb` colour with red above 0 (the
+  `product_diff` rule `red > 0`), no colour twice. Any capture refusal (the 3.4 checks, a bad part name, a
+  part that is not a PNG by its bytes, over 5 MB or over 1536 px) answers `422 invalid_design` with
+  `details.fields` `["captures"]`. A multipart Save is capped at 46 MB while streaming (`413
+  body_too_large`). Only the newest revision's captures are kept: Save again replaces them.
+  When `rendersEnabled` is false for the tenant, SS ignores the file parts and `views` without checking
+  them and stores the design as a plain Save.
+- v1.0 (approved flow v2): the page shows ONE consent tick, the contact consent, whose sentence is
+  `/config` `consentText` ("I agree to <display name> contacting me about this design."; SS holds no
+  privacy link, so none is named). `consent.marketing` is optional and defaults to `false`; the stored
+  `consent.text` is that sentence. Refusals: `422 invalid_design` with `details.fields` (any of `name`,
+  `mobile`, `email`, `consent`, `room`, `lines`, `scene`, `body`), `422 unavailable_products` with
+  `details.unavailableCodes`. A line is `{lineId, productCode, quantity 1..99, zone}`, 1 to 200 lines.
+  A wrong or missing `editToken` on `PUT` answers the same `404 not_found` as an unknown design.
+- `GET /designs/{id}` answers `{designId, revision, ref, room, lines, scene, savedAt}`.
+- `scene` is the planner's own scene document; S2 owns its shape (`service_frontend/lib/planner3d/room.ts`
+  `Design`), capped at 512 KB. It holds no price and no product name. v1.1: SS rebuilds it from a field
+  whitelist before storing it, the same way the page reads it back (`lib/planner3d/storage.ts`
+  `readDesign`): `room` is the checked body room (`widthMm`, `lengthMm`, `heightMm`); `openings[]` keeps
+  `kind` (door, window), `wall` (north, west, east, south), `centreMm`, `widthMm` (> 0), at most one door
+  and one window; `items[]` keeps `id` (1 to 64 characters), `code` and `categoryCode` (1 to 100
+  characters each), `alongMm`, `depthMm`, `heightMm` (> 0), `mountMm` (>= 0), `x`, `z`, `rotation` (0, 90,
+  180, 270) and `wall` (a wall or `null`). Numbers must be finite and at most 1,000,000 either way. Any
+  other key is dropped; an entry with a wrong type, an out-of-range number or a repeated item id is
+  dropped; an item code that is not among the lines still refuses the Save (`422`, field `scene`).
+  `GET /designs/{id}` returns the scene rebuilt the same way, also for designs stored before v1.1.
+- v1.1: a `PUT` with no `editToken` (missing or blank) answers the `404` before the body is checked or
+  the catalogue is asked.
 - `POST /designs/{id}/renders` body: `{"view": "hero", "prompt": "..."}`. A public caller can send only
   these two fields; `engine` and `stubOutcome` are not accepted here, and the paid engine is never used
   for a public render.
+- v1.2 render routes: both answer the render object `{jobId, status, view, revision, prompt, files,
+  products, error}` (`POST` with `202`). `files` is `[{role: "before", url, expiresAt}, {role: "render",
+  url, expiresAt}]` (signed links, 3.1) and `products` is `[{productCode, unchanged: true}]` for the lines
+  in that view, both only once the job `succeeded`; `error` is `{code, message}` on a failed or cancelled
+  job. Refusals, in this order: the uniform `404` for the company, `429 rate_limited` (5 render requests
+  per IP per hour, every request counted), the uniform `404` for a missing or wrong edit token, an unknown
+  design or a job of another design, `409 renders_unavailable` (`rendersEnabled` is false for the tenant), `422 invalid_render`
+  (`details.fields`: `body` for any key other than `view` / `prompt`, `view`, `prompt`), `422
+  view_not_saved` (the current revision holds no captures for that view), `429 rate_limited`
+  (`publicRendersPerDesign`, then `publicDailyRenders`). A render draws the design's current revision.
 - `designId` is the only thing the share link needs, so it carries at least 128 bits of randomness.
 - `editToken` is a random secret (at least 128 bits) returned once at the first Save and kept by the
-  page in the browser. It is sent as the header `X-Planner3d-Edit-Token`, stored only as a hash, and
+  page in memory. The page sends it only when the same person saves again on the same page; another
+  person, or a Save after a reload, makes a new design (a showroom tablet is shared). It is sent as the header `X-Planner3d-Edit-Token`, stored only as a hash, and
   stays valid as long as the design exists.
   The share link carries no token: it opens the design read-only, and saving from it makes a new design.
 - Save requires the contact consent to be ticked; without it the answer is `422`.
@@ -1031,4 +1112,8 @@ For lanes that started from an earlier version (C1, C3, C6 were sent v0.1):
 | C3, S4 | v0.6, 3.4: the worker composites and returns `render.png` and `diff.json`; SS re-runs `product_diff` on the stored PNG and fails `product_changed` on any non-zero product diff. The wire (`render.ready`) is unchanged. |
 | C5 | v0.6, 3.3 and 5.7: a model job yields 2 or 3 `candidate-N.glb` (role `candidate`) and sends the NEW event `model.candidates_ready`; a person approves one; approval queues a `convert` job (new `kind: "convert"`, `sourceJobId`, `approvedCandidate`). `model.ready` now fires for the convert result only, with `model.glb` (role `model`) plus `model.gltf`, `model.obj`, `model.mtl`, `model.fbx`, `model.stl` (role `export`). A receiver that stored the single GLB from `model.ready` keeps working; it now gets `jobId` of the convert job and the extra `sourceJobId`, `approvedCandidate` fields. |
 | C5, S1 | v0.7 (lane PLANNER-3D-S1, crew answers 27/11/2026): S1 ships the gateway subset the CRM uses: `POST /uploads`, `POST /models`, `GET /jobs/{id}`, the `files` signed links, tenant keys, webhook receivers and the `model.candidates_ready` / `model.ready` push. 3.3 `uploadIds` is 1 to 3 (was 1 to 6). The job object also carries `sourceJobId` and `approvedCandidate` (null on a model job). On a model job `result.files` lists only the candidate GLBs (the worker's `candidate-N.json` reports stay internal). With no worker configured jobs wait `queued`; the CPU stub (6.3), `POST /renders`, `GET /jobs`, cancel on the gateway, `/usage`, the monthly GPU cap and the paid engine are later slices. Limits shipped: 600 requests per 5 minutes per key, 20 failed keys per IP per 15 minutes, 20 waiting jobs per tenant (`429 queue_full`, a soft cap), uploads 20 MB with a `Content-Length` (`411 length_required` without one), PNG / JPEG / WebP by their bytes, at most 8192 px a side and 50 MP (`422 image_too_large`); an upload expires for new jobs after 24 hours even when a job used it. A cancelled job carries `error: {"code": "cancelled"}`. |
+| C1, S2 | v0.9 (lane PLANNER-3D-PUBLIC-S1, 4/12/2026): `/catalogue/products` returns placeable products only (approved `model_url` over `https` plus all three sizes), each rebuilt from the 7.2 whitelist; `null` or 0 prices go out as `null`; SS walks at most 3 C1 pages of 200 (C1 follow-up: a `has_model` filter). `/config` answers `{displayName, logoUrl, primaryColor, rendersEnabled}`. The public page is behind the tenant switch `publicPlannerEnabled` (3D Planner > Settings, OFF by default), part of the same uniform `404`. The operator routes are `GET/POST /planner3d/platform/tenants/{tenantId}/companies` and `PATCH .../companies/{id}` (display name, active). Development only: with no catalogue connection the routes answer a neutral sample catalogue. |
 | S1, S3, C5 | v0.8 (owner 2/12/2026, lane SS-PLANNER3D-REMOVE-GPU-ENGINE): the GPU / TripoSR model engine is dropped. Model jobs run only on the Claude engine inside SS; 3D Planner > Settings > Model engine offers Claude only (`gpu` answers `422`). The pull worker keeps `render` and `convert` jobs (`claim` ignores `"model"` and `engine`; other worker calls answer `404` for a model job). Gateway `usage.gpuSeconds` and the planned `monthlyGpuSeconds` cap are removed. Migration 0006 moves every GPU settings row and every queued GPU model job to Claude (they then follow the Claude spend caps); finished and running rows keep their `engine` label. |
+| S2, S4, C3 | v1.0 (lane PLANNER-3D-PUB-S3, 4/12/2026): public `POST/PUT/GET /designs` and the `design.saved` push are live. Save is JSON only until the render slice adds the captures; one consent tick on screen (`/config` `consentText`), `consent.marketing` optional and `false` by default; refusal codes `invalid_design` (`details.fields`) and `unavailable_products` (`details.unavailableCodes`); `mobile` is E.164 only when typed with `+`, else as typed; `email` may be `null`. Receivers can subscribe to `design.saved`. `p3_settings.public_daily_saves` (default 200) carries `publicDailySaves`; Save is also limited to 10 per IP per hour. |
+| S5, C3, C4 | v1.2 (lane PLANNER-3D-PUB-S5, 5/12/2026): Save takes the captures (7.3) and keeps the newest revision's; with no worker configured a render job runs on the in-process CPU stub (`engine: "stub"`, 6.3); public `POST /designs/{id}/renders` and `GET .../renders/{jobId}` are live with the render object and refusal order of 7.3; `/config` `rendersEnabled` is true when a worker is configured or the staff-only `stubRendersOnPublicPage` is on; 3D Planner > Settings carries `publicRendersPerDesign` (0 to 100), `publicDailyRenders` (0 to 10000) and `stubRendersOnPublicPage`; `render.ready` (5.6) is sent and receivers can subscribe to it (`designId`, `revision`, `plannerCode` are null for a staff render); a render job's result files are `before.png` (role `before`, SS's own copy of the scene capture) and `render.png` (role `render`), `diff.json` stays internal. The planner page shows no "Sample picture" label (crew answer s1 on #395). |
+| S4, C3, C4 | v1.1 (lane PLANNER-3D-PUB-S4, 4/12/2026, security review of #392): the stored scene is rebuilt from a field whitelist (7.3); control and format characters are removed from `person.name`; `plannerCode` is fixed at the first Save and a `ref` in a later Save is ignored; a `PUT` without a token answers `404` before the catalogue call. 5.5 lists the fields C4 reads (`shareUrl` with `ref`, `lines` with codes and quantities); no new field. |

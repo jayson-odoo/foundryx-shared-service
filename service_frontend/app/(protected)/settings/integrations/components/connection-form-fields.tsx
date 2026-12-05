@@ -51,6 +51,7 @@ const TYPE_LABELS: Record<string, string> = {
   erp: 'ERP',
   calendar: 'Calendar',
   meeting_bot: 'Meeting bot',
+  catalogue: 'Catalogue',
 };
 
 export interface ConfigurationTabProps {
