@@ -447,8 +447,6 @@ export function PlannerWorkspace({
               company={company}
               editKey={editKey}
               picture={savedPicture}
-              lines={lines}
-              nameOf={(code) => byCode.get(code)?.name ?? null}
               service={service}
             />
           ) : null

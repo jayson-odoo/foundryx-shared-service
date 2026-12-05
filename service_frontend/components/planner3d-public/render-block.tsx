@@ -2,20 +2,19 @@
 
 /**
  * Render after Save (PLANNER-3D-PUB-S5, flow v2 frames 6a and 6b). 6a: "Change the look",
- * the input, Render, the saved 3D picture and the design's products with green ticks.
- * 6b: the same with one chip per phrase, Render again, Before and After side by side.
+ * the input, Render and the saved 3D picture. The products get their green ticks on the Save
+ * dialog's priced list (crew ruling s2). 6b: the same with one chip per phrase, Render again,
+ * Before and After side by side.
  * Every state ends in a picture or a plain message with Try again.
  */
 import { useState } from 'react';
-import { CircleCheck, LoaderCircleIcon } from 'lucide-react';
+import { LoaderCircleIcon } from 'lucide-react';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
-import { ClampedText } from '@/components/platform/clamped-text';
 import { usePlannerRender } from '@/hooks/use-planner-render';
 import { splitPhrases } from '@/lib/planner3d/capture';
-import type { RoomLine } from '@/lib/planner3d/save';
 import { plannerPublicService, type PlannerPublicService } from '@/services/planner-public-service';
 import type { PlannerEditKey, PlannerRender } from '@/types/planner3d-public';
 
@@ -24,9 +23,6 @@ export interface RenderBlockProps {
   editKey: PlannerEditKey | null;
   /** The saved hero capture (an object URL). */
   picture: string;
-  /** The design's room lines: the ticked product list. */
-  lines: RoomLine[];
-  nameOf: (code: string) => string | null;
   service?: PlannerPublicService;
 }
 
@@ -36,12 +32,7 @@ function fileUrl(render: PlannerRender, role: 'before' | 'render'): string | nul
   return render.files.find((f) => f.role === role)?.url ?? null;
 }
 
-/** The ticked list of 6a AND 6b (S5-AC-32): the design's products, one per line, in line order. */
-function productNames(lines: RoomLine[], nameOf: (code: string) => string | null): string[] {
-  return lines.map((l) => nameOf(l.code) ?? l.name);
-}
-
-export function RenderBlock({ company, editKey, picture, lines, nameOf, service = plannerPublicService }: RenderBlockProps) {
+export function RenderBlock({ company, editKey, picture, service = plannerPublicService }: RenderBlockProps) {
   const [text, setText] = useState('');
   const { state, start } = usePlannerRender(company, editKey, service);
   if (state.kind === 'unavailable') return null;
@@ -52,7 +43,6 @@ export function RenderBlock({ company, editKey, picture, lines, nameOf, service 
   const before = shown ? fileUrl(shown, 'before') : null;
   const after = shown ? fileUrl(shown, 'render') : null;
   const chips = shown ? splitPhrases(shown.prompt) : [];
-  const names = productNames(lines, nameOf);
 
   return (
     <section aria-label="Render" className="flex flex-col gap-3">
@@ -108,14 +98,6 @@ export function RenderBlock({ company, editKey, picture, lines, nameOf, service 
       ) : (
         <img src={picture} alt="Your design" className="aspect-[3/2] w-full rounded-md border border-border object-cover" />
       )}
-      <ul className="flex flex-col">
-        {names.map((name, index) => (
-          <li key={`${index}-${name}`} className="flex h-9 items-center gap-2 px-2 text-sm">
-            <CircleCheck aria-hidden="true" className="size-4 shrink-0 text-success" />
-            <ClampedText text={name} lines={1} className="min-w-0 flex-1" />
-          </li>
-        ))}
-      </ul>
     </section>
   );
 }

@@ -17,6 +17,7 @@ Contract v1.2: `documentation/planner3d/module-contract.md` 3.4, 4, 5.6, 6.3, 7.
 | D7 | `before.png` = SS's copy of the scene capture, stored as an output when the job succeeds | rides the same signed links as the render (contract 3.1 / 5.6) |
 | D8 | Own throttle scope `planner3d_render` (5 / IP / hour), counted before the token check; per-design and per-tenant-day budgets from `p3_settings` | contract 7.3 / 4 |
 | D9 | Page: frames 6a / 6b inside the Save success state; no "Sample picture" label, no products heading; the mock's closing "Save design" is left out (already saved) | crew answer s1 on #395 |
+| D11 | The green ticks sit on the existing priced list (shown only with Render); no second product list | crew ruling s2 on #395 |
 | D10 | No paid call anywhere in SS for this slice: the real render engine is the pull worker (contract 6), the stub costs 0 | brief: paid runs need the owner's OK |
 
 ## Files

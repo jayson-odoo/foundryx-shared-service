@@ -72,10 +72,11 @@ Flow v2 frames 6a (render ready) and 6b (render) from crew answer s1 on #395. Ta
   from the 3D scene, at most 1536 px on the long side, mask without smoothing, one colour per line in view,
   listed in `views[].maskColours`.
 - **S5-AC-31 [FE]** With `rendersEnabled` true, the Save success state shows frame 6a: label "Change the
-  look", input placeholder "e.g. warmer lighting, grey stone walls", button "Render", the saved 3D picture
-  and the product names with green ticks. With `rendersEnabled` false none of it shows.
+  look", input placeholder "e.g. warmer lighting, grey stone walls", button "Render", the saved 3D picture,
+  and a green tick on each row of the existing priced list (crew ruling s2: no second product list). With
+  `rendersEnabled` false none of it shows and the priced list has no ticks.
 - **S5-AC-32 [FE]** Render shows frame 6b once the picture is back: same label, the typed text, one chip per
-  phrase, button "Render again", "Before" and "After" side by side, the same ticked product list with no
+  phrase, button "Render again", "Before" and "After" side by side, the same ticked priced list with no
   heading. No "Sample picture" label.
 - **S5-AC-33 [FE]** Every render state ends in content or a plain error with Try again (limit reached,
   failed, network); the button shows its busy state while the picture is made.

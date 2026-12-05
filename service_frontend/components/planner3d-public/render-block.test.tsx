@@ -11,10 +11,6 @@ const lines: RoomLine[] = [
   { code: 'P1', name: 'Sample basin', quantity: 1, firstId: 'i1', amount: null, currency: null, available: true },
   { code: 'P2', name: 'Sample mirror', quantity: 2, firstId: 'i2', amount: null, currency: null, available: true },
 ];
-const names = new Map([
-  ['P1', 'Sample basin'],
-  ['P2', 'Sample mirror'],
-]);
 
 function job(status: PlannerRender['status'], extra: Partial<PlannerRender> = {}): PlannerRender {
   return { jobId: 'job_1', status, view: 'hero', revision: 1, prompt: '', files: [], products: [], error: null, ...extra };

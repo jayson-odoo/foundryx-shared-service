@@ -140,7 +140,7 @@ export function SaveDialog({ open, onOpenChange, consentText, lines, nameOf, onS
                 {copyError && <p className="text-sm text-destructive">Copy did not work. Select the link and copy it.</p>}
               </div>
               {renderBlock}
-              <PricedList lines={lines} />
+              <PricedList lines={lines} ticked={Boolean(renderBlock)} />
             </>
           ) : (
             <form
