@@ -61,3 +61,16 @@ Backend ACs cite `service_backend/tests/test_planner3d_renders_s5.py` (green in 
 
 See `.claude/worktrees/agent-a9f854a4e0fa7356d/documentation/plans/planner3d-public/s5-first-item-company-codes-test-report.md`
 (head `47bc7227`, keyed by CC-AC-01..06).
+
+## Addendum: re-check on lane head `0809ec95` (includes #396 plus the row-click fix)
+
+Backend :8001 restarted and frontend rebuilt (`rm -rf .next && npm run build && npm start -p 3001`) from the main checkout at
+`0809ec95`. (The local Postgres cluster had stopped and was restarted with `pg_ctlcluster 16 main start`; data intact.)
+Operator login at `platform.localhost:3001`. Screenshots local only, not committed:
+`documentation/plans/planner3d-public/s5-evidence/{1280,375}-0809-row-edit.png`.
+
+- Row click opens Edit: PASS at 1280 and 375. Clicking the `demo-bath` row opens the dialog "Company demo-bath" (Code, Display name, Active, Cancel, Save), code field value `demo-bath`.
+- Escape closes it: PASS (dialog count 0) at both widths.
+- Row "..." menu: PASS, still `["Edit","Turn off"]` at both widths.
+- No horizontal page scroll: PASS (`[1280,1280]`, `[375,375]`).
+- Public planner at 1280 on this build: PASS. Save answered 201 and stored 9 new capture rows (126 -> 135); frame 6a shows the placeholder unclipped and ticks on the priced list (2 ticks, 2 rows); Render gives Before / After with chips and "Render again"; no horizontal scroll in any state. (Per-design setting was 4 at this point, so the limit state was not re-driven.)
