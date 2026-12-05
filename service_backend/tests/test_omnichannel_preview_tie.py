@@ -21,7 +21,8 @@ def _add(db, contact_id, *, msg_id, sender_type, body):
             id=msg_id,
             tenant_id=DEFAULT_TENANT_ID,
             contact_id=contact_id,
-            channel_id=db.query(Channel).first().id,
+            # Real internal notes carry no channel.
+            channel_id=None if sender_type == "SYSTEM" else db.query(Channel).first().id,
             sender_type=sender_type,
             message_type="TEXT",
             body=body,
@@ -47,6 +48,7 @@ def test_note_tied_with_message_never_wins_preview(session_factory):
 
 
 def test_notes_only_chat_keeps_no_preview(session_factory):
+    """Guard only: today's behaviour (no preview) must hold after the fix."""
     from modules.omnichannel.repositories.contact_repository import ContactRepository
 
     cid = _seed_thread(session_factory, name="Notes Only", phone="+60100000002")
