@@ -410,3 +410,24 @@ def test_update_tenant_chains_the_package_pass_into_this_one(db):
         AcFieldMapping.company_id == company.id, AcFieldMapping.scope == SCOPE_LINE,
     )}
     assert {"parent_dtl_key", "account_no"} <= fields
+
+
+# ── one shared contract gate (standing rule: reuse functions) ────────────────
+
+def test_every_contract_gate_uses_the_one_shared_comparison():
+    from modules.autocount.canonical import documents as d
+
+    gates = {
+        d.advertises_replaces_line_ref: d.REPLACES_LINE_REF_MIN_CONTRACT,
+        d.advertises_package_lines: d.PACKAGE_LINES_MIN_CONTRACT,
+        d.advertises_account_no: d.ACCOUNT_NO_MIN_CONTRACT,
+        d.advertises_further_desc_rtf: d.FURTHER_DESC_RTF_MIN_CONTRACT,
+    }
+    for gate, (major, minor) in gates.items():
+        at = type("V", (), {"major": major, "minor": minor})()
+        below = type("V", (), {"major": major, "minor": minor - 1})()
+        assert gate(at) is d.advertises_at_least(at, (major, minor)) is True
+        assert gate(below) is d.advertises_at_least(below, (major, minor)) is False
+        assert gate(None) is False
+    assert d.advertises_at_least(3.0, (2, 17)) is True
+    assert d.advertises_at_least(2.17, (2, 17)) is False  # a float only counts by its major
