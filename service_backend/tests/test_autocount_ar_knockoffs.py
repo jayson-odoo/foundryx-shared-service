@@ -133,13 +133,15 @@ def test_scheduled_like_the_ar_snapshot_never_on_the_docs_queue(monkeypatch):
     ("IV:88213", f"{DB}:IV:88213"),
     ("DN:5", f"{DB}:DN:5"),
     (" iv:88213 ", f"{DB}:IV:88213"),
+    # Security review nit - one document, one ref: leading zeros normalised.
+    ("IV:007", f"{DB}:IV:7"),
 ])
 def test_the_record_ref_is_the_billing_documents_own_2_6_ref(doc_ref, expected):
     assert flat_source_ref({"DocRef": doc_ref}, database_name=DB, key_columns=["DocRef"],
                            entity_type=KO) == expected
 
 
-@pytest.mark.parametrize("doc_ref", ["CN:4", "CS:17", "IV:", "IV:12x", "88213", "IV:1:2"])
+@pytest.mark.parametrize("doc_ref", ["CN:4", "CS:17", "IV:", "IV:12x", "88213", "IV:1:2", "IV:\u00b2", "IV:\u0663"])
 def test_a_ref_that_is_not_an_iv_or_dn_key_is_a_named_identity_error(doc_ref):
     with pytest.raises(IdentityError):
         flat_source_ref({"DocRef": doc_ref}, database_name=DB, key_columns=["DocRef"],
@@ -185,11 +187,17 @@ def test_the_knocked_off_documents_are_ar_invoices_and_debit_notes_matched_to_bi
     # sale is not a bill (CRM contract 2: IV | DN only).
     assert "m.IvHits = 1 AND m.CsHits = 0" in header and "m.DnHits = 1" in header
     assert header.count("m.ArHits = 1") == 2
-    # A cancelled AR document sends no record (AC-KO-R5).
-    assert "COALESCE(i.Cancelled, 'F') <> 'T'" in header
-    assert "COALESCE(n.Cancelled, 'F') <> 'T'" in header
-    # The gross total AutoCount knocks off against (D4).
+    # Crew ruling s4 - a cancelled AR document IS sent, flagged (AC-KO-R5).
+    assert "COALESCE(i.Cancelled, 'F') <> 'T'" not in header
+    assert "COALESCE(n.Cancelled, 'F') <> 'T'" not in header
+    assert "COALESCE(i.Cancelled, 'F') AS Cancelled" in header
+    assert "COALESCE(n.Cancelled, 'F')" in header
+    assert "x.Cancelled AS Cancelled" in header
+    # The gross total AutoCount knocks off against (D4) and AutoCount's own
+    # outstanding (crew ruling s4: fully paid = Outstanding 0).
     assert "i.NetTotal AS Total" in header
+    assert "i.Outstanding AS Outstanding" in header and "n.Outstanding" in header
+    assert "x.Outstanding AS Outstanding" in header
 
 
 def test_the_paying_documents_are_payments_and_credit_notes_with_their_own_date():
@@ -235,7 +243,9 @@ def test_the_watermark_moves_with_a_new_payment_and_the_sweep_sees_a_deleted_one
     fingerprint = PRESET.fingerprint_query
     match = re.match(r"SELECT \S+ AS (\w+)", fingerprint)
     assert match and match.group(1) == "DocKey"  # `fetch_fingerprints` reads that name
-    for column in ("FpKoCount", "FpKoAmount", "FpKoModified", "FpTotal"):
+    # Crew ruling s4 - a contra / journal settlement moves Outstanding and
+    # maybe no LastModified; a cancel flips Cancelled.
+    for column in ("FpKoCount", "FpKoAmount", "FpKoModified", "FpTotal", "FpOutstanding", "FpCancelled"):
         assert f"AS {column}" in fingerprint
     assert ":from_date" in fingerprint
 
@@ -255,7 +265,7 @@ def test_a_null_last_modified_reads_as_the_floor_date():
 
 
 def test_catalog():
-    assert required_field_names(KO) == {"gross_total"}
+    assert required_field_names(KO) == {"gross_total", "outstanding", "cancelled"}
     assert line_required_field_names(KO) == {"kind", "doc_no", "doc_date", "amount"}
     assert "as_of" not in accepted_field_names(KO)
     assert "source_ref" not in accepted_field_names(KO)
@@ -267,7 +277,7 @@ def test_catalog():
 def _ko_row(**overrides) -> dict:
     row = {
         "DocRef": "IV:88213", "DocNo": "IV-2603/0001", "DocDate": datetime(2026, 3, 1),
-        "Total": Decimal("2000.00"), "KoCount": 2, "KoAmount": Decimal("2000.00"),
+        "Total": Decimal("2000.00"), "Outstanding": Decimal("0.00"), "Cancelled": "F", "KoCount": 2, "KoAmount": Decimal("2000.00"),
         "LastModified": datetime(2026, 4, 15, 9, 0, 0),
         "_lines": [
             {"KoRef": "PAY:5501", "Kind": "payment", "PayingDocNo": "OR-2603/0010",
@@ -291,6 +301,8 @@ def test_a_fake_row_maps_to_the_exact_contract_record():
     assert payload == {
         "source_ref": f"{DB}:IV:88213",
         "gross_total": 2000,
+        "outstanding": 0,
+        "cancelled": False,
         "knockoffs": [
             {"kind": "payment", "doc_no": "OR-2603/0010", "date": "2026-03-10", "amount": 1200},
             {"kind": "credit_note", "doc_no": "CN-2604/0002", "date": "2026-04-15", "amount": 800},
@@ -337,6 +349,32 @@ def test_an_unknown_kind_is_a_named_error():
     assert not mapped.ok
 
 
+def test_settled_outside_the_knock_off_tables_sends_autocount_outstanding():
+    """Crew ruling s4 (63 live-book docs): Outstanding 0 while the knock-offs
+    stay below NetTotal - the record carries AutoCount's own figure."""
+    row = _ko_row(Outstanding=Decimal("0"), _lines=[
+        {"KoRef": "PAY:1", "Kind": "payment", "PayingDocNo": "OR-9",
+         "PayingDate": datetime(2026, 3, 10), "Amount": Decimal("500.00")},
+    ])
+    payload = _engine(KO).map_document(row).record.sink_payload()
+    assert payload["outstanding"] == 0 and payload["gross_total"] == 2000
+    assert sum(k["amount"] for k in payload["knockoffs"]) == 500
+
+
+def test_a_cancelled_document_is_sent_flagged():
+    payload = _engine(KO).map_document(
+        _ko_row(Cancelled="T", Outstanding=Decimal("2000.00"), _lines=[])
+    ).record.sink_payload()
+    assert payload["cancelled"] is True and payload["outstanding"] == 2000
+    assert payload["knockoffs"] == []
+
+
+def test_a_null_outstanding_is_a_named_error_never_read_as_paid():
+    mapped = _engine(KO).map_document(_ko_row(Outstanding=None))
+    assert not mapped.ok
+    assert any(e.field == "outstanding" for e in mapped.errors)
+
+
 def test_a_missing_total_is_a_named_mapping_error():
     mapped = _engine(KO).map_document(_ko_row(Total=None))
     assert not mapped.ok
@@ -366,7 +404,9 @@ def test_posts_to_its_own_door_with_no_book():
     assert requests[0].url.path == "/api/v1/external/ingest/ar_knockoffs"
     body = json.loads(requests[0].content)
     assert set(body) == {"companyCode", "records"}
-    assert set(body["records"][0]) == {"source_ref", "as_of", "gross_total", "knockoffs"}
+    assert set(body["records"][0]) == {
+        "source_ref", "as_of", "gross_total", "outstanding", "cancelled", "knockoffs",
+    }
     assert result.delivered is True
 
 
