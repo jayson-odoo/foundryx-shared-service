@@ -46,7 +46,8 @@ AutoCount and sends the facts; it decides nothing about "paid".
 - **D10 Outstanding + Cancelled (crew ruling s4).** Fully paid = AutoCount `Outstanding` 0, not the knock-off sum
   (63 live-book documents settle outside the knock-off tables). Every record carries `outstanding` (the AR row's
   own, required, NULL = named error) and `cancelled`; a cancelled AR document is sent, flagged. Both feed the
-  fingerprint. Names proposed to the CRM lane on sorento-crm #3259.
+  fingerprint. Names agreed: CRM contract 2.17 revision 2 (sorento-crm #3259), which
+  no longer reads `gross_total` (still sent; unknown keys are dropped).
 - **D9 Wire = the CRM contract record** `{source_ref, as_of, gross_total, outstanding, cancelled, knockoffs: [{kind, doc_no, date, amount}]}`
   (sorento-crm `CONTRACT-ar-knockoffs-feed.md`, PR #3259); `doc_no` stays a staging display field, never sent.
 

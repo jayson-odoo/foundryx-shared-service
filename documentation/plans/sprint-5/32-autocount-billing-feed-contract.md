@@ -185,17 +185,19 @@ advertised entity). An older CRM gets nothing: the logging fallback is refused, 
 - `outstanding` = the AR document's own `Outstanding` (AutoCount's figure, never derived from the list) and
   `cancelled` = its `Cancelled = 'T'` (crew ruling s4, 5 Dec: fully paid = Outstanding 0, because some
   documents settle outside the knock-off tables; 63 of 50910 on the live book). A cancelled AR document is sent,
-  flagged, not left out. A NULL `Outstanding` is a named mapping error, never read as paid. Field names proposed
-  to the CRM lane on sorento-crm #3259 (to be confirmed in its contract file).
-- `gross_total` = the AR document's `NetTotal`. `as_of` = read time in MYT, stamped at mapping time. Money is a
+  flagged, not left out. A NULL `Outstanding` is a named mapping error, never read as paid. Agreed with the CRM
+  lane: CRM contract 2.17 revision 2 (sorento-crm #3259) carries both names as sent here.
+- `gross_total` = the AR document's `NetTotal`. Revision 2: the CRM no longer reads it (unknown keys are dropped);
+  it is still sent for the staging view and the fingerprint. `as_of` = read time in MYT, stamped at mapping time. Money is a
   JSON number; every key is sent every time; `knockoffs: []` when nothing is knocked off.
 - `knockoffs[]`: one row per paying document. `payment` = `ARPaymentKnockOff` + `ARPayment`, amount
   `Amount + DiscountAmt` (a settlement discount settles the invoice too); `credit_note` = `ARCNKnockOff` +
   `ARCN`, amount `Amount`. `date` = the PAYING document's own `DocDate`. Rows of one paying document onto one
   AR document are summed; a non-positive sum is dropped. Only `KnockOffDocType` `RI` (ARInvoice) and `RD`
   (ARDN) attach. Cancelled (`Cancelled='T'`) and draft (`DocStatus='D'`) paying documents are left out.
-- The CRM derives `paid_on` (proposed: the latest knock-off date when `outstanding` is 0 and not
-  `cancelled`); the shared service never computes it.
+- The CRM derives `paid_on` (revision 2): NULL when `cancelled` or `outstanding` > 0; else the latest
+  knock-off date, or with no knock-offs the first `as_of` date it was told Outstanding was 0. The shared service
+  never computes it.
 
 **14a.1 What the shared service adds.** One SQL preset (`AR_KNOCKOFFS_PRESET`, read-only SELECTs over the
 `sql_db` path, never a write), `key_columns=("DocRef",)` where `DocRef` is `IV:{DocKey}` / `DN:{DocKey}` of
