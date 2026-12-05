@@ -1,20 +1,19 @@
 # Test report: Planner companies tab on the tenant record (PR #396)
 
-Head tested: `9ad35c61` (branch claude/planner3d-company-codes-screen). Prod build of the worktree frontend on :3002,
-backend :8001 (S5 lane code, same operator API `/planner3d/platform/tenants/{id}/companies`). Browser: Playwright
-chromium headless (agent-browser not installed). Logged in at `platform.localhost:3002`. Fake data only. Screenshots are
-local only and NOT committed: `/home/user/foundryx-shared-service/documentation/plans/planner3d-public/s5-evidence/396-*.png`.
+Head tested: `47bc7227` (docs-only commit on `9d069abf`, the code head). Prod build of the worktree frontend on :3002 against the
+:8001 backend (operator API `/planner3d/platform/tenants/{id}/companies`). Playwright chromium headless, logged in at
+`platform.localhost:3002` as the platform operator. Widths 1280 and 375. Fake data only. Screenshots are local only, NOT committed:
+`/home/user/foundryx-shared-service/documentation/plans/planner3d-public/s5-evidence/396-*.png`.
 
-| Check | Result | Evidence |
+Suites: `npx vitest run 'app/(protected)/platform/tenants' services/planner3d-companies-service.test.ts` -> `Test Files 5 passed (5)`, `Tests 34 passed (34)`.
+
+| AC | Result | Evidence |
 |---|---|---|
-| Tab shown on a normal tenant record (permission tenants.manage_modules) | PASS | Tenant `default`: tabs Details, Modules, Branding, Planner companies (`396-1280-1-tab.png`). |
-| List a tenant's codes | PASS | `demo-bath` listed; columns Code, Display name, Active. |
-| Add a code, at 1280 and 375 | PASS | "New company code" dialog (Code, Display name); `demo-spa-1280` and `demo-spa-375` created and listed (`396-1280-4-listed.png`, `396-375-4-listed.png`). |
-| Hidden on the platform tenant's own record | PASS | `/platform/tenants/...0002` (slug platform): tabs Details, Modules, Branding only, at 1280 and 375 (`396-*-5-platform-tenant.png`). |
-| Edit action | PASS | Row menu "Edit" opens dialog (Code, Display name, Active); renaming saved and shown in the list at both widths. |
-| Deactivate action | PASS | Row menu "Turn off": row shows "Off" at both widths (`396-*-7-deactivated.png`). |
-| User without tenants.manage_modules does not see the tab | PASS | Created a platform role holding only the tenant read permission and a user on it (local DB only, fake email, password set directly in the local DB). Their tenant record shows Details, Modules, Branding, no Planner companies (`396-1280-8-viewer.png`). |
-| No horizontal scroll | PASS | `scroll [1280,1280]`, `scroll [375,375]` after the edit/deactivate runs. |
+| CC-AC-01 tab visibility | PASS (one sub-case DEFERRED) | Tenant `default` (planner3d active): tabs Details, Modules, Branding, Planner companies at 1280 and 375. Platform tenant record: no tab. Tenant `noplanner` (created locally, planner3d not installed): no tab (`396-*-10-no-planner.png`). Platform user holding only the tenant read permission (local fake user): `default` record shows no tab. DEFERRED: "planner3d installed but switched off" was not run (only never-installed was). |
+| CC-AC-02 list | PASS | Resource list with Code, Display name, Active. |
+| CC-AC-03 create dialog | PASS | Dialog has Code and Display name; Create disabled for `bad code`, enabled for `cc-1280-70261` / `cc-375-99086`; created codes listed (`396-*-11-bad-code.png`). Duplicate-code server message not exercised. |
+| CC-AC-04 edit and clear | PASS | Edit dialog, display name emptied and saved: row shows `-` (no name) at both widths (`396-*-12-cleared.png`). |
+| CC-AC-05 turn off / on | PASS | Active row offers `["Edit","Turn off"]`; after turn off the row shows Off and offers `["Edit","Turn on"]`; turn on returns to Active (`396-*-13-on-again.png`). |
+| CC-AC-06 browser pass | PASS | All of the above at 1280 and 375; `scroll [1280,1280]`, `scroll [375,375]`. |
 
-Notes: ~22 `/media/...` static 404s (avatars, brand logos) occur in this worktree build; unrelated to the tab.
-Not verified: server-side 403 for a tenant-admin on the operator API (covered by the backend test `test_operator_api_is_closed_to_tenant_admins`).
+Notes: ~22 `/media/...` static 404s (avatars, brand logos) appear in this worktree build; unrelated to the tab.
