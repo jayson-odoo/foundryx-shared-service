@@ -96,6 +96,8 @@ THROTTLE_SCOPE_PLANNER3D_GATEWAY_KEY = "planner3d_gateway_key"
 THROTTLE_SCOPE_PLANNER3D_PUBLIC = "planner3d_public"
 # Public planner Save (PLANNER-3D-PUB-S3, contract 7.3): at most 10 Saves per IP per hour.
 THROTTLE_SCOPE_PLANNER3D_SAVE = "planner3d_save"
+# Public planner render (PLANNER-3D-PUB-S5, contract 7.3): at most 5 renders per IP per hour.
+THROTTLE_SCOPE_PLANNER3D_RENDER = "planner3d_render"
 
 # Dashboards gateway (AI dashboard builder S1) - same pattern as Planner 3D.
 THROTTLE_SCOPE_DASHBOARDS_GATEWAY = "dashboards_gateway"

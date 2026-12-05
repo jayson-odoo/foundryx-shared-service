@@ -41,6 +41,7 @@ from ..models import (
     DELIVERY_SUCCESS,
     KIND_CONVERT,
     KIND_MODEL,
+    KIND_RENDER,
     LEGACY_ENGINE_GPU,
     P3Delivery,
     P3Job,
@@ -54,8 +55,10 @@ EVENT_CANDIDATES_READY = "model.candidates_ready"
 EVENT_MODEL_READY = "model.ready"
 # PLANNER-3D-PUB-S3 (contract 5.5): a customer saved a design on the public planner.
 EVENT_DESIGN_SAVED = "design.saved"
-EVENT_TYPES = (EVENT_CANDIDATES_READY, EVENT_MODEL_READY, EVENT_DESIGN_SAVED)
-EVENT_FOR_KIND = {KIND_MODEL: EVENT_CANDIDATES_READY, KIND_CONVERT: EVENT_MODEL_READY}
+# PLANNER-3D-PUB-S5 (contract 5.6): a render job reached a final state.
+EVENT_RENDER_READY = "render.ready"
+EVENT_TYPES = (EVENT_CANDIDATES_READY, EVENT_MODEL_READY, EVENT_DESIGN_SAVED, EVENT_RENDER_READY)
+EVENT_FOR_KIND = {KIND_MODEL: EVENT_CANDIDATES_READY, KIND_CONVERT: EVENT_MODEL_READY, KIND_RENDER: EVENT_RENDER_READY}
 MAX_RECEIVERS = 5
 RETRY_LADDER = [60, 300, 1800, 7200, 21600, 86400]
 MAX_ATTEMPTS = len(RETRY_LADDER) + 1
@@ -166,9 +169,30 @@ def envelope(event: str, data: Dict[str, Any]) -> Dict[str, Any]:
     }
 
 
+def render_event_data(db: Session, job: P3Job) -> Dict[str, Any]:
+    """``render.ready`` data (contract 5.6). ``designId`` / ``revision`` / ``plannerCode`` are
+    null for a staff render that names no design. ``products`` comes from SS's own check."""
+    from . import gateway_service, render_service
+
+    design = render_service.design_of(db, job)
+    return {
+        "jobId": job.id,
+        "designId": job.design_id,
+        "revision": job.design_revision,
+        "plannerCode": design.planner_code if design is not None else None,
+        "status": job.status,
+        "engine": job.engine or LEGACY_ENGINE_GPU,
+        "files": gateway_service.result_files(db, job),
+        "products": render_service.products_of(db, job),
+        "error": gateway_service.error_out(job),
+    }
+
+
 def event_data(db: Session, job: P3Job) -> Dict[str, Any]:
     from . import gateway_service
 
+    if job.kind == KIND_RENDER:
+        return render_event_data(db, job)
     params = job.params_json or {}
     data: Dict[str, Any] = {
         "jobId": job.id,

@@ -215,6 +215,19 @@ def claim_oldest(db: Session, kinds: Sequence[str], worker_name: str, engine: Op
     return None
 
 
+def claim_by_id(db: Session, job_id: str, worker_name: str) -> bool:
+    """Take ONE named queued job (the in-process stub runs the job it just created,
+    PLANNER-3D-PUB-S5). Guarded like ``claim_oldest``: only a still-queued job moves."""
+    now = _now()
+    res = db.execute(
+        update(P3Job)
+        .where(P3Job.id == job_id, P3Job.status == STATUS_QUEUED)
+        .values(status=STATUS_RUNNING, worker_name=worker_name, claimed_at=now, heartbeat_at=now, started_at=now)
+    )
+    db.flush()
+    return res.rowcount == 1
+
+
 # ── guarded transitions ─────────────────────────────────────────────────────
 
 def heartbeat(db: Session, job_id: str, worker_name: str, progress: Optional[int]) -> bool:

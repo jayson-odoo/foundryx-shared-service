@@ -1,6 +1,6 @@
 # 3D module contract (PLANNER-3D-S0)
 
-Status: contract v1.1, written 20/11/2026, updated 4/12/2026, against `main` at `9fe0099c`. No module
+Status: contract v1.2, written 20/11/2026, updated 5/12/2026, against `main` at `9fe0099c`. No module
 code exists yet. v0.2 applied the review of v0.1; v0.3 takes in the C1 lane's draft shape (section 7.2);
 v0.4 takes in the owner's ruling on the CRM key (one key for the whole Sorento CRM product) and C1's
 `company` parameter, so the planner path now names a CRM company (section 7.1); v0.5 closes open point
@@ -11,7 +11,8 @@ render and convert jobs; v0.9 (lane PLANNER-3D-PUBLIC-S1) offers only products w
 the public page and rebuilds every catalogue row from a field whitelist (7.2); v1.0 (lane PLANNER-3D-PUB-S3)
 ships the public Save, save again and share read (7.3) and the `design.saved` push (5.5); v1.1 (lane
 PLANNER-3D-PUB-S4) rebuilds the stored scene from a whitelist, cleans the name, fixes `plannerCode` at the
-first Save and writes down what C4 reads from `design.saved` (5.5). Section 13 lists what changed for lanes that read an earlier version.
+first Save and writes down what C4 reads from `design.saved` (5.5); v1.2 (lane PLANNER-3D-PUB-S5) ships the
+captures at Save, the CPU stub for renders, the public render routes and `render.ready` (3.4, 5.6, 6.3, 7.3). Section 13 lists what changed for lanes that read an earlier version.
 S1 builds the module to this document; S2, S3, S4 and the CRM slices C1, C3, C4, C5 build against it.
 A change to any wire shape here is a change to this file in the same commit (the same rule the
 omnichannel guide carries, `documentation/engineering/omnichannel-service.md`).
@@ -674,8 +675,9 @@ tenant with no worker, not a fallback for a slow or absent worker. Everything el
 - A request field `stubOutcome` (`"failed"` or `"timeout"`) is accepted on the gateway only, and only
   when the engine is the stub, so C3, C5 and S4 can test their failure handling. With a real worker the
   field is ignored. The public planner routes never accept it.
-- Stub output is labelled wherever a person sees it: the SS Jobs screen shows the engine, and the
-  planner page shows "Sample picture" on a stub render.
+- Stub output is labelled where staff see it: the SS Jobs screen shows the engine. v1.2: the planner
+  page shows no "Sample picture" label (crew answer s1 on #395: flow v2 frames 6a / 6b have none); a
+  customer never sees a stub render anyway (next point).
 - **A customer never sees a stub render (crew ruling, 20/11/2026).** While no GPU worker is
   configured, `GET /config` answers `rendersEnabled: false` and the public planner hides Render; Save,
   the share link and the lead work as normal. A tenant marked as a test tenant (a staff-only setting,
@@ -840,8 +842,14 @@ under another company answers the same `404`.
 ```
 
 - File parts are named `capture:<view>:scene`, `capture:<view>:depth`, `capture:<view>:mask`, PNG only,
-  at most 5 MB each, at most three views (`hero`, `top`, `current`). v1.0: the captures arrive with the
-  render slice; until then Save is a plain JSON body (no file parts, no `views`) and `hero` is not required.
+  at most 5 MB each, at most three views (`hero`, `top`, `current`). v1.2: a Save may still be a plain
+  JSON body (no file parts, no `views`; that revision then cannot be rendered). A Save with captures must
+  hold `hero`; every view named in `views` has all three parts and every view sent as files is named in
+  `views`. `views[].maskColours` maps a `lineId` of the lines to a `#rrggbb` colour with red above 0 (the
+  `product_diff` rule `red > 0`), no colour twice. Any capture refusal (the 3.4 checks, a bad part name, a
+  part that is not a PNG by its bytes, over 5 MB or over 1536 px) answers `422 invalid_design` with
+  `details.fields` `["captures"]`. A multipart Save is capped at 46 MB while streaming (`413
+  body_too_large`). Only the newest revision's captures are kept: Save again replaces them.
 - v1.0 (approved flow v2): the page shows ONE consent tick, the contact consent, whose sentence is
   `/config` `consentText` ("I agree to <display name> contacting me about this design."; SS holds no
   privacy link, so none is named). `consent.marketing` is optional and defaults to `false`; the stored
@@ -866,6 +874,16 @@ under another company answers the same `404`.
 - `POST /designs/{id}/renders` body: `{"view": "hero", "prompt": "..."}`. A public caller can send only
   these two fields; `engine` and `stubOutcome` are not accepted here, and the paid engine is never used
   for a public render.
+- v1.2 render routes: both answer the render object `{jobId, status, view, revision, prompt, files,
+  products, error}` (`POST` with `202`). `files` is `[{role: "before", url, expiresAt}, {role: "render",
+  url, expiresAt}]` (signed links, 3.1) and `products` is `[{productCode, unchanged: true}]` for the lines
+  in that view, both only once the job `succeeded`; `error` is `{code, message}` on a failed or cancelled
+  job. Refusals, in this order: the uniform `404` for the company, `429 rate_limited` (5 render requests
+  per IP per hour, every request counted), the uniform `404` for a missing or wrong edit token, an unknown
+  design or a job of another design, `409 renders_unavailable` (`rendersEnabled` is false for the tenant), `422 invalid_render`
+  (`details.fields`: `body` for any key other than `view` / `prompt`, `view`, `prompt`), `422
+  view_not_saved` (the current revision holds no captures for that view), `429 rate_limited`
+  (`publicRendersPerDesign`, then `publicDailyRenders`). A render draws the design's current revision.
 - `designId` is the only thing the share link needs, so it carries at least 128 bits of randomness.
 - `editToken` is a random secret (at least 128 bits) returned once at the first Save and kept by the
   page in memory. The page sends it only when the same person saves again on the same page; another
@@ -1095,4 +1113,5 @@ For lanes that started from an earlier version (C1, C3, C6 were sent v0.1):
 | C1, S2 | v0.9 (lane PLANNER-3D-PUBLIC-S1, 4/12/2026): `/catalogue/products` returns placeable products only (approved `model_url` over `https` plus all three sizes), each rebuilt from the 7.2 whitelist; `null` or 0 prices go out as `null`; SS walks at most 3 C1 pages of 200 (C1 follow-up: a `has_model` filter). `/config` answers `{displayName, logoUrl, primaryColor, rendersEnabled}`. The public page is behind the tenant switch `publicPlannerEnabled` (3D Planner > Settings, OFF by default), part of the same uniform `404`. The operator routes are `GET/POST /planner3d/platform/tenants/{tenantId}/companies` and `PATCH .../companies/{id}` (display name, active). Development only: with no catalogue connection the routes answer a neutral sample catalogue. |
 | S1, S3, C5 | v0.8 (owner 2/12/2026, lane SS-PLANNER3D-REMOVE-GPU-ENGINE): the GPU / TripoSR model engine is dropped. Model jobs run only on the Claude engine inside SS; 3D Planner > Settings > Model engine offers Claude only (`gpu` answers `422`). The pull worker keeps `render` and `convert` jobs (`claim` ignores `"model"` and `engine`; other worker calls answer `404` for a model job). Gateway `usage.gpuSeconds` and the planned `monthlyGpuSeconds` cap are removed. Migration 0006 moves every GPU settings row and every queued GPU model job to Claude (they then follow the Claude spend caps); finished and running rows keep their `engine` label. |
 | S2, S4, C3 | v1.0 (lane PLANNER-3D-PUB-S3, 4/12/2026): public `POST/PUT/GET /designs` and the `design.saved` push are live. Save is JSON only until the render slice adds the captures; one consent tick on screen (`/config` `consentText`), `consent.marketing` optional and `false` by default; refusal codes `invalid_design` (`details.fields`) and `unavailable_products` (`details.unavailableCodes`); `mobile` is E.164 only when typed with `+`, else as typed; `email` may be `null`. Receivers can subscribe to `design.saved`. `p3_settings.public_daily_saves` (default 200) carries `publicDailySaves`; Save is also limited to 10 per IP per hour. |
+| S5, C3, C4 | v1.2 (lane PLANNER-3D-PUB-S5, 5/12/2026): Save takes the captures (7.3) and keeps the newest revision's; with no worker configured a render job runs on the in-process CPU stub (`engine: "stub"`, 6.3); public `POST /designs/{id}/renders` and `GET .../renders/{jobId}` are live with the render object and refusal order of 7.3; `/config` `rendersEnabled` is true when a worker is configured or the staff-only `stubRendersOnPublicPage` is on; 3D Planner > Settings carries `publicRendersPerDesign` (0 to 100), `publicDailyRenders` (0 to 10000) and `stubRendersOnPublicPage`; `render.ready` (5.6) is sent and receivers can subscribe to it (`designId`, `revision`, `plannerCode` are null for a staff render); a render job's result files are `before.png` (role `before`, SS's own copy of the scene capture) and `render.png` (role `render`), `diff.json` stays internal. The planner page shows no "Sample picture" label (crew answer s1 on #395). |
 | S4, C3, C4 | v1.1 (lane PLANNER-3D-PUB-S4, 4/12/2026, security review of #392): the stored scene is rebuilt from a field whitelist (7.3); control and format characters are removed from `person.name`; `plannerCode` is fixed at the first Save and a `ref` in a later Save is ignored; a `PUT` without a token answers `404` before the catalogue call. 5.5 lists the fields C4 reads (`shareUrl` with `ref`, `lines` with codes and quantities); no new field. |

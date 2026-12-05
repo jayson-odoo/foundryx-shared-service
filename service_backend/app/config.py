@@ -166,6 +166,9 @@ class Settings(BaseSettings):
     # Public planner Save (PLANNER-3D-PUB-S3, contract 7.3): every Save attempt counts.
     throttle_planner3d_save_max_requests: int = 10
     throttle_planner3d_save_window_minutes: int = 60
+    # Public planner render (PLANNER-3D-PUB-S5, contract 7.3): every render request counts.
+    throttle_planner3d_render_max_requests: int = 5
+    throttle_planner3d_render_window_minutes: int = 60
     throttle_dashboards_gateway_max_fails: int = 20
     throttle_dashboards_gateway_window_minutes: int = 15
     throttle_dashboards_gateway_key_max_requests: int = 600

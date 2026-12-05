@@ -22,7 +22,8 @@
   ],
   "storage_locations": [
     {"model": "P3JobFile", "column": "storage_key", "tenantColumn": "tenant_id"},
-    {"model": "P3Upload", "column": "storage_key", "tenantColumn": "tenant_id"}
+    {"model": "P3Upload", "column": "storage_key", "tenantColumn": "tenant_id"},
+    {"model": "P3DesignCapture", "column": "storage_key", "tenantColumn": "tenant_id"}
   ],
   "permissions_csv": "permissions/permissions.csv"
 }

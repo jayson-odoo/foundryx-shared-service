@@ -30,7 +30,7 @@ from app.models.tenant import Tenant
 from app.secrets import decrypt_secret, encrypt_secret
 
 from ..models import P3Design
-from . import catalogue_service, company_service, events_service, settings_service
+from . import capture_service, catalogue_service, company_service, events_service, settings_service
 from .company_service import PublicPlanner
 from .errors import P3Error
 
@@ -402,8 +402,11 @@ def _write(db: Session, planner: PublicPlanner, row: P3Design, clean: _Clean) ->
     )
 
 
-def create(db: Session, planner: PublicPlanner, body: Any) -> Saved:
+def create(db: Session, planner: PublicPlanner, body: Any, files: Optional[Dict[str, bytes]] = None) -> Saved:
     clean = _clean(body)
+    # PLANNER-3D-PUB-S5: the capture PNGs are checked with the body, before any budget or the
+    # catalogue, so a bad capture is refused the same way with or without the honeypot.
+    parts = capture_service.check(body, files or {}, clean.lines)
     # A bot meets every refusal a person would (budget, products) before the made-up answer,
     # so the answer never tells it apart from a real save.
     _check_daily_budget(db, planner.tenant_id)
@@ -420,11 +423,14 @@ def create(db: Session, planner: PublicPlanner, body: Any) -> Saved:
         planner_code=clean.ref,
         created_at=_now(),
     )
+    keys: List[str] = []
     try:
         ids = _write(db, planner, row, clean)
+        keys = capture_service.store(db, planner.tenant_id, row.id, row.revision, parts)
         db.commit()
     except Exception:
         db.rollback()
+        capture_service.drop_blobs(db, planner.tenant_id, keys)
         raise
     events_service.enqueue(ids)
     return Saved(row.id, row.revision, token, share_url(planner.code, row.id, row.planner_code))
@@ -444,7 +450,14 @@ def _find(db: Session, planner: PublicPlanner, design_id: str, *, lock: bool = F
     return query.first()
 
 
-def update(db: Session, planner: PublicPlanner, design_id: str, token: Optional[str], body: Any) -> Saved:
+def update(
+    db: Session,
+    planner: PublicPlanner,
+    design_id: str,
+    token: Optional[str],
+    body: Any,
+    files: Optional[Dict[str, bytes]] = None,
+) -> Saved:
     if is_honeypot(body):
         raise P3Error(404, "not_found", NOT_FOUND_MESSAGE)
     token = token.strip() if isinstance(token, str) else ""
@@ -452,20 +465,37 @@ def update(db: Session, planner: PublicPlanner, design_id: str, token: Optional[
         # No token can never match: answer before the body checks and the CRM catalogue call.
         raise P3Error(404, "not_found", NOT_FOUND_MESSAGE)
     clean = _clean(body)
+    parts = capture_service.check(body, files or {}, clean.lines)
     # The CRM catalogue call can take seconds: run it before the row is locked.
     _check_catalogue(db, planner, clean.lines)
     row = _find(db, planner, design_id, lock=True)
     if row is None or not hmac.compare_digest(row.edit_token_hash, _token_hash(token)):
         raise P3Error(404, "not_found", NOT_FOUND_MESSAGE)
     row.revision = (row.revision or 1) + 1
+    keys: List[str] = []
     try:
         ids = _write(db, planner, row, clean)
+        keys = capture_service.store(db, planner.tenant_id, row.id, row.revision, parts)
+        # Only the newest revision's captures are kept; their blobs go after the commit.
+        old_keys = capture_service.remove_other_revisions(db, planner.tenant_id, row.id, row.revision)
         db.commit()
     except Exception:
         db.rollback()
+        capture_service.drop_blobs(db, planner.tenant_id, keys)
         raise
+    capture_service.drop_blobs(db, planner.tenant_id, old_keys)
     events_service.enqueue(ids)
     return Saved(row.id, row.revision, token, share_url(planner.code, row.id, row.planner_code))
+
+
+def find_for_editor(db: Session, planner: PublicPlanner, design_id: str, token: Optional[str]) -> P3Design:
+    """The design when ``token`` is its edit token, else the uniform 404 (PLANNER-3D-PUB-S5:
+    render routes need the same proof as save again)."""
+    token = token.strip() if isinstance(token, str) else ""
+    row = _find(db, planner, design_id) if token else None
+    if row is None or not hmac.compare_digest(row.edit_token_hash, _token_hash(token)):
+        raise P3Error(404, "not_found", NOT_FOUND_MESSAGE)
+    return row
 
 
 def read(db: Session, planner: PublicPlanner, design_id: str) -> Dict[str, Any]:
