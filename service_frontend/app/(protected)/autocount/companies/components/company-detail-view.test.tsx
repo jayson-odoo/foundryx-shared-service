@@ -157,9 +157,12 @@ describe('AutocountCompanyDetailView - Add entity per kind (AC-01-17, AC-08-18)'
     // Plan 32: + Invoice, Cash sale, Credit note, Debit note, AR outstanding (22).
     // Plan 37: + Item class, HTTP-only (twenty-three).
     // Plan 60: + Payment term, HTTP-only (twenty-four).
-    expect(names).toHaveLength(24);
+    // SS-AR-KNOCKOFFS: + AR knock-offs (twenty-five).
+    expect(names).toHaveLength(25);
     expect(names).toEqual(
-      expect.arrayContaining(['Customer', 'Supplier', 'Brand', 'Stock balance', 'Branch', 'Item class', 'Payment term']),
+      expect.arrayContaining([
+        'Customer', 'Supplier', 'Brand', 'Stock balance', 'Branch', 'Item class', 'Payment term', 'AR knock-offs',
+      ]),
     );
     expect(names).not.toContain('Goods received note');
   });
