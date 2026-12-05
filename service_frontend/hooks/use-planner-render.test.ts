@@ -105,7 +105,7 @@ describe('usePlannerRender', () => {
       await hook.result.current.start('x');
     });
     expect(hook.result.current.state).toEqual({ kind: 'failed', message: RENDER_MESSAGES.limit, previous: null });
-    expect(RENDER_MESSAGES.limit).toBe('No more pictures for this design right now.');
+    expect(RENDER_MESSAGES.limit).toBe('No more pictures right now.');
 
     svc = service({ ok: true, render: job('failed', { error: { code: 'x', message: 'y' } }) });
     hook = renderHook(() => usePlannerRender('acme', edit, svc));

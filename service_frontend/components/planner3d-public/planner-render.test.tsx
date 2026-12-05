@@ -125,6 +125,6 @@ describe('captures at Save and the render block', () => {
       fireEvent.click(within(dialog).getByRole('button', { name: 'Render' }));
     });
     expect(svc.startRender).toHaveBeenCalledWith('acme', { designId: 'dsn_a', editToken: 'tok' }, { view: 'hero', prompt: 'warmer lighting' });
-    expect(await within(dialog).findByRole('alert')).toHaveTextContent('No more pictures for this design right now.');
+    expect(await within(dialog).findByRole('alert')).toHaveTextContent('No more pictures right now.');
   });
 });

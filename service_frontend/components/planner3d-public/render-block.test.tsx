@@ -71,6 +71,21 @@ describe('render after Save: frame 6a', () => {
   });
 });
 
+describe('render after Save: phone layout', () => {
+  it('stacks the input above a full-width button on a phone, side by side from sm up', () => {
+    render(block(svc(async () => ({ ok: true, render: succeeded('') }))));
+    const input = screen.getByLabelText('Change the look');
+    const row = input.parentElement as HTMLElement;
+    expect(row.className).toContain('flex-col');
+    expect(row.className).toContain('sm:flex-row');
+    expect(input.className).toContain('w-full');
+    const button = screen.getByRole('button', { name: 'Render' });
+    expect(button.parentElement).toBe(row);
+    expect(button.className).toContain('w-full');
+    expect(button.className).toContain('sm:w-auto');
+  });
+});
+
 describe('render after Save: frame 6b', () => {
   it('keeps the text, shows chips per phrase, Render again, Before and After and the ticked list', async () => {
     const service = svc(async (prompt) => ({ ok: true, render: succeeded(prompt) }));
@@ -113,7 +128,7 @@ describe('render after Save: frame 6b', () => {
 
 describe('render after Save: errors', () => {
   it.each([
-    [{ ok: false, kind: 'limit' } as const, 'No more pictures for this design right now.'],
+    [{ ok: false, kind: 'limit' } as const, 'No more pictures right now.'],
     [{ ok: true, render: job('failed', { error: { code: 'x', message: 'y' } }) } as const, 'The picture could not be made.'],
     [{ ok: false, kind: 'error' } as const, 'Something went wrong.'],
   ])('shows a plain message and Try again', async (result, message) => {
