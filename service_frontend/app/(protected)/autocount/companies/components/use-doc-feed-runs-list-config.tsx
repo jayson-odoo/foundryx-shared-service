@@ -49,12 +49,7 @@ function summaryLabel(run: DocFeedRun): string {
     const deleteFailed = s.deleteFailed ? `, ${s.deleteFailed} delete failed` : '';
     return `${parts.join(', ')}, ${deletions}${deleteFailed}`;
   }
-  // SS-ACCOUNT-NO s10 - a poll keeps unchanged documents back: what it read,
-  // what it sent and what it held. A pre-filter poll row has none of the keys.
-  const read =
-    s.read === undefined ? [] : [`${s.read} read`, `${s.sent ?? 0} sent`, `${s.notChanged ?? 0} not changed`];
   const parts = [
-    ...read,
     `${s.created ?? 0} created`,
     `${s.updated ?? 0} updated`,
     `${s.unchanged ?? 0} unchanged`,
@@ -67,6 +62,29 @@ function summaryLabel(run: DocFeedRun): string {
   if (s.switchedOff) parts.push(`${s.switchedOff} switched off`);
   if (s.staleIgnored) parts.push(`${s.staleIgnored} stale`);
   return parts.join(', ');
+}
+
+/** SS-ACCOUNT-NO s10/s19 - a poll's read / sent / not changed counts, each its
+ * own column. A row without the key (an older poll, a re-check, a backfill)
+ * has no such count: its cell stays empty, never 0. */
+type PollCountKey = 'read' | 'sent' | 'notChanged';
+
+function pollCount(run: DocFeedRun, key: PollCountKey): number | undefined {
+  const s = run.summary;
+  if (!s || s.read === undefined) return undefined;
+  return s[key] ?? 0;
+}
+
+function pollCountColumn(id: PollCountKey, title: string): ColumnDef<DocFeedRun> {
+  return {
+    id,
+    accessorFn: (row) => pollCount(row, id) ?? '',
+    meta: { headerTitle: title },
+    header: ({ column }) => <DataGridColumnHeader title={title} column={column} />,
+    cell: ({ row }) => <span className="text-sm tabular-nums text-foreground">{pollCount(row.original, id) ?? ''}</span>,
+    size: 100,
+    enableSorting: false,
+  };
 }
 
 /** Plan 72 - a run whose summary carries counts by month (a registrations backfill). */
@@ -163,6 +181,9 @@ export function useDocFeedRunsListConfig(
         size: 90,
         enableSorting: false,
       },
+      pollCountColumn('read', 'Read'),
+      pollCountColumn('sent', 'Sent'),
+      pollCountColumn('notChanged', 'Not changed'),
       {
         id: 'summary',
         accessorFn: (row) => summaryLabel(row),

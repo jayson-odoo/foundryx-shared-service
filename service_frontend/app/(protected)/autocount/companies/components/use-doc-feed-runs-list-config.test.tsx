@@ -135,10 +135,59 @@ describe('summary null (crew DOCFEED-NULL-SUMMARY)', () => {
     expect(screen.getByText('2 created, 1 updated, 0 unchanged')).toBeTruthy();
   });
 
-  it('a poll row that kept unchanged documents back says read, sent and not changed', async () => {
-    const column = await summaryColumn();
+  async function countColumn(id: string) {
+    const { useDocFeedRunsListConfig } = await import('./use-doc-feed-runs-list-config');
+    const { result } = renderHook(() => useDocFeedRunsListConfig('co-1'));
+    const column = result.current.columns.find((c) => c.id === id);
+    if (!column || typeof column.cell !== 'function' || !('accessorFn' in column) || !column.accessorFn) {
+      throw new Error(`${id} column missing`);
+    }
+    return column as typeof column & { accessorFn: (row: DocFeedRun, index: number) => unknown; cell: (ctx: never) => ReactNode };
+  }
+
+  it('s19: read, sent and not changed are their own columns, out of the counters text', async () => {
     const row = { ...pollRow, summary: { read: 450, sent: 2, notChanged: 448, updated: 2 } };
-    expect(column.accessorFn(row, 0)).toBe('450 read, 2 sent, 448 not changed, 0 created, 2 updated, 0 unchanged');
+    const summary = await summaryColumn();
+    expect(summary.accessorFn(row, 0)).toBe('0 created, 2 updated, 0 unchanged');
+    for (const [id, title, value] of [
+      ['read', 'Read', 450],
+      ['sent', 'Sent', 2],
+      ['notChanged', 'Not changed', 448],
+    ] as const) {
+      const column = await countColumn(id);
+      expect(column.meta).toMatchObject({ headerTitle: title });
+      expect(column.accessorFn(row, 0)).toBe(value);
+      const { container, unmount } = render(<>{column.cell({ row: { original: row } } as never)}</>);
+      expect(container.textContent).toBe(String(value));
+      unmount();
+    }
+  });
+
+  it('s19: the three count columns sit before Counters, in order', async () => {
+    const { useDocFeedRunsListConfig } = await import('./use-doc-feed-runs-list-config');
+    const { result } = renderHook(() => useDocFeedRunsListConfig('co-1'));
+    const ids = result.current.columns.map((c) => c.id);
+    const at = ids.indexOf('summary');
+    expect(ids.slice(at - 3, at)).toEqual(['read', 'sent', 'notChanged']);
+  });
+
+  it.each([
+    ['an older poll row (no read key)', pollRow],
+    ['a re-check row', sweepRow],
+    ['a running row', runningRow],
+  ])('s19: %s shows an empty count cell, never 0', async (_name, run) => {
+    for (const id of ['read', 'sent', 'notChanged']) {
+      const column = await countColumn(id);
+      expect(column.accessorFn(run, 0)).toBe('');
+      const { container, unmount } = render(<>{column.cell({ row: { original: run } } as never)}</>);
+      expect(container.textContent).toBe('');
+      unmount();
+    }
+  });
+
+  it('s19: a poll that read nothing new shows its zeros (a real count)', async () => {
+    const row = { ...pollRow, summary: { read: 12, sent: 0, notChanged: 12 } };
+    expect((await countColumn('sent')).accessorFn(row, 0)).toBe(0);
   });
 
   it('control: a sweep row keeps its candidates label', async () => {
