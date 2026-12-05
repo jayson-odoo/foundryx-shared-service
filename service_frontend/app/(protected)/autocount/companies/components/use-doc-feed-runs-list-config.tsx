@@ -64,6 +64,29 @@ function summaryLabel(run: DocFeedRun): string {
   return parts.join(', ');
 }
 
+/** SS-ACCOUNT-NO s10/s19 - a poll's read / sent / not changed counts, each its
+ * own column. A row without the key (an older poll, a re-check, a backfill)
+ * has no such count: its cell stays empty, never 0. */
+type PollCountKey = 'read' | 'sent' | 'notChanged';
+
+function pollCount(run: DocFeedRun, key: PollCountKey): number | undefined {
+  const s = run.summary;
+  if (!s || s.read === undefined) return undefined;
+  return s[key] ?? 0;
+}
+
+function pollCountColumn(id: PollCountKey, title: string): ColumnDef<DocFeedRun> {
+  return {
+    id,
+    accessorFn: (row) => pollCount(row, id) ?? '',
+    meta: { headerTitle: title },
+    header: ({ column }) => <DataGridColumnHeader title={title} column={column} />,
+    cell: ({ row }) => <span className="text-sm tabular-nums text-foreground">{pollCount(row.original, id) ?? ''}</span>,
+    size: 100,
+    enableSorting: false,
+  };
+}
+
 /** Plan 72 - a run whose summary carries counts by month (a registrations backfill). */
 export function hasMonthCounts(run: DocFeedRun): boolean {
   return Object.keys(run.summary?.byMonth ?? {}).length > 0;
@@ -158,6 +181,9 @@ export function useDocFeedRunsListConfig(
         size: 90,
         enableSorting: false,
       },
+      pollCountColumn('read', 'Read'),
+      pollCountColumn('sent', 'Sent'),
+      pollCountColumn('notChanged', 'Not changed'),
       {
         id: 'summary',
         accessorFn: (row) => summaryLabel(row),
