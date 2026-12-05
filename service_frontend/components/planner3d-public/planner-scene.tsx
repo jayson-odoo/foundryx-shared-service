@@ -35,7 +35,20 @@ import {
   wallsToFade,
   type Quality,
 } from '@/lib/planner3d/scene-math';
-import type { PlannerProduct } from '@/types/planner3d-public';
+import {
+  CAPTURE_VIEWS,
+  colourByItem,
+  fitCaptureSize,
+  flipRows,
+  heroView,
+  hexToRgb,
+  maskLines,
+  readMask,
+  topView,
+  type CaptureCamera,
+  type SceneCapture,
+} from '@/lib/planner3d/capture';
+import type { PlannerCaptureView, PlannerProduct, PlannerViewCapture } from '@/types/planner3d-public';
 
 export interface PlannerSceneProps {
   design: Design;
@@ -44,6 +57,8 @@ export interface PlannerSceneProps {
   onSelect: (id: string | null) => void;
   /** Called once when a drag ends with the moved design. */
   onChange: (design: Design) => void;
+  /** Hands over the Save capture function once the renderer exists (null when it goes). */
+  onCaptureReady?: (capture: SceneCapture | null) => void;
 }
 
 const WALL_THICKNESS = 0.08;
@@ -182,7 +197,11 @@ function buildRoom(state: SceneState, design: Design): void {
     const material = new THREE.MeshStandardMaterial({ color: 0xefebe5, roughness: 0.9, transparent: true });
     state.walls.set(wall, material);
     const parts = wallSegments(wallLength(room, wall), room.heightMm, openingHoles(room, design.openings, wall));
-    for (const part of parts) roomGroup.add(wallPartMesh(wall, room, part, material));
+    for (const part of parts) {
+      const mesh = wallPartMesh(wall, room, part, material);
+      mesh.userData.wall = wall;
+      roomGroup.add(mesh);
+    }
   }
 
   for (const opening of design.openings) {
@@ -198,6 +217,7 @@ function buildRoom(state: SceneState, design: Design): void {
     });
     state.panes.push({ wall: opening.wall, material, base: material.opacity });
     const pane = wallPartMesh(opening.wall, room, hole, material);
+    pane.userData.wall = opening.wall;
     pane.scale.set(
       opening.wall === 'north' || opening.wall === 'south' ? 1 : 0.25,
       1,
@@ -333,12 +353,205 @@ function applyQuality(state: SceneState): void {
   });
 }
 
-export default function PlannerScene({ design, products, selectedId, onSelect, onChange }: PlannerSceneProps) {
+function canvasBlob(canvas: HTMLCanvasElement): Promise<Blob> {
+  return new Promise((resolve, reject) => {
+    canvas.toBlob((blob) => (blob ? resolve(blob) : reject(new Error('capture'))), 'image/png');
+  });
+}
+
+function sizedCanvas(width: number, height: number): { canvas: HTMLCanvasElement; ctx: CanvasRenderingContext2D } {
+  const canvas = document.createElement('canvas');
+  canvas.width = width;
+  canvas.height = height;
+  const ctx = canvas.getContext('2d');
+  if (!ctx) throw new Error('capture');
+  return { canvas, ctx };
+}
+
+function placeCamera(camera: THREE.PerspectiveCamera, view: CaptureCamera): void {
+  camera.up.set(...view.up);
+  camera.position.set(...view.position);
+  camera.lookAt(...view.target);
+}
+
+/**
+ * Draws the three Save views (S5-AC-30): per view the normal picture, a grey depth picture
+ * and a flat-colour product mask, all the same size (long side 1536). The scene and depth
+ * pictures are drawn on the page's own canvas and copied out in the same task; the mask is
+ * drawn into an unsmoothed render target (no anti-aliasing, lighting, tone mapping or colour
+ * conversion) and read back, so its colours are exact; lines with no pixel are left out.
+ */
+function captureScene(
+  state: SceneState,
+  host: HTMLElement,
+  liveCamera: THREE.PerspectiveCamera,
+  design: Design,
+  resize: () => void,
+): Promise<PlannerViewCapture[]> {
+  const { renderer, scene, roomGroup, itemsGroup } = state;
+  const { width, height } = fitCaptureSize(host.clientWidth, host.clientHeight);
+  const aspect = width / height;
+  const lines = maskLines(design);
+  const itemColour = colourByItem(design);
+
+  const cameras: Record<PlannerCaptureView, THREE.PerspectiveCamera> = {
+    hero: new THREE.PerspectiveCamera(BASE_FOV, aspect, 0.05, 100),
+    top: new THREE.PerspectiveCamera(BASE_FOV, aspect, 0.05, 100),
+    current: liveCamera.clone(),
+  };
+  placeCamera(cameras.hero, heroView(design.room));
+  placeCamera(cameras.top, topView(design.room, BASE_FOV, aspect));
+  for (const camera of Object.values(cameras)) {
+    camera.aspect = aspect;
+    camera.updateProjectionMatrix();
+    camera.updateMatrixWorld(true);
+  }
+
+  // What every capture changes, put back in `finally`.
+  const saved = {
+    background: scene.background,
+    environment: scene.environment,
+    toneMapping: renderer.toneMapping,
+    visible: new Map<THREE.Object3D, boolean>(),
+  };
+  const hide = (node: THREE.Object3D) => {
+    if (!saved.visible.has(node)) saved.visible.set(node, node.visible);
+    node.visible = false;
+  };
+  const maskMaterials = new Map<string, THREE.MeshBasicMaterial>();
+  const swapped: { mesh: THREE.Mesh; material: THREE.Material | THREE.Material[] }[] = [];
+  const depthMaterial = new THREE.MeshDepthMaterial();
+  const target = new THREE.WebGLRenderTarget(width, height, {
+    samples: 0,
+    type: THREE.UnsignedByteType,
+    format: THREE.RGBAFormat,
+    depthBuffer: true,
+  });
+  target.texture.colorSpace = THREE.NoColorSpace;
+  const drawn: { name: PlannerCaptureView; maskColours: Record<string, string>; canvases: HTMLCanvasElement[] }[] = [];
+
+  const copyCanvas = (): HTMLCanvasElement => {
+    const { canvas, ctx } = sizedCanvas(width, height);
+    ctx.drawImage(renderer.domElement, 0, 0, width, height);
+    return canvas;
+  };
+
+  try {
+    renderer.setPixelRatio(1);
+    renderer.setSize(width, height, false);
+    // Outlines (selection, boxes of models still loading) are never part of a capture.
+    itemsGroup.traverse((node) => {
+      if ((node as THREE.LineSegments).isLineSegments) hide(node);
+    });
+    for (const name of CAPTURE_VIEWS) {
+      const camera = cameras[name];
+      // Walls between this camera and the room are left out, as they fade on screen.
+      const faded = new Set(wallsToFade(design.room, { x: camera.position.x, z: camera.position.z }));
+      const fadedNodes: THREE.Object3D[] = [];
+      roomGroup.traverse((node) => {
+        if (node.userData.wall && faded.has(node.userData.wall as Wall) && node.visible) fadedNodes.push(node);
+      });
+      fadedNodes.forEach(hide);
+
+      // 1. scene: the normal picture.
+      renderer.render(scene, camera);
+      const sceneCanvas = copyCanvas();
+
+      // 2. depth: grey, near = light.
+      scene.overrideMaterial = depthMaterial;
+      scene.background = new THREE.Color(0x000000);
+      renderer.toneMapping = THREE.NoToneMapping;
+      renderer.render(scene, camera);
+      const depthCanvas = copyCanvas();
+      scene.overrideMaterial = null;
+
+      // 3. mask: products only, one flat colour per line, black everywhere else.
+      const roomWasVisible = roomGroup.visible;
+      roomGroup.visible = false;
+      scene.environment = null;
+      itemsGroup.traverse((node) => {
+        const mesh = node as THREE.Mesh;
+        if (!mesh.isMesh || !node.visible) return;
+        const material = mesh.material as THREE.Material | THREE.Material[];
+        const first = Array.isArray(material) ? material[0] : material;
+        if (!first || first.visible === false) return; // the invisible hit box
+        const colour = itemColour.get(mesh.userData.itemId as string);
+        if (!colour) return;
+        let flat = maskMaterials.get(colour);
+        if (!flat) {
+          const [r, g, b] = hexToRgb(colour);
+          // Set in the working (linear) space with no output conversion: the stored bytes are r, g, b.
+          flat = new THREE.MeshBasicMaterial({
+            color: new THREE.Color().setRGB(r / 255, g / 255, b / 255, THREE.LinearSRGBColorSpace),
+            toneMapped: false,
+            fog: false,
+          });
+          maskMaterials.set(colour, flat);
+        }
+        swapped.push({ mesh, material });
+        mesh.material = flat;
+      });
+      renderer.setRenderTarget(target);
+      renderer.setClearColor(0x000000, 1);
+      renderer.clear(true, true, true);
+      renderer.render(scene, camera);
+      const raw = new Uint8Array(width * height * 4);
+      renderer.readRenderTargetPixels(target, 0, 0, width, height, raw);
+      renderer.setRenderTarget(null);
+      for (const { mesh, material } of swapped.splice(0)) mesh.material = material;
+      roomGroup.visible = roomWasVisible;
+      scene.environment = saved.environment;
+      scene.background = saved.background;
+      renderer.toneMapping = saved.toneMapping;
+
+      const pixels = flipRows(raw, width, height);
+      const maskColours = readMask(pixels, lines);
+      const { canvas: maskCanvas, ctx } = sizedCanvas(width, height);
+      ctx.putImageData(new ImageData(pixels, width, height), 0, 0);
+
+      for (const node of fadedNodes) {
+        node.visible = saved.visible.get(node) ?? true;
+        saved.visible.delete(node);
+      }
+      drawn.push({ name, maskColours, canvases: [sceneCanvas, depthCanvas, maskCanvas] });
+    }
+  } finally {
+    for (const { mesh, material } of swapped) mesh.material = material;
+    scene.overrideMaterial = null;
+    scene.background = saved.background;
+    scene.environment = saved.environment;
+    renderer.toneMapping = saved.toneMapping;
+    renderer.setRenderTarget(null);
+    roomGroup.visible = true;
+    for (const [node, visible] of Array.from(saved.visible.entries())) node.visible = visible;
+    target.dispose();
+    depthMaterial.dispose();
+    maskMaterials.forEach((m) => m.dispose());
+    applyQuality(state);
+    resize();
+  }
+
+  return Promise.all(
+    drawn.map(async ({ name, maskColours, canvases }) => {
+      const [sceneBlob, depthBlob, maskBlob] = await Promise.all(canvases.map(canvasBlob));
+      return { name, maskColours, scene: sceneBlob, depth: depthBlob, mask: maskBlob };
+    }),
+  );
+}
+
+export default function PlannerScene({
+  design,
+  products,
+  selectedId,
+  onSelect,
+  onChange,
+  onCaptureReady,
+}: PlannerSceneProps) {
   const hostRef = useRef<HTMLDivElement | null>(null);
   const stateRef = useRef<SceneState | null>(null);
   const designRef = useRef(design);
-  const callbacks = useRef({ onSelect, onChange });
-  callbacks.current = { onSelect, onChange };
+  const callbacks = useRef({ onSelect, onChange, onCaptureReady });
+  callbacks.current = { onSelect, onChange, onCaptureReady };
 
   // Mount once: renderer, camera, lights, controls, input and the render loop.
   useEffect(() => {
@@ -519,7 +732,13 @@ export default function PlannerScene({ design, products, selectedId, onSelect, o
     };
     loop();
 
+    callbacks.current.onCaptureReady?.((captured: Design) => {
+      if (stateRef.current !== state) return Promise.reject(new Error('capture'));
+      return captureScene(state, host, camera, captured, resize);
+    });
+
     return () => {
+      callbacks.current.onCaptureReady?.(null);
       cancelAnimationFrame(frame);
       observer.disconnect();
       renderer.domElement.removeEventListener('pointerdown', onPointerDown, { capture: true });

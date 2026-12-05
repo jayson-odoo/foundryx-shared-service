@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { ApiError } from '@/lib/api-client';
+import type { PlannerViewCapture } from '@/types/planner3d-public';
 
 const publicFetch = vi.fn();
 vi.mock('@/lib/api-client', async (importOriginal) => ({
@@ -148,7 +149,7 @@ describe('planner captures and renders (slice 5)', () => {
   };
   const saved = { designId: 'dsn_a', revision: 1, editToken: 't', shareUrl: 'https://x/p/acme/planner?design=dsn_a' };
   const png = () => new Blob([new Uint8Array([137, 80, 78, 71])], { type: 'image/png' });
-  const views = [
+  const views: PlannerViewCapture[] = [
     { name: 'hero' as const, maskColours: { i0: '#ff1234' }, scene: png(), depth: png(), mask: png() },
     { name: 'top' as const, maskColours: {}, scene: png(), depth: png(), mask: png() },
   ];

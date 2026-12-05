@@ -3,7 +3,7 @@
  * capture size, one flat mask colour per product line and the mask read-back. The WebGL
  * drawing itself lives in `planner-scene.tsx`; everything here is testable without WebGL.
  */
-import type { PlannerCaptureView } from '@/types/planner3d-public';
+import type { PlannerCaptureView, PlannerViewCapture } from '@/types/planner3d-public';
 import type { Design, RoomSize } from './room';
 import { designLines } from './save';
 
@@ -89,7 +89,11 @@ export function readMask(pixels: Uint8Array | Uint8ClampedArray, lines: MaskLine
 }
 
 /** WebGL reads rows bottom-up; images are top-down. */
-export function flipRows(pixels: Uint8Array | Uint8ClampedArray, width: number, height: number): Uint8ClampedArray {
+export function flipRows(
+  pixels: Uint8Array | Uint8ClampedArray,
+  width: number,
+  height: number,
+): Uint8ClampedArray<ArrayBuffer> {
   const row = width * 4;
   const out = new Uint8ClampedArray(pixels.length);
   for (let y = 0; y < height; y += 1) {
@@ -133,3 +137,6 @@ export function splitPhrases(text: string): string[] {
     .map((p) => p.trim())
     .filter((p) => p.length > 0);
 }
+
+/** The scene's capture function (owned by `planner-scene.tsx`): all three views, or throws. */
+export type SceneCapture = (design: Design) => Promise<PlannerViewCapture[]>;
