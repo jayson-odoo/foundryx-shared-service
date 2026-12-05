@@ -192,12 +192,21 @@ class DocFeedLedgerRepository:
 
     def set_digest(
         self, tenant_id: str, company_id: str, feed: str, book: str, doc_key: int,
-        *, content_digest: str,
+        *, content_digest: str, pushed_at: Optional[datetime] = None,
     ) -> None:
         """DOC-FEED-WINDOW - record the digest of content the CRM has now
         SEEN without touching anything else on the row (a ``stale_ignored``
         verdict: the CRM kept its newer copy, but this content must not be
-        re-pushed by every re-check)."""
+        re-pushed by every re-check). s13: always clears ``vanished_at`` (the
+        CRM just answered for this document, so it is live there); with
+        ``pushed_at`` it also stamps the push (a not-stored marker's 20 h
+        re-send limit counts from it)."""
+        values: Dict[Any, Any] = {
+            AcDocFeedLedger.content_digest: content_digest,
+            AcDocFeedLedger.vanished_at: None,
+        }
+        if pushed_at is not None:
+            values[AcDocFeedLedger.pushed_at] = pushed_at
         (
             self.db.query(AcDocFeedLedger)
             .filter(
@@ -207,32 +216,39 @@ class DocFeedLedgerRepository:
                 AcDocFeedLedger.book == book,
                 AcDocFeedLedger.doc_key == doc_key,
             )
-            .update({AcDocFeedLedger.content_digest: content_digest}, synchronize_session=False)
+            .update(values, synchronize_session=False)
         )
 
-    def digests_for(
+    def push_state_for(
         self, tenant_id: str, company_id: str, feed: str, book: str, doc_keys: List[int],
-    ) -> Dict[int, Optional[str]]:
-        """DOC-FEED-WINDOW - ``{doc_key: content_digest}`` for the given keys
-        of (feed, book); a key with no ledger row is absent. Batched in
-        chunks so a 180-day re-check never builds one giant ``IN``."""
-        out: Dict[int, Optional[str]] = {}
+    ) -> Dict[int, Tuple[Optional[str], Optional[datetime]]]:
+        """DOC-FEED-WINDOW - ``{doc_key: (content_digest, pushed_at)}`` for the
+        given keys of (feed, book). A key with no ledger row is absent, and so
+        is a VANISHED row (s13 FIX B): the sweep cancelled that document in
+        the CRM, so its old digest must never hold the same content back when
+        it is read again. Batched in chunks so a 180-day re-check never builds
+        one giant ``IN``."""
+        out: Dict[int, Tuple[Optional[str], Optional[datetime]]] = {}
         keys = list(doc_keys)
         for i in range(0, len(keys), 500):
             chunk = keys[i:i + 500]
             rows = (
-                self.db.query(AcDocFeedLedger.doc_key, AcDocFeedLedger.content_digest)
+                self.db.query(
+                    AcDocFeedLedger.doc_key, AcDocFeedLedger.content_digest,
+                    AcDocFeedLedger.pushed_at,
+                )
                 .filter(
                     AcDocFeedLedger.tenant_id == tenant_id,
                     AcDocFeedLedger.company_id == company_id,
                     AcDocFeedLedger.feed == feed,
                     AcDocFeedLedger.book == book,
                     AcDocFeedLedger.doc_key.in_(chunk),
+                    AcDocFeedLedger.vanished_at.is_(None),
                 )
                 .all()
             )
-            for key, digest in rows:
-                out[int(key)] = digest
+            for key, digest, pushed_at in rows:
+                out[int(key)] = (digest, pushed_at)
         return out
 
     def window_rows(
@@ -345,7 +361,7 @@ class DocFeedIssueRepository:
     ) -> Dict[int, Any]:
         """DOC-FEED-WINDOW - ``{doc_key: stored record_json}`` of the open
         issue rows (either kind) among ``doc_keys``; chunked like
-        ``DocFeedLedgerRepository.digests_for``."""
+        ``DocFeedLedgerRepository.push_state_for``."""
         out: Dict[int, Any] = {}
         keys = list(doc_keys)
         for i in range(0, len(keys), 500):

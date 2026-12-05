@@ -71,16 +71,35 @@ and nothing advanced. One copy per DocKey (greatest `LastModified`), pushed olde
 cursor advances **only on a fully successful live tick**; a dry run never advances it, never
 writes the ledger and never writes issue rows. A record with no integer DocKey is `skippedNoKey`, never sent.
 
-**Only changed documents are sent (SS-ACCOUNT-NO s10).** The poll keeps a document back through
-the SAME filter as the re-check (`runner.needs_push_filter`, §4): its `content_digest` equals the
-ledger's last delivered digest, or an open issue already holds this exact content. So an edit
-(header, line, cancel, re-open, a deleted line), a ledger row with no digest yet, no ledger row,
-or a push that never got a verdict (sink error) is sent; an unchanged document is not. A read
-document with an open `retryable` row always goes out as this tick's fresh copy, so its delivery
-closes the row (D9, not counted as `resent`; a dry run counts it as sent too). The digest is over the record the sink posts (`RawVendorRecord`
-sends the vendor record verbatim; a registration's wire is a pure function of it). A dry run
-applies the same filter. Poll summary: `read` (documents read), `sent` (pushed, D9 re-sends
-included), `notChanged` (kept back), then the CRM verdict counts. Backfill never filters.
+**Only changed documents are sent (SS-ACCOUNT-NO s10, s13).** The poll keeps a document back
+through the SAME filter as the re-check (`runner.needs_push_filter`, section 4): its
+`content_digest` equals the ledger's last delivered digest, or (re-check only) an open issue
+already holds this exact content. So an edit (header, line, cancel, re-open, a deleted line), a
+ledger row with no digest yet, no ledger row, or a push that never got a verdict (sink error) is
+sent; an unchanged document is not. s13 rules:
+- The poll (`resend_open_issues=True`) sends every document it read that has an open issue of
+  ANY kind (`retryable` or `failed`: needs review, number held by another document, database
+  error), because the CRM answers some temporary faults as final. Its delivery closes the row (not
+  counted as `resent`; a dry run counts it as sent too). The nightly re-check keeps contract
+  section 3: a `failed` document waits for a change. In both, an open issue is checked before the
+  ledger digest, so a document whose row holds an older copy than the one the ledger matches is
+  sent once (its delivery closes the row).
+- No digest holds back what the CRM did not really store. A vanished ledger row (the sweep
+  cancelled it in the CRM) is ignored by `push_state_for`, so the same content read again is sent.
+  An answer warning `history_live_kept` or `customer_unresolved` (`records.NOT_STORED_WARNINGS`)
+  saves `not_stored_marker(digest)`, never the digest: the same content goes again at most once
+  per `NOT_STORED_RESEND_HOURS` (20) from the poll or the re-check, until the CRM answers without
+  the warning (then the real digest is saved) or the document changes (sent at once). Bound: the
+  poll reads a document while its `LastModified` is inside `pollLookbackDays` (default yesterday
+  and today), the re-check while its `DocDate` is inside `recheckDays` (default 45), so one
+  not-stored document is sent about once a day for at most `recheckDays` + 1 days. A
+  `stale_ignored` answer with such a warning saves the marker the same way and stamps `pushed_at`;
+  any `stale_ignored` answer clears `vanished_at` (the CRM holds the document).
+
+The digest is over the record the sink posts (`RawVendorRecord` sends the vendor record verbatim;
+a registration's wire is a pure function of it). A dry run applies the same filter. Poll summary:
+`read` (documents read), `sent` (pushed, D9 re-sends included), `notChanged` (kept back), then
+the CRM verdict counts. Backfill never filters.
 
 ## 3. Verdicts, ledger, issues, D9 re-send
 

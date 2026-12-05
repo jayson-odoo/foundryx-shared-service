@@ -103,6 +103,22 @@ def content_digest(record: Dict[str, Any]) -> str:
     return hashlib.sha256(canonical.encode("utf-8")).hexdigest()
 
 
+# s13 FIX B - answers that mean the CRM did NOT really store this content
+# (it kept its live copy, or could not link the customer): no real digest is
+# saved for them, so nothing holds the document back for good.
+NOT_STORED_WARNINGS = frozenset({"history_live_kept", "customer_unresolved"})
+# A not-stored document goes again at most once per this many hours (poll or
+# re-check), until the CRM answers without the warning or the document changes.
+NOT_STORED_RESEND_HOURS = 20
+
+
+def not_stored_marker(digest: str) -> str:
+    """The ledger value saved for a not-stored answer: 64 hex like a digest
+    (fits the column, no migration) but never equal to any real content
+    digest, so it can only throttle a re-send, never count as delivered."""
+    return hashlib.sha256(f"not-stored:{digest}".encode("utf-8")).hexdigest()
+
+
 def push_order(records: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
     """``LastModified`` ascending (D8) - oldest first, stale-guard friendly."""
     return sorted(records, key=lambda r: str(r.get("LastModified") or ""))
