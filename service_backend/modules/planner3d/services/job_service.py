@@ -10,11 +10,14 @@ from __future__ import annotations
 
 import hashlib
 import io
+import json
 import logging
+import math
 import re
 from typing import Dict, List, Optional, Sequence, Tuple
 
 from PIL import Image
+from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session
 
 from app.config import settings
@@ -27,6 +30,7 @@ from ..models import (
     KIND_CONVERT,
     KIND_MODEL,
     KIND_RENDER,
+    ENGINE_STUB,
     P3Job,
     P3JobFile,
     STATUS_CANCELLED,
@@ -53,6 +57,7 @@ MAX_SIDE_PX = 4096
 
 EXPORT_NAMES = ("model.glb", "model.gltf", "model.obj", "model.mtl", "model.fbx", "model.stl")
 _CANDIDATE = re.compile(r"^candidate-([1-3])\.(glb|json)$")
+_REPORT = re.compile(r"^candidate-([1-3])\.json$")
 _ROLE = re.compile(r"^[A-Za-z0-9_.-]{1,32}$")
 
 
@@ -241,6 +246,7 @@ def _create_with_inputs(
     params: dict,
     inputs: Sequence[Tuple[str, str, bytes, str]],
     source_job_id: Optional[str] = None,
+    design: Optional[Tuple[str, int, str]] = None,
 ) -> schemas.JobOut:
     job = P3Job(
         tenant_id=tenant_id,
@@ -251,6 +257,8 @@ def _create_with_inputs(
         created_by_user_id=user_id,
         source_job_id=source_job_id,
     )
+    if design is not None:  # PLANNER-3D-PUB-S5: (design id, revision, view)
+        job.design_id, job.design_revision, job.view = design
     saved: List[str] = []
     try:
         repo.add(db, job)
@@ -277,8 +285,19 @@ def _create_with_inputs(
         for key in saved:
             _drop_blob(db, tenant_id, key)
         raise
+    run_if_stub(db, job)
     db.refresh(job)
     return present_one(db, tenant_id, job)
+
+
+def run_if_stub(db: Session, job: P3Job) -> None:
+    """A render job on the stub engine (no worker configured, contract 6.3) runs in process
+    now, through the same claim / outputs / finish handler a worker drives."""
+    if job.kind == KIND_RENDER and job.engine == ENGINE_STUB:
+        from . import stub_render
+
+        stub_render.run(db, job)
+        db.expire_all()
 
 
 # ── staff: read ─────────────────────────────────────────────────────────────
@@ -515,6 +534,41 @@ def put_output(
     return schemas.OutputAck(name=name, size=len(data), sha256=_sha(data))
 
 
+# ── reported cost (SS-PLANNER3D-JOBS-LIST) ──────────────────────────────────
+
+def report_usd(db: Session, tenant_id: str, files: Sequence[Tuple[str, str]]) -> Dict[str, float]:
+    """``{candidate-N.glb: usd}`` from ``(name, storage_key)`` pairs of the engine's
+    ``candidate-N.json`` reports. A report that is missing, unreadable or carries
+    no number is left out; a database error is NOT swallowed (it would leave the
+    transaction aborted)."""
+    reports = [(n, k) for n, k in files if _REPORT.match(n)]
+    if not reports:
+        return {}
+    storage = storage_for_tenant(db, tenant_id)
+    out: Dict[str, float] = {}
+    for name, key in reports:
+        try:
+            data, _ = storage.fetch(key)
+            usd = json.loads(data.decode("utf-8")).get("usd")
+        except SQLAlchemyError:
+            raise
+        except Exception:  # noqa: BLE001 - a missing/bad report blob never breaks the job
+            continue
+        if isinstance(usd, bool) or not isinstance(usd, (int, float)) or not math.isfinite(usd) or usd < 0:
+            continue
+        out[f"candidate-{_REPORT.match(name).group(1)}.glb"] = float(usd)
+    return out
+
+
+def report_costs(db: Session, job: P3Job) -> Dict[str, float]:
+    rows = repo.out_files(db, job.tenant_id, job.id)
+    return report_usd(db, job.tenant_id, [(r.name, r.storage_key) for r in rows])
+
+
+def total_cost(costs: Dict[str, float]) -> Optional[float]:
+    return round(sum(costs.values()), 6) if costs else None
+
+
 def _success_problem(db: Session, job: P3Job) -> Optional[Tuple[str, str]]:
     """None when the job's outputs satisfy its kind, else (code, message)."""
     outs = {f.name: f for f in repo.out_files(db, job.tenant_id, job.id)}
@@ -553,6 +607,34 @@ def _success_problem(db: Session, job: P3Job) -> Optional[Tuple[str, str]]:
     return "bad_kind", "Unknown job kind."
 
 
+def _reencode_png(raw: bytes) -> bytes:
+    with Image.open(io.BytesIO(raw)) as img:
+        pixels = img.convert("RGB")
+    buf = io.BytesIO()
+    pixels.save(buf, "PNG")
+    return buf.getvalue()
+
+
+def _store_before(db: Session, job: P3Job) -> None:
+    """The ``before`` result file (contract 3.4): SS's own copy of the scene capture the render
+    was guided by, stored as an output so it rides the same signed links as the render. The
+    customer's PNG is re-encoded (pixels only), so its text chunks or trailing bytes never
+    reach a receiver."""
+    scene = repo.find_file(db, job.tenant_id, job.id, "scene.png", DIRECTION_IN)
+    if scene is None or repo.find_file(db, job.tenant_id, job.id, "before.png", DIRECTION_OUT) is not None:
+        return
+    raw, _ = _fetch(db, job.tenant_id, scene)
+    data = _reencode_png(raw)
+    key = _store(db, job.tenant_id, job.id, "before.png", data, sniff.MIME_PNG)
+    repo.add(
+        db,
+        P3JobFile(
+            tenant_id=job.tenant_id, job_id=job.id, direction=DIRECTION_OUT, role="before",
+            name="before.png", mime=sniff.MIME_PNG, size=len(data), sha256=_sha(data), storage_key=key,
+        ),
+    )
+
+
 def finish(
     db: Session,
     worker: str,
@@ -579,6 +661,14 @@ def finish(
             values.update(status=STATUS_FAILED, error_code=problem[0], error_message=problem[1])
         else:
             values.update(status=STATUS_SUCCEEDED, progress=100)
+            if job.kind == KIND_RENDER:
+                _store_before(db, job)
+    # Fill the cost only when nothing set it yet: an engine that records the full
+    # job spend itself (SS-run Claude jobs, lane SS-PLANNER3D-CLAUDE-WORKER) keeps it.
+    if job.kind == KIND_MODEL and job.cost_usd is None:
+        cost = total_cost(report_costs(db, job))
+        if cost is not None:
+            values["cost_usd"] = cost
     if not repo.finish(db, job.id, worker, **values):
         db.rollback()
         raise P3Error(404, "job_not_found", "Job not found.")
@@ -587,6 +677,56 @@ def finish(
     done = repo.get_by_id(db, job_id)
     events_service.queue_job_event(db, done)
     return present_one(db, done.tenant_id, done)
+
+
+def backfill_costs(db: Session) -> int:
+    """Store the reported cost on model jobs that finished before the column
+    existed (SS-PLANNER3D-JOBS-LIST; migration 0003 calls this). Idempotent: only
+    NULL costs are touched; a job whose reports carry no ``usd`` stays NULL ("-"
+    on screen, never 0). Uses frozen Core table shapes, not the live ORM models,
+    so a later model column can never break the old migration. Flushes only -
+    the caller owns the transaction."""
+    from sqlalchemy import Column, Float, MetaData, String, Table, and_, exists, select, update
+
+    from ..db import PLANNER3D_SCHEMA
+
+    meta = MetaData()
+    jobs = Table(
+        "p3_job", meta,
+        Column("id", String, primary_key=True), Column("tenant_id", String),
+        Column("kind", String), Column("cost_usd", Float),
+        schema=PLANNER3D_SCHEMA,
+    )
+    files = Table(
+        "p3_job_file", meta,
+        Column("id", String, primary_key=True), Column("tenant_id", String), Column("job_id", String),
+        Column("direction", String), Column("name", String), Column("storage_key", String),
+        schema=PLANNER3D_SCHEMA,
+    )
+    report = and_(
+        files.c.job_id == jobs.c.id,
+        files.c.tenant_id == jobs.c.tenant_id,
+        files.c.direction == DIRECTION_OUT,
+        files.c.name.like("candidate-%.json"),
+    )
+    todo = db.execute(
+        select(jobs.c.id, jobs.c.tenant_id).where(
+            jobs.c.kind == KIND_MODEL, jobs.c.cost_usd.is_(None), exists().where(report)
+        )
+    ).all()
+    filled = 0
+    for job_id, tenant_id in todo:
+        pairs = db.execute(
+            select(files.c.name, files.c.storage_key).where(
+                files.c.job_id == job_id, files.c.tenant_id == tenant_id, files.c.direction == DIRECTION_OUT
+            )
+        ).all()
+        cost = total_cost(report_usd(db, tenant_id, [(n, k) for n, k in pairs]))
+        if cost is not None:
+            db.execute(update(jobs).where(jobs.c.id == job_id, jobs.c.tenant_id == tenant_id).values(cost_usd=cost))
+            filled += 1
+    db.flush()
+    return filled
 
 
 # ── engine label backfill (SS-PLANNER3D-CLAUDE-WORKER) ──────────────────────

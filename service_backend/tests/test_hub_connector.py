@@ -812,7 +812,7 @@ def test_hub_history_records_who_what_old_and_new(client, hc, crm, stub_hub):
 def test_scheduled_tasks_show_last_run_error_and_run_now(client, hc, crm, stub_hub):
     headers = _login(client)
     tasks = client.get("/hub-connector/scheduled-tasks", headers=headers).json()["data"]
-    assert [t["key"] for t in tasks] == ["crm-sync", "delivery-retries"]
+    assert [t["key"] for t in tasks] == ["crm-sync", "delivery-retries", "wins-to-crm"]
     assert tasks[0]["lastRunAt"] is None and tasks[0]["schedule"] == "Every 10 minutes"
     _connect_feed(client, headers)
     crm.status = 403

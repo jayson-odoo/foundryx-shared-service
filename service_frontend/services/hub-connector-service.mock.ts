@@ -6,6 +6,7 @@ import type {
   Hub,
   HubCustomer,
   HubDelivery,
+  HubWin,
   Option,
   OptionKind,
   Page,
@@ -57,6 +58,7 @@ export interface MockState {
   hubs: Hub[];
   customers: HubCustomer[];
   deliveries: Record<string, HubDelivery[]>;
+  wins: Record<string, HubWin[]>;
   keys: ApiKey[];
   sync: SyncState;
 }
@@ -69,6 +71,8 @@ function seed(): MockState {
     callbackUrl: 'https://hub.example.com/hooks/availability',
     exposePrice: false,
     active: true,
+    sendEvents: false,
+    sendWins: false,
     customerCount: 2,
     lastSuccessAt: NOW,
     createdAt: NOW,
@@ -91,8 +95,14 @@ function seed(): MockState {
     customers: [mk('hc-1', CUSTOMERS[0], ['LOC-N', 'LOC-S'], ['BR-A']), mk('hc-2', CUSTOMERS[1], ['LOC-E'], ['BR-A', 'BR-B'])],
     deliveries: {
       [hub.id]: [
-        { id: 'd-1', event: 'availability.updated', customerCode: 'CU-001', customerName: 'Sample Trading Co', status: 'SUCCESS', attempt: 1, lastCode: 200, lastError: null, createdAt: NOW, lastAttemptAt: NOW },
-        { id: 'd-2', event: 'availability.updated', customerCode: 'CU-002', customerName: 'Example Supplies Ltd', status: 'FAILED', attempt: 4, lastCode: 503, lastError: 'Receiver unavailable', createdAt: NOW, lastAttemptAt: NOW },
+        { id: 'd-1', event: 'availability.updated', customerCode: 'CU-001', customerName: 'Sample Trading Co', eventCode: null, status: 'SUCCESS', attempt: 1, lastCode: 200, lastError: null, createdAt: NOW, lastAttemptAt: NOW },
+        { id: 'd-2', event: 'availability.updated', customerCode: 'CU-002', customerName: 'Example Supplies Ltd', eventCode: null, status: 'FAILED', attempt: 4, lastCode: 503, lastError: 'Receiver unavailable', createdAt: NOW, lastAttemptAt: NOW },
+      ],
+    },
+    wins: {
+      [hub.id]: [
+        { id: 'w-1', eventCode: 'EV-0001', orderRef: 'SO-0001', productCode: 'P-1', qty: '1.0000', price: '100.00', status: 'won', sendStatus: 'HELD', attempt: 0, lastError: null, lastAttemptAt: null, sentAt: null, createdAt: NOW },
+        { id: 'w-2', eventCode: 'EV-0001', orderRef: 'SO-0002', productCode: 'P-2', qty: '1.0000', price: '120.00', status: 'lapsed', sendStatus: 'FAILED', attempt: 7, lastError: 'The CRM rate limit was reached.', lastAttemptAt: NOW, sentAt: null, createdAt: NOW },
       ],
     },
     sync: {
@@ -115,6 +125,7 @@ export function createMockHubConnectorService(): HubConnectorService & { state: 
   let tasks: ScheduledTask[] = [
     { key: 'crm-sync', name: 'Stock sync from the CRM', schedule: every(10), lastRunAt: NOW, lastError: null },
     { key: 'delivery-retries', name: 'Hub delivery retries', schedule: 'Every minute', lastRunAt: NOW, lastError: null },
+    { key: 'wins-to-crm', name: 'Winners to the CRM', schedule: 'Every minute', lastRunAt: null, lastError: null },
   ];
   const nextId = (p: string) => `${p}-${++n}`;
   const hubOf = (id: string): Hub => {
@@ -137,7 +148,7 @@ export function createMockHubConnectorService(): HubConnectorService & { state: 
       return paginate(state.hubs, query, (h) => `${h.name} ${h.code} ${h.callbackUrl}`, (h, f) => (h as unknown as Record<string, unknown>)[f]);
     },
     async createHub(input) {
-      const hub: Hub = { id: nextId('hub'), ...input, exposePrice: false, active: true, customerCount: 0, lastSuccessAt: null, createdAt: NOW, updatedAt: NOW };
+      const hub: Hub = { id: nextId('hub'), ...input, exposePrice: false, active: true, sendEvents: false, sendWins: false, customerCount: 0, lastSuccessAt: null, createdAt: NOW, updatedAt: NOW };
       state.hubs.push(hub);
       return { hub, signingSecret: 'whsec_mock_0123456789abcdef' };
     },
@@ -227,6 +238,23 @@ export function createMockHubConnectorService(): HubConnectorService & { state: 
           d.lastError = null;
         }
       }
+    },
+
+    async listWins(hubId, query) {
+      return paginate(state.wins[hubId] ?? [], query, (w) => `${w.orderRef} ${w.eventCode} ${w.productCode}`, (w, f) =>
+        (w as unknown as Record<string, unknown>)[f]);
+    },
+    async sendWins(hubId, ids) {
+      const hub = hubOf(hubId);
+      let sent = 0;
+      for (const w of state.wins[hubId] ?? []) {
+        if (!ids.includes(w.id) || !hub.sendWins || w.sendStatus === 'SENT') continue;
+        w.sendStatus = 'SENT';
+        w.lastError = null;
+        w.sentAt = NOW;
+        sent += 1;
+      }
+      return { sent, skipped: ids.length - sent, failed: 0 };
     },
 
     async listOptions(kind: OptionKind, search) {

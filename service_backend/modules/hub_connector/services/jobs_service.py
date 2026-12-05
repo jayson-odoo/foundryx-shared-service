@@ -18,9 +18,11 @@ from .hub_service import HubError
 
 JOB_SYNC = "crm-sync"
 JOB_RETRIES = "delivery-retries"
+JOB_WINS = "wins-to-crm"
 JOBS = {
     JOB_SYNC: {"name": "Stock sync from the CRM"},
     JOB_RETRIES: {"name": "Hub delivery retries", "schedule": "Every minute"},
+    JOB_WINS: {"name": "Winners to the CRM", "schedule": "Every minute"},
 }
 
 
@@ -41,6 +43,7 @@ def stamp(db: Session, job: str, error: Optional[str]) -> None:
 def list_jobs(db: Session, tenant_id: str) -> List[Dict[str, Any]]:
     state = sync_service.get_state(db, tenant_id)
     retries = db.get(HcJobRun, JOB_RETRIES)
+    wins = db.get(HcJobRun, JOB_WINS)
     return [
         {
             "key": JOB_SYNC,
@@ -55,6 +58,12 @@ def list_jobs(db: Session, tenant_id: str) -> List[Dict[str, Any]]:
             "lastRunAt": retries.last_run_at if retries else None,
             "lastError": retries.last_error if retries else None,
         },
+        {
+            "key": JOB_WINS,
+            **JOBS[JOB_WINS],
+            "lastRunAt": wins.last_run_at if wins else None,
+            "lastError": wins.last_error if wins else None,
+        },
     ]
 
 
@@ -64,5 +73,10 @@ def run_now(db: Session, tenant_id: str, job: str) -> None:
         return
     if job == JOB_RETRIES:
         delivery_service.run_due(db, tenant_id=tenant_id)
+        return
+    if job == JOB_WINS:
+        from . import events_service
+
+        events_service.send_due_wins(db, tenant_id=tenant_id)
         return
     raise HubError(404, "job_not_found", "This task does not exist.")

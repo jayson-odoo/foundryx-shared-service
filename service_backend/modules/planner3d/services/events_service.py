@@ -41,6 +41,7 @@ from ..models import (
     DELIVERY_SUCCESS,
     KIND_CONVERT,
     KIND_MODEL,
+    KIND_RENDER,
     LEGACY_ENGINE_GPU,
     P3Delivery,
     P3Job,
@@ -52,8 +53,12 @@ logger = logging.getLogger(__name__)
 
 EVENT_CANDIDATES_READY = "model.candidates_ready"
 EVENT_MODEL_READY = "model.ready"
-EVENT_TYPES = (EVENT_CANDIDATES_READY, EVENT_MODEL_READY)
-EVENT_FOR_KIND = {KIND_MODEL: EVENT_CANDIDATES_READY, KIND_CONVERT: EVENT_MODEL_READY}
+# PLANNER-3D-PUB-S3 (contract 5.5): a customer saved a design on the public planner.
+EVENT_DESIGN_SAVED = "design.saved"
+# PLANNER-3D-PUB-S5 (contract 5.6): a render job reached a final state.
+EVENT_RENDER_READY = "render.ready"
+EVENT_TYPES = (EVENT_CANDIDATES_READY, EVENT_MODEL_READY, EVENT_DESIGN_SAVED, EVENT_RENDER_READY)
+EVENT_FOR_KIND = {KIND_MODEL: EVENT_CANDIDATES_READY, KIND_CONVERT: EVENT_MODEL_READY, KIND_RENDER: EVENT_RENDER_READY}
 MAX_RECEIVERS = 5
 RETRY_LADDER = [60, 300, 1800, 7200, 21600, 86400]
 MAX_ATTEMPTS = len(RETRY_LADDER) + 1
@@ -164,9 +169,30 @@ def envelope(event: str, data: Dict[str, Any]) -> Dict[str, Any]:
     }
 
 
+def render_event_data(db: Session, job: P3Job) -> Dict[str, Any]:
+    """``render.ready`` data (contract 5.6). ``designId`` / ``revision`` / ``plannerCode`` are
+    null for a staff render that names no design. ``products`` comes from SS's own check."""
+    from . import gateway_service, render_service
+
+    design = render_service.design_of(db, job)
+    return {
+        "jobId": job.id,
+        "designId": job.design_id,
+        "revision": job.design_revision,
+        "plannerCode": design.planner_code if design is not None else None,
+        "status": job.status,
+        "engine": job.engine or LEGACY_ENGINE_GPU,
+        "files": gateway_service.result_files(db, job),
+        "products": render_service.products_of(db, job),
+        "error": gateway_service.error_out(job),
+    }
+
+
 def event_data(db: Session, job: P3Job) -> Dict[str, Any]:
     from . import gateway_service
 
+    if job.kind == KIND_RENDER:
+        return render_event_data(db, job)
     params = job.params_json or {}
     data: Dict[str, Any] = {
         "jobId": job.id,
@@ -195,6 +221,35 @@ def event_data(db: Session, job: P3Job) -> Dict[str, Any]:
     return data
 
 
+def add_event_deliveries(
+    db: Session, tenant_id: str, event: str, data: Dict[str, Any], *, job_id: Optional[str] = None
+) -> List[str]:
+    """Add one delivery per active receiver of ``tenant_id`` that asked for ``event``, all
+    carrying the SAME envelope id; the body is Fernet-encrypted at rest. Flushes, never
+    commits: the caller commits it with its own write (so a saved design and its lead
+    event land together) and then calls ``enqueue`` with the ids."""
+    receivers = [r for r in list_receivers(db, tenant_id) if event in (r.events_json or [])]
+    if not receivers:
+        return []
+    body = json.dumps(envelope(event, data), separators=(",", ":"))
+    env_id = json.loads(body)["id"]
+    ids = []
+    for receiver in receivers:
+        row = P3Delivery(
+            tenant_id=tenant_id,
+            receiver_id=receiver.id,
+            job_id=job_id,
+            event_id=env_id,
+            event=event,
+            body_encrypted=encrypt_secret({"body": body}),
+            next_at=_now(),
+        )
+        db.add(row)
+        db.flush()
+        ids.append(row.id)
+    return ids
+
+
 def queue_job_event(db: Session, job: P3Job) -> List[str]:
     """Queue the final-state event of a model or convert job to every receiver of its
     tenant that asked for it, then hand the deliveries to the worker. Never raises:
@@ -203,25 +258,9 @@ def queue_job_event(db: Session, job: P3Job) -> List[str]:
     if event is None:
         return []
     try:
-        receivers = [r for r in list_receivers(db, job.tenant_id) if event in (r.events_json or [])]
-        if not receivers:
+        ids = add_event_deliveries(db, job.tenant_id, event, event_data(db, job), job_id=job.id)
+        if not ids:
             return []
-        body = json.dumps(envelope(event, event_data(db, job)), separators=(",", ":"))
-        env_id = json.loads(body)["id"]
-        ids = []
-        for receiver in receivers:
-            row = P3Delivery(
-                tenant_id=job.tenant_id,
-                receiver_id=receiver.id,
-                job_id=job.id,
-                event_id=env_id,
-                event=event,
-                body_encrypted=encrypt_secret({"body": body}),
-                next_at=_now(),
-            )
-            db.add(row)
-            db.flush()
-            ids.append(row.id)
         db.commit()
     except Exception:  # noqa: BLE001 - ids only in the log
         logger.exception("planner3d: could not queue the %s event for job %s", event, job.id)

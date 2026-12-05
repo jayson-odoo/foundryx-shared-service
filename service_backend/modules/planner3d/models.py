@@ -55,6 +55,8 @@ class P3Job(Planner3dBase):
         # One live Idempotency-Key per tenant (S1, contract 3.7). The column is
         # cleared when its 24 hour window has passed, so the key can be reused.
         Index("uq_p3_job_idempotency", "tenant_id", "idempotency_ref", unique=True),
+        # PLANNER-3D-PUB-S5: renders of one saved design (per-design budget, public reads).
+        Index("ix_p3_job_design", "tenant_id", "design_id"),
     )
 
     id = Column(String, primary_key=True, default=_uuid)
@@ -83,6 +85,11 @@ class P3Job(Planner3dBase):
     # US$ the job spent (SS-PLANNER3D-JOBS-LIST adds the column; a Claude job run in
     # Shared Service writes its FULL spend here as each API call returns, failed
     # versions included). ``usage_json``: tokens / calls / model of that spend.
+    # PLANNER-3D-PUB-S5: a render of a saved design names the design, the revision it drew
+    # and the captured view (contract 3.4 / 3.5 ``designId``); NULL on every other job.
+    design_id = Column(String(64), nullable=True)
+    design_revision = Column(Integer, nullable=True)
+    view = Column(String(16), nullable=True)
     cost_usd = Column(Float, nullable=True)
     usage_json = Column(_JSON, nullable=True)
     created_at = Column(UTCDateTime(), default=_now, nullable=False)
@@ -227,6 +234,11 @@ class P3Delivery(Planner3dBase):
 
 DEFAULT_JOB_CAP_USD = 2.0
 DEFAULT_MONTHLY_CAP_USD = 50.0
+# PLANNER-3D-PUB-S3 (contract 4, 7.3): Saves (so leads) one tenant's public planner accepts per
+# UTC day, all its companies together.
+DEFAULT_PUBLIC_DAILY_SAVES = 200
+DEFAULT_PUBLIC_RENDERS_PER_DESIGN = 3
+DEFAULT_PUBLIC_DAILY_RENDERS = 20
 
 
 class P3Settings(Planner3dBase):
@@ -242,6 +254,22 @@ class P3Settings(Planner3dBase):
     anthropic_connection_id = Column(String, nullable=True)
     job_cap_usd = Column(Float, nullable=False, default=DEFAULT_JOB_CAP_USD)
     monthly_cap_usd = Column(Float, nullable=False, default=DEFAULT_MONTHLY_CAP_USD)
+    # PLANNER-3D-PUBLIC-S1: the public bathroom planner page. OFF until staff turn it on.
+    public_planner_enabled = Column(Boolean, nullable=False, default=False, server_default="false")
+    # PLANNER-3D-PUB-S3: daily Save budget of the public planner (contract 4).
+    public_daily_saves = Column(
+        Integer, nullable=False, default=DEFAULT_PUBLIC_DAILY_SAVES, server_default=str(DEFAULT_PUBLIC_DAILY_SAVES)
+    )
+    # PLANNER-3D-PUB-S5: render budgets of the public planner (contract 4) and the staff-only
+    # test-tenant switch that shows Render with the stub engine (contract 6.3).
+    public_renders_per_design = Column(
+        Integer, nullable=False, default=DEFAULT_PUBLIC_RENDERS_PER_DESIGN,
+        server_default=str(DEFAULT_PUBLIC_RENDERS_PER_DESIGN),
+    )
+    public_daily_renders = Column(
+        Integer, nullable=False, default=DEFAULT_PUBLIC_DAILY_RENDERS, server_default=str(DEFAULT_PUBLIC_DAILY_RENDERS)
+    )
+    stub_renders_on_public_page = Column(Boolean, nullable=False, default=False, server_default="false")
     updated_by = Column(String, nullable=True)
     updated_at = Column(UTCDateTime(), default=_now, onupdate=_now, nullable=False)
 
@@ -256,3 +284,94 @@ class P3JobRun(Planner3dBase):
     job = Column(String(64), primary_key=True)
     last_run_at = Column(UTCDateTime(), nullable=True)
     last_error = Column(String(500), nullable=True)
+
+
+# ── Public planner (PLANNER-3D-PUBLIC-S1, contract 7.1) ─────────────────────
+
+COMPANY_CODE_MAX = 32
+
+
+class P3Company(Planner3dBase):
+    """A CRM company code that names a public planner page (``/p/<code>/planner``).
+
+    ``code`` is kept as the CRM spells it; ``code_lookup`` (trimmed, lower case) is unique
+    across SS, so the code alone finds the tenant. Only a platform operator registers,
+    changes or removes a code (contract 7.1, 8); tenant staff set the active flag and the
+    display name."""
+
+    __tablename__ = "p3_company"
+    __table_args__ = (
+        UniqueConstraint("code_lookup", name="uq_p3_company_code_lookup"),
+        Index("ix_p3_company_tenant", "tenant_id"),
+    )
+
+    id = Column(String, primary_key=True, default=_uuid)
+    tenant_id = Column(String, nullable=False)
+    code = Column(String(COMPANY_CODE_MAX), nullable=False)
+    code_lookup = Column(String(COMPANY_CODE_MAX), nullable=False)
+    display_name = Column(String(200), nullable=True)
+    active = Column(Boolean, nullable=False, default=True)
+    created_at = Column(UTCDateTime(), default=_now, nullable=False)
+
+
+class P3Design(Planner3dBase):
+    """A design saved from the public planner (PLANNER-3D-PUB-S3, contract 5.5 and 7.3).
+
+    ``id`` is ``dsn_`` + 128 random bits (the share link needs nothing else). Only the
+    edit token's sha256 is kept. ``person_encrypted`` is the Fernet-encrypted name /
+    mobile / email the customer typed: never a plain column, never returned by a
+    public route, never logged. ``consent_json`` holds the ticks and the exact sentence
+    shown. Lines and scene hold product codes and positions only, never a price."""
+
+    __tablename__ = "p3_design"
+    __table_args__ = (
+        Index("ix_p3_design_tenant_created", "tenant_id", "created_at"),
+        Index("ix_p3_design_company", "company_id"),
+    )
+
+    id = Column(String(64), primary_key=True)
+    tenant_id = Column(String, nullable=False)
+    company_id = Column(String, ForeignKey("p3_company.id"), nullable=False)
+    revision = Column(Integer, nullable=False, default=1)
+    edit_token_hash = Column(String(64), nullable=False)
+    planner_code = Column(String(64), nullable=True)
+    person_encrypted = Column(Text, nullable=False)
+    consent_json = Column(_JSON, nullable=False)
+    room_json = Column(_JSON, nullable=False)
+    lines_json = Column(_JSON, nullable=False)
+    scene_json = Column(_JSON, nullable=True)
+    created_at = Column(UTCDateTime(), default=_now, nullable=False)
+    saved_at = Column(UTCDateTime(), default=_now, nullable=False)
+
+
+ENGINE_STUB = "stub"
+CAPTURE_VIEWS = ("hero", "top", "current")
+CAPTURE_ROLES = ("scene", "depth", "mask")
+
+
+class P3DesignCapture(Planner3dBase):
+    """One capture PNG of a saved revision (PLANNER-3D-PUB-S5, contract 3.4 / 7.3): per view
+    (hero, top, current) the plain scene, the depth picture and the mask (one flat colour per
+    line). A render job copies them as its inputs. Only the newest revision's captures are
+    kept: Save again replaces them. ``mask_colours_json`` (on the mask row) maps lineId to
+    the colour that marks it."""
+
+    __tablename__ = "p3_design_capture"
+    __table_args__ = (
+        Index("ix_p3_design_capture_design", "tenant_id", "design_id", "revision"),
+    )
+
+    id = Column(String, primary_key=True, default=_uuid)
+    tenant_id = Column(String, nullable=False)
+    design_id = Column(String(64), ForeignKey("p3_design.id"), nullable=False)
+    revision = Column(Integer, nullable=False)
+    view = Column(String(16), nullable=False)
+    role = Column(String(16), nullable=False)
+    mime = Column(String(100), nullable=False)
+    size = Column(Integer, nullable=False)
+    sha256 = Column(String(64), nullable=False)
+    width = Column(Integer, nullable=False)
+    height = Column(Integer, nullable=False)
+    storage_key = Column(String(500), nullable=False)
+    mask_colours_json = Column(_JSON, nullable=True)
+    created_at = Column(UTCDateTime(), default=_now, nullable=False)

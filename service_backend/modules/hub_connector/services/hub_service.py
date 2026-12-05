@@ -201,6 +201,9 @@ def update_hub(
         if bool(changes["active"]) != bool(hub.active):
             hub.active = bool(changes["active"])
             resync = resync or hub.active
+    for key, column in (("sendEvents", "send_events"), ("sendWins", "send_wins")):
+        if key in changes and changes[key] is not None:
+            setattr(hub, column, bool(changes[key]))
     _finish(db, hub, commit)
     return hub, resync
 
@@ -214,7 +217,7 @@ def rotate_secret(db: Session, tenant_id: str, hub_id: str) -> str:
 
 
 def delete_hub(db: Session, tenant_id: str, hub_id: str) -> None:
-    from ..models import HcDelivery, HcPullState, HcSentView, HcViewState
+    from ..models import HcDelivery, HcEventStanding, HcEventWin, HcPullState, HcSentView, HcViewState
 
     hub = get_hub(db, tenant_id, hub_id)
     customer_ids = [
@@ -226,6 +229,8 @@ def delete_hub(db: Session, tenant_id: str, hub_id: str) -> None:
                 synchronize_session=False
             )
     db.query(HcDelivery).filter(HcDelivery.tenant_id == tenant_id, HcDelivery.hub_id == hub.id).delete(synchronize_session=False)
+    for model in (HcEventStanding, HcEventWin):
+        db.query(model).filter(model.tenant_id == tenant_id, model.hub_id == hub.id).delete(synchronize_session=False)
     db.query(HcApiKey).filter(HcApiKey.tenant_id == tenant_id, HcApiKey.hub_id == hub.id).delete(synchronize_session=False)
     from ..models import HcHistory
 

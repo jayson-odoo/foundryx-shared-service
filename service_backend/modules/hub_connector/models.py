@@ -56,6 +56,11 @@ class HcHub(HubConnectorBase):
     # Owner ruling 26 Nov: price may sync to SS, but each hub has its own
     # expose switch, default OFF (EcoHub stays OFF).
     expose_price = Column(Boolean, nullable=False, default=False, server_default="false")
+    # Events E2 (connector v1): pass CRM events to this hub, and send this
+    # hub's winners back to the CRM. Both OFF by default - with a switch off
+    # nothing is sent.
+    send_events = Column(Boolean, nullable=False, default=False, server_default="false")
+    send_wins = Column(Boolean, nullable=False, default=False, server_default="false")
     active = Column(Boolean, nullable=False, default=True, server_default="true")
     last_success_at = Column(UTCDateTime(), nullable=True)
     created_at = _created()
@@ -244,6 +249,8 @@ class HcDelivery(HubConnectorBase):
     customer_code = Column(String(64), nullable=True)
     customer_name = Column(String(300), nullable=True)
     event = Column(String(32), nullable=False)
+    # Events E2: the event code of an ``event.changed`` delivery (no customer).
+    subject_code = Column(String(64), nullable=True)
     # Per hub customer, increasing: deliveries to one customer go out in this
     # order, and the hub can ignore anything older than what it applied.
     seq = Column(Integer, nullable=False, default=0)
@@ -286,3 +293,79 @@ class HcJobRun(HubConnectorBase):
     job = Column(String(64), primary_key=True)
     last_run_at = Column(UTCDateTime(), nullable=True)
     last_error = Column(String(500), nullable=True)
+
+
+# ── Events E2: connector v1 (CRM events passed to hubs) ─────────────────────
+WIN_HELD = "HELD"  # the hub's "send winners" switch was off
+WIN_PENDING = "PENDING"
+WIN_SENT = "SENT"
+WIN_FAILED = "FAILED"
+
+
+class HcEventSignal(HubConnectorBase):
+    """A CRM ``event.changed`` signal this tenant passed on (dedupe on its id)."""
+
+    __tablename__ = "hc_event_signals"
+    __table_args__ = (UniqueConstraint("tenant_id", "signal_id", name="uq_hc_event_signals_tenant_signal"),)
+
+    id = Column(String, primary_key=True, default=_uuid)
+    tenant_id = Column(String, nullable=False, index=True)
+    signal_id = Column(String(64), nullable=False)
+    event_code = Column(String(64), nullable=False)
+    received_at = _created()
+
+
+class HcEventStanding(HubConnectorBase):
+    """The live standing of one event on one hub, as the hub last pushed it.
+    Aggregates only (bids, lowest/highest winning bid, units) - never a bidder."""
+
+    __tablename__ = "hc_event_standings"
+    __table_args__ = (UniqueConstraint("hub_id", "event_code", name="uq_hc_event_standings_hub_event"),)
+
+    id = Column(String, primary_key=True, default=_uuid)
+    tenant_id = Column(String, nullable=False, index=True)
+    hub_id = Column(String, ForeignKey("hc_hubs.id", ondelete="CASCADE"), nullable=False, index=True)
+    event_code = Column(String(64), nullable=False)
+    items_json = Column(_JSON, nullable=False)
+    as_of = Column(UTCDateTime(), nullable=False)
+    updated_at = _updated()
+
+
+class HcEventWin(HubConnectorBase):
+    """One won line from a hub, idempotent on its order ref, with its send to
+    the CRM. Holds the CURRENT state; a send always reads it fresh.
+
+    Personal data (security review): the winner's name and phone are the only
+    personal data, held only for winners, Fernet-encrypted in
+    ``winner_encrypted``; never logged, never listed, never in an error."""
+
+    __tablename__ = "hc_event_wins"
+    __table_args__ = (
+        UniqueConstraint("tenant_id", "order_ref", name="uq_hc_event_wins_tenant_order"),
+        Index("ix_hc_event_wins_due", "send_status", "next_at"),
+    )
+
+    id = Column(String, primary_key=True, default=_uuid)
+    tenant_id = Column(String, nullable=False, index=True)
+    hub_id = Column(String, ForeignKey("hc_hubs.id", ondelete="CASCADE"), nullable=False, index=True)
+    event_code = Column(String(64), nullable=False)
+    order_ref = Column(String(64), nullable=False)
+    product_code = Column(String(64), nullable=False)
+    qty = Column(String(32), nullable=False)  # "1.0000" (contract: 4 places)
+    price = Column(String(32), nullable=False)  # "130.00" (contract: 2 places)
+    status = Column(String(16), nullable=False)  # won | paid | lapsed
+    won_at = Column(String(40), nullable=False)  # ISO 8601 with offset, as received
+    paid_at = Column(String(40), nullable=True)
+    lapsed_at = Column(String(40), nullable=True)
+    winner_encrypted = Column(Text, nullable=False)
+    send_status = Column(String(16), nullable=False, default=WIN_HELD)
+    # One send at a time: set when a send takes the row, cleared when the hub
+    # reports a new state; an outcome is written only while it still holds.
+    claim = Column(String(32), nullable=True)
+    attempt = Column(Integer, nullable=False, default=0)
+    next_at = Column(UTCDateTime(), nullable=True)
+    last_error = Column(String(500), nullable=True)
+    last_attempt_at = Column(UTCDateTime(), nullable=True)
+    sent_at = Column(UTCDateTime(), nullable=True)
+    created_at = _created()
+    updated_at = _updated()

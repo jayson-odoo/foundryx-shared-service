@@ -18,11 +18,13 @@ import type {
   HubDelivery,
   HubDeliveryStatus,
   HubUpdateInput,
+  HubWin,
   Option,
   OptionKind,
   Page,
   ScheduledTask,
   SyncState,
+  WinSendResult,
 } from '@/types/hub-connector';
 import type { ListQuery } from '@/types/resource';
 import { realHubConnectorService } from './hub-connector-service.real';
@@ -47,6 +49,11 @@ export interface HubConnectorService {
 
   listDeliveries(hubId: string, query: ListQuery, statuses?: HubDeliveryStatus[]): Promise<Page<HubDelivery>>;
   redeliver(deliveryId: string): Promise<void>;
+
+  /** Winners the hub reported (never a name or phone). */
+  listWins(hubId: string, query: ListQuery): Promise<Page<HubWin>>;
+  /** Send chosen held or failed winners to the CRM now. */
+  sendWins(hubId: string, ids: string[]): Promise<WinSendResult>;
 
   listOptions(kind: OptionKind, search?: string): Promise<Option[]>;
 

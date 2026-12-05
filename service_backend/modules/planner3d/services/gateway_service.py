@@ -26,6 +26,7 @@ from ..models import (
     DIRECTION_IN,
     DIRECTION_OUT,
     KIND_MODEL,
+    KIND_RENDER,
     STATUS_CANCELLED,
     STATUS_QUEUED,
     STATUS_SUCCEEDED,
@@ -274,6 +275,11 @@ def get_job(db: Session, tenant_id: str, job_id: str) -> Dict[str, Any]:
     return present(db, _tenant_job(db, tenant_id, job_id))
 
 
+# Render result files and their wire roles (contract 3.4 / 5.6): ``before.png`` is SS's own
+# copy of the scene capture the render was guided by, stored when the job succeeds.
+RENDER_RESULT_NAMES = {"before.png": "before", "render.png": "render"}
+
+
 def result_files(db: Session, job: P3Job) -> List[Dict[str, Any]]:
     """The job's result files with fresh signed links; empty unless it succeeded."""
     if job.status != STATUS_SUCCEEDED:
@@ -282,6 +288,8 @@ def result_files(db: Session, job: P3Job) -> List[Dict[str, Any]]:
     for f in repo.out_files(db, job.tenant_id, job.id):
         if job.kind == KIND_MODEL and not f.name.endswith(".glb"):
             continue  # candidate-N.json is the worker's own report, not a result
+        if job.kind == KIND_RENDER and f.name not in RENDER_RESULT_NAMES:
+            continue  # diff.json is the worker's own check; SS re-runs it (contract 3.4)
         url, expires = signed_files.signed_url(f.id)
         out.append(
             {
@@ -308,6 +316,8 @@ def error_out(job: P3Job) -> Optional[Dict[str, str]]:
 def _wire_role(kind: str, name: str, stored: str) -> str:
     """The role the consumer reads, from the file NAME (the worker may omit ``role``,
     in which case S3 stores the name): candidate / model / export."""
+    if kind == KIND_RENDER and name in RENDER_RESULT_NAMES:
+        return RENDER_RESULT_NAMES[name]
     if kind == KIND_MODEL and name.endswith(".glb"):
         return "candidate"
     if name == "model.glb":

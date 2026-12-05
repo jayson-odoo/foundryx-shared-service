@@ -4,8 +4,13 @@
  * implementation. Every call is the signed-in tenant's own data (the backend
  * scopes by the JWT).
  */
+import type { ListQuery, ListResult } from '@/types/resource';
 import type {
   Planner3dEvent,
+  Planner3dFileLink,
+  Planner3dJobDetail,
+  Planner3dJobRow,
+  Planner3dJobScope,
   Planner3dKeyCreated,
   Planner3dKeyItem,
   Planner3dReceiverCreated,
@@ -23,6 +28,17 @@ export interface Planner3dService {
   listReceivers(): Promise<Planner3dReceiverItem[]>;
   /** Returns the signing secret ONCE. */
   createReceiver(url: string, events: Planner3dEvent[]): Promise<Planner3dReceiverCreated>;
+  /** Jobs list, server-side paging / sort / filter / search (SS-PLANNER3D-JOBS-LIST). */
+  listJobs(scope: Planner3dJobScope, query: ListQuery): Promise<ListResult<Planner3dJobRow>>;
+  /** The row at `index` of the same filtered, sorted list (record prev/next). */
+  jobAt(scope: Planner3dJobScope, query: ListQuery, index: number): Promise<{ job: Planner3dJobRow | null; total: number }>;
+  /** null = not found (or another tenant's). */
+  getJob(scope: Planner3dJobScope, id: string): Promise<Planner3dJobDetail | null>;
+  /** A fresh signed link (1 hour) for a result file. */
+  fileLink(scope: Planner3dJobScope, id: string, name: string): Promise<Planner3dFileLink>;
+  /** A file's bytes through the authed route; `thumb` = a small preview of an image. */
+  fileBlob(scope: Planner3dJobScope, id: string, name: string, thumb: boolean): Promise<Blob>;
+
   getSettings(): Promise<Planner3dSettings>;
   updateSettings(body: Planner3dSettingsUpdate): Promise<Planner3dSettings>;
   listScheduledTasks(): Promise<ScheduledTask[]>;
