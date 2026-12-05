@@ -3,7 +3,13 @@
  * real service is the wired boundary; this mock backs the component tests and
  * mirrors the backend's development sample catalogue (neutral sample models).
  */
-import type { PlannerCatalogue, PlannerProduct, PlannerPublicConfig } from '@/types/planner3d-public';
+import type {
+  PlannerCatalogue,
+  PlannerProduct,
+  PlannerPublicConfig,
+  PlannerRender,
+  PlannerRenderResult,
+} from '@/types/planner3d-public';
 import type { PlannerPublicService } from './planner-public-service';
 
 function sample(
@@ -72,6 +78,43 @@ export const SAMPLE_CONFIG: PlannerPublicConfig = {
   consentText: 'I agree to Sample Bathrooms contacting me about this design.',
 };
 
+/** How long a mock render takes; a prompt holding "limit" answers 429, one holding "fail" fails. */
+export const MOCK_RENDER_MS = 1500;
+
+const mockState: { picture: string; jobs: Map<string, { render: PlannerRender; readyAt: number; fail: boolean }> } = {
+  picture: '',
+  jobs: new Map(),
+};
+
+function heroPictureUrl(blob: Blob | undefined): string {
+  if (!blob || typeof URL.createObjectURL !== 'function') return '';
+  return URL.createObjectURL(blob);
+}
+
+function mockRender(jobId: string): PlannerRenderResult {
+  const job = mockState.jobs.get(jobId);
+  if (!job) return { ok: false, kind: 'gone' };
+  if (Date.now() < job.readyAt) return { ok: true, render: { ...job.render, status: 'running' } };
+  if (job.fail) {
+    return {
+      ok: true,
+      render: { ...job.render, status: 'failed', error: { code: 'render_failed', message: 'The picture could not be made.' } },
+    };
+  }
+  const expiresAt = new Date(Date.now() + 3600_000).toISOString();
+  return {
+    ok: true,
+    render: {
+      ...job.render,
+      status: 'succeeded',
+      files: [
+        { role: 'before', url: mockState.picture, expiresAt },
+        { role: 'render', url: mockState.picture, expiresAt },
+      ],
+    },
+  };
+}
+
 export const mockPlannerPublicService: PlannerPublicService = {
   async config(company) {
     return company === 'missing' ? null : SAMPLE_CONFIG;
@@ -83,7 +126,9 @@ export const mockPlannerPublicService: PlannerPublicService = {
     }
     return { products: SAMPLE_PRODUCTS, categories: Array.from(seen.values()) };
   },
-  async saveDesign(company, _input, edit) {
+  async saveDesign(company, _input, edit, captures = null) {
+    const hero = captures?.find((c) => c.name === 'hero');
+    if (hero) mockState.picture = heroPictureUrl(hero.scene);
     const designId = edit?.designId ?? 'dsn_sample';
     return {
       ok: true,
@@ -97,5 +142,24 @@ export const mockPlannerPublicService: PlannerPublicService = {
   },
   async design() {
     return null;
+  },
+  async startRender(_company, _edit, input) {
+    if (input.prompt.includes('limit')) return { ok: false, kind: 'limit' };
+    const jobId = `job_mock_${mockState.jobs.size + 1}`;
+    const render: PlannerRender = {
+      jobId,
+      status: 'queued',
+      view: input.view,
+      revision: 1,
+      prompt: input.prompt,
+      files: [],
+      products: [],
+      error: null,
+    };
+    mockState.jobs.set(jobId, { render, readyAt: Date.now() + MOCK_RENDER_MS, fail: input.prompt.includes('fail') });
+    return { ok: true, render };
+  },
+  async render(_company, _edit, jobId) {
+    return mockRender(jobId);
   },
 };
