@@ -12,6 +12,7 @@ import { Skeleton } from '@/components/ui/skeleton';
 import { Switch } from '@/components/ui/switch';
 import { FormRow } from '@/components/platform/resource-form';
 import { SearchSelect } from '@/components/platform/search-select';
+import { ApiError } from '@/lib/api-client';
 import { planner3dErrorMessage, usePlanner3dSettings } from '@/hooks/use-planner3d';
 import { PLANNER3D_ENGINE_LABELS, type Planner3dEngine, type Planner3dSettings } from '@/types/planner3d';
 
@@ -42,6 +43,7 @@ interface Draft {
   monthlyCap: string;
   rendersPerDesign: string;
   dailyRenders: string;
+  plannerCode: string;
 }
 
 function draftOf(s: Planner3dSettings): Draft {
@@ -52,6 +54,7 @@ function draftOf(s: Planner3dSettings): Draft {
     monthlyCap: s.monthlyCapUsd.toFixed(2),
     rendersPerDesign: String(s.publicRendersPerDesign),
     dailyRenders: String(s.publicDailyRenders),
+    plannerCode: s.plannerCode ?? '',
   };
 }
 
@@ -71,6 +74,7 @@ export function Planner3dSettingsForm() {
     connection?: string;
     rendersPerDesign?: string;
     dailyRenders?: string;
+    plannerCode?: string;
   }>({});
 
   // Start the draft once; a later save (the planner switch saves on its own) must not wipe typed values.
@@ -109,7 +113,12 @@ export function Planner3dSettingsForm() {
 
   const claude = draft.modelEngine === 'claude';
   const noConnection = claude && connectionOptions.length === 0;
-  const dirty = JSON.stringify(draft) !== JSON.stringify(draftOf(settings));
+  const saved = draftOf(settings);
+  const dirty = JSON.stringify(draft) !== JSON.stringify(saved);
+  const codeDirty = draft.plannerCode.trim() !== saved.plannerCode;
+  // Only the link code changed: it saves with the SAVED values of the rest (like the
+  // switch), so a tenant with no Anthropic connection can still set its planner link.
+  const codeOnly = codeDirty && JSON.stringify({ ...draft, plannerCode: '' }) === JSON.stringify({ ...saved, plannerCode: '' });
 
   // The public page switch saves on its own, at once, with the SAVED values of the rest:
   // it must work for a tenant with no Anthropic connection, and never carry an unsaved draft.
@@ -145,7 +154,34 @@ export function Planner3dSettingsForm() {
     }
   };
 
+  // A taken or invalid link code shows next to its field; anything else is a toast.
+  const onSaveError = (err: unknown) => {
+    if (err instanceof ApiError && err.code === 'code') {
+      setErrors((current) => ({ ...current, plannerCode: planner3dErrorMessage(err, 'Check the link code.') }));
+      return;
+    }
+    toast.error(planner3dErrorMessage(err, 'Could not save the settings.'));
+  };
+
   const onSave = async () => {
+    if (codeOnly) {
+      setErrors({});
+      try {
+        const next = await save({
+          modelEngine: settings.modelEngine,
+          anthropicConnectionId: settings.anthropicConnectionId,
+          jobCapUsd: settings.jobCapUsd,
+          monthlyCapUsd: settings.monthlyCapUsd,
+          publicPlannerEnabled: settings.publicPlannerEnabled,
+          plannerCode: draft.plannerCode.trim(),
+        });
+        setDraft(draftOf(next));
+        toast.success('Settings saved.');
+      } catch (err) {
+        onSaveError(err);
+      }
+      return;
+    }
     const next = {
       jobCap: capError(draft.jobCap) ?? undefined,
       monthlyCap: capError(draft.monthlyCap) ?? undefined,
@@ -156,7 +192,7 @@ export function Planner3dSettingsForm() {
     setErrors(next);
     if (next.jobCap || next.monthlyCap || next.connection || next.rendersPerDesign || next.dailyRenders) return;
     try {
-      const saved = await save({
+      const result = await save({
         modelEngine: draft.modelEngine,
         anthropicConnectionId: draft.anthropicConnectionId,
         jobCapUsd: Number(draft.jobCap),
@@ -164,11 +200,12 @@ export function Planner3dSettingsForm() {
         publicPlannerEnabled: settings.publicPlannerEnabled,
         publicRendersPerDesign: Number(draft.rendersPerDesign.trim()),
         publicDailyRenders: Number(draft.dailyRenders.trim()),
+        ...(codeDirty ? { plannerCode: draft.plannerCode.trim() } : {}),
       });
-      setDraft(draftOf(saved));
+      setDraft(draftOf(result));
       toast.success('Settings saved.');
     } catch (err) {
-      toast.error(planner3dErrorMessage(err, 'Could not save the settings.'));
+      onSaveError(err);
     }
   };
 
@@ -250,6 +287,20 @@ export function Planner3dSettingsForm() {
             onCheckedChange={(checked) => void onPublicPlanner(checked === true)}
           />
         </FormRow>
+        <FormRow label="Planner link code">
+          <div className="flex flex-col gap-1.5">
+            <Input
+              id="p3-planner-code"
+              aria-label="Planner link code"
+              className="w-full sm:max-w-xs"
+              maxLength={32}
+              value={draft.plannerCode}
+              onChange={(e) => setDraft({ ...draft, plannerCode: e.target.value })}
+              aria-invalid={!!errors.plannerCode}
+            />
+            {errors.plannerCode && <p className="text-xs text-destructive">{errors.plannerCode}</p>}
+          </div>
+        </FormRow>
         {(
           [
             ['rendersPerDesign', 'p3-renders-per-design', 'Renders per design'],
@@ -284,7 +335,7 @@ export function Planner3dSettingsForm() {
         )}
         <FormRow label="Spent this month">{formatUsd(settings.spentThisMonthUsd)}</FormRow>
         <div className="py-3.5">
-          <Button onClick={() => void onSave()} disabled={saving || !dirty || noConnection}>
+          <Button onClick={() => void onSave()} disabled={saving || !dirty || (noConnection && !codeOnly)}>
             Save settings
           </Button>
         </div>

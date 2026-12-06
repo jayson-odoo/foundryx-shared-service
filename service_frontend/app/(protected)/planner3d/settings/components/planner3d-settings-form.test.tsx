@@ -2,6 +2,7 @@ import { describe, expect, it, vi, beforeEach } from 'vitest';
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { Planner3dSettingsForm, capError, formatUsd } from './planner3d-settings-form';
 import type { Planner3dSettings } from '@/types/planner3d';
+import { ApiError } from '@/lib/api-client';
 
 const getSettings = vi.fn();
 const updateSettings = vi.fn();
@@ -33,6 +34,7 @@ const BASE: Planner3dSettings = {
   publicDailyRenders: 20,
   stubRendersOnPublicPage: false,
   workerConfigured: false,
+  plannerCode: null,
 };
 
 beforeEach(() => {
@@ -201,5 +203,54 @@ describe('3D Planner scheduled tasks source', () => {
     const { PLANNER3D_TASK_SOURCE } = await import('@/hooks/use-planner3d');
     expect(PLANNER3D_TASK_SOURCE.managePermission).toBe('planner3d.settings.manage');
     expect(PLANNER3D_TASK_SOURCE.viewKey).toBe('planner3d.scheduled-tasks');
+  });
+});
+
+describe('Planner link code (PLANNER-CODE-SETTING)', () => {
+  it('shows the saved code next to the public planner switch', async () => {
+    getSettings.mockResolvedValue({ ...BASE, plannerCode: 'SRT' });
+    render(<Planner3dSettingsForm />);
+    const field = (await screen.findByRole('textbox', { name: 'Planner link code' })) as HTMLInputElement;
+    expect(field.value).toBe('SRT');
+  });
+
+  it('saves the code with the settings', async () => {
+    render(<Planner3dSettingsForm />);
+    const field = await screen.findByRole('textbox', { name: 'Planner link code' });
+    fireEvent.change(field, { target: { value: 'SRT' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Save settings' }));
+    await waitFor(() =>
+      expect(updateSettings).toHaveBeenCalledWith(expect.objectContaining({ plannerCode: 'SRT', jobCapUsd: 2 })),
+    );
+  });
+
+  it('lets a tenant with no Anthropic connection save only the code, with the saved values of the rest', async () => {
+    getSettings.mockResolvedValue({ ...BASE, anthropicConnectionId: null, anthropicConnectionName: null, connections: [] });
+    render(<Planner3dSettingsForm />);
+    const field = await screen.findByRole('textbox', { name: 'Planner link code' });
+    fireEvent.change(field, { target: { value: 'SRT' } });
+    const save = screen.getByRole('button', { name: 'Save settings' });
+    expect(save).not.toBeDisabled();
+    fireEvent.click(save);
+    await waitFor(() =>
+      expect(updateSettings).toHaveBeenCalledWith({
+        modelEngine: 'claude',
+        anthropicConnectionId: null,
+        jobCapUsd: 2,
+        monthlyCapUsd: 50,
+        publicPlannerEnabled: false,
+        plannerCode: 'SRT',
+      }),
+    );
+  });
+
+  it('shows a taken code next to the field', async () => {
+    updateSettings.mockRejectedValue(
+      new ApiError('This code is already registered.', 409, null, undefined, 'code'),
+    );
+    render(<Planner3dSettingsForm />);
+    fireEvent.change(await screen.findByRole('textbox', { name: 'Planner link code' }), { target: { value: 'SRT' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Save settings' }));
+    expect(await screen.findByText('This code is already registered.')).toBeTruthy();
   });
 });
