@@ -500,8 +500,12 @@ def hub_connector_deliver(delivery_id: str) -> str:
             row = db.query(HcDelivery).filter(HcDelivery.id == delivery_id).first()
             if row is not None and row.next_at is not None:
                 # Round UP: the claim needs next_at <= now, an early wake skips.
-                delay = (row.next_at - datetime.now(timezone.utc)).total_seconds()
-                hub_connector_deliver.apply_async((delivery_id,), countdown=max(1, math.ceil(delay)))
+                next_at = row.next_at if row.next_at.tzinfo else row.next_at.replace(tzinfo=timezone.utc)
+                delay = (next_at - datetime.now(timezone.utc)).total_seconds()
+                # Only a real future time: an overdue row is the due tick's job,
+                # never a countdown-1 chain.
+                if delay > 0:
+                    hub_connector_deliver.apply_async((delivery_id,), countdown=math.ceil(delay))
         return outcome
     except Exception:  # noqa: BLE001
         logger.exception("hub_connector delivery %s failed", delivery_id)
