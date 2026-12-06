@@ -356,6 +356,12 @@ services:
       - no-new-privileges:true
     mem_limit: 4g
     pids_limit: 64
+    # SS-MEM-TRIM: the image's HEALTHCHECK starts a fresh Python every 30 s
+    # (~70 ms CPU each). Idle the server itself measures 0% CPU; that probe is
+    # what a one-shot `docker stats` caught at 16.75%. Not deploy-gated, so a
+    # slower probe loses nothing.
+    healthcheck:
+      interval: 2m
     networks:
       - foundryx_ss_p3runner
 

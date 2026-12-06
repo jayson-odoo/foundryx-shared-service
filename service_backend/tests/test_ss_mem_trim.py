@@ -164,3 +164,7 @@ def test_minute_prunes_never_select_distinct(session_factory, which):
         stop()
     assert not [s for s in seen if "DISTINCT" in s.upper()], seen
     db.close()
+
+
+def test_planner3d_runner_probe_is_not_every_30s(services):
+    assert services["planner3d_runner"]["healthcheck"]["interval"] == "2m"
