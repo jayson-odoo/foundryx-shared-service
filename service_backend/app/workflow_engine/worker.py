@@ -11,6 +11,7 @@ from celery import Celery
 from celery.schedules import crontab
 from celery.exceptions import SoftTimeLimitExceeded
 
+from app.celery_results import CELERY_RESULT_SETTINGS
 from app.config import settings
 from app.lazy_registry import lazy_once
 from app.ops_liveness import KNOWN_QUEUES
@@ -61,6 +62,7 @@ celery_app.conf.update(
     # why). run_workflow / run_due / status.reevaluate / webhooks.retry_due all
     # publish here; worker runs with `-Q workflow`, beat inherits this default.
     task_default_queue="workflow",
+    **CELERY_RESULT_SETTINGS,
     # ── Worker starvation fix (sprint-5/11 S1, incident 2026-09-20/21) ──────
     # `jobs.run` (background_jobs, potentially a 20+ minute AutoCount build)
     # routes onto its OWN `jobs` queue - the dedicated `worker_jobs` compose
