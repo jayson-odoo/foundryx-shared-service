@@ -36,7 +36,9 @@ def prune_integration_activity(db: Session, *, now: Optional[datetime] = None) -
             IntegrationLogSettings.retention_days.isnot(None)
         )
     }
-    tenant_ids = [row[0] for row in db.query(IntegrationActivity.tenant_id).distinct()]
+    from app.repositories.tenant_ids import distinct_tenant_ids
+
+    tenant_ids = distinct_tenant_ids(db, IntegrationActivity)
 
     deleted = 0
     for tenant_id in tenant_ids:
