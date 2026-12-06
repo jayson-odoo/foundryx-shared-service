@@ -99,6 +99,8 @@ const FIELD_LABEL_OVERRIDES: Record<string, string> = {
   po_ref: 'PO ref',
   // Plan 32 - the AR snapshot entity (an acronym, never "Ar outstanding").
   ar_outstanding: 'AR outstanding',
+  // SS-AR-KNOCKOFFS - the knock-off record entity.
+  ar_knockoffs: 'AR knock-offs',
 };
 
 /** `supplier_name` / `supplierName` → `Supplier name`. */

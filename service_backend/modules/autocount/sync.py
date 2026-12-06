@@ -3423,12 +3423,13 @@ register_pull_snapshot_handler()
 def _docs_queue_entity_types() -> Tuple[str, ...]:
     """Document entities whose INCREMENTAL rides the docs queue: every
     document the CRM waits on (orders, linked, billing, GRN) - never the AR
-    outstanding snapshot (a whole-ledger read, not an edit stream)."""
-    from .canonical.documents import DOCUMENT_ENTITY_TYPES, ENTITY_AR_OUTSTANDING
+    outstanding snapshot or the knock-off record (whole-ledger reads, not an
+    edit stream)."""
+    from .canonical.documents import AR_SNAPSHOT_ENTITY_TYPES, DOCUMENT_ENTITY_TYPES
     from .canonical.grn import ENTITY_GOODS_RECEIVED_NOTE
 
     return tuple(
-        t for t in DOCUMENT_ENTITY_TYPES if t != ENTITY_AR_OUTSTANDING
+        t for t in DOCUMENT_ENTITY_TYPES if t not in AR_SNAPSHOT_ENTITY_TYPES
     ) + (ENTITY_GOODS_RECEIVED_NOTE,)
 
 

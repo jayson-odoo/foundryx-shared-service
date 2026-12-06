@@ -115,9 +115,22 @@ BILLING_DOCUMENT_REF_CODES: Dict[str, str] = {
 # `{database}:debtor:{Debtor.AutoKey}` (contract 14.2).
 AR_OUTSTANDING_REF_MARKER = "debtor"
 
+# SS-AR-KNOCKOFFS (CRM contract 2.17, beside 2.10) - one record per
+# knocked-off AR invoice / debit note, keyed by the billing document's own
+# 2.6 ref, listing every payment and credit note knocked off onto it. Only an
+# invoice or a debit note is a bill (CRM contract section 2: `{db}:{IV|DN}`);
+# a cash sale's AR row is never sent.
+ENTITY_AR_KNOCKOFFS = "ar_knockoffs"
+AR_KNOCKOFF_REF_CODES: Tuple[str, ...] = ("IV", "DN")
+AR_KNOCKOFF_KINDS: Tuple[str, ...] = ("payment", "credit_note")
+
+# The two AR snapshots: whole-ledger sweeps on an hourly incremental + the
+# daily reconcile, never the seconds-cadence docs queue, no deletions door.
+AR_SNAPSHOT_ENTITY_TYPES: Tuple[str, ...] = (ENTITY_AR_OUTSTANDING, ENTITY_AR_KNOCKOFFS)
+
 DOCUMENT_ENTITY_TYPES: Tuple[str, ...] = (
     ORDER_DOCUMENT_ENTITY_TYPES + LINKED_DOCUMENT_ENTITY_TYPES
-    + BILLING_DOCUMENT_ENTITY_TYPES + (ENTITY_AR_OUTSTANDING,)
+    + BILLING_DOCUMENT_ENTITY_TYPES + AR_SNAPSHOT_ENTITY_TYPES
 )
 
 
@@ -1354,4 +1367,81 @@ class CanonicalArOutstanding(CanonicalDocument):
             "as_of": self.as_of.astimezone(MYT).isoformat(),
             "total_outstanding": _wire_number(self.total_outstanding),
             "documents": [line.sink_payload() for line in self.lines],
+        }
+
+
+class CanonicalArKnockoffLine(CanonicalDocumentLine):
+    """One paying document knocked off onto the record's document (CRM
+    contract 2.17 ``knockoffs[]``): ``kind`` ``payment`` (``ARPaymentKnockOff``
+    + ``ARPayment``) or ``credit_note`` (``ARCNKnockOff`` + ``ARCN``), its own
+    ``doc_no`` and ``date`` (the PAYING document's ``DocDate``, owner 5 Dec
+    19:08) and the amount it settled, in the document's currency. The line's
+    ``source_ref`` (``{record ref}:{PAY|CN}:{DocKey}``) is identity only and
+    never reaches the wire."""
+
+    kind: Optional[str] = Field(None, max_length=20)
+    doc_no: Optional[str] = Field(None, max_length=100)
+    # The wire's `date` (named `doc_date` here: a field called `date` would
+    # shadow the type in the annotations).
+    doc_date: Optional[date] = None
+    amount: Optional[Decimal] = None
+
+    SINK_FIELDS: ClassVar[Tuple[str, ...]] = ("kind", "doc_no", "doc_date", "amount")
+    FALLBACK_FIELDS: ClassVar[Tuple[str, ...]] = ()
+
+    @field_validator("kind")
+    @classmethod
+    def _kind_in_the_fixed_vocabulary(cls, value: Optional[str]) -> Optional[str]:
+        if value is None:
+            return value
+        normalized = value.strip().lower()
+        if normalized not in AR_KNOCKOFF_KINDS:
+            raise ValueError(
+                f"'{value}' is not a knock-off kind - use one of {', '.join(AR_KNOCKOFF_KINDS)}"
+            )
+        return normalized
+
+    def sink_payload(self, *, contract_version: int = 1) -> Dict[str, Any]:
+        return {
+            "kind": self.kind,
+            "doc_no": self.doc_no,
+            "date": self.doc_date.isoformat() if self.doc_date else None,
+            "amount": _wire_number(self.amount),
+        }
+
+
+class CanonicalArKnockoffs(CanonicalDocument):
+    """One knocked-off AR invoice / debit note -> CRM ``ar_knockoffs``
+    (contract 2.17): the WHOLE knock-off list for that document, so a resend
+    without a reversed payment clears the CRM's ``paid_on``. ``gross_total``
+    is the AR row's ``NetTotal`` (tax included), the amount AutoCount knocks
+    off against. ``as_of`` is stamped at mapping time, exactly like 2.10.
+    Crew ruling s4: fully paid = AutoCount's own ``outstanding`` 0 (some
+    documents settle outside the knock-off tables), so the record carries it
+    and ``cancelled`` (a cancelled document is sent, flagged)."""
+
+    entity_type: str = ENTITY_AR_KNOCKOFFS
+
+    doc_no: Optional[str] = Field(None, max_length=100)
+    as_of: datetime = Field(default_factory=_now_utc)
+    gross_total: Optional[Decimal] = None
+    outstanding: Optional[Decimal] = None
+    cancelled: bool = False
+    lines: List[CanonicalArKnockoffLine] = Field(default_factory=list)
+
+    CONTRACT_1_STRIPS_LINES: ClassVar[bool] = False
+
+    SINK_FIELDS: ClassVar[Tuple[str, ...]] = (
+        "source_ref", "as_of", "gross_total", "outstanding", "cancelled",
+    )
+    UNMAPPED_FIELDS: ClassVar[Tuple[str, ...]] = ("source_ref", "as_of")
+
+    def sink_payload(self, *, contract_version: int = 1) -> Dict[str, Any]:
+        return {
+            "source_ref": self.source_ref,
+            "as_of": self.as_of.astimezone(MYT).isoformat(),
+            "gross_total": _wire_number(self.gross_total),
+            "outstanding": _wire_number(self.outstanding),
+            "cancelled": self.cancelled,
+            "knockoffs": [line.sink_payload() for line in self.lines],
         }

@@ -1,4 +1,4 @@
-# 32 - Contract copy: billing documents (2.6) + ar_outstanding (2.10)
+# 32 - Contract copy: billing documents (2.6) + ar_outstanding (2.10) + ar_knockoffs (2.17)
 
 Copied 20 Oct 2026 from the CRM repo (`documentation/plans/autocount/PLAN-autocount-cross-repo-contract.md`
 sections 12 and 14, and `documentation/plans/finance/REF-autocount-billing-schema.md`) so the review sits
@@ -164,6 +164,64 @@ Line source refs: `FromDocType='SO'` -> `{db}:{SO.DocKey}:{SODTL.DtlKey}`; `'DO'
 `DebtorCode`; per-debtor fingerprint `SUM(Outstanding), COUNT(open), MAX(LastModified)`; hourly plus a daily
 full pass. AR row -> billing ref by `SourceType` / `SourceKey` if those columns exist, else `DocNo` +
 `DebtorCode` (to confirm on access).
+
+## 14a. ar_knockoffs (contract 2.17), beside 2.10
+
+Lane SS-AR-KNOCKOFFS (plan `ss-ar-knockoffs.md`). The CRM copy of record is sorento-crm
+`documentation/plans/sales/CONTRACT-ar-knockoffs-feed.md` (PR #3259); if this summary and it differ, the CRM wins.
+
+| Call | Slug | Body |
+| --- | --- | --- |
+| `POST /api/v1/external/ingest/ar_knockoffs` (`?dry_run=true` optional) | `finance.billing_documents.edit` | `{"companyCode": "ABC", "records": [...]}` |
+
+No read door and no deletions door. `GET /api/v1/external/contract` answers `"version": "2.17"` and lists
+`ar_knockoffs` in `entities`; the shared service pushes only when BOTH hold (`ContractVersion(2, 17)` plus the
+advertised entity). An older CRM gets nothing: the logging fallback is refused, rows stay STAGED with
+`CONTRACT_GATE`.
+
+```json
+{
+  "source_ref": "ABC_DB:IV:88213",
+  "as_of": "2026-10-26T09:00:00+08:00",
+  "gross_total": 2000.00,
+  "outstanding": 0.00,
+  "cancelled": false,
+  "knockoffs": [
+    {"kind": "payment", "doc_no": "OR-0001", "date": "2026-03-10", "amount": 1200.00},
+    {"kind": "credit_note", "doc_no": "CN-0001", "date": "2026-04-15", "amount": 800.00}
+  ]
+}
+```
+
+- One record per `ARInvoice` / `ARDN` row that matches exactly one billing document by `DocNo` + `DebtorCode`
+  (one-to-one both ways, the 2.10 rule; an `ARInvoice` that also matches a cash sale is left out). Its
+  `source_ref` is that billing document's own 2.6 ref `{db}:{IV|DN}:{DocKey}`. Cash sales never carry
+  knock-offs.
+- `outstanding` = the AR document's own `Outstanding` (AutoCount's figure, never derived from the list) and
+  `cancelled` = its `Cancelled = 'T'` (crew ruling s4, 5 Dec: fully paid = Outstanding 0, because some
+  documents settle outside the knock-off tables; 63 of 50910 on the live book). A cancelled AR document is sent,
+  flagged, not left out. A NULL `Outstanding` is a named mapping error, never read as paid. Agreed with the CRM
+  lane: CRM contract 2.17 revision 2 (sorento-crm #3259) carries both names as sent here.
+- `gross_total` = the AR document's `NetTotal`. Revision 2: the CRM no longer reads it (unknown keys are dropped);
+  it is still sent for the staging view and the fingerprint. `as_of` = read time in MYT, stamped at mapping time. Money is a
+  JSON number; every key is sent every time; `knockoffs: []` when nothing is knocked off.
+- `knockoffs[]`: one row per paying document. `payment` = `ARPaymentKnockOff` + `ARPayment`, amount
+  `Amount + DiscountAmt` (a settlement discount settles the invoice too); `credit_note` = `ARCNKnockOff` +
+  `ARCN`, amount `Amount`. `date` = the PAYING document's own `DocDate`. Rows of one paying document onto one
+  AR document are summed; a non-positive sum is dropped. Only `KnockOffDocType` `RI` (ARInvoice) and `RD`
+  (ARDN) attach. Cancelled (`Cancelled='T'`) and draft (`DocStatus='D'`) paying documents are left out.
+- The CRM derives `paid_on` (revision 2): NULL when `cancelled` or `outstanding` > 0; else the latest
+  knock-off date, or with no knock-offs the first `as_of` date it was told Outstanding was 0. The shared service
+  never computes it.
+
+**14a.1 What the shared service adds.** One SQL preset (`AR_KNOCKOFFS_PRESET`, read-only SELECTs over the
+`sql_db` path, never a write), `key_columns=("DocRef",)` where `DocRef` is `IV:{DocKey}` / `DN:{DocKey}` of
+the matched billing document, watermark `LastModified` = the later of the AR document's and its paying
+documents' `LastModified`, `doc_date_column="DocDate"`, `from_date` 2026-01-01 (the earliest open target
+window; the first run of the task is the one-off history backfill). Fingerprint sweep `COUNT`, `SUM(amount)` (raw
+knock-off rows), `MAX(paying LastModified)`, `NetTotal`, `Outstanding`, `Cancelled` per document, so a reversed payment re-sends the shorter list. Pushed
+after every billing document (`sweep_order_key` 2), hourly incremental plus the daily reconcile, never on the
+seconds-cadence docs queue. Re-sends are safe (same refs, `as_of` stale guard on the CRM).
 
 ## REF (schema reference, summary of what the presets rely on)
 

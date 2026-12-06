@@ -211,6 +211,8 @@ export const AC_SQL_DB_ENTITY_TYPES: string[] = [
   'credit_note',
   'debit_note',
   'ar_outstanding',
+  // SS-AR-KNOCKOFFS - the per-document knock-off record (contract 2.17).
+  'ar_knockoffs',
 ];
 
 /**

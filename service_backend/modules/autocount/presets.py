@@ -35,6 +35,7 @@ from .canonical.documents import (
     ENTITY_SALES_ORDER,
     ENTITY_SHIPPING_ORDER,
     ENTITY_AR_OUTSTANDING,
+    ENTITY_AR_KNOCKOFFS,
     ENTITY_CASH_SALE,
     ENTITY_CREDIT_NOTE,
     ENTITY_DEBIT_NOTE,
@@ -1162,6 +1163,153 @@ AR_OUTSTANDING_PRESET = DocumentPreset(
     fingerprint_query=_AR_FINGERPRINT_QUERY,
 )
 
+# ── SS-AR-KNOCKOFFS - knock-off feed (CRM contract 2.17, beside 2.10) ────────
+#
+# One record per knocked-off AR invoice / debit note (the bill the CRM's
+# `paid_on` is about), listing every payment and credit note knocked off onto
+# it with the PAYING document's own date (owner 5 Dec 19:08). Read-only.
+# Schema confirmed on the live book (crew, 5 Dec): `ARPaymentKnockOff` /
+# `ARCNKnockOff` carry `DocKey` (the paying doc) -> `KnockOffDocType` (`RI` =
+# ARInvoice, `RD` = ARDN) + `KnockOffDocKey`, `Amount` (nullable), and on
+# payments `DiscountAmt`; no `LastModified`; no duplicate (doc, type, key)
+# groups; a cancelled paying document keeps no knock-off rows (the cut stays,
+# defensively). An AR row maps to its billing document by `DocNo` +
+# `DebtorCode`, one-to-one both ways - the 2.10 helpers above, reused. An
+# ARInvoice row of a CASH SALE is not a bill (CRM contract: IV | DN only).
+# * The key `DocRef` is `IV:{DocKey}` / `DN:{DocKey}` of the billing document,
+#   so `flat_source_ref` mints its 2.6 ref and the line query can SEEK the
+#   billing table by parsing `:doc_key` (no whole-ledger pass per document).
+#   Not named `DocKey`, so the fingerprint fast window never applies (full
+#   sweep on its interval, like the AR outstanding snapshot).
+# * A payment's settlement discount settles the bill too: AutoCount's
+#   `Outstanding` = `NetTotal` - knocked-off `Amount` - `DiscountAmt`.
+# * A draft paying document (`DocStatus` `D`, the billing presets' rule)
+#   settles nothing.
+# * Watermark = the later of the AR row's and its paying documents'
+#   `LastModified` (a new or edited payment re-sends); the fingerprint sweep
+#   (count, sum, latest paying LastModified, total, outstanding, cancelled)
+#   catches a deleted payment, which moves no `LastModified` at all.
+# * Crew ruling s4 (live book: 63 invoices settle outside the knock-off
+#   tables): fully paid = AutoCount's own `Outstanding` 0, so every record
+#   carries `Outstanding` and `Cancelled`; a cancelled AR document is SENT,
+#   flagged, never cut.
+
+_KO_ITEMS = (
+    "SELECT ko.KnockOffDocType AS KoType, ko.KnockOffDocKey AS KoDocKey, "
+    "'payment' AS Kind, CONCAT('PAY:', p.DocKey) AS KoRef, p.DocNo AS PayingDocNo, "
+    "p.DocDate AS PayingDate, COALESCE(ko.Amount, 0) + COALESCE(ko.DiscountAmt, 0) AS Amount, "
+    f"COALESCE(p.LastModified, {_AR_NO_MODIFIED}) AS PayingModified "
+    "FROM {database}.dbo.ARPaymentKnockOff AS ko "
+    "JOIN {database}.dbo.ARPayment AS p ON p.DocKey = ko.DocKey "
+    "WHERE ko.KnockOffDocType IN ('RI', 'RD') AND COALESCE(p.Cancelled, 'F') <> 'T' "
+    "AND COALESCE(p.DocStatus, '') <> 'D' "
+    "UNION ALL SELECT ko.KnockOffDocType, ko.KnockOffDocKey, 'credit_note', "
+    "CONCAT('CN:', r.DocKey), r.DocNo, r.DocDate, COALESCE(ko.Amount, 0), "
+    f"COALESCE(r.LastModified, {_AR_NO_MODIFIED}) "
+    "FROM {database}.dbo.ARCNKnockOff AS ko "
+    "JOIN {database}.dbo.ARCN AS r ON r.DocKey = ko.DocKey "
+    "WHERE ko.KnockOffDocType IN ('RI', 'RD') AND COALESCE(r.Cancelled, 'F') <> 'T' "
+    "AND COALESCE(r.DocStatus, '') <> 'D'"
+)
+
+_KO_DOCUMENTS = (
+    "SELECT CONCAT('IV:', m.IvKey) AS DocRef, 'RI' AS KoType, i.DocKey AS ArDocKey, "
+    "i.DocNo AS DocNo, i.DocDate AS DocDate, i.NetTotal AS Total, "
+    "i.Outstanding AS Outstanding, COALESCE(i.Cancelled, 'F') AS Cancelled, "
+    f"COALESCE(i.LastModified, {_AR_NO_MODIFIED}) AS ArModified "
+    "FROM {database}.dbo.ARInvoice AS i "
+    f"CROSS APPLY (SELECT {_ar_match('IV', 'i', 'Iv')}, {_ar_match('CS', 'i', 'Cs')}, "
+    f"{_ar_side_hits('ARInvoice', 'i')}) AS m "
+    "WHERE m.IvHits = 1 AND m.CsHits = 0 AND m.ArHits = 1 "
+    "UNION ALL SELECT CONCAT('DN:', m.DnKey), 'RD', n.DocKey, n.DocNo, n.DocDate, n.NetTotal, "
+    "n.Outstanding, COALESCE(n.Cancelled, 'F'), "
+    f"COALESCE(n.LastModified, {_AR_NO_MODIFIED}) "
+    "FROM {database}.dbo.ARDN AS n "
+    f"CROSS APPLY (SELECT {_ar_match('DN', 'n', 'Dn')}, {_ar_side_hits('ARDN', 'n')}) AS m "
+    "WHERE m.DnHits = 1 AND m.ArHits = 1"
+)
+
+# The fingerprint deliberately counts and sums the RAW knock-off rows (review
+# should-fix 1), not the grouped lines: every change to a sent line moves a raw
+# row's count, sum or the latest LastModified, so the sweep never misses one;
+# at worst a zero-amount row re-stages an unchanged record.
+_KO_AGGREGATES = (
+    "SELECT COUNT(*) AS KoCount, SUM(o.Amount) AS KoAmount, MAX(o.PayingModified) AS KoModified "
+    f"FROM ({_KO_ITEMS}) AS o WHERE o.KoType = x.KoType AND o.KoDocKey = x.ArDocKey"
+)
+
+_KO_HEADER_QUERY = (
+    "SELECT x.DocRef AS DocRef, x.DocNo AS DocNo, x.DocDate AS DocDate, x.Total AS Total, "
+    "x.Outstanding AS Outstanding, x.Cancelled AS Cancelled, "
+    "COALESCE(k.KoCount, 0) AS KoCount, COALESCE(k.KoAmount, 0) AS KoAmount, "
+    "CASE WHEN k.KoModified > x.ArModified THEN k.KoModified ELSE x.ArModified END "
+    "AS LastModified "
+    f"FROM ({_KO_DOCUMENTS}) AS x OUTER APPLY ({_KO_AGGREGATES}) AS k"
+)
+
+# The header's ONE AR row, found from `:doc_key` (`IV:{DocKey}` / `DN:{DocKey}`)
+# by seeking the billing table's DocKey; the header already guaranteed the
+# DocNo + DebtorCode match is one-to-one.
+_KO_LINE_TARGET = (
+    "SELECT 'RI' AS KoType, i.DocKey AS ArDocKey FROM {database}.dbo.IV AS b "
+    "JOIN {database}.dbo.ARInvoice AS i ON i.DocNo = b.DocNo AND i.DebtorCode = b.DebtorCode "
+    "WHERE LEFT(:doc_key, 3) = 'IV:' AND b.DocKey = TRY_CAST(SUBSTRING(:doc_key, 4, 20) AS bigint) "
+    "UNION ALL SELECT 'RD', n.DocKey FROM {database}.dbo.DN AS b "
+    "JOIN {database}.dbo.ARDN AS n ON n.DocNo = b.DocNo AND n.DebtorCode = b.DebtorCode "
+    "WHERE LEFT(:doc_key, 3) = 'DN:' AND b.DocKey = TRY_CAST(SUBSTRING(:doc_key, 4, 20) AS bigint)"
+)
+
+# One line per paying document (its rows summed). The CRM refuses a
+# non-positive amount, so such a group is never sent.
+_KO_LINE_QUERY = (
+    "SELECT o.KoRef AS KoRef, o.Kind AS Kind, o.PayingDocNo AS PayingDocNo, "
+    "o.PayingDate AS PayingDate, SUM(o.Amount) AS Amount "
+    f"FROM ({_KO_ITEMS}) AS o JOIN ({_KO_LINE_TARGET}) AS t "
+    "ON o.KoType = t.KoType AND o.KoDocKey = t.ArDocKey "
+    "GROUP BY o.KoRef, o.Kind, o.PayingDocNo, o.PayingDate "
+    "HAVING SUM(o.Amount) > 0 ORDER BY o.PayingDate, o.KoRef"
+)
+
+# First column aliased `DocKey` (`SqlDbSource.fetch_fingerprints` reads that
+# exact name); its value is the `DocRef` key.
+_KO_FINGERPRINT_QUERY = (
+    "SELECT x.DocRef AS DocKey, COALESCE(k.KoCount, 0) AS FpKoCount, "
+    "COALESCE(k.KoAmount, 0) AS FpKoAmount, k.KoModified AS FpKoModified, x.Total AS FpTotal, "
+    "x.Outstanding AS FpOutstanding, x.Cancelled AS FpCancelled "
+    f"FROM ({_KO_DOCUMENTS}) AS x OUTER APPLY ({_KO_AGGREGATES}) AS k "
+    "WHERE x.DocDate >= :from_date"
+)
+
+AR_KNOCKOFFS_PRESET = DocumentPreset(
+    label="AutoCount AR Knock-offs",
+    header_query=_KO_HEADER_QUERY,
+    line_query=_KO_LINE_QUERY,
+    key_columns=("DocRef",),
+    watermark_column="LastModified",
+    doc_date_column="DocDate",
+    # The earliest open target window (CRM contract 2.17 section 5: the 2026
+    # dealer schemes). The operator moves it on the task before the first run,
+    # which IS the one-off history backfill.
+    from_date="2026-01-01",
+    filter_formula=None,
+    header=(
+        PresetField("DocNo", "doc_no", "string"),
+        PresetField("Total", "gross_total", "decimal", required=True),
+        # Crew ruling s4 - AutoCount's own figure (fully paid = 0); a NULL is
+        # a named error, never read as paid.
+        PresetField("Outstanding", "outstanding", "decimal", required=True),
+        PresetField("Cancelled", "cancelled", "bool", required=True),
+    ),
+    line=(
+        PresetField("KoRef", "source_ref", "string"),
+        PresetField("Kind", "kind", "string", required=True),
+        PresetField("PayingDocNo", "doc_no", "string", required=True),
+        PresetField("PayingDate", "doc_date", "date", required=True),
+        PresetField("Amount", "amount", "decimal", required=True),
+    ),
+    fingerprint_query=_KO_FINGERPRINT_QUERY,
+)
+
 DOCUMENT_PRESETS: Dict[str, DocumentPreset] = {
     ENTITY_SALES_ORDER: SO_PRESET,
     ENTITY_PURCHASE_ORDER: PO_PRESET,
@@ -1175,6 +1323,7 @@ DOCUMENT_PRESETS: Dict[str, DocumentPreset] = {
     ENTITY_CREDIT_NOTE: CREDIT_NOTE_PRESET,
     ENTITY_DEBIT_NOTE: DEBIT_NOTE_PRESET,
     ENTITY_AR_OUTSTANDING: AR_OUTSTANDING_PRESET,
+    ENTITY_AR_KNOCKOFFS: AR_KNOCKOFFS_PRESET,
 }
 
 

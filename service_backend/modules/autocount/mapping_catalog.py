@@ -77,6 +77,7 @@ from .canonical.documents import (
     BILLING_DOCUMENT_MODELS,
     ENTITY_AR_OUTSTANDING,
     CanonicalArOutstanding,
+    ENTITY_AR_KNOCKOFFS,
     CanonicalBillingDocument,
     CanonicalBillingDocumentLine,
 )
@@ -364,6 +365,19 @@ SORENTO_FIELDS[ENTITY_AR_OUTSTANDING] = _accepted(
 SORENTO_LINE_FIELDS[ENTITY_AR_OUTSTANDING] = _accepted_line(
     ("ar_doc_type", "ar_doc_key", "outstanding", "due_date"),
     frozenset({"ar_doc_type", "ar_doc_key", "outstanding"}),
+)
+
+# SS-AR-KNOCKOFFS - the record's `source_ref` is minted from the `DocRef` key
+# and `as_of` is stamped at mapping time; `doc_no` is display only (never on
+# the wire). A line's `source_ref` is its paying document (`PAY|CN:{DocKey}`),
+# identity only.
+SORENTO_FIELDS[ENTITY_AR_KNOCKOFFS] = _accepted(
+    ("doc_no", "gross_total", "outstanding", "cancelled"),
+    frozenset({"gross_total", "outstanding", "cancelled"}),
+)
+SORENTO_LINE_FIELDS[ENTITY_AR_KNOCKOFFS] = _accepted_line(
+    ("source_ref", "kind", "doc_no", "doc_date", "amount"),
+    frozenset({"kind", "doc_no", "doc_date", "amount"}),
 )
 
 

@@ -504,3 +504,25 @@ matching CRM change is a review finding.
   note's link when its invoice lands later.
 - **Not in this lane** (owner, after 25 Oct): the S4 backfill. The SELECT grant (incl. `DODTL`), the REF
   section 6 checks and the draft `filterFormula` landed in plan 35 (`sprint-5/35-autocount-billing-preset-fix.md`).
+- **AR knock-offs (`ar_knockoffs`, contract 2.17, lane SS-AR-KNOCKOFFS).** Contract summary: plan 32
+  section 14a; CRM copy of record `CONTRACT-ar-knockoffs-feed.md`. One record per `ARInvoice` / `ARDN`
+  row matched one-to-one to its billing document (the AR match above, plus `CsHits = 0` for an invoice).
+  - The key is the string `DocRef` (`IV:{DocKey}` / `DN:{DocKey}` of the matched billing document), so
+    the record's `source_ref` equals the billing 2.6 ref. A document task has exactly one key column; the
+    line query re-parses `:doc_key` (`LEFT` + `TRY_CAST(SUBSTRING(...))`) to seek the billing `DocKey`.
+    Because the key is not named `DocKey` the fast fingerprint window does not apply; the full sweep runs
+    on its interval, like the AR snapshot. The fingerprint query still aliases the key `DocKey`.
+  - Lines are paying documents summed per (AR document, paying document): `payment` amount
+    `COALESCE(Amount, 0) + COALESCE(DiscountAmt, 0)`, `credit_note` amount `COALESCE(Amount, 0)`, date =
+    the paying document's `DocDate`, `HAVING SUM > 0`. Only `KnockOffDocType` `RI` / `RD`. Cancelled and
+    draft paying documents are cut.
+  - Crew ruling s4: the record also carries the AR row's own `Outstanding` and `Cancelled` (fully paid =
+    Outstanding 0; some documents settle outside the knock-off tables). A cancelled AR document is sent,
+    flagged. Both are in the fingerprint, so a contra settlement that bumps no `LastModified` still re-sends.
+    The fingerprint counts raw knock-off rows on purpose, not the grouped lines.
+  - `AR_SNAPSHOT_ENTITY_TYPES` (`ar_outstanding`, `ar_knockoffs`) is the one list every "not an edit
+    stream" check reads: hourly default cadence, no seconds cadence, not on the docs queue, not a fast
+    document. `ar_knockoffs` is in `NO_DELETION_ENTITY_TYPES` and `PUSH_REFUSES_LOGGING_FALLBACK`, and
+    `sweep_order_key` puts it after the credit and debit notes (2).
+  - `from_date` 2026-01-01 (the earliest open target window). The first run of the task is the one-off
+    history backfill through the regular paged run.

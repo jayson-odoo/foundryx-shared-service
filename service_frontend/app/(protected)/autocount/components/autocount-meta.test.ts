@@ -79,6 +79,8 @@ describe('AC_SQL_DB_ENTITY_TYPES (AC-01-17)', () => {
       'credit_note',
       'debit_note',
       'ar_outstanding',
+      // SS-AR-KNOCKOFFS - the knock-off record.
+      'ar_knockoffs',
     ]);
     expect(AC_SQL_DB_ENTITY_TYPES).not.toContain('goods_received_note');
   });

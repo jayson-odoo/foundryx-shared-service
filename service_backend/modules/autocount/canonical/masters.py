@@ -707,7 +707,9 @@ MASTER_ENTITIES: List[str] = [
 # debtor with nothing open is pushed with `total_outstanding: 0`, and one that
 # drops out of the extract entirely is counted `vanished`, never deleted.
 # (The literal, not the documents.py constant: this module must not import it.)
-NO_DELETION_ENTITY_TYPES = frozenset({ENTITY_BRANCH, "ar_outstanding"})
+# SS-AR-KNOCKOFFS - `ar_knockoffs` neither (contract 2.17 has no deletions
+# door): a document whose knock-offs are reversed is re-sent with a shorter list.
+NO_DELETION_ENTITY_TYPES = frozenset({ENTITY_BRANCH, "ar_outstanding", "ar_knockoffs"})
 
 # sprint-5/14 section 11 (round 3, S1) - the branch identity pair is LOCKED to
 # its vendor columns: the CRM derives its verdict `source_ref` from the BODY's
