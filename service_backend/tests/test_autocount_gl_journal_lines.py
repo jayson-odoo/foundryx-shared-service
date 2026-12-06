@@ -224,7 +224,8 @@ def test_catalog():
 def _gl_row(**overrides) -> dict:
     row = {
         "Period": "2026-11", "DocDate": datetime(2026, 11, 1), "JeCount": 2,
-        "JeAmount": Decimal("-1500.00"), "LastModified": datetime(2026, 12, 4, 17, 25, 0),
+        "JeAmount": Decimal("-1500.00"), "JeModified": datetime(2026, 12, 4, 17, 25, 0),
+        "LastModified": datetime(2026, 12, 4, 17, 25, 0),
         "_lines": [
             {"LineRef": "9001:77", "JournalNo": "JV-00001", "TransDate": datetime(2026, 11, 30),
              "AccNo": "500-0000", "Description": "Revenue recognition", "Amount": Decimal("-1000.00")},
@@ -255,7 +256,8 @@ def test_a_fake_row_maps_to_the_exact_contract_record():
 
 def test_a_month_with_no_journal_sends_an_empty_list_and_the_read_time():
     mapped = _engine(GL).map_document(
-        _gl_row(JeCount=0, JeAmount=Decimal("0"), LastModified=None, _lines=[])
+        _gl_row(JeCount=0, JeAmount=Decimal("0"), JeModified=None,
+                LastModified=datetime(2000, 1, 1), _lines=[])
     )
     assert mapped.ok, [e.message() for e in mapped.errors]
     payload = mapped.record.sink_payload()

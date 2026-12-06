@@ -97,6 +97,10 @@ from .canonical.documents import (
     ENTITY_AR_KNOCKOFFS,
     CanonicalArKnockoffLine,
     CanonicalArKnockoffs,
+    ENTITY_GL_JOURNAL_LINES,
+    GL_JOURNAL_REF_CODE,
+    CanonicalGlJournalLine,
+    CanonicalGlJournalLines,
     CanonicalBillingDocumentLine,
     billing_document_ref,
 )
@@ -846,7 +850,20 @@ def flat_source_ref(
                 f"({' or '.join(AR_KNOCKOFF_REF_CODES)} followed by ':' and the DocKey)"
             )
         return f"{company}:{code}:{int(key)}"
+    if entity_type == ENTITY_GL_JOURNAL_LINES:
+        # SS-GL-JOURNALS - the key column is the month read, `YYYY-MM`; the
+        # record is `{db}:JE:{YYYY-MM}` (CRM contract 2.19 section 2).
+        if len(parts) != 1:
+            raise IdentityError("a GL journal record is keyed on its month alone")
+        period = parts[0].strip()
+        if not _GL_PERIOD_RE.fullmatch(period):
+            raise IdentityError(f"'{parts[0]}' is not a month (YYYY-MM)")
+        return f"{company}:{GL_JOURNAL_REF_CODE}:{period}"
     return f"{company}:{KEY_PART_SEPARATOR.join(parts)}"
+
+
+# ASCII digits only (`\d` would admit other scripts' digits).
+_GL_PERIOD_RE = re.compile(r"[0-9]{4}-(0[1-9]|1[0-2])")
 
 
 # ── master reference minting (plan 22 S5, Appendix A6 item 3) ────────────────
@@ -1071,6 +1088,10 @@ class EntityProfile:
     # every non-document profile (a GRN line's ``source_ref`` stays the bare
     # DtlKey it always was - unchanged behaviour, S1 regression pin).
     line_ref_prefix: bool = False
+    # SS-GL-JOURNALS - the line-ref sibling of `line_ref_prefix` for a record
+    # whose lines carry their OWN company-scoped ref: the mapped line key
+    # becomes `{database}:{marker}:{line key}`. None = untouched.
+    line_ref_marker: Optional[str] = None
     # sprint-5/02 (AC-02-07) - which mapped LINE canonical field carries the
     # "fulfilled" quantity for this document's aggregates (`qty_delivered`
     # for a sales order, `qty_received` for a purchase/shipping order). None
@@ -1376,6 +1397,22 @@ AR_KNOCKOFFS_PROFILE = EntityProfile(
     line_ordered_field="amount",
 )
 
+# SS-GL-JOURNALS - one company-month per record, its GL lines as the lines.
+# A line's ref is `{db}:JE:{SourceKey}:{GLDtlKey}` (contract 2.19), so it is
+# scoped by the database + `JE` marker, NOT prefixed by the month's own ref.
+GL_JOURNAL_LINES_PROFILE = EntityProfile(
+    entity_type=ENTITY_GL_JOURNAL_LINES,
+    record_model=CanonicalGlJournalLines,
+    identity=doc_key_identity,
+    display_path="Period",
+    line_model=CanonicalGlJournalLine,
+    detail_key=SQL_DOC_LINES_KEY,
+    identity_path="Period",
+    line_ref_prefix=False,
+    line_ref_marker=GL_JOURNAL_REF_CODE,
+    line_ordered_field="amount",
+)
+
 ENTITY_PROFILES: Dict[str, EntityProfile] = {
     GRN_PROFILE.entity_type: GRN_PROFILE,
     SUPPLIER_PROFILE.entity_type: SUPPLIER_PROFILE,
@@ -1397,6 +1434,7 @@ ENTITY_PROFILES: Dict[str, EntityProfile] = {
     **BILLING_DOCUMENT_PROFILES,
     AR_OUTSTANDING_PROFILE.entity_type: AR_OUTSTANDING_PROFILE,
     AR_KNOCKOFFS_PROFILE.entity_type: AR_KNOCKOFFS_PROFILE,
+    GL_JOURNAL_LINES_PROFILE.entity_type: GL_JOURNAL_LINES_PROFILE,
 }
 
 
@@ -1432,6 +1470,7 @@ def flat_profile(entity_type: str, key_columns: Sequence[str]) -> EntityProfile:
         detail_key=base.detail_key,
         identity_path=", ".join(columns) or base.identity_path,
         line_ref_prefix=base.line_ref_prefix,
+        line_ref_marker=base.line_ref_marker,
         line_fulfilled_field=base.line_fulfilled_field,
         line_ordered_field=base.line_ordered_field,
         raw_record_field=base.raw_record_field,
@@ -1708,6 +1747,14 @@ class MappingEngine:
             # canonical line model's own validation names it if required.
             if self.profile.line_ref_prefix and doc_key and values.get("source_ref"):
                 values["source_ref"] = f"{doc_key}:{values['source_ref']}"
+            elif self.profile.line_ref_marker and values.get("source_ref"):
+                company = (self.database_name or "").strip()
+                if company:
+                    values["source_ref"] = (
+                        f"{company}:{self.profile.line_ref_marker}:{values['source_ref']}"
+                    )
+                else:
+                    values["source_ref"] = ""
             # SS-PACKAGE-LINES - a billing CHILD line names its parent by the
             # parent line's own composed ref. `parent_dtl_key` is only in
             # `values` when the line model declares it (billing lines); 0 or
