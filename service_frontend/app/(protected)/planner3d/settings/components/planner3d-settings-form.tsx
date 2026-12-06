@@ -3,7 +3,17 @@
 import { useEffect, useMemo, useState } from 'react';
 import Link from 'next/link';
 import { TriangleAlert } from 'lucide-react';
+import {
+  PLANNER3D_ENGINE_LABELS,
+  type Planner3dEngine,
+  type Planner3dSettings,
+} from '@/types/planner3d';
+import { ApiError } from '@/lib/api-client';
 import { toast } from '@/lib/toast';
+import {
+  planner3dErrorMessage,
+  usePlanner3dSettings,
+} from '@/hooks/use-planner3d';
 import { Alert, AlertIcon, AlertTitle } from '@/components/ui/alert';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent } from '@/components/ui/card';
@@ -12,9 +22,6 @@ import { Skeleton } from '@/components/ui/skeleton';
 import { Switch } from '@/components/ui/switch';
 import { FormRow } from '@/components/platform/resource-form';
 import { SearchSelect } from '@/components/platform/search-select';
-import { ApiError } from '@/lib/api-client';
-import { planner3dErrorMessage, usePlanner3dSettings } from '@/hooks/use-planner3d';
-import { PLANNER3D_ENGINE_LABELS, type Planner3dEngine, type Planner3dSettings } from '@/types/planner3d';
 
 /** A money input's text, or the error shown next to it on Save (never while typing). */
 export function capError(text: string): string | null {
@@ -28,10 +35,14 @@ export function capError(text: string): string | null {
 }
 
 export function formatUsd(value: number | null | undefined): string {
-  return typeof value === 'number' && Number.isFinite(value) ? `US$ ${value.toFixed(2)}` : '-';
+  return typeof value === 'number' && Number.isFinite(value)
+    ? `US$ ${value.toFixed(2)}`
+    : '-';
 }
 
-const ENGINE_OPTIONS = (Object.keys(PLANNER3D_ENGINE_LABELS) as Planner3dEngine[]).map((value) => ({
+const ENGINE_OPTIONS = (
+  Object.keys(PLANNER3D_ENGINE_LABELS) as Planner3dEngine[]
+).map((value) => ({
   value,
   label: PLANNER3D_ENGINE_LABELS[value],
 }));
@@ -61,12 +72,14 @@ function draftOf(s: Planner3dSettings): Draft {
 /** A whole number from 0 to `max`, checked on Save only (typing is never fought). */
 function countError(raw: string, max: number): string | null {
   const text = raw.trim();
-  if (!/^\d+$/.test(text) || Number(text) > max) return `Enter a whole number from 0 to ${max.toLocaleString('en')}.`;
+  if (!/^\d+$/.test(text) || Number(text) > max)
+    return `Enter a whole number from 0 to ${max.toLocaleString('en')}.`;
   return null;
 }
 
 export function Planner3dSettingsForm() {
-  const { settings, loading, error, reload, saving, save } = usePlanner3dSettings();
+  const { settings, loading, error, reload, saving, save } =
+    usePlanner3dSettings();
   const [draft, setDraft] = useState<Draft | null>(null);
   const [errors, setErrors] = useState<{
     jobCap?: string;
@@ -83,7 +96,11 @@ export function Planner3dSettingsForm() {
   }, [settings]);
 
   const connectionOptions = useMemo(
-    () => (settings?.connections ?? []).map((c) => ({ value: c.id, label: c.name })),
+    () =>
+      (settings?.connections ?? []).map((c) => ({
+        value: c.id,
+        label: c.name,
+      })),
     [settings],
   );
 
@@ -118,7 +135,10 @@ export function Planner3dSettingsForm() {
   const codeDirty = draft.plannerCode.trim() !== saved.plannerCode;
   // Only the link code changed: it saves with the SAVED values of the rest (like the
   // switch), so a tenant with no Anthropic connection can still set its planner link.
-  const codeOnly = codeDirty && JSON.stringify({ ...draft, plannerCode: '' }) === JSON.stringify({ ...saved, plannerCode: '' });
+  const codeOnly =
+    codeDirty &&
+    JSON.stringify({ ...draft, plannerCode: '' }) ===
+      JSON.stringify({ ...saved, plannerCode: '' });
 
   // The public page switch saves on its own, at once, with the SAVED values of the rest:
   // it must work for a tenant with no Anthropic connection, and never carry an unsaved draft.
@@ -131,7 +151,11 @@ export function Planner3dSettingsForm() {
         monthlyCapUsd: settings.monthlyCapUsd,
         publicPlannerEnabled: on,
       });
-      toast.success(on ? 'Public bathroom planner is on.' : 'Public bathroom planner is off.');
+      toast.success(
+        on
+          ? 'Public bathroom planner is on.'
+          : 'Public bathroom planner is off.',
+      );
     } catch (err) {
       toast.error(planner3dErrorMessage(err, 'Could not save the settings.'));
     }
@@ -157,7 +181,10 @@ export function Planner3dSettingsForm() {
   // A taken or invalid link code shows next to its field; anything else is a toast.
   const onSaveError = (err: unknown) => {
     if (err instanceof ApiError && err.code === 'code') {
-      setErrors((current) => ({ ...current, plannerCode: planner3dErrorMessage(err, 'Check the link code.') }));
+      setErrors((current) => ({
+        ...current,
+        plannerCode: planner3dErrorMessage(err, 'Check the link code.'),
+      }));
       return;
     }
     toast.error(planner3dErrorMessage(err, 'Could not save the settings.'));
@@ -185,12 +212,22 @@ export function Planner3dSettingsForm() {
     const next = {
       jobCap: capError(draft.jobCap) ?? undefined,
       monthlyCap: capError(draft.monthlyCap) ?? undefined,
-      connection: claude && !draft.anthropicConnectionId ? 'Choose an Anthropic connection.' : undefined,
+      connection:
+        claude && !draft.anthropicConnectionId
+          ? 'Choose an Anthropic connection.'
+          : undefined,
       rendersPerDesign: countError(draft.rendersPerDesign, 100) ?? undefined,
       dailyRenders: countError(draft.dailyRenders, 10000) ?? undefined,
     };
     setErrors(next);
-    if (next.jobCap || next.monthlyCap || next.connection || next.rendersPerDesign || next.dailyRenders) return;
+    if (
+      next.jobCap ||
+      next.monthlyCap ||
+      next.connection ||
+      next.rendersPerDesign ||
+      next.dailyRenders
+    )
+      return;
     try {
       const result = await save({
         modelEngine: draft.modelEngine,
@@ -218,7 +255,9 @@ export function Planner3dSettingsForm() {
             ariaLabel="Model engine"
             options={ENGINE_OPTIONS}
             value={draft.modelEngine}
-            onChange={(v) => setDraft({ ...draft, modelEngine: v as Planner3dEngine })}
+            onChange={(v) =>
+              setDraft({ ...draft, modelEngine: v as Planner3dEngine })
+            }
             className="w-full sm:max-w-xs"
           />
         </FormRow>
@@ -243,12 +282,16 @@ export function Planner3dSettingsForm() {
                   ariaLabel="Anthropic connection"
                   options={connectionOptions}
                   value={draft.anthropicConnectionId}
-                  onChange={(v) => setDraft({ ...draft, anthropicConnectionId: v || null })}
+                  onChange={(v) =>
+                    setDraft({ ...draft, anthropicConnectionId: v || null })
+                  }
                   placeholder="Choose a connection"
                   className="w-full sm:max-w-xs"
                 />
               )}
-              {errors.connection && !noConnection && <p className="text-xs text-destructive">{errors.connection}</p>}
+              {errors.connection && !noConnection && (
+                <p className="text-xs text-destructive">{errors.connection}</p>
+              )}
             </div>
           </FormRow>
         )}
@@ -262,7 +305,9 @@ export function Planner3dSettingsForm() {
               onChange={(e) => setDraft({ ...draft, jobCap: e.target.value })}
               aria-invalid={!!errors.jobCap}
             />
-            {errors.jobCap && <p className="text-xs text-destructive">{errors.jobCap}</p>}
+            {errors.jobCap && (
+              <p className="text-xs text-destructive">{errors.jobCap}</p>
+            )}
           </div>
         </FormRow>
         <FormRow label="Monthly spend cap (US$)" required>
@@ -272,10 +317,14 @@ export function Planner3dSettingsForm() {
               inputMode="decimal"
               className="w-full sm:max-w-xs"
               value={draft.monthlyCap}
-              onChange={(e) => setDraft({ ...draft, monthlyCap: e.target.value })}
+              onChange={(e) =>
+                setDraft({ ...draft, monthlyCap: e.target.value })
+              }
               aria-invalid={!!errors.monthlyCap}
             />
-            {errors.monthlyCap && <p className="text-xs text-destructive">{errors.monthlyCap}</p>}
+            {errors.monthlyCap && (
+              <p className="text-xs text-destructive">{errors.monthlyCap}</p>
+            )}
           </div>
         </FormRow>
         <FormRow label="Public bathroom planner">
@@ -284,7 +333,9 @@ export function Planner3dSettingsForm() {
             aria-label="Public bathroom planner"
             checked={settings.publicPlannerEnabled}
             disabled={saving}
-            onCheckedChange={(checked) => void onPublicPlanner(checked === true)}
+            onCheckedChange={(checked) =>
+              void onPublicPlanner(checked === true)
+            }
           />
         </FormRow>
         <FormRow label="Planner link code">
@@ -295,10 +346,16 @@ export function Planner3dSettingsForm() {
               className="w-full sm:max-w-xs"
               maxLength={32}
               value={draft.plannerCode}
-              onChange={(e) => setDraft({ ...draft, plannerCode: e.target.value })}
+              onChange={(e) => {
+                setDraft({ ...draft, plannerCode: e.target.value });
+                if (errors.plannerCode)
+                  setErrors({ ...errors, plannerCode: undefined });
+              }}
               aria-invalid={!!errors.plannerCode}
             />
-            {errors.plannerCode && <p className="text-xs text-destructive">{errors.plannerCode}</p>}
+            {errors.plannerCode && (
+              <p className="text-xs text-destructive">{errors.plannerCode}</p>
+            )}
           </div>
         </FormRow>
         {(
@@ -315,10 +372,14 @@ export function Planner3dSettingsForm() {
                 inputMode="numeric"
                 className="w-full sm:max-w-xs"
                 value={draft[field]}
-                onChange={(e) => setDraft({ ...draft, [field]: e.target.value })}
+                onChange={(e) =>
+                  setDraft({ ...draft, [field]: e.target.value })
+                }
                 aria-invalid={!!errors[field]}
               />
-              {errors[field] && <p className="text-xs text-destructive">{errors[field]}</p>}
+              {errors[field] && (
+                <p className="text-xs text-destructive">{errors[field]}</p>
+              )}
             </div>
           </FormRow>
         ))}
@@ -329,13 +390,20 @@ export function Planner3dSettingsForm() {
               aria-label="Sample renders on the public page"
               checked={settings.stubRendersOnPublicPage}
               disabled={saving}
-              onCheckedChange={(checked) => void onSampleRenders(checked === true)}
+              onCheckedChange={(checked) =>
+                void onSampleRenders(checked === true)
+              }
             />
           </FormRow>
         )}
-        <FormRow label="Spent this month">{formatUsd(settings.spentThisMonthUsd)}</FormRow>
+        <FormRow label="Spent this month">
+          {formatUsd(settings.spentThisMonthUsd)}
+        </FormRow>
         <div className="py-3.5">
-          <Button onClick={() => void onSave()} disabled={saving || !dirty || (noConnection && !codeOnly)}>
+          <Button
+            onClick={() => void onSave()}
+            disabled={saving || !dirty || (noConnection && !codeOnly)}
+          >
             Save settings
           </Button>
         </div>
