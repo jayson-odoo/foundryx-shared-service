@@ -111,3 +111,56 @@ def test_db_loads_pg_stat_statements(services):
     """The owner's before/after reads the top queries from it."""
     command = services["db"]["command"]
     assert "shared_preload_libraries=pg_stat_statements" in command
+
+
+# ── Minute prunes: no whole-table DISTINCT scan (db 21% CPU idle) ───────────
+def _statements(db):
+    from sqlalchemy import event
+
+    seen: list = []
+
+    def _record(conn, cursor, statement, *args):
+        seen.append(statement)
+
+    engine = db.get_bind()
+    event.listen(engine, "before_cursor_execute", _record)
+    return seen, lambda: event.remove(engine, "before_cursor_execute", _record)
+
+
+def test_distinct_tenant_ids_matches_select_distinct(session_factory):
+    from app.models.integration_activity import IntegrationActivity, SOURCE_INBOUND_API
+    from app.repositories.tenant_ids import distinct_tenant_ids
+
+    db = session_factory()
+    for tenant in ("t-b", "t-a", "t-b", "t-c", "t-a"):
+        db.add(IntegrationActivity(
+            tenant_id=tenant, source=SOURCE_INBOUND_API, operation="x", status="success",
+        ))
+    db.commit()
+    expected = {r[0] for r in db.query(IntegrationActivity.tenant_id).distinct()}
+    assert set(distinct_tenant_ids(db, IntegrationActivity)) == expected == {"t-a", "t-b", "t-c"}
+    db.close()
+
+
+def test_distinct_tenant_ids_on_an_empty_table(session_factory):
+    from app.models.workflow import WorkflowRun
+    from app.repositories.tenant_ids import distinct_tenant_ids
+
+    db = session_factory()
+    assert distinct_tenant_ids(db, WorkflowRun) == []
+    db.close()
+
+
+@pytest.mark.parametrize("which", ["activity", "runs"])
+def test_minute_prunes_never_select_distinct(session_factory, which):
+    from app.activity_log.retention import prune_integration_activity
+    from app.workflow_engine.scheduler import prune_runs
+
+    db = session_factory()
+    seen, stop = _statements(db)
+    try:
+        (prune_integration_activity if which == "activity" else prune_runs)(db)
+    finally:
+        stop()
+    assert not [s for s in seen if "DISTINCT" in s.upper()], seen
+    db.close()
