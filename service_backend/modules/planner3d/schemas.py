@@ -299,6 +299,8 @@ class SettingsOut(BaseModel):
     stubRendersOnPublicPage: bool = False
     # Read only: with a pull worker the stub switch has no effect (the settings form hides it).
     workerConfigured: bool = False
+    # PLANNER-CODE-SETTING: the tenant's public planner link code (/p/<code>/planner)
+    plannerCode: Optional[str] = None
 
 
 class SettingsUpdate(BaseModel):
@@ -312,6 +314,8 @@ class SettingsUpdate(BaseModel):
     publicRendersPerDesign: Optional[int] = Field(default=None, ge=0, le=100)
     publicDailyRenders: Optional[int] = Field(default=None, ge=0, le=10000)
     stubRendersOnPublicPage: Optional[bool] = None
+    # PLANNER-CODE-SETTING: absent = keep the stored code (rule in company_service)
+    plannerCode: Optional[str] = Field(default=None, max_length=64)
 
 
 class ScheduledTask(ApiModel):

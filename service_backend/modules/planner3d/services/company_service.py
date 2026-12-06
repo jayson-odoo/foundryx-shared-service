@@ -66,11 +66,7 @@ def list_for_tenant(db: Session, tenant_id: str) -> List[P3Company]:
 def register(db: Session, tenant_id: str, code: str, display_name: Optional[str]) -> P3Company:
     if db.get(Tenant, tenant_id) is None:
         raise P3Error(404, "tenant", "Not found.")
-    if not valid_code(code):
-        raise P3Error(422, "code", "Use 1 to 32 letters, digits, - or _.")
-    form = lookup_form(code)
-    if db.query(P3Company.id).filter(P3Company.code_lookup == form).first() is not None:
-        raise P3Error(409, "code", "This code is already registered.")
+    form = _checked_form(db, code)
     row = P3Company(
         tenant_id=tenant_id,
         code=code.strip(),
@@ -79,13 +75,71 @@ def register(db: Session, tenant_id: str, code: str, display_name: Optional[str]
         active=True,
     )
     db.add(row)
+    commit_or_409(db)
+    db.refresh(row)
+    return row
+
+
+CODE_RULE = "Use 1 to 32 letters, digits, - or _."
+CODE_TAKEN = "This code is already registered."
+
+
+def _checked_form(db: Session, code: Optional[str], exclude_id: Optional[str] = None) -> str:
+    """The ONE code rule (operator registry and tenant settings): valid shape, and its
+    lookup form free across every tenant (case-insensitive), ``exclude_id`` aside."""
+    if not valid_code(code):
+        raise P3Error(422, "code", CODE_RULE)
+    form = lookup_form(code)
+    q = db.query(P3Company.id).filter(P3Company.code_lookup == form)
+    if exclude_id:
+        q = q.filter(P3Company.id != exclude_id)
+    if q.first() is not None:
+        raise P3Error(409, "code", CODE_TAKEN)
+    return form
+
+
+def commit_or_409(db: Session) -> None:
+    """Commit; a concurrent save that took the same code meanwhile (unique index) is 409."""
     try:
         db.commit()
     except IntegrityError:
         db.rollback()
-        raise P3Error(409, "code", "This code is already registered.")
-    db.refresh(row)
-    return row
+        raise P3Error(409, "code", CODE_TAKEN)
+
+
+# ── the tenant's own link code (PLANNER-CODE-SETTING) ───────────────────────
+
+def tenant_code_row(db: Session, tenant_id: str) -> Optional[P3Company]:
+    """The company row the tenant's Settings field shows and edits: its first one."""
+    return (
+        db.query(P3Company).filter(P3Company.tenant_id == tenant_id)
+        .order_by(P3Company.created_at, P3Company.id).first()
+    )
+
+
+def tenant_code(db: Session, tenant_id: str) -> Optional[str]:
+    row = tenant_code_row(db, tenant_id)
+    return row.code if row is not None else None
+
+
+def set_tenant_code(db: Session, tenant_id: str, code: Optional[str]) -> None:
+    """Create or rename the tenant's own link code, in the caller's transaction (no commit).
+    ``None`` = keep. A blank code with nothing stored = keep; blank over a stored code = 422
+    (the public switch turns the page off). Only the tenant's own row is ever touched; the
+    active flag an operator set is kept."""
+    if code is None:
+        return
+    row = tenant_code_row(db, tenant_id)
+    if not code.strip():
+        if row is None:
+            return
+        raise P3Error(422, "code", CODE_RULE)
+    form = _checked_form(db, code, exclude_id=row.id if row is not None else None)
+    if row is None:
+        db.add(P3Company(tenant_id=tenant_id, code=code.strip(), code_lookup=form, active=True))
+    else:
+        row.code = code.strip()
+        row.code_lookup = form
 
 
 def update(db: Session, tenant_id: str, company_id: str, *, display_name: Optional[str], active: Optional[bool]) -> P3Company:
