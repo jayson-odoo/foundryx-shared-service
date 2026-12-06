@@ -495,3 +495,27 @@ def test_the_consumer_contract_doc_lists_the_2_20_fields():
     )
     text = doc.read_text()
     assert "2.20" in text and "branch_code" in text and "do_refs" in text
+
+
+# ── change detection (review finding: no restage wave from an empty list) ────
+
+
+def test_an_empty_do_refs_does_not_diff_against_a_pre_2_20_canonical():
+    from modules.autocount.sync import compute_diff
+
+    record = _billing(ENTITY_INVOICE, _iv_line(DtlKey=1))
+    before = record.comparable()
+    assert "do_refs" not in before
+    assert not compute_diff(before, record.comparable())
+    # The stored canonical re-validates to an empty list.
+    assert type(record).model_validate(before).do_refs == []
+
+
+def test_a_real_do_link_still_diffs_and_round_trips():
+    from modules.autocount.sync import compute_diff
+
+    plain = _billing(ENTITY_INVOICE, _iv_line(DtlKey=1)).comparable()
+    linked = _billing(ENTITY_INVOICE, _iv_line(DtlKey=1), _do_line(2, 7001))
+    assert linked.comparable()["do_refs"] == [f"{BOOK}:DO:7001"]
+    assert compute_diff(plain, linked.comparable())
+    assert type(linked).model_validate(linked.comparable()).do_refs == [f"{BOOK}:DO:7001"]

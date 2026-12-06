@@ -1291,6 +1291,17 @@ class CanonicalBillingDocument(CanonicalDocument):
     # Sent only to a CRM advertising >= 2.20 (its ingest is `extra="forbid"`).
     DELIVERY_BRANCH_FIELDS: ClassVar[Tuple[str, ...]] = ("branch_code", "do_refs")
 
+    def comparable(self) -> Dict[str, Any]:
+        """The change-detection snapshot. An EMPTY ``do_refs`` is left out, so
+        a document pushed before contract 2.20 (whose stored canonical has no
+        ``do_refs`` key) does not read as changed just because the field now
+        exists; a document that really names a DO still diffs and re-stages.
+        A staged canonical without the key re-validates to ``[]``."""
+        data = super().comparable()
+        if not data.get("do_refs"):
+            data.pop("do_refs", None)
+        return data
+
     @property
     def document_type(self) -> str:
         return self.entity_type
