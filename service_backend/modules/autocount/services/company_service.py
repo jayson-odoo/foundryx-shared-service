@@ -68,6 +68,7 @@ from ..canonical.documents import (
     BILLING_DO_LINKED_ENTITY_TYPES,
     ENTITY_AR_KNOCKOFFS,
     ENTITY_AR_OUTSTANDING,
+    ENTITY_GL_JOURNAL_LINES,
     ENTITY_DEBIT_NOTE,
     ENTITY_INVOICE,
     LINKED_DOCUMENT_ENTITY_TYPES,
@@ -128,6 +129,7 @@ from ..sinks_sorento import (
     doc_feed_contract_version,
     LINKED_DOCUMENTS_CONTRACT_VERSION,
     AR_KNOCKOFFS_CONTRACT_VERSION,
+    GL_JOURNAL_LINES_CONTRACT_VERSION,
     AR_OUTSTANDING_CONTRACT_VERSION,
     BILLING_DOCUMENTS_CONTRACT_VERSION,
     ITEM_CLASSES_CONTRACT_VERSION,
@@ -235,6 +237,8 @@ DOCUMENT_PREREQUISITES: Dict[str, Tuple[str, ...]] = {
     # SS-AR-KNOCKOFFS - a knock-off names an invoice / debit note the CRM must
     # already hold (an unknown ref is skipped by the CRM, never held).
     ENTITY_AR_KNOCKOFFS: (ENTITY_INVOICE, ENTITY_DEBIT_NOTE),
+    # SS-GL-JOURNALS - a journal line names no master or document.
+    ENTITY_GL_JOURNAL_LINES: (),
 }
 
 # AC-CANCEL-PULL - a Sorento push of a linked document with no doc-feed book.
@@ -1150,6 +1154,8 @@ class CompanyService:
         ENTITY_AR_OUTSTANDING: AR_OUTSTANDING_CONTRACT_VERSION,
         # SS-AR-KNOCKOFFS (2.17).
         ENTITY_AR_KNOCKOFFS: AR_KNOCKOFFS_CONTRACT_VERSION,
+        # SS-GL-JOURNALS (2.19).
+        ENTITY_GL_JOURNAL_LINES: GL_JOURNAL_LINES_CONTRACT_VERSION,
         # Plan 37 - item classes (2.11).
         ENTITY_ITEM_CLASS: ITEM_CLASSES_CONTRACT_VERSION,
         # Plan 60 - payment terms (2.14).

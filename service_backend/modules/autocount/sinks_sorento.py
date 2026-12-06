@@ -69,6 +69,7 @@ from .canonical.documents import (
     BILLING_DOCUMENT_ENTITY_TYPES,
     ENTITY_AR_OUTSTANDING,
     ENTITY_AR_KNOCKOFFS,
+    ENTITY_GL_JOURNAL_LINES,
 )
 from .canonical.masters import (
     ENTITY_BRAND,
@@ -171,6 +172,8 @@ _ENTITY_PATH: Dict[str, str] = {
     ENTITY_AR_OUTSTANDING: "ar_outstanding",
     # SS-AR-KNOCKOFFS (contract 2.17) - its own door, no deletions door.
     ENTITY_AR_KNOCKOFFS: "ar_knockoffs",
+    # SS-GL-JOURNALS (contract 2.19) - its own door, no deletions door.
+    ENTITY_GL_JOURNAL_LINES: "gl_journal_lines",
 }
 
 # Outcomes Sorento may report per record. `created`/`updated` = delivered;
@@ -372,6 +375,9 @@ AR_OUTSTANDING_CONTRACT_VERSION = ContractVersion(2, 10)
 # SS-AR-KNOCKOFFS - the knock-off door (sorento-crm
 # `CONTRACT-ar-knockoffs-feed.md`, contract 2.17, beside 2.10).
 AR_KNOCKOFFS_CONTRACT_VERSION = ContractVersion(2, 17)
+# SS-GL-JOURNALS - the GL journal lines door (sorento-crm
+# `CONTRACT-gl-journal-lines-feed.md`, contract 2.19).
+GL_JOURNAL_LINES_CONTRACT_VERSION = ContractVersion(2, 19)
 
 # Plan 37 (CRM #1988) - the item classes door (contract 2.11). A
 # ``ContractVersion`` for the same two-digit-minor reason as 2.10 above.
@@ -487,6 +493,8 @@ CONTRACT_GATED_ENTITIES: Dict[str, Tuple[float, str]] = {
     ENTITY_AR_OUTSTANDING: (AR_OUTSTANDING_CONTRACT_VERSION, "ar_outstanding"),
     # SS-AR-KNOCKOFFS - the consumer must advertise `ar_knockoffs`.
     ENTITY_AR_KNOCKOFFS: (AR_KNOCKOFFS_CONTRACT_VERSION, "ar_knockoffs"),
+    # SS-GL-JOURNALS - the consumer must advertise `gl_journal_lines`.
+    ENTITY_GL_JOURNAL_LINES: (GL_JOURNAL_LINES_CONTRACT_VERSION, "gl_journal_lines"),
     # Plan 37 - the consumer must advertise `item_classes`.
     ENTITY_ITEM_CLASS: (ITEM_CLASSES_CONTRACT_VERSION, "item_classes"),
     # Plan 60 - the consumer must advertise `payment_terms`.
@@ -508,6 +516,8 @@ PUSH_REFUSES_LOGGING_FALLBACK: Tuple[str, ...] = (
     # SS-AR-KNOCKOFFS - a fallback "push" would mark the document delivered and
     # its Paid on would never reach the CRM until a knock-off changed again.
     ENTITY_AR_KNOCKOFFS,
+    # SS-GL-JOURNALS - a fallback "push" would mark the month delivered.
+    ENTITY_GL_JOURNAL_LINES,
     ENTITY_ITEM_CLASS,
     # Plan 60 - a full list with no watermark, the item class reason.
     ENTITY_PAYMENT_TERM,

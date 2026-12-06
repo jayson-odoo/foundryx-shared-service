@@ -133,6 +133,8 @@ export interface Planner3dSettings {
   stubRendersOnPublicPage: boolean;
   /** Read only: with a pull worker configured the sample renders switch has no effect. */
   workerConfigured: boolean;
+  /** The tenant's public planner link code (`/p/<code>/planner`); null until set. */
+  plannerCode: string | null;
 }
 
 export interface Planner3dSettingsUpdate {
@@ -145,6 +147,8 @@ export interface Planner3dSettingsUpdate {
   publicRendersPerDesign?: number;
   publicDailyRenders?: number;
   stubRendersOnPublicPage?: boolean;
+  /** PLANNER-CODE-SETTING: absent = keep the saved code. */
+  plannerCode?: string;
 }
 
 export const PLANNER3D_ENGINE_LABELS: Record<Planner3dEngine, string> = {

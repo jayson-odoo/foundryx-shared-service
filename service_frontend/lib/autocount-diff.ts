@@ -101,6 +101,8 @@ const FIELD_LABEL_OVERRIDES: Record<string, string> = {
   ar_outstanding: 'AR outstanding',
   // SS-AR-KNOCKOFFS - the knock-off record entity.
   ar_knockoffs: 'AR knock-offs',
+  // SS-GL-JOURNALS - the GL journal month record (an acronym, never "Gl").
+  gl_journal_lines: 'GL journal lines',
 };
 
 /** `supplier_name` / `supplierName` → `Supplier name`. */

@@ -113,6 +113,8 @@ const DOCUMENT_ENTITY_TYPES = new Set([
   'ar_outstanding',
   // SS-AR-KNOCKOFFS (2.17) - a record's lines are its paying documents.
   'ar_knockoffs',
+  // SS-GL-JOURNALS (2.19) - a record's lines are its month's journal lines.
+  'gl_journal_lines',
 ]);
 
 /** True for header+lines document entities (SO/PO). Code constants, never a

@@ -129,7 +129,9 @@ def prune_runs(db: Session, *, now: Optional[datetime] = None) -> int:
         s.tenant_id: s.run_retention_days
         for s in db.query(WorkflowSettings).filter(WorkflowSettings.run_retention_days.isnot(None))
     }
-    tenant_ids = [row[0] for row in db.query(WorkflowRun.tenant_id).distinct()]
+    from app.repositories.tenant_ids import distinct_tenant_ids
+
+    tenant_ids = distinct_tenant_ids(db, WorkflowRun)
 
     deleted = 0
     for tenant_id in tenant_ids:

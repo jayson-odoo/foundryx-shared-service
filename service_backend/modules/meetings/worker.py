@@ -30,6 +30,7 @@ import logging
 
 from celery import Celery, bootsteps
 
+from app.celery_results import CELERY_RESULT_SETTINGS
 from app.config import settings
 
 logger = logging.getLogger("foundryx.meetings")
@@ -57,6 +58,7 @@ celery_app.conf.update(
     # workers never see a bot run. Both other apps share the same broker, so
     # without per-app queues the tasks cross over and get discarded unregistered.
     task_default_queue=BOTS_QUEUE,
+    **CELERY_RESULT_SETTINGS,
     # One bot per worker slot for the whole meeting: prefetching a second job a
     # slot cannot start for an hour would hide it from an idle sibling worker.
     worker_prefetch_multiplier=1,

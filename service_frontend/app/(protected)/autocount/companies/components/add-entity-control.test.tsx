@@ -99,6 +99,8 @@ describe('AddEntityControl - company kind (plan sprint-5/01, AC-01-17)', () => {
         'Invoice', 'Cash sale', 'Credit note', 'Debit note', 'AR outstanding',
         // SS-AR-KNOCKOFFS
         'AR knock-offs',
+        // SS-GL-JOURNALS
+        'GL journal lines',
       ]),
     );
     expect(names).not.toContain('Goods received note');
@@ -120,7 +122,8 @@ describe('AddEntityControl - company kind (plan sprint-5/01, AC-01-17)', () => {
     // Plan 37: + Item class, HTTP-only (twenty-three).
     // Plan 60: + Payment term, HTTP-only (twenty-four).
     // SS-AR-KNOCKOFFS: + AR knock-offs (twenty-five).
-    expect(names).toHaveLength(25);
+    // SS-GL-JOURNALS: + GL journal lines (twenty-six).
+    expect(names).toHaveLength(26);
     expect(names).toContain('Payment term');
     expect(names).toContain('Stock balance');
     expect(names).toContain('Branch');
@@ -137,8 +140,8 @@ describe('AddEntityControl - company kind (plan sprint-5/01, AC-01-17)', () => {
     );
     fireEvent.click(screen.getByRole('combobox', { name: 'Add entity' }));
     const names = screen.getAllByRole('option').map((o) => o.textContent);
-    // SS-AR-KNOCKOFFS: 25 offered minus the two configured.
-    expect(names).toHaveLength(23);
+    // SS-GL-JOURNALS: 26 offered minus the two configured.
+    expect(names).toHaveLength(24);
     expect(names).not.toContain('Customer');
     expect(names).not.toContain('Sales order');
     expect(names).toContain('Supplier');
@@ -156,8 +159,8 @@ describe('AddEntityControl - company kind (plan sprint-5/01, AC-01-17)', () => {
     );
     fireEvent.click(screen.getByRole('combobox', { name: 'Add entity' }));
     const names = screen.getAllByRole('option').map((o) => o.textContent);
-    // SS-AR-KNOCKOFFS: 25 offered minus Stock balance.
-    expect(names).toHaveLength(24);
+    // SS-GL-JOURNALS: 26 offered minus Stock balance.
+    expect(names).toHaveLength(25);
     expect(names).not.toContain('Stock balance');
   });
 });

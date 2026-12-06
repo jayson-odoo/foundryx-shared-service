@@ -36,6 +36,7 @@ from .canonical.documents import (
     ENTITY_SHIPPING_ORDER,
     ENTITY_AR_OUTSTANDING,
     ENTITY_AR_KNOCKOFFS,
+    ENTITY_GL_JOURNAL_LINES,
     ENTITY_CASH_SALE,
     ENTITY_CREDIT_NOTE,
     ENTITY_DEBIT_NOTE,
@@ -1310,6 +1311,95 @@ AR_KNOCKOFFS_PRESET = DocumentPreset(
     fingerprint_query=_KO_FINGERPRINT_QUERY,
 )
 
+# ── SS-GL-JOURNALS - GL journal lines feed (CRM contract 2.19) ──────────────
+#
+# FETCH ONLY (owner 6 Dec): every `GLDTL` row with `SourceType` `JE` on the
+# sales and return accounts (prefixes 500, 510 - edit the three queries below
+# on the task to change them; the CRM re-checks its own prefixes), one record
+# per month, pushed raw. No totals, no include / exclude rules here.
+# * Key `Period` (`YYYY-MM`) -> `{db}:JE:{YYYY-MM}`; the line query reads the
+#   month back from `:doc_key` as a seekable `TransDate` window.
+# * A record exists for EVERY month with any posting on those accounts (sales
+#   happen every month), so a month whose journals were all deleted is re-sent
+#   with `lines: []` (the contract has no deletions door). Accepted risk
+#   (review): a month whose ONLY 500 / 510 postings were journals that are
+#   all deleted drops out and is not re-sent empty; invoices post to these
+#   accounts every month (10k+ rows a month on the live book).
+# * Watermark = the month's latest `JE.LastModified` (a new / edited journal
+#   re-sends its month); the fingerprint sweep (count, sum, latest change)
+#   catches a deleted journal, which moves no `LastModified`.
+# * A line ref is `{SourceKey}:{GLDtlKey}`, scoped to `{db}:JE:` by the
+#   mapping engine (`line_ref_marker`); `journal_no` is the JE's `DocNo`.
+
+_GL_ACCOUNTS = "(g.AccNo LIKE '500%' OR g.AccNo LIKE '510%')"
+_GL_MONTH = "CONVERT(char(7), g.TransDate, 120)"
+
+_GL_MONTHS = (
+    f"SELECT {_GL_MONTH} AS Period, CAST(CONCAT({_GL_MONTH}, '-01') AS date) AS DocDate "
+    f"FROM {{database}}.dbo.GLDTL AS g WHERE {_GL_ACCOUNTS} GROUP BY {_GL_MONTH}"
+)
+
+_GL_AGGREGATES = (
+    "SELECT COUNT(*) AS JeCount, SUM(COALESCE(g.HomeCR, 0) - COALESCE(g.HomeDR, 0)) AS JeAmount, "
+    "MAX(h.LastModified) AS JeModified "
+    "FROM {database}.dbo.GLDTL AS g LEFT JOIN {database}.dbo.JE AS h ON h.DocKey = g.SourceKey "
+    f"WHERE g.SourceType = 'JE' AND {_GL_ACCOUNTS} "
+    "AND g.TransDate >= m.DocDate AND g.TransDate < DATEADD(month, 1, m.DocDate)"
+)
+
+_GL_HEADER_QUERY = (
+    "SELECT m.Period AS Period, m.DocDate AS DocDate, COALESCE(j.JeCount, 0) AS JeCount, "
+    "COALESCE(j.JeAmount, 0) AS JeAmount, j.JeModified AS JeModified, "
+    f"COALESCE(j.JeModified, {_AR_NO_MODIFIED}) AS LastModified "
+    f"FROM ({_GL_MONTHS}) AS m OUTER APPLY ({_GL_AGGREGATES}) AS j"
+)
+
+_GL_LINE_QUERY = (
+    "SELECT CONCAT(g.SourceKey, ':', g.GLDtlKey) AS LineRef, h.DocNo AS JournalNo, "
+    "g.TransDate AS TransDate, g.AccNo AS AccNo, "
+    "COALESCE(NULLIF(LTRIM(RTRIM(g.Description)), ''), h.Description) AS Description, "
+    "COALESCE(g.HomeCR, 0) - COALESCE(g.HomeDR, 0) AS Amount "
+    "FROM {database}.dbo.GLDTL AS g LEFT JOIN {database}.dbo.JE AS h ON h.DocKey = g.SourceKey "
+    f"WHERE g.SourceType = 'JE' AND {_GL_ACCOUNTS} "
+    "AND g.TransDate >= CAST(CONCAT(:doc_key, '-01') AS date) "
+    "AND g.TransDate < DATEADD(month, 1, CAST(CONCAT(:doc_key, '-01') AS date)) "
+    "ORDER BY g.TransDate, g.SourceKey, g.GLDtlKey"
+)
+
+# First column aliased `DocKey` (`SqlDbSource.fetch_fingerprints` reads that
+# exact name); its value is the `Period` key.
+_GL_FINGERPRINT_QUERY = (
+    "SELECT m.Period AS DocKey, COALESCE(j.JeCount, 0) AS FpJeCount, "
+    "COALESCE(j.JeAmount, 0) AS FpJeAmount, j.JeModified AS FpJeModified "
+    f"FROM ({_GL_MONTHS}) AS m OUTER APPLY ({_GL_AGGREGATES}) AS j "
+    "WHERE m.DocDate >= :from_date"
+)
+
+GL_JOURNAL_LINES_PRESET = DocumentPreset(
+    label="AutoCount GL Journal Lines",
+    header_query=_GL_HEADER_QUERY,
+    line_query=_GL_LINE_QUERY,
+    key_columns=("Period",),
+    watermark_column="LastModified",
+    doc_date_column="DocDate",
+    # The contract's resend reaches back to Nov 2025; operator-editable.
+    from_date="2025-11-01",
+    filter_formula=None,
+    header=(
+        PresetField("Period", "period", "string", required=True),
+        PresetField("JeModified", "source_modified_at", "datetime"),
+    ),
+    line=(
+        PresetField("LineRef", "source_ref", "string", required=True),
+        PresetField("JournalNo", "journal_no", "string", required=True),
+        PresetField("TransDate", "trans_date", "date", required=True),
+        PresetField("AccNo", "account_no", "string", required=True),
+        PresetField("Description", "description", "string"),
+        PresetField("Amount", "amount", "decimal", required=True),
+    ),
+    fingerprint_query=_GL_FINGERPRINT_QUERY,
+)
+
 DOCUMENT_PRESETS: Dict[str, DocumentPreset] = {
     ENTITY_SALES_ORDER: SO_PRESET,
     ENTITY_PURCHASE_ORDER: PO_PRESET,
@@ -1324,6 +1414,7 @@ DOCUMENT_PRESETS: Dict[str, DocumentPreset] = {
     ENTITY_DEBIT_NOTE: DEBIT_NOTE_PRESET,
     ENTITY_AR_OUTSTANDING: AR_OUTSTANDING_PRESET,
     ENTITY_AR_KNOCKOFFS: AR_KNOCKOFFS_PRESET,
+    ENTITY_GL_JOURNAL_LINES: GL_JOURNAL_LINES_PRESET,
 }
 
 

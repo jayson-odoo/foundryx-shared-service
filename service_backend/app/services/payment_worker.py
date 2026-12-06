@@ -10,6 +10,7 @@ Run alongside uvicorn in prod:
 """
 from celery import Celery
 
+from app.celery_results import CELERY_RESULT_SETTINGS
 from app.config import settings
 
 celery_app = Celery(
@@ -21,6 +22,7 @@ celery_app.conf.update(
     task_always_eager=settings.celery_task_always_eager,
     task_eager_propagates=True,
     broker_connection_retry_on_startup=True,
+    **CELERY_RESULT_SETTINGS,
 )
 
 

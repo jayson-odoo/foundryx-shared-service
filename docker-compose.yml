@@ -168,6 +168,11 @@ services:
       -c max_connections=200
       -c shared_buffers=512MB
       -c log_min_duration_statement=500
+      -c shared_preload_libraries=pg_stat_statements
+      -c pg_stat_statements.track=top
+    # SS-MEM-TRIM: pg_stat_statements so the owner can read the top queries
+    # (needs `CREATE EXTENSION IF NOT EXISTS pg_stat_statements` once).
+    mem_limit: 3g
     ports:
       - "127.0.0.1:${POSTGRES_PORT:-5432}:5432"
     volumes:
@@ -185,6 +190,9 @@ services:
     image: redis:7-alpine
     container_name: foundryx_ss_redis
     command: redis-server --appendonly yes
+    # SS-MEM-TRIM: 2.7x the 6 Dec reading; no maxmemory/eviction on purpose (a
+    # broker must never evict queued tasks).
+    mem_limit: 2g
     # Loopback-only, for the SSH-tunneled pilot stt/bots workers (Mac Mini) -
     # see DEPLOY.md; never expose publicly.
     ports:
@@ -205,6 +213,7 @@ services:
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set in .env}
       SCHEDULE: "@daily"
       BACKUP_KEEP_DAYS: 7
+    mem_limit: 512m
     volumes:
       - ./backups:/backups
     depends_on:
@@ -240,7 +249,12 @@ services:
       WORKER_DB_STATEMENT_TIMEOUT_SECONDS: ${WORKER_DB_STATEMENT_TIMEOUT_SECONDS:-0}
       WORKER_DB_LOCK_TIMEOUT_SECONDS: ${WORKER_DB_LOCK_TIMEOUT_SECONDS:-0}
       WORKER_DB_IDLE_IN_TRANSACTION_SESSION_TIMEOUT_SECONDS: ${WORKER_DB_IDLE_IN_TRANSACTION_SESSION_TIMEOUT_SECONDS:-0}
-    command: ["celery", "-A", "app.workflow_engine.worker", "worker", "-Q", "workflow", "--loglevel", "info"]
+    # SS-MEM-TRIM (owner 6 Dec, 2.67 GB): no -c meant one child per CPU, and no
+    # child was ever recycled. Two children carry the beat ticks (prefetch 1);
+    # each child is replaced after 200 tasks, or after a task that left it above
+    # ~400 MB (checked only when a task ENDS - never cuts one short).
+    command: ["celery", "-A", "app.workflow_engine.worker", "worker", "-Q", "workflow", "-c", "2", "--max-tasks-per-child", "200", "--max-memory-per-child", "400000", "--loglevel", "info"]
+    mem_limit: 4g
     healthcheck:
       disable: true
     networks:
@@ -267,7 +281,9 @@ services:
       WORKER_DB_STATEMENT_TIMEOUT_SECONDS: ${WORKER_DB_STATEMENT_TIMEOUT_SECONDS:-0}
       WORKER_DB_LOCK_TIMEOUT_SECONDS: ${WORKER_DB_LOCK_TIMEOUT_SECONDS:-0}
       WORKER_DB_IDLE_IN_TRANSACTION_SESSION_TIMEOUT_SECONDS: ${WORKER_DB_IDLE_IN_TRANSACTION_SESSION_TIMEOUT_SECONDS:-0}
-    command: ["celery", "-A", "app.workflow_engine.worker", "worker", "-Q", "jobs", "-c", "2", "--loglevel", "info"]
+    command: ["celery", "-A", "app.workflow_engine.worker", "worker", "-Q", "jobs", "-c", "2", "--max-tasks-per-child", "200", "--max-memory-per-child", "400000", "--loglevel", "info"]
+    # SS-MEM-TRIM: 1.5x+ the 6 Dec reading, with room for a build's peak.
+    mem_limit: 2g
     healthcheck:
       disable: true
     networks:
@@ -289,7 +305,8 @@ services:
       WORKER_DB_STATEMENT_TIMEOUT_SECONDS: ${WORKER_DB_STATEMENT_TIMEOUT_SECONDS:-0}
       WORKER_DB_LOCK_TIMEOUT_SECONDS: ${WORKER_DB_LOCK_TIMEOUT_SECONDS:-0}
       WORKER_DB_IDLE_IN_TRANSACTION_SESSION_TIMEOUT_SECONDS: ${WORKER_DB_IDLE_IN_TRANSACTION_SESSION_TIMEOUT_SECONDS:-0}
-    command: ["celery", "-A", "app.workflow_engine.worker", "worker", "-Q", "jobs_docs", "-c", "2", "--loglevel", "info"]
+    command: ["celery", "-A", "app.workflow_engine.worker", "worker", "-Q", "jobs_docs", "-c", "2", "--max-tasks-per-child", "200", "--max-memory-per-child", "400000", "--loglevel", "info"]
+    mem_limit: 2g
     healthcheck:
       disable: true
     networks:
@@ -304,7 +321,7 @@ services:
     <<: *backend-base
     container_name: foundryx_ss_worker_planner3d
     environment: *backend-env
-    command: ["celery", "-A", "app.workflow_engine.worker", "worker", "-Q", "planner3d", "-c", "1", "--loglevel", "info"]
+    command: ["celery", "-A", "app.workflow_engine.worker", "worker", "-Q", "planner3d", "-c", "1", "--max-tasks-per-child", "200", "--max-memory-per-child", "400000", "--loglevel", "info"]
     # It parses + renders the GLB a script made: a bound keeps a hostile model from
     # starving the host (an OOM only fails / requeues that one job).
     mem_limit: 3g
@@ -339,6 +356,12 @@ services:
       - no-new-privileges:true
     mem_limit: 4g
     pids_limit: 64
+    # SS-MEM-TRIM: the image's HEALTHCHECK starts a fresh Python every 30 s
+    # (~70 ms CPU each). Idle the server itself measures 0% CPU; that probe is
+    # what a one-shot `docker stats` caught at 16.75%. Not deploy-gated, so a
+    # slower probe loses nothing.
+    healthcheck:
+      interval: 2m
     networks:
       - foundryx_ss_p3runner
 
@@ -347,7 +370,9 @@ services:
     <<: *backend-base
     container_name: foundryx_ss_worker_omni
     environment: *backend-env
-    command: ["celery", "-A", "modules.omnichannel.worker", "worker", "-Q", "omni", "--loglevel", "info"]
+    command: ["celery", "-A", "modules.omnichannel.worker", "worker", "-Q", "omni", "--max-tasks-per-child", "200", "--max-memory-per-child", "400000", "--loglevel", "info"]
+    # SS-MEM-TRIM: concurrency left as is (chat throughput); children recycle.
+    mem_limit: 1g
     healthcheck:
       disable: true
 
@@ -374,6 +399,7 @@ services:
     container_name: foundryx_ss_beat
     environment: *backend-env
     command: ["celery", "-A", "app.workflow_engine.worker", "beat", "--loglevel", "info"]
+    mem_limit: 512m
     healthcheck:
       disable: true
 
@@ -382,6 +408,9 @@ services:
     <<: *backend-base
     container_name: foundryx_ss_backend_blue
     profiles: ["blue"]
+    # SS-MEM-TRIM: 4 workers + master read 936 MB on 6 Dec; start.sh now
+    # recycles each worker after ~1000 requests.
+    mem_limit: 2g
     environment: *backend-env
     networks:
       foundryx_ss_network:
@@ -394,6 +423,9 @@ services:
     <<: *backend-base
     container_name: foundryx_ss_backend_green
     profiles: ["green"]
+    # SS-MEM-TRIM: 4 workers + master read 936 MB on 6 Dec; start.sh now
+    # recycles each worker after ~1000 requests.
+    mem_limit: 2g
     environment: *backend-env
     networks:
       foundryx_ss_network:
@@ -415,6 +447,7 @@ services:
         NEXT_PUBLIC_META_GRAPH_VERSION: ${NEXT_PUBLIC_META_GRAPH_VERSION:-v19.0}
     container_name: foundryx_ss_frontend_blue
     profiles: ["blue"]
+    mem_limit: 768m  # SS-MEM-TRIM: 149 MB on 6 Dec + the two tmpfs mounts count here
     <<: *frontend-hardening
     environment: &frontend-env
       NODE_ENV: production
@@ -445,6 +478,7 @@ services:
         NEXT_PUBLIC_META_GRAPH_VERSION: ${NEXT_PUBLIC_META_GRAPH_VERSION:-v19.0}
     container_name: foundryx_ss_frontend_green
     profiles: ["green"]
+    mem_limit: 768m  # SS-MEM-TRIM: 149 MB on 6 Dec + the two tmpfs mounts count here
     <<: *frontend-hardening
     environment: *frontend-env
     restart: unless-stopped

@@ -13,6 +13,7 @@ from typing import Optional
 
 from celery import Celery
 
+from app.celery_results import CELERY_RESULT_SETTINGS
 from app.config import settings
 
 # Request URLs are not logged at INFO.
@@ -39,6 +40,7 @@ celery_app.conf.update(
     # worker (unregistered → discarded) and vice-versa. process_inbound_webhook +
     # deliver_webhook publish here; worker runs with `-Q omni`.
     task_default_queue="omni",
+    **CELERY_RESULT_SETTINGS,
 )
 
 

@@ -78,6 +78,7 @@ from .canonical.documents import (
     ENTITY_AR_OUTSTANDING,
     CanonicalArOutstanding,
     ENTITY_AR_KNOCKOFFS,
+    ENTITY_GL_JOURNAL_LINES,
     CanonicalBillingDocument,
     CanonicalBillingDocumentLine,
 )
@@ -378,6 +379,18 @@ SORENTO_FIELDS[ENTITY_AR_KNOCKOFFS] = _accepted(
 SORENTO_LINE_FIELDS[ENTITY_AR_KNOCKOFFS] = _accepted_line(
     ("source_ref", "kind", "doc_no", "doc_date", "amount"),
     frozenset({"kind", "doc_no", "doc_date", "amount"}),
+)
+
+# SS-GL-JOURNALS - the record's `source_ref` is minted from the `Period` key
+# (`{db}:JE:{YYYY-MM}`); a line's `source_ref` is `{SourceKey}:{GLDtlKey}`,
+# scoped to `{db}:JE:` by the engine (contract 2.19).
+SORENTO_FIELDS[ENTITY_GL_JOURNAL_LINES] = _accepted(
+    ("period", "source_modified_at"),
+    frozenset({"period"}),
+)
+SORENTO_LINE_FIELDS[ENTITY_GL_JOURNAL_LINES] = _accepted_line(
+    ("source_ref", "journal_no", "trans_date", "account_no", "description", "amount"),
+    frozenset({"source_ref", "journal_no", "trans_date", "account_no", "amount"}),
 )
 
 
