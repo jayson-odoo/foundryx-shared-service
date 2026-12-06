@@ -36,6 +36,7 @@ from ..models import (
     STATUS_QUEUED,
 )
 from ..repositories import job_repository as job_repo
+from . import company_service
 from .errors import P3Error
 
 logger = logging.getLogger(__name__)
@@ -145,6 +146,7 @@ def present(db: Session, tenant_id: str) -> schemas.SettingsOut:
         publicDailyRenders=public_daily_renders(db, tenant_id),
         stubRendersOnPublicPage=stub_renders_on_public_page(db, tenant_id),
         workerConfigured=worker_configured(),
+        plannerCode=company_service.tenant_code(db, tenant_id),
     )
 
 
@@ -209,6 +211,8 @@ def update(db: Session, tenant_id: str, user_id: Optional[str], body: schemas.Se
     conn_id = body.anthropicConnectionId or None
     if conn_id and _connection(db, tenant_id, conn_id) is None:
         raise P3Error(422, "anthropicConnectionId", "Choose one of your Anthropic connections.")
+    # PLANNER-CODE-SETTING: checked first, so a taken or bad code writes nothing
+    company_service.set_tenant_code(db, tenant_id, body.plannerCode)
     row = _settings_row(db, tenant_id, lock=True)
     if row is None:
         row = P3Settings(tenant_id=tenant_id)
