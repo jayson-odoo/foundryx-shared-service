@@ -188,8 +188,10 @@ jobs:
     # The suite runs under pytest-xdist here (PR #77) on the 4-core hosted
     # runner. It grew to 23-26 min by Nov 2026 and runs were being cancelled
     # at the old 30 min cap (SS-CI-TIMEOUT); the slowest tests were fixed and
-    # 45 min leaves headroom. Check `--durations` before raising this again.
-    timeout-minutes: 45
+    # 45 min left headroom. By Dec 2026 the suite took ~44 min (17.5k tests)
+    # and a re-run was cancelled at 45 (SS-PYTEST-TIMEOUT), so the cap is 60.
+    # Check `--durations` before raising this again.
+    timeout-minutes: 60
     env:
       # Conftest builds its own in-memory SQLite DB per test and disables the
       # email dispatcher / startup orphan sweep, so nothing here ever opens a
