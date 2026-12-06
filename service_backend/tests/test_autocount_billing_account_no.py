@@ -1,9 +1,9 @@
-"""SS-ACCOUNT-NO - AutoCount's posting account on every billing line (contract 2.17).
+"""SS-ACCOUNT-NO - AutoCount's posting account on every billing line (contract 2.18).
 
 The CRM counts a billing line as sales by its posting account (500*, 510*), so
 each IV / CS / CN / DN line carries the LINE's own ``AccNo`` as ``account_no``
 (never the item's, the debtor's, or GL). Sent only to a CRM advertising
-contract >= 2.17 (its ingest is ``extra="forbid"``). Existing tasks keep a
+contract >= 2.18 (its ingest is ``extra="forbid"``). Existing tasks keep a
 stored ``lineQuery``: the backfill (module Alembic 0055) rewrites it only when
 it is byte-identical to the frozen pre-lane preset text. All values are fake.
 """
@@ -50,8 +50,8 @@ LINE_TABLES = {
     ENTITY_INVOICE: "IVDTL", ENTITY_CASH_SALE: "CSDTL",
     ENTITY_CREDIT_NOTE: "CNDTL", ENTITY_DEBIT_NOTE: "DNDTL",
 }
-NEW = ContractVersion(2, 17)
-OLD = ContractVersion(2, 16)
+NEW = ContractVersion(2, 18)
+OLD = ContractVersion(2, 17)
 
 
 def _record(entity_type: str = ENTITY_INVOICE, *lines: dict):
@@ -137,24 +137,24 @@ def test_the_model_caps_the_account_at_20():
         CanonicalBillingDocumentLine(source_ref="x", account_no="5" * 21)
 
 
-# ── wire (contract 2.17 gate) ────────────────────────────────────────────────
+# ── wire (contract 2.18 gate) ────────────────────────────────────────────────
 
 
-def test_the_gate_is_2_17():
-    assert ACCOUNT_NO_MIN_CONTRACT == (2, 17)
-    assert (ACCOUNT_NO_CONTRACT_VERSION.major, ACCOUNT_NO_CONTRACT_VERSION.minor) == (2, 17)
+def test_the_gate_is_2_18():
+    assert ACCOUNT_NO_MIN_CONTRACT == (2, 18)
+    assert (ACCOUNT_NO_CONTRACT_VERSION.major, ACCOUNT_NO_CONTRACT_VERSION.minor) == (2, 18)
 
 
-@pytest.mark.parametrize("advertised", [None, ContractVersion(2, 6), PACKAGE_LINES_CONTRACT_VERSION, OLD, 2.17])
+@pytest.mark.parametrize("advertised", [None, ContractVersion(2, 6), PACKAGE_LINES_CONTRACT_VERSION, ContractVersion(2, 16), OLD, 2.18])
 def test_an_older_crm_never_gets_the_key(advertised):
-    """A bare float cannot carry a two-digit minor, so 2.17 reads as major 2."""
+    """A bare float cannot carry a two-digit minor, so 2.18 reads as major 2."""
     for line in _record().sink_payload(advertised_contract=advertised)["lines"]:
         assert "account_no" not in line
 
 
 @pytest.mark.parametrize("entity_type", BILLING_ENTITIES)
-@pytest.mark.parametrize("advertised", [NEW, ContractVersion(2, 18), ContractVersion(3, 0)])
-def test_a_2_17_crm_gets_the_key_on_every_line(entity_type, advertised):
+@pytest.mark.parametrize("advertised", [NEW, ContractVersion(2, 19), ContractVersion(3, 0)])
+def test_a_2_18_crm_gets_the_key_on_every_line(entity_type, advertised):
     record = _record(entity_type, _iv_line(DtlKey=1, AccNo="500-0000"), _iv_line(DtlKey=2, AccNo=""))
     lines = record.sink_payload(advertised_contract=advertised)["lines"]
     assert [line["account_no"] for line in lines] == ["500-0000", None]
@@ -429,5 +429,5 @@ def test_every_contract_gate_uses_the_one_shared_comparison():
         assert gate(at) is d.advertises_at_least(at, (major, minor)) is True
         assert gate(below) is d.advertises_at_least(below, (major, minor)) is False
         assert gate(None) is False
-    assert d.advertises_at_least(3.0, (2, 17)) is True
-    assert d.advertises_at_least(2.17, (2, 17)) is False  # a float only counts by its major
+    assert d.advertises_at_least(3.0, (2, 18)) is True
+    assert d.advertises_at_least(2.18, (2, 18)) is False  # a float only counts by its major

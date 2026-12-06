@@ -242,11 +242,11 @@ def advertises_package_lines(advertised: Any) -> bool:
 # Once advertised, every line carries the key on every push (a push is the
 # whole document; a missing key would store null).
 # ``sinks_sorento.ACCOUNT_NO_CONTRACT_VERSION`` is the same number.
-ACCOUNT_NO_MIN_CONTRACT: Tuple[int, int] = (2, 17)
+ACCOUNT_NO_MIN_CONTRACT: Tuple[int, int] = (2, 18)
 
 
 def advertises_account_no(advertised: Any) -> bool:
-    """True when the advertised contract is known and >= 2.17 (``advertises_at_least``)."""
+    """True when the advertised contract is known and >= 2.18 (``advertises_at_least``)."""
     return advertises_at_least(advertised, ACCOUNT_NO_MIN_CONTRACT)
 
 
@@ -1148,7 +1148,7 @@ class CanonicalBillingDocumentLine(CanonicalDocumentLine):
     line_type: Optional[str] = Field(None, max_length=20)
     parent_line_ref: Optional[str] = Field(None, max_length=255)
     parent_dtl_key: Optional[int] = None
-    # SS-ACCOUNT-NO (contract 2.17) - the line's own AutoCount posting account
+    # SS-ACCOUNT-NO (contract 2.18) - the line's own AutoCount posting account
     # (`AccNo`, e.g. "500-0000"), as AutoCount holds it, trimmed by the
     # `string` transform; blank -> null. The CRM counts a line as sales by it.
     account_no: Optional[str] = Field(None, max_length=20)
@@ -1161,7 +1161,7 @@ class CanonicalBillingDocumentLine(CanonicalDocumentLine):
     # Sent only to a CRM that advertises contract >= 2.13: its ingest is
     # `extra="forbid"`, so an older CRM would reject the whole document.
     PACKAGE_FIELDS: ClassVar[Tuple[str, ...]] = ("line_type", "parent_line_ref")
-    # Sent only to a CRM that advertises contract >= 2.17 (same reason).
+    # Sent only to a CRM that advertises contract >= 2.18 (same reason).
     ACCOUNT_FIELDS: ClassVar[Tuple[str, ...]] = ("account_no",)
     FALLBACK_FIELDS: ClassVar[Tuple[str, ...]] = ()
     LINK_INPUT_FIELDS: ClassVar[Tuple[str, ...]] = (

@@ -107,9 +107,9 @@ keys and advertising 2.13, (2) deploy this shared-service change, (3) the first 
 every billing document once (its canonical gained keys) and pushes them with the keys. If the shared service
 was deployed first, run **Re-push** on each company's Invoices task after the CRM advertises 2.13.
 
-**Posting account (contract 2.17, SS-ACCOUNT-NO, partner of the CRM's SALES-FIGURE-PARITY B).** The CRM counts
+**Posting account (contract 2.18, SS-ACCOUNT-NO, partner of the CRM's SALES-FIGURE-PARITY B).** The CRM counts
 a billing line as sales by its AutoCount posting account (500*, 510*). One additive line key on every IV / CS /
-CN / DN line, sent ONLY when the CRM advertises contract >= 2.17 (the ingest refuses unknown keys). Once 2.17 is
+CN / DN line, sent ONLY when the CRM advertises contract >= 2.18 (the ingest refuses unknown keys). Once 2.18 is
 advertised every line carries the key on every push (a push is the whole document; a missing key stores null):
 
 | key | type | meaning |

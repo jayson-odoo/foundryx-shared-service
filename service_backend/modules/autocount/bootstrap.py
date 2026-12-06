@@ -397,7 +397,7 @@ def update_tenant(db: Session, tenant_id: str, from_version: str) -> None:
     if parse_version(from_version) < (0, 26, 0):
         backfill_customer_area_region(db, schema=schema, tenant_id=tenant_id)
     # 0.26.0 -> 0.27.0 (SS-ACCOUNT-NO, partner of the CRM's SALES-FIGURE-PARITY
-    # B, contract 2.17): every existing invoice / cash sale / credit note /
+    # B, contract 2.18): every existing invoice / cash sale / credit note /
     # debit note task still on the preset line query also selects the line's
     # `AccNo` and gets its `account_no` line row; a customised query is left
     # alone with one WARNING. Runs AFTER the package-lines pass, whose output

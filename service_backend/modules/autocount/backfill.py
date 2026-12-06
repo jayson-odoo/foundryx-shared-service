@@ -3784,7 +3784,7 @@ def backfill_billing_account_no(
     """SS-ACCOUNT-NO - move every existing ``invoice`` / ``cash_sale`` /
     ``credit_note`` / ``debit_note`` task onto the line query that selects
     the line's own AutoCount posting account (``AccNo``), so the CRM can count
-    a line as sales by it (contract 2.17). Returns the number of changes.
+    a line as sales by it (contract 2.18). Returns the number of changes.
 
     A stored ``lineQuery`` is rewritten ONLY when byte-identical to the
     company's substitution of the frozen pre-lane preset text; the column

@@ -471,7 +471,7 @@ matching CRM change is a review finding.
   backfill for stored queries; until then an operator can add it to one task's query on the Mapping tab.
 - **Posting account** (SS-ACCOUNT-NO). Every IV/CS/CN/DN line query selects the line's own
   `d.AccNo AS AccNo` (mapped `AccNo -> account_no`, string, not required). `account_no` goes on the wire
-  only when the CRM advertises 2.17 (`advertises_account_no`). Not in the header fingerprint. Module
+  only when the CRM advertises 2.18 (`advertises_account_no`). Not in the header fingerprint. Module
   0.27.0 / Alembic 0055 (`backfill_billing_account_no`) moves stored line queries that are byte-identical
   to the frozen pre-lane text; a customised query is left alone with one WARNING. The package-lines and
   account-no passes share `_backfill_billing_line_columns`.
