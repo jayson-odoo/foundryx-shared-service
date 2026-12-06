@@ -236,7 +236,7 @@ def update(db: Session, tenant_id: str, user_id: Optional[str], body: schemas.Se
     # engine this also repairs any job still stamped with the dropped GPU engine.
     engine = row.model_engine
     moved = job_repo.restamp_queued_models(db, tenant_id, engine)
-    company_service.commit_or_409(db)
+    db.commit()
     _log_moved(f"settings saved by user {user_id}", tenant_id, engine, moved)
     return present(db, tenant_id)
 

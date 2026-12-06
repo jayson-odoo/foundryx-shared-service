@@ -110,3 +110,16 @@ def test_pcs07_absent_keeps_and_blank_with_a_stored_code_is_422(client, p3):
     assert res.status_code == 422
     assert err_code(res) == "code"
     assert _rows(p3, DEFAULT_TENANT_ID) == [("SRT", "srt", True)]
+
+
+def test_pcs02_race_past_the_precheck_is_409_not_500(client, p3, monkeypatch):
+    """Two saves of one new code both pass the pre-check; the loser's unique-index hit is
+    a 409 on the code field, never a 500 (review finding)."""
+    from modules.planner3d.services import company_service
+
+    assert _save(client, _admin_b(client), plannerCode="SRT").status_code == 200
+    monkeypatch.setattr(company_service, "_checked_form", lambda db, code, exclude_id=None: company_service.lookup_form(code))
+    res = _save(client, _admin(client), plannerCode="srt", publicPlannerEnabled=True)
+    assert res.status_code == 409
+    assert err_code(res) == "code"
+    assert _rows(p3, DEFAULT_TENANT_ID) == []

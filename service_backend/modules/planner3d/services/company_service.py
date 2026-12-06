@@ -100,8 +100,12 @@ def _checked_form(db: Session, code: Optional[str], exclude_id: Optional[str] = 
 
 def commit_or_409(db: Session) -> None:
     """Commit; a concurrent save that took the same code meanwhile (unique index) is 409."""
+    _or_409(db.commit, db)
+
+
+def _or_409(step, db: Session) -> None:
     try:
-        db.commit()
+        step()
     except IntegrityError:
         db.rollback()
         raise P3Error(409, "code", CODE_TAKEN)
@@ -140,6 +144,9 @@ def set_tenant_code(db: Session, tenant_id: str, code: Optional[str]) -> None:
     else:
         row.code = code.strip()
         row.code_lookup = form
+    # flushed here so a concurrent save of the same code is a 409 now, not a 500 at a
+    # later autoflush; the unique row lock then holds until the caller commits
+    _or_409(db.flush, db)
 
 
 def update(db: Session, tenant_id: str, company_id: str, *, display_name: Optional[str], active: Optional[bool]) -> P3Company:
