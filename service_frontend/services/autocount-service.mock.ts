@@ -1548,6 +1548,7 @@ const DB_ENTITY_ORDER = [
   'debit_note',
   'ar_outstanding',
   'ar_knockoffs',
+  'gl_journal_lines',
 ];
 
 /** The pure function the backend's `document_prerequisites(company)` must mirror. */
@@ -4310,6 +4311,35 @@ const AR_KNOCKOFFS_PRESET: DocumentPresetSpec = {
   ],
 };
 
+/** SS-GL-JOURNALS - the per-month GL journal lines record (contract 2.19). Mirrors
+ *  the backend's `GL_JOURNAL_LINES_PRESET`; the SQL text here is abbreviated (mock only). */
+const GL_JOURNAL_LINES_PRESET: DocumentPresetSpec = {
+  label: 'AutoCount GL Journal Lines',
+  headerQuery:
+    'SELECT m.Period AS Period, m.DocDate AS DocDate, j.JeCount AS JeCount, j.JeAmount AS JeAmount, ' +
+    'j.JeModified AS JeModified, j.LastModified AS LastModified FROM gl_months AS m',
+  lineQuery:
+    'SELECT g.LineRef AS LineRef, g.JournalNo AS JournalNo, g.TransDate AS TransDate, g.AccNo AS AccNo, ' +
+    'g.Description AS Description, g.Amount AS Amount FROM gl_journal_rows AS g WHERE g.Period = :doc_key',
+  keyColumns: ['Period'],
+  watermarkColumn: 'LastModified',
+  docDateColumn: 'DocDate',
+  fromDate: '2025-11-01',
+  filterFormula: null,
+  header: [
+    { sourcePath: 'Period', sorentoField: 'period', transform: 'string', required: true },
+    { sourcePath: 'JeModified', sorentoField: 'source_modified_at', transform: 'datetime' },
+  ],
+  line: [
+    { sourcePath: 'LineRef', sorentoField: 'source_ref', transform: 'string', required: true },
+    { sourcePath: 'JournalNo', sorentoField: 'journal_no', transform: 'string', required: true },
+    { sourcePath: 'TransDate', sorentoField: 'trans_date', transform: 'date', required: true },
+    { sourcePath: 'AccNo', sorentoField: 'account_no', transform: 'string', required: true },
+    { sourcePath: 'Description', sorentoField: 'description', transform: 'string' },
+    { sourcePath: 'Amount', sorentoField: 'amount', transform: 'decimal', required: true },
+  ],
+};
+
 const DOCUMENT_PRESETS: Record<string, DocumentPresetSpec> = {
   sales_order: SO_PRESET,
   purchase_order: purchaseFamilyPreset('purchase_order'),
@@ -4329,6 +4359,7 @@ const DOCUMENT_PRESETS: Record<string, DocumentPresetSpec> = {
   debit_note: billingDocumentPreset('AutoCount Debit Note', 'DN', 'DNDTL', [], true),
   ar_outstanding: AR_OUTSTANDING_PRESET,
   ar_knockoffs: AR_KNOCKOFFS_PRESET,
+  gl_journal_lines: GL_JOURNAL_LINES_PRESET,
 };
 
 /** The entity's fulfilled-quantity line field (AC-02-07) - `qty_delivered`

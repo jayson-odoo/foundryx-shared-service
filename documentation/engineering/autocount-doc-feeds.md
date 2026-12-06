@@ -520,3 +520,14 @@ matching CRM change is a review finding.
     `sweep_order_key` puts it after the credit and debit notes (2).
   - `from_date` 2026-01-01 (the earliest open target window). The first run of the task is the one-off
     history backfill through the regular paged run.
+- **GL journal lines (`gl_journal_lines`, contract 2.19, lane SS-GL-JOURNALS).** Contract summary: plan 32
+  section 14b; CRM copy of record `CONTRACT-gl-journal-lines-feed.md`. Fetch only: raw `GLDTL` `JE` lines on
+  the 500 / 510 accounts, one record per month; the CRM decides what counts.
+  - The key is the string `Period` (`YYYY-MM`); `flat_source_ref` mints `{db}:JE:{YYYY-MM}` and refuses
+    anything that is not a month. The line query reads the month back from `:doc_key` as a seekable
+    `TransDate` window. The months come from every `GLDTL` posting on those accounts (any source type), so an
+    emptied month still re-sends `lines: []`.
+  - Line refs are NOT prefixed by the record ref: `EntityProfile.line_ref_marker` (`JE`) makes the mapped
+    `{SourceKey}:{GLDtlKey}` into `{db}:JE:{SourceKey}:{GLDtlKey}` (contract 2.19).
+  - In `AR_SNAPSHOT_ENTITY_TYPES` (hourly, no seconds cadence, not on the docs queue), `NO_DELETION_ENTITY_TYPES`
+    and `PUSH_REFUSES_LOGGING_FALLBACK`. No prerequisites and no sweep order (a journal names no other record).
