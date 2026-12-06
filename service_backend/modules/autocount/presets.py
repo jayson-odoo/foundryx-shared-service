@@ -1730,6 +1730,10 @@ CUSTOMER_HTTP_PRESET = HttpPreset(
         # `backfill_customer_display_term` (module Alembic 0043). The push
         # strips it below 2.14 (`CanonicalCustomer.sink_payload`).
         PresetField("DisplayTerm", "payment_terms_code", "string"),
+        # SS-DEBTOR-AREA-REGION - every `/debtorbypage` row carries
+        # `AreaCode`; existing tasks get this row from
+        # `backfill_customer_area_region` (module Alembic 0054).
+        PresetField("AreaCode", "region", "string"),
         PresetField("IsActive", "is_active", "t_f_bool"),
     ),
 )

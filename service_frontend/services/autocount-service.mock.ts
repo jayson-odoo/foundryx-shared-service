@@ -1319,6 +1319,7 @@ function itemRows(count = 30): Array<Record<string, unknown>> {
 const SALES_AGENTS = ['AGENT A', 'AGENT A II', 'AGENT B', 'AGENT C III'];
 const DEBTOR_TYPES = ['TYPEA', 'TYPEB', 'PROJECT'];
 const DISPLAY_TERMS = ['C.O.D.', 'C.B.D.', 'Net 30 days'];
+const AREA_CODES = ['CENTRAL', 'NORTHERN', 'SOUTHERN', 'EAST COAST'];
 
 function debtorRows(count = 30): Array<Record<string, unknown>> {
   return Array.from({ length: count }, (_, i) => ({
@@ -1328,6 +1329,7 @@ function debtorRows(count = 30): Array<Record<string, unknown>> {
     SalesAgent: i % 7 === 3 ? '' : SALES_AGENTS[i % SALES_AGENTS.length],
     DebtorType: i % 6 === 2 ? '' : DEBTOR_TYPES[i % DEBTOR_TYPES.length],
     DisplayTerm: i % 5 === 4 ? '' : DISPLAY_TERMS[i % DISPLAY_TERMS.length],
+    AreaCode: i % 8 === 5 ? '' : AREA_CODES[i % AREA_CODES.length],
     IsActive: i % 13 === 6 ? 'F' : 'T',
     LastModified: isoStamp(i),
   }));
@@ -3899,6 +3901,8 @@ function masterMappingView(entityType: string): AutocountMappingView {
       ...(entityType === 'customer' ? [{ field: 'market_segment_code', required: false }] : []),
       // SS-PAYMENT-TERMS - customer-only (`Debtor.DisplayTerm`).
       ...(entityType === 'customer' ? [{ field: 'payment_terms_code', required: false }] : []),
+      // SS-DEBTOR-AREA-REGION - customer-only (`Debtor.AreaCode`).
+      ...(entityType === 'customer' ? [{ field: 'region', required: false }] : []),
     ],
     acFields: [
       'AccNo',
@@ -3907,7 +3911,7 @@ function masterMappingView(entityType: string): AutocountMappingView {
       'IsActive',
       'Mobile',
       'TIN',
-      ...(entityType === 'customer' ? ['SalesAgent', 'DebtorType', 'DisplayTerm'] : []),
+      ...(entityType === 'customer' ? ['SalesAgent', 'DebtorType', 'DisplayTerm', 'AreaCode'] : []),
       'Data.0.AutoKey',
       'Data.0.LastModified',
     ],
@@ -4586,6 +4590,8 @@ const MAPPING_RESET_PRESETS: Record<string, MappingResetPreset> = {
       { sourcePath: 'DebtorType', canonicalField: 'market_segment_code', transform: 'string', formula: null, required: false, enabled: true },
       // SS-PAYMENT-TERMS - mirrors `CUSTOMER_HTTP_PRESET`'s `DisplayTerm -> payment_terms_code` row.
       { sourcePath: 'DisplayTerm', canonicalField: 'payment_terms_code', transform: 'string', formula: null, required: false, enabled: true },
+      // SS-DEBTOR-AREA-REGION - mirrors `CUSTOMER_HTTP_PRESET`'s `AreaCode -> region` row.
+      { sourcePath: 'AreaCode', canonicalField: 'region', transform: 'string', formula: null, required: false, enabled: true },
       { sourcePath: 'IsActive', canonicalField: 'is_active', transform: 't_f_bool', formula: null, required: true, enabled: true },
     ],
   },

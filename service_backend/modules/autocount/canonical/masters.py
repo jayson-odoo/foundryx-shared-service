@@ -244,6 +244,12 @@ class CanonicalCustomer(CanonicalMaster):
     # decision 10 Nov). FIELD-GATED on the push:
     # see ``sink_payload`` below.
     payment_terms_code: Optional[str] = Field(None, max_length=100)
+    # SS-DEBTOR-AREA-REGION (partner of the CRM lane DEALER-COST-S1) -
+    # AutoCount Debtor ``AreaCode`` (Text, 12), sent VERBATIM (trimmed only)
+    # under the CRM's existing customer key ``region``. No translation and no
+    # area list here: the CRM maps an area to local / outstation. Blank ->
+    # omitted, never ``null``, so a blank never clears the CRM's value.
+    region: Optional[str] = None
 
     SINK_FIELDS: ClassVar[Tuple[str, ...]] = (
         "source_ref",
@@ -256,6 +262,7 @@ class CanonicalCustomer(CanonicalMaster):
         "sales_agent_code",
         "market_segment_code",
         "payment_terms_code",
+        "region",
         "is_active",
     )
 
