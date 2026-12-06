@@ -228,3 +228,23 @@ Shared Service keeps no area list and does no translation.
   with a non-blank area (the new key changes its payload hash), in ingest batches of
   `AUTOCOUNT_SINK_BATCH_SIZE` (default 200) at the connection's sink concurrency. Debtors with a
   blank area keep their hash and are not re-sent.
+
+## 8. Document branch on SO and billing, linked DOs on billing (DELIVERY-BRANCH-S5-SS)
+
+The SO header query selects `h.BranchCode AS BranchCode` (right after `ShipInfo`) and every IV/CS/CN/DN
+header query selects it right after `Description`; each maps `BranchCode -> branch_code` (string, not
+required). Every billing record also carries `do_refs`, minted by the engine (never a mapping target)
+from the lines' exact `DODTL` link: the distinct `{book}:DO:{DocKey}`. Both go on the wire only when
+the CRM advertises 2.20 (`advertises_delivery_branch`); the SO key also needs a v2 connection. Not in
+any fingerprint. Module 0.28.0 / Alembic 0056 (`backfill_header_branch_code`) rewrites a stored header
+query only when byte-identical to the frozen pre-lane text; the pass shares
+`_backfill_billing_line_columns` (with `scope=SCOPE_HEADER`).
+
+A task with a hand-written header query (production `AED_SORENTO` SO) is left untouched with one
+warning naming the config id. Manual operator step for such a task, after the CRM advertises 2.20:
+
+1. Header query: add `h.BranchCode AS BranchCode`.
+2. Run the query test so the column is recorded, then add the header row `BranchCode -> branch_code`
+   (string) on the Mapping tab.
+3. Press Repush on the task so every document is re-sent once with the branch.
+

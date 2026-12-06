@@ -272,7 +272,8 @@ SORENTO_FIELDS: Dict[str, Tuple[SorentoFieldDef, ...]] = {
     # convention. The fallback code/name fields (addendum §1, AC-02-14) are
     # appended here too.
     ENTITY_SALES_ORDER: _accepted(
-        CanonicalSalesOrder.SINK_FIELDS + _SO_FALLBACK_FIELDS,
+        CanonicalSalesOrder.SINK_FIELDS + _SO_FALLBACK_FIELDS
+        + CanonicalSalesOrder.DELIVERY_BRANCH_FIELDS,
         _REQUIRED_DOCUMENT_FIELDS[ENTITY_SALES_ORDER],
     ),
     ENTITY_PURCHASE_ORDER: _accepted(
@@ -335,7 +336,9 @@ _REQUIRED_BILLING_HEADER_FIELDS = frozenset({
 })
 _REQUIRED_BILLING_LINE_FIELDS = frozenset({"source_ref"})
 _BILLING_HEADER_TARGETS = tuple(
-    name for name in CanonicalBillingDocument.SINK_FIELDS
+    name for name in (
+        CanonicalBillingDocument.SINK_FIELDS + CanonicalBillingDocument.DELIVERY_BRANCH_FIELDS
+    )
     if name not in CanonicalBillingDocument.UNMAPPED_FIELDS
 )
 _BILLING_LINE_TARGETS = tuple(

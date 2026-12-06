@@ -191,6 +191,8 @@ _SO_HEADER_QUERY = (
     "h.SalesAgent AS SalesAgent, h.DocDate AS DocDate, "
     "h.UDF_DelDate AS RequestedDeliveryDate, h.Note AS Note, h.Ref AS Ref, "
     "h.Transferable AS Transferable, h.ShipInfo AS ShipInfo, "
+    # DELIVERY-BRANCH-S5-SS - the SO's own customer branch (contract 2.20).
+    "h.BranchCode AS BranchCode, "
     "h.Cancelled AS Cancelled, h.DebtorCode AS DebtorCode, "
     "h.DebtorName AS DebtorName, h.LastModified AS LastModified, "
     "l.LineCount AS LineCount, l.QtySum AS QtySum, l.TransferedSum AS TransferedSum, "
@@ -261,6 +263,8 @@ SO_PRESET = DocumentPreset(
         PresetField("Transferable", "transferable", "bool"),
         # FULFIL-SO-REMARK - the Shipping Info text (PR number pattern).
         PresetField("ShipInfo", "ship_info", "string"),
+        # DELIVERY-BRANCH-S5-SS - `SO.BranchCode` (contract 2.20).
+        PresetField("BranchCode", "branch_code", "string"),
         # SS-PO-REF - a per-company UDF the shared header query never selects
         # (SQL pack section 4b): `plan_rows` seeds it DISABLED unless the
         # task's own query returns a `UDFNote` column.
@@ -857,6 +861,8 @@ def _billing_header_query(
         "h.CurrencyRate AS CurrencyRate, h.TotalExTax AS TotalExTax, h.Tax AS Tax, "
         "h.NetTotal AS NetTotal, h.LocalNetTotal - h.LocalTax AS LocalNetExTax, "
         "h.Ref AS Ref, h.Description AS Description, "
+        # DELIVERY-BRANCH-S5-SS - the document's own customer branch (2.20).
+        "h.BranchCode AS BranchCode, "
         + ("h.OurInvoiceNo AS OurInvoiceNo, " if against else "")
         + "h.Cancelled AS Cancelled, h.LastModified AS LastModified, "
         f"{fingerprint_out} "
@@ -949,6 +955,8 @@ _BILLING_HEADER_FIELDS: Tuple[PresetField, ...] = (
     PresetField("LocalNetExTax", "local_net_total", "decimal", required=True),
     PresetField("Ref", "ref", "string"),
     PresetField("Description", "description", "string"),
+    # DELIVERY-BRANCH-S5-SS - the header's `BranchCode` (contract 2.20).
+    PresetField("BranchCode", "branch_code", "string"),
 )
 
 _BILLING_LINE_FIELDS: Tuple[PresetField, ...] = (
@@ -2180,6 +2188,9 @@ WRAPPER_SO = WrapperPreset(
         PresetField("Note", "internal_note", "string"),
         PresetField("Ref", "ref", "string"),
         PresetField("ShipInfo", "ship_info", "string"),
+        # DELIVERY-BRANCH-S5-SS - the API's SO header carries `BranchCode`
+        # (`write_back/payloads.SO_HEADER_KEYS`); contract 2.20.
+        PresetField("BranchCode", "branch_code", "string"),
         PresetField("Cancelled", "status", "string", formula=DEFAULT_STATUS_FORMULA, required=True),
         PresetField("DebtorCode", "customer_code", "string"),
         PresetField("DebtorName", "customer_name", "string"),

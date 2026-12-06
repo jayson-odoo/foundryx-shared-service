@@ -122,6 +122,25 @@ one WARNING naming the task. The header fingerprint does not read `AccNo` (an ac
 `LastModified`; unverified, to be checked on the live book). Past documents reach the CRM with the key only
 through **Re-push all** on each company's Invoice / Credit Note / Debit Note task after both sides are deployed.
 
+**Branch and linked DOs (contract 2.20, DELIVERY-BRANCH-S5-SS, partner of the CRM's DELIVERY-BRANCH-S5-CRM).**
+The CRM searches deliveries by branch and limits a dealer to some of a customer's branches, and it links an
+invoice to the delivery orders it billed. Two additive HEADER keys on every IV / CS / CN / DN record, sent ONLY
+when the CRM advertises contract >= 2.20 (the ingest refuses unknown keys). Below 2.20 the payload is unchanged.
+Once 2.20 is advertised every record carries both keys on every push:
+
+| key | type | meaning |
+|---|---|---|
+| `branch_code` | string or null, max 50 | The document's own `BranchCode` (`IV/CS/CN/DN.BranchCode`), trimmed, as AutoCount holds it. Blank = null (null clears the CRM copy). The customer is `customer_code` (`AccNo`), so (`customer_code`, `branch_code`) names the `branch` master row. |
+| `do_refs` | list of strings, may be empty | The distinct DO header refs `{book}:DO:{DocKey}` (exactly the DO feed's own `source_ref`) of every delivery order a line of this document came from, in first-seen line order. Read off the exact `DODTL` key link the lines already carry (`from_line_ref` = `{do_ref}:{DtlKey}`); a line with only a DO number (`FromDocDtlKey` NULL, 2025-26) adds nothing: never matched by number. Always `[]` on CN / DN. |
+
+The SO header carries the same `branch_code` (`SO.BranchCode`) on a v2 connection when the CRM advertises 2.20
+(see `documentation/engineering/autocount-mapping.md` section 8). Stored task header queries move to the new text
+through module 0.28.0 / Alembic 0056 (`backfill_header_branch_code`): only a header `query` byte-identical to the
+frozen pre-lane preset is rewritten (and gets its `BranchCode -> branch_code` row); a customised one is left alone
+with one WARNING naming the task. The rewritten header changes every document's raw-row hash, so each document is
+re-staged once. Deploy order: CRM advertising 2.20 first, then this change; otherwise press **Re-push all** on each
+company's Sales Order / Invoice / Cash Sale / Credit Note / Debit Note task after the CRM advertises 2.20.
+
 ## 14. ar_outstanding (contract 2.10) and the billing pull
 
 | Call | Slug | Body |

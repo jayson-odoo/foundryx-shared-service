@@ -273,6 +273,21 @@ def advertises_account_no(advertised: Any) -> bool:
     return advertises_at_least(advertised, ACCOUNT_NO_MIN_CONTRACT)
 
 
+# DELIVERY-BRANCH-S5-SS: the document's own AutoCount ``BranchCode`` as
+# ``branch_code`` (SO + IV/CS/CN/DN headers) and, on every billing record, the
+# delivery orders its lines came from as ``do_refs`` (the DO feed's own
+# ``{book}:DO:{DocKey}``) - sent only to a consumer advertising at least this
+# (the CRM's SO and billing ingest are ``extra="forbid"``). Below it the
+# payload is byte-identical to before. ``sinks_sorento.
+# DELIVERY_BRANCH_CONTRACT_VERSION`` is the same number.
+DELIVERY_BRANCH_MIN_CONTRACT: Tuple[int, int] = (2, 20)
+
+
+def advertises_delivery_branch(advertised: Any) -> bool:
+    """True when the advertised contract is known and >= 2.20 (``advertises_at_least``)."""
+    return advertises_at_least(advertised, DELIVERY_BRANCH_MIN_CONTRACT)
+
+
 # SS-FURTHER-DESC-SEND: ``further_description_rtf`` (the raw AutoCount line
 # ``FurtherDescription``, RTF) on SO and PO lines reaches Sorento only when the
 # consumer's ADVERTISED contract is at least this (line ingest is
@@ -711,6 +726,11 @@ class CanonicalSalesOrder(CanonicalDocument):
     # Sorento's `CanonicalSalesOrder.po_ref`; never sent blank
     # (`OMIT_WHEN_EMPTY_FIELDS`).
     po_ref: Optional[str] = Field(None, max_length=255)
+    # DELIVERY-BRANCH-S5-SS (contract 2.20) - AutoCount `SO.BranchCode`, the
+    # customer branch the order is for, trimmed by the `string` transform;
+    # blank -> null, and a null IS sent (it clears the CRM copy). v2+ only and
+    # only to a CRM advertising >= 2.20 (`DELIVERY_BRANCH_FIELDS`).
+    branch_code: Optional[str] = Field(None, max_length=50)
     lines: List[CanonicalSalesOrderLine] = Field(default_factory=list)
 
     SINK_FIELDS: ClassVar[Tuple[str, ...]] = (
@@ -723,6 +743,19 @@ class CanonicalSalesOrder(CanonicalDocument):
     )
     OMIT_WHEN_EMPTY_FIELDS: ClassVar[Tuple[str, ...]] = ("ref", "po_ref")
     OMIT_WHEN_NONE_FIELDS: ClassVar[Tuple[str, ...]] = ("transferable",)
+    # Sent only on a v2+ connection to a CRM advertising >= 2.20.
+    DELIVERY_BRANCH_FIELDS: ClassVar[Tuple[str, ...]] = ("branch_code",)
+
+    def sink_payload(
+        self, *, contract_version: int = 1, advertised_contract: Any = None
+    ) -> Dict[str, Any]:
+        payload = super().sink_payload(
+            contract_version=contract_version, advertised_contract=advertised_contract,
+        )
+        if contract_version >= 2 and advertises_delivery_branch(advertised_contract):
+            for key in self.DELIVERY_BRANCH_FIELDS:
+                payload[key] = getattr(self, key)
+        return payload
 
 
 class CanonicalPurchaseOrder(CanonicalDocument):
@@ -1231,6 +1264,17 @@ class CanonicalBillingDocument(CanonicalDocument):
     against_source_ref: Optional[str] = Field(None, max_length=255)
     ref: Optional[str] = Field(None, max_length=255)
     description: Optional[str] = None
+    # DELIVERY-BRANCH-S5-SS (contract 2.20) - the document's own AutoCount
+    # `BranchCode` (IV/CS/CN/DN header), trimmed; blank -> null (sent, so the
+    # CRM clears its copy).
+    branch_code: Optional[str] = Field(None, max_length=50)
+    # DELIVERY-BRANCH-S5-SS (contract 2.20) - MINTED by the engine, never
+    # mapped: the distinct `{book}:DO:{DocKey}` (the DO feed's own
+    # `source_ref`) of every delivery order a line of this document came from,
+    # in first-seen line order, read off the exact `DODTL` key link the lines
+    # already resolve (`link_do_doc_key`). Never matched by DO number. `[]`
+    # when no line came from a DO (always for CN / DN).
+    do_refs: List[str] = Field(default_factory=list)
     lines: List[CanonicalBillingDocumentLine] = Field(default_factory=list)
 
     SINK_FIELDS: ClassVar[Tuple[str, ...]] = (
@@ -1242,8 +1286,10 @@ class CanonicalBillingDocument(CanonicalDocument):
     # Never mapping targets: minted (`source_ref`), fixed per entity
     # (`document_type`), or always null (`against_source_ref`).
     UNMAPPED_FIELDS: ClassVar[Tuple[str, ...]] = (
-        "source_ref", "document_type", "against_source_ref",
+        "source_ref", "document_type", "against_source_ref", "do_refs",
     )
+    # Sent only to a CRM advertising >= 2.20 (its ingest is `extra="forbid"`).
+    DELIVERY_BRANCH_FIELDS: ClassVar[Tuple[str, ...]] = ("branch_code", "do_refs")
 
     @property
     def document_type(self) -> str:
@@ -1280,7 +1326,10 @@ class CanonicalBillingDocument(CanonicalDocument):
         data = self.model_dump(mode="python")
         data["document_type"] = self.document_type
         payload: Dict[str, Any] = {}
-        for key in self.SINK_FIELDS:
+        keys = self.SINK_FIELDS
+        if advertises_delivery_branch(advertised_contract):
+            keys = keys + self.DELIVERY_BRANCH_FIELDS
+        for key in keys:
             value = data.get(key)
             if key == "source_modified_at":
                 value = _myt_wall_time(value)
