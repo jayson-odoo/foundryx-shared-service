@@ -327,12 +327,18 @@ def _run(db, **kwargs) -> int:
     return touched
 
 
+def _preset_before_account_no(entity_type: str) -> str:
+    """Today's preset minus SS-ACCOUNT-NO's one column: this pass's frozen
+    target predates that lane, whose own pass (0055) adds `AccNo` after it."""
+    return DOCUMENT_PRESETS[entity_type].line_query.replace(", d.AccNo AS AccNo", "", 1)
+
+
 def test_the_frozen_package_texts_are_todays_preset():
     from modules.autocount.backfill import _PACKAGE_BILLING_LINE_QUERIES
 
     assert set(_PACKAGE_BILLING_LINE_QUERIES) == set(PACKAGE_ENTITIES)
     for entity_type, text in _PACKAGE_BILLING_LINE_QUERIES.items():
-        assert text == DOCUMENT_PRESETS[entity_type].line_query, entity_type
+        assert text == _preset_before_account_no(entity_type), entity_type
 
 
 @pytest.mark.parametrize("entity_type", PACKAGE_ENTITIES)
@@ -342,7 +348,7 @@ def test_a_preset_task_gets_the_key_and_its_row(db, entity_type):
 
     assert _run(db) == 2  # the task + one row
     after = db.get(AcEntityConfig, config_id)
-    assert after.source_config["lineQuery"] == DOCUMENT_PRESETS[entity_type].line_query.replace(
+    assert after.source_config["lineQuery"] == _preset_before_account_no(entity_type).replace(
         "{database}", company.database_name,
     )
     assert after.source_config["connectionId"] == "conn-x"

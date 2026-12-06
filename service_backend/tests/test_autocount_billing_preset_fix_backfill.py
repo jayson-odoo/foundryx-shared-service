@@ -152,7 +152,10 @@ def _run(db, **kwargs) -> int:
 def test_the_frozen_new_texts_are_todays_preset():
     from modules.autocount.backfill import _BILLING_DRAFT_FILTER, _POST35_BILLING_TEXTS
 
-    from modules.autocount.backfill import _PRE_PACKAGE_BILLING_LINE_QUERIES
+    from modules.autocount.backfill import (
+        _PRE_ACCOUNT_NO_BILLING_LINE_QUERIES,
+        _PRE_PACKAGE_BILLING_LINE_QUERIES,
+    )
 
     for entity_type, texts in _POST35_BILLING_TEXTS.items():
         for key, text in texts.items():
@@ -160,6 +163,11 @@ def test_the_frozen_new_texts_are_todays_preset():
                 # SS-PACKAGE-LINES moved the preset on; plan 35's output is
                 # exactly what that pass rewrites FROM.
                 assert text == _PRE_PACKAGE_BILLING_LINE_QUERIES[entity_type], entity_type
+                continue
+            if key == "lineQuery" and entity_type in _PRE_ACCOUNT_NO_BILLING_LINE_QUERIES:
+                # SS-ACCOUNT-NO moved every billing preset on; plan 35's
+                # output is exactly what that pass rewrites FROM.
+                assert text == _PRE_ACCOUNT_NO_BILLING_LINE_QUERIES[entity_type], entity_type
                 continue
             assert text == getattr(DOCUMENT_PRESETS[entity_type], KEYS[key]), (entity_type, key)
     for entity_type in BILLING:
