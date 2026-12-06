@@ -129,6 +129,8 @@ def test_header_catalog_equals_the_canonical_wire_set_minus_minted_identity(enti
     header_model, _ = DOCUMENT_MODELS[entity_type]
     expected = (
         frozenset(header_model.SINK_FIELDS) | frozenset(header_model.FALLBACK_FIELDS)
+        # DELIVERY-BRANCH-S5-SS - the contract-2.20 header keys (SO `branch_code`).
+        | frozenset(getattr(header_model, "DELIVERY_BRANCH_FIELDS", ()))
     ) - MINTED_HEADER_FIELDS
     actual = accepted_field_names(entity_type)
     assert actual == expected, (

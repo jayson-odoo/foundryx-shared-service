@@ -1029,6 +1029,8 @@ def backfill_sales_order_ref(bind: Any, *, schema: Optional[str] = AUTOCOUNT_SCH
             _TRANSFERABLE_SO_HEADER_QUERY.replace("{database}", database_name),
             # FULFIL-SO-REMARK: the FROZEN remark target is a later text too.
             _REMARK_SO_HEADER_QUERY.replace("{database}", database_name),
+            # DELIVERY-BRANCH-S5-SS: and so is the frozen branch target.
+            _BRANCH_HEADER_QUERIES[ENTITY_SALES_ORDER].replace("{database}", database_name),
         }
 
         if stored_query in later_texts:
@@ -1200,8 +1202,11 @@ def backfill_sales_order_transferable(
         old_text = _REF_SO_HEADER_QUERY.replace("{database}", database_name)
         new_text = _TRANSFERABLE_SO_HEADER_QUERY.replace("{database}", database_name)
 
-        if stored_query == new_text or stored_query == _REMARK_SO_HEADER_QUERY.replace(
-            "{database}", database_name
+        if stored_query in (
+            new_text,
+            _REMARK_SO_HEADER_QUERY.replace("{database}", database_name),
+            # DELIVERY-BRANCH-S5-SS: a later frozen SO header text.
+            _BRANCH_HEADER_QUERIES[ENTITY_SALES_ORDER].replace("{database}", database_name),
         ):
             # Already migrated (a previous pass, or a freshly-created task
             # already on the new preset, whose row `seed_company_defaults`
@@ -1448,7 +1453,13 @@ def backfill_so_remark_fields(
             stored = fresh.get(query_key)
             old_text = old_tpl.replace("{database}", database_name)
             new_text = new_tpl.replace("{database}", database_name)
-            if stored == new_text:
+            # DELIVERY-BRANCH-S5-SS: the frozen branch header text is a later
+            # stock text, never "customised" (its rows are already seeded).
+            later = (
+                _BRANCH_HEADER_QUERIES[ENTITY_SALES_ORDER].replace("{database}", database_name)
+                if scope == SCOPE_HEADER else None
+            )
+            if stored == new_text or (later is not None and stored == later):
                 state[scope] = "current"
                 continue
             if stored != old_text:

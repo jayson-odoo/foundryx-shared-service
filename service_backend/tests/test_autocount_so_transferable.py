@@ -118,7 +118,7 @@ def _backfill():
 def test_so_header_query_selects_transferable_after_ref():  # AC-18-01
     # FULFIL-SO-REMARK moved the live preset one column on (`ShipInfo`); this
     # lane's own target text is FROZEN history, so pin it, not today's preset.
-    assert _SO_HEADER_QUERY.replace("h.ShipInfo AS ShipInfo, ", "") == _NEW_SO_HEADER_QUERY
+    assert _SO_HEADER_QUERY.replace("h.BranchCode AS BranchCode, ", "").replace("h.ShipInfo AS ShipInfo, ", "") == _NEW_SO_HEADER_QUERY
     from modules.autocount.backfill import _PRE_REMARK_SO_LINE_QUERY
 
     assert _fp(_PRE_REMARK_SO_LINE_QUERY) == _SO_LINE_QUERY_FINGERPRINT
@@ -541,7 +541,7 @@ def test_frozen_0025_target_equals_todays_preset():  # review: frozen target
 
     # Frozen history: today's preset is this text plus FULFIL-SO-REMARK's ShipInfo.
     assert _TRANSFERABLE_SO_HEADER_QUERY == _NEW_SO_HEADER_QUERY
-    assert _SO_HEADER_QUERY.replace("h.ShipInfo AS ShipInfo, ", "") == _NEW_SO_HEADER_QUERY
+    assert _SO_HEADER_QUERY.replace("h.BranchCode AS BranchCode, ", "").replace("h.ShipInfo AS ShipInfo, ", "") == _NEW_SO_HEADER_QUERY
 
 
 def test_update_tenant_never_reseeds_rows_an_operator_deleted(db):  # review: no reseed

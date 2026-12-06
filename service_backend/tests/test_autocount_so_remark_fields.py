@@ -92,6 +92,11 @@ _OLD_HEADER_COLUMNS = ["DocKey", "DocNo", "Cancelled", "Ref", "Transferable", "L
 _OLD_LINE_COLUMNS = ["DtlKey", "ItemAutoKey", "Qty", "Description", "Seq"]
 
 
+# FULFIL-SO-REMARK's own frozen header target (today's preset minus the later
+# DELIVERY-BRANCH-S5-SS column).
+_REMARK_TARGET = _SO_HEADER_QUERY.replace("h.BranchCode AS BranchCode, ", "", 1)
+
+
 def _backfill():
     from modules.autocount import backfill
 
@@ -107,7 +112,7 @@ def _backfill():
 def test_so_header_query_selects_ship_info():  # SS-1
     assert re.search(r"\bh\.ShipInfo AS ShipInfo\b", _SO_HEADER_QUERY), _SO_HEADER_QUERY
     # the rest of the header query is untouched
-    assert _SO_HEADER_QUERY.replace("h.ShipInfo AS ShipInfo, ", "") == _OLD_SO_HEADER_QUERY
+    assert _SO_HEADER_QUERY.replace("h.BranchCode AS BranchCode, ", "").replace("h.ShipInfo AS ShipInfo, ", "") == _OLD_SO_HEADER_QUERY
 
 
 def test_so_preset_header_maps_ship_info_to_ship_info():  # SS-1
@@ -281,7 +286,8 @@ def test_backfill_rewrites_preset_queries_and_seeds_enabled_rows(db):  # SS-3
     db.expire_all()
 
     after = db.get(AcEntityConfig, config_id)
-    assert after.source_config["query"] == _SO_HEADER_QUERY.replace("{database}", "AED_RM_PRESET")
+    # Frozen target (DELIVERY-BRANCH-S5-SS moved the live preset on; its own pass rewrites from here).
+    assert after.source_config["query"] == _REMARK_TARGET.replace("{database}", "AED_RM_PRESET")
     assert after.source_config["lineQuery"] == _SO_LINE_QUERY.replace("{database}", "AED_RM_PRESET")
     assert "ShipInfo" in after.result_columns
     assert {"FurtherDescription", "SectionHeading"} <= set(after.line_result_columns)
@@ -349,7 +355,7 @@ def test_backfill_rewrites_header_only_when_only_the_header_is_preset(db):  # SS
     helper(db, schema=None)
     db.expire_all()
     after = db.get(AcEntityConfig, config_id)
-    assert after.source_config["query"] == _SO_HEADER_QUERY.replace("{database}", "AED_RM_MIX")
+    assert after.source_config["query"] == _REMARK_TARGET.replace("{database}", "AED_RM_MIX")
     assert after.source_config["lineQuery"] == custom_line
     assert _rows(db, company.id, SCOPE_HEADER, "ship_info")[0].is_enabled is True
     assert _rows(db, company.id, SCOPE_LINE, "line_remark")[0].is_enabled is False
