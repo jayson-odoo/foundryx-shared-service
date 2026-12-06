@@ -237,7 +237,9 @@ No read door and no deletions door. Pushed only when the CRM advertises `"versio
 
 - One record per company-month: every `GLDTL` row with `SourceType = 'JE'` on an account starting `500` or
   `510`, `TransDate` inside the month. A record exists for every month with any posting on those accounts, so a
-  month whose journals were all deleted is re-sent with `lines: []`.
+  month whose journals were all deleted is re-sent with `lines: []`. Accepted risk: a month whose only postings
+  on those accounts were journals, all deleted, is not re-sent (invoices post there every month). A line dated
+  outside its `period` is a named mapping error here, never pushed.
 - Line `source_ref` = `{db}:JE:{GLDTL.SourceKey}:{GLDTL.GLDtlKey}`; `journal_no` = the `JE` header's `DocNo`
   (`JE.DocKey = GLDTL.SourceKey`); `description` = the line's `Description`, else the journal's, cut to 255;
   `account_no` trimmed; `amount` = `HomeCR - HomeDR` to the cent (credit plus).

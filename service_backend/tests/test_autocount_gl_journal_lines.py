@@ -425,3 +425,12 @@ def test_the_fingerprint_sweep_finds_a_month(monkeypatch):
     source.entity_type = GL
     source._identity_scope_cache = DB
     assert list(source.fetch_fingerprints()) == [f"{DB}:JE:2026-11"]
+
+
+def test_a_line_outside_its_period_is_a_named_error():
+    """Contract 2.19: the CRM refuses such a record; the query is operator-
+    editable, so this side names it at mapping instead of pushing it."""
+    line = dict(_gl_row()["_lines"][0], TransDate=datetime(2026, 12, 1))
+    mapped = _engine(GL).map_document(_gl_row(_lines=[line]))
+    assert not mapped.ok
+    assert any("2026-12-01" in e.message() for e in mapped.errors)

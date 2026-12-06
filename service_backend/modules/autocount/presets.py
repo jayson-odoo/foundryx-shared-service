@@ -1316,7 +1316,10 @@ AR_KNOCKOFFS_PRESET = DocumentPreset(
 #   month back from `:doc_key` as a seekable `TransDate` window.
 # * A record exists for EVERY month with any posting on those accounts (sales
 #   happen every month), so a month whose journals were all deleted is re-sent
-#   with `lines: []` (the contract has no deletions door).
+#   with `lines: []` (the contract has no deletions door). Accepted risk
+#   (review): a month whose ONLY 500 / 510 postings were journals that are
+#   all deleted drops out and is not re-sent empty; invoices post to these
+#   accounts every month (10k+ rows a month on the live book).
 # * Watermark = the month's latest `JE.LastModified` (a new / edited journal
 #   re-sends its month); the fingerprint sweep (count, sum, latest change)
 #   catches a deleted journal, which moves no `LastModified`.

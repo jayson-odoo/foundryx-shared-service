@@ -1506,6 +1506,19 @@ class CanonicalGlJournalLines(CanonicalDocument):
     SINK_FIELDS: ClassVar[Tuple[str, ...]] = ("source_ref", "period", "source_modified_at")
     UNMAPPED_FIELDS: ClassVar[Tuple[str, ...]] = ("source_ref", "read_at")
 
+    @model_validator(mode="after")
+    def _every_line_inside_the_period(self) -> "CanonicalGlJournalLines":
+        """Contract 2.19: a line's ``trans_date`` must be inside ``period`` or
+        the CRM fails the record; named here (the query is editable)."""
+        if self.period:
+            for line in self.lines:
+                if line.trans_date and line.trans_date.strftime("%Y-%m") != self.period:
+                    raise ValueError(
+                        f"line {line.source_ref} is dated {line.trans_date.isoformat()}, "
+                        f"outside the period {self.period}"
+                    )
+        return self
+
     def sink_payload(self, *, contract_version: int = 1, **_: Any) -> Dict[str, Any]:
         modified = _myt_wall_time(self.source_modified_at)
         if modified is None:
