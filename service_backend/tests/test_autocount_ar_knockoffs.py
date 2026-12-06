@@ -109,7 +109,8 @@ def test_registered_in_every_catalogue_the_ar_snapshot_is():
 
 
 def test_scheduled_like_the_ar_snapshot_never_on_the_docs_queue(monkeypatch):
-    assert set(AR_SNAPSHOT_ENTITY_TYPES) == {ENTITY_AR_OUTSTANDING, KO}
+    # SS-GL-JOURNALS - the GL journal month record is a whole-ledger snapshot too.
+    assert set(AR_SNAPSHOT_ENTITY_TYPES) == {ENTITY_AR_OUTSTANDING, KO, "gl_journal_lines"}
     from app.config import settings
     from modules.autocount.schedule_tuning import _is_fast_document
     from modules.autocount.services.etl_service import (

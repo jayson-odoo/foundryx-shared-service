@@ -208,6 +208,52 @@ knock-off rows), `MAX(paying LastModified)`, `NetTotal`, `Outstanding`, `Cancell
 after every billing document (`sweep_order_key` 2), hourly incremental plus the daily reconcile, never on the
 seconds-cadence docs queue. Re-sends are safe (same refs, `as_of` stale guard on the CRM).
 
+## 14b. gl_journal_lines (contract 2.19)
+
+Lane SS-GL-JOURNALS (plan `76-autocount-gl-journal-lines-feed.md`). The CRM copy of record is sorento-crm
+`documentation/plans/sales/CONTRACT-gl-journal-lines-feed.md` (lane SALES-JOURNALS-TALLY); if this summary and it
+differ, the CRM wins. FETCH ONLY (owner 6 Dec): the shared service sends the raw journal lines; totals and
+what counts as sales are the CRM's.
+
+| Call | Slug | Body |
+| --- | --- | --- |
+| `POST /api/v1/external/ingest/gl_journal_lines` (`?dry_run=true` optional) | `finance.billing_documents.edit` | `{"companyCode": "ABC", "records": [...]}` |
+
+No read door and no deletions door. Pushed only when the CRM advertises `"version": "2.19"` or later AND lists
+`gl_journal_lines` (`ContractVersion(2, 19)` plus the advertised entity); otherwise rows stay STAGED with
+`CONTRACT_GATE`, never the logging fallback.
+
+```json
+{
+  "source_ref": "ABC_DB:JE:2026-11",
+  "period": "2026-11",
+  "source_modified_at": "2026-12-04T17:25:00+08:00",
+  "lines": [
+    {"source_ref": "ABC_DB:JE:9001:1", "journal_no": "JV-00001", "trans_date": "2026-11-30",
+     "account_no": "500-0000", "description": "Revenue recognition", "amount": -1000.00}
+  ]
+}
+```
+
+- One record per company-month: every `GLDTL` row with `SourceType = 'JE'` on an account starting `500` or
+  `510`, `TransDate` inside the month. A record exists for every month with any posting on those accounts, so a
+  month whose journals were all deleted is re-sent with `lines: []`. Accepted risk: a month whose only postings
+  on those accounts were journals, all deleted, is not re-sent (invoices post there every month). A line dated
+  outside its `period` is a named mapping error here, never pushed.
+- Line `source_ref` = `{db}:JE:{GLDTL.SourceKey}:{GLDTL.GLDtlKey}`; `journal_no` = the `JE` header's `DocNo`
+  (`JE.DocKey = GLDTL.SourceKey`); `description` = the line's `Description`, else the journal's, cut to 255;
+  `account_no` trimmed; `amount` = `HomeCR - HomeDR` to the cent (credit plus).
+- `source_modified_at` = the month's latest `JE.LastModified` in MYT (`+08:00`, as 2.6); a month with no
+  journal sends the read time.
+
+**14b.1 What the shared service adds.** One SQL preset (`GL_JOURNAL_LINES_PRESET`, read-only), key `Period`
+(`YYYY-MM`), watermark `LastModified` = the month's latest journal change (floor 2000-01-01), `doc_date_column`
+= the month's first day, `from_date` 2025-11-01 (the contract's resend reaches back to Nov 2025). Fingerprint
+sweep `COUNT`, `SUM(HomeCR - HomeDR)`, `MAX(JE.LastModified)` per month, so a deleted journal re-sends its month.
+Hourly incremental plus the daily reconcile, never on the seconds-cadence docs queue (it is in
+`AR_SNAPSHOT_ENTITY_TYPES`). The account prefixes live in the three preset queries (editable on the task); the
+CRM re-checks its own `sales_account_prefixes`.
+
 ## REF (schema reference, summary of what the presets rely on)
 
 Header -> field: `DocNo` doc_no; `DocDate` doc_date; `Debtor.AutoKey` via `AccNo` customer_ref, `DebtorCode`,

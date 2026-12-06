@@ -213,6 +213,8 @@ export const AC_SQL_DB_ENTITY_TYPES: string[] = [
   'ar_outstanding',
   // SS-AR-KNOCKOFFS - the per-document knock-off record (contract 2.17).
   'ar_knockoffs',
+  // SS-GL-JOURNALS - the per-month GL journal lines record (contract 2.19).
+  'gl_journal_lines',
 ];
 
 /**

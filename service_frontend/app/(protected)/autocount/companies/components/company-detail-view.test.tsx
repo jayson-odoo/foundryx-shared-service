@@ -158,10 +158,12 @@ describe('AutocountCompanyDetailView - Add entity per kind (AC-01-17, AC-08-18)'
     // Plan 37: + Item class, HTTP-only (twenty-three).
     // Plan 60: + Payment term, HTTP-only (twenty-four).
     // SS-AR-KNOCKOFFS: + AR knock-offs (twenty-five).
-    expect(names).toHaveLength(25);
+    // SS-GL-JOURNALS: + GL journal lines (twenty-six).
+    expect(names).toHaveLength(26);
     expect(names).toEqual(
       expect.arrayContaining([
         'Customer', 'Supplier', 'Brand', 'Stock balance', 'Branch', 'Item class', 'Payment term', 'AR knock-offs',
+        'GL journal lines',
       ]),
     );
     expect(names).not.toContain('Goods received note');

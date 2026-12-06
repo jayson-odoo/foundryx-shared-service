@@ -151,7 +151,11 @@ export function ScheduleTab({
           nextReconcileAt={isActive ? task.nextReconcileAt : null}
           timezoneEditable
           secondsAllowed={
-            isDocument && entityType !== 'ar_outstanding' && entityType !== 'ar_knockoffs' && hasWatermark
+            isDocument &&
+            entityType !== 'ar_outstanding' &&
+            entityType !== 'ar_knockoffs' &&
+            entityType !== 'gl_journal_lines' &&
+            hasWatermark
           }
         >
           <OffHoursCard

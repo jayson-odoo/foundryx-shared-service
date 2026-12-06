@@ -709,7 +709,11 @@ MASTER_ENTITIES: List[str] = [
 # (The literal, not the documents.py constant: this module must not import it.)
 # SS-AR-KNOCKOFFS - `ar_knockoffs` neither (contract 2.17 has no deletions
 # door): a document whose knock-offs are reversed is re-sent with a shorter list.
-NO_DELETION_ENTITY_TYPES = frozenset({ENTITY_BRANCH, "ar_outstanding", "ar_knockoffs"})
+# SS-GL-JOURNALS - `gl_journal_lines` neither (contract 2.19): a deleted
+# journal is a resend of its month without it.
+NO_DELETION_ENTITY_TYPES = frozenset({
+    ENTITY_BRANCH, "ar_outstanding", "ar_knockoffs", "gl_journal_lines",
+})
 
 # sprint-5/14 section 11 (round 3, S1) - the branch identity pair is LOCKED to
 # its vendor columns: the CRM derives its verdict `source_ref` from the BODY's

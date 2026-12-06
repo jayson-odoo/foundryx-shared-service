@@ -124,9 +124,19 @@ ENTITY_AR_KNOCKOFFS = "ar_knockoffs"
 AR_KNOCKOFF_REF_CODES: Tuple[str, ...] = ("IV", "DN")
 AR_KNOCKOFF_KINDS: Tuple[str, ...] = ("payment", "credit_note")
 
-# The two AR snapshots: whole-ledger sweeps on an hourly incremental + the
-# daily reconcile, never the seconds-cadence docs queue, no deletions door.
-AR_SNAPSHOT_ENTITY_TYPES: Tuple[str, ...] = (ENTITY_AR_OUTSTANDING, ENTITY_AR_KNOCKOFFS)
+# SS-GL-JOURNALS (CRM contract 2.19) - one record per company-month carrying
+# every GL line of that month with source type `JE` on the sales / return
+# accounts, raw (fetch only: the CRM decides what counts). Keyed
+# `{db}:JE:{YYYY-MM}`; a line `{db}:JE:{SourceKey}:{GLDtlKey}`.
+ENTITY_GL_JOURNAL_LINES = "gl_journal_lines"
+GL_JOURNAL_REF_CODE = "JE"
+
+# The whole-ledger snapshots (the two AR records + the GL journal months):
+# sweeps on an hourly incremental + the daily reconcile, never the
+# seconds-cadence docs queue, no deletions door.
+AR_SNAPSHOT_ENTITY_TYPES: Tuple[str, ...] = (
+    ENTITY_AR_OUTSTANDING, ENTITY_AR_KNOCKOFFS, ENTITY_GL_JOURNAL_LINES,
+)
 
 DOCUMENT_ENTITY_TYPES: Tuple[str, ...] = (
     ORDER_DOCUMENT_ENTITY_TYPES + LINKED_DOCUMENT_ENTITY_TYPES
@@ -1428,4 +1438,94 @@ class CanonicalArKnockoffs(CanonicalDocument):
             "outstanding": _wire_number(self.outstanding),
             "cancelled": self.cancelled,
             "knockoffs": [line.sink_payload() for line in self.lines],
+        }
+
+
+class CanonicalGlJournalLine(CanonicalDocumentLine):
+    """One AutoCount GL line (``GLDTL``) of a journal (``SourceType`` ``JE``)
+    -> CRM contract 2.19 ``lines[]``, raw. ``source_ref`` is composed by the
+    mapping engine as ``{db}:JE:{SourceKey}:{GLDtlKey}`` and IS on the wire;
+    ``amount`` is ``HomeCR - HomeDR`` (credit plus), sent to the cent."""
+
+    journal_no: Optional[str] = Field(None, max_length=100)
+    trans_date: Optional[date] = None
+    account_no: Optional[str] = Field(None, min_length=1, max_length=20)
+    description: Optional[str] = None
+    amount: Optional[Decimal] = None
+
+    SINK_FIELDS: ClassVar[Tuple[str, ...]] = (
+        "source_ref", "journal_no", "trans_date", "account_no", "description", "amount",
+    )
+    FALLBACK_FIELDS: ClassVar[Tuple[str, ...]] = ()
+
+    @field_validator("account_no", "journal_no", mode="before")
+    @classmethod
+    def _trimmed_blank_is_null(cls, value: Any) -> Any:
+        if isinstance(value, str):
+            return value.strip() or None
+        return value
+
+    @field_validator("description", mode="before")
+    @classmethod
+    def _description_cut_to_255(cls, value: Any) -> Any:
+        if isinstance(value, str):
+            value = value.strip()
+            return value[:255] or None
+        return value
+
+    def sink_payload(self, *, contract_version: int = 1, **_: Any) -> Dict[str, Any]:
+        amount = self.amount
+        if amount is not None:
+            amount = amount.quantize(Decimal("0.01"))
+        return {
+            "source_ref": self.source_ref,
+            "journal_no": self.journal_no,
+            "trans_date": self.trans_date.isoformat() if self.trans_date else None,
+            "account_no": self.account_no,
+            "description": self.description,
+            "amount": _wire_number(amount),
+        }
+
+
+class CanonicalGlJournalLines(CanonicalDocument):
+    """One company-month of AutoCount GL journal lines -> CRM
+    ``gl_journal_lines`` (contract 2.19): the WHOLE month, so a deleted
+    journal is a resend without it and ``lines: []`` empties the month.
+    ``source_modified_at`` is the month's latest journal change; a month with
+    none sends the read time (contract section 2)."""
+
+    entity_type: str = ENTITY_GL_JOURNAL_LINES
+
+    period: Optional[str] = Field(None, pattern=r"^[0-9]{4}-(0[1-9]|1[0-2])$")
+    source_modified_at: Optional[datetime] = None
+    read_at: datetime = Field(default_factory=_now_utc)
+    lines: List[CanonicalGlJournalLine] = Field(default_factory=list)
+
+    CONTRACT_1_STRIPS_LINES: ClassVar[bool] = False
+
+    SINK_FIELDS: ClassVar[Tuple[str, ...]] = ("source_ref", "period", "source_modified_at")
+    UNMAPPED_FIELDS: ClassVar[Tuple[str, ...]] = ("source_ref", "read_at")
+
+    @model_validator(mode="after")
+    def _every_line_inside_the_period(self) -> "CanonicalGlJournalLines":
+        """Contract 2.19: a line's ``trans_date`` must be inside ``period`` or
+        the CRM fails the record; named here (the query is editable)."""
+        if self.period:
+            for line in self.lines:
+                if line.trans_date and line.trans_date.strftime("%Y-%m") != self.period:
+                    raise ValueError(
+                        f"line {line.source_ref} is dated {line.trans_date.isoformat()}, "
+                        f"outside the period {self.period}"
+                    )
+        return self
+
+    def sink_payload(self, *, contract_version: int = 1, **_: Any) -> Dict[str, Any]:
+        modified = _myt_wall_time(self.source_modified_at)
+        if modified is None:
+            modified = self.read_at.astimezone(MYT).isoformat()
+        return {
+            "source_ref": self.source_ref,
+            "period": self.period,
+            "source_modified_at": modified,
+            "lines": [line.sink_payload() for line in self.lines],
         }
