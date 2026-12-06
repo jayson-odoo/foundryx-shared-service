@@ -124,14 +124,23 @@ def sweep_order_key(entity_type: str) -> int:
     brands and products that name them (the CRM adopts by code either way).
     Plan 60 - payment terms next, so they reach the CRM before the customers
     whose ``payment_terms_code`` names them (the CRM matches by code at
-    quotation time, so correctness never depends on it)."""
-    from .canonical.documents import ENTITY_CREDIT_NOTE, ENTITY_DEBIT_NOTE
+    quotation time, so correctness never depends on it).
+    SS-AR-KNOCKOFFS - the knock-off record last, after the credit and debit
+    notes, so every billing document it names reaches the CRM first (the CRM
+    skips a knock-off whose document it does not hold yet)."""
+    from .canonical.documents import (
+        ENTITY_AR_KNOCKOFFS,
+        ENTITY_CREDIT_NOTE,
+        ENTITY_DEBIT_NOTE,
+    )
     from .canonical.masters import ENTITY_ITEM_CLASS, ENTITY_PAYMENT_TERM
 
     if entity_type == ENTITY_ITEM_CLASS:
         return -2
     if entity_type == ENTITY_PAYMENT_TERM:
         return -1
+    if entity_type == ENTITY_AR_KNOCKOFFS:
+        return 2
     return 1 if entity_type in (ENTITY_CREDIT_NOTE, ENTITY_DEBIT_NOTE) else 0
 
 

@@ -46,7 +46,9 @@ from ..canonical.documents import (
     LINKED_DOCUMENT_ENTITY_TYPES,
     LINKED_DOCUMENT_MODELS,
     BILLING_DOCUMENT_MODELS,
+    ENTITY_AR_KNOCKOFFS,
     ENTITY_AR_OUTSTANDING,
+    CanonicalArKnockoffs,
     CanonicalArOutstanding,
     CanonicalPurchaseOrder,
     CanonicalSalesOrder,
@@ -148,6 +150,8 @@ CANONICAL_MODELS = {
     # Plan 32 - billing documents (2.6) + the AR snapshot (2.10).
     **BILLING_DOCUMENT_MODELS,
     ENTITY_AR_OUTSTANDING: CanonicalArOutstanding,
+    # SS-AR-KNOCKOFFS - the knock-off record (contract 2.17).
+    ENTITY_AR_KNOCKOFFS: CanonicalArKnockoffs,
 }
 
 
