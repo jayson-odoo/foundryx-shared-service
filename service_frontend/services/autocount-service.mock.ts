@@ -1524,6 +1524,8 @@ const DOCUMENT_PREREQUISITES: Record<string, string[]> = {
   ar_outstanding: ['customer'],
   // SS-AR-KNOCKOFFS - the invoices and debit notes it names.
   ar_knockoffs: ['invoice', 'debit_note'],
+  // SS-GL-JOURNALS - a journal line names no master or document.
+  gl_journal_lines: [],
 };
 
 /** Display order of a DB company's rows - the ten `sql_db` entities in dependency order. */

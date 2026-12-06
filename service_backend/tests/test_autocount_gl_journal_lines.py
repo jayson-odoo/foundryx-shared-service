@@ -35,6 +35,7 @@ from modules.autocount.mapping_catalog import (
 )
 from modules.autocount.models import STAGED
 from modules.autocount.presets import DOCUMENT_PRESETS
+from modules.autocount.services.company_service import DOCUMENT_PREREQUISITES
 from modules.autocount.services.etl_service import ETL_ENTITY_TYPES
 from modules.autocount.services.sync_service import CANONICAL_MODELS
 from modules.autocount.sinks import SINK_LOGGING
@@ -89,6 +90,8 @@ def test_registered_in_every_catalogue():
     for catalogue in (ETL_ENTITY_TYPES, ENTITY_PROFILES, CANONICAL_MODELS, DOCUMENT_PRESETS):
         assert GL in catalogue
     assert CANONICAL_MODELS[GL] is CanonicalGlJournalLines
+    # A journal line names no master or document: nothing to wait for.
+    assert DOCUMENT_PREREQUISITES[GL] == ()
     from modules.autocount.services.company_service import CompanyService
 
     assert CompanyService._CONTRACT_GATE_REQUIRED_VERSIONS[GL] == ContractVersion(2, 19)

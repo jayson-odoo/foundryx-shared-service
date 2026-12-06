@@ -237,6 +237,8 @@ DOCUMENT_PREREQUISITES: Dict[str, Tuple[str, ...]] = {
     # SS-AR-KNOCKOFFS - a knock-off names an invoice / debit note the CRM must
     # already hold (an unknown ref is skipped by the CRM, never held).
     ENTITY_AR_KNOCKOFFS: (ENTITY_INVOICE, ENTITY_DEBIT_NOTE),
+    # SS-GL-JOURNALS - a journal line names no master or document.
+    ENTITY_GL_JOURNAL_LINES: (),
 }
 
 # AC-CANCEL-PULL - a Sorento push of a linked document with no doc-feed book.
