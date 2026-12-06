@@ -3566,6 +3566,38 @@ def backfill_billing_package_lines(
     resolved WITH the config's own ``tenant_id``. Never drops or rewrites a
     line's values: that is the CRM's rule. Does not commit.
     """
+    return _backfill_billing_line_columns(
+        bind, schema=schema, tenant_id=tenant_id,
+        before=_PRE_PACKAGE_BILLING_LINE_QUERIES, after=_PACKAGE_BILLING_LINE_QUERIES,
+        fields=_PACKAGE_LINE_FIELDS,
+        customised_warning=(
+            "Billing task %s (%s) has a lineQuery the package-lines backfill does "
+            "not recognise as the AutoCount preset - left untouched. Add "
+            "d.ParentDtlKey AS ParentDtlKey to it and map it to parent_dtl_key "
+            "so the CRM can tell a package parent line from its children."
+        ),
+    )
+
+
+def _backfill_billing_line_columns(
+    bind: Any, *, schema: Optional[str], tenant_id: Optional[str],
+    before: Dict[str, str], after: Dict[str, str],
+    fields: Tuple[Tuple[str, str, str], ...], customised_warning: str,
+) -> int:
+    """The shared body of every "billing line query selects one more column"
+    pass (SS-PACKAGE-LINES, SS-ACCOUNT-NO). Per task of an entity in
+    ``before``: a ``lineQuery`` byte-identical to the company's substitution
+    of ``before[entity]`` -> ``after[entity]``; each ``fields`` column joins
+    ``line_result_columns`` (NULL stays NULL) and gets an enabled line row
+    unless ANY row on its canonical field exists (the operator's, left
+    alone, enabled or not). Already new or blank -> skipped silently;
+    anything else is customised: untouched, no rows added (an enabled row on
+    an unselected column 422s the next Mapping-tab save), one WARNING
+    (``customised_warning % (config_id, entity_type)``). Returns the number
+    of changes; 0 on a schema that predates the columns this touches. Frozen
+    ``sa.table`` only, company resolved WITH the config's own ``tenant_id``.
+    Does not commit.
+    """
     needed = {
         "ac_entity_config": _CONSIGNMENT_BACKFILL_ENTITY_CONFIG_COLUMNS,
         "ac_company": _CONSIGNMENT_BACKFILL_COMPANY_COLUMNS,
@@ -3616,7 +3648,7 @@ def backfill_billing_package_lines(
         entity_config.c.id, entity_config.c.tenant_id, entity_config.c.company_id,
         entity_config.c.entity_type, entity_config.c.source_config,
         entity_config.c.line_result_columns,
-    ).where(entity_config.c.entity_type.in_(sorted(_PRE_PACKAGE_BILLING_LINE_QUERIES)))
+    ).where(entity_config.c.entity_type.in_(sorted(before)))
     if tenant_id is not None:
         select_configs = select_configs.where(entity_config.c.tenant_id == tenant_id)
     configs = connectable.execute(select_configs).fetchall()
@@ -3634,21 +3666,15 @@ def backfill_billing_package_lines(
         database_name = company_row[0]
         fresh = dict(source_config or {})
         stored = fresh.get("lineQuery")
-        old = _PRE_PACKAGE_BILLING_LINE_QUERIES[entity_type].replace("{database}", database_name)
-        new = _PACKAGE_BILLING_LINE_QUERIES[entity_type].replace("{database}", database_name)
+        old = before[entity_type].replace("{database}", database_name)
+        new = after[entity_type].replace("{database}", database_name)
         if stored != old:
             if stored and stored != new:
-                logger.warning(
-                    "Billing task %s (%s) has a lineQuery the package-lines backfill does "
-                    "not recognise as the AutoCount preset - left untouched. Add "
-                    "d.ParentDtlKey AS ParentDtlKey to it and map it to parent_dtl_key "
-                    "so the CRM can tell a package parent line from its children.",
-                    config_id, entity_type,
-                )
+                logger.warning(customised_warning, config_id, entity_type)
             continue
         fresh["lineQuery"] = new
         line_list = None if line_columns is None else [str(c) for c in line_columns]
-        for source_path, canonical_field, transform in _PACKAGE_LINE_FIELDS:
+        for source_path, canonical_field, transform in fields:
             if line_list is not None and source_path not in line_list:
                 line_list.append(source_path)
             # Any row on the target (uq_ac_field_mapping is on canonical_field):
@@ -3699,6 +3725,86 @@ def backfill_billing_package_lines(
         )
         touched += 1
     return touched
+
+
+# ── SS-ACCOUNT-NO - billing lines select the line's own posting account ──────
+#
+# The stored billing `lineQuery` texts as the presets wrote them BEFORE this
+# lane, FROZEN (never read off the live preset): invoice = the SS-PACKAGE-LINES
+# target, cash sale = the plan-32 text, credit / debit note verbatim below.
+# The pass rewrites each to also select `d.AccNo AS AccNo` right after
+# `SubTotal` (the target is frozen too, pinned equal to today's preset by
+# `test_the_frozen_texts_are_todays_preset`) and adds its `account_no` row.
+_PRE_ACCOUNT_NO_CN_LINE_QUERY = (
+    "SELECT d.DocKey AS DocKey, d.DtlKey AS DtlKey, d.Seq AS Seq, "
+    "i.AutoKey AS ItemAutoKey, d.ItemCode AS ItemCode, "
+    "d.Description AS Description, d.UOM AS UOM, d.Qty AS Qty, "
+    "d.UnitPrice AS UnitPrice, d.DiscountAmt AS DiscountAmt, "
+    "d.SubTotalExTax AS SubTotalExTax, d.TaxCode AS TaxCode, "
+    "d.TaxRate AS TaxRate, d.Tax AS Tax, d.SubTotal AS SubTotal, "
+    "d.FromDocType AS FromDocType, d.FromDocNo AS FromDocNo, "
+    "d.FromDocDtlKey AS FromDocDtlKey, ivl.DocKey AS LinkIVDocKey "
+    "FROM {database}.dbo.CNDTL AS d "
+    "LEFT JOIN {database}.dbo.Item AS i ON i.ItemCode = d.ItemCode "
+    "LEFT JOIN {database}.dbo.IVDTL AS ivl ON d.FromDocType = 'IV' AND ivl.DtlKey = d.FromDocDtlKey "
+    "WHERE d.DocKey = :doc_key AND (d.SubTotal <> 0 OR d.Qty IS NOT NULL)"
+)
+_PRE_ACCOUNT_NO_DN_LINE_QUERY = (
+    "SELECT d.DocKey AS DocKey, d.DtlKey AS DtlKey, d.Seq AS Seq, "
+    "i.AutoKey AS ItemAutoKey, d.ItemCode AS ItemCode, "
+    "d.Description AS Description, d.UOM AS UOM, d.Qty AS Qty, "
+    "d.UnitPrice AS UnitPrice, d.DiscountAmt AS DiscountAmt, "
+    "d.SubTotalExTax AS SubTotalExTax, d.TaxCode AS TaxCode, "
+    "d.TaxRate AS TaxRate, d.Tax AS Tax, d.SubTotal AS SubTotal "
+    "FROM {database}.dbo.DNDTL AS d "
+    "LEFT JOIN {database}.dbo.Item AS i ON i.ItemCode = d.ItemCode "
+    "WHERE d.DocKey = :doc_key AND (d.SubTotal <> 0 OR d.Qty IS NOT NULL)"
+)
+_PRE_ACCOUNT_NO_BILLING_LINE_QUERIES: Dict[str, str] = {
+    "invoice": _PACKAGE_BILLING_LINE_QUERIES["invoice"],
+    "cash_sale": _OLD_BILLING_DO_LINE_QUERIES["cash_sale"],
+    "credit_note": _PRE_ACCOUNT_NO_CN_LINE_QUERY,
+    "debit_note": _PRE_ACCOUNT_NO_DN_LINE_QUERY,
+}
+_ACCOUNT_NO_BILLING_LINE_QUERIES: Dict[str, str] = {
+    entity_type: re.sub(
+        r"d\.SubTotal AS SubTotal(?=[ ,])", "d.SubTotal AS SubTotal, d.AccNo AS AccNo", old, count=1,
+    )
+    for entity_type, old in _PRE_ACCOUNT_NO_BILLING_LINE_QUERIES.items()
+}
+# (source column, canonical field, transform), in preset order.
+_ACCOUNT_NO_LINE_FIELDS: Tuple[Tuple[str, str, str], ...] = (
+    ("AccNo", "account_no", "string"),
+)
+
+
+def backfill_billing_account_no(
+    bind: Any, *, schema: Optional[str] = AUTOCOUNT_SCHEMA, tenant_id: Optional[str] = None,
+) -> int:
+    """SS-ACCOUNT-NO - move every existing ``invoice`` / ``cash_sale`` /
+    ``credit_note`` / ``debit_note`` task onto the line query that selects
+    the line's own AutoCount posting account (``AccNo``), so the CRM can count
+    a line as sales by it (contract 2.18). Returns the number of changes.
+
+    A stored ``lineQuery`` is rewritten ONLY when byte-identical to the
+    company's substitution of the frozen pre-lane preset text; the column
+    joins ``line_result_columns`` and gets an enabled ``AccNo -> account_no``
+    row (unless any ``account_no`` row exists). A customised query is left
+    alone with one WARNING naming the task (crew lists those after deploy).
+    ``tenant_id`` (``update_tenant``) scopes the pass; ``None`` (the deploy
+    migration) covers every tenant. Does not commit.
+    """
+    return _backfill_billing_line_columns(
+        bind, schema=schema, tenant_id=tenant_id,
+        before=_PRE_ACCOUNT_NO_BILLING_LINE_QUERIES, after=_ACCOUNT_NO_BILLING_LINE_QUERIES,
+        fields=_ACCOUNT_NO_LINE_FIELDS,
+        customised_warning=(
+            "Billing task %s (%s) has a lineQuery the account-no backfill does not "
+            "recognise as the AutoCount preset - left untouched. Add "
+            "d.AccNo AS AccNo to it and map AccNo to account_no on the Mapping tab "
+            "so the CRM receives each line's posting account."
+        ),
+    )
 
 
 # ── SS-FURTHER-DESC-SEND - raw line `FurtherDescription` on SO + PO ──────────

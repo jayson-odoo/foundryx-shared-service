@@ -222,6 +222,19 @@ class FromSoExternal(BaseModel):
     dtl_key: Optional[int] = None
 
 
+def advertises_at_least(advertised: Any, min_contract: Tuple[int, int]) -> bool:
+    """True when the advertised contract is known and >= ``min_contract``.
+    A ``ContractVersion`` compares as (major, minor); a bare float cannot carry
+    a two-digit minor (2.10 reads as 2.1), so it only counts by its major.
+    The one comparison every ``advertises_*`` gate below calls."""
+    if advertised is None:
+        return False
+    major, minor = getattr(advertised, "major", None), getattr(advertised, "minor", None)
+    if major is None or minor is None:
+        major, minor = int(advertised), 0
+    return (int(major), int(minor)) >= min_contract
+
+
 # Plan 57 S5: ``replaces_line_ref`` reaches Sorento only when the consumer's
 # ADVERTISED contract is at least this (major, minor); Sorento ingest uses
 # ``extra="forbid"``. ``sinks_sorento.REPLACES_LINE_REF_CONTRACT_VERSION`` is the
@@ -230,15 +243,8 @@ REPLACES_LINE_REF_MIN_CONTRACT: Tuple[int, int] = (2, 12)
 
 
 def advertises_replaces_line_ref(advertised: Any) -> bool:
-    """True when the advertised contract is known and >= 2.12. A
-    ``ContractVersion`` compares as (major, minor); a bare float cannot carry a
-    two-digit minor (2.10 reads as 2.1), so it only counts by its major."""
-    if advertised is None:
-        return False
-    major, minor = getattr(advertised, "major", None), getattr(advertised, "minor", None)
-    if major is None or minor is None:
-        major, minor = int(advertised), 0
-    return (int(major), int(minor)) >= REPLACES_LINE_REF_MIN_CONTRACT
+    """True when the advertised contract is known and >= 2.12."""
+    return advertises_at_least(advertised, REPLACES_LINE_REF_MIN_CONTRACT)
 
 
 # SS-PACKAGE-LINES: billing lines carry `line_type` + `parent_line_ref` only
@@ -249,14 +255,22 @@ PACKAGE_LINES_MIN_CONTRACT: Tuple[int, int] = (2, 13)
 
 
 def advertises_package_lines(advertised: Any) -> bool:
-    """True when the advertised contract is known and >= 2.13 (same
-    float-safe comparison as ``advertises_replaces_line_ref``)."""
-    if advertised is None:
-        return False
-    major, minor = getattr(advertised, "major", None), getattr(advertised, "minor", None)
-    if major is None or minor is None:
-        major, minor = int(advertised), 0
-    return (int(major), int(minor)) >= PACKAGE_LINES_MIN_CONTRACT
+    """True when the advertised contract is known and >= 2.13 (``advertises_at_least``)."""
+    return advertises_at_least(advertised, PACKAGE_LINES_MIN_CONTRACT)
+
+
+# SS-ACCOUNT-NO: billing lines carry ``account_no`` (the LINE's own AutoCount
+# posting account, ``IVDTL/CSDTL/CNDTL/DNDTL.AccNo``) only to a consumer
+# advertising at least this (the CRM's billing ingest is ``extra="forbid"``).
+# Once advertised, every line carries the key on every push (a push is the
+# whole document; a missing key would store null).
+# ``sinks_sorento.ACCOUNT_NO_CONTRACT_VERSION`` is the same number.
+ACCOUNT_NO_MIN_CONTRACT: Tuple[int, int] = (2, 18)
+
+
+def advertises_account_no(advertised: Any) -> bool:
+    """True when the advertised contract is known and >= 2.18 (``advertises_at_least``)."""
+    return advertises_at_least(advertised, ACCOUNT_NO_MIN_CONTRACT)
 
 
 # SS-FURTHER-DESC-SEND: ``further_description_rtf`` (the raw AutoCount line
@@ -268,14 +282,8 @@ FURTHER_DESC_RTF_MIN_CONTRACT: Tuple[int, int] = (2, 16)
 
 
 def advertises_further_desc_rtf(advertised: Any) -> bool:
-    """True when the advertised contract is known and >= 2.16 (same
-    float-safe comparison as ``advertises_replaces_line_ref``)."""
-    if advertised is None:
-        return False
-    major, minor = getattr(advertised, "major", None), getattr(advertised, "minor", None)
-    if major is None or minor is None:
-        major, minor = int(advertised), 0
-    return (int(major), int(minor)) >= FURTHER_DESC_RTF_MIN_CONTRACT
+    """True when the advertised contract is known and >= 2.16 (``advertises_at_least``)."""
+    return advertises_at_least(advertised, FURTHER_DESC_RTF_MIN_CONTRACT)
 
 
 # SS-FURTHER-DESC-SEND: the cap on one line's raw Further Description (RTF with
@@ -1163,6 +1171,10 @@ class CanonicalBillingDocumentLine(CanonicalDocumentLine):
     line_type: Optional[str] = Field(None, max_length=20)
     parent_line_ref: Optional[str] = Field(None, max_length=255)
     parent_dtl_key: Optional[int] = None
+    # SS-ACCOUNT-NO (contract 2.18) - the line's own AutoCount posting account
+    # (`AccNo`, e.g. "500-0000"), as AutoCount holds it, trimmed by the
+    # `string` transform; blank -> null. The CRM counts a line as sales by it.
+    account_no: Optional[str] = Field(None, max_length=20)
 
     SINK_FIELDS: ClassVar[Tuple[str, ...]] = (
         "source_ref", "line_number", "product_ref", "product_code", "description", "uom",
@@ -1172,6 +1184,8 @@ class CanonicalBillingDocumentLine(CanonicalDocumentLine):
     # Sent only to a CRM that advertises contract >= 2.13: its ingest is
     # `extra="forbid"`, so an older CRM would reject the whole document.
     PACKAGE_FIELDS: ClassVar[Tuple[str, ...]] = ("line_type", "parent_line_ref")
+    # Sent only to a CRM that advertises contract >= 2.18 (same reason).
+    ACCOUNT_FIELDS: ClassVar[Tuple[str, ...]] = ("account_no",)
     FALLBACK_FIELDS: ClassVar[Tuple[str, ...]] = ()
     LINK_INPUT_FIELDS: ClassVar[Tuple[str, ...]] = (
         "from_doc_line_key", "link_so_doc_key", "link_do_doc_key", "link_iv_doc_key",
@@ -1185,6 +1199,8 @@ class CanonicalBillingDocumentLine(CanonicalDocumentLine):
         keys = self.SINK_FIELDS
         if advertises_package_lines(advertised_contract):
             keys = keys + self.PACKAGE_FIELDS
+        if advertises_account_no(advertised_contract):
+            keys = keys + self.ACCOUNT_FIELDS
         return {key: _wire_number(data.get(key)) for key in keys}
 
 

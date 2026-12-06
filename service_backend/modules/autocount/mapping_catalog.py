@@ -328,7 +328,8 @@ del _entity_type, _model
 # (REF gotcha 1) - the CRM names it, the ESB does not invent a value. The link
 # INPUTS are mappable; the minted `from_line_ref` is not. SS-PACKAGE-LINES:
 # `line_type` is mappable, `parent_line_ref` is minted from the
-# `parent_dtl_key` input (a LINK_INPUT_FIELDS entry).
+# `parent_dtl_key` input (a LINK_INPUT_FIELDS entry). SS-ACCOUNT-NO:
+# `account_no` (the line's `AccNo`) is mappable, never required.
 _REQUIRED_BILLING_HEADER_FIELDS = frozenset({
     "doc_no", "doc_date", "status", "net_total", "tax_total", "total", "local_net_total",
 })
@@ -338,7 +339,11 @@ _BILLING_HEADER_TARGETS = tuple(
     if name not in CanonicalBillingDocument.UNMAPPED_FIELDS
 )
 _BILLING_LINE_TARGETS = tuple(
-    name for name in CanonicalBillingDocumentLine.SINK_FIELDS + CanonicalBillingDocumentLine.PACKAGE_FIELDS
+    name for name in (
+        CanonicalBillingDocumentLine.SINK_FIELDS
+        + CanonicalBillingDocumentLine.PACKAGE_FIELDS
+        + CanonicalBillingDocumentLine.ACCOUNT_FIELDS
+    )
     if name not in ("from_line_ref", "parent_line_ref")
 ) + CanonicalBillingDocumentLine.LINK_INPUT_FIELDS
 

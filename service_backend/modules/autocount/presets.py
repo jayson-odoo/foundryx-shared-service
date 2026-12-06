@@ -902,7 +902,11 @@ def _billing_line_query(
         "d.Description AS Description, d.UOM AS UOM, d.Qty AS Qty, "
         "d.UnitPrice AS UnitPrice, d.DiscountAmt AS DiscountAmt, "
         "d.SubTotalExTax AS SubTotalExTax, d.TaxCode AS TaxCode, "
-        "d.TaxRate AS TaxRate, d.Tax AS Tax, d.SubTotal AS SubTotal"
+        "d.TaxRate AS TaxRate, d.Tax AS Tax, d.SubTotal AS SubTotal, "
+        # SS-ACCOUNT-NO: the LINE's own posting account (never the item's,
+        # the debtor's or GL's). Confirmed on IVDTL/CSDTL/CNDTL/DNDTL in both
+        # live books (nvarchar(12), nullable).
+        "d.AccNo AS AccNo"
         + "".join(f", d.{column} AS {column}" for column in _BILLING_FROM_DOC_COLUMNS if from_doc)
         + "".join(f", d.{column} AS {column}" for column in BILLING_PACKAGE_COLUMNS.get(line_table, ()))
         + f"{link_columns} "
@@ -962,6 +966,7 @@ _BILLING_LINE_FIELDS: Tuple[PresetField, ...] = (
     PresetField("TaxRate", "tax_rate", "decimal"),
     PresetField("Tax", "tax_amount", "decimal"),
     PresetField("SubTotal", "line_total", "decimal"),
+    PresetField("AccNo", "account_no", "string"),
     PresetField("FromDocType", "from_doc_type", "string"),
     PresetField("FromDocNo", "from_doc_no", "string"),
     PresetField("FromDocDtlKey", "from_doc_line_key", "int"),
