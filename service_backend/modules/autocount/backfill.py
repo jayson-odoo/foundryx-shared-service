@@ -4721,3 +4721,91 @@ def backfill_gl_journal_account_prefixes(
             )
             touched += 1
     return touched
+
+
+# ── SS-GL-JOURNALS-FEED urgent fix - the GL line query survives a NULL :doc_key ──
+#
+# "Test line query" / saving the Source tab bind `:doc_key` NULL, and SQL Server
+# raises error 241 on `CAST(CONCAT(NULL, '-01') AS date)`. The month bounds are
+# now `TRY_CONVERT(date, ..., 23)` (NULL bounds, zero rows). The 0058-era stored
+# line text, FROZEN (never read off the live preset):
+_PRE_NULL_KEY_GL_LINE_QUERY = (
+    "SELECT CONCAT(g.SourceKey, ':', g.GLDtlKey) AS LineRef, h.DocNo AS JournalNo, g.TransDate AS TransDate, g.AccNo AS AccNo, COALESCE(NULLIF(LTRIM(RTRIM(g.Description)), ''), h.Description) AS Description, COALESCE(g.HomeCR, 0) - COALESCE(g.HomeDR, 0) AS Amount FROM {database}.dbo.GLDTL AS g LEFT JOIN {database}.dbo.JE AS h ON h.DocKey = g.SourceKey WHERE g.SourceType = 'JE' AND g.TransDate >= CAST(CONCAT(:doc_key, '-01') AS date) AND g.TransDate < DATEADD(month, 1, CAST(CONCAT(:doc_key, '-01') AS date)) ORDER BY g.TransDate, g.SourceKey, g.GLDtlKey"
+)
+
+
+def backfill_gl_journal_null_safe_line_query(
+    bind: Any, *, schema: Optional[str] = AUTOCOUNT_SCHEMA, tenant_id: Optional[str] = None,
+) -> int:
+    """Rewrite a ``gl_journal_lines`` task's ``lineQuery`` onto the NULL-safe
+    preset text ONLY when byte-identical to the company's substitution of the
+    frozen 0058-era text. Already-new or blank is skipped silently; anything
+    else is customised: untouched, one WARNING naming the task. ``tenant_id``
+    scopes the pass; ``None`` (the deploy migration) covers every tenant.
+    Returns the number of changes. Does not commit.
+    """
+    from .presets import DOCUMENT_PRESETS
+
+    new_text = DOCUMENT_PRESETS[ENTITY_GL_JOURNAL_LINES].line_query
+    needed = {
+        "ac_entity_config": _CONSIGNMENT_BACKFILL_ENTITY_CONFIG_COLUMNS,
+        "ac_company": _CONSIGNMENT_BACKFILL_COMPANY_COLUMNS,
+    }
+    for table, columns in needed.items():
+        have = existing_columns(bind, table, schema=schema)
+        if have is None or not columns <= have:
+            return 0
+    entity_config = sa.table(
+        "ac_entity_config",
+        sa.column("id", sa.String),
+        sa.column("tenant_id", sa.String),
+        sa.column("company_id", sa.String),
+        sa.column("entity_type", sa.String),
+        sa.column("source_config", sa.JSON(none_as_null=True)),
+        schema=schema,
+    )
+    company_table = sa.table(
+        "ac_company",
+        sa.column("id", sa.String),
+        sa.column("tenant_id", sa.String),
+        sa.column("database_name", sa.String),
+        schema=schema,
+    )
+    connectable = bind.connection() if hasattr(bind, "get_bind") else bind
+    select_configs = sa.select(
+        entity_config.c.id, entity_config.c.tenant_id, entity_config.c.company_id,
+        entity_config.c.source_config,
+    ).where(entity_config.c.entity_type == ENTITY_GL_JOURNAL_LINES)
+    if tenant_id is not None:
+        select_configs = select_configs.where(entity_config.c.tenant_id == tenant_id)
+    touched = 0
+    for config_id, config_tenant_id, company_id, source_config in connectable.execute(select_configs).fetchall():
+        company_row = connectable.execute(
+            sa.select(company_table.c.database_name).where(
+                company_table.c.id == company_id,
+                company_table.c.tenant_id == config_tenant_id,
+            )
+        ).first()
+        if company_row is None or not company_row[0]:
+            continue
+        database_name = company_row[0]
+        fresh = dict(source_config or {})
+        stored = fresh.get("lineQuery")
+        old = _PRE_NULL_KEY_GL_LINE_QUERY.replace("{database}", database_name)
+        new = new_text.replace("{database}", database_name)
+        if stored != old:
+            if stored and stored != new:
+                logger.warning(
+                    "GL journal task %s (%s) has a lineQuery the null-key backfill does not "
+                    "recognise as the AutoCount preset - left untouched. Use "
+                    "TRY_CONVERT(date, CONCAT(:doc_key, '-01'), 23) for both month bounds so "
+                    "Test line query and Save do not fail on a NULL key.",
+                    config_id, ENTITY_GL_JOURNAL_LINES,
+                )
+            continue
+        fresh["lineQuery"] = new
+        connectable.execute(
+            sa.update(entity_config).where(entity_config.c.id == config_id).values(source_config=fresh)
+        )
+        touched += 1
+    return touched

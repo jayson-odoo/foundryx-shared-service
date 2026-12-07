@@ -1371,8 +1371,8 @@ _GL_LINE_QUERY = (
     "COALESCE(g.HomeCR, 0) - COALESCE(g.HomeDR, 0) AS Amount "
     "FROM {database}.dbo.GLDTL AS g LEFT JOIN {database}.dbo.JE AS h ON h.DocKey = g.SourceKey "
     "WHERE g.SourceType = 'JE' "
-    "AND g.TransDate >= CAST(CONCAT(:doc_key, '-01') AS date) "
-    "AND g.TransDate < DATEADD(month, 1, CAST(CONCAT(:doc_key, '-01') AS date)) "
+    "AND g.TransDate >= TRY_CONVERT(date, CONCAT(:doc_key, '-01'), 23) "
+    "AND g.TransDate < DATEADD(month, 1, TRY_CONVERT(date, CONCAT(:doc_key, '-01'), 23)) "
     "ORDER BY g.TransDate, g.SourceKey, g.GLDtlKey"
 )
 

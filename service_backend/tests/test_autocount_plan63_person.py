@@ -130,7 +130,7 @@ def test_ac_63_23_there_is_a_single_module_migration_head():
         if d:
             downs.add(d.group(1))
     heads = revisions - downs
-    assert heads == {"0058_autocount_gl_prefixes"}, heads  # SS-GL-JOURNALS-FEED B ships 0058 on top of 0057
+    assert heads == {"0059_autocount_gl_null_key"}, heads  # GL null-key fix ships 0059 on top of 0058
 
 
 # ------------------------------------------------------------------ rig

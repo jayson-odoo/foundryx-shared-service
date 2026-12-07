@@ -234,6 +234,7 @@ def update_tenant(db: Session, tenant_id: str, from_version: str) -> None:
         backfill_header_branch_code,
         backfill_so_modified_by,
         backfill_gl_journal_account_prefixes,
+        backfill_gl_journal_null_safe_line_query,
         backfill_billing_package_lines,
         backfill_billing_preset_fix,
         backfill_consignment_transferred_qty,
@@ -430,6 +431,13 @@ def update_tenant(db: Session, tenant_id: str, from_version: str) -> None:
     # runs it on deploy.
     if parse_version(from_version) < (0, 30, 0):
         backfill_gl_journal_account_prefixes(db, schema=schema, tenant_id=tenant_id)
+    # 0.30.0 -> 0.31.0 (SS-GL-JOURNALS-FEED urgent fix): the stored GL line
+    # query's month bounds become `TRY_CONVERT` so a NULL :doc_key (Test line
+    # query, Source-tab Save) returns no rows instead of SQL Server error 241;
+    # a customised query is left alone with one WARNING. Module Alembic 0059
+    # runs it on deploy.
+    if parse_version(from_version) < (0, 31, 0):
+        backfill_gl_journal_null_safe_line_query(db, schema=schema, tenant_id=tenant_id)
 
     service = CompanyService(db)
     page = 0

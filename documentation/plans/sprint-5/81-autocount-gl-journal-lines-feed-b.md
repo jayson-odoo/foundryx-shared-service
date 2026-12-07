@@ -43,3 +43,7 @@ Owner rulings that bind this change:
 - N3: staged `raw_json` holds every JE line of the month (watch the table size).
 - N4: deploy window: new code before 0058 gives named FAILED rows that retry; old code after 0058 sends every JE account and the CRM re-checks its own prefixes.
 - N7: every month re-sends once after the deploy, idempotent at the CRM.
+
+## Prod fix 7 Dec
+
+The line query bound `CAST(CONCAT(:doc_key, '-01') AS date)`; Test line query and the Source-tab Save bind a NULL key, which SQL Server refuses with error 241. Both month bounds are now `TRY_CONVERT(date, CONCAT(:doc_key, '-01'), 23)` (NULL bounds, no rows). Module 0.31.0, Alembic 0059 rewrites stock stored line queries; a customised one is left with one WARNING.
