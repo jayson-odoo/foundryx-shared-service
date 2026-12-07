@@ -27,8 +27,8 @@ Owner rulings that bind this change:
 
 ## Acceptance (tests, red first)
 
-- Default row `"500,510"`: lines on 500-0000, 500-1000 and 510-0000 are kept; a line on 400-0000 or 5100-000 is
-  dropped (prefix semantics: `5100-000` starts with `510`, so it is KEPT; the tests pin plain prefix matching).
+- Default row `"500,510"`: lines on 500-0000, 500-1000 and 510-0000 are kept; a line on 400-0000 is dropped. Plain
+  prefix matching, as the CRM's own `sales_account_prefixes` check.
 - Net unchanged: for a fixed fake month the sum of kept amounts equals the part-A query's sum (500 minus 510).
 - An edited row `"500"` drops 510 lines; a blank row is a named error.
 - The cap counts kept lines; raw lines over the raw ceiling refuse that month only.
