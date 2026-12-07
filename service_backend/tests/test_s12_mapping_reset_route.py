@@ -292,7 +292,8 @@ def test_ac_12_32_no_new_autocount_migration_added():
     item reorder ships `0053_autocount_item_reorder`, moving it to 53, SS-DEBTOR-AREA-REGION ships
     `0054_autocount_area_region` (customer AreaCode -> region row backfill), moving it to 54, and
     SS-ACCOUNT-NO ships the data-only `0055_autocount_account_no` backfill, moving it to 55, and
-    DELIVERY-BRANCH-S5-SS ships the data-only `0056_autocount_branch_code` backfill, moving it to 56; a
+    DELIVERY-BRANCH-S5-SS ships the data-only `0056_autocount_branch_code` backfill, moving it to 56, and
+    SS-SO-MODIFIED-BY ships the data-only `0057_autocount_so_modified_by` backfill, moving it to 57; a
     reviewer/coder adding one beyond THAT for a schema-free slice still trips
     this guard rather than the drift going unnoticed."""
     versions_dir = (
@@ -304,9 +305,9 @@ def test_ac_12_32_no_new_autocount_migration_added():
         match = re.match(r"^(\d+)_", path.name)
         if match:
             highest = max(highest, int(match.group(1)))
-    assert highest <= 56, (
-        f"a new autocount migration (>0056) exists ({highest}) - AC-12-32 "
+    assert highest <= 57, (
+        f"a new autocount migration (>0057) exists ({highest}) - AC-12-32 "
         "says THIS plan ships no schema change (a later plan may legitimately "
         "move this ceiling again, as AC-CONSIGN-PULL just did from 29 to 30, and "
-        "SS-INTEGRATION-ALERT (plan 33) did from 30 to 31, SS-FURTHER-DESC-SEND from 49 to 50, SS-STOCK-PAGE-PAUSE-CONFIG from 50 to 51, item reorder from 52 to 53, SS-DEBTOR-AREA-REGION from 53 to 54, SS-ACCOUNT-NO from 54 to 55, DELIVERY-BRANCH-S5-SS from 55 to 56)"
+        "SS-INTEGRATION-ALERT (plan 33) did from 30 to 31, SS-FURTHER-DESC-SEND from 49 to 50, SS-STOCK-PAGE-PAUSE-CONFIG from 50 to 51, item reorder from 52 to 53, SS-DEBTOR-AREA-REGION from 53 to 54, SS-ACCOUNT-NO from 54 to 55, DELIVERY-BRANCH-S5-SS from 55 to 56, SS-SO-MODIFIED-BY from 56 to 57)"
     )

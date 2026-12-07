@@ -294,6 +294,12 @@ def advertises_delivery_branch(advertised: Any) -> bool:
     return advertises_at_least(advertised, DELIVERY_BRANCH_MIN_CONTRACT)
 
 
+# SS-SO-MODIFIED-BY (partner of the CRM's STOCK-DEBT-CHANGED-BY-CS): the CRM's
+# ``CanonicalSalesOrder.modified_by`` is ``Optional[str]`` max 100 (a longer
+# value is a 422 there), so the SO's derived value is cut to this.
+MODIFIED_BY_MAX_LEN: int = 100
+
+
 # SS-FURTHER-DESC-SEND: ``further_description_rtf`` (the raw AutoCount line
 # ``FurtherDescription``, RTF) on SO and PO lines reaches Sorento only when the
 # consumer's ADVERTISED contract is at least this (line ingest is
@@ -737,6 +743,11 @@ class CanonicalSalesOrder(CanonicalDocument):
     # blank -> null, and a null IS sent (it clears the CRM copy). v2+ only and
     # only to a CRM advertising >= 2.20 (`DELIVERY_BRANCH_FIELDS`).
     branch_code: Optional[str] = Field(None, max_length=50)
+    # SS-SO-MODIFIED-BY - AutoCount `SO.LastModifiedUserID` / `SO.CreatedUserID`
+    # (`string` transform: trimmed, blank -> null). Never sent as-is: they
+    # feed the derived wire key `modified_by` (`modified_by` property).
+    last_modified_user_id: Optional[str] = None
+    created_user_id: Optional[str] = None
     lines: List[CanonicalSalesOrderLine] = Field(default_factory=list)
 
     SINK_FIELDS: ClassVar[Tuple[str, ...]] = (
@@ -751,6 +762,20 @@ class CanonicalSalesOrder(CanonicalDocument):
     OMIT_WHEN_NONE_FIELDS: ClassVar[Tuple[str, ...]] = ("transferable",)
     # Sent only on a v2+ connection to a CRM advertising >= 2.20.
     DELIVERY_BRANCH_FIELDS: ClassVar[Tuple[str, ...]] = ("branch_code",)
+    # SS-SO-MODIFIED-BY - the mapping targets behind `modified_by` (accepted by
+    # the Mapping tab, never on the wire themselves).
+    MODIFIED_BY_SOURCE_FIELDS: ClassVar[Tuple[str, ...]] = (
+        "last_modified_user_id", "created_user_id",
+    )
+
+    @property
+    def modified_by(self) -> Optional[str]:
+        """The AutoCount user who last changed the order: the last-modified
+        user, else the creating user, else ``None`` (blank counts as absent)."""
+        for value in (self.last_modified_user_id, self.created_user_id):
+            if value is not None and value.strip():
+                return value.strip()[:MODIFIED_BY_MAX_LEN]
+        return None
 
     def sink_payload(
         self, *, contract_version: int = 1, advertised_contract: Any = None
@@ -761,6 +786,14 @@ class CanonicalSalesOrder(CanonicalDocument):
         if contract_version >= 2 and advertises_delivery_branch(advertised_contract):
             for key in self.DELIVERY_BRANCH_FIELDS:
                 payload[key] = getattr(self, key)
+        # NOT contract-gated: the CRM advertises no version for it and drops
+        # unknown keys (its canonical schemas are ``extra="ignore"``), so an
+        # older CRM simply ignores it. v2 only, like every other SO fallback
+        # key. Omitted when no user is known (absent = "no user" on the CRM,
+        # whose label then stays "Sync"), so an SO without user ids keeps
+        # today's payload byte-for-byte and never re-sends for this lane.
+        if contract_version >= 2 and self.modified_by is not None:
+            payload["modified_by"] = self.modified_by
         return payload
 
 

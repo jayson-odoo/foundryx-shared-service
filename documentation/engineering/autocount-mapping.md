@@ -248,3 +248,21 @@ warning naming the config id. Manual operator step for such a task, after the CR
    (string) on the Mapping tab.
 3. Press Repush on the task so every document is re-sent once with the branch.
 
+## 9. Who changed the sales order (SS-SO-MODIFIED-BY)
+
+The SO header query also selects `h.LastModifiedUserID AS LastModifiedUserID, h.CreatedUserID AS
+CreatedUserID` (right after `BranchCode`); each maps to `last_modified_user_id` / `created_user_id`
+(string, not required). The record derives `modified_by` = the last-modified user, else the creating
+user (cut to 100 chars), and sends only that key on a v2 connection, omitted when neither is known.
+Not contract-gated: the CRM adds no version for it and ignores unknown keys. The CRM Stock Debt "Changed by" then shows "<user id> (AutoCount)". Not in
+any fingerprint. Module 0.29.0 / Alembic 0057 (`backfill_so_modified_by`) rewrites a stored SO header
+query only when byte-identical to the frozen branch-code text.
+
+A hand-written SO header query (production `AED_SORENTO`) is left untouched with one warning. Manual
+operator step, after the CRM release with sorento #3314:
+
+1. Header query: add `h.LastModifiedUserID AS LastModifiedUserID, h.CreatedUserID AS CreatedUserID`.
+2. Run the query test so the columns are recorded, then add the header rows
+   `LastModifiedUserID -> last_modified_user_id` and `CreatedUserID -> created_user_id` (string).
+3. Press Repush on the task so every SO is re-sent once with `modified_by`.
+

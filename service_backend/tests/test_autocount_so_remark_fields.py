@@ -94,7 +94,7 @@ _OLD_LINE_COLUMNS = ["DtlKey", "ItemAutoKey", "Qty", "Description", "Seq"]
 
 # FULFIL-SO-REMARK's own frozen header target (today's preset minus the later
 # DELIVERY-BRANCH-S5-SS column).
-_REMARK_TARGET = _SO_HEADER_QUERY.replace("h.BranchCode AS BranchCode, ", "", 1)
+_REMARK_TARGET = _SO_HEADER_QUERY.replace("h.LastModifiedUserID AS LastModifiedUserID, h.CreatedUserID AS CreatedUserID, ", "", 1).replace("h.BranchCode AS BranchCode, ", "", 1)
 
 
 def _backfill():
@@ -112,7 +112,7 @@ def _backfill():
 def test_so_header_query_selects_ship_info():  # SS-1
     assert re.search(r"\bh\.ShipInfo AS ShipInfo\b", _SO_HEADER_QUERY), _SO_HEADER_QUERY
     # the rest of the header query is untouched
-    assert _SO_HEADER_QUERY.replace("h.BranchCode AS BranchCode, ", "").replace("h.ShipInfo AS ShipInfo, ", "") == _OLD_SO_HEADER_QUERY
+    assert _SO_HEADER_QUERY.replace("h.LastModifiedUserID AS LastModifiedUserID, h.CreatedUserID AS CreatedUserID, ", "").replace("h.BranchCode AS BranchCode, ", "").replace("h.ShipInfo AS ShipInfo, ", "") == _OLD_SO_HEADER_QUERY
 
 
 def test_so_preset_header_maps_ship_info_to_ship_info():  # SS-1
