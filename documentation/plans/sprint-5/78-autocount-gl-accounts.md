@@ -24,19 +24,25 @@ missing master; a later step lets the journal feed read the accounts the CRM mar
 1. New entity `gl_account`, a SQL-source MASTER (header query only, no lines), the same shape as the existing SQL
    masters (`sql_source/source.py` non-document path). One preset `GL_ACCOUNT_PRESET`, read-only `SELECT` on the
    AutoCount chart of accounts (`GLMast`, joined to `AccType` for the type name). No write to AutoCount, ever.
-2. Fields pushed per account (proposed, to verify on db3, see Q1):
+2. Fields per account (verified 7 Dec on the live books' `dbo.GLMast`; `AccType` table is not readable by the
+   read-only login, so the type CODE travels, no type name):
 
-   | CRM field | AutoCount | Note |
+   | CRM field | AutoCount (`GLMast`) | Note |
    | --- | --- | --- |
-   | `source_ref` | `{db}:{AccNo}` | key |
-   | `account_no` | `GLMast.AccNo` | trimmed, required |
-   | `name` | `GLMast.Description` | falls back to the account no when blank |
-   | `name_2` | `GLMast.Desc2` | second description, may be blank |
-   | `account_type` | `GLMast.AccType` | code, e.g. SL / SA / CS / CL |
-   | `account_type_name` | `AccType.Description` | plain words for the CRM page |
-   | `special_type` | `GLMast.SpecialAccType` | blank for most rows |
-   | `parent_account_no` | `GLMast.ParentAccNo` | blank for a top-level account |
-   | `is_active` | listed = active | AutoCount keeps no active flag on the account (to verify, Q1) |
+   | `account_no` | `AccNo` nvarchar(12) NOT NULL | trimmed, key |
+   | `parent_account_no` | `ParentAccNo` nvarchar(12) | blank for a top-level account |
+   | `name` | `Description` nvarchar(100) | falls back to the account no when blank |
+   | `name_2` | `Desc2` nvarchar(100) | usually blank |
+   | `account_type` | `AccType` nvarchar(2) NOT NULL | code: SL, SA, OI, CA, CL, ... |
+   | `special_type` | `SpecialAccType` varchar(3) | blank on income accounts; SDC, SCC, SBS, SCH, SRE |
+   | `is_active` | (none) | GLMast has no active flag: listed = active |
+
+   No `LastModified` on GLMast: the full list is read each run, the record's change time is the read time.
+   Size: ~5900 accounts on one book, ~3100 on another (most are customer / supplier sub-accounts).
+
+   Real rows: 500-0000 SALES (SL), 500-0001 SALES - RELATED COMPANY (SL), 500-1000 CASH SALES (SL),
+   510-0000 RETURN INWARDS (SA), 520-0000 DISCOUNT ALLOWED (SA), 535-0000 OTHER INCOME (OI),
+   300-0000 TRADE DEBTORS (CA, SDC), 152-0010 under 152-0000 (RE).
 
 3. Full list every run (the chart is small, a few hundred rows); changed-only staging means an unchanged account is
    never re-pushed. An account deleted in AutoCount is staged as a delete and pushed to the CRM's deletions door;
@@ -63,18 +69,13 @@ never string-built SQL). Rules:
 
 ## Questions (with recommendations)
 
-- **Q1 (data request)**: confirm on hapi db3 the real `GLMast` columns and types (`AccNo`, `ParentAccNo`,
-  `Description`, `Desc2`, `AccType`, `SpecialAccType`, any active / inactive flag, any `LastModified`) and the
-  `AccType` table (code + description), plus 3-5 real account rows incl. one 500 and one 510 account.
-  Recommendation: use whatever exists; if there is no active flag, "listed = active".
-- **Q2 Source**: SQL preset (direct read-only, as the GL journal / billing feeds) or the wrapper REST API?
-  Recommendation: SQL, because the GL journal feed already reads db3 by SQL and there is no known wrapper endpoint
-  for the chart of accounts.
+- **Q1 answered (crew 7 Dec)**: columns above; no active flag, no LastModified, AccType table not readable.
+- **Q2 answered**: SQL preset on `GLMast`.
 - **Q3 Which accounts**: all accounts, or only posting (leaf) accounts? Recommendation: all, with
   `parent_account_no`, so the CRM page can show the tree and the owner can tick a parent; the CRM decides.
 - **Q4 Contract version**: 2.21 for the master, 2.22 for the selection read-back. Recommendation: two bumps so the
   master can ship and be used before step 2 exists. Agree numbers with GL-ACCOUNTS-CRM.
-- **Q5 Schedule default**: daily. Recommendation: daily, the chart rarely changes, Run now covers the rest.
+- **Q5 answered**: daily.
 
 ## Build (reuse map, no new framework)
 
