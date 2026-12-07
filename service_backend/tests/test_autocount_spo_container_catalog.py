@@ -131,6 +131,8 @@ def test_header_catalog_equals_the_canonical_wire_set_minus_minted_identity(enti
         frozenset(header_model.SINK_FIELDS) | frozenset(header_model.FALLBACK_FIELDS)
         # DELIVERY-BRANCH-S5-SS - the contract-2.20 header keys (SO `branch_code`).
         | frozenset(getattr(header_model, "DELIVERY_BRANCH_FIELDS", ()))
+        # SS-SO-MODIFIED-BY - the SO mapping targets behind the derived `modified_by`.
+        | frozenset(getattr(header_model, "MODIFIED_BY_SOURCE_FIELDS", ()))
     ) - MINTED_HEADER_FIELDS
     actual = accepted_field_names(entity_type)
     assert actual == expected, (
