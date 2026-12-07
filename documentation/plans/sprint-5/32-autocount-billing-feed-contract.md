@@ -1,4 +1,4 @@
-# 32 - Contract copy: billing documents (2.6) + ar_outstanding (2.10) + ar_knockoffs (2.17)
+# 32 - Contract copy: billing documents (2.6) + ar_outstanding (2.10) + ar_knockoffs (2.17) + gl_accounts (2.20)
 
 Copied 20 Oct 2026 from the CRM repo (`documentation/plans/autocount/PLAN-autocount-cross-repo-contract.md`
 sections 12 and 14, and `documentation/plans/finance/REF-autocount-billing-schema.md`) so the review sits
@@ -287,6 +287,43 @@ sweep `COUNT`, `SUM(HomeCR - HomeDR)`, `MAX(JE.LastModified)` per month, so a de
 Hourly incremental plus the daily reconcile, never on the seconds-cadence docs queue (it is in
 `AR_SNAPSHOT_ENTITY_TYPES`). The account prefixes live in the three preset queries (editable on the task); the
 CRM re-checks its own `sales_account_prefixes`.
+
+## 14c. gl_accounts (contract 2.20)
+
+Lane GL-ACCOUNTS-SS (plan `78-autocount-gl-accounts.md`). The CRM copy of record is sorento-crm
+`documentation/plans/sales/CONTRACT-gl-accounts-feed.md` (lane GL-ACCOUNTS-CRM); if this summary and it differ,
+the CRM wins.
+
+| Call | Slug | Body |
+| --- | --- | --- |
+| `POST /api/v1/external/ingest/gl_accounts` (`?dry_run=true` optional) | `finance.billing_documents.edit` | `{"companyCode": "ABC", "records": [...]}` |
+
+No read door and no deletions door. Pushed only when the CRM advertises `"version": "2.20"` or later AND lists
+`gl_accounts` (`ContractVersion(2, 20)` plus the advertised entity); otherwise the record stays STAGED with
+`CONTRACT_GATE` and lands on the first run after the CRM advertises it.
+
+```json
+{
+  "source_ref": "ABC_DB:GL",
+  "source_modified_at": "2026-12-07T10:00:00+08:00",
+  "accounts": [
+    {"account_no": "500-0000", "name": "SALES", "account_type": "SL", "parent_account_no": null},
+    {"account_no": "152-0010", "name": "MERGER DEFICIT", "account_type": "RE", "parent_account_no": "152-0000"}
+  ]
+}
+```
+
+- One record per book = every `GLMast` row (5,000+ accounts on a large book; the CRM accepts up to 20,000).
+- `account_no` = `AccNo` trimmed, unique in the record; `name` = `Description` trimmed, cut to 255, the account
+  number when blank; `account_type` = the `AccType` code (the `AccType` table is not readable, display only);
+  `parent_account_no` = `ParentAccNo` trimmed, blank = `null`. GLMast has no active flag.
+- The CRM upserts by (company, `account_no`) and flags an account missing from a later record; the marking of
+  which accounts count as sales is CRM-owned and never sent.
+- `source_modified_at` = the read time in MYT (GLMast has no change time); the record is re-sent only when the
+  chart changes (count + checksum), plus the daily reconcile.
+
+**Step 2 (2.21, not built):** the CRM exposes the accounts it marks (Sales / Sales adjustment / Return) and the
+GL journal preset reads them instead of the 500 / 510 prefixes; built only after the CRM page is live.
 
 ## REF (schema reference, summary of what the presets rely on)
 

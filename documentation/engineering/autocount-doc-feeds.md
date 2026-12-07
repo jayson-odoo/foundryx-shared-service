@@ -537,3 +537,14 @@ matching CRM change is a review finding.
     `{SourceKey}:{GLDtlKey}` into `{db}:JE:{SourceKey}:{GLDtlKey}` (contract 2.19).
   - In `AR_SNAPSHOT_ENTITY_TYPES` (hourly, no seconds cadence, not on the docs queue), `NO_DELETION_ENTITY_TYPES`
     and `PUSH_REFUSES_LOGGING_FALLBACK`. No prerequisites and no sweep order (a journal names no other record).
+- **GL accounts (`gl_accounts`, contract 2.20, lane GL-ACCOUNTS-SS).** Contract summary: plan 32 section 14c;
+  plan 78; CRM copy of record `CONTRACT-gl-accounts-feed.md`. One record per book = the whole `GLMast` chart.
+  - The key `Book` is the constant `GL`; `flat_source_ref` mints `{db}:GL` and refuses any other key. The line
+    query binds `:doc_key` (`WHERE :doc_key = 'GL'`) because the SQL source requires the bind.
+  - GLMast has no `LastModified`: the watermark is the 2000-01-01 floor, and the header's `LineCount` +
+    `CHECKSUM_AGG(CHECKSUM(AccNo, ParentAccNo, Description, AccType))` move its row hash on any add / edit /
+    delete; the fingerprint sweep reads the same aggregates. `source_modified_at` = the read time (mapping).
+  - An account's line ref `{db}:GL:{AccNo}` (`line_ref_marker` `GL`) is staging identity only and is NOT on the
+    wire; a duplicate `account_no` after trim is a named mapping error.
+  - Same sets as the journal lines: `AR_SNAPSHOT_ENTITY_TYPES`, `NO_DELETION_ENTITY_TYPES`,
+    `PUSH_REFUSES_LOGGING_FALLBACK`; no prerequisites. The GL journal 500 / 510 filter does not read it (yet).
