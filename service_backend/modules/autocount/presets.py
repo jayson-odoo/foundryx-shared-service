@@ -1418,11 +1418,15 @@ GL_JOURNAL_LINES_PRESET = DocumentPreset(
 # (~5900 accounts on the largest book).
 # * Key `Book` = the constant `GL` -> `{db}:GL`; the line query binds
 #   `:doc_key` (the engine requires it) and lists every account by `AccNo`.
-# * No change time on GLMast: the watermark is the floor, and the header's
-#   `LineCount` + `AccountChecksum` (CHECKSUM_AGG over the four sent columns)
-#   move its row hash when an account is added, edited or deleted; the
-#   fingerprint sweep re-checks the same aggregates between reconciles. The
+# * No change time on GLMast: the watermark is a constant floor, so after the
+#   first run the incremental pass never re-reads the header; a change is
+#   caught by the fingerprint sweep (`FpCount` + `FpChecksum`, every run once
+#   its interval passes) and the daily reconcile (the header's `LineCount` +
+#   `AccountChecksum` move its row hash). BINARY_CHECKSUM, not CHECKSUM: a
+#   case-only rename must count on a case-insensitive book collation. The
 #   record's `source_modified_at` is the read time (stamped at mapping).
+# * One account with a blank `AccType` fails the whole record (contract: the
+#   type is required); accepted, GLMast declares the column NOT NULL.
 # * A blank Description falls back to the account number (the CRM requires a
 #   name); a blank parent is NULL. The CRM's own marking is never read or sent.
 
@@ -1430,7 +1434,7 @@ _GLA_SENT_COLUMNS = "a.AccNo, a.ParentAccNo, a.Description, a.AccType"
 
 _GLA_HEADER_QUERY = (
     "SELECT 'GL' AS Book, CAST('2000-01-01' AS date) AS DocDate, COUNT(*) AS LineCount, "
-    f"CHECKSUM_AGG(CHECKSUM({_GLA_SENT_COLUMNS})) AS AccountChecksum, "
+    f"CHECKSUM_AGG(BINARY_CHECKSUM({_GLA_SENT_COLUMNS})) AS AccountChecksum, "
     f"{_AR_NO_MODIFIED} AS LastModified "
     "FROM {database}.dbo.GLMast AS a"
 )
@@ -1447,7 +1451,7 @@ _GLA_LINE_QUERY = (
 # exact name); its value is the `Book` key.
 _GLA_FINGERPRINT_QUERY = (
     "SELECT 'GL' AS DocKey, COUNT(*) AS FpCount, "
-    f"CHECKSUM_AGG(CHECKSUM({_GLA_SENT_COLUMNS})) AS FpChecksum "
+    f"CHECKSUM_AGG(BINARY_CHECKSUM({_GLA_SENT_COLUMNS})) AS FpChecksum "
     "FROM {database}.dbo.GLMast AS a"
 )
 

@@ -2799,6 +2799,15 @@ class CompanyService:
         """
         config = self._require_entity(tenant_id, company_id, entity_type)
         company = self.get(tenant_id, company_id)
+        # The live pipeline's per-header line ceiling, per entity (the schema
+        # only caps at the largest one): never preview what a run rejects.
+        from ..sql_source.source import document_line_cap
+
+        line_cap = document_line_cap(entity_type)
+        if lines is not None and len(lines) > line_cap:
+            raise AutocountServiceError(
+                f"A document can carry at most {line_cap:,} lines; this one has {len(lines):,}."
+            )
 
         if draft_rows is None:
             rows = self.mapping_rows(tenant_id, company_id, entity_type)

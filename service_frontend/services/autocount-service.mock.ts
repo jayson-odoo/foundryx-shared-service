@@ -4351,7 +4351,8 @@ const GL_ACCOUNTS_PRESET: DocumentPresetSpec = {
   label: 'AutoCount GL Accounts',
   headerQuery:
     "SELECT 'GL' AS Book, CAST('2000-01-01' AS date) AS DocDate, COUNT(*) AS LineCount, " +
-    'CHECKSUM_AGG(CHECKSUM(a.AccNo)) AS AccountChecksum, a.LastModified AS LastModified FROM GLMast AS a',
+    'CHECKSUM_AGG(BINARY_CHECKSUM(a.AccNo, a.ParentAccNo, a.Description, a.AccType)) AS AccountChecksum, ' +
+    "CAST('2000-01-01' AS datetime) AS LastModified FROM GLMast AS a",
   lineQuery:
     'SELECT a.AccNo AS LineRef, a.AccNo AS AccNo, a.Description AS Name, a.AccType AS AccType, ' +
     "a.ParentAccNo AS ParentAccNo FROM GLMast AS a WHERE :doc_key = 'GL' ORDER BY a.AccNo",

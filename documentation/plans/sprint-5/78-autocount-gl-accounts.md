@@ -28,13 +28,17 @@ holds a copy of the chart of accounts, so nobody can pick accounts by name. This
    `name` = `Description` (account no when blank, cut to 255), `account_type` = `AccType` code (the `AccType`
    table is not readable by the read-only login), `parent_account_no` = `ParentAccNo` (blank = null).
    GLMast has no active flag and no `LastModified`.
-3. Change detection: header `LineCount` + `CHECKSUM_AGG` over the four sent columns (row hash) and the same
-   aggregates in the fingerprint sweep; the record is re-sent when the chart changes, plus the daily reconcile.
+3. Change detection: the watermark is a constant floor, so the incremental pass never re-reads the header after
+   the first run; a change is caught by the fingerprint sweep (`COUNT` + `CHECKSUM_AGG(BINARY_CHECKSUM)` over the
+   four sent columns, every run once its interval passes) and by the daily reconcile (the same aggregates in the
+   header move its row hash). BINARY_CHECKSUM so a case-only rename counts on a case-insensitive book.
    `source_modified_at` = read time (MYT).
 4. Gate: contract 2.20 AND `gl_accounts` advertised; below it the record stays STAGED (`CONTRACT_GATE`, never
    the logging fallback) and lands on the first run after the CRM advertises it. No deletions door: the CRM
    flags an account missing from a later record.
-5. Size: ~5,900 accounts on the largest book, ~3,100 on the other; the CRM raised its cap to 20,000.
+5. Size: ~5,900 accounts on the largest book, ~3,100 on the other; the CRM raised its cap to 20,000. The SQL
+   source's per-document line cap (5,000) gets a per-entity override: 20,000 for `gl_accounts`
+   (`sql_source/source.py` `DOCUMENT_LINE_CAP_OVERRIDES`), also enforced on Simulate.
 6. The GL journal preset's 500 / 510 filter is NOT touched (owner rule: keep the #3281 tally intact until the CRM
    page is live and accounts are marked). Pinned by `test_the_gl_journal_filter_is_untouched`.
 
@@ -51,7 +55,8 @@ filter, so the tally never goes blank; a changed selection re-sends the months f
 - Q4 version: 2.20 per the CRM draft. Note: the SS already uses 2.20 for DELIVERY-BRANCH (#405); the entity-name
   gate keeps `gl_accounts` shut on any CRM not listing it, so sharing the number is safe; if the CRM moves it,
   `GL_ACCOUNTS_CONTRACT_VERSION` is the one constant to change.
-- Q5 schedule: hourly check of the one-row header (cheap) + daily reconcile, operator-editable.
+- Q5 schedule: hourly run (fingerprint sweep) + daily reconcile, operator-editable.
+- Step 2 is backlog BL-SS-382.
 - No migration, no backfill (new entity, no rows or tasks), no new permission (existing sync permissions).
 
 ## Reuse

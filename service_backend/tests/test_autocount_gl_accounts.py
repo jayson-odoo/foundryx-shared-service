@@ -177,7 +177,9 @@ def test_the_header_carries_change_detection_and_the_line_guard():
     header = PRESET.header_query
     assert "'GL' AS Book" in header
     assert "COUNT(*) AS LineCount" in header  # the zero-lines mismatch guard
-    assert "CHECKSUM_AGG(" in header and "AS AccountChecksum" in header
+    # BINARY_CHECKSUM: a case-only rename ("Sales" -> "SALES") must move it on
+    # a case-insensitive AutoCount collation, where CHECKSUM would not.
+    assert "CHECKSUM_AGG(BINARY_CHECKSUM(" in header and "AS AccountChecksum" in header
     assert "AS LastModified" in header
 
 
@@ -187,6 +189,7 @@ def test_the_fingerprint_sweep_sees_an_edited_or_deleted_account():
     assert match and match.group(1) == "DocKey"
     for column in ("FpCount", "FpChecksum"):
         assert f"AS {column}" in fingerprint
+    assert "CHECKSUM_AGG(BINARY_CHECKSUM(" in fingerprint
     for column in ("a.AccNo", "a.ParentAccNo", "a.Description", "a.AccType"):
         assert column in fingerprint
 
@@ -262,10 +265,14 @@ def test_no_internal_ref_and_no_crm_marking_on_the_wire():
 
 
 def test_a_duplicate_account_after_trim_is_a_named_error():
-    lines = [_account("500-0000", "SALES", "SL"), _account("500-0000 ", "SALES 2", "SL")]
+    """Guards the account rule itself: the second line carries a DIFFERENT
+    line ref (an operator-edited query), so the base duplicate-ref check
+    cannot be what rejects it."""
+    second = dict(_account("500-0000 ", "SALES 2", "SL"), LineRef="X1")
+    lines = [_account("500-0000", "SALES", "SL"), second]
     mapped = _engine(GLA).map_document(_gl_row(_lines=lines, LineCount=2))
     assert not mapped.ok
-    assert any("500-0000" in e.message() for e in mapped.errors)
+    assert any("500-0000 is listed more than once" in e.message() for e in mapped.errors)
 
 
 def test_a_long_name_is_cut_to_255():
@@ -378,3 +385,52 @@ def test_sink_for_company_falls_back_to_logging_on_a_2_19_crm(monkeypatch, _stoc
     )
     db, company = _stock_gate_rig
     assert CompanyService(db).sink_for_company(DEFAULT_TENANT_ID, company, GLA).name == SINK_LOGGING
+
+
+# ── the line cap fits a whole chart (review B1) ──────────────────────────────
+
+
+def _source_reading(entity_type, row_count):
+    from modules.autocount.sql_source.source import SqlDbSource
+
+    rows = [{"LineRef": f"{i:05d}", "AccNo": f"{i:05d}"} for i in range(row_count)]
+
+    class _Row:
+        def __init__(self, row):
+            self._mapping = row
+
+    class _Conn:
+        def execute(self, *_a, **_k):
+            class _Result:
+                def fetchall(self_inner):
+                    return [_Row(r) for r in rows]
+            return _Result()
+
+    source = SqlDbSource.__new__(SqlDbSource)
+    source._line_query_exec = PRESET.line_query
+    source._secrets = []
+    source.entity_type = entity_type
+    return source, _Conn()
+
+
+def test_the_largest_live_chart_reads_through_the_line_cap():
+    """~5,900 accounts on the largest book: over the 5,000 document default."""
+    source, conn = _source_reading(GLA, 5900)
+    assert len(source._read_lines(conn, "GL")) == 5900
+
+
+def test_the_chart_cap_is_the_crm_limit_and_others_keep_the_default():
+    from modules.autocount.sql_source.source import (
+        MAX_DOCUMENT_LINES_PER_HEADER,
+        SqlDocumentCapExceeded,
+        document_line_cap,
+    )
+
+    assert document_line_cap(GLA) == 20000
+    assert document_line_cap("sales_order") == MAX_DOCUMENT_LINES_PER_HEADER == 5000
+    source, conn = _source_reading(GLA, 20001)
+    with pytest.raises(SqlDocumentCapExceeded):
+        source._read_lines(conn, "GL")
+    source, conn = _source_reading("sales_order", 5001)
+    with pytest.raises(SqlDocumentCapExceeded):
+        source._read_lines(conn, "D1")
