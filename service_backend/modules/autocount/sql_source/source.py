@@ -58,7 +58,7 @@ from ..canonical.documents import (
     SQL_DOC_LINES_KEY,
     is_document_entity,
 )
-from ..canonical.documents import ENTITY_GL_JOURNAL_LINES, GL_JOURNAL_MAX_LINES
+from ..canonical.documents import ENTITY_GL_JOURNAL_LINES, GL_JOURNAL_MAX_RAW_LINES
 from ..client import CallRecord
 from ..formula import FormulaError, evaluate_row_filter
 from ..mapping import IdentityError, flat_source_ref
@@ -1902,7 +1902,7 @@ class SqlDbSource:
                 # month by name and the rest of the run continues. The
                 # unread rows are discarded so the next line query on this
                 # connection is not refused as busy.
-                fetched = result.fetchmany(GL_JOURNAL_MAX_LINES + 1)
+                fetched = result.fetchmany(GL_JOURNAL_MAX_RAW_LINES + 1)
                 result.close()
                 return [dict(row._mapping) for row in fetched]
             rows = [dict(row._mapping) for row in result.fetchall()]

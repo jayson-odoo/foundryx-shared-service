@@ -130,7 +130,7 @@ def test_ac_63_23_there_is_a_single_module_migration_head():
         if d:
             downs.add(d.group(1))
     heads = revisions - downs
-    assert heads == {"0057_autocount_so_modified_by"}, heads  # SS-SO-MODIFIED-BY ships 0057 on top of branch code 0056
+    assert heads == {"0058_autocount_gl_prefixes"}, heads  # SS-GL-JOURNALS-FEED B ships 0058 on top of 0057
 
 
 # ------------------------------------------------------------------ rig

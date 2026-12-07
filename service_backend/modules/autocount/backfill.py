@@ -31,6 +31,8 @@ from typing import Any, Callable, Dict, List, Optional, Sequence, Tuple
 import sqlalchemy as sa
 
 from .canonical.documents import (
+    ENTITY_GL_JOURNAL_LINES,
+    GL_JOURNAL_DEFAULT_ACCOUNT_PREFIXES,
     ENTITY_PURCHASE_ORDER,
     ENTITY_SALES_ORDER,
     ENTITY_SHIPPING_ORDER,
@@ -43,6 +45,7 @@ from .mapping import DOCUMENT_LINE_FIXED_FIELDS, SCOPE_HEADER, SCOPE_LINE
 from .models import (
     SOURCE_IMPL_AUTOCOUNT_HTTP,
     SOURCE_IMPL_AUTOCOUNT_READ,
+    STAGED,
     AcEntityConfig,
     AcFieldMapping,
 )
@@ -4526,3 +4529,195 @@ def backfill_product_reorder(
         if task_changed:
             changed_tasks += 1
     return changed_tasks
+
+
+# ── SS-GL-JOURNALS-FEED B - the sales / return accounts are a mapping row ───
+#
+# The stored GL queries as part A (module 0.29.0) wrote them, FROZEN (never
+# read off the live preset). The pass rewrites all three to the account-free
+# texts (pinned equal to today's preset by a test) and adds the
+# `account_prefixes` header row; the prefixes are filtered in Python.
+_PRE_GL_PREFIX_HEADER_QUERY = (
+    "SELECT m.Period AS Period, m.DocDate AS DocDate, COALESCE(j.JeCount, 0) AS JeCount, COALESCE(j.JeAmount, 0) AS JeAmount, j.JeModified AS JeModified, COALESCE(j.JeModified, CAST('2000-01-01' AS datetime)) AS LastModified FROM (SELECT CONVERT(char(7), g.TransDate, 120) AS Period, CAST(CONCAT(CONVERT(char(7), g.TransDate, 120), '-01') AS date) AS DocDate FROM {database}.dbo.GLDTL AS g WHERE (g.AccNo LIKE '500%' OR g.AccNo LIKE '510%') GROUP BY CONVERT(char(7), g.TransDate, 120)) AS m OUTER APPLY (SELECT COUNT(*) AS JeCount, SUM(COALESCE(g.HomeCR, 0) - COALESCE(g.HomeDR, 0)) AS JeAmount, MAX(h.LastModified) AS JeModified FROM {database}.dbo.GLDTL AS g LEFT JOIN {database}.dbo.JE AS h ON h.DocKey = g.SourceKey WHERE g.SourceType = 'JE' AND (g.AccNo LIKE '500%' OR g.AccNo LIKE '510%') AND g.TransDate >= m.DocDate AND g.TransDate < DATEADD(month, 1, m.DocDate)) AS j"
+)
+_PRE_GL_PREFIX_LINE_QUERY = (
+    "SELECT CONCAT(g.SourceKey, ':', g.GLDtlKey) AS LineRef, h.DocNo AS JournalNo, g.TransDate AS TransDate, g.AccNo AS AccNo, COALESCE(NULLIF(LTRIM(RTRIM(g.Description)), ''), h.Description) AS Description, COALESCE(g.HomeCR, 0) - COALESCE(g.HomeDR, 0) AS Amount FROM {database}.dbo.GLDTL AS g LEFT JOIN {database}.dbo.JE AS h ON h.DocKey = g.SourceKey WHERE g.SourceType = 'JE' AND (g.AccNo LIKE '500%' OR g.AccNo LIKE '510%') AND g.TransDate >= CAST(CONCAT(:doc_key, '-01') AS date) AND g.TransDate < DATEADD(month, 1, CAST(CONCAT(:doc_key, '-01') AS date)) ORDER BY g.TransDate, g.SourceKey, g.GLDtlKey"
+)
+_PRE_GL_PREFIX_FINGERPRINT_QUERY = (
+    "SELECT m.Period AS DocKey, COALESCE(j.JeCount, 0) AS FpJeCount, COALESCE(j.JeAmount, 0) AS FpJeAmount, j.JeModified AS FpJeModified FROM (SELECT CONVERT(char(7), g.TransDate, 120) AS Period, CAST(CONCAT(CONVERT(char(7), g.TransDate, 120), '-01') AS date) AS DocDate FROM {database}.dbo.GLDTL AS g WHERE (g.AccNo LIKE '500%' OR g.AccNo LIKE '510%') GROUP BY CONVERT(char(7), g.TransDate, 120)) AS m OUTER APPLY (SELECT COUNT(*) AS JeCount, SUM(COALESCE(g.HomeCR, 0) - COALESCE(g.HomeDR, 0)) AS JeAmount, MAX(h.LastModified) AS JeModified FROM {database}.dbo.GLDTL AS g LEFT JOIN {database}.dbo.JE AS h ON h.DocKey = g.SourceKey WHERE g.SourceType = 'JE' AND (g.AccNo LIKE '500%' OR g.AccNo LIKE '510%') AND g.TransDate >= m.DocDate AND g.TransDate < DATEADD(month, 1, m.DocDate)) AS j WHERE m.DocDate >= :from_date"
+)
+_GL_PREFIX_DEFAULT = '"500,510"'
+
+
+def backfill_gl_journal_account_prefixes(
+    bind: Any, *, schema: Optional[str] = AUTOCOUNT_SCHEMA, tenant_id: Optional[str] = None,
+) -> int:
+    """SS-GL-JOURNALS-FEED B - every ``gl_journal_lines`` task gets the enabled
+    ``account_prefixes`` header row (default ``"500,510"``, so the net figure
+    does not move) unless any such row exists. The three stored queries are
+    rewritten onto the account-free preset ONLY when all are byte-identical to
+    the company's substitution of the frozen part-A texts; a customised set is
+    left untouched (its own SQL still filters 500 / 510) with one WARNING
+    naming the task. Every not-yet-pushed staged ``gl_journal_lines`` row also
+    gets ``account_prefixes`` in its ``canonical_json`` (so it rehydrates).
+    ``tenant_id`` scopes the pass; ``None`` (the deploy migration) covers
+    every tenant. Returns the number of changes. Does not commit.
+    """
+    from .presets import DOCUMENT_PRESETS
+
+    preset = DOCUMENT_PRESETS[ENTITY_GL_JOURNAL_LINES]
+    keys = (
+        ("query", _PRE_GL_PREFIX_HEADER_QUERY, preset.header_query),
+        ("lineQuery", _PRE_GL_PREFIX_LINE_QUERY, preset.line_query),
+        ("fingerprintQuery", _PRE_GL_PREFIX_FINGERPRINT_QUERY, preset.fingerprint_query),
+    )
+    needed = {
+        "ac_entity_config": _CONSIGNMENT_BACKFILL_ENTITY_CONFIG_COLUMNS,
+        "ac_company": _CONSIGNMENT_BACKFILL_COMPANY_COLUMNS,
+        "ac_field_mapping": _CONSIGNMENT_BACKFILL_FIELD_MAPPING_COLUMNS,
+    }
+    for table, columns in needed.items():
+        have = existing_columns(bind, table, schema=schema)
+        if have is None or not columns <= have:
+            return 0
+
+    entity_config = sa.table(
+        "ac_entity_config",
+        sa.column("id", sa.String),
+        sa.column("tenant_id", sa.String),
+        sa.column("company_id", sa.String),
+        sa.column("entity_type", sa.String),
+        sa.column("source_config", sa.JSON(none_as_null=True)),
+        schema=schema,
+    )
+    company_table = sa.table(
+        "ac_company",
+        sa.column("id", sa.String),
+        sa.column("tenant_id", sa.String),
+        sa.column("database_name", sa.String),
+        schema=schema,
+    )
+    field_mapping = sa.table(
+        "ac_field_mapping",
+        sa.column("id", sa.String),
+        sa.column("tenant_id", sa.String),
+        sa.column("company_id", sa.String),
+        sa.column("entity_type", sa.String),
+        sa.column("scope", sa.String),
+        sa.column("source_path", sa.String),
+        sa.column("canonical_field", sa.String),
+        sa.column("transform", sa.String),
+        sa.column("formula", sa.Text),
+        sa.column("is_required", sa.Boolean),
+        sa.column("is_enabled", sa.Boolean),
+        sa.column("is_source_owned", sa.Boolean),
+        sa.column("sort_order", sa.Integer),
+        schema=schema,
+    )
+
+    connectable = bind.connection() if hasattr(bind, "get_bind") else bind
+    select_configs = sa.select(
+        entity_config.c.id, entity_config.c.tenant_id, entity_config.c.company_id,
+        entity_config.c.source_config,
+    ).where(entity_config.c.entity_type == ENTITY_GL_JOURNAL_LINES)
+    if tenant_id is not None:
+        select_configs = select_configs.where(entity_config.c.tenant_id == tenant_id)
+
+    touched = 0
+    for config_id, config_tenant_id, company_id, source_config in connectable.execute(select_configs).fetchall():
+        company_row = connectable.execute(
+            sa.select(company_table.c.database_name).where(
+                company_table.c.id == company_id,
+                company_table.c.tenant_id == config_tenant_id,
+            )
+        ).first()
+        if company_row is None or not company_row[0]:
+            continue
+        database_name = company_row[0]
+        fresh = dict(source_config or {})
+        stored = [fresh.get(key) for key, _old, _new in keys]
+        olds = [old.replace("{database}", database_name) for _key, old, _new in keys]
+        news = [new.replace("{database}", database_name) for _key, _old, new in keys]
+        rewrite = stored == olds
+        if not rewrite and stored != news and any(stored):
+            logger.warning(
+                "GL journal task %s (%s) has queries the account-prefixes backfill does "
+                "not recognise as the AutoCount preset - queries left untouched, the "
+                "account_prefixes row (500,510) was added; remove the AccNo LIKE filter "
+                "from its queries to let the row decide.",
+                config_id, ENTITY_GL_JOURNAL_LINES,
+            )
+        if rewrite:
+            for (key, _old, _new), new in zip(keys, news):
+                fresh[key] = new
+        has_row = connectable.execute(
+            sa.select(field_mapping.c.id).where(
+                field_mapping.c.tenant_id == config_tenant_id,
+                field_mapping.c.company_id == company_id,
+                field_mapping.c.entity_type == ENTITY_GL_JOURNAL_LINES,
+                field_mapping.c.scope == SCOPE_HEADER,
+                field_mapping.c.canonical_field == "account_prefixes",
+            )
+        ).first() is not None
+        if not has_row:
+            sort_order = connectable.execute(
+                sa.select(sa.func.count()).select_from(field_mapping).where(
+                    field_mapping.c.tenant_id == config_tenant_id,
+                    field_mapping.c.company_id == company_id,
+                    field_mapping.c.entity_type == ENTITY_GL_JOURNAL_LINES,
+                    field_mapping.c.scope == SCOPE_HEADER,
+                )
+            ).scalar() or 0
+            connectable.execute(
+                sa.insert(field_mapping).values(
+                    id=str(uuid.uuid4()),
+                    tenant_id=config_tenant_id,
+                    company_id=company_id,
+                    entity_type=ENTITY_GL_JOURNAL_LINES,
+                    scope=SCOPE_HEADER,
+                    source_path="Period",
+                    canonical_field="account_prefixes",
+                    transform="string",
+                    formula=_GL_PREFIX_DEFAULT,
+                    is_required=True,
+                    is_enabled=True,
+                    is_source_owned=False,
+                    sort_order=sort_order,
+                )
+            )
+            touched += 1
+        if rewrite:
+            connectable.execute(
+                sa.update(entity_config).where(entity_config.c.id == config_id).values(source_config=fresh)
+            )
+            touched += 1
+
+    # Staged rows not yet pushed predate the field: without it they cannot rehydrate.
+    staged = sa.table(
+        "ac_staged_record",
+        sa.column("id", sa.String),
+        sa.column("tenant_id", sa.String),
+        sa.column("entity_type", sa.String),
+        sa.column("status", sa.String),
+        sa.column("canonical_json", sa.JSON(none_as_null=True)),
+        schema=schema,
+    )
+    have = existing_columns(bind, "ac_staged_record", schema=schema)
+    if have is not None and {"id", "tenant_id", "entity_type", "status", "canonical_json"} <= have:
+        select_staged = sa.select(staged.c.id, staged.c.canonical_json).where(
+            staged.c.entity_type == ENTITY_GL_JOURNAL_LINES,
+            staged.c.status == STAGED,
+            staged.c.canonical_json.is_not(None),
+        )
+        if tenant_id is not None:
+            select_staged = select_staged.where(staged.c.tenant_id == tenant_id)
+        for row_id, canonical in connectable.execute(select_staged).fetchall():
+            if not isinstance(canonical, dict) or "account_prefixes" in canonical:
+                continue
+            connectable.execute(
+                sa.update(staged).where(staged.c.id == row_id).values(
+                    canonical_json={**canonical, "account_prefixes": GL_JOURNAL_DEFAULT_ACCOUNT_PREFIXES}
+                )
+            )
+            touched += 1
+    return touched

@@ -528,15 +528,20 @@ matching CRM change is a review finding.
     history backfill through the regular paged run.
 - **GL journal lines (`gl_journal_lines`, contract 2.19, lane SS-GL-JOURNALS).** Contract summary: plan 32
   section 14b; CRM copy of record `CONTRACT-gl-journal-lines-feed.md`. Fetch only: raw `GLDTL` `JE` lines on
-  the 500 / 510 accounts, one record per month; the CRM decides what counts.
+  the accounts named by the `account_prefixes` row (default 500 / 510), one record per month; the CRM decides what counts.
   - The key is the string `Period` (`YYYY-MM`); `flat_source_ref` mints `{db}:JE:{YYYY-MM}` and refuses
     anything that is not a month. The line query reads the month back from `:doc_key` as a seekable
-    `TransDate` window. The months come from every `GLDTL` posting on those accounts (any source type), so an
+    `TransDate` window. The months come from every `GLDTL` posting (no source type or account filter), so an
     emptied month still re-sends `lines: []`.
   - 5000-line cap per month (`GL_JOURNAL_MAX_LINES`, lane SS-GL-JOURNALS-FEED, plan 80): over it the month is a
     named mapping error on its own; `_read_lines` reads a GL month bounded (`fetchmany(5001)` then `close()`) and
     returns before the run-failing per-document line cap. Resend runbook (four months, both books): plan 80
     section 2.
+  - Account prefixes (lane SS-GL-JOURNALS-FEED B, plan 81, module 0.30.0 / Alembic 0058): the header row
+    `account_prefixes` (formula `"500,510"`, required, not on the wire) is comma-split and stripped, and the
+    record keeps only lines whose `account_no` starts with one; blank or missing is a named error, never
+    "send everything". The 5000 cap counts KEPT lines; a month over `GL_JOURNAL_MAX_RAW_LINES` (50000) raw
+    lines is refused by name (`_read_lines` bounds at 50001). Prefixes are never put into SQL.
   - Line refs are NOT prefixed by the record ref: `EntityProfile.line_ref_marker` (`JE`) makes the mapped
     `{SourceKey}:{GLDtlKey}` into `{db}:JE:{SourceKey}:{GLDtlKey}` (contract 2.19).
   - In `AR_SNAPSHOT_ENTITY_TYPES` (hourly, no seconds cadence, not on the docs queue), `NO_DELETION_ENTITY_TYPES`
