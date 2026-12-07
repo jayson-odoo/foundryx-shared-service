@@ -1326,18 +1326,15 @@ AR_KNOCKOFFS_PRESET = DocumentPreset(
 
 # ── SS-GL-JOURNALS - GL journal lines feed (CRM contract 2.19) ──────────────
 #
-# FETCH ONLY (owner 6 Dec): every `GLDTL` row with `SourceType` `JE` on the
-# sales and return accounts (prefixes 500, 510 - edit the three queries below
-# on the task to change them; the CRM re-checks its own prefixes), one record
-# per month, pushed raw. No totals, no include / exclude rules here.
+# FETCH ONLY (owner 6 Dec): every `GLDTL` row with `SourceType` `JE`, one
+# record per month, pushed raw; the record keeps the lines on the sales and
+# return accounts named by the `account_prefixes` mapping row (default
+# 500,510; the CRM re-checks its own prefixes). No totals, no include / exclude rules here.
 # * Key `Period` (`YYYY-MM`) -> `{db}:JE:{YYYY-MM}`; the line query reads the
 #   month back from `:doc_key` as a seekable `TransDate` window.
-# * A record exists for EVERY month with any posting on those accounts (sales
-#   happen every month), so a month whose journals were all deleted is re-sent
-#   with `lines: []` (the contract has no deletions door). Accepted risk
-#   (review): a month whose ONLY 500 / 510 postings were journals that are
-#   all deleted drops out and is not re-sent empty; invoices post to these
-#   accounts every month (10k+ rows a month on the live book).
+# * A record exists for EVERY month with any `GLDTL` posting (no source type
+#   or account filter), so a month whose journals were all deleted is re-sent
+#   with `lines: []` (the contract has no deletions door).
 # * Watermark = the month's latest `JE.LastModified` (a new / edited journal
 #   re-sends its month); the fingerprint sweep (count, sum, latest change)
 #   catches a deleted journal, which moves no `LastModified`.
@@ -1348,7 +1345,7 @@ _GL_MONTH = "CONVERT(char(7), g.TransDate, 120)"
 
 _GL_MONTHS = (
     f"SELECT {_GL_MONTH} AS Period, CAST(CONCAT({_GL_MONTH}, '-01') AS date) AS DocDate "
-    f"FROM {{database}}.dbo.GLDTL AS g WHERE g.SourceType = 'JE' GROUP BY {_GL_MONTH}"
+    f"FROM {{database}}.dbo.GLDTL AS g GROUP BY {_GL_MONTH}"
 )
 
 _GL_AGGREGATES = (

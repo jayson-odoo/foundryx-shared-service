@@ -35,3 +35,11 @@ Owner rulings that bind this change:
 - The three queries carry no account text; still read-only and guard-clean.
 - Backfill: a stock stored task is rewritten + gets the row; a customised one is left alone with one warning;
   idempotent on a second run.
+
+## Review notes (accepted)
+
+- N1: line mapping runs before the prefix filter, so a malformed non-sales JE line (for example a JE `GLDTL` row with no JE header) fails that month by name.
+- N2: the fingerprint amount now sums every JE line (about 0); the count and the latest change still catch edits.
+- N3: staged `raw_json` holds every JE line of the month (watch the table size).
+- N4: deploy window: new code before 0058 gives named FAILED rows that retry; old code after 0058 sends every JE account and the CRM re-checks its own prefixes.
+- N7: every month re-sends once after the deploy, idempotent at the CRM.

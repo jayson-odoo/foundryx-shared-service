@@ -531,7 +531,7 @@ matching CRM change is a review finding.
   the accounts named by the `account_prefixes` row (default 500 / 510), one record per month; the CRM decides what counts.
   - The key is the string `Period` (`YYYY-MM`); `flat_source_ref` mints `{db}:JE:{YYYY-MM}` and refuses
     anything that is not a month. The line query reads the month back from `:doc_key` as a seekable
-    `TransDate` window. The months come from every `JE` `GLDTL` posting (no account filter), so an
+    `TransDate` window. The months come from every `GLDTL` posting (no source type or account filter), so an
     emptied month still re-sends `lines: []`.
   - 5000-line cap per month (`GL_JOURNAL_MAX_LINES`, lane SS-GL-JOURNALS-FEED, plan 80): over it the month is a
     named mapping error on its own; `_read_lines` reads a GL month bounded (`fetchmany(5001)` then `close()`) and

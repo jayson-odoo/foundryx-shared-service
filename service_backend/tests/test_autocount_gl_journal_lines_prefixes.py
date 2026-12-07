@@ -374,11 +374,13 @@ def test_a_customised_query_is_left_alone_with_one_warning(db, caplog):
     custom = _stock(_PART_A_LINE_QUERY, company).replace("'JE'", "'JE' AND g.Foo = 1")
     config_id = _config(db, company, line_query=custom)
     with caplog.at_level(logging.WARNING, logger="foundryx.autocount"):
-        assert _run(db) == 0
+        assert _run(db) == 1
     after = db.get(AcEntityConfig, config_id).source_config
     assert after["lineQuery"] == custom
     assert after["query"] == _stock(_PART_A_HEADER_QUERY, company)
-    assert _rows(db, company.id) == []
+    # F1: queries untouched, but the row is added (its own SQL still filters 500/510).
+    [row] = _rows(db, company.id)
+    assert (row.formula, row.transform, row.is_enabled) == ('"500,510"', "string", True)
     warnings = [r for r in caplog.records if config_id in r.getMessage() and r.levelno == logging.WARNING]
     assert len(warnings) == 1
 
@@ -444,3 +446,51 @@ def test_module_migration_0058_runs_the_pass():
     assert re.search(r'^down_revision[^=]*= "0057_autocount_so_modified_by"', text, re.M)
     assert "backfill_gl_journal_account_prefixes" in text
     assert len(list(versions.glob("0058_*.py"))) == 1
+
+
+def test_a_task_already_on_the_new_texts_without_a_row_gets_the_row(db):
+    company = _company(db, "FAKE_DB_GLP_N5")
+    new = _new(company)
+    config_id = _config(db, company, query=new["query"], line_query=new["lineQuery"],
+                        fingerprint=new["fingerprintQuery"])
+    assert _run(db) >= 1
+    assert len(_rows(db, company.id)) == 1
+    assert db.get(AcEntityConfig, config_id).source_config["lineQuery"] == new["lineQuery"]
+    assert _run(db) == 0
+
+
+def test_the_months_list_has_no_source_type_or_account_filter():
+    assert "SourceType" not in PRESET.header_query.split("OUTER APPLY")[0]
+    months = PRESET.fingerprint_query.split("OUTER APPLY")[0]
+    assert "SourceType" not in months and "WHERE" not in months and "GROUP BY" in months
+
+
+def _staged(db, company, canonical, status="STAGED") -> str:
+    from modules.autocount.models import AcStagedRecord
+
+    row = AcStagedRecord(
+        tenant_id=company.tenant_id, company_id=company.id, entity_type=GL, job_id="job-1",
+        source_ref=f"{company.database_name}:JE:2026-11-{uuid.uuid4().hex[:4]}",
+        canonical_json=canonical, status=status,
+    )
+    db.add(row)
+    db.commit()
+    return row.id
+
+
+def test_staged_gl_rows_without_the_key_are_fixed_and_pushed_rows_are_not(db):
+    from modules.autocount.models import AcStagedRecord
+
+    company = _company(db, "FAKE_DB_GLP_STG")
+    _config(db, company)
+    base = {"entity_type": GL, "source_ref": "x:JE:2026-11", "period": "2026-11", "lines": []}
+    staged_id = _staged(db, company, dict(base))
+    has_key = _staged(db, company, {**base, "account_prefixes": "500"})
+    pushed_id = _staged(db, company, dict(base), status="PUSHED")
+    assert _run(db) >= 1
+    got = {r.id: r for r in db.query(AcStagedRecord).all()}
+    assert got[staged_id].canonical_json["account_prefixes"] == "500,510"
+    assert got[has_key].canonical_json["account_prefixes"] == "500"
+    assert "account_prefixes" not in got[pushed_id].canonical_json
+    CanonicalGlJournalLines(**got[staged_id].canonical_json)
+    assert _run(db) == 0
