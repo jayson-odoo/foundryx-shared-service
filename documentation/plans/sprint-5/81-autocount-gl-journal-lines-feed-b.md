@@ -47,3 +47,7 @@ Owner rulings that bind this change:
 ## Prod fix 7 Dec
 
 The line query bound `CAST(CONCAT(:doc_key, '-01') AS date)`; Test line query and the Source-tab Save bind a NULL key, which SQL Server refuses with error 241. Both month bounds are now `TRY_CONVERT(date, CONCAT(:doc_key, '-01'), 23)` (NULL bounds, no rows). Module 0.31.0, Alembic 0059 rewrites stock stored line queries; a customised one is left with one WARNING.
+
+## Prod fix 2, 7 Dec
+
+`TRY_CONVERT` raised SQL Server error 195 (not a recognized built-in function name) on an AutoCount database below compatibility level 110, so Test line query and the GL runs failed. Both month bounds are now `CASE WHEN :doc_key IS NULL THEN NULL ELSE CAST(CONCAT(:doc_key, '-01') AS date) END`: a NULL key never reaches the CAST, and a `YYYY-MM` key gives the original bounds. Module 0.32.0, Alembic 0060 rewrites only stored line queries still equal to the 0059 text; a hand-edited one is left with one WARNING. A guard test keeps `TRY_` functions, `FORMAT` and `IIF` out of the GL line query.

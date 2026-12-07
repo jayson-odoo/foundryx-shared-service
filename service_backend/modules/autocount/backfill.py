@@ -4737,13 +4737,46 @@ _PRE_NULL_KEY_GL_LINE_QUERY = (
 def backfill_gl_journal_null_safe_line_query(
     bind: Any, *, schema: Optional[str] = AUTOCOUNT_SCHEMA, tenant_id: Optional[str] = None,
 ) -> int:
-    """Rewrite a ``gl_journal_lines`` task's ``lineQuery`` onto the NULL-safe
-    preset text ONLY when byte-identical to the company's substitution of the
-    frozen 0058-era text. Already-new or blank is skipped silently; anything
-    else is customised: untouched, one WARNING naming the task. ``tenant_id``
-    scopes the pass; ``None`` (the deploy migration) covers every tenant.
-    Returns the number of changes. Does not commit.
+    """Rewrite a ``gl_journal_lines`` task's ``lineQuery`` onto the current
+    NULL-safe preset text ONLY when byte-identical to the company's
+    substitution of the frozen 0058-era text. Already-new or blank is skipped
+    silently; anything else is customised: untouched, one WARNING naming the
+    task. ``tenant_id`` scopes the pass; ``None`` (the deploy migration) covers
+    every tenant. Returns the number of changes. Does not commit.
     """
+    return _rewrite_stock_gl_line_query(
+        bind, schema=schema, tenant_id=tenant_id, frozen_old=_PRE_NULL_KEY_GL_LINE_QUERY,
+    )
+
+
+# ── SS-GL-JOURNALS-FEED prod fix 2 - no TRY_ functions in the GL line query ──
+#
+# `TRY_CONVERT` raised SQL Server error 195 on an AutoCount database below
+# compatibility level 110. The month bounds are now
+# `CASE WHEN :doc_key IS NULL THEN NULL ELSE CAST(CONCAT(:doc_key, '-01') AS date) END`.
+# The 0059-era stored line text, FROZEN (never read off the live preset):
+_TRY_CONVERT_GL_LINE_QUERY = (
+    "SELECT CONCAT(g.SourceKey, ':', g.GLDtlKey) AS LineRef, h.DocNo AS JournalNo, g.TransDate AS TransDate, g.AccNo AS AccNo, COALESCE(NULLIF(LTRIM(RTRIM(g.Description)), ''), h.Description) AS Description, COALESCE(g.HomeCR, 0) - COALESCE(g.HomeDR, 0) AS Amount FROM {database}.dbo.GLDTL AS g LEFT JOIN {database}.dbo.JE AS h ON h.DocKey = g.SourceKey WHERE g.SourceType = 'JE' AND g.TransDate >= TRY_CONVERT(date, CONCAT(:doc_key, '-01'), 23) AND g.TransDate < DATEADD(month, 1, TRY_CONVERT(date, CONCAT(:doc_key, '-01'), 23)) ORDER BY g.TransDate, g.SourceKey, g.GLDtlKey"
+)
+
+
+def backfill_gl_journal_case_key_line_query(
+    bind: Any, *, schema: Optional[str] = AUTOCOUNT_SCHEMA, tenant_id: Optional[str] = None,
+) -> int:
+    """Rewrite a ``gl_journal_lines`` task's ``lineQuery`` onto the CASE-guarded
+    preset text ONLY when byte-identical to the company's substitution of the
+    frozen 0059 TRY_CONVERT text. A hand-edited query is untouched with one
+    WARNING; already-new or blank is skipped silently. ``tenant_id`` scopes the
+    pass. Returns the number of changes. Does not commit.
+    """
+    return _rewrite_stock_gl_line_query(
+        bind, schema=schema, tenant_id=tenant_id, frozen_old=_TRY_CONVERT_GL_LINE_QUERY,
+    )
+
+
+def _rewrite_stock_gl_line_query(
+    bind: Any, *, schema: Optional[str], tenant_id: Optional[str], frozen_old: str,
+) -> int:
     from .presets import DOCUMENT_PRESETS
 
     new_text = DOCUMENT_PRESETS[ENTITY_GL_JOURNAL_LINES].line_query
@@ -4791,15 +4824,15 @@ def backfill_gl_journal_null_safe_line_query(
         database_name = company_row[0]
         fresh = dict(source_config or {})
         stored = fresh.get("lineQuery")
-        old = _PRE_NULL_KEY_GL_LINE_QUERY.replace("{database}", database_name)
+        old = frozen_old.replace("{database}", database_name)
         new = new_text.replace("{database}", database_name)
         if stored != old:
             if stored and stored != new:
                 logger.warning(
-                    "GL journal task %s (%s) has a lineQuery the null-key backfill does not "
+                    "GL journal task %s (%s) has a lineQuery the GL line-query backfill does not "
                     "recognise as the AutoCount preset - left untouched. Use "
-                    "TRY_CONVERT(date, CONCAT(:doc_key, '-01'), 23) for both month bounds so "
-                    "Test line query and Save do not fail on a NULL key.",
+                    "CASE WHEN :doc_key IS NULL THEN NULL ELSE CAST(CONCAT(:doc_key, '-01') AS date) END "
+                    "for both month bounds so Test line query and Save do not fail on a NULL key.",
                     config_id, ENTITY_GL_JOURNAL_LINES,
                 )
             continue
