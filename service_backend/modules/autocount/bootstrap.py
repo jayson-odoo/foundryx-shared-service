@@ -235,6 +235,7 @@ def update_tenant(db: Session, tenant_id: str, from_version: str) -> None:
         backfill_so_modified_by,
         backfill_gl_journal_account_prefixes,
         backfill_gl_journal_null_safe_line_query,
+        backfill_gl_journal_case_key_line_query,
         backfill_billing_package_lines,
         backfill_billing_preset_fix,
         backfill_consignment_transferred_qty,
@@ -438,6 +439,12 @@ def update_tenant(db: Session, tenant_id: str, from_version: str) -> None:
     # runs it on deploy.
     if parse_version(from_version) < (0, 31, 0):
         backfill_gl_journal_null_safe_line_query(db, schema=schema, tenant_id=tenant_id)
+    # 0.31.0 -> 0.32.0 (SS-GL-JOURNALS-FEED prod fix 2): TRY_CONVERT raised SQL
+    # Server error 195 below compatibility level 110; the stored GL line query
+    # still on the 0059 text gets the `CASE WHEN :doc_key IS NULL` bounds. A
+    # hand-edited query is left alone with one WARNING. Module Alembic 0060.
+    if parse_version(from_version) < (0, 32, 0):
+        backfill_gl_journal_case_key_line_query(db, schema=schema, tenant_id=tenant_id)
 
     service = CompanyService(db)
     page = 0

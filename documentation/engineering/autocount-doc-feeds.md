@@ -542,8 +542,10 @@ matching CRM change is a review finding.
     record keeps only lines whose `account_no` starts with one; blank or missing is a named error, never
     "send everything". The 5000 cap counts KEPT lines; a month over `GL_JOURNAL_MAX_RAW_LINES` (50000) raw
     lines is refused by name (`_read_lines` bounds at 50001). Prefixes are never put into SQL.
-  - The line query's month bounds are `TRY_CONVERT(date, CONCAT(:doc_key, '-01'), 23)`, so a NULL `:doc_key`
-    (Test line query, Source-tab Save) returns no rows instead of SQL Server error 241 (module 0.31.0 / Alembic 0059).
+  - The line query's month bounds are `CASE WHEN :doc_key IS NULL THEN NULL ELSE CAST(CONCAT(:doc_key, '-01') AS date) END`,
+    so a NULL `:doc_key` (Test line query, Source-tab Save) returns no rows instead of SQL Server error 241. Never use
+    `TRY_CONVERT`, `TRY_CAST`, `TRY_PARSE`, `FORMAT` or `IIF` in an AutoCount query: they raise error 195 on a database below
+    compatibility level 110 (module 0.32.0 / Alembic 0060; 0059 shipped `TRY_CONVERT` and broke prod).
   - Line refs are NOT prefixed by the record ref: `EntityProfile.line_ref_marker` (`JE`) makes the mapped
     `{SourceKey}:{GLDtlKey}` into `{db}:JE:{SourceKey}:{GLDtlKey}` (contract 2.19).
   - In `AR_SNAPSHOT_ENTITY_TYPES` (hourly, no seconds cadence, not on the docs queue), `NO_DELETION_ENTITY_TYPES`

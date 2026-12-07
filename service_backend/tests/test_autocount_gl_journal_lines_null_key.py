@@ -1,8 +1,8 @@
 """SS-GL-JOURNALS-FEED urgent prod bug - the GL line query must survive a NULL :doc_key.
 
 "Test line query" and saving the Source tab bind `:doc_key` NULL. On SQL Server
-`CAST(CONCAT(NULL, '-01') AS date)` raises error 241; `TRY_CONVERT(date, ..., 23)`
-gives NULL bounds -> zero rows. RED tests, written before the fix. All values are fake.
+`CAST(CONCAT(NULL, '-01') AS date)` raises error 241. 0059 shipped TRY_CONVERT;
+0060 replaced it with a CASE guard (TRY_CONVERT raised error 195 on prod). RED tests, written before the fix. All values are fake.
 """
 from __future__ import annotations
 
@@ -26,7 +26,6 @@ PRESET = DOCUMENT_PRESETS[GL]
 # The 0058-era stored text, FROZEN (origin/main 32c6ba32 `_GL_LINE_QUERY`).
 _FROZEN_0058_LINE_QUERY = "SELECT CONCAT(g.SourceKey, ':', g.GLDtlKey) AS LineRef, h.DocNo AS JournalNo, g.TransDate AS TransDate, g.AccNo AS AccNo, COALESCE(NULLIF(LTRIM(RTRIM(g.Description)), ''), h.Description) AS Description, COALESCE(g.HomeCR, 0) - COALESCE(g.HomeDR, 0) AS Amount FROM {database}.dbo.GLDTL AS g LEFT JOIN {database}.dbo.JE AS h ON h.DocKey = g.SourceKey WHERE g.SourceType = 'JE' AND g.TransDate >= CAST(CONCAT(:doc_key, '-01') AS date) AND g.TransDate < DATEADD(month, 1, CAST(CONCAT(:doc_key, '-01') AS date)) ORDER BY g.TransDate, g.SourceKey, g.GLDtlKey"
 
-_SAFE = "TRY_CONVERT(date, CONCAT(:doc_key, '-01'), 23)"
 
 
 def _frozen(company) -> str:
@@ -60,12 +59,11 @@ def test_the_frozen_text_is_the_old_preset_shape():
     assert _FROZEN_0058_LINE_QUERY != PRESET.line_query
 
 
-def test_the_line_query_has_no_cast_concat():
-    assert "CAST(CONCAT(" not in PRESET.line_query
-
-
-def test_both_date_bounds_use_try_convert_style_23():
-    assert PRESET.line_query.count(_SAFE) == 2
+def test_the_line_query_bounds_are_null_safe():
+    # 0060 (prod fix 2) superseded TRY_CONVERT with a CASE guard; the shape is
+    # pinned in test_autocount_gl_journal_lines_case_key.py.
+    assert "CAST(CONCAT(:doc_key, '-01') AS date) AND" not in PRESET.line_query
+    assert PRESET.line_query.count("CASE WHEN :doc_key IS NULL THEN NULL") == 2
 
 
 def test_the_line_query_still_binds_doc_key_and_passes_the_guard():
@@ -73,25 +71,6 @@ def test_the_line_query_still_binds_doc_key_and_passes_the_guard():
 
     assert ":doc_key" in PRESET.line_query
     assert_select_only(PRESET.line_query.replace("{database}", "FAKE_DB"))
-
-
-# 2. shape (SQLite has no TRY_CONVERT)
-
-def test_no_cast_argument_contains_doc_key():
-    query = PRESET.line_query
-    for match in re.finditer(r"CAST\(", query):
-        depth, i = 1, match.end()
-        while depth and i < len(query):
-            depth += {"(": 1, ")": -1}.get(query[i], 0)
-            i += 1
-        assert ":doc_key" not in query[match.end():i], query[match.start():i]
-    assert ":doc_key" in query
-
-
-def test_the_month_window_is_otherwise_unchanged():
-    assert "g.TransDate >= " in PRESET.line_query
-    assert f"g.TransDate < DATEADD(month, 1, {_SAFE})" in PRESET.line_query
-    assert "ORDER BY g.TransDate, g.SourceKey, g.GLDtlKey" in PRESET.line_query
 
 
 # 3. backfill
@@ -146,9 +125,9 @@ def test_the_pass_scopes_to_one_tenant(db):  # noqa: F811
     company = _company(db, "FAKE_DB_GLN_SCOPE")
     config_id = _cfg(db, company)
     assert _run(db, tenant_id="some-other-tenant") == 0
-    assert "CAST(CONCAT(" in _stored(db, config_id)["lineQuery"]
+    assert _stored(db, config_id)["lineQuery"] == _frozen(company)
     assert _run(db, tenant_id=DEFAULT_TENANT_ID) >= 1
-    assert "CAST(CONCAT(" not in _stored(db, config_id)["lineQuery"]
+    assert _stored(db, config_id)["lineQuery"] != _frozen(company)
 
 
 def test_the_pass_does_not_commit(db):  # noqa: F811
@@ -190,4 +169,4 @@ def test_update_tenant_runs_the_pass_below_0_31_only(db, from_version, rewritten
     db.commit()
     db.expire_all()
     text = db.get(AcEntityConfig, config_id).source_config["lineQuery"]
-    assert ("CAST(CONCAT(" not in text) is rewritten
+    assert (text != _frozen(company)) is rewritten
