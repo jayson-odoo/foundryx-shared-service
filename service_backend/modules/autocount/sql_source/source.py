@@ -57,6 +57,7 @@ from ..canonical.documents import (
     SQL_DOC_LINES_KEY,
     is_document_entity,
 )
+from ..canonical.documents import ENTITY_GL_JOURNAL_LINES, GL_JOURNAL_MAX_LINES
 from ..client import CallRecord
 from ..formula import FormulaError, evaluate_row_filter
 from ..mapping import IdentityError, flat_source_ref
@@ -1877,7 +1878,16 @@ class SqlDbSource:
             result = conn.execute(
                 sa.text(self._line_query_exec), {"doc_key": doc_key_value}
             )
-            rows = [dict(row._mapping) for row in result.fetchall()]
+            if getattr(self, "entity_type", None) == ENTITY_GL_JOURNAL_LINES:
+                # A GL month is read bounded (cap + 1): the canonical refuses
+                # that one month by name, the rest of the run continues.
+                fetched = result.fetchmany(GL_JOURNAL_MAX_LINES + 1)
+                # Discard any unread rows so the next line query on this
+                # connection is not refused as busy.
+                result.close()
+            else:
+                fetched = result.fetchall()
+            rows = [dict(row._mapping) for row in fetched]
         except Exception as exc:  # noqa: BLE001 - every driver has its own class
             from .runtime import sanitize_error
 
@@ -1889,7 +1899,10 @@ class SqlDbSource:
         # ``WHERE`` clause that is too loose, or missing entirely) is caught
         # here rather than silently attaching thousands of unrelated rows to
         # one document. Same fail-safe contract: nothing is staged or pushed.
-        if len(rows) > MAX_DOCUMENT_LINES_PER_HEADER:
+        if (
+            getattr(self, "entity_type", None) != ENTITY_GL_JOURNAL_LINES
+            and len(rows) > MAX_DOCUMENT_LINES_PER_HEADER
+        ):
             raise SqlDocumentCapExceeded(
                 f"Document '{doc_key_value}' has {len(rows):,} line rows - over "
                 f"the safety cap ({MAX_DOCUMENT_LINES_PER_HEADER:,}). Nothing was "

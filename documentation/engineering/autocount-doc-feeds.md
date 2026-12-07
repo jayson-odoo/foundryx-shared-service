@@ -537,3 +537,6 @@ matching CRM change is a review finding.
     `{SourceKey}:{GLDtlKey}` into `{db}:JE:{SourceKey}:{GLDtlKey}` (contract 2.19).
   - In `AR_SNAPSHOT_ENTITY_TYPES` (hourly, no seconds cadence, not on the docs queue), `NO_DELETION_ENTITY_TYPES`
     and `PUSH_REFUSES_LOGGING_FALLBACK`. No prerequisites and no sweep order (a journal names no other record).
+  - 5000-line cap per month (`GL_JOURNAL_MAX_LINES`, plan 79): over it the month is a named mapping error on its
+    own; `_read_lines` reads a GL month bounded (`fetchmany(5001)` then `close()`) instead of the run-failing
+    `MAX_DOCUMENT_LINES_PER_HEADER`. Resend runbook (four months, both books): plan 79 section 2.

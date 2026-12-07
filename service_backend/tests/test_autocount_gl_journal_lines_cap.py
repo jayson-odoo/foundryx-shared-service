@@ -106,6 +106,12 @@ class _Result:
     def fetchmany(self, size: int):
         return self._rows[:size]
 
+    def close(self):
+        _Result.closed += 1
+
+
+_Result.closed = 0
+
 
 class _Conn:
     def __init__(self, n: int):
@@ -124,8 +130,12 @@ def _source(entity_type: str) -> SqlDbSource:
 
 
 def test_a_gl_month_over_the_cap_is_read_bounded_not_raised():
+    before = _Result.closed
     rows = _source(GL)._read_lines(_Conn(6000), "2026-11")
     assert len(rows) == GL_JOURNAL_MAX_LINES + 1
+    # The unread rows are discarded so the next line query on the same
+    # connection is not refused as busy.
+    assert _Result.closed == before + 1
 
 
 def test_another_document_entity_still_raises_the_generic_cap():
