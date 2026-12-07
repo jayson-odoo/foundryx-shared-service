@@ -130,6 +130,8 @@ AR_KNOCKOFF_KINDS: Tuple[str, ...] = ("payment", "credit_note")
 # `{db}:JE:{YYYY-MM}`; a line `{db}:JE:{SourceKey}:{GLDtlKey}`.
 ENTITY_GL_JOURNAL_LINES = "gl_journal_lines"
 GL_JOURNAL_REF_CODE = "JE"
+# Contract 2.19 section 2: more lines than this refuses that record only, never split.
+GL_JOURNAL_MAX_LINES = 5000
 
 # GL-ACCOUNTS-SS (CRM contract 2.20) - ONE record per book carrying the WHOLE
 # chart of accounts (`GLMast`), keyed `{db}:GL`; each account's internal line
@@ -1632,6 +1634,18 @@ class CanonicalGlJournalLines(CanonicalDocument):
                         f"line {line.source_ref} is dated {line.trans_date.isoformat()}, "
                         f"outside the period {self.period}"
                     )
+        return self
+
+    @model_validator(mode="after")
+    def _within_the_line_cap(self) -> "CanonicalGlJournalLines":
+        """Contract 2.19 section 2: over the cap refuses this month only."""
+        n = len(self.lines)
+        if n > GL_JOURNAL_MAX_LINES:
+            raise ValueError(
+                f"the month {self.period} has {n} journal lines, over the "
+                f"{GL_JOURNAL_MAX_LINES} per record the CRM accepts; this month is "
+                f"refused (a month is never split)"
+            )
         return self
 
     def sink_payload(self, *, contract_version: int = 1, **_: Any) -> Dict[str, Any]:

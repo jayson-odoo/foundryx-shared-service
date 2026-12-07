@@ -274,6 +274,9 @@ No read door and no deletions door. Pushed only when the CRM advertises `"versio
   month whose journals were all deleted is re-sent with `lines: []`. Accepted risk: a month whose only postings
   on those accounts were journals, all deleted, is not re-sent (invoices post there every month). A line dated
   outside its `period` is a named mapping error here, never pushed.
+- At most 5000 lines per record (lane SS-GL-JOURNALS-FEED, plan 80): a month with more is a named mapping error
+  on that month only, never split, never pushed; the other months still go. The GL line read is bounded (5001
+  rows), so the generic per-document line cap never fails the whole run for this feed.
 - Line `source_ref` = `{db}:JE:{GLDTL.SourceKey}:{GLDTL.GLDtlKey}`; `journal_no` = the `JE` header's `DocNo`
   (`JE.DocKey = GLDTL.SourceKey`); `description` = the line's `Description`, else the journal's, cut to 255;
   `account_no` trimmed; `amount` = `HomeCR - HomeDR` to the cent (credit plus).
