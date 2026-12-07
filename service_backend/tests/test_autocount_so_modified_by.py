@@ -139,7 +139,7 @@ def test_modified_by_survives_the_staged_json_round_trip():
 
 
 def test_the_gate_is_one_constant_on_both_sides():
-    assert tuple(MODIFIED_BY_CONTRACT_VERSION) == MODIFIED_BY_MIN_CONTRACT
+    assert MODIFIED_BY_CONTRACT_VERSION == ContractVersion(*MODIFIED_BY_MIN_CONTRACT)
     assert MODIFIED_BY_MIN_CONTRACT > (2, 20)
 
 
@@ -312,6 +312,13 @@ def test_older_so_passes_treat_the_new_text_as_current(db, caplog):
     config_id = _config(
         db, company, query=bf._MODIFIED_BY_SO_HEADER_QUERY.replace("{database}", company.database_name),
     )
+    # Both sides on today's stock text (the remark pass reads the line query too).
+    config = db.get(AcEntityConfig, config_id)
+    config.source_config = {
+        **config.source_config,
+        "lineQuery": DOCUMENT_PRESETS[ENTITY_SALES_ORDER].line_query.replace("{database}", company.database_name),
+    }
+    db.commit()
     before = db.query(AcFieldMapping).filter(AcFieldMapping.company_id == company.id).count()
     with caplog.at_level(logging.WARNING, logger="foundryx.autocount"):
         bf.backfill_sales_order_ref(db, schema=None)

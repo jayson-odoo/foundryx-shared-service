@@ -273,7 +273,8 @@ SORENTO_FIELDS: Dict[str, Tuple[SorentoFieldDef, ...]] = {
     # appended here too.
     ENTITY_SALES_ORDER: _accepted(
         CanonicalSalesOrder.SINK_FIELDS + _SO_FALLBACK_FIELDS
-        + CanonicalSalesOrder.DELIVERY_BRANCH_FIELDS,
+        + CanonicalSalesOrder.DELIVERY_BRANCH_FIELDS
+        + CanonicalSalesOrder.MODIFIED_BY_SOURCE_FIELDS,
         _REQUIRED_DOCUMENT_FIELDS[ENTITY_SALES_ORDER],
     ),
     ENTITY_PURCHASE_ORDER: _accepted(

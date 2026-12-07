@@ -1031,6 +1031,8 @@ def backfill_sales_order_ref(bind: Any, *, schema: Optional[str] = AUTOCOUNT_SCH
             _REMARK_SO_HEADER_QUERY.replace("{database}", database_name),
             # DELIVERY-BRANCH-S5-SS: and so is the frozen branch target.
             _BRANCH_HEADER_QUERIES[ENTITY_SALES_ORDER].replace("{database}", database_name),
+            # SS-SO-MODIFIED-BY: and the frozen modified-by target.
+            _MODIFIED_BY_SO_HEADER_QUERY.replace("{database}", database_name),
         }
 
         if stored_query in later_texts:
@@ -1207,6 +1209,8 @@ def backfill_sales_order_transferable(
             _REMARK_SO_HEADER_QUERY.replace("{database}", database_name),
             # DELIVERY-BRANCH-S5-SS: a later frozen SO header text.
             _BRANCH_HEADER_QUERIES[ENTITY_SALES_ORDER].replace("{database}", database_name),
+            # SS-SO-MODIFIED-BY: and the next one.
+            _MODIFIED_BY_SO_HEADER_QUERY.replace("{database}", database_name),
         ):
             # Already migrated (a previous pass, or a freshly-created task
             # already on the new preset, whose row `seed_company_defaults`
@@ -1455,11 +1459,15 @@ def backfill_so_remark_fields(
             new_text = new_tpl.replace("{database}", database_name)
             # DELIVERY-BRANCH-S5-SS: the frozen branch header text is a later
             # stock text, never "customised" (its rows are already seeded).
+            # SS-SO-MODIFIED-BY: so is the frozen modified-by header text.
             later = (
-                _BRANCH_HEADER_QUERIES[ENTITY_SALES_ORDER].replace("{database}", database_name)
-                if scope == SCOPE_HEADER else None
+                (
+                    _BRANCH_HEADER_QUERIES[ENTITY_SALES_ORDER].replace("{database}", database_name),
+                    _MODIFIED_BY_SO_HEADER_QUERY.replace("{database}", database_name),
+                )
+                if scope == SCOPE_HEADER else ()
             )
-            if stored == new_text or (later is not None and stored == later):
+            if stored == new_text or stored in later:
                 state[scope] = "current"
                 continue
             if stored != old_text:
@@ -3595,6 +3603,7 @@ def _backfill_billing_line_columns(
     before: Dict[str, str], after: Dict[str, str],
     fields: Tuple[Tuple[str, str, str], ...], customised_warning: str,
     scope: str = SCOPE_LINE,
+    later: Optional[Dict[str, Tuple[str, ...]]] = None,
 ) -> int:
     """The shared body of every "stock query selects one more column" pass
     (SS-PACKAGE-LINES, SS-ACCOUNT-NO on billing lines; DELIVERY-BRANCH-S5-SS
@@ -3687,7 +3696,13 @@ def _backfill_billing_line_columns(
         old = before[entity_type].replace("{database}", database_name)
         new = after[entity_type].replace("{database}", database_name)
         if stored != old:
-            if stored and stored != new:
+            # ``later``: a newer STOCK text of a later pass (already past this
+            # one) - current, never "customised".
+            later_texts = tuple(
+                text.replace("{database}", database_name)
+                for text in (later or {}).get(entity_type, ())
+            )
+            if stored and stored != new and stored not in later_texts:
                 logger.warning(customised_warning, config_id, entity_type)
             continue
         fresh[query_key] = new
@@ -3927,11 +3942,64 @@ def backfill_header_branch_code(
         bind, schema=schema, tenant_id=tenant_id,
         before=_PRE_BRANCH_HEADER_QUERIES, after=_BRANCH_HEADER_QUERIES,
         fields=_BRANCH_HEADER_FIELDS, scope=SCOPE_HEADER,
+        # SS-SO-MODIFIED-BY: the next SO header text is current, not customised.
+        later={ENTITY_SALES_ORDER: (_MODIFIED_BY_SO_HEADER_QUERY,)},
         customised_warning=(
             "Task %s (%s) has a header query the branch-code backfill does not "
             "recognise as the AutoCount preset - left untouched. Add "
             "h.BranchCode AS BranchCode to it and map BranchCode to branch_code on "
             "the Mapping tab so the CRM receives the document's branch."
+        ),
+    )
+
+
+# ── SS-SO-MODIFIED-BY - the SO header selects both AutoCount user ids ───────
+#
+# The stored SO header `query` as the preset wrote it BEFORE this lane, FROZEN
+# (the DELIVERY-BRANCH-S5-SS target), and the target: the same text also
+# selecting `LastModifiedUserID` + `CreatedUserID` right after `BranchCode`
+# (pinned equal to today's preset by `test_the_frozen_texts_are_todays_preset`).
+# Each gets its plain `string` header row; the record derives `modified_by`.
+_PRE_MODIFIED_BY_SO_HEADER_QUERY = _BRANCH_HEADER_QUERIES[ENTITY_SALES_ORDER]
+_MODIFIED_BY_SO_HEADER_QUERY = _PRE_MODIFIED_BY_SO_HEADER_QUERY.replace(
+    "h.BranchCode AS BranchCode, ",
+    "h.BranchCode AS BranchCode, "
+    "h.LastModifiedUserID AS LastModifiedUserID, h.CreatedUserID AS CreatedUserID, ",
+    1,
+)
+_MODIFIED_BY_SO_FIELDS: Tuple[Tuple[str, str, str], ...] = (
+    ("LastModifiedUserID", "last_modified_user_id", "string"),
+    ("CreatedUserID", "created_user_id", "string"),
+)
+
+
+def backfill_so_modified_by(
+    bind: Any, *, schema: Optional[str] = AUTOCOUNT_SCHEMA, tenant_id: Optional[str] = None,
+) -> int:
+    """SS-SO-MODIFIED-BY - move every existing ``sales_order`` task onto the
+    header query that also selects AutoCount ``LastModifiedUserID`` and
+    ``CreatedUserID`` (the users behind the derived ``modified_by``). Returns
+    the number of changes.
+
+    A stored header ``query`` is rewritten ONLY when byte-identical to the
+    company's substitution of the frozen pre-lane preset text; both columns
+    join ``result_columns`` (NULL stays NULL) and each gets an enabled header
+    row (unless any row on that target exists). A customised query is left
+    alone with one WARNING naming the task. ``tenant_id`` (``update_tenant``)
+    scopes the pass; ``None`` (the deploy migration) covers every tenant.
+    Does not commit.
+    """
+    return _backfill_billing_line_columns(
+        bind, schema=schema, tenant_id=tenant_id,
+        before={ENTITY_SALES_ORDER: _PRE_MODIFIED_BY_SO_HEADER_QUERY},
+        after={ENTITY_SALES_ORDER: _MODIFIED_BY_SO_HEADER_QUERY},
+        fields=_MODIFIED_BY_SO_FIELDS, scope=SCOPE_HEADER,
+        customised_warning=(
+            "Task %s (%s) has a header query the modified-by backfill does not "
+            "recognise as the AutoCount preset - left untouched. Add "
+            "h.LastModifiedUserID AS LastModifiedUserID, h.CreatedUserID AS CreatedUserID "
+            "to it and map them to last_modified_user_id / created_user_id on the "
+            "Mapping tab so the CRM learns who changed the order."
         ),
     )
 
