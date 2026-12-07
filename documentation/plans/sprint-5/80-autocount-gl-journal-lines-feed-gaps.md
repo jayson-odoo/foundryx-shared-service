@@ -1,4 +1,4 @@
-# 79 - GL journal lines feed: contract 2.19 gap close (lane SS-GL-JOURNALS-FEED)
+# 80 - GL journal lines feed: contract 2.19 gap close (lane SS-GL-JOURNALS-FEED)
 
 Status: Build. Builds on plan 76 (lane SS-GL-JOURNALS, #402, merged), which already ships the read-only preset over
 `GLDTL` (`SourceType = 'JE'`, accounts starting 500 / 510, `TransDate` in the month), the mapping row, the canonical
