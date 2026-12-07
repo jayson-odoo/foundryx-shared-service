@@ -130,7 +130,7 @@ def test_ac_63_23_there_is_a_single_module_migration_head():
         if d:
             downs.add(d.group(1))
     heads = revisions - downs
-    assert heads == {"0055_autocount_account_no"}, heads  # SS-ACCOUNT-NO ships 0055 on top of area region 0054
+    assert heads == {"0056_autocount_branch_code"}, heads  # DELIVERY-BRANCH-S5-SS ships 0056 on top of account no 0055
 
 
 # ------------------------------------------------------------------ rig

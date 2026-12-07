@@ -1617,6 +1617,27 @@ class MappingEngine:
             values["source_ref"] = f"{self.database_name}:{code}:{key}"
         return None
 
+    def _billing_do_refs(self, lines: Sequence[Any]) -> List[str]:
+        """DELIVERY-BRANCH-S5-SS (contract 2.20) - the distinct DO header refs
+        (``{book}:DO:{DocKey}``, the DO feed's own ``source_ref``) a billing
+        document's lines came from, in first-seen line order. Read off the
+        SAME exact ``DODTL`` key link ``_mint_plan32_line_refs`` mints the
+        line's ``from_line_ref`` from: a line with only a DO number (no line
+        key) names no DO here either. ``[]`` when none (or no book: such a
+        line already failed its document there)."""
+        refs: List[str] = []
+        if not self.link_book:
+            return refs
+        for line in lines:
+            kind = (t_string(getattr(line, "from_doc_type", None)) or "").upper()
+            doc_key = getattr(line, "link_do_doc_key", None)
+            if kind != BILLING_LINK_DO or doc_key is None:
+                continue
+            ref = f"{self.link_book}:{BILLING_LINK_DO}:{doc_key}"
+            if ref not in refs:
+                refs.append(ref)
+        return refs
+
     def _header_facts(self, raw: Dict[str, Any], lines: Sequence[Any]) -> Dict[str, Any]:
         """The NAMED-variable fact dict a header formula may reference
         (sprint-5/02, AC-02-07/09): the header's own raw record verbatim
@@ -1868,6 +1889,8 @@ class MappingEngine:
             header[self.profile.raw_record_field] = dict(raw)
         if self.profile.line_model is not None:
             header["lines"] = lines
+        if self.profile.billing_line_links:
+            header["do_refs"] = self._billing_do_refs(lines)
         try:
             record = self.profile.record_model(**header)
         except Exception as exc:  # noqa: BLE001 - a model reject is a field error

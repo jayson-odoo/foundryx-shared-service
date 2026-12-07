@@ -231,6 +231,7 @@ def update_tenant(db: Session, tenant_id: str, from_version: str) -> None:
         backfill_etl_defaults,
         backfill_billing_do_link_queries,
         backfill_billing_account_no,
+        backfill_header_branch_code,
         backfill_billing_package_lines,
         backfill_billing_preset_fix,
         backfill_consignment_transferred_qty,
@@ -404,6 +405,14 @@ def update_tenant(db: Session, tenant_id: str, from_version: str) -> None:
     # is this pass's invoice input. Module Alembic 0055 runs it on deploy.
     if parse_version(from_version) < (0, 27, 0):
         backfill_billing_account_no(db, schema=schema, tenant_id=tenant_id)
+    # 0.27.0 -> 0.28.0 (DELIVERY-BRANCH-S5-SS, partner of the CRM's
+    # DELIVERY-BRANCH-S5-CRM, contract 2.20): every existing sales order /
+    # invoice / cash sale / credit note / debit note task still on the preset
+    # header query also selects the document's `BranchCode` and gets its
+    # `branch_code` header row; a customised query is left alone with one
+    # WARNING. Module Alembic 0056 runs it on deploy.
+    if parse_version(from_version) < (0, 28, 0):
+        backfill_header_branch_code(db, schema=schema, tenant_id=tenant_id)
 
     service = CompanyService(db)
     page = 0

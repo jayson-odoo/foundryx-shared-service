@@ -488,3 +488,9 @@ Per-entity ingest tests for the new fields, back-create paths, `shipping_orders`
   (raw `SODTL.FurtherDescription`, RTF stripped by the CRM) and `section_heading` (Description of
   the nearest earlier text-only line of the same document), both sent as-is (`null` clears).
   Backfill `backfill_so_remark_fields` + module Alembic 0032; manifest 0.17.0.
+- 2026-12-06 (DELIVERY-BRANCH-S5-SS, partner of the CRM's DELIVERY-BRANCH-S5-CRM): header
+  `CanonicalSalesOrder.branch_code: Optional[str]` (max 50), AutoCount `SO.BranchCode`, sent only on a
+  v2 connection AND when the CRM advertises contract >= 2.20 (`DELIVERY_BRANCH_FIELDS`; the CRM's SO
+  ingest is `extra="forbid"`). Blank goes out as `null` (clears). Billing headers gain the same key
+  plus the minted `do_refs` (`32-autocount-billing-feed-contract.md`). Backfill
+  `backfill_header_branch_code` + module Alembic 0056; manifest 0.28.0.

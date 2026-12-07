@@ -1029,6 +1029,8 @@ def backfill_sales_order_ref(bind: Any, *, schema: Optional[str] = AUTOCOUNT_SCH
             _TRANSFERABLE_SO_HEADER_QUERY.replace("{database}", database_name),
             # FULFIL-SO-REMARK: the FROZEN remark target is a later text too.
             _REMARK_SO_HEADER_QUERY.replace("{database}", database_name),
+            # DELIVERY-BRANCH-S5-SS: and so is the frozen branch target.
+            _BRANCH_HEADER_QUERIES[ENTITY_SALES_ORDER].replace("{database}", database_name),
         }
 
         if stored_query in later_texts:
@@ -1200,8 +1202,11 @@ def backfill_sales_order_transferable(
         old_text = _REF_SO_HEADER_QUERY.replace("{database}", database_name)
         new_text = _TRANSFERABLE_SO_HEADER_QUERY.replace("{database}", database_name)
 
-        if stored_query == new_text or stored_query == _REMARK_SO_HEADER_QUERY.replace(
-            "{database}", database_name
+        if stored_query in (
+            new_text,
+            _REMARK_SO_HEADER_QUERY.replace("{database}", database_name),
+            # DELIVERY-BRANCH-S5-SS: a later frozen SO header text.
+            _BRANCH_HEADER_QUERIES[ENTITY_SALES_ORDER].replace("{database}", database_name),
         ):
             # Already migrated (a previous pass, or a freshly-created task
             # already on the new preset, whose row `seed_company_defaults`
@@ -1448,7 +1453,13 @@ def backfill_so_remark_fields(
             stored = fresh.get(query_key)
             old_text = old_tpl.replace("{database}", database_name)
             new_text = new_tpl.replace("{database}", database_name)
-            if stored == new_text:
+            # DELIVERY-BRANCH-S5-SS: the frozen branch header text is a later
+            # stock text, never "customised" (its rows are already seeded).
+            later = (
+                _BRANCH_HEADER_QUERIES[ENTITY_SALES_ORDER].replace("{database}", database_name)
+                if scope == SCOPE_HEADER else None
+            )
+            if stored == new_text or (later is not None and stored == later):
                 state[scope] = "current"
                 continue
             if stored != old_text:
@@ -3583,9 +3594,12 @@ def _backfill_billing_line_columns(
     bind: Any, *, schema: Optional[str], tenant_id: Optional[str],
     before: Dict[str, str], after: Dict[str, str],
     fields: Tuple[Tuple[str, str, str], ...], customised_warning: str,
+    scope: str = SCOPE_LINE,
 ) -> int:
-    """The shared body of every "billing line query selects one more column"
-    pass (SS-PACKAGE-LINES, SS-ACCOUNT-NO). Per task of an entity in
+    """The shared body of every "stock query selects one more column" pass
+    (SS-PACKAGE-LINES, SS-ACCOUNT-NO on billing lines; DELIVERY-BRANCH-S5-SS
+    on SO + billing headers with ``scope=SCOPE_HEADER``, which reads the
+    header ``query`` / ``result_columns`` instead). Per task of an entity in
     ``before``: a ``lineQuery`` byte-identical to the company's substitution
     of ``before[entity]`` -> ``after[entity]``; each ``fields`` column joins
     ``line_result_columns`` (NULL stays NULL) and gets an enabled line row
@@ -3615,8 +3629,12 @@ def _backfill_billing_line_columns(
         sa.column("company_id", sa.String),
         sa.column("entity_type", sa.String),
         sa.column("source_config", sa.JSON(none_as_null=True)),
+        sa.column("result_columns", sa.JSON(none_as_null=True)),
         sa.column("line_result_columns", sa.JSON(none_as_null=True)),
         schema=schema,
+    )
+    query_key, columns_attr = (
+        ("query", "result_columns") if scope == SCOPE_HEADER else ("lineQuery", "line_result_columns")
     )
     company_table = sa.table(
         "ac_company",
@@ -3647,7 +3665,7 @@ def _backfill_billing_line_columns(
     select_configs = sa.select(
         entity_config.c.id, entity_config.c.tenant_id, entity_config.c.company_id,
         entity_config.c.entity_type, entity_config.c.source_config,
-        entity_config.c.line_result_columns,
+        entity_config.c[columns_attr],
     ).where(entity_config.c.entity_type.in_(sorted(before)))
     if tenant_id is not None:
         select_configs = select_configs.where(entity_config.c.tenant_id == tenant_id)
@@ -3665,14 +3683,14 @@ def _backfill_billing_line_columns(
             continue
         database_name = company_row[0]
         fresh = dict(source_config or {})
-        stored = fresh.get("lineQuery")
+        stored = fresh.get(query_key)
         old = before[entity_type].replace("{database}", database_name)
         new = after[entity_type].replace("{database}", database_name)
         if stored != old:
             if stored and stored != new:
                 logger.warning(customised_warning, config_id, entity_type)
             continue
-        fresh["lineQuery"] = new
+        fresh[query_key] = new
         line_list = None if line_columns is None else [str(c) for c in line_columns]
         for source_path, canonical_field, transform in fields:
             if line_list is not None and source_path not in line_list:
@@ -3684,7 +3702,7 @@ def _backfill_billing_line_columns(
                     field_mapping.c.tenant_id == config_tenant_id,
                     field_mapping.c.company_id == company_id,
                     field_mapping.c.entity_type == entity_type,
-                    field_mapping.c.scope == SCOPE_LINE,
+                    field_mapping.c.scope == scope,
                     field_mapping.c.canonical_field == canonical_field,
                 )
             ).first() is not None
@@ -3697,7 +3715,7 @@ def _backfill_billing_line_columns(
                     field_mapping.c.tenant_id == config_tenant_id,
                     field_mapping.c.company_id == company_id,
                     field_mapping.c.entity_type == entity_type,
-                    field_mapping.c.scope == SCOPE_LINE,
+                    field_mapping.c.scope == scope,
                 )
             ).scalar() or 0
             connectable.execute(
@@ -3706,7 +3724,7 @@ def _backfill_billing_line_columns(
                     tenant_id=config_tenant_id,
                     company_id=company_id,
                     entity_type=entity_type,
-                    scope=SCOPE_LINE,
+                    scope=scope,
                     source_path=source_path,
                     canonical_field=canonical_field,
                     transform=transform,
@@ -3721,7 +3739,7 @@ def _backfill_billing_line_columns(
         connectable.execute(
             sa.update(entity_config)
             .where(entity_config.c.id == config_id)
-            .values(source_config=fresh, line_result_columns=line_list)
+            .values(**{"source_config": fresh, columns_attr: line_list})
         )
         touched += 1
     return touched
@@ -3803,6 +3821,117 @@ def backfill_billing_account_no(
             "recognise as the AutoCount preset - left untouched. Add "
             "d.AccNo AS AccNo to it and map AccNo to account_no on the Mapping tab "
             "so the CRM receives each line's posting account."
+        ),
+    )
+
+
+# ── DELIVERY-BRANCH-S5-SS - SO + billing headers select `BranchCode` ─────────
+#
+# The stored header `query` texts as the presets wrote them BEFORE this lane,
+# FROZEN (never read off the live preset): SO = the FULFIL-SO-REMARK target,
+# billing = the plan-32 header texts verbatim below. The pass rewrites each to
+# also select `h.BranchCode AS BranchCode` (SO right after `ShipInfo`, billing
+# right after `Description`; the target is frozen too, pinned equal to today's
+# preset by `test_the_frozen_texts_are_todays_preset`) and adds its
+# `branch_code` header row.
+_PRE_BRANCH_BILLING_SELECT = (
+    "SELECT h.DocKey AS DocKey, h.DocNo AS DocNo, h.DocDate AS DocDate, {doc_status}"
+    "c.AutoKey AS DebtorAutoKey, h.DebtorCode AS DebtorCode, h.DebtorName AS DebtorName, "
+    "h.SalesAgent AS SalesAgent, h.CurrencyCode AS CurrencyCode, "
+    "h.CurrencyRate AS CurrencyRate, h.TotalExTax AS TotalExTax, h.Tax AS Tax, "
+    "h.NetTotal AS NetTotal, h.LocalNetTotal - h.LocalTax AS LocalNetExTax, "
+    "h.Ref AS Ref, h.Description AS Description, {against}"
+    "h.Cancelled AS Cancelled, h.LastModified AS LastModified, "
+    "l.LineFpCount AS LineFpCount, l.LineFpQty AS LineFpQty, "
+    "l.LineFpSubTotal AS LineFpSubTotal, l.LineFpTax AS LineFpTax, "
+    "l.LineFpMaxDtlKey AS LineFpMaxDtlKey{fp_out} "
+    "FROM {{database}}.dbo.{header} AS h "
+    "LEFT JOIN {{database}}.dbo.Debtor AS c ON c.AccNo = h.DebtorCode "
+    "OUTER APPLY (SELECT COUNT(*) AS LineFpCount, SUM(d.Qty) AS LineFpQty, "
+    "SUM(d.SubTotal) AS LineFpSubTotal, SUM(d.Tax) AS LineFpTax, "
+    "MAX(d.DtlKey) AS LineFpMaxDtlKey{fp_in} "
+    "FROM {{database}}.dbo.{line} AS d "
+    "WHERE d.DocKey = h.DocKey AND (d.SubTotal <> 0 OR d.Qty IS NOT NULL)) AS l"
+)
+_PRE_BRANCH_FP_LINKED = (", l.LineFpLinked AS LineFpLinked", ", COUNT(d.FromDocDtlKey) AS LineFpLinked")
+_PRE_BRANCH_FP_TRANSFERED = (
+    ", l.LineFpTransfered AS LineFpTransfered", ", SUM(d.TransferedQty) AS LineFpTransfered",
+)
+
+
+def _pre_branch_billing_header(
+    header: str, line: str, *, doc_status: bool, against: bool, linked: bool, transfered: bool,
+) -> str:
+    parts = [p for p, on in ((_PRE_BRANCH_FP_LINKED, linked), (_PRE_BRANCH_FP_TRANSFERED, transfered)) if on]
+    return _PRE_BRANCH_BILLING_SELECT.format(
+        doc_status="h.DocStatus AS DocStatus, " if doc_status else "NULL AS DocStatus, ",
+        against="h.OurInvoiceNo AS OurInvoiceNo, " if against else "",
+        fp_out="".join(p[0] for p in parts), fp_in="".join(p[1] for p in parts),
+        header=header, line=line,
+    )
+
+
+_PRE_BRANCH_HEADER_QUERIES: Dict[str, str] = {
+    ENTITY_SALES_ORDER: _REMARK_SO_HEADER_QUERY,
+    "invoice": _pre_branch_billing_header(
+        "IV", "IVDTL", doc_status=True, against=False, linked=True, transfered=True,
+    ),
+    "cash_sale": _pre_branch_billing_header(
+        "CS", "CSDTL", doc_status=False, against=False, linked=True, transfered=True,
+    ),
+    "credit_note": _pre_branch_billing_header(
+        "CN", "CNDTL", doc_status=True, against=True, linked=True, transfered=False,
+    ),
+    "debit_note": _pre_branch_billing_header(
+        "DN", "DNDTL", doc_status=True, against=True, linked=False, transfered=False,
+    ),
+}
+_BRANCH_HEADER_ANCHORS: Dict[str, str] = {
+    ENTITY_SALES_ORDER: "h.ShipInfo AS ShipInfo, ",
+    "invoice": "h.Description AS Description, ",
+    "cash_sale": "h.Description AS Description, ",
+    "credit_note": "h.Description AS Description, ",
+    "debit_note": "h.Description AS Description, ",
+}
+_BRANCH_HEADER_QUERIES: Dict[str, str] = {
+    entity_type: old.replace(
+        _BRANCH_HEADER_ANCHORS[entity_type],
+        _BRANCH_HEADER_ANCHORS[entity_type] + "h.BranchCode AS BranchCode, ", 1,
+    )
+    for entity_type, old in _PRE_BRANCH_HEADER_QUERIES.items()
+}
+# (source column, canonical field, transform).
+_BRANCH_HEADER_FIELDS: Tuple[Tuple[str, str, str], ...] = (
+    ("BranchCode", "branch_code", "string"),
+)
+
+
+def backfill_header_branch_code(
+    bind: Any, *, schema: Optional[str] = AUTOCOUNT_SCHEMA, tenant_id: Optional[str] = None,
+) -> int:
+    """DELIVERY-BRANCH-S5-SS - move every existing ``sales_order`` /
+    ``invoice`` / ``cash_sale`` / ``credit_note`` / ``debit_note`` task onto
+    the header query that selects the document's own AutoCount ``BranchCode``
+    (contract 2.20, ``branch_code``). Returns the number of changes.
+
+    A stored header ``query`` is rewritten ONLY when byte-identical to the
+    company's substitution of the frozen pre-lane preset text; the column
+    joins ``result_columns`` (NULL stays NULL) and gets an enabled
+    ``BranchCode -> branch_code`` header row (unless any ``branch_code`` row
+    exists). A customised query (such as a hand-written SO query) is left
+    alone with one WARNING naming the task. ``tenant_id`` (``update_tenant``)
+    scopes the pass; ``None`` (the deploy migration) covers every tenant.
+    Does not commit.
+    """
+    return _backfill_billing_line_columns(
+        bind, schema=schema, tenant_id=tenant_id,
+        before=_PRE_BRANCH_HEADER_QUERIES, after=_BRANCH_HEADER_QUERIES,
+        fields=_BRANCH_HEADER_FIELDS, scope=SCOPE_HEADER,
+        customised_warning=(
+            "Task %s (%s) has a header query the branch-code backfill does not "
+            "recognise as the AutoCount preset - left untouched. Add "
+            "h.BranchCode AS BranchCode to it and map BranchCode to branch_code on "
+            "the Mapping tab so the CRM receives the document's branch."
         ),
     )
 
