@@ -97,8 +97,12 @@ from .canonical.documents import (
     ENTITY_AR_KNOCKOFFS,
     CanonicalArKnockoffLine,
     CanonicalArKnockoffs,
+    ENTITY_GL_ACCOUNTS,
     ENTITY_GL_JOURNAL_LINES,
+    GL_ACCOUNTS_REF_CODE,
     GL_JOURNAL_REF_CODE,
+    CanonicalGlAccount,
+    CanonicalGlAccounts,
     CanonicalGlJournalLine,
     CanonicalGlJournalLines,
     CanonicalBillingDocumentLine,
@@ -859,6 +863,14 @@ def flat_source_ref(
         if not _GL_PERIOD_RE.fullmatch(period):
             raise IdentityError(f"'{parts[0]}' is not a month (YYYY-MM)")
         return f"{company}:{GL_JOURNAL_REF_CODE}:{period}"
+    if entity_type == ENTITY_GL_ACCOUNTS:
+        # GL-ACCOUNTS-SS - one record per book, its key the constant `GL`;
+        # the record is `{db}:GL` (CRM contract 2.20).
+        if len(parts) != 1 or parts[0].strip() != GL_ACCOUNTS_REF_CODE:
+            raise IdentityError(
+                f"a chart of accounts record is keyed on '{GL_ACCOUNTS_REF_CODE}' alone"
+            )
+        return f"{company}:{GL_ACCOUNTS_REF_CODE}"
     return f"{company}:{KEY_PART_SEPARATOR.join(parts)}"
 
 
@@ -1413,6 +1425,22 @@ GL_JOURNAL_LINES_PROFILE = EntityProfile(
     line_ordered_field="amount",
 )
 
+# GL-ACCOUNTS-SS - one book per record, its accounts as the lines. An
+# account's internal ref is `{db}:GL:{AccNo}` (never on the wire), scoped by
+# the database + `GL` marker like the journal lines.
+GL_ACCOUNTS_PROFILE = EntityProfile(
+    entity_type=ENTITY_GL_ACCOUNTS,
+    record_model=CanonicalGlAccounts,
+    identity=doc_key_identity,
+    display_path="Book",
+    line_model=CanonicalGlAccount,
+    detail_key=SQL_DOC_LINES_KEY,
+    identity_path="Book",
+    line_ref_prefix=False,
+    line_ref_marker=GL_ACCOUNTS_REF_CODE,
+    # No quantity on an account: the default (an unset field) counts zero.
+)
+
 ENTITY_PROFILES: Dict[str, EntityProfile] = {
     GRN_PROFILE.entity_type: GRN_PROFILE,
     SUPPLIER_PROFILE.entity_type: SUPPLIER_PROFILE,
@@ -1435,6 +1463,7 @@ ENTITY_PROFILES: Dict[str, EntityProfile] = {
     AR_OUTSTANDING_PROFILE.entity_type: AR_OUTSTANDING_PROFILE,
     AR_KNOCKOFFS_PROFILE.entity_type: AR_KNOCKOFFS_PROFILE,
     GL_JOURNAL_LINES_PROFILE.entity_type: GL_JOURNAL_LINES_PROFILE,
+    GL_ACCOUNTS_PROFILE.entity_type: GL_ACCOUNTS_PROFILE,
 }
 
 

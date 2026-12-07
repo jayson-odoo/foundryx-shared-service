@@ -215,6 +215,8 @@ export const AC_SQL_DB_ENTITY_TYPES: string[] = [
   'ar_knockoffs',
   // SS-GL-JOURNALS - the per-month GL journal lines record (contract 2.19).
   'gl_journal_lines',
+  // GL-ACCOUNTS-SS - one book's whole chart of accounts (contract 2.20).
+  'gl_accounts',
 ];
 
 /**

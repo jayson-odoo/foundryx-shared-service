@@ -78,6 +78,7 @@ from .canonical.documents import (
     ENTITY_AR_OUTSTANDING,
     CanonicalArOutstanding,
     ENTITY_AR_KNOCKOFFS,
+    ENTITY_GL_ACCOUNTS,
     ENTITY_GL_JOURNAL_LINES,
     CanonicalBillingDocument,
     CanonicalBillingDocumentLine,
@@ -394,6 +395,16 @@ SORENTO_FIELDS[ENTITY_GL_JOURNAL_LINES] = _accepted(
 SORENTO_LINE_FIELDS[ENTITY_GL_JOURNAL_LINES] = _accepted_line(
     ("source_ref", "journal_no", "trans_date", "account_no", "description", "amount"),
     frozenset({"source_ref", "journal_no", "trans_date", "account_no", "amount"}),
+)
+
+# GL-ACCOUNTS-SS - the record's `source_ref` is minted from the `Book` key
+# (`{db}:GL`) and its change time is the read time: no header field to map.
+# A line's `source_ref` is the account number, scoped to `{db}:GL:` by the
+# engine; identity only, never on the wire (contract 2.20).
+SORENTO_FIELDS[ENTITY_GL_ACCOUNTS] = _accepted((), frozenset())
+SORENTO_LINE_FIELDS[ENTITY_GL_ACCOUNTS] = _accepted_line(
+    ("source_ref", "account_no", "name", "account_type", "parent_account_no"),
+    frozenset({"source_ref", "account_no", "name", "account_type"}),
 )
 
 

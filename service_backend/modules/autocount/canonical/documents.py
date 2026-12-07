@@ -131,11 +131,17 @@ AR_KNOCKOFF_KINDS: Tuple[str, ...] = ("payment", "credit_note")
 ENTITY_GL_JOURNAL_LINES = "gl_journal_lines"
 GL_JOURNAL_REF_CODE = "JE"
 
-# The whole-ledger snapshots (the two AR records + the GL journal months):
-# sweeps on an hourly incremental + the daily reconcile, never the
-# seconds-cadence docs queue, no deletions door.
+# GL-ACCOUNTS-SS (CRM contract 2.20) - ONE record per book carrying the WHOLE
+# chart of accounts (`GLMast`), keyed `{db}:GL`; each account's internal line
+# ref `{db}:GL:{AccNo}` is for staging only and never sent.
+ENTITY_GL_ACCOUNTS = "gl_accounts"
+GL_ACCOUNTS_REF_CODE = "GL"
+
+# The whole-ledger snapshots (the two AR records + the GL journal months +
+# the chart of accounts): sweeps on an hourly incremental + the daily
+# reconcile, never the seconds-cadence docs queue, no deletions door.
 AR_SNAPSHOT_ENTITY_TYPES: Tuple[str, ...] = (
-    ENTITY_AR_OUTSTANDING, ENTITY_AR_KNOCKOFFS, ENTITY_GL_JOURNAL_LINES,
+    ENTITY_AR_OUTSTANDING, ENTITY_AR_KNOCKOFFS, ENTITY_GL_JOURNAL_LINES, ENTITY_GL_ACCOUNTS,
 )
 
 DOCUMENT_ENTITY_TYPES: Tuple[str, ...] = (
@@ -1604,4 +1610,81 @@ class CanonicalGlJournalLines(CanonicalDocument):
             "period": self.period,
             "source_modified_at": modified,
             "lines": [line.sink_payload() for line in self.lines],
+        }
+
+
+class CanonicalGlAccount(CanonicalDocumentLine):
+    """One AutoCount `GLMast` account -> CRM contract 2.20 ``accounts[]``.
+    ``source_ref`` (``{db}:GL:{AccNo}``) is internal only: the wire carries
+    exactly ``account_no``, ``name``, ``account_type``, ``parent_account_no``.
+    GLMast has no active flag (being listed = present in AutoCount) and the
+    ``AccType`` table is not readable, so the type travels as its code."""
+
+    account_no: Optional[str] = Field(None, min_length=1, max_length=20)
+    name: Optional[str] = Field(None, min_length=1)
+    account_type: Optional[str] = Field(None, min_length=1, max_length=20)
+    parent_account_no: Optional[str] = Field(None, max_length=20)
+
+    SINK_FIELDS: ClassVar[Tuple[str, ...]] = (
+        "account_no", "name", "account_type", "parent_account_no",
+    )
+    FALLBACK_FIELDS: ClassVar[Tuple[str, ...]] = ()
+
+    @field_validator("account_no", "account_type", "parent_account_no", mode="before")
+    @classmethod
+    def _trimmed_blank_is_null(cls, value: Any) -> Any:
+        if isinstance(value, str):
+            return value.strip() or None
+        return value
+
+    @field_validator("name", mode="before")
+    @classmethod
+    def _name_cut_to_255(cls, value: Any) -> Any:
+        if isinstance(value, str):
+            value = value.strip()
+            return value[:255] or None
+        return value
+
+    def sink_payload(self, *, contract_version: int = 1, **_: Any) -> Dict[str, Any]:
+        return {
+            "account_no": self.account_no,
+            "name": self.name,
+            "account_type": self.account_type,
+            "parent_account_no": self.parent_account_no,
+        }
+
+
+class CanonicalGlAccounts(CanonicalDocument):
+    """One book's whole AutoCount chart of accounts -> CRM ``gl_accounts``
+    (contract 2.20). The CRM upserts by (company, account_no) and flags an
+    account missing from a later record, so a deleted account is a resend
+    without it. GLMast has no change time: ``source_modified_at`` is the read
+    time. The CRM's own marking (which accounts count as sales) is never sent."""
+
+    entity_type: str = ENTITY_GL_ACCOUNTS
+
+    read_at: datetime = Field(default_factory=_now_utc)
+    lines: List[CanonicalGlAccount] = Field(default_factory=list)
+
+    CONTRACT_1_STRIPS_LINES: ClassVar[bool] = False
+
+    SINK_FIELDS: ClassVar[Tuple[str, ...]] = ("source_ref",)
+    UNMAPPED_FIELDS: ClassVar[Tuple[str, ...]] = ("source_ref", "read_at")
+
+    @model_validator(mode="after")
+    def _every_account_once(self) -> "CanonicalGlAccounts":
+        """Contract 2.20: ``account_no`` is unique within the record (after the
+        trim); named here, the query is operator-editable."""
+        seen = set()
+        for line in self.lines:
+            if line.account_no in seen:
+                raise ValueError(f"account {line.account_no} is listed more than once")
+            seen.add(line.account_no)
+        return self
+
+    def sink_payload(self, *, contract_version: int = 1, **_: Any) -> Dict[str, Any]:
+        return {
+            "source_ref": self.source_ref,
+            "source_modified_at": self.read_at.astimezone(MYT).isoformat(),
+            "accounts": [line.sink_payload() for line in self.lines],
         }

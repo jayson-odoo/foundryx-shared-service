@@ -711,8 +711,10 @@ MASTER_ENTITIES: List[str] = [
 # door): a document whose knock-offs are reversed is re-sent with a shorter list.
 # SS-GL-JOURNALS - `gl_journal_lines` neither (contract 2.19): a deleted
 # journal is a resend of its month without it.
+# GL-ACCOUNTS-SS - `gl_accounts` neither (contract 2.20): the CRM flags an
+# account missing from a later chart record.
 NO_DELETION_ENTITY_TYPES = frozenset({
-    ENTITY_BRANCH, "ar_outstanding", "ar_knockoffs", "gl_journal_lines",
+    ENTITY_BRANCH, "ar_outstanding", "ar_knockoffs", "gl_journal_lines", "gl_accounts",
 })
 
 # sprint-5/14 section 11 (round 3, S1) - the branch identity pair is LOCKED to
