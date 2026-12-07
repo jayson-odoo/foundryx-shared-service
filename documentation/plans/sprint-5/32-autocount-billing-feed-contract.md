@@ -159,7 +159,10 @@ sends no key at all. The header query reads each column null-safe (unqualified i
 of the document's own header row, falling back to a NULL default row one scope out), so a book on an AutoCount
 version without e-invoice keeps syncing; `EInvoiceColumns` (`COL_LENGTH`, comma list) names the columns the
 table really has, and the engine sends keys only for those (`einvoice_keys`, minted, never sent). This covers
-"CS / CN / DN only where the live table has the columns" per book, with no per-entity preset.
+"CS / CN / DN only where the live table has the columns" per book, with no per-entity preset. A key is held only when
+an enabled header row reads a SOURCE column the row returns (a formula-only row on an e-invoice field sends
+nothing). An over-long value (link > 500, UUID > 64, status > 20) goes out as null; the document is never refused
+for it, and the link is never echoed into an error.
 
 Stored task header queries move to the new text through module 0.33.0 / Alembic 0061
 (`backfill_billing_einvoice`): only a header `query` byte-identical to the frozen pre-lane preset is rewritten

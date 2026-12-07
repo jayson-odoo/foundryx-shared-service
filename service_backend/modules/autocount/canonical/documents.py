@@ -1377,10 +1377,9 @@ class CanonicalBillingDocument(CanonicalDocument):
         data = super().comparable()
         if not data.get("do_refs"):
             data.pop("do_refs", None)
-        # EINVOICE-LINK-SS: which columns the book has is not a change of the
-        # document (a book upgraded to e-invoice must not re-push every
-        # record); the e-invoice VALUES themselves still diff.
-        data.pop("einvoice_keys", None)
+        # EINVOICE-LINK-SS: `einvoice_keys` stays in (the push rebuilds the
+        # record from this snapshot); `sync.DIFF_IGNORED_FIELDS` keeps it from
+        # reading as a change.
         return data
 
     @property
@@ -1399,6 +1398,18 @@ class CanonicalBillingDocument(CanonicalDocument):
                 f"{', '.join(BILLING_DOCUMENT_STATUS_VALUES)}"
             )
         return normalized
+
+    @field_validator("einvoice_link", "einvoice_uuid", "einvoice_status", mode="before")
+    @classmethod
+    def _einvoice_over_long_is_null(cls, value: Any, info: Any) -> Any:
+        """EINVOICE-LINK-SS - an over-long e-invoice value is not a usable
+        link / id / status: null (the CRM clears a stale copy), never a
+        rejected document (it synced before the e-invoice keys existed), and
+        never an error message echoing the bearer link."""
+        limit = {"einvoice_link": 500, "einvoice_uuid": 64, "einvoice_status": 20}[info.field_name]
+        if isinstance(value, str) and len(value) > limit:
+            return None
+        return value
 
     @field_validator("against_doc_no", mode="before")
     @classmethod

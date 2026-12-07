@@ -243,6 +243,34 @@ def test_the_keys_survive_the_staged_json_round_trip():
     assert again.sink_payload(advertised_contract=NEW) == record.sink_payload(advertised_contract=NEW)
 
 
+def test_the_keys_survive_the_real_staging_path():
+    """Review finding: staging stores ``comparable()`` and the push rebuilds the
+    record with ``model(**canonical_json)`` (sync.py / services/sync_service.py)."""
+    record = _billing(ENTITY_INVOICE, **SAMPLE)
+    stored = json.loads(json.dumps(record.comparable(), default=str))
+    again = type(record)(**stored)
+    assert again.einvoice_keys == list(FIELDS)
+    assert again.sink_payload(advertised_contract=NEW) == record.sink_payload(advertised_contract=NEW)
+
+
+@pytest.mark.parametrize("column,field,size", [
+    ("EInvoiceValidationLink", "einvoice_link", 501),
+    ("EInvoiceUuid", "einvoice_uuid", 65),
+    ("EInvoiceStatus", "einvoice_status", 21),
+])
+def test_an_over_long_value_is_null_never_a_rejected_document(column, field, size):
+    """Review finding: an over-long e-invoice value must not fail the whole
+    document (it synced before this lane), nor echo the bearer link into the
+    stored error. It goes out as null (held, so the CRM clears a stale copy)."""
+    value = "https://myinvois.hasil.gov.my/" + "FAKELONGID" * 60
+    mapped = _engine(ENTITY_INVOICE).map_document(
+        _iv_row(_lines=[_iv_line()], **{**SAMPLE, column: value[:size]}),
+    )
+    assert mapped.ok, [e.message() for e in mapped.errors]
+    assert getattr(mapped.record, field) is None
+    assert field in mapped.record.einvoice_keys
+
+
 @pytest.mark.parametrize("advertised,expected", [(None, False), (OLD, False), (NEW, True)])
 def test_the_billing_sink_sends_the_keys_on_the_advertised_contract(advertised, expected, caplog):
     requests: List[httpx.Request] = []
@@ -294,8 +322,8 @@ def test_a_book_gaining_the_columns_does_not_diff_without_values():
 
     record = _billing(ENTITY_INVOICE, **{**NO_COLUMNS, EINVOICE_PRESENCE_COLUMN: ",".join(COLUMNS)})
     assert record.einvoice_keys == list(FIELDS)
-    before = {k: v for k, v in record.comparable().items() if k not in FIELDS}
-    assert "einvoice_keys" not in record.comparable()
+    before = {k: v for k, v in record.comparable().items() if k not in FIELDS + ("einvoice_keys",)}
+    assert record.comparable()["einvoice_keys"] == list(FIELDS)  # kept: the push rebuilds from it
     assert not compute_diff(before, record.comparable())
     # A real e-invoice value still diffs.
     assert compute_diff(before, _billing(ENTITY_INVOICE, **SAMPLE).comparable())

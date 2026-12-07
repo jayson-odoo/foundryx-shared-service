@@ -2,9 +2,10 @@
 
 The CRM shows the MyInvois e-invoice link on a billing document, so the IV /
 CS / CN / DN header queries now read the AutoCount e-invoice columns
-(``EInvoiceUuid``, ``EInvoiceLongId``, ``EInvoiceValidationLink``,
-``EInvoiceStatus``) through a null-safe apply: a book on an AutoCount version
-without them reads null instead of failing. Existing tasks keep a STORED
+(``EInvoiceValidationLink``, ``EInvoiceUuid``, ``EInvoiceStatus``,
+``EInvoiceValidatedDateTime``) through a null-safe apply, plus the list of the
+columns the table really has (``EInvoiceColumns``): a book on an AutoCount
+version without them keeps syncing and sends no e-invoice key. Existing tasks keep a STORED
 header ``query``, so this migration runs ``backfill_billing_einvoice``
 (``modules/autocount/backfill.py``) for every billing ``ac_entity_config`` row
 across every tenant: a stored header ``query`` byte-identical to the frozen
@@ -15,7 +16,7 @@ Pure DATA, no column added; does not commit (Alembic's transaction owns that).
 The new wire keys reach only a CRM advertising the e-invoice contract. A
 rewritten header query changes each document's raw-row hash, so every
 document is re-read once; a canonical diff appears only where the document
-holds e-invoice data (all-null fields never diff against a pre-lane canonical).
+holds e-invoice values (``einvoice_keys`` is diff-ignored).
 Rollout: after the CRM advertises the contract, Re-push each company's billing
 tasks once.
 
