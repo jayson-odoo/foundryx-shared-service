@@ -389,8 +389,8 @@ SORENTO_LINE_FIELDS[ENTITY_AR_KNOCKOFFS] = _accepted_line(
 # (`{db}:JE:{YYYY-MM}`); a line's `source_ref` is `{SourceKey}:{GLDtlKey}`,
 # scoped to `{db}:JE:` by the engine (contract 2.19).
 SORENTO_FIELDS[ENTITY_GL_JOURNAL_LINES] = _accepted(
-    ("period", "source_modified_at"),
-    frozenset({"period"}),
+    ("period", "source_modified_at", "account_prefixes"),
+    frozenset({"period", "account_prefixes"}),
 )
 SORENTO_LINE_FIELDS[ENTITY_GL_JOURNAL_LINES] = _accepted_line(
     ("source_ref", "journal_no", "trans_date", "account_no", "description", "amount"),

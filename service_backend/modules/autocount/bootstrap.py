@@ -233,6 +233,7 @@ def update_tenant(db: Session, tenant_id: str, from_version: str) -> None:
         backfill_billing_account_no,
         backfill_header_branch_code,
         backfill_so_modified_by,
+        backfill_gl_journal_account_prefixes,
         backfill_billing_package_lines,
         backfill_billing_preset_fix,
         backfill_consignment_transferred_qty,
@@ -422,6 +423,13 @@ def update_tenant(db: Session, tenant_id: str, from_version: str) -> None:
     # runs it on deploy.
     if parse_version(from_version) < (0, 29, 0):
         backfill_so_modified_by(db, schema=schema, tenant_id=tenant_id)
+    # 0.29.0 -> 0.30.0 (SS-GL-JOURNALS-FEED B): every `gl_journal_lines` task
+    # still on the part-A queries loses the `AccNo LIKE` text and gets the
+    # `account_prefixes` header row (default "500,510", net unchanged); a
+    # customised query is left alone with one WARNING. Module Alembic 0058
+    # runs it on deploy.
+    if parse_version(from_version) < (0, 30, 0):
+        backfill_gl_journal_account_prefixes(db, schema=schema, tenant_id=tenant_id)
 
     service = CompanyService(db)
     page = 0

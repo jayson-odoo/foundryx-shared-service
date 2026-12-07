@@ -15,6 +15,7 @@ import pytest
 from modules.autocount.canonical.documents import (
     ENTITY_GL_JOURNAL_LINES,
     GL_JOURNAL_MAX_LINES,
+    GL_JOURNAL_MAX_RAW_LINES,
     CanonicalGlJournalLines,
 )
 from modules.autocount.mapping import (
@@ -131,8 +132,8 @@ def _source(entity_type: str) -> SqlDbSource:
 
 def test_a_gl_month_over_the_cap_is_read_bounded_not_raised():
     before = _Result.closed
-    rows = _source(GL)._read_lines(_Conn(6000), "2026-11")
-    assert len(rows) == GL_JOURNAL_MAX_LINES + 1
+    rows = _source(GL)._read_lines(_Conn(GL_JOURNAL_MAX_RAW_LINES + 500), "2026-11")
+    assert len(rows) == GL_JOURNAL_MAX_RAW_LINES + 1
     # The unread rows are discarded so the next line query on the same
     # connection is not refused as busy.
     assert _Result.closed == before + 1

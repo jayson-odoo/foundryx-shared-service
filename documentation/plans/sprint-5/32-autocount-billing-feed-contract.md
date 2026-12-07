@@ -288,8 +288,9 @@ No read door and no deletions door. Pushed only when the CRM advertises `"versio
 = the month's first day, `from_date` 2025-11-01 (the contract's resend reaches back to Nov 2025). Fingerprint
 sweep `COUNT`, `SUM(HomeCR - HomeDR)`, `MAX(JE.LastModified)` per month, so a deleted journal re-sends its month.
 Hourly incremental plus the daily reconcile, never on the seconds-cadence docs queue (it is in
-`AR_SNAPSHOT_ENTITY_TYPES`). The account prefixes live in the three preset queries (editable on the task); the
-CRM re-checks its own `sales_account_prefixes`.
+`AR_SNAPSHOT_ENTITY_TYPES`). The account prefixes are the `account_prefixes` header mapping row (default `"500,510"`, editable on the
+Mapping tab, applied in Python; the queries carry no account text); the CRM re-checks its own
+`sales_account_prefixes`.
 
 ## REF (schema reference, summary of what the presets rely on)
 

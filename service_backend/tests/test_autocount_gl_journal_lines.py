@@ -172,7 +172,7 @@ def test_every_query_reads_je_lines_on_the_sales_and_return_accounts():
     for query in _all_sql():
         assert "{database}.dbo.GLDTL AS g" in query
         assert "g.SourceType = 'JE'" in query
-        assert "g.AccNo LIKE '500%'" in query and "g.AccNo LIKE '510%'" in query
+        assert "AccNo LIKE" not in query and "500" not in query and "510" not in query
 
 
 def test_the_line_query_reads_one_month_from_doc_key_raw():
@@ -214,7 +214,7 @@ def test_no_read_time_in_sql():
 
 
 def test_catalog():
-    assert required_field_names(GL) == {"period"}
+    assert required_field_names(GL) == {"period", "account_prefixes"}
     assert line_required_field_names(GL) == {
         "source_ref", "journal_no", "trans_date", "account_no", "amount",
     }

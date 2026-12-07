@@ -132,6 +132,11 @@ ENTITY_GL_JOURNAL_LINES = "gl_journal_lines"
 GL_JOURNAL_REF_CODE = "JE"
 # Contract 2.19 section 2: more lines than this refuses that record only, never split.
 GL_JOURNAL_MAX_LINES = 5000
+# Part B: the sales / return account prefixes are the `account_prefixes` mapping
+# row (comma-split, applied in Python); the cap above counts the KEPT lines, the
+# raw ceiling bounds what a month may read before filtering.
+GL_JOURNAL_DEFAULT_ACCOUNT_PREFIXES = "500,510"
+GL_JOURNAL_MAX_RAW_LINES = 50000
 
 # The whole-ledger snapshots (the two AR records + the GL journal months):
 # sweeps on an hourly incremental + the daily reconcile, never the
@@ -1610,12 +1615,34 @@ class CanonicalGlJournalLines(CanonicalDocument):
     period: Optional[str] = Field(None, pattern=r"^[0-9]{4}-(0[1-9]|1[0-2])$")
     source_modified_at: Optional[datetime] = None
     read_at: datetime = Field(default_factory=_now_utc)
+    account_prefixes: Optional[str] = None
     lines: List[CanonicalGlJournalLine] = Field(default_factory=list)
 
     CONTRACT_1_STRIPS_LINES: ClassVar[bool] = False
 
     SINK_FIELDS: ClassVar[Tuple[str, ...]] = ("source_ref", "period", "source_modified_at")
-    UNMAPPED_FIELDS: ClassVar[Tuple[str, ...]] = ("source_ref", "read_at")
+    UNMAPPED_FIELDS: ClassVar[Tuple[str, ...]] = ("source_ref", "read_at", "account_prefixes")
+
+    @model_validator(mode="after")
+    def _keep_the_prefixed_accounts(self) -> "CanonicalGlJournalLines":
+        """Part B: keep only the lines on the `account_prefixes` accounts. A
+        blank / missing row is a named error (never send everything); the raw
+        ceiling is checked first. Runs before the period and cap checks."""
+        prefixes = [p.strip() for p in (self.account_prefixes or "").split(",") if p.strip()]
+        if not prefixes:
+            raise ValueError(
+                "the account_prefixes mapping row is blank or missing; set the "
+                "account prefixes to keep (for example 500,510)"
+            )
+        if len(self.lines) > GL_JOURNAL_MAX_RAW_LINES:
+            raise ValueError(
+                f"the month {self.period} has {len(self.lines)} journal lines, over the "
+                f"{GL_JOURNAL_MAX_RAW_LINES} that can be read before the account "
+                f"prefixes filter them; this month is refused"
+            )
+        pre = tuple(prefixes)
+        self.lines = [ln for ln in self.lines if (ln.account_no or "").startswith(pre)]
+        return self
 
     @model_validator(mode="after")
     def _every_line_inside_the_period(self) -> "CanonicalGlJournalLines":

@@ -1344,19 +1344,18 @@ AR_KNOCKOFFS_PRESET = DocumentPreset(
 # * A line ref is `{SourceKey}:{GLDtlKey}`, scoped to `{db}:JE:` by the
 #   mapping engine (`line_ref_marker`); `journal_no` is the JE's `DocNo`.
 
-_GL_ACCOUNTS = "(g.AccNo LIKE '500%' OR g.AccNo LIKE '510%')"
 _GL_MONTH = "CONVERT(char(7), g.TransDate, 120)"
 
 _GL_MONTHS = (
     f"SELECT {_GL_MONTH} AS Period, CAST(CONCAT({_GL_MONTH}, '-01') AS date) AS DocDate "
-    f"FROM {{database}}.dbo.GLDTL AS g WHERE {_GL_ACCOUNTS} GROUP BY {_GL_MONTH}"
+    f"FROM {{database}}.dbo.GLDTL AS g WHERE g.SourceType = 'JE' GROUP BY {_GL_MONTH}"
 )
 
 _GL_AGGREGATES = (
     "SELECT COUNT(*) AS JeCount, SUM(COALESCE(g.HomeCR, 0) - COALESCE(g.HomeDR, 0)) AS JeAmount, "
     "MAX(h.LastModified) AS JeModified "
     "FROM {database}.dbo.GLDTL AS g LEFT JOIN {database}.dbo.JE AS h ON h.DocKey = g.SourceKey "
-    f"WHERE g.SourceType = 'JE' AND {_GL_ACCOUNTS} "
+    "WHERE g.SourceType = 'JE' "
     "AND g.TransDate >= m.DocDate AND g.TransDate < DATEADD(month, 1, m.DocDate)"
 )
 
@@ -1373,7 +1372,7 @@ _GL_LINE_QUERY = (
     "COALESCE(NULLIF(LTRIM(RTRIM(g.Description)), ''), h.Description) AS Description, "
     "COALESCE(g.HomeCR, 0) - COALESCE(g.HomeDR, 0) AS Amount "
     "FROM {database}.dbo.GLDTL AS g LEFT JOIN {database}.dbo.JE AS h ON h.DocKey = g.SourceKey "
-    f"WHERE g.SourceType = 'JE' AND {_GL_ACCOUNTS} "
+    "WHERE g.SourceType = 'JE' "
     "AND g.TransDate >= CAST(CONCAT(:doc_key, '-01') AS date) "
     "AND g.TransDate < DATEADD(month, 1, CAST(CONCAT(:doc_key, '-01') AS date)) "
     "ORDER BY g.TransDate, g.SourceKey, g.GLDtlKey"
@@ -1401,6 +1400,9 @@ GL_JOURNAL_LINES_PRESET = DocumentPreset(
     header=(
         PresetField("Period", "period", "string", required=True),
         PresetField("JeModified", "source_modified_at", "datetime"),
+        # SS-GL-JOURNALS-FEED B: which accounts the record keeps (comma-split
+        # prefixes, applied in Python; never part of the SQL).
+        PresetField("Period", "account_prefixes", "string", formula='"500,510"', required=True),
     ),
     line=(
         PresetField("LineRef", "source_ref", "string", required=True),
