@@ -538,7 +538,7 @@ matching CRM change is a review finding.
   - In `AR_SNAPSHOT_ENTITY_TYPES` (hourly, no seconds cadence, not on the docs queue), `NO_DELETION_ENTITY_TYPES`
     and `PUSH_REFUSES_LOGGING_FALLBACK`. No prerequisites and no sweep order (a journal names no other record).
 - **GL accounts (`gl_accounts`, contract 2.20, lane GL-ACCOUNTS-SS).** Contract summary: plan 32 section 14c;
-  plan 78; CRM copy of record `CONTRACT-gl-accounts-feed.md`. One record per book = the whole `GLMast` chart.
+  plan 79; CRM copy of record `CONTRACT-gl-accounts-feed.md`. One record per book = the whole `GLMast` chart.
   - The key `Book` is the constant `GL`; `flat_source_ref` mints `{db}:GL` and refuses any other key. The line
     query binds `:doc_key` (`WHERE :doc_key = 'GL'`) because the SQL source requires the bind.
   - GLMast has no `LastModified`: the watermark is the 2000-01-01 floor, and the header's `LineCount` +

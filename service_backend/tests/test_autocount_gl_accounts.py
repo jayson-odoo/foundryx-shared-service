@@ -1,7 +1,7 @@
 """GL-ACCOUNTS-SS - the AutoCount chart of accounts feed (CRM `gl_accounts`).
 
 Contract of record: sorento-crm `documentation/plans/sales/CONTRACT-gl-accounts-feed.md`
-(lane GL-ACCOUNTS-CRM). Plan: `documentation/plans/sprint-5/78-autocount-gl-accounts.md`.
+(lane GL-ACCOUNTS-CRM). Plan: `documentation/plans/sprint-5/79-autocount-gl-accounts.md`.
 
 ONE record per book = the WHOLE chart (`{db}:GL`), its accounts as the record's
 list. Read-only SELECT on `GLMast` (no active flag, no LastModified, the

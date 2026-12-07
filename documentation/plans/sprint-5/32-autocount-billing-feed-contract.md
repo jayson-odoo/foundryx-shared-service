@@ -290,7 +290,7 @@ CRM re-checks its own `sales_account_prefixes`.
 
 ## 14c. gl_accounts (contract 2.20)
 
-Lane GL-ACCOUNTS-SS (plan `78-autocount-gl-accounts.md`). The CRM copy of record is sorento-crm
+Lane GL-ACCOUNTS-SS (plan `79-autocount-gl-accounts.md`). The CRM copy of record is sorento-crm
 `documentation/plans/sales/CONTRACT-gl-accounts-feed.md` (lane GL-ACCOUNTS-CRM); if this summary and it differ,
 the CRM wins.
 

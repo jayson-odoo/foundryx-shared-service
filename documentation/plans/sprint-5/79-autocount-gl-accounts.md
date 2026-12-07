@@ -1,4 +1,4 @@
-# 78 - AutoCount GL accounts feed (lane GL-ACCOUNTS-SS, size M)
+# 79 - AutoCount GL accounts feed (lane GL-ACCOUNTS-SS, size M)
 
 Status: Build. Pairs with lane GL-ACCOUNTS-CRM (sorento-crm PR #3321, `CONTRACT-gl-accounts-feed.md`, the
 contract of record). Owner 7 Dec: "the shared service should have an entity for GL because there's a GL table
@@ -68,7 +68,7 @@ filter, so the tally never goes blank; a changed selection re-sends the months f
 
 ## Tests
 
-`service_backend/tests/test_autocount_gl_accounts.py` (37): gate, registration, scheduling, identity, SQL shape
+`service_backend/tests/test_autocount_gl_accounts.py` (39): gate, registration, scheduling, identity, SQL shape
 (read only, GLMast only, no AccType), mapping to the exact contract record, wire keys, duplicate / caps errors,
 staged round trip, sink door, refuse-not-log, journal filter untouched. Pins moved: entity parity, document
 mapping count, AR snapshot set, FE add-entity counts and autocount-meta list.
