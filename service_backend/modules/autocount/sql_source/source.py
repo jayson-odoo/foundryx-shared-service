@@ -51,6 +51,7 @@ from app.database import release_read_transactions
 from app.secrets import decrypt_secret
 
 from ..canonical.documents import (
+    ENTITY_GL_ACCOUNTS,
     LINKED_DOCUMENT_ENTITY_TYPES,
     vendor_json_value,
     LINE_QUERY_DOC_KEY_PARAM,
@@ -142,6 +143,22 @@ MAX_EXTRACT_ROWS = 200_000
 # single read can return, so a fixed count-of-documents ceiling on top of it
 # would only ever fire below a pass that paging already keeps safe.
 MAX_DOCUMENT_LINES_PER_HEADER = 5000
+
+# GL-ACCOUNTS-SS - a record whose lines are a whole master list carries its
+# own, higher ceiling: the `gl_accounts` record is ONE book's whole chart of
+# accounts (~5,900 rows on the largest live book), capped at the CRM's own
+# contract-2.20 limit. Every other document keeps the default above.
+DOCUMENT_LINE_CAP_OVERRIDES: Dict[str, int] = {ENTITY_GL_ACCOUNTS: 20000}
+# The largest cap any entity has - the Simulate payload's schema ceiling; the
+# per-entity cap is re-checked by the service (`document_line_cap`).
+LARGEST_DOCUMENT_LINE_CAP = max(
+    [MAX_DOCUMENT_LINES_PER_HEADER, *DOCUMENT_LINE_CAP_OVERRIDES.values()]
+)
+
+
+def document_line_cap(entity_type: Optional[str]) -> int:
+    """One header's line ceiling for this entity (read at call time)."""
+    return DOCUMENT_LINE_CAP_OVERRIDES.get(entity_type or "", MAX_DOCUMENT_LINES_PER_HEADER)
 
 # ── fingerprint sweep (feat/line-fingerprint-sweep) ──────────────────────────
 # The changed-key IN-list a sweep's keyed header re-fetch binds, chunked the
@@ -1900,10 +1917,11 @@ class SqlDbSource:
         # ``WHERE`` clause that is too loose, or missing entirely) is caught
         # here rather than silently attaching thousands of unrelated rows to
         # one document. Same fail-safe contract: nothing is staged or pushed.
-        if len(rows) > MAX_DOCUMENT_LINES_PER_HEADER:
+        cap = document_line_cap(getattr(self, "entity_type", None))
+        if len(rows) > cap:
             raise SqlDocumentCapExceeded(
                 f"Document '{doc_key_value}' has {len(rows):,} line rows - over "
-                f"the safety cap ({MAX_DOCUMENT_LINES_PER_HEADER:,}). Nothing was "
+                f"the safety cap ({cap:,}). Nothing was "
                 f"staged or pushed. Check the line query's WHERE clause."
             )
         return rows

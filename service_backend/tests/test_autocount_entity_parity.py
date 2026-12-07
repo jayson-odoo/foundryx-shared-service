@@ -75,10 +75,10 @@ def test_ac_sql_db_entity_types_is_every_extractable_entity_minus_grn():
     # consignment / consignment_return - fifteen. Plan 32: + the four billing
     # documents and ar_outstanding - twenty. SS-AR-KNOCKOFFS: + ar_knockoffs -
     # twenty-one. SS-GL-JOURNALS: + gl_journal_lines - twenty-two.
-    assert len(ts_sql_db) == 22, (
+    assert len(ts_sql_db) == 23, (
         "AC_SQL_DB_ENTITY_TYPES must include shipping_order (AC-02-10), "
         "brand (AC-08-31), the four AC-CANCEL-PULL documents and the five "
-        "plan-32 billing entities, ar_knockoffs and gl_journal_lines - got "
+        "plan-32 billing entities, ar_knockoffs, gl_journal_lines and gl_accounts - got "
         f"{len(ts_sql_db)}: {sorted(ts_sql_db)}"
     )
     for linked in (

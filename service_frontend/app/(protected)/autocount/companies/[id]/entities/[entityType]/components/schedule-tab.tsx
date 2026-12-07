@@ -155,6 +155,7 @@ export function ScheduleTab({
             entityType !== 'ar_outstanding' &&
             entityType !== 'ar_knockoffs' &&
             entityType !== 'gl_journal_lines' &&
+            entityType !== 'gl_accounts' &&
             hasWatermark
           }
         >
