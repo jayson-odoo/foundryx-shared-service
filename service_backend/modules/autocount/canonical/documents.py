@@ -301,6 +301,20 @@ def advertises_delivery_branch(advertised: Any) -> bool:
     return advertises_at_least(advertised, DELIVERY_BRANCH_MIN_CONTRACT)
 
 
+# EINVOICE-LINK-SS: the AutoCount e-invoice (MyInvois) header fields on every
+# IV / CS / CN / DN record (``einvoice_uuid``, ``einvoice_long_id``,
+# ``einvoice_validation_link``, ``einvoice_status``) - sent only to a consumer
+# advertising at least this (the CRM's billing ingest is ``extra="forbid"``).
+# Below it the payload is byte-identical. ``sinks_sorento.
+# EINVOICE_CONTRACT_VERSION`` is the same number.
+EINVOICE_MIN_CONTRACT: Tuple[int, int] = (2, 21)
+
+
+def advertises_einvoice(advertised: Any) -> bool:
+    """True when the advertised contract is known and >= 2.21 (``advertises_at_least``)."""
+    return advertises_at_least(advertised, EINVOICE_MIN_CONTRACT)
+
+
 # SS-SO-MODIFIED-BY (partner of the CRM's STOCK-DEBT-CHANGED-BY-CS): the CRM's
 # ``CanonicalSalesOrder.modified_by`` is ``Optional[str]`` max 100 (a longer
 # value is a 422 there), so the SO's derived value is cut to this.
@@ -1321,6 +1335,15 @@ class CanonicalBillingDocument(CanonicalDocument):
     # already resolve (`link_do_doc_key`). Never matched by DO number. `[]`
     # when no line came from a DO (always for CN / DN).
     do_refs: List[str] = Field(default_factory=list)
+    # EINVOICE-LINK-SS - the document's AutoCount e-invoice (MyInvois) header
+    # columns (`presets.EINVOICE_HEADER_COLUMNS`), trimmed; blank -> null, and
+    # null on a book without the columns. The validation link is what the CRM
+    # shows; the UUID + long id let it build the public link when the book
+    # holds no link.
+    einvoice_uuid: Optional[str] = Field(None, max_length=100)
+    einvoice_long_id: Optional[str] = Field(None, max_length=100)
+    einvoice_validation_link: Optional[str] = Field(None, max_length=400)
+    einvoice_status: Optional[str] = Field(None, max_length=50)
     lines: List[CanonicalBillingDocumentLine] = Field(default_factory=list)
 
     SINK_FIELDS: ClassVar[Tuple[str, ...]] = (
@@ -1336,6 +1359,10 @@ class CanonicalBillingDocument(CanonicalDocument):
     )
     # Sent only to a CRM advertising >= 2.20 (its ingest is `extra="forbid"`).
     DELIVERY_BRANCH_FIELDS: ClassVar[Tuple[str, ...]] = ("branch_code", "do_refs")
+    # Sent only to a CRM advertising >= 2.21 (same reason).
+    EINVOICE_FIELDS: ClassVar[Tuple[str, ...]] = (
+        "einvoice_uuid", "einvoice_long_id", "einvoice_validation_link", "einvoice_status",
+    )
 
     def comparable(self) -> Dict[str, Any]:
         """The change-detection snapshot. An EMPTY ``do_refs`` is left out, so
@@ -1386,6 +1413,8 @@ class CanonicalBillingDocument(CanonicalDocument):
         keys = self.SINK_FIELDS
         if advertises_delivery_branch(advertised_contract):
             keys = keys + self.DELIVERY_BRANCH_FIELDS
+        if advertises_einvoice(advertised_contract):
+            keys = keys + self.EINVOICE_FIELDS
         for key in keys:
             value = data.get(key)
             if key == "source_modified_at":

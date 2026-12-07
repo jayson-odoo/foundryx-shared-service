@@ -141,6 +141,27 @@ with one WARNING naming the task. The rewritten header changes every document's 
 re-staged once. Deploy order: CRM advertising 2.20 first, then this change; otherwise press **Re-push all** on each
 company's Sales Order / Invoice / Cash Sale / Credit Note / Debit Note task after the CRM advertises 2.20.
 
+**E-invoice (contract 2.21, EINVOICE-LINK-SS, partner of the CRM's EINVOICE-LINK).** The CRM shows the MyInvois
+e-invoice link on a billing document. Four additive HEADER keys on every IV / CS / CN / DN record, sent ONLY when
+the CRM advertises contract >= 2.21 (the ingest refuses unknown keys). Below 2.21 the payload is unchanged. Once
+2.21 is advertised every record carries all four keys on every push (null clears the CRM copy). Key names and the
+gate version are provisional until checked against the CRM spec `SS-PATCH-einvoice-link-07dec.md`; the CRM wins.
+
+| key | type | meaning |
+|---|---|---|
+| `einvoice_uuid` | string or null, max 100 | `EInvoiceUuid` on the document header, trimmed. |
+| `einvoice_long_id` | string or null, max 100 | `EInvoiceLongId` on the document header, trimmed. |
+| `einvoice_validation_link` | string or null, max 400 | `EInvoiceValidationLink` on the document header, as AutoCount holds it. |
+| `einvoice_status` | string or null, max 50 | `EInvoiceStatus` on the document header, as text. |
+
+A book on an AutoCount version without e-invoice has none of these columns: the header query reads them through a
+null-safe `OUTER APPLY` (each column unqualified inside a re-read of the document's own header row, falling back to a
+NULL default row one scope out), so such a book keeps syncing and sends all four as null. Stored task header queries
+move to the new text through module 0.33.0 / Alembic 0061 (`backfill_billing_einvoice`): only a header `query`
+byte-identical to the frozen pre-lane preset is rewritten (plus one header row per column); a customised one is left
+alone with one WARNING naming the task. Deploy order: CRM advertising 2.21 first, then this change; otherwise press
+**Re-push all** on each company's Invoice / Cash Sale / Credit Note / Debit Note task after the CRM advertises 2.21.
+
 ## 14. ar_outstanding (contract 2.10) and the billing pull
 
 | Call | Slug | Body |

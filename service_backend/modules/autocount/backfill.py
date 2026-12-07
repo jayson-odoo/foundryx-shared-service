@@ -3946,7 +3946,11 @@ def backfill_header_branch_code(
         before=_PRE_BRANCH_HEADER_QUERIES, after=_BRANCH_HEADER_QUERIES,
         fields=_BRANCH_HEADER_FIELDS, scope=SCOPE_HEADER,
         # SS-SO-MODIFIED-BY: the next SO header text is current, not customised.
-        later={ENTITY_SALES_ORDER: (_MODIFIED_BY_SO_HEADER_QUERY,)},
+        later={
+            ENTITY_SALES_ORDER: (_MODIFIED_BY_SO_HEADER_QUERY,),
+            # EINVOICE-LINK-SS: the next billing header text is current too.
+            **{entity_type: (text,) for entity_type, text in _EINVOICE_HEADER_QUERIES.items()},
+        },
         customised_warning=(
             "Task %s (%s) has a header query the branch-code backfill does not "
             "recognise as the AutoCount preset - left untouched. Add "
@@ -4842,3 +4846,79 @@ def _rewrite_stock_gl_line_query(
         )
         touched += 1
     return touched
+
+
+# ── EINVOICE-LINK-SS - billing headers read the e-invoice columns ────────────
+#
+# The stored billing header `query` texts as the presets wrote them BEFORE this
+# lane, FROZEN: the DELIVERY-BRANCH-S5-SS targets. The pass rewrites each to
+# also select the e-invoice columns through the null-safe `ei` apply (frozen
+# here too, pinned equal to today's preset by `test_the_frozen_texts_are_todays_
+# preset`) and adds one header row per column.
+_PRE_EINVOICE_HEADER_QUERIES: Dict[str, str] = {
+    entity_type: _BRANCH_HEADER_QUERIES[entity_type]
+    for entity_type in ("invoice", "cash_sale", "credit_note", "debit_note")
+}
+_EINVOICE_TABLES: Dict[str, str] = {
+    "invoice": "IV", "cash_sale": "CS", "credit_note": "CN", "debit_note": "DN",
+}
+# (column, canonical field, SQL type of the NULL default) - frozen copy of
+# `presets.EINVOICE_HEADER_COLUMNS` at this lane.
+_EINVOICE_COLUMNS: Tuple[Tuple[str, str, str], ...] = (
+    ("EInvoiceUuid", "einvoice_uuid", "nvarchar(100)"),
+    ("EInvoiceLongId", "einvoice_long_id", "nvarchar(100)"),
+    ("EInvoiceValidationLink", "einvoice_validation_link", "nvarchar(400)"),
+    ("EInvoiceStatus", "einvoice_status", "nvarchar(50)"),
+)
+_EINVOICE_SELECT_ANCHOR = " FROM {database}.dbo."
+
+
+def _einvoice_header(old: str, table: str) -> str:
+    select = ", ".join(f"ei.{c} AS {c}" for c, _, _ in _EINVOICE_COLUMNS)
+    defaults = ", ".join(f"CAST(NULL AS {t}) AS {c}" for c, _, t in _EINVOICE_COLUMNS)
+    picks = ", ".join(f"{c} AS {c}" for c, _, _ in _EINVOICE_COLUMNS)
+    outs = ", ".join(f"ex.{c} AS {c}" for c, _, _ in _EINVOICE_COLUMNS)
+    head, tail = old.split(_EINVOICE_SELECT_ANCHOR, 1)
+    return (
+        f"{head}, {select}{_EINVOICE_SELECT_ANCHOR}{tail}"
+        f" OUTER APPLY (SELECT {outs} FROM (SELECT {defaults}) AS ed "
+        f"OUTER APPLY (SELECT {picks} FROM {{database}}.dbo.{table} AS e "
+        "WHERE e.DocKey = h.DocKey) AS ex) AS ei"
+    )
+
+
+_EINVOICE_HEADER_QUERIES: Dict[str, str] = {
+    entity_type: _einvoice_header(old, _EINVOICE_TABLES[entity_type])
+    for entity_type, old in _PRE_EINVOICE_HEADER_QUERIES.items()
+}
+_EINVOICE_HEADER_FIELDS: Tuple[Tuple[str, str, str], ...] = tuple(
+    (column, field, "string") for column, field, _ in _EINVOICE_COLUMNS
+)
+
+
+def backfill_billing_einvoice(
+    bind: Any, *, schema: Optional[str] = AUTOCOUNT_SCHEMA, tenant_id: Optional[str] = None,
+) -> int:
+    """EINVOICE-LINK-SS - move every existing ``invoice`` / ``cash_sale`` /
+    ``credit_note`` / ``debit_note`` task onto the header query that reads the
+    AutoCount e-invoice columns null-safe (a book without them reads null).
+    Returns the number of changes.
+
+    A stored header ``query`` is rewritten ONLY when byte-identical to the
+    company's substitution of the frozen pre-lane preset text; the columns join
+    ``result_columns`` (NULL stays NULL) and each gets an enabled header row
+    (unless any row on its field exists). A customised query is left alone with
+    one WARNING naming the task. ``tenant_id`` (``update_tenant``) scopes the
+    pass; ``None`` (the deploy migration) covers every tenant. Does not commit.
+    """
+    return _backfill_billing_line_columns(
+        bind, schema=schema, tenant_id=tenant_id,
+        before=_PRE_EINVOICE_HEADER_QUERIES, after=_EINVOICE_HEADER_QUERIES,
+        fields=_EINVOICE_HEADER_FIELDS, scope=SCOPE_HEADER,
+        customised_warning=(
+            "Task %s (%s) has a header query the e-invoice backfill does not "
+            "recognise as the AutoCount preset - left untouched. Pick the preset "
+            "query again (or add the e-invoice columns) and map them on the "
+            "Mapping tab so the CRM receives the document's e-invoice link."
+        ),
+    )

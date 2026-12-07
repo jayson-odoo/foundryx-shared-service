@@ -56,6 +56,7 @@ from .canonical.documents import (
     FURTHER_DESC_RTF_MIN_CONTRACT,
     ACCOUNT_NO_MIN_CONTRACT,
     DELIVERY_BRANCH_MIN_CONTRACT,
+    EINVOICE_MIN_CONTRACT,
     REPLACES_LINE_REF_MIN_CONTRACT,
     CanonicalBillingDocument,
     CanonicalDocument,
@@ -417,6 +418,11 @@ ACCOUNT_NO_CONTRACT_VERSION = ContractVersion(*ACCOUNT_NO_MIN_CONTRACT)
 # SO + billing headers and `do_refs` on billing headers; sent only when the CRM
 # ADVERTISES at least this (SO and billing ingest are ``extra="forbid"``).
 DELIVERY_BRANCH_CONTRACT_VERSION = ContractVersion(*DELIVERY_BRANCH_MIN_CONTRACT)
+
+# EINVOICE-LINK-SS (CRM lane EINVOICE-LINK) - the e-invoice header fields on
+# billing records; sent only when the CRM ADVERTISES at least this (billing
+# ingest is ``extra="forbid"``).
+EINVOICE_CONTRACT_VERSION = ContractVersion(*EINVOICE_MIN_CONTRACT)
 
 # Plan 72 (sorento-crm #2676, contract 2.15) - the project registrations doc
 # feed: >= 2.15 AND `project_registrations` advertised.
