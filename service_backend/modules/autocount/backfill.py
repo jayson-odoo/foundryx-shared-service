@@ -4862,25 +4862,30 @@ _PRE_EINVOICE_HEADER_QUERIES: Dict[str, str] = {
 _EINVOICE_TABLES: Dict[str, str] = {
     "invoice": "IV", "cash_sale": "CS", "credit_note": "CN", "debit_note": "DN",
 }
-# (column, canonical field, SQL type of the NULL default) - frozen copy of
-# `presets.EINVOICE_HEADER_COLUMNS` at this lane.
-_EINVOICE_COLUMNS: Tuple[Tuple[str, str, str], ...] = (
-    ("EInvoiceUuid", "einvoice_uuid", "nvarchar(100)"),
-    ("EInvoiceLongId", "einvoice_long_id", "nvarchar(100)"),
-    ("EInvoiceValidationLink", "einvoice_validation_link", "nvarchar(400)"),
-    ("EInvoiceStatus", "einvoice_status", "nvarchar(50)"),
+# (column, canonical field, transform, SQL type of the NULL default) - frozen
+# copy of `presets.EINVOICE_HEADER_COLUMNS` at this lane.
+_EINVOICE_COLUMNS: Tuple[Tuple[str, str, str, str], ...] = (
+    ("EInvoiceValidationLink", "einvoice_link", "string", "nvarchar(500)"),
+    ("EInvoiceUuid", "einvoice_uuid", "string", "nvarchar(64)"),
+    ("EInvoiceStatus", "einvoice_status", "string", "nvarchar(20)"),
+    ("EInvoiceValidatedDateTime", "einvoice_validated_at", "datetime", "datetime"),
 )
 _EINVOICE_SELECT_ANCHOR = " FROM {database}.dbo."
 
 
 def _einvoice_header(old: str, table: str) -> str:
-    select = ", ".join(f"ei.{c} AS {c}" for c, _, _ in _EINVOICE_COLUMNS)
-    defaults = ", ".join(f"CAST(NULL AS {t}) AS {c}" for c, _, t in _EINVOICE_COLUMNS)
-    picks = ", ".join(f"{c} AS {c}" for c, _, _ in _EINVOICE_COLUMNS)
-    outs = ", ".join(f"ex.{c} AS {c}" for c, _, _ in _EINVOICE_COLUMNS)
+    present = " + ".join(
+        f"CASE WHEN COL_LENGTH('{{database}}.dbo.{table}', '{c}') IS NULL "
+        f"THEN '' ELSE '{c},' END"
+        for c, _, _, _ in _EINVOICE_COLUMNS
+    )
+    select = ", ".join(f"ei.{c} AS {c}" for c, _, _, _ in _EINVOICE_COLUMNS)
+    defaults = ", ".join(f"CAST(NULL AS {t}) AS {c}" for c, _, _, t in _EINVOICE_COLUMNS)
+    picks = ", ".join(f"{c} AS {c}" for c, _, _, _ in _EINVOICE_COLUMNS)
+    outs = ", ".join(f"ex.{c} AS {c}" for c, _, _, _ in _EINVOICE_COLUMNS)
     head, tail = old.split(_EINVOICE_SELECT_ANCHOR, 1)
     return (
-        f"{head}, {select}{_EINVOICE_SELECT_ANCHOR}{tail}"
+        f"{head}, {select}, {present} AS EInvoiceColumns{_EINVOICE_SELECT_ANCHOR}{tail}"
         f" OUTER APPLY (SELECT {outs} FROM (SELECT {defaults}) AS ed "
         f"OUTER APPLY (SELECT {picks} FROM {{database}}.dbo.{table} AS e "
         "WHERE e.DocKey = h.DocKey) AS ex) AS ei"
@@ -4891,8 +4896,11 @@ _EINVOICE_HEADER_QUERIES: Dict[str, str] = {
     entity_type: _einvoice_header(old, _EINVOICE_TABLES[entity_type])
     for entity_type, old in _PRE_EINVOICE_HEADER_QUERIES.items()
 }
+# The rows the pass adds. The presence list `EInvoiceColumns` gets no row (the
+# engine reads it, it is never mapped); it shows in `result_columns` after the
+# task's next Preview.
 _EINVOICE_HEADER_FIELDS: Tuple[Tuple[str, str, str], ...] = tuple(
-    (column, field, "string") for column, field, _ in _EINVOICE_COLUMNS
+    (column, field, transform) for column, field, transform, _ in _EINVOICE_COLUMNS
 )
 
 

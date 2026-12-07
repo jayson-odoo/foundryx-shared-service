@@ -302,8 +302,8 @@ def advertises_delivery_branch(advertised: Any) -> bool:
 
 
 # EINVOICE-LINK-SS: the AutoCount e-invoice (MyInvois) header fields on every
-# IV / CS / CN / DN record (``einvoice_uuid``, ``einvoice_long_id``,
-# ``einvoice_validation_link``, ``einvoice_status``) - sent only to a consumer
+# IV / CS / CN / DN record (``einvoice_link``, ``einvoice_uuid``,
+# ``einvoice_status``, ``einvoice_validated_at``) - sent only to a consumer
 # advertising at least this (the CRM's billing ingest is ``extra="forbid"``).
 # Below it the payload is byte-identical. ``sinks_sorento.
 # EINVOICE_CONTRACT_VERSION`` is the same number.
@@ -1335,15 +1335,19 @@ class CanonicalBillingDocument(CanonicalDocument):
     # already resolve (`link_do_doc_key`). Never matched by DO number. `[]`
     # when no line came from a DO (always for CN / DN).
     do_refs: List[str] = Field(default_factory=list)
-    # EINVOICE-LINK-SS - the document's AutoCount e-invoice (MyInvois) header
-    # columns (`presets.EINVOICE_HEADER_COLUMNS`), trimmed; blank -> null, and
-    # null on a book without the columns. The validation link is what the CRM
-    # shows; the UUID + long id let it build the public link when the book
-    # holds no link.
-    einvoice_uuid: Optional[str] = Field(None, max_length=100)
-    einvoice_long_id: Optional[str] = Field(None, max_length=100)
-    einvoice_validation_link: Optional[str] = Field(None, max_length=400)
-    einvoice_status: Optional[str] = Field(None, max_length=50)
+    # EINVOICE-LINK-SS (contract 2.21) - the document's AutoCount e-invoice
+    # (MyInvois) header columns (`presets.EINVOICE_HEADER_COLUMNS`), trimmed;
+    # blank -> null. `einvoice_link` is a bearer link: never logged.
+    einvoice_link: Optional[str] = Field(None, max_length=500)
+    einvoice_uuid: Optional[str] = Field(None, max_length=64)
+    einvoice_status: Optional[str] = Field(None, max_length=20)
+    einvoice_validated_at: Optional[datetime] = None
+    # EINVOICE-LINK-SS - MINTED by the engine, never mapped or sent: which of
+    # `EINVOICE_FIELDS` the source really holds (an enabled mapping row on a
+    # column the book's header table has). Only these keys go on the wire: an
+    # absent key keeps the CRM's copy, a null clears it, so a book without
+    # the columns must send nothing rather than nulls.
+    einvoice_keys: List[str] = Field(default_factory=list)
     lines: List[CanonicalBillingDocumentLine] = Field(default_factory=list)
 
     SINK_FIELDS: ClassVar[Tuple[str, ...]] = (
@@ -1355,13 +1359,13 @@ class CanonicalBillingDocument(CanonicalDocument):
     # Never mapping targets: minted (`source_ref`), fixed per entity
     # (`document_type`), or always null (`against_source_ref`).
     UNMAPPED_FIELDS: ClassVar[Tuple[str, ...]] = (
-        "source_ref", "document_type", "against_source_ref", "do_refs",
+        "source_ref", "document_type", "against_source_ref", "do_refs", "einvoice_keys",
     )
     # Sent only to a CRM advertising >= 2.20 (its ingest is `extra="forbid"`).
     DELIVERY_BRANCH_FIELDS: ClassVar[Tuple[str, ...]] = ("branch_code", "do_refs")
     # Sent only to a CRM advertising >= 2.21 (same reason).
     EINVOICE_FIELDS: ClassVar[Tuple[str, ...]] = (
-        "einvoice_uuid", "einvoice_long_id", "einvoice_validation_link", "einvoice_status",
+        "einvoice_link", "einvoice_uuid", "einvoice_status", "einvoice_validated_at",
     )
 
     def comparable(self) -> Dict[str, Any]:
@@ -1373,6 +1377,10 @@ class CanonicalBillingDocument(CanonicalDocument):
         data = super().comparable()
         if not data.get("do_refs"):
             data.pop("do_refs", None)
+        # EINVOICE-LINK-SS: which columns the book has is not a change of the
+        # document (a book upgraded to e-invoice must not re-push every
+        # record); the e-invoice VALUES themselves still diff.
+        data.pop("einvoice_keys", None)
         return data
 
     @property
@@ -1414,10 +1422,12 @@ class CanonicalBillingDocument(CanonicalDocument):
         if advertises_delivery_branch(advertised_contract):
             keys = keys + self.DELIVERY_BRANCH_FIELDS
         if advertises_einvoice(advertised_contract):
-            keys = keys + self.EINVOICE_FIELDS
+            # Only the keys the source holds (absent = the CRM keeps its copy).
+            keys = keys + tuple(key for key in self.EINVOICE_FIELDS if key in self.einvoice_keys)
         for key in keys:
             value = data.get(key)
-            if key == "source_modified_at":
+            if key in ("source_modified_at", "einvoice_validated_at"):
+                # AutoCount wall time (MYT, held labelled UTC) -> aware ISO.
                 value = _myt_wall_time(value)
             elif isinstance(value, date):
                 value = value.isoformat()

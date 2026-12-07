@@ -130,7 +130,7 @@ def test_ac_63_23_there_is_a_single_module_migration_head():
         if d:
             downs.add(d.group(1))
     heads = revisions - downs
-    assert heads == {"0060_autocount_gl_case_key"}, heads  # GL CASE-key fix ships 0060 on top of 0059
+    assert heads == {"0061_autocount_einvoice"}, heads  # EINVOICE-LINK-SS ships 0061 on top of 0060
 
 
 # ------------------------------------------------------------------ rig

@@ -4,15 +4,18 @@ billing document (IV / CS / CN / DN), so the CRM can show the e-invoice link.
 Additive only: the keys reach a CRM advertising the e-invoice contract (its
 billing ingest is ``extra="forbid"``); below it the payload is byte-identical.
 A book on an older AutoCount has no e-invoice columns: the header query must
-still run there and read them as null, so the columns are read through a
-fallback ``OUTER APPLY`` (an unqualified column falls back to the NULL default
-row when the header table does not have it) - never a bare ``h.<column>``.
+still run there, so the columns are read through a fallback ``OUTER APPLY``
+(an unqualified column falls back to the NULL default row when the header
+table does not have it) - never a bare ``h.<column>`` - and ``EInvoiceColumns``
+lists the columns the table really has. A key is sent only for a column the
+source holds: absent = the CRM keeps its copy, null = the CRM clears it.
 Existing tasks keep a STORED header ``query``: the backfill rewrites it only
 when byte-identical to the frozen pre-lane preset. All values are fake.
 """
 from __future__ import annotations
 
 import json
+from datetime import datetime, timedelta, timezone
 import logging
 import re
 from pathlib import Path
@@ -34,7 +37,11 @@ from modules.autocount.canonical.documents import (
 from modules.autocount.mapping import SCOPE_HEADER
 from modules.autocount.mapping_catalog import accepted_field_names, required_field_names
 from modules.autocount.models import AcEntityConfig, AcFieldMapping
-from modules.autocount.presets import DOCUMENT_PRESETS, EINVOICE_HEADER_COLUMNS
+from modules.autocount.presets import (
+    DOCUMENT_PRESETS,
+    EINVOICE_HEADER_COLUMNS,
+    EINVOICE_PRESENCE_COLUMN,
+)
 from modules.autocount.sinks_sorento import EINVOICE_CONTRACT_VERSION, ContractVersion, SorentoSink
 
 from tests.test_autocount_billing_feed import HEADER_WIRE_KEYS, _engine, _iv_line, _iv_row, _ok
@@ -42,17 +49,19 @@ from tests.test_autocount_delivery_branch import _company, _config, db  # noqa: 
 
 BILLING_ENTITIES = (ENTITY_INVOICE, ENTITY_CASH_SALE, ENTITY_CREDIT_NOTE, ENTITY_DEBIT_NOTE)
 HEADER_TABLES = {ENTITY_INVOICE: "IV", ENTITY_CASH_SALE: "CS", ENTITY_CREDIT_NOTE: "CN", ENTITY_DEBIT_NOTE: "DN"}
-FIELDS = tuple(field for _, field, _ in EINVOICE_HEADER_COLUMNS)
-COLUMNS = tuple(column for column, _, _ in EINVOICE_HEADER_COLUMNS)
+FIELDS = tuple(field for _, field, _, _ in EINVOICE_HEADER_COLUMNS)
+COLUMNS = tuple(column for column, _, _, _ in EINVOICE_HEADER_COLUMNS)
 NEW = ContractVersion(*EINVOICE_MIN_CONTRACT)
 OLD = ContractVersion(EINVOICE_MIN_CONTRACT[0], EINVOICE_MIN_CONTRACT[1] - 1)
+LINK = "https://myinvois.hasil.gov.my/FAKEUUID0000000000000000/share/FAKELONGID00000000000000000000"
 SAMPLE = {
-    "EInvoiceUuid": " FAKEUUID0001 ",
-    "EInvoiceLongId": "FAKELONGID0001",
-    "EInvoiceValidationLink": "https://myinvois.example/FAKEUUID0001/share/FAKELONGID0001",
+    "EInvoiceValidationLink": LINK,
+    "EInvoiceUuid": " FAKEUUID0000000000000000 ",
     "EInvoiceStatus": "Valid",
+    "EInvoiceValidatedDateTime": datetime(2026, 11, 3, 14, 5, 6),
+    EINVOICE_PRESENCE_COLUMN: ",".join(COLUMNS) + ",",
 }
-
+NO_COLUMNS = {**{column: None for column in COLUMNS}, EINVOICE_PRESENCE_COLUMN: ""}
 
 def _billing(entity_type: str = ENTITY_INVOICE, **header):
     mapped = _engine(entity_type).map_document(_iv_row(_lines=[_iv_line()], **header))
@@ -63,9 +72,12 @@ def _billing(entity_type: str = ENTITY_INVOICE, **header):
 # ── preset ───────────────────────────────────────────────────────────────────
 
 
-def test_the_columns_include_the_validation_link():
-    assert ("EInvoiceValidationLink", "einvoice_validation_link") in {
-        (column, field) for column, field, _ in EINVOICE_HEADER_COLUMNS
+def test_the_columns_are_the_spec_columns():
+    assert {(c, f, t) for c, f, t, _ in EINVOICE_HEADER_COLUMNS} == {
+        ("EInvoiceValidationLink", "einvoice_link", "string"),
+        ("EInvoiceUuid", "einvoice_uuid", "string"),
+        ("EInvoiceStatus", "einvoice_status", "string"),
+        ("EInvoiceValidatedDateTime", "einvoice_validated_at", "datetime"),
     }
 
 
@@ -78,14 +90,18 @@ def test_every_billing_header_reads_the_einvoice_columns_null_safe(entity_type):
         # Never a bare header column: a book without it would fail every run.
         assert f"h.{column}" not in query
         # The NULL default row the unqualified column falls back to.
-        assert re.search(rf"CAST\(NULL AS n?varchar\(\d+\)\) AS {column}\b", query)
+        assert re.search(rf"CAST\(NULL AS [a-z]+(\(\d+\))?\) AS {column}\b", query)
+        # ... and the presence check that tells a real column from the default.
+        assert f"COL_LENGTH('{{database}}.dbo.{table}', '{column}')" in query
+    assert f"AS {EINVOICE_PRESENCE_COLUMN} FROM" in query
     # The re-read of the document's own header row, keyed on its DocKey.
     assert f"FROM {{database}}.dbo.{table} AS e WHERE e.DocKey = h.DocKey" in query
     assert query.rstrip().endswith(") AS ei")
     rows = {f.source_path: (f.canonical_field, f.transform, f.enabled, f.required)
             for f in DOCUMENT_PRESETS[entity_type].header}
-    for column, field, _ in EINVOICE_HEADER_COLUMNS:
-        assert rows[column] == (field, "string", True, False)
+    for column, field, transform, _ in EINVOICE_HEADER_COLUMNS:
+        assert rows[column] == (field, transform, True, False)
+    assert EINVOICE_PRESENCE_COLUMN not in rows  # read by the engine, never mapped
 
 
 @pytest.mark.parametrize("entity_type", BILLING_ENTITIES)
@@ -116,25 +132,60 @@ def test_the_catalog_maps_the_fields_and_requires_none(entity_type):
 @pytest.mark.parametrize("entity_type", BILLING_ENTITIES)
 def test_each_billing_document_carries_its_einvoice_fields(entity_type):
     record = _billing(entity_type, **SAMPLE)
-    assert record.einvoice_uuid == "FAKEUUID0001"
-    assert record.einvoice_long_id == "FAKELONGID0001"
-    assert record.einvoice_validation_link == SAMPLE["EInvoiceValidationLink"]
+    assert record.einvoice_link == LINK
+    assert record.einvoice_uuid == "FAKEUUID0000000000000000"
     assert record.einvoice_status == "Valid"
+    assert record.einvoice_validated_at == datetime(2026, 11, 3, 14, 5, 6, tzinfo=timezone.utc)
+    assert record.einvoice_keys == list(FIELDS)
 
 
-def test_a_book_without_the_columns_maps_to_null():
-    """The fallback row reads NULL on a book without e-invoice columns."""
-    record = _billing(ENTITY_INVOICE, **{column: None for column in COLUMNS})
+def test_a_book_without_the_columns_holds_no_keys():
+    record = _billing(ENTITY_INVOICE, **NO_COLUMNS)
     assert all(getattr(record, field) is None for field in FIELDS)
+    assert record.einvoice_keys == []
 
 
-def test_a_blank_value_is_null():
-    record = _billing(ENTITY_INVOICE, EInvoiceUuid="  ", EInvoiceValidationLink="")
-    assert record.einvoice_uuid is None and record.einvoice_validation_link is None
+def test_a_row_without_the_columns_at_all_holds_no_keys():
+    """A pre-lane stored query (no e-invoice columns, no presence list)."""
+    assert _billing(ENTITY_INVOICE).einvoice_keys == []
+
+
+def test_a_partial_book_holds_only_its_columns():
+    row = {**SAMPLE, EINVOICE_PRESENCE_COLUMN: "EInvoiceUuid,EInvoiceStatus,"}
+    assert _billing(ENTITY_INVOICE, **row).einvoice_keys == ["einvoice_uuid", "einvoice_status"]
+
+
+def test_a_disabled_mapping_row_holds_no_key():
+    from modules.autocount.mapping import MappingEngine
+
+    engine = _engine(ENTITY_INVOICE)
+    rows = [r for r in engine.header_rows if r.canonical_field != "einvoice_link"]
+    engine.header_rows = rows
+    assert "einvoice_link" not in engine.map_document(_iv_row(**SAMPLE)).record.einvoice_keys
+    assert isinstance(engine, MappingEngine)
+
+
+def test_a_hand_written_query_without_the_list_is_trusted_for_what_it_selects():
+    row = {k: v for k, v in SAMPLE.items() if k != EINVOICE_PRESENCE_COLUMN}
+    row.pop("EInvoiceStatus")
+    assert _billing(ENTITY_INVOICE, **row).einvoice_keys == [
+        "einvoice_link", "einvoice_uuid", "einvoice_validated_at",
+    ]
+
+
+def test_a_blank_value_is_null_but_still_held():
+    record = _billing(ENTITY_INVOICE, **{**SAMPLE, "EInvoiceValidationLink": "  ", "EInvoiceUuid": ""})
+    assert record.einvoice_link is None and record.einvoice_uuid is None
+    assert "einvoice_link" in record.einvoice_keys
 
 
 def test_a_numeric_status_is_kept_as_text():
-    assert _billing(ENTITY_INVOICE, EInvoiceStatus=2).einvoice_status == "2"
+    assert _billing(ENTITY_INVOICE, **{**SAMPLE, "EInvoiceStatus": 2}).einvoice_status == "2"
+
+
+def test_einvoice_keys_is_minted_never_a_mapping_target():
+    assert "einvoice_keys" in CanonicalBillingDocument.UNMAPPED_FIELDS
+    assert "einvoice_keys" not in accepted_field_names(ENTITY_INVOICE)
 
 
 # ── wire (contract gate) ─────────────────────────────────────────────────────
@@ -147,23 +198,37 @@ def test_the_gate_is_above_the_delivery_branch_contract():
     assert (EINVOICE_CONTRACT_VERSION.major, EINVOICE_CONTRACT_VERSION.minor) == EINVOICE_MIN_CONTRACT
 
 
-@pytest.mark.parametrize("advertised", [None, ContractVersion(2, 6), OLD])
-def test_an_older_crm_never_gets_the_einvoice_keys(advertised):
+@pytest.mark.parametrize("advertised", [None, ContractVersion(2, 6), ContractVersion(2, 20), OLD, 2.21])
+def test_a_crm_below_2_21_never_gets_the_einvoice_keys(advertised):
     payload = _billing(ENTITY_INVOICE, **SAMPLE).sink_payload(advertised_contract=advertised)
     assert not set(payload) & set(FIELDS)
 
 
 @pytest.mark.parametrize("entity_type", BILLING_ENTITIES)
-def test_a_new_crm_gets_the_einvoice_keys_on_every_billing_type(entity_type):
-    payload = _billing(entity_type, **SAMPLE).sink_payload(advertised_contract=NEW)
-    assert set(FIELDS) <= set(payload)
+@pytest.mark.parametrize("advertised", [NEW, ContractVersion(2, 22), ContractVersion(3, 0)])
+def test_a_2_21_crm_gets_the_four_keys_as_read(entity_type, advertised):
+    payload = _billing(entity_type, **SAMPLE).sink_payload(advertised_contract=advertised)
     assert set(payload) == HEADER_WIRE_KEYS | {"branch_code", "do_refs"} | set(FIELDS)
-    assert payload["einvoice_validation_link"] == SAMPLE["EInvoiceValidationLink"]
+    assert payload["einvoice_link"] == LINK
+    assert payload["einvoice_uuid"] == "FAKEUUID0000000000000000"
+    assert payload["einvoice_status"] == "Valid"
+    # Aware, the same AutoCount wall-time convention as source_modified_at.
+    validated = datetime.fromisoformat(payload["einvoice_validated_at"])
+    assert validated.utcoffset() == timedelta(hours=8)
+    assert payload["einvoice_validated_at"] == "2026-11-03T14:05:06+08:00"
 
 
-def test_a_document_without_einvoice_sends_nulls_to_clear():
-    payload = _billing(ENTITY_INVOICE).sink_payload(advertised_contract=NEW)
-    assert all(payload[field] is None for field in FIELDS)
+@pytest.mark.parametrize("row", [NO_COLUMNS, {}], ids=["book-without-columns", "pre-lane-query"])
+def test_without_the_columns_the_keys_are_absent_not_null(row):
+    payload = _billing(ENTITY_INVOICE, **row).sink_payload(advertised_contract=NEW)
+    assert not set(payload) & set(FIELDS)
+
+
+def test_an_empty_link_column_is_sent_as_null_to_clear():
+    payload = _billing(ENTITY_INVOICE, **{**SAMPLE, "EInvoiceValidationLink": ""}).sink_payload(
+        advertised_contract=NEW,
+    )
+    assert "einvoice_link" in payload and payload["einvoice_link"] is None
 
 
 def test_below_the_gate_the_payload_is_byte_identical():
@@ -172,8 +237,14 @@ def test_below_the_gate_the_payload_is_byte_identical():
     assert record.sink_payload(advertised_contract=OLD) == bare.sink_payload(advertised_contract=OLD)
 
 
+def test_the_keys_survive_the_staged_json_round_trip():
+    record = _billing(ENTITY_INVOICE, **SAMPLE)
+    again = type(record).model_validate_json(record.model_dump_json())
+    assert again.sink_payload(advertised_contract=NEW) == record.sink_payload(advertised_contract=NEW)
+
+
 @pytest.mark.parametrize("advertised,expected", [(None, False), (OLD, False), (NEW, True)])
-def test_the_billing_sink_sends_the_keys_on_the_advertised_contract(advertised, expected):
+def test_the_billing_sink_sends_the_keys_on_the_advertised_contract(advertised, expected, caplog):
     requests: List[httpx.Request] = []
 
     def handle(request):
@@ -184,10 +255,29 @@ def test_the_billing_sink_sends_the_keys_on_the_advertised_contract(advertised, 
                        company_code="ABC", contract_version=2,
                        transport=httpx.MockTransport(handle))
     sink.advertised_contract_version = advertised
-    [result] = sink.write_batch([_billing(ENTITY_INVOICE, **SAMPLE)], request_id="t")
+    with caplog.at_level(logging.DEBUG):
+        [result] = sink.write_batch([_billing(ENTITY_INVOICE, **SAMPLE)], request_id="t")
     assert result.delivered is True
     record = json.loads(requests[0].content)["records"][0]
-    assert ("einvoice_validation_link" in record) is expected
+    assert ("einvoice_link" in record) is expected
+    # The link is a bearer link: no log record ever carries it.
+    assert not [r for r in caplog.records if "FAKELONGID" in r.getMessage()]
+
+
+def test_a_failed_push_never_logs_the_link(caplog):
+    def handle(request):
+        return httpx.Response(500, json={"detail": "boom"})
+
+    sink = SorentoSink(base_url="http://x", api_key="k", entity_type=ENTITY_INVOICE,
+                       company_code="ABC", contract_version=2,
+                       transport=httpx.MockTransport(handle))
+    sink.advertised_contract_version = NEW
+    with caplog.at_level(logging.DEBUG):
+        try:
+            sink.write_batch([_billing(ENTITY_INVOICE, **SAMPLE)], request_id="t")
+        except Exception:  # noqa: BLE001 - only the logs matter here
+            pass
+    assert not [r for r in caplog.records if "FAKELONGID" in r.getMessage()]
 
 
 def test_every_billing_model_has_the_fields():
@@ -196,14 +286,19 @@ def test_every_billing_model_has_the_fields():
     assert CanonicalBillingDocument.EINVOICE_FIELDS == FIELDS
 
 
-def test_an_unchanged_document_does_not_restage_for_the_new_null_fields():
+def test_a_book_gaining_the_columns_does_not_diff_without_values():
     """A canonical staged before this lane has no e-invoice keys: a document
-    without e-invoice data must not diff (no restage wave)."""
+    with no e-invoice data must not diff (no re-push wave), even though the
+    book now has the columns."""
     from modules.autocount.sync import compute_diff
 
-    record = _billing(ENTITY_INVOICE)
+    record = _billing(ENTITY_INVOICE, **{**NO_COLUMNS, EINVOICE_PRESENCE_COLUMN: ",".join(COLUMNS)})
+    assert record.einvoice_keys == list(FIELDS)
     before = {k: v for k, v in record.comparable().items() if k not in FIELDS}
+    assert "einvoice_keys" not in record.comparable()
     assert not compute_diff(before, record.comparable())
+    # A real e-invoice value still diffs.
+    assert compute_diff(before, _billing(ENTITY_INVOICE, **SAMPLE).comparable())
 
 
 # ── backfill (module 0.33.0 / Alembic 0061) ──────────────────────────────────
@@ -255,7 +350,9 @@ def test_a_stock_task_is_rewritten_and_gets_its_rows(db, entity_type):  # noqa: 
     assert after.result_columns == ["DocKey", *COLUMNS]
     rows = {r.canonical_field: (r.source_path, r.transform, r.is_enabled, r.is_required)
             for r in _einvoice_rows(db, company.id, entity_type)}
-    assert rows == {field: (column, "string", True, False) for column, field, _ in EINVOICE_HEADER_COLUMNS}
+    assert rows == {
+        field: (column, transform, True, False) for column, field, transform, _ in EINVOICE_HEADER_COLUMNS
+    }
     assert _run(db) == 0  # idempotent
 
 
