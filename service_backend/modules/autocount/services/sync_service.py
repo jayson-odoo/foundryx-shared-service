@@ -47,9 +47,11 @@ from ..canonical.documents import (
     LINKED_DOCUMENT_MODELS,
     BILLING_DOCUMENT_MODELS,
     ENTITY_AR_KNOCKOFFS,
+    ENTITY_GL_ACCOUNTS,
     ENTITY_GL_JOURNAL_LINES,
     ENTITY_AR_OUTSTANDING,
     CanonicalArKnockoffs,
+    CanonicalGlAccounts,
     CanonicalGlJournalLines,
     CanonicalArOutstanding,
     CanonicalPurchaseOrder,
@@ -156,6 +158,8 @@ CANONICAL_MODELS = {
     ENTITY_AR_KNOCKOFFS: CanonicalArKnockoffs,
     # SS-GL-JOURNALS - the GL journal month record (contract 2.19).
     ENTITY_GL_JOURNAL_LINES: CanonicalGlJournalLines,
+    # GL-ACCOUNTS-SS - one book's whole chart of accounts (contract 2.20).
+    ENTITY_GL_ACCOUNTS: CanonicalGlAccounts,
 }
 
 

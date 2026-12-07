@@ -36,6 +36,7 @@ from .canonical.documents import (
     ENTITY_SHIPPING_ORDER,
     ENTITY_AR_OUTSTANDING,
     ENTITY_AR_KNOCKOFFS,
+    ENTITY_GL_ACCOUNTS,
     ENTITY_GL_JOURNAL_LINES,
     ENTITY_CASH_SALE,
     ENTITY_CREDIT_NOTE,
@@ -1413,6 +1414,73 @@ GL_JOURNAL_LINES_PRESET = DocumentPreset(
     fingerprint_query=_GL_FINGERPRINT_QUERY,
 )
 
+# ── GL-ACCOUNTS-SS - chart of accounts feed (CRM contract 2.20) ─────────────
+#
+# Read-only SELECT on `GLMast` (crew, 7 Dec, live books: AccNo nvarchar(12),
+# ParentAccNo, Description, Desc2, AccType nvarchar(2), SpecialAccType; NO
+# active flag, NO LastModified; the read-only login is DENIED on `AccType`, so
+# the type travels as its code). ONE record per book carrying the WHOLE chart
+# (~5900 accounts on the largest book).
+# * Key `Book` = the constant `GL` -> `{db}:GL`; the line query binds
+#   `:doc_key` (the engine requires it) and lists every account by `AccNo`.
+# * No change time on GLMast: the watermark is a constant floor, so after the
+#   first run the incremental pass never re-reads the header; a change is
+#   caught by the fingerprint sweep (`FpCount` + `FpChecksum`, every run once
+#   its interval passes) and the daily reconcile (the header's `LineCount` +
+#   `AccountChecksum` move its row hash). BINARY_CHECKSUM, not CHECKSUM: a
+#   case-only rename must count on a case-insensitive book collation. The
+#   record's `source_modified_at` is the read time (stamped at mapping).
+# * One account with a blank `AccType` fails the whole record (contract: the
+#   type is required); accepted, GLMast declares the column NOT NULL.
+# * A blank Description falls back to the account number (the CRM requires a
+#   name); a blank parent is NULL. The CRM's own marking is never read or sent.
+
+_GLA_SENT_COLUMNS = "a.AccNo, a.ParentAccNo, a.Description, a.AccType"
+
+_GLA_HEADER_QUERY = (
+    "SELECT 'GL' AS Book, CAST('2000-01-01' AS date) AS DocDate, COUNT(*) AS LineCount, "
+    f"CHECKSUM_AGG(BINARY_CHECKSUM({_GLA_SENT_COLUMNS})) AS AccountChecksum, "
+    f"{_AR_NO_MODIFIED} AS LastModified "
+    "FROM {database}.dbo.GLMast AS a"
+)
+
+_GLA_LINE_QUERY = (
+    "SELECT LTRIM(RTRIM(a.AccNo)) AS LineRef, a.AccNo AS AccNo, "
+    "COALESCE(NULLIF(LTRIM(RTRIM(a.Description)), ''), LTRIM(RTRIM(a.AccNo))) AS Name, "
+    "a.AccType AS AccType, NULLIF(LTRIM(RTRIM(a.ParentAccNo)), '') AS ParentAccNo "
+    "FROM {database}.dbo.GLMast AS a WHERE :doc_key = 'GL' "
+    "ORDER BY a.AccNo"
+)
+
+# First column aliased `DocKey` (`SqlDbSource.fetch_fingerprints` reads that
+# exact name); its value is the `Book` key.
+_GLA_FINGERPRINT_QUERY = (
+    "SELECT 'GL' AS DocKey, COUNT(*) AS FpCount, "
+    f"CHECKSUM_AGG(BINARY_CHECKSUM({_GLA_SENT_COLUMNS})) AS FpChecksum "
+    "FROM {database}.dbo.GLMast AS a"
+)
+
+GL_ACCOUNTS_PRESET = DocumentPreset(
+    label="AutoCount GL Accounts",
+    header_query=_GLA_HEADER_QUERY,
+    line_query=_GLA_LINE_QUERY,
+    key_columns=("Book",),
+    watermark_column="LastModified",
+    doc_date_column="DocDate",
+    # The constant DocDate clears this floor: the chart has no age.
+    from_date="2000-01-01",
+    filter_formula=None,
+    header=(),
+    line=(
+        PresetField("LineRef", "source_ref", "string", required=True),
+        PresetField("AccNo", "account_no", "string", required=True),
+        PresetField("Name", "name", "string", required=True),
+        PresetField("AccType", "account_type", "string", required=True),
+        PresetField("ParentAccNo", "parent_account_no", "string"),
+    ),
+    fingerprint_query=_GLA_FINGERPRINT_QUERY,
+)
+
 DOCUMENT_PRESETS: Dict[str, DocumentPreset] = {
     ENTITY_SALES_ORDER: SO_PRESET,
     ENTITY_PURCHASE_ORDER: PO_PRESET,
@@ -1428,6 +1496,7 @@ DOCUMENT_PRESETS: Dict[str, DocumentPreset] = {
     ENTITY_AR_OUTSTANDING: AR_OUTSTANDING_PRESET,
     ENTITY_AR_KNOCKOFFS: AR_KNOCKOFFS_PRESET,
     ENTITY_GL_JOURNAL_LINES: GL_JOURNAL_LINES_PRESET,
+    ENTITY_GL_ACCOUNTS: GL_ACCOUNTS_PRESET,
 }
 
 

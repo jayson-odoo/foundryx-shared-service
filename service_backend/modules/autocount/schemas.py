@@ -17,7 +17,7 @@ from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from app.schemas.base import ApiModel
 
-from .sql_source.source import MAX_DOCUMENT_LINES_PER_HEADER
+from .sql_source.source import LARGEST_DOCUMENT_LINE_CAP
 
 
 # ── companies ─────────────────────────────────────────────────────────────────
@@ -505,8 +505,10 @@ class SimulateRequest(ApiModel):
     # at the SAME ceiling the live SQL source enforces per header
     # (``MAX_DOCUMENT_LINES_PER_HEADER``, review-round nit) - Simulate must
     # never accept a payload the real pipeline would already have rejected.
+    # GL-ACCOUNTS-SS - the schema allows the LARGEST per-entity cap; the
+    # entity's own cap (`document_line_cap`) is re-checked in the service.
     lines: Optional[List[Dict[str, Any]]] = Field(
-        default=None, max_length=MAX_DOCUMENT_LINES_PER_HEADER
+        default=None, max_length=LARGEST_DOCUMENT_LINE_CAP
     )
 
 

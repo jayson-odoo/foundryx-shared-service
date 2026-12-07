@@ -68,6 +68,7 @@ from ..canonical.documents import (
     BILLING_DO_LINKED_ENTITY_TYPES,
     ENTITY_AR_KNOCKOFFS,
     ENTITY_AR_OUTSTANDING,
+    ENTITY_GL_ACCOUNTS,
     ENTITY_GL_JOURNAL_LINES,
     ENTITY_DEBIT_NOTE,
     ENTITY_INVOICE,
@@ -129,6 +130,7 @@ from ..sinks_sorento import (
     doc_feed_contract_version,
     LINKED_DOCUMENTS_CONTRACT_VERSION,
     AR_KNOCKOFFS_CONTRACT_VERSION,
+    GL_ACCOUNTS_CONTRACT_VERSION,
     GL_JOURNAL_LINES_CONTRACT_VERSION,
     AR_OUTSTANDING_CONTRACT_VERSION,
     BILLING_DOCUMENTS_CONTRACT_VERSION,
@@ -239,6 +241,8 @@ DOCUMENT_PREREQUISITES: Dict[str, Tuple[str, ...]] = {
     ENTITY_AR_KNOCKOFFS: (ENTITY_INVOICE, ENTITY_DEBIT_NOTE),
     # SS-GL-JOURNALS - a journal line names no master or document.
     ENTITY_GL_JOURNAL_LINES: (),
+    # GL-ACCOUNTS-SS - the chart names no master or document.
+    ENTITY_GL_ACCOUNTS: (),
 }
 
 # AC-CANCEL-PULL - a Sorento push of a linked document with no doc-feed book.
@@ -1156,6 +1160,8 @@ class CompanyService:
         ENTITY_AR_KNOCKOFFS: AR_KNOCKOFFS_CONTRACT_VERSION,
         # SS-GL-JOURNALS (2.19).
         ENTITY_GL_JOURNAL_LINES: GL_JOURNAL_LINES_CONTRACT_VERSION,
+        # GL-ACCOUNTS-SS (2.20).
+        ENTITY_GL_ACCOUNTS: GL_ACCOUNTS_CONTRACT_VERSION,
         # Plan 37 - item classes (2.11).
         ENTITY_ITEM_CLASS: ITEM_CLASSES_CONTRACT_VERSION,
         # Plan 60 - payment terms (2.14).
@@ -2793,6 +2799,15 @@ class CompanyService:
         """
         config = self._require_entity(tenant_id, company_id, entity_type)
         company = self.get(tenant_id, company_id)
+        # The live pipeline's per-header line ceiling, per entity (the schema
+        # only caps at the largest one): never preview what a run rejects.
+        from ..sql_source.source import document_line_cap
+
+        line_cap = document_line_cap(entity_type)
+        if lines is not None and len(lines) > line_cap:
+            raise AutocountServiceError(
+                f"A document can carry at most {line_cap:,} lines; this one has {len(lines):,}."
+            )
 
         if draft_rows is None:
             rows = self.mapping_rows(tenant_id, company_id, entity_type)

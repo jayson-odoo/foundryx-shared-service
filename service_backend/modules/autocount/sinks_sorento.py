@@ -70,6 +70,7 @@ from .canonical.documents import (
     BILLING_DOCUMENT_ENTITY_TYPES,
     ENTITY_AR_OUTSTANDING,
     ENTITY_AR_KNOCKOFFS,
+    ENTITY_GL_ACCOUNTS,
     ENTITY_GL_JOURNAL_LINES,
 )
 from .canonical.masters import (
@@ -175,6 +176,8 @@ _ENTITY_PATH: Dict[str, str] = {
     ENTITY_AR_KNOCKOFFS: "ar_knockoffs",
     # SS-GL-JOURNALS (contract 2.19) - its own door, no deletions door.
     ENTITY_GL_JOURNAL_LINES: "gl_journal_lines",
+    # GL-ACCOUNTS-SS (contract 2.20) - one record per book, no deletions door.
+    ENTITY_GL_ACCOUNTS: "gl_accounts",
 }
 
 # Outcomes Sorento may report per record. `created`/`updated` = delivered;
@@ -379,6 +382,10 @@ AR_KNOCKOFFS_CONTRACT_VERSION = ContractVersion(2, 17)
 # SS-GL-JOURNALS - the GL journal lines door (sorento-crm
 # `CONTRACT-gl-journal-lines-feed.md`, contract 2.19).
 GL_JOURNAL_LINES_CONTRACT_VERSION = ContractVersion(2, 19)
+# GL-ACCOUNTS-SS - the chart of accounts door (sorento-crm
+# `CONTRACT-gl-accounts-feed.md`, contract 2.20; the entity-name gate keeps it
+# shut on a 2.20 CRM that does not advertise `gl_accounts`).
+GL_ACCOUNTS_CONTRACT_VERSION = ContractVersion(2, 20)
 
 # Plan 37 (CRM #1988) - the item classes door (contract 2.11). A
 # ``ContractVersion`` for the same two-digit-minor reason as 2.10 above.
@@ -501,6 +508,8 @@ CONTRACT_GATED_ENTITIES: Dict[str, Tuple[float, str]] = {
     ENTITY_AR_KNOCKOFFS: (AR_KNOCKOFFS_CONTRACT_VERSION, "ar_knockoffs"),
     # SS-GL-JOURNALS - the consumer must advertise `gl_journal_lines`.
     ENTITY_GL_JOURNAL_LINES: (GL_JOURNAL_LINES_CONTRACT_VERSION, "gl_journal_lines"),
+    # GL-ACCOUNTS-SS - the consumer must advertise `gl_accounts`.
+    ENTITY_GL_ACCOUNTS: (GL_ACCOUNTS_CONTRACT_VERSION, "gl_accounts"),
     # Plan 37 - the consumer must advertise `item_classes`.
     ENTITY_ITEM_CLASS: (ITEM_CLASSES_CONTRACT_VERSION, "item_classes"),
     # Plan 60 - the consumer must advertise `payment_terms`.
@@ -524,6 +533,9 @@ PUSH_REFUSES_LOGGING_FALLBACK: Tuple[str, ...] = (
     ENTITY_AR_KNOCKOFFS,
     # SS-GL-JOURNALS - a fallback "push" would mark the month delivered.
     ENTITY_GL_JOURNAL_LINES,
+    # GL-ACCOUNTS-SS - a fallback "push" would mark the chart delivered and an
+    # unchanged chart would never be offered again after the CRM upgrades.
+    ENTITY_GL_ACCOUNTS,
     ENTITY_ITEM_CLASS,
     # Plan 60 - a full list with no watermark, the item class reason.
     ENTITY_PAYMENT_TERM,

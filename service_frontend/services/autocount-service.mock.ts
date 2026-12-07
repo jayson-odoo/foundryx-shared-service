@@ -1526,6 +1526,8 @@ const DOCUMENT_PREREQUISITES: Record<string, string[]> = {
   ar_knockoffs: ['invoice', 'debit_note'],
   // SS-GL-JOURNALS - a journal line names no master or document.
   gl_journal_lines: [],
+  // GL-ACCOUNTS-SS - the chart names no master or document.
+  gl_accounts: [],
 };
 
 /** Display order of a DB company's rows - the ten `sql_db` entities in dependency order. */
@@ -1551,6 +1553,7 @@ const DB_ENTITY_ORDER = [
   'ar_outstanding',
   'ar_knockoffs',
   'gl_journal_lines',
+  'gl_accounts',
 ];
 
 /** The pure function the backend's `document_prerequisites(company)` must mirror. */
@@ -4342,6 +4345,32 @@ const GL_JOURNAL_LINES_PRESET: DocumentPresetSpec = {
   ],
 };
 
+/** GL-ACCOUNTS-SS - one book's whole chart of accounts (contract 2.20). Mirrors
+ *  the backend's `GL_ACCOUNTS_PRESET`; the SQL text here is abbreviated (mock only). */
+const GL_ACCOUNTS_PRESET: DocumentPresetSpec = {
+  label: 'AutoCount GL Accounts',
+  headerQuery:
+    "SELECT 'GL' AS Book, CAST('2000-01-01' AS date) AS DocDate, COUNT(*) AS LineCount, " +
+    'CHECKSUM_AGG(BINARY_CHECKSUM(a.AccNo, a.ParentAccNo, a.Description, a.AccType)) AS AccountChecksum, ' +
+    "CAST('2000-01-01' AS datetime) AS LastModified FROM GLMast AS a",
+  lineQuery:
+    'SELECT a.AccNo AS LineRef, a.AccNo AS AccNo, a.Description AS Name, a.AccType AS AccType, ' +
+    "a.ParentAccNo AS ParentAccNo FROM GLMast AS a WHERE :doc_key = 'GL' ORDER BY a.AccNo",
+  keyColumns: ['Book'],
+  watermarkColumn: 'LastModified',
+  docDateColumn: 'DocDate',
+  fromDate: '2000-01-01',
+  filterFormula: null,
+  header: [],
+  line: [
+    { sourcePath: 'LineRef', sorentoField: 'source_ref', transform: 'string', required: true },
+    { sourcePath: 'AccNo', sorentoField: 'account_no', transform: 'string', required: true },
+    { sourcePath: 'Name', sorentoField: 'name', transform: 'string', required: true },
+    { sourcePath: 'AccType', sorentoField: 'account_type', transform: 'string', required: true },
+    { sourcePath: 'ParentAccNo', sorentoField: 'parent_account_no', transform: 'string' },
+  ],
+};
+
 const DOCUMENT_PRESETS: Record<string, DocumentPresetSpec> = {
   sales_order: SO_PRESET,
   purchase_order: purchaseFamilyPreset('purchase_order'),
@@ -4362,6 +4391,7 @@ const DOCUMENT_PRESETS: Record<string, DocumentPresetSpec> = {
   ar_outstanding: AR_OUTSTANDING_PRESET,
   ar_knockoffs: AR_KNOCKOFFS_PRESET,
   gl_journal_lines: GL_JOURNAL_LINES_PRESET,
+  gl_accounts: GL_ACCOUNTS_PRESET,
 };
 
 /** The entity's fulfilled-quantity line field (AC-02-07) - `qty_delivered`
