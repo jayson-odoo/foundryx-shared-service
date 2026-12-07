@@ -363,6 +363,14 @@ def _run(db, **kwargs) -> int:
     return touched
 
 
+def _today(entity_type: str) -> str:
+    """Today's header preset minus later lanes' columns (SS-SO-MODIFIED-BY on SO):
+    this pass's frozen target; the later pass rewrites from there."""
+    return DOCUMENT_PRESETS[entity_type].header_query.replace(
+        "h.LastModifiedUserID AS LastModifiedUserID, h.CreatedUserID AS CreatedUserID, ", "", 1,
+    )
+
+
 def test_the_frozen_texts_are_todays_preset():
     from modules.autocount.backfill import _BRANCH_HEADER_QUERIES, _PRE_BRANCH_HEADER_QUERIES
 
@@ -370,7 +378,8 @@ def test_the_frozen_texts_are_todays_preset():
     assert set(_BRANCH_HEADER_QUERIES) == set(HEADER_ENTITIES)
     for entity_type in HEADER_ENTITIES:
         new = _BRANCH_HEADER_QUERIES[entity_type]
-        assert new == DOCUMENT_PRESETS[entity_type].header_query, entity_type
+        # SS-SO-MODIFIED-BY moved the SO header preset on by two columns (re-pinned).
+        assert new == _today(entity_type), entity_type
         # The pre-lane text is the preset minus the one column, nothing else.
         assert new.replace("h.BranchCode AS BranchCode, ", "", 1) == _PRE_BRANCH_HEADER_QUERIES[entity_type]
         assert "BranchCode" not in _PRE_BRANCH_HEADER_QUERIES[entity_type]
@@ -383,7 +392,7 @@ def test_a_stock_task_is_rewritten_and_gets_its_row(db, entity_type):
 
     assert _run(db) == 2  # the task + one row
     after = db.get(AcEntityConfig, config_id)
-    assert after.source_config["query"] == DOCUMENT_PRESETS[entity_type].header_query.replace(
+    assert after.source_config["query"] == _today(entity_type).replace(
         "{database}", company.database_name,
     )
     assert after.source_config["lineQuery"] == "SELECT 1"

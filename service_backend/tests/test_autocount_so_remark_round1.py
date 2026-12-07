@@ -24,7 +24,7 @@ def test_frozen_remark_targets_equal_todays_preset():
     from modules.autocount.backfill import _REMARK_SO_HEADER_QUERY, _REMARK_SO_LINE_QUERY
 
     # DELIVERY-BRANCH-S5-SS moved the header preset on by one column (re-pinned).
-    assert _REMARK_SO_HEADER_QUERY == _SO_HEADER_QUERY.replace("h.BranchCode AS BranchCode, ", "", 1)
+    assert _REMARK_SO_HEADER_QUERY == _SO_HEADER_QUERY.replace("h.LastModifiedUserID AS LastModifiedUserID, h.CreatedUserID AS CreatedUserID, ", "", 1).replace("h.BranchCode AS BranchCode, ", "", 1)
     assert _REMARK_SO_LINE_QUERY == _SO_LINE_QUERY
 
 

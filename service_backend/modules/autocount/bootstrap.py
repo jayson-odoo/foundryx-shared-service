@@ -232,6 +232,7 @@ def update_tenant(db: Session, tenant_id: str, from_version: str) -> None:
         backfill_billing_do_link_queries,
         backfill_billing_account_no,
         backfill_header_branch_code,
+        backfill_so_modified_by,
         backfill_billing_package_lines,
         backfill_billing_preset_fix,
         backfill_consignment_transferred_qty,
@@ -413,6 +414,14 @@ def update_tenant(db: Session, tenant_id: str, from_version: str) -> None:
     # WARNING. Module Alembic 0056 runs it on deploy.
     if parse_version(from_version) < (0, 28, 0):
         backfill_header_branch_code(db, schema=schema, tenant_id=tenant_id)
+    # 0.28.0 -> 0.29.0 (SS-SO-MODIFIED-BY, partner of the CRM's
+    # STOCK-DEBT-CHANGED-BY-CS): every existing sales order task still on the
+    # preset header query also selects `LastModifiedUserID` + `CreatedUserID`
+    # and gets their header rows (the record derives `modified_by`); a
+    # customised query is left alone with one WARNING. Module Alembic 0057
+    # runs it on deploy.
+    if parse_version(from_version) < (0, 29, 0):
+        backfill_so_modified_by(db, schema=schema, tenant_id=tenant_id)
 
     service = CompanyService(db)
     page = 0

@@ -193,6 +193,8 @@ _SO_HEADER_QUERY = (
     "h.Transferable AS Transferable, h.ShipInfo AS ShipInfo, "
     # DELIVERY-BRANCH-S5-SS - the SO's own customer branch (contract 2.20).
     "h.BranchCode AS BranchCode, "
+    # SS-SO-MODIFIED-BY - who last changed / created the SO (`modified_by`).
+    "h.LastModifiedUserID AS LastModifiedUserID, h.CreatedUserID AS CreatedUserID, "
     "h.Cancelled AS Cancelled, h.DebtorCode AS DebtorCode, "
     "h.DebtorName AS DebtorName, h.LastModified AS LastModified, "
     "l.LineCount AS LineCount, l.QtySum AS QtySum, l.TransferedSum AS TransferedSum, "
@@ -265,6 +267,9 @@ SO_PRESET = DocumentPreset(
         PresetField("ShipInfo", "ship_info", "string"),
         # DELIVERY-BRANCH-S5-SS - `SO.BranchCode` (contract 2.20).
         PresetField("BranchCode", "branch_code", "string"),
+        # SS-SO-MODIFIED-BY - the two users behind the derived `modified_by`.
+        PresetField("LastModifiedUserID", "last_modified_user_id", "string"),
+        PresetField("CreatedUserID", "created_user_id", "string"),
         # SS-PO-REF - a per-company UDF the shared header query never selects
         # (SQL pack section 4b): `plan_rows` seeds it DISABLED unless the
         # task's own query returns a `UDFNote` column.
@@ -2191,6 +2196,9 @@ WRAPPER_SO = WrapperPreset(
         # DELIVERY-BRANCH-S5-SS - the API's SO header carries `BranchCode`
         # (`write_back/payloads.SO_HEADER_KEYS`); contract 2.20.
         PresetField("BranchCode", "branch_code", "string"),
+        # SS-SO-MODIFIED-BY - the API's SO header carries both user ids.
+        PresetField("LastModifiedUserID", "last_modified_user_id", "string"),
+        PresetField("CreatedUserID", "created_user_id", "string"),
         PresetField("Cancelled", "status", "string", formula=DEFAULT_STATUS_FORMULA, required=True),
         PresetField("DebtorCode", "customer_code", "string"),
         PresetField("DebtorName", "customer_name", "string"),

@@ -494,3 +494,10 @@ Per-entity ingest tests for the new fields, back-create paths, `shipping_orders`
   ingest is `extra="forbid"`). Blank goes out as `null` (clears). Billing headers gain the same key
   plus the minted `do_refs` (`32-autocount-billing-feed-contract.md`). Backfill
   `backfill_header_branch_code` + module Alembic 0056; manifest 0.28.0.
+- 2026-12-07 (SS-SO-MODIFIED-BY, partner of the CRM's STOCK-DEBT-CHANGED-BY-CS): header
+  `modified_by: Optional[str]` on the SO wire, DERIVED (never a mapping target) from two plain string
+  rows `LastModifiedUserID -> last_modified_user_id` and `CreatedUserID -> created_user_id`: the trimmed
+  last-modified user, else the creating user (cut to 100 chars, the CRM's max), omitted when neither
+  is known (absent = "no user"; the CRM label stays "Sync"). Sent on a v2 connection, NOT contract-
+  gated: the CRM (sorento #3314) adds no contract version and its schemas drop unknown keys
+  (`extra="ignore"`). The two source keys never go on the wire. Backfill `backfill_so_modified_by` + module Alembic 0057; manifest 0.29.0.
