@@ -76,6 +76,21 @@ never string-built SQL). Rules:
   master can ship and be used before step 2 exists. Agree numbers with GL-ACCOUNTS-CRM.
 - **Q5 Schedule default**: daily. Recommendation: daily, the chart rarely changes, Run now covers the rest.
 
+## Build (reuse map, no new framework)
+
+- `canonical/masters.py`: `ENTITY_GL_ACCOUNT = "gl_account"`, `CanonicalGlAccount(CanonicalMaster)` (caps agreed with
+  the CRM), joins `MASTER_ENTITIES`; deletions allowed (not in `NO_DELETION_ENTITY_TYPES`).
+- `sinks_sorento.py`: `_ENTITY_PATH[gl_account] = "gl_accounts"`, `CONTRACT_GATED_ENTITIES` row
+  `(2.21, "gl_accounts")`, joins `PUSH_REFUSES_LOGGING_FALLBACK` (full list, no watermark: the item class reason).
+- `mapping.py`: `GL_ACCOUNT_PROFILE` in `ENTITY_PROFILES` (company-qualified `{db}:{AccNo}` ref, like warehouse).
+- `presets.py`: SQL masters have no preset today (the DB-source masters are mapped by hand). Add a small
+  `SQL_MASTER_PRESETS` registry (header query + key + rows, no line query), served by the SAME
+  `list_mapping_presets` "Use preset" door and `resolve_preset_rows` reset, and seeded by the SAME seed-if-absent
+  first clean save (`etl_service` save path, next to `seed_document_mapping`). FE: the Query tab's preset picker
+  (`useAutocountMappingPresets`, today documents-only) also asks for `gl_account`.
+- FE: entity type in the Add-entity list and the contract-gate banner label ("GL accounts"); mock fixtures.
+- No migration, no backfill (new entity, no existing rows/tasks), no new permission (existing sync perms).
+
 ## Tests (red first, after answers)
 
 `service_backend/tests/test_autocount_gl_account_master.py`: preset query is SELECT-only and master-shaped; mapping
