@@ -56,7 +56,6 @@ from .canonical.documents import (
     FURTHER_DESC_RTF_MIN_CONTRACT,
     ACCOUNT_NO_MIN_CONTRACT,
     DELIVERY_BRANCH_MIN_CONTRACT,
-    MODIFIED_BY_MIN_CONTRACT,
     REPLACES_LINE_REF_MIN_CONTRACT,
     CanonicalBillingDocument,
     CanonicalDocument,
@@ -411,11 +410,6 @@ ACCOUNT_NO_CONTRACT_VERSION = ContractVersion(*ACCOUNT_NO_MIN_CONTRACT)
 # SO + billing headers and `do_refs` on billing headers; sent only when the CRM
 # ADVERTISES at least this (SO and billing ingest are ``extra="forbid"``).
 DELIVERY_BRANCH_CONTRACT_VERSION = ContractVersion(*DELIVERY_BRANCH_MIN_CONTRACT)
-
-# SS-SO-MODIFIED-BY (CRM lane STOCK-DEBT-CHANGED-BY-CS) - `modified_by` on the
-# SO header; sent only when the CRM ADVERTISES at least this (SO ingest is
-# ``extra="forbid"``).
-MODIFIED_BY_CONTRACT_VERSION = ContractVersion(*MODIFIED_BY_MIN_CONTRACT)
 
 # Plan 72 (sorento-crm #2676, contract 2.15) - the project registrations doc
 # feed: >= 2.15 AND `project_registrations` advertised.

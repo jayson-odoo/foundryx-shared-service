@@ -12,9 +12,9 @@ columns and gets their header rows; a customised query is left untouched with
 one WARNING naming the task.
 
 Pure DATA, no column added; does not commit (Alembic's transaction owns that).
-``modified_by`` reaches only a CRM advertising the modified-by contract. A
+``modified_by`` is not contract-gated (the CRM ignores unknown keys). A
 rewritten header query changes each SO's raw-row hash, so every SO re-stages
-once. Rollout: after the CRM advertises the contract, Re-push the SO task of
+once. Rollout: after the CRM release with sorento #3314, Re-push the SO task of
 each company once.
 
 Revision ID: 0057_autocount_so_modified_by   (29 chars <= 32)

@@ -6,8 +6,10 @@ else null, so the CRM Stock Debt "Changed by" shows the AutoCount user instead
 of "Sync". The SO header query selects both columns (two plain ``string`` rows,
 ``last_modified_user_id`` / ``created_user_id``); the fallback is the record's
 own rule, so it holds whichever source fed the rows. Sent only on a v2
-connection to a CRM advertising the modified-by contract (its SO ingest is
-``extra="forbid"``); below that the payload is byte-identical to today.
+connection, NOT contract-gated: the CRM (sorento #3314) advertises no version
+for it and its canonical schemas drop unknown keys (``extra="ignore"``), so an
+older CRM ignores it. Omitted when no user is known, so such an SO keeps
+today's payload byte-for-byte. Capped at the CRM's max length (100).
 Existing tasks keep a STORED header ``query``: the backfill rewrites it only
 when byte-identical to the frozen pre-lane preset text. All values are fake.
 """
@@ -25,20 +27,18 @@ import pytest
 from app.models import DEFAULT_TENANT_ID
 from modules.autocount.canonical.documents import (
     ENTITY_SALES_ORDER,
-    MODIFIED_BY_MIN_CONTRACT,
+    MODIFIED_BY_MAX_LEN,
     CanonicalSalesOrder,
 )
 from modules.autocount.mapping import SCOPE_HEADER, MappingEngine, MappingRow
 from modules.autocount.mapping_catalog import accepted_field_names, required_field_names
 from modules.autocount.models import AcEntityConfig, AcFieldMapping
 from modules.autocount.presets import DOCUMENT_PRESETS, WRAPPER_SO
-from modules.autocount.sinks_sorento import MODIFIED_BY_CONTRACT_VERSION, ContractVersion
+from modules.autocount.sinks_sorento import ContractVersion
 
 from tests.test_autocount_delivery_branch import _company
 
 DB = "FAKE_DB"
-NEW = ContractVersion(*MODIFIED_BY_MIN_CONTRACT)
-OLD = ContractVersion(2, 20)
 USER_COLUMNS = "h.LastModifiedUserID AS LastModifiedUserID, h.CreatedUserID AS CreatedUserID, "
 
 
@@ -137,39 +137,39 @@ def test_modified_by_survives_the_staged_json_round_trip():
 
 # ── wire (AC-78-03) ───────────────────────────────────────────────────────────
 
-
-def test_the_gate_is_one_constant_on_both_sides():
-    assert MODIFIED_BY_CONTRACT_VERSION == ContractVersion(*MODIFIED_BY_MIN_CONTRACT)
-    assert MODIFIED_BY_MIN_CONTRACT > (2, 20)
+ADVERTISED = [None, ContractVersion(1, 9), ContractVersion(2, 18), ContractVersion(2, 20)]
 
 
-@pytest.mark.parametrize("advertised", [None, OLD, ContractVersion(1, 9)])
-def test_an_older_crm_gets_todays_payload(advertised):
+@pytest.mark.parametrize("advertised", ADVERTISED)
+def test_any_v2_crm_gets_modified_by_and_only_that_key(advertised):
     with_users = _so("ANNA", "BEN").sink_payload(contract_version=2, advertised_contract=advertised)
     without = _so().sink_payload(contract_version=2, advertised_contract=advertised)
-    assert with_users == without
-    for key in ("modified_by", "last_modified_user_id", "created_user_id"):
-        assert key not in with_users
+    assert with_users["modified_by"] == "ANNA"
+    assert {k: v for k, v in with_users.items() if k != "modified_by"} == without
+    assert "last_modified_user_id" not in with_users and "created_user_id" not in with_users
 
 
-def test_a_new_crm_gets_modified_by_on_v2_only():
-    payload = _so("ANNA", "BEN").sink_payload(contract_version=2, advertised_contract=NEW)
-    assert payload["modified_by"] == "ANNA"
-    assert "last_modified_user_id" not in payload and "created_user_id" not in payload
-    assert "modified_by" not in _so("ANNA", "BEN").sink_payload(contract_version=1, advertised_contract=NEW)
+def test_the_creating_user_goes_out_when_no_one_modified_it():
+    assert _so(None, "BEN").sink_payload(contract_version=2)["modified_by"] == "BEN"
 
 
-def test_a_new_crm_gets_the_creating_user_or_null():
-    assert _so(None, "BEN").sink_payload(contract_version=2, advertised_contract=NEW)["modified_by"] == "BEN"
-    payload = _so().sink_payload(contract_version=2, advertised_contract=NEW)
-    assert "modified_by" in payload and payload["modified_by"] is None
+@pytest.mark.parametrize("advertised", ADVERTISED)
+def test_no_known_user_keeps_todays_payload(advertised):
+    """Absent = "no user" on the CRM (label stays "Sync"); omitting it keeps an
+    SO without user ids byte-identical, so it never re-sends for this lane."""
+    payload = _so("  ", None).sink_payload(contract_version=2, advertised_contract=advertised)
+    assert "modified_by" not in payload
 
 
-def test_the_payload_at_the_gate_only_adds_modified_by():
-    old = _so("ANNA", "BEN").sink_payload(contract_version=2, advertised_contract=OLD)
-    new = _so("ANNA", "BEN").sink_payload(contract_version=2, advertised_contract=NEW)
-    assert set(new) - set(old) == {"modified_by"}
-    assert {k: v for k, v in new.items() if k != "modified_by"} == old
+def test_a_v1_connection_never_gets_it():
+    assert "modified_by" not in _so("ANNA", "BEN").sink_payload(contract_version=1)
+
+
+def test_a_long_user_id_is_cut_to_the_crms_max():
+    assert MODIFIED_BY_MAX_LEN == 100
+    long_id = "U" * 150
+    assert _so(long_id, None).modified_by == "U" * 100
+    assert len(_so(long_id, None).sink_payload(contract_version=2)["modified_by"]) == 100
 
 
 # ── backfill (module 0.29.0 / Alembic 0057, AC-78-04) ────────────────────────
