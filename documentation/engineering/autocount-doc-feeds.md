@@ -533,6 +533,10 @@ matching CRM change is a review finding.
     anything that is not a month. The line query reads the month back from `:doc_key` as a seekable
     `TransDate` window. The months come from every `GLDTL` posting on those accounts (any source type), so an
     emptied month still re-sends `lines: []`.
+  - 5000-line cap per month (`GL_JOURNAL_MAX_LINES`, lane SS-GL-JOURNALS-FEED, plan 80): over it the month is a
+    named mapping error on its own; `_read_lines` reads a GL month bounded (`fetchmany(5001)` then `close()`) and
+    returns before the run-failing per-document line cap. Resend runbook (four months, both books): plan 80
+    section 2.
   - Line refs are NOT prefixed by the record ref: `EntityProfile.line_ref_marker` (`JE`) makes the mapped
     `{SourceKey}:{GLDtlKey}` into `{db}:JE:{SourceKey}:{GLDtlKey}` (contract 2.19).
   - In `AR_SNAPSHOT_ENTITY_TYPES` (hourly, no seconds cadence, not on the docs queue), `NO_DELETION_ENTITY_TYPES`
