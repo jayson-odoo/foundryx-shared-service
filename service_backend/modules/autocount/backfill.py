@@ -32,7 +32,6 @@ import sqlalchemy as sa
 
 from .canonical.documents import (
     ENTITY_GL_JOURNAL_LINES,
-    GL_JOURNAL_DEFAULT_ACCOUNT_PREFIXES,
     ENTITY_PURCHASE_ORDER,
     ENTITY_SALES_ORDER,
     ENTITY_SHIPPING_ORDER,
@@ -4730,7 +4729,7 @@ def backfill_gl_journal_account_prefixes(
                 continue
             connectable.execute(
                 sa.update(staged).where(staged.c.id == row_id).values(
-                    canonical_json={**canonical, "account_prefixes": GL_JOURNAL_DEFAULT_ACCOUNT_PREFIXES}
+                    canonical_json={**canonical, "account_prefixes": _GL_PREFIX_DEFAULT.strip('"')}
                 )
             )
             touched += 1
@@ -5015,3 +5014,194 @@ def backfill_billing_einvoice(
             "Mapping tab so the CRM receives the document's e-invoice link."
         ),
     )
+
+
+# ── SS-GL-FEED-520 - the GL feed carries 520 from A/R credit / debit notes ──
+#
+# The stored GL texts a 0.32.0 task holds (0058 header + fingerprint, 0060
+# line), FROZEN (never read off the live preset). The pass rewrites them onto
+# the JE + RC + RD preset and adds the `note_account_prefixes` header row
+# (default 520) and the `source_type` line row (plan 82).
+_PRE_AR_NOTES_GL_HEADER_QUERY = (
+    "SELECT m.Period AS Period, m.DocDate AS DocDate, COALESCE(j.JeCount, 0) AS JeCount, COALESCE(j.JeAmount, 0) AS JeAmount, j.JeModified AS JeModified, COALESCE(j.JeModified, CAST('2000-01-01' AS datetime)) AS LastModified FROM (SELECT CONVERT(char(7), g.TransDate, 120) AS Period, CAST(CONCAT(CONVERT(char(7), g.TransDate, 120), '-01') AS date) AS DocDate FROM {database}.dbo.GLDTL AS g GROUP BY CONVERT(char(7), g.TransDate, 120)) AS m OUTER APPLY (SELECT COUNT(*) AS JeCount, SUM(COALESCE(g.HomeCR, 0) - COALESCE(g.HomeDR, 0)) AS JeAmount, MAX(h.LastModified) AS JeModified FROM {database}.dbo.GLDTL AS g LEFT JOIN {database}.dbo.JE AS h ON h.DocKey = g.SourceKey WHERE g.SourceType = 'JE' AND g.TransDate >= m.DocDate AND g.TransDate < DATEADD(month, 1, m.DocDate)) AS j"
+)
+_PRE_AR_NOTES_GL_LINE_QUERY = (
+    "SELECT CONCAT(g.SourceKey, ':', g.GLDtlKey) AS LineRef, h.DocNo AS JournalNo, g.TransDate AS TransDate, g.AccNo AS AccNo, COALESCE(NULLIF(LTRIM(RTRIM(g.Description)), ''), h.Description) AS Description, COALESCE(g.HomeCR, 0) - COALESCE(g.HomeDR, 0) AS Amount FROM {database}.dbo.GLDTL AS g LEFT JOIN {database}.dbo.JE AS h ON h.DocKey = g.SourceKey WHERE g.SourceType = 'JE' AND g.TransDate >= CASE WHEN :doc_key IS NULL THEN NULL ELSE CAST(CONCAT(:doc_key, '-01') AS date) END AND g.TransDate < DATEADD(month, 1, CASE WHEN :doc_key IS NULL THEN NULL ELSE CAST(CONCAT(:doc_key, '-01') AS date) END) ORDER BY g.TransDate, g.SourceKey, g.GLDtlKey"
+)
+_PRE_AR_NOTES_GL_FINGERPRINT_QUERY = (
+    "SELECT m.Period AS DocKey, COALESCE(j.JeCount, 0) AS FpJeCount, COALESCE(j.JeAmount, 0) AS FpJeAmount, j.JeModified AS FpJeModified FROM (SELECT CONVERT(char(7), g.TransDate, 120) AS Period, CAST(CONCAT(CONVERT(char(7), g.TransDate, 120), '-01') AS date) AS DocDate FROM {database}.dbo.GLDTL AS g GROUP BY CONVERT(char(7), g.TransDate, 120)) AS m OUTER APPLY (SELECT COUNT(*) AS JeCount, SUM(COALESCE(g.HomeCR, 0) - COALESCE(g.HomeDR, 0)) AS JeAmount, MAX(h.LastModified) AS JeModified FROM {database}.dbo.GLDTL AS g LEFT JOIN {database}.dbo.JE AS h ON h.DocKey = g.SourceKey WHERE g.SourceType = 'JE' AND g.TransDate >= m.DocDate AND g.TransDate < DATEADD(month, 1, m.DocDate)) AS j WHERE m.DocDate >= :from_date"
+)
+# (scope, source_path, canonical_field, formula, required) added when missing.
+_GL_JE_PREFIXES_520 = '"500,510,520"'
+_GL_AR_NOTES_ROWS: Tuple[Tuple[str, str, str, Optional[str], bool], ...] = (
+    (SCOPE_HEADER, "Period", "account_prefixes", _GL_JE_PREFIXES_520, True),
+    (SCOPE_HEADER, "Period", "note_account_prefixes", '"520"', False),
+    (SCOPE_LINE, "SourceType", "source_type", None, False),
+)
+
+
+def _gl_prefix_set(formula: Optional[str]) -> Tuple[str, ...]:
+    text = (formula or "").strip().strip('"')
+    return tuple(p.strip() for p in text.split(",") if p.strip())
+
+
+def backfill_gl_journal_ar_notes(
+    bind: Any, *, schema: Optional[str] = AUTOCOUNT_SCHEMA, tenant_id: Optional[str] = None,
+) -> int:
+    """SS-GL-FEED-520 - every ``gl_journal_lines`` task reads the A/R credit /
+    debit note GL rows too. Each stored query equal to the frozen 0.32.0 text
+    (or already the live preset) is moved onto the live preset; if ANY of the
+    three is neither, the task is customised: queries untouched, one WARNING
+    naming it. Every task gets the ``note_account_prefixes`` header row
+    (``"520"``) and the ``source_type`` line row unless one exists, and its
+    ``account_prefixes`` row moves from the stock ``"500,510"`` to
+    ``"500,510,520"`` (crew ruling s1); an operator-edited row is left alone
+    with one WARNING unless it already keeps 520.
+    ``tenant_id`` scopes the pass; ``None`` (the deploy migration) covers
+    every tenant. Returns the number of changes. Does not commit.
+    """
+    from .presets import DOCUMENT_PRESETS
+
+    preset = DOCUMENT_PRESETS[ENTITY_GL_JOURNAL_LINES]
+    keys = (
+        ("query", _PRE_AR_NOTES_GL_HEADER_QUERY, preset.header_query),
+        ("lineQuery", _PRE_AR_NOTES_GL_LINE_QUERY, preset.line_query),
+        ("fingerprintQuery", _PRE_AR_NOTES_GL_FINGERPRINT_QUERY, preset.fingerprint_query),
+    )
+    needed = {
+        "ac_entity_config": _CONSIGNMENT_BACKFILL_ENTITY_CONFIG_COLUMNS,
+        "ac_company": _CONSIGNMENT_BACKFILL_COMPANY_COLUMNS,
+        "ac_field_mapping": _CONSIGNMENT_BACKFILL_FIELD_MAPPING_COLUMNS,
+    }
+    for table, columns in needed.items():
+        have = existing_columns(bind, table, schema=schema)
+        if have is None or not columns <= have:
+            return 0
+
+    entity_config = sa.table(
+        "ac_entity_config",
+        sa.column("id", sa.String),
+        sa.column("tenant_id", sa.String),
+        sa.column("company_id", sa.String),
+        sa.column("entity_type", sa.String),
+        sa.column("source_config", sa.JSON(none_as_null=True)),
+        schema=schema,
+    )
+    company_table = sa.table(
+        "ac_company",
+        sa.column("id", sa.String),
+        sa.column("tenant_id", sa.String),
+        sa.column("database_name", sa.String),
+        schema=schema,
+    )
+    field_mapping = sa.table(
+        "ac_field_mapping",
+        sa.column("id", sa.String),
+        sa.column("tenant_id", sa.String),
+        sa.column("company_id", sa.String),
+        sa.column("entity_type", sa.String),
+        sa.column("scope", sa.String),
+        sa.column("source_path", sa.String),
+        sa.column("canonical_field", sa.String),
+        sa.column("transform", sa.String),
+        sa.column("formula", sa.Text),
+        sa.column("is_required", sa.Boolean),
+        sa.column("is_enabled", sa.Boolean),
+        sa.column("is_source_owned", sa.Boolean),
+        sa.column("sort_order", sa.Integer),
+        schema=schema,
+    )
+
+    connectable = bind.connection() if hasattr(bind, "get_bind") else bind
+    select_configs = sa.select(
+        entity_config.c.id, entity_config.c.tenant_id, entity_config.c.company_id,
+        entity_config.c.source_config,
+    ).where(entity_config.c.entity_type == ENTITY_GL_JOURNAL_LINES)
+    if tenant_id is not None:
+        select_configs = select_configs.where(entity_config.c.tenant_id == tenant_id)
+
+    touched = 0
+    for config_id, config_tenant_id, company_id, source_config in connectable.execute(select_configs).fetchall():
+        company_row = connectable.execute(
+            sa.select(company_table.c.database_name).where(
+                company_table.c.id == company_id,
+                company_table.c.tenant_id == config_tenant_id,
+            )
+        ).first()
+        if company_row is None or not company_row[0]:
+            continue
+        database_name = company_row[0]
+        fresh = dict(source_config or {})
+        stored = [fresh.get(key) for key, _old, _new in keys]
+        olds = [old.replace("{database}", database_name) for _key, old, _new in keys]
+        news = [new.replace("{database}", database_name) for _key, _old, new in keys]
+        stock = all(s in (o, n) for s, o, n in zip(stored, olds, news))
+        if stock and stored != news:
+            for (key, _old, _new), new in zip(keys, news):
+                fresh[key] = new
+            connectable.execute(
+                sa.update(entity_config).where(entity_config.c.id == config_id).values(source_config=fresh)
+            )
+            touched += 1
+        elif not stock and any(stored):
+            logger.warning(
+                "GL journal task %s (%s) has queries the A/R notes backfill does not "
+                "recognise as the AutoCount preset - queries left untouched, so A/R credit / "
+                "debit note lines (520 Discount Allowed) are not read. Select "
+                "g.SourceType AS SourceType in the line query (every month is refused "
+                "until it does) and add GLDTL rows with SourceType RC / RD to carry them.",
+                config_id, ENTITY_GL_JOURNAL_LINES,
+            )
+
+        for scope, source_path, field, formula, required in _GL_AR_NOTES_ROWS:
+            scoped = (
+                field_mapping.c.tenant_id == config_tenant_id,
+                field_mapping.c.company_id == company_id,
+                field_mapping.c.entity_type == ENTITY_GL_JOURNAL_LINES,
+                field_mapping.c.scope == scope,
+            )
+            existing = connectable.execute(
+                sa.select(field_mapping.c.id, field_mapping.c.formula).where(
+                    *scoped, field_mapping.c.canonical_field == field
+                )
+            ).fetchall()
+            if existing:
+                if field == "account_prefixes":
+                    for row_id, row_formula in existing:
+                        kept = _gl_prefix_set(row_formula)
+                        if kept == ("500", "510"):
+                            connectable.execute(
+                                sa.update(field_mapping).where(field_mapping.c.id == row_id)
+                                .values(formula=_GL_JE_PREFIXES_520)
+                            )
+                            touched += 1
+                        elif "520" not in kept:
+                            logger.warning(
+                                "GL journal task %s (%s) keeps journal accounts %s - left as set; "
+                                "AutoCount Net Sales also counts 520 Discount Allowed journals, add "
+                                "520 to the account_prefixes row to tally.",
+                                config_id, ENTITY_GL_JOURNAL_LINES, ",".join(kept) or "(none)",
+                            )
+                continue
+            sort_order = connectable.execute(
+                sa.select(sa.func.count()).select_from(field_mapping).where(*scoped)
+            ).scalar() or 0
+            connectable.execute(
+                sa.insert(field_mapping).values(
+                    id=str(uuid.uuid4()),
+                    tenant_id=config_tenant_id,
+                    company_id=company_id,
+                    entity_type=ENTITY_GL_JOURNAL_LINES,
+                    scope=scope,
+                    source_path=source_path,
+                    canonical_field=field,
+                    transform="string",
+                    formula=formula,
+                    is_required=required,
+                    is_enabled=True,
+                    is_source_owned=False,
+                    sort_order=sort_order,
+                )
+            )
+            touched += 1
+    return touched

@@ -1413,19 +1413,36 @@ AR_KNOCKOFFS_PRESET = DocumentPreset(
 # FETCH ONLY (owner 6 Dec): every `GLDTL` row with `SourceType` `JE`, one
 # record per month, pushed raw; the record keeps the lines on the sales and
 # return accounts named by the `account_prefixes` mapping row (default
-# 500,510; the CRM re-checks its own prefixes). No totals, no include / exclude rules here.
+# 500,510,520; the CRM re-checks its own prefixes). No totals, no include / exclude rules here.
 # * Key `Period` (`YYYY-MM`) -> `{db}:JE:{YYYY-MM}`; the line query reads the
 #   month back from `:doc_key` as a seekable `TransDate` window.
 # * A record exists for EVERY month with any `GLDTL` posting (no source type
 #   or account filter), so a month whose journals were all deleted is re-sent
 #   with `lines: []` (the contract has no deletions door).
-# * Watermark = the month's latest `JE.LastModified` (a new / edited journal
-#   re-sends its month); the fingerprint sweep (count, sum, latest change)
-#   catches a deleted journal, which moves no `LastModified`.
+# * Watermark = the month's latest `JE` / `ARCN` / `ARDN` `LastModified` (a
+#   new / edited journal or A/R note re-sends its month); the fingerprint
+#   sweep (count, sum, latest change) catches a deleted one, which moves no
+#   `LastModified`.
 # * A line ref is `{SourceKey}:{GLDtlKey}`, scoped to `{db}:JE:` by the
-#   mapping engine (`line_ref_marker`); `journal_no` is the JE's `DocNo`.
+#   mapping engine (`line_ref_marker`); `journal_no` is the JE's (or the A/R
+#   note's) `DocNo`. SS-GL-FEED-520: A/R credit / debit note rows (`RC` /
+#   `RD`) ride the same record, kept by `note_account_prefixes` (default 520).
 
 _GL_MONTH = "CONVERT(char(7), g.TransDate, 120)"
+
+# SS-GL-FEED-520 (plan 82): AutoCount posts 520 Discount Allowed only on
+# standalone A/R credit notes (`RC`, `SourceKey` = `ARCN.DocKey`; debit notes
+# `RD` / `ARDN`). The feed reads JE + RC + RD; each header is joined on its own
+# source type (a DocKey is only unique inside its own table). Which accounts a
+# note line keeps is the `note_account_prefixes` row (default 520), never its
+# 500 / 510 rows (the Sales CN / DN returns the CRM counts from the documents).
+_GL_SOURCE_TYPES = "g.SourceType IN ('JE', 'RC', 'RD')"
+_GL_SOURCES = (
+    "{database}.dbo.GLDTL AS g "
+    "LEFT JOIN {database}.dbo.JE AS h ON g.SourceType = 'JE' AND h.DocKey = g.SourceKey "
+    "LEFT JOIN {database}.dbo.ARCN AS c ON g.SourceType = 'RC' AND c.DocKey = g.SourceKey "
+    "LEFT JOIN {database}.dbo.ARDN AS d ON g.SourceType = 'RD' AND d.DocKey = g.SourceKey"
+)
 
 _GL_MONTHS = (
     f"SELECT {_GL_MONTH} AS Period, CAST(CONCAT({_GL_MONTH}, '-01') AS date) AS DocDate "
@@ -1434,9 +1451,9 @@ _GL_MONTHS = (
 
 _GL_AGGREGATES = (
     "SELECT COUNT(*) AS JeCount, SUM(COALESCE(g.HomeCR, 0) - COALESCE(g.HomeDR, 0)) AS JeAmount, "
-    "MAX(h.LastModified) AS JeModified "
-    "FROM {database}.dbo.GLDTL AS g LEFT JOIN {database}.dbo.JE AS h ON h.DocKey = g.SourceKey "
-    "WHERE g.SourceType = 'JE' "
+    "MAX(COALESCE(h.LastModified, c.LastModified, d.LastModified)) AS JeModified "
+    f"FROM {_GL_SOURCES} "
+    f"WHERE {_GL_SOURCE_TYPES} "
     "AND g.TransDate >= m.DocDate AND g.TransDate < DATEADD(month, 1, m.DocDate)"
 )
 
@@ -1448,12 +1465,13 @@ _GL_HEADER_QUERY = (
 )
 
 _GL_LINE_QUERY = (
-    "SELECT CONCAT(g.SourceKey, ':', g.GLDtlKey) AS LineRef, h.DocNo AS JournalNo, "
+    "SELECT CONCAT(g.SourceKey, ':', g.GLDtlKey) AS LineRef, "
+    "COALESCE(h.DocNo, c.DocNo, d.DocNo) AS JournalNo, g.SourceType AS SourceType, "
     "g.TransDate AS TransDate, g.AccNo AS AccNo, "
     "COALESCE(NULLIF(LTRIM(RTRIM(g.Description)), ''), h.Description) AS Description, "
     "COALESCE(g.HomeCR, 0) - COALESCE(g.HomeDR, 0) AS Amount "
-    "FROM {database}.dbo.GLDTL AS g LEFT JOIN {database}.dbo.JE AS h ON h.DocKey = g.SourceKey "
-    "WHERE g.SourceType = 'JE' "
+    f"FROM {_GL_SOURCES} "
+    f"WHERE {_GL_SOURCE_TYPES} "
     "AND g.TransDate >= CASE WHEN :doc_key IS NULL THEN NULL ELSE CAST(CONCAT(:doc_key, '-01') AS date) END "
     "AND g.TransDate < DATEADD(month, 1, CASE WHEN :doc_key IS NULL THEN NULL ELSE CAST(CONCAT(:doc_key, '-01') AS date) END) "
     "ORDER BY g.TransDate, g.SourceKey, g.GLDtlKey"
@@ -1483,7 +1501,10 @@ GL_JOURNAL_LINES_PRESET = DocumentPreset(
         PresetField("JeModified", "source_modified_at", "datetime"),
         # SS-GL-JOURNALS-FEED B: which accounts the record keeps (comma-split
         # prefixes, applied in Python; never part of the SQL).
-        PresetField("Period", "account_prefixes", "string", formula='"500,510"', required=True),
+        # SS-GL-FEED-520 / crew ruling s1: 520 Discount Allowed counts (AutoCount Net Sales).
+        PresetField("Period", "account_prefixes", "string", formula='"500,510,520"', required=True),
+        # SS-GL-FEED-520: which accounts an A/R credit / debit note line keeps.
+        PresetField("Period", "note_account_prefixes", "string", formula='"520"'),
     ),
     line=(
         PresetField("LineRef", "source_ref", "string", required=True),
@@ -1492,6 +1513,8 @@ GL_JOURNAL_LINES_PRESET = DocumentPreset(
         PresetField("AccNo", "account_no", "string", required=True),
         PresetField("Description", "description", "string"),
         PresetField("Amount", "amount", "decimal", required=True),
+        # SS-GL-FEED-520: JE / RC / RD, never on the wire (picks the prefix row).
+        PresetField("SourceType", "source_type", "string"),
     ),
     fingerprint_query=_GL_FINGERPRINT_QUERY,
 )

@@ -183,8 +183,8 @@ def test_the_line_query_reads_one_month_from_doc_key_raw():
     # Raw amount, credit plus (contract: HomeCR - HomeDR); no sums, no rules.
     assert "COALESCE(g.HomeCR, 0) - COALESCE(g.HomeDR, 0) AS Amount" in line
     assert "GROUP BY" not in line and "SUM(" not in line
-    # The journal's own number from the JE header.
-    assert "{database}.dbo.JE AS h ON h.DocKey = g.SourceKey" in line
+    # The journal's own number from the JE header (SS-GL-FEED-520: or the A/R note's).
+    assert "{database}.dbo.JE AS h ON g.SourceType = 'JE' AND h.DocKey = g.SourceKey" in line
     assert "CONCAT(g.SourceKey, ':', g.GLDtlKey) AS LineRef" in line
 
 
@@ -231,9 +231,10 @@ def _gl_row(**overrides) -> dict:
         "LastModified": datetime(2026, 12, 4, 17, 25, 0),
         "_lines": [
             {"LineRef": "9001:77", "JournalNo": "JV-00001", "TransDate": datetime(2026, 11, 30),
-             "AccNo": "500-0000", "Description": "Revenue recognition", "Amount": Decimal("-1000.00")},
+             "AccNo": "500-0000", "Description": "Revenue recognition", "Amount": Decimal("-1000.00"),
+             "SourceType": "JE"},
             {"LineRef": "9002:78", "JournalNo": "JV-00002", "TransDate": datetime(2026, 11, 15),
-             "AccNo": " 510-0000 ", "Description": None, "Amount": Decimal("-500.50")},
+             "AccNo": " 510-0000 ", "Description": None, "Amount": Decimal("-500.50"), "SourceType": "JE"},
         ],
     }
     row.update(overrides)
@@ -272,14 +273,14 @@ def test_a_month_with_no_journal_sends_an_empty_list_and_the_read_time():
 
 def test_an_amount_is_sent_to_the_cent():
     row = _gl_row(_lines=[{"LineRef": "1:1", "JournalNo": "JV-1", "TransDate": datetime(2026, 11, 2),
-                           "AccNo": "500-0000", "Description": "x", "Amount": Decimal("306793.4000")}])
+                           "AccNo": "500-0000", "Description": "x", "Amount": Decimal("306793.4000"), "SourceType": "JE"}])
     [line] = _engine(GL).map_document(row).record.sink_payload()["lines"]
     assert line["amount"] == 306793.4
 
 
 def test_a_long_description_is_cut_to_255():
     row = _gl_row(_lines=[{"LineRef": "1:1", "JournalNo": "JV-1", "TransDate": datetime(2026, 11, 2),
-                           "AccNo": "500-0000", "Description": "d" * 300, "Amount": Decimal("1")}])
+                           "AccNo": "500-0000", "Description": "d" * 300, "Amount": Decimal("1"), "SourceType": "JE"}])
     mapped = _engine(GL).map_document(row)
     assert mapped.ok, [e.message() for e in mapped.errors]
     assert len(mapped.record.sink_payload()["lines"][0]["description"]) == 255

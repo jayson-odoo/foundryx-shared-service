@@ -77,8 +77,12 @@ def test_both_month_bounds_use_the_case_guard():
 
 
 def test_the_line_query_is_otherwise_the_0059_text():
+    # SS-GL-FEED-520 (0061) since widened the live preset to the A/R notes; the
+    # 0060 text it froze is still exactly the 0059 text with the CASE bounds.
+    from modules.autocount.backfill import _PRE_AR_NOTES_GL_LINE_QUERY
+
     expected = _FROZEN_0059_LINE_QUERY.replace("TRY_CONVERT(date, CONCAT(:doc_key, '-01'), 23)", _CASE)
-    assert PRESET.line_query == expected
+    assert _PRE_AR_NOTES_GL_LINE_QUERY == expected
 
 
 def test_the_line_query_still_passes_the_select_guard():
