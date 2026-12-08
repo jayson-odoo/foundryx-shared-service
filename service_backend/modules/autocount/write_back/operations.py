@@ -1351,9 +1351,12 @@ class OperationService:
     def _move_copy(snap: Doc, line: Doc, qty: Optional[Decimal]) -> None:
         """PO-LINK-REMARK-SS: the copy a ``po_move_row`` adds: the whole source row (the caller's ``line`` copy of
         it), unlinked, at the requested location, its Further Description = the source's + the S/O note
-        (``append_note``, plan 73 D4), its delivery date the source's own; a discount only when it is a percentage
+        (``append_note``, plan 73 D4), its delivery date the SO line's (none when it has none), like the direct link
+        (``with_so_delivery_date``); a discount only when it is a percentage
         and the row is split (the direct link's ``link_discount`` rule)."""
-        note = (snap.get("soLink") or {}).get("note")
+        so_link = snap.get("soLink") or {}
+        payloads.with_so_delivery_date(line, so_link.get("soDeliveryDate"))
+        note = so_link.get("note")
         if note:
             line[payloads.FURTHER_DESC] = payloads.append_note(snap["row"].get(payloads.FURTHER_DESC), str(note))
         if snap.get("moveTo"):
@@ -1561,6 +1564,10 @@ class OperationService:
             new_key, location, so_link = move[0], move[1], move[2]
             source = move[3] if len(move) > 3 else self._note_source(
                 snap["row"], not (snap.get("mode") == "partial" and self._note_only_op(row)))
+            if snap.get("moveTake") and len(move) <= 3:  # a po_move_row: the date to restore is the SO line's
+                source = {k: v for k, v in source.items() if k != "DeliveryDate"}
+                if (snap.get("soLink") or {}).get("soDeliveryDate"):
+                    source["DeliveryDate"] = f"{snap['soLink']['soDeliveryDate']}T00:00:00"
             landed = next((r for r in document.get("Details") or [] if r.get("DtlKey") == new_key), {})
             # AutoCount reads a new SO-linked row back with an EMPTY note (live db3 25 Nov), so the restore value is
             # never built from the read-back: it is the note PUT 1 sent (original + note, or the note alone).

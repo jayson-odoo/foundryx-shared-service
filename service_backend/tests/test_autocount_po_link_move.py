@@ -41,9 +41,9 @@ def h(db, session_factory, monkeypatch):
 
 
 class W:
-    def __init__(self, h, *, qty=10, p_over=None, so_item="ITEM-A"):
+    def __init__(self, h, *, qty=10, p_over=None, so_item="ITEM-A", so_date=SO_DATE):
         self.h = h
-        self.so = h.seed_doc("SO", 7202, [_line(so_item, 20, 5.0, "HQ", DeliveryDate=SO_DATE)])
+        self.so = h.seed_doc("SO", 7202, [_line(so_item, 20, 5.0, "HQ", DeliveryDate=so_date)])
         self.s1 = self.so["Details"][0]["DtlKey"]
         src = dict(Description="Widget long name", Desc2="second line", ProjNo="PRJ-9", UOM="BOX", UserUOM="BOX",
                    TaxCode="SR", DeliveryDate=SRC_DATE, YourPONo="YP-1", Discount="5%",
@@ -85,7 +85,7 @@ def assert_copy(row, w, qty):
     assert row["Description"] == "Widget long name" and row["Desc2"] == "second line"
     assert row["ProjNo"] == "PRJ-9" and row["UOM"] == "BOX" and row["UserUOM"] == "BOX"
     assert float(row["UnitPrice"]) == 7.25 and row["TaxCode"] == "SR" and row["YourPONo"] == "YP-1"
-    assert str(row["DeliveryDate"]).startswith("2026-12-05"), row["DeliveryDate"]  # the SOURCE row's day
+    assert str(row["DeliveryDate"]).startswith("2027-01-15"), row["DeliveryDate"]  # the SO line's day, like the direct link
     assert not row.get("FromDocType") and not row.get("FromDocNo") and not row.get("FromDocDtlKey")
     assert row["Location"] == LOC and float(row["Qty"]) == qty
     assert row["FurtherDescription"] == w.expected_fd()  # a bare row (no note) fails here
@@ -378,3 +378,12 @@ def test_r3_cut_500_then_resume_with_unknown_receipt(h):
 
 def test_r3_cut_500_then_resume_with_known_receipt_control(h):
     _cut_500_then_resume(h, lambda k, d, r: Decimal(0))
+
+
+def test_so_line_without_a_date_gives_the_copy_no_source_date(h):
+    w = W(h, so_date="")
+    assert h.run(OP, w.params(4)).outcome == "done"
+    (sent,) = new_rows(h)
+    assert not str(sent.get("DeliveryDate") or "").startswith("2026-12-05"), sent.get("DeliveryDate")
+    stored = next(r for r in w.rows() if r["DtlKey"] not in (w.p1, w.p2))
+    assert not str(stored.get("DeliveryDate") or "").startswith("2026-12-05"), stored.get("DeliveryDate")

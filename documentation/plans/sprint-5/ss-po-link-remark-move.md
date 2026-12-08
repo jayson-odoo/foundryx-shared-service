@@ -12,7 +12,7 @@ A whole-row move is a Location PATCH that never writes the note. The direct link
 
 Owner ruling 8 Dec: the remark-only link must copy EVERY field of the base PO line like a direct link;
 only the From SO link stays unset; the note goes in Further Description.
-Crew decisions: delivery date = the base PO row's own date; a whole-row move also writes the note.
+Crew decisions: delivery date = the SO line's, like the direct link (none when the SO line has none; amended 8 Dec, was the base PO row's own date); a whole-row move also writes the note.
 
 ## Rule (the operation)
 `POST /api/v1/autocount/po-links/move` (operation layer, `Idempotency-Key` required, `X-API-Key`
@@ -28,7 +28,7 @@ with `write_back`), body:
    then add the copy with Qty = take (`add_line`). `replacedLines` [].
 3. The copy (both cases) = every field of the source row as read (`ROW_KEYS` minus DtlKey, plus
    `YourPONo`): Description, Desc2, ProjNo, UOM, UserUOM, UnitPrice, TaxCode, Discount (the direct
-   link's `link_discount` rule on a part), DeliveryDate = the source row's, `FullTransferOption/List`
+   link's `link_discount` rule on a part), DeliveryDate = the SO line's, like the direct link, `FullTransferOption/List`
    normal-row values; `FromDocType/FromDocNo/FromDocDtlKey` blank; Location = `location`;
    FurtherDescription = source FD + the S/O note (`payloads.append_note`, the plan 73 D4 order).
 4. After the write, the existing move step (`_link_move` with no SO link = `_move`) puts Location / price
@@ -52,8 +52,8 @@ Crew decision (a), 8 Dec: ship this rule now; UDF copy is a follow-up item (PODT
 
 ## Acceptance
 - AC-1 [T] part move on an open row: cut PUT sets the row Qty to Qty - take; the added row carries every
-  source ROW_KEYS value (Description, Desc2, ProjNo, UOM, UserUOM, UnitPrice, TaxCode, DeliveryDate =
-  source's) + YourPONo, no From*, Location = `location`, FD = source FD + note.
+  source ROW_KEYS value (Description, Desc2, ProjNo, UOM, UserUOM, UnitPrice, TaxCode) and DeliveryDate =
+  the SO line's + YourPONo, no From*, Location = `location`, FD = source FD + note.
 - AC-2 [T] partly received row: same as AC-1 (cut to Qty - take, take <= open).
 - AC-3 [T] whole row: one replace PUT [old "D", copy] with the note in FD; `replacedLines` [[old, new]].
 - AC-4 [T] refusals of section 5, nothing sent; take above open = `QTY_ABOVE_OPEN`.
