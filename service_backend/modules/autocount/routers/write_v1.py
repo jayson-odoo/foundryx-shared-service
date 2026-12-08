@@ -620,6 +620,39 @@ _PO_KEYS = (("poDocKey", "doc_key"), ("poDtlKey", "dtl_key"), ("soDocKey", "so_d
 _SPO_KEYS = (("spoDocKey", "spo_doc_key"), ("spoDtlKey", "spo_dtl_key"),
              ("poDocKey", "po_doc_key"), ("poDtlKey", "po_dtl_key"))
 _operation_route("/po-links/relink", "relink_row", _PO_KEYS, "write_relink", "soDocDate", with_location=True)
+
+
+@router.post("/po-links/move")
+def move_po_row(
+    request: Request, db: Session = Depends(get_db),
+    raw_body: bytes = Depends(_read_request_body_bytes),
+    ops: OperationService = Depends(get_operation_service),
+) -> JSONResponse:
+    """PO-LINK-REMARK-SS: the remark-only Link PO. Move ``qty`` of one unlinked PO row to ``location``: the copy
+    carries every field of the row plus the sales order note; nothing is linked to the SO row. One operation, one
+    idempotency key."""
+
+    def run(raw: WriteBody, key: AcPullApiKey, company: AcCompany, idem: Optional[str]):
+        location = _location_code(raw, "location")
+        if location is None:
+            raise _bad("INVALID_REQUEST", "location is required.")
+        params: Dict[str, Any] = {
+            **{param: _int_field(raw, wire) for wire, param in _PO_KEYS},
+            "qty": _qty_field(raw), "location": location,
+            "doc_date": _optional_date(raw, "docDate"), "target_doc_date": _optional_date(raw, "soDocDate"),
+            "expected_last_modified": _optional_text(raw, "expectedLastModified"),
+        }
+        result = ops.run(
+            tenant_id=key.tenant_id, company_id=company.id, key_id=key.id,
+            idempotency_key=idem or "", op="po_move_row", params=params,
+        )
+        answer = operation_answer(result, params["doc_key"])
+        answer["detail"] = result.detail  # the new PO row as read back (DtlKey, Location, Qty)
+        return _respond(answer)
+
+    return _frame(request, db, raw_body, "write_po_move", run, key_required=True, services=(ops,))
+
+
 _operation_route("/spo-links", "spo_link_row", _SPO_KEYS, "write_spo_link", "poDocDate")
 _operation_route("/spo-links/relink", "spo_relink_row", _SPO_KEYS, "write_spo_relink", "poDocDate")
 
