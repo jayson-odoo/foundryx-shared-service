@@ -7,11 +7,13 @@ from __future__ import annotations
 
 import hashlib
 import json
+from pathlib import Path
 from datetime import datetime, timedelta, timezone
 
 import httpx
 import pytest
 
+from app.config import settings
 from app.models.connection import Connection
 from app.models.status import Status
 from app.models.tenant import Tenant
@@ -308,6 +310,32 @@ def test_ac7_bad_model_answer_is_503(client, tok, crm, case):
     else:
         crm["model_body"] = b"<html>nope</html>"
     assert client.get(f"{BASE}/v1/studio/products/SRTWC286-SH/model", headers=_h(tok)).status_code == 503
+
+
+SAMPLES = Path(__file__).resolve().parents[2] / "service_frontend" / "public" / "planner3d-samples"
+
+
+@pytest.fixture
+def sandbox(client, p3, monkeypatch):
+    """Development sandbox with the sample catalogue and no CRM connection."""
+    monkeypatch.setattr(settings, "planner3d_sample_catalogue", True)
+    monkeypatch.setattr(settings, "environment", "development")
+    _company(p3)
+    return _token(client, p3)
+
+
+def test_ac7_sandbox_serves_the_sample_models(client, sandbox):
+    rows = client.get(f"{BASE}/v1/studio/products", headers=_h(sandbox)).json()
+    assert "SMP-WC-01" in [r["id"] for r in rows]
+    res = client.get(f"{BASE}/v1/studio/products/SMP-WC-01/model", headers=_h(sandbox))
+    assert res.status_code == 200, res.text
+    assert res.headers["content-type"].startswith("model/gltf-binary")
+    assert res.content == (SAMPLES / "sample-toilet.glb").read_bytes()
+
+
+def test_ac7_sample_models_only_in_the_sandbox(client, sandbox, monkeypatch):
+    monkeypatch.setattr(settings, "environment", "production")
+    assert client.get(f"{BASE}/v1/studio/products/SMP-WC-01/model", headers=_h(sandbox)).status_code == 503
 
 
 def test_ac8_crm_down_is_503_not_empty(client, tok, crm):
