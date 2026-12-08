@@ -91,6 +91,13 @@ Line query run per month through the real mapping engine; "wire" = the 520 + jou
 Sorento Nov 520: RC one agent 361 lines -351,804.18 + RD 4 lines +124.73 = -351,679.45, equal to the earlier gap.
 The fingerprint and header queries also ran clean live (fingerprint: 4 months, e.g. 420-645 knock-offs per month).
 
+## Deploy order
+
+CRM at 2.21 first, then this module. If deployed earlier, run the GL task repush from 2025-11-01 after the CRM
+advertises 2.21 (`POST /companies/{id}/entities/gl_journal_lines/etl-task/repush`), since a month pushed below 2.21
+carries no agents. A split's `:n` follows agent-code order, and the CRM replaces the whole month on each push, so a
+changed split never leaves stale lines.
+
 ## Risks (accepted)
 
 - The line query runs the apply for every `RC` GL line of the month (debtor control and tax rows too, dropped by the

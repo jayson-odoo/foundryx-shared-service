@@ -460,3 +460,62 @@ def test_the_manifest_and_user_agent_are_at_least_0_36_0():
     version = json.loads((root / "manifest.json").read_text())["version"]
     assert tuple(int(p) for p in version.split(".")) >= (0, 36, 0)
     assert f"Foundryx-AutoCount-ESB/{version}" in (root / "http_source" / "client.py").read_text()
+
+
+# 7. review round
+
+def _je(ref: str, amount: str = "-1.00", acc: str = "500-0000") -> dict:
+    return _row(ref, acc, amount, "JE", "JV-1", debtor=None)
+
+
+def _split(ref: str = "7:1") -> List[dict]:
+    return [
+        _row(ref, "520-0000", "-100.00", agent="AG1", ko="70.00", total="100.00"),
+        _row(ref, "520-0000", "-100.00", agent="AG2", ko="30.00", total="100.00"),
+    ]
+
+
+def test_review_the_raw_ceiling_counts_rows_before_the_fold():
+    raw = _documents.GL_JOURNAL_MAX_RAW_LINES
+    rows = [_je(f"j{i}:1") for i in range(raw - 1)] + _split()
+    assert len(rows) == raw + 1
+    mapped = _engine_with().map_document(_gl_row(_lines=rows))
+    assert not mapped.ok
+    assert "can be read before" in " ".join(e.message() for e in mapped.errors)
+
+
+def test_review_the_crm_line_cap_counts_wire_lines_of_a_split():
+    cap = _documents.GL_JOURNAL_MAX_LINES
+    rows = [_je(f"j{i}:1") for i in range(cap - 1)] + _split()
+    mapped = _engine_with().map_document(_gl_row(_lines=rows))
+    assert not mapped.ok
+    ok = _engine_with().map_document(_gl_row(_lines=[_je(f"j{i}:1") for i in range(cap - 2)] + _split()))
+    assert ok.ok, [e.message() for e in ok.errors]
+
+
+def test_review_rows_that_differ_beyond_the_agent_are_not_folded():
+    rows = [_je("7:1", "-100.00"), _je("7:1", "-999.00")]
+    mapped = _engine_with().map_document(_gl_row(_lines=rows))
+    assert not mapped.ok
+    assert "duplicate line source_ref" in " ".join(e.message() for e in mapped.errors)
+
+
+def test_review_over_long_codes_are_left_off_and_the_month_maps():
+    [line] = _lines([_row("7:1", "520-0000", "-1.00", debtor="D" * 65, agent="A" * 101)])
+    assert "debtor_code" not in line and "agent_code" not in line
+    [line] = _lines([_row("7:1", "520-0000", "-1.00", debtor="D" * 64, agent="A" * 100)])
+    assert len(line["debtor_code"]) == 64 and len(line["agent_code"]) == 100
+
+
+def test_review_half_cents_round_away_from_zero():
+    rows = [_row("7:1", "520-0000", "-0.05", agent=a, ko="1.00", total="2.00") for a in ("AG1", "AG2")]
+    amounts = [a for _r, _g, a in _refs_amounts(_lines(rows))]
+    # each half is -0.025 -> -0.03 (half up, away from zero); the extra cent comes off the first (tied largest) share
+    assert amounts == [Decimal("-0.02"), Decimal("-0.03")]
+    assert sum(amounts) == Decimal("-0.05")
+
+
+def test_review_the_sink_gate_constant_is_pinned_to_the_documents_one():
+    from modules.autocount.sinks_sorento import GL_JOURNAL_AGENT_CONTRACT_VERSION
+
+    assert GL_JOURNAL_AGENT_CONTRACT_VERSION == ContractVersion(*_documents.GL_JOURNAL_AGENT_MIN_CONTRACT)

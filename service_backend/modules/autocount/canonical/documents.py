@@ -1795,6 +1795,13 @@ class CanonicalGlJournalLines(CanonicalDocument):
         check. A record with no repeated ref passes through untouched."""
         if not isinstance(data, dict) or not data.get("lines"):
             return data
+        if len(data["lines"]) > GL_JOURNAL_MAX_RAW_LINES:
+            # Counted on the raw rows, before the fold shrinks them.
+            raise ValueError(
+                f"the month {data.get('period')} has {len(data['lines'])} journal lines, over the "
+                f"{GL_JOURNAL_MAX_RAW_LINES} that can be read before the account "
+                f"prefixes filter them; this month is refused"
+            )
         models = [
             ln if isinstance(ln, CanonicalGlJournalLine) else CanonicalGlJournalLine.model_validate(ln)
             for ln in data["lines"]
@@ -1804,7 +1811,15 @@ class CanonicalGlJournalLines(CanonicalDocument):
             groups.setdefault(ln.source_ref, []).append(ln)
         if len(groups) == len(models):
             return data
-        return {**data, "lines": [_fold_agent_rows(rows) for rows in groups.values()]}
+        out: List[CanonicalGlJournalLine] = []
+        for rows in groups.values():
+            # Fold only a true agent split: the rows differ in the salesperson
+            # alone. Anything else stays, so the unique-ref check names it.
+            same = len({
+                (r.amount, r.account_no, r.trans_date, r.journal_no, r.source_type) for r in rows
+            }) == 1
+            out.extend([_fold_agent_rows(rows)] if same else rows)
+        return {**data, "lines": out}
 
     @model_validator(mode="after")
     def _keep_the_prefixed_accounts(self) -> "CanonicalGlJournalLines":
@@ -1868,7 +1883,8 @@ class CanonicalGlJournalLines(CanonicalDocument):
     @model_validator(mode="after")
     def _within_the_line_cap(self) -> "CanonicalGlJournalLines":
         """Contract 2.19 section 2: over the cap refuses this month only."""
-        n = len(self.lines)
+        # Worst case at 2.21: a split line goes out as one wire line per agent.
+        n = sum(max(1, len(ln.agent_parts)) for ln in self.lines)
         if n > GL_JOURNAL_MAX_LINES:
             raise ValueError(
                 f"the month {self.period} has {n} journal lines, over the "

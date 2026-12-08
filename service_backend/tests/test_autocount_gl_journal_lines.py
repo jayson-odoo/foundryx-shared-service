@@ -34,6 +34,7 @@ from modules.autocount.mapping_catalog import (
     required_field_names,
 )
 from modules.autocount.models import STAGED
+from modules.autocount import presets
 from modules.autocount.presets import DOCUMENT_PRESETS
 from modules.autocount.services.company_service import DOCUMENT_PREREQUISITES
 from modules.autocount.services.etl_service import ETL_ENTITY_TYPES
@@ -183,7 +184,8 @@ def test_the_line_query_reads_one_month_from_doc_key_raw():
     # Raw amount, credit plus (contract: HomeCR - HomeDR); no sums, no rules.
     assert "COALESCE(g.HomeCR, 0) - COALESCE(g.HomeDR, 0) AS Amount" in line
     # (SALES-CN-AGENT-8DEC: only the credit note salesperson shares are summed, in the OUTER APPLY.)
-    assert "GROUP BY" not in line.split("OUTER APPLY")[0] and "SUM(" not in line.split("OUTER APPLY")[0]
+    outer = line.replace(presets._GL_AGENT_SHARES, "")
+    assert "GROUP BY" not in outer and "SUM(" not in outer
     # The journal's own number from the JE header (SS-GL-FEED-520: or the A/R note's).
     assert "{database}.dbo.JE AS h ON g.SourceType = 'JE' AND h.DocKey = g.SourceKey" in line
     assert "CONCAT(g.SourceKey, ':', g.GLDtlKey) AS LineRef" in line
