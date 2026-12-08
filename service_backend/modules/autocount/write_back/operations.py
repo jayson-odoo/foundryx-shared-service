@@ -138,6 +138,8 @@ FOC_ON_ROW = "FOC_ON_ROW"  # plan 65 D2a: the line would take the whole of a row
 # unlink (the qty went the plan 66 / plan 62 way instead), never a refusal. The precise reason is logged.
 RETURN_SOURCE_NOT_OPEN = "RETURN_SOURCE_NOT_OPEN"
 RETURN_WARNINGS = frozenset({RETURN_SOURCE_NOT_OPEN})
+QTY_ABOVE_OPEN = "QTY_ABOVE_OPEN"  # PO-LINK-REMARK-SS: the quantity to move is above the PO row's open quantity
+QTY_ABOVE_OPEN_MESSAGE = "The quantity is more than what is still open on this purchase order line."
 # Plan 69 D2: no size refusal a real press can reach - only a body guard far above a PO's row count.
 MAX_BATCH_LINKS = 2000
 TEMPLATE_KEY = "autocount_write_needs_attention"
@@ -171,6 +173,7 @@ OPS: Dict[str, _OpDef] = {
     "spo_link_row": _OpDef("SPO", "PO", "link"),
     "spo_unlink_row": _OpDef("SPO", None, "unlink"),
     "spo_relink_row": _OpDef("SPO", "PO", "relink"),
+    "po_move_row": _OpDef("PO", "SO", "move"),  # PO-LINK-REMARK-SS: the remark-only link, nothing tied to the SO row
 }
 _PARAM_NAMES = {
     "PO": ("doc_key", "dtl_key", "so_doc_key", "so_dtl_key"),
@@ -293,7 +296,7 @@ def _requested_locations(op: str, params: Dict[str, Any]) -> List[str]:
         found = (frame.clean_location(item.get("location")) for item in raw if isinstance(item, dict))
         return [code for code in found if code]
     defn = OPS.get(op)
-    if op == SPLIT_LINK or (defn is not None and defn.kind == "PO" and defn.mode in ("link", "relink")):
+    if op == SPLIT_LINK or (defn is not None and defn.kind == "PO" and defn.mode in ("link", "relink", "move")):
         code = frame.clean_location(params.get("location"))
         return [code] if code else []
     return []
@@ -509,6 +512,7 @@ class OperationService:
         self._timeout_origin = False
         self._pool_location = None  # set per run by ``_execute_unlocked`` (plan 66)
         self._return_to = None  # set per run by ``_execute_unlocked`` (plan 71)
+        self._take = None  # set per run by ``_execute_unlocked`` (PO-LINK-REMARK-SS: a po_move_row's quantity)
         self._link_location, self._locations = None, {}  # set per run by ``_check_locations`` (plan 70)
         self._row = row
         self._op_deadline = time.monotonic() + frame.ACTION_DEADLINE_SECONDS
@@ -882,6 +886,7 @@ class OperationService:
             raise _Done(REFUSED, VENDOR_UNSUPPORTED)
         self._pool_location = _pool_of(defn, params)
         self._return_to = _return_of(defn, params)
+        self._take = self._move_qty(params) if defn.mode == "move" else None
         self._check_not_busy(company, spec.doc_key, defn.kind)
         doc_date, doc = self._read(company, defn.kind, spec.doc_key, spec.doc_date,
                                    beside=self._target_beside(company, defn, spec))
@@ -1054,8 +1059,10 @@ class OperationService:
         if spo_ref:
             raise _Done(REFUSED, "ROW_ON_SPO", payloads.on_spo_message(spo_ref))
         linked = _link_of(defn.kind, row)
-        if defn.mode == "link" and linked:
+        if defn.mode in ("link", "move") and linked:
             raise _Done(REFUSED, "ROW_ALREADY_LINKED")
+        if defn.mode == "move":
+            return self._move_plan(company, defn, spec, doc, row)
         if defn.mode in ("unlink", "relink") and not linked:
             raise _Done(REFUSED, "ROW_NOT_LINKED")
         if defn.mode == "relink" and linked == spec.target_dtl_key:
@@ -1080,6 +1087,35 @@ class OperationService:
             merge_qty = str(_dec(next(r for r in doc.get("Details") or [] if r.get("DtlKey") == merge).get("Qty")))
         return {"mode": mode, "received": received, "target": target, "linkQty": link_qty, "merge": merge,
                 "mergeQty": merge_qty}
+
+    @staticmethod
+    def _move_qty(params: Dict[str, Any]) -> Decimal:
+        """PO-LINK-REMARK-SS: the quantity of a ``po_move_row`` under the house quantity rule."""
+        try:
+            return payloads.validate_qty(Decimal(str(params["qty"])))
+        except (KeyError, ArithmeticError, ValueError):
+            raise _Done(REFUSED, INVALID_PARAMS, "qty must be a number") from None
+        except WriteRefusal as exc:
+            raise _Done(REFUSED, exc.code, str(exc)) from None
+
+    def _move_plan(self, company: AcCompany, defn: _OpDef, spec: _Spec, doc: Doc, row: Doc) -> Dict[str, Any]:
+        """PO-LINK-REMARK-SS guards of ``po_move_row`` (the row exists, is not on an SPO and is not linked, checked
+        by ``_guards``): the row is received (``_receipt``), the quantity is within what is open, a whole row at its
+        place is no change, a whole row with FOC cannot move; the SO row is read for the note and its item only."""
+        take = self._take
+        assert take is not None
+        _mode, received = self._receipt(company, defn, doc, row)
+        qty = _dec(row.get("Qty"))
+        if take > qty - (received or Decimal(0)):
+            raise _Done(REFUSED, QTY_ABOVE_OPEN, QTY_ABOVE_OPEN_MESSAGE)
+        whole = take == qty
+        if whole and payloads.foc_on_row(row, take):
+            raise _Done(REFUSED, FOC_ON_ROW)
+        if whole and row.get("Location") == self._link_location:
+            raise _Done(REFUSED, "NO_CHANGE")
+        target = self._guard_target(company, defn, spec, doc, row, take)
+        return {"mode": "delete" if whole else "partial", "received": received, "target": target, "linkQty": take,
+                "merge": None, "mergeQty": None}
 
     def _merge_target(self, company: AcCompany, defn: _OpDef, doc: Doc, row: Doc) -> Optional[int]:
         """Plan 62 D7: the DtlKey of the FIRST free row (row order) the unlinked quantity can join:
@@ -1188,6 +1224,8 @@ class OperationService:
             raise _Done(REFUSED, "ROW_NOT_FOUND")
         if row.get("ItemCode") != trow.get("ItemCode"):
             raise _Done(REFUSED, "ITEM_MISMATCH")
+        if defn.mode == "move":  # PO-LINK-REMARK-SS: the SO row only gives the note; nothing is linked to it
+            return tdoc
         if row.get("UOM") != trow.get("UOM"):
             raise _Done(REFUSED, "UOM_MISMATCH")
         if defn.target == "SO":
@@ -1224,7 +1262,7 @@ class OperationService:
         row = next(r for r in doc.get("Details") or [] if r.get("DtlKey") == spec.dtl_key)
         target = plan["target"]
         new_link = dict(_NO_LINK)
-        if target is not None:
+        if target is not None and defn.mode != "move":
             new_link = {"FromDocType": defn.target, "FromDocNo": target.get("DocNo"),
                         "FromDocDtlKey": spec.target_dtl_key}
         move_to = row.get("Location")  # unlink / SPO: the line stays where it was ...
@@ -1237,7 +1275,12 @@ class OperationService:
             # when the CRM names one (an Order Inquiry row's location, e.g. the donor of an order back)
             move_to = self._link_location or trow.get("Location") or move_to
             so_link = self._so_link_values(target, trow)
+        move: Doc = {}
+        if defn.mode == "move":  # PO-LINK-REMARK-SS: the copy's quantity and what the cut row keeps
+            take = self._take or Decimal(0)
+            move = {"moveTake": str(take), "moveCutTo": str(_dec(row.get("Qty")) - take)}
         return _json_safe({
+            **move,
             "soLink": so_link,
             "moveTo": move_to, "kind": defn.kind, "mode": plan["mode"], "docKey": spec.doc_key, "docNo": doc.get("DocNo"),
             "docDate": doc_date.isoformat(), "lastModified": doc.get("LastModified"),
@@ -1298,9 +1341,31 @@ class OperationService:
             # PO-LINK-STUCK-RECONCILE-B s11 (owner rule 16 Nov): the new tied row carries the SO line's date
             # (none when the SO line has none), never the PO row's; the same rule as the split and the batches.
             payloads.with_so_delivery_date(line, so_link.get("soDeliveryDate"))
+        if snap.get("moveTake") and link is snap["newLink"]:
+            self._move_copy(snap, line, qty)
         if qty is not None:
             line["Qty"] = float(qty)
         return line
+
+    @staticmethod
+    def _move_copy(snap: Doc, line: Doc, qty: Optional[Decimal]) -> None:
+        """PO-LINK-REMARK-SS: the copy a ``po_move_row`` adds: the whole source row (the caller's ``line`` copy of
+        it), unlinked, at the requested location, its Further Description = the source's + the S/O note
+        (``append_note``, plan 73 D4), its delivery date the source's own; a discount only when it is a percentage
+        and the row is split (the direct link's ``link_discount`` rule)."""
+        note = (snap.get("soLink") or {}).get("note")
+        if note:
+            line[payloads.FURTHER_DESC] = payloads.append_note(snap["row"].get(payloads.FURTHER_DESC), str(note))
+        if snap.get("moveTo"):
+            line["Location"] = snap["moveTo"]
+        if qty is not None and qty != _dec(snap["row"].get("Qty")) and "Discount" in line:
+            line["Discount"] = payloads.link_discount(line.get("Discount"))
+
+    @staticmethod
+    def _restore_link(snap: Doc) -> Optional[Doc]:
+        """The S/O values a row op's restore takes; a ``po_move_row`` links nothing, so its restore is the plain one
+        (the note stays in the snapshot for Resume only)."""
+        return None if snap.get("moveTake") else snap.get("soLink")
 
     def _call(self, row: AcWriteOperation, company: AcCompany, snap: Doc, name: str) -> Dict[str, Any]:
         return dict(
@@ -1321,10 +1386,14 @@ class OperationService:
             return self._merge_run(row, company, snap, old_key, int(snap["mergeInto"]))
         if not snap["mode"] == "partial":
             return self._replace_run(row, company, snap, old_key)
-        assert received is not None
+        if snap.get("moveTake"):  # PO-LINK-REMARK-SS: cut to what stays, add what moves
+            cut_to, added = Decimal(snap["moveCutTo"]), Decimal(snap["moveTake"])
+        else:
+            assert received is not None
+            cut_to, added = received, qty - received
         cut = self.prims.edit_doc(
             **self._call(row, company, snap, "cut"), header_changes={},
-            line_changes=[{"DtlKey": old_key, "Qty": received}],
+            line_changes=[{"DtlKey": old_key, "Qty": cut_to}],
         )
         self._step("cut", cut)
         self._abort_unless_done(cut)
@@ -1332,7 +1401,7 @@ class OperationService:
             **self._call(row, company, snap, "add"),
             # a LINK keeps the cut row's Further Description and the new row carries only the S/O note (owner 25 Nov);
             # unlink / relink / SPO ops add the remainder with the original's note as before
-            line={k: v for k, v in self._line_of(snap, snap["newLink"], qty - received).items()
+            line={k: v for k, v in self._line_of(snap, snap["newLink"], added).items()
                   if not (k == payloads.FURTHER_DESC and self._note_only_op(row))},
         )
         self._step("add", add)
@@ -1345,7 +1414,7 @@ class OperationService:
         if add.outcome != OUTCOME_DONE or add.new_dtl_key is None:
             return self._recover(row, company, snap, add.error_code or INTERNAL_ERROR, True)
         new_key = int(add.new_dtl_key)
-        document, landed = self._link_move(row, company, snap, new_key, add.document, snap.get("soLink"))
+        document, landed = self._link_move(row, company, snap, new_key, add.document, self._restore_link(snap))
         self.prims._stage(company, snap["kind"], document, None)
         if not landed:
             return self._needs_attention(row, company, snap, RESTORE_NOT_LANDED, document=document)
@@ -1398,7 +1467,7 @@ class OperationService:
             self._abort_unless_done(res)
             raise _Done(PENDING, res.error_code or INTERNAL_ERROR)
         new_key = int(res.new_dtl_key)
-        document, landed = self._link_move(row, company, snap, new_key, res.document, snap.get("soLink"))
+        document, landed = self._link_move(row, company, snap, new_key, res.document, self._restore_link(snap))
         self.prims._stage(company, snap["kind"], document, {new_key: old_key})
         if not landed:
             return self._needs_attention(row, company, snap, RESTORE_NOT_LANDED, replaced=[(old_key, new_key)],
@@ -1524,7 +1593,8 @@ class OperationService:
         """The add failed after step 1 landed: put the line back as it was."""
         old_key = int(snap["row"]["DtlKey"])
         if partial:
-            remainder = _dec(snap["row"].get("Qty")) - Decimal(snap["received"])
+            remainder = Decimal(snap["moveTake"]) if snap.get("moveTake") else (
+                _dec(snap["row"].get("Qty")) - Decimal(snap["received"]))
             if self._remove_strays(row, company, snap, remainder) is None:
                 return self._needs_attention(row, company, snap, failed_code)
             back = self.prims.edit_doc(
@@ -1644,7 +1714,10 @@ class OperationService:
         fresh = [r for r in rows if r.get("DtlKey") not in known]
         base = snap["row"]
         qty = _dec(base.get("Qty"))
-        want_qty = qty - Decimal(snap["received"]) if partial else qty
+        if snap.get("moveTake"):  # a move's received may be unknown (None): its added quantity is the take
+            want_qty = Decimal(snap["moveTake"])
+        else:
+            want_qty = qty - Decimal(snap["received"]) if partial else qty
 
         def matching(link: Doc, wanted: Decimal) -> Optional[Doc]:
             return next((r for r in fresh if r.get("ItemCode") == base.get("ItemCode")
@@ -1655,7 +1728,7 @@ class OperationService:
         if intended is not None:
             new_key = int(intended["DtlKey"])
             replaced = [] if partial else [(old_key, new_key)]
-            so_link = self._row_so_link(row, company, snap)
+            so_link = None if snap.get("moveTake") else self._row_so_link(row, company, snap)
             if so_link is False:  # an older snapshot whose SO cannot be read: no PUT
                 return self._needs_attention(row, company, snap, RESTORE_NOT_LANDED, replaced=replaced, document=doc)
             document, landed = self._link_move(row, company, snap, new_key, doc, so_link or None, deadline=False)
@@ -3349,14 +3422,14 @@ class OperationService:
             "item": base.get("ItemCode"), "uom": base.get("UOM"), "qty": str(base.get("Qty")),
             "location": base.get("Location"), "link": text or "none", "op": row.op,
         }
-        if snap.get("mode") == "partial" and snap.get("received") is not None:
+        if snap.get("mode") == "partial" and snap.get("received") is not None and not snap.get("moveTake"):
             remainder = _dec(base.get("Qty")) - Decimal(snap["received"])
             event.update(
                 mode="partial", cutQty=str(Decimal(snap["received"])), remainderQty=str(remainder),
                 note=f"the line was cut to the received quantity {Decimal(snap['received'])} and its "
                      f"remainder {remainder} could not be added",
             )
-        if snap.get("mode") in ("batch", "doc_batch", "split") or snap.get("mergeInto"):  # could not be confirmed
+        if snap.get("mode") in ("batch", "doc_batch", "split") or snap.get("mergeInto") or snap.get("moveTake"):  # could not be confirmed
             event["mode"] = "check"
         if snap.get("spoFollows"):  # plan 71 slice 2: the shipping PO lines this split carries (a person checks them)
             event["spoLines"] = "; ".join(f"SPO {f.get('docNo')} row {(f.get('row') or {}).get('DtlKey')}"

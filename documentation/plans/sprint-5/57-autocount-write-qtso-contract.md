@@ -7,6 +7,11 @@ and the size cap are unchanged and not repeated here. Names below are quoted fro
 
 ## Changes
 
+- 2026-12-08 (lane PO-LINK-REMARK-SS): new operation `POST /api/v1/autocount/po-links/move` (section 3.4):
+  the remark-only Link PO. It copies the whole PO row (every field, delivery date the row's own) to a
+  location with the sales order note appended to Further Description and links nothing to the SO row. New
+  refusal `QTY_ABOVE_OPEN` (section 5). Additive: no existing route or answer changes. UDF columns are not
+  copied (follow-up item). Plan `ss-po-link-remark-move.md`.
 - 2026-11-24 (plan 73): every PO / SPO write (link, unlink, relink, move, batch link, edit, add line, delete
   line, restore) is read-modify-write from the AutoCount DB: header fields and every existing line field,
   including `FurtherDescription`, are sent back as stored. New refusal `AUTOCOUNT_DB_UNREAD` (`refused`, 409,
@@ -54,6 +59,7 @@ and the size cap are unchanged and not repeated here. Names below are quoted fro
 | `POST /api/v1/autocount/po-links` | operation | Plan 55 body. Part of a row: split link. Whole row: one replace PUT (row deleted, linked row added) + a move PUT restoring the old row's location, unit price and delivery date |
 | `POST /api/v1/autocount/po-links/unlink` | operation | Plan 55 body; one replace PUT (linked row deleted, normal row added) |
 | `POST /api/v1/autocount/po-links/relink` | operation | New: move a PO row's link to another SO row (one replace PUT + the same move PUT: location, unit price, delivery date) |
+| `POST /api/v1/autocount/po-links/move` | operation | PO-LINK-REMARK-SS: move `qty` of an unlinked PO row to `location`, the copy carrying every field of the row plus the sales order note; nothing is linked to the SO row |
 | `POST /api/v1/autocount/spo-links` | operation | New: link an SPO row to a PO row |
 | `POST /api/v1/autocount/spo-links/unlink` | operation | Plan 55 body; switched off (`VENDOR_UNSUPPORTED`): no SPO write is proven |
 | `POST /api/v1/autocount/spo-links/relink` | operation | New: move an SPO row's link to another PO row |
@@ -232,6 +238,21 @@ All keys are integers (1..9223372036854775807).
   expectedLastModified? }` (`docDate` = the PO's date, `soDocDate` = the target sales order's date).
 - `spo-links` and `spo-links/relink`: `{ companyCode, spoDocKey, spoDtlKey, poDocKey, poDtlKey, docDate?,
   poDocDate?, expectedLastModified? }` (`docDate` = the SPO's date, `poDocDate` = the target PO's date).
+- `po-links/move` (PO-LINK-REMARK-SS): `{ companyCode, poDocKey, poDtlKey, soDocKey, soDtlKey, qty, location,
+  docDate?, soDocDate?, expectedLastModified? }`. The SO row is read for the note text and its item only;
+  nothing is linked to it and its quantity is not checked. `location` is required (an exact Location code,
+  else `422`); `qty` follows the house rule. take = `qty`, open = the row qty minus received. A whole row
+  (take = row qty, nothing received) is ONE replace PUT (the row `"D"` plus its copy) and `replacedLines` lists
+  the pair; otherwise the row is cut to qty minus take and the copy of the take is added (`replacedLines` empty).
+  The copy carries every field of the source row (description, unit, price, tax code, project, discount on
+  a split only when a percentage, delivery date = the source row's), no From link, the new `location`, and
+  Further Description = the source's + the sales order note. If AutoCount reads back a different location,
+  price or date, one move PUT sets them (warnings `LOCATION_NOT_MOVED` / `ROW_VALUES_NOT_KEPT`, never a
+  failure). The answer adds `detail` = the new PO row as read back (`DtlKey`, `Location`, `Qty`). Refusals
+  (nothing sent): `QTY_INVALID`, `ROW_NOT_FOUND`, `DOC_CANCELLED`, `ROW_ALREADY_LINKED`, `ROW_ON_SPO`,
+  `ROW_RECEIVED`, `QTY_ABOVE_OPEN`, `NO_CHANGE` (the whole row is already at `location`), `FOC_ON_ROW`,
+  `ITEM_MISMATCH`, plus the common ones. Resume / get work as for every operation. Plan:
+  `ss-po-link-remark-move.md`.
 - `spo-links/move` (plan 71): `{ companyCode, spoDocKey, spoDtlKey, toPoDocKey, toPoDtlKey, qty, docDate?,
   poDocDate?, expectedLastModified? }`. take = min(`qty`, the row's open qty = qty minus received); `qty`
   follows the house rule (above 0, at most 1e9, at most 8 decimal places, else `QTY_INVALID`). ONE PUT on the SPO: the row deleted when all of it moves, else kept with its
@@ -335,7 +356,8 @@ connection for the company), `WRITE_NOT_ALLOWED` (the connection is not the test
 - Row and quantity: `ROW_NOT_FOUND`, `ROW_HAS_TRANSFERS` (also AutoCount refusing to delete a row
   transferred onward), `QTY_BELOW_TRANSFERRED`, `ROW_RECEIVED`,
   `ROW_ON_SPO`, `ROW_ALREADY_LINKED`, `ROW_NOT_LINKED`, `ROW_HAS_OTHER_TRANSFER`, `NO_CHANGE`,
-  `ITEM_MISMATCH`, `UOM_MISMATCH`, `QTY_ABOVE_OUTSTANDING`, `QTY_ABOVE_FREE`,
+  `ITEM_MISMATCH`, `UOM_MISMATCH`, `QTY_ABOVE_OUTSTANDING`, `QTY_ABOVE_FREE`, `QTY_ABOVE_OPEN` (PO-LINK-REMARK-SS:
+  `po-links/move` takes more than the row's open quantity),
   `ROW_ALREADY_AT_LOCATION`, `SO_LOCATION_AMBIGUOUS`.
 - Idempotency and operations: `IDEMPOTENCY_CONFLICT`, `OPERATION_IN_PROGRESS`, `UNKNOWN_OPERATION` (an
   operation name the service does not run; the 404 above is for an id), `OPERATION_NOT_APPLIED` (a resume found the line unchanged, nothing was written: `recovered` and
