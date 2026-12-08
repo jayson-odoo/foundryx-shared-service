@@ -897,13 +897,65 @@ def _billing_header_query(
         "h.BranchCode AS BranchCode, "
         + ("h.OurInvoiceNo AS OurInvoiceNo, " if against else "")
         + "h.Cancelled AS Cancelled, h.LastModified AS LastModified, "
-        f"{fingerprint_out} "
+        f"{fingerprint_out}, "
+        # EINVOICE-LINK-SS - the e-invoice columns, read null-safe (below).
+        f"{_einvoice_select(header_table)} "
         f"FROM {{database}}.dbo.{header_table} AS h "
         "LEFT JOIN {database}.dbo.Debtor AS c ON c.AccNo = h.DebtorCode "
         "OUTER APPLY (SELECT "
         f"{_billing_line_aggregates(transferred=transferred, from_doc=from_doc)} "
         f"FROM {{database}}.dbo.{line_table} AS d "
         f"WHERE d.DocKey = h.DocKey AND {_BILLING_LINE_CUT}) AS l"
+        f"{_einvoice_apply(header_table)}"
+    )
+
+
+# EINVOICE-LINK-SS - AutoCount's e-invoice (MyInvois) header columns on IV /
+# CS / CN / DN: (column, canonical field, transform, SQL type of the NULL
+# default). A book on an AutoCount version without e-invoice has none of them,
+# and a bare `h.EInvoiceUuid` would fail that book's whole query ("Invalid
+# column name"). So each column is read UNQUALIFIED inside a re-read of the
+# document's own header row (`e`); T-SQL resolves an unqualified name innermost
+# scope first, so it binds to `e`'s column when the book has it and otherwise
+# to the NULL default row `ed` one scope out (`ed` is nearer than `h`/`c`).
+# No dynamic SQL, no TRY_ functions (prod error 195).
+#
+# A NULL from the default row must not CLEAR the CRM's copy (absent key = keep,
+# null = clear), so the query also returns `EInvoiceColumns`: the e-invoice
+# columns the header table really has (`COL_LENGTH`, comma list). The engine
+# sends a key only for a column listed there (`MappingEngine._einvoice_keys`).
+# Widening = one entry here plus a stored-query backfill for existing tasks.
+EINVOICE_HEADER_COLUMNS: Tuple[Tuple[str, str, str, str], ...] = (
+    ("EInvoiceValidationLink", "einvoice_link", "string", "nvarchar(500)"),
+    ("EInvoiceUuid", "einvoice_uuid", "string", "nvarchar(64)"),
+    ("EInvoiceStatus", "einvoice_status", "string", "nvarchar(20)"),
+    ("EInvoiceValidatedDateTime", "einvoice_validated_at", "datetime", "datetime"),
+)
+EINVOICE_PRESENCE_COLUMN = "EInvoiceColumns"
+
+
+def _einvoice_select(header_table: str) -> str:
+    present = " + ".join(
+        f"CASE WHEN COL_LENGTH('{{database}}.dbo.{header_table}', '{column}') IS NULL "
+        f"THEN '' ELSE '{column},' END"
+        for column, _, _, _ in EINVOICE_HEADER_COLUMNS
+    )
+    return ", ".join(
+        f"ei.{column} AS {column}" for column, _, _, _ in EINVOICE_HEADER_COLUMNS
+    ) + f", {present} AS {EINVOICE_PRESENCE_COLUMN}"
+
+
+def _einvoice_apply(header_table: str) -> str:
+    defaults = ", ".join(
+        f"CAST(NULL AS {sql_type}) AS {column}"
+        for column, _, _, sql_type in EINVOICE_HEADER_COLUMNS
+    )
+    picks = ", ".join(f"{column} AS {column}" for column, _, _, _ in EINVOICE_HEADER_COLUMNS)
+    outs = ", ".join(f"ex.{column} AS {column}" for column, _, _, _ in EINVOICE_HEADER_COLUMNS)
+    return (
+        f" OUTER APPLY (SELECT {outs} FROM (SELECT {defaults}) AS ed "
+        f"OUTER APPLY (SELECT {picks} FROM {{database}}.dbo.{header_table} AS e "
+        "WHERE e.DocKey = h.DocKey) AS ex) AS ei"
     )
 
 
@@ -989,6 +1041,11 @@ _BILLING_HEADER_FIELDS: Tuple[PresetField, ...] = (
     PresetField("Description", "description", "string"),
     # DELIVERY-BRANCH-S5-SS - the header's `BranchCode` (contract 2.20).
     PresetField("BranchCode", "branch_code", "string"),
+    # EINVOICE-LINK-SS - the e-invoice columns (`EINVOICE_HEADER_COLUMNS`).
+    *(
+        PresetField(column, field, transform)
+        for column, field, transform, _ in EINVOICE_HEADER_COLUMNS
+    ),
 )
 
 _BILLING_LINE_FIELDS: Tuple[PresetField, ...] = (

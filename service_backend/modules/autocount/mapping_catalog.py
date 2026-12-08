@@ -340,6 +340,7 @@ _REQUIRED_BILLING_LINE_FIELDS = frozenset({"source_ref"})
 _BILLING_HEADER_TARGETS = tuple(
     name for name in (
         CanonicalBillingDocument.SINK_FIELDS + CanonicalBillingDocument.DELIVERY_BRANCH_FIELDS
+        + CanonicalBillingDocument.EINVOICE_FIELDS
     )
     if name not in CanonicalBillingDocument.UNMAPPED_FIELDS
 )

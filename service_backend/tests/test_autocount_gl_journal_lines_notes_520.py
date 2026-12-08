@@ -270,7 +270,7 @@ def test_the_queries_stay_read_only():
         assert_select_only(query.replace("{database}", "FAKE_DB"))
 
 
-# 3. backfill (module 0.34.0 / Alembic 0062)
+# 3. backfill (module 0.35.0 / Alembic 0063)
 
 def _stock(text: str, company) -> str:
     return text.replace("{database}", company.database_name)
@@ -460,8 +460,8 @@ def test_the_pass_does_not_commit(db):  # noqa: F811
     assert _stored(db, config_id)["lineQuery"] == _old(company)["lineQuery"]
 
 
-@pytest.mark.parametrize("from_version,rewritten", [("0.30.0", True), ("0.33.0", True), ("0.34.0", False)])
-def test_update_tenant_runs_the_pass_below_0_34_only(db, from_version, rewritten):  # noqa: F811
+@pytest.mark.parametrize("from_version,rewritten", [("0.30.0", True), ("0.34.0", True), ("0.35.0", False)])
+def test_update_tenant_runs_the_pass_below_0_35_only(db, from_version, rewritten):  # noqa: F811
     from modules.autocount.bootstrap import update_tenant
 
     company = _company(db, f"FAKE_DB_GLN_UPD_{from_version.replace('.', '')}")
@@ -474,17 +474,17 @@ def test_update_tenant_runs_the_pass_below_0_34_only(db, from_version, rewritten
     assert ("'RC'" in stored["query"]) is rewritten
 
 
-def test_module_migration_0062_runs_the_pass():
+def test_module_migration_0063_runs_the_pass():
     versions = Path(__file__).resolve().parents[1] / "modules" / "autocount" / "alembic" / "versions"
-    [path] = list(versions.glob("0062_*.py"))
+    [path] = list(versions.glob("0063_*.py"))
     text = path.read_text()
     revision = re.search(r'^revision: str = "([^"]+)"', text, re.M).group(1)
     assert revision == path.stem and len(revision) <= 32
-    assert re.search(r'^down_revision[^=]*= "0061_autocount_spo_shipinfo"', text, re.M)
+    assert re.search(r'^down_revision[^=]*= "0062_autocount_einvoice"', text, re.M)
     assert "backfill_gl_journal_ar_notes" in text
 
 
-def test_the_manifest_is_at_least_0_34_0():
+def test_the_manifest_is_at_least_0_35_0():
     manifest = Path(__file__).resolve().parents[1] / "modules" / "autocount" / "manifest.json"
     version = json.loads(manifest.read_text())["version"]
-    assert tuple(int(p) for p in version.split(".")) >= (0, 34, 0)
+    assert tuple(int(p) for p in version.split(".")) >= (0, 35, 0)

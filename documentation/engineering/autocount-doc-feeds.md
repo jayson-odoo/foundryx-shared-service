@@ -408,6 +408,11 @@ matching CRM change is a review finding.
 - **Entities and doors.** `invoice` (IV/IVDTL), `cash_sale` (CS/CSDTL), `credit_note` (CN/CNDTL) and
   `debit_note` (DN/DNDTL) all post to `ingest/billing_documents`. The entity name IS the CRM
   `document_type`. `ar_outstanding` posts to `ingest/ar_outstanding`. Neither body carries `book`.
+- **E-invoice keys (EINVOICE-LINK-SS, contract 2.21).** `einvoice_link`, `einvoice_uuid`,
+  `einvoice_status`, `einvoice_validated_at` on the header, sent only to a CRM advertising >= 2.21 and
+  only for the columns the book's header table has (absent = the CRM keeps, null = clears). Read
+  null-safe with an `EInvoiceColumns` presence list, so a book without e-invoice keeps syncing. The
+  link is a bearer link: never logged. Details: contract copy section 12.
 - **Gates.** `billing_documents` needs contract >= 2.6 and `billing_documents` advertised;
   `ar_outstanding` needs >= `ContractVersion(2, 10)` and `ar_outstanding` advertised. All five are in
   `PUSH_REFUSES_LOGGING_FALLBACK`.
@@ -546,15 +551,15 @@ matching CRM change is a review finding.
     so a NULL `:doc_key` (Test line query, Source-tab Save) returns no rows instead of SQL Server error 241. Never use
     `TRY_CONVERT`, `TRY_CAST`, `TRY_PARSE`, `FORMAT` or `IIF` in an AutoCount query: they raise error 195 on a database below
     compatibility level 110 (module 0.32.0 / Alembic 0060; 0059 shipped `TRY_CONVERT` and broke prod).
-  - A/R credit / debit notes (lane SS-GL-FEED-520, plan 82, module 0.34.0 / Alembic 0062): the queries read
+  - A/R credit / debit notes (lane SS-GL-FEED-520, plan 82, module 0.35.0 / Alembic 0063): the queries read
     `GLDTL` `SourceType` `JE`, `RC` (`ARCN`) and `RD` (`ARDN`), each header joined on its own source type
     (`journal_no` = its `DocNo`; the watermark is the latest of the three headers' `LastModified`). The line
     field `source_type` (not on the wire) picks the row: `RC` / `RD` lines keep only the `note_account_prefixes`
     accounts (default `"520"`, Discount Allowed), never their 500 / 510 rows (the Sales CN / DN returns the CRM
     already counts from the documents); every other line keeps `account_prefixes`. A note line with that row
     blank or missing is a named error. Once the note row exists, a line with no `source_type` is a named error
-    (never read as JE). The JE default `account_prefixes` is `"500,510,520"` since 0.34.0 (AutoCount Net Sales
-    sums 500 + 510 + 520 incl. journals); 0062 widens a stock `"500,510"` row.
+    (never read as JE). The JE default `account_prefixes` is `"500,510,520"` since 0.35.0 (AutoCount Net Sales
+    sums 500 + 510 + 520 incl. journals); 0063 widens a stock `"500,510"` row.
   - Line refs are NOT prefixed by the record ref: `EntityProfile.line_ref_marker` (`JE`) makes the mapped
     `{SourceKey}:{GLDtlKey}` into `{db}:JE:{SourceKey}:{GLDtlKey}` (contract 2.19).
   - In `AR_SNAPSHOT_ENTITY_TYPES` (hourly, no seconds cadence, not on the docs queue), `NO_DELETION_ENTITY_TYPES`

@@ -1667,6 +1667,34 @@ class MappingEngine:
                 refs.append(ref)
         return refs
 
+    def _einvoice_keys(self, raw: Dict[str, Any]) -> List[str]:
+        """EINVOICE-LINK-SS - the e-invoice fields this document really holds,
+        in ``EINVOICE_FIELDS`` order: an ENABLED header row targets it AND its
+        source column is in the row AND the book's header table has that
+        column. The preset query reads a missing column as NULL (so the book
+        keeps syncing) and lists the real ones in ``EInvoiceColumns``; a
+        query without that list (hand-written) is trusted for what it selects.
+        Only these keys reach the wire: absent keeps the CRM copy, null clears."""
+        from .canonical.documents import CanonicalBillingDocument
+        from .presets import EINVOICE_PRESENCE_COLUMN
+
+        listed = resolve_path(raw, EINVOICE_PRESENCE_COLUMN)
+        have = None if listed is _MISSING else {
+            part.strip() for part in str(listed or "").split(",") if part.strip()
+        }
+        keys: List[str] = []
+        for field in CanonicalBillingDocument.EINVOICE_FIELDS:
+            for row in self.header_rows:
+                if row.canonical_field != field:
+                    continue
+                if resolve_path(raw, row.source_path) is _MISSING:
+                    continue
+                if have is not None and row.source_path not in have:
+                    continue
+                keys.append(field)
+                break
+        return keys
+
     def _header_facts(self, raw: Dict[str, Any], lines: Sequence[Any]) -> Dict[str, Any]:
         """The NAMED-variable fact dict a header formula may reference
         (sprint-5/02, AC-02-07/09): the header's own raw record verbatim
@@ -1920,6 +1948,7 @@ class MappingEngine:
             header["lines"] = lines
         if self.profile.billing_line_links:
             header["do_refs"] = self._billing_do_refs(lines)
+            header["einvoice_keys"] = self._einvoice_keys(raw)
         try:
             record = self.profile.record_model(**header)
         except Exception as exc:  # noqa: BLE001 - a model reject is a field error

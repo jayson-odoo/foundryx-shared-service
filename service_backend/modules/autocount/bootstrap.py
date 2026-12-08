@@ -232,6 +232,7 @@ def update_tenant(db: Session, tenant_id: str, from_version: str) -> None:
         backfill_billing_do_link_queries,
         backfill_billing_account_no,
         backfill_header_branch_code,
+        backfill_billing_einvoice,
         backfill_so_modified_by,
         backfill_gl_journal_account_prefixes,
         backfill_gl_journal_null_safe_line_query,
@@ -454,12 +455,19 @@ def update_tenant(db: Session, tenant_id: str, from_version: str) -> None:
     # text up to the pre-lane one). Module Alembic 0061.
     if parse_version(from_version) < (0, 33, 0):
         backfill_shipping_order_container_shipinfo(db, schema=schema, tenant_id=tenant_id)
-    # 0.33.0 -> 0.34.0 (SS-GL-FEED-520): the GL feed also reads the A/R credit /
+    # 0.33.0 -> 0.34.0 (EINVOICE-LINK-SS, partner of the CRM's EINVOICE-LINK):
+    # every invoice / cash sale / credit note / debit note task still on the
+    # preset header query also reads the AutoCount e-invoice columns (null-safe
+    # on a book without them) and gets their header rows; a customised query
+    # is left alone with one WARNING. Module Alembic 0062 runs it on deploy.
+    if parse_version(from_version) < (0, 34, 0):
+        backfill_billing_einvoice(db, schema=schema, tenant_id=tenant_id)
+    # 0.34.0 -> 0.35.0 (SS-GL-FEED-520): the GL feed also reads the A/R credit /
     # debit note GL rows (520 Discount Allowed); stock queries move onto the
     # JE + RC + RD preset and every task gets the `note_account_prefixes` (520)
     # and `source_type` rows. A hand-edited task keeps its queries with one
-    # WARNING. Module Alembic 0062.
-    if parse_version(from_version) < (0, 34, 0):
+    # WARNING. Module Alembic 0063.
+    if parse_version(from_version) < (0, 35, 0):
         backfill_gl_journal_ar_notes(db, schema=schema, tenant_id=tenant_id)
 
     service = CompanyService(db)
