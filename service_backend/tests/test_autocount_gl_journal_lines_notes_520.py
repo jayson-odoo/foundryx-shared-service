@@ -4,7 +4,8 @@ Plan: `documentation/plans/sprint-5/82-autocount-gl-feed-discount-allowed.md`.
 AutoCount posts `520-0000 Discount Allowed` only on standalone A/R credit notes
 (`GLDTL.SourceType = 'RC'`, `SourceKey` = `ARCN.DocKey`; debit notes `RD` /
 `ARDN`). The feed now reads JE + RC + RD rows; JE lines keep the
-`account_prefixes` row (500,510), A/R note lines keep only the new
+`account_prefixes` row (500,510,520 since crew ruling s1, 8 Dec: AutoCount Net
+Sales is the GL sum of 500+510+520 incl. journals), A/R note lines keep only the new
 `note_account_prefixes` row (520), never their 500 / 510 rows (the Sales CN /
 DN returns the CRM already counts). RED tests, written before the
 implementation. All values are fake.
@@ -62,11 +63,15 @@ def _line(ref: str, acc: str, amount: str, source_type: Optional[str] = "JE", do
     return row
 
 
-def _engine_with(note_prefixes: Optional[str] = '"520"', *, drop_note_row: bool = False) -> MappingEngine:
+def _engine_with(
+    note_prefixes: Optional[str] = '"520"', *, drop_note_row: bool = False, drop_source_type_row: bool = False,
+) -> MappingEngine:
     rows: List[MappingRow] = []
     for scope, fields in ((SCOPE_HEADER, PRESET.header), (SCOPE_LINE, PRESET.line)):
         for spec in fields:
             formula = spec.formula
+            if spec.canonical_field == "source_type" and drop_source_type_row:
+                continue
             if spec.canonical_field == "note_account_prefixes":
                 if drop_note_row:
                     continue
@@ -104,6 +109,7 @@ _MONTH = [
 # 1. the record keeps JE on 500/510 and A/R notes on 520 only
 
 def test_the_constants_and_fields():
+    assert getattr(_documents, "GL_JOURNAL_DEFAULT_ACCOUNT_PREFIXES", None) == "500,510,520"
     assert getattr(_documents, "GL_JOURNAL_DEFAULT_NOTE_ACCOUNT_PREFIXES", None) == "520"
     assert getattr(_documents, "GL_JOURNAL_NOTE_SOURCE_TYPES", None) == ("RC", "RD")
     assert "note_account_prefixes" in CanonicalGlJournalLines.model_fields
@@ -136,18 +142,43 @@ def test_note_line_refs_keep_the_contract_shape():
     assert refs == [f"{DB}:JE:1:1", f"{DB}:JE:3:1", f"{DB}:JE:4:1"]
 
 
-def test_a_je_line_on_520_follows_the_je_row_not_the_note_row():
-    lines = [_line("1:1", "520-0000", "-5.00", "JE")]
-    mapped = _engine_with().map_document(_gl_row(_lines=lines))
-    assert mapped.ok
-    assert _sent(mapped) == []
-
-
-def test_a_line_without_a_source_type_reads_as_je():
-    lines = [_line("1:1", "500-0000", "-5.00", None), _line("2:1", "520-0000", "-1.00", None)]
+def test_a_hand_journal_on_520_is_kept_by_the_je_default():
+    """Crew ruling s1 (8 Dec): AutoCount Net Sales sums 500+510+520 incl. JE."""
+    lines = [_line("1:1", "520-0000", "-5.00", "JE"), _line("2:1", "400-0000", "-9.00", "JE")]
     mapped = _engine_with().map_document(_gl_row(_lines=lines))
     assert mapped.ok, [e.message() for e in mapped.errors]
+    assert _sent(mapped) == [("520-0000", "JV-1")]
+
+
+def test_a_je_line_follows_the_je_row_not_the_note_row():
+    """A JE line on 521 is dropped even when the note row would keep 521."""
+    lines = [_line("1:1", "521-0000", "-5.00", "JE"), _line("2:1", "521-0000", "-1.00", "RC")]
+    mapped = _engine_with('"520,521"').map_document(_gl_row(_lines=lines))
+    assert mapped.ok, [e.message() for e in mapped.errors]
+    assert _sent(mapped) == [("521-0000", "JV-1")]
+    assert [ln["source_ref"] for ln in mapped.record.sink_payload()["lines"]] == [f"{DB}:JE:2:1"]
+
+
+def test_a_line_without_a_source_type_reads_as_je_only_on_a_pre_0_33_record():
+    """Rows staged before the deploy: no note row, no source type."""
+    lines = [_line("1:1", "500-0000", "-5.00", None), _line("2:1", "400-0000", "-1.00", None)]
+    mapped = _engine_with(drop_note_row=True).map_document(_gl_row(_lines=lines))
+    assert mapped.ok, [e.message() for e in mapped.errors]
     assert _sent(mapped) == [("500-0000", "JV-1")]
+
+
+def test_a_line_without_a_source_type_is_a_named_error_once_the_note_row_exists():
+    """Review R1: a note's 500 / 510 row must never read as JE (double count)."""
+    lines = [_line("1:1", "500-0000", "-5.00", None), _line("2:1", "510-0000", "-1.00", None)]
+    mapped = _engine_with().map_document(_gl_row(_lines=lines))
+    assert not mapped.ok
+    assert any("source_type" in e.message() for e in mapped.errors), [e.message() for e in mapped.errors]
+
+
+def test_a_disabled_source_type_row_is_a_named_error_never_a_double_count():
+    mapped = _engine_with(drop_source_type_row=True).map_document(_gl_row(_lines=list(_MONTH)))
+    assert not mapped.ok
+    assert any("source_type" in e.message() for e in mapped.errors), [e.message() for e in mapped.errors]
 
 
 def test_source_type_is_trimmed_and_case_folded():
@@ -188,6 +219,11 @@ def test_the_catalog_accepts_the_new_fields():
 
 
 # 2. preset rows and queries
+
+def test_the_preset_je_row_default_is_500_510_520():
+    [row] = [f for f in PRESET.header if f.canonical_field == "account_prefixes"]
+    assert row.formula == '"500,510,520"' and row.required and row.enabled
+
 
 def test_the_preset_has_one_note_prefix_row_and_one_source_type_line_row():
     [row] = [f for f in PRESET.header if f.canonical_field == "note_account_prefixes"]
@@ -304,6 +340,50 @@ def test_a_stock_task_is_rewritten_and_gets_both_rows(db):  # noqa: F811
     [line] = _rows(db, company.id, "source_type", SCOPE_LINE)
     assert (line.source_path, line.transform, line.is_enabled, line.is_required) == (
         "SourceType", "string", True, False)
+    [je] = _rows(db, company.id, "account_prefixes", SCOPE_HEADER)
+    assert je.formula == '"500,510,520"'
+
+
+def _je_row(db, company, formula: str) -> None:  # noqa: F811
+    db.add(AcFieldMapping(
+        id=str(uuid.uuid4()), tenant_id=DEFAULT_TENANT_ID, company_id=company.id,
+        entity_type=GL, scope=SCOPE_HEADER, source_path="Period",
+        canonical_field="account_prefixes", transform="string", formula=formula,
+        is_required=True, is_enabled=True, sort_order=2,
+    ))
+    db.commit()
+
+
+@pytest.mark.parametrize("stock", ['"500,510"', '" 500 , 510 "'])
+def test_a_stock_je_row_is_widened_to_520(db, stock):  # noqa: F811
+    company = _company(db, f"FAKE_DB_GLN_JE_{len(stock)}")
+    _cfg(db, company)
+    _je_row(db, company, stock)
+    assert _run(db) >= 1
+    [je] = _rows(db, company.id, "account_prefixes", SCOPE_HEADER)
+    assert je.formula == '"500,510,520"'
+    assert _run(db) == 0
+
+
+def test_an_operator_edited_je_row_is_left_alone_with_one_warning(db, caplog):  # noqa: F811
+    company = _company(db, "FAKE_DB_GLN_JE_OWN")
+    config_id = _cfg(db, company)
+    _je_row(db, company, '"500"')
+    with caplog.at_level(logging.WARNING, logger="foundryx.autocount"):
+        _run(db)
+    [je] = _rows(db, company.id, "account_prefixes", SCOPE_HEADER)
+    assert je.formula == '"500"'
+    warnings = [r for r in caplog.records if config_id in r.getMessage() and "520" in r.getMessage()]
+    assert len(warnings) == 1
+
+
+def test_a_je_row_that_already_has_520_is_left_alone(db):  # noqa: F811
+    company = _company(db, "FAKE_DB_GLN_JE_HAS")
+    _cfg(db, company)
+    _je_row(db, company, '"500,510,520,530"')
+    _run(db)
+    [je] = _rows(db, company.id, "account_prefixes", SCOPE_HEADER)
+    assert je.formula == '"500,510,520,530"'
 
 
 def test_a_half_rewritten_task_is_finished(db):  # noqa: F811
@@ -319,6 +399,7 @@ def test_a_second_run_changes_nothing(db):  # noqa: F811
     _cfg(db, company)
     assert _run(db) >= 1
     assert _run(db) == 0
+    assert len(_rows(db, company.id, "account_prefixes", SCOPE_HEADER)) == 1
     assert len(_rows(db, company.id, "note_account_prefixes", SCOPE_HEADER)) == 1
     assert len(_rows(db, company.id, "source_type", SCOPE_LINE)) == 1
 
@@ -328,7 +409,7 @@ def test_a_customised_task_keeps_its_queries_with_one_warning_and_gets_the_rows(
     custom = _old(company)["lineQuery"].replace("'JE' AND", "'JE' AND g.Foo = 1 AND")
     config_id = _cfg(db, company, lineQuery=custom)
     with caplog.at_level(logging.WARNING, logger="foundryx.autocount"):
-        assert _run(db) == 2
+        assert _run(db) == 3
     after = _stored(db, config_id)
     assert after["lineQuery"] == custom
     assert after["query"] == _old(company)["query"]
