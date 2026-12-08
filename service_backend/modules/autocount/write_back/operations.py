@@ -1521,6 +1521,16 @@ class OperationService:
         (``so_link``) is restored by the batch's rule and a restore that did not land is not landed (plan 65
         R2: the op is resumable, never done with warnings); any other new row keeps ``_move``'s warnings."""
         location = snap.get("moveTo") or snap["location"]
+        if so_link is None and snap.get("moveTake"):
+            # a po_move_row's COPY goes back with the SO line's delivery date (none when it has none); a recovered
+            # or resumed ORIGINAL row (``_move``) keeps its own
+            source = {k: v for k, v in snap["row"].items() if k != "DeliveryDate"}
+            so_day = (snap.get("soLink") or {}).get("soDeliveryDate")
+            if so_day:
+                source["DeliveryDate"] = f"{so_day}T00:00:00"
+            moved = self._move_rows(row, company, snap, [(new_key, location, None, source)], document,
+                                    deadline=deadline)
+            return moved, True
         if so_link is None:
             return self._move(row, company, snap, new_key, document, location, deadline=deadline), True
         document, failed = self._restore_rows(row, company, snap, [(new_key, location, so_link)], document,
@@ -1564,10 +1574,6 @@ class OperationService:
             new_key, location, so_link = move[0], move[1], move[2]
             source = move[3] if len(move) > 3 else self._note_source(
                 snap["row"], not (snap.get("mode") == "partial" and self._note_only_op(row)))
-            if snap.get("moveTake") and len(move) <= 3:  # a po_move_row: the date to restore is the SO line's
-                source = {k: v for k, v in source.items() if k != "DeliveryDate"}
-                if (snap.get("soLink") or {}).get("soDeliveryDate"):
-                    source["DeliveryDate"] = f"{snap['soLink']['soDeliveryDate']}T00:00:00"
             landed = next((r for r in document.get("Details") or [] if r.get("DtlKey") == new_key), {})
             # AutoCount reads a new SO-linked row back with an EMPTY note (live db3 25 Nov), so the restore value is
             # never built from the read-back: it is the note PUT 1 sent (original + note, or the note alone).
