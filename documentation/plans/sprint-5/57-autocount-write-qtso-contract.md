@@ -61,7 +61,7 @@ and the size cap are unchanged and not repeated here. Names below are quoted fro
 | `POST /api/v1/autocount/po-links` | operation | Plan 55 body. Part of a row: split link. Whole row: one replace PUT (row deleted, linked row added) + a move PUT restoring the old row's location, unit price and delivery date |
 | `POST /api/v1/autocount/po-links/unlink` | operation | Plan 55 body; one replace PUT (linked row deleted, normal row added) |
 | `POST /api/v1/autocount/po-links/relink` | operation | New: move a PO row's link to another SO row (one replace PUT + the same move PUT: location, unit price, delivery date) |
-| `POST /api/v1/autocount/po-links/move` | operation | PO-LINK-REMARK-SS: move `qty` of an unlinked PO row to `location`, the copy carrying every field of the row; its Further Description is what the direct link writes for the same SO line (part move: the sales order note alone, the cut row keeps its own; whole row: the row's own + the note); nothing is linked to the SO row |
+| `POST /api/v1/autocount/po-links/move` | operation | PO-LINK-REMARK-SS: move `qty` of an unlinked PO row to `location`, the copy carrying every field of the row; its Further Description is the sales order note alone, the note the direct link writes for the same SO line (part move and whole row; a part move's cut row keeps its own); nothing is linked to the SO row |
 | `POST /api/v1/autocount/spo-links` | operation | New: link an SPO row to a PO row |
 | `POST /api/v1/autocount/spo-links/unlink` | operation | Plan 55 body; switched off (`VENDOR_UNSUPPORTED`): no SPO write is proven |
 | `POST /api/v1/autocount/spo-links/relink` | operation | New: move an SPO row's link to another PO row |

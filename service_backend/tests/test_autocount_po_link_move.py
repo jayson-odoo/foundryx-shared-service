@@ -67,10 +67,10 @@ class W:
     def source_fd(self):
         return "plain remark"
 
-    def expected_fd(self, whole=False):
-        """PO-LINK-REMARK-FD-NOTE-ONLY: what the exact link writes for the same SO line: a part move's copy carries
-        the S/O note ALONE (owner 9 Dec), a whole-row replace the original FD + the note."""
-        return payloads.append_note(self.source_fd() if whole else None, self.note())
+    def expected_fd(self):
+        """PO-LINK-REMARK-FD-NOTE-ONLY (owner 9 Dec): the copy carries the S/O note ALONE, the note the exact link
+        writes for the same SO line; never the source row's FD (part move and whole-row replace alike)."""
+        return payloads.append_note(None, self.note())
 
     def rows(self):
         return self.h.vendor.rows("PO", 7201)
@@ -90,7 +90,7 @@ def assert_copy(row, w, qty):
     assert str(row["DeliveryDate"]).startswith("2027-01-15"), row["DeliveryDate"]  # the SO line's day, like the direct link
     assert not row.get("FromDocType") and not row.get("FromDocNo") and not row.get("FromDocDtlKey")
     assert row["Location"] == LOC and float(row["Qty"]) == qty
-    assert row["FurtherDescription"] == w.expected_fd(whole=qty == 10)  # a bare row (no note) fails here
+    assert row["FurtherDescription"] == w.expected_fd()  # a bare row (no note) fails here
 
 
 # ---- AC-1 part move on an open row ------------------------------------------------------------------------
@@ -167,6 +167,7 @@ def test_ac_3_whole_row_is_one_replace_put_with_the_note(h):
     (old, new), = res.replaced_lines
     assert old == w.p1 and w.row(new)["Location"] == LOC
     assert (res.detail or {}).get("DtlKey") == new
+    assert "plain remark" not in w.row(new)["FurtherDescription"]  # whole row: the note alone too (owner 9 Dec)
 
 
 # ---- AC-4 refusals, nothing sent ---------------------------------------------------------------------------
