@@ -34,7 +34,7 @@ from modules.autocount.models import AcEntityConfig, AcFieldMapping
 from modules.autocount.presets import DOCUMENT_PRESETS
 from modules.autocount.sinks_sorento import ContractVersion, SorentoSink
 
-from tests.test_autocount_billing_feed import DB
+from tests.test_autocount_billing_feed import DB, _ok
 from tests.test_autocount_gl_journal_lines import _gl_row
 from tests.test_autocount_gl_journal_lines_notes_520 import _engine_with
 from tests.test_autocount_gl_journal_lines_prefixes import _company, _config, db  # noqa: F401
@@ -270,14 +270,6 @@ def test_the_staged_record_round_trips_the_split():
     again = CanonicalGlJournalLines.model_validate_json(record.model_dump_json())
     for adv in (None, NEW):
         assert again.sink_payload(advertised_contract=adv) == record.sink_payload(advertised_contract=adv)
-
-
-def _ok(request: httpx.Request) -> httpx.Response:
-    body = json.loads(request.content)
-    return httpx.Response(200, json={"results": [
-        {"source_ref": r["source_ref"], "status": "created", "id": str(i)}
-        for i, r in enumerate(body["records"])
-    ]})
 
 
 @pytest.mark.parametrize("advertised,expected", [(None, False), (OLD, False), (NEW, True)])

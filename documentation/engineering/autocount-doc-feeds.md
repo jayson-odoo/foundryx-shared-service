@@ -560,6 +560,14 @@ matching CRM change is a review finding.
     blank or missing is a named error. Once the note row exists, a line with no `source_type` is a named error
     (never read as JE). The JE default `account_prefixes` is `"500,510,520"` since 0.35.0 (AutoCount Net Sales
     sums 500 + 510 + 520 incl. journals); 0063 widens a stock `"500,510"` row.
+  - Debtor and salesperson (lane SALES-CN-AGENT-8DEC, plan 83, module 0.36.0 / Alembic 0064, contract 2.21): the line
+    query returns one row per (GL line, salesperson) with `DebtorCode`, `AgentCode`, `KoAmount`, `KoTotal`. `RD` = the
+    note's own `SalesAgent`; `RC` = the salespeople of its `ARCNKnockOff` rows (`RI` -> `ARInvoice` -> `IV` / `CS`
+    `SalesAgent` by `ARInvoice.SourceType`, `RD` -> `ARDN.SalesAgent`), else the debtor's `SalesAgent`; `JE` none.
+    `CanonicalGlJournalLines` folds the rows of one line: two or more salespeople split the GL amount by knock-off
+    share, cent-exact with the remainder on the largest share, refs `{ref}:{n}`. Sent only to a CRM advertising >= 2.21
+    (below it the split folds back, wire unchanged). The fingerprint carries the month's `RC` knock-off count, sum and
+    key sum so a new knock-off re-sends the month.
   - Line refs are NOT prefixed by the record ref: `EntityProfile.line_ref_marker` (`JE`) makes the mapped
     `{SourceKey}:{GLDtlKey}` into `{db}:JE:{SourceKey}:{GLDtlKey}` (contract 2.19).
   - In `AR_SNAPSHOT_ENTITY_TYPES` (hourly, no seconds cadence, not on the docs queue), `NO_DELETION_ENTITY_TYPES`

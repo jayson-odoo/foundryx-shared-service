@@ -44,7 +44,7 @@ import logging
 from datetime import date, datetime, timedelta, timezone
 from typing import Any, ClassVar, Dict, List, Optional, Tuple
 
-from decimal import Decimal
+from decimal import ROUND_HALF_UP, Decimal
 
 from pydantic import BaseModel, Field, field_validator, model_validator
 
@@ -323,6 +323,20 @@ EINVOICE_MIN_CONTRACT: Tuple[int, int] = (2, 21)
 def advertises_einvoice(advertised: Any) -> bool:
     """True when the advertised contract is known and >= 2.21 (``advertises_at_least``)."""
     return advertises_at_least(advertised, EINVOICE_MIN_CONTRACT)
+
+
+# SALES-CN-AGENT-8DEC: the GL journal line's own debtor and salesperson
+# (``debtor_code`` <= 64, ``agent_code`` <= 100) - sent only to a consumer
+# advertising at least this (the CRM's GL ingest is ``extra="forbid"``). Below
+# it the payload is byte-identical to before and an agent split folds back to
+# the one GL line. ``sinks_sorento.GL_JOURNAL_AGENT_CONTRACT_VERSION`` is the
+# same number.
+GL_JOURNAL_AGENT_MIN_CONTRACT: Tuple[int, int] = (2, 21)
+
+
+def advertises_gl_journal_agent(advertised: Any) -> bool:
+    """True when the advertised contract is known and >= 2.21 (``advertises_at_least``)."""
+    return advertises_at_least(advertised, GL_JOURNAL_AGENT_MIN_CONTRACT)
 
 
 # SS-SO-MODIFIED-BY (partner of the CRM's STOCK-DEBT-CHANGED-BY-CS): the CRM's
@@ -1637,11 +1651,31 @@ class CanonicalGlJournalLine(CanonicalDocumentLine):
     # SS-GL-FEED-520: `GLDTL.SourceType` (JE / RC / RD); picks the prefix row,
     # never on the wire. None reads as JE.
     source_type: Optional[str] = None
+    # SALES-CN-AGENT-8DEC (contract 2.21): the line's debtor and salesperson.
+    # `ko_amount` / `ko_total` are this salesperson's knock-off sum and the
+    # note's knock-off total, internal: the record folds the rows of one GL
+    # line (one per salesperson) into `agent_parts`, never on the wire.
+    debtor_code: Optional[str] = None
+    agent_code: Optional[str] = None
+    ko_amount: Optional[Decimal] = None
+    ko_total: Optional[Decimal] = None
+    agent_parts: List[Tuple[Optional[str], Decimal]] = Field(default_factory=list)
 
     SINK_FIELDS: ClassVar[Tuple[str, ...]] = (
         "source_ref", "journal_no", "trans_date", "account_no", "description", "amount",
     )
     FALLBACK_FIELDS: ClassVar[Tuple[str, ...]] = ()
+
+    @field_validator("debtor_code", "agent_code", mode="before")
+    @classmethod
+    def _code_trimmed_blank_or_over_long_is_null(cls, value: Any, info: Any) -> Any:
+        """Blank is null; a code over the contract's cap (64 / 100) is null,
+        never a rejected month (the CRM would 422 the whole record)."""
+        if isinstance(value, str):
+            value = value.strip()
+            cap = 64 if info.field_name == "debtor_code" else 100
+            return value if value and len(value) <= cap else None
+        return value
 
     @field_validator("source_type", mode="before")
     @classmethod
@@ -1678,6 +1712,57 @@ class CanonicalGlJournalLine(CanonicalDocumentLine):
             "amount": _wire_number(amount),
         }
 
+    def wire_lines(self, *, advertised_contract: Any = None) -> List[Dict[str, Any]]:
+        """The wire line(s) of this GL line. Below 2.21 the one line, as it
+        always was (an agent split folds back to the full GL amount). From
+        2.21 it carries ``debtor_code`` / ``agent_code`` when held, and a line
+        knocked off against several salespeople goes out as one line per
+        salesperson, ref ``{ref}:{n}`` in agent order, amounts summing to the
+        GL line exactly."""
+        base = self.sink_payload()
+        if not advertises_gl_journal_agent(advertised_contract):
+            return [base]
+        if not self.agent_parts:
+            extra = {"debtor_code": self.debtor_code, "agent_code": self.agent_code}
+            return [{**base, **{k: v for k, v in extra.items() if v is not None}}]
+        out: List[Dict[str, Any]] = []
+        for n, (agent, part) in enumerate(self.agent_parts, start=1):
+            extra = {"debtor_code": self.debtor_code, "agent_code": agent}
+            out.append({
+                **base, "source_ref": f"{base['source_ref']}:{n}", "amount": _wire_number(part),
+                **{k: v for k, v in extra.items() if v is not None},
+            })
+        return out
+
+
+def _fold_agent_rows(rows: List["CanonicalGlJournalLine"]) -> "CanonicalGlJournalLine":
+    """The line query answers one row per (GL line, salesperson). One
+    salesperson keeps the line as is; several split the GL amount in
+    proportion to each one's knock-off sum, each part rounded to the cent and
+    the remainder put on the largest share so the parts sum to the GL line
+    exactly (SALES-CN-AGENT-8DEC, AC-14). Agents run in code order."""
+    first = rows[0]
+    shares: Dict[Optional[str], Decimal] = {}
+    for row in rows:
+        shares[row.agent_code] = shares.get(row.agent_code, Decimal(0)) + (row.ko_amount or Decimal(0))
+    if len(shares) == 1:
+        return first
+    amount = (first.amount or Decimal(0)).quantize(Decimal("0.01"))
+    total = first.ko_total if first.ko_total is not None else sum(shares.values(), Decimal(0))
+    if total <= 0:
+        raise ValueError(
+            f"line {first.source_ref} is split across {len(shares)} salespeople but the "
+            f"credit note's knock-off total is {total}; this month is refused"
+        )
+    agents = sorted(shares, key=lambda a: (a is None, a or ""))
+    parts = {a: (amount * shares[a] / total).quantize(Decimal("0.01"), ROUND_HALF_UP) for a in agents}
+    largest = max(agents, key=lambda a: (shares[a], -agents.index(a)))
+    parts[largest] += amount - sum(parts.values(), Decimal(0))
+    return first.model_copy(update={
+        "agent_code": None, "ko_amount": None, "ko_total": None,
+        "agent_parts": [(a, parts[a]) for a in agents],
+    })
+
 
 class CanonicalGlJournalLines(CanonicalDocument):
     """One company-month of AutoCount GL journal lines -> CRM
@@ -1701,6 +1786,25 @@ class CanonicalGlJournalLines(CanonicalDocument):
     UNMAPPED_FIELDS: ClassVar[Tuple[str, ...]] = (
         "source_ref", "read_at", "account_prefixes", "note_account_prefixes",
     )
+
+    @model_validator(mode="before")
+    @classmethod
+    def _one_line_per_gl_line(cls, data: Any) -> Any:
+        """SALES-CN-AGENT-8DEC: rows sharing a ref are one GL line seen once per
+        salesperson; fold them (``_fold_agent_rows``) before the unique-ref
+        check. A record with no repeated ref passes through untouched."""
+        if not isinstance(data, dict) or not data.get("lines"):
+            return data
+        models = [
+            ln if isinstance(ln, CanonicalGlJournalLine) else CanonicalGlJournalLine.model_validate(ln)
+            for ln in data["lines"]
+        ]
+        groups: Dict[str, List[CanonicalGlJournalLine]] = {}
+        for ln in models:
+            groups.setdefault(ln.source_ref, []).append(ln)
+        if len(groups) == len(models):
+            return data
+        return {**data, "lines": [_fold_agent_rows(rows) for rows in groups.values()]}
 
     @model_validator(mode="after")
     def _keep_the_prefixed_accounts(self) -> "CanonicalGlJournalLines":
@@ -1773,7 +1877,9 @@ class CanonicalGlJournalLines(CanonicalDocument):
             )
         return self
 
-    def sink_payload(self, *, contract_version: int = 1, **_: Any) -> Dict[str, Any]:
+    def sink_payload(
+        self, *, contract_version: int = 1, advertised_contract: Any = None, **_: Any,
+    ) -> Dict[str, Any]:
         modified = _myt_wall_time(self.source_modified_at)
         if modified is None:
             modified = self.read_at.astimezone(MYT).isoformat()
@@ -1781,7 +1887,10 @@ class CanonicalGlJournalLines(CanonicalDocument):
             "source_ref": self.source_ref,
             "period": self.period,
             "source_modified_at": modified,
-            "lines": [line.sink_payload() for line in self.lines],
+            "lines": [
+                wire for line in self.lines
+                for wire in line.wire_lines(advertised_contract=advertised_contract)
+            ],
         }
 
 

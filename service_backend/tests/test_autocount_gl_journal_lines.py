@@ -182,7 +182,8 @@ def test_the_line_query_reads_one_month_from_doc_key_raw():
     assert "g.TransDate >= " in line and "g.TransDate < DATEADD(month, 1, " in line
     # Raw amount, credit plus (contract: HomeCR - HomeDR); no sums, no rules.
     assert "COALESCE(g.HomeCR, 0) - COALESCE(g.HomeDR, 0) AS Amount" in line
-    assert "GROUP BY" not in line and "SUM(" not in line
+    # (SALES-CN-AGENT-8DEC: only the credit note salesperson shares are summed, in the OUTER APPLY.)
+    assert "GROUP BY" not in line.split("OUTER APPLY")[0] and "SUM(" not in line.split("OUTER APPLY")[0]
     # The journal's own number from the JE header (SS-GL-FEED-520: or the A/R note's).
     assert "{database}.dbo.JE AS h ON g.SourceType = 'JE' AND h.DocKey = g.SourceKey" in line
     assert "CONCAT(g.SourceKey, ':', g.GLDtlKey) AS LineRef" in line
