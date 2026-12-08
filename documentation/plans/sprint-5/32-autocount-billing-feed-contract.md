@@ -292,6 +292,13 @@ Hourly incremental plus the daily reconcile, never on the seconds-cadence docs q
 Mapping tab, applied in Python; the queries carry no account text); the CRM re-checks its own
 `sales_account_prefixes`.
 
+**14b.2 A/R credit / debit notes (lane SS-GL-FEED-520, plan 82).** The record also carries the `GLDTL` rows with
+`SourceType` `RC` (A/R credit note, `ARCN.DocKey = GLDTL.SourceKey`) and `RD` (A/R debit note, `ARDN`), kept only
+on the `note_account_prefixes` accounts (default `"520"` Discount Allowed; never their 500 / 510 rows, which are the
+Sales CN / DN returns already sent as documents). Same line shape: `source_ref` `{db}:JE:{SourceKey}:{GLDtlKey}`,
+`journal_no` = the note's `DocNo`. The CRM tells a Discount Allowed line by its account (520). The month's
+`source_modified_at` is the latest `JE` / `ARCN` / `ARDN` `LastModified`.
+
 ## 14c. gl_accounts (contract 2.20)
 
 Lane GL-ACCOUNTS-SS (plan `79-autocount-gl-accounts.md`). The CRM copy of record is sorento-crm
