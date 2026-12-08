@@ -477,6 +477,29 @@ def test_ac16_quotation_is_slice_3(client, tok):
     assert s.status_code == 409 and isinstance(s.json()["detail"], str)
 
 
+def test_ac14_version_read_is_the_frozen_document(client, tok):
+    # EDS versions menu (components/editor/versions-menu.tsx:111) reads the bare DesignFile.
+    d = _design(client, tok, draft=_draft([_point(1, "SRTWC286-SH")]))
+    client.post(f"{BASE}/v1/studio/designs/{d['id']}/versions", json={}, headers=_h(tok))
+    client.put(f"{BASE}/v1/studio/designs/{d['id']}/draft", json={"draft": _draft()}, headers={**_h(tok), "If-Match": "1"})
+    res = client.get(f"{BASE}/v1/studio/designs/{d['id']}/versions/1", headers=_h(tok))
+    assert res.status_code == 200, res.text
+    assert res.json() == _draft([_point(1, "SRTWC286-SH")])
+    assert client.get(f"{BASE}/v1/studio/designs/{d['id']}/versions/2", headers=_h(tok)).status_code == 404
+    assert client.get(f"{BASE}/v1/studio/designs/{d['id']}/versions/x", headers=_h(tok)).status_code == 404
+
+
+@pytest.mark.parametrize("path", [
+    # 404 = "never synced" for EDS (lib/design-quotation-sync.ts:62-69); a bare [] crashed the parity page.
+    "/v1/studio/designs/{id}/quotation/parity-report",
+    # A single floor plan: none exist here; a bare [] broke "Use this plan" with a raw TypeError.
+    "/v1/studio/floor-plans/fp-1",
+])
+def test_ac18_single_reads_that_do_not_exist_are_404(client, tok, path):
+    d = _design(client, tok)
+    assert client.get(f"{BASE}{path.format(id=d['id'])}", headers=_h(tok)).status_code == 404
+
+
 # ── AC-17 / AC-18 not offered ───────────────────────────────────────────────
 
 @pytest.mark.parametrize("path,expect", [
@@ -489,6 +512,8 @@ def test_ac16_quotation_is_slice_3(client, tok):
     # EDS FloorPlanPage (lib/floor-plan-library.ts:166): a bare [] crashed the studio home.
     ("/v1/studio/floor-plans?tier=personal", {"items": [], "total_items": 0, "limit": 0, "offset": 0}),
     ("/v1/studio/floor-plans/pending-promotions", {"items": [], "total_items": 0, "limit": 0, "offset": 0}),
+    # EDS MEP history (lib/mep-versions.ts:19): a bare [] crashed the panel.
+    ("/v1/studio/mep/designs/d-1/versions?page=1&page_size=20", {"items": [], "total_count": 0}),
 ])
 def test_ac17_not_offered_routes_are_empty(client, tok, path, expect):
     res = client.get(f"{BASE}{path}", headers=_h(tok))
