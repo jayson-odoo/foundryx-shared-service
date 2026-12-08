@@ -63,8 +63,9 @@ VERSIONS_DIR = MODULE_ROOT / "alembic" / "versions"
 HELPER_NAME = "backfill_shipping_order_container_shipinfo"
 PREVIOUS_REVISION = "0060_autocount_gl_case_key"
 
-# The SPO header text BEFORE this lane, frozen here: the generic PO header
-# query exactly as both presets shared it.
+# The SPO header text BEFORE this lane: the generic PO header query both
+# presets shared. The real freeze is `backfill._PRE_SHIPINFO_SPO_HEADER_QUERY`,
+# pinned equal to it by `test_frozen_shipinfo_texts_are_todays_preset`.
 PRE_LANE_SPO_HEADER_QUERY = _PO_HEADER_QUERY
 
 
