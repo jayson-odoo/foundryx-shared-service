@@ -301,6 +301,20 @@ def advertises_delivery_branch(advertised: Any) -> bool:
     return advertises_at_least(advertised, DELIVERY_BRANCH_MIN_CONTRACT)
 
 
+# EINVOICE-LINK-SS: the AutoCount e-invoice (MyInvois) header fields on every
+# IV / CS / CN / DN record (``einvoice_link``, ``einvoice_uuid``,
+# ``einvoice_status``, ``einvoice_validated_at``) - sent only to a consumer
+# advertising at least this (the CRM's billing ingest is ``extra="forbid"``).
+# Below it the payload is byte-identical. ``sinks_sorento.
+# EINVOICE_CONTRACT_VERSION`` is the same number.
+EINVOICE_MIN_CONTRACT: Tuple[int, int] = (2, 21)
+
+
+def advertises_einvoice(advertised: Any) -> bool:
+    """True when the advertised contract is known and >= 2.21 (``advertises_at_least``)."""
+    return advertises_at_least(advertised, EINVOICE_MIN_CONTRACT)
+
+
 # SS-SO-MODIFIED-BY (partner of the CRM's STOCK-DEBT-CHANGED-BY-CS): the CRM's
 # ``CanonicalSalesOrder.modified_by`` is ``Optional[str]`` max 100 (a longer
 # value is a 422 there), so the SO's derived value is cut to this.
@@ -1321,6 +1335,19 @@ class CanonicalBillingDocument(CanonicalDocument):
     # already resolve (`link_do_doc_key`). Never matched by DO number. `[]`
     # when no line came from a DO (always for CN / DN).
     do_refs: List[str] = Field(default_factory=list)
+    # EINVOICE-LINK-SS (contract 2.21) - the document's AutoCount e-invoice
+    # (MyInvois) header columns (`presets.EINVOICE_HEADER_COLUMNS`), trimmed;
+    # blank -> null. `einvoice_link` is a bearer link: never logged.
+    einvoice_link: Optional[str] = Field(None, max_length=500)
+    einvoice_uuid: Optional[str] = Field(None, max_length=64)
+    einvoice_status: Optional[str] = Field(None, max_length=20)
+    einvoice_validated_at: Optional[datetime] = None
+    # EINVOICE-LINK-SS - MINTED by the engine, never mapped or sent: which of
+    # `EINVOICE_FIELDS` the source really holds (an enabled mapping row on a
+    # column the book's header table has). Only these keys go on the wire: an
+    # absent key keeps the CRM's copy, a null clears it, so a book without
+    # the columns must send nothing rather than nulls.
+    einvoice_keys: List[str] = Field(default_factory=list)
     lines: List[CanonicalBillingDocumentLine] = Field(default_factory=list)
 
     SINK_FIELDS: ClassVar[Tuple[str, ...]] = (
@@ -1332,10 +1359,14 @@ class CanonicalBillingDocument(CanonicalDocument):
     # Never mapping targets: minted (`source_ref`), fixed per entity
     # (`document_type`), or always null (`against_source_ref`).
     UNMAPPED_FIELDS: ClassVar[Tuple[str, ...]] = (
-        "source_ref", "document_type", "against_source_ref", "do_refs",
+        "source_ref", "document_type", "against_source_ref", "do_refs", "einvoice_keys",
     )
     # Sent only to a CRM advertising >= 2.20 (its ingest is `extra="forbid"`).
     DELIVERY_BRANCH_FIELDS: ClassVar[Tuple[str, ...]] = ("branch_code", "do_refs")
+    # Sent only to a CRM advertising >= 2.21 (same reason).
+    EINVOICE_FIELDS: ClassVar[Tuple[str, ...]] = (
+        "einvoice_link", "einvoice_uuid", "einvoice_status", "einvoice_validated_at",
+    )
 
     def comparable(self) -> Dict[str, Any]:
         """The change-detection snapshot. An EMPTY ``do_refs`` is left out, so
@@ -1346,6 +1377,9 @@ class CanonicalBillingDocument(CanonicalDocument):
         data = super().comparable()
         if not data.get("do_refs"):
             data.pop("do_refs", None)
+        # EINVOICE-LINK-SS: `einvoice_keys` stays in (the push rebuilds the
+        # record from this snapshot); `sync.DIFF_IGNORED_FIELDS` keeps it from
+        # reading as a change.
         return data
 
     @property
@@ -1364,6 +1398,18 @@ class CanonicalBillingDocument(CanonicalDocument):
                 f"{', '.join(BILLING_DOCUMENT_STATUS_VALUES)}"
             )
         return normalized
+
+    @field_validator("einvoice_link", "einvoice_uuid", "einvoice_status", mode="before")
+    @classmethod
+    def _einvoice_over_long_is_null(cls, value: Any, info: Any) -> Any:
+        """EINVOICE-LINK-SS - an over-long e-invoice value is not a usable
+        link / id / status: null (the CRM clears a stale copy), never a
+        rejected document (it synced before the e-invoice keys existed), and
+        never an error message echoing the bearer link."""
+        limit = {"einvoice_link": 500, "einvoice_uuid": 64, "einvoice_status": 20}[info.field_name]
+        if isinstance(value, str) and len(value) > limit:
+            return None
+        return value
 
     @field_validator("against_doc_no", mode="before")
     @classmethod
@@ -1386,9 +1432,13 @@ class CanonicalBillingDocument(CanonicalDocument):
         keys = self.SINK_FIELDS
         if advertises_delivery_branch(advertised_contract):
             keys = keys + self.DELIVERY_BRANCH_FIELDS
+        if advertises_einvoice(advertised_contract):
+            # Only the keys the source holds (absent = the CRM keeps its copy).
+            keys = keys + tuple(key for key in self.EINVOICE_FIELDS if key in self.einvoice_keys)
         for key in keys:
             value = data.get(key)
-            if key == "source_modified_at":
+            if key in ("source_modified_at", "einvoice_validated_at"):
+                # AutoCount wall time (MYT, held labelled UTC) -> aware ISO.
                 value = _myt_wall_time(value)
             elif isinstance(value, date):
                 value = value.isoformat()

@@ -313,6 +313,10 @@ DIFF_IGNORED_FIELDS = frozenset(
         "source_system",
         "source_ref",
         "entity_type",
+        # EINVOICE-LINK-SS: which e-invoice columns the book has is not a
+        # change of the document (a book upgraded to e-invoice must not
+        # re-push every record); the e-invoice VALUES still diff.
+        "einvoice_keys",
     }
 )
 

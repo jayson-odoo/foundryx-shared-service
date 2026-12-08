@@ -227,7 +227,9 @@ def test_an_older_crm_gets_todays_billing_payload(advertised):
 def test_a_2_20_crm_gets_branch_and_do_refs_on_every_billing_type(entity_type, advertised):
     lines = (_do_line(1, 7001),) if entity_type in (ENTITY_INVOICE, ENTITY_CASH_SALE) else (_iv_line(),)
     payload = _billing(entity_type, *lines, BranchCode="BR-02").sink_payload(advertised_contract=advertised)
-    assert set(payload) == HEADER_WIRE_KEYS | {"branch_code", "do_refs"}
+    # EINVOICE-LINK-SS (2.21) adds its own keys on top; this lane's set is the rest.
+    later = set(CanonicalBillingDocument.EINVOICE_FIELDS)
+    assert set(payload) - later == HEADER_WIRE_KEYS | {"branch_code", "do_refs"}
     assert payload["branch_code"] == "BR-02"
     expected = [f"{BOOK}:DO:7001"] if entity_type in (ENTITY_INVOICE, ENTITY_CASH_SALE) else []
     assert payload["do_refs"] == expected
@@ -364,8 +366,14 @@ def _run(db, **kwargs) -> int:
 
 
 def _today(entity_type: str) -> str:
-    """Today's header preset minus later lanes' columns (SS-SO-MODIFIED-BY on SO):
-    this pass's frozen target; the later pass rewrites from there."""
+    """Today's header preset minus later lanes' columns (SS-SO-MODIFIED-BY on SO,
+    EINVOICE-LINK-SS on billing): this pass's frozen target; the later pass
+    rewrites from there."""
+    from modules.autocount.backfill import _EINVOICE_HEADER_QUERIES, _PRE_EINVOICE_HEADER_QUERIES
+
+    if entity_type in _PRE_EINVOICE_HEADER_QUERIES:
+        assert DOCUMENT_PRESETS[entity_type].header_query == _EINVOICE_HEADER_QUERIES[entity_type]
+        return _PRE_EINVOICE_HEADER_QUERIES[entity_type]
     return DOCUMENT_PRESETS[entity_type].header_query.replace(
         "h.LastModifiedUserID AS LastModifiedUserID, h.CreatedUserID AS CreatedUserID, ", "", 1,
     )
