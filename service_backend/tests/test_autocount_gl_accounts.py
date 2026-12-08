@@ -204,9 +204,10 @@ def test_the_gl_journal_filter_is_untouched():
     """Owner rule: the 500 / 510 journal cut stays until the CRM page is live.
     SS-GL-JOURNALS-FEED B moved the cut from the query text into the
     `account_prefixes` mapping row (crew ruling 7 Dec); its default is still
-    exactly 500 and 510."""
+    exactly 500 and 510, plus 520 since SS-GL-FEED-520 (crew ruling s1, 8 Dec:
+    AutoCount Net Sales = 500 + 510 + 520 incl. journals)."""
     [row] = [f for f in GL_JOURNAL_LINES_PRESET.header if f.canonical_field == "account_prefixes"]
-    assert row.formula == '"500,510"' and row.required and row.enabled
+    assert row.formula == '"500,510,520"' and row.required and row.enabled
 
 
 def test_catalog():

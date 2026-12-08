@@ -135,7 +135,17 @@ GL_JOURNAL_MAX_LINES = 5000
 # Part B: the sales / return account prefixes are the `account_prefixes` mapping
 # row (comma-split, applied in Python); the cap above counts the KEPT lines, the
 # raw ceiling bounds what a month may read before filtering.
-GL_JOURNAL_DEFAULT_ACCOUNT_PREFIXES = "500,510"
+# Crew ruling s1 (8 Dec, owner "just tally with AutoCount"): AutoCount Net Sales
+# is the GL sum of 500 + 510 + 520 incl. journals, so a hand journal on 520
+# Discount Allowed counts too (SS-GL-FEED-520, module 0.35.0).
+GL_JOURNAL_DEFAULT_ACCOUNT_PREFIXES = "500,510,520"
+# SS-GL-FEED-520 (plan 82): A/R credit / debit note GL rows (`GLDTL.SourceType`)
+# ride the same record; they keep only the `note_account_prefixes` accounts
+# (default 520 Discount Allowed), never their 500 / 510 rows (the Sales CN / DN
+# returns the CRM already counts from the documents). Any other source type
+# (JE, or none on a pre-0.33 row) keeps the `account_prefixes` accounts.
+GL_JOURNAL_DEFAULT_NOTE_ACCOUNT_PREFIXES = "520"
+GL_JOURNAL_NOTE_SOURCE_TYPES: Tuple[str, ...] = ("RC", "RD")
 GL_JOURNAL_MAX_RAW_LINES = 50000
 
 # GL-ACCOUNTS-SS (CRM contract 2.20) - ONE record per book carrying the WHOLE
@@ -1624,11 +1634,21 @@ class CanonicalGlJournalLine(CanonicalDocumentLine):
     account_no: Optional[str] = Field(None, min_length=1, max_length=20)
     description: Optional[str] = None
     amount: Optional[Decimal] = None
+    # SS-GL-FEED-520: `GLDTL.SourceType` (JE / RC / RD); picks the prefix row,
+    # never on the wire. None reads as JE.
+    source_type: Optional[str] = None
 
     SINK_FIELDS: ClassVar[Tuple[str, ...]] = (
         "source_ref", "journal_no", "trans_date", "account_no", "description", "amount",
     )
     FALLBACK_FIELDS: ClassVar[Tuple[str, ...]] = ()
+
+    @field_validator("source_type", mode="before")
+    @classmethod
+    def _source_type_upper(cls, value: Any) -> Any:
+        if isinstance(value, str):
+            return value.strip().upper() or None
+        return value
 
     @field_validator("account_no", "journal_no", mode="before")
     @classmethod
@@ -1672,12 +1692,15 @@ class CanonicalGlJournalLines(CanonicalDocument):
     source_modified_at: Optional[datetime] = None
     read_at: datetime = Field(default_factory=_now_utc)
     account_prefixes: Optional[str] = None
+    note_account_prefixes: Optional[str] = None
     lines: List[CanonicalGlJournalLine] = Field(default_factory=list)
 
     CONTRACT_1_STRIPS_LINES: ClassVar[bool] = False
 
     SINK_FIELDS: ClassVar[Tuple[str, ...]] = ("source_ref", "period", "source_modified_at")
-    UNMAPPED_FIELDS: ClassVar[Tuple[str, ...]] = ("source_ref", "read_at", "account_prefixes")
+    UNMAPPED_FIELDS: ClassVar[Tuple[str, ...]] = (
+        "source_ref", "read_at", "account_prefixes", "note_account_prefixes",
+    )
 
     @model_validator(mode="after")
     def _keep_the_prefixed_accounts(self) -> "CanonicalGlJournalLines":
@@ -1697,7 +1720,32 @@ class CanonicalGlJournalLines(CanonicalDocument):
                 f"prefixes filter them; this month is refused"
             )
         pre = tuple(prefixes)
-        self.lines = [ln for ln in self.lines if (ln.account_no or "").startswith(pre)]
+        if self.note_account_prefixes is not None:
+            # Review R1: once the record reads A/R notes, a line with no source
+            # type could be a note's 500 / 510 row (a double count): refuse it.
+            untyped = next((ln for ln in self.lines if not ln.source_type), None)
+            if untyped is not None:
+                raise ValueError(
+                    f"line {untyped.source_ref} has no source_type; enable the source_type "
+                    f"line row and select g.SourceType AS SourceType in the line query"
+                )
+        notes = [ln for ln in self.lines if ln.source_type in GL_JOURNAL_NOTE_SOURCE_TYPES]
+        note_pre: Tuple[str, ...] = ()
+        if notes:
+            note_pre = tuple(
+                p.strip() for p in (self.note_account_prefixes or "").split(",") if p.strip()
+            )
+            if not note_pre:
+                raise ValueError(
+                    "the note_account_prefixes mapping row is blank or missing; set the "
+                    "accounts to keep from A/R credit / debit notes (for example 520)"
+                )
+        self.lines = [
+            ln for ln in self.lines
+            if (ln.account_no or "").startswith(
+                note_pre if ln.source_type in GL_JOURNAL_NOTE_SOURCE_TYPES else pre
+            )
+        ]
         return self
 
     @model_validator(mode="after")
