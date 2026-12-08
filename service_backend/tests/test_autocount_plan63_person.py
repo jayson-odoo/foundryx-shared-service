@@ -130,7 +130,7 @@ def test_ac_63_23_there_is_a_single_module_migration_head():
         if d:
             downs.add(d.group(1))
     heads = revisions - downs
-    assert heads == {"0061_autocount_spo_shipinfo"}, heads  # SS-SPO-CONTAINER-SHIPINFO ships 0061 on top of 0060
+    assert heads == {"0062_autocount_einvoice"}, heads  # EINVOICE-LINK-SS ships 0062 on top of SS-SPO-CONTAINER-SHIPINFO 0061
 
 
 # ------------------------------------------------------------------ rig

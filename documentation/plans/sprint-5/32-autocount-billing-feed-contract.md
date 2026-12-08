@@ -141,6 +141,38 @@ with one WARNING naming the task. The rewritten header changes every document's 
 re-staged once. Deploy order: CRM advertising 2.20 first, then this change; otherwise press **Re-push all** on each
 company's Sales Order / Invoice / Cash Sale / Credit Note / Debit Note task after the CRM advertises 2.20.
 
+**E-invoice (contract 2.21, EINVOICE-LINK-SS, partner of the CRM's EINVOICE-LINK, sorento-crm #3334).** The
+CRM shows the MyInvois e-invoice link on a billing document. Four additive HEADER keys on IV / CS / CN / DN
+records, sent ONLY when the CRM advertises contract >= 2.21 (the ingest refuses unknown keys). Below 2.21 the
+payload is unchanged. CRM spec of record: `documentation/plans/finance/SS-PATCH-einvoice-link-07dec.md`.
+
+| key | type | source | meaning |
+|---|---|---|---|
+| `einvoice_link` | string or null, max 500 | `EInvoiceValidationLink` | The MyInvois validation (share) link, trimmed. A bearer link: never logged. The CRM stores it only when it is https on `myinvois.hasil.gov.my` or `preprod.myinvois.hasil.gov.my`. |
+| `einvoice_uuid` | string or null, max 64 | `EInvoiceUuid` | The MyInvois document UUID, trimmed. |
+| `einvoice_status` | string or null, max 20 | `EInvoiceStatus` | AutoCount's e-invoice status, as text. |
+| `einvoice_validated_at` | ISO datetime or null | `EInvoiceValidatedDateTime` | AutoCount wall time sent with `+08:00`, the same convention as `source_modified_at`. |
+
+**Absent vs null.** A key is sent only when the source holds its column: absent = the CRM keeps its stored value,
+null = the CRM clears it. So a blank column goes out as null, and a book (or a header table) without the column
+sends no key at all. The header query reads each column null-safe (unqualified inside an `OUTER APPLY` re-read
+of the document's own header row, falling back to a NULL default row one scope out), so a book on an AutoCount
+version without e-invoice keeps syncing; `EInvoiceColumns` (`COL_LENGTH`, comma list) names the columns the
+table really has, and the engine sends keys only for those (`einvoice_keys`, minted, never sent). This covers
+"CS / CN / DN only where the live table has the columns" per book, with no per-entity preset. A key is held only when
+an enabled header row reads a SOURCE column the row returns (a formula-only row on an e-invoice field sends
+nothing). An over-long value (link > 500, UUID > 64, status > 20) goes out as null; the document is never refused
+for it, and the link is never echoed into an error.
+
+Stored task header queries move to the new text through module 0.34.0 / Alembic 0062
+(`backfill_billing_einvoice`): only a header `query` byte-identical to the frozen pre-lane preset is rewritten
+(plus one header row per column); a customised one is left alone with one WARNING naming the task. The rewritten
+header changes each document's raw-row hash, so each is re-read once; only a document holding e-invoice values
+diffs and is pushed. Deploy order: CRM advertising 2.21 first, then this change; otherwise press **Re-push all**
+on each company's Invoice / Cash Sale / Credit Note / Debit Note task after the CRM advertises 2.21. The
+`billing_documents` door itself stays at 2.6: the e-invoice keys are gated per field, so an older CRM keeps
+receiving billing documents.
+
 ## 14. ar_outstanding (contract 2.10) and the billing pull
 
 | Call | Slug | Body |
