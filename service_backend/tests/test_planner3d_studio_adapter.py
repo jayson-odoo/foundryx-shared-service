@@ -640,3 +640,56 @@ def test_s3_ac3_ac4_the_studio_reads_ticket_leads(client, world):
     assert client.get(f"{BASE}/v1/leads?q=zzz", headers=_h(tok)).json() == {"leads": []}
     other = _lead_launch(client, world, company="OTH", lead={"id": "lead-9", "code": "RL-9", "customer": "Other"})["access_token"]
     assert client.get(f"{BASE}/v1/leads/lead-42", headers=_h(other)).status_code == 404
+
+
+@pytest.fixture
+def sent(monkeypatch):
+    from app.services import webhook_post
+    from modules.planner3d.services import events_service
+
+    calls = []
+
+    def fake_post(url, *, content, headers, timeout):
+        calls.append({"url": url, "body": content, "headers": headers})
+        return webhook_post.PostReply(status_code=200)
+
+    monkeypatch.setattr(events_service, "_post", fake_post)
+    monkeypatch.setattr(events_service, "_check_address", lambda url, budget: budget)
+    return calls
+
+
+def _crm_receiver(client):
+    staff = login(client, ACTIVE_EMAIL, ACTIVE_PASSWORD)
+    res = client.post("/planner3d/receivers", json={"url": "https://crm.example.test/api/v1/public/planner/events", "events": ["design.saved"]}, headers=staff)
+    assert res.status_code == 201, res.text
+    return res.json()
+
+
+def test_s3_ac6_ac7_save_version_sends_the_lead_its_design(client, world, sent, caplog):
+    from modules.planner3d.services import events_service
+
+    receiver = _crm_receiver(client)
+    launched = _lead_launch(client, world)
+    tok, design_id = launched["access_token"], launched["designId"]
+    draft = _draft([_point(1, "SRTWC286-SH"), _point(2, "SRTWC286-SH"), _point(3, "SRTBF11847")])
+    assert client.put(f"{BASE}/v1/studio/designs/{design_id}/draft", json={"draft": draft}, headers={**_h(tok), "If-Match": "1"}).status_code == 200
+    assert client.post(f"{BASE}/v1/studio/designs/{design_id}/versions", json={}, headers=_h(tok)).status_code == 201
+    assert len(sent) == 1
+    call = sent[0]
+    assert call["headers"]["X-Planner3d-Event"] == "design.saved"
+    assert events_service.verify(receiver["secret"], call["headers"]["X-Planner3d-Signature"], call["body"])
+    data = json.loads(call["body"])["data"]
+    assert data["designId"] == design_id and data["revision"] == 1 and data["company"] == CODE and data["leadId"] == "lead-42"
+    assert data["lines"] == [{"productCode": "SRTBF11847", "quantity": 1, "zone": None}, {"productCode": "SRTWC286-SH", "quantity": 2, "zone": None}]
+    assert data["savedAt"].endswith("Z")
+    assert not {"person", "consent", "shareUrl"} & set(data)
+    client.post(f"{BASE}/v1/studio/designs/{design_id}/versions", json={}, headers=_h(tok))
+    assert json.loads(sent[1]["body"])["data"]["revision"] == 2
+    assert "SRTWC286" not in caplog.text and receiver["secret"] not in caplog.text
+
+
+def test_s3_ac6_design_without_a_lead_sends_nothing(client, tok, sent):
+    _crm_receiver(client)
+    d = _design(client, tok)
+    assert client.post(f"{BASE}/v1/studio/designs/{d['id']}/versions", json={}, headers=_h(tok)).status_code == 201
+    assert sent == []
