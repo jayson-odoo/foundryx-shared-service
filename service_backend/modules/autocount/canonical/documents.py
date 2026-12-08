@@ -135,7 +135,10 @@ GL_JOURNAL_MAX_LINES = 5000
 # Part B: the sales / return account prefixes are the `account_prefixes` mapping
 # row (comma-split, applied in Python); the cap above counts the KEPT lines, the
 # raw ceiling bounds what a month may read before filtering.
-GL_JOURNAL_DEFAULT_ACCOUNT_PREFIXES = "500,510"
+# Crew ruling s1 (8 Dec, owner "just tally with AutoCount"): AutoCount Net Sales
+# is the GL sum of 500 + 510 + 520 incl. journals, so a hand journal on 520
+# Discount Allowed counts too (SS-GL-FEED-520, module 0.33.0).
+GL_JOURNAL_DEFAULT_ACCOUNT_PREFIXES = "500,510,520"
 # SS-GL-FEED-520 (plan 82): A/R credit / debit note GL rows (`GLDTL.SourceType`)
 # ride the same record; they keep only the `note_account_prefixes` accounts
 # (default 520 Discount Allowed), never their 500 / 510 rows (the Sales CN / DN
@@ -1667,6 +1670,15 @@ class CanonicalGlJournalLines(CanonicalDocument):
                 f"prefixes filter them; this month is refused"
             )
         pre = tuple(prefixes)
+        if self.note_account_prefixes is not None:
+            # Review R1: once the record reads A/R notes, a line with no source
+            # type could be a note's 500 / 510 row (a double count): refuse it.
+            untyped = next((ln for ln in self.lines if not ln.source_type), None)
+            if untyped is not None:
+                raise ValueError(
+                    f"line {untyped.source_ref} has no source_type; enable the source_type "
+                    f"line row and select g.SourceType AS SourceType in the line query"
+                )
         notes = [ln for ln in self.lines if ln.source_type in GL_JOURNAL_NOTE_SOURCE_TYPES]
         note_pre: Tuple[str, ...] = ()
         if notes:

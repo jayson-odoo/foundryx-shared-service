@@ -38,7 +38,7 @@ PRESET = DOCUMENT_PRESETS[GL]
 def _lines(n: int, *, day: int = 2, month: int = 11) -> List[dict]:
     return [
         {"LineRef": f"{i}:1", "JournalNo": "JV-1", "TransDate": datetime(2026, month, day),
-         "AccNo": "500-0000", "Description": None, "Amount": Decimal("1")}
+         "AccNo": "500-0000", "Description": None, "Amount": Decimal("1"), "SourceType": "JE"}
         for i in range(n)
     ]
 

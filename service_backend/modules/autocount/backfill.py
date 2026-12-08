@@ -32,7 +32,6 @@ import sqlalchemy as sa
 
 from .canonical.documents import (
     ENTITY_GL_JOURNAL_LINES,
-    GL_JOURNAL_DEFAULT_ACCOUNT_PREFIXES,
     ENTITY_PURCHASE_ORDER,
     ENTITY_SALES_ORDER,
     ENTITY_SHIPPING_ORDER,
@@ -4716,7 +4715,7 @@ def backfill_gl_journal_account_prefixes(
                 continue
             connectable.execute(
                 sa.update(staged).where(staged.c.id == row_id).values(
-                    canonical_json={**canonical, "account_prefixes": GL_JOURNAL_DEFAULT_ACCOUNT_PREFIXES}
+                    canonical_json={**canonical, "account_prefixes": _GL_PREFIX_DEFAULT.strip('"')}
                 )
             )
             touched += 1
@@ -4859,12 +4858,18 @@ _PRE_AR_NOTES_GL_LINE_QUERY = (
 _PRE_AR_NOTES_GL_FINGERPRINT_QUERY = (
     "SELECT m.Period AS DocKey, COALESCE(j.JeCount, 0) AS FpJeCount, COALESCE(j.JeAmount, 0) AS FpJeAmount, j.JeModified AS FpJeModified FROM (SELECT CONVERT(char(7), g.TransDate, 120) AS Period, CAST(CONCAT(CONVERT(char(7), g.TransDate, 120), '-01') AS date) AS DocDate FROM {database}.dbo.GLDTL AS g GROUP BY CONVERT(char(7), g.TransDate, 120)) AS m OUTER APPLY (SELECT COUNT(*) AS JeCount, SUM(COALESCE(g.HomeCR, 0) - COALESCE(g.HomeDR, 0)) AS JeAmount, MAX(h.LastModified) AS JeModified FROM {database}.dbo.GLDTL AS g LEFT JOIN {database}.dbo.JE AS h ON h.DocKey = g.SourceKey WHERE g.SourceType = 'JE' AND g.TransDate >= m.DocDate AND g.TransDate < DATEADD(month, 1, m.DocDate)) AS j WHERE m.DocDate >= :from_date"
 )
-# (scope, source_path, canonical_field, formula) - neither is required, so a
-# customised query without the column still maps its JE lines.
-_GL_AR_NOTES_ROWS: Tuple[Tuple[str, str, str, Optional[str]], ...] = (
-    (SCOPE_HEADER, "Period", "note_account_prefixes", '"520"'),
-    (SCOPE_LINE, "SourceType", "source_type", None),
+# (scope, source_path, canonical_field, formula, required) added when missing.
+_GL_JE_PREFIXES_520 = '"500,510,520"'
+_GL_AR_NOTES_ROWS: Tuple[Tuple[str, str, str, Optional[str], bool], ...] = (
+    (SCOPE_HEADER, "Period", "account_prefixes", _GL_JE_PREFIXES_520, True),
+    (SCOPE_HEADER, "Period", "note_account_prefixes", '"520"', False),
+    (SCOPE_LINE, "SourceType", "source_type", None, False),
 )
+
+
+def _gl_prefix_set(formula: Optional[str]) -> Tuple[str, ...]:
+    text = (formula or "").strip().strip('"')
+    return tuple(p.strip() for p in text.split(",") if p.strip())
 
 
 def backfill_gl_journal_ar_notes(
@@ -4875,7 +4880,10 @@ def backfill_gl_journal_ar_notes(
     (or already the live preset) is moved onto the live preset; if ANY of the
     three is neither, the task is customised: queries untouched, one WARNING
     naming it. Every task gets the ``note_account_prefixes`` header row
-    (``"520"``) and the ``source_type`` line row unless one exists.
+    (``"520"``) and the ``source_type`` line row unless one exists, and its
+    ``account_prefixes`` row moves from the stock ``"500,510"`` to
+    ``"500,510,520"`` (crew ruling s1); an operator-edited row is left alone
+    with one WARNING unless it already keeps 520.
     ``tenant_id`` scopes the pass; ``None`` (the deploy migration) covers
     every tenant. Returns the number of changes. Does not commit.
     """
@@ -4966,22 +4974,41 @@ def backfill_gl_journal_ar_notes(
             logger.warning(
                 "GL journal task %s (%s) has queries the A/R notes backfill does not "
                 "recognise as the AutoCount preset - queries left untouched, so A/R credit / "
-                "debit note lines (520 Discount Allowed) are not read. Add GLDTL rows with "
-                "SourceType RC / RD and select g.SourceType AS SourceType to carry them.",
+                "debit note lines (520 Discount Allowed) are not read. Select "
+                "g.SourceType AS SourceType in the line query (every month is refused "
+                "until it does) and add GLDTL rows with SourceType RC / RD to carry them.",
                 config_id, ENTITY_GL_JOURNAL_LINES,
             )
 
-        for scope, source_path, field, formula in _GL_AR_NOTES_ROWS:
+        for scope, source_path, field, formula, required in _GL_AR_NOTES_ROWS:
             scoped = (
                 field_mapping.c.tenant_id == config_tenant_id,
                 field_mapping.c.company_id == company_id,
                 field_mapping.c.entity_type == ENTITY_GL_JOURNAL_LINES,
                 field_mapping.c.scope == scope,
             )
-            exists = connectable.execute(
-                sa.select(field_mapping.c.id).where(*scoped, field_mapping.c.canonical_field == field)
-            ).first() is not None
-            if exists:
+            existing = connectable.execute(
+                sa.select(field_mapping.c.id, field_mapping.c.formula).where(
+                    *scoped, field_mapping.c.canonical_field == field
+                )
+            ).fetchall()
+            if existing:
+                if field == "account_prefixes":
+                    for row_id, row_formula in existing:
+                        kept = _gl_prefix_set(row_formula)
+                        if kept == ("500", "510"):
+                            connectable.execute(
+                                sa.update(field_mapping).where(field_mapping.c.id == row_id)
+                                .values(formula=_GL_JE_PREFIXES_520)
+                            )
+                            touched += 1
+                        elif "520" not in kept:
+                            logger.warning(
+                                "GL journal task %s (%s) keeps journal accounts %s - left as set; "
+                                "AutoCount Net Sales also counts 520 Discount Allowed journals, add "
+                                "520 to the account_prefixes row to tally.",
+                                config_id, ENTITY_GL_JOURNAL_LINES, ",".join(kept) or "(none)",
+                            )
                 continue
             sort_order = connectable.execute(
                 sa.select(sa.func.count()).select_from(field_mapping).where(*scoped)
@@ -4997,7 +5024,7 @@ def backfill_gl_journal_ar_notes(
                     canonical_field=field,
                     transform="string",
                     formula=formula,
-                    is_required=False,
+                    is_required=required,
                     is_enabled=True,
                     is_source_owned=False,
                     sort_order=sort_order,

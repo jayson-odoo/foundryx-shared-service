@@ -297,7 +297,8 @@ Mapping tab, applied in Python; the queries carry no account text); the CRM re-c
 on the `note_account_prefixes` accounts (default `"520"` Discount Allowed; never their 500 / 510 rows, which are the
 Sales CN / DN returns already sent as documents). Same line shape: `source_ref` `{db}:JE:{SourceKey}:{GLDtlKey}`,
 `journal_no` = the note's `DocNo`. The CRM tells a Discount Allowed line by its account (520). The month's
-`source_modified_at` is the latest `JE` / `ARCN` / `ARDN` `LastModified`.
+`source_modified_at` is the latest `JE` / `ARCN` / `ARDN` `LastModified`. The JE default `account_prefixes` is
+`"500,510,520"` (AutoCount Net Sales sums 500 + 510 + 520 incl. journals).
 
 ## 14c. gl_accounts (contract 2.20)
 

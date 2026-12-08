@@ -1330,7 +1330,7 @@ AR_KNOCKOFFS_PRESET = DocumentPreset(
 # FETCH ONLY (owner 6 Dec): every `GLDTL` row with `SourceType` `JE`, one
 # record per month, pushed raw; the record keeps the lines on the sales and
 # return accounts named by the `account_prefixes` mapping row (default
-# 500,510; the CRM re-checks its own prefixes). No totals, no include / exclude rules here.
+# 500,510,520; the CRM re-checks its own prefixes). No totals, no include / exclude rules here.
 # * Key `Period` (`YYYY-MM`) -> `{db}:JE:{YYYY-MM}`; the line query reads the
 #   month back from `:doc_key` as a seekable `TransDate` window.
 # * A record exists for EVERY month with any `GLDTL` posting (no source type
@@ -1418,7 +1418,8 @@ GL_JOURNAL_LINES_PRESET = DocumentPreset(
         PresetField("JeModified", "source_modified_at", "datetime"),
         # SS-GL-JOURNALS-FEED B: which accounts the record keeps (comma-split
         # prefixes, applied in Python; never part of the SQL).
-        PresetField("Period", "account_prefixes", "string", formula='"500,510"', required=True),
+        # SS-GL-FEED-520 / crew ruling s1: 520 Discount Allowed counts (AutoCount Net Sales).
+        PresetField("Period", "account_prefixes", "string", formula='"500,510,520"', required=True),
         # SS-GL-FEED-520: which accounts an A/R credit / debit note line keeps.
         PresetField("Period", "note_account_prefixes", "string", formula='"520"'),
     ),

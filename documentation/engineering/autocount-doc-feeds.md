@@ -552,7 +552,9 @@ matching CRM change is a review finding.
     field `source_type` (not on the wire) picks the row: `RC` / `RD` lines keep only the `note_account_prefixes`
     accounts (default `"520"`, Discount Allowed), never their 500 / 510 rows (the Sales CN / DN returns the CRM
     already counts from the documents); every other line keeps `account_prefixes`. A note line with that row
-    blank or missing is a named error; a JE-only month maps without it.
+    blank or missing is a named error. Once the note row exists, a line with no `source_type` is a named error
+    (never read as JE). The JE default `account_prefixes` is `"500,510,520"` since 0.33.0 (AutoCount Net Sales
+    sums 500 + 510 + 520 incl. journals); 0061 widens a stock `"500,510"` row.
   - Line refs are NOT prefixed by the record ref: `EntityProfile.line_ref_marker` (`JE`) makes the mapped
     `{SourceKey}:{GLDtlKey}` into `{db}:JE:{SourceKey}:{GLDtlKey}` (contract 2.19).
   - In `AR_SNAPSHOT_ENTITY_TYPES` (hourly, no seconds cadence, not on the docs queue), `NO_DELETION_ENTITY_TYPES`

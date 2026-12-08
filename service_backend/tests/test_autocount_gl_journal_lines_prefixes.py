@@ -58,7 +58,7 @@ _PART_A_FINGERPRINT_QUERY = "SELECT m.Period AS DocKey, COALESCE(j.JeCount, 0) A
 
 def _line(ref: str, acc: str, amount: str, *, month: int = 11) -> dict:
     return {"LineRef": ref, "JournalNo": "JV-1", "TransDate": datetime(2026, month, 5),
-            "AccNo": acc, "Description": None, "Amount": Decimal(amount)}
+            "AccNo": acc, "Description": None, "Amount": Decimal(amount), "SourceType": "JE"}
 
 
 def _engine_with(prefixes: Optional[str], *, drop_row: bool = False) -> MappingEngine:
@@ -88,7 +88,8 @@ def _accounts(mapped) -> List[str]:
 # 1. default row
 
 def test_the_default_prefixes_constants():
-    assert GL_JOURNAL_DEFAULT_ACCOUNT_PREFIXES == "500,510"
+    # SS-GL-FEED-520 / crew ruling s1 (8 Dec) widened the default to 520.
+    assert GL_JOURNAL_DEFAULT_ACCOUNT_PREFIXES == "500,510,520"
     assert GL_JOURNAL_MAX_RAW_LINES == 50000
     assert "account_prefixes" in CanonicalGlJournalLines.model_fields
 
@@ -261,7 +262,7 @@ def test_the_preset_has_exactly_one_enabled_account_prefixes_header_row():
     rows = [f for f in PRESET.header if f.canonical_field == "account_prefixes"]
     assert len(rows) == 1
     [row] = rows
-    assert row.formula == '"500,510"'
+    assert row.formula == '"500,510,520"'
     assert row.transform == "string" and row.required is True and row.enabled is True
     assert not [f for f in PRESET.line if f.canonical_field == "account_prefixes"]
 
