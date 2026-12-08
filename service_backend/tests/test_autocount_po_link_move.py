@@ -254,3 +254,100 @@ def test_ac_5_route_refusal_is_409_and_nothing_sent(client, gw):
     r = client.post(MOVE, json=body(w, qty=10), headers=gw.hdr())
     assert r.status_code == 409 and r.json()["errorCode"] == "NO_CHANGE", r.text
     assert gw.h.vendor.writes() == []
+
+
+# ---- review round 2: resume, recover, discount, route auth --------------------------------------------------
+
+UNKNOWN = lambda *a: None  # noqa: E731 - receipt unknown (the way ``_receipt`` answers ("delete", None))
+
+
+def resume(h, res, **kw):
+    return h.ops(**kw).resume(tenant_id=h.company.tenant_id, company_id=h.company.id, operation_id=res.operation_id)
+
+
+def strays(w):
+    return [r for r in w.rows() if r["DtlKey"] not in (w.p1, w.p2)]
+
+
+def _settle(h, w, res, **kw):
+    """The run ends pending (then Resume decides) or already recovered; never an internal error."""
+    if res.outcome == "pending_verification":
+        res = resume(h, res, **kw)
+    assert res.error_code != "INTERNAL_ERROR", (res.outcome, res.error_code, res.message)
+    assert res.outcome in ("recovered", "done"), (res.outcome, res.error_code, res.message)
+    if res.outcome == "recovered":
+        assert float(w.row(w.p1)["Qty"]) == 10 and strays(w) == []
+    else:
+        (stray,) = strays(w)
+        assert float(w.row(w.p1)["Qty"]) == 6 and float(stray["Qty"]) == 4
+        assert stray["FurtherDescription"] == w.expected_fd()
+    return res
+
+
+def test_r2_unknown_receipt_add_500_then_resume_is_recovered_or_done_not_internal_error(h):
+    w = W(h)
+    h.vendor.apply_then_500_next("PUT", PUT_PO[1], after=1)  # cut lands, the add answers 500
+    res = h.run(OP, w.params(4), key="r2-1", receipt_reader=UNKNOWN)
+    _settle(h, w, res, receipt_reader=UNKNOWN)
+
+
+def test_r2_add_refused_after_the_cut_is_recovered_row_back_no_stray(h):
+    w = W(h)
+    h.vendor.refuse_json_next("PUT", PUT_PO[1], "refused", after=1)
+    res = h.run(OP, w.params(4), key="r2-2")
+    assert res.outcome == "recovered", (res.outcome, res.error_code, res.message)
+    assert float(w.row(w.p1)["Qty"]) == 10 and strays(w) == []
+
+
+def test_r2_add_landed_but_answered_500_ends_done_with_the_note_once_or_recovered(h):
+    w = W(h)
+    h.vendor.apply_then_500_next("PUT", PUT_PO[1], after=1)
+    res = h.run(OP, w.params(4), key="r2-3")
+    out = _settle(h, w, res)
+    if out.outcome == "done":
+        (stray,) = strays(w)
+        assert stray["FurtherDescription"].count(w.note()) == 1
+
+
+def test_r2_whole_row_replace_landed_but_answered_500_resume_is_done(h):
+    w = W(h)
+    h.vendor.apply_then_500_next("PUT", PUT_PO[1])
+    res = h.run(OP, w.params(10), key="r2-4")
+    assert res.outcome == "pending_verification", (res.outcome, res.error_code)
+    out = resume(h, res)
+    assert out.outcome == "done", (out.outcome, out.error_code, out.message)
+    (new,) = strays(w)
+    assert w.row(w.p1) is None and new["FurtherDescription"].count(w.note()) == 1
+    (pair,) = out.replaced_lines
+    assert tuple(pair) == (w.p1, new["DtlKey"])
+
+
+@pytest.mark.parametrize("discount,kept", [("10", ""), ("5%+2%", "5%+2%"), ("5%", "5%")])
+def test_r2_part_move_discount_follows_link_discount(h, discount, kept):
+    w = W(h, p_over=dict(Discount=discount))
+    assert h.run(OP, w.params(4), key=f"r2-5-{discount}").outcome == "done"
+    (sent,) = new_rows(h)
+    assert (sent.get("Discount") or "") == kept == payloads.link_discount(discount)
+
+
+def test_r2_route_pull_only_key_is_403_scope_required(client, h, db):
+    from tests.test_autocount_write_back_gateway import _hdr, _key
+
+    gw = Gw(h, db)
+    w = W(h)
+    _row, plain = _key(db, [h.company.id])  # default scope: pull
+    r = client.post(MOVE, json=body(w), headers={**_hdr(plain), "Idempotency-Key": "k"})
+    assert r.status_code == 403 and r.json().get("code") == "SCOPE_REQUIRED", r.text
+    assert gw and h.vendor.writes() == []
+
+
+def test_r2_route_other_tenants_company_is_unreachable(client, h, db):
+    from tests.test_autocount_write_back_gateway import OTHER_TENANT, _company, _other_tenant
+
+    gw = Gw(h, db)
+    w = W(h)
+    _other_tenant(db)
+    _company(db, OTHER_TENANT, code="THEIRS", database="AED_THEIRS")
+    r = client.post(MOVE, json=body(w, companyCode="THEIRS"), headers=gw.hdr("k-other"))
+    assert r.status_code in (403, 404), r.text
+    assert h.vendor.writes() == []
