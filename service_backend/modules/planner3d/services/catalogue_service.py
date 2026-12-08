@@ -24,6 +24,7 @@ import math
 import threading
 import time
 from contextlib import contextmanager
+from pathlib import Path
 from typing import Any, Dict, Iterator, List, Optional
 
 import httpx
@@ -211,6 +212,27 @@ class _SampleSource(_Source):
         return {"data": list(SAMPLE_CATEGORIES)}
 
 
+# The frontend serves these files at ``/planner3d-samples/``; the studio adapter reads them here.
+SAMPLE_MODEL_DIR = Path(__file__).resolve().parents[4] / "service_frontend" / "public" / "planner3d-samples"
+_SAMPLE_MODEL_URLS = {row["model_url"] for row in SAMPLE_PRODUCTS if row["model_url"]}
+
+
+def _sandbox() -> bool:
+    # Sandbox only: an explicit opt-in AND a development environment, never the default alone.
+    return bool(settings.planner3d_sample_catalogue and settings.environment == "development")
+
+
+def sample_model_bytes(model_url: str) -> Optional[bytes]:
+    """Sandbox only: the file of a model the sample catalogue lists, else None. The name comes
+    from ``SAMPLE_PRODUCTS``, never from the caller, so no other path is ever read."""
+    if not _sandbox() or model_url not in _SAMPLE_MODEL_URLS:
+        return None
+    try:
+        return (SAMPLE_MODEL_DIR / model_url.rsplit("/", 1)[1]).read_bytes()
+    except OSError:
+        return None
+
+
 def _source(db: Session, tenant_id: str) -> _Source:
     # Tenant's own connection only - the platform fall-back would show one tenant's
     # catalogue on another tenant's planner (contract 7.2, 9).
@@ -230,8 +252,7 @@ def _source(db: Session, tenant_id: str) -> _Source:
         if not base_url.lower().startswith("https://"):
             raise CatalogueUnavailable("not https")
         return _CrmSource(base_url, api_key)
-    # Sandbox only: an explicit opt-in AND a development environment, never the default alone.
-    if settings.planner3d_sample_catalogue and settings.environment == "development":
+    if _sandbox():
         return _SampleSource()
     raise CatalogueUnavailable("no connection")
 

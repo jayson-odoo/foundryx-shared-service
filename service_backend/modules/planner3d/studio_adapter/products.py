@@ -83,7 +83,17 @@ def model_bytes(db: Session, user: StudioUser, code: str) -> bytes:
     row = next((r for r in crm_rows(db, user) if r["code"] == code), None)
     if row is None:
         raise P3Error(404, "not_found", "No 3D model for this product.")
+    if row["model_url"].startswith("/planner3d-samples/"):
+        return _sample(row["model_url"])
     return _fetch(row["model_url"])
+
+
+def _sample(url: str) -> bytes:
+    """Development sandbox only: the sample catalogue's model, read from the repo."""
+    data = catalogue_service.sample_model_bytes(url)
+    if data is None or not data.startswith(GLB_MAGIC):
+        raise P3Error(503, "service_unavailable", "The 3D model is not available right now.")
+    return data
 
 
 def _fetch(url: str) -> bytes:

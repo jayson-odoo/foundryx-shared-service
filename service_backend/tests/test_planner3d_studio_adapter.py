@@ -527,3 +527,11 @@ def test_design_rows_are_tenant_and_company_scoped(client, tok, world):
         assert row.tenant_id == DEFAULT_TENANT_ID and row.created_by_ref == "crm-user-7"
     finally:
         db.close()
+
+
+@pytest.mark.parametrize("url", ["/planner3d-samples/../../service_backend/app/config.py", "/planner3d-samples/other.glb", "/planner3d-samples/unused.glb"])
+def test_ac7_sample_reader_reads_only_listed_sample_files(monkeypatch, url):
+    monkeypatch.setattr(settings, "planner3d_sample_catalogue", True)
+    monkeypatch.setattr(settings, "environment", "development")
+    assert catalogue_service.sample_model_bytes(url) is None
+    assert catalogue_service.sample_model_bytes("/planner3d-samples/sample-toilet.glb") is not None
