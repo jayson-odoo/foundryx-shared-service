@@ -67,8 +67,10 @@ class W:
     def source_fd(self):
         return "plain remark"
 
-    def expected_fd(self):
-        return payloads.append_note(self.source_fd(), self.note())
+    def expected_fd(self, whole=False):
+        """PO-LINK-REMARK-FD-NOTE-ONLY: what the exact link writes for the same SO line: a part move's copy carries
+        the S/O note ALONE (owner 9 Dec), a whole-row replace the original FD + the note."""
+        return payloads.append_note(self.source_fd() if whole else None, self.note())
 
     def rows(self):
         return self.h.vendor.rows("PO", 7201)
@@ -88,7 +90,7 @@ def assert_copy(row, w, qty):
     assert str(row["DeliveryDate"]).startswith("2027-01-15"), row["DeliveryDate"]  # the SO line's day, like the direct link
     assert not row.get("FromDocType") and not row.get("FromDocNo") and not row.get("FromDocDtlKey")
     assert row["Location"] == LOC and float(row["Qty"]) == qty
-    assert row["FurtherDescription"] == w.expected_fd()  # a bare row (no note) fails here
+    assert row["FurtherDescription"] == w.expected_fd(whole=qty == 10)  # a bare row (no note) fails here
 
 
 # ---- AC-1 part move on an open row ------------------------------------------------------------------------
@@ -112,7 +114,29 @@ def test_ac_1_moved_row_carries_the_so_note_kill_proof(h):
     w = W(h)
     assert h.run(OP, w.params(4)).outcome == "done"
     stored = next(r for r in w.rows() if r["DtlKey"] not in (w.p1, w.p2))
-    assert w.note() in stored["FurtherDescription"] and "plain remark" in stored["FurtherDescription"]
+    assert w.note() in stored["FurtherDescription"] and "plain remark" not in stored["FurtherDescription"]
+    assert w.row(w.p1)["FurtherDescription"] == "plain remark"  # the cut row keeps its own FD
+
+
+PICT = r"{\rtf1\ansi{\pict\pngblip 89504e470d0a1a0a}\par product photo text}"
+
+
+def test_part_move_copy_fd_is_byte_identical_to_the_exact_link_note_for_the_same_so_line(h):
+    """PO-LINK-REMARK-FD-NOTE-ONLY (owner 9 Dec): the remark copy's FD is what the exact link writes on its new row
+    for the same SO line: the S/O note alone, none of the source row's pictures / text."""
+    w = W(h, p_over=dict(FurtherDescription=PICT, UOM="UNIT", UserUOM="UNIT"))
+    assert h.run(OP, w.params(4), key="fd-move").outcome == "done"
+    (moved,) = new_rows(h)
+    writes = len(h.vendor.writes())
+    res = h.run("link_row", dict(doc_key=7201, dtl_key=w.p1, so_doc_key=7202, so_dtl_key=w.s1, qty=Decimal(2)),
+                key="fd-exact")
+    assert res.outcome == "done", (res.outcome, res.error_code, res.message)
+    exact = next(r for c in h.vendor.writes()[writes:] for r in (c.body or {}).get("Details") or []
+                 if r.get("DtlKey") == 0)
+    assert exact.get("FromDocDtlKey") == w.s1
+    assert moved["FurtherDescription"] == exact["FurtherDescription"] == payloads.append_note(None, w.note())
+    assert "pict" not in moved["FurtherDescription"] and "product photo" not in moved["FurtherDescription"]
+    assert "S/O:" in moved["FurtherDescription"]
 
 
 # ---- AC-2 partly received row -----------------------------------------------------------------------------

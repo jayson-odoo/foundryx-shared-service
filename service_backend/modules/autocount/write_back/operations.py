@@ -1350,15 +1350,18 @@ class OperationService:
     @staticmethod
     def _move_copy(snap: Doc, line: Doc, qty: Optional[Decimal]) -> None:
         """PO-LINK-REMARK-SS: the copy a ``po_move_row`` adds: the whole source row (the caller's ``line`` copy of
-        it), unlinked, at the requested location, its Further Description = the source's + the S/O note
-        (``append_note``, plan 73 D4), its delivery date the SO line's (none when it has none), like the direct link
+        it), unlinked, at the requested location, its Further Description what the direct link writes for the same
+        SO line (PO-LINK-REMARK-FD-NOTE-ONLY, owner 9 Dec): a part move's copy the S/O note ALONE (the cut row keeps
+        its own FD, pictures included; owner 25 Nov note-only rule), a whole-row replace the source's + the note
+        (``append_note``, plan 73 D4); its delivery date the SO line's (none when it has none), like the direct link
         (``with_so_delivery_date``); a discount only when it is a percentage
         and the row is split (the direct link's ``link_discount`` rule)."""
         so_link = snap.get("soLink") or {}
         payloads.with_so_delivery_date(line, so_link.get("soDeliveryDate"))
         note = so_link.get("note")
         if note:
-            line[payloads.FURTHER_DESC] = payloads.append_note(snap["row"].get(payloads.FURTHER_DESC), str(note))
+            base = snap["row"].get(payloads.FURTHER_DESC) if snap.get("mode") != "partial" else None
+            line[payloads.FURTHER_DESC] = payloads.append_note(base, str(note))
         if snap.get("moveTo"):
             line["Location"] = snap["moveTo"]
         if qty is not None and qty != _dec(snap["row"].get("Qty")) and "Discount" in line:
