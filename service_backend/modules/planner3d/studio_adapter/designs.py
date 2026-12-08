@@ -188,5 +188,26 @@ def save_version(db: Session, user: StudioUser, design_id: str, body: Any) -> Di
     row.version_count = number
     row.updated_at = version.created_at
     db.add(version)
+    deliveries = _lead_event(db, user, row, number, version.created_at)
     db.commit()
+    if deliveries:
+        from ..services import events_service
+
+        events_service.enqueue(deliveries)
     return version_out(version)
+
+
+def _lead_event(db: Session, user: StudioUser, row: P3StudioDesign, number: int, saved_at: datetime) -> List[str]:
+    """A saved version of a lead's design goes to the CRM lead (plan s3 D4-D6): the public planner's
+    signed ``design.saved`` path, with ``leadId`` and the product lines instead of a person. Added in
+    the same transaction as the version. A design without a lead sends nothing."""
+    if not row.lead_ref:
+        return []
+    from ..services import events_service
+    from .lines import design_lines
+
+    data = {
+        "designId": row.id, "revision": number, "company": user.company_code, "savedAt": _iso(saved_at),
+        "leadId": row.lead_ref, "lines": design_lines(row.draft_json),
+    }
+    return events_service.add_event_deliveries(db, row.tenant_id, events_service.EVENT_DESIGN_SAVED, data)
