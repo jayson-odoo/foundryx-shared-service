@@ -387,3 +387,26 @@ def test_so_line_without_a_date_gives_the_copy_no_source_date(h):
     assert not str(sent.get("DeliveryDate") or "").startswith("2026-12-05"), sent.get("DeliveryDate")
     stored = next(r for r in w.rows() if r["DtlKey"] not in (w.p1, w.p2))
     assert not str(stored.get("DeliveryDate") or "").startswith("2026-12-05"), stored.get("DeliveryDate")
+
+
+def test_a_recovered_whole_move_re_adds_the_original_row_with_its_own_delivery_date(h):
+    from tests.test_autocount_write_back_operations import _resume, drop_new_row_once
+
+    w = W(h)
+    drop_new_row_once(h)  # the "D" lands, the copy does not
+    h.vendor.apply_then_500_next("PUT", PUT_PO[1])  # and AutoCount answers 500
+    res = h.run(OP, w.params(10), key="date-rec")
+    assert res.outcome == "pending_verification", (res.outcome, res.error_code, res.message)
+    out = _resume(h, res)
+    assert out.outcome == "recovered", (out.outcome, out.error_code, out.message)
+    (back,) = strays(w)  # the original row, re-added
+    assert float(back["Qty"]) == 10 and back["Location"] == "BR1"
+    assert str(back["DeliveryDate"]).startswith("2026-12-05"), back["DeliveryDate"]  # its own day, not the SO's
+    assert not str(back["DeliveryDate"]).startswith("2027-01-15")
+
+
+def test_a_normal_whole_move_copy_still_has_the_so_date(h):
+    w = W(h)
+    assert h.run(OP, w.params(10), key="date-ok").outcome == "done"
+    (copy,) = new_rows(h)
+    assert str(copy["DeliveryDate"]).startswith("2027-01-15"), copy["DeliveryDate"]
