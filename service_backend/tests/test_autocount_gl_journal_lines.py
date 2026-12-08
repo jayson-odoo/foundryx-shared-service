@@ -183,8 +183,8 @@ def test_the_line_query_reads_one_month_from_doc_key_raw():
     # Raw amount, credit plus (contract: HomeCR - HomeDR); no sums, no rules.
     assert "COALESCE(g.HomeCR, 0) - COALESCE(g.HomeDR, 0) AS Amount" in line
     assert "GROUP BY" not in line and "SUM(" not in line
-    # The journal's own number from the JE header.
-    assert "{database}.dbo.JE AS h ON h.DocKey = g.SourceKey" in line
+    # The journal's own number from the JE header (SS-GL-FEED-520: or the A/R note's).
+    assert "{database}.dbo.JE AS h ON g.SourceType = 'JE' AND h.DocKey = g.SourceKey" in line
     assert "CONCAT(g.SourceKey, ':', g.GLDtlKey) AS LineRef" in line
 
 

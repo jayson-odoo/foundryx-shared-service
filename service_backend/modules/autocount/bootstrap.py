@@ -236,6 +236,7 @@ def update_tenant(db: Session, tenant_id: str, from_version: str) -> None:
         backfill_gl_journal_account_prefixes,
         backfill_gl_journal_null_safe_line_query,
         backfill_gl_journal_case_key_line_query,
+        backfill_gl_journal_ar_notes,
         backfill_billing_package_lines,
         backfill_billing_preset_fix,
         backfill_consignment_transferred_qty,
@@ -445,6 +446,13 @@ def update_tenant(db: Session, tenant_id: str, from_version: str) -> None:
     # hand-edited query is left alone with one WARNING. Module Alembic 0060.
     if parse_version(from_version) < (0, 32, 0):
         backfill_gl_journal_case_key_line_query(db, schema=schema, tenant_id=tenant_id)
+    # 0.32.0 -> 0.33.0 (SS-GL-FEED-520): the GL feed also reads the A/R credit /
+    # debit note GL rows (520 Discount Allowed); stock queries move onto the
+    # JE + RC + RD preset and every task gets the `note_account_prefixes` (520)
+    # and `source_type` rows. A hand-edited task keeps its queries with one
+    # WARNING. Module Alembic 0061.
+    if parse_version(from_version) < (0, 33, 0):
+        backfill_gl_journal_ar_notes(db, schema=schema, tenant_id=tenant_id)
 
     service = CompanyService(db)
     page = 0
