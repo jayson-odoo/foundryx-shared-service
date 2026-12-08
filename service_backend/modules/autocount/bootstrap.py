@@ -252,6 +252,7 @@ def update_tenant(db: Session, tenant_id: str, from_version: str) -> None:
         backfill_sales_order_transferable,
         backfill_so_remark_fields,
         backfill_shipping_order_container_number,
+        backfill_shipping_order_container_shipinfo,
         backfill_sink_impl_defaults,
         default_schema,
     )
@@ -446,12 +447,19 @@ def update_tenant(db: Session, tenant_id: str, from_version: str) -> None:
     # hand-edited query is left alone with one WARNING. Module Alembic 0060.
     if parse_version(from_version) < (0, 32, 0):
         backfill_gl_journal_case_key_line_query(db, schema=schema, tenant_id=tenant_id)
-    # 0.32.0 -> 0.33.0 (EINVOICE-LINK-SS, partner of the CRM's EINVOICE-LINK):
+    # 0.32.0 -> 0.33.0 (SS-SPO-CONTAINER-SHIPINFO): a stock SPO header query
+    # moves onto the text whose `Ref` falls back to the container number in
+    # `PO.ShipInfo`; a hand-edited query is left alone with one WARNING. Runs
+    # after the line-linkage pass above (which may first bring an older SPO
+    # text up to the pre-lane one). Module Alembic 0061.
+    if parse_version(from_version) < (0, 33, 0):
+        backfill_shipping_order_container_shipinfo(db, schema=schema, tenant_id=tenant_id)
+    # 0.33.0 -> 0.34.0 (EINVOICE-LINK-SS, partner of the CRM's EINVOICE-LINK):
     # every invoice / cash sale / credit note / debit note task still on the
     # preset header query also reads the AutoCount e-invoice columns (null-safe
     # on a book without them) and gets their header rows; a customised query
-    # is left alone with one WARNING. Module Alembic 0061 runs it on deploy.
-    if parse_version(from_version) < (0, 33, 0):
+    # is left alone with one WARNING. Module Alembic 0062 runs it on deploy.
+    if parse_version(from_version) < (0, 34, 0):
         backfill_billing_einvoice(db, schema=schema, tenant_id=tenant_id)
 
     service = CompanyService(db)

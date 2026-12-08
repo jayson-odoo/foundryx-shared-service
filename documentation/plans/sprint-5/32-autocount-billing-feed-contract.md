@@ -164,7 +164,7 @@ an enabled header row reads a SOURCE column the row returns (a formula-only row 
 nothing). An over-long value (link > 500, UUID > 64, status > 20) goes out as null; the document is never refused
 for it, and the link is never echoed into an error.
 
-Stored task header queries move to the new text through module 0.33.0 / Alembic 0061
+Stored task header queries move to the new text through module 0.34.0 / Alembic 0062
 (`backfill_billing_einvoice`): only a header `query` byte-identical to the frozen pre-lane preset is rewritten
 (plus one header row per column); a customised one is left alone with one WARNING naming the task. The rewritten
 header changes each document's raw-row hash, so each is re-read once; only a document holding e-invoice values

@@ -20,8 +20,8 @@ holds e-invoice values (``einvoice_keys`` is diff-ignored).
 Rollout: after the CRM advertises the contract, Re-push each company's billing
 tasks once.
 
-Revision ID: 0061_autocount_einvoice   (23 chars <= 32)
-Revises: 0060_autocount_gl_case_key
+Revision ID: 0062_autocount_einvoice   (23 chars <= 32)
+Revises: 0061_autocount_spo_shipinfo
 Create Date: 2026-12-07
 """
 from typing import Sequence, Union
@@ -30,8 +30,8 @@ from alembic import op
 
 from modules.autocount.backfill import backfill_billing_einvoice
 
-revision: str = "0061_autocount_einvoice"
-down_revision: Union[str, Sequence[str], None] = "0060_autocount_gl_case_key"
+revision: str = "0062_autocount_einvoice"
+down_revision: Union[str, Sequence[str], None] = "0061_autocount_spo_shipinfo"
 branch_labels: Union[str, Sequence[str], None] = None
 depends_on: Union[str, Sequence[str], None] = None
 

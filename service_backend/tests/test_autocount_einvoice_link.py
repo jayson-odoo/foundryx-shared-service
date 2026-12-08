@@ -329,7 +329,7 @@ def test_a_book_gaining_the_columns_does_not_diff_without_values():
     assert compute_diff(before, _billing(ENTITY_INVOICE, **SAMPLE).comparable())
 
 
-# ── backfill (module 0.33.0 / Alembic 0061) ──────────────────────────────────
+# ── backfill (module 0.34.0 / Alembic 0062) ──────────────────────────────────
 
 
 def _einvoice_rows(db, company_id, entity_type) -> List[AcFieldMapping]:
@@ -404,8 +404,8 @@ def test_the_pass_scopes_to_one_tenant(db):  # noqa: F811
     assert _run(db, tenant_id=DEFAULT_TENANT_ID) == 1 + len(FIELDS)
 
 
-@pytest.mark.parametrize("from_version,rewritten", [("0.32.0", True), ("0.33.0", False)])
-def test_update_tenant_runs_the_pass_below_0_33_only(db, from_version, rewritten):  # noqa: F811
+@pytest.mark.parametrize("from_version,rewritten", [("0.32.0", True), ("0.33.0", True), ("0.34.0", False)])
+def test_update_tenant_runs_the_pass_below_0_34_only(db, from_version, rewritten):  # noqa: F811
     from modules.autocount.bootstrap import update_tenant
 
     company = _company(db, f"FAKE_DB_EI_UPD_{from_version.replace('.', '')}")
@@ -416,19 +416,19 @@ def test_update_tenant_runs_the_pass_below_0_33_only(db, from_version, rewritten
     assert ("ei.EInvoiceValidationLink" in db.get(AcEntityConfig, config_id).source_config["query"]) is rewritten
 
 
-def test_the_manifest_is_at_least_0_33_0():
+def test_the_manifest_is_at_least_0_34_0():
     manifest = Path(__file__).resolve().parents[1] / "modules" / "autocount" / "manifest.json"
     version = json.loads(manifest.read_text())["version"]
-    assert tuple(int(p) for p in version.split(".")) >= (0, 33, 0)
+    assert tuple(int(p) for p in version.split(".")) >= (0, 34, 0)
 
 
-def test_module_migration_0061_runs_the_pass():
+def test_module_migration_0062_runs_the_pass():
     versions = Path(__file__).resolve().parents[1] / "modules" / "autocount" / "alembic" / "versions"
-    [path] = list(versions.glob("0061_*.py"))
+    [path] = list(versions.glob("0062_*einvoice*.py"))
     text = path.read_text()
     revision = re.search(r'^revision: str = "([^"]+)"', text, re.M).group(1)
     assert len(revision) <= 32
-    assert re.search(r'^down_revision[^=]*= "0060_autocount_gl_case_key"', text, re.M)
+    assert re.search(r'^down_revision[^=]*= "0061_autocount_spo_shipinfo"', text, re.M)
     assert "backfill_billing_einvoice" in text
 
 
