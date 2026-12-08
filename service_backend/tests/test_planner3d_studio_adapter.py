@@ -563,3 +563,27 @@ def test_ac7_sample_reader_reads_only_listed_sample_files(monkeypatch, url):
     monkeypatch.setattr(settings, "environment", "development")
     assert catalogue_service.sample_model_bytes(url) is None
     assert catalogue_service.sample_model_bytes("/planner3d-samples/sample-toilet.glb") is not None
+
+
+# ── slice 3: design lines for design.saved (CRM makes the C6 from the lead, crew s10 Q2 a) ──
+
+def test_s3_design_lines_count_each_product_across_levels():
+    from modules.planner3d.studio_adapter import lines
+    draft = {"levels": [
+        {"mepPoints": [{"productId": "SRTWC286-SH"}, {"productId": "SRTBF11847"}, {"productId": "SRTWC286-SH"}, {"symbolId": "ft"}]},
+        {"mepPoints": [{"productId": " SRTWC286-SH "}, {"productId": ""}, {"productId": 7}]},
+        {},
+    ]}
+    assert lines.design_lines(draft) == [
+        {"productCode": "SRTBF11847", "quantity": 1, "zone": None},
+        {"productCode": "SRTWC286-SH", "quantity": 3, "zone": None},
+    ]
+
+
+def test_s3_design_lines_are_capped_and_safe_on_junk():
+    from modules.planner3d.studio_adapter import lines
+    assert lines.design_lines(None) == [] and lines.design_lines({"levels": "x"}) == []
+    many = {"levels": [{"mepPoints": [{"productId": f"P{i:04d}"} for i in range(250)]}]}
+    assert len(lines.design_lines(many)) == lines.MAX_LINES == 200
+    long_code = {"levels": [{"mepPoints": [{"productId": "X" * 101}]}]}
+    assert lines.design_lines(long_code) == []
