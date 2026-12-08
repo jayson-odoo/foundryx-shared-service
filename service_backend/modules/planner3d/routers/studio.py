@@ -22,6 +22,7 @@ from ..studio_adapter import auth, designs, pricing, products, symbols
 router = APIRouter()
 
 EMPTY_PAGE = {"items": [], "total_count": 0}
+EMPTY_MEP_VERSIONS = {"items": [], "total_count": 0}
 # EDS FloorPlanPage (lib/floor-plan-library.ts): the studio home reads .items, so never a bare [].
 EMPTY_FLOOR_PLANS = {"items": [], "total_items": 0, "limit": 0, "offset": 0}
 FACTORY_LIMITS = {"maxDoorHeight": 2400, "maxDoorWidth": 600, "maxPanelLength": 2440, "maxPanelWidth": 1220, "minPanelWidth": 50}
@@ -203,6 +204,11 @@ async def save_draft(design_id: str, request: Request, db: Session = Depends(get
     return await _run(_signed_in(db, request, lambda u: designs.save_draft(db, u, design_id, body, if_match)))
 
 
+@router.get("/v1/studio/designs/{design_id}/versions/{number}")
+async def version_document(design_id: str, number: str, request: Request, db: Session = Depends(get_db)):
+    return await _run(_signed_in(db, request, lambda u: designs.version_document(db, u, design_id, number)))
+
+
 @router.post("/v1/studio/designs/{design_id}/versions")
 async def save_version(design_id: str, request: Request, db: Session = Depends(get_db)):
     body = await _body(request)
@@ -237,6 +243,30 @@ async def sync_quotation(design_id: str, request: Request, db: Session = Depends
         raise P3Error(409, "not_available", "Sending a quotation to the CRM is not available yet.")
 
     return await _run(_signed_in(db, request, work))
+
+
+# ── reads EDS needs in a shape, never the catch-all's bare [] ──────────────
+
+@router.get("/v1/studio/mep/designs/{design_id}/versions")
+async def mep_versions(design_id: str, request: Request, db: Session = Depends(get_db)):
+    # MEP history is not offered: an empty page (lib/mep-versions.ts reads .items).
+    return await _run(_signed_in(db, request, lambda u: EMPTY_MEP_VERSIONS))
+
+
+def _not_found(u: auth.StudioUser):
+    raise P3Error(404, "not_found", "Not available in this studio.")
+
+
+@router.get("/v1/studio/designs/{design_id}/quotation/parity-report")
+async def parity_report(design_id: str, request: Request, db: Session = Depends(get_db)):
+    # 404 = "never synced" for EDS (lib/design-quotation-sync.ts): quotation sync is slice 3.
+    return await _run(_signed_in(db, request, _not_found))
+
+
+@router.get("/v1/studio/floor-plans/{plan_id}")
+async def floor_plan(plan_id: str, request: Request, db: Session = Depends(get_db)):
+    # No floor plans in this studio (the lists are empty): a single one is 404, never [].
+    return await _run(_signed_in(db, request, _not_found))
 
 
 # ── everything else under a routed EDS prefix ───────────────────────────────

@@ -157,6 +157,19 @@ def save_draft(db: Session, user: StudioUser, design_id: str, body: Any, if_matc
     return {"draftVersion": row.draft_version, "updatedAt": _iso(row.updated_at)}
 
 
+def version_document(db: Session, user: StudioUser, design_id: str, number: str) -> Dict[str, Any]:
+    """The frozen document of one saved version, as EDS reads it (the bare design file)."""
+    row = _get(db, user, design_id)
+    n = int(number) if number.isdigit() else 0
+    version = next((v for v in db.query(P3StudioDesignVersion).filter(
+        P3StudioDesignVersion.design_id == row.id, P3StudioDesignVersion.tenant_id == row.tenant_id,
+        P3StudioDesignVersion.version == n,
+    ).limit(1)), None) if n > 0 else None
+    if version is None:
+        raise P3Error(404, "not_found", "Version not found.")
+    return version.draft_json
+
+
 def save_version(db: Session, user: StudioUser, design_id: str, body: Any) -> Dict[str, Any]:
     b = body if isinstance(body, dict) else {}
     row = _get(db, user, design_id, lock=True)
