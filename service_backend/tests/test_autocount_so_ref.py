@@ -137,8 +137,10 @@ _SO_FINGERPRINT_QUERY_FINGERPRINT = (
 _PO_PRESET_FINGERPRINT = (
     "8a5139e042749a5d8b2065ebc853149c3d34e05f9ffca33dde329e1557346a0c"
 )
+# Re-baselined by SS-SPO-CONTAINER-SHIPINFO: the SPO header's Ref column now
+# falls back to the container number in PO.ShipInfo (deliberate edit).
 _SPO_PRESET_FINGERPRINT = (
-    "d6474d64f424e5dcd47e0c095caf3a01eef14155d7956c7d837162c479d51678"
+    "2470ad1b8eca1a1bfbe8899b854ed6a56e4809accc606a1046c28234afbf2049"
 )
 
 
