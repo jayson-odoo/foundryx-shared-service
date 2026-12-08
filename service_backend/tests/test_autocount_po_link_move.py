@@ -219,7 +219,9 @@ def test_ac_5_route_whole_row_answers_replaced_lines(client, gw):
     w = W(gw.h)
     r = client.post(MOVE, json=body(w, qty=10), headers=gw.hdr())
     assert r.status_code == 200, r.text
-    assert r.json()["replacedLines"][0][0] == w.p1
+    (pair,) = r.json()["replacedLines"]
+    assert pair["oldDtlKey"] == w.p1 and pair["newDtlKey"] and pair["newDtlKey"] != w.p1
+    assert r.json()["detail"]["DtlKey"] == pair["newDtlKey"]
 
 
 def test_ac_5_route_needs_the_idempotency_key(client, gw):
