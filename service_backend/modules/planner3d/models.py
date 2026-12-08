@@ -375,3 +375,64 @@ class P3DesignCapture(Planner3dBase):
     storage_key = Column(String(500), nullable=False)
     mask_colours_json = Column(_JSON, nullable=True)
     created_at = Column(UTCDateTime(), default=_now, nullable=False)
+
+
+class P3StudioTicket(Planner3dBase):
+    """A one-time designer studio launch ticket (ECOHUB-DESIGNER-FORK, plan planner3d-studio s1 D2).
+
+    The CRM asks for one with its gateway key for one of its users; the EDS copy trades it
+    once for a studio token. Only the ticket's sha256 is kept. ``used_at`` set = spent."""
+
+    __tablename__ = "p3_studio_ticket"
+    __table_args__ = (
+        UniqueConstraint("ticket_hash", name="uq_p3_studio_ticket_hash"),
+        Index("ix_p3_studio_ticket_tenant", "tenant_id", "created_at"),
+    )
+
+    id = Column(String, primary_key=True, default=_uuid)
+    tenant_id = Column(String, nullable=False)
+    company_id = Column(String, ForeignKey("p3_company.id"), nullable=False)
+    ticket_hash = Column(String(64), nullable=False)
+    user_ref = Column(String(100), nullable=False)
+    user_name = Column(String(200), nullable=False)
+    role = Column(String(20), nullable=False)
+    expires_at = Column(UTCDateTime(), nullable=False)
+    used_at = Column(UTCDateTime(), nullable=True)
+    created_at = Column(UTCDateTime(), default=_now, nullable=False)
+
+
+class P3StudioDesign(Planner3dBase):
+    """A design made in the designer studio (EDS copy). ``draft_json`` is the EDS design
+    document as sent; SS reads only its MEP points' product codes (pricing). Scope is the
+    tenant and the company code: every salesperson of the company sees it (plan D7)."""
+
+    __tablename__ = "p3_studio_design"
+    __table_args__ = (Index("ix_p3_studio_design_scope", "tenant_id", "company_id", "updated_at"),)
+
+    id = Column(String(64), primary_key=True)
+    tenant_id = Column(String, nullable=False)
+    company_id = Column(String, ForeignKey("p3_company.id"), nullable=False)
+    name = Column(String(120), nullable=False)
+    lead_ref = Column(String(100), nullable=True)
+    draft_json = Column(_JSON, nullable=False)
+    draft_version = Column(Integer, nullable=False, default=1)
+    version_count = Column(Integer, nullable=False, default=0)
+    created_by_ref = Column(String(100), nullable=False)
+    created_at = Column(UTCDateTime(), default=_now, nullable=False)
+    updated_at = Column(UTCDateTime(), default=_now, nullable=False)
+
+
+class P3StudioDesignVersion(Planner3dBase):
+    """A frozen copy of a studio design's draft (``POST .../versions``)."""
+
+    __tablename__ = "p3_studio_design_version"
+    __table_args__ = (UniqueConstraint("design_id", "version", name="uq_p3_studio_design_version"),)
+
+    id = Column(String, primary_key=True, default=_uuid)
+    tenant_id = Column(String, nullable=False)
+    design_id = Column(String(64), ForeignKey("p3_studio_design.id"), nullable=False)
+    version = Column(Integer, nullable=False)
+    label = Column(String(120), nullable=False)
+    draft_json = Column(_JSON, nullable=False)
+    created_by_name = Column(String(200), nullable=False)
+    created_at = Column(UTCDateTime(), default=_now, nullable=False)

@@ -1,6 +1,6 @@
 # 3D module contract (PLANNER-3D-S0)
 
-Status: contract v1.2, written 20/11/2026, updated 5/12/2026, against `main` at `9fe0099c`. No module
+Status: contract v1.3, written 20/11/2026, updated 5/12/2026, against `main` at `9fe0099c`. No module
 code exists yet. v0.2 applied the review of v0.1; v0.3 takes in the C1 lane's draft shape (section 7.2);
 v0.4 takes in the owner's ruling on the CRM key (one key for the whole Sorento CRM product) and C1's
 `company` parameter, so the planner path now names a CRM company (section 7.1); v0.5 closes open point
@@ -313,6 +313,26 @@ timeout must reuse its key so it is never charged twice.
 | Result files | 30 days after the job finished; the newest model per `company` and `productCode` (an absent `company` counts as its own value) and the newest render per saved design revision are kept until replaced |
 
 ---
+
+### 3.9 `POST /studio/tickets` (designer studio launch, v1.3)
+
+The CRM's "Open designer" button asks for a one-time ticket for the signed-in CRM user, then sends the browser to
+the designer studio (`<studio host>/studio/sorento/launch?ticket=<ticket>`). Lane ECOHUB-DESIGNER-FORK, plan
+`documentation/plans/planner3d-studio/s1-studio-adapter.md`.
+
+Request (key = the tenant's gateway key, 2.1):
+
+```json
+{"company": "SRT", "user": {"id": "<CRM user id>", "name": "Aina", "role": "DESIGNER"}}
+```
+
+- `company`: a company code of the key's tenant (8), active, else 404 `not_found`.
+- `user.role`: `DESIGNER` or `ORG_ADMIN`; `id` and `name` required (whitespace trimmed); else 422 `invalid_request`.
+
+Answer 201: `{"ticket": "<43 url-safe characters>", "expiresAt": "<UTC, 60 s ahead>"}`. The ticket works once, within
+60 s, at `POST /planner3d/studio/v1/sorento/launch`; SS stores only its sha256. The studio routes
+(`/planner3d/studio/v1/...`) answer the designer studio's own backend contract (the EDS fork's
+`sorento/ADAPTER-CONTRACT.md`), not the envelope of 2.2.
 
 ## 4. Tenant settings, caps and concurrency
 
@@ -1092,6 +1112,7 @@ For lanes that started from an earlier version (C1, C3, C6 were sent v0.1):
 
 | Lane | Change |
 |---|---|
+| CRM "Open designer" | v1.3, 3.9: new gateway route `POST /studio/tickets` (one-time designer studio launch ticket). Nothing else changes. |
 | C3 | v0.2, 5.4: create the lead on the first `design.saved` seen for a `designId`, whatever its `revision`; apply an event only when its `revision` is higher than the stored one; full rule list for late and early events. |
 | C3 | v0.2, 5.3: SS sends one `v1` only. The verifier is unchanged. |
 | C3, C5 | v0.2, 5.6 and 3.4: `products[]` carries `productCode` and `unchanged` only, no name. |

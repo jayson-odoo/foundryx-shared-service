@@ -1,0 +1,247 @@
+"""Designer studio adapter ``/planner3d/studio`` (ECOHUB-DESIGNER-FORK; plan planner3d-studio s1).
+
+The EDS fork's ``STUDIO_BACKEND_URL`` points here, so its proxy calls ``/v1/auth/me``, ``/v1/studio/*`` and
+``/v1/leads``. Own auth (studio token, ``studio_adapter/auth.py``); errors are FastAPI ``{"detail": ...}``,
+which the EDS proxy reads (plan D10). HTTP only: the work is in ``studio_adapter/``.
+"""
+from __future__ import annotations
+
+import json
+from typing import Any, Callable, Optional
+
+from fastapi import APIRouter, Depends, Request
+from fastapi.concurrency import run_in_threadpool
+from fastapi.responses import JSONResponse, Response
+from sqlalchemy.orm import Session
+
+from app.database import get_db
+
+from ..services.errors import P3Error
+from ..studio_adapter import auth, designs, pricing, products, symbols
+
+router = APIRouter()
+
+EMPTY_PAGE = {"items": [], "total_count": 0}
+FACTORY_LIMITS = {"maxDoorHeight": 2400, "maxDoorWidth": 600, "maxPanelLength": 2440, "maxPanelWidth": 1220, "minPanelWidth": 50}
+
+
+def _error(exc: P3Error) -> JSONResponse:
+    detail = exc.details if exc.details else exc.message
+    return JSONResponse({"detail": detail}, status_code=exc.status_code)
+
+
+async def _body(request: Request) -> Any:
+    raw = await request.body()
+    if not raw:
+        return None
+    try:
+        return json.loads(raw)
+    except ValueError:
+        return None
+
+
+async def _run(fn: Callable[[], Any], status: int = 200) -> Response:
+    try:
+        out = await run_in_threadpool(fn)
+    except P3Error as exc:
+        return _error(exc)
+    if isinstance(out, Response):
+        return out
+    return JSONResponse(out, status_code=status)
+
+
+def _signed_in(db: Session, request: Request, work: Callable[[auth.StudioUser], Any]) -> Callable[[], Any]:
+    def call() -> Any:
+        user = auth.resolve(db, request.headers.get("authorization"))
+        return work(user)
+
+    return call
+
+
+# ── sign-in ─────────────────────────────────────────────────────────────────
+
+@router.post("/v1/sorento/launch")
+async def launch(request: Request, db: Session = Depends(get_db)):
+    body = await _body(request)
+    ticket = body.get("ticket") if isinstance(body, dict) else None
+
+    def work():
+        out = auth.redeem(db, ticket)
+        if out is None:
+            raise P3Error(401, "unauthorized", "This sign-in link has expired or was already used.")
+        token, expires = out
+        return {"access_token": token, "expires_at": expires.isoformat().replace("+00:00", "Z")}
+
+    return await _run(work)
+
+
+@router.get("/v1/auth/me")
+async def me(request: Request, db: Session = Depends(get_db)):
+    def work(u: auth.StudioUser):
+        return {"user": {
+            "id": u.user_ref, "name": u.name, "email": None, "role": u.role, "organization_id": u.company_code,
+            "organization_count": 1, "studio_access": True, "can_view_cost_price": False, "mask_cost_price": True,
+        }}
+
+    return await _run(_signed_in(db, request, work))
+
+
+@router.get("/v1/leads")
+async def leads(request: Request, db: Session = Depends(get_db)):
+    return await _run(_signed_in(db, request, lambda u: []))
+
+
+# ── catalogue ───────────────────────────────────────────────────────────────
+
+@router.get("/v1/studio/products")
+async def list_products(request: Request, db: Session = Depends(get_db)):
+    return await _run(_signed_in(db, request, lambda u: [products.eds_product(r) for r in products.crm_rows(db, u)]))
+
+
+@router.get("/v1/studio/products/{code}/model")
+async def product_model(code: str, request: Request, db: Session = Depends(get_db)):
+    def work(u: auth.StudioUser):
+        data = products.model_bytes(db, u, code)
+        return Response(data, media_type=products.GLB_TYPE, headers={"cache-control": "private, max-age=600", "x-content-type-options": "nosniff"})
+
+    return await _run(_signed_in(db, request, work))
+
+
+@router.get("/v1/studio/catalog")
+async def catalog(request: Request, db: Session = Depends(get_db)):
+    return await _run(_signed_in(db, request, lambda u: products.catalog(db, u)))
+
+
+_EMPTY = {
+    "option-lists": {"factoryRules": [], "hingeCount": [], "lists": []},
+    "factory-settings": {"boardSizes": [], "edgeBands": [], "processes": [], "limits": FACTORY_LIMITS},
+    "material-packages": [],
+    "templates": EMPTY_PAGE,
+    "render-providers": [],
+}
+
+
+def _empty_route(name: str):
+    async def handler(request: Request, db: Session = Depends(get_db)):
+        return await _run(_signed_in(db, request, lambda u: _EMPTY[name]))
+
+    return handler
+
+
+for _name in _EMPTY:
+    router.add_api_route(f"/v1/studio/{_name}", _empty_route(_name), methods=["GET"])
+
+
+# ── MEP ─────────────────────────────────────────────────────────────────────
+
+@router.get("/v1/studio/mep/symbols")
+async def mep_symbols(request: Request, db: Session = Depends(get_db)):
+    q = request.query_params
+    return await _run(_signed_in(db, request, lambda u: symbols.page(q.get("page"), q.get("page_size"), q.get("discipline"))))
+
+
+@router.get("/v1/studio/mep/symbols/{symbol_id}/products")
+async def mep_symbol_products(symbol_id: str, request: Request, db: Session = Depends(get_db)):
+    def work(u: auth.StudioUser):
+        if not symbols.known(symbol_id):
+            raise P3Error(404, "not_found", "Symbol not found.")
+        return {"products": [products.mep_product(r, i) for i, r in enumerate(products.crm_rows(db, u))]}
+
+    return await _run(_signed_in(db, request, work))
+
+
+@router.get("/v1/studio/mep/products/search")
+async def mep_product_search(request: Request, db: Session = Depends(get_db)):
+    q = request.query_params
+    limit = symbols._int(q.get("limit"), 20, 1, 50)
+
+    def work(u: auth.StudioUser):
+        rows = products.search(products.crm_rows(db, u), q.get("q"), limit)
+        return [{**{k: v for k, v in products.mep_product(r, i).items() if k not in ("uom_name", "sort_order")}, "discipline": "P"} for i, r in enumerate(rows)]
+
+    return await _run(_signed_in(db, request, work))
+
+
+@router.get("/v1/studio/mep/title-blocks")
+async def mep_title_blocks(request: Request, db: Session = Depends(get_db)):
+    return await _run(_signed_in(db, request, lambda u: EMPTY_PAGE))
+
+
+# ── designs ─────────────────────────────────────────────────────────────────
+
+@router.get("/v1/studio/designs")
+async def list_designs(request: Request, db: Session = Depends(get_db)):
+    q = request.query_params
+    return await _run(_signed_in(db, request, lambda u: designs.list_(db, u, q=q.get("q"), lead_id=q.get("leadId"), unlinked=q.get("unlinked") == "1")))
+
+
+@router.post("/v1/studio/designs")
+async def create_design(request: Request, db: Session = Depends(get_db)):
+    body = await _body(request)
+    return await _run(_signed_in(db, request, lambda u: designs.create(db, u, body)), status=201)
+
+
+@router.get("/v1/studio/designs/{design_id}")
+async def get_design(design_id: str, request: Request, db: Session = Depends(get_db)):
+    return await _run(_signed_in(db, request, lambda u: designs.full(db, u, designs.get_row(db, u, design_id))))
+
+
+@router.patch("/v1/studio/designs/{design_id}")
+async def rename_design(design_id: str, request: Request, db: Session = Depends(get_db)):
+    body = await _body(request)
+    return await _run(_signed_in(db, request, lambda u: designs.rename(db, u, design_id, body)))
+
+
+@router.put("/v1/studio/designs/{design_id}/draft")
+async def save_draft(design_id: str, request: Request, db: Session = Depends(get_db)):
+    body = await _body(request)
+    if_match: Optional[str] = request.headers.get("if-match")
+    return await _run(_signed_in(db, request, lambda u: designs.save_draft(db, u, design_id, body, if_match)))
+
+
+@router.post("/v1/studio/designs/{design_id}/versions")
+async def save_version(design_id: str, request: Request, db: Session = Depends(get_db)):
+    body = await _body(request)
+    return await _run(_signed_in(db, request, lambda u: designs.save_version(db, u, design_id, body)), status=201)
+
+
+@router.post("/v1/studio/designs/{design_id}/price-preview")
+async def price_preview(design_id: str, request: Request, db: Session = Depends(get_db)):
+    body = await _body(request)
+
+    def work(u: auth.StudioUser):
+        designs.get_row(db, u, design_id)
+        return pricing.preview(products.crm_rows(db, u), body)
+
+    return await _run(_signed_in(db, request, work))
+
+
+@router.get("/v1/studio/designs/{design_id}/quotation")
+async def quotation(design_id: str, request: Request, db: Session = Depends(get_db)):
+    def work(u: auth.StudioUser):
+        row = designs.get_row(db, u, design_id)
+        return {"designId": row.id, "exists": False, "editable": False, "engineVersion": "", "quotationId": "",
+                "quotationNumber": "", "status": "", "syncCount": 0, "syncedAt": "", "total": "0.00", "version": 0}
+
+    return await _run(_signed_in(db, request, work))
+
+
+@router.post("/v1/studio/designs/{design_id}/sync-quotation")
+async def sync_quotation(design_id: str, request: Request, db: Session = Depends(get_db)):
+    def work(u: auth.StudioUser):
+        designs.get_row(db, u, design_id)
+        raise P3Error(409, "not_available", "Sending a quotation to the CRM is not available yet.")
+
+    return await _run(_signed_in(db, request, work))
+
+
+# ── everything else under a routed EDS prefix ───────────────────────────────
+
+@router.api_route("/v1/studio/{rest:path}", methods=["GET", "POST", "PUT", "PATCH", "DELETE"])
+async def not_offered(rest: str, request: Request, db: Session = Depends(get_db)):
+    def work(u: auth.StudioUser):
+        if request.method == "GET":
+            return []
+        raise P3Error(404, "not_found", "Not available in this studio.")
+
+    return await _run(_signed_in(db, request, work))

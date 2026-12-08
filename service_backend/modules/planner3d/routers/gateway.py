@@ -22,6 +22,7 @@ from .. import schemas
 from ..gateway_auth import AuditedRoute, Planner3dGatewayKey, get_planner3d_gateway_key
 from ..services import gateway_service
 from ..services.errors import P3Error
+from ..studio_adapter import auth as studio_auth
 
 router = APIRouter(route_class=AuditedRoute)
 
@@ -100,3 +101,23 @@ def get_job(
         return gateway_service.get_job(db, key.tenant_id, job_id)
     except P3Error as exc:
         raise _api(exc)
+
+
+@router.post("/studio/tickets", status_code=201)
+async def create_studio_ticket(
+    request: Request,
+    key: Planner3dGatewayKey = Depends(get_planner3d_gateway_key),
+    db: Session = Depends(get_db),
+):
+    """A one-time designer studio launch ticket for one CRM user (contract 3.8; plan planner3d-studio s1 D2).
+    The ticket is in the answer only; SS keeps its sha256."""
+    try:
+        body = await request.json()
+    except Exception:  # noqa: BLE001 - not JSON
+        body = None
+    b = body if isinstance(body, dict) else {}
+    try:
+        ticket, expires = await run_in_threadpool(studio_auth.issue_ticket, db, key.tenant_id, b.get("company"), b.get("user"))
+    except P3Error as exc:
+        raise _api(exc)
+    return {"ticket": ticket, "expiresAt": expires.isoformat().replace("+00:00", "Z")}
