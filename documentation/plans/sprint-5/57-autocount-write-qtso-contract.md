@@ -7,8 +7,10 @@ and the size cap are unchanged and not repeated here. Names below are quoted fro
 
 ## Changes
 
+- 2026-12-08 (lane PO-LINK-REMARK-SS, amendment): `po-links/move` sets the copy's delivery date to the SO
+  line's, like the direct link (none when the SO line has none), not the source row's.
 - 2026-12-08 (lane PO-LINK-REMARK-SS): new operation `POST /api/v1/autocount/po-links/move` (section 3.4):
-  the remark-only Link PO. It copies the whole PO row (every field, delivery date the row's own) to a
+  the remark-only Link PO. It copies the whole PO row (every field; delivery date = the SO line's, like the direct link) to a
   location with the sales order note appended to Further Description and links nothing to the SO row. New
   refusal `QTY_ABOVE_OPEN` (section 5). Additive: no existing route or answer changes. UDF columns are not
   copied (follow-up item). Plan `ss-po-link-remark-move.md`.
@@ -245,7 +247,7 @@ All keys are integers (1..9223372036854775807).
   (take = row qty, nothing received) is ONE replace PUT (the row `"D"` plus its copy) and `replacedLines` lists
   the pair; otherwise the row is cut to qty minus take and the copy of the take is added (`replacedLines` empty).
   The copy carries every field of the source row (description, unit, price, tax code, project, discount on
-  a split only when a percentage, delivery date = the source row's), no From link, the new `location`, and
+  a split only when a percentage, delivery date = the SO line's, like the direct link, none when the SO line has none), no From link, the new `location`, and
   Further Description = the source's + the sales order note. If AutoCount reads back a different location,
   price or date, one move PUT sets them (warnings `LOCATION_NOT_MOVED` / `ROW_VALUES_NOT_KEPT`, never a
   failure). The answer adds `detail` = the new PO row as read back (`DtlKey`, `Location`, `Qty`). Refusals
