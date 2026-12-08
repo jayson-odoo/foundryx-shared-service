@@ -1351,9 +1351,12 @@ class OperationService:
     def _move_copy(snap: Doc, line: Doc, qty: Optional[Decimal]) -> None:
         """PO-LINK-REMARK-SS: the copy a ``po_move_row`` adds: the whole source row (the caller's ``line`` copy of
         it), unlinked, at the requested location, its Further Description = the source's + the S/O note
-        (``append_note``, plan 73 D4), its delivery date the source's own; a discount only when it is a percentage
+        (``append_note``, plan 73 D4), its delivery date the SO line's (none when it has none), like the direct link
+        (``with_so_delivery_date``); a discount only when it is a percentage
         and the row is split (the direct link's ``link_discount`` rule)."""
-        note = (snap.get("soLink") or {}).get("note")
+        so_link = snap.get("soLink") or {}
+        payloads.with_so_delivery_date(line, so_link.get("soDeliveryDate"))
+        note = so_link.get("note")
         if note:
             line[payloads.FURTHER_DESC] = payloads.append_note(snap["row"].get(payloads.FURTHER_DESC), str(note))
         if snap.get("moveTo"):
@@ -1518,6 +1521,16 @@ class OperationService:
         (``so_link``) is restored by the batch's rule and a restore that did not land is not landed (plan 65
         R2: the op is resumable, never done with warnings); any other new row keeps ``_move``'s warnings."""
         location = snap.get("moveTo") or snap["location"]
+        if so_link is None and snap.get("moveTake"):
+            # a po_move_row's COPY goes back with the SO line's delivery date (none when it has none); a recovered
+            # or resumed ORIGINAL row (``_move``) keeps its own
+            source = {k: v for k, v in snap["row"].items() if k != "DeliveryDate"}
+            so_day = (snap.get("soLink") or {}).get("soDeliveryDate")
+            if so_day:
+                source["DeliveryDate"] = f"{so_day}T00:00:00"
+            moved = self._move_rows(row, company, snap, [(new_key, location, None, source)], document,
+                                    deadline=deadline)
+            return moved, True
         if so_link is None:
             return self._move(row, company, snap, new_key, document, location, deadline=deadline), True
         document, failed = self._restore_rows(row, company, snap, [(new_key, location, so_link)], document,
