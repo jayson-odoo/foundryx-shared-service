@@ -839,7 +839,11 @@ def backfill_shipping_order_container_number(
                 .values(source_config=fresh, result_columns=columns_list)
             )
             touched += 1
-        elif stored_query != new_text:
+        elif stored_query not in (
+            new_text,
+            # SS-SPO-CONTAINER-SHIPINFO: a later stock SPO text - current.
+            _SHIPINFO_SPO_HEADER_QUERY.replace("{database}", database_name),
+        ):
             # Not the OLD preset (customised, or a sibling company's own
             # substitution pasted in) AND not already the NEW preset
             # (already migrated - silent, not a repeat warning every
@@ -2095,7 +2099,13 @@ def backfill_document_line_linkage(bind: Any, *, schema: Optional[str] = AUTOCOU
                     line_replaced = True
                 elif key == "fingerprintQuery":
                     fingerprint_replaced = True
-            elif stored != new_text:
+            elif stored != new_text and not (
+                # SS-SPO-CONTAINER-SHIPINFO: the SPO header's later stock
+                # text (Ref falls back to ShipInfo) is current, not customised.
+                key == "query"
+                and entity_type == ENTITY_SHIPPING_ORDER
+                and stored == _SHIPINFO_SPO_HEADER_QUERY.replace("{database}", database_name)
+            ):
                 # Neither the OLD preset (customised, or a SIBLING
                 # company's own substitution pasted in) nor already the
                 # NEW preset (already migrated - silent, never a repeat
@@ -4842,3 +4852,78 @@ def _rewrite_stock_gl_line_query(
         )
         touched += 1
     return touched
+
+
+# ── SS-SPO-CONTAINER-SHIPINFO - SPO `Ref` falls back to `PO.ShipInfo` ────────
+#
+# The SPO header `query` as the preset wrote it BEFORE this lane - FROZEN, the
+# generic PO header text both presets shared (never read off the live preset).
+# The target swaps ONLY the `Ref` column for the ShipInfo fallback expression
+# (`presets._SPO_CONTAINER_REF`); it is frozen too and pinned equal to today's
+# SPO preset by `test_frozen_shipinfo_texts_are_todays_preset`. The column
+# keeps its name, so no mapping row and no `result_columns` change: only an
+# SPO whose container actually changes gets a new row hash and re-stages on
+# the next run.
+_PRE_SHIPINFO_SPO_HEADER_QUERY = (
+    "SELECT h.DocKey AS DocKey, h.DocNo AS DocNo, s.AutoKey AS CreditorAutoKey, "
+    "h.PurchaseAgent AS SalesAgent, h.DocDate AS DocDate, "
+    "CAST(l.FirstDeliveryDate AS date) AS ExpectedDate, h.Cancelled AS Cancelled, "
+    "h.CreditorCode AS CreditorCode, h.CreditorName AS CreditorName, "
+    "h.CurrencyCode AS CurrencyCode, h.LastModified AS LastModified, h.Ref AS Ref, "
+    "l.LineCount AS LineCount, l.QtySum AS QtySum, l.TransferedSum AS TransferedSum, "
+    "l.SubTotalSum AS SubTotalSum, l.MaxDtlKey AS MaxDtlKey, "
+    "l.LinkedSOCount AS LinkedSOCount, l.FromSOKeySum AS FromSOKeySum, "
+    "l.LinkedPOCount AS LinkedPOCount, l.FromPOKeySum AS FromPOKeySum "
+    "FROM {database}.dbo.PO AS h "
+    "LEFT JOIN {database}.dbo.Creditor AS s ON s.AccNo = h.CreditorCode "
+    "OUTER APPLY ("
+    "SELECT MIN(d.DeliveryDate) AS FirstDeliveryDate, COUNT(*) AS LineCount, "
+    "SUM(d.Qty) AS QtySum, SUM(d.TransferedQty) AS TransferedSum, "
+    "SUM(d.SubTotal) AS SubTotalSum, MAX(d.DtlKey) AS MaxDtlKey, "
+    "SUM(CASE WHEN d.FromSODtlKey IS NOT NULL THEN 1 ELSE 0 END) AS LinkedSOCount, "
+    "SUM(d.FromSODtlKey) AS FromSOKeySum, "
+    "SUM(CASE WHEN d.FromDocType = 'PO' AND d.FromDocDtlKey IS NOT NULL THEN 1 ELSE 0 END) AS LinkedPOCount, "
+    "SUM(CASE WHEN d.FromDocType = 'PO' THEN d.FromDocDtlKey END) AS FromPOKeySum "
+    "FROM {database}.dbo.PODTL AS d "
+    "WHERE d.DocKey = h.DocKey AND d.ItemCode IS NOT NULL AND d.Qty IS NOT NULL"
+    ") AS l"
+)
+_SHIPINFO_SPO_HEADER_QUERY = _PRE_SHIPINFO_SPO_HEADER_QUERY.replace(
+    "h.Ref AS Ref, ",
+    "CASE WHEN LTRIM(RTRIM(ISNULL(h.Ref, ''))) <> '' THEN h.Ref "
+    "WHEN PATINDEX('%[^A-Z0-9][A-Z][A-Z][A-Z][UJZ][0-9][0-9][0-9][0-9][0-9][0-9][0-9][^A-Z0-9]%', "
+    "' ' + h.ShipInfo + ' ') > 0 "
+    "THEN UPPER(SUBSTRING(' ' + h.ShipInfo + ' ', "
+    "PATINDEX('%[^A-Z0-9][A-Z][A-Z][A-Z][UJZ][0-9][0-9][0-9][0-9][0-9][0-9][0-9][^A-Z0-9]%', "
+    "' ' + h.ShipInfo + ' ') + 1, 11)) "
+    "ELSE h.Ref END AS Ref, ",
+    1,
+)
+
+
+def backfill_shipping_order_container_shipinfo(
+    bind: Any, *, schema: Optional[str] = AUTOCOUNT_SCHEMA, tenant_id: Optional[str] = None,
+) -> int:
+    """SS-SPO-CONTAINER-SHIPINFO - move every existing ``shipping_order`` task
+    onto the header query whose ``Ref`` column falls back to the container
+    number found in AutoCount ``PO.ShipInfo``. Returns the number of changes.
+
+    A stored header ``query`` is rewritten ONLY when byte-identical to the
+    company's substitution of the frozen pre-lane SPO text; ``result_columns``
+    and mapping rows are untouched (the column keeps its name). A customised
+    query is left alone with one WARNING naming the task; ``purchase_order``
+    tasks are never touched. ``tenant_id`` (``update_tenant``) scopes the
+    pass; ``None`` (module Alembic 0061) covers every tenant. Does not commit.
+    """
+    return _backfill_billing_line_columns(
+        bind, schema=schema, tenant_id=tenant_id,
+        before={ENTITY_SHIPPING_ORDER: _PRE_SHIPINFO_SPO_HEADER_QUERY},
+        after={ENTITY_SHIPPING_ORDER: _SHIPINFO_SPO_HEADER_QUERY},
+        fields=(), scope=SCOPE_HEADER,
+        customised_warning=(
+            "Task %s (%s) has a header query the SPO container backfill does not "
+            "recognise as the AutoCount preset - left untouched. To fill the "
+            "container from ShipInfo when Ref is blank, use the AutoCount SPO "
+            "preset's Ref column (it reads h.ShipInfo) in this query."
+        ),
+    )

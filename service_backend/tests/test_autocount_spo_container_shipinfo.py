@@ -410,3 +410,10 @@ def test_revision_0061_chains_onto_0060_and_calls_the_helper():
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
     assert module.down_revision == PREVIOUS_REVISION
+
+
+def test_frozen_shipinfo_texts_are_todays_preset():
+    from modules.autocount import backfill
+
+    assert backfill._PRE_SHIPINFO_SPO_HEADER_QUERY == _PO_HEADER_QUERY
+    assert backfill._SHIPINFO_SPO_HEADER_QUERY == SPO_PRESET.header_query
