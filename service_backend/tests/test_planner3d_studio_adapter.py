@@ -486,6 +486,9 @@ def test_ac16_quotation_is_slice_3(client, tok):
     ("/v1/studio/render-providers", []),
     ("/v1/studio/mep/title-blocks", {"items": [], "total_count": 0}),
     ("/v1/leads?q=ab", []),
+    # EDS FloorPlanPage (lib/floor-plan-library.ts:166): a bare [] crashed the studio home.
+    ("/v1/studio/floor-plans?tier=personal", {"items": [], "total_items": 0, "limit": 0, "offset": 0}),
+    ("/v1/studio/floor-plans/pending-promotions", {"items": [], "total_items": 0, "limit": 0, "offset": 0}),
 ])
 def test_ac17_not_offered_routes_are_empty(client, tok, path, expect):
     res = client.get(f"{BASE}{path}", headers=_h(tok))
