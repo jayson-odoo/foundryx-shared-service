@@ -116,8 +116,11 @@ def world(p3):
     return p3
 
 
-def _ticket(client, key, *, company=CODE, user=None):
-    return client.post(GW, json={"company": company, "user": USER if user is None else user}, headers={"Authorization": f"Bearer {key}"})
+def _ticket(client, key, *, company=CODE, user=None, lead=None):
+    body = {"company": company, "user": USER if user is None else user}
+    if lead is not None:
+        body["lead"] = lead
+    return client.post(GW, json=body, headers={"Authorization": f"Bearer {key}"})
 
 
 def _token(client, sf, user=None) -> str:
@@ -508,7 +511,7 @@ def test_ac18_single_reads_that_do_not_exist_are_404(client, tok, path):
     ("/v1/studio/templates", {"items": [], "total_count": 0}),
     ("/v1/studio/render-providers", []),
     ("/v1/studio/mep/title-blocks", {"items": [], "total_count": 0}),
-    ("/v1/leads?q=ab", []),
+    ("/v1/leads?q=ab", {"leads": []}),
     # EDS FloorPlanPage (lib/floor-plan-library.ts:166): a bare [] crashed the studio home.
     ("/v1/studio/floor-plans?tier=personal", {"items": [], "total_items": 0, "limit": 0, "offset": 0}),
     ("/v1/studio/floor-plans/pending-promotions", {"items": [], "total_items": 0, "limit": 0, "offset": 0}),
@@ -587,3 +590,53 @@ def test_s3_design_lines_are_capped_and_safe_on_junk():
     assert len(lines.design_lines(many)) == lines.MAX_LINES == 200
     long_code = {"levels": [{"mepPoints": [{"productId": "X" * 101}]}]}
     assert lines.design_lines(long_code) == []
+
+
+
+# ── slice 3: designer from a CRM lead (s3-lead-designer-acceptance-criteria.md) ──
+
+LEAD = {"id": "lead-42", "code": "RL-0042", "customer": "Tan Ah Kow"}
+
+
+def _lead_launch(client, sf, *, company=CODE, lead=LEAD):
+    res = _ticket(client, _gateway_key(sf), company=company, lead=lead)
+    assert res.status_code == 201, res.text
+    out = client.post(f"{BASE}/v1/sorento/launch", json={"ticket": res.json()["ticket"]})
+    assert out.status_code == 200, out.text
+    return out.json()
+
+
+@pytest.mark.parametrize("lead", ["x", {"id": ""}, {"id": "a" * 65}, {"id": "l", "code": 5}, {"id": "l", "customer": "c" * 201}])
+def test_s3_ac1_bad_lead_is_422(client, world, lead):
+    assert _ticket(client, _gateway_key(world), lead=lead).status_code == 422
+
+
+def test_s3_ac2_lead_launch_opens_that_leads_design(client, world):
+    first = _lead_launch(client, world)
+    assert first["designId"]
+    d = client.get(f"{BASE}/v1/studio/designs/{first['designId']}", headers=_h(first["access_token"])).json()
+    assert (d["leadId"], d["leadName"], d["name"]) == ("lead-42", "Tan Ah Kow", "RL-0042 Tan Ah Kow")
+    assert _lead_launch(client, world)["designId"] == first["designId"]
+    plain = client.post(f"{BASE}/v1/sorento/launch", json={"ticket": _ticket(client, _gateway_key(world)).json()["ticket"]}).json()
+    assert "designId" not in plain
+
+
+def test_s3_ac2_another_company_never_gets_that_design(client, world):
+    _company(world, code="OTH")
+    mine = _lead_launch(client, world)["designId"]
+    other = _lead_launch(client, world, company="OTH")
+    assert other["designId"] != mine
+    assert client.get(f"{BASE}/v1/studio/designs/{mine}", headers=_h(other["access_token"])).status_code == 404
+
+
+def test_s3_ac3_ac4_the_studio_reads_ticket_leads(client, world):
+    _company(world, code="OTH")
+    tok = _lead_launch(client, world)["access_token"]
+    one = client.get(f"{BASE}/v1/leads/lead-42", headers=_h(tok))
+    assert one.status_code == 200, one.text
+    assert one.json() == {"id": "lead-42", "lead_ref": "RL-0042", "client": {"full_name": "Tan Ah Kow"}, "status": "open"}
+    assert client.get(f"{BASE}/v1/leads/nope", headers=_h(tok)).status_code == 404
+    assert [l["id"] for l in client.get(f"{BASE}/v1/leads?q=tan", headers=_h(tok)).json()["leads"]] == ["lead-42"]
+    assert client.get(f"{BASE}/v1/leads?q=zzz", headers=_h(tok)).json() == {"leads": []}
+    other = _lead_launch(client, world, company="OTH", lead={"id": "lead-9", "code": "RL-9", "customer": "Other"})["access_token"]
+    assert client.get(f"{BASE}/v1/leads/lead-42", headers=_h(other)).status_code == 404
