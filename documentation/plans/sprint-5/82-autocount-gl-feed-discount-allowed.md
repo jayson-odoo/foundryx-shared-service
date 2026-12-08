@@ -29,7 +29,7 @@ reached the CRM. Sorento Nov 2026: CRM headline 11,532,120.28 vs AutoCount Net S
    reads untyped lines as JE.
 4. **Wire unchanged.** Same contract 2.19 shape. The CRM tells the discount line by its account (520 = Discount
    allowed) and counts it under its own 500+510+520 rule (#3333), shown as its own "Discount allowed" line.
-5. **Existing tasks (backfill).** Module 0.33.0 + Alembic 0061: the three stored queries are rewritten onto the
+5. **Existing tasks (backfill).** Module 0.34.0 + Alembic 0062: the three stored queries are rewritten onto the
    new preset only when each equals its stock 0060-era text or the live preset; the `note_account_prefixes`
    header row and the `source_type` line row are added to every task, and a stock `account_prefixes` row
    (`500,510`) becomes `500,510,520` (an operator-edited row without 520 is left alone with one WARNING). A customised task keeps its queries (one WARNING).
@@ -62,7 +62,7 @@ reached the CRM. Sorento Nov 2026: CRM headline 11,532,120.28 vs AutoCount Net S
 - R1 (fixed, crew ruling s1): a line with no `source_type` on a record that has the `note_account_prefixes` row is a
   named error, so a disabled `source_type` row or a hand-edited query that drops the column refuses the month
   instead of double counting. Cost: a customised JE-only task fails its months until its line query selects
-  `g.SourceType AS SourceType` (the 0061 WARNING says so).
+  `g.SourceType AS SourceType` (the 0062 WARNING says so).
 - R2: a note line's description falls back to the JE header only (a blank GLDTL description sends null). `ARCN` /
   `ARDN` `Description` is not read because the read-only login's column grants on those tables are unverified.
 - R3: every A/R note GL row (debtor control, tax) counts toward the 50000 raw-line ceiling before the filter.

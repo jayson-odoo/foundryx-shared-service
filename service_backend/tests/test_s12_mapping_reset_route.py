@@ -305,9 +305,9 @@ def test_ac_12_32_no_new_autocount_migration_added():
         match = re.match(r"^(\d+)_", path.name)
         if match:
             highest = max(highest, int(match.group(1)))
-    assert highest <= 61, (
-        f"a new autocount migration (>0061) exists ({highest}) - AC-12-32 "
+    assert highest <= 62, (
+        f"a new autocount migration (>0062) exists ({highest}) - AC-12-32 "
         "says THIS plan ships no schema change (a later plan may legitimately "
         "move this ceiling again, as AC-CONSIGN-PULL just did from 29 to 30, and "
-        "SS-INTEGRATION-ALERT (plan 33) did from 30 to 31, SS-FURTHER-DESC-SEND from 49 to 50, SS-STOCK-PAGE-PAUSE-CONFIG from 50 to 51, item reorder from 52 to 53, SS-DEBTOR-AREA-REGION from 53 to 54, SS-ACCOUNT-NO from 54 to 55, DELIVERY-BRANCH-S5-SS from 55 to 56, SS-SO-MODIFIED-BY from 56 to 57, SS-GL-JOURNALS-FEED B from 57 to 58, GL null-key fix from 58 to 59, GL CASE-key fix from 59 to 60, SS-GL-FEED-520 from 60 to 61)"
+        "SS-INTEGRATION-ALERT (plan 33) did from 30 to 31, SS-FURTHER-DESC-SEND from 49 to 50, SS-STOCK-PAGE-PAUSE-CONFIG from 50 to 51, item reorder from 52 to 53, SS-DEBTOR-AREA-REGION from 53 to 54, SS-ACCOUNT-NO from 54 to 55, DELIVERY-BRANCH-S5-SS from 55 to 56, SS-SO-MODIFIED-BY from 56 to 57, SS-GL-JOURNALS-FEED B from 57 to 58, GL null-key fix from 58 to 59, GL CASE-key fix from 59 to 60, SS-SPO-CONTAINER-SHIPINFO from 60 to 61, SS-GL-FEED-520 from 61 to 62)"
     )

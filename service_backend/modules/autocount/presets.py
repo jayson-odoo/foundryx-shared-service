@@ -496,9 +496,35 @@ PO_PRESET = DocumentPreset(
 # PO's own).
 _SPO_FILTER_FORMULA = 'startswith(upper(trim(DocNo)), "SPO-")'
 
+# SS-SPO-CONTAINER-SHIPINFO - some SPOs carry no `PO.Ref` but hold the
+# container number in the header `PO.ShipInfo` (e.g. "CSNU7568570" or
+# "18.06.26 CSNU7568570"). The SPO header's `Ref` column is therefore: `h.Ref`
+# when not blank (byte-identical to before, so no other SPO's row hash moves),
+# else the first ISO 6346-shaped token in `h.ShipInfo` (3 letters + U/J/Z + 7
+# digits, not inside a longer code; padded with spaces so a token at either
+# end still has a boundary), uppercased, else `h.Ref`. Free text such as
+# "BY COURIER" never becomes a container. Same column name, so the existing
+# `Ref -> container_number` row, `result_columns` and the compared set stay
+# as they are: only an SPO whose container actually changes re-stages.
+# Built-ins only (PATINDEX/SUBSTRING/CASE) - nothing missing below
+# compatibility level 110 (the 0059 TRY_CONVERT lesson).
+_ISO6346_LIKE = (
+    "%[^A-Z0-9][A-Z][A-Z][A-Z][UJZ]"
+    "[0-9][0-9][0-9][0-9][0-9][0-9][0-9][^A-Z0-9]%"
+)
+_PADDED_SHIP_INFO = "' ' + h.ShipInfo + ' '"
+_SPO_CONTAINER_REF = (
+    "CASE WHEN LTRIM(RTRIM(ISNULL(h.Ref, ''))) <> '' THEN h.Ref "
+    f"WHEN PATINDEX('{_ISO6346_LIKE}', {_PADDED_SHIP_INFO}) > 0 "
+    f"THEN UPPER(SUBSTRING({_PADDED_SHIP_INFO}, "
+    f"PATINDEX('{_ISO6346_LIKE}', {_PADDED_SHIP_INFO}) + 1, 11)) "
+    "ELSE h.Ref END AS Ref, "
+)
+_SPO_HEADER_QUERY = _PO_HEADER_QUERY.replace("h.Ref AS Ref, ", _SPO_CONTAINER_REF, 1)
+
 SPO_PRESET = DocumentPreset(
     label="AutoCount SPO",
-    header_query=_PO_HEADER_QUERY,
+    header_query=_SPO_HEADER_QUERY,
     line_query=_PO_LINE_QUERY,
     key_columns=("DocKey",),
     watermark_column="LastModified",

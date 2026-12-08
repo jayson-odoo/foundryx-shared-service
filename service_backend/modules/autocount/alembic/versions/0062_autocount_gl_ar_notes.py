@@ -11,8 +11,8 @@ queries with one WARNING.
 
 Pure DATA, no column added; does not commit (Alembic's transaction owns that).
 
-Revision ID: 0061_autocount_gl_ar_notes   (26 chars <= 32)
-Revises: 0060_autocount_gl_case_key
+Revision ID: 0062_autocount_gl_ar_notes   (26 chars <= 32)
+Revises: 0061_autocount_spo_shipinfo
 Create Date: 2026-12-08
 """
 from typing import Sequence, Union
@@ -21,8 +21,8 @@ from alembic import op
 
 from modules.autocount.backfill import backfill_gl_journal_ar_notes
 
-revision: str = "0061_autocount_gl_ar_notes"
-down_revision: Union[str, Sequence[str], None] = "0060_autocount_gl_case_key"
+revision: str = "0062_autocount_gl_ar_notes"
+down_revision: Union[str, Sequence[str], None] = "0061_autocount_spo_shipinfo"
 branch_labels: Union[str, Sequence[str], None] = None
 depends_on: Union[str, Sequence[str], None] = None
 

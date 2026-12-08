@@ -137,7 +137,7 @@ GL_JOURNAL_MAX_LINES = 5000
 # raw ceiling bounds what a month may read before filtering.
 # Crew ruling s1 (8 Dec, owner "just tally with AutoCount"): AutoCount Net Sales
 # is the GL sum of 500 + 510 + 520 incl. journals, so a hand journal on 520
-# Discount Allowed counts too (SS-GL-FEED-520, module 0.33.0).
+# Discount Allowed counts too (SS-GL-FEED-520, module 0.34.0).
 GL_JOURNAL_DEFAULT_ACCOUNT_PREFIXES = "500,510,520"
 # SS-GL-FEED-520 (plan 82): A/R credit / debit note GL rows (`GLDTL.SourceType`)
 # ride the same record; they keep only the `note_account_prefixes` accounts

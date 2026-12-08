@@ -252,6 +252,7 @@ def update_tenant(db: Session, tenant_id: str, from_version: str) -> None:
         backfill_sales_order_transferable,
         backfill_so_remark_fields,
         backfill_shipping_order_container_number,
+        backfill_shipping_order_container_shipinfo,
         backfill_sink_impl_defaults,
         default_schema,
     )
@@ -446,12 +447,19 @@ def update_tenant(db: Session, tenant_id: str, from_version: str) -> None:
     # hand-edited query is left alone with one WARNING. Module Alembic 0060.
     if parse_version(from_version) < (0, 32, 0):
         backfill_gl_journal_case_key_line_query(db, schema=schema, tenant_id=tenant_id)
-    # 0.32.0 -> 0.33.0 (SS-GL-FEED-520): the GL feed also reads the A/R credit /
+    # 0.32.0 -> 0.33.0 (SS-SPO-CONTAINER-SHIPINFO): a stock SPO header query
+    # moves onto the text whose `Ref` falls back to the container number in
+    # `PO.ShipInfo`; a hand-edited query is left alone with one WARNING. Runs
+    # after the line-linkage pass above (which may first bring an older SPO
+    # text up to the pre-lane one). Module Alembic 0061.
+    if parse_version(from_version) < (0, 33, 0):
+        backfill_shipping_order_container_shipinfo(db, schema=schema, tenant_id=tenant_id)
+    # 0.33.0 -> 0.34.0 (SS-GL-FEED-520): the GL feed also reads the A/R credit /
     # debit note GL rows (520 Discount Allowed); stock queries move onto the
     # JE + RC + RD preset and every task gets the `note_account_prefixes` (520)
     # and `source_type` rows. A hand-edited task keeps its queries with one
-    # WARNING. Module Alembic 0061.
-    if parse_version(from_version) < (0, 33, 0):
+    # WARNING. Module Alembic 0062.
+    if parse_version(from_version) < (0, 34, 0):
         backfill_gl_journal_ar_notes(db, schema=schema, tenant_id=tenant_id)
 
     service = CompanyService(db)
