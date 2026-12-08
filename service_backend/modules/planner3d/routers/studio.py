@@ -17,7 +17,7 @@ from sqlalchemy.orm import Session
 from app.database import get_db
 
 from ..services.errors import P3Error
-from ..studio_adapter import auth, designs, pricing, products, symbols
+from ..studio_adapter import auth, designs, leads, pricing, products, symbols
 
 router = APIRouter()
 
@@ -72,8 +72,11 @@ async def launch(request: Request, db: Session = Depends(get_db)):
         out = auth.redeem(db, ticket)
         if out is None:
             raise P3Error(401, "unauthorized", "This sign-in link has expired or was already used.")
-        token, expires = out
-        return {"access_token": token, "expires_at": expires.isoformat().replace("+00:00", "Z")}
+        answer = {"access_token": out.token, "expires_at": out.expires.isoformat().replace("+00:00", "Z")}
+        design_id = leads.open_design(db, out)
+        if design_id:
+            answer["designId"] = design_id
+        return answer
 
     return await _run(work)
 
@@ -90,8 +93,14 @@ async def me(request: Request, db: Session = Depends(get_db)):
 
 
 @router.get("/v1/leads")
-async def leads(request: Request, db: Session = Depends(get_db)):
-    return await _run(_signed_in(db, request, lambda u: []))
+async def list_leads(request: Request, db: Session = Depends(get_db)):
+    q = request.query_params.get("q")
+    return await _run(_signed_in(db, request, lambda u: leads.search(db, u, q)))
+
+
+@router.get("/v1/leads/{lead_id}")
+async def get_lead(lead_id: str, request: Request, db: Session = Depends(get_db)):
+    return await _run(_signed_in(db, request, lambda u: leads.get(db, u, lead_id)))
 
 
 # ── catalogue ───────────────────────────────────────────────────────────────

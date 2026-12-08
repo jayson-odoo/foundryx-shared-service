@@ -117,7 +117,7 @@ async def create_studio_ticket(
         body = None
     b = body if isinstance(body, dict) else {}
     try:
-        ticket, expires = await run_in_threadpool(studio_auth.issue_ticket, db, key.tenant_id, b.get("company"), b.get("user"))
+        ticket, expires = await run_in_threadpool(studio_auth.issue_ticket, db, key.tenant_id, b.get("company"), b.get("user"), b.get("lead"))
     except P3Error as exc:
         raise _api(exc)
     return {"ticket": ticket, "expiresAt": expires.isoformat().replace("+00:00", "Z")}

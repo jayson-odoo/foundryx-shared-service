@@ -398,6 +398,8 @@ class P3StudioTicket(Planner3dBase):
     role = Column(String(20), nullable=False)
     expires_at = Column(UTCDateTime(), nullable=False)
     used_at = Column(UTCDateTime(), nullable=True)
+    # The CRM lead the designer was opened from ({id, code, customer}; slice 3 D1), or None.
+    lead_json = Column(_JSON, nullable=True)
     created_at = Column(UTCDateTime(), default=_now, nullable=False)
 
 
@@ -436,3 +438,24 @@ class P3StudioDesignVersion(Planner3dBase):
     draft_json = Column(_JSON, nullable=False)
     created_by_name = Column(String(200), nullable=False)
     created_at = Column(UTCDateTime(), default=_now, nullable=False)
+
+
+class P3StudioLead(Planner3dBase):
+    """A CRM lead the studio has been opened from (ECOHUB-DESIGNER-FORK, plan planner3d-studio s3 D3).
+
+    Only what the CRM put on a ticket: the studio's lead picker and lead label read these; no CRM
+    read API. One row per (company, CRM lead id), refreshed on every ticket."""
+
+    __tablename__ = "p3_studio_lead"
+    __table_args__ = (
+        UniqueConstraint("company_id", "lead_id", name="uq_p3_studio_lead_company_lead"),
+        Index("ix_p3_studio_lead_company_seen", "company_id", "seen_at"),
+    )
+
+    id = Column(String, primary_key=True, default=_uuid)
+    tenant_id = Column(String, nullable=False)
+    company_id = Column(String, ForeignKey("p3_company.id"), nullable=False)
+    lead_id = Column(String(64), nullable=False)
+    code = Column(String(64), nullable=True)
+    customer = Column(String(200), nullable=True)
+    seen_at = Column(UTCDateTime(), default=_now, nullable=False)

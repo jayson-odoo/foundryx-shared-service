@@ -90,13 +90,16 @@ def version_out(v: P3StudioDesignVersion) -> Dict[str, Any]:
             "createdAt": _iso(v.created_at), "createdBy": v.created_by_name}
 
 
-def summary(row: P3StudioDesign) -> Dict[str, Any]:
-    return {"id": row.id, "name": row.name, "leadId": row.lead_ref, "leadName": None, "thumbnailUrl": None,
+def summary(row: P3StudioDesign, lead_name: Optional[str] = None) -> Dict[str, Any]:
+    return {"id": row.id, "name": row.name, "leadId": row.lead_ref, "leadName": lead_name if row.lead_ref else None, "thumbnailUrl": None,
             "updatedAt": _iso(row.updated_at), "versionCount": row.version_count, "frozen": False}
 
 
 def full(db: Session, user: StudioUser, row: P3StudioDesign) -> Dict[str, Any]:
-    return {"id": row.id, "name": row.name, "orgId": user.company_code, "leadId": row.lead_ref, "leadName": None,
+    from .leads import names
+
+    lead_name = names(db, row.company_id, [row.lead_ref]).get(row.lead_ref) if row.lead_ref else None
+    return {"id": row.id, "name": row.name, "orgId": user.company_code, "leadId": row.lead_ref, "leadName": lead_name,
             "draft": row.draft_json, "draftVersion": row.draft_version, "updatedAt": _iso(row.updated_at),
             "versions": _versions(db, row)}
 
@@ -125,7 +128,10 @@ def list_(db: Session, user: StudioUser, *, q: Optional[str], lead_id: Optional[
         query = query.filter(P3StudioDesign.lead_ref.is_(None))
     rows = query.order_by(P3StudioDesign.updated_at.desc()).limit(500).all()
     needle = (q or "").strip().lower()
-    return [summary(r) for r in rows if not needle or needle in r.name.lower()]
+    from .leads import names
+
+    lead_names = names(db, user.company_id, [r.lead_ref for r in rows])
+    return [summary(r, lead_names.get(r.lead_ref)) for r in rows if not needle or needle in r.name.lower()]
 
 
 def rename(db: Session, user: StudioUser, design_id: str, body: Any) -> Dict[str, Any]:
