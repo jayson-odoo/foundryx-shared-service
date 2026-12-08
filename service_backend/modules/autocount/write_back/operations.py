@@ -1714,9 +1714,10 @@ class OperationService:
         fresh = [r for r in rows if r.get("DtlKey") not in known]
         base = snap["row"]
         qty = _dec(base.get("Qty"))
-        want_qty = qty - Decimal(snap["received"]) if partial else qty
-        if snap.get("moveTake"):
+        if snap.get("moveTake"):  # a move's received may be unknown (None): its added quantity is the take
             want_qty = Decimal(snap["moveTake"])
+        else:
+            want_qty = qty - Decimal(snap["received"]) if partial else qty
 
         def matching(link: Doc, wanted: Decimal) -> Optional[Doc]:
             return next((r for r in fresh if r.get("ItemCode") == base.get("ItemCode")
