@@ -351,3 +351,30 @@ def test_r2_route_other_tenants_company_is_unreachable(client, h, db):
     r = client.post(MOVE, json=body(w, companyCode="THEIRS"), headers=gw.hdr("k-other"))
     assert r.status_code in (403, 404), r.text
     assert h.vendor.writes() == []
+
+
+# ---- review round 3: the fault hits the CUT PUT, then Resume ----------------------------------------------------
+
+def _cut_500_then_resume(h, receipt_reader):
+    w = W(h)
+    h.vendor.apply_then_500_next("PUT", "EditPurchaseOrderbydockey")  # the first PUT = the cut
+    res = h.run(OP, w.params(4), key="r3", receipt_reader=receipt_reader)
+    assert res.outcome == "pending_verification", (res.outcome, res.error_code, res.message)
+    assert float(w.row(w.p1)["Qty"]) == 6 and strays(w) == []
+    out = resume(h, res, receipt_reader=receipt_reader)
+    assert out.error_code != "INTERNAL_ERROR", (out.outcome, out.error_code, out.message)
+    if out.outcome == "recovered":
+        assert float(w.row(w.p1)["Qty"]) == 10 and strays(w) == []
+    else:
+        assert out.outcome == "done", (out.outcome, out.error_code, out.message)
+        (stray,) = strays(w)
+        assert float(w.row(w.p1)["Qty"]) == 6 and float(stray["Qty"]) == 4
+        assert stray["FurtherDescription"].count(w.note()) == 1
+
+
+def test_r3_cut_500_then_resume_with_unknown_receipt(h):
+    _cut_500_then_resume(h, lambda k, d, r: None)
+
+
+def test_r3_cut_500_then_resume_with_known_receipt_control(h):
+    _cut_500_then_resume(h, lambda k, d, r: Decimal(0))
