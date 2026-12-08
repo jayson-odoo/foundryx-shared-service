@@ -52,3 +52,14 @@ reached the CRM. Sorento Nov 2026: CRM headline 11,532,120.28 vs AutoCount Net S
   well under the 50000 raw ceiling (Sorento Nov ~500 A/R CNs).
 - Every month re-sends once after the deploy (idempotent at the CRM). Sep-Nov resend for both books: run the
   task's reconcile (or move `from_date`) after deploy.
+
+## Review notes (accepted)
+
+- R1: a line with no `source_type` reads as JE. If an operator disables the `source_type` line row, or hand-edits a
+  query to read RC / RD rows without selecting `SourceType`, the notes' 500 / 510 rows would be kept (double count).
+  Not guarded in code: failing every line without `source_type` would break customised JE-only tasks that never read
+  notes. The 0061 WARNING tells a customised task to select `g.SourceType AS SourceType`. A mapping-save guard is a
+  possible follow-up.
+- R2: a note line's description falls back to the JE header only (a blank GLDTL description sends null). `ARCN` /
+  `ARDN` `Description` is not read because the read-only login's column grants on those tables are unverified.
+- R3: every A/R note GL row (debtor control, tax) counts toward the 50000 raw-line ceiling before the filter.
