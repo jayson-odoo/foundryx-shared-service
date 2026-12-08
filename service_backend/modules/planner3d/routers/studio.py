@@ -22,6 +22,8 @@ from ..studio_adapter import auth, designs, pricing, products, symbols
 router = APIRouter()
 
 EMPTY_PAGE = {"items": [], "total_count": 0}
+# EDS FloorPlanPage (lib/floor-plan-library.ts): the studio home reads .items, so never a bare [].
+EMPTY_FLOOR_PLANS = {"items": [], "total_items": 0, "limit": 0, "offset": 0}
 FACTORY_LIMITS = {"maxDoorHeight": 2400, "maxDoorWidth": 600, "maxPanelLength": 2440, "maxPanelWidth": 1220, "minPanelWidth": 50}
 
 
@@ -118,6 +120,8 @@ _EMPTY = {
     "material-packages": [],
     "templates": EMPTY_PAGE,
     "render-providers": [],
+    "floor-plans": EMPTY_FLOOR_PLANS,
+    "floor-plans/pending-promotions": EMPTY_FLOOR_PLANS,
 }
 
 
