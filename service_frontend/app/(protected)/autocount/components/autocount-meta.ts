@@ -641,3 +641,16 @@ export function runDeliveryLabel(
   if (failed >= total) return { label: 'Not delivered', tone: 'destructive' };
   return { label: `Delivered with errors (${failed} of ${total} sends failed)`, tone: 'warning' };
 }
+
+/** The task-level last-run label (Activate banner AND the task header pill):
+ * a coded error (anchor / enqueue failure) keeps its own wording, since the
+ * send counts may then belong to an older run; otherwise the shared
+ * `runDeliveryLabel` of the last finished run. */
+export function taskLastRunDelivery(task: {
+  lastRunErrorCode?: string | null;
+  lastRunRequests?: number | null;
+  lastRunRequestsFailed?: number | null;
+}): RunDeliveryLabel | null {
+  if (task.lastRunErrorCode) return null;
+  return runDeliveryLabel(task.lastRunRequests, task.lastRunRequestsFailed);
+}
