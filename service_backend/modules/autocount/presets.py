@@ -1355,15 +1355,19 @@ _KO_HEADER_QUERY = (
 # error a CASE guard cannot hide). `_KO_KEY` types the NULL first: LEFT and
 # SUBSTRING then return NULL, the WHERE is unknown, zero rows. A real
 # `IV:{DocKey}` / `DN:{DocKey}` key is unchanged. No TRY_ functions (error 195
-# below compatibility level 110): the header only ever emits a numeric DocKey.
+# below compatibility level 110): the CASE hands the CAST only a digit-only
+# tail (else NULL), so a hand-typed sample key such as `IV:abc` on Test line
+# query gives zero rows like the old TRY_CAST, never Msg 245.
 _KO_KEY = "CAST(:doc_key AS nvarchar(40))"
+_KO_KEY_TAIL = f"SUBSTRING({_KO_KEY}, 4, 20)"
+_KO_KEY_NUMBER = f"CAST(CASE WHEN {_KO_KEY_TAIL} NOT LIKE '%[^0-9]%' THEN {_KO_KEY_TAIL} END AS bigint)"
 _KO_LINE_TARGET = (
     "SELECT 'RI' AS KoType, i.DocKey AS ArDocKey FROM {database}.dbo.IV AS b "
     "JOIN {database}.dbo.ARInvoice AS i ON i.DocNo = b.DocNo AND i.DebtorCode = b.DebtorCode "
-    f"WHERE LEFT({_KO_KEY}, 3) = 'IV:' AND b.DocKey = CAST(SUBSTRING({_KO_KEY}, 4, 20) AS bigint) "
+    f"WHERE LEFT({_KO_KEY}, 3) = 'IV:' AND b.DocKey = {_KO_KEY_NUMBER} "
     "UNION ALL SELECT 'RD', n.DocKey FROM {database}.dbo.DN AS b "
     "JOIN {database}.dbo.ARDN AS n ON n.DocNo = b.DocNo AND n.DebtorCode = b.DebtorCode "
-    f"WHERE LEFT({_KO_KEY}, 3) = 'DN:' AND b.DocKey = CAST(SUBSTRING({_KO_KEY}, 4, 20) AS bigint)"
+    f"WHERE LEFT({_KO_KEY}, 3) = 'DN:' AND b.DocKey = {_KO_KEY_NUMBER}"
 )
 
 # One line per paying document (its rows summed). The CRM refuses a

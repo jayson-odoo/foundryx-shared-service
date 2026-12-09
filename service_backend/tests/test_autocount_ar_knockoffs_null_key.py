@@ -33,6 +33,8 @@ from tests.test_autocount_gl_journal_lines_prefixes import _company, _config, db
 KO = ENTITY_AR_KNOCKOFFS
 PRESET = DOCUMENT_PRESETS[KO]
 _KEY = "CAST(:doc_key AS nvarchar(40))"
+_TAIL = f"SUBSTRING({_KEY}, 4, 20)"
+_NUMBER = f"CAST(CASE WHEN {_TAIL} NOT LIKE '%[^0-9]%' THEN {_TAIL} END AS bigint)"
 
 # The #397-era stored line text, FROZEN (origin/main dd61a4ac `_KO_LINE_QUERY`).
 _FROZEN_TRY_CAST_KO_LINE_QUERY = "SELECT o.KoRef AS KoRef, o.Kind AS Kind, o.PayingDocNo AS PayingDocNo, o.PayingDate AS PayingDate, SUM(o.Amount) AS Amount FROM (SELECT ko.KnockOffDocType AS KoType, ko.KnockOffDocKey AS KoDocKey, 'payment' AS Kind, CONCAT('PAY:', p.DocKey) AS KoRef, p.DocNo AS PayingDocNo, p.DocDate AS PayingDate, COALESCE(ko.Amount, 0) + COALESCE(ko.DiscountAmt, 0) AS Amount, COALESCE(p.LastModified, CAST('2000-01-01' AS datetime)) AS PayingModified FROM {database}.dbo.ARPaymentKnockOff AS ko JOIN {database}.dbo.ARPayment AS p ON p.DocKey = ko.DocKey WHERE ko.KnockOffDocType IN ('RI', 'RD') AND COALESCE(p.Cancelled, 'F') <> 'T' AND COALESCE(p.DocStatus, '') <> 'D' UNION ALL SELECT ko.KnockOffDocType, ko.KnockOffDocKey, 'credit_note', CONCAT('CN:', r.DocKey), r.DocNo, r.DocDate, COALESCE(ko.Amount, 0), COALESCE(r.LastModified, CAST('2000-01-01' AS datetime)) FROM {database}.dbo.ARCNKnockOff AS ko JOIN {database}.dbo.ARCN AS r ON r.DocKey = ko.DocKey WHERE ko.KnockOffDocType IN ('RI', 'RD') AND COALESCE(r.Cancelled, 'F') <> 'T' AND COALESCE(r.DocStatus, '') <> 'D') AS o JOIN (SELECT 'RI' AS KoType, i.DocKey AS ArDocKey FROM {database}.dbo.IV AS b JOIN {database}.dbo.ARInvoice AS i ON i.DocNo = b.DocNo AND i.DebtorCode = b.DebtorCode WHERE LEFT(:doc_key, 3) = 'IV:' AND b.DocKey = TRY_CAST(SUBSTRING(:doc_key, 4, 20) AS bigint) UNION ALL SELECT 'RD', n.DocKey FROM {database}.dbo.DN AS b JOIN {database}.dbo.ARDN AS n ON n.DocNo = b.DocNo AND n.DebtorCode = b.DebtorCode WHERE LEFT(:doc_key, 3) = 'DN:' AND b.DocKey = TRY_CAST(SUBSTRING(:doc_key, 4, 20) AS bigint)) AS t ON o.KoType = t.KoType AND o.KoDocKey = t.ArDocKey GROUP BY o.KoRef, o.Kind, o.PayingDocNo, o.PayingDate HAVING SUM(o.Amount) > 0 ORDER BY o.PayingDate, o.KoRef"
@@ -130,14 +132,16 @@ def test_the_line_target_casts_the_key_for_left_and_substring():
     line = PRESET.line_query
     for code in ("IV", "DN"):
         assert f"LEFT({_KEY}, 3) = '{code}:'" in line
-    assert line.count(f"b.DocKey = CAST(SUBSTRING({_KEY}, 4, 20) AS bigint)") == 2
+    assert line.count(f"b.DocKey = {_NUMBER}") == 2
+    # The CAST only ever sees a digit-only tail or NULL (no TRY_CAST needed).
+    assert _NUMBER.index("CASE WHEN") < _NUMBER.index(" AS bigint")
     assert "LEFT(:doc_key" not in line and "SUBSTRING(:doc_key" not in line
 
 
 def test_the_line_query_is_otherwise_the_frozen_text():
     expected = (
         _FROZEN_TRY_CAST_KO_LINE_QUERY
-        .replace("TRY_CAST(SUBSTRING(:doc_key, 4, 20) AS bigint)", f"CAST(SUBSTRING({_KEY}, 4, 20) AS bigint)")
+        .replace("TRY_CAST(SUBSTRING(:doc_key, 4, 20) AS bigint)", _NUMBER)
         .replace("LEFT(:doc_key, 3)", f"LEFT({_KEY}, 3)")
     )
     assert PRESET.line_query == expected
@@ -154,14 +158,16 @@ def test_the_line_query_still_binds_doc_key_and_passes_the_guard():
 def _target_rows(doc_key):
     """Run `_KO_LINE_TARGET` on SQLite with fake IV / DN rows. The T-SQL
     functions map 1:1 (LEFT(x, 3) = substr(x, 1, 3); SUBSTRING = substr;
-    nvarchar = text; bigint = integer); SQLite, like SQL Server with a TYPED
-    NULL, returns NULL from both - so this proves the rows, not the 8116."""
+    nvarchar = text; bigint = integer; T-SQL `NOT LIKE '%[^0-9]%'` = SQLite
+    `NOT GLOB '*[^0-9]*'`); SQLite, like SQL Server with a TYPED NULL, returns
+    NULL from both - so this proves the rows, not the 8116."""
     from modules.autocount.presets import _KO_LINE_TARGET
 
     sql = (
         _KO_LINE_TARGET.replace("{database}.dbo.", "")
         .replace(f"LEFT({_KEY}, 3)", "substr(CAST(:doc_key AS text), 1, 3)")
         .replace(f"SUBSTRING({_KEY}, 4, 20)", "substr(CAST(:doc_key AS text), 4, 20)")
+        .replace("NOT LIKE '%[^0-9]%'", "NOT GLOB '*[^0-9]*'")
         .replace("AS bigint)", "AS integer)")
     )
     con = sqlite3.connect(":memory:")
@@ -180,6 +186,22 @@ def _target_rows(doc_key):
 
 def test_a_null_key_gives_no_rows():
     assert _target_rows(None) == []
+
+
+@pytest.mark.parametrize("typed", ["IV:abc", "DN:12x", "ABC123", "IV:", ""])
+def test_a_hand_typed_non_numeric_key_gives_no_rows(typed):
+    # Test line query accepts an operator-typed sample key; the CASE keeps a
+    # non-digit tail away from the CAST (SQLite would cast 'abc' to 0 anyway,
+    # so also pin that the tail reaching the CAST is NULL).
+    assert _target_rows(typed) == []
+    if typed[:3] not in ("IV:", "DN:"):
+        return  # the LEFT() prefix test already drops it
+    con = sqlite3.connect(":memory:")
+    tail = con.execute(
+        "SELECT CASE WHEN substr(?, 4, 20) NOT GLOB '*[^0-9]*' AND substr(?, 4, 20) <> '' "
+        "THEN substr(?, 4, 20) END", (typed, typed, typed),
+    ).fetchone()[0]
+    assert tail is None or tail == ""
 
 
 def test_a_real_key_finds_its_one_document_exactly_as_before():
