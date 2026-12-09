@@ -229,9 +229,13 @@ def test_the_line_query_finds_its_one_document_by_parsing_doc_key():
     line = PRESET.line_query
     assert f":{LINE_QUERY_DOC_KEY_PARAM}" in line
     # Seekable on the billing table's DocKey, never a whole-table CASE match.
-    assert "TRY_CAST(SUBSTRING(:doc_key, 4, 20) AS bigint)" in line
+    # SS-KNOCKOFFS-NULL-KEY: the key is typed first (a NULL bind is not Msg
+    # 8116) and no TRY_ function; pinned in test_autocount_ar_knockoffs_null_key.
+    key = "CAST(:doc_key AS nvarchar(40))"
+    assert f"b.DocKey = CAST(SUBSTRING({key}, 4, 20) AS bigint)" in line
+    assert "TRY_" not in line.upper()
     for code in ("IV", "DN"):
-        assert f"LEFT(:doc_key, 3) = '{code}:'" in line
+        assert f"LEFT({key}, 3) = '{code}:'" in line
     assert "'CS:'" not in line
 
 
