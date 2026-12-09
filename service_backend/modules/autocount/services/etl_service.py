@@ -67,6 +67,7 @@ from ..canonical.masters import (
     ENTITY_WAREHOUSE,
 )
 from ..models import (
+    AcSyncRun,
     DELIVERY_MODE_PULL,
     DELIVERY_MODE_PUSH,
     DELIVERY_MODES,
@@ -468,6 +469,10 @@ class EtlTaskView:
     last_run_at: Optional[datetime] = None
     last_run_error: Optional[str] = None
     last_run_error_code: Optional[str] = None
+    # SS-KNOCKOFFS-NULL-KEY 2b - the last finished run's consumer sends / failed
+    # sends (``ac_sync_run.requests`` / ``requests_failed``); None = no run.
+    last_run_requests: Optional[int] = None
+    last_run_requests_failed: Optional[int] = None
     # ── schedule (plan 22 S3, AC-22-12/13) ───────────────────────────────────
     next_incremental_at: Optional[datetime] = None
     next_reconcile_at: Optional[datetime] = None
@@ -1459,6 +1464,31 @@ class EtlService:
             )
         return company
 
+    def _last_run_sends(
+        self, tenant_id: Optional[str], company_id: str, entity_type: str,
+    ) -> Dict[str, Optional[int]]:
+        """The last FINISHED run's consumer sends / failed sends (one indexed
+        read on ``ix_ac_sync_run_finished``); a skipped tick (no outcome) or a
+        still-open run is not "the last run"."""
+        empty: Dict[str, Optional[int]] = {"last_run_requests": None, "last_run_requests_failed": None}
+        if tenant_id is None:
+            return empty
+        row = (
+            self.db.query(AcSyncRun.requests, AcSyncRun.requests_failed)
+            .filter(
+                AcSyncRun.tenant_id == tenant_id,
+                AcSyncRun.company_id == company_id,
+                AcSyncRun.entity_type == entity_type,
+                AcSyncRun.finished_at.isnot(None),
+                AcSyncRun.outcome.isnot(None),
+            )
+            .order_by(AcSyncRun.finished_at.desc())
+            .first()
+        )
+        if row is None:
+            return empty
+        return {"last_run_requests": row[0], "last_run_requests_failed": row[1]}
+
     def get_task(self, tenant_id: str, company_id: str, entity_type: str) -> EtlTaskView:
         self._require_task_entity(tenant_id, company_id, entity_type)
         config = self.configs.get(tenant_id, company_id, entity_type)
@@ -1523,6 +1553,10 @@ class EtlService:
             last_run_error=config.last_run_error if config is not None else None,
             last_run_error_code=(
                 config.last_run_error_code if config is not None else None
+            ),
+            **self._last_run_sends(
+                tenant_id or (config.tenant_id if config is not None else None),
+                company_id, entity_type,
             ),
             next_incremental_at=(
                 config.next_incremental_at if config is not None else None
