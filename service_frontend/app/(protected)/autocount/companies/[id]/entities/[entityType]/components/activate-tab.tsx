@@ -220,7 +220,11 @@ export function ActivateTab({
   const previewFailed = previewFailedBlocksActivation(task);
   // SS-KNOCKOFFS-NULL-KEY 2b - a partly / fully failed push names its send
   // counts instead of a bare "Last run failed" (shared `runDeliveryLabel`).
-  const lastRunDelivery = runDeliveryLabel(task.lastRunRequests, task.lastRunRequestsFailed);
+  // A coded error (anchor / enqueue failure) is its own title and tone; the
+  // send counts may belong to an older run then.
+  const lastRunDelivery = task.lastRunErrorCode
+    ? null
+    : runDeliveryLabel(task.lastRunRequests, task.lastRunRequestsFailed);
   // sprint-5/11 S6 follow-ups (owner-reported live) - Activate is withheld
   // for several REASONS (prerequisites, busy, a failed preview); this
   // caption is offered ONLY when a missing preview is the SOLE one, so it

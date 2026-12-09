@@ -31,13 +31,13 @@ import {
  * whose push had failed sends reads "Delivered with errors (N of M sends
  * failed)" / "Not delivered", never plain "Success" (the stored outcome stays
  * SUCCESS). */
-function RunOutcomeBadge({ run }: { run: AutocountSyncRun }) {
+export function RunOutcomeBadge({ run }: { run: AutocountSyncRun }) {
   const delivery =
     run.outcome === 'SUCCESS' ? runDeliveryLabel(run.requests, run.requestsFailed) : null;
   if (delivery) {
     return (
-      <Badge variant={delivery.tone} appearance="light" size="sm">
-        {delivery.label}
+      <Badge variant={delivery.tone} appearance="light" size="sm" className="min-w-0 max-w-full">
+        <ClampedText text={delivery.label} lines={1} />
       </Badge>
     );
   }
