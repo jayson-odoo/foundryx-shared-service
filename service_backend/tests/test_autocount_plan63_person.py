@@ -130,7 +130,7 @@ def test_ac_63_23_there_is_a_single_module_migration_head():
         if d:
             downs.add(d.group(1))
     heads = revisions - downs
-    assert heads == {"0063_autocount_gl_ar_notes"}, heads  # SS-GL-FEED-520 ships 0063 on top of EINVOICE-LINK-SS 0062
+    assert heads == {"0064_autocount_ko_null_key"}, heads  # SS-KNOCKOFFS-NULL-KEY ships 0064 on top of SS-GL-FEED-520 0063
 
 
 # ------------------------------------------------------------------ rig
