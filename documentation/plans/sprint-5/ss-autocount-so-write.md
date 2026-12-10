@@ -119,7 +119,7 @@ order number is 422 `TILL_REF_CONFLICT`.
 
 ## Tests
 
-`service_backend/tests/test_autocount_till_orders.py` (33): create, double create, changed payload,
+`service_backend/tests/test_autocount_till_orders.py` (34): create, double create, changed payload,
 another API key, refusal released, lost answer recovered by `Ref`, look-alike not ours, timeout / fail
 posts once more, kill mid-call, pre-save vs may-have-landed refusals, cancel then no-op,
 cancel after an unknown create never POSTs, generic route ignores a caller's `matchRef`, cancel unknown, cancel of a failed create,

@@ -383,3 +383,22 @@ def test_the_generic_create_route_ignores_a_callers_match_ref_flag(client, h, gw
     assert r.status_code == 200, r.text
     op = db.query(AcWriteOperation).filter(AcWriteOperation.idempotency_key == "gen-1").one()
     assert "ref" not in (op.snapshot_json or {})
+
+
+def test_a_racing_settle_never_downgrades_a_synced_order(h, gw, db, monkeypatch):
+    """Another call synced the order while this one ran and lost (IDEMPOTENCY_CONFLICT)."""
+    svc = _till(h, db)
+
+    def raced(**kw):
+        row = db.query(AcTillOrder).filter(AcTillOrder.order_ref == EW).one()
+        row.status, row.doc_key, row.doc_no = "synced", 777, "SO-RACED"
+        db.commit()
+        return {"outcome": "refused", "errorCode": "IDEMPOTENCY_CONFLICT", "message": "", "warnings": []}
+
+    monkeypatch.setattr(svc.ops, "run_primitive", raced)
+    b = body()
+    answer = svc.create(tenant_id=DEFAULT_TENANT_ID, company_id=h.company.id, order_ref=EW,
+                        params={"header": b["header"], "lines": b["lines"]},
+                        header={"DebtorCode": "CASH-1"}, lines=[{"ItemCode": "ITEM-1"}])
+    assert answer["result"] == "existing" and answer["docNo"] == "SO-RACED", answer
+    assert ledger(db).status == "synced"
