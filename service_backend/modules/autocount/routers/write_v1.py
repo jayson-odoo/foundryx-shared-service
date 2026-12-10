@@ -34,9 +34,10 @@ from ..write_back.call_log import (
     request_id_of,
 )
 from ..write_back import simulate
-from ..write_back.deps import get_operation_service, get_primitive_service
+from ..write_back.deps import get_operation_service, get_primitive_service, get_till_order_service
 from ..write_back.operations import MAX_BATCH_LINKS, OperationResult, OperationService
 from ..write_back.primitives import PrimitiveService
+from ..write_back.till_orders import NOT_CREATED_MESSAGE, TillOrderInvalid, TillOrderService, check_ref
 from .pull_v1 import (
     WriteBody,
     _CallContext,
@@ -750,3 +751,83 @@ def get_write_capabilities(
         return 200, {"book": ops.write_book(company), "capabilities": ops.capabilities(company)}
 
     return _frame(request, db, b"", "write_capabilities", run, with_body=False)
+
+
+# ── till orders (SS-AUTOCOUNT-SO-WRITE) ─────────────────────────────────────
+# One AutoCount Sales Order per consumer order number (EcoHub till order), idempotent on that number
+# whatever API key sends it: a second create answers the SO already made, cancel of a cancelled or
+# never-made order is a no-op with a clear ``result``. Every write runs through the same
+# ``run_primitive`` + ``create_doc`` / ``cancel_doc`` as the routes above (db3 guard, write mode,
+# capability switches, call log); no Idempotency-Key header is needed, the order number is the key.
+
+_TILL_STATUS = {
+    "created": 200, "existing": 200, "recovered": 200, "cancelled": 200, "already_cancelled": 200,
+    "not_found": 200, "in_progress": 202, "unknown": 202, "not_cancellable": 409, "needs_attention": 502,
+}
+
+
+def _till_respond(answer: Dict[str, Any]) -> Tuple[int, Dict[str, Any]]:
+    answer = dict(
+        answer, message=_camel_names(_camel_message(str(answer.get("message") or ""))),
+        warnings=[_camel_names(str(w)) for w in answer.get("warnings") or []],
+    )
+    if answer["result"] == "failed":
+        return _status_of(str(answer.get("outcome")), answer.get("errorCode")), answer
+    return _TILL_STATUS.get(answer["result"], 502), answer
+
+
+def _till_call(fn: Callable[[], Dict[str, Any]]) -> Tuple[int, Dict[str, Any]]:
+    try:
+        return _till_respond(fn())
+    except TillOrderInvalid as exc:
+        raise _bad(exc.code, exc.message) from None
+
+
+@router.post("/till-orders")
+def create_till_order(
+    request: Request, db: Session = Depends(get_db),
+    raw_body: bytes = Depends(_read_request_body_bytes),
+    till: TillOrderService = Depends(get_till_order_service),
+) -> JSONResponse:
+    def run(raw: WriteBody, key: AcPullApiKey, company: AcCompany, idem: Optional[str]):
+        header, lines = _create_header(raw), _lines(raw, "SO")
+        if not lines:
+            raise _bad("INVALID_REQUEST", "lines must not be empty.")
+        return _till_call(lambda: till.create(
+            tenant_id=key.tenant_id, company_id=company.id, order_ref=raw.get("orderRef"),
+            params={"header": raw.get("header"), "lines": raw.get("lines")}, header=header, lines=lines,
+            key_id=key.id))
+
+    return _frame(request, db, raw_body, "write_till_order_create", run, services=(till.prims, till.ops))
+
+
+@router.post("/till-orders/{orderRef}/cancel")
+def cancel_till_order(
+    orderRef: str, request: Request, db: Session = Depends(get_db),
+    raw_body: bytes = Depends(_read_request_body_bytes),
+    till: TillOrderService = Depends(get_till_order_service),
+) -> JSONResponse:
+    def run(raw: WriteBody, key: AcPullApiKey, company: AcCompany, idem: Optional[str]):
+        return _till_call(lambda: till.cancel(
+            tenant_id=key.tenant_id, company_id=company.id, order_ref=orderRef,
+            reason=_optional_text(raw, "reason") or "", key_id=key.id))
+
+    return _frame(request, db, raw_body, "write_till_order_cancel", run, services=(till.prims, till.ops))
+
+
+@router.get("/till-orders/{orderRef}")
+def read_till_order(
+    orderRef: str, request: Request, db: Session = Depends(get_db),
+    till: TillOrderService = Depends(get_till_order_service),
+) -> JSONResponse:
+    """The ledger row only; never calls AutoCount."""
+    def run(raw: WriteBody, key: AcPullApiKey, company: AcCompany, idem: Optional[str]):
+        def look() -> Dict[str, Any]:
+            ref = check_ref(orderRef)
+            row = till.get(key.tenant_id, company.id, ref)
+            if row is None:
+                return TillOrderService.answer(None, "not_found", ref=ref, message=NOT_CREATED_MESSAGE)
+            return TillOrderService.answer(row, row.status, message=row.message or "")
+        return 200, _till_call(look)[1]
+
+    return _frame(request, db, b"", "write_till_order_read", run, with_body=False)
