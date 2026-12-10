@@ -29,6 +29,7 @@ from sqlalchemy import (
     Text,
     UniqueConstraint,
 )
+from sqlalchemy.sql import false as sa_false
 from sqlalchemy.sql import func
 from sqlalchemy.types import JSON as GenericJSON
 
@@ -120,6 +121,15 @@ class AcCompany(AutocountBase):
     # Core ``connections.id`` of the ``consumer`` connection to push to - plain
     # indexed column, not an FK (BL-030). NULL when ``sink_impl='logging'``.
     sink_connection_id = Column(String, nullable=True, index=True)
+
+    # ── Sales Order writes (plan 19) ──────────────────────────────────────────
+    # The admin switch for writing Sales Orders INTO this company's books.
+    # OFF by default (owner standing rule: ERP writes sit behind an admin switch
+    # that is OFF by default). ``server_default`` so existing rows land OFF on
+    # both the create_all-first and the migration-first host (see 0004).
+    so_write_enabled = Column(
+        Boolean, nullable=False, default=False, server_default=sa_false()
+    )
 
     created_at = Column(UTCDateTime(), server_default=func.now(), nullable=False)
     updated_at = Column(UTCDateTime(), server_default=func.now(), onupdate=func.now())
@@ -328,3 +338,65 @@ class AcSyncRun(AutocountBase):
     started_at = Column(UTCDateTime(), server_default=func.now(), nullable=False)
     finished_at = Column(UTCDateTime(), nullable=True)
     duration_ms = Column(Integer, nullable=True)
+
+
+# ── Sales Order write ledger (plan 19, AC-13-32) ──────────────────────────────
+# PENDING   an attempt holds the row (``claimed_at`` = its lease start). A PENDING
+#           row whose lease has expired is an attempt whose process died - its
+#           outcome is UNKNOWN and must be read back before any retry.
+# SYNCED    AutoCount confirmed the SO; ``doc_no``/``doc_key`` are set. Locked.
+# FAILED    AutoCount REFUSED it (business error, verbatim in ``last_error``),
+#           or it was never sent. Released - the next create tries again.
+# UNKNOWN   the call may or may not have landed (timeout / relay fault). The next
+#           create reads AutoCount back by ``Ref`` before writing anything.
+# CANCELLED the SO was cancelled in AutoCount (by us, or found cancelled there).
+SO_PENDING = "PENDING"
+SO_SYNCED = "SYNCED"
+SO_FAILED = "FAILED"
+SO_UNKNOWN = "UNKNOWN"
+SO_CANCELLED = "CANCELLED"
+SO_STATUSES = (SO_PENDING, SO_SYNCED, SO_FAILED, SO_UNKNOWN, SO_CANCELLED)
+
+
+class AcSoWrite(AutocountBase):
+    """ONE row per (tenant, company, consumer order number) - the ESB-owned
+    idempotency ledger for Sales Order writes (AC-13-32).
+
+    AutoCount has no request id / external id, so THIS unique key is the only
+    thing standing between a CRM retry and a second Sales Order in the books.
+    """
+
+    __tablename__ = "ac_so_write"
+    __table_args__ = (
+        UniqueConstraint(
+            "tenant_id", "company_id", "order_ref", name="uq_ac_so_write_order"
+        ),
+        Index("ix_ac_so_write_scope", "tenant_id", "company_id", "status"),
+    )
+
+    id = Column(String, primary_key=True, default=_uuid)
+    tenant_id = Column(String, nullable=False, index=True)
+    company_id = Column(String, nullable=False, index=True)
+
+    # The consumer's order number (EcoHub till order ``EW...``). Also written to
+    # the SO header ``Ref`` so a read-back can find the document.
+    order_ref = Column(String, nullable=False)
+    status = Column(String, nullable=False, default=SO_PENDING)
+
+    doc_key = Column(String, nullable=True)  # AutoCount DocKey (stable)
+    doc_no = Column(String, nullable=True)  # AutoCount DocNo (display)
+
+    # sha256 of the header+lines last sent; a later create with a different hash
+    # is reported (``payloadChanged``), never pushed as an update.
+    payload_hash = Column(String, nullable=True)
+    attempts = Column(Integer, nullable=False, default=0)
+    claimed_at = Column(UTCDateTime(), nullable=True)
+    claim_token = Column(String, nullable=True)
+    first_attempt_at = Column(UTCDateTime(), nullable=True)
+    last_error = Column(Text, nullable=True)
+
+    cancel_reason = Column(Text, nullable=True)
+    cancelled_at = Column(UTCDateTime(), nullable=True)
+
+    created_at = Column(UTCDateTime(), server_default=func.now(), nullable=False)
+    updated_at = Column(UTCDateTime(), server_default=func.now(), onupdate=func.now())
