@@ -9,6 +9,7 @@ from .autocount_repository import (
     SyncRunRepository,
     WatermarkRepository,
 )
+from .so_write_repository import SoWriteRepository
 
 __all__ = [
     "CompanyRepository",
@@ -19,4 +20,5 @@ __all__ = [
     "SyncJobRepository",
     "SyncRunRepository",
     "WatermarkRepository",
+    "SoWriteRepository",
 ]

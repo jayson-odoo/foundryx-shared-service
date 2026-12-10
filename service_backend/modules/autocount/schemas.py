@@ -103,6 +103,8 @@ class CompanyItem(ApiModel):
     sinkConnectionId: Optional[str] = Field(
         default=None, validation_alias="sink_connection_id"
     )
+    # Admin switch for Sales Order writes into this company (plan 19). OFF by default.
+    soWriteEnabled: bool = Field(default=False, validation_alias="so_write_enabled")
     createdAt: Optional[datetime] = Field(default=None, validation_alias="created_at")
 
 
@@ -383,3 +385,50 @@ class PreviewResponse(ApiModel):
 
     jobId: str
     preview: Dict[str, Any]
+
+
+# ── Sales Order writes (plan 19) ─────────────────────────────────────────────
+
+
+class SoWriteSwitchUpdate(ApiModel):
+    enabled: bool
+
+
+class SoCreateRequest(ApiModel):
+    """``header`` / ``lines`` use AutoCount's own SO field names (``DebtorCode``,
+    ``ItemCode``, ``Qty``, ``UnitPrice``, ``TaxCode``, ...). ``Ref``, ``DocNo``
+    and ``SODTL`` are ours and refused in ``header``."""
+
+    orderRef: str
+    header: Dict[str, Any]
+    lines: List[Dict[str, Any]]
+
+
+class SoCancelRequest(ApiModel):
+    reason: str = ""
+
+
+class SoWriteResultOut(ApiModel):
+    outcome: str
+    status: Optional[str] = None
+    orderRef: str
+    docNo: Optional[str] = None
+    docKey: Optional[str] = None
+    message: Optional[str] = None
+    payloadChanged: bool = False
+    retryable: bool = False
+
+
+class SoWriteItem(ApiModel):
+    model_config = ConfigDict(from_attributes=True, populate_by_name=True)
+
+    orderRef: str = Field(validation_alias="order_ref")
+    status: str
+    docNo: Optional[str] = Field(default=None, validation_alias="doc_no")
+    docKey: Optional[str] = Field(default=None, validation_alias="doc_key")
+    attempts: int = 0
+    lastError: Optional[str] = Field(default=None, validation_alias="last_error")
+    cancelReason: Optional[str] = Field(default=None, validation_alias="cancel_reason")
+    cancelledAt: Optional[datetime] = Field(default=None, validation_alias="cancelled_at")
+    createdAt: Optional[datetime] = Field(default=None, validation_alias="created_at")
+    updatedAt: Optional[datetime] = Field(default=None, validation_alias="updated_at")

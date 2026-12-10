@@ -184,6 +184,13 @@ class Settings(BaseSettings):
     # (backlog). Set generously; 0 disables the guard.
     integration_activity_max_writes_per_second: int = 500
 
+    # ── AutoCount Sales Order writes (plan 19) ───────────────────────────────
+    # Comma-separated AutoCount DatabaseNames this DEPLOYMENT may write Sales
+    # Orders into. Empty = none. This is the second lock beside the per-company
+    # ``so_write_enabled`` switch: a company switch flipped by mistake still
+    # cannot reach live books unless the deployment also names them.
+    autocount_so_write_databases: str = ""
+
     # ── Omnichannel module (WhatsApp BSP) ───────────────────────────────────
     # Meta app (Foundryx = Tech Provider). Embedded Signup exchanges the code
     # against this one app. Empty in dev until the Meta app is configured.
