@@ -57,6 +57,7 @@ from .canonical.documents import (
     ACCOUNT_NO_MIN_CONTRACT,
     DELIVERY_BRANCH_MIN_CONTRACT,
     EINVOICE_MIN_CONTRACT,
+    CREATED_BY_MIN_CONTRACT,
     REPLACES_LINE_REF_MIN_CONTRACT,
     CanonicalBillingDocument,
     CanonicalDocument,
@@ -423,6 +424,11 @@ DELIVERY_BRANCH_CONTRACT_VERSION = ContractVersion(*DELIVERY_BRANCH_MIN_CONTRACT
 # billing records; sent only when the CRM ADVERTISES at least this (billing
 # ingest is ``extra="forbid"``).
 EINVOICE_CONTRACT_VERSION = ContractVersion(*EINVOICE_MIN_CONTRACT)
+
+# ASK-CS-AC-SS (CRM lane ASK-CS-AC-CRM) - `created_by` (AutoCount
+# `SO.CreatedUserID`) on SO headers; sent only when the CRM ADVERTISES at
+# least this.
+CREATED_BY_CONTRACT_VERSION = ContractVersion(*CREATED_BY_MIN_CONTRACT)
 
 # Plan 72 (sorento-crm #2676, contract 2.15) - the project registrations doc
 # feed: >= 2.15 AND `project_registrations` advertised.
