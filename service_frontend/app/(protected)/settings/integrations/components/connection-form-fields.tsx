@@ -1,9 +1,9 @@
 'use client';
 
-import { useState } from 'react';
-import type { UseFormReturn } from 'react-hook-form';
+import { useEffect, useState } from 'react';
+import { useWatch, type UseFormReturn } from 'react-hook-form';
 import { ChevronDown, LoaderCircleIcon, Send } from 'lucide-react';
-import { toast } from 'sonner';
+import { toast } from '@/lib/toast';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent } from '@/components/ui/card';
 import {
@@ -27,15 +27,31 @@ import { SecretInput } from '@/components/platform/secret-input';
 import { StatusBadge } from '@/components/platform/status-badge';
 import { integrationService } from '@/services/integration-service';
 import { useDatetime } from '@/hooks/use-datetime';
+import { useFx } from '@/hooks/use-fx';
 import type { Connection, IntegrationProvider, ProviderField } from '@/types/integration';
 import { CONNECTION_STATUS_REGISTRY } from './connection-status';
-import type { ConnectionFormValues } from './connection-schema';
+import { fieldHintText } from './field-hint';
+import { FxSavedSecretField, fxSavedSecretWord } from './fx-saved-secret-field';
+import {
+  FxConnectionChip,
+  FxTestResultLine,
+} from '@/components/fx/pages/w4-templates/fx-connection-bits';
+import { fxRunConnectionTest, targetedKey, useConnectionTestResult } from './connection-test-results';
+import {
+  dependentDefault,
+  isFieldVisible,
+  type ConnectionFormValues,
+  storedOrEffective,
+} from './connection-schema';
 
 const TYPE_LABELS: Record<string, string> = {
   email: 'Email',
   storage: 'Storage',
   llm: 'LLM',
   erp: 'ERP',
+  calendar: 'Calendar',
+  meeting_bot: 'Meeting bot',
+  catalogue: 'Catalogue',
 };
 
 export interface ConfigurationTabProps {
@@ -66,6 +82,14 @@ function fieldName(f: ProviderField): `config.${string}` | `credentials.${string
   return f.secret ? `credentials.${f.key}` : `config.${f.key}`;
 }
 
+function FieldHintLine({ fieldKey, text }: { fieldKey: string; text: string }) {
+  return (
+    <p className="text-xs text-muted-foreground" data-field-hint={fieldKey}>
+      {text}
+    </p>
+  );
+}
+
 /** One provider-declared field - control by type, read mode shows the value. */
 function ProviderFieldRow({
   f,
@@ -80,20 +104,41 @@ function ProviderFieldRow({
   creating: boolean;
   connection: Connection | null;
 }) {
+  const fx = useFx();
+  // SS-STOCK-PAGE-PAUSE-CONFIG - a provider's read-only hint under the field
+  // (e.g. AutoCount's pages/run-time estimate), live while editing.
+  const liveValue = useWatch({ control: form.control, name: fieldName(f) });
+  const liveConfig = useWatch({ control: form.control, name: 'config' });
+  const hint = connection?.fieldHints?.[f.key];
   if (!editing) {
-    const value = f.secret ? undefined : (connection?.config[f.key] ?? '');
+    // Same resolution as the edit prefill (`storedOrEffective`): a legacy
+    // Sorento connection reads "1 (legacy)" here too, never "-".
+    const value = f.secret ? undefined : storedOrEffective(f, connection?.config ?? {});
+    // The stored value, not the decorated display value.
+    const stored = connection?.config ?? {};
+    const hintText = f.secret ? null : fieldHintText(hint, stored[f.key], stored);
     return (
       <FormRow label={f.label}>
         {f.secret ? (
-          <span className="text-muted-foreground">••••••••</span>
+          fx ? (
+            // Write-only (gap audit 11): never a value, never a mask that
+            // looks like one. The API returns no ending to show.
+            <span className="text-(--fx-ink-2)" data-fx-saved-secret={f.key}>
+              {fxSavedSecretWord(f)}
+            </span>
+          ) : (
+            <span className="text-muted-foreground">••••••••</span>
+          )
         ) : f.type === 'select' ? (
           (f.options?.find((o) => o.value === value)?.label ?? (value || '-'))
         ) : (
           value || '-'
         )}
+        {hintText && <FieldHintLine fieldKey={f.key} text={hintText} />}
       </FormRow>
     );
   }
+  const editHintText = f.secret ? null : fieldHintText(hint, liveValue, liveConfig ?? {});
 
   return (
     <FormRow label={f.label} required={f.required && (creating || !f.secret)}>
@@ -103,7 +148,16 @@ function ProviderFieldRow({
         render={({ field }) => (
           <FormItem className="max-w-sm">
             <FormControl>
-              {f.secret ? (
+              {f.secret && fx && !creating ? (
+                <FxSavedSecretField
+                  field={f}
+                  value={field.value ?? ''}
+                  onChange={field.onChange}
+                  onBlur={field.onBlur}
+                  name={field.name}
+                  inputRef={field.ref}
+                />
+              ) : f.secret ? (
                 <SecretInput
                   placeholder={creating ? f.placeholder : '•••••••• (leave blank to keep)'}
                   {...field}
@@ -131,6 +185,7 @@ function ProviderFieldRow({
                 />
               )}
             </FormControl>
+            {editHintText && <FieldHintLine fieldKey={f.key} text={editHintText} />}
             <FormMessage />
           </FormItem>
         )}
@@ -150,8 +205,39 @@ export function ConfigurationTab({
 }: ConfigurationTabProps) {
   const [showAdvanced, setShowAdvanced] = useState(false);
 
-  const basic = provider?.fields.filter((f) => !f.advanced) ?? [];
-  const advanced = provider?.fields.filter((f) => f.advanced) ?? [];
+  // Registry-driven dependent defaults (`ProviderField.defaultsFrom`): when a
+  // driver select changes, reset its dependants that still hold a stock
+  // default (the SQL provider's port follows its dialect, AC-22-04). Generic -
+  // no provider-specific branch here.
+  useEffect(() => {
+    const dependants = (provider?.fields ?? []).filter((f) => f.defaultsFrom && !f.secret);
+    if (dependants.length === 0) return;
+    const subscription = form.watch((values, { name }) => {
+      if (!name?.startsWith('config.')) return;
+      const driverKey = name.slice('config.'.length);
+      for (const f of dependants) {
+        if (f.defaultsFrom?.field !== driverKey) continue;
+        const next = dependentDefault(
+          f,
+          values.config?.[driverKey] ?? '',
+          values.config?.[f.key] ?? '',
+        );
+        if (next !== null) form.setValue(`config.${f.key}`, next, { shouldDirty: true });
+      }
+    });
+    return () => subscription.unsubscribe();
+  }, [form, provider]);
+
+  // Live values while editing, the stored record while read-only (plan
+  // sprint-5/08, D11) - a `showWhen` field is hidden/shown reactively as its
+  // driver select changes, and never rendered at all for a saved connection
+  // whose driver currently hides it.
+  const liveConfig = useWatch({ control: form.control, name: 'config' });
+  const visibilityConfig = editing ? (liveConfig ?? {}) : (connection?.config ?? {});
+  const shown = (f: ProviderField) => isFieldVisible(f, visibilityConfig);
+
+  const basic = (provider?.fields.filter((f) => !f.advanced) ?? []).filter(shown);
+  const advanced = (provider?.fields.filter((f) => f.advanced) ?? []).filter(shown);
   // Read mode: surface advanced fields that actually hold a value.
   const advancedVisible = editing
     ? showAdvanced
@@ -270,7 +356,87 @@ export interface HealthCardProps {
  * real email - needs an input, so it lives here rather than in the action
  * registry). The plain connection check is the registry's Test action.
  */
-export function HealthCard({ connection, provider, canManage, onChanged }: HealthCardProps) {
+export function HealthCard(props: HealthCardProps) {
+  // Foundryx UIUX switch: the status chip and test results beside the
+  // tests while on; today's card while off.
+  return useFx() ? <FxHealthCard {...props} /> : <HealthCardLegacy {...props} />;
+}
+
+/**
+ * Foundryx UIUX switch only: the same card and the same requests; the status
+ * is the playbook chip, and each test's result sits under the test that ran
+ * it (the record's Test connection under the status, the targeted test under
+ * its button) instead of a toast.
+ */
+function FxHealthCard({ connection, provider, canManage, onChanged }: HealthCardProps) {
+  const [target, setTarget] = useState('');
+  const { formatDateTime } = useDatetime();
+  const plain = useConnectionTestResult(connection.id);
+  const targeted = useConnectionTestResult(targetedKey(connection.id));
+  const busy = targeted === 'testing';
+
+  const runTargeted = async () => {
+    if (!target.trim()) return;
+    await fxRunConnectionTest(connection.id, target.trim());
+    try {
+      onChanged(await integrationService.get(connection.id));
+    } catch {
+      // The result line already says what happened.
+    }
+  };
+
+  return (
+    <Card className="mt-5">
+      <CardContent className="py-1">
+        <FormRow label="Status">
+          <div className="flex flex-col gap-1">
+            <FxConnectionChip status={connection.status} className="w-fit" />
+            {/* Its reason already sits in Last error below; never twice. */}
+            {!(plain && plain !== 'testing' && !plain.ok && plain.message === connection.lastError) && (
+              <FxTestResultLine result={plain} />
+            )}
+          </div>
+        </FormRow>
+        <FormRow label="Last tested">
+          {connection.lastTestedAt ? formatDateTime(connection.lastTestedAt) : 'Never'}
+        </FormRow>
+        {connection.lastError && (
+          <FormRow label="Last error">
+            <span className="text-(--fx-warn-ink) [overflow-wrap:anywhere]">{connection.lastError}</span>
+          </FormRow>
+        )}
+        {canManage && provider?.testTarget && (
+          <FormRow label={provider.testTarget.label}>
+            <div className="flex max-w-sm flex-col gap-1.5">
+              <div className="flex items-center gap-2">
+                <Input
+                  value={target}
+                  placeholder={provider.testTarget.placeholder}
+                  aria-label={provider.testTarget.label}
+                  onChange={(e) => setTarget(e.target.value)}
+                  disabled={busy}
+                />
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  onClick={() => void runTargeted()}
+                  disabled={busy || !target.trim()}
+                >
+                  {busy ? <LoaderCircleIcon className="size-3.5 animate-spin" /> : <Send className="size-3.5" />}
+                  {provider.testLabel}
+                </Button>
+              </div>
+              {targeted !== 'testing' && <FxTestResultLine result={targeted} />}
+            </div>
+          </FormRow>
+        )}
+      </CardContent>
+    </Card>
+  );
+}
+
+function HealthCardLegacy({ connection, provider, canManage, onChanged }: HealthCardProps) {
   const [target, setTarget] = useState('');
   const [busy, setBusy] = useState(false);
   // Session-tz formatter (plan sprint-2/05) - never the tz-blind lib/format.

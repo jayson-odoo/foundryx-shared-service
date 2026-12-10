@@ -29,6 +29,18 @@ OptionsProvider = Optional[
 
 # A resolver maps a cell (name/email/reference) → a system id, tenant-scoped.
 # find-only (default; unresolvable = cell error) or find_or_create (D18).
+# Reserved keys the engine adds to the ctx it hands the importer hooks
+# (validate_prepared / create_rows / update_rows / after_commit): the user who
+# triggered THIS phase (upload, Test or Import) - the effective user (whose
+# permissions apply) and the real user (differs while impersonating, like
+# ``get_actor_user_id``). Never client-settable - job context keys are
+# filtered to ``ImporterDef.context_keys``.
+ACTOR_CTX_KEY = "__actor_user_id__"
+REAL_ACTOR_CTX_KEY = "__real_actor_user_id__"
+# Where the phase actor is kept on ``import_jobs.context_json`` between the
+# request and the (possibly queued) worker run. Stripped from API output.
+PHASE_ACTOR_KEY = "__phase_actor__"
+
 RESOLVE_FIND = "find"
 RESOLVE_FIND_OR_CREATE = "find_or_create"
 
@@ -85,6 +97,13 @@ class ImporterDef:
     create_rows: Optional[Callable[[Session, str, List[dict], dict], List[str]]] = None
     update_rows: Optional[Callable[[Session, str, List[dict], dict], List[str]]] = None
     existing_ids: Optional[Callable[[Session, str, List[str]], set]] = None
+    # Context-aware variant (plan 26 S3) - preferred over ``existing_ids`` when
+    # set. An importer whose match key needs more than tenant scoping (e.g. a
+    # workspace-scoped entity, where an id belonging to ANOTHER workspace of
+    # the same tenant must never resolve as "exists") declares this instead so
+    # the existence check narrows by the job's own context (D17's
+    # ``context_keys``), not just the tenant.
+    existing_ids_ctx: Optional[Callable[[Session, str, List[str], dict], set]] = None
     # Imperative cross-column escape hatch (D6) - returns {colKey: msg} or {}.
     validate_row: Optional[Callable[[dict, dict], Dict[str, str]]] = None
     # Aggregate/set-based validation hook (sprint-4/05) - runs ONCE over the whole
@@ -92,6 +111,10 @@ class ImporterDef:
     # constraint (e.g. GA capacity ``sold + held + import_qty <= capacity``) blocks
     # the commit, never oversells. Returns a list of error dicts
     # ``{"row": int|None, "column": str, "message": str}`` (row None = aggregate).
+    # Each row dict also carries ``__id__`` (the matched record id on an update
+    # row, else None) and ``__op__`` ("create"|"update") so a hook can
+    # apply create-only rules (e.g. a uniqueness check that must not flag a
+    # round-tripped export→edit→re-import row against its OWN existing value).
     validate_prepared: Optional[
         Callable[[Session, str, List[dict], dict], List[dict]]
     ] = None
@@ -99,6 +122,24 @@ class ImporterDef:
     context_keys: Tuple[str, ...] = ()
     module: str = "core"
     write_permission: str = ""  # the entity write perm gating import (D12)
+    # Dynamic EXTRA columns beyond the static ``columns`` tuple (plan 26 S3) -
+    # e.g. one column per a workspace's REGISTERED custom fields, which cannot
+    # be known at boot-time registration. Resolved from the job's own tenant +
+    # context (``job.context_json``), so it is only meaningful once a job
+    # exists (``_prepare``/``preview``/``commit_job``) - the pre-upload
+    # ``GET /config``/``GET /template`` screens still see only the static set
+    # unless a future caller threads a ``context`` query param through them.
+    dynamic_columns: Optional[Callable[[Session, str, dict], Sequence[ImportColumn]]] = None
+    # The WORKFLOW-engine entity_type to emit ``entity.created``/``updated``
+    # against when this differs from ``entity_type`` (plan 26 S3) - mirrors
+    # ``StatusEntity.workflow_entity_type``. None = use ``entity_type`` as-is
+    # (every pre-existing importer's behaviour, unchanged).
+    workflow_entity_type: Optional[str] = None
+    # Runs AFTER the import's one commit (never inside it), with the update
+    # rows' field diff ``{record_id: {attr: {"from", "to"}}}`` - for follow-up
+    # work that commits on its own (e.g. notification mail). Failure-isolated:
+    # an error here is logged and never undoes the committed import.
+    after_commit: Optional[Callable[[Session, str, Dict[str, dict], dict], None]] = None
 
     def column(self, key: str) -> Optional[ImportColumn]:
         for c in self.columns:
@@ -109,6 +150,17 @@ class ImporterDef:
     @property
     def required_columns(self) -> List[ImportColumn]:
         return [c for c in self.columns if c.required]
+
+    def effective_columns(
+        self, db: Session, tenant_id: str, context: Optional[dict]
+    ) -> Tuple[ImportColumn, ...]:
+        """``columns`` plus this importer's ``dynamic_columns`` (if any),
+        resolved for THIS tenant + context. Backward compatible - an importer
+        with no ``dynamic_columns`` returns exactly ``self.columns``."""
+        if self.dynamic_columns is None:
+            return self.columns
+        extra = tuple(self.dynamic_columns(db, tenant_id, context or {}) or ())
+        return self.columns + extra
 
 
 _REGISTRY: Dict[str, ImporterDef] = {}

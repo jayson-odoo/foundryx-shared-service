@@ -1,12 +1,14 @@
 'use client';
 
-import { useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 import { useRouter } from 'next/navigation';
 import { zodResolver } from '@hookform/resolvers/zod';
 import { useForm, type UseFormReturn } from 'react-hook-form';
 import { KeyRound, Settings as SettingsIcon, Users as UsersIcon } from 'lucide-react';
-import { toast } from 'sonner';
+import { toast } from '@/lib/toast';
+import { useFx } from '@/hooks/use-fx';
 import type { ResourceFormConfig } from '@/components/platform/resource-form';
+import type { ListQuery } from '@/types/resource';
 import { roleService } from '@/services/role-service';
 import { permissionService } from '@/services/permission-service';
 import type { PermissionCatalog } from '@/types/permission';
@@ -15,6 +17,11 @@ import { PermissionsTab, AssignedUsersTab, SettingsTab } from './role-form-field
 import { useRoleActions } from './use-role-actions';
 import { roleFormHref, roleFormPath, rolesListPath } from './paths';
 import { roleFormSchema, type RoleFormValues } from './role-schema';
+
+/** "1 permission" / "12 permissions", for the fx done toasts. */
+function permissionsCount(keys: string[]): string {
+  return keys.length === 1 ? '1 permission' : `${keys.length} permissions`;
+}
 
 function toFormValues(role: RoleDetail | null): RoleFormValues {
   if (!role) return { name: '', description: '', permissionKeys: [], isSystem: false };
@@ -38,6 +45,9 @@ export function useRoleForm(roleId: string | undefined, initialEditing: boolean)
   const router = useRouter();
   const actions = useRoleActions();
   const creating = !roleId;
+  // Foundryx UIUX switch only: done toasts. Every request is the same in
+  // both looks.
+  const fx = useFx();
 
   const [role, setRole] = useState<RoleDetail | null>(null);
   const [catalog, setCatalog] = useState<PermissionCatalog>([]);
@@ -45,6 +55,7 @@ export function useRoleForm(roleId: string | undefined, initialEditing: boolean)
   const [notFound, setNotFound] = useState(false);
 
   const form = useForm<RoleFormValues>({
+    mode: 'onTouched',
     resolver: zodResolver(roleFormSchema),
     defaultValues: toFormValues(null),
   });
@@ -80,6 +91,23 @@ export function useRoleForm(roleId: string | undefined, initialEditing: boolean)
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [roleId, creating]);
 
+  // Stable across renders (fix round 2, AC-DLA-30/31 D7) - see use-user-form.tsx.
+  const fetchRecordAt = useCallback(
+    (query: ListQuery, index: number) =>
+      roleService.getAt(query, index).then((r) => ({
+        recordId: r.role?.id ?? null,
+        total: r.total,
+      })),
+    [],
+  );
+  const buildRecordHref = useCallback(
+    (recordId: string, ctx: string, index: number) => roleFormHref(recordId, { ctx, index }),
+    [],
+  );
+
+  // Read outside the memo and listed in its deps: read inside, the config
+  // kept the first value and the discard guard never saw typed changes.
+  const formDirty = form.formState.isDirty;
   const config = useMemo<ResourceFormConfig<RoleListItem> | null>(() => {
     if (isLoading || notFound) return null;
 
@@ -94,13 +122,29 @@ export function useRoleForm(roleId: string | undefined, initialEditing: boolean)
         };
         if (creating) {
           const created = await roleService.create(payload);
-          toast.success('Role created.');
+          if (fx) {
+            toast.fxDone({
+              what: `Role ${created.name} created`,
+              howMany: permissionsCount(created.permissionKeys ?? payload.permissionKeys),
+              byWhom: 'you',
+            });
+          } else {
+            toast.success('Role created.');
+          }
           router.push(roleFormPath(created.id));
         } else {
           const updated = await roleService.update(roleId, payload);
           setRole(updated);
           form.reset(toFormValues(updated));
-          toast.success('Role updated.');
+          if (fx) {
+            toast.fxDone({
+              what: `Role ${updated.name} saved`,
+              howMany: permissionsCount(updated.permissionKeys ?? payload.permissionKeys),
+              byWhom: 'you',
+            });
+          } else {
+            toast.success('Role updated.');
+          }
         }
         ok = true;
       })();
@@ -125,7 +169,9 @@ export function useRoleForm(roleId: string | undefined, initialEditing: boolean)
         id: 'assigned',
         label: 'Assigned Users',
         icon: UsersIcon,
-        render: () => <AssignedUsersTab roleId={role?.id ?? null} creating={creating} />,
+        render: () => (
+          <AssignedUsersTab roleId={role?.id ?? null} creating={creating} roleName={role?.name} />
+        ),
       },
       {
         id: 'settings',
@@ -156,21 +202,38 @@ export function useRoleForm(roleId: string | undefined, initialEditing: boolean)
       editable: !creating,
       editPermission: 'roles.update',
       initialEditing: creating ? true : initialEditing,
-      isDirty: form.formState.isDirty,
+      isDirty: formDirty,
       onSave,
       onCancel,
       recordNav: creating
         ? undefined
+        : { fetchAt: fetchRecordAt, buildHref: buildRecordHref },
+      // Foundryx UIUX switch only (ignored while off): Edit / Save role is
+      // the red action, Delete an icon action.
+      fx: creating
+        ? { mainActionId: 'save' }
         : {
-            fetchAt: (query, index) =>
-              roleService.getAt(query, index).then((r) => ({
-                recordId: r.role?.id ?? null,
-                total: r.total,
-              })),
-            buildHref: (recordId, ctx, index) => roleFormHref(recordId, { ctx, index }),
+            mainActionId: 'save',
+            fullLabel: (rows) => (rows[0]?.name ? `Save ${rows[0].name}` : ''),
+            iconFor: { delete: 'delete' },
           },
     };
-  }, [isLoading, notFound, creating, role, catalog, actions, form, initialEditing, roleId, router]);
+  }, [
+    fx,
+    formDirty,
+    isLoading,
+    notFound,
+    creating,
+    role,
+    catalog,
+    actions,
+    form,
+    initialEditing,
+    roleId,
+    router,
+    fetchRecordAt,
+    buildRecordHref,
+  ]);
 
   return { config, form, isLoading, notFound };
 }

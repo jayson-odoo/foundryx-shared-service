@@ -16,6 +16,12 @@
   *:focus-visible {
     @apply outline-ring rounded-xs shadow-none outline-2 outline-offset-3 transition-none!;
   }
+
+  /* Inter is a variable font with an optical-size axis; letting the browser drive
+     it keeps small labels open and large titles tight without a second face. */
+  body {
+    font-optical-sizing: auto;
+  }
 }
 
 /* Metronic Components  */
@@ -32,3 +38,486 @@
 /** Dark/Light Theme Variant **/
 @custom-variant dark (&:is(.dark *));
 @custom-variant light (&:not(.dark *));
+
+/**
+ * Materials - a translucent surface tinted by what is behind it. Regular is the
+ * header, thick the sidebar; both collapse to a flat surface under the
+ * reduced-transparency and high-contrast preferences below. Tokens live in
+ * config.reui.css.
+ */
+@utility material-regular {
+  background-color: var(--material-regular);
+  -webkit-backdrop-filter: saturate(180%) blur(var(--material-blur));
+  backdrop-filter: saturate(180%) blur(var(--material-blur));
+}
+
+@utility material-thick {
+  background-color: var(--material-thick);
+  -webkit-backdrop-filter: saturate(180%) blur(var(--material-blur));
+  backdrop-filter: saturate(180%) blur(var(--material-blur));
+}
+
+/* The hairline that separates a material from the content scrolling under it. */
+@utility material-edge {
+  border-color: var(--material-edge);
+}
+
+/**
+ * Accessibility preferences.
+ *
+ * These three blocks are the whole story for motion, transparency and contrast, so
+ * a component never has to carry its own `motion-reduce:` variant for the cases
+ * below. They live last so they win on equal specificity.
+ *
+ * The reduced-motion block is TWO fixes, not one (T1 fix round 1 finding 4):
+ *
+ * 1. Token-layer collapse - `--duration-fast/base/slow` themselves drop to 1ms under
+ *    the media query, in `config.reui.css`'s `:root`/`.dark`. Every PRESENT and
+ *    FUTURE component that reads `duration-(--duration-fast)` (switch, accordion,
+ *    progress, the sidebar width transition, ...) collapses automatically - no
+ *    selector list to keep in sync as new components adopt the tokens.
+ * 2. The selector-based reset below (tw-animate `--tw-enter-*`/`--tw-exit-*` vars,
+ *    the demo1 shell transitions, vaul, any `transition-[` arbitrary-property list)
+ *    stays for the things the token collapse can't reach: Radix's OWN `animate-in`/
+ *    `animate-out` keyframe utilities read `--tw-enter-translate-x` etc, not a
+ *    duration token. Those utilities compile inside Tailwind's `utilities` LAYER;
+ *    CSS inverts layer precedence for `!important` declarations (an important in an
+ *    EARLIER-declared layer beats one in a later layer), and `utilities` is declared
+ *    AFTER `base` - so an unlayered `!important` rule here (the pre-fix state) LOST
+ *    to any `!`-suffixed Tailwind utility (e.g. `navigation-menu.tsx`'s
+ *    `slide-in-from-right-52!`). Layering this block in `@layer base` - not
+ *    dropping the two navigation-menu `!` utilities, which resolve a real
+ *    simultaneous-data-attribute conflict unrelated to motion - restores the win.
+ *
+ *    This reset's own `animation-duration`/`transition-duration: 150ms` (T1 fix
+ *    round 3 finding 5) is a DELIBERATE, separate constant from the token-layer
+ *    collapse's 1ms above - not an oversight to tighten. A dropdown/popover/overlay
+ *    entry still needs to FADE under reduced motion (only its slide/scale/rotate
+ *    TRAVEL is stripped, per WCAG's own guidance - an instant opacity snap reads as a
+ *    flicker, not a fade); the 1ms token collapse is for every OTHER duration-token
+ *    consumer (switch, accordion, progress, the sidebar width transition, ...),
+ *    which have no such fade requirement.
+ */
+@layer base {
+  /* `dialog-content` and `sheet-content` are excluded: T3 migrates those two
+     straight onto a `motion.div` that `lib/motion.ts` animates via a JS spring -
+     this rule's own `transition-duration: 150ms` would otherwise land on that node
+     and CSS-transition its opacity out from under the spring (the spring commits
+     `opacity: 1` in one frame under `REDUCED_MOTION_TRANSITION`, and the browser
+     would smear that jump over 150ms instead). Popover and DropdownMenu don't need
+     the exclusion: their animated child carries no `-content` slot of its own.
+     `navigation-menu-viewport` is added explicitly (T3 fix round 1 finding 6): its
+     `data-slot` does not end in `-content` and it renders outside any
+     `[data-radix-popper-content-wrapper]` (NavigationMenu has no floating-ui
+     popper), so neither branch of this selector reached its zoom/fade without
+     being named directly. */
+  @media (prefers-reduced-motion: reduce) {
+    [data-slot$='-content']:not([data-slot='dialog-content']):not([data-slot='sheet-content']):not([data-vaul-drawer]),
+    [data-slot='navigation-menu-viewport'],
+    [data-radix-popper-content-wrapper],
+    [data-radix-popper-content-wrapper] > * {
+      --tw-enter-translate-x: 0 !important;
+      --tw-enter-translate-y: 0 !important;
+      --tw-exit-translate-x: 0 !important;
+      --tw-exit-translate-y: 0 !important;
+      --tw-enter-scale: 1 !important;
+      --tw-exit-scale: 1 !important;
+      --tw-enter-rotate: 0 !important;
+      --tw-exit-rotate: 0 !important;
+      animation-duration: 150ms !important;
+      transition-duration: 150ms !important;
+    }
+
+    .animate-pulse,
+    .animate-bounce {
+      animation: none !important;
+    }
+
+    /* The demo1 shell's own CSS transitions (sidebar collapse width, header/wrapper
+       offsets) travel independently of the tw-animate variables above - stop them
+       too. */
+    .demo1 .sidebar,
+    .demo1 .wrapper,
+    .demo1 .header {
+      transition: none !important;
+    }
+
+    /* vaul (the mobile nav drawer) and any element carrying an explicit
+       `transition-[` arbitrary property list drive their own duration outside the
+       tw-animate vars - collapse both to next-to-instant rather than travelling at
+       full speed. vaul's own `[data-vaul-drawer]`/`[data-vaul-overlay]` CSS
+       (injected by the library, not this stylesheet) opens/closes via an
+       `animation-name`/`animation-duration` pair - a plain `transition-duration`
+       reset (T3 fix round 1 BLOCKER 3) never reaches a CSS ANIMATION, so the
+       285px nav drawer still slid at full speed for a reduced-motion reader
+       until `animation-duration` is reset too.
+
+       T6 fix round 1 item 9: sonner (toast notifications) is the SAME shape
+       of external library - its own injected `dist/styles.css` slides/fades
+       `[data-sonner-toast]` via a plain `transition` (transform/opacity/
+       height, 400ms) and mounts `[data-sonner-toaster]` via a
+       `sonner-fade-in` CSS `animation` (300ms), both outside the tw-animate
+       vars this block resets above - so toasts were the one motion surface
+       in the app that never obeyed the reduced-motion preference. */
+    [data-vaul-drawer],
+    [data-vaul-overlay],
+    [data-sonner-toast],
+    [data-sonner-toaster] {
+      transition-duration: 1ms !important;
+      animation-duration: 1ms !important;
+    }
+
+    [class*='transition-['] {
+      transition-duration: 1ms !important;
+    }
+  }
+}
+
+/* vaul's own injected CSS defaults `[data-vaul-drawer]`/`[data-vaul-overlay]`
+   to a 500ms animation (AC-DLA-23) - slower than every other migrated surface
+   in this app. Pinned to this app's own `--duration-slow` (300ms) so the one
+   surface still on CSS keyframes (not the `lib/motion.ts` spring - vaul owns
+   its own drag-tracked animation) reads at the same pace as the rest.
+
+   `!important`, same reasoning as the reduced-motion block's own comment
+   above: vaul injects its CSS as a plain, UNLAYERED `<style>` tag, and an
+   unlayered declaration always beats a layered one at equal specificity
+   REGARDLESS of source order - `@layer base`'s own `animation-duration`
+   would silently lose to vaul's without it. `!important` is what reverses
+   that ordering back in this stylesheet's favour.
+
+   T3 fix round 2 finding 3: this pin used to sit OUTSIDE any media query,
+   unconditional - but it is STILL an `!important` declaration at the SAME
+   specificity as the reduced-motion block's own `animation-duration: 1ms
+   !important` above, in the SAME `@layer base`, and it comes LATER in the
+   file. For two `!important` declarations of equal specificity in the same
+   layer, the LATER one wins the cascade regardless of which media query
+   (if any) it sits in - so under reduced motion, THIS unconditional
+   300ms pin actually won over the reduced-motion block's 1ms pin. It was
+   harmless only because `--duration-slow` ITSELF collapses to `1ms` under
+   `prefers-reduced-motion: reduce` (`config.reui.css`), so `var(--duration-
+   slow)` evaluated to 1ms anyway - the correct OUTCOME by coincidence, not
+   by correct precedence. Wrapping this in `@media (prefers-reduced-motion:
+   no-preference)` makes it structurally never apply under reduced motion,
+   so the reduced-motion block above is unambiguously the one true source
+   for that case - no longer resting on a token happening to collapse to
+   the same value. */
+@layer base {
+  @media (prefers-reduced-motion: no-preference) {
+    [data-vaul-drawer],
+    [data-vaul-overlay] {
+      animation-duration: var(--duration-slow) !important;
+    }
+  }
+}
+
+/* Reduced transparency AND more contrast flatten materials/scrim IDENTICALLY (T1 fix
+   round 1 finding 6 - the two blocks had drifted into two copies of the same rules,
+   and prefers-contrast: more was missing the scrim-on-overlay declaration reduced
+   transparency had). One merged block carries the shared flattening; a second,
+   contrast-only block carries just the border/input/muted-foreground/material-edge
+   deltas that reduced transparency does not touch. */
+@media (prefers-reduced-transparency: reduce), (prefers-contrast: more) {
+  :root,
+  .dark {
+    --scrim: color-mix(in oklab, black 72%, transparent);
+    --material-regular: var(--background);
+    --material-thick: var(--background);
+  }
+
+  .material-regular,
+  .material-thick,
+  [data-slot='dialog-overlay'],
+  [data-slot='alert-dialog-overlay'],
+  [data-slot='sheet-overlay'],
+  [data-slot='drawer-overlay'],
+  [data-pinned] {
+    -webkit-backdrop-filter: none !important;
+    backdrop-filter: none !important;
+  }
+
+  [data-slot='dialog-overlay'],
+  [data-slot='alert-dialog-overlay'],
+  [data-slot='sheet-overlay'],
+  [data-slot='drawer-overlay'] {
+    background-color: var(--scrim) !important;
+  }
+
+  /* A pinned grid column has rows sliding under it, so it has to be opaque - and
+     the header cell keeps reading as a header rather than as one more body row. */
+  td[data-pinned] {
+    background-color: var(--background) !important;
+  }
+
+  th[data-pinned] {
+    background-color: var(--muted) !important;
+  }
+}
+
+/* More contrast ONLY: firmer borders, secondary ink, and the material hairline - the
+   flattening above already applies (prefers-contrast: more is in the merged query). */
+@media (prefers-contrast: more) {
+  :root {
+    --border: var(--color-zinc-400);
+    --input: var(--color-zinc-400);
+    --muted-foreground: var(--color-zinc-700);
+    --material-edge: var(--color-zinc-400);
+  }
+
+  .dark {
+    --border: var(--color-zinc-500);
+    --input: var(--color-zinc-500);
+    --muted-foreground: var(--color-zinc-300);
+    --material-edge: var(--color-zinc-500);
+  }
+}
+
+/**
+ * Foundryx UIUX switch - the global look (playbook 0.71.0 "Theme", "Settings";
+ * playbook-uiux.md). Every rule sits under `data-fx="on"` on <html>, so with
+ * the switch off (the default) none of it applies (css/fx-scope.inventory
+ * test pins that). Unlayered on purpose: it must win over the layered base
+ * rules above for a browser that opted in. Tokens: config.reui.css and
+ * foundryx-tokens.css.
+ *
+ * Size: the root font size is today's 16px base times the Theme panel size
+ * (`--fx-scale`, 0.9 = the playbook's "Normal (90%)"), so every rem follows.
+ */
+:root[data-fx='on'] {
+  font-size: calc(16px * var(--fx-scale, 0.9));
+}
+
+/* One font for everything (playbook "Font"): body text and the two font
+   utilities SS uses for UI and headings. */
+:root[data-fx='on'] body,
+:root[data-fx='on'] .font-sans,
+:root[data-fx='on'] .font-heading {
+  font-family: var(--fx-font);
+}
+
+/* Headings never end on one orphan word. */
+:root[data-fx='on'] :is(h1, h2, h3, h4, h5, h6) {
+  text-wrap: balance;
+}
+
+/* Focus is always visible: a 2px link-coloured ring on keyboard focus. */
+:root[data-fx='on'] :focus-visible {
+  outline: 2px solid var(--fx-link);
+  outline-offset: 2px;
+}
+
+/* Slim scrollbars (setting "Slim scrollbars", thickness `--fx-scroll-size`).
+   The universal selector reaches portalled menus and dialogs too. WebKit and
+   Blink read the pseudo-elements; Firefox only the standard properties, kept
+   in a Firefox-only block because setting them in Chromium would switch off
+   the pseudo-elements there. */
+:root[data-fx='on']:not([data-fx-scroll='off'])::-webkit-scrollbar,
+:root[data-fx='on']:not([data-fx-scroll='off']) *::-webkit-scrollbar {
+  width: var(--fx-scroll-size, 4px);
+  height: var(--fx-scroll-size, 4px);
+}
+
+:root[data-fx='on']:not([data-fx-scroll='off'])::-webkit-scrollbar-track,
+:root[data-fx='on']:not([data-fx-scroll='off']) *::-webkit-scrollbar-track,
+:root[data-fx='on']:not([data-fx-scroll='off'])::-webkit-scrollbar-corner,
+:root[data-fx='on']:not([data-fx-scroll='off']) *::-webkit-scrollbar-corner {
+  background: transparent;
+}
+
+:root[data-fx='on']:not([data-fx-scroll='off'])::-webkit-scrollbar-thumb,
+:root[data-fx='on']:not([data-fx-scroll='off']) *::-webkit-scrollbar-thumb {
+  background-color: color-mix(in oklab, var(--fx-ink-3) 45%, transparent);
+  border-radius: var(--fx-r-pill);
+}
+
+:root[data-fx='on']:not([data-fx-scroll='off'])::-webkit-scrollbar-thumb:hover,
+:root[data-fx='on']:not([data-fx-scroll='off']) *::-webkit-scrollbar-thumb:hover {
+  background-color: var(--fx-ink-3);
+}
+
+@supports (-moz-appearance: none) {
+  :root[data-fx='on']:not([data-fx-scroll='off']),
+  :root[data-fx='on']:not([data-fx-scroll='off']) * {
+    scrollbar-width: thin;
+    scrollbar-color: color-mix(in oklab, var(--fx-ink-3) 45%, transparent) transparent;
+  }
+}
+
+/* See-through surfaces (anything floating over content): 50% surface with a
+   light 6px blur. Used only by fx components, which render only while the
+   switch is on. */
+@utility fx-see-through {
+  background-color: color-mix(in srgb, var(--fx-surface) 50%, transparent);
+  -webkit-backdrop-filter: blur(6px);
+  backdrop-filter: blur(6px);
+}
+
+/* Reduced transparency or more contrast: see-through fx surfaces turn solid
+   (this also covers the Hold to Copy tip and the right-click tool once those
+   are built on the same utility). */
+@media (prefers-reduced-transparency: reduce), (prefers-contrast: more) {
+  :root[data-fx='on'] .fx-see-through {
+    background-color: var(--fx-surface);
+    -webkit-backdrop-filter: none;
+    backdrop-filter: none;
+  }
+}
+
+/* Reduced motion under the switch: fx transitions and animations keep only
+   their end state, except the panel and layout moves that show where
+   something went (their tokens stay timed in config.reui.css). Components opt
+   a decorative animation in with `data-fx-decor`. */
+@media (prefers-reduced-motion: reduce) {
+  :root[data-fx='on'] [data-fx-decor] {
+    animation: none;
+    transition: none;
+  }
+}
+
+/* Foundryx UIUX fields (slice F4). Never browser up/down arrows on a number
+   field (playbook "Fields"); the fx field also lets go of focus when the
+   wheel turns over it, so scrolling never changes a value. */
+:root[data-fx='on'] input[type='number'] {
+  -moz-appearance: textfield;
+  appearance: textfield;
+}
+
+:root[data-fx='on'] input[type='number']::-webkit-inner-spin-button,
+:root[data-fx='on'] input[type='number']::-webkit-outer-spin-button {
+  -webkit-appearance: none;
+  margin: 0;
+}
+
+/* A segmented toggle's thumb slides from its old option to the new one
+   (playbook "Toggles", 0.4 s). Placed without motion the first time, so it
+   never grows from the left edge. The curve lives here because components
+   name only the ease-out curve. */
+:root[data-fx='on'] [data-fx-thumb-animate] {
+  transition:
+    translate var(--fx-t-toggle) var(--fx-ease-in-out),
+    width var(--fx-t-toggle) var(--fx-ease-in-out);
+}
+
+/* Attention pulse (playbook "Blocked red action"): the element a blocked
+   action waits for swells to x1.08 and settles, with a soft red glow behind
+   it shaped like the element, over 1.8 s. Set by pulseFxTarget()
+   (components/fx/actions/pulse.ts) as `data-fx-pulsing`. Reduced motion keeps
+   it on purpose (it says what to do), so it names its own 1.8 s rather than
+   the --fx-t-pulse token, which reduced motion stills. Never a box: no
+   shadow, outline or border. Inputs draw no ::after, so a field names its
+   wrapper as the target. */
+@keyframes fx-need {
+  0%,
+  100% {
+    scale: 1;
+  }
+  35% {
+    scale: 1.08;
+  }
+}
+
+@keyframes fx-need-glow {
+  0% {
+    opacity: 0;
+    scale: 0.7;
+  }
+  30% {
+    opacity: 1;
+    scale: 1;
+  }
+  100% {
+    opacity: 0;
+    scale: 1.15;
+  }
+}
+
+:root[data-fx='on'] [data-fx-pulsing] {
+  position: relative;
+  z-index: 0;
+  animation: fx-need 1.8s var(--fx-ease-in-out) 1;
+}
+
+:root[data-fx='on'] [data-fx-pulsing]::after {
+  content: '';
+  position: absolute;
+  inset: -18px -24px;
+  z-index: -1;
+  border-radius: 50%;
+  background: radial-gradient(
+    closest-side,
+    rgba(var(--fx-act-rgb), 0.38),
+    rgba(var(--fx-act-rgb), 0)
+  );
+  filter: blur(6px);
+  pointer-events: none;
+  animation: fx-need-glow 1.8s var(--fx-ease-out) forwards;
+}
+
+/* Hold to Copy (slice F3b, components/fx/copy/hold-to-copy.tsx).
+   The Tool Background behind the copy icon and "Copied": the surface at 25%
+   (setting --fx-tool-bg) with a faint 0.75px blur (--fx-tool-blur), fading
+   out to nothing towards its rim, with no border or shadow. The icon, ring
+   and word sit at 50% (--fx-tool-ink). The ring fills clockwise in the hold
+   time (--fx-h2c-time); reduced motion keeps it, as it shows how long is
+   left. */
+:root[data-fx='on'] [data-fx-tool-bg] {
+  background: radial-gradient(
+    closest-side,
+    color-mix(in srgb, var(--fx-surface) var(--fx-tool-bg, 25%), transparent) 55%,
+    transparent
+  );
+  -webkit-backdrop-filter: blur(var(--fx-tool-blur, 0.75px));
+  backdrop-filter: blur(var(--fx-tool-blur, 0.75px));
+  -webkit-mask-image: radial-gradient(closest-side, #000 60%, transparent);
+  mask-image: radial-gradient(closest-side, #000 60%, transparent);
+}
+
+:root[data-fx='on'] [data-fx-tool-ink] {
+  opacity: var(--fx-tool-ink, 50%);
+}
+
+@keyframes fx-h2c-ring {
+  from {
+    stroke-dashoffset: 1;
+  }
+  to {
+    stroke-dashoffset: 0;
+  }
+}
+
+:root[data-fx='on'] [data-fx-h2c-ring] {
+  stroke-dashoffset: 1;
+  animation: fx-h2c-ring var(--fx-h2c-time, 0.75s) linear forwards;
+}
+
+/* Reduced transparency or more contrast: the Hold to Copy tip turns solid
+   (owner choice "Hold to Copy tip and RCT solid"), its words at full
+   strength. */
+@media (prefers-reduced-transparency: reduce), (prefers-contrast: more) {
+  :root[data-fx='on'] [data-fx-tool-bg] {
+    background: var(--fx-surface);
+    border-radius: var(--fx-r-m);
+    -webkit-backdrop-filter: none;
+    backdrop-filter: none;
+    -webkit-mask-image: none;
+    mask-image: none;
+  }
+
+  :root[data-fx='on'] [data-fx-tool-ink] {
+    opacity: 1;
+  }
+}
+
+/* Coming back to a list: the row you opened is tinted in --fx-link-bg until
+   the next click (lists that keep the legacy table, such as reorderable
+   ones, mark it the same way). */
+:root[data-fx='on'] [data-slot='data-grid-scroller'] [data-returned='true'],
+:root[data-fx='on'] [data-slot='data-grid-scroller'] [data-returned='true'] > td {
+  background-color: var(--fx-link-bg);
+}
+
+/* Setting "Shimmer on loading placeholders" off: loading placeholders hold
+   still (slice F3b). */
+:root[data-fx='on'][data-fx-shimmer='off'] [data-slot='skeleton'] {
+  animation: none;
+}

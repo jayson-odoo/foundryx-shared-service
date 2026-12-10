@@ -43,6 +43,7 @@ from typing import Any, Deque, Dict, List, Optional, Sequence
 
 import httpx
 
+from app.database import release_read_transactions
 from app.integrations.masking import mask_payload
 
 from .envelopes import (
@@ -457,6 +458,7 @@ class AutoCountClient:
     ) -> httpx.Response:
         url = f"{self.base_url}{path}"
         started = time.monotonic()
+        release_read_transactions()  # plan 34 - no app-DB read txn across the call
         try:
             response = self._client.post(url, headers=headers, json=json_body)
         except httpx.TimeoutException as exc:
@@ -638,12 +640,6 @@ class AutoCountClient:
         )
         return self.session
 
-    def ensure_session(self) -> Session:
-        """Public form of ``_ensure_session``. A WRITE calls this first so that a
-        sign-in failure is known to have happened BEFORE anything was sent - the
-        difference between "refused, safe to retry" and "outcome unknown"."""
-        return self._ensure_session()
-
     def _ensure_session(self) -> Session:
         """Return a fresh-enough session, re-logging in proactively on age.
 
@@ -680,15 +676,9 @@ class AutoCountClient:
         payload: Dict[str, Any],
         *,
         envelope: ResponseEnvelope = STATUS_DICT,
-        retry_on_expiry: bool = True,
     ) -> Any:
         """One authenticated POST, with EXACTLY ONE re-login-and-retry on the
         ambiguous ``"Stream was not readable."`` relay error.
-
-        ``retry_on_expiry=False`` for WRITES: the retry is only safe because a
-        read is idempotent. A write that hit that error may still have committed
-        (plan 13 §4 - no vendor idempotency), so it must surface as an ambiguous
-        failure and be READ BACK, never resent blind (AC-13-32).
 
         The retry counter is PER CALL (a local), never shared state - a session
         making many calls must not exhaust one global retry budget, and one bad
@@ -706,7 +696,7 @@ class AutoCountClient:
                 return self._unwrap(response, envelope)
             except AutoCountRelayError as exc:
                 is_probably_expired = STREAM_NOT_READABLE in exc.raw_message.lower()
-                if not is_probably_expired or attempted_relogin or not retry_on_expiry:
+                if not is_probably_expired or attempted_relogin:
                     raise
                 # This error is what an invalid/expired token produces (there is
                 # no 401). One re-login + retry; reads are idempotent so it is
@@ -760,44 +750,6 @@ class AutoCountClient:
                 path=last_modified_path,
             )
         return unwrapped
-
-
-# ── writes (plan 19) ──────────────────────────────────────────────────────────
-
-
-def write_first_record(client: AutoCountClient, path: str, payload: Any) -> Dict[str, Any]:
-    """ONE write POST, NO retry of any kind, returning ``ResultTable[0]``.
-
-    Writes are synchronous and return the persisted document (plan 13 §4). A
-    success envelope without a document is raised as a RELAY-class (ambiguous)
-    error: the write may well have landed, so the caller must read back.
-    """
-    body = client.call(path, payload, retry_on_expiry=False)
-    records = body.get("ResultTable") if isinstance(body, dict) else None
-    if not isinstance(records, list) or not records or not isinstance(records[0], dict):
-        raise AutoCountRelayError(
-            "AutoCount reported success but returned no document.",
-            detail=_safe(body),
-        )
-    return records[0]
-
-
-def create_sales_order(client: AutoCountClient, record: Dict[str, Any]) -> Dict[str, Any]:
-    """``POST /api/SalesOrder`` - the body is an ARRAY of documents (vendor
-    collection); we always send exactly one."""
-    return write_first_record(client, "/api/SalesOrder", [record])
-
-
-def cancel_sales_order(client: AutoCountClient, doc_no: str) -> Dict[str, Any]:
-    """``POST /api/SalesOrder/CancelSalesOrder`` ``{"DocNo":[..], "Cancelled":true}``.
-
-    ``DocNo`` MUST be a list - the same silent-ignore trap as the read filter.
-    """
-    return write_first_record(
-        client,
-        "/api/SalesOrder/CancelSalesOrder",
-        {"DocNo": [doc_no], "Cancelled": True},
-    )
 
 
 def build_read_filter(

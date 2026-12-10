@@ -2,23 +2,33 @@
 from .autocount_repository import (
     CompanyRepository,
     ConnectionRepository,
+    DocFingerprintRepository,
     EntityConfigRepository,
     FieldMappingRepository,
+    PullAuditRepository,
+    PullKeyRepository,
+    PullSnapshotRepository,
+    RowHashRepository,
     StagedRecordRepository,
     SyncJobRepository,
     SyncRunRepository,
+    TaskIncidentRepository,
     WatermarkRepository,
 )
-from .so_write_repository import SoWriteRepository
 
 __all__ = [
     "CompanyRepository",
     "ConnectionRepository",
+    "DocFingerprintRepository",
     "EntityConfigRepository",
     "FieldMappingRepository",
+    "PullAuditRepository",
+    "PullKeyRepository",
+    "PullSnapshotRepository",
+    "RowHashRepository",
     "StagedRecordRepository",
     "SyncJobRepository",
     "SyncRunRepository",
+    "TaskIncidentRepository",
     "WatermarkRepository",
-    "SoWriteRepository",
 ]

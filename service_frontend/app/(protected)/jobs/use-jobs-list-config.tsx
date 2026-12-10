@@ -9,8 +9,9 @@ import { ActionMenu } from '@/components/platform/resource-actions/action-menu';
 import {
   JOB_STATUS_LABEL,
   JOB_STATUS_TONE,
-  jobProgressPct,
-  jobTypeLabel,
+  JOB_PROGRESS_INDICATOR,
+  jobLabel,
+  jobProgress,
 } from '@/components/platform/jobs-drawer';
 import type { ResourceListConfig } from '@/components/platform/resource-list';
 import { jobsService } from '@/services/jobs-service';
@@ -18,6 +19,10 @@ import { useDatetime } from '@/hooks/use-datetime';
 import type { ListQuery, ListResult } from '@/types/resource';
 import type { Job, JobStatus } from '@/types/jobs';
 import { useJobActions } from './use-job-actions';
+import { CheckCheck } from 'lucide-react';
+import { useFx } from '@/hooks/use-fx';
+import { FxJobBar, FxJobChip } from '@/components/platform/jobs-drawer/fx-job-chip';
+import { fmtCount, jobItem } from '@/components/platform/jobs-drawer/fx-job-items';
 
 const stop = (e: React.MouseEvent) => e.stopPropagation();
 
@@ -41,12 +46,14 @@ const SEGMENTS = [
 /**
  * `/jobs` list config (sprint-4/10 AC-10-19) - the generic background-jobs
  * history on the Resource shell. Type + Status + progress columns; N-way status
- * segments. The backend list is page-based only, so search/sort/filter are not
- * wired server-side (the fetcher passes page/pageSize + the segment's status).
+ * segments. Search runs on the server (type label + status label), so the
+ * total and paging follow it; sort/filter are not wired server-side yet.
  */
 export function useJobsListConfig(): ResourceListConfig<Job> {
   const { formatDateTime } = useDatetime();
   const actions = useJobActions();
+  // Foundryx UIUX: only the status and progress cells read differently.
+  const fx = useFx();
 
   return useMemo<ResourceListConfig<Job>>(() => {
     const columns: ColumnDef<Job>[] = [
@@ -57,7 +64,7 @@ export function useJobsListConfig(): ResourceListConfig<Job> {
         header: ({ column }) => <DataGridColumnHeader title="Type" column={column} />,
         cell: ({ row }) => (
           <span className="text-foreground text-sm font-medium">
-            {jobTypeLabel(row.original.type)}
+            {jobLabel(row.original)}
           </span>
         ),
         size: 200,
@@ -68,11 +75,17 @@ export function useJobsListConfig(): ResourceListConfig<Job> {
         accessorFn: (row) => row.status,
         meta: { headerTitle: 'Status' },
         header: ({ column }) => <DataGridColumnHeader title="Status" column={column} />,
-        cell: ({ row }) => (
-          <Badge variant={JOB_STATUS_TONE[row.original.status]} appearance="light">
-            {JOB_STATUS_LABEL[row.original.status]}
-          </Badge>
-        ),
+        cell: ({ row }) => {
+          if (fx) {
+            const item = jobItem(row.original);
+            return <FxJobChip label={item.status} tone={item.tone} />;
+          }
+          return (
+            <Badge variant={JOB_STATUS_TONE[row.original.status]} appearance="light">
+              {JOB_STATUS_LABEL[row.original.status]}
+            </Badge>
+          );
+        },
         size: 140,
         enableSorting: false,
       },
@@ -85,12 +98,28 @@ export function useJobsListConfig(): ResourceListConfig<Job> {
           if (j.progressTotal <= 0) {
             return <span className="text-muted-foreground text-sm">-</span>;
           }
+          const p = jobProgress(j);
+          if (fx) {
+            const text = `${fmtCount(p.done)} of ${fmtCount(p.total)}${
+              p.failed ? ` · ${fmtCount(p.failed)} failed` : ''
+            }`;
+            return (
+              <div className="flex min-w-32 flex-col gap-1">
+                <FxJobBar pct={p.pct} label={text} tone={p.tone} />
+                <span className="text-xs text-(--fx-ink-2) tabular-nums">{text}</span>
+              </div>
+            );
+          }
           return (
             <div className="flex min-w-32 flex-col gap-1">
-              <Progress value={jobProgressPct(j.progressDone, j.progressTotal)} className="h-1.5" />
+              <Progress
+                value={p.pct}
+                className="h-1.5"
+                indicatorClassName={JOB_PROGRESS_INDICATOR[p.tone]}
+              />
               <span className="text-muted-foreground text-xs">
-                {j.progressDone}/{j.progressTotal}
-                {j.progressFailed ? ` · ${j.progressFailed} failed` : ''}
+                {p.done}/{p.total}
+                {p.failed ? ` · ${p.failed} failed` : ''}
               </span>
             </div>
           );
@@ -146,15 +175,21 @@ export function useJobsListConfig(): ResourceListConfig<Job> {
             page: q.page,
             pageSize: q.pageSize,
             status: q.segment ? SEGMENT_STATUS[q.segment] : undefined,
+            search: q.search || undefined,
           })
           .then((r) => ({ data: r.items, total: r.total, page: q.page })),
-      exporter: async () => '',
       filterFields: [],
       exportColumns: [],
       actions,
       segments: SEGMENTS,
       defaultSegment: 'all',
       enableStatusViews: false,
+      fx: {
+        noun: 'jobs',
+        columnKind: { status: 'status' },
+        iconFor: { abort: 'close', retry: 'refresh', complete: <CheckCheck /> },
+        cardLines: [['type', 'status'], ['progress'], ['created']],
+      },
     };
-  }, [actions, formatDateTime]);
+  }, [actions, formatDateTime, fx]);
 }

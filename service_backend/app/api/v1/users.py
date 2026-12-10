@@ -9,7 +9,8 @@ from pydantic import ValidationError
 from sqlalchemy.orm import Session
 
 from app.database import get_db
-from app.dependencies import get_actor_user_id, require_permission
+from app.dependencies import effective_permission_keys, get_actor_user_id, require_permission
+from app.services.grant_ceiling import GRANT_EXCEEDS_CALLER_DETAIL, GrantExceedsCaller
 from app.models.user import User
 from app.schemas.account import AvatarOut
 from app.services.avatar_service import AVATAR_MAX_BYTES, AvatarError, AvatarService
@@ -112,8 +113,15 @@ def create_user(
     service = UserService(db)
     try:
         user = service.create(
-            payload.name, payload.email, payload.roleIds, payload.status, current_user.tenant_id
+            payload.name,
+            payload.email,
+            payload.roleIds,
+            payload.status,
+            current_user.tenant_id,
+            caller_keys=effective_permission_keys(current_user),
         )
+    except GrantExceedsCaller:
+        raise HTTPException(status.HTTP_403_FORBIDDEN, GRANT_EXCEEDS_CALLER_DETAIL)
     except EmailExists:
         raise HTTPException(status.HTTP_409_CONFLICT, "A user with this email already exists.")
     return _item(user)
@@ -209,7 +217,10 @@ def update_user(
             role_ids=payload.roleIds,
             status=payload.status,
             actor_id=actor_id,
+            caller_keys=effective_permission_keys(current_user),
         )
+    except GrantExceedsCaller:
+        raise HTTPException(status.HTTP_403_FORBIDDEN, GRANT_EXCEEDS_CALLER_DETAIL)
     except UserNotFound:
         raise HTTPException(status.HTTP_404_NOT_FOUND, "User not found.")
     except SelfEmailChange:
