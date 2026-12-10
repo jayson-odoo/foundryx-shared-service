@@ -7,6 +7,10 @@ and the size cap are unchanged and not repeated here. Names below are quoted fro
 
 ## Changes
 
+- 2026-12-10 (lane SS-AUTOCOUNT-SO-WRITE): new routes for till-order Sales Orders, idempotent on the
+  consumer order number whatever API key sends it (section 9): `POST /api/v1/autocount/till-orders`,
+  `POST /till-orders/{orderRef}/cancel`, `GET /till-orders/{orderRef}`. Additive: no existing route or
+  answer changes. Behaviour card `ss-autocount-so-write.md`.
 - 2026-12-08 (lane PO-LINK-REMARK-SS, amendment): `po-links/move` sets the copy's delivery date to the SO
   line's, like the direct link (none when the SO line has none), not the source row's.
 - 2026-12-08 (lane PO-LINK-REMARK-SS): new operation `POST /api/v1/autocount/po-links/move` (section 3.4):
@@ -437,3 +441,41 @@ Per request the CRM may send `X-Request-ID` (section 2a) and the acting-user hea
 stores the request id on every AutoCount call it makes for the request and, since plan 63, on the write
 action rows too, together with the acting user id and name. Nothing is echoed back and nothing is
 required: a request with none of these headers behaves exactly as before.
+
+## 9. Till-order Sales Orders (lane SS-AUTOCOUNT-SO-WRITE)
+
+One AutoCount Sales Order per consumer order number (`orderRef`, e.g. an EcoHub till order number),
+whatever API key sends it. Same auth, scope, `companyCode`, error body and request-id / acting-user
+headers as the rest of this contract; no `Idempotency-Key` header is needed (the order number is the
+key). Every write runs through the same create / cancel as sections 3.1 / 3.3, so the write book, the
+write mode and the SO `create_doc` / `cancel_doc` capability apply unchanged.
+
+`orderRef`: 1 to 30 printable characters, no spaces, else `422 TILL_REF_INVALID`. It is written into the
+SO header `ref`; a body `header.ref` other than `orderRef` is `422 TILL_REF_CONFLICT`.
+
+- `POST /till-orders` body `{companyCode, orderRef, header, lines}`; `header` / `lines` = the SO create
+  fields of section 3.1, `lines` not empty.
+- `POST /till-orders/{orderRef}/cancel` body `{companyCode, reason}` (`reason` optional, kept by SS only,
+  never sent to AutoCount). Whole-SO cancel only.
+- `GET /till-orders/{orderRef}?companyCode=`: SS's record; never calls AutoCount.
+
+Answer (all three): `{orderRef, result, status, docKey, docNo, outcome, errorCode, operationId, message,
+payloadChanged, warnings}`. `outcome` / `errorCode` are section 4 / 5's, when AutoCount was called.
+
+| `result` | Meaning | HTTP |
+|---|---|---|
+| `created` | SO made now | 200 |
+| `existing` | SO already made (or made and cancelled) for this `orderRef`; nothing sent. `payloadChanged: true` when the body differs from the one that made it (the SO is never changed) | 200 |
+| `recovered` | an earlier attempt's outcome was unknown; the SO was found in AutoCount (same debtor, lines and `ref`) and recorded; nothing sent twice | 200 |
+| `in_progress` | a write for this `orderRef` is running; retry later | 202 |
+| `unknown` | AutoCount may have saved it; retry: the retry looks it up first and never writes blind | 202 |
+| `failed` | refused (`errorCode` says why); nothing kept, a retry with a corrected body runs fresh | section 5's status for `errorCode` |
+| `needs_attention` | the look-up found more than one candidate; a person decides | 502 |
+| `cancelled` | SO cancelled now | 200 |
+| `already_cancelled` | SO already cancelled (by SS or in AutoCount); nothing changed | 200 |
+| `not_found` | no SO was made for this `orderRef` (or it is gone from AutoCount); nothing sent | 200 |
+| `not_cancellable` | SO already delivered or invoiced (transferred onward); nothing changed | 409 |
+
+`status` = SS's record: `pending`, `synced`, `failed`, `unknown`, `needs_attention`, `cancelled` (null when
+there is none). A retry after `unknown` resends the FIRST body it sent (a changed body then shows
+`payloadChanged: true`), so the look-up can settle it.
