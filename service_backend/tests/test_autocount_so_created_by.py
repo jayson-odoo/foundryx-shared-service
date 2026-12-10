@@ -33,6 +33,7 @@ from modules.autocount.sinks_sorento import (
     SorentoSink,
 )
 
+from tests.test_autocount_billing_feed import _ok
 from tests.test_autocount_so_modified_by import _ABSENT, _so
 
 NEW = ContractVersion(2, 22)
@@ -116,10 +117,7 @@ def test_created_by_survives_the_staged_json_round_trip():
 def _sink(company_code: str, requests: List[httpx.Request], advertised=NEW) -> SorentoSink:
     def handle(request: httpx.Request) -> httpx.Response:
         requests.append(request)
-        body = json.loads(request.content)
-        return httpx.Response(200, json={
-            "results": [{"source_ref": r["source_ref"], "status": "created"} for r in body["records"]],
-        })
+        return _ok(request)
 
     sink = SorentoSink(base_url="http://x", api_key="k", entity_type=ENTITY_SALES_ORDER,
                        company_code=company_code, contract_version=2,
