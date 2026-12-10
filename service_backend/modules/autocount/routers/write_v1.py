@@ -35,9 +35,9 @@ from ..write_back.call_log import (
 )
 from ..write_back import simulate
 from ..write_back.deps import get_operation_service, get_primitive_service, get_till_order_service
-from ..write_back.operations import MAX_BATCH_LINKS, OperationResult, OperationService
+from ..write_back.operations import MATCH_REF, MAX_BATCH_LINKS, OperationResult, OperationService
 from ..write_back.primitives import PrimitiveService
-from ..write_back.till_orders import NOT_CREATED_MESSAGE, TillOrderInvalid, TillOrderService, check_ref
+from ..write_back.till_orders import TillOrderInvalid, TillOrderService
 from .pull_v1 import (
     WriteBody,
     _CallContext,
@@ -322,7 +322,8 @@ def create_document(
         header, lines = _create_header(raw), _lines(raw, name)
         answer = ops.run_primitive(
             tenant_id=key.tenant_id, company_id=company.id, key_id=key.id, idempotency_key=idem or "",
-            name="create_doc", kind=name, doc_key=None, params=raw,
+            # matchRef is the till-order layer's own flag, never taken from a caller's body
+            name="create_doc", kind=name, doc_key=None, params={k: v for k, v in raw.items() if k != MATCH_REF},
             call=lambda: prims.create_doc(
                 tenant_id=key.tenant_id, company_id=company.id, kind=name, header=header, lines=lines,
                 key_id=key.id),
@@ -822,12 +823,6 @@ def read_till_order(
 ) -> JSONResponse:
     """The ledger row only; never calls AutoCount."""
     def run(raw: WriteBody, key: AcPullApiKey, company: AcCompany, idem: Optional[str]):
-        def look() -> Dict[str, Any]:
-            ref = check_ref(orderRef)
-            row = till.get(key.tenant_id, company.id, ref)
-            if row is None:
-                return TillOrderService.answer(None, "not_found", ref=ref, message=NOT_CREATED_MESSAGE)
-            return TillOrderService.answer(row, row.status, message=row.message or "")
-        return 200, _till_call(look)[1]
+        return 200, _till_call(lambda: till.read(key.tenant_id, company.id, orderRef))[1]
 
     return _frame(request, db, b"", "write_till_order_read", run, with_body=False)

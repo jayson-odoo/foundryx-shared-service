@@ -117,14 +117,35 @@ def test_two_order_numbers_make_two_sos(client, h, gw):
     assert len(posts(h)) == 2
 
 
-def test_refused_create_is_released_and_a_retry_creates_once(client, h, gw, db):
-    h.vendor.fail_next("POST", "NewSalesOrder", status=400, text="Debtor not found")
+PRE_SAVE = '{"Message": "Debtor not found", "ExceptionType": "AutoCount.DebtorRecordNotFoundException"}'
+
+
+def test_ss_refusal_is_released_and_a_corrected_retry_creates_once(client, h, gw, db):
+    bad = body()
+    del bad["header"]["currencyCode"]
+    r1 = create(client, gw, bad)
+    assert r1.status_code == 422 and r1.json()["result"] == "failed", r1.text
+    assert ledger(db).status == "failed" and h.vendor.no_http()
+    r2 = create(client, gw)
+    assert r2.status_code == 200 and r2.json()["result"] == "created", r2.text
+    assert len(posts(h)) == 1 and len(h.vendor.docs["SO"]) == 1
+
+
+def test_a_pre_save_vendor_refusal_is_failed_and_a_retry_creates_once(client, h, gw, db):
+    h.vendor.fail_next("POST", "NewSalesOrder", status=500, text=PRE_SAVE)
     r1 = create(client, gw)
     assert r1.json()["result"] == "failed", r1.text
     assert ledger(db).status == "failed" and h.vendor.docs["SO"] == []
     r2 = create(client, gw)
     assert r2.status_code == 200 and r2.json()["result"] == "created", r2.text
-    assert len(h.vendor.docs["SO"]) == 1
+    assert len(posts(h)) == 2 and len(h.vendor.docs["SO"]) == 1
+
+
+def test_a_vendor_refusal_that_may_have_landed_stays_unknown(client, h, gw, db):
+    h.vendor.fail_next("POST", "NewSalesOrder", status=400, text="Debtor not found")
+    r1 = create(client, gw)
+    assert r1.status_code == 202 and r1.json()["result"] == "unknown", r1.text
+    assert ledger(db).status == "unknown"
 
 
 def test_lost_answer_is_looked_up_by_ref_and_never_posted_twice(client, h, gw, db):
@@ -236,10 +257,25 @@ def test_cancel_of_an_unknown_order_is_not_found_with_no_call(client, h, gw):
 
 
 def test_cancel_of_a_failed_create_is_not_found(client, h, gw):
-    h.vendor.fail_next("POST", "NewSalesOrder", status=400, text="Debtor not found")
+    h.vendor.fail_next("POST", "NewSalesOrder", status=500, text=PRE_SAVE)
     create(client, gw)
     r = cancel(client, gw)
     assert r.json()["result"] == "not_found" and cancels(h) == []
+    assert len(posts(h)) == 1
+
+
+@pytest.mark.parametrize("mode", ["fail", "timeout"])
+def test_cancel_after_an_unknown_create_that_never_landed_never_creates_an_so(client, h, gw, db, mode):
+    """Reviewer blocker: the cancel only LOOKS the earlier attempt up; it never POSTs."""
+    getattr(h.vendor, f"{mode}_next")("POST", "NewSalesOrder")
+    create(client, gw)
+    assert ledger(db).status == "unknown" and h.vendor.docs["SO"] == []
+    r = cancel(client, gw)
+    assert r.status_code == 200 and r.json()["result"] == "not_found", r.text
+    assert len(posts(h)) == 1 and cancels(h) == [] and h.vendor.docs["SO"] == []
+    again = create(client, gw)  # the till order is still creatable later, exactly once
+    assert again.json()["result"] == "created", again.text
+    assert len(h.vendor.docs["SO"]) == 1
 
 
 def test_cancel_of_a_delivered_or_invoiced_so_is_not_cancellable(client, h, gw, db):
@@ -336,3 +372,14 @@ def test_every_autocount_call_is_logged_with_no_secret(client, h, gw, db):
         text = repr({c.name: getattr(row, c.name) for c in row.__table__.columns})
         for bit in ("app-secret-1", "pw-secret-9"):
             assert bit not in text
+
+
+def test_the_generic_create_route_ignores_a_callers_match_ref_flag(client, h, gw, db):
+    b = body()
+    b.pop("orderRef")
+    b["matchRef"] = True
+    b["header"]["ref"] = "R-1"
+    r = client.post(f"{PREFIX}/documents/sales-orders", json=b, headers=gw.hdr("gen-1"))
+    assert r.status_code == 200, r.text
+    op = db.query(AcWriteOperation).filter(AcWriteOperation.idempotency_key == "gen-1").one()
+    assert "ref" not in (op.snapshot_json or {})

@@ -469,11 +469,11 @@ payloadChanged, warnings}`. `outcome` / `errorCode` are section 4 / 5's, when Au
 | `recovered` | an earlier attempt's outcome was unknown; the SO was found in AutoCount (same debtor, lines and `ref`) and recorded; nothing sent twice | 200 |
 | `in_progress` | a write for this `orderRef` is running; retry later | 202 |
 | `unknown` | AutoCount may have saved it; retry: the retry looks it up first and never writes blind | 202 |
-| `failed` | refused (`errorCode` says why); nothing kept, a retry with a corrected body runs fresh | section 5's status for `errorCode` |
+| `failed` | refused before anything was saved (`errorCode` says why); a retry with a corrected body runs fresh | section 5's status for `errorCode` |
 | `needs_attention` | the look-up found more than one candidate; a person decides | 502 |
 | `cancelled` | SO cancelled now | 200 |
 | `already_cancelled` | SO already cancelled (by SS or in AutoCount); nothing changed | 200 |
-| `not_found` | no SO was made for this `orderRef` (or it is gone from AutoCount); nothing sent | 200 |
+| `not_found` | no SO was made for this `orderRef` (or it is gone from AutoCount); a cancel of an `unknown` create only looks AutoCount up and never creates one | 200 |
 | `not_cancellable` | SO already delivered or invoiced (transferred onward); nothing changed | 409 |
 
 `status` = SS's record: `pending`, `synced`, `failed`, `unknown`, `needs_attention`, `cancelled` (null when

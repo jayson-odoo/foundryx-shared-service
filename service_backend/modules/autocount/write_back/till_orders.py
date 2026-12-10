@@ -60,6 +60,7 @@ from modules.autocount.write_back.operations import (
     MATCH_REF,
     NEEDS_ATTENTION,
     OPERATION_IN_PROGRESS,
+    PRE_SAVE_REFUSALS,
     OperationService,
 )
 from modules.autocount.write_back.primitives import (
@@ -70,6 +71,7 @@ from modules.autocount.write_back.primitives import (
     ROW_HAS_TRANSFERS,
     ROW_RECEIVED,
     VENDOR_REFUSED,
+    PrimitiveResult,
     PrimitiveService,
 )
 
@@ -99,6 +101,9 @@ RESULT_NOT_CANCELLABLE = "not_cancellable"
 
 TILL_REF_INVALID = "TILL_REF_INVALID"
 TILL_REF_CONFLICT = "TILL_REF_CONFLICT"
+# a cancel settling an unknown create only LOOKS AutoCount up; when nothing is found it answers this
+# instead of writing (a cancel never creates an SO)
+TILL_NOT_CREATED = "TILL_NOT_CREATED"
 _NOT_CANCELLABLE_CODES = (DOC_HAS_TRANSFERS, ROW_HAS_TRANSFERS, ROW_RECEIVED)
 IN_PROGRESS_MESSAGE = "This order is being written to AutoCount right now. Please try again shortly."
 NOT_CREATED_MESSAGE = "No sales order was created in AutoCount for this order."
@@ -146,14 +151,21 @@ class TillOrderService:
 
     # ── ledger ───────────────────────────────────────────────────────────────
 
-    def get(self, tenant_id: str, company_id: str, order_ref: str) -> Optional[AcTillOrder]:
-        """Tenant- AND company-scoped (AC-13-41)."""
-        return (
-            self.db.query(AcTillOrder)
-            .filter(AcTillOrder.tenant_id == tenant_id, AcTillOrder.company_id == company_id,
-                    AcTillOrder.order_ref == order_ref)
-            .one_or_none()
-        )
+    def get(self, tenant_id: str, company_id: str, order_ref: str, *, lock: bool = False) -> Optional[AcTillOrder]:
+        """Tenant- AND company-scoped (AC-13-41). ``lock``: row lock until the next commit (Postgres;
+        SQLite ignores it)."""
+        query = self.db.query(AcTillOrder).filter(
+            AcTillOrder.tenant_id == tenant_id, AcTillOrder.company_id == company_id,
+            AcTillOrder.order_ref == order_ref)
+        return (query.with_for_update() if lock else query).one_or_none()
+
+    def read(self, tenant_id: str, company_id: str, order_ref: str) -> Dict[str, Any]:
+        """The ledger row as an answer; never calls AutoCount."""
+        ref = check_ref(order_ref)
+        row = self.get(tenant_id, company_id, ref)
+        if row is None:
+            return self.answer(None, RESULT_NOT_FOUND, ref=ref, message=NOT_CREATED_MESSAGE)
+        return self.answer(row, row.status, message=row.message or "")
 
     def _row(self, tenant_id: str, company_id: str, ref: str) -> AcTillOrder:
         row = self.get(tenant_id, company_id, ref)
@@ -178,7 +190,7 @@ class TillOrderService:
         own ``pending_verification`` (the API-start sweep does the same), which the next create looks up."""
         if op is None or op.status != IN_PROGRESS:
             return
-        window = datetime.now(timezone.utc) - timedelta(seconds=BUSY_WINDOW_SECONDS)
+        window = self._now() - timedelta(seconds=BUSY_WINDOW_SECONDS)
         if self.ops.ops.expire_stale_operation(op.tenant_id, op.company_id, op.id, window):
             self.db.commit()
             self.db.refresh(op)
@@ -206,10 +218,12 @@ class TillOrderService:
     def create(
         self, *, tenant_id: str, company_id: str, order_ref: str, params: Dict[str, Any],
         header: Dict[str, Any], lines: List[Dict[str, Any]], key_id: Optional[str] = None,
+        lookup_only: bool = False,
     ) -> Dict[str, Any]:
         """``params`` = the caller's camelCase ``{header, lines}``; ``header`` / ``lines`` = the same in
         AutoCount field names (the gateway's own parsing). ``key_id`` = the caller's API key, kept on the
-        action rows for the audit only."""
+        action rows for the audit only. ``lookup_only``: settle an earlier attempt by looking AutoCount up,
+        never POST (a cancel uses it: nothing found = ``failed`` / ``TILL_NOT_CREATED``)."""
         ref = check_ref(order_ref)
         given_ref = str((params.get("header") or {}).get("ref") or "").strip()
         if given_ref and given_ref != ref:
@@ -224,8 +238,14 @@ class TillOrderService:
         if row.status in (TILL_SYNCED, TILL_CANCELLED):
             return self.answer(row, RESULT_EXISTING, message="", payload_changed=row.payload_hash != digest)
 
+        self._free_stale(tenant_id, company_id, self._op(tenant_id, company_id, create_key(ref)))
+        # serialise first attempts per order number: the lock holds until run_primitive commits its operation
+        # row, so a racing create then sees that operation (and resends THIS body) instead of a different one
+        row = self.get(tenant_id, company_id, ref, lock=True) or row
+        if row.status in (TILL_SYNCED, TILL_CANCELLED):
+            self.db.commit()
+            return self.answer(row, RESULT_EXISTING, message="", payload_changed=row.payload_hash != digest)
         op = self._op(tenant_id, company_id, create_key(ref))
-        self._free_stale(tenant_id, company_id, op)
         sent = row.sent_json if isinstance(row.sent_json, dict) else None
         # only an attempt that MAY have landed is settled with its own body; a refused one never landed
         # (the gateway releases its key), so the caller's corrected body runs fresh
@@ -235,28 +255,37 @@ class TillOrderService:
             # would be IDEMPOTENCY_CONFLICT and could never settle it)
             params, header, lines = sent["params"], sent["header"], sent["lines"]
         payload_changed = _hash(params) != digest
-        row.sent_json = {"params": params, "header": header, "lines": lines}
-        row.payload_hash = _hash(params)
-        self.db.commit()
+        if not lookup_only:
+            row.sent_json = {"params": params, "header": header, "lines": lines}
+            row.payload_hash = _hash(params)
+        # no commit here: run_primitive's own commit of its operation row also releases the row lock
+
+        def call() -> PrimitiveResult:
+            if lookup_only:
+                return PrimitiveResult(None, OUTCOME_REFUSED, TILL_NOT_CREATED, NOT_CREATED_MESSAGE)
+            return self.prims.create_doc(tenant_id=tenant_id, company_id=company_id, kind=KIND,
+                                         header=header, lines=lines, key_id=key_id)
 
         answer = self.ops.run_primitive(
             tenant_id=tenant_id, company_id=company_id, key_id=TILL_KEY_ID, idempotency_key=create_key(ref),
-            name="create_doc", kind=KIND, doc_key=None, params=params,
-            call=lambda: self.prims.create_doc(tenant_id=tenant_id, company_id=company_id, kind=KIND,
-                                               header=header, lines=lines, key_id=key_id),
-            frame=self.prims,
+            name="create_doc", kind=KIND, doc_key=None, params=params, call=call, frame=self.prims,
         )
+        self.db.commit()
         self.db.expire_all()
         row = self.get(tenant_id, company_id, ref) or row
         op = self._op(tenant_id, company_id, create_key(ref))
         row.create_operation_id = op.id if op is not None else row.create_operation_id
-        result = self._settle_create(row, answer, prior, header)
+        result = self._settle_create(row, answer, prior, header, op)
         self.db.commit()
         return self.answer(row, result, gateway=dict(answer, operationId=answer.get("operationId") or row.create_operation_id),
                            payload_changed=payload_changed)
 
-    def _settle_create(self, row: AcTillOrder, answer: Dict[str, Any], prior: bool, header: Dict[str, Any]) -> str:
+    def _settle_create(self, row: AcTillOrder, answer: Dict[str, Any], prior: bool, header: Dict[str, Any],
+                       op: Optional[AcWriteOperation]) -> str:
         outcome, code = answer.get("outcome"), answer.get("errorCode")
+        if row.status in (TILL_SYNCED, TILL_CANCELLED) and not (outcome in (OUTCOME_DONE, OUTCOME_MISMATCH)
+                                                               and answer.get("docKey")):
+            return RESULT_EXISTING  # a racing call already settled it: never downgrade
         row.error_code, row.message = code, answer.get("message") or None
         if outcome in (OUTCOME_DONE, OUTCOME_MISMATCH) and answer.get("docKey"):
             # mismatch = the SO exists but read back differently: it is still THE SO (never create another)
@@ -276,7 +305,11 @@ class TillOrderService:
         if outcome == NEEDS_ATTENTION:
             row.status = TILL_NEEDS_ATTENTION
             return RESULT_NEEDS_ATTENTION
-        if outcome == OUTCOME_REFUSED or (outcome == OUTCOME_VENDOR_ERROR and code == VENDOR_REFUSED):
+        snapshot = op.snapshot_json if op is not None and isinstance(op.snapshot_json, dict) else {}
+        if outcome == OUTCOME_REFUSED or (
+                outcome == OUTCOME_VENDOR_ERROR and snapshot.get("vendorClass") in PRE_SAVE_REFUSALS):
+            # only what provably saved nothing (the gateway's own release rule); any other vendor refusal may
+            # have landed and stays unknown, so the next create or cancel looks it up
             row.status = TILL_FAILED
             return RESULT_FAILED
         row.status = TILL_UNKNOWN  # vendor_error / pending_verification: may have landed, looked up next time
@@ -297,7 +330,7 @@ class TillOrderService:
             # the create's outcome is not known: settle it first (a look-up, never a blind second create)
             settled = self.create(tenant_id=tenant_id, company_id=company_id, order_ref=ref,
                                   params=row.sent_json["params"], header=row.sent_json["header"],
-                                  lines=row.sent_json["lines"], key_id=key_id)
+                                  lines=row.sent_json["lines"], key_id=key_id, lookup_only=True)
             row = self.get(tenant_id, company_id, ref) or row
             if row.status != TILL_SYNCED:
                 if row.status == TILL_FAILED:

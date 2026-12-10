@@ -58,8 +58,10 @@ order number is 422 `TILL_REF_CONFLICT`.
      under the same key, so the gateway reads AutoCount back (SOs created around the first attempt,
      same debtor, same lines, same `Ref`) and only writes when it is truly absent. Found -> `recovered`,
      no second SO;
-   - AutoCount or SS refused it (e.g. unknown debtor, missing field) -> `failed`, message verbatim; the
-     key is released and the next call (with the corrected body) tries again.
+   - SS refused it (e.g. missing field) or AutoCount refused it with an error proven to save nothing
+     (the gateway's `PRE_SAVE_REFUSALS`, e.g. unknown debtor) -> `failed`, message verbatim; the key is
+     released and the next call (with the corrected body) tries again. Any other AutoCount error may
+     have landed and stays `unknown` (looked up next time).
 3. **Every AutoCount call is logged** in `ac_api_call_log` with the request id and acting user, masked.
    Credentials never appear in a log, an error or an answer.
 4. **Writes only where switched on.** The gateway's own switches: outside the production deploy only
@@ -69,7 +71,8 @@ order number is 422 `TILL_REF_CONFLICT`.
 5. **Cancel by till order number.**
    - no ledger row, or the create was refused -> no-op, `not_found`;
    - already cancelled (ledger or AutoCount "void") -> no-op, `already_cancelled`;
-   - create outcome unknown -> settle the create first (look-up, never a blind write), then cancel;
+   - create outcome unknown -> look AutoCount up first (look-up only: a cancel never POSTs a create);
+     found -> cancel it, not found -> `not_found` (the order can still be created later, once);
    - SO delivered or invoiced (transferred onward) -> `not_cancellable`, "already delivered or invoiced",
      nothing changed;
    - otherwise AutoCount's cancel is called; the ledger records reason, time and `cancelled`.
@@ -116,9 +119,10 @@ order number is 422 `TILL_REF_CONFLICT`.
 
 ## Tests
 
-`service_backend/tests/test_autocount_till_orders.py` (28): create, double create, changed payload,
+`service_backend/tests/test_autocount_till_orders.py` (33): create, double create, changed payload,
 another API key, refusal released, lost answer recovered by `Ref`, look-alike not ours, timeout / fail
-posts once more, kill mid-call, cancel then no-op, cancel unknown, cancel of a failed create,
+posts once more, kill mid-call, pre-save vs may-have-landed refusals, cancel then no-op,
+cancel after an unknown create never POSTs, generic route ignores a caller's `matchRef`, cancel unknown, cancel of a failed create,
 not cancellable, already void, cancel after a lost answer, create after cancel, read, bad ref, ref
 conflict, empty lines, scope, live book refused, call log.
 
