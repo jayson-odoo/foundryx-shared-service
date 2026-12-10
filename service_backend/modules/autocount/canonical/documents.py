@@ -328,11 +328,11 @@ def advertises_einvoice(advertised: Any) -> bool:
 # ASK-CS-AC-SS (CRM lane ASK-CS-AC-CRM): ``created_by`` (AutoCount
 # ``SO.CreatedUserID``) on the SO header; sent only when the CRM ADVERTISES at
 # least this, so an older CRM never sees the key.
-CREATED_BY_MIN_CONTRACT: Tuple[int, int] = (2, 22)
+CREATED_BY_MIN_CONTRACT: Tuple[int, int] = (2, 24)
 
 
 def advertises_created_by(advertised: Any) -> bool:
-    """True when the advertised contract is known and >= 2.22 (``advertises_at_least``)."""
+    """True when the advertised contract is known and >= 2.24 (``advertises_at_least``)."""
     return advertises_at_least(advertised, CREATED_BY_MIN_CONTRACT)
 
 
@@ -787,7 +787,7 @@ class CanonicalSalesOrder(CanonicalDocument):
     branch_code: Optional[str] = Field(None, max_length=50)
     # SS-SO-MODIFIED-BY - AutoCount `SO.LastModifiedUserID` / `SO.CreatedUserID`
     # (`string` transform: trimmed, blank -> null). Never sent as-is: they
-    # feed the derived wire keys `modified_by` and (ASK-CS-AC-SS, >= 2.22)
+    # feed the derived wire keys `modified_by` and (ASK-CS-AC-SS, >= 2.24)
     # `created_by` (the properties of the same names).
     last_modified_user_id: Optional[str] = None
     created_user_id: Optional[str] = None
@@ -847,7 +847,7 @@ class CanonicalSalesOrder(CanonicalDocument):
         # today's payload byte-for-byte and never re-sends for this lane.
         if contract_version >= 2 and self.modified_by is not None:
             payload["modified_by"] = self.modified_by
-        # ASK-CS-AC-SS - contract-gated (>= 2.22): always present for such a
+        # ASK-CS-AC-SS - contract-gated (>= 2.24): always present for such a
         # CRM, ``None`` when the creator is unknown. Per book: each company's
         # task maps its own SO header, so logins are never merged across books.
         if contract_version >= 2 and advertises_created_by(advertised_contract):

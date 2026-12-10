@@ -509,9 +509,9 @@ Per-entity ingest tests for the new fields, back-create paths, `shipping_orders`
   is known (absent = "no user"; the CRM label stays "Sync"). Sent on a v2 connection, NOT contract-
   gated: the CRM (sorento #3314) adds no contract version and its schemas drop unknown keys
   (`extra="ignore"`). The two source keys never go on the wire. Backfill `backfill_so_modified_by` + module Alembic 0057; manifest 0.29.0.
-- 2026-12-10 (ASK-CS-AC-SS, partner of the CRM lane ASK-CS-AC-CRM, contract 2.22): header
+- 2026-12-10 (ASK-CS-AC-SS, partner of the CRM lane ASK-CS-AC-CRM, contract 2.24): header
   `created_by: Optional[str]` on the SO wire = `created_user_id` (AutoCount `SO.CreatedUserID`),
   trimmed, case kept, blank -> null, cut to 100. Sent only on a v2 connection to a CRM advertising
-  >= 2.22 (`CREATED_BY_MIN_CONTRACT` / `sinks_sorento.CREATED_BY_CONTRACT_VERSION`); always present
+  >= 2.24 (`CREATED_BY_MIN_CONTRACT` / `sinks_sorento.CREATED_BY_CONTRACT_VERSION`); always present
   for such a CRM (null when unknown). `modified_by` unchanged. No query, row or migration change (the
   header query selects `CreatedUserID` since 0057); a Repush re-sends it for every SO.

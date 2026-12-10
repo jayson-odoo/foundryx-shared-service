@@ -7,8 +7,8 @@ kept, blank -> null. Unlike ``modified_by`` it does not move when someone
 else saves the SO. ``modified_by`` is unchanged by this lane.
 
 Contract-gated: sent only on a v2 connection to a CRM that ADVERTISES
-contract >= 2.22 (``CREATED_BY_MIN_CONTRACT``), so an older CRM never sees
-the key. On a 2.22 CRM the key is always present (``None`` when unknown).
+contract >= 2.24 (``CREATED_BY_MIN_CONTRACT``), so an older CRM never sees
+the key. On a 2.24 CRM the key is always present (``None`` when unknown).
 Every path that pushes an SO (live sync, backfill, Repush) builds the wire
 body through ``SorentoSink`` -> ``CanonicalSalesOrder.sink_payload``, so a
 Repush re-sends it. All values are fake.
@@ -36,8 +36,8 @@ from modules.autocount.sinks_sorento import (
 from tests.test_autocount_billing_feed import _ok
 from tests.test_autocount_so_modified_by import _ABSENT, _so
 
-NEW = ContractVersion(2, 22)
-OLD = ContractVersion(2, 21)
+NEW = ContractVersion(2, 24)
+OLD = ContractVersion(2, 23)
 
 
 def _wire(record: CanonicalSalesOrder, advertised=NEW, contract_version: int = 2) -> dict:
@@ -77,7 +77,7 @@ def test_the_property_matches_the_wire():
 
 
 # 5 - an older CRM (or a v1 connection) never sees the key.
-@pytest.mark.parametrize("advertised", [None, ContractVersion(1, 9), ContractVersion(2, 20), OLD])
+@pytest.mark.parametrize("advertised", [None, ContractVersion(1, 9), ContractVersion(2, 20), ContractVersion(2, 22), OLD])
 def test_an_older_crm_gets_todays_payload(advertised):
     payload = _wire(_so("ADMIN", "CS1"), advertised=advertised)
     assert "created_by" not in payload
@@ -94,9 +94,9 @@ def test_the_new_key_is_the_only_difference_on_a_new_crm():
     assert {k: v for k, v in new.items() if k != "created_by"} == old
 
 
-def test_the_gate_is_2_22():
-    assert CREATED_BY_MIN_CONTRACT == (2, 22)
-    assert CREATED_BY_CONTRACT_VERSION == ContractVersion(2, 22)
+def test_the_gate_is_2_24():
+    assert CREATED_BY_MIN_CONTRACT == (2, 24)
+    assert CREATED_BY_CONTRACT_VERSION == ContractVersion(2, 24)
     assert advertises_created_by(NEW) and not advertises_created_by(OLD)
     assert not advertises_created_by(None)
 

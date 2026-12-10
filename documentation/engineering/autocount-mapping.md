@@ -271,8 +271,8 @@ operator step, after the CRM release with sorento #3314:
 The SO also sends `created_by` = the `created_user_id` row (AutoCount `SO.CreatedUserID`, already
 selected since section 9), trimmed with its case kept, blank -> `null`, cut to 100 chars. Unlike
 `modified_by` it does not move when someone else saves the SO; `modified_by` is unchanged.
-Contract-gated: sent only on a v2 connection to a CRM advertising >= 2.22 (`CREATED_BY_MIN_CONTRACT`);
+Contract-gated: sent only on a v2 connection to a CRM advertising >= 2.24 (`CREATED_BY_MIN_CONTRACT`);
 for such a CRM the key is always present (`null` when unknown), an older CRM never sees it. Each book
 sends its own AutoCount login (no merging across books). No new query, row or migration. After the CRM
-release that advertises 2.22, press Repush on each SO task so every SO is re-sent once with `created_by`.
+release that advertises 2.24, press Repush on each SO task so every SO is re-sent once with `created_by`.
 
