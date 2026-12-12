@@ -96,3 +96,50 @@ def test_g1_render_routes_stay_not_offered(client, tok):
 
 def test_g1_render_providers_need_the_studio_token(client, world):
     assert client.get(f"{BASE}/v1/studio/render-providers").status_code == 401
+
+
+# ── G2 building blocks: catalogue -> suggest inputs, product -> symbol ──────
+
+from modules.planner3d.studio_adapter import suggest_points  # noqa: E402
+from tests.test_planner3d_studio_adapter import ROWS  # noqa: E402
+
+
+def test_g2_crm_rows_map_to_suggest_products_like_the_public_planner():
+    vanity = next(r for r in ROWS if r["code"] == "SRTBF11847")
+    assert suggest_points.suggest_product(vanity) == {
+        "code": "SRTBF11847", "categoryCode": "WC", "lengthMm": 780, "widthMm": 490, "heightMm": 450,
+        "frontSide": "width", "mountingHeightMm": 800,
+    }
+
+
+def test_g2_categories_keep_display_order():
+    cats = suggest_points.suggest_categories([{"code": "B", "name": "Basins", "display_order": 2}, {"code": "W", "name": "WC", "display_order": None}])
+    assert cats == [{"code": "B", "name": "Basins", "displayOrder": 2}, {"code": "W", "name": "WC", "displayOrder": None}]
+
+
+@pytest.mark.parametrize("name,code,symbol", [
+    ("Wall hung toilet", "X1", "wc"),
+    ("One piece", "SRTWC286-SH", "wc"),
+    ("Water Closet set", "A", "wc"),
+    ("Basin cabinet 800", "V8", "wb"),
+    ("Vanity top", "V9", "wb"),
+    ("Kitchen SINK", "K1", "wb"),
+    ("Basin tap", "T1", "wb"),
+    ("Faucet chrome", "F1", "wb"),
+    ("Mirror cabinet", "M1", "wb"),
+    ("Shower tray", "S1", "ft"),
+    ("Bathtub", "B1", "ft"),
+    ("Floor drain", "D1", "ft"),
+])
+def test_g2_symbol_follows_the_studio_place_fallback(name, code, symbol):
+    # Mirrors the fork's sorento/simple/place.ts groupOf (case-insensitive on name + code), so a suggestion
+    # and a manual place give a product the same symbol.
+    assert suggest_points.symbol_for({"name": name, "code": code}) == symbol
+
+
+def test_g2_every_suggested_symbol_is_a_served_standard_symbol():
+    from modules.planner3d.studio_adapter import symbols
+
+    for key in ("wc", "wb", "ft"):
+        assert symbols.known(key)
+        assert suggest_points.ref_prefix(key)
