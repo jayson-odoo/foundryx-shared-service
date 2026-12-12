@@ -416,3 +416,63 @@ def test_g2_wall_points_sit_exactly_on_the_room_face(client, tok, catalogue, pol
         assert (att["wallId"], att["offset"]) == (want[item["productId"]][0], pytest.approx(want[item["productId"]][1], abs=0.1))
         point, _ = _wall_point(draft, att)
         assert 49 <= point[0] <= 2451 and 49 <= point[1] <= 1851, (polygon, att, point)
+
+
+# ── review round 1 (reviewer findings 1-4) ──────────────────────────────────
+
+import time  # noqa: E402
+
+from modules.planner3d.studio_adapter import suggest_layout  # noqa: E402
+
+
+@pytest.mark.parametrize("mutate,status", [
+    (lambda lv: lv.update(rooms=5), 422),
+    (lambda lv: lv.update(walls=5), 200),
+    (lambda lv: lv.update(openings=5), 200),
+    (lambda lv: lv.update(mepPoints=7), 200),
+    (lambda lv: lv.update(mepPoints=[{"productId": ["TL-1"], "attachment": {"kind": "free", "position": [1, 1]}}]), 200),
+    (lambda lv: lv.update(mepPoints=[{"productId": {"a": 1}}, 3, None]), 200),
+    (lambda lv: lv.update(openings=[{"kind": "door", "wallId": ["w0"], "offset": 1, "width": 800}]), 200),
+])
+def test_g2_malformed_draft_fields_never_500(client, tok, catalogue, mutate, status):
+    draft = _room_draft()
+    mutate(draft["levels"][0])
+    d = _design(client, tok, draft=_room_draft())
+    assert _suggest(client, tok, d["id"], {"draft": draft}).status_code == status
+
+
+def test_g2_an_oversized_room_answers_fast_with_a_note(client, tok, catalogue):
+    big = 1e10
+    draft = _room_draft(polygon=[[0, 0], [big, 0], [big, big], [0, big]])
+    for wall in draft["levels"][0]["walls"]:
+        wall["height"] = 10  # nothing fits: the worst case for the wall search
+    d = _design(client, tok, draft=_room_draft())
+    start = time.monotonic()
+    res = _suggest(client, tok, d["id"], {"draft": draft})
+    assert time.monotonic() - start < 3
+    assert res.status_code == 200 and res.json()["items"] == [] and res.json()["note"]
+
+
+def _seated_frame(draft):
+    level = draft["levels"][0]
+    frame = suggest_layout._frame(suggest_layout._polygon(level["rooms"][0]))
+    suggest_layout._seat_walls(frame, level)
+    return frame, level
+
+
+def test_g2_opening_offset_is_its_start_edge():
+    door = {"id": "o1", "wallId": "w0", "kind": "door", "offset": 850, "width": 800}
+    frame, level = _seated_frame(_room_draft(openings=[door]))
+    assert suggest_layout._openings(frame, level) == [{"kind": "door", "wall": "north", "centreMm": pytest.approx(1200), "widthMm": 800.0}]
+
+
+def test_g2_an_existing_wall_point_is_seated_against_its_wall():
+    toilet = next(r for r in CATALOGUE if r["code"] == "TL-1")
+    point = {"id": "p1", "ref": "WC1", "productId": "TL-1", "attachment": {"kind": "wall", "wallId": "w0", "offset": 1250, "face": "pos"}}
+    frame, level = _seated_frame(_room_draft(points=[point]))
+    room = {"widthMm": 2400, "lengthMm": 1800, "heightMm": 2700}
+    items = suggest_layout._existing_items(frame, level, {"TL-1": toilet}, room)
+    assert len(items) == 1
+    item = items[0]
+    assert item["wall"] == "north" and item["rotation"] == 0
+    assert item["x"] == pytest.approx(1200) and item["z"] == pytest.approx(item["depthMm"] / 2)
