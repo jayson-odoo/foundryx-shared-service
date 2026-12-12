@@ -28,9 +28,13 @@ EPS_MM = 1.0  # the studio's own node tolerance (fork lib/rooms.ts EPS)
 DEFAULT_ROOM_HEIGHT_MM = 2600
 NOT_RECTANGLE = "Suggestions work on rectangular rooms for now."
 TOO_LARGE = "This room is too large for suggestions."
+TOO_BUSY = "This room has too many doors, windows or items for suggestions."
 # The rules search each wall in 50 mm steps; an unbounded room would hold a worker for minutes. The hosted
 # planner caps a room side at 6000 mm (room.ts MAX_ROOM_MM); a studio room may be larger, so allow more.
 MAX_INSIDE_MM = 20_000
+# Each fit check walks every opening and item, so their counts bound the work like the size does.
+MAX_OPENINGS = 100
+MAX_EXISTING = 200
 FREE_SYMBOLS = {"ft"}
 SIDES = ("north", "south", "west", "east")
 # Inward normal of each side in the room's local (x, z) frame.
@@ -338,7 +342,11 @@ def run(db: Session, user: StudioUser, design_id: str, body: Any) -> Dict[str, A
     by_code = {r["code"]: r for r in rows}
     room = {"widthMm": width, "lengthMm": length, "heightMm": height}
     design = {"room": room, "openings": _openings(frame, level), "items": []}
+    if len(design["openings"]) > MAX_OPENINGS:
+        return {"items": [], "note": TOO_BUSY}
     design["items"] = _existing_items(frame, level, by_code, room)
+    if len(design["items"]) > MAX_EXISTING:
+        return {"items": [], "note": TOO_BUSY}
     counter = iter(range(1, 10_000))
     out = suggest.suggest_layout(design, [suggest_points.suggest_product(r) for r in rows], categories, lambda: f"s{next(counter)}")
 

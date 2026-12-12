@@ -7,13 +7,10 @@
 //     && cp service_backend/tests/fixtures/planner3d_suggest_parity.gen.ts "$d"/gen.ts \
 //     && node "$d"/gen.ts service_backend/tests/fixtures/planner3d_suggest_parity.json
 import { writeFileSync } from 'node:fs';
-import { suggestLayout } from './suggest.ts';
-import { addItem, placeOpening, ROOM_HEIGHT_MM } from './room.ts';
+import { suggestLayout, type SuggestCategory, type SuggestProduct } from './suggest.ts';
+import { addItem, placeOpening, ROOM_HEIGHT_MM, type Design } from './room.ts';
 
-type P = {
-  code: string; categoryCode: string; lengthMm: number | null; widthMm: number | null; heightMm: number | null;
-  frontSide: 'length' | 'width' | null; mountingHeightMm: number | null;
-};
+type P = SuggestProduct;
 const p = (code: string, cat: string, [l, w, h]: (number | null)[], front: 'length' | 'width' | null = null, mount: number | null = null): P =>
   ({ code, categoryCode: cat, lengthMm: l, widthMm: w, heightMm: h, frontSide: front, mountingHeightMm: mount });
 
@@ -28,12 +25,17 @@ const SAMPLE: P[] = [
 ];
 const CATS = ['toilets', 'basins', 'mirrors', 'showers', 'bathtubs', 'storage'].map((code, i) => ({ code, name: code, displayOrder: i }));
 
-const room = (w: number, l: number) => ({ room: { widthMm: w, lengthMm: l, heightMm: ROOM_HEIGHT_MM }, openings: [] as any[], items: [] as any[] });
+const room = (w: number, l: number): Design => ({ room: { widthMm: w, lengthMm: l, heightMm: ROOM_HEIGHT_MM }, openings: [], items: [] });
 
-const cases: any[] = [];
-function add(name: string, design: any, products: P[], categories: any[]) {
+interface Case {
+  name: string;
+  input: { design: Design; products: P[]; categories: SuggestCategory[] };
+  expected: { design: Design; addedIds: string[]; leftOut: string[] };
+}
+const cases: Case[] = [];
+function add(name: string, design: Design, products: P[], categories: SuggestCategory[]) {
   let n = 0;
-  const out = suggestLayout(design, products as any, categories, () => `s${++n}`);
+  const out = suggestLayout(design, products, categories, () => `s${++n}`);
   cases.push({ name, input: { design, products, categories }, expected: { design: out.design, addedIds: out.addedIds, leftOut: out.leftOut } });
 }
 
@@ -43,7 +45,7 @@ add('large room fits everything', room(4000, 3000), SAMPLE, CATS);
 add('door and window', placeOpening(placeOpening(room(2400, 1800), 'door', 'south', 1200), 'window', 'north', 1200), SAMPLE, CATS);
 add('door on the west wall', placeOpening(room(2000, 2600), 'door', 'west', 500), SAMPLE, CATS);
 {
-  const base = addItem(room(2400, 1800), SAMPLE[0] as any, 'own1').design;
+  const base = addItem(room(2400, 1800), SAMPLE[0], 'own1').design;
   add('existing toilet is kept and not added again', base, SAMPLE, CATS);
 }
 add('no categories: product order wins', room(2400, 1800), SAMPLE, []);
