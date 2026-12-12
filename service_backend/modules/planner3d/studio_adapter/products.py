@@ -134,9 +134,14 @@ def _fetch(url: str) -> bytes:
     return data
 
 
-def catalog(db: Session, user: StudioUser) -> Dict[str, Any]:
+def category_rows(db: Session, user: StudioUser) -> List[Dict[str, Any]]:
+    """The company's catalogue categories (``code``, ``name``, ``display_order``), or 503."""
     try:
-        cats = catalogue_service.categories(db, user.tenant_id, user.company_code)["data"]
+        return catalogue_service.categories(db, user.tenant_id, user.company_code)["data"]
     except CatalogueUnavailable:
         raise P3Error(503, "service_unavailable", UNAVAILABLE) from None
+
+
+def catalog(db: Session, user: StudioUser) -> Dict[str, Any]:
+    cats = category_rows(db, user)
     return {"folders": [{"id": c["code"], "label": c["name"], "tier": "public"} for c in cats], "items": []}

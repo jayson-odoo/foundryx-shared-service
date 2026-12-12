@@ -17,7 +17,7 @@ from sqlalchemy.orm import Session
 from app.database import get_db
 
 from ..services.errors import P3Error
-from ..studio_adapter import auth, designs, leads, pricing, products, renders, symbols
+from ..studio_adapter import auth, designs, leads, pricing, products, renders, suggest_layout, symbols
 
 router = APIRouter()
 
@@ -237,6 +237,12 @@ async def price_preview(design_id: str, request: Request, db: Session = Depends(
         return pricing.preview(products.crm_rows(db, u), body)
 
     return await _run(_signed_in(db, request, work))
+
+
+@router.post("/v1/studio/designs/{design_id}/suggest-layout")
+async def suggest_layout_route(design_id: str, request: Request, db: Session = Depends(get_db)):
+    body = await _body(request)
+    return await _run(_signed_in(db, request, lambda u: suggest_layout.run(db, u, design_id, body)))
 
 
 @router.get("/v1/studio/designs/{design_id}/quotation")

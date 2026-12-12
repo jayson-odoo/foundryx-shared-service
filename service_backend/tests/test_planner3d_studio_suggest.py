@@ -380,3 +380,39 @@ def test_g2_catalogue_down_is_503(client, tok, crm):
     d = _design(client, tok, draft=draft)
     crm["status"] = 500
     assert _suggest(client, tok, d["id"], {"draft": draft}).status_code == 503
+
+
+def _expected_offsets(draft_walls, openings=()):
+    """Each rules item's offset on its wall, from the wall's a, for the 2500 x 1900 centreline fixture (T = 100)."""
+    out = suggest.suggest_layout(
+        {"room": {"widthMm": 2400, "lengthMm": 1800, "heightMm": 2700}, "openings": list(openings), "items": []},
+        [suggest_points.suggest_product(r) for r in CATALOGUE], [{"code": "WC", "name": "Water Closet", "displayOrder": 1}], _counter(),
+    )
+    want = {}
+    for item in out["design"]["items"]:
+        x, z = item["x"] + T / 2, item["z"] + T / 2  # centreline frame
+        back = {"north": (x, 0), "south": (x, 1900), "west": (0, z), "east": (2500, z)}[item["wall"]]
+        for w in draft_walls:
+            (ax, ay), (bx, by) = w["a"], w["b"]
+            on = (ay == by == back[1] and min(ax, bx) <= back[0] <= max(ax, bx)) or (ax == bx == back[0] and min(ay, by) <= back[1] <= max(ay, by))
+            if on:
+                want[item["code"]] = (w["id"], abs(back[0] - ax) + abs(back[1] - ay))
+    return want
+
+
+@pytest.mark.parametrize("polygon", [
+    [[0, 0], [2500, 0], [2500, 1900], [0, 1900]],
+    [[0, 0], [0, 1900], [2500, 1900], [2500, 0]],  # the other winding: the room is on each wall's negative side
+])
+def test_g2_wall_points_sit_exactly_on_the_room_face(client, tok, catalogue, polygon):
+    draft = _room_draft(polygon=polygon)
+    d = _design(client, tok, draft=draft)
+    items = _suggest(client, tok, d["id"], {"draft": draft}).json()["items"]
+    want = _expected_offsets(draft["levels"][0]["walls"])
+    walled = [i for i in items if i["attachment"]["kind"] == "wall"]
+    assert len(walled) == 3
+    for item in walled:
+        att = item["attachment"]
+        assert (att["wallId"], att["offset"]) == (want[item["productId"]][0], pytest.approx(want[item["productId"]][1], abs=0.1))
+        point, _ = _wall_point(draft, att)
+        assert 49 <= point[0] <= 2451 and 49 <= point[1] <= 1851, (polygon, att, point)
