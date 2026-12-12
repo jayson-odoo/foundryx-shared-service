@@ -123,6 +123,7 @@ class _Frame:
         self.thick = {s: 0.0 for s in SIDES}
         self.walls: Dict[str, List[Dict[str, Any]]] = {s: [] for s in SIDES}
         self.ox = self.oz = 0.0
+        self.by_id: Optional[Dict[str, Tuple[str, Dict[str, Any]]]] = None
 
     def local(self, p: Pt) -> Pt:
         d = _sub(p, self.c0)
@@ -207,12 +208,20 @@ def _along(side: str, inner: Pt) -> float:
     return inner[0] if side in ("north", "south") else inner[1]
 
 
+def _key(wall_id: Any) -> Optional[str]:
+    """A wall id usable as a lookup key; anything else matches no wall."""
+    return wall_id if isinstance(wall_id, str) else None
+
+
 def _wall_side(frame: _Frame, wall_id: Any) -> Optional[Tuple[str, Dict[str, Any]]]:
-    for side in SIDES:
-        for wall in frame.walls[side]:
-            if wall["id"] == wall_id:
-                return side, wall
-    return None
+    if frame.by_id is None:  # one index per request: lookups stay O(1) on a crowded draft
+        frame.by_id = {}
+        for side in SIDES:
+            for wall in frame.walls[side]:
+                if _key(wall["id"]) is not None:
+                    frame.by_id.setdefault(wall["id"], (side, wall))
+    key = _key(wall_id)
+    return frame.by_id.get(key) if key is not None else None
 
 
 def _openings(frame: _Frame, level: Dict[str, Any]) -> List[Dict[str, Any]]:
@@ -233,7 +242,15 @@ def _openings(frame: _Frame, level: Dict[str, Any]) -> List[Dict[str, Any]]:
     return out
 
 
-def _point_position(level: Dict[str, Any], point: Dict[str, Any]) -> Optional[Tuple[Pt, Any]]:
+def _level_walls(level: Dict[str, Any]) -> Dict[str, Dict[str, Any]]:
+    out: Dict[str, Dict[str, Any]] = {}
+    for w in _list(level.get("walls")):
+        if isinstance(w, dict) and _key(w.get("id")) is not None:
+            out.setdefault(w["id"], w)
+    return out
+
+
+def _point_position(walls: Dict[str, Dict[str, Any]], point: Dict[str, Any]) -> Optional[Tuple[Pt, Any]]:
     att = point.get("attachment")
     if not isinstance(att, dict):
         return None
@@ -242,7 +259,8 @@ def _point_position(level: Dict[str, Any], point: Dict[str, Any]) -> Optional[Tu
         return (p, None) if p else None
     if att.get("kind") != "wall" or not _num(att.get("offset")):
         return None
-    wall = next((w for w in _list(level.get("walls")) if isinstance(w, dict) and w.get("id") == att.get("wallId")), None)
+    key = _key(att.get("wallId"))
+    wall = walls.get(key) if key is not None else None
     seg = _wall_segment(wall)
     if seg is None:
         return None
@@ -257,10 +275,11 @@ def _point_position(level: Dict[str, Any], point: Dict[str, Any]) -> Optional[Tu
 
 def _existing_items(frame: _Frame, level: Dict[str, Any], by_code: Dict[str, Dict[str, Any]], room: Dict[str, Any]) -> List[Dict[str, Any]]:
     items = []
+    walls = _level_walls(level)
     for i, point in enumerate(_list(level.get("mepPoints"))):
         if not isinstance(point, dict) or not isinstance(point.get("productId"), str) or point["productId"] not in by_code:
             continue
-        pos = _point_position(level, point)
+        pos = _point_position(walls, point)
         if pos is None:
             continue
         x, z = frame.world_to_inner(pos[0])
