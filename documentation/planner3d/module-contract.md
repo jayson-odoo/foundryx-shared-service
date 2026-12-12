@@ -392,6 +392,27 @@ least as wide, door swings and windows kept clear, categories already in the roo
   level. `items: []` when nothing fits or there is nothing to add; `note` names the categories that did not fit.
 - The catalogue is the company's CRM catalogue (C1); C1 down: `503`.
 
+**G3 `POST /planner3d/studio/v1/sorento/public/start`.** No bearer. Body `{"company": "<planner3d company code>",
+"source": "<optional text, up to 64 characters, not stored>"}`.
+- Every call counts in its own per-IP bucket, 5 per hour (`throttle_planner3d_studio_start_*`), keyed by the
+  caller's address (X-Forwarded-For only from a trusted proxy, as on every SS throttle). Over it: `429`
+  `{"detail": "Too many requests. Try again shortly."}` with `Retry-After`.
+- The company goes through the public planner's gate (7.1): unknown code, inactive company, planner3d off or the
+  tenant's public planner switch off (the default) all answer the same `404 {"detail": "This page is not
+  available."}`. A missing or non-text `company`, or a bad `source`: `422`.
+- Answer `200 {"access_token": "<studio token>", "expires_at": "<UTC, 24 h on>", "designId": "sdn_..."}`. Each start
+  makes ONE new empty design (`Untitled design`, no lead) and a guest token for it: role `DESIGNER`, name `Guest`,
+  scoped to that design only. `GET /v1/auth/me` answers `"guest": true` for it (`false` for a CRM user).
+
+**G5 guest scope.** A guest token reaches, on ITS design only: get, rename, draft save, versions (save and read),
+price preview, suggest-layout, quotation, sync-quotation (the same `409 not_available` as a CRM user until the
+quotation slice), parity report and MEP versions. It also reads the catalogue the editor needs (products, product
+models, catalog, MEP symbols, symbol products, product search, title blocks, render providers) and the constant
+empty lists (templates, option lists, factory settings, material packages, floor plans). Everything else (design
+list, design create, leads, a single floor plan, any other studio path) and every other design: `403 {"detail":
+"Not available as a guest."}`. Cost is never sent (the same as for a CRM user). The token stops working after
+24 h (`401`) and as soon as the tenant's public planner switch is off or the company is inactive (`403`).
+
 ## 4. Tenant settings, caps and concurrency
 
 One `p3_settings` row per tenant, edited by SS staff on the module's settings screen:
