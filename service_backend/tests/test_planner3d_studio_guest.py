@@ -359,3 +359,106 @@ def test_g5_guest_is_403_once_the_public_switch_is_off(client, pub, guest):
 def test_g5_guest_never_reaches_the_launch_or_gateway(client, guest):
     h = _h(guest["access_token"])
     assert client.post("/api/v1/planner3d/studio/tickets", json={"company": CODE}, headers=h).status_code == 401
+
+
+# ── security review round 1 ─────────────────────────────────────────────────
+
+from modules.planner3d.studio_adapter import designs as studio_designs  # noqa: E402
+from modules.planner3d.studio_adapter import leads as studio_leads  # noqa: E402
+
+
+def _remember_lead(sf, lead_id="L-1001", customer="Customer One"):
+    db = sf()
+    try:
+        studio_leads.remember(db, DEFAULT_TENANT_ID, _company_id(sf), {"id": lead_id, "code": "LD-1", "customer": customer})
+        db.commit()
+    finally:
+        db.close()
+
+
+def _company_id(sf):
+    db = sf()
+    try:
+        return db.query(P3Company).filter(P3Company.code_lookup == CODE.lower()).one().id
+    finally:
+        db.close()
+
+
+def test_sr1_guest_rename_never_links_a_lead(client, pub, guest):
+    _remember_lead(pub)
+    h, did = _h(guest["access_token"]), guest["designId"]
+    res = client.patch(f"{BASE}/v1/studio/designs/{did}", json={"name": "Mine", "leadId": "L-1001"}, headers=h)
+    assert res.status_code == 200
+    body = res.json()
+    assert body["name"] == "Mine" and body["leadId"] is None and body["leadName"] is None
+    assert "Customer One" not in res.text
+    assert _row(pub, did).lead_ref is None
+
+
+def test_sr1_guest_never_sees_a_linked_lead(client, pub, guest, tok):
+    _remember_lead(pub)
+    client.patch(f"{BASE}/v1/studio/designs/{guest['designId']}", json={"leadId": "L-1001"}, headers=_h(tok))
+    assert _row(pub, guest["designId"]).lead_ref == "L-1001"  # a CRM user may link it
+    res = client.get(f"{BASE}/v1/studio/designs/{guest['designId']}", headers=_h(guest["access_token"]))
+    assert res.json()["leadId"] is None and res.json()["leadName"] is None and "Customer One" not in res.text
+
+
+def test_sr1_guest_versions_are_capped(client, guest, monkeypatch):
+    h, did = _h(guest["access_token"]), guest["designId"]
+    monkeypatch.setattr(studio_designs, "GUEST_MAX_VERSIONS", 3)
+    codes = [client.post(f"{BASE}/v1/studio/designs/{did}/versions", json={}, headers=h).status_code for _ in range(4)]
+    assert codes == [201, 201, 201, 409]
+
+
+def test_sr1_guest_version_cap_is_20():
+    assert studio_designs.GUEST_MAX_VERSIONS == 20
+
+
+def test_sr1_crm_user_versions_are_not_capped(client, tok, monkeypatch):
+    monkeypatch.setattr(studio_designs, "GUEST_MAX_VERSIONS", 1)
+    did = _design(client, tok)["id"]
+    codes = [client.post(f"{BASE}/v1/studio/designs/{did}/versions", json={}, headers=_h(tok)).status_code for _ in range(3)]
+    assert codes == [201, 201, 201]
+
+
+def test_sr1_guest_requests_are_rate_limited_per_ip(client, guest, crm, monkeypatch):
+    monkeypatch.setattr(settings, "throttle_planner3d_studio_guest_max_requests", 3)
+    h = _h(guest["access_token"])
+    codes = [client.get(f"{BASE}/v1/studio/designs/{guest['designId']}", headers=h).status_code for _ in range(4)]
+    assert codes == [200, 200, 200, 429]
+    res = client.get(f"{BASE}/v1/studio/products", headers=h)
+    assert res.status_code == 429 and "Retry-After" in res.headers and res.json() == {"detail": "Too many requests. Try again shortly."}
+
+
+def test_sr1_crm_users_are_not_in_the_guest_bucket(client, guest, tok, monkeypatch):
+    monkeypatch.setattr(settings, "throttle_planner3d_studio_guest_max_requests", 1)
+    for _ in range(3):
+        assert client.get(f"{BASE}/v1/studio/designs", headers=_h(tok)).status_code == 200
+
+
+def test_sr1_guest_designs_stay_out_of_the_crm_list_until_linked(client, pub, guest, tok):
+    _design(client, tok, name="Staff design")
+    names = [d["id"] for d in client.get(f"{BASE}/v1/studio/designs", headers=_h(tok)).json()]
+    assert guest["designId"] not in names and len(names) == 1
+    client.patch(f"{BASE}/v1/studio/designs/{guest['designId']}", json={"leadId": "L-1001"}, headers=_h(tok))
+    names = [d["id"] for d in client.get(f"{BASE}/v1/studio/designs", headers=_h(tok)).json()]
+    assert guest["designId"] in names
+
+
+def test_sr1_studio_bodies_are_capped(client, pub):
+    big = b'{"company": "' + b"x" * (5 * 1024 * 1024) + b'"}'
+    res = client.post(START, content=big, headers={"content-type": "application/json"})
+    assert res.status_code == 413 and res.json() == {"detail": "Request body is too large."}
+
+
+@pytest.mark.parametrize("changes", [{"role": "ORG_ADMIN"}])
+def test_sr1_a_guest_token_must_be_a_designer(client, guest, changes):
+    token = jwt.encode(_forge(guest, **changes), studio_auth._key(), algorithm="HS256")
+    assert client.get(f"{BASE}/v1/auth/me", headers=_h(token)).status_code == 401
+
+
+def test_sr1_a_design_claim_without_the_guest_flag_is_401(client, guest):
+    claims = _forge(guest)
+    del claims["guest"]
+    token = jwt.encode(claims, studio_auth._key(), algorithm="HS256")
+    assert client.get(f"{BASE}/v1/auth/me", headers=_h(token)).status_code == 401
