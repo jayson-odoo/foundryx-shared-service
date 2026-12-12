@@ -98,6 +98,8 @@ THROTTLE_SCOPE_PLANNER3D_PUBLIC = "planner3d_public"
 THROTTLE_SCOPE_PLANNER3D_SAVE = "planner3d_save"
 # Public planner render (PLANNER-3D-PUB-S5, contract 7.3): at most 5 renders per IP per hour.
 THROTTLE_SCOPE_PLANNER3D_RENDER = "planner3d_render"
+# Designer studio guest start (SS-STUDIO-ADAPTER-S4 G3, contract 3.10): every start counts per IP.
+THROTTLE_SCOPE_PLANNER3D_STUDIO_START = "planner3d_studio_start"
 
 # Dashboards gateway (AI dashboard builder S1) - same pattern as Planner 3D.
 THROTTLE_SCOPE_DASHBOARDS_GATEWAY = "dashboards_gateway"

@@ -169,6 +169,9 @@ class Settings(BaseSettings):
     # Public planner render (PLANNER-3D-PUB-S5, contract 7.3): every render request counts.
     throttle_planner3d_render_max_requests: int = 5
     throttle_planner3d_render_window_minutes: int = 60
+    # Designer studio guest start (SS-STUDIO-ADAPTER-S4 G3): each start makes a design, 5 per IP per hour.
+    throttle_planner3d_studio_start_max_requests: int = 5
+    throttle_planner3d_studio_start_window_minutes: int = 60
     throttle_dashboards_gateway_max_fails: int = 20
     throttle_dashboards_gateway_window_minutes: int = 15
     throttle_dashboards_gateway_key_max_requests: int = 600

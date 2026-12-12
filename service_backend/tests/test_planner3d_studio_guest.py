@@ -214,12 +214,27 @@ def test_g5_guest_price_preview_carries_no_cost(client, guest, crm):
     from tests.test_planner3d_studio_adapter import _point
     body = client.post(f"{BASE}/v1/studio/designs/{did}/price-preview", json={"draft": _draft([_point(1, "SRTWC286-SH")])}, headers=h).json()
     assert "700" not in str(body)
-    assert body["total_cost"] is None
+
+    def costs(node):
+        if isinstance(node, dict):
+            for k, v in node.items():
+                if "cost" in k:
+                    yield v
+                yield from costs(v)
+        elif isinstance(node, list):
+            for v in node:
+                yield from costs(v)
+
+    found = list(costs(body))
+    assert found and all(v is None for v in found)
 
 
 @pytest.mark.parametrize("path", [
     "/v1/studio/products", "/v1/studio/catalog", "/v1/studio/render-providers", "/v1/studio/mep/symbols",
     "/v1/studio/mep/symbols/wc/products", "/v1/studio/mep/products/search?q=wc", "/v1/studio/mep/title-blocks",
+    # constant empty shapes the editor loads at start (no tenant data)
+    "/v1/studio/templates", "/v1/studio/factory-settings", "/v1/studio/option-lists", "/v1/studio/material-packages",
+    "/v1/studio/floor-plans",
 ])
 def test_g5_guest_reads_the_catalogue_the_editor_needs(client, guest, crm, path):
     res = client.get(f"{BASE}{path}", headers=_h(guest["access_token"]))
@@ -240,8 +255,7 @@ def test_g5_guest_reads_a_product_model(client, guest, crm):
     ("GET", "/v1/leads"),
     ("GET", "/v1/leads/L1"),
     ("GET", "/v1/studio/floor-plans/p1"),
-    ("GET", "/v1/studio/templates"),
-    ("GET", "/v1/studio/factory-settings"),
+    ("GET", "/v1/studio/unknown-read"),
     ("POST", "/v1/studio/anything/else"),
     ("DELETE", "/v1/studio/designs/x"),
 ])
@@ -312,8 +326,8 @@ def test_g5_expired_guest_token_is_401(client, guest, monkeypatch):
     assert res.status_code == 401
 
 
-def _forge(guest, **changes):
-    claims = jwt.decode(guest["access_token"], studio_auth._key(), algorithms=["HS256"], audience=studio_auth.AUDIENCE)
+def _forge(started, **changes):
+    claims = jwt.decode(started["access_token"], studio_auth._key(), algorithms=["HS256"], audience=studio_auth.AUDIENCE)
     claims.update(changes)
     return claims
 

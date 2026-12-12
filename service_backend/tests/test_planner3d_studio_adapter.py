@@ -223,6 +223,7 @@ def test_ac3_auth_me_is_the_crm_user(client, tok):
     assert user == {
         "id": "crm-user-7", "name": "Aina", "email": None, "role": "DESIGNER", "organization_id": CODE,
         "organization_count": 1, "studio_access": True, "can_view_cost_price": False, "mask_cost_price": True,
+        "guest": False,  # SS-STUDIO-ADAPTER-S4 G3
     }
 
 
