@@ -43,6 +43,7 @@ import {
   AC_SYNC_RUN,
   acCompanyHref,
   acTaskHref,
+  taskLastRunDelivery,
 } from '../../../../../components/autocount-meta';
 
 /** "Re-push all"'s deferred-action key (sprint-5/07 review round - D2/D13:
@@ -217,6 +218,9 @@ export function ActivateTab({
   // gates Run preview, and fixing this means re-running preview after
   // editing the mapping, so Run preview must stay available.
   const previewFailed = previewFailedBlocksActivation(task);
+  // SS-KNOCKOFFS-NULL-KEY 2b - a partly / fully failed push names its send
+  // counts instead of a bare "Last run failed" (shared `runDeliveryLabel`).
+  const lastRunDelivery = taskLastRunDelivery(task);
   // sprint-5/11 S6 follow-ups (owner-reported live) - Activate is withheld
   // for several REASONS (prerequisites, busy, a failed preview); this
   // caption is offered ONLY when a missing preview is the SOLE one, so it
@@ -344,12 +348,18 @@ export function ActivateTab({
       )}
 
       {task.lastRunError && (
-        <Alert variant="destructive" appearance="light" data-testid="task-last-run-error">
+        <Alert
+          variant={lastRunDelivery?.tone ?? 'destructive'}
+          appearance="light"
+          data-testid="task-last-run-error"
+        >
           <AlertIcon>
             <TriangleAlert />
           </AlertIcon>
           <AlertTitle>
-            {task.lastRunErrorCode ? anchorErrorTitle(task.lastRunErrorCode) : 'Last run failed'}
+            {task.lastRunErrorCode
+              ? anchorErrorTitle(task.lastRunErrorCode)
+              : (lastRunDelivery?.label ?? 'Last run failed')}
             {task.lastRunAt ? ` · ${formatDateTime(task.lastRunAt)}` : ''}
           </AlertTitle>
           <AlertDescription>{task.lastRunError}</AlertDescription>

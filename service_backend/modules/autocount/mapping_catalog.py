@@ -395,7 +395,8 @@ SORENTO_FIELDS[ENTITY_GL_JOURNAL_LINES] = _accepted(
     frozenset({"period", "account_prefixes"}),
 )
 SORENTO_LINE_FIELDS[ENTITY_GL_JOURNAL_LINES] = _accepted_line(
-    ("source_ref", "journal_no", "trans_date", "account_no", "description", "amount", "source_type"),
+    ("source_ref", "journal_no", "trans_date", "account_no", "description", "amount", "source_type",
+     "debtor_code", "agent_code", "ko_amount", "ko_total"),
     frozenset({"source_ref", "journal_no", "trans_date", "account_no", "amount"}),
 )
 

@@ -238,7 +238,7 @@ NOT_STORAGE_KEYS = {
         ("ac_spo_po_link", "po_dtl_key"), ("ac_spo_po_link", "spo_dtl_key"),
         ("ac_write_action", "doc_key"), ("ac_write_action", "dtl_key"),
         ("ac_write_operation", "doc_key"), ("ac_write_operation", "dtl_key"),
-        ("ac_write_operation", "idempotency_key"),
+        ("ac_write_operation", "idempotency_key"), ("ac_till_order", "doc_key"),
     ]},
     ("ideas", "intake_definition_key"): "identifier of an intake definition",
     ("lc_source", "source_key"): "lead-source identifier",

@@ -1348,13 +1348,26 @@ _KO_HEADER_QUERY = (
 # The header's ONE AR row, found from `:doc_key` (`IV:{DocKey}` / `DN:{DocKey}`)
 # by seeking the billing table's DocKey; the header already guaranteed the
 # DocNo + DebtorCode match is one-to-one.
+#
+# SS-KNOCKOFFS-NULL-KEY: "Test line query" and the Source-tab Save bind
+# `:doc_key` NULL, and pymssql inlines it, so a bare `SUBSTRING(:doc_key, ...)`
+# reached SQL Server as `SUBSTRING(NULL, ...)` -> Msg 8116 (a bind-time type
+# error a CASE guard cannot hide). `_KO_KEY` types the NULL first: LEFT and
+# SUBSTRING then return NULL, the WHERE is unknown, zero rows. A real
+# `IV:{DocKey}` / `DN:{DocKey}` key is unchanged. No TRY_ functions (error 195
+# below compatibility level 110): the CASE hands the CAST only a digit-only
+# tail (else NULL), so a hand-typed sample key such as `IV:abc` on Test line
+# query gives zero rows like the old TRY_CAST, never Msg 245.
+_KO_KEY = "CAST(:doc_key AS nvarchar(40))"
+_KO_KEY_TAIL = f"SUBSTRING({_KO_KEY}, 4, 20)"
+_KO_KEY_NUMBER = f"CAST(CASE WHEN {_KO_KEY_TAIL} NOT LIKE '%[^0-9]%' THEN {_KO_KEY_TAIL} END AS bigint)"
 _KO_LINE_TARGET = (
     "SELECT 'RI' AS KoType, i.DocKey AS ArDocKey FROM {database}.dbo.IV AS b "
     "JOIN {database}.dbo.ARInvoice AS i ON i.DocNo = b.DocNo AND i.DebtorCode = b.DebtorCode "
-    "WHERE LEFT(:doc_key, 3) = 'IV:' AND b.DocKey = TRY_CAST(SUBSTRING(:doc_key, 4, 20) AS bigint) "
+    f"WHERE LEFT({_KO_KEY}, 3) = 'IV:' AND b.DocKey = {_KO_KEY_NUMBER} "
     "UNION ALL SELECT 'RD', n.DocKey FROM {database}.dbo.DN AS b "
     "JOIN {database}.dbo.ARDN AS n ON n.DocNo = b.DocNo AND n.DebtorCode = b.DebtorCode "
-    "WHERE LEFT(:doc_key, 3) = 'DN:' AND b.DocKey = TRY_CAST(SUBSTRING(:doc_key, 4, 20) AS bigint)"
+    f"WHERE LEFT({_KO_KEY}, 3) = 'DN:' AND b.DocKey = {_KO_KEY_NUMBER}"
 )
 
 # One line per paying document (its rows summed). The CRM refuses a
@@ -1464,25 +1477,73 @@ _GL_HEADER_QUERY = (
     f"FROM ({_GL_MONTHS}) AS m OUTER APPLY ({_GL_AGGREGATES}) AS j"
 )
 
+# SALES-CN-AGENT-8DEC (plan 83, contract 2.21): who a line belongs to. An A/R
+# debit note line (`RD`) has the note's own `SalesAgent`. A credit note line
+# (`RC`) has the salesperson of what the note was knocked off against
+# (`ARCNKnockOff`: type `RI` -> `ARInvoice`, whose sales document (`IV` / `CS`
+# by `SourceType`) holds the `SalesAgent`; type `RD` -> `ARDN.SalesAgent`), one
+# row per salesperson with that salesperson's knock-off sum and the note's
+# total; a note with no knock-off takes the debtor's own `SalesAgent`. A blank
+# agent is NULL. A journal line carries neither debtor nor agent. The canonical
+# record folds the rows of one GL line (`CanonicalGlJournalLines`).
+_GL_AGENT_SHARES = (
+    "SELECT x.AgentCode AS AgentCode, SUM(x.Amount) AS KoAmount, "
+    "SUM(SUM(x.Amount)) OVER () AS KoTotal, COUNT(*) AS KoCount "
+    "FROM (SELECT k.Amount AS Amount, NULLIF(LTRIM(RTRIM(CASE k.KnockOffDocType "
+    "WHEN 'RD' THEN rd.SalesAgent "
+    "ELSE CASE ri.SourceType WHEN 'IV' THEN iv.SalesAgent WHEN 'CS' THEN cs.SalesAgent "
+    "ELSE ri.SalesAgent END END)), '') AS AgentCode "
+    "FROM {database}.dbo.ARCNKnockOff AS k "
+    "LEFT JOIN {database}.dbo.ARDN AS rd ON k.KnockOffDocType = 'RD' AND rd.DocKey = k.KnockOffDocKey "
+    "LEFT JOIN {database}.dbo.ARInvoice AS ri ON k.KnockOffDocType = 'RI' AND ri.DocKey = k.KnockOffDocKey "
+    "LEFT JOIN {database}.dbo.IV AS iv ON ri.SourceType = 'IV' AND iv.DocKey = ri.SourceKey "
+    "LEFT JOIN {database}.dbo.CS AS cs ON ri.SourceType = 'CS' AND cs.DocKey = ri.SourceKey "
+    "WHERE g.SourceType = 'RC' AND k.DocKey = g.SourceKey AND k.KnockOffDocType IN ('RI', 'RD')) AS x "
+    "GROUP BY x.AgentCode"
+)
+
 _GL_LINE_QUERY = (
     "SELECT CONCAT(g.SourceKey, ':', g.GLDtlKey) AS LineRef, "
     "COALESCE(h.DocNo, c.DocNo, d.DocNo) AS JournalNo, g.SourceType AS SourceType, "
     "g.TransDate AS TransDate, g.AccNo AS AccNo, "
     "COALESCE(NULLIF(LTRIM(RTRIM(g.Description)), ''), h.Description) AS Description, "
-    "COALESCE(g.HomeCR, 0) - COALESCE(g.HomeDR, 0) AS Amount "
+    "COALESCE(g.HomeCR, 0) - COALESCE(g.HomeDR, 0) AS Amount, "
+    "NULLIF(LTRIM(RTRIM(COALESCE(c.DebtorCode, d.DebtorCode))), '') AS DebtorCode, "
+    "CASE g.SourceType WHEN 'RD' THEN NULLIF(LTRIM(RTRIM(d.SalesAgent)), '') "
+    "WHEN 'RC' THEN CASE WHEN s.KoCount IS NULL THEN NULLIF(LTRIM(RTRIM(db.SalesAgent)), '') "
+    "ELSE s.AgentCode END END AS AgentCode, "
+    "s.KoAmount AS KoAmount, s.KoTotal AS KoTotal "
     f"FROM {_GL_SOURCES} "
+    "LEFT JOIN {database}.dbo.Debtor AS db ON g.SourceType = 'RC' AND db.AccNo = c.DebtorCode "
+    f"OUTER APPLY ({_GL_AGENT_SHARES}) AS s "
     f"WHERE {_GL_SOURCE_TYPES} "
     "AND g.TransDate >= CASE WHEN :doc_key IS NULL THEN NULL ELSE CAST(CONCAT(:doc_key, '-01') AS date) END "
     "AND g.TransDate < DATEADD(month, 1, CASE WHEN :doc_key IS NULL THEN NULL ELSE CAST(CONCAT(:doc_key, '-01') AS date) END) "
-    "ORDER BY g.TransDate, g.SourceKey, g.GLDtlKey"
+    "ORDER BY g.TransDate, g.SourceKey, g.GLDtlKey, s.AgentCode"
 )
 
 # First column aliased `DocKey` (`SqlDbSource.fetch_fingerprints` reads that
 # exact name); its value is the `Period` key.
+# SALES-CN-AGENT-8DEC (AC-16): a knock-off added to (or moved on) an OLD credit
+# note moves no GL line and no `LastModified`, yet changes who the note's lines
+# belong to; the month's credit note knock-offs (count, sum, key sum) join the
+# fingerprint so that month is re-sent.
+_GL_KO_AGGREGATES = (
+    "SELECT COUNT(*) AS KoCount, SUM(k.Amount) AS KoAmount, "
+    "SUM(CAST(k.KnockOffDocKey AS decimal(38, 0))) AS KoKeys "
+    "FROM {database}.dbo.ARCNKnockOff AS k "
+    "WHERE k.KnockOffDocType IN ('RI', 'RD') AND k.DocKey IN ("
+    "SELECT n.SourceKey FROM {database}.dbo.GLDTL AS n WHERE n.SourceType = 'RC' "
+    "AND n.TransDate >= m.DocDate AND n.TransDate < DATEADD(month, 1, m.DocDate))"
+)
+
 _GL_FINGERPRINT_QUERY = (
     "SELECT m.Period AS DocKey, COALESCE(j.JeCount, 0) AS FpJeCount, "
-    "COALESCE(j.JeAmount, 0) AS FpJeAmount, j.JeModified AS FpJeModified "
+    "COALESCE(j.JeAmount, 0) AS FpJeAmount, j.JeModified AS FpJeModified, "
+    "COALESCE(ko.KoCount, 0) AS FpKoCount, COALESCE(ko.KoAmount, 0) AS FpKoAmount, "
+    "COALESCE(ko.KoKeys, 0) AS FpKoKeys "
     f"FROM ({_GL_MONTHS}) AS m OUTER APPLY ({_GL_AGGREGATES}) AS j "
+    f"OUTER APPLY ({_GL_KO_AGGREGATES}) AS ko "
     "WHERE m.DocDate >= :from_date"
 )
 
@@ -1515,6 +1576,12 @@ GL_JOURNAL_LINES_PRESET = DocumentPreset(
         PresetField("Amount", "amount", "decimal", required=True),
         # SS-GL-FEED-520: JE / RC / RD, never on the wire (picks the prefix row).
         PresetField("SourceType", "source_type", "string"),
+        # SALES-CN-AGENT-8DEC (contract 2.21): the line's debtor and salesperson
+        # (the last two are the split basis, internal).
+        PresetField("DebtorCode", "debtor_code", "string"),
+        PresetField("AgentCode", "agent_code", "string"),
+        PresetField("KoAmount", "ko_amount", "decimal"),
+        PresetField("KoTotal", "ko_total", "decimal"),
     ),
     fingerprint_query=_GL_FINGERPRINT_QUERY,
 )

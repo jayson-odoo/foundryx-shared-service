@@ -59,6 +59,7 @@ import type {
   AutocountEtlTask,
   AutocountOpenIncident,
 } from '@/types/autocount';
+import { ClampedText } from '@/components/platform/clamped-text';
 import {
   AC_COMPANIES_MANAGE,
   AC_COMPANIES_PATH,
@@ -68,6 +69,7 @@ import {
   acCompanyHref,
   entityLabel,
   isHttpOnlyEntity,
+  taskLastRunDelivery,
   type AcTaskTab,
 } from '../../../../../components/autocount-meta';
 import { useAutocountRunsListConfig } from '../../../../components/use-runs-list-config';
@@ -723,6 +725,7 @@ export function TaskEditorView({ companyId, entityType, initialTab = 'query' }: 
     // absent, so reading `task.sourceImpl` straight would badge "Database"
     // even on an `http` company's freshly-opened, never-saved editor.
     const sourceBadgeLabel = derivedImpl === 'autocount_http' ? 'Open API' : 'Database';
+    const lastRunDelivery = taskLastRunDelivery(task);
 
     // The lifecycle in the form "…" so it is reachable from every tab; the
     // Review & Activate tab carries the same buttons beside the preview.
@@ -801,8 +804,16 @@ export function TaskEditorView({ companyId, entityType, initialTab = 'query' }: 
           </Badge>
           <StatusBadge status={status} registry={AC_ETL_STATUS_REGISTRY} />
           {task.lastRunError && (
-            <Badge variant="destructive" appearance="light" size="sm" data-testid="task-header-error">
-              Last run failed
+            <Badge
+              variant={lastRunDelivery?.tone ?? 'destructive'}
+              appearance="light"
+              size="sm"
+              className="min-w-0 max-w-full"
+              data-testid="task-header-error"
+            >
+              {/* SS-KNOCKOFFS-NULL-KEY 2b - the same label as the Activate
+                  banner and the Runs list (shared `taskLastRunDelivery`). */}
+              <ClampedText text={lastRunDelivery?.label ?? 'Last run failed'} lines={1} />
             </Badge>
           )}
         </span>

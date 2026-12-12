@@ -331,6 +331,10 @@ export interface AutocountSyncRun {
   queueWaitMs?: number | null;
   /** Why a `skipped` tick did not run (e.g. the previous run was still going). */
   skipReason: string | null;
+  /** Consumer sends (chunk POSTs) this run made / how many failed; null on a
+   * run with no push or recorded before the fields existed. */
+  requests?: number | null;
+  requestsFailed?: number | null;
 }
 
 /** Disposition of one staged record. */
@@ -1252,6 +1256,10 @@ export interface AutocountEtlTask {
    */
   lastRunError: string | null;
   lastRunErrorCode: AutocountAnchorErrorCode | string | null;
+  /** SS-KNOCKOFFS-NULL-KEY 2b - the last finished run's consumer sends and
+   * failed sends (`runDeliveryLabel`); null when there is no such run. */
+  lastRunRequests?: number | null;
+  lastRunRequestsFailed?: number | null;
   /** AUTOCOUNT-LOAD-STRATEGY s6 - pages / run time of this task's last good
    * run, for the hint under its own "Pause between pages". */
   pageRunHint?: PageRunFieldHint | null;

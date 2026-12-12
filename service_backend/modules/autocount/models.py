@@ -1342,3 +1342,47 @@ class AcWriteMode(AutocountBase):
     state_json = Column(_JSON, nullable=True)
     updated_at = Column(UTCDateTime, nullable=True)
     updated_by = Column(String, nullable=True)  # the admin user id who set the mode
+
+
+# ── till-order Sales Orders (SS-AUTOCOUNT-SO-WRITE) ───────────────────────────
+TILL_PENDING = "pending"  # an attempt is running or died mid-call (its outcome is looked up next time)
+TILL_SYNCED = "synced"  # AutoCount holds the SO; doc_key / doc_no set. Locked: never a second SO
+TILL_FAILED = "failed"  # refused, nothing saved; the next create runs fresh
+TILL_UNKNOWN = "unknown"  # may have landed; the next create looks it up before sending anything
+TILL_NEEDS_ATTENTION = "needs_attention"  # several look-alike SOs in AutoCount: a person decides
+TILL_CANCELLED = "cancelled"
+TILL_STATUSES = (TILL_PENDING, TILL_SYNCED, TILL_FAILED, TILL_UNKNOWN, TILL_NEEDS_ATTENTION, TILL_CANCELLED)
+
+
+class AcTillOrder(AutocountBase):
+    """One row per (tenant, company, consumer order number): the EW-keyed ledger over the write gateway.
+
+    The write itself runs through ``OperationService.run_primitive`` under ONE idempotency key per order
+    number (``write_back.till_orders``), so every guard, look-up and log of the gateway applies. This row
+    is what the gateway cannot hold: the order number -> SO mapping independent of the caller's API key,
+    the body last sent (a retry of an unknown outcome must resend it unchanged so it is looked up), and
+    the cancel. Cross-schema refs are plain columns (BL-030)."""
+
+    __tablename__ = "ac_till_order"
+    __table_args__ = (
+        UniqueConstraint("tenant_id", "company_id", "order_ref", name="uq_ac_till_order_ref"),
+    )
+
+    id = Column(String, primary_key=True, default=_uuid)
+    tenant_id = Column(String, nullable=False, index=True)
+    company_id = Column(String, nullable=False, index=True)
+    order_ref = Column(String, nullable=False)
+    status = Column(String, nullable=False, default=TILL_PENDING)
+    doc_key = Column(BigInteger, nullable=True)
+    doc_no = Column(String, nullable=True)
+    doc_date = Column(String, nullable=True)  # YYYY-MM-DD, what a later cancel needs to read the SO
+    sent_json = Column(_JSON, nullable=True)  # {params, header, lines} of the last create sent
+    payload_hash = Column(String, nullable=True)
+    create_operation_id = Column(String, nullable=True)
+    cancel_operation_id = Column(String, nullable=True)
+    error_code = Column(String, nullable=True)
+    message = Column(Text, nullable=True)
+    cancel_reason = Column(Text, nullable=True)
+    cancelled_at = Column(UTCDateTime(), nullable=True)
+    created_at = Column(UTCDateTime(), server_default=func.now(), nullable=False)
+    updated_at = Column(UTCDateTime(), server_default=func.now(), onupdate=func.now())
