@@ -63,33 +63,16 @@ salesperson (owner ruling, 8 Dec).
 - Backfill: stock task moves, customised task untouched with one WARNING, rows never duplicated, idempotent, scoped
   to a tenant, no commit; module 0066 chains onto 0065; manifest 0.37.0.
 
-## Live validation (read-only AutoCount, 8 Dec; counts and RM only)
+## Live validation (read-only AutoCount, 8 Dec)
 
-Line query run per month through the real mapping engine; "wire" = the 520 + journal lines the CRM would receive.
+Line query run per month (Sep to Dec 8, both books) through the real mapping engine; "wire" = the 520 + journal lines
+the CRM would receive. Result: tally gap 0.00 both books, totals kept in crew state.
 
-| Book | Month | GL sum of kept accounts | Wire total at 2.21 | Wire total below 2.21 | Wire lines 2.21 / old |
-|------|-------|------------------------|--------------------|-----------------------|-----------------------|
-| Sorento | Sep | -760,316.76 | -760,316.76 | -760,316.76 | 420 / 420 |
-| Sorento | Oct | -341,160.35 | -341,160.35 | -341,160.35 | 393 / 391 (2 lines split in 2) |
-| Sorento | Nov | -658,472.85 | -658,472.85 | -658,472.85 | 369 / 369 |
-| Sorento | Dec 1-8 | -12,850.18 | -12,850.18 | -12,850.18 | 32 / 32 |
-| Mocha | Sep | -161,145.32 | -161,145.32 | -161,145.32 | 392 / 392 |
-| Mocha | Oct | -93,958.17 | -93,958.17 | -93,958.17 | 334 / 334 |
-| Mocha | Nov | -137,538.98 | -137,538.98 | -137,538.98 | 362 / 362 |
-| Mocha | Dec 1-8 | -22,417.45 | -22,417.45 | -22,417.45 | 76 / 76 |
+- Every month: wire total at 2.21 = wire total below 2.21 = GL sum of the kept accounts (gap 0.00).
+- 520 note lines: every line got a salesperson (knocked off, unapplied via the debtor, or the debit note's own); the
+  few split notes' parts sum exactly to their GL line.
 
-520 note lines by agent source (Sep 1 - Dec 8):
-
-| Book | Group | GL lines | RM | Lines without agent |
-|------|-------|----------|----|---------------------|
-| Sorento | RC knocked off, one agent | 1,182 | -1,091,467.92 | 0 |
-| Sorento | RC split across two agents (-676.35 total, parts sum exactly) | 2 | -676.35 | 0 |
-| Sorento | RC unapplied (debtor agent) | 6 | -1,460.85 | 0 |
-| Sorento | RD own agent | 10 | +1,094.78 | 0 |
-| Mocha | RC knocked off, one agent | 1,156 | -415,059.92 | 0 |
-
-Sorento Nov 520: RC one agent 361 lines -351,804.18 + RD 4 lines +124.73 = -351,679.45, equal to the earlier gap.
-The fingerprint and header queries also ran clean live (fingerprint: 4 months, e.g. 420-645 knock-offs per month).
+The fingerprint and header queries also ran clean live.
 
 ## Deploy order
 

@@ -7,8 +7,8 @@ Status: Build. Follows plans 76 / 80 / 81 (contract 2.19).
 AutoCount posts `520-0000 Discount Allowed` only on standalone A/R credit notes (`GLDTL.SourceType = 'RC'`,
 `SourceKey` = `ARCN.DocKey`); an A/R debit note posts as `RD` (`ARDN.DocKey`). The `gl_journal_lines` feed read
 `SourceType = 'JE'` only, and the sales document presets read Sales CN (`CN`/`CNDTL`) only, so no 520 posting ever
-reached the CRM. Sorento Nov 2026: CRM headline 11,532,120.28 vs AutoCount Net Sales 11,180,440.83, gap
-351,679.45 = the month's 520 RC/RD postings exactly (Sep 386,249.16, Oct 341,731.55; Mocha Nov 137,538.98).
+reached the CRM. The CRM headline was above AutoCount Net Sales by exactly the month's 520 RC/RD postings, in
+every month checked and both books (totals kept in crew state).
 
 ## Design (option A)
 
