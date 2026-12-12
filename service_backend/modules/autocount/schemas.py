@@ -956,6 +956,11 @@ class EtlTaskResponse(ApiModel):
     # here with its code, never as a per-record failure (Appendix A6).
     lastRunError: Optional[str] = None
     lastRunErrorCode: Optional[str] = None
+    # SS-KNOCKOFFS-NULL-KEY 2b - the LAST finished run's consumer sends (chunk
+    # POSTs) and how many failed, so a partly-failed push reads "Delivered
+    # with errors (N of M sends failed)", never a bare "Last run failed".
+    lastRunRequests: Optional[int] = None
+    lastRunRequestsFailed: Optional[int] = None
     # AUTOCOUNT-LOAD-STRATEGY s6 - the run-time hint under the task's own
     # "Pause between pages" (``services/page_pause_hint.task_page_run_hint``).
     pageRunHint: Optional[Dict[str, Any]] = None

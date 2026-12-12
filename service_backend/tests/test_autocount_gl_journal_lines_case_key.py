@@ -70,6 +70,23 @@ def test_the_gl_line_query_has_no_try_function_at_all():
     assert not re.search(r"\bTRY_", PRESET.line_query, re.I)
 
 
+# SS-KNOCKOFFS-NULL-KEY - the same rule over EVERY preset query (the AR
+# knock-off line query shipped TRY_CAST after this guard was GL-only). The
+# bare-bound-param string-function guard lives in
+# test_autocount_ar_knockoffs_null_key.py.
+_EVERY_QUERY = [
+    (entity, field, getattr(preset, field))
+    for entity, preset in DOCUMENT_PRESETS.items()
+    for field in ("header_query", "line_query", "fingerprint_query")
+    if getattr(preset, field, None)
+]
+
+
+@pytest.mark.parametrize("entity,field,text", _EVERY_QUERY, ids=[f"{e}.{f}" for e, f, _ in _EVERY_QUERY])
+def test_no_preset_query_uses_a_try_function(entity, field, text):
+    assert not re.search(r"\bTRY_", text, re.I)
+
+
 def test_both_month_bounds_use_the_case_guard():
     assert PRESET.line_query.count(_CASE) == 2
     assert f"g.TransDate >= {_CASE} " in PRESET.line_query

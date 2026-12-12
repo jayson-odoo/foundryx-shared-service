@@ -57,9 +57,12 @@ from .canonical.documents import (
     ACCOUNT_NO_MIN_CONTRACT,
     DELIVERY_BRANCH_MIN_CONTRACT,
     EINVOICE_MIN_CONTRACT,
+    GL_JOURNAL_AGENT_MIN_CONTRACT,
+    CREATED_BY_MIN_CONTRACT,
     REPLACES_LINE_REF_MIN_CONTRACT,
     CanonicalBillingDocument,
     CanonicalDocument,
+    CanonicalGlJournalLines,
     CanonicalPurchaseOrder,
     CanonicalSalesOrder,
     CanonicalShippingOrder,
@@ -383,6 +386,9 @@ AR_KNOCKOFFS_CONTRACT_VERSION = ContractVersion(2, 17)
 # SS-GL-JOURNALS - the GL journal lines door (sorento-crm
 # `CONTRACT-gl-journal-lines-feed.md`, contract 2.19).
 GL_JOURNAL_LINES_CONTRACT_VERSION = ContractVersion(2, 19)
+# SALES-CN-AGENT-8DEC - `debtor_code` / `agent_code` on a GL line (contract
+# 2.21); pinned equal to `documents.GL_JOURNAL_AGENT_MIN_CONTRACT`.
+GL_JOURNAL_AGENT_CONTRACT_VERSION = ContractVersion(*GL_JOURNAL_AGENT_MIN_CONTRACT)
 # GL-ACCOUNTS-SS - the chart of accounts door (sorento-crm
 # `CONTRACT-gl-accounts-feed.md`, contract 2.20; the entity-name gate keeps it
 # shut on a 2.20 CRM that does not advertise `gl_accounts`).
@@ -424,6 +430,11 @@ DELIVERY_BRANCH_CONTRACT_VERSION = ContractVersion(*DELIVERY_BRANCH_MIN_CONTRACT
 # ingest is ``extra="forbid"``).
 EINVOICE_CONTRACT_VERSION = ContractVersion(*EINVOICE_MIN_CONTRACT)
 
+# ASK-CS-AC-SS (CRM lane ASK-CS-AC-CRM) - `created_by` (AutoCount
+# `SO.CreatedUserID`) on SO headers; sent only when the CRM ADVERTISES at
+# least this.
+CREATED_BY_CONTRACT_VERSION = ContractVersion(*CREATED_BY_MIN_CONTRACT)
+
 # Plan 72 (sorento-crm #2676, contract 2.15) - the project registrations doc
 # feed: >= 2.15 AND `project_registrations` advertised.
 PROJECT_REGISTRATIONS_CONTRACT_VERSION = ContractVersion(2, 15)
@@ -444,24 +455,50 @@ def _rtf_bytes(record: Any) -> int:
     return total
 
 
-def chunk_by_rtf_bytes(records: List[Any], batch_size: int) -> List[List[Any]]:
+def chunk_by_rtf_bytes(
+    records: List[Any], batch_size: int, max_lines: Optional[int] = None,
+) -> List[List[Any]]:
     """``records`` in order, in chunks of at most ``batch_size`` records whose
-    line RTF totals at most ``FURTHER_DESC_RTF_CHUNK_BYTES`` (a single heavier
-    record is a chunk of its own). Without any RTF this is the plain
-    ``batch_size`` slicing."""
+    line RTF totals at most ``FURTHER_DESC_RTF_CHUNK_BYTES`` and, when
+    ``max_lines`` is set, whose ``lines`` total at most ``max_lines`` (a single
+    heavier record is a chunk of its own). Without any RTF or line cap this is
+    the plain ``batch_size`` slicing."""
     chunks: List[List[Any]] = []
     current: List[Any] = []
     weight = 0
+    line_count = 0
     for record in records:
         size = _rtf_bytes(record)
-        if current and (len(current) >= batch_size or weight + size > FURTHER_DESC_RTF_CHUNK_BYTES):
+        lines = len(getattr(record, "lines", None) or ()) if max_lines is not None else 0
+        if current and (
+            len(current) >= batch_size
+            or weight + size > FURTHER_DESC_RTF_CHUNK_BYTES
+            or (max_lines is not None and line_count + lines > max_lines)
+        ):
             chunks.append(current)
-            current, weight = [], 0
+            current, weight, line_count = [], 0, 0
         current.append(record)
         weight += size
+        line_count += lines
     if current:
         chunks.append(current)
     return chunks
+
+
+# SS-KNOCKOFFS-NULL-KEY item 2a (first prod ar_outstanding push came back
+# HTTP 504): an ar_outstanding record is one DEBTOR carrying every open
+# document as `documents[]` (its lines), so `batch_size` debtors per POST can
+# be thousands of documents. A chunk also closes once its open documents
+# reach this many; a single debtor over it goes alone.
+AR_OUTSTANDING_CHUNK_DOCUMENTS = 1500
+
+_CHUNK_MAX_LINES: Dict[str, int] = {ENTITY_AR_OUTSTANDING: AR_OUTSTANDING_CHUNK_DOCUMENTS}
+
+
+def chunk_for_entity(entity_type: str, records: List[Any], batch_size: int) -> List[List[Any]]:
+    """The ingest chunks for ``entity_type``: ``chunk_by_rtf_bytes`` plus the
+    entity's per-POST line cap where it has one (only ar_outstanding)."""
+    return chunk_by_rtf_bytes(records, batch_size, _CHUNK_MAX_LINES.get(entity_type))
 
 
 # The contract each doc feed's mode gate and run-time CONTRACT_GATE need.
@@ -1069,6 +1106,13 @@ class SorentoSink:
                     contract_version=self.contract_version,
                     advertised_contract=self.advertised_contract_version,
                 ))
+            elif isinstance(record, CanonicalGlJournalLines):
+                # SALES-CN-AGENT-8DEC - `debtor_code` / `agent_code` and the
+                # per-salesperson split ride the advertised contract (>= 2.21).
+                out.append(payload(
+                    contract_version=self.contract_version,
+                    advertised_contract=self.advertised_contract_version,
+                ))
             elif isinstance(record, CanonicalDocument):
                 out.append(payload(contract_version=self.contract_version))
             elif isinstance(record, CanonicalCustomer):
@@ -1182,6 +1226,7 @@ class SorentoSink:
         adoption rule locally (AC-14-21); two copies would drift and the wrong
         one would be holding the safety gate.
         """
+        records = list(records)
         projected = self._to_records(records)
         summary: Dict[str, int] = {
             "total": 0, "created": 0, "updated": 0, "failed": 0, "retryable": 0
@@ -1191,8 +1236,18 @@ class SorentoSink:
         # of an INITIAL LOAD (the activation gate, AC-22-18) is routinely larger
         # than one batch, and an over-size body is a 413 - which would make the
         # gate un-passable on precisely the companies that most need it.
-        for start in range(0, len(projected), self.batch_size):
-            body = self._post(projected[start : start + self.batch_size], dry_run=True)
+        # SS-KNOCKOFFS-NULL-KEY 2a: an entity with a per-POST line cap (only
+        # ar_outstanding) is sliced by the SAME chunks as ``write_batch``
+        # (``_to_records`` is one-to-one, order kept); every other entity
+        # keeps the plain ``batch_size`` slicing.
+        if self.entity_type in _CHUNK_MAX_LINES:
+            sizes = [len(chunk) for chunk in chunk_for_entity(self.entity_type, records, self.batch_size)]
+        else:
+            sizes = [self.batch_size] * ((len(projected) + self.batch_size - 1) // self.batch_size)
+        start = 0
+        for size in sizes:
+            body = self._post(projected[start : start + size], dry_run=True)
+            start += size
             if on_chunk is not None:
                 on_chunk()
             for key, value in (body.get("summary") or {}).items():
@@ -1760,7 +1815,7 @@ class SorentoSink:
         # a concurrent push can never deliver earlier chunks (unmarked) and
         # then stop on a later one. `_to_records` re-checks per chunk.
         self._refuse_contract_1_line_drop(record_list)
-        chunks = chunk_by_rtf_bytes(record_list, self.batch_size)
+        chunks = chunk_for_entity(self.entity_type, record_list, self.batch_size)
         if not chunks:
             return []
 
