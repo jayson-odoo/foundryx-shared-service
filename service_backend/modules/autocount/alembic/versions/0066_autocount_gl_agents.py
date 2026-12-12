@@ -9,8 +9,8 @@ map to. A hand-edited task keeps its queries with one WARNING.
 
 Pure DATA, no column added; does not commit (Alembic's transaction owns that).
 
-Revision ID: 0064_autocount_gl_agents   (25 chars <= 32)
-Revises: 0063_autocount_gl_ar_notes
+Revision ID: 0066_autocount_gl_agents   (25 chars <= 32)
+Revises: 0065_autocount_till_order
 Create Date: 2026-12-08
 """
 from typing import Sequence, Union
@@ -19,8 +19,8 @@ from alembic import op
 
 from modules.autocount.backfill import backfill_gl_journal_agents
 
-revision: str = "0064_autocount_gl_agents"
-down_revision: Union[str, Sequence[str], None] = "0063_autocount_gl_ar_notes"
+revision: str = "0066_autocount_gl_agents"
+down_revision: Union[str, Sequence[str], None] = "0065_autocount_till_order"
 branch_labels: Union[str, Sequence[str], None] = None
 depends_on: Union[str, Sequence[str], None] = None
 

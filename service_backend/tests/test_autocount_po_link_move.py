@@ -68,7 +68,9 @@ class W:
         return "plain remark"
 
     def expected_fd(self):
-        return payloads.append_note(self.source_fd(), self.note())
+        """PO-LINK-REMARK-FD-NOTE-ONLY (owner 9 Dec): the copy carries the S/O note ALONE, the note the exact link
+        writes for the same SO line; never the source row's FD (part move and whole-row replace alike)."""
+        return payloads.append_note(None, self.note())
 
     def rows(self):
         return self.h.vendor.rows("PO", 7201)
@@ -112,7 +114,29 @@ def test_ac_1_moved_row_carries_the_so_note_kill_proof(h):
     w = W(h)
     assert h.run(OP, w.params(4)).outcome == "done"
     stored = next(r for r in w.rows() if r["DtlKey"] not in (w.p1, w.p2))
-    assert w.note() in stored["FurtherDescription"] and "plain remark" in stored["FurtherDescription"]
+    assert w.note() in stored["FurtherDescription"] and "plain remark" not in stored["FurtherDescription"]
+    assert w.row(w.p1)["FurtherDescription"] == "plain remark"  # the cut row keeps its own FD
+
+
+PICT = r"{\rtf1\ansi{\pict\pngblip 89504e470d0a1a0a}\par product photo text}"
+
+
+def test_part_move_copy_fd_is_byte_identical_to_the_exact_link_note_for_the_same_so_line(h):
+    """PO-LINK-REMARK-FD-NOTE-ONLY (owner 9 Dec): the remark copy's FD is what the exact link writes on its new row
+    for the same SO line: the S/O note alone, none of the source row's pictures / text."""
+    w = W(h, p_over=dict(FurtherDescription=PICT, UOM="UNIT", UserUOM="UNIT"))
+    assert h.run(OP, w.params(4), key="fd-move").outcome == "done"
+    (moved,) = new_rows(h)
+    writes = len(h.vendor.writes())
+    res = h.run("link_row", dict(doc_key=7201, dtl_key=w.p1, so_doc_key=7202, so_dtl_key=w.s1, qty=Decimal(2)),
+                key="fd-exact")
+    assert res.outcome == "done", (res.outcome, res.error_code, res.message)
+    exact = next(r for c in h.vendor.writes()[writes:] for r in (c.body or {}).get("Details") or []
+                 if r.get("DtlKey") == 0)
+    assert exact.get("FromDocDtlKey") == w.s1
+    assert moved["FurtherDescription"] == exact["FurtherDescription"] == payloads.append_note(None, w.note())
+    assert "pict" not in moved["FurtherDescription"] and "product photo" not in moved["FurtherDescription"]
+    assert "S/O:" in moved["FurtherDescription"]
 
 
 # ---- AC-2 partly received row -----------------------------------------------------------------------------
@@ -143,6 +167,7 @@ def test_ac_3_whole_row_is_one_replace_put_with_the_note(h):
     (old, new), = res.replaced_lines
     assert old == w.p1 and w.row(new)["Location"] == LOC
     assert (res.detail or {}).get("DtlKey") == new
+    assert "plain remark" not in w.row(new)["FurtherDescription"]  # whole row: the note alone too (owner 9 Dec)
 
 
 # ---- AC-4 refusals, nothing sent ---------------------------------------------------------------------------

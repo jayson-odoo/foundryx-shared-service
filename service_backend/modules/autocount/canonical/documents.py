@@ -339,6 +339,17 @@ def advertises_gl_journal_agent(advertised: Any) -> bool:
     return advertises_at_least(advertised, GL_JOURNAL_AGENT_MIN_CONTRACT)
 
 
+# ASK-CS-AC-SS (CRM lane ASK-CS-AC-CRM): ``created_by`` (AutoCount
+# ``SO.CreatedUserID``) on the SO header; sent only when the CRM ADVERTISES at
+# least this, so an older CRM never sees the key.
+CREATED_BY_MIN_CONTRACT: Tuple[int, int] = (2, 24)
+
+
+def advertises_created_by(advertised: Any) -> bool:
+    """True when the advertised contract is known and >= 2.24 (``advertises_at_least``)."""
+    return advertises_at_least(advertised, CREATED_BY_MIN_CONTRACT)
+
+
 # SS-SO-MODIFIED-BY (partner of the CRM's STOCK-DEBT-CHANGED-BY-CS): the CRM's
 # ``CanonicalSalesOrder.modified_by`` is ``Optional[str]`` max 100 (a longer
 # value is a 422 there), so the SO's derived value is cut to this.
@@ -790,7 +801,8 @@ class CanonicalSalesOrder(CanonicalDocument):
     branch_code: Optional[str] = Field(None, max_length=50)
     # SS-SO-MODIFIED-BY - AutoCount `SO.LastModifiedUserID` / `SO.CreatedUserID`
     # (`string` transform: trimmed, blank -> null). Never sent as-is: they
-    # feed the derived wire key `modified_by` (`modified_by` property).
+    # feed the derived wire keys `modified_by` and (ASK-CS-AC-SS, >= 2.24)
+    # `created_by` (the properties of the same names).
     last_modified_user_id: Optional[str] = None
     created_user_id: Optional[str] = None
     lines: List[CanonicalSalesOrderLine] = Field(default_factory=list)
@@ -822,6 +834,16 @@ class CanonicalSalesOrder(CanonicalDocument):
                 return value.strip()[:MODIFIED_BY_MAX_LEN]
         return None
 
+    @property
+    def created_by(self) -> Optional[str]:
+        """The AutoCount user who created the order (``SO.CreatedUserID``),
+        trimmed with its case kept; blank counts as ``None``. Unlike
+        ``modified_by`` it never moves when someone else saves the SO."""
+        value = self.created_user_id
+        if value is None or not value.strip():
+            return None
+        return value.strip()[:MODIFIED_BY_MAX_LEN]
+
     def sink_payload(
         self, *, contract_version: int = 1, advertised_contract: Any = None
     ) -> Dict[str, Any]:
@@ -839,6 +861,11 @@ class CanonicalSalesOrder(CanonicalDocument):
         # today's payload byte-for-byte and never re-sends for this lane.
         if contract_version >= 2 and self.modified_by is not None:
             payload["modified_by"] = self.modified_by
+        # ASK-CS-AC-SS - contract-gated (>= 2.24): always present for such a
+        # CRM, ``None`` when the creator is unknown. Per book: each company's
+        # task maps its own SO header, so logins are never merged across books.
+        if contract_version >= 2 and advertises_created_by(advertised_contract):
+            payload["created_by"] = self.created_by
         return payload
 
 

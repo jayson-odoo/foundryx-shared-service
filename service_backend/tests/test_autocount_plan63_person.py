@@ -130,7 +130,7 @@ def test_ac_63_23_there_is_a_single_module_migration_head():
         if d:
             downs.add(d.group(1))
     heads = revisions - downs
-    assert heads == {"0064_autocount_gl_agents"}, heads  # SALES-CN-AGENT-8DEC ships 0064 on top of SS-GL-FEED-520 0063
+    assert heads == {"0066_autocount_gl_agents"}, heads  # SALES-CN-AGENT-8DEC ships 0066 on top of SS-AUTOCOUNT-SO-WRITE 0065
 
 
 # ------------------------------------------------------------------ rig

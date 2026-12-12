@@ -560,7 +560,7 @@ matching CRM change is a review finding.
     blank or missing is a named error. Once the note row exists, a line with no `source_type` is a named error
     (never read as JE). The JE default `account_prefixes` is `"500,510,520"` since 0.35.0 (AutoCount Net Sales
     sums 500 + 510 + 520 incl. journals); 0063 widens a stock `"500,510"` row.
-  - Debtor and salesperson (lane SALES-CN-AGENT-8DEC, plan 83, module 0.36.0 / Alembic 0064, contract 2.21): the line
+  - Debtor and salesperson (lane SALES-CN-AGENT-8DEC, plan 83, module 0.37.0 / Alembic 0066, contract 2.21): the line
     query returns one row per (GL line, salesperson) with `DebtorCode`, `AgentCode`, `KoAmount`, `KoTotal`. `RD` = the
     note's own `SalesAgent`; `RC` = the salespeople of its `ARCNKnockOff` rows (`RI` -> `ARInvoice` -> `IV` / `CS`
     `SalesAgent` by `ARInvoice.SourceType`, `RD` -> `ARDN.SalesAgent`), else the debtor's `SalesAgent`; `JE` none.

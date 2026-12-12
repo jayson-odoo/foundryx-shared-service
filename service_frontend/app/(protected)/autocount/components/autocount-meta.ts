@@ -617,3 +617,40 @@ export const AC_CALL_OUTCOME_REGISTRY: StatusRegistry<CallOutcome> = {
 };
 
 export const AC_CALL_OUTCOMES: CallOutcome[] = ['ok', 'http_error', 'timeout', 'connect_error', 'guard_refused'];
+
+/**
+ * SS-KNOCKOFFS-NULL-KEY 2b - how a run's consumer push went, from the run's
+ * own send counts (`requests` / `requestsFailed`, chunk POSTs). A partly
+ * failed push never reads as plain "Success"; every send failed reads "Not
+ * delivered". `null` = a clean push, no push, or unknown counts (keep the
+ * stored outcome's own badge). ONE function for the Runs list and the
+ * Activate tab banner; the stored outcome stays SUCCESS.
+ */
+export interface RunDeliveryLabel {
+  label: string;
+  tone: 'warning' | 'destructive';
+}
+
+export function runDeliveryLabel(
+  requests: number | null | undefined,
+  requestsFailed: number | null | undefined,
+): RunDeliveryLabel | null {
+  const total = requests ?? 0;
+  const failed = requestsFailed ?? 0;
+  if (total <= 0 || failed <= 0) return null;
+  if (failed >= total) return { label: 'Not delivered', tone: 'destructive' };
+  return { label: `Delivered with errors (${failed} of ${total} sends failed)`, tone: 'warning' };
+}
+
+/** The task-level last-run label (Activate banner AND the task header pill):
+ * a coded error (anchor / enqueue failure) keeps its own wording, since the
+ * send counts may then belong to an older run; otherwise the shared
+ * `runDeliveryLabel` of the last finished run. */
+export function taskLastRunDelivery(task: {
+  lastRunErrorCode?: string | null;
+  lastRunRequests?: number | null;
+  lastRunRequestsFailed?: number | null;
+}): RunDeliveryLabel | null {
+  if (task.lastRunErrorCode) return null;
+  return runDeliveryLabel(task.lastRunRequests, task.lastRunRequestsFailed);
+}

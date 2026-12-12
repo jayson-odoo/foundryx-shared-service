@@ -44,8 +44,8 @@ salesperson (owner ruling, 8 Dec).
    fingerprint query gains the month's `RC` knock-off count, amount sum and `KnockOffDocKey` sum
    (`FpKoCount`, `FpKoAmount`, `FpKoKeys`); a new or re-pointed knock-off re-sends that note's month. Every stored
    fingerprint changes once, so every month re-sends once after the deploy (idempotent at the CRM).
-5. **Backfill.** Module 0.36.0 + Alembic 0064 (`backfill_gl_journal_agents`; `update_tenant` runs the same pass below
-   0.36.0): the three stored queries are rewritten onto the new preset only when each equals the frozen 0.35.0 text or
+5. **Backfill.** Module 0.37.0 + Alembic 0066 (`backfill_gl_journal_agents`; `update_tenant` runs the same pass below
+   0.37.0): the three stored queries are rewritten onto the new preset only when each equals the frozen 0.35.0 text or
    the live preset; a customised task keeps its queries with one WARNING. The four line rows (`DebtorCode`,
    `AgentCode`, `KoAmount`, `KoTotal`) are added to every task unless a row for that field exists.
 
@@ -61,7 +61,7 @@ salesperson (owner ruling, 8 Dec).
 - AC-16 the fingerprint query carries the knock-off columns.
 - AC-17 below 2.21 / unknown the wire is the old one and the split folds back; at 2.21 the sink sends the fields.
 - Backfill: stock task moves, customised task untouched with one WARNING, rows never duplicated, idempotent, scoped
-  to a tenant, no commit; module 0064 chains onto 0063; manifest 0.36.0.
+  to a tenant, no commit; module 0066 chains onto 0065; manifest 0.37.0.
 
 ## Live validation (read-only AutoCount, 8 Dec; counts and RM only)
 

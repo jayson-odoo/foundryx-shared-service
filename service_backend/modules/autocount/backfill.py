@@ -31,6 +31,7 @@ from typing import Any, Callable, Dict, List, Optional, Sequence, Tuple
 import sqlalchemy as sa
 
 from .canonical.documents import (
+    ENTITY_AR_KNOCKOFFS,
     ENTITY_GL_JOURNAL_LINES,
     ENTITY_PURCHASE_ORDER,
     ENTITY_SALES_ORDER,
@@ -4787,12 +4788,20 @@ def backfill_gl_journal_case_key_line_query(
     )
 
 
+_GL_NULL_KEY_HINT = (
+    "CASE WHEN :doc_key IS NULL THEN NULL ELSE CAST(CONCAT(:doc_key, '-01') AS date) END "
+    "for both month bounds"
+)
+
+
 def _rewrite_stock_gl_line_query(
     bind: Any, *, schema: Optional[str], tenant_id: Optional[str], frozen_old: str,
+    entity_type: str = ENTITY_GL_JOURNAL_LINES, label: str = "GL journal",
+    hint: str = _GL_NULL_KEY_HINT,
 ) -> int:
     from .presets import DOCUMENT_PRESETS
 
-    new_text = DOCUMENT_PRESETS[ENTITY_GL_JOURNAL_LINES].line_query
+    new_text = DOCUMENT_PRESETS[entity_type].line_query
     needed = {
         "ac_entity_config": _CONSIGNMENT_BACKFILL_ENTITY_CONFIG_COLUMNS,
         "ac_company": _CONSIGNMENT_BACKFILL_COMPANY_COLUMNS,
@@ -4821,7 +4830,7 @@ def _rewrite_stock_gl_line_query(
     select_configs = sa.select(
         entity_config.c.id, entity_config.c.tenant_id, entity_config.c.company_id,
         entity_config.c.source_config,
-    ).where(entity_config.c.entity_type == ENTITY_GL_JOURNAL_LINES)
+    ).where(entity_config.c.entity_type == entity_type)
     if tenant_id is not None:
         select_configs = select_configs.where(entity_config.c.tenant_id == tenant_id)
     touched = 0
@@ -4842,11 +4851,10 @@ def _rewrite_stock_gl_line_query(
         if stored != old:
             if stored and stored != new:
                 logger.warning(
-                    "GL journal task %s (%s) has a lineQuery the GL line-query backfill does not "
-                    "recognise as the AutoCount preset - left untouched. Use "
-                    "CASE WHEN :doc_key IS NULL THEN NULL ELSE CAST(CONCAT(:doc_key, '-01') AS date) END "
-                    "for both month bounds so Test line query and Save do not fail on a NULL key.",
-                    config_id, ENTITY_GL_JOURNAL_LINES,
+                    "%s task %s (%s) has a lineQuery the line-query backfill does not "
+                    "recognise as the AutoCount preset - left untouched. Use %s "
+                    "so Test line query and Save do not fail on a NULL key.",
+                    label, config_id, entity_type, hint,
                 )
             continue
         fresh["lineQuery"] = new
@@ -4855,6 +4863,34 @@ def _rewrite_stock_gl_line_query(
         )
         touched += 1
     return touched
+
+
+# ── SS-KNOCKOFFS-NULL-KEY - the AR knock-off line query survives a NULL :doc_key ──
+#
+# "Test line query" / saving the Source tab bind `:doc_key` NULL; pymssql inlines
+# it, so `SUBSTRING(NULL, 4, 20)` raised SQL Server Msg 8116. The key is now
+# `CAST(:doc_key AS nvarchar(40))` inside LEFT and SUBSTRING and TRY_CAST became
+# CAST. The #397-era stored line text, FROZEN (never read off the live preset):
+_TRY_CAST_KO_LINE_QUERY = (
+    "SELECT o.KoRef AS KoRef, o.Kind AS Kind, o.PayingDocNo AS PayingDocNo, o.PayingDate AS PayingDate, SUM(o.Amount) AS Amount FROM (SELECT ko.KnockOffDocType AS KoType, ko.KnockOffDocKey AS KoDocKey, 'payment' AS Kind, CONCAT('PAY:', p.DocKey) AS KoRef, p.DocNo AS PayingDocNo, p.DocDate AS PayingDate, COALESCE(ko.Amount, 0) + COALESCE(ko.DiscountAmt, 0) AS Amount, COALESCE(p.LastModified, CAST('2000-01-01' AS datetime)) AS PayingModified FROM {database}.dbo.ARPaymentKnockOff AS ko JOIN {database}.dbo.ARPayment AS p ON p.DocKey = ko.DocKey WHERE ko.KnockOffDocType IN ('RI', 'RD') AND COALESCE(p.Cancelled, 'F') <> 'T' AND COALESCE(p.DocStatus, '') <> 'D' UNION ALL SELECT ko.KnockOffDocType, ko.KnockOffDocKey, 'credit_note', CONCAT('CN:', r.DocKey), r.DocNo, r.DocDate, COALESCE(ko.Amount, 0), COALESCE(r.LastModified, CAST('2000-01-01' AS datetime)) FROM {database}.dbo.ARCNKnockOff AS ko JOIN {database}.dbo.ARCN AS r ON r.DocKey = ko.DocKey WHERE ko.KnockOffDocType IN ('RI', 'RD') AND COALESCE(r.Cancelled, 'F') <> 'T' AND COALESCE(r.DocStatus, '') <> 'D') AS o JOIN (SELECT 'RI' AS KoType, i.DocKey AS ArDocKey FROM {database}.dbo.IV AS b JOIN {database}.dbo.ARInvoice AS i ON i.DocNo = b.DocNo AND i.DebtorCode = b.DebtorCode WHERE LEFT(:doc_key, 3) = 'IV:' AND b.DocKey = TRY_CAST(SUBSTRING(:doc_key, 4, 20) AS bigint) UNION ALL SELECT 'RD', n.DocKey FROM {database}.dbo.DN AS b JOIN {database}.dbo.ARDN AS n ON n.DocNo = b.DocNo AND n.DebtorCode = b.DebtorCode WHERE LEFT(:doc_key, 3) = 'DN:' AND b.DocKey = TRY_CAST(SUBSTRING(:doc_key, 4, 20) AS bigint)) AS t ON o.KoType = t.KoType AND o.KoDocKey = t.ArDocKey GROUP BY o.KoRef, o.Kind, o.PayingDocNo, o.PayingDate HAVING SUM(o.Amount) > 0 ORDER BY o.PayingDate, o.KoRef"
+)
+
+
+def backfill_ar_knockoffs_null_key_line_query(
+    bind: Any, *, schema: Optional[str] = AUTOCOUNT_SCHEMA, tenant_id: Optional[str] = None,
+) -> int:
+    """Rewrite an ``ar_knockoffs`` task's ``lineQuery`` onto the NULL-safe
+    preset text ONLY when byte-identical to the company's substitution of the
+    frozen #397 TRY_CAST text. A hand-edited query (e.g. the CAST workaround)
+    is untouched with one WARNING; already-new or blank is skipped silently.
+    ``tenant_id`` scopes the pass. Returns the number of changes. Does not
+    commit.
+    """
+    return _rewrite_stock_gl_line_query(
+        bind, schema=schema, tenant_id=tenant_id, frozen_old=_TRY_CAST_KO_LINE_QUERY,
+        entity_type=ENTITY_AR_KNOCKOFFS, label="AR knock-off",
+        hint="CAST(:doc_key AS nvarchar(40)) inside LEFT and SUBSTRING (and CAST, not TRY_CAST)",
+    )
 
 
 # ── SS-SPO-CONTAINER-SHIPINFO - SPO `Ref` falls back to `PO.ShipInfo` ────────

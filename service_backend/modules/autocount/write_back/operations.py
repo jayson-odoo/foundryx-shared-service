@@ -374,6 +374,10 @@ class _LookupFailed(Exception):
     """The document could not be looked up (no write connection, a failed read)."""
 
 
+# The till-order layer sets this in the create params it builds (never read from a caller's body).
+MATCH_REF = "matchRef"
+
+
 def _create_info(kind: str, params: Dict[str, Any], started: datetime) -> Dict[str, Any]:
     """What a later lookup needs to find the document this create may have saved."""
     header = params.get("header") if isinstance(params.get("header"), dict) else {}
@@ -382,11 +386,16 @@ def _create_info(kind: str, params: Dict[str, Any], started: datetime) -> Dict[s
     for line in params.get("lines") if isinstance(params.get("lines"), list) else []:
         if isinstance(line, dict):
             lines.append([line.get("itemCode"), str(line.get("qty")), line.get("uom")])
-    return {
+    info = {
         "kind": kind, "docNo": None if number in ("", "<<New>>") else number,
         "party": header.get("debtorCode") or header.get("creditorCode"), "lines": lines,
         "start": started.isoformat(),
     }
+    if params.get(MATCH_REF) is True and str(header.get("ref") or "").strip():
+        # SS-AUTOCOUNT-SO-WRITE: a till-order create carries the consumer's order number in ``ref``; a
+        # look-up then also requires that exact Ref, so a same-party same-lines order is never adopted
+        info["ref"] = str(header["ref"]).strip()
+    return info
 
 
 def sweep_stranded_operations(db: Session) -> int:
@@ -1350,15 +1359,16 @@ class OperationService:
     @staticmethod
     def _move_copy(snap: Doc, line: Doc, qty: Optional[Decimal]) -> None:
         """PO-LINK-REMARK-SS: the copy a ``po_move_row`` adds: the whole source row (the caller's ``line`` copy of
-        it), unlinked, at the requested location, its Further Description = the source's + the S/O note
-        (``append_note``, plan 73 D4), its delivery date the SO line's (none when it has none), like the direct link
+        it), unlinked, at the requested location, its Further Description the S/O note ALONE, the note the exact link
+        writes for the same SO line (PO-LINK-REMARK-FD-NOTE-ONLY, owner 9 Dec): never the source row's FD (often
+        pictures), on a part move and a whole-row replace alike; a part move's cut row keeps its own FD; its delivery date the SO line's (none when it has none), like the direct link
         (``with_so_delivery_date``); a discount only when it is a percentage
         and the row is split (the direct link's ``link_discount`` rule)."""
         so_link = snap.get("soLink") or {}
         payloads.with_so_delivery_date(line, so_link.get("soDeliveryDate"))
         note = so_link.get("note")
         if note:
-            line[payloads.FURTHER_DESC] = payloads.append_note(snap["row"].get(payloads.FURTHER_DESC), str(note))
+            line[payloads.FURTHER_DESC] = payloads.append_note(None, str(note))
         if snap.get("moveTo"):
             line["Location"] = snap["moveTo"]
         if qty is not None and qty != _dec(snap["row"].get("Qty")) and "Discount" in line:
@@ -3379,6 +3389,8 @@ class OperationService:
             if doc.get("DocKey") in owned_keys or doc.get("DocNo") in owned_numbers:
                 return False
             if info.get("party") and doc.get(party_field) != info["party"]:
+                return False
+            if info.get("ref") and str(doc.get("Ref") or "").strip() != info["ref"]:
                 return False
             if kind in ("PO", "SPO") and (kind == "SPO") != (doc.get("ShippingPO") == "T"):
                 return False
