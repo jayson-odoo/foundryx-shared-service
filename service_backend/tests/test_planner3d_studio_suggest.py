@@ -476,3 +476,57 @@ def test_g2_an_existing_wall_point_is_seated_against_its_wall():
     item = items[0]
     assert item["wall"] == "north" and item["rotation"] == 0
     assert item["x"] == pytest.approx(1200) and item["z"] == pytest.approx(item["depthMm"] / 2)
+
+
+# ── review round 2: crowded drafts, cap boundary, empty category ────────────
+
+def _window(i, wall="w0"):
+    return {"id": f"o{i}", "wallId": wall, "kind": "window", "offset": 100 + (i % 2000), "width": 1}
+
+
+def test_g2_too_many_openings_answers_fast_with_a_note(client, tok, catalogue):
+    draft = _room_draft(polygon=[[0, 0], [20100, 0], [20100, 20100], [0, 20100]],
+                        openings=[_window(i) for i in range(suggest_layout.MAX_OPENINGS + 1)])
+    d = _design(client, tok, draft=_room_draft())
+    start = time.monotonic()
+    res = _suggest(client, tok, d["id"], {"draft": draft})
+    assert time.monotonic() - start < 3
+    assert res.status_code == 200 and res.json() == {"items": [], "note": suggest_layout.TOO_BUSY}
+
+
+def test_g2_too_many_existing_points_answers_fast_with_a_note(client, tok, catalogue):
+    pts = [{"id": f"p{i}", "ref": f"X{i}", "symbolId": "ft", "productId": "SH-1",
+            "attachment": {"kind": "free", "position": [500, 500]}, "heightMm": 0}
+           for i in range(suggest_layout.MAX_EXISTING + 1)]
+    draft = _room_draft(points=pts)
+    d = _design(client, tok, draft=_room_draft())
+    res = _suggest(client, tok, d["id"], {"draft": draft})
+    assert res.status_code == 200 and res.json() == {"items": [], "note": suggest_layout.TOO_BUSY}
+
+
+def test_g2_at_the_opening_cap_it_still_suggests(client, tok, catalogue):
+    draft = _room_draft(openings=[_window(i, wall="w2") for i in range(suggest_layout.MAX_OPENINGS)])
+    d = _design(client, tok, draft=draft)
+    body = _suggest(client, tok, d["id"], {"draft": draft}).json()
+    assert body["items"]
+
+
+@pytest.mark.parametrize("inside,capped", [(20_000, False), (20_001, True)])
+def test_g2_size_cap_boundary(client, tok, catalogue, inside, capped):
+    side = inside + T
+    draft = _room_draft(polygon=[[0, 0], [side, 0], [side, side], [0, side]])
+    d = _design(client, tok, draft=_room_draft())
+    body = _suggest(client, tok, d["id"], {"draft": draft}).json()
+    if capped:
+        assert body == {"items": [], "note": suggest_layout.TOO_LARGE}
+    else:
+        assert body["items"] and body.get("note") != suggest_layout.TOO_LARGE
+
+
+def test_g2_a_product_with_no_category_never_makes_an_empty_note(client, tok, crm):
+    big = _row("BIG-1", "", (3000, 900, 600), name="Too big")
+    crm["rows"] = [big]
+    draft = _room_draft()
+    d = _design(client, tok, draft=draft)
+    body = _suggest(client, tok, d["id"], {"draft": draft}).json()
+    assert body["items"] == [] and "note" not in body
