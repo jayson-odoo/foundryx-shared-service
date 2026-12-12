@@ -238,6 +238,7 @@ def update_tenant(db: Session, tenant_id: str, from_version: str) -> None:
         backfill_gl_journal_null_safe_line_query,
         backfill_gl_journal_case_key_line_query,
         backfill_gl_journal_ar_notes,
+        backfill_gl_journal_agents,
         backfill_ar_knockoffs_null_key_line_query,
         backfill_billing_package_lines,
         backfill_billing_preset_fix,
@@ -477,6 +478,12 @@ def update_tenant(db: Session, tenant_id: str, from_version: str) -> None:
     # left alone with one WARNING. Module Alembic 0064.
     if parse_version(from_version) < (0, 36, 0):
         backfill_ar_knockoffs_null_key_line_query(db, schema=schema, tenant_id=tenant_id)
+    # 0.36.0 -> 0.37.0 (SALES-CN-AGENT-8DEC): every GL line carries its debtor
+    # and salesperson (contract 2.21); stock queries move onto the debtor /
+    # agent preset and every task gets the four line rows. A hand-edited task
+    # keeps its queries with one WARNING. Module Alembic 0066.
+    if parse_version(from_version) < (0, 37, 0):
+        backfill_gl_journal_agents(db, schema=schema, tenant_id=tenant_id)
 
     service = CompanyService(db)
     page = 0

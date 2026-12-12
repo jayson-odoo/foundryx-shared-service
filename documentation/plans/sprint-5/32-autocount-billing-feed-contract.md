@@ -332,6 +332,11 @@ Sales CN / DN returns already sent as documents). Same line shape: `source_ref` 
 `source_modified_at` is the latest `JE` / `ARCN` / `ARDN` `LastModified`. The JE default `account_prefixes` is
 `"500,510,520"` (AutoCount Net Sales sums 500 + 510 + 520 incl. journals).
 
+**14b.3 Debtor and salesperson (lane SALES-CN-AGENT-8DEC, plan 83, contract 2.21).** From a CRM advertising 2.21 a line
+may carry `debtor_code` (<= 64) and `agent_code` (<= 100); a journal line carries neither. An A/R credit note line
+knocked off against two or more salespeople goes out as one line per salesperson (ref `{ref}:{n}`, amounts summing to
+the GL line exactly). Below 2.21 the lines are unchanged.
+
 ## 14c. gl_accounts (contract 2.20)
 
 Lane GL-ACCOUNTS-SS (plan `79-autocount-gl-accounts.md`). The CRM copy of record is sorento-crm

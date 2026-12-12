@@ -57,10 +57,12 @@ from .canonical.documents import (
     ACCOUNT_NO_MIN_CONTRACT,
     DELIVERY_BRANCH_MIN_CONTRACT,
     EINVOICE_MIN_CONTRACT,
+    GL_JOURNAL_AGENT_MIN_CONTRACT,
     CREATED_BY_MIN_CONTRACT,
     REPLACES_LINE_REF_MIN_CONTRACT,
     CanonicalBillingDocument,
     CanonicalDocument,
+    CanonicalGlJournalLines,
     CanonicalPurchaseOrder,
     CanonicalSalesOrder,
     CanonicalShippingOrder,
@@ -384,6 +386,9 @@ AR_KNOCKOFFS_CONTRACT_VERSION = ContractVersion(2, 17)
 # SS-GL-JOURNALS - the GL journal lines door (sorento-crm
 # `CONTRACT-gl-journal-lines-feed.md`, contract 2.19).
 GL_JOURNAL_LINES_CONTRACT_VERSION = ContractVersion(2, 19)
+# SALES-CN-AGENT-8DEC - `debtor_code` / `agent_code` on a GL line (contract
+# 2.21); pinned equal to `documents.GL_JOURNAL_AGENT_MIN_CONTRACT`.
+GL_JOURNAL_AGENT_CONTRACT_VERSION = ContractVersion(*GL_JOURNAL_AGENT_MIN_CONTRACT)
 # GL-ACCOUNTS-SS - the chart of accounts door (sorento-crm
 # `CONTRACT-gl-accounts-feed.md`, contract 2.20; the entity-name gate keeps it
 # shut on a 2.20 CRM that does not advertise `gl_accounts`).
@@ -1097,6 +1102,13 @@ class SorentoSink:
             elif isinstance(record, CanonicalBillingDocument):
                 # SS-PACKAGE-LINES - package line fields ride the advertised
                 # contract (>= 2.13); an older CRM gets the 2.6 line unchanged.
+                out.append(payload(
+                    contract_version=self.contract_version,
+                    advertised_contract=self.advertised_contract_version,
+                ))
+            elif isinstance(record, CanonicalGlJournalLines):
+                # SALES-CN-AGENT-8DEC - `debtor_code` / `agent_code` and the
+                # per-salesperson split ride the advertised contract (>= 2.21).
                 out.append(payload(
                     contract_version=self.contract_version,
                     advertised_contract=self.advertised_contract_version,
