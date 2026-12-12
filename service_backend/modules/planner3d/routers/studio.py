@@ -15,9 +15,10 @@ from fastapi.responses import JSONResponse, Response
 from sqlalchemy.orm import Session
 
 from app.database import get_db
+from app.services.throttle import Throttled, ThrottleService, client_ip
 
 from ..services.errors import P3Error
-from ..studio_adapter import auth, designs, leads, pricing, products, renders, suggest_layout, symbols
+from ..studio_adapter import auth, designs, guest, leads, pricing, products, renders, suggest_layout, symbols
 
 router = APIRouter()
 
@@ -53,9 +54,25 @@ async def _run(fn: Callable[[], Any], status: int = 200) -> Response:
     return JSONResponse(out, status_code=status)
 
 
-def _signed_in(db: Session, request: Request, work: Callable[[auth.StudioUser], Any]) -> Callable[[], Any]:
+def _too_many(exc: Throttled) -> JSONResponse:
+    return JSONResponse({"detail": "Too many requests. Try again shortly."}, status_code=429,
+                        headers={"Retry-After": str(int(exc.retry_after_seconds))})
+
+
+def _signed_in(db: Session, request: Request, work: Callable[[auth.StudioUser], Any], guest_scope: Any = None) -> Callable[[], Any]:
+    """``guest_scope`` = what a guest token may reach here (G5): None (403), ``auth.GUEST_CATALOGUE``, or the
+    design id of a design route (403 unless it is the guest's own design)."""
+
     def call() -> Any:
-        user = auth.resolve(db, request.headers.get("authorization"))
+        user = auth.resolve(db, request.headers.get("authorization"), guest_scope)
+        if user.guest:
+            throttle = ThrottleService(db)
+            ip = client_ip(request)
+            try:
+                throttle.enforce_planner3d_studio_guest(ip=ip)
+            except Throttled as exc:
+                return _too_many(exc)
+            throttle.record_planner3d_studio_guest(ip=ip)
         return work(user)
 
     return call
@@ -81,15 +98,35 @@ async def launch(request: Request, db: Session = Depends(get_db)):
     return await _run(work)
 
 
+@router.post("/v1/sorento/public/start")
+async def public_start(request: Request, db: Session = Depends(get_db)):
+    """G3: a public guest's first call. No bearer; every start counts in its own per-IP bucket, keyed by
+    ``client_ip`` (X-Forwarded-For only from a trusted proxy, SS-118)."""
+    body = await _body(request)
+    ip = client_ip(request)
+
+    def work():
+        throttle = ThrottleService(db)
+        try:
+            throttle.enforce_planner3d_studio_start(ip=ip)
+        except Throttled as exc:
+            return _too_many(exc)
+        throttle.record_planner3d_studio_start(ip=ip)
+        return guest.start(db, body)
+
+    return await _run(work)
+
+
 @router.get("/v1/auth/me")
 async def me(request: Request, db: Session = Depends(get_db)):
     def work(u: auth.StudioUser):
         return {"user": {
             "id": u.user_ref, "name": u.name, "email": None, "role": u.role, "organization_id": u.company_code,
             "organization_count": 1, "studio_access": True, "can_view_cost_price": False, "mask_cost_price": True,
+            "guest": u.guest,
         }}
 
-    return await _run(_signed_in(db, request, work))
+    return await _run(_signed_in(db, request, work, auth.GUEST_CATALOGUE))
 
 
 @router.get("/v1/leads")
@@ -107,7 +144,7 @@ async def get_lead(lead_id: str, request: Request, db: Session = Depends(get_db)
 
 @router.get("/v1/studio/products")
 async def list_products(request: Request, db: Session = Depends(get_db)):
-    return await _run(_signed_in(db, request, lambda u: [products.eds_product(r) for r in products.crm_rows(db, u)]))
+    return await _run(_signed_in(db, request, lambda u: [products.eds_product(r) for r in products.crm_rows(db, u)], auth.GUEST_CATALOGUE))
 
 
 @router.get("/v1/studio/products/{code}/model")
@@ -116,12 +153,12 @@ async def product_model(code: str, request: Request, db: Session = Depends(get_d
         data = products.model_bytes(db, u, code)
         return Response(data, media_type=products.GLB_TYPE, headers={"cache-control": "private, max-age=600", "x-content-type-options": "nosniff"})
 
-    return await _run(_signed_in(db, request, work))
+    return await _run(_signed_in(db, request, work, auth.GUEST_CATALOGUE))
 
 
 @router.get("/v1/studio/catalog")
 async def catalog(request: Request, db: Session = Depends(get_db)):
-    return await _run(_signed_in(db, request, lambda u: products.catalog(db, u)))
+    return await _run(_signed_in(db, request, lambda u: products.catalog(db, u), auth.GUEST_CATALOGUE))
 
 
 _EMPTY = {
@@ -136,7 +173,8 @@ _EMPTY = {
 
 def _empty_route(name: str):
     async def handler(request: Request, db: Session = Depends(get_db)):
-        return await _run(_signed_in(db, request, lambda u: _EMPTY[name]))
+        # Constant empty shapes the editor loads at start: no tenant data, so a guest may read them.
+        return await _run(_signed_in(db, request, lambda u: _EMPTY[name], auth.GUEST_CATALOGUE))
 
     return handler
 
@@ -147,7 +185,7 @@ for _name in _EMPTY:
 
 @router.get("/v1/studio/render-providers")
 async def render_providers(request: Request, db: Session = Depends(get_db)):
-    return await _run(_signed_in(db, request, lambda u: renders.providers()))
+    return await _run(_signed_in(db, request, lambda u: renders.providers(), auth.GUEST_CATALOGUE))
 
 
 # ── MEP ─────────────────────────────────────────────────────────────────────
@@ -155,7 +193,7 @@ async def render_providers(request: Request, db: Session = Depends(get_db)):
 @router.get("/v1/studio/mep/symbols")
 async def mep_symbols(request: Request, db: Session = Depends(get_db)):
     q = request.query_params
-    return await _run(_signed_in(db, request, lambda u: symbols.page(q.get("page"), q.get("page_size"), q.get("discipline"))))
+    return await _run(_signed_in(db, request, lambda u: symbols.page(q.get("page"), q.get("page_size"), q.get("discipline")), auth.GUEST_CATALOGUE))
 
 
 @router.get("/v1/studio/mep/symbols/{symbol_id}/products")
@@ -165,7 +203,7 @@ async def mep_symbol_products(symbol_id: str, request: Request, db: Session = De
             raise P3Error(404, "not_found", "Symbol not found.")
         return {"products": [products.mep_product(r, i) for i, r in enumerate(products.crm_rows(db, u))]}
 
-    return await _run(_signed_in(db, request, work))
+    return await _run(_signed_in(db, request, work, auth.GUEST_CATALOGUE))
 
 
 @router.get("/v1/studio/mep/products/search")
@@ -177,12 +215,12 @@ async def mep_product_search(request: Request, db: Session = Depends(get_db)):
         rows = products.search(products.crm_rows(db, u), q.get("q"), limit)
         return [{**{k: v for k, v in products.mep_product(r, i).items() if k not in ("uom_name", "sort_order")}, "discipline": "P"} for i, r in enumerate(rows)]
 
-    return await _run(_signed_in(db, request, work))
+    return await _run(_signed_in(db, request, work, auth.GUEST_CATALOGUE))
 
 
 @router.get("/v1/studio/mep/title-blocks")
 async def mep_title_blocks(request: Request, db: Session = Depends(get_db)):
-    return await _run(_signed_in(db, request, lambda u: EMPTY_PAGE))
+    return await _run(_signed_in(db, request, lambda u: EMPTY_PAGE, auth.GUEST_CATALOGUE))
 
 
 # ── designs ─────────────────────────────────────────────────────────────────
@@ -201,31 +239,31 @@ async def create_design(request: Request, db: Session = Depends(get_db)):
 
 @router.get("/v1/studio/designs/{design_id}")
 async def get_design(design_id: str, request: Request, db: Session = Depends(get_db)):
-    return await _run(_signed_in(db, request, lambda u: designs.full(db, u, designs.get_row(db, u, design_id))))
+    return await _run(_signed_in(db, request, lambda u: designs.full(db, u, designs.get_row(db, u, design_id)), design_id))
 
 
 @router.patch("/v1/studio/designs/{design_id}")
 async def rename_design(design_id: str, request: Request, db: Session = Depends(get_db)):
     body = await _body(request)
-    return await _run(_signed_in(db, request, lambda u: designs.rename(db, u, design_id, body)))
+    return await _run(_signed_in(db, request, lambda u: designs.rename(db, u, design_id, body), design_id))
 
 
 @router.put("/v1/studio/designs/{design_id}/draft")
 async def save_draft(design_id: str, request: Request, db: Session = Depends(get_db)):
     body = await _body(request)
     if_match: Optional[str] = request.headers.get("if-match")
-    return await _run(_signed_in(db, request, lambda u: designs.save_draft(db, u, design_id, body, if_match)))
+    return await _run(_signed_in(db, request, lambda u: designs.save_draft(db, u, design_id, body, if_match), design_id))
 
 
 @router.get("/v1/studio/designs/{design_id}/versions/{number}")
 async def version_document(design_id: str, number: str, request: Request, db: Session = Depends(get_db)):
-    return await _run(_signed_in(db, request, lambda u: designs.version_document(db, u, design_id, number)))
+    return await _run(_signed_in(db, request, lambda u: designs.version_document(db, u, design_id, number), design_id))
 
 
 @router.post("/v1/studio/designs/{design_id}/versions")
 async def save_version(design_id: str, request: Request, db: Session = Depends(get_db)):
     body = await _body(request)
-    return await _run(_signed_in(db, request, lambda u: designs.save_version(db, u, design_id, body)), status=201)
+    return await _run(_signed_in(db, request, lambda u: designs.save_version(db, u, design_id, body), design_id), status=201)
 
 
 @router.post("/v1/studio/designs/{design_id}/price-preview")
@@ -236,13 +274,13 @@ async def price_preview(design_id: str, request: Request, db: Session = Depends(
         designs.get_row(db, u, design_id)
         return pricing.preview(products.crm_rows(db, u), body)
 
-    return await _run(_signed_in(db, request, work))
+    return await _run(_signed_in(db, request, work, design_id))
 
 
 @router.post("/v1/studio/designs/{design_id}/suggest-layout")
 async def suggest_layout_route(design_id: str, request: Request, db: Session = Depends(get_db)):
     body = await _body(request)
-    return await _run(_signed_in(db, request, lambda u: suggest_layout.run(db, u, design_id, body)))
+    return await _run(_signed_in(db, request, lambda u: suggest_layout.run(db, u, design_id, body), design_id))
 
 
 @router.get("/v1/studio/designs/{design_id}/quotation")
@@ -252,7 +290,7 @@ async def quotation(design_id: str, request: Request, db: Session = Depends(get_
         return {"designId": row.id, "exists": False, "editable": False, "engineVersion": "", "quotationId": "",
                 "quotationNumber": "", "status": "", "syncCount": 0, "syncedAt": "", "total": "0.00", "version": 0}
 
-    return await _run(_signed_in(db, request, work))
+    return await _run(_signed_in(db, request, work, design_id))
 
 
 @router.post("/v1/studio/designs/{design_id}/sync-quotation")
@@ -261,7 +299,7 @@ async def sync_quotation(design_id: str, request: Request, db: Session = Depends
         designs.get_row(db, u, design_id)
         raise P3Error(409, "not_available", "Sending a quotation to the CRM is not available yet.")
 
-    return await _run(_signed_in(db, request, work))
+    return await _run(_signed_in(db, request, work, design_id))
 
 
 # ── reads EDS needs in a shape, never the catch-all's bare [] ──────────────
@@ -269,7 +307,7 @@ async def sync_quotation(design_id: str, request: Request, db: Session = Depends
 @router.get("/v1/studio/mep/designs/{design_id}/versions")
 async def mep_versions(design_id: str, request: Request, db: Session = Depends(get_db)):
     # MEP history is not offered: an empty page (lib/mep-versions.ts reads .items).
-    return await _run(_signed_in(db, request, lambda u: EMPTY_MEP_VERSIONS))
+    return await _run(_signed_in(db, request, lambda u: EMPTY_MEP_VERSIONS, design_id))
 
 
 def _not_found(u: auth.StudioUser):
@@ -279,7 +317,7 @@ def _not_found(u: auth.StudioUser):
 @router.get("/v1/studio/designs/{design_id}/quotation/parity-report")
 async def parity_report(design_id: str, request: Request, db: Session = Depends(get_db)):
     # 404 = "never synced" for EDS (lib/design-quotation-sync.ts): quotation sync is slice 3.
-    return await _run(_signed_in(db, request, _not_found))
+    return await _run(_signed_in(db, request, _not_found, design_id))
 
 
 @router.get("/v1/studio/floor-plans/{plan_id}")

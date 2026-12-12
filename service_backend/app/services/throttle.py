@@ -54,6 +54,8 @@ from app.models.auth_throttle import (
     THROTTLE_SCOPE_PLANNER3D_PUBLIC,
     THROTTLE_SCOPE_PLANNER3D_RENDER,
     THROTTLE_SCOPE_PLANNER3D_SAVE,
+    THROTTLE_SCOPE_PLANNER3D_STUDIO_GUEST,
+    THROTTLE_SCOPE_PLANNER3D_STUDIO_START,
     THROTTLE_SCOPE_PORTAL,
     THROTTLE_SCOPE_PULL,
     THROTTLE_SCOPE_PULL_KEY,
@@ -256,6 +258,18 @@ def _scope_policy(scope: str) -> tuple[int, timedelta, Optional[timedelta]]:
         return (
             settings.throttle_planner3d_save_max_requests,
             timedelta(minutes=settings.throttle_planner3d_save_window_minutes),
+            None,
+        )
+    if scope == THROTTLE_SCOPE_PLANNER3D_STUDIO_START:
+        return (
+            settings.throttle_planner3d_studio_start_max_requests,
+            timedelta(minutes=settings.throttle_planner3d_studio_start_window_minutes),
+            None,
+        )
+    if scope == THROTTLE_SCOPE_PLANNER3D_STUDIO_GUEST:
+        return (
+            settings.throttle_planner3d_studio_guest_max_requests,
+            timedelta(minutes=settings.throttle_planner3d_studio_guest_window_minutes),
             None,
         )
     if scope == THROTTLE_SCOPE_PULL_KEY:
@@ -653,6 +667,22 @@ class ThrottleService:
 
     def record_planner3d_save(self, *, ip: str) -> None:
         self.store.record_failure(THROTTLE_SCOPE_PLANNER3D_SAVE, ip)
+
+    def enforce_planner3d_studio_start(self, *, ip: str) -> None:
+        retry = self.store.check(THROTTLE_SCOPE_PLANNER3D_STUDIO_START, ip)
+        if retry is not None:
+            raise Throttled(retry)
+
+    def record_planner3d_studio_start(self, *, ip: str) -> None:
+        self.store.record_failure(THROTTLE_SCOPE_PLANNER3D_STUDIO_START, ip)
+
+    def enforce_planner3d_studio_guest(self, *, ip: str) -> None:
+        retry = self.store.check(THROTTLE_SCOPE_PLANNER3D_STUDIO_GUEST, ip)
+        if retry is not None:
+            raise Throttled(retry)
+
+    def record_planner3d_studio_guest(self, *, ip: str) -> None:
+        self.store.record_failure(THROTTLE_SCOPE_PLANNER3D_STUDIO_GUEST, ip)
 
     def enforce_planner3d_render(self, *, ip: str) -> None:
         retry = self.store.check(THROTTLE_SCOPE_PLANNER3D_RENDER, ip)

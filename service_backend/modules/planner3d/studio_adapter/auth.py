@@ -23,10 +23,13 @@ from app.config import settings
 
 from ..gateway_auth import module_enabled
 from ..models import P3Company, P3StudioTicket
+from ..services import settings_service
 from ..services.errors import P3Error
 
 TICKET_SECONDS = 60
 TOKEN_HOURS = 8
+GUEST_HOURS = 24
+GUEST_NAME = "Guest"
 AUDIENCE = "planner3d-studio"
 ROLES = ("DESIGNER", "ORG_ADMIN")
 _ALG = "HS256"
@@ -59,6 +62,14 @@ class StudioUser:
     user_ref: str
     name: str
     role: str
+    guest: bool = False
+    design_id: Optional[str] = None
+
+
+# What a route lets a guest reach (G5): nothing (the default), the catalogue reads the editor needs, or the
+# guest's own design (the route passes the design id). Checked in ONE place, ``resolve``.
+GUEST_CATALOGUE = object()
+_GUEST_DENIED = "Not available as a guest."
 
 
 # ── tickets ─────────────────────────────────────────────────────────────────
@@ -148,6 +159,17 @@ def redeem(db: Session, ticket: Any) -> Optional[Launch]:
     return Launch(token, expires, row.tenant_id, company.id, row.user_ref, row.lead_json)
 
 
+def guest_token(tenant_id: str, company_id: str, user_ref: str, design_id: str) -> Tuple[str, datetime]:
+    """A studio token for a public guest (G3): DESIGNER, scoped to ONE design by ``did``, 24 h."""
+    now = _now()
+    expires = now + timedelta(hours=GUEST_HOURS)
+    claims = {
+        "aud": AUDIENCE, "iat": int(now.timestamp()), "exp": int(expires.timestamp()), "tid": tenant_id,
+        "cid": company_id, "sub": user_ref, "name": GUEST_NAME, "role": "DESIGNER", "guest": True, "did": design_id,
+    }
+    return jwt.encode(claims, _key(), algorithm=_ALG), expires
+
+
 # ── per request ─────────────────────────────────────────────────────────────
 
 def bearer(authorization: Optional[str]) -> Optional[str]:
@@ -159,8 +181,9 @@ def bearer(authorization: Optional[str]) -> Optional[str]:
     return token.strip()
 
 
-def resolve(db: Session, authorization: Optional[str]) -> StudioUser:
-    """The studio user of the request. 401 = no usable token, 403 = tenant/module/company off."""
+def resolve(db: Session, authorization: Optional[str], guest_scope: Any = None) -> StudioUser:
+    """The studio user of the request. 401 = no usable token, 403 = tenant/module/company off, or a guest
+    outside ``guest_scope`` (None = no guest; ``GUEST_CATALOGUE``; or the design id the route acts on)."""
     token = bearer(authorization)
     if token is None:
         raise P3Error(401, "unauthorized", "Sign in again from the CRM.")
@@ -174,7 +197,19 @@ def resolve(db: Session, authorization: Optional[str]) -> StudioUser:
     tid, cid, sub, name, role = (claims.get(k) for k in ("tid", "cid", "sub", "name", "role"))
     if not all(isinstance(v, str) and v for v in (tid, cid, sub, name)) or role not in ROLES:
         raise P3Error(401, "unauthorized", "Sign in again from the CRM.")
+    guest, did = False, None
+    if "guest" in claims or "did" in claims:
+        did, iat = claims.get("did"), claims.get("iat")
+        if (claims.get("guest") is not True or role != "DESIGNER" or not isinstance(did, str) or not did
+                or len(did) > 64 or not isinstance(iat, (int, float)) or exp - iat > GUEST_HOURS * 3600):
+            raise P3Error(401, "unauthorized", "Sign in again from the CRM.")
+        guest = True
     company = db.get(P3Company, cid)
     if company is None or company.tenant_id != tid or not company.active or not module_enabled(db, tid):
         raise P3Error(403, "forbidden", "The designer studio is not available for this company now.")
-    return StudioUser(tid, cid, company.code, sub, name, role)
+    if guest:
+        if not settings_service.public_planner_enabled(db, tid):
+            raise P3Error(403, "forbidden", "The designer studio is not available for this company now.")
+        if guest_scope is None or (guest_scope is not GUEST_CATALOGUE and guest_scope != did):
+            raise P3Error(403, "forbidden", _GUEST_DENIED)
+    return StudioUser(tid, cid, company.code, sub, name, role, guest=guest, design_id=did)
