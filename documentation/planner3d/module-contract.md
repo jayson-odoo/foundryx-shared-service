@@ -1,6 +1,6 @@
 # 3D module contract (PLANNER-3D-S0)
 
-Status: contract v1.2, written 20/11/2026, updated 5/12/2026, against `main` at `9fe0099c`. No module
+Status: contract v1.4, written 20/11/2026, updated 12/12/2026, against `main` at `9fe0099c`. No module
 code exists yet. v0.2 applied the review of v0.1; v0.3 takes in the C1 lane's draft shape (section 7.2);
 v0.4 takes in the owner's ruling on the CRM key (one key for the whole Sorento CRM product) and C1's
 `company` parameter, so the planner path now names a CRM company (section 7.1); v0.5 closes open point
@@ -313,6 +313,84 @@ timeout must reuse its key so it is never charged twice.
 | Result files | 30 days after the job finished; the newest model per `company` and `productCode` (an absent `company` counts as its own value) and the newest render per saved design revision are kept until replaced |
 
 ---
+
+### 3.9 `POST /studio/tickets` (designer studio launch, v1.3)
+
+The CRM's "Open designer" button asks for a one-time ticket for the signed-in CRM user, then sends the browser to
+the designer studio (`<studio host>/studio/sorento/launch?ticket=<ticket>`). Lane ECOHUB-DESIGNER-FORK, plan
+`documentation/plans/planner3d-studio/s1-studio-adapter.md`.
+
+Request (key = the tenant's gateway key, 2.1):
+
+```json
+{"company": "SRT", "user": {"id": "<CRM user id>", "name": "Aina", "role": "DESIGNER"}}
+```
+
+- `company`: a company code of the key's tenant (8), active, else 404 `not_found`.
+- `user.role`: `DESIGNER` or `ORG_ADMIN`; `id` and `name` required (whitespace trimmed); else 422 `invalid_request`.
+
+Answer 201: `{"ticket": "<43 url-safe characters>", "expiresAt": "<UTC, 60 s ahead>"}`. The ticket works once, within
+60 s, at `POST /planner3d/studio/v1/sorento/launch`; SS stores only its sha256. The studio routes
+(`/planner3d/studio/v1/...`) answer the designer studio's own backend contract (the EDS fork's
+`sorento/ADAPTER-CONTRACT.md`), not the envelope of 2.2.
+
+### 3.10 Studio routes added for the studio's quote slice (v1.4)
+
+Lane SS-STUDIO-ADAPTER-S4, card `documentation/plans/planner3d-studio/s4-studio-adapter-card.md`. Studio token
+(3.9) on every route; another company's design answers 404. Errors are `{"detail": ...}` as on every studio route.
+
+**G1 `GET /planner3d/studio/v1/studio/render-providers`.** A bare array with one provider, in the fork's
+`contract-shapes.json` shape:
+
+```json
+[{"id": "planner3d", "label": "Room picture", "available": false,
+  "reason": "Room pictures are not available in the studio yet.", "costHint": "", "defaultModel": "",
+  "models": [], "defaultOption": "", "optionLabel": "", "options": [], "lean": false,
+  "input": {"width": 1536, "height": 1024}}]
+```
+
+`available` stays `false` while `designs/{id}/renders` is not offered (404): the planner3d render draws from the
+captures of a public-planner Save (7.3) and the studio sends none.
+
+**G2 `POST /planner3d/studio/v1/studio/designs/{id}/suggest-layout`.** Body `{"draft": <studio design document>,
+"roomId": "<optional room id>"}`. Read-only: the stored draft is not written. The placement rules are the hosted
+planner's "Suggest a layout" (`service_frontend/lib/planner3d/suggest.ts`), ported to the server and pinned to it by
+shared goldens (`service_backend/tests/fixtures/planner3d_suggest_parity.json`): at most one catalogue product per
+category, floor items first (largest first, back to a wall), wall-mounted items above the narrowest floor item at
+least as wide, door swings and windows kept clear, categories already in the room not added again.
+
+- Room: `levels[].rooms[]` with `polygon` of 3+ points, the one named by `roomId`, else the first. None, or an
+  unknown `roomId`: `422` with `detail: [{"loc": ["body", "roomId"], "type": "validation_error", ...}]`. An
+  unreadable draft: `422`, loc `draft`.
+- The room must be a rectangle (any orientation, either winding, points on a straight edge ignored). Any other
+  shape: `200 {"items": [], "note": "Suggestions work on rectangular rooms for now."}`. An inside side over 20 000 mm:
+  `200 {"items": [], "note": "This room is too large for suggestions."}`. Over 100 doors and windows on the room's
+  walls, or over 200 catalogue points already in it: `200 {"items": [], "note": "This room has too many doors,
+  windows or items for suggestions."}`. Draft list fields that are not lists are read as empty.
+- Answer `200` (a 2400 x 1800 inside, walls 100 thick, `w0` from `[0, 0]` to `[2500, 0]`, a catalogue of one
+  shower tray, basin cabinet, toilet and mirror cabinet):
+
+```json
+{"items": [
+  {"productId": "SH-1", "symbolId": "ft", "ref": "FT1", "heightMm": 0, "facingDeg": 0.0,
+   "attachment": {"kind": "free", "position": [500.0, 500.0]}},
+  {"productId": "VB-8", "symbolId": "wb", "ref": "WB1", "heightMm": 0, "facingDeg": 0.0,
+   "attachment": {"kind": "wall", "wallId": "w0", "offset": 1350.0, "face": "pos"}},
+  {"productId": "TL-1", "symbolId": "wc", "ref": "WC1", "heightMm": 0, "facingDeg": 0.0,
+   "attachment": {"kind": "wall", "wallId": "w0", "offset": 1940.0, "face": "pos"}},
+  {"productId": "MR-1", "symbolId": "wb", "ref": "WB2", "heightMm": 1150, "facingDeg": 0.0,
+   "attachment": {"kind": "wall", "wallId": "w0", "offset": 1350.0, "face": "pos"}}]}
+```
+
+  With categories that did not fit, `note` names them, e.g. `"note": "No space for: Bathtubs."`.
+
+- `attachment`: `wall` (offset = the item's centre along the wall from `a`, `face` = the room's side of the wall)
+  for `wc` / `wb`; `free` at the item's centre for `ft`. `symbolId` follows the studio's own place fallback (name or
+  code holds toilet / wc / water closet: `wc`; basin / vanity / sink / tap / faucet / mirror: `wb`; else `ft`).
+  `heightMm` = the product's mounting height (0 = on the floor). `facingDeg` = the direction the item faces into
+  the room, clockwise on the plan, 0 = facing +y. `ref` = the symbol's prefix and the next number not used on the
+  level. `items: []` when nothing fits or there is nothing to add; `note` names the categories that did not fit.
+- The catalogue is the company's CRM catalogue (C1); C1 down: `503`.
 
 ## 4. Tenant settings, caps and concurrency
 
@@ -1092,6 +1170,8 @@ For lanes that started from an earlier version (C1, C3, C6 were sent v0.1):
 
 | Lane | Change |
 |---|---|
+| Designer studio | v1.4, 3.10: `render-providers` serves one provider (unavailable with a reason); new `designs/{id}/suggest-layout`. |
+| CRM "Open designer" | v1.3, 3.9: new gateway route `POST /studio/tickets` (one-time designer studio launch ticket). Nothing else changes. |
 | C3 | v0.2, 5.4: create the lead on the first `design.saved` seen for a `designId`, whatever its `revision`; apply an event only when its `revision` is higher than the stored one; full rule list for late and early events. |
 | C3 | v0.2, 5.3: SS sends one `v1` only. The verifier is unchanged. |
 | C3, C5 | v0.2, 5.6 and 3.4: `products[]` carries `productCode` and `unchanged` only, no name. |

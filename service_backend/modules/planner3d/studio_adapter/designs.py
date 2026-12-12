@@ -1,0 +1,213 @@
+"""Studio designs: create, list, get, rename, draft save with If-Match, versions (plan D6, D7).
+
+The draft is the EDS design document, stored as sent (2 MB cap) and returned as is. Scope is the
+token's tenant and company: another company's design answers 404, never 403.
+"""
+from __future__ import annotations
+
+import json
+import secrets
+from datetime import datetime, timezone
+from typing import Any, Dict, List, Optional
+
+from sqlalchemy.orm import Session
+
+from ..models import P3StudioDesign, P3StudioDesignVersion
+from ..services.errors import P3Error
+from .auth import StudioUser
+
+DRAFT_MAX_BYTES = 2 * 1024 * 1024
+NAME_MAX = 120
+ID_PREFIX = "sdn_"
+DEFAULT_NAME = "Untitled design"
+
+
+def _now() -> datetime:
+    return datetime.now(timezone.utc)
+
+
+def _iso(value: datetime) -> str:
+    if value.tzinfo is None:
+        value = value.replace(tzinfo=timezone.utc)
+    return value.astimezone(timezone.utc).isoformat().replace("+00:00", "Z")
+
+
+def invalid(field: str, message: str) -> P3Error:
+    return P3Error(422, "validation_error", message, details=[{"loc": ["body", field], "msg": message, "type": "validation_error"}])
+
+
+def empty_draft() -> Dict[str, Any]:
+    """The same empty document EDS's own mock creates (one ground level, nothing on it)."""
+    lists = ("beams", "cabinets", "ceilingExtrusions", "columns", "curtains", "dimensions", "lightPoints", "mepConnections",
+             "mepPoints", "openings", "referenceLines", "rooms", "runs", "stairOpenings", "trims", "underlays", "walls", "worktops")
+    level = {"id": "level-1", "name": "Ground", "elevation": 0, "floorToFloorHeight": 2700, **{k: [] for k in lists}}
+    return {"schemaVersion": 1, "engineVersion": "sorento-studio", "levels": [level], "outdoorAreas": []}
+
+
+def check_draft(draft: Any) -> Dict[str, Any]:
+    if not isinstance(draft, dict) or not isinstance(draft.get("levels"), list):
+        raise invalid("draft", "The design document is not readable.")
+    if len(json.dumps(draft, separators=(",", ":"))) > DRAFT_MAX_BYTES:
+        raise invalid("draft", "The design is over the 2 MB limit.")
+    return draft
+
+
+def check_name(name: Any, *, required: bool) -> Optional[str]:
+    if name is None and not required:
+        return None
+    text = " ".join(name.split()) if isinstance(name, str) else ""
+    if not text or len(text) > NAME_MAX:
+        raise invalid("name", f"Give the design a name of 1 to {NAME_MAX} characters.")
+    return text
+
+
+def _get(db: Session, user: StudioUser, design_id: str, *, lock: bool = False) -> P3StudioDesign:
+    q = db.query(P3StudioDesign).filter(
+        P3StudioDesign.id == design_id, P3StudioDesign.tenant_id == user.tenant_id, P3StudioDesign.company_id == user.company_id
+    )
+    row = (q.with_for_update() if lock else q).first()
+    if row is None:
+        raise P3Error(404, "not_found", "Design not found.")
+    return row
+
+
+def get_row(db: Session, user: StudioUser, design_id: str) -> P3StudioDesign:
+    return _get(db, user, design_id)
+
+
+def _versions(db: Session, row: P3StudioDesign) -> List[Dict[str, Any]]:
+    rows = (
+        db.query(P3StudioDesignVersion)
+        .filter(P3StudioDesignVersion.design_id == row.id, P3StudioDesignVersion.tenant_id == row.tenant_id)
+        .order_by(P3StudioDesignVersion.version)
+        .all()
+    )
+    return [version_out(v) for v in rows]
+
+
+def version_out(v: P3StudioDesignVersion) -> Dict[str, Any]:
+    return {"version": v.version, "label": v.label, "kind": "manual", "frozen": True,
+            "createdAt": _iso(v.created_at), "createdBy": v.created_by_name}
+
+
+def summary(row: P3StudioDesign, lead_name: Optional[str] = None) -> Dict[str, Any]:
+    return {"id": row.id, "name": row.name, "leadId": row.lead_ref, "leadName": lead_name if row.lead_ref else None, "thumbnailUrl": None,
+            "updatedAt": _iso(row.updated_at), "versionCount": row.version_count, "frozen": False}
+
+
+def full(db: Session, user: StudioUser, row: P3StudioDesign) -> Dict[str, Any]:
+    from .leads import names
+
+    lead_name = names(db, row.company_id, [row.lead_ref]).get(row.lead_ref) if row.lead_ref else None
+    return {"id": row.id, "name": row.name, "orgId": user.company_code, "leadId": row.lead_ref, "leadName": lead_name,
+            "draft": row.draft_json, "draftVersion": row.draft_version, "updatedAt": _iso(row.updated_at),
+            "versions": _versions(db, row)}
+
+
+def create(db: Session, user: StudioUser, body: Any) -> Dict[str, Any]:
+    b = body if isinstance(body, dict) else {}
+    name = check_name(b.get("name"), required=False) or DEFAULT_NAME
+    draft = check_draft(b["draft"]) if b.get("draft") is not None else empty_draft()
+    lead = b.get("leadId")
+    now = _now()
+    row = P3StudioDesign(
+        id=ID_PREFIX + secrets.token_hex(16), tenant_id=user.tenant_id, company_id=user.company_id, name=name,
+        lead_ref=lead[:100] if isinstance(lead, str) and lead else None, draft_json=draft, draft_version=1,
+        version_count=0, created_by_ref=user.user_ref, created_at=now, updated_at=now,
+    )
+    db.add(row)
+    db.commit()
+    return full(db, user, row)
+
+
+def list_(db: Session, user: StudioUser, *, q: Optional[str], lead_id: Optional[str], unlinked: bool) -> List[Dict[str, Any]]:
+    query = db.query(P3StudioDesign).filter(P3StudioDesign.tenant_id == user.tenant_id, P3StudioDesign.company_id == user.company_id)
+    if lead_id:
+        query = query.filter(P3StudioDesign.lead_ref == lead_id)
+    elif unlinked:
+        query = query.filter(P3StudioDesign.lead_ref.is_(None))
+    rows = query.order_by(P3StudioDesign.updated_at.desc()).limit(500).all()
+    needle = (q or "").strip().lower()
+    from .leads import names
+
+    lead_names = names(db, user.company_id, [r.lead_ref for r in rows])
+    return [summary(r, lead_names.get(r.lead_ref)) for r in rows if not needle or needle in r.name.lower()]
+
+
+def rename(db: Session, user: StudioUser, design_id: str, body: Any) -> Dict[str, Any]:
+    b = body if isinstance(body, dict) else {}
+    row = _get(db, user, design_id, lock=True)
+    name = check_name(b.get("name"), required=False)
+    if name:
+        row.name = name
+    if "leadId" in b:
+        lead = b["leadId"]
+        row.lead_ref = lead[:100] if isinstance(lead, str) and lead else None
+    row.updated_at = _now()
+    db.commit()
+    return full(db, user, row)
+
+
+def save_draft(db: Session, user: StudioUser, design_id: str, body: Any, if_match: Optional[str]) -> Dict[str, Any]:
+    b = body if isinstance(body, dict) else {}
+    row = _get(db, user, design_id, lock=True)
+    draft = check_draft(b.get("draft"))
+    if (if_match or "").strip().strip('"') != str(row.draft_version):
+        db.rollback()
+        msg = "Someone else saved this design. Reload it to see the newest copy."
+        raise P3Error(409, "version_conflict", msg, details=[{"loc": [], "msg": msg, "type": "version_conflict"}])
+    row.draft_json = draft
+    row.draft_version += 1
+    row.updated_at = _now()
+    db.commit()
+    return {"draftVersion": row.draft_version, "updatedAt": _iso(row.updated_at)}
+
+
+def version_document(db: Session, user: StudioUser, design_id: str, number: str) -> Dict[str, Any]:
+    """The frozen document of one saved version, as EDS reads it (the bare design file)."""
+    row = _get(db, user, design_id)
+    n = int(number) if number.isdigit() else 0
+    version = next((v for v in db.query(P3StudioDesignVersion).filter(
+        P3StudioDesignVersion.design_id == row.id, P3StudioDesignVersion.tenant_id == row.tenant_id,
+        P3StudioDesignVersion.version == n,
+    ).limit(1)), None) if n > 0 else None
+    if version is None:
+        raise P3Error(404, "not_found", "Version not found.")
+    return version.draft_json
+
+
+def save_version(db: Session, user: StudioUser, design_id: str, body: Any) -> Dict[str, Any]:
+    b = body if isinstance(body, dict) else {}
+    row = _get(db, user, design_id, lock=True)
+    number = row.version_count + 1
+    label = check_name(b.get("label"), required=False) or f"Version {number}"
+    version = P3StudioDesignVersion(
+        tenant_id=row.tenant_id, design_id=row.id, version=number, label=label, draft_json=row.draft_json,
+        created_by_name=user.name, created_at=_now(),
+    )
+    row.version_count = number
+    row.updated_at = version.created_at
+    db.add(version)
+    deliveries = _lead_event(db, user, row, number, version.created_at)
+    db.commit()
+    if deliveries:
+        from ..services import events_service
+
+        events_service.enqueue(deliveries)
+    return version_out(version)
+
+
+def _lead_event(db: Session, user: StudioUser, row: P3StudioDesign, number: int, saved_at: datetime) -> List[str]:
+    """A saved version of a lead's design goes to the CRM lead (plan s3 D4-D6): the public planner's
+    signed ``design.saved`` path, with ``leadId`` and the product lines instead of a person. Added in
+    the same transaction as the version. A design without a lead sends nothing."""
+    if not row.lead_ref:
+        return []
+    from ..services import events_service
+    from .lines import design_lines
+
+    data = {
+        "designId": row.id, "revision": number, "company": user.company_code, "savedAt": _iso(saved_at),
+        "leadId": row.lead_ref, "lines": design_lines(row.draft_json),
+    }
+    return events_service.add_event_deliveries(db, row.tenant_id, events_service.EVENT_DESIGN_SAVED, data)
