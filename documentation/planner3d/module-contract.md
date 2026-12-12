@@ -364,8 +364,9 @@ least as wide, door swings and windows kept clear, categories already in the roo
   unreadable draft: `422`, loc `draft`.
 - The room must be a rectangle (any orientation, either winding, points on a straight edge ignored). Any other
   shape: `200 {"items": [], "note": "Suggestions work on rectangular rooms for now."}`. An inside side over 20 000 mm:
-  `200 {"items": [], "note": "This room is too large for suggestions."}`. Draft list fields that are not lists are
-  read as empty.
+  `200 {"items": [], "note": "This room is too large for suggestions."}`. Over 100 doors and windows on the room's
+  walls, or over 200 catalogue points already in it: `200 {"items": [], "note": "This room has too many doors,
+  windows or items for suggestions."}`. Draft list fields that are not lists are read as empty.
 - Answer `200` (a 2400 x 1800 inside, walls 100 thick, `w0` from `[0, 0]` to `[2500, 0]`, a catalogue of one
   shower tray, basin cabinet, toilet and mirror cabinet):
 
