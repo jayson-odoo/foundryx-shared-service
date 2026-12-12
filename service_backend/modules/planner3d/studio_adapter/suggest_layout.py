@@ -27,6 +27,10 @@ from .auth import StudioUser
 EPS_MM = 1.0  # the studio's own node tolerance (fork lib/rooms.ts EPS)
 DEFAULT_ROOM_HEIGHT_MM = 2600
 NOT_RECTANGLE = "Suggestions work on rectangular rooms for now."
+TOO_LARGE = "This room is too large for suggestions."
+# The rules search each wall in 50 mm steps; an unbounded room would hold a worker for minutes. The hosted
+# planner caps a room side at 6000 mm (room.ts MAX_ROOM_MM); a studio room may be larger, so allow more.
+MAX_INSIDE_MM = 20_000
 FREE_SYMBOLS = {"ft"}
 SIDES = ("north", "south", "west", "east")
 # Inward normal of each side in the room's local (x, z) frame.
@@ -37,6 +41,11 @@ Pt = Tuple[float, float]
 
 def _num(value: Any) -> bool:
     return isinstance(value, (int, float)) and not isinstance(value, bool) and math.isfinite(value)
+
+
+def _list(value: Any) -> List[Any]:
+    """A draft list field, or [] when it is missing or not a list (the draft is the client's document)."""
+    return value if isinstance(value, list) else []
 
 
 def _pt(value: Any) -> Optional[Pt]:
@@ -73,7 +82,7 @@ def _pick_room(draft: Dict[str, Any], room_id: Any) -> Tuple[Dict[str, Any], Dic
     for level in draft["levels"]:
         if not isinstance(level, dict):
             continue
-        for room in level.get("rooms") or []:
+        for room in _list(level.get("rooms")):
             if room_id is not None and (not isinstance(room, dict) or room.get("id") != room_id):
                 continue
             poly = _polygon(room)
@@ -153,7 +162,8 @@ def _frame(poly: List[Pt]) -> Optional[_Frame]:
     if abs(_dot(ux, uz)) > 1e-3 or _len(_sub(c2, (c0[0] + e1[0] + e3[0], c0[1] + e1[1] + e3[1]))) > EPS_MM:
         return None
     if ux[0] * uz[1] - ux[1] * uz[0] < 0:
-        # One frame whichever way the polygon was drawn: the same room gets the same layout.
+        # One frame whichever way the polygon winds (clockwise or not). The starting corner still sets
+        # which side the rules fill first, so the layout is deterministic per draft, not per room shape.
         ux, uz, lx, lz = uz, ux, lz, lx
     return _Frame(c0, ux, uz, lx, lz)
 
@@ -170,7 +180,7 @@ def _wall_segment(wall: Any) -> Optional[Tuple[Pt, Pt]]:
 def _seat_walls(frame: _Frame, level: Dict[str, Any]) -> float:
     """Assigns the level's straight walls to the room's sides; answers the room height."""
     heights: List[float] = []
-    for wall in level.get("walls") or []:
+    for wall in _list(level.get("walls")):
         seg = _wall_segment(wall)
         side = frame.side_of(*seg) if seg else None
         if side is None:
@@ -203,7 +213,7 @@ def _wall_side(frame: _Frame, wall_id: Any) -> Optional[Tuple[str, Dict[str, Any
 
 def _openings(frame: _Frame, level: Dict[str, Any]) -> List[Dict[str, Any]]:
     out = []
-    for o in level.get("openings") or []:
+    for o in _list(level.get("openings")):
         if not isinstance(o, dict) or o.get("kind") not in ("door", "window"):
             continue
         found = _wall_side(frame, o.get("wallId"))
@@ -228,7 +238,7 @@ def _point_position(level: Dict[str, Any], point: Dict[str, Any]) -> Optional[Tu
         return (p, None) if p else None
     if att.get("kind") != "wall" or not _num(att.get("offset")):
         return None
-    wall = next((w for w in level.get("walls") or [] if isinstance(w, dict) and w.get("id") == att.get("wallId")), None)
+    wall = next((w for w in _list(level.get("walls")) if isinstance(w, dict) and w.get("id") == att.get("wallId")), None)
     seg = _wall_segment(wall)
     if seg is None:
         return None
@@ -243,8 +253,8 @@ def _point_position(level: Dict[str, Any], point: Dict[str, Any]) -> Optional[Tu
 
 def _existing_items(frame: _Frame, level: Dict[str, Any], by_code: Dict[str, Dict[str, Any]], room: Dict[str, Any]) -> List[Dict[str, Any]]:
     items = []
-    for i, point in enumerate(level.get("mepPoints") or []):
-        if not isinstance(point, dict) or point.get("productId") not in by_code:
+    for i, point in enumerate(_list(level.get("mepPoints"))):
+        if not isinstance(point, dict) or not isinstance(point.get("productId"), str) or point["productId"] not in by_code:
             continue
         pos = _point_position(level, point)
         if pos is None:
@@ -287,7 +297,7 @@ def _wall_attachment(frame: _Frame, side: str, back: Pt, centre: Pt) -> Optional
 
 
 def _refs(level: Dict[str, Any]) -> set:
-    return {p.get("ref") for p in level.get("mepPoints") or [] if isinstance(p, dict) and isinstance(p.get("ref"), str)}
+    return {p.get("ref") for p in _list(level.get("mepPoints")) if isinstance(p, dict) and isinstance(p.get("ref"), str)}
 
 
 def _next_ref(prefix: str, used: set) -> str:
@@ -300,6 +310,7 @@ def _next_ref(prefix: str, used: set) -> str:
 
 
 def _note(codes: List[str], names: Dict[str, str]) -> Optional[str]:
+    codes = [c for c in codes if isinstance(c, str) and c.strip()]
     if not codes:
         return None
     return "No space for: " + ", ".join(names.get(c) or c for c in codes) + "."
@@ -321,6 +332,8 @@ def run(db: Session, user: StudioUser, design_id: str, body: Any) -> Dict[str, A
     length = frame.lz - frame.thick["north"] / 2 - frame.thick["south"] / 2
     if width <= 0 or length <= 0:
         return {"items": [], "note": NOT_RECTANGLE}
+    if width > MAX_INSIDE_MM or length > MAX_INSIDE_MM:
+        return {"items": [], "note": TOO_LARGE}
 
     by_code = {r["code"]: r for r in rows}
     room = {"widthMm": width, "lengthMm": length, "heightMm": height}

@@ -363,17 +363,25 @@ least as wide, door swings and windows kept clear, categories already in the roo
   unknown `roomId`: `422` with `detail: [{"loc": ["body", "roomId"], "type": "validation_error", ...}]`. An
   unreadable draft: `422`, loc `draft`.
 - The room must be a rectangle (any orientation, either winding, points on a straight edge ignored). Any other
-  shape: `200 {"items": [], "note": "Suggestions work on rectangular rooms for now."}`.
-- Answer `200`:
+  shape: `200 {"items": [], "note": "Suggestions work on rectangular rooms for now."}`. An inside side over 20 000 mm:
+  `200 {"items": [], "note": "This room is too large for suggestions."}`. Draft list fields that are not lists are
+  read as empty.
+- Answer `200` (a 2400 x 1800 inside, walls 100 thick, `w0` from `[0, 0]` to `[2500, 0]`, a catalogue of one
+  shower tray, basin cabinet, toilet and mirror cabinet):
 
 ```json
 {"items": [
-  {"productId": "TL-1", "symbolId": "wc", "ref": "WC1", "heightMm": 0, "facingDeg": 180,
-   "attachment": {"kind": "wall", "wallId": "w2", "offset": 1290.0, "face": "pos"}},
-  {"productId": "SH-1", "symbolId": "ft", "ref": "FT1", "heightMm": 0, "facingDeg": 0,
-   "attachment": {"kind": "free", "position": [500.0, 500.0]}}],
- "note": "No space for: Bathtubs."}
+  {"productId": "SH-1", "symbolId": "ft", "ref": "FT1", "heightMm": 0, "facingDeg": 0.0,
+   "attachment": {"kind": "free", "position": [500.0, 500.0]}},
+  {"productId": "VB-8", "symbolId": "wb", "ref": "WB1", "heightMm": 0, "facingDeg": 0.0,
+   "attachment": {"kind": "wall", "wallId": "w0", "offset": 1350.0, "face": "pos"}},
+  {"productId": "TL-1", "symbolId": "wc", "ref": "WC1", "heightMm": 0, "facingDeg": 0.0,
+   "attachment": {"kind": "wall", "wallId": "w0", "offset": 1940.0, "face": "pos"}},
+  {"productId": "MR-1", "symbolId": "wb", "ref": "WB2", "heightMm": 1150, "facingDeg": 0.0,
+   "attachment": {"kind": "wall", "wallId": "w0", "offset": 1350.0, "face": "pos"}}]}
 ```
+
+  With categories that did not fit, `note` names them, e.g. `"note": "No space for: Bathtubs."`.
 
 - `attachment`: `wall` (offset = the item's centre along the wall from `a`, `face` = the room's side of the wall)
   for `wc` / `wb`; `free` at the item's centre for `ft`. `symbolId` follows the studio's own place fallback (name or

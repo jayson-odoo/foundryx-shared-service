@@ -1,7 +1,8 @@
 # SS-STUDIO-ADAPTER-S4 - behaviour card (G1-G5)
 
 Lane `SS-STUDIO-ADAPTER-S4`. Adds the 5 adapter rows the designer fork's slice 4 (quote) needs, on top of the
-planner3d studio adapter (`modules/planner3d/routers/studio.py`, `studio_adapter/`). Status: card, waiting on crew answers.
+planner3d studio adapter (`modules/planner3d/routers/studio.py`, `studio_adapter/`). Status: answered (crew ruling, Q1-Q5 all (a)). G1 + G2 shipped
+in PR #425; the wire of record is `documentation/planner3d/module-contract.md` section 3.10, which wins over this card.
 
 ## What exists today (read, not guessed)
 
@@ -23,14 +24,15 @@ planner3d studio adapter (`modules/planner3d/routers/studio.py`, `studio_adapter
 
 ## Rules (proposed)
 
-- G1 `GET /v1/studio/render-providers`: one entry per render engine the tenant can use. Today that is the planner3d
-  render (`settings_service.renders_enabled`). `available` = renders switched on for the tenant. `POST/GET
-  designs/{id}/renders[...]` stay 404 (contract "Not in the bathroom scope"; the public render needs captures the
-  studio does not send - not trivial).
-- G2 `POST /v1/studio/designs/{id}/suggest-layout` `{draft, roomId?}`: read-only (never saves the draft). Picks the
-  room (`roomId`, else the only/first closed room), runs the suggest rules on it with the company's CRM catalogue
-  (`products.crm_rows`), answers points in the `mepPoints[]` field set. `items: []` when nothing fits or every category
-  is already in the room. `422 validation_error` (loc `roomId`) when the room is not closed or not found.
+- G1 `GET /v1/studio/render-providers` (as built): the fork's full provider shape, one `planner3d` "Room picture"
+  entry with `available: false` and a plain `reason`, whatever `renders_enabled` says: the render needs captures the
+  studio does not send, so a live button would always fail. `POST/GET designs/{id}/renders[...]` stay 404.
+- G2 `POST /v1/studio/designs/{id}/suggest-layout` `{draft, roomId?}` (as built): read-only (never saves the draft).
+  Picks the room (`roomId`, else the first closed room), runs the ported suggest rules with the company's CRM
+  catalogue, answers points in the `mepPoints[]` field set (`attachment` = `{kind:"wall", wallId, offset, face}` or
+  `{kind:"free", position}`). `items: []` when nothing fits or every category is already in the room. `422
+  validation_error` (loc `roomId`) when no closed room or an unknown `roomId`; a non-rectangular room or one over
+  20 000 mm inside = `200 items: []` with a `note`.
 - G3 `POST /v1/sorento/public/start` `{source?}`: no bearer. Makes one new empty design and a guest token scoped to
   it (claim `did`, `guest: true`, role DESIGNER, 24 h). Per-IP bucket via `client_ip` (never raw XFF), 429 +
   Retry-After over the limit. `/v1/auth/me` adds `guest: true` (false for CRM users), `can_view_cost_price: false`.
@@ -45,11 +47,10 @@ planner3d studio adapter (`modules/planner3d/routers/studio.py`, `studio_adapter
 
 ## Examples (shapes from the adapter's test fixtures; real dev rows welcome, masked)
 
-1. Tenant with renders on: G1 -> `[{"id": "planner3d", "label": "Room picture", "available": true}]`; off -> same
-   entry with `available: false` (Q1).
+1. Any tenant: G1 -> `[{"id": "planner3d", "label": "Room picture", "available": false, "reason": ..., ...}]`.
 2. Draft with a closed 2400 x 1800 mm room, door on one wall, catalogue holding a WC (`SRTWC286-SH`) and a basin
-   (`SRTBF11847`): G2 -> 2 items, WC on the longest free wall, basin on the next free spot, each with `productId`,
-   `symbolId`, `ref`, `attachment: "floor"|"wall"`, `heightMm`, `facingDeg`.
+   (`SRTBF11847`): G2 -> 2 items, each with `productId`, `symbolId`, `ref`, `attachment` (wall form), `heightMm`,
+   `facingDeg`; the exact placement is the ported rules' (see the contract 3.10 example).
 3. Same draft with a WC already placed: G2 -> only the basin. Room drawn but open (walls do not meet): 422.
 4. Guest starts, saves a draft, sends contact `{name, phone}` whose phone matches an existing lead: G4 -> `matched: true`,
    that lead's code; second contact on the same design -> 409.
