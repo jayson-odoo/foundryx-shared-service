@@ -50,7 +50,7 @@ in PR #425; the wire of record is `documentation/planner3d/module-contract.md` s
 1. Any tenant: G1 -> `[{"id": "planner3d", "label": "Room picture", "available": false, "reason": ..., ...}]`.
 2. Draft with a closed 2400 x 1800 mm room inside and a catalogue of one shower tray, basin cabinet, toilet and
    mirror cabinet, each in its own category: G2 -> 4 items (one per category), exactly the contract 3.10 example.
-3. Same draft with a WC already placed: G2 -> only the basin. Room drawn but open (walls do not meet): 422.
+3. Same draft with a toilet already placed: G2 -> the other 3 (shower tray, basin cabinet, mirror cabinet). Room drawn but open (walls do not meet): 422.
 4. Guest starts, saves a draft, sends contact `{name, phone}` whose phone matches an existing lead: G4 -> `matched: true`,
    that lead's code; second contact on the same design -> 409.
 5. Guest token calls `GET /v1/studio/designs` or another design's draft: 403.

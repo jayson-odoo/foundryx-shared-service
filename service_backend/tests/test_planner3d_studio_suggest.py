@@ -530,3 +530,51 @@ def test_g2_a_product_with_no_category_never_makes_an_empty_note(client, tok, cr
     d = _design(client, tok, draft=draft)
     body = _suggest(client, tok, d["id"], {"draft": draft}).json()
     assert body["items"] == [] and "note" not in body
+
+
+# ── review round 3: crowded wall lists, odd wall ids, pinned caps ───────────
+
+def test_g2_caps_are_the_documented_values():
+    assert (suggest_layout.MAX_INSIDE_MM, suggest_layout.MAX_OPENINGS, suggest_layout.MAX_EXISTING) == (20_000, 100, 200)
+
+
+class _CountingId(str):
+    """A wall id that counts how often it is compared: an index answers in about one compare per lookup."""
+    compares = 0
+
+    def __eq__(self, other):
+        type(self).compares += 1
+        return str.__eq__(self, other)
+
+    __hash__ = str.__hash__
+
+
+def test_g2_wall_lookups_stay_linear_on_a_crowded_draft():
+    n = 400
+    draft = _room_draft()
+    level = draft["levels"][0]
+    level["walls"] += [{"id": _CountingId(f"x{i}"), "a": [0, 0], "b": [2500, 0], "thickness": 1, "height": 2700}
+                       for i in range(n)]
+    level["openings"] = [{"id": f"o{i}", "wallId": _CountingId(f"x{n - 1 - i}"), "kind": "window", "offset": 0, "width": 1}
+                         for i in range(n)]
+    level["mepPoints"] = [{"id": f"p{i}", "productId": "SH-1",
+                           "attachment": {"kind": "wall", "wallId": _CountingId(f"x{n - 1 - i}"), "offset": 1e7, "face": "pos"}}
+                          for i in range(n)]
+    frame = suggest_layout._frame(suggest_layout._polygon(level["rooms"][0]))
+    suggest_layout._seat_walls(frame, level)
+    assert sum(len(v) for v in frame.walls.values()) > n  # the crowd is seated, so every lookup walks it
+    _CountingId.compares = 0
+    suggest_layout._openings(frame, level)
+    room = {"widthMm": 2400.0, "lengthMm": 1800.0, "heightMm": 2700.0}
+    suggest_layout._existing_items(frame, level, {"SH-1": CATALOGUE[3]}, room)
+    assert _CountingId.compares < 10 * n
+
+
+@pytest.mark.parametrize("wall_id", [["w0"], {"a": 1}, 5, None])
+def test_g2_odd_wall_ids_match_no_wall(client, tok, catalogue, wall_id):
+    draft = _room_draft(openings=[{"id": "o1", "wallId": wall_id, "kind": "door", "offset": 100, "width": 800}],
+                        points=[{"id": "p1", "productId": "SH-1", "attachment": {"kind": "wall", "wallId": wall_id, "offset": 1, "face": "pos"}}])
+    draft["levels"][0]["walls"].append({"id": ["w9"], "a": [0, 0], "b": [10, 0], "thickness": 1, "height": 2700})
+    d = _design(client, tok, draft=_room_draft())
+    res = _suggest(client, tok, d["id"], {"draft": draft})
+    assert res.status_code == 200 and len(res.json()["items"]) == 4
