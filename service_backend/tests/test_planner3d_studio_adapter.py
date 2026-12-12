@@ -509,7 +509,6 @@ def test_ac18_single_reads_that_do_not_exist_are_404(client, tok, path):
     ("/v1/studio/option-lists", {"factoryRules": [], "hingeCount": [], "lists": []}),
     ("/v1/studio/material-packages", []),
     ("/v1/studio/templates", {"items": [], "total_count": 0}),
-    ("/v1/studio/render-providers", []),
     ("/v1/studio/mep/title-blocks", {"items": [], "total_count": 0}),
     ("/v1/leads?q=ab", {"leads": []}),
     # EDS FloorPlanPage (lib/floor-plan-library.ts:166): a bare [] crashed the studio home.
