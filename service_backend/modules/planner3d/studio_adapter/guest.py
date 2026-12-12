@@ -31,7 +31,7 @@ def start(db: Session, body: Any) -> Dict[str, Any]:
     planner = company_service.resolve_public(db, company.strip())
     if planner is None:
         raise P3Error(404, "not_found", NOT_AVAILABLE)
-    ref = "guest:" + secrets.token_urlsafe(12)
+    ref = designs.GUEST_REF_PREFIX + secrets.token_urlsafe(12)
     user = auth.StudioUser(planner.tenant_id, planner.company_id, planner.code, ref, auth.GUEST_NAME, "DESIGNER", guest=True)
     design = designs.create(db, user, None)
     token, expires = auth.guest_token(planner.tenant_id, planner.company_id, ref, design["id"])

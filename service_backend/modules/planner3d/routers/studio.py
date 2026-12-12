@@ -54,12 +54,25 @@ async def _run(fn: Callable[[], Any], status: int = 200) -> Response:
     return JSONResponse(out, status_code=status)
 
 
+def _too_many(exc: Throttled) -> JSONResponse:
+    return JSONResponse({"detail": "Too many requests. Try again shortly."}, status_code=429,
+                        headers={"Retry-After": str(int(exc.retry_after_seconds))})
+
+
 def _signed_in(db: Session, request: Request, work: Callable[[auth.StudioUser], Any], guest_scope: Any = None) -> Callable[[], Any]:
     """``guest_scope`` = what a guest token may reach here (G5): None (403), ``auth.GUEST_CATALOGUE``, or the
     design id of a design route (403 unless it is the guest's own design)."""
 
     def call() -> Any:
         user = auth.resolve(db, request.headers.get("authorization"), guest_scope)
+        if user.guest:
+            throttle = ThrottleService(db)
+            ip = client_ip(request)
+            try:
+                throttle.enforce_planner3d_studio_guest(ip=ip)
+            except Throttled as exc:
+                return _too_many(exc)
+            throttle.record_planner3d_studio_guest(ip=ip)
         return work(user)
 
     return call
@@ -97,8 +110,7 @@ async def public_start(request: Request, db: Session = Depends(get_db)):
         try:
             throttle.enforce_planner3d_studio_start(ip=ip)
         except Throttled as exc:
-            return JSONResponse({"detail": "Too many requests. Try again shortly."}, status_code=429,
-                                headers={"Retry-After": str(int(exc.retry_after_seconds))})
+            return _too_many(exc)
         throttle.record_planner3d_studio_start(ip=ip)
         return guest.start(db, body)
 
