@@ -404,6 +404,10 @@ least as wide, door swings and windows kept clear, categories already in the roo
   makes ONE new empty design (`Untitled design`, no lead) and a guest token for it: role `DESIGNER`, name `Guest`,
   scoped to that design only. `GET /v1/auth/me` answers `"guest": true` for it (`false` for a CRM user).
 - A guest's design stays out of the CRM users' design list (`GET /v1/studio/designs`) until it is linked to a lead.
+- Deploy: both guest buckets key on the caller's address (`client_ip`). When guest calls reach SS through the EDS
+  server's proxy, that proxy must append the browser's address to `X-Forwarded-For`, and its outbound address
+  must be in `trusted_proxies` with `trust_proxy_headers` on; otherwise every guest shares the proxy's one bucket.
+  Set this before any tenant turns the public planner on with the studio guest live.
 
 **G5 guest scope.** A guest token reaches, on ITS design only: get, rename, draft save, versions (save and read),
 price preview, suggest-layout, quotation, sync-quotation (the same `409 not_available` as a CRM user until the

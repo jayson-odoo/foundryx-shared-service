@@ -462,3 +462,17 @@ def test_sr1_a_design_claim_without_the_guest_flag_is_401(client, guest):
     del claims["guest"]
     token = jwt.encode(claims, studio_auth._key(), algorithm="HS256")
     assert client.get(f"{BASE}/v1/auth/me", headers=_h(token)).status_code == 401
+
+
+def test_sr2_client_written_forwarded_for_does_not_mint_a_guest_bucket(client, guest, monkeypatch):
+    """SS-118 for the guest bucket: without a trusted proxy X-Forwarded-For is the client's own text."""
+    monkeypatch.setattr(settings, "throttle_planner3d_studio_guest_max_requests", 2)
+    h = _h(guest["access_token"])
+    url = f"{BASE}/v1/studio/designs/{guest['designId']}"
+    codes = [client.get(url, headers={**h, "X-Forwarded-For": f"198.51.100.{i}"}).status_code for i in range(3)]
+    assert codes == [200, 200, 429]
+
+
+def test_sr2_guest_designs_stay_out_of_the_unlinked_view(client, guest, tok):
+    rows = client.get(f"{BASE}/v1/studio/designs?unlinked=1", headers=_h(tok)).json()
+    assert guest["designId"] not in [d["id"] for d in rows]
