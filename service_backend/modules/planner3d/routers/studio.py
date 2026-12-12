@@ -17,7 +17,7 @@ from sqlalchemy.orm import Session
 from app.database import get_db
 
 from ..services.errors import P3Error
-from ..studio_adapter import auth, designs, leads, pricing, products, symbols
+from ..studio_adapter import auth, designs, leads, pricing, products, renders, symbols
 
 router = APIRouter()
 
@@ -129,7 +129,6 @@ _EMPTY = {
     "factory-settings": {"boardSizes": [], "edgeBands": [], "processes": [], "limits": FACTORY_LIMITS},
     "material-packages": [],
     "templates": EMPTY_PAGE,
-    "render-providers": [],
     "floor-plans": EMPTY_FLOOR_PLANS,
     "floor-plans/pending-promotions": EMPTY_FLOOR_PLANS,
 }
@@ -144,6 +143,11 @@ def _empty_route(name: str):
 
 for _name in _EMPTY:
     router.add_api_route(f"/v1/studio/{_name}", _empty_route(_name), methods=["GET"])
+
+
+@router.get("/v1/studio/render-providers")
+async def render_providers(request: Request, db: Session = Depends(get_db)):
+    return await _run(_signed_in(db, request, lambda u: renders.providers()))
 
 
 # ── MEP ─────────────────────────────────────────────────────────────────────
