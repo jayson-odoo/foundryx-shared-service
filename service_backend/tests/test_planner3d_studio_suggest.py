@@ -143,3 +143,240 @@ def test_g2_every_suggested_symbol_is_a_served_standard_symbol():
     for key in ("wc", "wb", "ft"):
         assert symbols.known(key)
         assert suggest_points.ref_prefix(key)
+
+
+# ── G2 POST /v1/studio/designs/{id}/suggest-layout ───────────────────────────
+
+import math  # noqa: E402
+
+from tests.test_planner3d_studio_adapter import _crm_row  # noqa: E402
+
+
+def _row(code, cat, dims, *, front="length", mount=None, name=None):
+    row = _crm_row(code, length=dims[0], width=dims[1], height=dims[2], front=front, mount=mount)
+    row.update(category_code=cat, category_name=cat, name=name or code)
+    return row
+
+
+CATALOGUE = [
+    _row("TL-1", "TOILETS", (680, 380, 780), front="width", name="Floor toilet"),
+    _row("VB-8", "BASINS", (800, 460, 850), name="Basin cabinet 800"),
+    _row("MR-1", "MIRRORS", (600, 140, 700), mount=1150, name="Mirror cabinet"),
+    _row("SH-1", "SHOWERS", (900, 900, 60), name="Shower tray"),
+]
+T = 100  # wall thickness: the room's inside is 2400 x 1800
+
+
+def _rot(p, deg):
+    r = math.radians(deg)
+    return [p[0] * math.cos(r) - p[1] * math.sin(r), p[0] * math.sin(r) + p[1] * math.cos(r)]
+
+
+def _room_draft(*, deg=0, polygon=None, openings=(), points=(), room_id="r1", extra_rooms=()):
+    corners = polygon or [[0, 0], [2500, 0], [2500, 1900], [0, 1900]]
+    pts = [_rot(c, deg) for c in corners]
+    walls = [
+        {"id": f"w{i}", "a": pts[i], "b": pts[(i + 1) % len(pts)], "thickness": T, "height": 2700}
+        for i in range(len(pts))
+    ]
+    level = {
+        "id": "l1", "name": "Ground", "elevation": 0, "floorToFloorHeight": 2700, "walls": walls,
+        "rooms": [{"id": room_id, "name": "Bathroom", "polygon": pts}, *extra_rooms],
+        "openings": list(openings), "mepPoints": list(points),
+    }
+    return {"schemaVersion": 1, "engineVersion": "x", "levels": [level], "outdoorAreas": []}
+
+
+def _suggest(client, tok, design_id, body):
+    return client.post(f"{BASE}/v1/studio/designs/{design_id}/suggest-layout", json=body, headers=_h(tok))
+
+
+@pytest.fixture
+def catalogue(crm):
+    crm["rows"] = list(CATALOGUE)
+    return crm
+
+
+def _wall_point(draft, att):
+    wall = next(w for w in draft["levels"][0]["walls"] if w["id"] == att["wallId"])
+    (ax, ay), (bx, by) = wall["a"], wall["b"]
+    length = math.hypot(bx - ax, by - ay)
+    ux, uy = (bx - ax) / length, (by - ay) / length
+    sign = 1 if att["face"] == "pos" else -1
+    return [ax + ux * att["offset"] - uy * sign * wall["thickness"] / 2, ay + uy * att["offset"] + ux * sign * wall["thickness"] / 2], length
+
+
+def _inside(poly, p):
+    xs, ys = [q[0] for q in poly], [q[1] for q in poly]
+    return min(xs) - 1 < p[0] < max(xs) + 1 and min(ys) - 1 < p[1] < max(ys) + 1
+
+
+def test_g2_suggests_the_ported_layout_as_studio_points(client, tok, catalogue):
+    draft = _room_draft()
+    d = _design(client, tok, draft=draft)
+    res = _suggest(client, tok, d["id"], {"draft": draft, "roomId": "r1"})
+    assert res.status_code == 200, res.text
+    body = res.json()
+    # Same products, same order as the ported rules on the 2400 x 1800 inside.
+    expected = suggest.suggest_layout(
+        {"room": {"widthMm": 2400, "lengthMm": 1800, "heightMm": 2700}, "openings": [], "items": []},
+        [suggest_points.suggest_product(r) for r in CATALOGUE], [{"code": "WC", "name": "Water Closet", "displayOrder": 1}], _counter(),
+    )
+    want = [i["code"] for i in expected["design"]["items"]]
+    assert [i["productId"] for i in body["items"]] == want and len(want) == 4
+    by = {i["productId"]: i for i in body["items"]}
+    assert by["TL-1"]["symbolId"] == "wc" and by["VB-8"]["symbolId"] == "wb" and by["MR-1"]["symbolId"] == "wb"
+    assert by["SH-1"]["symbolId"] == "ft" and by["SH-1"]["attachment"]["kind"] == "free"
+    assert by["MR-1"]["heightMm"] == 1150 and by["TL-1"]["heightMm"] == 0
+    for item in body["items"]:
+        assert set(item) == {"productId", "symbolId", "ref", "attachment", "heightMm", "facingDeg"}
+        assert item["ref"]
+        att = item["attachment"]
+        if att["kind"] == "wall":
+            assert set(att) == {"kind", "wallId", "offset", "face"}
+            point, length = _wall_point(draft, att)
+            assert 0 <= att["offset"] <= length
+            # The room-side face: the point lies on the inside edge of the room.
+            assert 49 <= point[0] <= 2451 and 49 <= point[1] <= 1851, point
+        else:
+            assert set(att) == {"kind", "position"}
+            assert 50 <= att["position"][0] <= 2450 and 50 <= att["position"][1] <= 1850
+        assert 0 <= item["facingDeg"] < 360
+    assert len({i["ref"] for i in body["items"]}) == 4
+
+
+def test_g2_faces_point_into_the_room(client, tok, catalogue):
+    draft = _room_draft()
+    d = _design(client, tok, draft=draft)
+    items = _suggest(client, tok, d["id"], {"draft": draft}).json()["items"]
+    centre = [1250, 950]
+    for item in items:
+        att = item["attachment"]
+        if att["kind"] != "wall":
+            continue
+        point, _ = _wall_point(draft, att)
+        r = math.radians(item["facingDeg"])
+        facing = [-math.sin(r), math.cos(r)]  # 0 deg = facing +y, clockwise on the plan
+        assert facing[0] * (centre[0] - point[0]) + facing[1] * (centre[1] - point[1]) > 0
+
+
+def test_g2_a_rotated_room_gets_the_same_layout_turned(client, tok, catalogue):
+    flat, turned = _room_draft(), _room_draft(deg=30)
+    d = _design(client, tok, draft=flat)
+    a = _suggest(client, tok, d["id"], {"draft": flat}).json()["items"]
+    b = _suggest(client, tok, d["id"], {"draft": turned}).json()["items"]
+    assert [i["productId"] for i in a] == [i["productId"] for i in b]
+    for x, y in zip(a, b):
+        assert x["attachment"]["kind"] == y["attachment"]["kind"]
+        if x["attachment"]["kind"] == "wall":
+            assert x["attachment"]["wallId"] == y["attachment"]["wallId"]
+            assert x["attachment"]["face"] == y["attachment"]["face"]
+            assert abs(x["attachment"]["offset"] - y["attachment"]["offset"]) < 0.01
+        assert abs(((y["facingDeg"] - x["facingDeg"]) % 360) - 30) < 0.01
+
+
+def test_g2_keeps_the_door_swing_clear(client, tok, catalogue):
+    # A door on the first wall (centreline y = 0), 800 wide at its centre: nothing may land in its swing.
+    door = {"id": "o1", "wallId": "w0", "kind": "door", "offset": 850, "width": 800, "height": 2100, "sill": 0}
+    draft = _room_draft(openings=[door])
+    d = _design(client, tok, draft=draft)
+    items = _suggest(client, tok, d["id"], {"draft": draft}).json()["items"]
+    expected = suggest.suggest_layout(
+        {"room": {"widthMm": 2400, "lengthMm": 1800, "heightMm": 2700},
+         "openings": [{"kind": "door", "wall": "north", "centreMm": 1200, "widthMm": 800}], "items": []},
+        [suggest_points.suggest_product(r) for r in CATALOGUE], [{"code": "WC", "name": "Water Closet", "displayOrder": 1}], _counter(),
+    )
+    assert [i["productId"] for i in items] == [i["code"] for i in expected["design"]["items"]]
+    for item in items:
+        att = item["attachment"]
+        if att["kind"] == "wall" and att["wallId"] == "w0":
+            assert abs(att["offset"] - 1250) >= 400
+
+
+def test_g2_does_not_suggest_a_category_already_in_the_room(client, tok, catalogue):
+    toilet = {"id": "p1", "ref": "WC1", "symbolId": "wc", "discipline": "P", "productId": "TL-1", "heightMm": 0,
+              "attachment": {"kind": "free", "position": [400, 400]}}
+    draft = _room_draft(points=[toilet])
+    d = _design(client, tok, draft=draft)
+    items = _suggest(client, tok, d["id"], {"draft": draft}).json()["items"]
+    assert "TL-1" not in [i["productId"] for i in items] and items
+    assert all(i["ref"] != "WC1" for i in items)
+
+
+def test_g2_empty_when_nothing_to_add(client, tok, crm):
+    crm["rows"] = []
+    draft = _room_draft()
+    d = _design(client, tok, draft=draft)
+    res = _suggest(client, tok, d["id"], {"draft": draft})
+    assert res.status_code == 200 and res.json()["items"] == []
+
+
+def test_g2_note_names_what_did_not_fit(client, tok, crm):
+    crm["rows"] = [_row("BT-1", "BATHTUBS", (3000, 900, 600), name="Bathtub")]
+    draft = _room_draft()
+    d = _design(client, tok, draft=draft)
+    body = _suggest(client, tok, d["id"], {"draft": draft}).json()
+    assert body["items"] == [] and "BATHTUBS" in body["note"]
+
+
+def test_g2_non_rectangular_room_answers_empty_with_a_note(client, tok, catalogue):
+    draft = _room_draft(polygon=[[0, 0], [3000, 0], [3000, 1500], [1500, 1500], [1500, 3000], [0, 3000]])
+    d = _design(client, tok, draft=draft)
+    res = _suggest(client, tok, d["id"], {"draft": draft})
+    assert res.status_code == 200 and res.json()["items"] == [] and res.json()["note"]
+
+
+def test_g2_collinear_vertices_still_make_a_rectangle(client, tok, catalogue):
+    draft = _room_draft(polygon=[[0, 0], [1200, 0], [2500, 0], [2500, 1900], [0, 1900]])
+    d = _design(client, tok, draft=draft)
+    assert len(_suggest(client, tok, d["id"], {"draft": draft}).json()["items"]) == 4
+
+
+@pytest.mark.parametrize("mutate,loc", [
+    (lambda dr: dr["levels"][0].update(rooms=[]), "roomId"),
+    (lambda dr: dr["levels"][0].update(rooms=[{"id": "r1", "name": "x", "polygon": [[0, 0], [10, 0]]}]), "roomId"),
+])
+def test_g2_422_when_there_is_no_closed_room(client, tok, catalogue, mutate, loc):
+    draft = _room_draft()
+    mutate(draft)
+    d = _design(client, tok, draft=_room_draft())
+    res = _suggest(client, tok, d["id"], {"draft": draft})
+    assert res.status_code == 422
+    assert res.json()["detail"][0]["loc"] == ["body", loc]
+
+
+def test_g2_422_for_an_unknown_room_or_an_unreadable_draft(client, tok, catalogue):
+    d = _design(client, tok, draft=_room_draft())
+    assert _suggest(client, tok, d["id"], {"draft": _room_draft(), "roomId": "nope"}).status_code == 422
+    assert _suggest(client, tok, d["id"], {"draft": "x"}).status_code == 422
+    assert _suggest(client, tok, d["id"], {}).status_code == 422
+
+
+def test_g2_picks_the_named_room(client, tok, catalogue):
+    small = {"id": "r2", "name": "Tiny", "polygon": [[3000, 0], [3500, 0], [3500, 500], [3000, 500]]}
+    draft = _room_draft(extra_rooms=[small])
+    d = _design(client, tok, draft=draft)
+    assert _suggest(client, tok, d["id"], {"draft": draft, "roomId": "r2"}).json()["items"] == []
+    assert len(_suggest(client, tok, d["id"], {"draft": draft, "roomId": "r1"}).json()["items"]) == 4
+
+
+def test_g2_never_writes_the_draft(client, tok, catalogue):
+    draft = _room_draft()
+    d = _design(client, tok, draft=draft)
+    before = client.get(f"{BASE}/v1/studio/designs/{d['id']}", headers=_h(tok)).json()
+    _suggest(client, tok, d["id"], {"draft": draft})
+    after = client.get(f"{BASE}/v1/studio/designs/{d['id']}", headers=_h(tok)).json()
+    assert after == before
+
+
+def test_g2_needs_the_token_and_the_own_design(client, tok, catalogue):
+    draft = _room_draft()
+    assert client.post(f"{BASE}/v1/studio/designs/x/suggest-layout", json={"draft": draft}).status_code == 401
+    assert _suggest(client, tok, "sdn_not_mine", {"draft": draft}).status_code == 404
+
+
+def test_g2_catalogue_down_is_503(client, tok, crm):
+    draft = _room_draft()
+    d = _design(client, tok, draft=draft)
+    crm["status"] = 500
+    assert _suggest(client, tok, d["id"], {"draft": draft}).status_code == 503
