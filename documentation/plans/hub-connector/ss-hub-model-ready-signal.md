@@ -12,3 +12,5 @@ Register R78 (3D builder output to EcoHub). The CRM sends `model.ready`
 - AC-MR-05 [BE] Bad signature = 401; malformed body (no codes, >200 codes, bad code) = 422.
 - AC-MR-06 [BE] `event.changed` behaves exactly as before (no regression).
 - AC-MR-07 [BE] A code the CRM no longer lists is left untouched (the scheduled full sync owns removals).
+- AC-MR-08 [BE] (crew (a)) The product row's `model_url` is stored on `hc_items.model_url` when it is an absolute https link (anything else = NULL, never truncated); the hub item view (read API and webhook `items`) carries `"model": {"url": ...}` only when set, so an item without a model keeps its exact old view and nothing is re-sent on deploy.
+- AC-MR-09 [BE] Module migration `0005_hc_item_model_url` (after `0004_hc_events`) adds the nullable column with ADD COLUMN IF NOT EXISTS; no backfill (NULL = no model is true for every existing row).

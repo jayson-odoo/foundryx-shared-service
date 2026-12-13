@@ -45,7 +45,7 @@ from app.repositories.module_repository import ModuleRepository
 from app.secrets import decrypt_secret
 
 from .. import crm_feed
-from ..models import HcBrand, HcItem, HcLocation, HcSyncState
+from ..models import MODEL_URL_MAX, HcBrand, HcItem, HcLocation, HcSyncState
 from . import delivery_service
 from .hub_service import HubError
 
@@ -117,6 +117,17 @@ def _availability(row: Optional[Dict[str, Any]]) -> Tuple[List[Dict[str, Any]], 
     return locations, incoming, _text(row.get("as_of"), 40)
 
 
+def _https_url(value: Any) -> Optional[str]:
+    """An absolute https link a hub may load, or None (never truncated: a cut
+    URL is a broken one)."""
+    if not isinstance(value, str):
+        return None
+    text = value.strip()
+    if not text.lower().startswith("https://") or len(text) > MODEL_URL_MAX or not text.isprintable() or " " in text:
+        return None
+    return text
+
+
 def apply_product(row: HcItem, raw: Dict[str, Any]) -> None:
     """Copy one CRM /products row onto the stored item (the ONE mapping, used
     by the sync run and by a ``model.ready`` re-read)."""
@@ -125,6 +136,7 @@ def apply_product(row: HcItem, raw: Dict[str, Any]) -> None:
     row.brand_name = _text(raw.get("brand_name"), 200)
     row.price = _price(raw.get("list_price"))
     row.currency = _text(raw.get("currency"), 8)
+    row.model_url = _https_url(raw.get("model_url"))
 
 
 def feed_config(db: Session, tenant_id: str) -> Optional[crm_feed.FeedConfig]:

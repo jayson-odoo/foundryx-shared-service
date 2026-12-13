@@ -203,3 +203,88 @@ def test_model_ready_never_touches_the_event_ledger(client, staff, crm, hub_rx, 
         assert db.query(HcDelivery).filter(HcDelivery.event == "event.changed").count() == 0
     finally:
         db.close()
+
+
+# ── crew (a): carry model_url to the hub item view ──────────────────────────
+MODEL_URL = "https://cdn.example.test/models/sr-1.glb"
+
+
+def _facts(**kw):
+    from modules.hub_connector.services import availability
+
+    base = dict(code="SR-1", name="Item one", brand_code="BR-A", brand_name="Brand A", price=None,
+                currency=None, locations=[{"code": "WH-1", "available": 1}], incoming=[])
+    base.update(kw)
+    return availability.ItemFacts(**base)
+
+
+def test_view_carries_model_only_when_set():
+    from modules.hub_connector.services import availability
+
+    policy = availability.make_policy(["WH-1"], ["BR-A"], False)
+    plain = availability.view_for(_facts(), policy)
+    assert "model" not in plain
+    # an item with no model keeps its exact old view (no mass re-send on deploy)
+    assert availability.view_hash(plain) == availability.view_hash(
+        {"code": "SR-1", "name": "Item one", "brand": "Brand A", "stock": {"in_stock": True},
+         "incoming": {"has_incoming": False}})
+    assert availability.view_for(_facts(model_url=MODEL_URL), policy)["model"] == {"url": MODEL_URL}
+
+
+@pytest.mark.parametrize("value,stored", [
+    (MODEL_URL, MODEL_URL),
+    ("  " + MODEL_URL + "  ", MODEL_URL),
+    ("http://cdn.example.test/m.glb", None),
+    ("javascript:alert(1)", None),
+    ("/relative/m.glb", None),
+    ("", None),
+    (None, None),
+    (123, None),
+    ("https://" + "a" * 2100, None),
+])
+def test_product_mapping_keeps_https_model_url_only(value, stored):
+    from modules.hub_connector.services.sync_service import apply_product
+
+    row = HcItem(tenant_id=DEFAULT_TENANT_ID, code="SR-1", name="x")
+    apply_product(row, {"code": "SR-1", "name": "Item one", "model_url": value})
+    assert row.model_url == stored
+
+
+def test_model_ready_stores_model_url_and_sends_it_to_the_hub(client, staff, crm, hub_rx, hc):
+    crm.rows["SR-1"]["model_url"] = MODEL_URL
+    crm.rows["SR-1"]["name"] = "Old name"  # only the model changed
+    crm.rows["SR-1"]["list_price"] = "120.00"
+    _seed_items(hc, "SR-1")
+    hub = _hub(client, staff, hub_rx)
+    _customer(client, staff, hub)
+    before = len(hub_rx.received)
+    res = _signal(client, _raw(["SR-1"]))
+    assert res.status_code == 200 and res.json()["queued"] == 1
+    db = hc()
+    try:
+        assert db.query(HcItem).filter(HcItem.code == "SR-1").one().model_url == MODEL_URL
+    finally:
+        db.close()
+    items = hub_rx.received[before]["body"]["data"]["items"]
+    assert items[0]["model"] == {"url": MODEL_URL}
+
+
+def test_hub_pull_api_carries_the_model_too(client, staff, crm, hub_rx, hc):
+    crm.rows["SR-1"]["model_url"] = MODEL_URL
+    _seed_items(hc, "SR-1")
+    hub = _hub(client, staff, hub_rx)
+    _customer(client, staff, hub)
+    _signal(client, _raw(["SR-1"]))
+    res = client.get("/api/v1/hub-connector/products", params={"customer": "C-1"}, headers=hub["key"])
+    assert res.status_code == 200, res.text
+    assert res.json()["data"][0]["model"] == {"url": MODEL_URL}
+
+
+def test_migration_0005_adds_model_url_and_chains_on_0004():
+    from pathlib import Path
+
+    path = Path(__file__).resolve().parents[1] / "modules/hub_connector/alembic/versions/0005_hc_item_model_url.py"
+    text = path.read_text()
+    assert 'revision = "0005_hc_item_model_url"' in text and len("0005_hc_item_model_url") <= 32
+    assert 'down_revision = "0004_hc_events"' in text
+    assert "ADD COLUMN IF NOT EXISTS model_url" in text
