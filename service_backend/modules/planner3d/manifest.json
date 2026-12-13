@@ -12,6 +12,7 @@
   "optional": [],
   "provides": [],
   "routers": [
+    {"name": "studio", "prefix": "/planner3d/studio", "public": true},
     {"name": "staff", "prefix": "/planner3d"},
     {"name": "worker", "prefix": "/planner3d/worker", "public": true},
     {"name": "gateway", "prefix": "/api/v1/planner3d", "public": true},

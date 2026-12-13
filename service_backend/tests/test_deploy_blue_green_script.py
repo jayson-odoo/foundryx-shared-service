@@ -61,19 +61,20 @@ def _exe(path: Path, body: str) -> None:
     path.chmod(path.stat().st_mode | stat.S_IEXEC | stat.S_IXGRP | stat.S_IXOTH)
 
 
-def _run(tmp_path, **env_over):
+def _run(tmp_path, dotenv: str = "", **env_over):
     if shutil.which("bash") is None:
         pytest.skip("bash not available")
     root = tmp_path / "deploy"
     (root / "scripts").mkdir(parents=True)
     shutil.copy(SCRIPT, root / "scripts" / "blue_green_deploy.sh")
-    (root / ".env").write_text("")
+    (root / ".env").write_text(dotenv)
     bin_dir = tmp_path / "bin"
     bin_dir.mkdir()
     log = tmp_path / "calls.log"
     log.write_text("")
     _exe(bin_dir / "docker", FAKE_DOCKER)
-    _exe(bin_dir / "sudo", '#!/bin/sh\necho "sudo $*" >> "$FAKE_LOG"\nexit 0\n')
+    # `sudo install` really copies (so a test can read the Caddy site file); nothing else runs.
+    _exe(bin_dir / "sudo", '#!/bin/sh\necho "sudo $*" >> "$FAKE_LOG"\nif [ "$1" = install ]; then shift; exec install "$@"; fi\nexit 0\n')
     _exe(bin_dir / "sleep", "#!/bin/sh\nexit 0\n")
     env = {
         "PATH": f"{bin_dir}:{os.environ.get('PATH', '')}",
@@ -183,3 +184,35 @@ def test_bootstrap_attempts_fit_the_health_budget():
     start_sh = (REPO / "service_backend" / "start.sh").read_text()
     assert 'BOOTSTRAP_ATTEMPTS="${BOOTSTRAP_ATTEMPTS:-4}"' in start_sh
     assert "BOOTSTRAP_ATTEMPTS: ${BOOTSTRAP_ATTEMPTS:-4}" in (REPO / "docker-compose.yml").read_text()
+
+
+# ── Sorento designer studio (ECOHUB-DESIGNER-FORK slice 3): opt-in, off unless STUDIO_IMAGE is set ──
+
+def test_without_studio_image_no_studio_route_and_no_studio_container(tmp_path):
+    result, calls, _active = _run(tmp_path)
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert "/studio" not in (tmp_path / "site.caddy").read_text()
+    assert "--profile studio" not in calls and " studio\n" not in calls
+
+
+def test_studio_image_adds_the_studio_route_and_starts_it_after_the_swap(tmp_path):
+    result, calls, _active = _run(tmp_path, dotenv="STUDIO_IMAGE=ghcr.io/example/studio:abc\n")
+    assert result.returncode == 0, result.stdout + result.stderr
+    site = (tmp_path / "site.caddy").read_text()
+    # handle (not handle_path): the app's basePath is /studio, so the prefix must reach it.
+    assert "\thandle /studio/* {\n\t\treverse_proxy 127.0.0.1:3300 {" in site
+    assert site.index("handle /studio/*") < site.index("\thandle {\n")
+    assert calls.index("sudo caddy reload") < calls.index("compose --profile studio up -d --no-deps studio")
+    assert "compose --profile studio pull studio" in calls
+
+
+def test_compose_studio_service_is_opt_in_and_loopback_only():
+    import yaml
+    svc = yaml.safe_load((REPO / "docker-compose.yml").read_text())["services"]["studio"]
+    assert svc["profiles"] == ["studio"]
+    assert svc["ports"] == ["127.0.0.1:${STUDIO_HOST_PORT:-3300}:4620"]
+    env = svc["environment"]
+    assert env["AUTH_SECRET"] == "${STUDIO_AUTH_SECRET:-}"
+    assert env["STUDIO_BACKEND_URL"].endswith("/planner3d/studio}")
+    assert env["EN_URL"] == ""
+    assert "mem_limit" in svc and svc["networks"] == ["foundryx_ss_network"]

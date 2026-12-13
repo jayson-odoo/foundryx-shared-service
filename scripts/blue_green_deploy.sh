@@ -26,6 +26,12 @@ cd "$(dirname "$0")/.."   # repo root containing docker-compose.yml
 : "${APP_DOMAIN:?must be set (the single domain, e.g. icp-demo.foundryx.my)}"
 : "${TLS_EMAIL:?must be set (Caddy ACME email)}"
 BACKEND_PATH="${BACKEND_PATH:-/be}"   # path prefix the backend is served under
+# Sorento designer studio (ECOHUB-DESIGNER-FORK): OPT-IN. Only with STUDIO_IMAGE
+# set (env or .env) is it pulled, started after the swap and routed at /studio/*.
+STUDIO_ENABLED=0
+if [ -n "${STUDIO_IMAGE:-}" ] || grep -qE '^STUDIO_IMAGE=.+' .env 2>/dev/null; then STUDIO_ENABLED=1; fi
+STUDIO_HOST_PORT="${STUDIO_HOST_PORT:-$(sed -n 's/^STUDIO_HOST_PORT=//p' .env 2>/dev/null | tail -1)}"
+STUDIO_HOST_PORT="${STUDIO_HOST_PORT:-3300}"
 export IMAGE_TAG
 
 # Caddy: the script rewrites CADDY_SITE_FILE (a self-contained fragment with both
@@ -207,6 +213,12 @@ docker exec "$NEW_BACKEND_CID" python -m modules.autocount.write_back.admin chec
 
 # 4. Swap Caddy to the new color (rewrite fragment + graceful reload).
 echo "==> Swapping Caddy to ${NEW} (frontend:${NEW_FE_PORT} backend:${NEW_BE_PORT} under ${BACKEND_PATH})"
+# The studio keeps the /studio prefix (handle, not handle_path): its basePath is /studio.
+STUDIO_CADDY=""
+if [ "$STUDIO_ENABLED" = "1" ]; then
+  STUDIO_CADDY=$(printf '\t# Sorento designer studio (opt-in, STUDIO_IMAGE).\n\thandle /studio/* {\n\t\treverse_proxy 127.0.0.1:%s {\n\t\t\theader_up Host {host}\n\t\t}\n\t}\n_' "$STUDIO_HOST_PORT")
+  STUDIO_CADDY="${STUDIO_CADDY%_}"
+fi
 TMP_CADDY=$(mktemp)
 cat > "$TMP_CADDY" <<EOF
 # Managed by blue_green_deploy.sh - do not edit by hand. Active color: ${NEW}.
@@ -230,7 +242,7 @@ ${APP_DOMAIN} {
 			header_up Host {host}
 		}
 	}
-	# Everything else -> frontend (Next pages + /api/auth NextAuth).
+${STUDIO_CADDY}	# Everything else -> frontend (Next pages + /api/auth NextAuth).
 	handle {
 		reverse_proxy 127.0.0.1:${NEW_FE_PORT} {
 			header_up Host {host}
@@ -264,6 +276,11 @@ echo "==> Recreating Celery workers + beat on new image"
 # The Planner 3D script runner first (no db/redis/env; NOT health-gated: a runner
 # problem only fails Claude 3D jobs with a plain message, never the release).
 docker compose up -d --force-recreate --no-deps planner3d_runner || echo "::warning::planner3d_runner did not start - Claude 3D jobs will fail until it does"
+# The designer studio (opt-in): NOT health-gated, a studio problem never fails the release.
+if [ "$STUDIO_ENABLED" = "1" ]; then
+  { docker compose --profile studio pull studio && docker compose --profile studio up -d --no-deps studio; } \
+    || echo "::warning::studio did not start - the designer studio at /studio is down until it does"
+fi
 docker compose up -d --force-recreate --no-deps worker_workflow worker_jobs worker_jobs_docs worker_omni worker_planner3d beat
 
 # 6b. Health-gate the celery containers (sorento-crm pattern: a positive
