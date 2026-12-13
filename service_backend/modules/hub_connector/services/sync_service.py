@@ -117,6 +117,16 @@ def _availability(row: Optional[Dict[str, Any]]) -> Tuple[List[Dict[str, Any]], 
     return locations, incoming, _text(row.get("as_of"), 40)
 
 
+def apply_product(row: HcItem, raw: Dict[str, Any]) -> None:
+    """Copy one CRM /products row onto the stored item (the ONE mapping, used
+    by the sync run and by a ``model.ready`` re-read)."""
+    row.name = _text(raw.get("name"), 300) or row.code
+    row.brand_code = _text(raw.get("brand_code"), 64)
+    row.brand_name = _text(raw.get("brand_name"), 200)
+    row.price = _price(raw.get("list_price"))
+    row.currency = _text(raw.get("currency"), 8)
+
+
 def feed_config(db: Session, tenant_id: str) -> Optional[crm_feed.FeedConfig]:
     """The tenant's own CRM feed connection (never the platform's)."""
     conn = ConnectionRepository(db).get_by_type(tenant_id, crm_feed.CONNECTION_TYPE)
@@ -341,11 +351,7 @@ def _run(
             row = HcItem(tenant_id=tenant_id, code=code)
             db.add(row)
             existing[code] = row
-        row.name = _text(raw.get("name"), 300) or code
-        row.brand_code = _text(raw.get("brand_code"), 64)
-        row.brand_name = _text(raw.get("brand_name"), 200)
-        row.price = _price(raw.get("list_price"))
-        row.currency = _text(raw.get("currency"), 8)
+        apply_product(row, raw)
     removed = [code for code in existing if code not in seen] if full else []
     for code in removed:
         db.delete(existing.pop(code))
