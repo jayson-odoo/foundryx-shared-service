@@ -20,6 +20,9 @@ DRAFT_MAX_BYTES = 2 * 1024 * 1024
 NAME_MAX = 120
 ID_PREFIX = "sdn_"
 DEFAULT_NAME = "Untitled design"
+# A public guest (G3) keeps at most this many versions of its one design (each copies up to 2 MB).
+GUEST_MAX_VERSIONS = 20
+GUEST_REF_PREFIX = "guest:"
 
 
 def _now() -> datetime:
@@ -98,8 +101,9 @@ def summary(row: P3StudioDesign, lead_name: Optional[str] = None) -> Dict[str, A
 def full(db: Session, user: StudioUser, row: P3StudioDesign) -> Dict[str, Any]:
     from .leads import names
 
-    lead_name = names(db, row.company_id, [row.lead_ref]).get(row.lead_ref) if row.lead_ref else None
-    return {"id": row.id, "name": row.name, "orgId": user.company_code, "leadId": row.lead_ref, "leadName": lead_name,
+    lead_ref = None if user.guest else row.lead_ref  # a guest never sees the CRM lead (G5)
+    lead_name = names(db, row.company_id, [lead_ref]).get(lead_ref) if lead_ref else None
+    return {"id": row.id, "name": row.name, "orgId": user.company_code, "leadId": lead_ref, "leadName": lead_name,
             "draft": row.draft_json, "draftVersion": row.draft_version, "updatedAt": _iso(row.updated_at),
             "versions": _versions(db, row)}
 
@@ -126,6 +130,8 @@ def list_(db: Session, user: StudioUser, *, q: Optional[str], lead_id: Optional[
         query = query.filter(P3StudioDesign.lead_ref == lead_id)
     elif unlinked:
         query = query.filter(P3StudioDesign.lead_ref.is_(None))
+    # A public guest's design reaches the staff list once it is linked to a lead (G4), never before.
+    query = query.filter(P3StudioDesign.lead_ref.isnot(None) | ~P3StudioDesign.created_by_ref.startswith(GUEST_REF_PREFIX))
     rows = query.order_by(P3StudioDesign.updated_at.desc()).limit(500).all()
     needle = (q or "").strip().lower()
     from .leads import names
@@ -140,7 +146,7 @@ def rename(db: Session, user: StudioUser, design_id: str, body: Any) -> Dict[str
     name = check_name(b.get("name"), required=False)
     if name:
         row.name = name
-    if "leadId" in b:
+    if "leadId" in b and not user.guest:  # a guest renames only; leads are linked by the CRM (G4)
         lead = b["leadId"]
         row.lead_ref = lead[:100] if isinstance(lead, str) and lead else None
     row.updated_at = _now()
@@ -179,6 +185,8 @@ def version_document(db: Session, user: StudioUser, design_id: str, number: str)
 def save_version(db: Session, user: StudioUser, design_id: str, body: Any) -> Dict[str, Any]:
     b = body if isinstance(body, dict) else {}
     row = _get(db, user, design_id, lock=True)
+    if user.guest and row.version_count >= GUEST_MAX_VERSIONS:
+        raise P3Error(409, "version_limit", f"This design already has {GUEST_MAX_VERSIONS} versions.")
     number = row.version_count + 1
     label = check_name(b.get("label"), required=False) or f"Version {number}"
     version = P3StudioDesignVersion(

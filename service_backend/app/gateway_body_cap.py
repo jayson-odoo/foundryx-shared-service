@@ -43,6 +43,11 @@ CRM_EVENTS_PREFIX = "/crm/v1/"
 CRM_EVENTS_BODY_CAP = 16 * 1024
 HUB_EVENTS_PREFIX = "/api/v1/hub-connector/events/"
 HUB_EVENTS_BODY_CAP = 1024 * 1024
+# Planner 3D designer studio (`/planner3d/studio/`, incl. the unauthenticated guest start): a draft is at
+# most 2 MB compact (studio_adapter/designs.DRAFT_MAX_BYTES), so 4 MB leaves room for whitespace. Refused
+# with the studio's own ``{"detail": ...}`` 413.
+STUDIO_PREFIX = "/planner3d/studio/"
+STUDIO_BODY_CAP = 4 * 1024 * 1024
 
 
 def _route_path(scope: Scope) -> str:
@@ -81,15 +86,17 @@ class GatewayBodyCapMiddleware:
             return
         path = _route_path(scope)  # root_path stripped, so a configured root cannot skip the cap
         dashboards = path == DASHBOARDS_PREFIX or path.startswith(DASHBOARDS_PREFIX + "/")
+        studio = path.startswith(STUDIO_PREFIX)
         events_cap = (
             CRM_EVENTS_BODY_CAP if path.startswith(CRM_EVENTS_PREFIX)
             else HUB_EVENTS_BODY_CAP if path.startswith(HUB_EVENTS_PREFIX)
+            else STUDIO_BODY_CAP if studio
             else None
         )
         if not path.startswith(GATEWAY_PREFIX) and not dashboards and events_cap is None:
             await self.app(scope, receive, send)
             return
-        style = "dashboards" if dashboards else "events" if events_cap is not None else "gateway"
+        style = "dashboards" if dashboards else "studio" if studio else "events" if events_cap is not None else "gateway"
 
         # The multipart allowance is for the send route's file only; the client's
         # content type never raises the cap of any other route.
@@ -146,6 +153,9 @@ class GatewayBodyCapMiddleware:
         if style == "events":
             body = ApiError(413, "body_too_large", TOO_LARGE).to_body()
             await JSONResponse(status_code=413, content=body, headers={"connection": "close"})(scope, receive, send)
+            return
+        if style == "studio":  # the studio's FastAPI-style error body (module contract 3.9)
+            await JSONResponse(status_code=413, content={"detail": TOO_LARGE}, headers={"connection": "close"})(scope, receive, send)
             return
         if style == "dashboards":  # the dashboards contract's flat error body (3.8)
             await JSONResponse(status_code=413, content={"error": "payload_too_large", "message": TOO_LARGE},
