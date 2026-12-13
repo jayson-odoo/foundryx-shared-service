@@ -7,6 +7,9 @@
                  feed connection names that company and whose "Send events"
                  switch is on. The queue is the hub delivery ledger (signed,
                  retried, "Send again", listed on Scheduled Tasks).
+  S1b CRM -> SS  ``POST /crm/v1/signals`` type ``model.ready`` (data: company,
+                 codes): same signature + dedupe, re-read ``/products?codes=``
+                 for those codes and queue the changed hub views.
   S2  CRM -> SS  ``GET /crm/v1/events/{company}/{code}/standing``: what the
                  hubs last pushed, aggregates only - never a bidder.
   H1  hub -> SS  ``PUT /api/v1/hub-connector/events/{code}/standing`` (hub key).
@@ -57,6 +60,7 @@ from ..models import (
     HcEventStanding,
     HcEventWin,
     HcHub,
+    HcItem,
 )
 from . import delivery_service, hub_service
 from .hub_service import HubError
@@ -65,6 +69,7 @@ logger = logging.getLogger(__name__)
 
 MODULE_NAME = "hub_connector"
 EVENT_CHANGED = "event.changed"
+MODEL_READY = "model.ready"
 WINS_PER_CALL = 200  # R2 accepts 1..200
 MAX_COMPANY_CONNECTIONS = 50  # candidate secrets per company, at most
 WINNER_RETENTION_DAYS = 30  # name + phone wiped this long after a win is sent
@@ -229,28 +234,46 @@ def queue_event(db: Session, hub: HcHub, company: str, code: str, event: Dict[st
     return row.id
 
 
+def _seen(db: Session, tenant_id: str, signal_id: str) -> bool:
+    return (
+        db.query(HcEventSignal.id)
+        .filter(HcEventSignal.tenant_id == tenant_id, HcEventSignal.signal_id == signal_id)
+        .first()
+        is not None
+    )
+
+
+def _record_signal(db: Session, tenant_id: str, signal_id: str, subject: str) -> bool:
+    """Insert the dedupe row first; False = a racing copy of the same signal
+    already holds it (rolled back, nothing queued)."""
+    db.add(HcEventSignal(tenant_id=tenant_id, signal_id=signal_id, event_code=subject[:64]))
+    try:
+        db.flush()
+    except IntegrityError:
+        db.rollback()
+        return False
+    return True
+
+
 def receive_signal(db: Session, raw: bytes, header: Optional[str], ip: str = "") -> Tuple[int, Dict[str, Any]]:
     try:
-        signal = schemas.EventSignal.model_validate_json(raw)
+        signal = schemas.CRM_SIGNAL.validate_json(raw)
     except ValidationError:
         # The body names the company whose secret verifies it; a body we
         # cannot read cannot be authenticated either.
-        raise HubError(422, "invalid_body", "The body is not a v1 event.changed signal.")
-    company, code = signal.data.company, signal.data.code
-    sources = _crm_sources(db, company, header, raw, ip)
+        raise HubError(422, "invalid_body", "The body is not a v1 event.changed or model.ready signal.")
+    sources = _crm_sources(db, signal.data.company, header, raw, ip)
     if not sources:
         raise UNAUTHORIZED
+    if isinstance(signal, schemas.ModelReadySignal):
+        return _receive_model_ready(db, signal, sources)
+    code = signal.data.code
 
     queued: List[str] = []
     duplicate = switched_off = 0
     read_errors: List[str] = []
     for tenant_id, cfg in sources:
-        seen = (
-            db.query(HcEventSignal)
-            .filter(HcEventSignal.tenant_id == tenant_id, HcEventSignal.signal_id == signal.id)
-            .first()
-        )
-        if seen is not None:
+        if _seen(db, tenant_id, signal.id):
             duplicate += 1
             continue
         hubs = _event_hubs(db, tenant_id)
@@ -266,11 +289,7 @@ def receive_signal(db: Session, raw: bytes, header: Optional[str], ip: str = "")
         delivery_service.tenant_lock(db, tenant_id)
         # The signal row goes in first: a second copy of the same signal
         # racing this one hits the unique key and queues nothing.
-        db.add(HcEventSignal(tenant_id=tenant_id, signal_id=signal.id, event_code=code))
-        try:
-            db.flush()
-        except IntegrityError:
-            db.rollback()
+        if not _record_signal(db, tenant_id, signal.id, code):
             duplicate += 1
             continue
         ids = [queue_event(db, hub, cfg.company, code, event) for hub in hubs]
@@ -285,6 +304,60 @@ def receive_signal(db: Session, raw: bytes, header: Optional[str], ip: str = "")
         return 503, {**body, "code": "relay_switched_off",
                      "message": "Sending events to EcoHub is switched off."}
     return 200, {**body, "queued": len(queued), "duplicate": duplicate > 0}
+
+
+# ── S1b: the CRM says a product's 3D model is ready ─────────────────────────
+def _receive_model_ready(
+    db: Session, signal: "schemas.ModelReadySignal", sources: List[Tuple[str, crm_feed.FeedConfig]]
+) -> Tuple[int, Dict[str, Any]]:
+    """Re-read ``/products?codes=`` for exactly those codes and update the
+    stored items; hubs whose customers see a changed item get one delivery on
+    the existing ledger. Only items SS already holds are touched: a new
+    product (no stock read yet) and a removal stay with the scheduled sync."""
+    from .sync_service import apply_product
+
+    codes = list(dict.fromkeys(signal.data.codes))
+    queued: List[str] = []
+    updated = duplicate = 0
+    read_errors: List[str] = []
+    for tenant_id, cfg in sources:
+        if _seen(db, tenant_id, signal.id):
+            duplicate += 1
+            continue
+        try:
+            rows = crm_feed.FeedClient(cfg).products_for(codes)
+        except crm_feed.FeedError as exc:
+            read_errors.append(exc.message)
+            logger.info("hub_connector model.ready read failed for tenant %s (%s)", tenant_id, exc.status)
+            continue
+        wanted = set(codes)
+        by_code: Dict[str, Dict[str, Any]] = {}
+        for raw_row in rows:
+            code = raw_row.get("code") if isinstance(raw_row, dict) else None
+            if isinstance(code, str) and code in wanted and code not in by_code:
+                by_code[code] = raw_row
+        delivery_service.tenant_lock(db, tenant_id)
+        if not _record_signal(db, tenant_id, signal.id, MODEL_READY):
+            duplicate += 1
+            continue
+        items = (
+            db.query(HcItem).filter(HcItem.tenant_id == tenant_id, HcItem.code.in_(list(by_code))).all()
+            if by_code
+            else []
+        )
+        for item in items:
+            apply_product(item, by_code[item.code])
+        db.flush()
+        ids = delivery_service.queue_item_changes(db, tenant_id, [i.code for i in items])
+        db.commit()
+        updated += len(items)
+        queued.extend(ids)
+    delivery_service.enqueue(queued)
+
+    body: Dict[str, Any] = {"v": 1, "id": signal.id}
+    if read_errors and not updated and not duplicate:
+        return 502, {**body, "code": "products_read_failed", "message": read_errors[0]}
+    return 200, {**body, "updated": updated, "queued": len(queued), "duplicate": duplicate > 0}
 
 
 def resend_event(db: Session, delivery: HcDelivery) -> str:

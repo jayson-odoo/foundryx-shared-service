@@ -3,9 +3,9 @@ from __future__ import annotations
 
 from datetime import datetime
 from decimal import ROUND_HALF_UP, Decimal, InvalidOperation
-from typing import Annotated, Any, Dict, List, Literal, Optional
+from typing import Annotated, Any, Dict, List, Literal, Optional, Union
 
-from pydantic import AfterValidator, BaseModel, ConfigDict, Field, StrictInt, model_validator
+from pydantic import AfterValidator, BaseModel, ConfigDict, Field, StrictInt, TypeAdapter, model_validator
 
 from app.schemas.base import ApiModel
 
@@ -277,6 +277,31 @@ class EventSignal(BaseModel):
     data: EventSignalData
 
 
+MODEL_READY_MAX_CODES = 200  # one /products?codes= call
+
+
+class ModelReadySignalData(BaseModel):
+    model_config = ConfigDict(extra="ignore")
+
+    company: EvCode
+    codes: Annotated[List[EvCode], Field(min_length=1, max_length=MODEL_READY_MAX_CODES)]
+
+
+class ModelReadySignal(BaseModel):
+    """The CRM finished a product's 3D model: re-read those products."""
+
+    model_config = ConfigDict(extra="ignore")
+
+    v: Literal[1]
+    id: Annotated[str, Field(pattern=r"^evt_[0-9a-f]{32}$")]
+    type: Literal["model.ready"]
+    created_at: IsoTime
+    data: ModelReadySignalData
+
+
+CrmSignal = Annotated[Union[EventSignal, ModelReadySignal], Field(discriminator="type")]
+
+
 class EventStandingItem(BaseModel):
     """Aggregates only - never a bidder."""
 
@@ -370,3 +395,6 @@ class EventWinSendOut(BaseModel):
     sent: int
     skipped: int
     failed: int
+
+
+CRM_SIGNAL = TypeAdapter(CrmSignal)

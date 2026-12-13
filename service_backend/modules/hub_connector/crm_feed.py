@@ -156,6 +156,19 @@ class FeedClient:
                 return rows
         raise FeedError("The CRM lists more products than one sync can read.")
 
+    def products_for(self, codes: Sequence[str]) -> List[Dict[str, Any]]:
+        """The product rows for exactly these codes (``/products?codes=``,
+        chunks of 200). A code the CRM does not list is simply absent."""
+        rows: List[Dict[str, Any]] = []
+        codes = list(dict.fromkeys(codes))
+        for start in range(0, len(codes), CODES_PER_CALL):
+            chunk = codes[start: start + CODES_PER_CALL]
+            page = self._get("/products", {"codes": ",".join(chunk), "limit": PAGE_LIMIT})["data"]
+            if len(page) > len(chunk):
+                raise FeedError("The CRM sent more products than asked for.")
+            rows.extend(page)
+        return rows
+
     def availability(self, codes: Sequence[str]) -> Dict[str, Dict[str, Any]]:
         """``code -> row`` for the given codes (chunks of 200); a code in
         ``missing`` is simply absent from the result."""

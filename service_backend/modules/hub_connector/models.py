@@ -113,6 +113,9 @@ class HcBrand(HubConnectorBase):
     updated_at = _updated()
 
 
+MODEL_URL_MAX = 2048
+
+
 class HcItem(HubConnectorBase):
     """One product as the CRM feed last described it.
 
@@ -136,6 +139,7 @@ class HcItem(HubConnectorBase):
     locations_json = Column(_JSON, nullable=True)
     incoming_json = Column(_JSON, nullable=True)
     as_of = Column(String(40), nullable=True)
+    model_url = Column(String(MODEL_URL_MAX), nullable=True)  # https only; NULL = no 3D model
     updated_at = _updated()
 
 

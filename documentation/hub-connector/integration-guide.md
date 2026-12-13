@@ -41,6 +41,9 @@ rate-limit hits, so size the CRM integration's `rate_limit_per_minute` at twice 
 - A product whose brand the customer may not see is absent.
 - `price` appears only while the hub's Show price switch is on (default off); otherwise the key is absent (never
   `null`).
+- `model.url`: an absolute https link to the product's approved 3D model (GLB). Present only when the CRM has one;
+  otherwise the key is absent (never `null`). It arrives when the CRM signals `model.ready` (SS re-reads that
+  product and sends the changed row) and on every later sync. Load it as-is; it can change when a model is redone.
 
 Row (v1, nested blocks; the same row in the read API and in webhook `items`):
 
@@ -51,7 +54,8 @@ Row (v1, nested blocks; the same row in the read API and in webhook `items`):
   "brand": "Brand A",
   "stock": {"in_stock": true},
   "incoming": {"has_incoming": false},
-  "price": {"list_price": "120.00", "currency": "MYR"}
+  "price": {"list_price": "120.00", "currency": "MYR"},
+  "model": {"url": "https://cdn.example.test/models/sr-1001.glb"}
 }
 ```
 
@@ -98,7 +102,7 @@ The pull alternative to the webhook (both are always available; use either or bo
 - Without `updated_since` the response is exactly as above (no new fields). With it, the list is this customer's
   CHANGES after that instant, ordered by `updated_at`, then `code`.
 - `updated_at` (UTC, microseconds) = the last time anything this customer can see of the product changed: in stock
-  yes/no for their locations, incoming yes/no, name, brand, and price while Show price is on. It is unique per
+  yes/no for their locations, incoming yes/no, name, brand, 3D model link, and price while Show price is on. It is unique per
   customer, so it is a safe cursor. A location/brand policy change or the Show price switch moves `updated_at` on
   every row whose view changed (price: every row); there is no separate flag for it.
 - `removed`: products this customer could see before and can no longer see (brand unticked, left the catalogue,

@@ -434,6 +434,7 @@ def item_facts(row: HcItem) -> availability.ItemFacts:
         currency=row.currency,
         locations=list(row.locations_json or []),
         incoming=list(row.incoming_json or []),
+        model_url=row.model_url,
     )
 
 

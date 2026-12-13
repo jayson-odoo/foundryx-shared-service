@@ -1,6 +1,6 @@
 """Events E2 - the CRM's side of connector v1 (public; HMAC-signed by the CRM).
 
-``POST /crm/v1/signals``                            S1: an event changed
+``POST /crm/v1/signals``                            S1: an event changed / a 3D model is ready
 ``GET  /crm/v1/events/{company}/{code}/standing``   S2: live standing
 
 ``X-Connector-Signature: t=<unix>,v1=<hex>`` (HMAC-SHA256 with the CRM

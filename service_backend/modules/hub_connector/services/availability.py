@@ -48,6 +48,7 @@ class ItemFacts:
     currency: Optional[str]
     locations: List[Dict[str, Any]]  # [{code, available}]
     incoming: List[Dict[str, Any]]  # [{eta, qty, locations: [{code, qty}]}]
+    model_url: Optional[str] = None  # https 3D model; only sent when set
 
 
 def _num(value: Any) -> Decimal:
@@ -109,6 +110,10 @@ def view_for(item: ItemFacts, policy: Policy) -> Optional[Dict[str, Any]]:
     }
     if policy.expose_price and item.price is not None:
         view["price"] = {"list_price": money(item.price), "currency": item.currency}
+    if item.model_url:
+        # Only when set, so an item without a model keeps its exact old view
+        # (and hash): adding this field re-sends nothing on deploy.
+        view["model"] = {"url": item.model_url}
     return view
 
 
