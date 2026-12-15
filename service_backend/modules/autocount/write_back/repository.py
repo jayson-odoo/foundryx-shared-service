@@ -560,28 +560,6 @@ class OperationRepository:
             AcWriteOperation.status == OUTCOME_RECOVERED,
             AcWriteOperation.error_code == "OPERATION_NOT_APPLIED").first() is not None
 
-    def link_ties_on_doc(
-        self, tenant_id: str, company_id: str, doc_key: int, ops: "tuple[str, ...]",
-    ) -> "List[tuple[str, Optional[int], Any, Any]]":
-        """SS-WRITE-STUCK-FREE: the link operations' results without the payloads: ``(op, dtl_key, batch, detail)``
-        of each link operation of ``ops`` on one PO that linked something. Only the stored answer's ``batch`` and
-        ``detail`` parts are read, never the stored PO document or the snapshot (a PO with many past links read
-        every one of them in full, per link line)."""
-        return [
-            (op, dtl, batch, detail)
-            for op, dtl, batch, detail in self.db.query(
-                AcWriteOperation.op, AcWriteOperation.dtl_key,
-                AcWriteOperation.result_json["batch"], AcWriteOperation.result_json["detail"],
-            ).filter(
-                AcWriteOperation.tenant_id == tenant_id,
-                AcWriteOperation.company_id == company_id,
-                AcWriteOperation.doc_type == "PO",
-                AcWriteOperation.doc_key == doc_key,
-                AcWriteOperation.status.in_(("done", "needs_attention")),
-                AcWriteOperation.op.in_(ops),
-            )
-        ]
-
     def claim(self, tenant_id: str, company_id: str, operation_id: str, from_statuses: "tuple[str, ...]") -> bool:
         """Conditional update to ``in_progress``: True only for the one caller whose
         update matched a row still in ``from_statuses`` (resume claims, AC-57-47)."""

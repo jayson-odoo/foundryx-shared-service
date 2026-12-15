@@ -1417,3 +1417,32 @@ def _link_of_row(kind_name: str, row: Doc) -> int:
     if kind_name == "SPO":
         return int(row.get("FromDocDtlKey") or 0)
     return 1 if row.get("FromDocType") else 0
+
+
+def standing_links(po: Optional[Doc]) -> Dict[Tuple[int, Decimal], int]:
+    """SS-LINK-TRUST-AC (owner 15 Dec, "Trust"): the links AutoCount shows on a fresh PO read,
+    ``{(SO row key, qty): number of PO rows whose FromSODtlKey is that SO row with that Qty}``.
+
+    The ONE "already linked" rule of the PO link ops that judged it (one-row batch, document batch, split
+    link; a whole-row ``link_row`` never did: its resend finds its row gone, delete + add):
+    a link line asking for (SO row, qty) is already made when this count is above zero, whoever made
+    it (SS or a person in AutoCount). Each skipped line uses up one row. No past SS operation result
+    is read, so the cost follows the PO's rows, never its history."""
+    out: Dict[Tuple[int, Decimal], int] = {}
+    for row in (po or {}).get("Details") or []:
+        if not isinstance(row, dict):
+            continue
+        so_row = _link_of_row("PO", row)
+        if so_row:
+            key = (so_row, _dec(row.get("Qty")))
+            out[key] = out.get(key, 0) + 1
+    return out
+
+
+def take_standing_link(standing: Dict[Tuple[int, Decimal], int], so_dtl_key: int, qty: Any) -> bool:
+    """True (and one row used up) when ``standing`` still holds a row linked to ``so_dtl_key`` for ``qty``."""
+    key = (int(so_dtl_key or 0), _dec(qty))
+    if standing.get(key, 0) > 0:
+        standing[key] -= 1
+        return True
+    return False
