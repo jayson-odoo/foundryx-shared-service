@@ -56,6 +56,10 @@ BUSY_WINDOW_SECONDS = 600
 # Overall budget of one action (all vendor calls together); at most half the busy window.
 ACTION_DEADLINE_SECONDS = 270.0
 DEADLINE_EXCEEDED = "DEADLINE_EXCEEDED"
+# SS-WRITE-STUCK-FREE: every busy answer says when to ask again (``retryAfterSeconds``); an answer that knows its
+# holder sets its own (``operations.retry_after_seconds``), else this hint.
+BUSY_RETRY_CODES = ("OPERATION_IN_PROGRESS", "DOC_BUSY")
+BUSY_RETRY_AFTER_SECONDS = 15
 SO_LOCATION_AMBIGUOUS = "SO_LOCATION_AMBIGUOUS"
 
 INTERNAL_ERROR = "INTERNAL_ERROR"
@@ -138,6 +142,13 @@ def known_locations(reader: Any, codes: "Iterable[str]") -> Dict[str, str]:
         return {}
     master = reader.location_codes()
     return {key: master[key] for key in wanted if key in master}
+
+
+def with_retry_after(answer: Doc) -> Doc:
+    """``answer`` with ``retryAfterSeconds`` when it is a busy refusal (``BUSY_RETRY_CODES``) without one."""
+    if answer.get("errorCode") in BUSY_RETRY_CODES and not answer.get("retryAfterSeconds"):
+        return dict(answer, retryAfterSeconds=BUSY_RETRY_AFTER_SECONDS)
+    return answer
 
 
 def _safe_body(body: Any) -> Doc:

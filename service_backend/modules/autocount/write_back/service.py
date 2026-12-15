@@ -542,6 +542,7 @@ class WriteBackService(WriteFrame):
         company = CompanyRepository(self.db).get(tenant_id, company_id)
         if company is None:
             return WriteActionResult(None, OUTCOME_REFUSED, WRITE_DISABLED)
+        self._settle_dead_operations(tenant_id, company.id, plan)
         row = self._new_row(plan, tenant_id, company.id, key_id)
         self._deadline = time.monotonic() + ACTION_DEADLINE_SECONDS
         self._put_sent = False
@@ -596,6 +597,14 @@ class WriteBackService(WriteFrame):
             self._lock_stack.close()
             po_lock.close()
             self.db.rollback()
+
+    def _settle_dead_operations(self, tenant_id: str, company_id: str, plan: _Plan) -> None:
+        """SS-WRITE-STUCK-FREE: a dead never-applied run on the document is settled first (then it holds nothing
+        for ``_check_no_operation``); called before the action row exists, so a settle commit never stores it."""
+        from modules.autocount.write_back.operations import settle_never_applied_ops
+
+        settle_never_applied_ops(self.db, tenant_id=tenant_id, company_id=company_id, doc_type=plan.kind[0],
+                                 doc_key=plan.doc_key)
 
     def _check_no_operation(self, row: AcWriteAction, tenant_id: str, company_id: str, plan: _Plan) -> None:
         """An ``in_progress`` operation on the document (other than the one running this flow) holds it: its

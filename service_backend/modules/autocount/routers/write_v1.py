@@ -35,6 +35,7 @@ from ..write_back.call_log import (
 )
 from ..write_back import simulate
 from ..write_back.deps import get_operation_service, get_primitive_service, get_till_order_service
+from ..write_back.frame import with_retry_after
 from ..write_back.operations import MATCH_REF, MAX_BATCH_LINKS, OperationResult, OperationService
 from ..write_back.primitives import PrimitiveService
 from ..write_back.till_orders import TillOrderInvalid, TillOrderService
@@ -131,6 +132,8 @@ def operation_answer(result: OperationResult, doc_key: Optional[int]) -> Dict[st
         "document": payloads.public_doc(result.document),
         "requestedAt": result.requested_at, "linkedAt": result.linked_at, "finishedAt": result.finished_at,
     }
+    if result.retry_after_seconds is not None:  # SS-WRITE-STUCK-FREE: a busy answer says when to ask again
+        answer["retryAfterSeconds"] = result.retry_after_seconds
     if result.batch is not None and "moved" in result.batch:  # spo_move_row (plan 71)
         answer.update(moved=result.batch.get("moved"), remainder=result.batch.get("remainder"))
     elif result.batch is not None and "lines" in result.batch:  # link_doc_batch (plan 69 D1): one result per line
@@ -151,6 +154,7 @@ def _respond(answer: Dict[str, Any]) -> Tuple[int, Dict[str, Any]]:
         answer, message=_camel_names(str(answer.get("message") or "")),
         warnings=[_camel_names(str(w)) for w in answer.get("warnings") or []],
     )
+    answer = with_retry_after(answer)  # SS-WRITE-STUCK-FREE: every busy refusal says when to ask again
     return _status_of(str(answer.get("outcome")), answer.get("errorCode")), answer
 
 

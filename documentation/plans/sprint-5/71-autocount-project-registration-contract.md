@@ -108,7 +108,7 @@ records, possibly empty).
 | `refused` | `VENDOR_REFUSED` | 409 | AutoCount refused the write with a reason (in `message`, redacted, the connection's API key masked) and the read-back shows nothing applied |
 | `refused` | `READ_FAILED`, `REGISTRATION_AMBIGUOUS` | 409 | the first read failed, or answered more than one record for the ProjNo; nothing sent |
 | `refused` | `VENDOR_UNSUPPORTED` | 409 | the switch is off |
-| `refused` | `IDEMPOTENCY_CONFLICT`, `OPERATION_IN_PROGRESS`, `DOC_BUSY` | 409 | same key with another body; same key still running; another write of the same ProjNo still running (any key, or none; a run that crashed stops holding it after 10 minutes) |
+| `refused` | `IDEMPOTENCY_CONFLICT`, `OPERATION_IN_PROGRESS`, `DOC_BUSY` | 409 | same key with another body; same key still running; another write of the same ProjNo still running (any key, or none; a run that crashed stops holding it after 10 minutes); every busy 409 carries `retryAfterSeconds`) |
 | `refused` | `WRITE_DISABLED`, `WRITE_NOT_ALLOWED`, `WRITE_COMPANY_NOT_TEST` | 403 / 409 | no usable write connection / not the test book / the company is not a test book |
 | `pending_verification` | `WRITE_TIMEOUT`, `WRITE_CONNECT`, `VENDOR_ERROR` (bare 5xx), `READ_FAILED`, `REGISTRATION_NOT_FOUND`, `REGISTRATION_AMBIGUOUS`, `DEADLINE_EXCEEDED`, `INTERNAL_ERROR` | 202 | the write may or may not have landed and the read-back could not settle it |
 | `refused` | `DEADLINE_EXCEEDED` | 409 | the call ran past its overall budget (270 s) before the write was sent; nothing sent |

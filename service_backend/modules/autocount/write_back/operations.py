@@ -72,7 +72,12 @@ from modules.autocount.write_back.primitives import (
     PrimitiveService,
 )
 from modules.autocount.write_back.reader import DocReadError
-from modules.autocount.write_back.repository import OUTCOME_IN_FLIGHT, OperationRepository, SpoPoLinkRepository
+from modules.autocount.write_back.repository import (
+    DEAD_CLAIM_SECONDS,
+    OUTCOME_IN_FLIGHT,
+    OperationRepository,
+    SpoPoLinkRepository,
+)
 from modules.autocount.write_back.service import WriteBackService, verify_split
 
 logger = logging.getLogger("foundryx.autocount")
@@ -91,6 +96,9 @@ VENDOR_ERROR = "vendor_error"
 IDEMPOTENCY_CONFLICT = "IDEMPOTENCY_CONFLICT"
 OPERATION_IN_PROGRESS = "OPERATION_IN_PROGRESS"
 IN_PROGRESS_MESSAGE = "This change is still being saved in AutoCount. Please check again in a moment."
+# SS-WRITE-STUCK-FREE: a busy answer's ``retryAfterSeconds`` = when the holding run is either finished or treated
+# as dead, never more than this (a live run usually answers well before; the CRM polls again then).
+RETRY_AFTER_MAX_SECONDS = 30
 # AUTOCOUNT-STRANDED-OPS-B: the single-document writes whose unknown outcome a same-key resend looks up
 LOOKUP_PRIMITIVES = ("edit_doc", "add_line", "delete_line", "cancel_doc")
 OWNED_ACTIONS = "actionsCarryOperation"  # snapshot_json marker: this row's actions carry its id
@@ -224,6 +232,8 @@ class OperationResult:
     finished_at: Optional[str] = None
     # plan 71: unlink merged back into its source row: {fromDtlKey, toDtlKey, qty, location} (else None)
     returned_to: Optional[Dict[str, Any]] = None
+    # SS-WRITE-STUCK-FREE: a busy answer (OPERATION_IN_PROGRESS) says when to ask again (else None)
+    retry_after_seconds: Optional[int] = None
 
 
 @dataclass
@@ -398,11 +408,53 @@ def _create_info(kind: str, params: Dict[str, Any], started: datetime) -> Dict[s
     return info
 
 
+NOT_APPLIED_MESSAGE = "Nothing was changed in AutoCount. Please try again."
+_NOT_APPLIED_STORED = {
+    "outcome": RECOVERED, "errorCode": NOT_APPLIED, "message": NOT_APPLIED_MESSAGE, "warnings": [],
+    "replacedLines": [], "document": None, "batch": None, "detail": None,
+}
+
+
+def settle_never_applied_ops(db: Session, *, system: bool = False, **scope: Any) -> int:
+    """SS-WRITE-STUCK-FREE, the one dead-run rule (``OperationRepository.settle_dead_never_applied``): every
+    never-applied row operation that is parked ``pending_verification`` or ``in_progress`` past
+    ``DEAD_CLAIM_SECONDS`` ends ``recovered`` / ``OPERATION_NOT_APPLIED``: its document lock and its PO row are
+    free, and the same-key look-up gets the key released (``_settle_existing``). ``scope`` narrows it (a claim
+    path: ``tenant_id`` + ``company_id`` + ``doc_type`` + ``doc_key``, or ``operation_id``); none = every tenant
+    (the beat sweep: only with ``system=True``, never from a request). Idempotent; commits only when it settled
+    something; logs the count."""
+    if not system and not (scope.get("tenant_id") and (scope.get("operation_id") or scope.get("company_id"))):
+        raise ValueError("settle_never_applied_ops: a request path settles inside its tenant + company only")
+    ids = OperationRepository(db).settle_dead_never_applied(
+        datetime.now(timezone.utc), NOT_APPLIED, dict(_NOT_APPLIED_STORED), **scope)
+    if ids:
+        db.commit()  # only when it changed something: a caller's pending work is never committed early
+        logger.warning("autocount write operations: settled %d never-applied (dead run, nothing written): %s",
+                       len(ids), ", ".join(ids[:20]))
+    elif not scope:
+        logger.info("autocount write operations: settled 0 never-applied")
+    return len(ids)
+
+
+def retry_after_seconds(ops: OperationRepository, row: AcWriteOperation) -> int:
+    """SS-WRITE-STUCK-FREE: seconds until the busy holder ``row`` is finished or treated as dead (never-applied:
+    ``DEAD_CLAIM_SECONDS``, else the busy window), capped at ``RETRY_AFTER_MAX_SECONDS``, at least 1."""
+    limit = DEAD_CLAIM_SECONDS if ops.is_never_applied(row) else BUSY_WINDOW_SECONDS
+    moved = row.updated_at or row.created_at
+    if moved is None:
+        return RETRY_AFTER_MAX_SECONDS
+    if moved.tzinfo is None:
+        moved = moved.replace(tzinfo=timezone.utc)
+    left = limit - (datetime.now(timezone.utc) - moved).total_seconds()
+    return int(max(1, min(left, RETRY_AFTER_MAX_SECONDS)))
+
+
 def sweep_stranded_operations(db: Session) -> int:
     """API-start crash sweep: every ``in_progress`` operation older than the busy window was left by a
     process that died (gunicorn timeout, OOM kill, deploy) -> ``pending_verification`` (its document is free
-    again). A never-applied row operation is then settled ``recovered`` by its next resend / resume
-    (BL-SS-368). Returns how many."""
+    again). A never-applied row operation is then settled ``recovered`` by its next resend / resume or by the
+    beat sweep ``autocount.settle_never_applied`` within a minute (BL-SS-368, SS-WRITE-STUCK-FREE). Returns how
+    many were flipped."""
     window = datetime.now(timezone.utc) - timedelta(seconds=BUSY_WINDOW_SECONDS)
     swept = OperationRepository(db).sweep_stale_in_progress(window)
     db.commit()
@@ -446,6 +498,8 @@ class OperationService:
         self._prefetched: Dict[Tuple[str, int], Tuple[date, Any]] = {}
         # PO-LINK-STUCK-RECONCILE-B s3/s4: the operation being reconciled timed out in AutoCount (VENDOR_TIMEOUT)
         self._timeout_origin = False
+        # SS-WRITE-STUCK-FREE: ``_ss_ties``' stored link answers, read once per run (cleared by ``_guarded``)
+        self._ties_memo: Dict[Tuple[Any, ...], List[Any]] = {}
 
     # ── public ───────────────────────────────────────────────────────────────
 
@@ -483,6 +537,12 @@ class OperationService:
             json.dumps({"op": op, "params": params}, sort_keys=True, default=str).encode()
         ).hexdigest()
         existing = self.ops.by_key(tenant_id, company.id, key_id, idempotency_key)
+        if (existing is not None and existing.status in (IN_PROGRESS, PENDING) and existing.op == op
+                and existing.request_hash == request_hash):
+            # SS-WRITE-STUCK-FREE: a dead never-applied run is settled first (its key is then released below);
+            # another body on the key stays IDEMPOTENCY_CONFLICT (``_settle_existing``)
+            if settle_never_applied_ops(self.db, tenant_id=tenant_id, company_id=company.id, operation_id=existing.id):
+                self.db.refresh(existing)
         if existing is not None and existing.status == IN_PROGRESS:
             # a same-key resend of a crashed run (its worker killed before ``_guarded``'s finally): past the busy
             # window it is reconciled like any stale op, then settled below, never OPERATION_IN_PROGRESS for ever
@@ -499,6 +559,9 @@ class OperationService:
         except (KeyError, TypeError, ValueError):
             return OperationResult(None, REFUSED, INVALID_PARAMS)
         kind = OPS[op].kind if op in OPS else ("SPO" if op == SPO_MOVE else "PO")
+        # SS-WRITE-STUCK-FREE: a dead never-applied run on the document holds nothing (DEAD_CLAIM_SECONDS)
+        settle_never_applied_ops(self.db, tenant_id=tenant_id, company_id=company.id, doc_type=kind,
+                                 doc_key=spec.doc_key)
         window = datetime.now(timezone.utc) - timedelta(seconds=BUSY_WINDOW_SECONDS)
         if self.ops.expire_stale_in_progress(tenant_id, company.id, kind, spec.doc_key, window):
             self.db.commit()  # a crashed run no longer holds the document (AC-57-43)
@@ -532,6 +595,10 @@ class OperationService:
         if row is None:
             raise LookupError("operation not found")
         if row.doc_key is not None:
+            # SS-WRITE-STUCK-FREE: the dead-run rule first (a never-applied row is then answered as settled)
+            if settle_never_applied_ops(self.db, tenant_id=tenant_id, company_id=row.company_id,
+                                        doc_type=row.doc_type, doc_key=row.doc_key):
+                self.db.refresh(row)
             # plan 65 B2: a request that died mid-way never holds the document (or itself) for ever: the same
             # expiry as ``run`` (AC-57-43), updated_at kept; a young in_progress op is still respected
             window = datetime.now(timezone.utc) - timedelta(seconds=BUSY_WINDOW_SECONDS)
@@ -539,7 +606,7 @@ class OperationService:
                 self.db.commit()
                 self.db.refresh(row)
         if row.status == IN_PROGRESS:
-            return OperationResult(row.id, REFUSED, OPERATION_IN_PROGRESS, IN_PROGRESS_MESSAGE)
+            return self._in_progress(row)
         if row.op not in _COMPOSITE_OPS and row.op not in OPS:
             return OperationResult(row.id, REFUSED, OPERATION_NOT_RESUMABLE)  # a document primitive (create): untouched
         if self._never_applied(row):
@@ -568,7 +635,7 @@ class OperationService:
                 self.db.rollback()
                 return OperationResult(row.id, REFUSED, DOC_BUSY)
             if not claimed:  # a concurrent resume won the conditional update
-                return OperationResult(row.id, REFUSED, OPERATION_IN_PROGRESS, IN_PROGRESS_MESSAGE)
+                return self._in_progress(row)
             self.db.refresh(row)
             self._mail_allowed = was != NEEDS_ATTENTION  # a failed resume never mails again
             self._row = row
@@ -592,7 +659,7 @@ class OperationService:
         if row is None:
             raise LookupError("operation not found")
         if row.status == IN_PROGRESS:
-            return OperationResult(row.id, REFUSED, OPERATION_IN_PROGRESS, IN_PROGRESS_MESSAGE)
+            return self._in_progress(row)
         if row.status not in self._parked_statuses(row):
             return self._from_row(row)
         if not self._write_settled(row):
@@ -611,8 +678,7 @@ class OperationService:
         self.db.commit()
         self.db.refresh(row)
         if not closed:  # a resume or another close won the conditional update
-            return self._from_row(row) if row.status != IN_PROGRESS else OperationResult(
-                row.id, REFUSED, OPERATION_IN_PROGRESS, IN_PROGRESS_MESSAGE)
+            return self._from_row(row) if row.status != IN_PROGRESS else self._in_progress(row)
         logger.warning("autocount operation %s closed as superseded by an operator: nothing sent", row.id)
         return self._from_row(row)
 
@@ -633,6 +699,9 @@ class OperationService:
             return body()
         except _Done as done:
             if done.code == DOC_BUSY and restore is None:  # never stored under the key
+                if self.ops.settled_not_applied(row.tenant_id, row.id):  # settled meanwhile: that answer stands
+                    self.db.refresh(row)
+                    return self._from_row(row)
                 self.ops.delete(row)
                 self.db.commit()
                 return OperationResult(None, REFUSED, DOC_BUSY)
@@ -648,6 +717,7 @@ class OperationService:
             return self._finish(row, restore or PENDING, INTERNAL_ERROR)
         finally:
             self._prefetched = {}  # an unused side read never outlives its run
+            self._ties_memo = {}
             self.db.rollback()
 
     @staticmethod
@@ -739,18 +809,13 @@ class OperationService:
     def _settle_not_applied(self, row: AcWriteOperation) -> OperationResult:
         """End a never-applied pending operation ``recovered`` / ``OPERATION_NOT_APPLIED`` (conditional, so
         a concurrent settle or resume wins once); the next same-key press then runs fresh."""
-        message = "Nothing was changed in AutoCount. Please try again."
-        result = OperationResult(row.id, RECOVERED, NOT_APPLIED, message, doc_key=row.doc_key)
-        stored = _json_safe({
-            "outcome": RECOVERED, "errorCode": NOT_APPLIED, "message": message, "warnings": [],
-            "replacedLines": [], "document": None, "batch": None, "detail": None,
-        })
+        result = OperationResult(row.id, RECOVERED, NOT_APPLIED, NOT_APPLIED_MESSAGE, doc_key=row.doc_key)
+        stored = _json_safe(dict(_NOT_APPLIED_STORED))
         settled = self.ops.settle_not_applied(row.tenant_id, row.company_id, row.id, NOT_APPLIED, stored)
         self.db.commit()
         self.db.refresh(row)
         if not settled:
-            return self._from_row(row) if row.status != IN_PROGRESS else OperationResult(
-                row.id, REFUSED, OPERATION_IN_PROGRESS, IN_PROGRESS_MESSAGE)
+            return self._from_row(row) if row.status != IN_PROGRESS else self._in_progress(row)
         logger.warning("autocount operation %s ended before its snapshot: settled as not applied", row.id)
         return result
 
@@ -758,8 +823,13 @@ class OperationService:
         if row.op != op or row.request_hash != request_hash:
             return OperationResult(None, REFUSED, IDEMPOTENCY_CONFLICT)
         if row.status == IN_PROGRESS:
-            return OperationResult(row.id, REFUSED, OPERATION_IN_PROGRESS, IN_PROGRESS_MESSAGE)
+            return self._in_progress(row)
         return self._from_row(row)
+
+    def _in_progress(self, row: AcWriteOperation) -> OperationResult:
+        """The busy answer for a running operation, with when to ask again (SS-WRITE-STUCK-FREE)."""
+        return OperationResult(row.id, REFUSED, OPERATION_IN_PROGRESS, IN_PROGRESS_MESSAGE,
+                               retry_after_seconds=retry_after_seconds(self.ops, row))
 
     @staticmethod
     def _from_row(row: AcWriteOperation) -> OperationResult:
@@ -778,6 +848,12 @@ class OperationService:
                 replaced: Optional[List[Tuple[int, int]]] = None,
                 document: Optional[Doc] = None, batch: Optional[Dict[str, Any]] = None,
                 detail: Optional[Doc] = None, returned_to: Optional[Dict[str, Any]] = None) -> OperationResult:
+        if self.ops.settled_not_applied(row.tenant_id, row.id):
+            # SS-WRITE-STUCK-FREE review: the dead-run rule settled this row while the run was still reading (it
+            # wrote nothing, or it would hold a snapshot): the settled answer stands, never overwritten
+            self.db.refresh(row)
+            logger.warning("autocount operation %s was settled as not applied while running: answer kept", row.id)
+            return self._from_row(row)
         if self._timeout_origin:
             status, code, message = self._timeout_verdict(row, status, code, message)
         result = OperationResult(
@@ -2605,9 +2681,15 @@ class OperationService:
         every link SS made, standing or not (the no-read pre-check)."""
         standing = {int(r.get("DtlKey") or 0): r for r in (doc or {}).get("Details") or [] if isinstance(r, dict)}
         out: List[Tuple[int, int, Doc]] = []
-        for op in self.ops.link_results_on_doc(company.tenant_id, company.id, doc_key, ops):
-            stored = op.result_json if isinstance(op.result_json, dict) else {}
-            batch = stored.get("batch")
+        # SS-WRITE-STUCK-FREE: only the stored answers' batch / detail parts (never the stored PO document or the
+        # snapshot), read once per run and document (the batch loop asks once per link line); the PO is held
+        # (per-PO lock + the one-in-progress row) for the whole run, so no other link lands on it meanwhile
+        memo_key = (company.id, doc_key, tuple(ops))
+        ties = self._ties_memo.get(memo_key)
+        if ties is None:
+            ties = self.ops.link_ties_on_doc(company.tenant_id, company.id, doc_key, tuple(ops))
+            self._ties_memo[memo_key] = ties
+        for op_name, op_dtl_key, batch, detail in ties:
             made: List[Tuple[int, int, int]] = []
             if isinstance(batch, dict):
                 for line in batch.get("lines") or []:  # a document batch: each line names its origin row
@@ -2616,11 +2698,10 @@ class OperationService:
                                      int(line.get("newPoDtlKey") or 0)))
                 for link in batch.get("links") or []:  # a one-row batch: the origin is the operation's row
                     if isinstance(link, dict):
-                        made.append((int(op.dtl_key or 0), int(link.get("soDtlKey") or 0),
+                        made.append((int(op_dtl_key or 0), int(link.get("soDtlKey") or 0),
                                      int(link.get("poDtlKey") or 0)))
-            detail = stored.get("detail")
-            if op.op == SPLIT_LINK and isinstance(detail, dict):  # a split: the origin is the operation's row
-                made.append((int(op.dtl_key or 0), _link_of("PO", detail), int(detail.get("DtlKey") or 0)))
+            if op_name == SPLIT_LINK and isinstance(detail, dict):  # a split: the origin is the operation's row
+                made.append((int(op_dtl_key or 0), _link_of("PO", detail), int(detail.get("DtlKey") or 0)))
             for origin, so_row, new_key in made:
                 now = standing.get(new_key) if doc is not None else {"Qty": None}
                 if so_row and now is not None and (doc is None or _link_of("PO", now) == so_row):
@@ -3158,8 +3239,9 @@ class OperationService:
             if row.op != label or row.request_hash != request_hash:
                 return primitive_answer(PrimitiveResult(None, OUTCOME_REFUSED, IDEMPOTENCY_CONFLICT), doc_key)
             if row.status == IN_PROGRESS or not row.result_json:
-                return primitive_answer(PrimitiveResult(
-                    None, OUTCOME_REFUSED, OPERATION_IN_PROGRESS, IN_PROGRESS_MESSAGE), doc_key)
+                return dict(primitive_answer(PrimitiveResult(
+                    None, OUTCOME_REFUSED, OPERATION_IN_PROGRESS, IN_PROGRESS_MESSAGE), doc_key),
+                    retryAfterSeconds=retry_after_seconds(self.ops, row))
             return dict(row.result_json)
 
         existing = self.ops.by_key(tenant_id, company_id, key_id, idempotency_key)
@@ -3181,6 +3263,9 @@ class OperationService:
             else:
                 return replay(existing)
         if doc_key is not None:  # a crashed run of ANY kind no longer holds the document (AC-57-43)
+            # SS-WRITE-STUCK-FREE: a dead never-applied row operation on it holds nothing either
+            settle_never_applied_ops(self.db, tenant_id=tenant_id, company_id=company_id, doc_type=kind,
+                                     doc_key=doc_key)
             window = datetime.now(timezone.utc) - timedelta(seconds=BUSY_WINDOW_SECONDS)
             if self.ops.expire_stale_in_progress(tenant_id, company_id, kind, doc_key, window):
                 self.db.commit()

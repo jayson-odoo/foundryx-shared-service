@@ -5,11 +5,11 @@ Pure SQLAlchemy, every query tenant-scoped.
 
 from __future__ import annotations
 
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from decimal import Decimal
-from typing import Dict, List, Optional
+from typing import Any, Dict, List, Optional
 
-from sqlalchemy import func, or_
+from sqlalchemy import String, and_, cast, exists, func, or_
 from sqlalchemy.orm import Session
 
 from modules.autocount.models import (
@@ -24,6 +24,57 @@ from modules.autocount.models import (
 
 OUTCOME_IN_FLIGHT = "in_flight"
 OUTCOME_PENDING = "pending_verification"
+OUTCOME_IN_PROGRESS = "in_progress"
+OUTCOME_RECOVERED = "recovered"
+
+# SS-WRITE-STUCK-FREE: the operations whose FIRST AutoCount write is gated by the conditional snapshot store
+# (``OperationRepository.store_snapshot``: only while the row is still ``in_progress``). For these, a row with
+# no snapshot, no step and no write action has provably written nothing, and a run that lost its row can never
+# write after (it stops at that store). Every row op of ``operations.OPS`` + the composites (drift-tested).
+# Single-document primitives, creates and project registrations write without that gate: never here.
+SNAPSHOT_GATED_OPS = (
+    "link_row", "unlink_row", "relink_row", "spo_link_row", "spo_unlink_row", "spo_relink_row", "po_move_row",
+    "split_link", "link_batch", "link_doc_batch", "spo_move_row",
+)
+# A never-applied ``in_progress`` row not moved for this long is a dead run. A live run moves it when each
+# AutoCount call starts and when it is logged (the call log's heartbeat, ``call_log._heartbeat``). The longest
+# silent stretch of a live run is one call: up to 90 s waiting for the server turn behind a sync page already in
+# flight (``server_gate.send_as_person``) plus its own 90 s timeout (``reader`` / ``client``) = 180 s; this limit
+# keeps a minute of margin over that (pinned by a test), so only a run that stopped calling AutoCount ages past
+# it; and a live run that did would stop at its conditional snapshot store, unwritten (see above). Was the whole
+# busy window (600 s) before.
+DEAD_CLAIM_SECONDS = 240
+
+
+def never_applied_clause() -> Any:
+    """SQL: the operation never wrote (BL-SS-368 / SS-WRITE-STUCK-FREE): a snapshot-gated row operation with
+    no snapshot, no step (``[]`` = a run that failed before its first step) and no write action under it."""
+    # correlated on the document too, so Postgres walks ``ix_ac_write_action_busy`` (tenant, company, doc_key)
+    # instead of every action of the tenant (no index on operation_id). Sound: before its snapshot a row op has
+    # sent nothing at all, so an action under it on ANOTHER document cannot exist either.
+    no_action = ~exists().where(
+        AcWriteAction.tenant_id == AcWriteOperation.tenant_id,
+        AcWriteAction.company_id == AcWriteOperation.company_id,
+        AcWriteAction.doc_key == AcWriteOperation.doc_key,
+        AcWriteAction.operation_id == AcWriteOperation.id,
+    )
+    return and_(
+        AcWriteOperation.op.in_(SNAPSHOT_GATED_OPS),
+        AcWriteOperation.snapshot_json.is_(None),
+        or_(AcWriteOperation.steps_json.is_(None), cast(AcWriteOperation.steps_json, String) == "[]"),
+        no_action,
+    )
+
+
+def dead_never_applied_clause(now: datetime) -> Any:
+    """SQL: a never-applied operation that holds nothing any more: parked ``pending_verification`` (a dead run
+    the busy window flipped, or a run that failed before its snapshot), or ``in_progress`` and not moved for
+    ``DEAD_CLAIM_SECONDS``."""
+    dead_before = now - timedelta(seconds=DEAD_CLAIM_SECONDS)
+    return and_(never_applied_clause(), or_(
+        AcWriteOperation.status == OUTCOME_PENDING,
+        and_(AcWriteOperation.status == OUTCOME_IN_PROGRESS, AcWriteOperation.updated_at < dead_before),
+    ))
 
 
 class WriteActionRepository:
@@ -410,6 +461,7 @@ class OperationRepository:
                 AcWriteOperation.doc_key == doc_key,
                 AcWriteOperation.status == "pending_verification",
                 AcWriteOperation.updated_at >= since,
+                ~never_applied_clause(),  # SS-WRITE-STUCK-FREE: a parked op that never wrote holds nothing
             )
             .first()
             is not None
@@ -428,6 +480,9 @@ class OperationRepository:
             AcWriteOperation.doc_key == doc_key,
             AcWriteOperation.status == "in_progress",
             AcWriteOperation.updated_at >= since,
+            # strict on purpose (SS-WRITE-STUCK-FREE review): a dead never-applied run stops holding the document
+            # only once it is SETTLED (its live run, if any, then stops at ``store_snapshot``), never by being
+            # skipped here; callers settle first (``operations.settle_never_applied_ops``)
         )
         if exclude_id is not None:
             query = query.filter(AcWriteOperation.id != exclude_id)
@@ -447,6 +502,7 @@ class OperationRepository:
             AcWriteOperation.doc_key == doc_key,
             AcWriteOperation.status.in_((OUTCOME_PENDING, "needs_attention")),
             AcWriteOperation.op.in_(("link_row", "relink_row", "link_batch", "split_link", "link_doc_batch")),
+            ~never_applied_clause(),  # SS-WRITE-STUCK-FREE: a link that never wrote covers no row
         )
         if dtl_key is not None:  # a document batch (plan 69) covers several rows: its snapshot says which
             query = query.filter(or_(AcWriteOperation.dtl_key == dtl_key, AcWriteOperation.op == "link_doc_batch"))
@@ -454,19 +510,77 @@ class OperationRepository:
             query = query.filter(AcWriteOperation.id != exclude_id)
         return query.all()
 
-    def link_results_on_doc(
-        self, tenant_id: str, company_id: str, doc_key: int, ops: "tuple[str, ...]" = ("link_batch", "link_doc_batch"),
-    ) -> List[AcWriteOperation]:
-        """Plan 69: the link operations of ``ops`` on one PO that linked something (``done`` / ``needs_attention``):
-        their stored answers say which PO row each new linked row came from."""
-        return self.db.query(AcWriteOperation).filter(
-            AcWriteOperation.tenant_id == tenant_id,
-            AcWriteOperation.company_id == company_id,
-            AcWriteOperation.doc_type == "PO",
-            AcWriteOperation.doc_key == doc_key,
-            AcWriteOperation.status.in_(("done", "needs_attention")),
-            AcWriteOperation.op.in_(ops),
-        ).all()
+    def settle_dead_never_applied(
+        self, now: datetime, error_code: str, result: dict, *, tenant_id: Optional[str] = None,
+        company_id: Optional[str] = None, doc_type: Optional[str] = None, doc_key: Optional[int] = None,
+        operation_id: Optional[str] = None,
+    ) -> List[str]:
+        """SS-WRITE-STUCK-FREE, the ONE dead-run rule of every claim path and the beat sweep: every operation in
+        scope matching ``dead_never_applied_clause`` -> ``recovered`` / ``error_code`` (``result`` stored), its
+        lock and its row freed. No scope = every tenant (the system sweep, like ``sweep_stale_in_progress``).
+        Conditional (the clause is re-checked by the UPDATE), so a run that stored its snapshot meanwhile is never
+        settled. Returns the ids settled; the caller commits."""
+        if operation_id is None and tenant_id is None and any(
+                v is not None for v in (company_id, doc_type, doc_key)):
+            raise ValueError("a scoped settle needs tenant_id")  # never widen a request's scope to every tenant
+        dead = dead_never_applied_clause(now)
+        scope = [dead]
+        for column, value in ((AcWriteOperation.tenant_id, tenant_id), (AcWriteOperation.company_id, company_id),
+                              (AcWriteOperation.doc_type, doc_type), (AcWriteOperation.doc_key, doc_key),
+                              (AcWriteOperation.id, operation_id)):
+            if value is not None:
+                scope.append(column == value)
+        ids = [rid for (rid,) in self.db.query(AcWriteOperation.id).filter(*scope).all()]
+        settled: List[str] = []
+        for start in range(0, len(ids), 500):
+            chunk = ids[start:start + 500]
+            hit = (
+                self.db.query(AcWriteOperation)
+                .filter(AcWriteOperation.id.in_(chunk), dead_never_applied_clause(now))
+                .update({"status": OUTCOME_RECOVERED, "error_code": error_code, "result_json": result},
+                        synchronize_session=False)
+            )
+            if hit:
+                settled.extend(chunk if hit == len(chunk) else [
+                    rid for (rid,) in self.db.query(AcWriteOperation.id).filter(
+                        AcWriteOperation.id.in_(chunk), AcWriteOperation.status == OUTCOME_RECOVERED,
+                        AcWriteOperation.error_code == error_code)])
+        return settled
+
+    def is_never_applied(self, row: AcWriteOperation) -> bool:
+        """``never_applied_clause`` for one row (the busy answer's retry hint)."""
+        return self.db.query(AcWriteOperation.id).filter(
+            AcWriteOperation.tenant_id == row.tenant_id, AcWriteOperation.id == row.id,
+            never_applied_clause()).first() is not None
+
+    def settled_not_applied(self, tenant_id: str, operation_id: str) -> bool:
+        """The operation was settled ``recovered`` / ``OPERATION_NOT_APPLIED`` (by the dead-run rule) meanwhile."""
+        return self.db.query(AcWriteOperation.id).filter(
+            AcWriteOperation.tenant_id == tenant_id, AcWriteOperation.id == operation_id,
+            AcWriteOperation.status == OUTCOME_RECOVERED,
+            AcWriteOperation.error_code == "OPERATION_NOT_APPLIED").first() is not None
+
+    def link_ties_on_doc(
+        self, tenant_id: str, company_id: str, doc_key: int, ops: "tuple[str, ...]",
+    ) -> "List[tuple[str, Optional[int], Any, Any]]":
+        """SS-WRITE-STUCK-FREE: the link operations' results without the payloads: ``(op, dtl_key, batch, detail)``
+        of each link operation of ``ops`` on one PO that linked something. Only the stored answer's ``batch`` and
+        ``detail`` parts are read, never the stored PO document or the snapshot (a PO with many past links read
+        every one of them in full, per link line)."""
+        return [
+            (op, dtl, batch, detail)
+            for op, dtl, batch, detail in self.db.query(
+                AcWriteOperation.op, AcWriteOperation.dtl_key,
+                AcWriteOperation.result_json["batch"], AcWriteOperation.result_json["detail"],
+            ).filter(
+                AcWriteOperation.tenant_id == tenant_id,
+                AcWriteOperation.company_id == company_id,
+                AcWriteOperation.doc_type == "PO",
+                AcWriteOperation.doc_key == doc_key,
+                AcWriteOperation.status.in_(("done", "needs_attention")),
+                AcWriteOperation.op.in_(ops),
+            )
+        ]
 
     def claim(self, tenant_id: str, company_id: str, operation_id: str, from_statuses: "tuple[str, ...]") -> bool:
         """Conditional update to ``in_progress``: True only for the one caller whose
