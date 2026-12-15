@@ -19,12 +19,10 @@ Fake vendor only; no AutoCount book is touched.
 from __future__ import annotations
 
 import logging
-import re
 import time
 from datetime import datetime, timedelta, timezone
 
 import pytest
-from sqlalchemy import event
 
 from app.models import DEFAULT_TENANT_ID
 from modules.autocount.models import AcWriteAction, AcWriteOperation

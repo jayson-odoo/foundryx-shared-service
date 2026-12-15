@@ -1511,8 +1511,8 @@ class _BatchRun:
                                 self._link("SO2", 0, 1), self._link("SO2", 1, 1)], "b03", "batch of 5")
 
     def b04(self, case: CaseResult) -> None:
-        # SS-LINK-TRUST-AC: qty 2, not B03's qty 1: the same SO line for the same qty already shows on the PO
-        # (B03) and is skipped as already linked by the AutoCount-only rule
+        # SS-LINK-TRUST-AC: qty 2, not B03's qty 1: B03 already shows these SO lines for qty 1 on the PO, and
+        # the split calls (the first two) would be refused already linked by the AutoCount-only rule
         case.expected = "three link_row calls of qty 2, each done (the last takes the rest of row D)"
         if self.po is None or "SO1" not in self.so:
             case.status, case.observed = SKIPPED, "B00 did not pass"

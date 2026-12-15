@@ -1423,7 +1423,8 @@ def standing_links(po: Optional[Doc]) -> Dict[Tuple[int, Decimal], int]:
     """SS-LINK-TRUST-AC (owner 15 Dec, "Trust"): the links AutoCount shows on a fresh PO read,
     ``{(SO row key, qty): number of PO rows whose FromSODtlKey is that SO row with that Qty}``.
 
-    The ONE "already linked" rule of every PO link op (one-row batch, document batch, split link):
+    The ONE "already linked" rule of the PO link ops that judged it (one-row batch, document batch, split
+    link; a whole-row ``link_row`` never did: its resend finds its row gone, delete + add):
     a link line asking for (SO row, qty) is already made when this count is above zero, whoever made
     it (SS or a person in AutoCount). Each skipped line uses up one row. No past SS operation result
     is read, so the cost follows the PO's rows, never its history."""

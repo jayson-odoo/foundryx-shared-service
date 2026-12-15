@@ -39,13 +39,49 @@ person in AutoCount) does not matter. No past operation result is read.
 
 ## Edge cases
 
-- A run that died before writing (no snapshot) frees the PO through #428's dead-claim / beat path
-  (`_Abandoned`, `never_applied_clause`); no change to the write path, snapshot-less rows only.
+- Partial resend (review finding): re-sending ONLY the not-sent line of two identical lines (same SO row, same
+  qty, different PO rows) finds the first one standing and skips it. Crew ruling s1 (option a). Callers re-send
+  the whole request (the CRM fallback does); documented in `documentation/engineering/autocount-write-back.md`.
+- A whole-row `link_row` never used the ties rule and keeps its own guard: its resend finds its row gone.
+- AutoCount rounding a Qty to fewer places than asked would not match (same as the old rule).
+
+## Dead run frees the PO (goal 2, confirmed, not shortened)
+
+- A run that failed before its snapshot is parked `pending_verification` with no snapshot / step / action
+  (`repository.py` `never_applied_clause`) and is freed at once; a silent `in_progress` one after
+  `DEAD_CLAIM_SECONDS` = 240 s (`repository.py:46`), the longest silent stretch of a live run (one AutoCount
+  call: 90 s gate + 90 s timeout) plus a minute.
+- Every new press settles dead rows on its PO before it claims (`operations.py:561`, also `:542`, `:597`), and the
+  beat sweep does it system-wide (`app/workflow_engine/worker.py:822`). Only snapshot-less rows are touched, and a
+  late live run stops at its conditional snapshot store, so there is no double write.
+- Not shortened: below 240 s a slow but live run would be settled and re-run by the CRM fallback for nothing.
+  This lane also removes the history read from the pre-snapshot phase, so that phase is shorter now.
 - Over-link guard (`_line_skip`, SO outstanding qty) is unchanged and still runs for every line not skipped.
 
-## Coverage (every op kind using ties)
+## Coverage (every op kind that used ties)
 
-- [x] `link_batch` `_batch_locked` (operations.py) - shared `_standing_links`
-- [x] `link_doc_batch` `_doc_batch_locked` resend skip (operations.py) - shared `_standing_links`
-- [x] `split_link` `_split_link` pre-check (operations.py) - shared `_standing_links`
-- [x] `link_ties_on_doc` removed from the link path (repository.py)
+- [x] `link_batch` `_batch_locked`: `operations.py:1957-1961` -> `payloads.standing_links` / `take_standing_link`
+- [x] `link_doc_batch` `_doc_batch_locked` resend skip: `operations.py:2534`, `:2549-2552` -> same function
+- [x] `split_link` `_split_link`: `operations.py:2834-2836` sets `refuse_standing_link`; judged in
+      `service.py:767-770` (`_build`) on the link's own fresh PO read -> same function, no extra GET
+- [x] removed: `OperationRepository.link_ties_on_doc` (repository.py), `_ss_ties` / `_tie_stands` /
+      `_doc_links_on_po` / `_ties_memo` (operations.py)
+- [x] the shared rule: `payloads.py:1422` `standing_links`, `payloads.py:1442` `take_standing_link`
+- [-] `link_row` whole row: never used ties; unchanged (its resend finds its row gone)
+
+## Proof
+
+- Red-first: `tests/test_autocount_link_trust_ac.py`, 9 of 12 red on main 718bcadd.
+- Kill tests (each mutation turns tests red): never already linked (8 red), no use-up (2), qty ignored (2),
+  split not wired (2).
+- 300-row PO with 100 past link ops (each 300 lines), one `link_doc_batch` of 3 lines, in-sandbox fake vendor:
+
+  | | main 718bcadd | this branch |
+  |---|---|---|
+  | time (untraced) | 272 ms | 195 ms |
+  | time (tracemalloc on) | 1.41-1.50 s | 1.11-1.14 s |
+  | memory peak | 15.9 MB | 6.1 MB |
+  | past-results reads | 1 (grows with history) | 0 |
+
+- db3 (test AutoCount): runner suites `batch` and `bulk` (B04 / B06 / B11 / F02 updated to quantities no earlier
+  case linked) via crew; never live AutoCount.
