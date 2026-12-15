@@ -605,6 +605,9 @@ def test_s11_split_no_so_date_sends_none_expects_none_and_is_done(h, nd):
 
 
 def test_s11_split_whole_row_no_so_date_is_done(h, nd):
+    # SS-LINK-TRUST-AC: the World's hand-made link (p_linked: so_a, qty 4) would make this same link "already
+    # linked"; move it to the other SO line so this test keeps proving the no-SO-date split
+    next(r for r in h.vendor.rows("PO", 7001) if r["DtlKey"] == nd.p_linked)["FromSODtlKey"] = nd.so_b
     res = split(h, nd, key="s11-all", qty=4)
     assert (res.outcome, res.error_code) == ("done", None), (res.outcome, res.error_code, res.message)
     assert all(_no_date(d) for d in _sent_dates(h)), _sent_dates(h)

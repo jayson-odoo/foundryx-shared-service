@@ -313,11 +313,17 @@ def verify_relocate(
 
 
 
+ALREADY_LINKED_MESSAGE = "This sales order line is already linked to this purchase order line for this quantity."
+
+
 class WriteBackService(WriteFrame):
     #: True when the caller (an operation) already holds the SO row lock for this link
     so_lock_held: bool = False
     # plan 70: set by the operation that already checked ``location`` against the Location master (split_link)
     location_checked: bool = False
+    # SS-LINK-TRUST-AC: set by the split_link operation: a PO row AutoCount already shows linked to this SO line
+    # for this qty refuses ``ROW_ALREADY_LINKED`` (judged on the link's own fresh PO read, no extra GET)
+    refuse_standing_link: bool = False
     _lock_stack: ExitStack = ExitStack()
 
     # ── public flows ─────────────────────────────────────────────────────────
@@ -758,6 +764,10 @@ class WriteBackService(WriteFrame):
             if plan.action == ACTION_UNLINK:
                 return payloads.build_unlink_row(doc, plan.dtl_key, spo_ref=spo_ref)
             assert so_doc is not None and plan.so_dtl_key is not None and plan.qty is not None
+            if self.refuse_standing_link and payloads.take_standing_link(
+                    payloads.standing_links(doc), plan.so_dtl_key, plan.qty):
+                # SS-LINK-TRUST-AC: AutoCount already shows a PO row linked to this SO line for this qty
+                raise WriteRefusal("ROW_ALREADY_LINKED", ALREADY_LINKED_MESSAGE)
             linked = self._so_linked_qty(company, doc, plan.so_dtl_key)
             so_row = next((r for r in so_doc.get("Details") or [] if r.get("DtlKey") == plan.so_dtl_key), None)
             return payloads.build_link(

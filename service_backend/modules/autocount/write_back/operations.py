@@ -498,8 +498,6 @@ class OperationService:
         self._prefetched: Dict[Tuple[str, int], Tuple[date, Any]] = {}
         # PO-LINK-STUCK-RECONCILE-B s3/s4: the operation being reconciled timed out in AutoCount (VENDOR_TIMEOUT)
         self._timeout_origin = False
-        # SS-WRITE-STUCK-FREE: ``_ss_ties``' stored link answers, read once per run (cleared by ``_guarded``)
-        self._ties_memo: Dict[Tuple[Any, ...], List[Any]] = {}
 
     # ── public ───────────────────────────────────────────────────────────────
 
@@ -717,7 +715,6 @@ class OperationService:
             return self._finish(row, restore or PENDING, INTERNAL_ERROR)
         finally:
             self._prefetched = {}  # an unused side read never outlives its run
-            self._ties_memo = {}
             self.db.rollback()
 
     @staticmethod
@@ -1957,10 +1954,11 @@ class OperationService:
         applied: List[Dict[str, Any]] = []
         skipped: List[Dict[str, Any]] = []
         running = Decimal(0)
+        standing = payloads.standing_links(doc)  # SS-LINK-TRUST-AC: what AutoCount shows, never SS's history
         for link in links:
             code = link["skip"] or (
-                "ROW_ALREADY_LINKED" if self._tie_stands(company, spec.doc_key, doc, spec.dtl_key, link["so_dtl_key"],
-                                                         link["qty"]) else None
+                "ROW_ALREADY_LINKED" if payloads.take_standing_link(standing, link["so_dtl_key"], link["qty"])
+                else None
             ) or self._line_skip(company, doc, old, link, sources, free, running)
             if code:
                 skipped.append({"soDocKey": link["so_doc_key"], "soDtlKey": link["so_dtl_key"], "code": code})
@@ -2533,7 +2531,7 @@ class OperationService:
         sources: Dict[int, Doc] = {}
         claimed: Dict[int, Decimal] = {}  # SO row -> qty earlier lines of THIS batch take (not in AutoCount yet)
         planned: List[Tuple[Doc, List[Doc]]] = []
-        repeats = self._doc_links_on_po(company, spec.doc_key, doc)
+        standing = payloads.standing_links(doc)  # SS-LINK-TRUST-AC: what AutoCount shows, never SS's history
         for po_dtl, row_links in by_row.items():
             self._check_deadline()  # the guard reads (SO docs, receipts) are bounded like the writes
             try:  # owner rule: a row that cannot be linked skips its own lines, never the batch
@@ -2548,11 +2546,10 @@ class OperationService:
             applied: List[Doc] = []
             for link in row_links:
                 self._check_deadline()
-                repeat = (po_dtl, link["so_dtl_key"])
-                code = link["skip"] or ("ALREADY_LINKED" if repeats.get(repeat) else None) or self._line_skip(
+                code = link["skip"] or (  # one standing PO row answers for one asked line only
+                    "ALREADY_LINKED" if payloads.take_standing_link(standing, link["so_dtl_key"], link["qty"])
+                    else None) or self._line_skip(
                     company, doc, old, link, sources, free, running, claimed.get(link["so_dtl_key"], Decimal(0)))
-                if code == "ALREADY_LINKED":
-                    repeats[repeat] -= 1  # one PO row on the SO row answers for one repeated line only
                 if code:
                     answers[link["index"]] = self._doc_line(link, "skipped", code)
                     continue
@@ -2661,60 +2658,6 @@ class OperationService:
             snap, last = outcome
             landed_any = True
         return self._doc_stop(row, company, snap, results, DONE, None, last)
-
-    def _doc_links_on_po(self, company: AcCompany, doc_key: int, doc: Doc) -> Dict[Tuple[int, int], int]:
-        """Plan 69 (security review): ``{(origin PO row, SO row): count}`` of links an earlier batch operation of
-        SS made on this PO whose new row still stands, linked to that SO row. A line asking for that same pair
-        again is the resend of a line that already landed (a caller re-sending the whole list after a partial
-        result): it is skipped ``ALREADY_LINKED``, never linked twice. Links nobody made through SS, or
-        another PO row's links to the same SO row, never count."""
-        found: Dict[Tuple[int, int], int] = {}
-        for origin, so_row, _row in self._ss_ties(company, doc_key, doc, ("link_batch", "link_doc_batch")):
-            found[(origin, so_row)] = found.get((origin, so_row), 0) + 1
-        return found
-
-    def _ss_ties(self, company: AcCompany, doc_key: int, doc: Optional[Doc],
-                 ops: Tuple[str, ...] = ("link_batch", "link_doc_batch", SPLIT_LINK)) -> List[Tuple[int, int, Doc]]:
-        """``[(origin PO row, SO row, the tied row as it stands)]``: the links an earlier SS link operation of
-        ``ops`` made on this PO whose new row still stands on ``doc``, linked to that SO row (plan 69's history
-        rule, shared by PO-LINK-STUCK-RECONCILE-B s2). Links nobody made through SS never count. ``doc`` None =
-        every link SS made, standing or not (the no-read pre-check)."""
-        standing = {int(r.get("DtlKey") or 0): r for r in (doc or {}).get("Details") or [] if isinstance(r, dict)}
-        out: List[Tuple[int, int, Doc]] = []
-        # SS-WRITE-STUCK-FREE: only the stored answers' batch / detail parts (never the stored PO document or the
-        # snapshot), read once per run and document (the batch loop asks once per link line); the PO is held
-        # (per-PO lock + the one-in-progress row) for the whole run, so no other link lands on it meanwhile
-        memo_key = (company.id, doc_key, tuple(ops))
-        ties = self._ties_memo.get(memo_key)
-        if ties is None:
-            ties = self.ops.link_ties_on_doc(company.tenant_id, company.id, doc_key, tuple(ops))
-            self._ties_memo[memo_key] = ties
-        for op_name, op_dtl_key, batch, detail in ties:
-            made: List[Tuple[int, int, int]] = []
-            if isinstance(batch, dict):
-                for line in batch.get("lines") or []:  # a document batch: each line names its origin row
-                    if isinstance(line, dict) and line.get("result") == "linked":
-                        made.append((int(line.get("poDtlKey") or 0), int(line.get("soDtlKey") or 0),
-                                     int(line.get("newPoDtlKey") or 0)))
-                for link in batch.get("links") or []:  # a one-row batch: the origin is the operation's row
-                    if isinstance(link, dict):
-                        made.append((int(op_dtl_key or 0), int(link.get("soDtlKey") or 0),
-                                     int(link.get("poDtlKey") or 0)))
-            if op_name == SPLIT_LINK and isinstance(detail, dict):  # a split: the origin is the operation's row
-                made.append((int(op_dtl_key or 0), _link_of("PO", detail), int(detail.get("DtlKey") or 0)))
-            for origin, so_row, new_key in made:
-                now = standing.get(new_key) if doc is not None else {"Qty": None}
-                if so_row and now is not None and (doc is None or _link_of("PO", now) == so_row):
-                    out.append((origin, so_row, now))
-        return out
-
-    def _tie_stands(self, company: AcCompany, doc_key: int, doc: Doc, origin: int, so_dtl_key: int,
-                    qty: Decimal) -> bool:
-        """PO-LINK-STUCK-RECONCILE-B s2: SS already tied ``qty`` of PO row ``origin`` to SO row ``so_dtl_key`` and
-        that tied row still stands: the same link again is a Change whose unlink did not free it (or a resend),
-        never a second split (``ROW_ALREADY_LINKED``)."""
-        return any(o == origin and s == so_dtl_key and _dec(now.get("Qty")) == qty
-                   for o, s, now in self._ss_ties(company, doc_key, doc))
 
     @staticmethod
     def _doc_new_row(old: Doc, link: Doc) -> Doc:
@@ -2888,13 +2831,9 @@ class OperationService:
         found, missing = self.prims.find_date(company, "PO", spec.doc_key, _as_date(spec.doc_date))
         if found is None and missing == frame.DOC_KIND_MISMATCH or found is None and missing:
             raise _Done(REFUSED, missing)
-        so_dtl = int(spec.target_dtl_key or 0)
-        if any(o == spec.dtl_key and so == so_dtl for o, so, _r in self._ss_ties(company, spec.doc_key, None)):
-            # s2: SS tied this PO row to this SO line before: one read decides whether that tie still stands
-            _d, doc = self._read(company, "PO", spec.doc_key, found)
-            if self._tie_stands(company, spec.doc_key, doc, spec.dtl_key, so_dtl, qty):
-                raise _Done(REFUSED, "ROW_ALREADY_LINKED", "This sales order line is already linked to this "
-                                                           "purchase order line for this quantity.")
+        # SS-LINK-TRUST-AC: "already linked" is judged on the link's own fresh PO read (``refuse_standing_link``:
+        # a PO row linked to this SO line for this qty, whoever made it), never on SS's past results; no extra GET
+        legacy.refuse_standing_link = True
         # the over-link guard of other callers counts this link while its outcome is unknown (pending_link_qty);
         # its write action carries the operation from its first commit (``OWNED_ACTIONS``: none = never sent)
         self._store_snapshot(row, {"mode": "split", "links": [{"soDtlKey": spec.target_dtl_key, "qty": str(qty)}],

@@ -22,7 +22,7 @@ from sqlalchemy import event
 from app.main import app  # noqa: F401
 from app.models import DEFAULT_TENANT_ID
 from modules.autocount.models import AcWriteOperation
-from modules.autocount.write_back import operations as ops_mod
+from modules.autocount.write_back import operations as ops_mod, payloads
 from modules.autocount.write_back.repository import OperationRepository
 from tests.test_autocount_write_back_link_batch import Rig, puts
 from tests.test_autocount_write_stuck_free import KEY_ID
@@ -59,8 +59,7 @@ def _no_history(monkeypatch):
     """The link path must never read past link operation results (the history read)."""
     def boom(*_a, **_kw):
         raise AssertionError("the link path read past link operation results")
-    if hasattr(OperationRepository, "link_ties_on_doc"):
-        monkeypatch.setattr(OperationRepository, "link_ties_on_doc", boom)
+    monkeypatch.setattr(OperationRepository, "link_ties_on_doc", boom, raising=False)
 
 
 # ============================== 1. a link made by hand in AutoCount counts ==========================
@@ -156,15 +155,18 @@ def test_a_link_removed_in_autocount_no_longer_counts(h, rig):
 def test_the_history_reader_is_gone_from_the_link_path():
     assert not hasattr(OperationRepository, "link_ties_on_doc")
     assert not hasattr(ops_mod.OperationService, "_ss_ties")
-    assert hasattr(ops_mod.OperationService, "_standing_links")
+    assert not hasattr(ops_mod.OperationService, "_tie_stands")
+    assert not hasattr(ops_mod.OperationService, "_doc_links_on_po")
 
 
 def test_standing_links_counts_rows_by_so_row_and_qty():
     doc = {"Details": [{"DtlKey": 1, "FromSODtlKey": 9, "Qty": 2.0}, {"DtlKey": 2, "FromSODtlKey": 9, "Qty": 2},
                        {"DtlKey": 3, "FromSODtlKey": 9, "Qty": 3}, {"DtlKey": 4, "FromSODtlKey": 0, "Qty": 2},
                        {"DtlKey": 5, "Qty": 2}, "junk"]}
-    got = ops_mod.OperationService._standing_links(doc)
+    got = payloads.standing_links(doc)
     assert got == {(9, Decimal(2)): 2, (9, Decimal(3)): 1}
+    assert payloads.take_standing_link(got, 9, 2) and payloads.take_standing_link(got, 9, "2.0")
+    assert not payloads.take_standing_link(got, 9, 2) and not payloads.take_standing_link(got, 8, 3)
 
 
 # ============================== 7. cost no longer grows with PO history ============================

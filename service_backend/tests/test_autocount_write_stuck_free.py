@@ -12,7 +12,7 @@ One rule, in the shared repository, for every claim path:
   (240 s), is dead: settled ``recovered`` / ``OPERATION_NOT_APPLIED`` (the claim path, and the beat sweep);
 - ``row_needs_attention`` and the busy checks ignore never-applied rows;
 - busy answers (``OPERATION_IN_PROGRESS`` / ``DOC_BUSY``) carry ``retryAfterSeconds``;
-- ``_ss_ties`` reads only the batch / detail parts of past results, once per batch.
+- the link path reads no past link results at all (SS-LINK-TRUST-AC replaced ``_ss_ties``).
 Fake vendor only; no AutoCount book is touched.
 """
 
@@ -278,65 +278,9 @@ def test_primitive_replay_in_progress_carries_retry_after(h, w):
     assert 1 <= answer["retryAfterSeconds"] <= 30
 
 
-# ---- 5. _ss_ties stays light ---------------------------------------------------------------------------------------
-
-def _seed_done_batches(h, w, n, doc_bytes):
-    big = {"DocKey": 7001, "DocNo": "PO-7001", "Details": [{"DtlKey": i, "Description": "x" * 200}
-                                                          for i in range(doc_bytes // 200)]}
-    for i in range(n):
-        _op_row(h, op="link_batch", status="done", doc_key=7001, dtl_key=w.p_free, snapshot={"mode": "batch",
-                "row": big}, result={"outcome": "done", "document": big,
-                                     "batch": {"links": [{"soDtlKey": w.so_a, "poDtlKey": 900000 + i}]}})
-
-
-def _capture(h):
-    statements = []
-
-    def before(conn, cursor, statement, params, context, executemany):
-        statements.append(statement)
-
-    engine = h.db.get_bind()
-    event.listen(engine, "before_cursor_execute", before)
-    return statements, lambda: event.remove(engine, "before_cursor_execute", before)
-
-
-def test_ss_ties_never_loads_stored_documents(h, w):
-    _seed_done_batches(h, w, 40, 50_000)
-    svc = h.ops()
-    po = h.vendor.find("PO", 7001)
-    statements, stop = _capture(h)
-    try:
-        started = time.perf_counter()
-        ties = svc._ss_ties(h.company, 7001, None)
-        took = time.perf_counter() - started
-    finally:
-        stop()
-    assert len(ties) == 40
-    op_reads = [s for s in statements if "ac_write_operation" in s]
-    assert len(op_reads) == 1
-    selected = op_reads[0].split("FROM")[0]
-    assert "snapshot_json" not in selected
-    # only parts of the stored answer (a JSON extract), never the whole column with its stored PO document
-    assert "result_json" not in re.sub(r"JSON_EXTRACT\([^,]*result_json|result_json\s*->", "", selected)
-    print(f"_ss_ties over 40 done batches with ~50 KB documents: {took * 1000:.1f} ms")
-    assert svc._ss_ties(h.company, 7001, po) == []  # none of the seeded new rows stands on the PO
-
-
-def test_link_batch_reads_the_ss_ties_once(h, w, monkeypatch):
-    from modules.autocount.write_back.repository import OperationRepository
-
-    calls = []
-    real = OperationRepository.link_ties_on_doc
-
-    def counted(self, *a, **kw):
-        calls.append(1)
-        return real(self, *a, **kw)
-
-    monkeypatch.setattr(OperationRepository, "link_ties_on_doc", counted)
-    res = h.run("link_batch", dict(doc_key=7001, dtl_key=w.p_free, links=[
-        dict(so_doc_key=7002, so_dtl_key=w.so_a, qty=1), dict(so_doc_key=7002, so_dtl_key=w.so_b, qty=1)]))
-    assert res.outcome in ("done", "refused")
-    assert len(calls) <= 1
+# ---- 5. the link path reads no past link results (SS-LINK-TRUST-AC) ------------------------------------------------
+# ``_ss_ties`` / ``link_ties_on_doc`` are gone: "already linked" reads the fresh PO only
+# (tests/test_autocount_link_trust_ac.py holds the 300-row PO + 100 past ops case).
 
 
 # ---- the rule's op list cannot drift --------------------------------------------------------------------------------
