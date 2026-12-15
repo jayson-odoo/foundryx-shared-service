@@ -19,6 +19,7 @@ Fake vendor only; no AutoCount book is touched.
 from __future__ import annotations
 
 import logging
+import re
 import time
 from datetime import datetime, timedelta, timezone
 
@@ -159,7 +160,7 @@ def test_beat_sweep_settles_never_applied_ops_only_and_is_idempotent(h, w, caplo
     h.db.add(AcWriteAction(tenant_id=DEFAULT_TENANT_ID, company_id=h.company.id, action="edit_doc",
                            doc_type="PO", doc_key=7106, outcome="pending_verification", operation_id=acted.id))
     h.db.commit()
-    with caplog.at_level(logging.INFO, logger="modules.autocount.write_back.operations"):
+    with caplog.at_level(logging.INFO, logger="foundryx.autocount"):
         assert settle_never_applied_ops(h.db) == 3
     assert any("settled 3" in r.getMessage() for r in caplog.records)
     for row in (dead, parked, parked_err):
@@ -312,8 +313,10 @@ def test_ss_ties_never_loads_stored_documents(h, w):
     assert len(ties) == 40
     op_reads = [s for s in statements if "ac_write_operation" in s]
     assert len(op_reads) == 1
-    assert "snapshot_json" not in op_reads[0]
-    assert "result_json," not in op_reads[0] and not op_reads[0].rstrip().endswith("result_json")
+    selected = op_reads[0].split("FROM")[0]
+    assert "snapshot_json" not in selected
+    # only parts of the stored answer (a JSON extract), never the whole column with its stored PO document
+    assert "result_json" not in re.sub(r"JSON_EXTRACT\([^,]*result_json|result_json\s*->", "", selected)
     print(f"_ss_ties over 40 done batches with ~50 KB documents: {took * 1000:.1f} ms")
     assert svc._ss_ties(h.company, 7001, po) == []  # none of the seeded new rows stands on the PO
 
@@ -322,13 +325,13 @@ def test_link_batch_reads_the_ss_ties_once(h, w, monkeypatch):
     from modules.autocount.write_back.repository import OperationRepository
 
     calls = []
-    real = OperationRepository.link_results_on_doc
+    real = OperationRepository.link_ties_on_doc
 
     def counted(self, *a, **kw):
         calls.append(1)
         return real(self, *a, **kw)
 
-    monkeypatch.setattr(OperationRepository, "link_results_on_doc", counted)
+    monkeypatch.setattr(OperationRepository, "link_ties_on_doc", counted)
     res = h.run("link_batch", dict(doc_key=7001, dtl_key=w.p_free, links=[
         dict(so_doc_key=7002, so_dtl_key=w.so_a, qty=1), dict(so_doc_key=7002, so_dtl_key=w.so_b, qty=1)]))
     assert res.outcome in ("done", "refused")

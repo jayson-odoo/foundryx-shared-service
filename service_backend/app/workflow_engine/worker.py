@@ -182,6 +182,11 @@ celery_app.conf.beat_schedule = {
     # SAME `autocount_doc_feed_run` job Run now/Run sweep now use. Same 60s
     # tick as the ETL sweep above; does no extraction itself.
     "autocount-doc-feed-sweep": {"task": "autocount.doc_feed_sweep", "schedule": 60.0},
+    # AutoCount write operations (lane SS-WRITE-STUCK-FREE, incident INC-LINK-SLOW-1215) - settles every
+    # never-applied row operation a dead run left (in_progress past 120 s, or parked pending_verification with no
+    # snapshot) as recovered / OPERATION_NOT_APPLIED, so it never holds a PO or a PO row. Idempotent; the claim
+    # path applies the same rule on the next press, this tick frees rows nobody presses again.
+    "autocount-settle-never-applied": {"task": "autocount.settle_never_applied", "schedule": 60.0},
     # Deferred actions (sprint-4/23, T5, AC-DLA-41) - commits every pending
     # row whose grace window has closed. Under eager dev (no beat process)
     # the frontend's lapse-time `GET current` performs the lazy commit
@@ -801,6 +806,24 @@ def autocount_doc_feed_sweep_task() -> dict:
         logger.exception("autocount doc-feed sweep tick failed")
         db.rollback()
         return {"fired": 0, "skipped": 0, "failed": 0}
+    finally:
+        db.close()
+
+
+@celery_app.task(name="autocount.settle_never_applied")
+def autocount_settle_never_applied_task() -> dict:
+    """SS-WRITE-STUCK-FREE: settle never-applied write operations of dead runs (every tenant). Failure-isolated
+    like every other tick on this beat; the count is logged by the sweep."""
+    from app.database import SessionLocal
+    from modules.autocount.write_back import operations
+
+    db = SessionLocal()
+    try:
+        return {"settled": operations.settle_never_applied_ops(db)}
+    except Exception:  # noqa: BLE001 - a bad tick never kills the beat loop
+        logger.exception("autocount settle-never-applied tick failed")
+        db.rollback()
+        return {"settled": 0}
     finally:
         db.close()
 
