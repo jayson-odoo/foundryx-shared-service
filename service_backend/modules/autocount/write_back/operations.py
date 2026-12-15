@@ -1100,6 +1100,11 @@ class OperationService:
         if not defn.target or key is None:
             yield
             return
+        if self._base_url == simulate.SIM_BASE_URL:
+            # SS-FLAKY-AUTOCOUNT-SIM: a simulated book answers from the database (load, answer, save), so its
+            # read is not the network-only work this thread is for; the target is read in line as before.
+            yield
+            return
         found, _code = self.prims.find_date(company, defn.target, key, _as_date(spec.target_doc_date))
         if found is None:
             yield

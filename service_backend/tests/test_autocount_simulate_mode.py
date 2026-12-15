@@ -381,6 +381,35 @@ def test_unavailable_book_is_a_transport_error_not_a_500(db, h, monkeypatch):
         book.handle(httpx.Request("GET", simulate.SIM_BASE_URL + "/location"))
 
 
+def test_a_simulated_link_never_touches_the_database_off_the_request_thread(client, gw, db, no_autocount):
+    """SS-FLAKY-AUTOCOUNT-SIM red-first: the link's target read may run on a side thread (SS-AUTOCOUNT-SPEEDUP),
+    which is only safe while that read does no database work. A simulated book IS database work (load, answer,
+    save), so a simulated link must keep every statement on the request's own thread. Broken, the two threads
+    shared one connection: the IndexError / 202 pending_verification of CI run 49535358502."""
+    import threading
+
+    from sqlalchemy import event
+
+    so = client.post(f"{PREFIX}/documents/sales-orders", json=create_body("SO"), headers=gw.hdr("t-so")).json()
+    po = client.post(f"{PREFIX}/documents/purchase-orders", json=create_body("PO"), headers=gw.hdr("t-po")).json()
+    threads: list = []
+
+    def seen(*_a, **_kw):
+        threads.append(threading.current_thread().name)
+
+    engine = db.get_bind()
+    event.listen(engine, "before_cursor_execute", seen)
+    try:
+        r = client.post(f"{PREFIX}/po-links", headers=gw.hdr("t-link"), json={
+            "companyCode": "SRT", "poDocKey": po["docKey"], "poDtlKey": po["document"]["Details"][0]["DtlKey"],
+            "soDocKey": so["docKey"], "soDtlKey": so["document"]["Details"][0]["DtlKey"], "qty": 2,
+        })
+    finally:
+        event.remove(engine, "before_cursor_execute", seen)
+    assert r.status_code == 200, r.text
+    assert threads and not [t for t in threads if t.startswith("ac-side-read")]
+
+
 def test_a_link_request_never_re_reads_the_mode(client, gw, db, no_autocount, monkeypatch):
     """No mixing inside one request: after the gateway resolved the mode, every later read of the setting
     answers REAL; the link (its split-link inner service included) must still run fully simulated."""
