@@ -872,3 +872,118 @@ def test_summary_caps_with_a_more_line():
     text = summary(rows, 12, limit=10)
     assert text.endswith('Reply "more" to see the next 2.') and "SR-10" not in text
     assert summary([], 0) == "No products to show for this customer."
+
+
+# ── the 1 s spin behind an overdue older delivery (issue 398) ──────────────
+
+def _two_pending(client, hc, crm, stub_hub):
+    """One customer, an older delivery that failed once and a newer one queued behind it."""
+    headers = _ready(client)
+    hub_id = _hub(client, headers)["hub"]["id"]
+    _add_customer(client, headers, hub_id, "C-T", "Customer T", ["WH-S"], ["BR-A"])
+    stub_hub.status = 500
+    crm.availability["SR-1001"]["locations"][1]["available_qty"] = 0
+    _sync(client, headers)
+    stub_hub.status = 200
+    crm.availability["SR-1001"]["locations"][1]["available_qty"] = 9
+    _sync(client, headers)
+    db = hc()
+    older, newer = (
+        db.query(HcDelivery).filter(HcDelivery.hub_id == hub_id, HcDelivery.full.is_(False)).order_by(HcDelivery.seq).all()
+    )
+    # The customer's first full view is not part of this scenario: only these two wait.
+    db.query(HcDelivery).filter(HcDelivery.hub_id == hub_id, HcDelivery.full.is_(True)).update({"status": DELIVERY_SUCCESS, "next_at": None})
+    db.commit()
+    return db, older.id, newer.id
+
+
+@pytest.fixture
+def requeued(monkeypatch):
+    """Run the worker task as in production (not eager) and record each self-reschedule."""
+    from app.workflow_engine import worker
+
+    calls = []
+    monkeypatch.setattr(worker.settings, "celery_task_always_eager", False)
+    monkeypatch.setattr(worker.hub_connector_deliver, "apply_async", lambda args, countdown=None, **kw: calls.append((args, countdown)))
+    return calls
+
+
+def _set_next_at(db, delivery_id, delta_seconds):
+    db.query(HcDelivery).filter(HcDelivery.id == delivery_id).update(
+        {"next_at": datetime.now(timezone.utc) + timedelta(seconds=delta_seconds)}
+    )
+    db.commit()
+
+
+def _next_at(db, delivery_id):
+    db.expire_all()
+    value = db.query(HcDelivery.next_at).filter(HcDelivery.id == delivery_id).scalar()
+    return value if value.tzinfo else value.replace(tzinfo=timezone.utc)
+
+
+def test_a_delivery_behind_an_overdue_older_one_does_not_requeue_every_second(client, hc, crm, stub_hub, requeued):
+    from app.workflow_engine.worker import hub_connector_deliver
+
+    db, older_id, newer_id = _two_pending(client, hc, crm, stub_hub)
+    try:
+        _set_next_at(db, older_id, -600)  # its scheduled retry was lost
+        _force_due(db, newer_id)
+        requeued.clear()
+        hub_connector_deliver(newer_id)
+        # No countdown-1 chain: the due tick drives the overdue older one.
+        assert [c for c in requeued if c[1] is not None and c[1] < 30] == []
+        assert requeued == []
+        # The younger one is parked past the next due tick, the older one stays first in line.
+        assert _next_at(db, newer_id) >= datetime.now(timezone.utc) + timedelta(seconds=30)
+    finally:
+        db.close()
+
+
+def test_an_overdue_older_delivery_still_gets_its_retry_and_order_is_kept(client, hc, crm, stub_hub, requeued):
+    db, older_id, newer_id = _two_pending(client, hc, crm, stub_hub)
+    try:
+        _set_next_at(db, older_id, -600)
+        _force_due(db, newer_id)
+        assert delivery_service.dispatch(db, newer_id) != "success"
+        delivery_service.run_due(db)  # the tick: the older one is the only due row
+        db.expire_all()
+        assert db.query(HcDelivery.status).filter(HcDelivery.id == older_id).scalar() == "SUCCESS"
+        _force_due(db, newer_id)
+        delivery_service.run_due(db)
+        db.expire_all()
+        assert db.query(HcDelivery.status).filter(HcDelivery.id == newer_id).scalar() == "SUCCESS"
+    finally:
+        db.close()
+    assert [d["items"][0]["stock"]["in_stock"] for d in stub_hub.by_customer("C-T")][-2:] == [False, True]
+
+
+def test_a_delivery_behind_a_live_older_retry_waits_for_its_real_backoff(client, hc, crm, stub_hub, requeued):
+    from app.workflow_engine.worker import hub_connector_deliver
+
+    db, older_id, newer_id = _two_pending(client, hc, crm, stub_hub)
+    try:
+        _set_next_at(db, older_id, 300)  # a live retry five minutes out
+        _force_due(db, newer_id)
+        requeued.clear()
+        hub_connector_deliver(newer_id)
+        assert len(requeued) == 1
+        (args, countdown) = requeued[0]
+        assert args == (newer_id,) and 300 <= countdown <= 303
+    finally:
+        db.close()
+
+
+def test_a_duplicate_task_for_a_row_that_is_not_due_ends_without_rescheduling(client, hc, crm, stub_hub, requeued):
+    from app.workflow_engine.worker import hub_connector_deliver
+
+    db, older_id, newer_id = _two_pending(client, hc, crm, stub_hub)
+    try:
+        _set_next_at(db, older_id, 300)
+        _set_next_at(db, newer_id, 301)  # already has its own scheduled copy
+        before = _next_at(db, newer_id)
+        requeued.clear()
+        assert hub_connector_deliver(newer_id) == "skip"
+        assert requeued == []
+        assert _next_at(db, newer_id) == before
+    finally:
+        db.close()

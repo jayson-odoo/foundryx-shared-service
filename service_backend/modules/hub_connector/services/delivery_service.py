@@ -66,6 +66,8 @@ MAX_ATTEMPTS = len(RETRY_LADDER) + 1
 DELIVERY_DEADLINE_SECONDS = 10
 CLAIM_MARGIN_SECONDS = 60
 DUE_RUN_BUDGET_SECONDS = 240
+# A delivery behind an overdue older one is parked this long (the due tick period).
+BLOCKED_RECHECK_SECONDS = 60
 HIDDEN_HASH = availability.view_hash(None)
 
 
@@ -355,8 +357,17 @@ def _recover_after_dead(db: Session, delivery: HcDelivery) -> Optional[str]:
     return resync_customer(db, hub, customer)
 
 
+def _aware(value: Optional[datetime]) -> Optional[datetime]:
+    if value is not None and value.tzinfo is None:
+        return value.replace(tzinfo=timezone.utc)
+    return value
+
+
 def dispatch(db: Session, delivery_id: str) -> str:
-    """Run ONE attempt. Returns 'success' | 'retry' | 'waiting' | 'dead' | 'skip'."""
+    """Run ONE attempt. Returns 'success' | 'retry' | 'waiting' | 'blocked' |
+    'dead' | 'skip'. 'waiting' = behind an older delivery with a live retry
+    (the task reschedules at its real time); 'blocked' = behind an overdue
+    older one (no reschedule: the due tick drives the older one first)."""
     delivery = db.query(HcDelivery).filter(HcDelivery.id == delivery_id).first()
     if delivery is None or delivery.status != DELIVERY_PENDING:
         return "skip"
@@ -371,12 +382,26 @@ def dispatch(db: Session, delivery_id: str) -> str:
     if delivery.event == "event.changed" and not hub.send_events:
         _fail(db, delivery, "Send events is switched off for this hub.")
         return "skip"
+    now = datetime.now(timezone.utc)
+    if _aware(delivery.next_at) is not None and _aware(delivery.next_at) > now:
+        # Not due: a duplicate or redriven task (its own scheduled copy, or the
+        # due tick, will run it). Never touch the row or build another copy.
+        return "skip"
     older = _older_pending(db, delivery)
     if older is not None:
-        # Oldest first per customer: wait just past the older one's next try.
-        delivery.next_at = max(older.next_at or datetime.now(timezone.utc), datetime.now(timezone.utc)) + timedelta(seconds=1)
+        # Oldest first per customer.
+        older_at = _aware(older.next_at)
+        if older_at is not None and older_at > now:
+            # The older one has a live retry: wait just past it (a real back-off).
+            delivery.next_at = older_at + timedelta(seconds=1)
+            db.commit()
+            return "waiting"
+        # The older one is overdue (its scheduled retry was lost): the due tick
+        # retries it. Park this one past the next tick and do NOT reschedule it,
+        # or it re-queues every second for as long as the older one is stuck.
+        delivery.next_at = now + timedelta(seconds=BLOCKED_RECHECK_SECONDS)
         db.commit()
-        return "waiting"
+        return "blocked"
     try:
         body = decrypt_secret(delivery.body_encrypted)["body"].encode("utf-8")
         secret = decrypt_secret(hub.secret_encrypted)["secret"]
