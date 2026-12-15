@@ -410,7 +410,10 @@ services:
     profiles: ["blue"]
     # SS-MEM-TRIM: 4 workers + master read 936 MB on 6 Dec; start.sh now
     # recycles each worker after ~1000 requests.
-    mem_limit: 2g
+    # SS-WRITE-STUCK-FREE: 2g -> 4g. INC-LINK-SLOW-1215: the memory cgroup
+    # killed a worker (about 600 MB each) 3 times mid link at 2g; blue and
+    # green must match (the live `docker update` is reset by the next deploy).
+    mem_limit: 4g
     environment: *backend-env
     networks:
       foundryx_ss_network:
@@ -425,7 +428,10 @@ services:
     profiles: ["green"]
     # SS-MEM-TRIM: 4 workers + master read 936 MB on 6 Dec; start.sh now
     # recycles each worker after ~1000 requests.
-    mem_limit: 2g
+    # SS-WRITE-STUCK-FREE: 2g -> 4g. INC-LINK-SLOW-1215: the memory cgroup
+    # killed a worker (about 600 MB each) 3 times mid link at 2g; blue and
+    # green must match (the live `docker update` is reset by the next deploy).
+    mem_limit: 4g
     environment: *backend-env
     networks:
       foundryx_ss_network:

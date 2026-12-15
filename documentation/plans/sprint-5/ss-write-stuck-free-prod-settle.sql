@@ -5,7 +5,7 @@
 -- own (and every new press on the PO does it for that PO). This script is only for settling the known rows
 -- by hand, or before the deploy. It is the same rule as `repository.dead_never_applied_clause`:
 --   a row operation (snapshot-gated op) with NO snapshot, NO step and NO write action under it,
---   that is parked `pending_verification`, or `in_progress` and not moved for 120 s.
+--   that is parked `pending_verification`, or `in_progress` and not moved for 240 s.
 -- Such a run provably wrote nothing to AutoCount (every row op stores its snapshot conditionally BEFORE its
 -- first write, repository.store_snapshot); settling it only frees the PO lock and the PO row.
 --
@@ -24,7 +24,7 @@ WHERE o.op IN ('link_row', 'unlink_row', 'relink_row', 'spo_link_row', 'spo_unli
                   WHERE a.tenant_id = o.tenant_id AND a.company_id = o.company_id
                     AND a.doc_key = o.doc_key AND a.operation_id = o.id)
   AND (o.status = 'pending_verification'
-       OR (o.status = 'in_progress' AND o.updated_at < now() - interval '120 seconds'))
+       OR (o.status = 'in_progress' AND o.updated_at < now() - interval '240 seconds'))
 ORDER BY o.updated_at;
 
 -- ── step 2: settle (dry run: ends in ROLLBACK) ─────────────────────────────────────────────────────────
@@ -42,7 +42,7 @@ WHERE o.op IN ('link_row', 'unlink_row', 'relink_row', 'spo_link_row', 'spo_unli
                   WHERE a.tenant_id = o.tenant_id AND a.company_id = o.company_id
                     AND a.doc_key = o.doc_key AND a.operation_id = o.id)
   AND (o.status = 'pending_verification'
-       OR (o.status = 'in_progress' AND o.updated_at < now() - interval '120 seconds'))
+       OR (o.status = 'in_progress' AND o.updated_at < now() - interval '240 seconds'))
   -- REQUIRED: pin to the full ids step 1 printed (the incident's two parked ops start d529046f / 688b3e46).
   -- Left as placeholders it matches nothing, so a careless run changes no row.
   AND o.id IN ('<id-1>', '<id-2>')

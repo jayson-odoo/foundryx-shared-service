@@ -19,7 +19,7 @@ link operation of the PO in full (stored PO document + snapshot) once per link l
   `store_snapshot` (only while still `in_progress`). Drift-tested against `operations.OPS` + composites.
 - `never_applied_clause()`: gated op, no snapshot, no step, no write action under it.
 - `dead_never_applied_clause(now)`: never-applied and parked `pending_verification`, or `in_progress` not
-  moved for `DEAD_CLAIM_SECONDS = 120`.
+  moved for `DEAD_CLAIM_SECONDS = 240` (the longest silent stretch of a live run is one call: up to 90 s for the server turn plus its 90 s timeout; the brief asked about 120 s, raised after review so a live run is never settled).
 - `settle_dead_never_applied(...)`: conditional UPDATE to `recovered` / `OPERATION_NOT_APPLIED`.
 - `has_recent_pending`, `pending_po_row_links` (so `row_needs_attention` and the pending-qty guard) exclude
   never-applied ops. `has_in_progress` stays strict: its callers settle first.
@@ -32,9 +32,9 @@ path must pass its tenant (ValueError otherwise). The API-start sweep keeps its 
 Liveness: every logged AutoCount call of an operation bumps its `updated_at` (`call_log._heartbeat`, SKIP
 LOCKED), so a slow but live run is never taken for dead; `_finish` never overwrites a row settled meanwhile.
 
-Safety: a run still alive past 120 s without any AutoCount call whose row was settled stops at its conditional snapshot store and sends
+Safety: a run still alive past 240 s without any AutoCount call whose row was settled stops at its conditional snapshot store and sends
 nothing (`test_a_run_that_lost_its_row_never_writes`). Primitives / creates / project registrations are not
-snapshot-gated, so the 120 s rule never touches them (pinned by a test).
+snapshot-gated, so the dead-run rule never touches them (pinned by a test).
 
 ## Busy answers
 
@@ -55,5 +55,5 @@ owner. After deploy the beat tick settles such rows by itself.
 
 Coverage per op kind: `ss-write-stuck-free-coverage.md`.
 
-Transition: none needed. A stuck PO row frees itself after 2 minutes instead of 10 (or never); the retry
+Transition: none needed. A stuck PO row frees itself after 4 minutes instead of 10 (or never); the retry
 hint is a new optional field. Nothing a user does changes.

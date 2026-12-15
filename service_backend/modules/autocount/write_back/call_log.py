@@ -178,6 +178,17 @@ class CallLog:
         self.context = context
 
     def started(self) -> "tuple[datetime, float]":
+        """The call's start; for an operation's call also its heartbeat (SS-WRITE-STUCK-FREE), so the wait
+        for the server turn and the call itself count from a fresh ``updated_at``. Never raises."""
+        if self.context.operation_id:
+            try:
+                session = Session(bind=self._bind)
+                try:
+                    _heartbeat(session, self.context)
+                finally:
+                    session.close()
+            except Exception as exc:  # noqa: BLE001 - the heartbeat never breaks the call
+                logger.warning("autocount operation heartbeat failed (%s)", type(exc).__name__)
         return datetime.now(timezone.utc), time.monotonic()
 
     def record(
@@ -252,7 +263,8 @@ class BufferedCallLog:
         self._held: "list[tuple[datetime, float, dict[str, Any]]]" = []
 
     def started(self) -> "tuple[datetime, float]":
-        return self._log.started()
+        # no start heartbeat from the side-read thread (no DB from it); the caller's own GET beside it beats
+        return datetime.now(timezone.utc), time.monotonic()
 
     def record(self, *, started: "tuple[datetime, float]", **fields: Any) -> None:
         at, t0 = started

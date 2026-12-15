@@ -36,11 +36,14 @@ SNAPSHOT_GATED_OPS = (
     "link_row", "unlink_row", "relink_row", "spo_link_row", "spo_unlink_row", "spo_relink_row", "po_move_row",
     "split_link", "link_batch", "link_doc_batch", "spo_move_row",
 )
-# A never-applied ``in_progress`` row not moved for this long is a dead run. A live run moves it on EVERY
-# AutoCount call (the call log's heartbeat, ``call_log._heartbeat``; one read times out well under this), so only a
-# run that stopped calling AutoCount ages past it; and a live run that did would stop at its conditional snapshot
-# store, unwritten (see above). Was the whole busy window (600 s) before.
-DEAD_CLAIM_SECONDS = 120
+# A never-applied ``in_progress`` row not moved for this long is a dead run. A live run moves it when each
+# AutoCount call starts and when it is logged (the call log's heartbeat, ``call_log._heartbeat``). The longest
+# silent stretch of a live run is one call: up to 90 s waiting for the server turn behind a sync page already in
+# flight (``server_gate.send_as_person``) plus its own 90 s timeout (``reader`` / ``client``) = 180 s; this limit
+# keeps a minute of margin over that (pinned by a test), so only a run that stopped calling AutoCount ages past
+# it; and a live run that did would stop at its conditional snapshot store, unwritten (see above). Was the whole
+# busy window (600 s) before.
+DEAD_CLAIM_SECONDS = 240
 
 
 def never_applied_clause() -> Any:

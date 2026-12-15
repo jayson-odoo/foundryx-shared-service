@@ -183,7 +183,7 @@ celery_app.conf.beat_schedule = {
     # tick as the ETL sweep above; does no extraction itself.
     "autocount-doc-feed-sweep": {"task": "autocount.doc_feed_sweep", "schedule": 60.0},
     # AutoCount write operations (lane SS-WRITE-STUCK-FREE, incident INC-LINK-SLOW-1215) - settles every
-    # never-applied row operation a dead run left (in_progress past 120 s, or parked pending_verification with no
+    # never-applied row operation a dead run left (in_progress past DEAD_CLAIM_SECONDS = 240 s, or parked pending_verification with no
     # snapshot) as recovered / OPERATION_NOT_APPLIED, so it never holds a PO or a PO row. Idempotent; the claim
     # path applies the same rule on the next press, this tick frees rows nobody presses again.
     "autocount-settle-never-applied": {"task": "autocount.settle_never_applied", "schedule": 60.0},

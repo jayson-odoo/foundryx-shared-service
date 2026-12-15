@@ -9,7 +9,7 @@ One rule, in the shared repository, for every claim path:
 - a row operation (every op whose first write is gated by the conditional snapshot store) with no snapshot,
   no step and no write action is NEVER-APPLIED;
 - a never-applied ``pending_verification`` row, or ``in_progress`` row older than ``DEAD_CLAIM_SECONDS``
-  (~120 s), is dead: settled ``recovered`` / ``OPERATION_NOT_APPLIED`` (the claim path, and the beat sweep);
+  (240 s), is dead: settled ``recovered`` / ``OPERATION_NOT_APPLIED`` (the claim path, and the beat sweep);
 - ``row_needs_attention`` and the busy checks ignore never-applied rows;
 - busy answers (``OPERATION_IN_PROGRESS`` / ``DOC_BUSY``) carry ``retryAfterSeconds``;
 - ``_ss_ties`` reads only the batch / detail parts of past results, once per batch.
@@ -72,9 +72,9 @@ def _fresh(h, row_id) -> AcWriteOperation:
     return h.db.get(AcWriteOperation, row_id)
 
 
-# ---- 1. claim path: a never-applied row older than ~120 s is dead --------------------------------------------------
+# ---- 1. claim path: a never-applied row older than 240 s is dead --------------------------------------------------
 
-def test_dead_claim_new_press_frees_the_po_after_120s_not_600s(h, w, monkeypatch):
+def test_dead_claim_new_press_frees_the_po_after_the_dead_limit_not_600s(h, w, monkeypatch):
     """The prod case: a NEW press (new key) on the PO 2-10 min after a dead run is not DOC_BUSY, and the dead
     row is settled recovered / OPERATION_NOT_APPLIED, never parked pending_verification."""
     stranded = _kill_before_snapshot(h, monkeypatch, params=w.params["unlink_row"], key="idem-dead")
@@ -94,7 +94,7 @@ def test_young_never_applied_row_still_holds_the_po(h, w, monkeypatch):
     assert _fresh(h, stranded.id).status == "in_progress"
 
 
-def test_same_key_resend_after_120s_runs_fresh(h, w, monkeypatch):
+def test_same_key_resend_after_the_dead_limit_runs_fresh(h, w, monkeypatch):
     stranded = _kill_before_snapshot(h, monkeypatch, params=w.params["unlink_row"], key="idem-dead")
     _age(h, stranded, _dead_s() + 10)
     res = h.run("unlink_row", w.params["unlink_row"], key="idem-dead")
@@ -113,7 +113,7 @@ def test_a_row_with_a_snapshot_is_never_dead_claimed(h, w):
 
 def test_a_primitive_operation_is_never_dead_claimed(h, w):
     """Single-document primitives / creates / project registrations are not snapshot-gated before their
-    write: no snapshot proves nothing there, so the 120 s rule never touches them."""
+    write: no snapshot proves nothing there, so the dead-run rule never touches them."""
     from modules.autocount.write_back.operations import settle_never_applied_ops
 
     rows = [_op_row(h, op=op, age=_dead_s() + 60, doc_key=8000 + i)
@@ -124,7 +124,7 @@ def test_a_primitive_operation_is_never_dead_claimed(h, w):
 
 
 def test_a_run_that_lost_its_row_never_writes(h, w):
-    """Kill-proof: a run still alive past 120 s (a slow GET) whose row a new press settled stops at its
+    """Kill-proof: a run still alive past 240 s (a slow GET) whose row a new press settled stops at its
     conditional snapshot store (repository.store_snapshot) and sends NOTHING to AutoCount."""
     from modules.autocount.write_back.operations import OperationService, settle_never_applied_ops
 
@@ -475,3 +475,63 @@ def test_api_start_sweep_count_is_unchanged_and_the_beat_settles_the_dead_row(h,
     assert _fresh(h, dead.id).status == "in_progress"
     assert settle_never_applied_ops(h.db, system=True) == 1
     assert _fresh(h, dead.id).status == "recovered"
+
+
+def test_dead_limit_covers_the_longest_silent_stretch_of_a_live_run():
+    """Review: a live run is silent at most one call long (the wait for the server turn behind a sync page in
+    flight, up to its 90 s hold, plus its own 90 s timeout); the dead-run limit keeps a minute of margin over
+    that, and stays well under the busy window."""
+    import inspect
+
+    from modules.autocount.write_back.client import AutoCountWriteClient
+    from modules.autocount.write_back.frame import BUSY_WINDOW_SECONDS
+    from modules.autocount.write_back.reader import AutoCountDocReader
+
+    call = max(inspect.signature(c.__init__).parameters["timeout"].default
+               for c in (AutoCountWriteClient, AutoCountDocReader))
+    assert _dead_s() >= 2 * call + 60
+    assert _dead_s() <= BUSY_WINDOW_SECONDS // 2
+
+
+def test_a_call_start_is_a_heartbeat_too(h, w):
+    """The heartbeat fires when the call starts (before the wait for the server turn), not only once logged."""
+    from modules.autocount.write_back import call_log as cl
+
+    row = _op_row(h, op="link_row", doc_key=7001, age=_dead_s() + 5)
+    log = cl.CallLog(h.db.get_bind(), cl.CallContext(tenant_id=DEFAULT_TENANT_ID, company_id=h.company.id,
+                                                     operation_id=row.id))
+    log.started()
+    assert _fresh(h, row.id).updated_at > datetime.now(timezone.utc) - timedelta(seconds=30)
+
+
+def test_link_batch_peak_memory_does_not_grow_with_link_op_history(h, w):
+    """INC-LINK-SLOW-1215 (v): the worker was OOM-killed (memory cgroup) while a link_batch on a ~332-row PO read
+    every past done link op with its full stored PO document, once per link. A link_batch's peak memory must not
+    grow with the PO's link-op history: 80 past done batches, each storing a 332-row PO document (snapshot, steps
+    and answer, ~40 MB in all), add less than 3 MB to the peak."""
+    import tracemalloc
+
+    def peak_of(so_dtl_key, key):
+        h.db.expire_all()
+        tracemalloc.start()
+        try:
+            res = h.run("link_batch", dict(doc_key=7001, dtl_key=w.p_free, links=[
+                dict(so_doc_key=7002, so_dtl_key=so_dtl_key, qty=1)]), key=key)
+            return res, tracemalloc.get_traced_memory()[1]
+        finally:
+            tracemalloc.stop()
+
+    first, base = peak_of(w.so_a, "mem-0")
+    assert first.outcome == "done", (first.outcome, first.error_code)
+    po = {"DocKey": 7001, "DocNo": "PO-7001", "Details": [
+        {"DtlKey": 500000 + i, "ItemCode": f"ITEM-{i:04d}", "Description": "x" * 120, "Qty": 1.0,
+         "FromDocNo": "SO-7002", "Location": "HQ"} for i in range(332)]}
+    for i in range(80):
+        _op_row(h, op="link_batch", status="done", doc_key=7001, dtl_key=w.p_free,
+                snapshot={"mode": "batch", "row": po}, steps=[{"step": "put", "document": po}],
+                result={"outcome": "done", "document": po,
+                        "batch": {"links": [{"soDtlKey": w.so_a, "poDtlKey": 900000 + i}]}})
+    second, loaded = peak_of(w.so_b, "mem-80")
+    assert second.outcome == "done", (second.outcome, second.error_code)
+    print(f"link_batch peak: {base / 1e6:.1f} MB with no history, {loaded / 1e6:.1f} MB with 80 past batches")
+    assert loaded - base < 3_000_000
