@@ -9,7 +9,7 @@
 -- Such a run provably wrote nothing to AutoCount (every row op stores its snapshot conditionally BEFORE its
 -- first write, repository.store_snapshot); settling it only frees the PO lock and the PO row.
 --
--- Run step 1 (read only), check the rows are the expected 2, then step 2 in ONE transaction: it prints the
+-- Run step 1 (read only), check the rows are the expected 2, paste their ids into step 2's pin, then step 2 in ONE transaction: it prints the
 -- rows it would change (dry run) and ROLLS BACK. Change the last line to COMMIT only after the owner agrees.
 
 -- ── step 1: read (no change) ───────────────────────────────────────────────────────────────────────────
@@ -21,7 +21,8 @@ WHERE o.op IN ('link_row', 'unlink_row', 'relink_row', 'spo_link_row', 'spo_unli
   AND o.snapshot_json IS NULL
   AND (o.steps_json IS NULL OR o.steps_json::text = '[]')
   AND NOT EXISTS (SELECT 1 FROM app_autocount.ac_write_action a
-                  WHERE a.tenant_id = o.tenant_id AND a.operation_id = o.id)
+                  WHERE a.tenant_id = o.tenant_id AND a.company_id = o.company_id
+                    AND a.doc_key = o.doc_key AND a.operation_id = o.id)
   AND (o.status = 'pending_verification'
        OR (o.status = 'in_progress' AND o.updated_at < now() - interval '120 seconds'))
 ORDER BY o.updated_at;
@@ -38,10 +39,13 @@ WHERE o.op IN ('link_row', 'unlink_row', 'relink_row', 'spo_link_row', 'spo_unli
   AND o.snapshot_json IS NULL
   AND (o.steps_json IS NULL OR o.steps_json::text = '[]')
   AND NOT EXISTS (SELECT 1 FROM app_autocount.ac_write_action a
-                  WHERE a.tenant_id = o.tenant_id AND a.operation_id = o.id)
+                  WHERE a.tenant_id = o.tenant_id AND a.company_id = o.company_id
+                    AND a.doc_key = o.doc_key AND a.operation_id = o.id)
   AND (o.status = 'pending_verification'
        OR (o.status = 'in_progress' AND o.updated_at < now() - interval '120 seconds'))
-  -- optional: pin to the ids step 1 printed, e.g.  AND o.id IN ('<id-1>', '<id-2>')
+  -- REQUIRED: pin to the full ids step 1 printed (the incident's two parked ops start d529046f / 688b3e46).
+  -- Left as placeholders it matches nothing, so a careless run changes no row.
+  AND o.id IN ('<id-1>', '<id-2>')
 RETURNING o.id, o.op, o.doc_key, o.dtl_key, o.status, o.error_code;
 
 ROLLBACK;  -- dry run. Replace with COMMIT once the owner agrees with the RETURNING rows.

@@ -819,7 +819,7 @@ def autocount_settle_never_applied_task() -> dict:
 
     db = SessionLocal()
     try:
-        return {"settled": operations.settle_never_applied_ops(db)}
+        return {"settled": operations.settle_never_applied_ops(db, system=True)}
     except Exception:  # noqa: BLE001 - a bad tick never kills the beat loop
         logger.exception("autocount settle-never-applied tick failed")
         db.rollback()

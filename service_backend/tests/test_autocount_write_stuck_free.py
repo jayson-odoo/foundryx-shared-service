@@ -119,7 +119,7 @@ def test_a_primitive_operation_is_never_dead_claimed(h, w):
     rows = [_op_row(h, op=op, age=_dead_s() + 60, doc_key=8000 + i)
             for i, op in enumerate(("edit_doc:PO", "add_line:PO", "delete_line:PO", "cancel_doc:PO",
                                     "create_doc:SO", "create_doc:PROJ", "edit_doc:PROJ"))]
-    assert settle_never_applied_ops(h.db) == 0
+    assert settle_never_applied_ops(h.db, system=True) == 0
     assert all(_fresh(h, r.id).status == "in_progress" for r in rows)
 
 
@@ -133,7 +133,7 @@ def test_a_run_that_lost_its_row_never_writes(h, w):
     def slow_guards(self, company, defn, spec, doc):
         row = self._row
         _age(h, row, _dead_s() + 5)  # the run sat past the dead-claim age in its reads
-        assert settle_never_applied_ops(h.db) == 1  # another press / the beat sweep claims it as dead
+        assert settle_never_applied_ops(h.db, system=True) == 1  # another press / the beat sweep claims it as dead
         return real(self, company, defn, spec, doc)
 
     with pytest.MonkeyPatch.context() as patch:
@@ -161,7 +161,7 @@ def test_beat_sweep_settles_never_applied_ops_only_and_is_idempotent(h, w, caplo
                            doc_type="PO", doc_key=7106, outcome="pending_verification", operation_id=acted.id))
     h.db.commit()
     with caplog.at_level(logging.INFO, logger="foundryx.autocount"):
-        assert settle_never_applied_ops(h.db) == 3
+        assert settle_never_applied_ops(h.db, system=True) == 3
     assert any("settled 3" in r.getMessage() for r in caplog.records)
     for row in (dead, parked, parked_err):
         got = _fresh(h, row.id)
@@ -170,7 +170,7 @@ def test_beat_sweep_settles_never_applied_ops_only_and_is_idempotent(h, w, caplo
     for row, status in ((young, "in_progress"), (snap, "pending_verification"), (stepped, "pending_verification"),
                         (acted, "pending_verification")):
         assert _fresh(h, row.id).status == status
-    assert settle_never_applied_ops(h.db) == 0  # idempotent
+    assert settle_never_applied_ops(h.db, system=True) == 0  # idempotent
 
 
 def test_beat_schedule_runs_the_settle_sweep():
@@ -187,9 +187,10 @@ def test_beat_task_calls_the_sweep(monkeypatch):
     from modules.autocount.write_back import operations
 
     seen = []
-    monkeypatch.setattr(operations, "settle_never_applied_ops", lambda db: seen.append(db) or 4)
+    monkeypatch.setattr(operations, "settle_never_applied_ops",
+                        lambda db, system=False: seen.append(system) or 4)
     assert worker.autocount_settle_never_applied_task() == {"settled": 4}
-    assert len(seen) == 1
+    assert seen == [True]
 
 
 def test_settled_parked_op_same_key_resend_runs_fresh(h, w, monkeypatch):
@@ -199,7 +200,7 @@ def test_settled_parked_op_same_key_resend_runs_fresh(h, w, monkeypatch):
     stranded = _kill_before_snapshot(h, monkeypatch, params=w.params["unlink_row"], key="idem-dead")
     stranded.status = "pending_verification"
     h.db.commit()
-    assert settle_never_applied_ops(h.db) == 1
+    assert settle_never_applied_ops(h.db, system=True) == 1
     res = h.run("unlink_row", w.params["unlink_row"], key="idem-dead")
     assert (res.outcome, res.error_code) == ("done", None)
 
@@ -375,20 +376,80 @@ def test_resume_of_a_dead_in_progress_row_is_recovered_not_in_progress(h, w, mon
     assert h.vendor.writes() == []
 
 
-def test_standalone_actions_busy_check_ignores_a_dead_never_applied_op(h, w):
-    """The plan 55 standalone flows (service.py ``_check_no_operation``) ask ``has_in_progress``: a dead
-    never-applied operation no longer holds the PO there either; a young one or one with a snapshot does."""
+def test_standalone_actions_busy_check_settles_a_dead_never_applied_op_first(h, w):
+    """The plan 55 standalone flows (service.py ``_check_no_operation``): a dead never-applied operation is
+    SETTLED first (so a live run behind it stops at its snapshot store), then no longer holds the PO.
+    ``has_in_progress`` itself stays strict: an unsettled row still holds (review)."""
     from modules.autocount.write_back.repository import OperationRepository
+    from modules.autocount.write_back.service import WriteBackService
 
     repo = OperationRepository(h.db)
     since = datetime.now(timezone.utc) - timedelta(seconds=600)
     dead = _op_row(h, op="link_batch", doc_key=7001, age=_dead_s() + 5)
-    assert repo.has_in_progress(DEFAULT_TENANT_ID, h.company.id, "PO", 7001, since) is False
-    dead.snapshot_json = {"mode": "batch"}
-    h.db.commit()
-    assert repo.has_in_progress(DEFAULT_TENANT_ID, h.company.id, "PO", 7001, since) is True
-    _op_row(h, op="link_row", doc_key=7002, age=5)
-    assert repo.has_in_progress(DEFAULT_TENANT_ID, h.company.id, "PO", 7002, since) is True
+    assert repo.has_in_progress(DEFAULT_TENANT_ID, h.company.id, "PO", 7001, since) is True  # strict
+
+    class _Plan:
+        kind, doc_key = ("PO",), 7001
+
+    svc = WriteBackService(h.db, **h.factories())
+    svc._settle_dead_operations(DEFAULT_TENANT_ID, h.company.id, _Plan())  # what ``_run`` does first
+    svc._check_no_operation(None, DEFAULT_TENANT_ID, h.company.id, _Plan())  # no DOC_BUSY refusal raised
+    assert _fresh(h, dead.id).status == "recovered"
+    held = _op_row(h, op="link_row", doc_key=7002, age=5)
+    _Plan.doc_key = 7002
+    svc._settle_dead_operations(DEFAULT_TENANT_ID, h.company.id, _Plan())  # young: not settled
+    with pytest.raises(Exception):
+        svc._check_no_operation(svc.actions.add(AcWriteAction(
+            tenant_id=DEFAULT_TENANT_ID, company_id=h.company.id, action="link", doc_type="PO", doc_key=7002,
+            outcome="refused")), DEFAULT_TENANT_ID, h.company.id, _Plan())
+    assert _fresh(h, held.id).status == "in_progress"
+
+
+def test_a_request_path_can_never_settle_outside_its_tenant(h):
+    from modules.autocount.write_back.operations import settle_never_applied_ops
+
+    with pytest.raises(ValueError):
+        settle_never_applied_ops(h.db)
+    with pytest.raises(ValueError):
+        settle_never_applied_ops(h.db, company_id=h.company.id, doc_type="PO", doc_key=7001)
+
+
+def test_every_autocount_call_of_a_live_run_is_its_heartbeat(h, w):
+    """Kill-proof the other way: a live run that keeps calling AutoCount never ages into the dead-run rule
+    (review: reads before the snapshot did not move ``updated_at``)."""
+    from modules.autocount.write_back import call_log as cl
+    from modules.autocount.write_back.operations import settle_never_applied_ops
+
+    live = _op_row(h, op="link_doc_batch", doc_key=7001, age=_dead_s() + 60)
+    log = cl.CallLog(h.db.get_bind(), cl.CallContext(
+        tenant_id=DEFAULT_TENANT_ID, company_id=h.company.id, actor="system", operation_id=live.id))
+    log.record(base_url="http://x", method="GET", path="/p", started=log.started(), outcome="ok", status=200)
+    assert settle_never_applied_ops(h.db, tenant_id=DEFAULT_TENANT_ID, company_id=h.company.id,
+                                    doc_type="PO", doc_key=7001) == 0
+    assert _fresh(h, live.id).status == "in_progress"
+    done = _op_row(h, op="link_row", status="done", doc_key=7300, age=900)
+    cl.CallLog(h.db.get_bind(), cl.CallContext(tenant_id=DEFAULT_TENANT_ID, company_id=h.company.id,
+                                               actor="system", operation_id=done.id)).record(
+        base_url="http://x", method="GET", path="/p", started=log.started(), outcome="ok", status=200)
+    got = _fresh(h, done.id)
+    assert got.status == "done" and got.updated_at < datetime.now(timezone.utc) - timedelta(seconds=800)
+
+
+def test_a_settled_row_is_never_overwritten_by_its_late_run(h, w):
+    """Review: a run settled while still reading that then stops with a refusal (before its snapshot) keeps the
+    settled answer, never turns it back into refused / pending."""
+    from modules.autocount.write_back.operations import OperationService, _Done, settle_never_applied_ops
+
+    def slow_then_refused(self, company, defn, spec, doc):
+        _age(h, self._row, _dead_s() + 5)
+        assert settle_never_applied_ops(h.db, system=True) == 1
+        raise _Done("refused", "ROW_NOT_FOUND")
+
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setattr(OperationService, "_guards", slow_then_refused)
+        res = h.run("unlink_row", w.params["unlink_row"], key="idem-late")
+    assert (res.outcome, res.error_code) == ("recovered", "OPERATION_NOT_APPLIED")
+    assert h.vendor.writes() == []
 
 
 def test_a_young_never_applied_parked_op_no_longer_makes_the_po_busy(h, w):
@@ -404,9 +465,13 @@ def test_a_young_never_applied_parked_op_no_longer_makes_the_po_busy(h, w):
     assert repo.has_recent_pending(DEFAULT_TENANT_ID, h.company.id, "PO", 7001, since) is True
 
 
-def test_api_start_sweep_also_settles_never_applied(h, w):
-    from modules.autocount.write_back.operations import sweep_stranded_operations
+def test_api_start_sweep_count_is_unchanged_and_the_beat_settles_the_dead_row(h, w):
+    """W11: the API-start sweep keeps its contract (flips only past the busy window, returns that count);
+    the dead never-applied row is settled by the beat sweep."""
+    from modules.autocount.write_back.operations import settle_never_applied_ops, sweep_stranded_operations
 
     dead = _op_row(h, op="unlink_row", doc_key=7001, age=_dead_s() + 5)
-    assert sweep_stranded_operations(h.db) >= 1
+    assert sweep_stranded_operations(h.db) == 0
+    assert _fresh(h, dead.id).status == "in_progress"
+    assert settle_never_applied_ops(h.db, system=True) == 1
     assert _fresh(h, dead.id).status == "recovered"

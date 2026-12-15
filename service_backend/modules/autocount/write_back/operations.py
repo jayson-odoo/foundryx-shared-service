@@ -415,17 +415,20 @@ _NOT_APPLIED_STORED = {
 }
 
 
-def settle_never_applied_ops(db: Session, **scope: Any) -> int:
+def settle_never_applied_ops(db: Session, *, system: bool = False, **scope: Any) -> int:
     """SS-WRITE-STUCK-FREE, the one dead-run rule (``OperationRepository.settle_dead_never_applied``): every
     never-applied row operation that is parked ``pending_verification`` or ``in_progress`` past
     ``DEAD_CLAIM_SECONDS`` ends ``recovered`` / ``OPERATION_NOT_APPLIED``: its document lock and its PO row are
     free, and the same-key look-up gets the key released (``_settle_existing``). ``scope`` narrows it (a claim
     path: ``tenant_id`` + ``company_id`` + ``doc_type`` + ``doc_key``, or ``operation_id``); none = every tenant
-    (the beat sweep). Idempotent; commits; logs the count. Returns how many."""
+    (the beat sweep: only with ``system=True``, never from a request). Idempotent; commits only when it settled
+    something; logs the count."""
+    if not system and not (scope.get("tenant_id") and (scope.get("operation_id") or scope.get("company_id"))):
+        raise ValueError("settle_never_applied_ops: a request path settles inside its tenant + company only")
     ids = OperationRepository(db).settle_dead_never_applied(
         datetime.now(timezone.utc), NOT_APPLIED, dict(_NOT_APPLIED_STORED), **scope)
-    db.commit()
     if ids:
+        db.commit()  # only when it changed something: a caller's pending work is never committed early
         logger.warning("autocount write operations: settled %d never-applied (dead run, nothing written): %s",
                        len(ids), ", ".join(ids[:20]))
     elif not scope:
@@ -449,12 +452,13 @@ def retry_after_seconds(ops: OperationRepository, row: AcWriteOperation) -> int:
 def sweep_stranded_operations(db: Session) -> int:
     """API-start crash sweep: every ``in_progress`` operation older than the busy window was left by a
     process that died (gunicorn timeout, OOM kill, deploy) -> ``pending_verification`` (its document is free
-    again). A never-applied row operation is then settled ``recovered`` by its next resend / resume
-    (BL-SS-368). Returns how many."""
+    again). A never-applied row operation is then settled ``recovered`` by its next resend / resume or by the
+    beat sweep ``autocount.settle_never_applied`` within a minute (BL-SS-368, SS-WRITE-STUCK-FREE). Returns how
+    many were flipped."""
     window = datetime.now(timezone.utc) - timedelta(seconds=BUSY_WINDOW_SECONDS)
     swept = OperationRepository(db).sweep_stale_in_progress(window)
     db.commit()
-    return swept + settle_never_applied_ops(db)
+    return swept
 
 
 class OperationService:
@@ -533,8 +537,10 @@ class OperationService:
             json.dumps({"op": op, "params": params}, sort_keys=True, default=str).encode()
         ).hexdigest()
         existing = self.ops.by_key(tenant_id, company.id, key_id, idempotency_key)
-        if existing is not None and existing.status in (IN_PROGRESS, PENDING):
-            # SS-WRITE-STUCK-FREE: a dead never-applied run is settled first (its key is then released below)
+        if (existing is not None and existing.status in (IN_PROGRESS, PENDING) and existing.op == op
+                and existing.request_hash == request_hash):
+            # SS-WRITE-STUCK-FREE: a dead never-applied run is settled first (its key is then released below);
+            # another body on the key stays IDEMPOTENCY_CONFLICT (``_settle_existing``)
             if settle_never_applied_ops(self.db, tenant_id=tenant_id, company_id=company.id, operation_id=existing.id):
                 self.db.refresh(existing)
         if existing is not None and existing.status == IN_PROGRESS:
@@ -693,6 +699,9 @@ class OperationService:
             return body()
         except _Done as done:
             if done.code == DOC_BUSY and restore is None:  # never stored under the key
+                if self.ops.settled_not_applied(row.tenant_id, row.id):  # settled meanwhile: that answer stands
+                    self.db.refresh(row)
+                    return self._from_row(row)
                 self.ops.delete(row)
                 self.db.commit()
                 return OperationResult(None, REFUSED, DOC_BUSY)
@@ -839,6 +848,12 @@ class OperationService:
                 replaced: Optional[List[Tuple[int, int]]] = None,
                 document: Optional[Doc] = None, batch: Optional[Dict[str, Any]] = None,
                 detail: Optional[Doc] = None, returned_to: Optional[Dict[str, Any]] = None) -> OperationResult:
+        if self.ops.settled_not_applied(row.tenant_id, row.id):
+            # SS-WRITE-STUCK-FREE review: the dead-run rule settled this row while the run was still reading (it
+            # wrote nothing, or it would hold a snapshot): the settled answer stands, never overwritten
+            self.db.refresh(row)
+            logger.warning("autocount operation %s was settled as not applied while running: answer kept", row.id)
+            return self._from_row(row)
         if self._timeout_origin:
             status, code, message = self._timeout_verdict(row, status, code, message)
         result = OperationResult(

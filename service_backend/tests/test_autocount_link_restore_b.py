@@ -122,8 +122,10 @@ def test_ac_65_31_resume_expires_a_stale_in_progress_op_of_the_po_and_runs_as_no
     assert res.outcome == "done", (res.outcome, res.error_code)
     assert len(puts(h)) - sent_before == 1  # the one restore PUT
     after = op_row(h, stuck)
-    assert after.status == "pending_verification"
-    assert after.updated_at == before  # the age is kept (the busy window keeps meaning)
+    # SS-WRITE-STUCK-FREE: the stuck op never stored a snapshot (nothing written), so it is settled for good
+    # (recovered / OPERATION_NOT_APPLIED) instead of parked in pending_verification for ever
+    assert (after.status, after.error_code) == ("recovered", "OPERATION_NOT_APPLIED")
+    assert before is not None
 
 
 def test_ac_65_31_control_a_young_in_progress_op_still_holds_the_po_resume_is_doc_busy(h, rig):

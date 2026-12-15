@@ -26,10 +26,11 @@ from datetime import datetime, timezone
 from typing import Any, Optional
 from urllib.parse import unquote_to_bytes, urlsplit
 
+from sqlalchemy import select
 from sqlalchemy.engine import Connection, Engine
 from sqlalchemy.orm import Session
 
-from modules.autocount.models import AcApiCallLog
+from modules.autocount.models import AcApiCallLog, AcWriteOperation
 
 logger = logging.getLogger("foundryx.autocount")
 
@@ -209,10 +210,34 @@ class CallLog:
             try:
                 session.add(row)
                 session.commit()
+                if ctx.operation_id:
+                    _heartbeat(session, ctx)
             finally:
                 session.close()
         except Exception as exc:  # noqa: BLE001 - the log never breaks the call
             logger.warning("autocount call log write failed (%s)", type(exc).__name__)
+
+
+def _heartbeat(session: Session, ctx: CallContext) -> None:
+    """SS-WRITE-STUCK-FREE: every AutoCount call of a live operation is its heartbeat (``updated_at``), so the
+    dead-run rule (``repository.DEAD_CLAIM_SECONDS`` without a move) only ever meets a run that stopped calling
+    AutoCount. Never blocks (a row another session holds is skipped: that holder is moving it anyway) and never
+    raises; only an ``in_progress`` row is touched."""
+    try:
+        held = (
+            select(AcWriteOperation.id)
+            .where(AcWriteOperation.tenant_id == ctx.tenant_id, AcWriteOperation.id == ctx.operation_id,
+                   AcWriteOperation.status == "in_progress")
+            .with_for_update(skip_locked=True)
+            .scalar_subquery()
+        )
+        session.query(AcWriteOperation).filter(
+            AcWriteOperation.id == held, AcWriteOperation.status == "in_progress",
+        ).update({"updated_at": datetime.now(timezone.utc)}, synchronize_session=False)
+        session.commit()
+    except Exception as exc:  # noqa: BLE001 - the heartbeat never breaks the call
+        session.rollback()
+        logger.warning("autocount operation heartbeat failed (%s)", type(exc).__name__)
 
 
 class BufferedCallLog:

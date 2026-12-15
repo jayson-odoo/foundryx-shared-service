@@ -36,16 +36,23 @@ SNAPSHOT_GATED_OPS = (
     "link_row", "unlink_row", "relink_row", "spo_link_row", "spo_unlink_row", "spo_relink_row", "po_move_row",
     "split_link", "link_batch", "link_doc_batch", "spo_move_row",
 )
-# A never-applied ``in_progress`` row older than this is a dead run (its reads before the snapshot take far
-# less; a live run past it can no longer write, see above). Was the whole busy window (600 s) before.
+# A never-applied ``in_progress`` row not moved for this long is a dead run. A live run moves it on EVERY
+# AutoCount call (the call log's heartbeat, ``call_log._heartbeat``; one read times out well under this), so only a
+# run that stopped calling AutoCount ages past it; and a live run that did would stop at its conditional snapshot
+# store, unwritten (see above). Was the whole busy window (600 s) before.
 DEAD_CLAIM_SECONDS = 120
 
 
 def never_applied_clause() -> Any:
     """SQL: the operation never wrote (BL-SS-368 / SS-WRITE-STUCK-FREE): a snapshot-gated row operation with
     no snapshot, no step (``[]`` = a run that failed before its first step) and no write action under it."""
+    # correlated on the document too, so Postgres walks ``ix_ac_write_action_busy`` (tenant, company, doc_key)
+    # instead of every action of the tenant (no index on operation_id). Sound: before its snapshot a row op has
+    # sent nothing at all, so an action under it on ANOTHER document cannot exist either.
     no_action = ~exists().where(
         AcWriteAction.tenant_id == AcWriteOperation.tenant_id,
+        AcWriteAction.company_id == AcWriteOperation.company_id,
+        AcWriteAction.doc_key == AcWriteOperation.doc_key,
         AcWriteAction.operation_id == AcWriteOperation.id,
     )
     return and_(
@@ -470,7 +477,9 @@ class OperationRepository:
             AcWriteOperation.doc_key == doc_key,
             AcWriteOperation.status == "in_progress",
             AcWriteOperation.updated_at >= since,
-            ~dead_never_applied_clause(datetime.now(timezone.utc)),  # SS-WRITE-STUCK-FREE: a dead run holds nothing
+            # strict on purpose (SS-WRITE-STUCK-FREE review): a dead never-applied run stops holding the document
+            # only once it is SETTLED (its live run, if any, then stops at ``store_snapshot``), never by being
+            # skipped here; callers settle first (``operations.settle_never_applied_ops``)
         )
         if exclude_id is not None:
             query = query.filter(AcWriteOperation.id != exclude_id)
@@ -508,6 +517,9 @@ class OperationRepository:
         lock and its row freed. No scope = every tenant (the system sweep, like ``sweep_stale_in_progress``).
         Conditional (the clause is re-checked by the UPDATE), so a run that stored its snapshot meanwhile is never
         settled. Returns the ids settled; the caller commits."""
+        if operation_id is None and tenant_id is None and any(
+                v is not None for v in (company_id, doc_type, doc_key)):
+            raise ValueError("a scoped settle needs tenant_id")  # never widen a request's scope to every tenant
         dead = dead_never_applied_clause(now)
         scope = [dead]
         for column, value in ((AcWriteOperation.tenant_id, tenant_id), (AcWriteOperation.company_id, company_id),
@@ -535,7 +547,15 @@ class OperationRepository:
     def is_never_applied(self, row: AcWriteOperation) -> bool:
         """``never_applied_clause`` for one row (the busy answer's retry hint)."""
         return self.db.query(AcWriteOperation.id).filter(
-            AcWriteOperation.id == row.id, never_applied_clause()).first() is not None
+            AcWriteOperation.tenant_id == row.tenant_id, AcWriteOperation.id == row.id,
+            never_applied_clause()).first() is not None
+
+    def settled_not_applied(self, tenant_id: str, operation_id: str) -> bool:
+        """The operation was settled ``recovered`` / ``OPERATION_NOT_APPLIED`` (by the dead-run rule) meanwhile."""
+        return self.db.query(AcWriteOperation.id).filter(
+            AcWriteOperation.tenant_id == tenant_id, AcWriteOperation.id == operation_id,
+            AcWriteOperation.status == OUTCOME_RECOVERED,
+            AcWriteOperation.error_code == "OPERATION_NOT_APPLIED").first() is not None
 
     def link_ties_on_doc(
         self, tenant_id: str, company_id: str, doc_key: int, ops: "tuple[str, ...]",

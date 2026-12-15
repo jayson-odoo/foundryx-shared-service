@@ -21,14 +21,18 @@ link operation of the PO in full (stored PO document + snapshot) once per link l
 - `dead_never_applied_clause(now)`: never-applied and parked `pending_verification`, or `in_progress` not
   moved for `DEAD_CLAIM_SECONDS = 120`.
 - `settle_dead_never_applied(...)`: conditional UPDATE to `recovered` / `OPERATION_NOT_APPLIED`.
-- `has_in_progress`, `has_recent_pending`, `pending_po_row_links` (so `row_needs_attention` and the
-  pending-qty guard) exclude never-applied ops.
+- `has_recent_pending`, `pending_po_row_links` (so `row_needs_attention` and the pending-qty guard) exclude
+  never-applied ops. `has_in_progress` stays strict: its callers settle first.
 
 Applied by `operations.settle_never_applied_ops(db, **scope)` in every claim path (`run` per document and per
-same key, `resume`, `run_primitive` per document), the API-start sweep, and a new 60 s beat tick
-`autocount.settle_never_applied` (every tenant, idempotent, logs counts).
+same key + same body, `resume`, `run_primitive` per document, the standalone-action busy check) and a new 60 s
+beat tick `autocount.settle_never_applied` (every tenant, `system=True`, idempotent, logs counts). A request
+path must pass its tenant (ValueError otherwise). The API-start sweep keeps its contract and count.
 
-Safety: a run still alive past 120 s whose row was settled stops at its conditional snapshot store and sends
+Liveness: every logged AutoCount call of an operation bumps its `updated_at` (`call_log._heartbeat`, SKIP
+LOCKED), so a slow but live run is never taken for dead; `_finish` never overwrites a row settled meanwhile.
+
+Safety: a run still alive past 120 s without any AutoCount call whose row was settled stops at its conditional snapshot store and sends
 nothing (`test_a_run_that_lost_its_row_never_writes`). Primitives / creates / project registrations are not
 snapshot-gated, so the 120 s rule never touches them (pinned by a test).
 
