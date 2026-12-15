@@ -1,17 +1,55 @@
 # SS-WRITE-STUCK-FREE - a dead write run never holds a row
 
-Lane: SS-WRITE-STUCK-FREE (incident INC-LINK-SLOW-1215).
+Lane: SS-WRITE-STUCK-FREE (incident INC-LINK-SLOW-1215). Size M, no UI, no migration.
 
-Problem: an AutoCount write run that dies after its first vendor GET (no error, so the
-guarded settle never runs) leaves its `ac_write_operation` row `in_progress` with no
-snapshot. That row holds the document (one-in-progress unique index) until the busy
-window (600 s) ends, and newer presses park older ops in `pending_verification`
-forever, which then makes `row_needs_attention` refuse unlink/relink.
+## Problem
 
-Plan (work in progress, filled in as the build lands):
-1. Claim: a never-applied (no snapshot) in_progress row older than ~120 s is dead.
-2. Beat sweep settles never-applied in_progress / pending_verification ops.
-3. `row_needs_attention` ignores never-applied ops.
-4. 409 OPERATION_IN_PROGRESS carries `retryAfterSeconds`.
-5. `_ss_ties` stops loading full stored documents per past op.
-6. One-off read + settle SQL for the 2 prod rows (crew runs it with the owner).
+An AutoCount write run that died after its first PO GET (no error, so `_guarded` never settled it) left its
+`ac_write_operation` row `in_progress` with no snapshot. That row held the PO through the one-in-progress
+unique index for the whole busy window (600 s). A newer press then flipped it to `pending_verification`,
+where it stayed for ever: `has_recent_pending` kept the PO busy for the rest of the window, and
+`row_needs_attention` refused unlink / relink of that PO row. Separately, `_ss_ties` re-read every past done
+link operation of the PO in full (stored PO document + snapshot) once per link line of a batch.
+
+## Rule (one, shared)
+
+`write_back/repository.py`:
+
+- `SNAPSHOT_GATED_OPS`: every row op whose first AutoCount write comes after the conditional
+  `store_snapshot` (only while still `in_progress`). Drift-tested against `operations.OPS` + composites.
+- `never_applied_clause()`: gated op, no snapshot, no step, no write action under it.
+- `dead_never_applied_clause(now)`: never-applied and parked `pending_verification`, or `in_progress` not
+  moved for `DEAD_CLAIM_SECONDS = 120`.
+- `settle_dead_never_applied(...)`: conditional UPDATE to `recovered` / `OPERATION_NOT_APPLIED`.
+- `has_in_progress`, `has_recent_pending`, `pending_po_row_links` (so `row_needs_attention` and the
+  pending-qty guard) exclude never-applied ops.
+
+Applied by `operations.settle_never_applied_ops(db, **scope)` in every claim path (`run` per document and per
+same key, `resume`, `run_primitive` per document), the API-start sweep, and a new 60 s beat tick
+`autocount.settle_never_applied` (every tenant, idempotent, logs counts).
+
+Safety: a run still alive past 120 s whose row was settled stops at its conditional snapshot store and sends
+nothing (`test_a_run_that_lost_its_row_never_writes`). Primitives / creates / project registrations are not
+snapshot-gated, so the 120 s rule never touches them (pinned by a test).
+
+## Busy answers
+
+`OPERATION_IN_PROGRESS` answers carry `retryAfterSeconds` (time until the holder is done or dead, 1..30);
+every busy refusal (`OPERATION_IN_PROGRESS`, `DOC_BUSY`) on the write and project-registration gateways
+carries one (default 15). Additive field.
+
+## `_ss_ties`
+
+`OperationRepository.link_ties_on_doc` reads only `result_json['batch']` / `result_json['detail']` (plus
+op / dtl_key) and the result is memoised per run (`_ties_memo`, cleared by `_guarded`). The PO is held for
+the whole run, so the memo cannot go stale.
+
+## Prod
+
+The 2 known rows: `ss-write-stuck-free-prod-settle.sql` (read + dry-run settle), crew runs it with the
+owner. After deploy the beat tick settles such rows by itself.
+
+Coverage per op kind: `ss-write-stuck-free-coverage.md`.
+
+Transition: none needed. A stuck PO row frees itself after 2 minutes instead of 10 (or never); the retry
+hint is a new optional field. Nothing a user does changes.

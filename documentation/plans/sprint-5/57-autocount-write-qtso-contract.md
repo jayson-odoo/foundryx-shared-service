@@ -112,6 +112,10 @@ company.
   nothing is sent to AutoCount.
 - Same key, different route or body: `409 IDEMPOTENCY_CONFLICT`. Same key while that call still runs:
   `409 OPERATION_IN_PROGRESS`. Both are answer-shaped (section 4), `outcome: refused`.
+- Busy answers (`409 OPERATION_IN_PROGRESS`, `409 DOC_BUSY`) also carry `retryAfterSeconds` (an integer,
+  1 to 30): ask again after that many seconds (SS-WRITE-STUCK-FREE). A row operation whose run died before
+  it wrote anything stops holding the document after 2 minutes (it is settled `recovered` /
+  `OPERATION_NOT_APPLIED`; the same-key look-up then runs fresh), not 10.
 - On `/po-links` a stored key keeps its first operation (split or whole row), even if the row changed since.
 - Use a new key per user intent; reuse it only to retry the same intent after a timeout.
 

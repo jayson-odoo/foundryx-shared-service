@@ -345,3 +345,68 @@ def test_snapshot_gated_ops_match_every_row_operation():
     from modules.autocount.write_back.repository import SNAPSHOT_GATED_OPS
 
     assert set(SNAPSHOT_GATED_OPS) == set(operations.OPS) | set(operations._COMPOSITE_OPS)
+
+
+# ---- coverage: every op kind of the incident report's section 4 --------------------------------------------------
+
+@pytest.mark.parametrize("op", ["link_row", "unlink_row", "relink_row", "po_move_row", "split_link", "link_batch",
+                                "link_doc_batch", "spo_link_row", "spo_unlink_row", "spo_relink_row",
+                                "spo_move_row"])
+def test_every_row_op_kind_is_dead_claimed_on_its_document(h, w, op):
+    """The claim path's rule (``settle_never_applied_ops`` scoped to the document a new press targets) frees a
+    dead never-applied row of every row-op kind; a young one of the same kind still holds."""
+    from modules.autocount.write_back.operations import settle_never_applied_ops
+
+    kind = "SPO" if op.startswith("spo_") else "PO"
+    dead = _op_row(h, op=op, doc_type=kind, doc_key=7001, age=_dead_s() + 5)
+    young = _op_row(h, op=op, doc_type=kind, doc_key=7999, age=5)
+    scope = dict(tenant_id=DEFAULT_TENANT_ID, company_id=h.company.id, doc_type=kind)
+    assert settle_never_applied_ops(h.db, doc_key=7001, **scope) == 1
+    assert settle_never_applied_ops(h.db, doc_key=7999, **scope) == 0
+    assert _fresh(h, dead.id).status == "recovered"
+    assert _fresh(h, young.id).status == "in_progress"
+
+
+def test_resume_of_a_dead_in_progress_row_is_recovered_not_in_progress(h, w, monkeypatch):
+    stranded = _kill_before_snapshot(h, monkeypatch, params=w.params["unlink_row"], key="idem-dead")
+    _age(h, stranded, _dead_s() + 5)
+    out = h.ops().resume(tenant_id=DEFAULT_TENANT_ID, company_id=h.company.id, operation_id=stranded.id)
+    assert (out.outcome, out.error_code) == ("recovered", "OPERATION_NOT_APPLIED")
+    assert h.vendor.writes() == []
+
+
+def test_standalone_actions_busy_check_ignores_a_dead_never_applied_op(h, w):
+    """The plan 55 standalone flows (service.py ``_check_no_operation``) ask ``has_in_progress``: a dead
+    never-applied operation no longer holds the PO there either; a young one or one with a snapshot does."""
+    from modules.autocount.write_back.repository import OperationRepository
+
+    repo = OperationRepository(h.db)
+    since = datetime.now(timezone.utc) - timedelta(seconds=600)
+    dead = _op_row(h, op="link_batch", doc_key=7001, age=_dead_s() + 5)
+    assert repo.has_in_progress(DEFAULT_TENANT_ID, h.company.id, "PO", 7001, since) is False
+    dead.snapshot_json = {"mode": "batch"}
+    h.db.commit()
+    assert repo.has_in_progress(DEFAULT_TENANT_ID, h.company.id, "PO", 7001, since) is True
+    _op_row(h, op="link_row", doc_key=7002, age=5)
+    assert repo.has_in_progress(DEFAULT_TENANT_ID, h.company.id, "PO", 7002, since) is True
+
+
+def test_a_young_never_applied_parked_op_no_longer_makes_the_po_busy(h, w):
+    """``has_recent_pending`` (the operation busy check) ignores a parked op that never wrote."""
+    from modules.autocount.write_back.repository import OperationRepository
+
+    since = datetime.now(timezone.utc) - timedelta(seconds=600)
+    parked = _op_row(h, op="link_row", status="pending_verification", doc_key=7001, age=30)
+    repo = OperationRepository(h.db)
+    assert repo.has_recent_pending(DEFAULT_TENANT_ID, h.company.id, "PO", 7001, since) is False
+    parked.snapshot_json = {"mode": "replace"}
+    h.db.commit()
+    assert repo.has_recent_pending(DEFAULT_TENANT_ID, h.company.id, "PO", 7001, since) is True
+
+
+def test_api_start_sweep_also_settles_never_applied(h, w):
+    from modules.autocount.write_back.operations import sweep_stranded_operations
+
+    dead = _op_row(h, op="unlink_row", doc_key=7001, age=_dead_s() + 5)
+    assert sweep_stranded_operations(h.db) >= 1
+    assert _fresh(h, dead.id).status == "recovered"
