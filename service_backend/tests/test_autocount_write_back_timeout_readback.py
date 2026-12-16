@@ -215,3 +215,74 @@ def test_connect_error_is_not_read_back(h, monkeypatch):
 ])
 def test_is_idempotent_edit(method, body, expected):
     assert tr.is_idempotent_edit(method, body) is expected
+
+
+# ---- plan 55 flows (service.WriteBackService): relocate and the split's restore PUT -------------------------
+
+@pytest.fixture
+def oh(db, session_factory, monkeypatch):
+    from tests.test_autocount_write_back_operations import OpHarness
+
+    return OpHarness(db, session_factory, monkeypatch)
+
+
+@pytest.fixture
+def world(oh):
+    from tests.test_autocount_write_back_operations import World
+
+    return World(oh)
+
+
+def _row(vendor, dtl_key):
+    return next(r for r in vendor.rows("PO", 7001) if r["DtlKey"] == dtl_key)
+
+
+def _relocate(oh, world):
+    from modules.autocount.write_back.service import WriteBackService
+
+    _row(oh.vendor, world.p_linked)["Location"] = "BR1"  # SO row sits at HQ: the relocate moves it back
+    svc = WriteBackService(oh.db, **oh.factories())
+    return svc.relocate(tenant_id=oh.company.tenant_id, company_id=oh.company.id, po_doc_key=7001,
+                        po_dtl_key=world.p_linked, key_id="k1")
+
+
+def test_relocate_saved_before_the_timeout_is_done_one_put(oh, world):
+    oh.vendor.apply_then_timeout_next("PUT", EDIT_PO)
+    res = _relocate(oh, world)
+    assert res.outcome == "done", (res.outcome, res.error_code)
+    assert len(_puts(oh)) == 1 and _row(oh.vendor, world.p_linked)["Location"] == "HQ"
+    assert _checks(oh, res.action_id) == [tr.SAVED_AFTER_TIMEOUT]
+
+
+def test_relocate_unsaved_is_retried_once_then_done(oh, world):
+    oh.vendor.timeout_next("PUT", EDIT_PO)
+    res = _relocate(oh, world)
+    assert res.outcome == "done", (res.outcome, res.error_code)
+    assert len(_puts(oh)) == 2 and _row(oh.vendor, world.p_linked)["Location"] == "HQ"
+    assert _checks(oh, res.action_id) == [tr.RETRY_AFTER_TIMEOUT]
+
+
+def test_relocate_retry_times_out_too_is_pending_check_in_autocount(oh, world):
+    oh.vendor.timeout_next("PUT", EDIT_PO)
+    oh.vendor.timeout_next("PUT", EDIT_PO)
+    res = _relocate(oh, world)
+    assert res.outcome == "pending_verification", (res.outcome, res.error_code)
+    assert res.message.startswith(tr.CHECK_IN_AUTOCOUNT)
+    assert len(_puts(oh)) == 2 and _row(oh.vendor, world.p_linked)["Location"] == "BR1"
+    assert _checks(oh, res.action_id) == [tr.RETRY_AFTER_TIMEOUT, tr.TIMEOUT_AGAIN]
+
+
+def test_split_restore_put_unsaved_is_retried_once_then_done(oh, world):
+    oh.vendor.timeout_next("PUT", EDIT_PO, after=1)  # the split lands; its restore PUT times out
+    res = oh.run("split_link", dict(po_doc_key=7001, po_dtl_key=world.p_free, so_doc_key=7002,
+                                    so_dtl_key=world.so_a, qty=2))
+    assert res.outcome == "done", (res.outcome, res.error_code)
+    assert len(_puts(oh)) == 3  # the split, the restore, its one retry
+
+
+def test_split_restore_put_saved_before_the_timeout_is_done(oh, world):
+    oh.vendor.apply_then_timeout_next("PUT", EDIT_PO, after=1)
+    res = oh.run("split_link", dict(po_doc_key=7001, po_dtl_key=world.p_free, so_doc_key=7002,
+                                    so_dtl_key=world.so_a, qty=2))
+    assert res.outcome == "done", (res.outcome, res.error_code)
+    assert len(_puts(oh)) == 2
