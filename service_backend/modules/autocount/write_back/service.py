@@ -80,6 +80,8 @@ from modules.autocount.write_back.link_lock import SoRowBusy, link_locks, so_row
 from modules.autocount.write_back.payloads import WriteRefusal
 from modules.autocount.write_back.reader import AutoCountDocReader, DocReadError
 from modules.autocount.write_back.primitives import VENDOR_TIMEOUT, is_vendor_timeout, vendor_class_of, vendor_message
+from modules.autocount.write_back.primitives import doc_unchanged
+from modules.autocount.write_back import timeout_readback
 from modules.autocount.write_back.repository import OUTCOME_IN_FLIGHT, OperationRepository, PoSoLinkRepository
 
 if TYPE_CHECKING:  # operations imports this module
@@ -822,10 +824,17 @@ class WriteBackService(WriteFrame):
         client = self._client_for(base_url)
         self._check_deadline(row)
         self._put_sent = True
-        try:
-            response = client.put(EDIT_PO_PATH, body)  # never retried
+        try:  # a timeout is read back; only an idempotent edit is ever sent twice (timeout_readback)
+            settled = self._send_settled(client, body, plan, reader, before)
         except WriteTransportError as exc:
             return self._finish(row, OUTCOME_PENDING, exc.code)
+        if settled.pending is not None:
+            message = timeout_readback.check_message(before.get("DocNo")) if settled.retried else ""
+            return self._finish(row, OUTCOME_PENDING, settled.pending, message=message)
+        if settled.after is not None:  # the PO changed after a timeout: the normal verify decides
+            result = self._verify_put(plan, company, base_url, client, row, reader, before, body, so_doc, settled.after)
+            return self._noted_after_timeout(client, result, settled.after)
+        response = settled.response
         row.response_status = response.status_code
         # a failure keeps its status and the redacted text only (AC-57-47); a success as it came
         row.response_json = _safe_body(response.stored) if response.ok else {"text": vendor_message(response.stored, base_url)}
@@ -839,6 +848,53 @@ class WriteBackService(WriteFrame):
         after = self._read_back(plan, reader, before)
         if isinstance(after, WriteActionResult):
             return self._finish(row, OUTCOME_PENDING, after.error_code)
+        return self._verify_put(plan, company, base_url, client, row, reader, before, body, so_doc, after)
+
+    def _send_settled(
+        self, client: Any, body: Doc, plan: _Plan, reader: AutoCountDocReader, before: Doc,
+        unchanged_from: Optional[Doc] = None,
+    ) -> "timeout_readback.Settled":
+        """One edit PUT through ``timeout_readback.send_settled``: on a timeout the PO is read back (``_read_back``)
+        and compared with ``unchanged_from`` (default ``before``)."""
+        base = before if unchanged_from is None else unchanged_from
+
+        def read() -> Doc:
+            after = self._read_back(plan, reader, before)
+            if isinstance(after, WriteActionResult):
+                raise DocReadError(after.error_code or "READ_FAILED")
+            return after
+
+        return timeout_readback.send_settled(
+            client, "PUT", EDIT_PO_PATH, body, send=lambda: client.put(EDIT_PO_PATH, body), read=read,
+            unchanged=lambda after: doc_unchanged(base, after), in_time=lambda: not self._expired(),
+            before_read=self.db.commit,
+        )
+
+    def _noted_after_timeout(self, client: Any, result: WriteActionResult, after: Doc) -> WriteActionResult:
+        """The decision row after a timed-out PUT whose PO changed: saved (``done``) or partly saved ("Check in
+        AutoCount: <DocNo>", never retried)."""
+        saved = result.outcome == OUTCOME_DONE
+        timeout_readback.note(client, "PUT", EDIT_PO_PATH,
+                              timeout_readback.SAVED_AFTER_TIMEOUT if saved else timeout_readback.PARTLY_SAVED)
+        if not saved:
+            result.message = timeout_readback.check_message(after.get("DocNo")) + (
+                f" ({result.message})" if result.message else "")
+        return result
+
+    def _verify_put(
+        self,
+        plan: _Plan,
+        company: AcCompany,
+        base_url: str,
+        client: Any,
+        row: AcWriteAction,
+        reader: AutoCountDocReader,
+        before: Doc,
+        body: Doc,
+        so_doc: Optional[Doc],
+        after: Doc,
+    ) -> WriteActionResult:
+        """The PO as read back after the PUT, judged (moved out of ``_put_and_verify`` unchanged)."""
         row.after_json = payloads.public_doc(after)  # a read-back in hand is always verified, whatever the clock says
         changed = self._shipping_po_changed(row, before, after)
         if changed is not None:
@@ -947,7 +1003,8 @@ class WriteBackService(WriteFrame):
     ) -> WriteActionResult:
         """Second write of a split link: put the vendor-placed new row back to what
         the split sent, at the SO row's location. AutoCount resets a new
-        SO-transferred row to HQ, price 0 and an empty date (B4). Never retried.
+        SO-transferred row to HQ, price 0 and an empty date (B4). Sent once; after a timeout it is
+        read back and, unchanged, sent once more (it names its row: AUTOCOUNT-PO-TIMEOUT-READBACK).
         Only the location not landing is ``done`` with ``LOCATION_NOT_MOVED`` (the
         link stands); a price / date not landing is ``mismatch``
         ``ROW_VALUES_NOT_KEPT``, never a quiet ``done`` on a zero-priced row. The values are
@@ -992,12 +1049,30 @@ class WriteBackService(WriteFrame):
         verified = False
         # The link is verified: past the deadline the restore is simply not attempted
         # (no vendor call after it).
+        settled_after: Optional[Doc] = None
         try:
             if self._expired():
                 raise _SkipMove()
-            response = client.put(EDIT_PO_PATH, body2)  # never retried
+            # a timeout is read back against the PO after PUT 1; this PUT names its row: retried once when unchanged
+            settled = self._send_settled(client, body2, plan, reader, before, unchanged_from=after1)
+            if settled.pending is not None:
+                raise WriteTransportError(settled.pending)
+            if settled.after is not None:
+                settled_after = settled.after
+                raise _SkipMove()
+            response = settled.response
         except _SkipMove:
-            pass
+            if settled_after is not None:  # the restore landed (in full or in part) after a timeout
+                row.response_json = [row.response_json[0], {"error": timeout_readback.WRITE_TIMEOUT}]
+                row.after_json = [payloads.public_doc(after1), payloads.public_doc(settled_after)]
+                changed = self._shipping_po_changed(row, after1, settled_after)
+                if changed is not None:
+                    self.db.commit()
+                    return changed
+                final = settled_after
+                verified = True
+                if verify_relocate(after1, settled_after, new_key, restore.get("Location"), body2, values):
+                    code = None
         except WriteTransportError as exc:
             row.response_json = [row.response_json[0], {"error": exc.code}]
         else:

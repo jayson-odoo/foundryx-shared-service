@@ -3,7 +3,7 @@
 One frame for every level-1 primitive over the kind table (QT | SO | PO | SPO):
 company -> db3-guarded write connection -> capability -> busy -> document date
 (AC-57-20) -> fresh GET -> stale -> pure builder + transfer guards -> commit the
-``in_flight`` action row -> ONE vendor call (never retried) -> GET back -> verify
+``in_flight`` action row -> ONE vendor call (after a timeout: read back, an idempotent edit resent once) -> GET back -> verify
 -> finish -> stage + push (SO / PO / SPO; QT is answered only).
 
 AC-57-19: the action row records the exact call (method, path without host, body,
@@ -249,10 +249,13 @@ def _groups_of(call: "_Call") -> List[Tuple[int, Sequence[Dict[str, Any]]]]:
     return [(int(call.dtl_key or 0), call.lines or [])]
 
 
-def _unchanged(before: Doc, after: Doc) -> bool:
+def doc_unchanged(before: Doc, after: Doc) -> bool:
     """The document reads back exactly as before the PUT (its stamp and every row)."""
     return (before.get("LastModified") == after.get("LastModified")
             and _rows_as_read(before) == _rows_as_read(after))
+
+
+_unchanged = doc_unchanged
 
 
 def _rows_as_read(doc: Doc) -> List[Doc]:
