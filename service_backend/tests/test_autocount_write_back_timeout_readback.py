@@ -286,3 +286,50 @@ def test_split_restore_put_saved_before_the_timeout_is_done(oh, world):
                                     so_dtl_key=world.so_a, qty=2))
     assert res.outcome == "done", (res.outcome, res.error_code)
     assert len(_puts(oh)) == 2
+
+
+# ---- the action deadline still holds --------------------------------------------------------------------------
+
+class _NoteClient:
+    def __init__(self):
+        self.notes: List[str] = []
+
+    def note_timeout_check(self, method, path, code):
+        self.notes.append(code)
+
+
+def test_no_retry_once_the_action_deadline_has_passed():
+    from modules.autocount.write_back.client import WriteTransportError
+
+    sent: List[int] = []
+
+    def send():
+        sent.append(1)
+        raise WriteTransportError("WRITE_TIMEOUT")
+
+    clock = iter([True, False])  # time for the read, none left for the retry
+    client = _NoteClient()
+    settled = tr.send_settled(
+        client, "PUT", "/EditPurchaseOrderbydockey", {"DocKey": 1, "Details": [{"DtlKey": 5}]},
+        send=send, read=lambda: {"DocKey": 1}, unchanged=lambda after: True, in_time=lambda: next(clock),
+    )
+    assert settled.pending == "WRITE_TIMEOUT" and len(sent) == 1
+    assert client.notes == [tr.NO_TIME_LEFT]
+
+
+def test_no_read_once_the_action_deadline_has_passed():
+    from modules.autocount.write_back.client import WriteTransportError
+
+    reads: List[int] = []
+
+    def send():
+        raise WriteTransportError("WRITE_TIMEOUT")
+
+    def read():
+        reads.append(1)
+        return {}
+
+    client = _NoteClient()
+    settled = tr.send_settled(client, "PUT", "/x", {"DocKey": 1}, send=send, read=read,
+                              unchanged=lambda after: True, in_time=lambda: False)
+    assert settled.pending == "WRITE_TIMEOUT" and reads == [] and client.notes == [tr.NO_TIME_LEFT]
