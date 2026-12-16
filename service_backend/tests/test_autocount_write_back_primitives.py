@@ -507,7 +507,7 @@ def test_ac_57_18_so_qty_below_transferred_refused(h):
     assert ok.outcome == "done", ok.error_code
 
 
-# ---- AC-57-05: no retry; vendor errors ----------------------------------------------------------------------
+# ---- AC-57-05: one retry only for an idempotent edit after a timeout; vendor errors ----------------------
 
 def test_ac_57_05_timeout_unsaved_edit_is_retried_once_then_pending(h):
     """AUTOCOUNT-PO-TIMEOUT-READBACK (owner R335): a timed-out edit that read back unchanged is sent ONCE more

@@ -333,3 +333,79 @@ def test_no_read_once_the_action_deadline_has_passed():
     settled = tr.send_settled(client, "PUT", "/x", {"DocKey": 1}, send=send, read=read,
                               unchanged=lambda after: True, in_time=lambda: False)
     assert settled.pending == "WRITE_TIMEOUT" and reads == [] and client.notes == [tr.NO_TIME_LEFT]
+
+
+# ---- review round 1: a late first save, the split's decisions ------------------------------------------------
+
+def _late_first_save(vendor):
+    """The first PUT times out WITHOUT being applied yet; AutoCount saves it while the retry is in flight, and
+    the retry is then refused (500) - the case where the unchanged read could not see the save coming."""
+    import httpx
+
+    real = vendor._handle
+    held: List[Any] = []
+
+    def handle(request):
+        if request.method == "PUT" and not held:
+            held.append(request.content)
+            raise httpx.ReadTimeout("held")
+        if request.method == "PUT" and len(held) == 1:
+            held.append(b"")
+            first = httpx.Request("PUT", request.url, content=held[0], headers=request.headers)
+            real(first)  # the first save lands now
+            return httpx.Response(500, text="row not found")
+        return real(request)
+
+    vendor.transport = httpx.MockTransport(handle)
+
+
+def test_primitive_retry_refused_after_a_late_first_save_is_read_and_done(h):
+    keys = _po(h)
+    _late_first_save(h.vendor)
+    res = h.edit("PO", 7001, {}, [{"DtlKey": keys[0], "Qty": 12}])
+    assert res.outcome == "done", (res.outcome, res.error_code)
+    assert _qty(h, keys[0]) == 12
+    assert _checks(h, res.action_id) == [tr.RETRY_AFTER_TIMEOUT, tr.SAVED_AFTER_TIMEOUT]
+
+
+def test_relocate_retry_refused_after_a_late_first_save_is_read_and_done(oh, world):
+    _late_first_save(oh.vendor)
+    res = _relocate(oh, world)
+    assert res.outcome == "done", (res.outcome, res.error_code)
+    assert _checks(oh, res.action_id) == [tr.RETRY_AFTER_TIMEOUT, tr.SAVED_AFTER_TIMEOUT]
+
+
+def _split(oh, world):
+    return oh.run("split_link", dict(po_doc_key=7001, po_dtl_key=world.p_free, so_doc_key=7002,
+                                     so_dtl_key=world.so_a, qty=2))
+
+
+def _op_checks(oh) -> List[str]:
+    oh.db.expire_all()
+    rows = oh.db.query(AcApiCallLog).order_by(AcApiCallLog.created_at).all()
+    return [r.error_code for r in rows if r.outcome == "timeout_check"]
+
+
+def test_split_restore_saved_after_a_timeout_writes_its_decision(oh, world):
+    oh.vendor.apply_then_timeout_next("PUT", EDIT_PO, after=1)
+    res = _split(oh, world)
+    assert res.outcome == "done", (res.outcome, res.error_code)
+    assert _op_checks(oh) == [tr.SAVED_AFTER_TIMEOUT]
+
+
+def test_split_restore_timing_out_twice_says_check_in_autocount(oh, world):
+    oh.vendor.timeout_next("PUT", EDIT_PO, after=1)
+    oh.vendor.timeout_next("PUT", EDIT_PO, after=1)
+    res = _split(oh, world)
+    assert res.outcome != "done" or res.error_code is not None, (res.outcome, res.error_code)
+    assert tr.CHECK_IN_AUTOCOUNT in res.message, res.message
+    assert _op_checks(oh) == [tr.RETRY_AFTER_TIMEOUT, tr.TIMEOUT_AGAIN]
+
+
+def test_split_first_put_saved_after_a_timeout_is_judged_on_its_own(oh, world):
+    oh.vendor.apply_then_timeout_next("PUT", EDIT_PO)  # PUT 1 (adds a row) lands, its answer is lost
+    oh.vendor.fail_next("PUT", EDIT_PO, 500, "kaput")  # the restore PUT then fails: the split is not clean
+    res = _split(oh, world)
+    assert len(_puts(oh)) == 2  # PUT 1 never resent
+    assert _op_checks(oh)[0] == tr.SAVED_AFTER_TIMEOUT  # PUT 1 itself saved in full
+    assert tr.PARTLY_SAVED not in _op_checks(oh)

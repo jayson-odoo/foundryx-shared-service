@@ -10,7 +10,12 @@ write (``primitives._send``, ``service._put_and_verify`` and the split's second 
   an edit adding a ``DtlKey 0`` row, a cancel) is never resent (it could add the rows twice) and stays unknown;
 * the document changed -> ``after`` goes back to the caller, whose own verify says saved (``SAVED_AFTER_TIMEOUT``)
   or partly saved (``PARTLY_SAVED``, never retried: "check in AutoCount");
+* the retry answered a refusal -> read again: changed = the first save landed meanwhile (judged as above),
+  unchanged = the refusal stands;
 * the document cannot be read, the action's deadline has passed or the retry timed out too -> unknown, as before.
+
+An unchanged read cannot tell a lost write from one AutoCount is still saving: for an idempotent edit that is
+harmless (both write the same absolute values), which is why only those are ever resent.
 
 Only a timeout starts this: a connect error, a vendor answer and a guard refusal are unchanged. Every step is a
 row in ``ac_api_call_log`` (the timed-out call, the GET and the retry by the client and reader themselves, the
@@ -134,12 +139,22 @@ def send_settled(
         note(client, method, path, RETRY_AFTER_TIMEOUT)
         retried = True
         try:
-            return Settled(response=send(), retried=True, timed_out=True)
+            response = send()
         except WriteTransportError as exc:
             if exc.code != WRITE_TIMEOUT:
                 note(client, method, path, exc.code)
-                return Settled(pending=WRITE_TIMEOUT, retried=True, timed_out=True)
-        # second timeout: one more read below, never a second retry
+                return Settled(pending=exc.code, retried=True, timed_out=True)
+            continue  # second timeout: one more read, never a second retry
+        if response.ok:
+            return Settled(response=response, retried=True, timed_out=True)
+        # the retry was refused: the first save may have landed meanwhile (the read could not see it coming), so
+        # the document decides, never the answer alone
+        after = _read(client, method, path, read, in_time, before_read, retried)
+        if isinstance(after, Settled):
+            return after
+        if not unchanged(after):
+            return Settled(after=after, retried=True, timed_out=True)
+        return Settled(response=response, retried=True, timed_out=True)
 
 
 def _read(
