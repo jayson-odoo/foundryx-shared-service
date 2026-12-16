@@ -832,8 +832,8 @@ class WriteBackService(WriteFrame):
             message = timeout_readback.check_message(before.get("DocNo")) if settled.retried else ""
             return self._finish(row, OUTCOME_PENDING, settled.pending, message=message)
         if settled.after is not None:  # the PO changed after a timeout: the normal verify decides
-            result = self._verify_put(plan, company, base_url, client, row, reader, before, body, so_doc, settled.after)
-            return self._noted_after_timeout(client, result, settled.after)
+            return self._verify_put(plan, company, base_url, client, row, reader, before, body, so_doc, settled.after,
+                                    timeout_client=client)
         response = settled.response
         row.response_status = response.status_code
         # a failure keeps its status and the redacted text only (AC-57-47); a success as it came
@@ -870,15 +870,11 @@ class WriteBackService(WriteFrame):
             before_read=self.db.commit,
         )
 
-    def _noted_after_timeout(self, client: Any, result: WriteActionResult, after: Doc) -> WriteActionResult:
-        """The decision row after a timed-out PUT whose PO changed: saved (``done``) or partly saved ("Check in
-        AutoCount: <DocNo>", never retried)."""
-        saved = result.outcome == OUTCOME_DONE
-        timeout_readback.note(client, "PUT", EDIT_PO_PATH,
-                              timeout_readback.SAVED_AFTER_TIMEOUT if saved else timeout_readback.PARTLY_SAVED)
-        if not saved:
-            result.message = timeout_readback.check_message(after.get("DocNo")) + (
-                f" ({result.message})" if result.message else "")
+    @staticmethod
+    def _partly_after_timeout(client: Any, result: WriteActionResult, doc_no: Any) -> WriteActionResult:
+        """A PUT that timed out and then read back changed but NOT as sent: never retried, "Check in AutoCount"."""
+        timeout_readback.note(client, "PUT", EDIT_PO_PATH, timeout_readback.PARTLY_SAVED)
+        result.message = timeout_readback.check_message(doc_no) + (f" ({result.message})" if result.message else "")
         return result
 
     def _verify_put(
@@ -893,11 +889,17 @@ class WriteBackService(WriteFrame):
         body: Doc,
         so_doc: Optional[Doc],
         after: Doc,
+        *,
+        timeout_client: Any = None,
     ) -> WriteActionResult:
-        """The PO as read back after the PUT, judged (moved out of ``_put_and_verify`` unchanged)."""
+        """The PO as read back after the PUT, judged (moved out of ``_put_and_verify``). ``timeout_client`` = the PUT
+        timed out and this is the timeout read-back: THIS PUT's own verdict is its decision row (a split's restore
+        PUT that follows writes its own)."""
         row.after_json = payloads.public_doc(after)  # a read-back in hand is always verified, whatever the clock says
         changed = self._shipping_po_changed(row, before, after)
         if changed is not None:
+            if timeout_client is not None:
+                return self._partly_after_timeout(timeout_client, changed, after.get("DocNo"))
             return changed
         is_split = plan.action == ACTION_LINK and any(
             not r.get("DtlKey") for r in body.get("Details") or []
@@ -913,7 +915,12 @@ class WriteBackService(WriteFrame):
         else:
             ok = verify_readback(before, after, body, ignore_new_row_location=is_split)
         if not ok:
-            return self._finish(row, OUTCOME_MISMATCH, "READBACK_MISMATCH")
+            result = self._finish(row, OUTCOME_MISMATCH, "READBACK_MISMATCH")
+            if timeout_client is not None:
+                return self._partly_after_timeout(timeout_client, result, after.get("DocNo"))
+            return result
+        if timeout_client is not None:
+            timeout_readback.note(timeout_client, "PUT", EDIT_PO_PATH, timeout_readback.SAVED_AFTER_TIMEOUT)
         if plan.action == ACTION_LINK:  # the next guard sees PUT 1 before the SO row lock is released
             refresh_po_links_from_doc(self.db, company.tenant_id, company.id,
                                       f"{company.database_name}:{plan.doc_key}", after)
@@ -1050,12 +1057,14 @@ class WriteBackService(WriteFrame):
         # The link is verified: past the deadline the restore is simply not attempted
         # (no vendor call after it).
         settled_after: Optional[Doc] = None
+        unknown_after_retry = False
         try:
             if self._expired():
                 raise _SkipMove()
             # a timeout is read back against the PO after PUT 1; this PUT names its row: retried once when unchanged
             settled = self._send_settled(client, body2, plan, reader, before, unchanged_from=after1)
             if settled.pending is not None:
+                unknown_after_retry = settled.retried
                 raise WriteTransportError(settled.pending)
             if settled.after is not None:
                 settled_after = settled.after
@@ -1095,6 +1104,23 @@ class WriteBackService(WriteFrame):
                     verified = True
                     if verify_relocate(after1, after2, new_key, restore.get("Location"), body2, values):
                         code = None
+        result = self._split_verdict(plan, company, row, before, final, new_key, code, verified, readable,
+                                     readable_values)
+        if settled_after is not None:  # the restore PUT timed out and read back changed: its decision row
+            if result.outcome == OUTCOME_DONE and result.error_code is None:
+                timeout_readback.note(client, "PUT", EDIT_PO_PATH, timeout_readback.SAVED_AFTER_TIMEOUT)
+            else:
+                self._partly_after_timeout(client, result, final.get("DocNo"))
+        elif unknown_after_retry:  # sent twice, both timed out, still as before: only a person can tell
+            result.message = timeout_readback.check_message(after1.get("DocNo")) + (
+                f" ({result.message})" if result.message else "")
+        return result
+
+    def _split_verdict(
+        self, plan: _Plan, company: AcCompany, row: AcWriteAction, before: Doc, final: Doc, new_key: int,
+        code: Optional[str], verified: bool, readable: Doc, readable_values: Doc,
+    ) -> WriteActionResult:
+        """The split's answer once its restore PUT is settled (moved out of ``_finish_split`` unchanged)."""
         landed = next((r for r in final.get("Details") or [] if r.get("DtlKey") == new_key), {})
         if readable_values and (not verified or payloads.transfer_row_drift(readable_values, landed)):
             self.db.commit()

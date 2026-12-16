@@ -229,7 +229,7 @@ def qty_of(h, key):
     return None if row is None else Decimal(str(row["Qty"]))
 
 
-def test_r2d_merge_pending_and_landed_is_done_with_no_second_put(h, mworld):
+def test_r2d_merge_pending_and_landed_is_done_with_no_fresh_put(h, mworld):
     pend_merge(h, mworld)
     h.vendor._edit("PO", puts(h)[0].body)  # linked row gone, free row 4 + 4
     assert qty_of(h, mworld.p_free) == Decimal(8)
