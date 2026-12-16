@@ -217,10 +217,9 @@ def mworld(h):
 
 def pend_merge(h, w, key="mg-1"):
     h.vendor.timeout_next("PUT", "EditPurchaseOrderbydockey")
-    h.vendor.timeout_next("PUT", "EditPurchaseOrderbydockey")  # and its one retry (timeout read-back)
     res = h.run("unlink_row", w.params["unlink_row"], key=key)
     assert res.outcome == "pending_verification", (res.outcome, res.error_code)
-    assert len(puts(h)) == 2
+    assert len(puts(h)) == 1
     return res
 
 
@@ -229,13 +228,13 @@ def qty_of(h, key):
     return None if row is None else Decimal(str(row["Qty"]))
 
 
-def test_r2d_merge_pending_and_landed_is_done_with_no_fresh_put(h, mworld):
+def test_r2d_merge_pending_and_landed_is_done_with_no_second_put(h, mworld):
     pend_merge(h, mworld)
     h.vendor._edit("PO", puts(h)[0].body)  # linked row gone, free row 4 + 4
     assert qty_of(h, mworld.p_free) == Decimal(8)
     res = h.run("unlink_row", mworld.params["unlink_row"], key="mg-1")
     assert res.outcome == "done", (res.outcome, res.error_code)
-    assert len(puts(h)) == 2
+    assert len(puts(h)) == 1
     assert res.replaced_lines == [(mworld.p_linked, mworld.p_free)]
 
 
@@ -243,7 +242,7 @@ def test_r2d_merge_pending_and_nothing_landed_sends_one_fresh_put(h, mworld):
     pend_merge(h, mworld)
     res = h.run("unlink_row", mworld.params["unlink_row"], key="mg-1")
     assert res.outcome == "done", (res.outcome, res.error_code)
-    assert len(puts(h)) == 3 and qty_of(h, mworld.p_free) == Decimal(8)
+    assert len(puts(h)) == 2 and qty_of(h, mworld.p_free) == Decimal(8)
 
 
 def test_r2d_merge_pending_with_the_linked_row_deleted_by_hand_needs_attention(h, mworld):
@@ -252,7 +251,7 @@ def test_r2d_merge_pending_with_the_linked_row_deleted_by_hand_needs_attention(h
     po["Details"] = [r for r in po["Details"] if r["DtlKey"] != mworld.p_linked]  # gone, free row untouched (4)
     res = h.run("unlink_row", mworld.params["unlink_row"], key="mg-1")
     assert res.outcome == "needs_attention", (res.outcome, res.error_code)
-    assert len(puts(h)) == 2
+    assert len(puts(h)) == 1
 
 
 def test_r2d_merge_pending_with_the_free_row_changed_otherwise_needs_attention(h, mworld):
@@ -261,7 +260,7 @@ def test_r2d_merge_pending_with_the_free_row_changed_otherwise_needs_attention(h
     next(r for r in h.vendor.rows("PO", 7001) if r["DtlKey"] == mworld.p_free)["Qty"] = 9  # ... then edited
     res = h.run("unlink_row", mworld.params["unlink_row"], key="mg-1")
     assert res.outcome == "needs_attention", (res.outcome, res.error_code)
-    assert len(puts(h)) == 2
+    assert len(puts(h)) == 1
 
 
 # ============================== (e) resume-settled not-applied is released ======================

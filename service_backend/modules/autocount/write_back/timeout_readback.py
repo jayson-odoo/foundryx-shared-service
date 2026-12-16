@@ -6,8 +6,8 @@ write (``primitives._send``, ``service._put_and_verify`` and the split's second 
 
 * one read of the document right after the timeout (the caller's own read-back);
 * the document reads exactly as before -> not saved: an idempotent edit (PUT by DocKey, every row carrying its
-  DtlKey, so a late first save and the retry write the same values) is sent ONCE more; anything else (a create,
-  an edit adding a ``DtlKey 0`` row, a cancel) is never resent (it could add the rows twice) and stays unknown;
+  DtlKey, no row delete, so a late first save and the retry write the same values) is sent ONCE more; anything
+  else (a create, an edit adding a ``DtlKey 0`` row, a row delete, a cancel) is never resent and stays unknown;
 * the document changed -> ``after`` goes back to the caller, whose own verify says saved (``SAVED_AFTER_TIMEOUT``)
   or partly saved (``PARTLY_SAVED``, never retried: "check in AutoCount");
 * the retry answered a refusal -> read again: changed = the first save landed meanwhile (judged as above),
@@ -62,7 +62,8 @@ def _dtl_key(row: Any) -> Any:
 
 def is_idempotent_edit(method: str, body: Any) -> bool:
     """An edit sending it twice cannot change twice: a PUT by DocKey whose every row names an existing row
-    (non-zero ``DtlKey`` / ``Dtlkey``). A ``DtlKey 0`` (or missing) row is a NEW row: never."""
+    (non-zero ``DtlKey`` / ``Dtlkey``) with absolute values. A ``DtlKey 0`` (or missing) row is a NEW row and a
+    ``FullTransferOption "D"`` row deletes one: never."""
     if method.upper() != "PUT" or not isinstance(body, dict) or not body.get("DocKey"):
         return False
     rows = body.get("Details")
@@ -71,6 +72,8 @@ def is_idempotent_edit(method: str, body: Any) -> bool:
     if not isinstance(rows, list):
         return False
     for row in rows:
+        if isinstance(row, dict) and str(row.get("FullTransferOption") or "").upper() == "D":
+            return False  # a row delete: AutoCount's answer to a "D" for a row already gone is unconfirmed (vendor Q16)
         key = _dtl_key(row)
         try:
             if key is None or isinstance(key, bool) or int(key) <= 0:

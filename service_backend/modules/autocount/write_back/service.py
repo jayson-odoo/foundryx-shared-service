@@ -1077,7 +1077,7 @@ class WriteBackService(WriteFrame):
                 changed = self._shipping_po_changed(row, after1, settled_after)
                 if changed is not None:
                     self.db.commit()
-                    return changed
+                    return self._partly_after_timeout(client, changed, settled_after.get("DocNo"))
                 final = settled_after
                 verified = True
                 if verify_relocate(after1, settled_after, new_key, restore.get("Location"), body2, values):

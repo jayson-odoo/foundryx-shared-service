@@ -203,7 +203,9 @@ def test_connect_error_is_not_read_back(h, monkeypatch):
 # ---- the idempotency rule -----------------------------------------------------------------------------------
 
 @pytest.mark.parametrize("method,body,expected", [
-    ("PUT", {"DocKey": 1, "Details": [{"DtlKey": 5}, {"DtlKey": 6, "FullTransferOption": "D"}]}, True),
+    ("PUT", {"DocKey": 1, "Details": [{"DtlKey": 5}, {"DtlKey": 6, "FullTransferOption": "F"}]}, True),
+    # a row delete: what AutoCount does with a "D" for a row already gone is an open vendor question: never resent
+    ("PUT", {"DocKey": 1, "Details": [{"DtlKey": 5}, {"DtlKey": 6, "FullTransferOption": "D"}]}, False),
     ("PUT", {"DocKey": 1, "Details": [{"Dtlkey": 5}]}, True),  # DO casing
     ("PUT", {"DocKey": 1}, True),  # header only
     ("PUT", {"DocKey": 1, "Details": [{"DtlKey": 5}, {"DtlKey": 0}]}, False),  # a new row
@@ -409,3 +411,25 @@ def test_split_first_put_saved_after_a_timeout_is_judged_on_its_own(oh, world):
     assert len(_puts(oh)) == 2  # PUT 1 never resent
     assert _op_checks(oh)[0] == tr.SAVED_AFTER_TIMEOUT  # PUT 1 itself saved in full
     assert tr.PARTLY_SAVED not in _op_checks(oh)
+
+
+def test_delete_line_unsaved_is_pending_and_never_resent(h):
+    keys = _po(h)
+    h.flag("PO", "delete_line", True)
+    h.vendor.timeout_next("PUT", EDIT_PO)
+    res = h.service().delete_line(**h.args("PO", doc_key=7001, dtl_key=keys[1]))
+    assert res.outcome == "pending_verification", (res.outcome, res.error_code)
+    assert len(_puts(h)) == 1 and len(h.vendor.rows("PO", 7001)) == 2
+    assert _checks(h, res.action_id) == [tr.NOT_SAVED_NO_RETRY]
+
+
+def test_split_restore_saved_after_a_timeout_with_shipping_po_changed_is_check_in_autocount(oh, world):
+    def flip_shipping_po(body):
+        body["ShippingPO"] = "T"
+        return body
+
+    oh.vendor.apply_then_timeout_next("PUT", EDIT_PO, after=1, transform=flip_shipping_po)
+    res = _split(oh, world)
+    assert res.error_code == "SHIPPING_PO_CHANGED", (res.outcome, res.error_code)
+    assert tr.CHECK_IN_AUTOCOUNT in res.message
+    assert _op_checks(oh) == [tr.PARTLY_SAVED]
