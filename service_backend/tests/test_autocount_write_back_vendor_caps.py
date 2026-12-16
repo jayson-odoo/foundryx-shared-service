@@ -299,7 +299,8 @@ def test_split_put2_failure_is_done_with_location_not_moved(h, mode):
     h.ac.put2_mode = mode
     res = _split(h)
     assert res.outcome == "done" and res.error_code == "LOCATION_NOT_MOVED"
-    assert len(h.ac.put_calls) == 2  # PUT2 sent once, never retried, link not undone
+    # PUT2 sent once, link not undone; a timed-out PUT2 that reads back unchanged is sent once more (it names its row)
+    assert len(h.ac.put_calls) == (3 if mode == "timeout" else 2)
     new = h.ac.linked_row(11989)
     assert new["FromSODtlKey"] == 11989 and new["Location"] == "HQ"
     row = h.action(res)
