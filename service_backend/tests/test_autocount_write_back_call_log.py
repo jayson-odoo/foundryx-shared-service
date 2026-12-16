@@ -62,7 +62,8 @@ def sent(h) -> List[tuple]:
 
 
 def logged(h) -> List[tuple]:
-    return [(r.method, r.path) for r in logs(h) if r.outcome != "guard_refused"]
+    # a ``timeout_check`` row is a decision, not a request (AUTOCOUNT-PO-TIMEOUT-READBACK)
+    return [(r.method, r.path) for r in logs(h) if r.outcome not in ("guard_refused", "timeout_check")]
 
 
 def assert_one_row_per_call(h) -> None:
