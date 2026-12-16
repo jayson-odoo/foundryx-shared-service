@@ -112,7 +112,6 @@ def test_r4_3_a_merge_reconcile_that_needs_attention_sends_the_notice(h):
     w = World(h)
     h.vendor.find("PO", 7001)["Details"][1]["UnitPrice"] = 5.0  # the linked row matches a free row: a merge
     h.vendor.timeout_next("PUT", "EditPurchaseOrderbydockey")
-    h.vendor.timeout_next("PUT", "EditPurchaseOrderbydockey")  # and its one retry (timeout read-back)
     first = h.run("unlink_row", w.params["unlink_row"], key="na-2")
     assert first.outcome == "pending_verification"
     po = h.vendor.find("PO", 7001)
