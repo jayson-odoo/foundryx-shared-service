@@ -31,7 +31,7 @@ an ``httpx.MockTransport``. It honours the behaviour recorded on db3 on 4 Nov 20
   ``/ProjectRegbyDate?Date=`` (records changed that day).
 
 Failure injection (each consumed by exactly one call): ``fail_next``,
-``timeout_next``, ``apply_then_500_next``, ``drop_rows_next_create``. Every request
+``timeout_next``, ``apply_then_timeout_next``, ``apply_then_500_next``, ``drop_rows_next_create``. Every request
 lands on ``calls``.
 """
 
@@ -75,10 +75,12 @@ class Call:
 class _Injection:
     method: str
     leaf: str
-    mode: str  # fail | timeout | apply_then_500 | apply_then_refuse | refuse_json
+    mode: str  # fail | timeout | apply_then_timeout | apply_then_500 | apply_then_refuse | refuse_json
     status: int = 500
     text: str = "injected failure"
     skip: int = 0  # matching calls to let through first
+    # apply_then_timeout: what AutoCount actually saved from the body sent (None = all of it)
+    transform: Optional[Callable[[Any], Any]] = None
 
 
 def new_doc(kind: str, doc_key: int, doc_no: str, party: str, rows: List[Dict[str, Any]], *,
@@ -225,6 +227,13 @@ class FakeAutoCountVendor:
     def timeout_next(self, method: str, leaf: str, after: int = 0) -> None:
         self._injections.append(_Injection(method.upper(), leaf.lower(), "timeout", skip=after))
 
+    def apply_then_timeout_next(self, method: str, leaf: str, after: int = 0,
+                                transform: Optional[Callable[[Any], Any]] = None) -> None:
+        """AUTOCOUNT-PO-TIMEOUT-READBACK: AutoCount SAVES the write, then the answer never arrives (the client
+        times out). ``transform`` turns the body sent into what was saved (a part of it), None = all of it."""
+        self._injections.append(_Injection(method.upper(), leaf.lower(), "apply_then_timeout", skip=after,
+                                           transform=transform))
+
     def apply_then_500_next(self, method: str, leaf: str, after: int = 0) -> None:
         self._injections.append(_Injection(method.upper(), leaf.lower(), "apply_then_500", skip=after))
 
@@ -279,6 +288,10 @@ class FakeAutoCountVendor:
         if inj and inj.mode == "refuse_json":
             call.status = 500
             return httpx.Response(500, json={"Message": "An error has occurred.", "ExceptionMessage": inj.text})
+        if inj and inj.mode == "apply_then_timeout":
+            saved = inj.transform(copy.deepcopy(body)) if inj.transform is not None else body
+            self._route(method, leaf, Call(method, call.path, leaf, call.query, saved, raw_target=call.raw_target))
+            raise httpx.ReadTimeout("injected timeout after the save")
         response = self._route(method, leaf, call)
         if inj and inj.mode == "apply_then_500":
             call.status = 500
