@@ -186,6 +186,7 @@ def test_r5_5_a_merge_reconcile_notice_does_not_say_needs_re_keying(h):
     w = World(h)
     h.vendor.find("PO", 7001)["Details"][1]["UnitPrice"] = 5.0
     h.vendor.timeout_next("PUT", "EditPurchaseOrderbydockey")
+    h.vendor.timeout_next("PUT", "EditPurchaseOrderbydockey")  # and its one retry (timeout read-back)
     assert h.run("unlink_row", w.params["unlink_row"], key="sj-2", notifier="default").outcome == "pending_verification"
     po = h.vendor.find("PO", 7001)
     po["Details"] = [r for r in po["Details"] if r["DtlKey"] != w.p_linked]
