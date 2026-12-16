@@ -31,12 +31,16 @@ was never known).
    - **partly changed** (the document changed but does not verify as the request) -> no retry, `mismatch`
      with the message "Check in AutoCount: <DocNo>" (`PARTLY_SAVED`).
    - **cannot be read** -> `pending_verification` as today (`CHECK_UNREADABLE`).
-3. A second timeout on the retry -> one more read: landed -> `done`; else `pending_verification` with
+3. The retry answered with a refusal -> read again before trusting it: changed = the first save landed while the
+   retry was in flight (judged as in rule 2), unchanged = the refusal stands. An unchanged read cannot tell a lost
+   write from one AutoCount is still saving; for an idempotent edit that is harmless (both write the same absolute
+   values), which is why only those are ever resent.
+4. A second timeout on the retry -> one more read: landed -> `done`; else `pending_verification` with
    "Check in AutoCount: <DocNo>". Never a second retry.
-4. Every step is a row in `ac_api_call_log`: the timed-out call (already), the GET (already, via the reader),
+5. Every step is a row in `ac_api_call_log`: the timed-out call (already), the GET (already, via the reader),
    one `timeout_check` row carrying the decision code, and the retry PUT (via the client).
-5. The action deadline (`ACTION_DEADLINE_SECONDS`) still holds: no read and no retry after it.
-6. One shared function decides (`write_back/timeout_readback.py`); every document write that goes through the
+6. The action deadline (`ACTION_DEADLINE_SECONDS`) still holds: no read and no retry after it.
+7. One shared function decides (`write_back/timeout_readback.py`); every document write that goes through the
    client calls it (primitives `_send`, plan-55 `_put_and_verify`, the split's second PUT).
 
 ### Real cases
@@ -59,6 +63,13 @@ was never known).
 - Simulated company: the simulated client never times out, nothing changes.
 - A late save landing after our "unchanged" read on an idempotent edit: the retry writes the same absolute
   values, so the end state is the same.
+
+A split link (PUT 1 adds a row, never resent; PUT 2 restores the new row's values, resendable) writes one decision
+row per PUT, each judged on its own.
+
+## Crew ruling
+
+Q1-Q5 answered (a) = the recommendations above (crew, owner R335 option a, 16 Dec).
 
 ## Reuse ladder
 
