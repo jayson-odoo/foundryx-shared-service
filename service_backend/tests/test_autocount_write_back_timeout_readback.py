@@ -1,0 +1,217 @@
+"""AUTOCOUNT-PO-TIMEOUT-READBACK: after a write times out, the document is read back and the outcome decided.
+
+Behaviour card: documentation/plans/sprint-5/ss-autocount-timeout-readback.md. The vendor is the in-memory
+``FakeAutoCountVendor`` (no network): ``apply_then_timeout_next`` = AutoCount saved, the answer never came;
+``timeout_next`` = it never got the write.
+"""
+
+from __future__ import annotations
+
+from typing import Any, List
+
+import pytest
+
+from modules.autocount.models import AcApiCallLog
+from modules.autocount.write_back import timeout_readback as tr
+from tests.test_autocount_write_back_primitives import Harness, _header, _line
+from tests.write_back_host_pin import pin_test_write_host  # noqa: F401
+
+EDIT_PO = "EditPurchaseOrderbydockey"
+
+
+@pytest.fixture
+def db(session_factory):
+    session = session_factory()
+    try:
+        yield session
+    finally:
+        session.close()
+
+
+@pytest.fixture
+def h(db, session_factory, monkeypatch):
+    return Harness(db, session_factory, monkeypatch)
+
+
+def _po(h):
+    doc = h.seed_doc("PO", 7001, [_line("A", 10, 5.0), _line("B", 4, 6.0, "BR1")], doc_no="PO-TEST-1")
+    return [r["DtlKey"] for r in doc["Details"]]
+
+
+def _puts(h) -> List[Any]:
+    return [c for c in h.vendor.calls if c.method == "PUT"]
+
+
+def _checks(h, action_id: str) -> List[str]:
+    h.db.expire_all()
+    rows = (h.db.query(AcApiCallLog).filter(AcApiCallLog.action_id == action_id)
+            .order_by(AcApiCallLog.created_at).all())
+    return [r.error_code for r in rows if r.outcome == "timeout_check"]
+
+
+def _outcomes(h, action_id: str) -> List[str]:
+    h.db.expire_all()
+    rows = (h.db.query(AcApiCallLog).filter(AcApiCallLog.action_id == action_id)
+            .order_by(AcApiCallLog.created_at).all())
+    return [f"{r.method} {r.outcome}" for r in rows]
+
+
+def _qty(h, dtl_key) -> Any:
+    return next(r["Qty"] for r in h.vendor.rows("PO", 7001) if r["DtlKey"] == dtl_key)
+
+
+# ---- the three outcomes -------------------------------------------------------------------------------------
+
+def test_saved_before_the_timeout_is_done_and_never_resent(h):
+    keys = _po(h)
+    h.vendor.apply_then_timeout_next("PUT", EDIT_PO)
+    res = h.edit("PO", 7001, {}, [{"DtlKey": keys[0], "Qty": 12}])
+    assert res.outcome == "done", (res.outcome, res.error_code)
+    assert len(_puts(h)) == 1
+    assert _qty(h, keys[0]) == 12
+    assert h.action(res).outcome == "done"
+    assert _checks(h, res.action_id) == [tr.SAVED_AFTER_TIMEOUT]
+    assert "PUT timeout" in _outcomes(h, res.action_id)
+
+
+def test_not_saved_idempotent_edit_is_retried_once_then_done(h):
+    keys = _po(h)
+    h.vendor.timeout_next("PUT", EDIT_PO)
+    res = h.edit("PO", 7001, {}, [{"DtlKey": keys[0], "Qty": 12}])
+    assert res.outcome == "done", (res.outcome, res.error_code)
+    puts = _puts(h)
+    assert len(puts) == 2 and puts[0].body == puts[1].body  # the same body, once more
+    assert _qty(h, keys[0]) == 12
+    assert _checks(h, res.action_id) == [tr.RETRY_AFTER_TIMEOUT]
+
+
+def test_partly_saved_is_mismatch_check_in_autocount_never_retried(h):
+    keys = _po(h)
+
+    def first_row_only(body):
+        body["Details"] = body["Details"][:1]
+        return body
+
+    h.vendor.apply_then_timeout_next("PUT", EDIT_PO, transform=first_row_only)
+    res = h.edit("PO", 7001, {}, [{"DtlKey": keys[0], "Qty": 12}, {"DtlKey": keys[1], "Qty": 9}])
+    assert res.outcome == "mismatch", (res.outcome, res.error_code)
+    assert res.message.startswith(tr.CHECK_IN_AUTOCOUNT) and "PO-TEST-1" in res.message
+    assert res.doc_no == "PO-TEST-1"
+    assert len(_puts(h)) == 1
+    assert _qty(h, keys[0]) == 12 and _qty(h, keys[1]) == 4
+    assert _checks(h, res.action_id) == [tr.PARTLY_SAVED]
+
+
+def test_retry_times_out_too_and_still_unsaved_is_pending_check_in_autocount(h):
+    keys = _po(h)
+    h.vendor.timeout_next("PUT", EDIT_PO)
+    h.vendor.timeout_next("PUT", EDIT_PO)
+    res = h.edit("PO", 7001, {}, [{"DtlKey": keys[0], "Qty": 12}])
+    assert res.outcome == "pending_verification", (res.outcome, res.error_code)
+    assert res.error_code == "WRITE_TIMEOUT"
+    assert res.message.startswith(tr.CHECK_IN_AUTOCOUNT) and "PO-TEST-1" in res.message
+    assert len(_puts(h)) == 2  # never a second retry
+    assert _qty(h, keys[0]) == 10
+    assert _checks(h, res.action_id) == [tr.RETRY_AFTER_TIMEOUT, tr.TIMEOUT_AGAIN]
+
+
+def test_retry_times_out_but_saved_is_done(h):
+    keys = _po(h)
+    h.vendor.timeout_next("PUT", EDIT_PO)
+    h.vendor.apply_then_timeout_next("PUT", EDIT_PO)
+    res = h.edit("PO", 7001, {}, [{"DtlKey": keys[0], "Qty": 12}])
+    assert res.outcome == "done", (res.outcome, res.error_code)
+    assert len(_puts(h)) == 2
+    assert _checks(h, res.action_id) == [tr.RETRY_AFTER_TIMEOUT, tr.SAVED_AFTER_TIMEOUT]
+
+
+# ---- never resent when a second send could add rows twice ---------------------------------------------------
+
+def test_add_line_unsaved_is_pending_and_never_resent(h):
+    _po(h)
+    h.vendor.timeout_next("PUT", EDIT_PO)
+    res = h.service().add_line(**h.args("PO", doc_key=7001, line=_line("C", 1, 3.0)))
+    assert res.outcome == "pending_verification", (res.outcome, res.error_code)
+    assert len(_puts(h)) == 1
+    assert len(h.vendor.rows("PO", 7001)) == 2
+    assert _checks(h, res.action_id) == [tr.NOT_SAVED_NO_RETRY]
+
+
+def test_add_line_saved_before_the_timeout_is_done(h):
+    _po(h)
+    h.vendor.apply_then_timeout_next("PUT", EDIT_PO)
+    res = h.service().add_line(**h.args("PO", doc_key=7001, line=_line("C", 1, 3.0)))
+    assert res.outcome == "done", (res.outcome, res.error_code)
+    assert len(_puts(h)) == 1 and len(h.vendor.rows("PO", 7001)) == 3
+    assert res.new_dtl_key is not None
+
+
+def test_create_with_its_number_saved_before_the_timeout_is_done(h):
+    h.vendor.apply_then_timeout_next("POST", "NewPurchaseOrder")
+    res = h.create("PO", header=_header("PO", DocNo="PO-NEW-1"), lines=[_line()])
+    assert res.outcome == "done", (res.outcome, res.error_code)
+    assert len([c for c in h.vendor.calls if c.method == "POST"]) == 1
+    assert _checks(h, res.action_id) == [tr.SAVED_AFTER_TIMEOUT]
+
+
+def test_create_unsaved_is_pending_and_never_resent(h):
+    h.vendor.timeout_next("POST", "NewPurchaseOrder")
+    res = h.create("PO", header=_header("PO", DocNo="PO-NEW-2"), lines=[_line()])
+    assert res.outcome == "pending_verification", (res.outcome, res.error_code)
+    assert len([c for c in h.vendor.calls if c.method == "POST"]) == 1
+    assert _checks(h, res.action_id) == [tr.NOT_SAVED_NO_RETRY]
+
+
+# ---- unchanged behaviour ------------------------------------------------------------------------------------
+
+def test_unreadable_after_the_timeout_stays_pending(h):
+    import httpx
+
+    keys = _po(h)
+    h.vendor.timeout_next("PUT", EDIT_PO)
+    real = h.vendor._handle
+
+    def reads_fail_after_the_put(request):
+        if request.method == "GET" and _puts(h):
+            return httpx.Response(500, text="read failed")
+        return real(request)
+
+    h.vendor.transport = httpx.MockTransport(reads_fail_after_the_put)
+    res = h.edit("PO", 7001, {}, [{"DtlKey": keys[0], "Qty": 12}])
+    assert res.outcome == "pending_verification", (res.outcome, res.error_code)
+    assert len(_puts(h)) == 1
+    assert _checks(h, res.action_id) == [tr.CHECK_UNREADABLE]
+
+
+def test_connect_error_is_not_read_back(h, monkeypatch):
+    import httpx
+
+    keys = _po(h)
+    real = h.vendor._handle
+
+    def refuse_put(request):
+        if request.method == "PUT":
+            raise httpx.ConnectError("injected")
+        return real(request)
+
+    h.vendor.transport = httpx.MockTransport(refuse_put)
+    res = h.edit("PO", 7001, {}, [{"DtlKey": keys[0], "Qty": 12}])
+    assert res.outcome == "pending_verification" and res.error_code == "WRITE_CONNECT"
+    assert _checks(h, res.action_id) == []
+
+
+# ---- the idempotency rule -----------------------------------------------------------------------------------
+
+@pytest.mark.parametrize("method,body,expected", [
+    ("PUT", {"DocKey": 1, "Details": [{"DtlKey": 5}, {"DtlKey": 6, "FullTransferOption": "D"}]}, True),
+    ("PUT", {"DocKey": 1, "Details": [{"Dtlkey": 5}]}, True),  # DO casing
+    ("PUT", {"DocKey": 1}, True),  # header only
+    ("PUT", {"DocKey": 1, "Details": [{"DtlKey": 5}, {"DtlKey": 0}]}, False),  # a new row
+    ("PUT", {"DocKey": 1, "Details": [{"ItemCode": "A"}]}, False),  # no key = a new row
+    ("PUT", {"DocKey": 1, "Details": [{"DtlKey": "x"}]}, False),
+    ("PUT", {"Details": [{"DtlKey": 5}]}, False),  # no DocKey
+    ("POST", {"DocKey": 1, "Details": [{"DtlKey": 5}]}, False),  # a create
+    ("DELETE", None, False),  # a cancel
+])
+def test_is_idempotent_edit(method, body, expected):
+    assert tr.is_idempotent_edit(method, body) is expected
