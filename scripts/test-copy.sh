@@ -111,7 +111,7 @@ drop_clone() {
 clone_db() {
   psql "${COPY_DATABASE_BASE}/postgres" -v ON_ERROR_STOP=1 -q \
     -c "CREATE DATABASE \"${DB}\" TEMPLATE \"${TEMPLATE_DB}\"" \
-    || die "could not clone ${TEMPLATE_DB} (is it in use by another session?)"
+    || { release_slot; die "could not clone ${TEMPLATE_DB} (is it in use by another session?)"; }
 }
 
 start_group() {
