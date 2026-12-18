@@ -6,8 +6,9 @@
  *   - "People with access" - add named users, each with their own View/Edit role.
  *   - "General access" - Restricted | Anyone in the workspace | Anyone with the
  *     link, with a role; the Public option is hidden when the tenant ceiling is
- *     off, and Editor is disabled for Public when ceiling=view or the user lacks
- *     documents.manage (foolproof - can't configure a guaranteed rejection).
+ *     off. Editor is locked everywhere for a user without documents.manage
+ *     (edit lets the holder upload, which is manage work) and for Public when
+ *     ceiling=view (foolproof - can't configure a guaranteed rejection).
  *   - Advanced - expiry, password, and (public-edit) upload caps.
  * The copyable link never changes when access is edited (Google semantics).
  */
@@ -155,7 +156,12 @@ function Body({
     void setPeople(share.people.map((p) => (p.id === userId ? { ...p, capability } : p)));
 
   const generalEditDisabled =
-    share.generalAccess === 'public' && publicEditLocked;
+    !canManage || (share.generalAccess === 'public' && publicEditLocked);
+  const roleOptions = (locked: boolean) =>
+    ROLE_OPTIONS.map((o) => ({
+      ...o,
+      label: locked && o.value === 'edit' ? 'Editor (locked)' : o.label,
+    }));
 
   return (
     <div className="flex flex-col gap-4">
@@ -189,9 +195,12 @@ function Body({
                 <span className="min-w-0 flex-1 truncate text-sm">{p.name || p.email || p.id}</span>
                 <div className="w-24 shrink-0">
                   <SearchSelect
-                    options={ROLE_OPTIONS}
+                    options={roleOptions(!canManage)}
                     value={p.capability ?? 'view'}
-                    onChange={(v) => setPersonRole(p.id, v as ShareCapability)}
+                    onChange={(v) => {
+                      if (!canManage && v === 'edit') return;
+                      setPersonRole(p.id, v as ShareCapability);
+                    }}
                     ariaLabel="Person role"
                   />
                 </div>
@@ -227,10 +236,7 @@ function Body({
           {share.generalAccess !== 'restricted' && (
             <div className="w-28 shrink-0">
               <SearchSelect
-                options={ROLE_OPTIONS.map((o) => ({
-                  ...o,
-                  label: generalEditDisabled && o.value === 'edit' ? 'Editor (locked)' : o.label,
-                }))}
+                options={roleOptions(generalEditDisabled)}
                 value={share.capability}
                 onChange={(v) => {
                   if (generalEditDisabled && v === 'edit') return;
@@ -246,10 +252,11 @@ function Body({
             Public links are turned off for this workspace - enable them in Document settings.
           </p>
         )}
-        {share.generalAccess === 'public' && publicEditLocked && (
-          <p className="text-xs text-warning">
-            {ceiling === 'view' ? 'Public links are view-only here.' : 'Public edit requires the Manage documents permission.'}
-          </p>
+        {!canManage ? (
+          <p className="text-xs text-warning">Edit access requires the Manage documents permission.</p>
+        ) : (
+          share.generalAccess === 'public' &&
+          publicEditLocked && <p className="text-xs text-warning">Public links are view-only here.</p>
         )}
       </div>
 

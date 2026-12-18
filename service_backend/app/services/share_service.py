@@ -262,6 +262,26 @@ class ShareService:
         if new_cap not in SHARE_CAPABILITIES:
             raise ShareInvalid("Invalid capability.")
 
+        # Edit lets the holder upload over the target's files, which is
+        # `documents.manage` work: only a manager may hand it out, to anyone.
+        # An edit grant that already stood may stay.
+        if not can_manage:
+            had_general_edit = (
+                share.general_access in (SHARE_ACCESS_WORKSPACE, SHARE_ACCESS_PUBLIC)
+                and share.general_capability == SHARE_CAP_EDIT
+            )
+            gives_general_edit = (
+                new_access in (SHARE_ACCESS_WORKSPACE, SHARE_ACCESS_PUBLIC)
+                and new_cap == SHARE_CAP_EDIT
+            )
+            previous_people = self._people_caps(share)
+            gives_person_edit = any(
+                p.capability == SHARE_CAP_EDIT and previous_people.get(p.userId) != SHARE_CAP_EDIT
+                for p in (req.people or [])
+            )
+            if (gives_general_edit and not had_general_edit) or gives_person_edit:
+                raise ShareForbidden("Edit access requires the Manage documents permission.")
+
         # Public-access ceiling + manage gates (server-side, never trust client).
         if new_access == SHARE_ACCESS_PUBLIC:
             ceiling = self._ceiling(tenant_id)
