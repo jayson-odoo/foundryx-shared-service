@@ -53,7 +53,7 @@ DB query / raw SQL in a router · a React component calling axios/fetch directly
 - Per-module Alembic; modules register into the shared engines (status/rule/template/workflow/form/import/terminology) at install - don't fork an engine.
 
 ## Agents-team orchestration (the quality lever as the codebase grows)
-Audit-first (Explore → per-AC gap matrix) → coder(s) → tester → reviewer, loop on findings. **Every subagent brief MUST embed this file's Design mandates + DoD gate + hard-fail rules** - a subagent starts with zero project memory; the brief is its only guardrail. Sequential coders on a shared branch when files overlap (parallel same-tree edits race). Tester verifies from the user's perspective + writes an AC-id PASS/FAIL/DEFERRED report.
+Audit-first (per-AC gap matrix) → one builder builds, tests and checks its own screen on a test copy → Careful review after the commit (Infinitary's reviewer). **Every crewmate brief names AGENTS.md as its guardrail**; a crewmate starts with zero project memory. The builder writes its AC-keyed PASS/FAIL/DEFERRED report in its own report.
 
 ## Ops quick-reference
 - Backend and frontend ports come from the test copy's slot (AGENTS.md "Five entries": backend 8100+slot, frontend 3100+slot). Postgres everywhere (no SQLite). `FERNET_KEY` is set in the environment of `scripts/test-copy.sh`.

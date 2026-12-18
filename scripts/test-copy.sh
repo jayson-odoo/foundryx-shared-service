@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Test copy: one backend and one frontend for a name, on a cloned database.
+# Test copy: one backend, one Celery worker and one frontend for a name, on a cloned database.
 #
 #   scripts/test-copy.sh up|down|env <name> [--drop-db]
 #
@@ -78,7 +78,7 @@ copy_env() {
   cat <<EOF
 DATABASE_URL=${COPY_DATABASE_BASE}/${DB}
 REDIS_URL=redis://localhost:6379/${slot}
-CELERY_TASK_ALWAYS_EAGER=true
+CELERY_TASK_ALWAYS_EAGER=false
 FRONTEND_URL=http://localhost:${FE}
 CORS_ORIGINS=http://localhost:${FE}
 EMAIL_DISPATCHER_ENABLED=false
@@ -135,6 +135,16 @@ stop_groups() {
   rm -f "$RUN/pids"
 }
 
+wait_log() {
+  # wait_log <file> <text> <seconds>: waits until the log holds the text.
+  local file=$1 text=$2 left=$3
+  until grep -q "$text" "$file" 2>/dev/null; do
+    left=$((left - 2))
+    [ "$left" -gt 0 ] || die "no '$text' in $file in time; see $RUN"
+    sleep 2
+  done
+}
+
 wait_http() {
   # wait_http <url> <label> <seconds>
   local url=$1 label=$2 left=$3
@@ -182,6 +192,14 @@ case "$cmd" in
     start_group backend "$ROOT/service_backend" "$RUN/backend.log" \
       env $(copy_env | tr '\n' ' ') JWT_SECRET="$JWT_SECRET" \
       "$PY" -m uvicorn app.main:app --host 127.0.0.1 --port "$BE"
+
+    # One Celery worker on the copy's Redis db, on the queues production's
+    # workflow, jobs and jobs_docs workers consume (docker-compose.yml).
+    start_group worker "$ROOT/service_backend" "$RUN/worker.log" \
+      env $(copy_env | tr '\n' ' ') JWT_SECRET="$JWT_SECRET" \
+      "$PY" -m celery -A app.workflow_engine.worker worker \
+      -Q workflow,jobs,jobs_docs -c 2 --loglevel info
+    wait_log "$RUN/worker.log" "ready" 120
 
     if [ ! -d "$ROOT/service_frontend/node_modules" ]; then
       (cd "$ROOT/service_frontend" && npm install --force --no-audit --no-fund) \
