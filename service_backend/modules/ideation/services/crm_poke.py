@@ -111,7 +111,12 @@ def _tenant_target(db: Session, tenant_id: str) -> Optional[Tuple[str, str]]:
 
 
 def _post(url: str, key: str, body: Dict[str, Any]) -> None:
-    with guarded_client(POKE_TIMEOUT_SECONDS, subject="The CRM address", transport=_transport) as client:
+    try:
+        client = guarded_client(url, POKE_TIMEOUT_SECONDS, subject="The CRM address", transport=_transport)
+    except UrlGuardError as exc:
+        logger.warning("crm poke refused: %s", exc)
+        return
+    with client:
         for attempt in range(1, MAX_ATTEMPTS + 1):
             try:
                 res = client.post(url, json=body, headers={"X-API-Key": key})
