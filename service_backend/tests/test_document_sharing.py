@@ -207,6 +207,33 @@ def test_share_permission_alone_cannot_hand_out_edit(client, session_factory):
     assert _update(client, h, share["id"], people=[{"userId": uid, "capability": "view"}]).status_code == 200
 
 
+def test_an_edit_grant_a_manager_gave_stays_when_a_sharer_edits_the_share(client, session_factory):
+    """The edit-grant limit is on new grants only: a user with Share documents
+    alone can still change a share that already carries a manager's edit
+    grants, and those grants stay."""
+    email, pw, uid = _make_user(session_factory, ["documents.read", "documents.share"])
+    _, _, editor_id = _make_user(session_factory, ["documents.read"])
+    admin = _admin(client)
+    f = _upload(client, admin, "doc.pdf", PDF)
+    share = _share(
+        client, admin, "file", f["id"],
+        generalAccess="workspace", capability="edit",
+        people=[{"userId": editor_id, "capability": "edit"}],
+    )
+    h = _headers(client, email, pw)
+
+    res = _update(
+        client, h, share["id"],
+        generalAccess="workspace", capability="edit",
+        people=[{"userId": editor_id, "capability": "edit"}, {"userId": uid, "capability": "view"}],
+    )
+
+    assert res.status_code == 200, res.text
+    body = res.json()
+    assert (body["generalAccess"], body["capability"]) == ("workspace", "edit")
+    assert {p["id"]: p["capability"] for p in body["people"]} == {editor_id: "edit", uid: "view"}
+
+
 def test_ensure_requires_share_permission(client, session_factory):
     email, pw, _ = _make_user(session_factory, ["documents.read"])
     admin = _admin(client)

@@ -110,6 +110,38 @@ def test_another_tenants_user_cannot_be_made_a_member(client, session_factory):
     assert all(m["userId"] != outsider_id for m in members)
 
 
+def test_a_member_row_naming_another_tenants_user_is_never_listed(client, session_factory):
+    """Pen-test finding: a member row written before the tenant check (the old
+    add path took any user id) must not show the other tenant's user."""
+    from modules.omnichannel.models import WorkspaceMember
+    from tests.meetings_helpers import make_tenant
+
+    h = _auth(client)
+    wid = _default_workspace_id(client)
+    db = session_factory()
+    make_tenant(db, "tenant-other", "Other Co")
+    outsider = User(
+        tenant_id="tenant-other",
+        email="outsider@other.example",
+        password=hash_password("not-used-1"),
+        name="Outsider",
+        status=UserStatus.ACTIVE.value,
+    )
+    db.add(outsider)
+    db.flush()
+    db.add(WorkspaceMember(tenant_id=DEFAULT_TENANT_ID, workspace_id=wid, user_id=outsider.id))
+    db.commit()
+    own_id = db.query(User).filter(User.email == ACTIVE_EMAIL).one().id
+    db.close()
+    added = client.post(f"/omnichannel/workspaces/{wid}/members", headers=h, json={"userIds": [own_id]})
+    assert added.status_code == 204, added.text
+
+    members = client.get(f"/omnichannel/workspaces/{wid}/members", headers=h)
+
+    assert members.status_code == 200, members.text
+    assert [m["userId"] for m in members.json()] == [own_id]
+
+
 def test_default_workspace_cannot_be_trashed(client):
     h = _auth(client)
     wid = _default_workspace_id(client)
