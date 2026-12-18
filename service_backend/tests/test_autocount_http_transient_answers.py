@@ -1,20 +1,18 @@
-"""R178 - the shared service's Mocha (db2 open-REST wrapper) connection fails
-now and then. The wrapper answers a bare 400 / 5xx / dropped connection on a
-request it served fine a minute earlier (owner probe, SS-SO-FAST-QUEUE). The
-page walk already retried that; the connection Test button / open-company
-probe and the DO / GRN document feeds did not and failed on the first hiccup."""
+"""The open AutoCount REST wrapper answers a bare 400 / 5xx or drops a
+connection now and then on a request it served fine a minute earlier (owner
+probe, 1-8 Nov). The page walk retried that; the connection probe, the
+document feeds and the task preview must too. conftest stubs time.sleep and
+DNS for this filename scope."""
 import httpx
 import pytest
 
 from modules.autocount.doc_feed.vendor import DocFeedVendor, DocFeedVendorError
-from modules.autocount.http_client import OpenProbeError, probe_open_connection
+from modules.autocount.http_client import (
+    OpenProbeError, probe_open_connection, probe_open_connection_timed,
+)
+from modules.autocount.http_source.preview import HttpPreviewError, run_http_preview
 
 BASE = "https://autocount-wrapper.example.com/api"
-
-
-@pytest.fixture(autouse=True)
-def _no_sleep(monkeypatch):
-    monkeypatch.setattr("time.sleep", lambda seconds: None)
 
 
 def _client(answers):
@@ -84,3 +82,30 @@ def test_document_feed_read_fails_on_a_persistent_400():
     with pytest.raises(DocFeedVendorError):
         DocFeedVendor(stub).get_day("/deliveryorder", {"d": "20261201"})
     assert stub.calls == 3
+
+
+def test_probe_latency_is_the_answering_attempts_own(monkeypatch):
+    clock = iter([0.0, 10.0, 10.5])  # attempt 2 starts at 10 s, answers at 10.5 s
+    monkeypatch.setattr("time.monotonic", lambda: next(clock))
+    client, _ = _client([httpx.ReadTimeout("slow"), LOCATIONS])
+    rows, elapsed = probe_open_connection_timed(BASE, transport=client)
+    assert rows == [{"Location": "HQ"}]
+    assert elapsed == pytest.approx(0.5)
+
+
+_PAGE = {"Data": [{"ItemCode": "A1"}], "Page": 1, "PageSize": 5, "TotalRecords": 1}
+
+
+def test_task_preview_survives_one_transient_400():
+    client, calls = _client([httpx.Response(400, text="busy"), httpx.Response(200, json=_PAGE)])
+    result = run_http_preview(BASE, "/itembypage", transport=client)
+    assert len(calls) == 2
+    assert result.rows
+
+
+def test_task_preview_fails_on_a_persistent_400():
+    client, calls = _client([httpx.Response(400, text="bad")])
+    with pytest.raises(HttpPreviewError) as raised:
+        run_http_preview(BASE, "/itembypage", transport=client)
+    assert "HTTP 400" in str(raised.value)
+    assert len(calls) == 3

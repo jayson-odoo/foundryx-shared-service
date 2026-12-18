@@ -15,7 +15,7 @@ from typing import Any, Callable, Dict, List, Optional
 import httpx
 
 from . import server_gate
-from .client import DEFAULT_TIMEOUT_SECONDS, HttpApiClient, HttpTransportError
+from .client import DEFAULT_TIMEOUT_SECONDS, HttpApiClient, HttpTransportError, fetch_with_retry
 from .envelope import parse_page
 
 PREVIEW_PAGE_SIZE = 50
@@ -142,7 +142,9 @@ def run_http_preview(
         if on_page is not None:
             on_page("source", 1, None)
         try:
-            response = client.get(path, {"page": 1, "pageSize": PREVIEW_PAGE_SIZE})
+            response = fetch_with_retry(
+                lambda: client.get(path, {"page": 1, "pageSize": PREVIEW_PAGE_SIZE})
+            )
         except HttpTransportError as exc:
             raise HttpPreviewError(exc.message, field="path") from exc
 
@@ -228,8 +230,10 @@ def run_http_preview(
             if on_page is not None:
                 on_page(f"lookup:{alias_name}", 1, None)
             try:
-                lookup_response = client.get(
-                    lookup_path, {"page": 1, "pageSize": PREVIEW_PAGE_SIZE}
+                lookup_response = fetch_with_retry(
+                    lambda: client.get(
+                        lookup_path, {"page": 1, "pageSize": PREVIEW_PAGE_SIZE}
+                    )
                 )
             except HttpTransportError as exc:
                 raise HttpPreviewError(
