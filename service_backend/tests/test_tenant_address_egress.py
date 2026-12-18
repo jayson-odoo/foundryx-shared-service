@@ -4,7 +4,8 @@ Pen-test findings: a tenant admin could set the Sorento CRM base URL to an
 internal address (cloud metadata, a private service) and have the server send
 the stored API key there, and an anonymous visitor could set it off through the
 feedback phone check; the older AutoCount sign-in client checked its base URL
-only when it was saved. Every call site of such an address goes through the
+only when it was saved. A CRM address saved as plain http before the save-time
+check existed would still have sent the key in clear. Every call site of such an address goes through the
 egress guard: the address is refused before anything is sent, and at connect
 time. (SMTP hosts: ``test_smtp_host_guard.py``.)
 
@@ -19,6 +20,9 @@ import pytest
 
 PRIVATE_BASE = "https://10.0.0.5"
 METADATA_BASE = "https://169.254.169.254"
+# A public address over plain http: the stored key would cross the network in
+# clear. A row saved before the save-time check can still hold one.
+PLAIN_HTTP_BASE = "http://8.8.8.8"
 KEY = "egress-test-key-not-real"
 
 
@@ -81,6 +85,26 @@ def test_the_feedback_phone_check_never_reaches_a_private_address(connections):
 
     assert caught.value.status_code == 503
     assert connections == []
+
+
+def test_the_feedback_phone_check_never_sends_the_key_over_plain_http(connections):
+    from modules.ideation.services import phone_verify
+
+    with pytest.raises(phone_verify.PortalError) as caught:
+        phone_verify._call((PLAIN_HTTP_BASE, KEY), "/api/v1/external/phone-check", {"phone": "60123456789"})
+
+    assert caught.value.status_code == 503
+    assert connections == []
+
+
+def test_the_feedback_status_poke_never_sends_the_key_over_plain_http(connections, caplog):
+    from modules.ideation.services import crm_poke
+
+    with caplog.at_level(logging.WARNING, logger=crm_poke.logger.name):
+        crm_poke._post(f"{PLAIN_HTTP_BASE}{crm_poke.POKE_PATH}", KEY, {"event_ids": [1]})
+
+    assert connections == []
+    assert "The CRM address must use https://." in caplog.text
 
 
 def test_the_feedback_status_poke_never_reaches_a_private_address(connections, caplog):

@@ -190,8 +190,9 @@ def _code_expired() -> PortalError:
 def _call(target: Tuple[str, str], path: str, body: Dict[str, Any]) -> httpx.Response:
     base, key = target
     try:
-        with guarded_client(TIMEOUT_SECONDS, subject="The CRM address", transport=_transport) as client:
-            return client.post(f"{base}{path}", json=body, headers={"X-API-Key": key})
+        url = f"{base}{path}"
+        with guarded_client(url, TIMEOUT_SECONDS, subject="The CRM address", transport=_transport) as client:
+            return client.post(url, json=body, headers={"X-API-Key": key})
     except (httpx.HTTPError, UrlGuardError) as exc:
         logger.warning("feedback phone step: product call failed: %s", type(exc).__name__)
         raise _unavailable()
