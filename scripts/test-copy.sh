@@ -26,6 +26,7 @@ STATE="${TESTCOPY_DIR:-$HOME/.cache/test-copy}"
 
 cmd=${1:-}
 name=${2:-}
+CLAIM="foundryx-shared-service:${name}"
 drop_db=0
 [ "${3:-}" = "--drop-db" ] && drop_db=1
 [ -n "$name" ] || die "usage: scripts/test-copy.sh up|down|env <name> [--drop-db]"
@@ -33,12 +34,14 @@ case "$name" in
   *[!A-Za-z0-9._-]*) die "name may use letters, digits, dot, dash and underscore only" ;;
 esac
 
-# Each claimed slot is one file, slot-<n>, holding the copy's name. set -C
-# makes the create atomic, so two runs cannot take the same slot.
+# Each claimed slot is one file, slot-<n>, holding "<repo>:<name>". The repo
+# prefix keeps a copy of this repo apart from a sorento-crm copy with the same
+# name in the shared folder. set -C makes the create atomic, so two runs
+# cannot take the same slot.
 registry_slot() {
   local s
   for s in $(seq 1 12); do
-    if [ -f "$STATE/slot-$s" ] && [ "$(cat "$STATE/slot-$s")" = "$name" ]; then
+    if [ -f "$STATE/slot-$s" ] && [ "$(cat "$STATE/slot-$s")" = "$CLAIM" ]; then
       echo "$s"
       return 0
     fi
@@ -53,7 +56,7 @@ claim_slot() {
   local s
   mkdir -p "$STATE"
   for s in $(seq 1 12); do
-    ( set -C; printf '%s\n' "$name" >"$STATE/slot-$s" ) 2>/dev/null || continue
+    ( set -C; printf '%s\n' "$CLAIM" >"$STATE/slot-$s" ) 2>/dev/null || continue
     if port_listening $((8100 + s)) || port_listening $((3100 + s)); then
       rm -f "$STATE/slot-$s"
       continue
