@@ -30,7 +30,7 @@ python -m pytest -q                            # pytest + httpx; conftest = in-m
 ```bash
 npm install --force        # React 19 peer deps
 npm run dev                # :3001 (3000 is taken)
-npm run build && npm start # prod build; after ANY change: rm -rf .next && npm run build before live-verifying
+npm run build && npm start # prod build only; live checks use a test copy (Five entries, entry 2), never this dev server
 npm run lint && npm test   # eslint; vitest (RTL)
 npm run format             # prettier --write .
 ```
@@ -123,7 +123,7 @@ DB queries / raw SQL in a router; a component calling fetch/axios; `any`; raw CS
 - Park a branch with a `wip(...)` commit before switching plans; finish it from a git worktree at `.claude/worktrees/<name>`: symlink backend `.env`/`.venv` + frontend `.env.local` in; **`node_modules` is installed per worktree, NEVER symlinked** (a coder's `rm -rf node_modules/` through the symlink wiped the main install); its own test copy (Five entries, entry 2), so it gets its own slot's ports.
 - **The user codes concurrently in the main checkout:** `git status` immediately before any merge/rebase/checkout; ask before touching in-flight user edits.
 - Servers track the checked-out code: after a branch switch restart/rebuild the moved side. One Postgres serves every worktree: never reseed from a stale branch while another branch's feature is under test.
-- Port ownership is the #1 time sink: `lsof -p $(lsof -ti :3001) | grep cwd`; `pkill -9 -f next-server` before a clean `npm start`.
+- Port ownership is the #1 time sink: `lsof -p $(lsof -ti :PORT) | grep cwd` shows who holds a port. Stop your own copy with `scripts/test-copy.sh down <name>`; never `pkill` by process name, which stops every other crewmate's copy.
 
 ### Subagent crew (one builder per task)
 Seats in `.claude/agents/` (`coder`, `tester`, `reviewer`, `security-reviewer`, `planner`, `guide-writer`, `triage`) are optional and only for hand-run sessions; Infinitary's crewmates do not spawn them. One builder per task builds, tests and checks its own screen; Careful review is Infinitary's review step after the commit. Write the failing test first for new behaviour. Models: Sonnet 5.5 for small changes, Opus 5.5 for large and Careful work; never Fable; xhigh/max only when the owner asks by name. Browser verification = `agent-browser` CLI, headless, on a test copy (Five entries, entry 3), for changed screens only. **Never run the built-in `/code-review` skill**: it forks on the main session's model and fans out 20+ same-model verifiers.

@@ -131,9 +131,9 @@ sqlite** - CLAUDE.md "DB = Postgres everywhere"), Vitest + RTL (frontend), one
 recorded `agent-browser` run per user flow (real clicks from the sidebar, never
 a typed URL, 375 AND 1280, evidence under
 `documentation/plans/sprint-<N>/<NN>-evidence/<slice>/` with a README run log).
-Re-verify live against the running stack - `rm -rf .next && npm run build`
-before any live check (PRINCIPLES.md "Ops quick-reference"; a stale `.next`
-renders the old build).
+Re-verify live against a test copy (AGENTS.md "Five entries", entry 2): after a
+change, `scripts/test-copy.sh down <name>` then `up <name>` restarts its frontend
+on the new code (PRINCIPLES.md "Ops quick-reference").
 
 If something breaks and the fix isn't obvious, use
 `mattpocock-skills:diagnosing-bugs` before guessing.
@@ -146,7 +146,7 @@ full:
 2. Existing rows/tenants backfilled (new column/engine on an existing entity).
 3. No hardcoded lookup of a tenant-editable key.
 4. New permission → grant sweep for already-provisioned tenants.
-5. Verified from the user's perspective - real clicks, real data, fresh build,
+5. Verified from the user's perspective - real clicks, real data, a test copy started by `up`,
    **375px AND 1280px**, on a test copy's own ports (AGENTS.md "Five entries", entry 2).
 
 ### Step 8 - Review after the commit

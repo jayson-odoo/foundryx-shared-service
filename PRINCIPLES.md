@@ -57,5 +57,5 @@ Audit-first (per-AC gap matrix) → one builder builds, tests and checks its own
 
 ## Ops quick-reference
 - Backend and frontend ports come from the test copy's slot (AGENTS.md "Five entries": backend 8100+slot, frontend 3100+slot). Postgres everywhere (no SQLite). `FERNET_KEY` is set in the environment of `scripts/test-copy.sh`.
-- After a frontend change: restart the test copy's frontend (`scripts/test-copy.sh down <name>` then `up <name>`). After new backend ROUTES: restart uvicorn (or rely on `--reload`). After a new migration: the test copy's bootstrap migrates its own clone, never the live DB.
+- After a frontend change: restart the test copy's frontend (`scripts/test-copy.sh down <name>` then `up <name>`). After backend code or new backend ROUTES: `down` then `up` (the copy's uvicorn runs without `--reload`). After a new migration: the test copy's bootstrap migrates its own clone, never the live DB.
 - When a page 404s / perms vanish / login shows "Not Found": check WHO owns the port (`lsof -p $(lsof -ti :PORT) | grep cwd`) - a sibling/sorento server may be squatting it.
