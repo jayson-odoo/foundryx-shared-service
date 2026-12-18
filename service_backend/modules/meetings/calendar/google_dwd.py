@@ -179,6 +179,9 @@ class GoogleDwdCalendarSource:
     def __init__(self, service_account_json: str, *, impersonate: bool = False):
         self._service_account_json = service_account_json
         self._impersonate = impersonate
+        # Read by the sync: an impersonating source reads each user's LOGIN
+        # email only (``calendar_address_for``).
+        self.impersonates = impersonate
 
     def _service(self, user_email: str):
         subject = user_email if self._impersonate else None
