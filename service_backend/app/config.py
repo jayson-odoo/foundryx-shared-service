@@ -762,6 +762,11 @@ class Settings(BaseSettings):
     # while the 60-day line check - the expensive part of an SO incremental -
     # keeps its old once-a-minute rate. 0 = every run (the old behaviour).
     autocount_fingerprint_fast_min_interval_seconds: int = 60
+    # SS-OPEN-BELOW-FLOOR - a billing task's reconcile also reads documents
+    # dated before its `fromDate` that AutoCount's AR still lists open
+    # (header-only), so CRM debtor aging matches AutoCount. False = the floor
+    # alone, as before. Read per call (env AUTOCOUNT_OPEN_BILLS_BELOW_FLOOR).
+    autocount_open_bills_below_floor: bool = True
 
     @field_validator("api_db_lock_timeout_seconds")
     @classmethod

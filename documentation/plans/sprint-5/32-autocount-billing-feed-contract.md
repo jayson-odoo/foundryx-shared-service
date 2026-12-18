@@ -216,6 +216,15 @@ Line source refs: `FromDocType='SO'` -> `{db}:{SO.DocKey}:{SODTL.DtlKey}`; `'DO'
 full pass. AR row -> billing ref by `SourceType` / `SourceKey` if those columns exist, else `DocNo` +
 `DebtorCode` (to confirm on access).
 
+**14.4 Open bills below the start date (SS-OPEN-BELOW-FLOOR).** A billing task's start date (`fromDate`) stays
+the floor for every read except one: a reconcile also reads an IV, CS, DN or CN dated before it whose AR item
+is open (the 14.3 match, `DocNo` + `DebtorCode`, not cancelled, non-zero), so a 2.10 push can list it. Such a
+document is pushed header-only (`lines: []`), so sales history before the start date gains no lines. Once
+paid it leaves that scope but stays in AutoCount, so it is never sent to `/deletions`; the next 2.10 push
+already sets its outstanding to 0. A debtor's AR snapshot is not re-pushed when only the CRM side changed:
+after the first reconcile lands these documents, run Re-push all on the AR Outstanding task once. Off switch:
+env `AUTOCOUNT_OPEN_BILLS_BELOW_FLOOR=false`.
+
 ## 14a. ar_knockoffs (contract 2.17), beside 2.10
 
 Lane SS-AR-KNOCKOFFS (plan `ss-ar-knockoffs.md`). The CRM copy of record is sorento-crm

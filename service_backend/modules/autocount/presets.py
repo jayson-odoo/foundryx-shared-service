@@ -113,6 +113,11 @@ class DocumentPreset:
     # rising with no `SO.LastModified` change - see `sql_source/source.py`'s
     # own sweep docstring for the full mechanism).
     fingerprint_query: str = ""
+    # SS-OPEN-BELOW-FLOOR - the keys (one column) of this entity's documents
+    # AutoCount's AR still lists open. A reconcile also reads a document dated
+    # before `from_date` when its key is here, header-only, so the AR
+    # outstanding push can point at it (`SqlDbSource`, "open below the floor").
+    open_query: str = ""
 
 
 # ``LineCount`` fingerprint mismatch guard (S2, review round 4) - a plain
@@ -1070,6 +1075,28 @@ _BILLING_LINE_FIELDS: Tuple[PresetField, ...] = (
 )
 
 
+# SS-OPEN-BELOW-FLOOR - (AR table, open-amount expression) per billing header
+# table: the SAME item rule as the AR outstanding sweep's `_AR_LINE_QUERY`
+# (not cancelled, amount <> 0, matched by `DocNo` + `DebtorCode`), so a
+# document read below the floor is one that sweep can list.
+_BILLING_AR_OPEN: Dict[str, Tuple[str, str]] = {
+    "IV": ("ARInvoice", "a.Outstanding"),
+    "CS": ("ARInvoice", "a.Outstanding"),
+    "DN": ("ARDN", "a.Outstanding"),
+    "CN": ("ARCN", "a.NetTotal - COALESCE(a.KnockOffAmt, 0)"),
+}
+
+
+def _billing_open_query(header_table: str) -> str:
+    ar_table, amount = _BILLING_AR_OPEN[header_table]
+    return (
+        f"SELECT h.DocKey AS DocKey FROM {{database}}.dbo.{header_table} AS h "
+        f"JOIN {{database}}.dbo.{ar_table} AS a "
+        "ON a.DocNo = h.DocNo AND a.DebtorCode = h.DebtorCode "
+        f"WHERE COALESCE(a.Cancelled, 'F') <> 'T' AND {amount} <> 0"
+    )
+
+
 def _billing_preset(
     label: str, entity_type: str, header_table: str, line_table: str, *,
     transferred: bool = False, against: bool = False, doc_status: bool = True,
@@ -1104,6 +1131,7 @@ def _billing_preset(
         fingerprint_query=_billing_fingerprint_query(
             header_table, line_table, transferred=transferred, from_doc=from_doc,
         ),
+        open_query=_billing_open_query(header_table),
     )
 
 
