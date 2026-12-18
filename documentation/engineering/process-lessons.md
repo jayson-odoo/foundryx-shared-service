@@ -45,7 +45,7 @@ Also reject (learned sprint-4/05): a "done" slice still serving a frontend mock 
 
 ## Definition of Done + recurring-gap gate (learned the hard way - sprint-4/05 Cluster D)
 
-As the codebase grows the early design principles (frontend-first, reuse, foolproof-UI) get lost and slices ship "done" while real user-facing gaps remain. A slice is NOT done until this gate passes - the reviewer checks it, and every subagent brief must carry it:
+As the codebase grows the early design principles (frontend-first, reuse, foolproof-UI) get lost and slices ship "done" while real user-facing gaps remain. A slice is NOT done until this gate passes - the reviewer checks it, and every builder brief must carry it:
 
 1. **Mock swapped to real.** A frontend-first phase-1 mock (an in-memory `*-service` like `event-billing-service.ts`) is DEBT, not done. The slice is incomplete until the real backend is wired AND verified showing real data. Tag every mock loudly (`PHASE 1 MOCK`) + log a backlog item; never let a mock reach a "verify from the user's perspective" QA pass. (Cost us a whole cluster of fake Aisha/Marcus ticket rows.)
 2. **New column/engine on an EXISTING entity needs a BACKFILL migration**, not just seed-if-absent. Adding the status engine to `tickets` left old rows `status_id=NULL` (transition-from-None 500) and existing tenant graphs un-seeded. `update_tenant` seed-if-absent does NOT repair rows/graphs that already exist - ship a backfill (legacy enum → status_id; repair existing tenant graphs).
@@ -53,12 +53,13 @@ As the codebase grows the early design principles (frontend-first, reuse, foolpr
 4. **A new core/module permission does NOT reach existing tenants' Admin** - the grant is computed at provision/seed. Adding a perm needs a grant sweep (migration or `tenant_admin_grant` re-run) for existing tenants, else the feature silently 403s / the action is invisible. (Recurring - the Nominate action was hidden until re-granted.)
 5. **Verify end-to-end with REAL data from the user's perspective**, at 375px AND 1280px, on a test copy started by `up` (its own frontend and backend ports, AGENTS.md "Five entries" entry 2). Tests passing ≠ user-verifiable: conftest uses `create_all`, so a broken Alembic migration (e.g. a revision id > 32 chars vs `alembic_version.version_num VARCHAR(32)`) passes the suite yet breaks every real deploy.
 
-### Agents-team orchestration (what works - sprint-4/05)
-Building a slice with a subagent team (coder → tester → reviewer, looped on findings) held quality far better than solo as the codebase grew. Make it repeatable:
-- **Every coder/tester brief MUST embed the Definition-of-Done gate above + the hard-fail rules** - a subagent starts with zero project memory, so the brief is its only guardrail. Don't assume it knows frontend-first/reuse/foolproof-UI; state them.
+### Agents-team orchestration (hand-run history - sprint-4/05)
+The rules below describe the old hand-run subagent team (coder → tester → reviewer). Infinitary tasks use one builder per task (AGENTS.md "Subagent crew"); these rules now apply to the builder's brief and checks.
+Building a slice with a subagent team held quality far better than solo as the codebase grew. Make it repeatable:
+- **Every brief MUST embed the Definition-of-Done gate above + the hard-fail rules** - a subagent starts with zero project memory, so the brief is its only guardrail. Don't assume it knows frontend-first/reuse/foolproof-UI; state them.
 - **Audit before building.** An Explore agent producing a per-AC gap matrix (backend exists? frontend exists/mock/missing?) before any coder runs prevents building blind and surfaces the mock/backfill/perm gaps early.
 - **Sequential coders on a shared branch** (not parallel same-tree) when tasks touch overlapping files - parallel edits to one working tree race. Use worktree isolation only when tasks are file-disjoint AND each worktree has its own node_modules/.venv.
-- **Tester verifies from the USER's perspective** (real clicks, real data, a test copy) and writes an AC-id-keyed PASS/FAIL/DEFERRED report - not just green pytest. The reviewer re-checks the recurring-gap gate, not only correctness.
+- **The builder verifies from the USER's perspective** (real clicks, real data, a test copy) and writes an AC-id-keyed PASS/FAIL/DEFERRED report - not just green pytest. The reviewer re-checks the recurring-gap gate, not only correctness.
 - **A deploy drain is not a run boundary.** Blue/green stops the old colour after 30s; any worker job longer than that (a 4-minute PO sync, 2026-09-07) dies mid-run with its `running` status intact and its task skipped by every later tick. A long job must heartbeat at every checkpoint and a sweep (startup + scheduler) must release the orphan; a human running SQL is the failure mode, not the fix (`storage-and-background-jobs.md`, job liveness bullet).
 
 ## AutoCount Service reference tables + gotchas (plan 22, sprint-5/01..08)

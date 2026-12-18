@@ -117,16 +117,29 @@ start_group() {
 }
 
 stop_groups() {
-  local left
+  # Done only when every recorded group is gone and both ports are free: the
+  # worker listens on no port, so ports alone cannot show it has stopped.
+  local left label pid alive
   while read -r label pid; do kill -TERM -- "-$pid" 2>/dev/null || true; done <"$RUN/pids"
   left=20
-  while port_listening "$BE" || port_listening "$FE"; do
+  while :; do
+    alive=0
+    while read -r label pid; do
+      kill -0 -- "-$pid" 2>/dev/null && alive=1
+    done <"$RUN/pids"
+    if [ "$alive" -eq 0 ] && ! port_listening "$BE" && ! port_listening "$FE"; then
+      break
+    fi
     left=$((left - 1))
     if [ "$left" -le 0 ]; then
       while read -r label pid; do kill -KILL -- "-$pid" 2>/dev/null || true; done <"$RUN/pids"
       sleep 3
-      if port_listening "$BE" || port_listening "$FE"; then
-        die "ports still listening after KILL; see $RUN"
+      alive=0
+      while read -r label pid; do
+        kill -0 -- "-$pid" 2>/dev/null && alive=1
+      done <"$RUN/pids"
+      if [ "$alive" -ne 0 ] || port_listening "$BE" || port_listening "$FE"; then
+        die "copy still running after KILL; see $RUN"
       fi
       break
     fi
@@ -194,9 +207,12 @@ case "$cmd" in
       "$PY" -m uvicorn app.main:app --host 127.0.0.1 --port "$BE"
 
     # One Celery worker on the copy's Redis db, on the queues production's
-    # workflow, jobs and jobs_docs workers consume (docker-compose.yml).
+    # workflow, jobs and jobs_docs workers consume (docker-compose.yml). The
+    # macOS fork-safety prefix is the one DEPLOY.md gives for this app's workers:
+    # without it a forked child dies in libpq on its first database connection.
     start_group worker "$ROOT/service_backend" "$RUN/worker.log" \
-      env $(copy_env | tr '\n' ' ') JWT_SECRET="$JWT_SECRET" \
+      env no_proxy="*" PGGSSENCMODE=disable OBJC_DISABLE_INITIALIZE_FORK_SAFETY=YES \
+      $(copy_env | tr '\n' ' ') JWT_SECRET="$JWT_SECRET" \
       "$PY" -m celery -A app.workflow_engine.worker worker \
       -Q workflow,jobs,jobs_docs -c 2 --loglevel info
     wait_log "$RUN/worker.log" "ready" 120

@@ -152,9 +152,9 @@ full:
 ### Step 8 - Review after the commit
 
 Once the builder is green, Careful review runs on the committed version, and the browser check runs
-on a test copy for changed screens only. The `reviewer`
-agent (Opus 5.5 medium; no Fable, owner 21-22 Nov, `.claude/agents/reviewer.md`) is the primary pass: brief it with the branch, the
-diff range, the plan + UAC paths and the hard-fail list. NEVER the built-in `code-review`
+on a test copy for changed screens only. The builder checks its
+own diff against the plan, the UAC and the hard-fail list before the commit; the Careful review is Infinitary's reviewer
+(Opus 5.5 medium; no Fable, owner 21-22 Nov) on the committed version. NEVER the built-in `code-review`
 skill: it forks on the main session's model and spawns 20+ same-model verifiers.
 `mattpocock-skills:code-review` (parallel Standards + Spec review) is a second lens only if
 it is run as a Sonnet or Opus 5.5 medium agent, not a fork. Then
@@ -209,7 +209,7 @@ whenever the feature touches UI, not on every feature:
 | 2 UAC | `find-animation-opportunities` | Read-only; capped output becomes ACs or an explicit no-motion list |
 | 5 Phase 1 FE mock | `animate` | Decision gate for any new motion added in Phase 1 |
 | 8 review | `emil-design-eng` | Before/After/Why table on every UI diff |
-| 8 review | `review-animations` | Only when the diff touches motion. Runs as ONE `general-purpose` agent on Opus 5.5 medium (no Fable, owner 21-22 Nov) - **never** the built-in `/code-review` fork, and never delegated to the `reviewer` agent's own pass (they check different things: `reviewer` = correctness + hard-fails, `review-animations` = feel) |
+| 8 review | `review-animations` | Only when the diff touches motion. The builder runs its checks itself, reading the motion rules in `docs/reference/design-language.md`; no separate agent. **Never** the built-in `/code-review` fork |
 | Any new FE dependency | `pick-ui-library` | First - repo picks already made: `motion`, `sonner`, `vaul`, `@dnd-kit` |
 | Periodic | `improve-animations` | - |
 

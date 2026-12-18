@@ -38,7 +38,7 @@ npm run format             # prettier --write .
 - `.env.local`: `NEXT_PUBLIC_BACKEND_API_URL=http://localhost:8001`, `BACKEND_API_URL=http://localhost:8001`, `NEXTAUTH_URL=http://localhost:3001` (defaults point at 8000 = wrong backend). `NEXT_PUBLIC_*` are baked at BUILD time.
 - Real auth only (no mock mode). Vitest config `vitest.config.mts`.
 
-CI runs pytest + vitest on every PR and gates the deploy on them (`.github/workflows/deploy.yml`, see `DEPLOY.md` "CI"); coders still run targeted globs locally during a lane.
+CI runs pytest + vitest on every PR and gates the deploy on them (`.github/workflows/deploy.yml`, see `DEPLOY.md` "CI"); the builder runs the targeted globs locally before the commit.
 
 ## Five entries (the same five in every repo, in this order)
 
@@ -111,7 +111,7 @@ AutoCount: live books are read with SELECT only. Test writes go to db3 only (`AU
 
 ## Development methodology (summary; full order + gates in `PRINCIPLES.md`, detail in `process-lessons.md`)
 
-Grill -> **UAC first** (`<NN>-<feature>-acceptance-criteria.md`) -> plan (`<NN>-<feature>.md`) -> frontend-first against a `PHASE 1 MOCK` -> backend test-FIRST (tester's red tests, then coder) -> `agent-browser` evidence run with real clicks at 375px AND 1280px + AC-keyed test report -> checks green on the pull request -> merge at green -> deploy by workflow dispatch (Five entries above). Branch per feature `sprint-<N>/<feature>`. Run `/feature` (`.claude/skills/feature/SKILL.md`) - it drives the order and names the executor per step.
+Grill -> **UAC first** (`<NN>-<feature>-acceptance-criteria.md`) -> plan (`<NN>-<feature>.md`) -> frontend-first against a `PHASE 1 MOCK` -> backend test-FIRST (the failing test first, then the builder's code) -> `agent-browser` evidence run with real clicks at 375px AND 1280px + AC-keyed test report -> checks green on the pull request -> merge at green -> deploy by workflow dispatch (Five entries above). Branch per feature `sprint-<N>/<feature>`. Run `/feature` (`.claude/skills/feature/SKILL.md`) - it drives the order and names the executor per step.
 
 ### Code-review hard-fail rules
 DB queries / raw SQL in a router; a component calling fetch/axios; `any`; raw CSS / `<style>`; a module altering core `public` tables; a "done" slice still bound to a mock; a new column/engine with no backfill; hardcoded lookup of a tenant-editable key; a new permission with no grant path for existing tenants; em/en dashes.
