@@ -13,8 +13,8 @@ The slim, always-true rules. `CLAUDE.md` is the slim index and `documentation/en
 4. **Backend second** - Service-Repository.
 5. **TDD** both layers (Vitest/RTL front, pytest/httpx back), tests precede impl.
 6. **Browser verification** (Playwright is retired - user ruling 2026-09-04, plan 23 D15) - `[E2E]` = one recorded `agent-browser` CLI run per user flow, REAL clicks from the sidebar (never URL shortcuts), 375px AND 1280px, against mock then live; produce a Test Execution Report.
-7. **Code review approves before merge.**
-8. **Branch** `sprint-<N>/<feature>`; merge to `main` only after review.
+7. **Merge at green.** The seven gate checks pass on the pull request, then it merges; no separate review approval is required. A release is a deploy by workflow dispatch, see AGENTS.md "Five entries".
+8. **Branch** `sprint-<N>/<feature>`; merge to `main` when its checks are green.
 
 ## Definition of Done gate (a slice is NOT done until all pass)
 1. **Mock swapped to real** + verified showing real data. A phase-1 in-memory `*-service` is DEBT, not done. Tag mocks loudly + backlog them.
