@@ -36,7 +36,7 @@ Every step has a named executor in `.claude/agents/` (ported from sorento-crm's 
 coder/tester/reviewer job - is the same process violation as skipping the step.
 
 - **Main session** (the captain, strongest model, holds the grill context): grill, UAC, plan,
-  plan review (`lavish` markup + grill), all user-in-the-loop moments, orchestration, briefs.
+  plan review (grill), all user-in-the-loop moments, orchestration, briefs.
   Planning is NEVER delegated for a normal feature; `planner` exists only for module/engine-sized
   work needing parallel exploration.
 - **`tester` agent** (sonnet): writes Phase 2's failing tests BEFORE the coder sees the slice -
@@ -103,10 +103,8 @@ Service-Repository, tenant scoping) and must not become the shipped code.
 
 ### Step 3 - Review the plan
 
-Render the plan with **`lavish-axi`** (`.lavish/<sprint>-<NN>-<slug>.html`, playbooks `plan` +
-`input`, this app's design tokens) so the user marks it up in the browser, `lavish-axi poll`
-for the feedback, then `mattpocock-skills:grilling` on the plan itself. Grill before code,
-always. This step is mandatory, not optional.
+Grill the plan with `mattpocock-skills:grilling` before code, always. This step is mandatory,
+not optional.
 
 ### Step 4 - Component-library discipline (applies throughout)
 
@@ -171,7 +169,7 @@ full:
 3. No hardcoded lookup of a tenant-editable key.
 4. New permission → grant sweep for already-provisioned tenants.
 5. Verified from the user's perspective - real clicks, real data, fresh build,
-   **375px AND 1280px**, correct ports (3001 FE / 8001 backend).
+   **375px AND 1280px**, on a test copy's own ports (AGENTS.md "Five entries", entry 2).
 
 ### Step 8 - Review, in parallel
 
@@ -194,8 +192,8 @@ Branch per feature: `sprint-<N>/<feature>` (PRINCIPLES.md step 8). The user may
 be coding concurrently in the main checkout - run `git status` immediately
 before any branch/merge/rebase operation, never assume the tree is clean
 (CLAUDE.md "The user codes concurrently in the main checkout"). Merge to `main`
-only after review passes. Hand off on a prod build (`npm run build && npm
-start`), never a dev server.
+at green (the seven gate checks), then deploy by workflow dispatch (AGENTS.md "Five
+entries", entry 4).
 
 For work parked mid-flight while switching to another plan's branch, follow
 CLAUDE.md "Concurrent plans": a `wip(...)` commit, then finish/review/merge from
@@ -211,7 +209,7 @@ active plan.
 | 1b terms shifting | `mattpocock-skills:domain-modeling` | main session |
 | 2 UAC + plan | manual - files are the contract | main session (plan mode) |
 | 2b design options | `mattpocock-skills:prototype` (throwaway) | main session |
-| 3 plan review | `lavish-axi` (mandatory) then `mattpocock-skills:grilling` | main session (user in loop) |
+| 3 plan review | `mattpocock-skills:grilling` | main session (user in loop) |
 | 5 Phase 1 FE mock | `agent-browser` CLI to verify (headless) | `coder` agent (worktree if concurrent) |
 | 6 red tests | UAC + contract block + captain's test list, no implementation | `tester` agent, BEFORE the coder |
 | 6 Phase 2 TDD | `mattpocock-skills:tdd` (scoped to backend phase) | the lane `coder` agent (same instance) |
