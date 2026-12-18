@@ -488,6 +488,32 @@ class GuardedTransport(httpx.HTTPTransport):
         self._backend.abort_connections()
 
 
+def dev_loopback_exempt(host: str) -> bool:
+    """``exempt_host`` for a tenant-set address that a developer points at a
+    local service (a CRM on ``localhost``): loopback only, development only."""
+    from app.config import settings
+
+    lowered = (host or "").strip().lower()
+    return settings.environment == "development" and (
+        lowered == "localhost" or lowered.startswith("127.")
+    )
+
+
+def guarded_client(
+    timeout: typing.Any, *, subject: str, transport: typing.Optional[httpx.BaseTransport] = None
+) -> httpx.Client:
+    """A client for one call to a tenant-set address: every connection goes
+    only to an address that passes the block rule, and redirects are not
+    followed. ``transport`` (tests) is used as given."""
+    return httpx.Client(
+        timeout=timeout,
+        transport=transport
+        if transport is not None
+        else GuardedTransport(subject=subject, exempt_host=dev_loopback_exempt),
+        follow_redirects=False,
+    )
+
+
 class GuardedAsyncTransport(httpx.AsyncHTTPTransport):
     """Async twin of ``GuardedTransport``."""
 
