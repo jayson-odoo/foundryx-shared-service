@@ -792,7 +792,7 @@ def test_a_second_sender_with_a_stale_read_never_posts_a_win_in_flight(client, s
 # ── till lines (the shape of ecohub-backend PR 514's outbox; values invented) ─
 def _till(order_ref="TILL-77", product="P-1", **extra) -> dict:
     return _win(order_ref, product_code=product, status="paid", paid_at="2026-12-10T12:01:00+08:00",
-                channel="counter", **extra)
+                channel="counter", payment_method="cash", payment_reference="REF-0001", walk_in=True, **extra)
 
 
 def test_two_lines_under_one_order_ref_are_two_rows_and_two_crm_lines(client, staff, crm, hub_rx, hc):
@@ -806,6 +806,7 @@ def test_two_lines_under_one_order_ref_are_two_rows_and_two_crm_lines(client, st
     sent = json.loads(crm.wins_posts()[0].content)["wins"]
     assert [(w["order_ref"], w["product_code"], w["channel"]) for w in sent] == [
         ("TILL-77", "P-1", "counter"), ("TILL-77", "P-2", "counter")]
+    assert all(not {"payment_method", "payment_reference", "walk_in"} & set(w) for w in sent)
     again = _push_wins(client, hub, [_till(product="P-1")])
     assert again.json()["results"][0]["outcome"] == "unchanged"
 
@@ -860,3 +861,14 @@ def test_crm_answers_match_by_product_code_when_given_else_by_position(client, s
     by = {w.product_code: w.send_status for w in db.query(HcEventWin).filter(HcEventWin.order_ref == "TILL-88")}
     assert by == {"P-1": "SENT", "P-2": "FAILED"}
     db.close()
+
+
+def test_a_backfilled_bidding_row_re_pushed_without_a_channel_is_unchanged(client, staff, crm, hub_rx, hc):
+    hub = _hub(client, staff, hub_rx, sendWins=True)
+    _push_wins(client, hub, [_win()])
+    db = hc()
+    db.query(HcEventWin).update({"channel": "bidding"})  # what migration 0006 does to old rows
+    db.commit()
+    db.close()
+    assert _push_wins(client, hub, [_win()]).json()["results"][0]["outcome"] == "unchanged"
+    assert len(crm.wins_posts()) == 1

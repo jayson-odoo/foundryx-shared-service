@@ -464,7 +464,7 @@ def _differs(win: HcEventWin, line: schemas.EventWinLine) -> bool:
         return True
     return (
         (win.qty, win.price, win.status, win.won_at, win.paid_at, win.lapsed_at, win.channel)
-        != (line.qty, line.price, line.status, line.won_at, line.paid_at, line.lapsed_at, line.channel)
+        != (line.qty, line.price, line.status, line.won_at, line.paid_at, line.lapsed_at, line.channel or win.channel)
         or winner.get("name") != line.winner_name
         or winner.get("phone") != line.winner_phone
     )
@@ -511,7 +511,8 @@ def receive_wins(db: Session, tenant_id: str, hub_id: str, code: str, raw: bytes
             existing[key] = win
             owner[line.order_ref] = (hub.id, code)
         win.product_code, win.qty, win.price = line.product_code, line.qty, line.price
-        win.channel = line.channel
+        # A line without a channel (a bid win, or a row backfilled to bidding) keeps the stored one.
+        win.channel = line.channel or win.channel
         win.status, win.won_at, win.paid_at, win.lapsed_at = line.status, line.won_at, line.paid_at, line.lapsed_at
         win.winner_encrypted = encrypt_secret({"name": line.winner_name, "phone": line.winner_phone})
         win.attempt, win.last_error, win.claim = 0, None, None
