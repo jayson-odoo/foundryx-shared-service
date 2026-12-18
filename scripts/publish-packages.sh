@@ -15,7 +15,7 @@ for pkg_json in packages/*/package.json; do
   private="$(node -p "require('./$pkg_json').private === true")"
   [ "$private" = "true" ] && continue
   tag="$(echo "${name#@}" | tr '/' '-')-v${version}"
-  if [ "$dry" != "1" ] && gh release view "$tag" >/dev/null 2>&1; then
+  if gh release view "$tag" >/dev/null 2>&1; then
     echo "skip $name@$version: release $tag exists"
     continue
   fi

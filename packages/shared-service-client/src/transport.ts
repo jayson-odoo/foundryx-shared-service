@@ -1,4 +1,4 @@
-import type { paths } from './schema';
+import type { paths } from './schema.js';
 
 const API_PREFIX = '/api/v1/omnichannel';
 
@@ -56,7 +56,13 @@ export function createTransport(options: TransportOptions): Transport {
         body: req.body === undefined ? undefined : JSON.stringify(req.body),
       });
       const text = await res.text();
-      const parsed: unknown = text ? JSON.parse(text) : undefined;
+      let parsed: unknown = text || undefined;
+      try {
+        if (text) parsed = JSON.parse(text);
+      } catch {
+        // A plain-text 500 or a proxy's HTML 502 keeps its raw text as body.
+        if (res.ok) throw new SharedServiceError(res.status, text);
+      }
       if (!res.ok) throw new SharedServiceError(res.status, parsed);
       return parsed as T;
     },

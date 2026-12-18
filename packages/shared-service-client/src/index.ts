@@ -1,4 +1,4 @@
-export type { components, paths } from './schema';
+export type { components, paths } from './schema.js';
 export {
   SharedServiceError,
   createTransport,

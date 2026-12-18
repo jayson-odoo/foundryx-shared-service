@@ -3,7 +3,6 @@ import type { AddressInfo } from 'node:net';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { SharedServiceError, createTransport } from './transport';
 
-// Intent: the captain's ask for "a small fetch transport that takes a base path".
 interface Seen {
   method?: string;
   url?: string;
@@ -34,6 +33,9 @@ beforeAll(async () => {
     if (req.url?.startsWith('/api/shared/workflows/missing')) {
       res.writeHead(404, { 'Content-Type': 'application/json' });
       res.end(JSON.stringify({ detail: 'Workflow not found' }));
+    } else if (req.url?.startsWith('/api/shared/workflows/broken')) {
+      res.writeHead(500, { 'Content-Type': 'text/plain' });
+      res.end('Internal Server Error');
     } else if (req.method === 'DELETE') {
       res.writeHead(204).end();
     } else {
@@ -80,5 +82,13 @@ describe('createTransport', () => {
     expect(err).toBeInstanceOf(SharedServiceError);
     expect((err as SharedServiceError).status).toBe(404);
     expect((err as SharedServiceError).body).toEqual({ detail: 'Workflow not found' });
+  });
+
+  it('keeps the raw text as body when a non-2xx answer is not JSON', async () => {
+    const t = createTransport({ basePath: `${origin}/api/shared` });
+    const err = await t.request('GET', '/workflows/broken').catch((e: unknown) => e);
+    expect(err).toBeInstanceOf(SharedServiceError);
+    expect((err as SharedServiceError).status).toBe(500);
+    expect((err as SharedServiceError).body).toBe('Internal Server Error');
   });
 });
