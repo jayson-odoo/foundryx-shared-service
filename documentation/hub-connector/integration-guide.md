@@ -233,8 +233,9 @@ Hub key. 1 to 200 wins per call; send a win again whenever its status changes (`
 - One win is one order line: a line is identified by `(order_ref, product_code)`, so the lines of one order share an
   `order_ref` and each is stored, sent and answered on its own. Send a line again to change its status. An
   `order_ref` already used by another hub or event is rejected.
-- `channel` is optional: `counter`, `online` or `bidding`. A line without it is stored without a channel (rows from
-  before this field read `bidding`). It is passed to the CRM with the line.
+- `channel` is optional: `counter`, `online` or `bidding`. A line sent without it keeps the channel it already has; a
+  new line without it has none (rows from before this field read `bidding`). A stored channel is passed to the CRM
+  with the line.
 - Payment fields (`payment_method`, `payment_reference`, `walk_in`) are ignored.
 - Each line is checked on its own: one bad line never fails the call.
   `200 {"v": 1, "results": [{"index": 0, "order_ref": "SO-0001", "outcome": "accepted|unchanged|rejected", "reason": null}]}`.
