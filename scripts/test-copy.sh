@@ -81,14 +81,26 @@ init_slot() {
   RUN="$STATE/run/${slot}"
 }
 
+# A copy uses only the crew's Postgres (default localhost:15432) and Redis
+# (default localhost:16379); scripts/crew_test_guard.py refuses anything not on
+# this machine and ports 5432 / 6379. REDIS_BASE is the Redis URL without a db.
+REDIS_BASE=""
+guard_services() {
+  [ -x "$PY" ] || die "service_backend/.venv is missing: create it first"
+  REDIS_BASE=$(cd "$ROOT/service_backend" && "$PY" -c 'from scripts.crew_test_guard import crew_url; print(crew_url("redis").rstrip("/"))')
+  (cd "$ROOT/service_backend" && "$PY" -m scripts.crew_test_guard "$COPY_DATABASE_BASE" "$REDIS_BASE") \
+    || die "refusing services outside the crew's test Postgres and Redis"
+}
+
 require_base() {
-  [ -n "${COPY_DATABASE_BASE:-}" ] || die "set COPY_DATABASE_BASE to postgresql://user:password@host:port"
+  [ -n "${COPY_DATABASE_BASE:-}" ] || die "set COPY_DATABASE_BASE to postgresql://user:password@localhost:15432"
+  guard_services
 }
 
 copy_env() {
   cat <<EOF
 DATABASE_URL=${COPY_DATABASE_BASE}/${DB}
-REDIS_URL=redis://localhost:6379/${slot}
+REDIS_URL=${REDIS_BASE}/${slot}
 CELERY_TASK_ALWAYS_EAGER=false
 FRONTEND_URL=http://localhost:${FE}
 CORS_ORIGINS=http://localhost:${FE}
@@ -96,6 +108,8 @@ EMAIL_DISPATCHER_ENABLED=false
 PUBLIC_BASE_URL=http://localhost:${BE}
 ENVIRONMENT=staging
 AUTOCOUNT_WRITE_ALLOWED_BOOKS=db3
+CREW_TEST_GUARD=1
+POSTGRES_ADMIN_URL=${COPY_DATABASE_BASE}/postgres
 EOF
 }
 
