@@ -2192,6 +2192,30 @@ def _run_paged_sql_db(
             stale = hashes_repo.stale_refs(
                 tenant_id, company_id, entity_type, before=pass_started_at
             )
+            #     !!  A DOCUMENT STILL IN AUTOCOUNT IS NEVER DELETED
+            #         (SS-OPEN-BELOW-FLOOR).  !!
+            # A bill dated below ``fromDate`` is read only while AR lists it
+            # open; once paid it goes stale here although AutoCount still has
+            # it. It stays out of the deletes and the delete guard's count,
+            # and keeps its tracking: the CRM still holds it, and a start date
+            # set too late by mistake never turns into a full re-push once
+            # corrected. Unable to check = no deletes this pass: the run fails
+            # before any intent.
+            if stale and getattr(source, "is_document", False):
+                try:
+                    kept = source.refs_at_source(stale)
+                except Exception as exc:  # noqa: BLE001 - every driver has its own class
+                    message = failure_text("Delete check failed", exc)
+                    logger.warning(
+                        "autocount delete check failed for job %s: %s", job.id, message
+                    )
+                    _record_error_activity(message)
+                    _fail(
+                        db, service, job, run, watermark_row, message, started,
+                        config=config,
+                    )
+                    return
+                stale = [ref for ref in stale if ref not in kept]
             stale_set = set(stale)  # R-S2 (review round 2) - built ONCE
             current_refs = [ref for ref in known if ref not in stale_set]
             threshold = max(DELETE_GUARD_RATIO * known_count, DELETE_GUARD_MIN_ABSOLUTE)
@@ -2552,7 +2576,10 @@ def _stage_deletes(
     evidence of deletion (``sql_source.source.SqlDbSource.fetch_changes``
     mirrors this reversal - it no longer excludes documents from computing
     ``delete_refs`` either). A document therefore now stages an ordinary
-    delete intent exactly like a master. Cancel-at-source (as opposed to a
+    delete intent exactly like a master. The one header that can leave the
+    extract while AutoCount still has it - a bill below the floor read only
+    while AR listed it open - is re-read by key before this is called
+    (``SqlDbSource.refs_at_source``) and never reaches ``delete_refs``. Cancel-at-source (as opposed to a
     header genuinely vanishing from the extract) still arrives as an
     ordinary STATUS UPDATE via the header's own ``status`` mapping - nothing
     about that path changes.
