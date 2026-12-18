@@ -15,7 +15,8 @@ from __future__ import annotations
 import http.cookiejar
 import os
 import threading
-from typing import Any, List, Optional, Tuple
+import time
+from typing import Any, Dict, List, Optional, Tuple
 from urllib.parse import urlsplit
 
 import httpx
@@ -27,6 +28,14 @@ from app.services.url_guard import GuardedTransport, UrlGuardError, assert_deliv
 # 10s per AC-08-02 - a probe, not an extraction; a slow/hung wrapper must
 # fail fast rather than hold up the Test button or the create form.
 OPEN_PROBE_TIMEOUT_SECONDS = 10.0
+
+# The open REST wrapper answers a bare 400 intermittently on a request it
+# served fine a minute earlier (~70 of 410 Mocha product runs, owner probe
+# 1-8 Nov), and drops connections / 5xx now and then. Every open-REST reader
+# (page walk, document feeds, this probe) retries these on the same short
+# ladder; every other 4xx stays a genuine fault, never retried.
+RETRYABLE_CLIENT_STATUSES = (400,)
+TRANSPORT_RETRY_BACKOFFS_SECONDS: Tuple[float, ...] = (1.0, 4.0)
 
 
 class OpenProbeError(Exception):
@@ -167,6 +176,45 @@ def assert_autocount_base_url_deliverable(base_url: str) -> None:
         raise OpenProbeError(str(exc)) from exc
 
 
+def _get_with_retry(
+    client: httpx.Client, url: str, base_url: str, headers: Optional[Dict[str, str]],
+) -> httpx.Response:
+    """One probe GET; a transient fault (timeout, transport error, 400, 5xx)
+    is retried on ``TRANSPORT_RETRY_BACKOFFS_SECONDS`` before it is reported,
+    so one hiccup of the wrapper never fails the Test button or onboarding."""
+    attempt = 0
+    while True:
+        failure: Optional[OpenProbeError] = None
+        try:
+            response = client.get(
+                url,
+                headers={"Accept": "application/json", **(headers or {})},
+                timeout=OPEN_PROBE_TIMEOUT_SECONDS,
+            )
+        except UrlGuardError as exc:
+            raise OpenProbeError(str(exc)) from exc
+        except httpx.TimeoutException as exc:
+            failure = OpenProbeError(
+                f"Could not reach {base_url} - the request timed out (reachability)."
+            )
+            failure.__cause__ = exc
+        except httpx.HTTPError as exc:
+            failure = OpenProbeError(
+                f"Could not reach {base_url} ({type(exc).__name__}) - check "
+                f"the base URL (reachability)."
+            )
+            failure.__cause__ = exc
+        else:
+            if response.status_code < 500 and response.status_code not in RETRYABLE_CLIENT_STATUSES:
+                return response
+        if attempt >= len(TRANSPORT_RETRY_BACKOFFS_SECONDS):
+            if failure is not None:
+                raise failure
+            return response
+        time.sleep(TRANSPORT_RETRY_BACKOFFS_SECONDS[attempt])
+        attempt += 1
+
+
 def probe_open_connection(
     base_url: str, *, transport: Optional[httpx.Client] = None,
     headers: Optional[Dict[str, str]] = None,
@@ -190,25 +238,7 @@ def probe_open_connection(
     owns_client = transport is None
     release_read_transactions()  # plan 34 - no app-DB read txn across the probe
     try:
-        try:
-            response = client.get(
-                url,
-                headers={"Accept": "application/json", **(headers or {})},
-                timeout=OPEN_PROBE_TIMEOUT_SECONDS,
-            )
-        except UrlGuardError as exc:
-            raise OpenProbeError(str(exc)) from exc
-        except httpx.TimeoutException as exc:
-            raise OpenProbeError(
-                f"Could not reach {base_url} - the request timed out "
-                f"(reachability)."
-            ) from exc
-        except httpx.HTTPError as exc:
-            raise OpenProbeError(
-                f"Could not reach {base_url} ({type(exc).__name__}) - check "
-                f"the base URL (reachability)."
-            ) from exc
-
+        response = _get_with_retry(client, url, base_url, headers)
         if not (200 <= response.status_code < 300):
             raise OpenProbeError(
                 f"AutoCount answered HTTP {response.status_code} at "

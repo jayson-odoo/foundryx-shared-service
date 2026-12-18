@@ -3,7 +3,7 @@
 Reuses ``HttpApiClient`` (SSRF re-check per request, pinned User-Agent) and
 ``envelope.parse_page``; the retry ladder mirrors
 ``http_source.source.HttpApiSource._fetch_page`` byte-for-byte (a timeout
-gets one retry after 1s; a connect error / 5xx / 524 gets up to
+gets one retry after 1s; a connect error / 5xx / 524 / the wrapper's intermittent bare 400 gets up to
 ``len(TRANSPORT_RETRY_BACKOFFS_SECONDS)`` retries with a longer backoff, no
 halving - a document GET is a single small page, never large enough
 to need page-size halving).
@@ -16,6 +16,7 @@ from urllib.parse import urlencode
 
 import httpx
 
+from ..http_client import RETRYABLE_CLIENT_STATUSES
 from ..http_source import gentle
 from ..http_source.client import HttpApiClient, HttpTransportError
 from ..http_source.envelope import ENVELOPE_PAGED, parse_page
@@ -168,7 +169,7 @@ class DocFeedVendor:
                     )
                 time.sleep(TIMEOUT_RETRY_BACKOFF_SECONDS)
                 continue
-            if response.status_code >= 500:
+            if response.status_code >= 500 or response.status_code in RETRYABLE_CLIENT_STATUSES:
                 transport_attempts += 1
                 if transport_attempts > len(TRANSPORT_RETRY_BACKOFFS_SECONDS):
                     raise DocFeedVendorError(
