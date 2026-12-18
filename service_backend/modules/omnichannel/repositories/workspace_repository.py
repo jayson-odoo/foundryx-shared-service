@@ -152,6 +152,7 @@ class WorkspaceRepository:
             .filter(
                 WorkspaceMember.workspace_id == workspace_id,
                 WorkspaceMember.tenant_id == tenant_id,
+                User.tenant_id == tenant_id,
                 User.is_trashed.is_(False),
             )
         )
@@ -199,6 +200,21 @@ class WorkspaceRepository:
             .filter(
                 WorkspaceMember.workspace_id == workspace_id,
                 WorkspaceMember.user_id.in_(user_ids),
+            )
+            .all()
+        )
+        return {r[0] for r in rows}
+
+    def tenant_user_ids(self, tenant_id: str, user_ids: List[str]) -> set:
+        """The ids among ``user_ids`` of live users in this tenant."""
+        if not user_ids:
+            return set()
+        rows = (
+            self.db.query(User.id)
+            .filter(
+                User.tenant_id == tenant_id,
+                User.id.in_(user_ids),
+                User.is_trashed.is_(False),
             )
             .all()
         )

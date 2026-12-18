@@ -80,6 +80,36 @@ def test_workspace_members_assign_list_remove(client):
     assert not any(m["userId"] == uid for m in members2)
 
 
+def test_another_tenants_user_cannot_be_made_a_member(client, session_factory):
+    """Pen-test finding: the member list took any user id, so a workspace
+    manager could add another tenant's user and read their name and email."""
+    from tests.meetings_helpers import make_tenant
+
+    db = session_factory()
+    make_tenant(db, "tenant-other", "Other Co")
+    outsider = User(
+        tenant_id="tenant-other",
+        email="outsider@other.example",
+        password=hash_password("not-used-1"),
+        name="Outsider",
+        status=UserStatus.ACTIVE.value,
+    )
+    db.add(outsider)
+    db.commit()
+    outsider_id = outsider.id
+    db.close()
+    h = _auth(client)
+    wid = _default_workspace_id(client)
+
+    res = client.post(
+        f"/omnichannel/workspaces/{wid}/members", headers=h, json={"userIds": [outsider_id]}
+    )
+
+    assert res.status_code == 422, res.text
+    members = client.get(f"/omnichannel/workspaces/{wid}/members", headers=h).json()
+    assert all(m["userId"] != outsider_id for m in members)
+
+
 def test_default_workspace_cannot_be_trashed(client):
     h = _auth(client)
     wid = _default_workspace_id(client)
