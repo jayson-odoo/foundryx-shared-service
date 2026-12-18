@@ -35,6 +35,7 @@ from sqlalchemy.orm import Session
 from app.config import settings
 from app.models.catalog import Product
 from app.services.throttle import Throttled, ThrottleService
+from app.services.url_guard import UrlGuardError, guarded_client
 from modules.omnichannel.models import Contact, Workspace
 
 from ..models import Idea, IdeaPhoneCode
@@ -189,9 +190,9 @@ def _code_expired() -> PortalError:
 def _call(target: Tuple[str, str], path: str, body: Dict[str, Any]) -> httpx.Response:
     base, key = target
     try:
-        with httpx.Client(timeout=TIMEOUT_SECONDS, transport=_transport) as client:
+        with guarded_client(TIMEOUT_SECONDS, subject="The CRM address", transport=_transport) as client:
             return client.post(f"{base}{path}", json=body, headers={"X-API-Key": key})
-    except httpx.HTTPError as exc:
+    except (httpx.HTTPError, UrlGuardError) as exc:
         logger.warning("feedback phone step: product call failed: %s", type(exc).__name__)
         raise _unavailable()
 

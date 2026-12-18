@@ -227,6 +227,19 @@ def _get_with_retry(
         attempt += 1
 
 
+def guarded_client_for(
+    base_url: str, timeout: Any, transport: Optional[httpx.BaseTransport] = None
+) -> httpx.Client:
+    """The client for one call to a tenant-typed base URL (AutoCount or Sorento).
+    Raises ``OpenProbeError`` before anything is sent when the URL fails the
+    egress guard; the transport re-checks the address at connect time and
+    redirects are never followed. ``transport`` (tests) is used as given."""
+    if transport is not None:
+        return httpx.Client(timeout=timeout, transport=transport, follow_redirects=False)
+    assert_autocount_base_url_deliverable(base_url)
+    return autocount_guarded_client(timeout)
+
+
 def probe_open_connection(
     base_url: str, *, transport: Optional[httpx.Client] = None,
     headers: Optional[Dict[str, str]] = None,
