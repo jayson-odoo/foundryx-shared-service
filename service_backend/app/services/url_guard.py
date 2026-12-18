@@ -499,6 +499,27 @@ def dev_loopback_exempt(host: str) -> bool:
     )
 
 
+def public_addresses(host: str, port: int, *, subject: str) -> typing.List[str]:
+    """Where a non-HTTP connection (SMTP) to a tenant-set host may go: the
+    addresses ``host`` resolves to, connected to as returned so a second lookup
+    cannot swap in another address. Raises ``UrlGuardError`` when any of them
+    is blocked (the ``GuardedTransport`` rule) and ``OSError`` when the name
+    does not resolve. ``dev_loopback_exempt`` hosts are returned unchecked."""
+    if dev_loopback_exempt(host):
+        return [host]
+    literal = _literal_ip(host)
+    if literal is not None:
+        return _literal_addresses(host, literal, subject)
+    try:
+        infos = socket.getaddrinfo(host, port, type=socket.SOCK_STREAM)
+    except UnicodeError as exc:
+        raise OSError(str(exc)) from exc
+    try:
+        return _checked_addresses(host, infos, subject)
+    except httpcore.ConnectError as exc:
+        raise OSError(str(exc)) from exc
+
+
 def guarded_client(
     timeout: typing.Any, *, subject: str, transport: typing.Optional[httpx.BaseTransport] = None
 ) -> httpx.Client:
