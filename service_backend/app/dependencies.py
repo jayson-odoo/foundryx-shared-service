@@ -198,6 +198,11 @@ def _maybe_apply_impersonation(request: Request, db: Session, real_user: User) -
     target = UserRepository(db).get_by_id(target_id, real_user.tenant_id)
     if target is None or target.status != UserStatus.ACTIVE.value:
         return real_user
+    # The start rules hold on every request, not only at start: a role edit
+    # after start must not let the session reach a permission the admin lacks.
+    target_keys = effective_permission_keys(target)
+    if IMPERSONATE_PERMISSION in target_keys or not target_keys <= effective_permission_keys(real_user):
+        return real_user
 
     request.state.impersonation_session_id = row.id
     return target
