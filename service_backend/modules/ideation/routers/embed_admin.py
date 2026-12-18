@@ -29,6 +29,7 @@ from app.models.user import User
 
 from ..models import EmbedConnection
 from ..services.embed import (
+    EmbedConnectionTaken,
     delete_connection,
     rotate_secret,
     update_connection_fields,
@@ -119,15 +120,18 @@ def create_embed_connection(
 ) -> EmbedConnectionOut:
     """Register (or re-save) an embed connection for the caller's tenant. The
     signing secret is Fernet-encrypted at rest and never echoed back."""
-    row = upsert_connection(
-        db,
-        connection_id=body.connection_id,
-        tenant_id=current_user.tenant_id,
-        signing_secret=body.signing_secret,
-        allowed_origins=body.allowed_origins,
-        product_id=body.product_id,
-        is_active=body.is_active,
-    )
+    try:
+        row = upsert_connection(
+            db,
+            connection_id=body.connection_id,
+            tenant_id=current_user.tenant_id,
+            signing_secret=body.signing_secret,
+            allowed_origins=body.allowed_origins,
+            product_id=body.product_id,
+            is_active=body.is_active,
+        )
+    except EmbedConnectionTaken:
+        raise HTTPException(status_code=409, detail="This connection id is already in use.")
     return _serialize(row)
 
 
