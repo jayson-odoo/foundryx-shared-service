@@ -213,3 +213,34 @@ describe('middleware: public bathroom planner (PLANNER-3D-PUBLIC-S1)', () => {
     vi.unstubAllGlobals();
   });
 });
+
+// Pen-test finding (clickjacking): the sign-in page and the staff app could be
+// framed by any site. Only their own origin may frame them now; the surfaces
+// other sites frame on purpose keep their own policy.
+describe('middleware: sign-in and staff pages', () => {
+  it.each(['/', '/signin', '/user-management/users', '/omnichannel/inbox'])(
+    '%s may be framed only by its own origin',
+    async (path) => {
+      const res = await middleware(new NextRequest(`http://localhost:3001${path}`));
+      expect(res.headers.get('Content-Security-Policy')).toBe("frame-ancestors 'self'");
+      expect(res.headers.get('X-Frame-Options')).toBe('SAMEORIGIN');
+    },
+  );
+
+  it.each([
+    '/embed/feedback',
+    '/embed/feedback/item-1',
+    '/public/forms/contact',
+    '/public/documents/token-1',
+    '/portal/feedback',
+    '/wa-callback',
+  ])('%s, framed or opened by other sites on purpose, gets no frame policy', async (path) => {
+    const fetchSpy = vi.fn();
+    vi.stubGlobal('fetch', fetchSpy);
+    const res = await middleware(new NextRequest(`http://localhost:3001${path}`));
+    expect(res.headers.get('Content-Security-Policy')).toBeNull();
+    expect(res.headers.get('X-Frame-Options')).toBeNull();
+    expect(fetchSpy).not.toHaveBeenCalled();
+    vi.unstubAllGlobals();
+  });
+});
