@@ -19,7 +19,6 @@ Two shapes deviate from the other providers, both forced by the vendor API:
 banned - the operator has to know whether to fix the URL, the AppId, or the
 credentials.
 """
-import time
 from typing import Any, Dict, List, Optional
 
 from app.integrations.base import TestResult
@@ -35,7 +34,7 @@ from .client import (
 from .http_client import (
     OpenProbeError,
     assert_autocount_base_url_deliverable,
-    probe_open_connection,
+    probe_open_connection_timed,
 )
 from .write_back.guard import host_allowlisted
 from .write_back.auth import (
@@ -555,9 +554,8 @@ class AutoCountProvider:
             # (never a canned "Reachable"), the ONE number that tells the
             # operator whether a legacy 30s or the new 90s ceiling is safe
             # for this wrapper's own real-world response time.
-            started = time.monotonic()
             try:
-                rows = probe_open_connection(
+                rows, elapsed_seconds = probe_open_connection_timed(
                     base_url, transport=transport,
                     headers=auth_headers(config, credentials, for_read=True),
                 )
@@ -565,7 +563,6 @@ class AutoCountProvider:
                 return TestResult(ok=False, message=AUTH_INVALID_MESSAGE)
             except OpenProbeError as exc:
                 return TestResult(ok=False, message=exc.message)
-            elapsed_seconds = time.monotonic() - started
             count = len(rows)
             noun = "location" if count == 1 else "locations"
             return TestResult(

@@ -1226,6 +1226,7 @@ class EtlService:
             result = run_http_preview(
                 base_url, path, transport=transport, timeout_seconds=timeout_seconds,
                 auth_headers=self._read_auth(conn), tenant_id=conn.tenant_id,
+                retry_timeouts=False,
             )
         except HttpPreviewError as exc:
             raise EtlValidationError({exc.field: exc.message}) from exc

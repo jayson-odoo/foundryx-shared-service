@@ -537,7 +537,7 @@ def test_a_stopped_server_fails_the_feed_poll_once_without_retries(
 ):
     from datetime import datetime, timezone
 
-    import modules.autocount.doc_feed.vendor as vendor_module
+    import modules.autocount.http_source.client as vendor_module
     from modules.autocount.doc_feed.runner import run_poll
     from tests.s14_doc_feed_helpers import VENDOR_BASE_URL
 

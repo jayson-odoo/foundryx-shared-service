@@ -16,7 +16,7 @@ import logging
 import time
 from collections import deque
 from dataclasses import dataclass
-from typing import Any, Deque, Dict, List, Optional, Tuple
+from typing import Any, Callable, Deque, Dict, List, Optional, Tuple
 
 import httpx
 
@@ -27,6 +27,11 @@ from app.services.url_guard import UrlGuardError
 from ..client import CallRecord
 from . import server_gate
 from ..http_client import (
+    CLOUDFLARE_TIMEOUT_STATUS,
+    MAX_TIMEOUT_ATTEMPTS_PER_PAGE,
+    RETRYABLE_CLIENT_STATUSES,
+    TIMEOUT_RETRY_BACKOFF_SECONDS,
+    TRANSPORT_RETRY_BACKOFFS_SECONDS,
     OpenProbeError,
     assert_autocount_base_url_deliverable,
     autocount_guarded_client,
@@ -476,3 +481,48 @@ class HttpApiClient:
         drained = list(self._calls)
         self._calls.clear()
         return drained
+
+
+def fetch_with_retry(
+    get: Callable[[], httpx.Response], *, retry_timeouts: bool = True,
+) -> httpx.Response:
+    """One single-page GET behind the bounded retry ladder (AC-10-75), shared
+    by the document feeds and the task preview: a timeout (a Cloudflare 524
+    counts) gets one retry; a connect error, 5xx or the wrapper's intermittent
+    bare 400 gets up to ``len(TRANSPORT_RETRY_BACKOFFS_SECONDS)`` retries; the
+    server's safety stop and a busy turn are never retried. ``retry_timeouts=
+    False`` (the synchronous column probe, AC-11-29: a request must end under
+    Cloudflare's cut) skips the timeout / 524 retry and keeps the others. Returns the last
+    response (the caller judges its status) or raises ``HttpTransportError``."""
+    timeout_attempts = 0
+    transport_attempts = 0
+    while True:
+        try:
+            response = get()
+        except HttpTransportError as exc:
+            if exc.stopped_until is not None or exc.busy:
+                raise
+            if exc.is_timeout:
+                timeout_attempts += 1
+                if not retry_timeouts or timeout_attempts >= MAX_TIMEOUT_ATTEMPTS_PER_PAGE:
+                    raise
+                time.sleep(TIMEOUT_RETRY_BACKOFF_SECONDS)
+                continue
+            transport_attempts += 1
+            if transport_attempts > len(TRANSPORT_RETRY_BACKOFFS_SECONDS):
+                raise
+            time.sleep(TRANSPORT_RETRY_BACKOFFS_SECONDS[transport_attempts - 1])
+            continue
+        if response.status_code == CLOUDFLARE_TIMEOUT_STATUS:
+            timeout_attempts += 1
+            if not retry_timeouts or timeout_attempts >= MAX_TIMEOUT_ATTEMPTS_PER_PAGE:
+                return response
+            time.sleep(TIMEOUT_RETRY_BACKOFF_SECONDS)
+            continue
+        if response.status_code >= 500 or response.status_code in RETRYABLE_CLIENT_STATUSES:
+            transport_attempts += 1
+            if transport_attempts > len(TRANSPORT_RETRY_BACKOFFS_SECONDS):
+                return response
+            time.sleep(TRANSPORT_RETRY_BACKOFFS_SECONDS[transport_attempts - 1])
+            continue
+        return response

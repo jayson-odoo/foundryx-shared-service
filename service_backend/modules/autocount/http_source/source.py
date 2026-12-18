@@ -41,6 +41,13 @@ from app.database import release_read_transactions
 
 from ..canonical.masters import ENTITY_BRANCH, ENTITY_STOCK_BALANCE, NO_DELETION_ENTITY_TYPES
 from ..client import parse_last_modified
+from ..http_client import (
+    CLOUDFLARE_TIMEOUT_STATUS,
+    MAX_TIMEOUT_ATTEMPTS_PER_PAGE,
+    RETRYABLE_CLIENT_STATUSES,
+    TIMEOUT_RETRY_BACKOFF_SECONDS,
+    TRANSPORT_RETRY_BACKOFFS_SECONDS,
+)
 from ..mapping import IdentityError, flat_source_ref
 from ..models import (
     RUN_MODE_INCREMENTAL,
@@ -83,25 +90,11 @@ logger = logging.getLogger("foundryx.autocount")
 # imported from ``.client`` since sprint-5/10 confirm-3 S1 - see
 # ``connection_sizing``'s own docstring) and restarts the walk from page 1,
 # at most MAX_PAGE_HALVINGS times per walk before the existing failure rule
-# applies unchanged. A connect error or another 5xx (never a timeout, never
-# a 4xx) gets its own, separate ladder - up to
+# applies unchanged. A connect error or another 5xx (never a timeout, only the
+# 400 of the 4xx) gets its own, separate ladder - up to
 # ``len(TRANSPORT_RETRY_BACKOFFS_SECONDS)`` retries with a longer backoff
 # and NO halving.
 MAX_PAGE_HALVINGS = 2
-MAX_TIMEOUT_ATTEMPTS_PER_PAGE = 2
-TIMEOUT_RETRY_BACKOFF_SECONDS = 1.0
-TRANSPORT_RETRY_BACKOFFS_SECONDS: Tuple[float, ...] = (1.0, 4.0)
-# Cloudflare answers a 524 (a gateway-level timeout) as an ordinary HTTP
-# response, not a transport exception - AC-10-75 is explicit this must be
-# treated as a TIMEOUT, never as "just another 5xx to give up on".
-CLOUDFLARE_TIMEOUT_STATUS = 524
-# SS-SO-FAST-QUEUE (owner probe 1-8 Nov) - the open REST wrapper answers a
-# bare 400 INTERMITTENTLY on a page it served fine a minute earlier (~70 of
-# 410 Mocha product runs, scattered over pages 1-14, while the same config
-# succeeded 245 times). A 400 therefore rides the SAME bounded transport
-# ladder as a 5xx (1 s, 4 s, never halving); a persistent one still fails.
-# Every other 4xx (401/403/404/422/...) stays a genuine fault, never retried.
-RETRYABLE_CLIENT_STATUSES = (400,)
 # ``HttpSourceError.code`` of a page not sent because the server's safety
 # stop is on (AUTOCOUNT-LOAD-STRATEGY, ``server_gate``).
 SERVER_STOPPED_CODE = "server_stopped"
