@@ -111,8 +111,8 @@ def test_task_preview_fails_on_a_persistent_400():
     assert len(calls) == 3
 
 
-def test_column_probe_never_retries_a_timeout_but_still_retries_a_400():
-    # AC-11-29: the synchronous column probe ends under Cloudflare's cut.
+def test_preview_without_timeout_retry_skips_a_timeout_but_still_retries_a_400():
+    # AC-11-29: retry_timeouts=False (what the column probe passes) ends under Cloudflare's cut.
     client, calls = _client([httpx.ReadTimeout("slow"), httpx.Response(200, json=_PAGE)])
     with pytest.raises(HttpPreviewError):
         run_http_preview(BASE, "/itembypage", transport=client, retry_timeouts=False)
