@@ -872,3 +872,25 @@ def test_summary_caps_with_a_more_line():
     text = summary(rows, 12, limit=10)
     assert text.endswith('Reply "more" to see the next 2.') and "SR-10" not in text
     assert summary([], 0) == "No products to show for this customer."
+
+
+def test_price_and_incoming_changes_queue_a_webhook_not_only_stock(client, hc, crm, stub_hub):
+    """R88: a changed list price (Show price on) or a cleared incoming line sends
+    the customer's changed row on the next sync, like a stock change does."""
+    headers = _ready(client)
+    created = _hub(client, headers, exposePrice=True)
+    stub_hub.secret = created["signingSecret"]
+    hub_id = created["hub"]["id"]
+    _add_customer(client, headers, hub_id, "C-T", "Customer T", ["WH-S"], ["BR-A"])
+    sent = len(stub_hub.by_customer("C-T"))
+
+    crm.products[0]["list_price"] = "150.00"
+    assert _sync(client, headers)["queued"] == 1
+    price_hook = stub_hub.by_customer("C-T")[-1]
+    assert price_hook["full"] is False
+    assert price_hook["items"][0]["price"] == {"list_price": "150.00", "currency": "MYR"}
+
+    crm.availability["SR-1001"]["incoming_lines"] = []
+    assert _sync(client, headers)["queued"] == 1
+    assert stub_hub.by_customer("C-T")[-1]["items"][0]["incoming"] == {"has_incoming": False}
+    assert len(stub_hub.by_customer("C-T")) == sent + 2
