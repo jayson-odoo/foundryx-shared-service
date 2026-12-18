@@ -131,8 +131,8 @@ describe('column set (AC-63-32, 34)', () => {
     const config = await loadConfig();
     const outcome = config.filterFields.find((f) => f.field === 'outcome');
     const labels = (outcome?.options ?? []).map((o) => o.label);
-    expect(labels).toEqual(expect.arrayContaining(['OK', 'Refused by AutoCount', 'Timed out', 'Could not connect', 'Blocked by SS']));
-    expect(labels.join(' ')).not.toMatch(/http_error|connect_error|guard_refused/);
+    expect(labels).toEqual(expect.arrayContaining(['OK', 'Refused by AutoCount', 'Timed out', 'Could not connect', 'Blocked by SS', 'Checked after time-out']));
+    expect(labels.join(' ')).not.toMatch(/http_error|connect_error|guard_refused|timeout_check/);
   });
 });
 
@@ -143,6 +143,7 @@ describe('plain outcome words (AC-63-35)', () => {
     ['timeout', 'Timed out'],
     ['connect_error', 'Could not connect'],
     ['guard_refused', 'Blocked by SS'],
+    ['timeout_check', 'Checked after time-out'],
   ])('%s reads "%s"', async (outcome, word) => {
     const config = await loadConfig();
     renderCell(config, 'outcome', { ...ROW, outcome });

@@ -75,6 +75,7 @@ def _strand(h, monkeypatch, client, gw, path, body, key, *, after_put: bool):
     if not after_put:
         leaf = "EditPurchaseOrderbydockey"
         h.vendor.timeout_next("PUT", leaf)
+        h.vendor.timeout_next("PUT", leaf)  # and its one retry (timeout read-back): nothing applied
     _send(client, gw, path, body, key)
     row = op_row(h, key)
     row.status, row.error_code, row.result_json = "in_progress", None, None
@@ -121,7 +122,7 @@ def test_swept_edit_that_never_landed_runs_fresh_on_the_same_key_resend(client, 
     r = client.patch(EDIT, json=edit_body(), headers=gw.hdr("b-2"))
     assert r.status_code == 200, r.text
     assert r.json()["outcome"] == "done"
-    assert len(puts(h)) == 2  # the timed-out one, then the one fresh PUT
+    assert len(puts(h)) == 3  # the timed-out one and its retry, then the one fresh PUT
     assert h.vendor.find("PO", 7001)["Remark1"] == "checked"
     h.db.expire_all()
     old = h.db.get(AcWriteOperation, row.id)
@@ -265,7 +266,7 @@ def test_legacy_row_with_no_matching_action_keeps_its_pending_answer(client, h, 
     body = r.json()
     assert body["outcome"] == "pending_verification", r.text
     assert "Check the document in AutoCount" in body["message"]
-    assert len(puts(h)) == 1  # only the first, timed-out one
+    assert len(puts(h)) == 2  # only the first, timed-out one and its timed-out retry
     assert op_row(h, "b-14").id == row.id  # key not released
 
 

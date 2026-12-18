@@ -614,9 +614,18 @@ export const AC_CALL_OUTCOME_REGISTRY: StatusRegistry<CallOutcome> = {
   timeout: { label: 'Timed out', tone: 'warning' },
   connect_error: { label: 'Could not connect', tone: 'warning' },
   guard_refused: { label: 'Blocked by SS', tone: 'secondary' },
+  // AUTOCOUNT-PO-TIMEOUT-READBACK: the decision after a timed-out write (saved / sent again / check in AutoCount)
+  timeout_check: { label: 'Checked after time-out', tone: 'secondary' },
 };
 
-export const AC_CALL_OUTCOMES: CallOutcome[] = ['ok', 'http_error', 'timeout', 'connect_error', 'guard_refused'];
+export const AC_CALL_OUTCOMES: CallOutcome[] = [
+  'ok',
+  'http_error',
+  'timeout',
+  'connect_error',
+  'guard_refused',
+  'timeout_check',
+];
 
 /**
  * SS-KNOCKOFFS-NULL-KEY 2b - how a run's consumer push went, from the run's

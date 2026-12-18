@@ -507,14 +507,17 @@ def test_ac_57_18_so_qty_below_transferred_refused(h):
     assert ok.outcome == "done", ok.error_code
 
 
-# ---- AC-57-05: no retry; vendor errors ----------------------------------------------------------------------
+# ---- AC-57-05: one retry only for an idempotent edit after a timeout; vendor errors ----------------------
 
-def test_ac_57_05_timeout_is_pending_verification_and_never_retried(h):
+def test_ac_57_05_timeout_unsaved_edit_is_retried_once_then_pending(h):
+    """AUTOCOUNT-PO-TIMEOUT-READBACK (owner R335): a timed-out edit that read back unchanged is sent ONCE more
+    (an idempotent edit); a second timeout leaves it pending, never a third send."""
     _so(h)
+    h.vendor.timeout_next("PUT", "EditSalesOrderbydockey")
     h.vendor.timeout_next("PUT", "EditSalesOrderbydockey")
     res = h.edit("SO", 5001, {"Remark1": "x"})
     assert res.outcome == "pending_verification"
-    assert len([c for c in h.vendor.writes()]) == 1
+    assert len([c for c in h.vendor.writes()]) == 2
     row = h.action(res)
     assert row.outcome == "pending_verification"
 
