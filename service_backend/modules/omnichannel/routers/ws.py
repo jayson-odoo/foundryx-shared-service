@@ -58,6 +58,7 @@ class WsPrincipal:
     scope_contact_id: Optional[str]
     visitor_channel: Optional[Any] = None
     visitor_channel_id: Optional[str] = None
+    staff: bool = False
 
 
 router = APIRouter()
@@ -130,9 +131,13 @@ def _authorize(
     "Last seen ..." once nobody is actually there, and a timer that is not a
     real presence signal must not keep refreshing it.
 
-    `check_expiry=False` is the re-verification of an open staff or embed
-    socket: those clients take a fresh token only when they reconnect, so an
-    expired token alone does not close the socket; revocation still does."""
+    `check_expiry=False` is the re-verification of an open staff socket: the
+    staff client takes a fresh token only when it reconnects, so an expired
+    token alone does not close it, while sign-out and blocking still do
+    (``tokens_valid_after``). Embed and visitor sockets end with their token,
+    as their REST calls do: secret rotation has no other way to reach an open
+    embed socket, and the embed widget renews its token before expiry and
+    reconnects with it after a 4403."""
     db = _session_factory()
     try:
         try:
@@ -280,7 +285,7 @@ def _authorize(
         )
         if member is None and "workspaces.manage" not in keys:
             return None
-        return WsPrincipal(user.id, None)
+        return WsPrincipal(user.id, None, staff=True)
     finally:
         db.close()
 
@@ -386,7 +391,7 @@ async def conversation_socket(
         all connected in the same second do not all re-verify - and all hit
         the executor and the database - in lockstep every minute."""
         interval = _jittered_interval(REVERIFY_SECONDS)
-        check_expiry = principal.visitor_channel is not None
+        check_expiry = not principal.staff
         while True:
             await asyncio.sleep(interval)
             authorized = await asyncio.to_thread(

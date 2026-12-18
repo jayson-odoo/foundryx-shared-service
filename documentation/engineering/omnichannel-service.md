@@ -115,9 +115,10 @@ findings B1-B3/S1-S9/N1-N9 and their fixes) lives in the plan file and
   `revalidate`, `REVERIFY_SECONDS`), for staff, embed and visitor principals alike, through the same
   `_authorize` the handshake uses; a failed check closes the socket with 4403. A staff user blocked,
   signed out or removed from the workspace, a trashed workspace, a suspended tenant or a deactivated
-  module stops the stream within that minute. Staff and embed sockets skip only the token expiry
-  check on these passes (their clients take a fresh token when they reconnect); a visitor socket
-  keeps the full check. Tests: `tests/test_omnichannel_ws.py`, `tests/test_omnichannel_webchat_outbound.py`.
+  module stops the stream within that minute. Only a staff socket skips the token expiry check on
+  these passes (the staff client takes a fresh token when it reconnects). Embed and visitor sockets
+  end with their token, as their REST calls do: rotating the embed secret has no other way to reach
+  an open embed socket, and the embed widget renews its 15-minute token and reconnects after a 4403. Tests: `tests/test_omnichannel_ws.py`, `tests/test_omnichannel_webchat_outbound.py`.
 - **Fail-closed visitor projection** (`services/webchat_projection.py`) - `_ALLOWED_SENDER_TYPES`/
   `_ALLOWED_MESSAGE_KINDS`/`_ALLOWED_FRAME_TYPES` allowlist what a visitor may ever see; `status` is
   ALSO allowlisted explicitly (an in-flight `QUEUED`/`SENDING` delivery status maps to `None` rather
