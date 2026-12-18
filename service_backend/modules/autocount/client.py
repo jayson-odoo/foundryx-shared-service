@@ -45,6 +45,7 @@ import httpx
 
 from app.database import release_read_transactions
 from app.integrations.masking import mask_payload
+from app.services.url_guard import UrlGuardError
 
 from .envelopes import (
     LOGIN,
@@ -336,9 +337,11 @@ class AutoCountClient:
     @property
     def _client(self) -> httpx.Client:
         if self._transport is None:
-            self._transport = httpx.Client(
-                timeout=self.timeout_seconds, verify=self.verify_tls
-            )
+            # The base URL is tenant-set: connect only to an address that
+            # passes the egress guard, on every new connection.
+            from .http_client import autocount_guarded_client
+
+            self._transport = autocount_guarded_client(self.timeout_seconds, verify=self.verify_tls)
         return self._transport
 
     def close(self) -> None:
@@ -475,6 +478,13 @@ class AutoCountClient:
                 f"AutoCount at {self.base_url} did not respond within "
                 f"{self.timeout_seconds:g}s.",
                 detail=str(exc),
+            ) from exc
+        except UrlGuardError as exc:
+            self._record_call(
+                path, headers, json_body, None, started, error=str(exc), envelope=envelope
+            )
+            raise AutoCountTransportError(
+                f"The AutoCount base URL is not allowed: {exc}", detail=str(exc)
             ) from exc
         except httpx.HTTPError as exc:
             self._record_call(
