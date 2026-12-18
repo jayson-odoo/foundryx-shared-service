@@ -39,7 +39,7 @@ export const config = {
     '/public/lead-capture/:path*',
     '/p/:path*',
     // Every page outside OPEN_SEGMENTS (keep the two lists in step).
-    '/((?!api/|_next/|embed/|public/|portal/|p/|wa-callback).*)',
+    '/((?!api/|_next/|embed/|public/|portal/|p/|wa-callback(?:/|$)).*)',
   ],
 };
 

@@ -243,4 +243,17 @@ describe('middleware: sign-in and staff pages', () => {
     expect(fetchSpy).not.toHaveBeenCalled();
     vi.unstubAllGlobals();
   });
+
+  // The catch-all matcher decides whether the middleware runs at all, so a
+  // staff page whose name only begins like an open segment must still reach it.
+  it('runs on every page outside the open segments, and on none inside them', async () => {
+    const { config } = await import('./middleware');
+    const catchAll = new RegExp(`^${config.matcher[config.matcher.length - 1]}$`);
+    for (const path of ['/', '/signin', '/publications', '/pages', '/wa-callbacks', '/portals']) {
+      expect(catchAll.test(path), path).toBe(true);
+    }
+    for (const path of ['/api/auth/session', '/_next/static/a.js', '/embed/feedback', '/public/forms/a', '/portal/feedback', '/p/abc', '/wa-callback', '/wa-callback/done']) {
+      expect(catchAll.test(path), path).toBe(false);
+    }
+  });
 });
