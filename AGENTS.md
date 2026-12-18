@@ -30,7 +30,7 @@ python -m pytest -q                            # pytest + httpx; conftest = in-m
 ```bash
 npm install --force        # React 19 peer deps
 npm run dev                # :3001 (3000 is taken)
-npm run build && npm start # prod build; after ANY change: rm -rf .next && npm run build before live-verifying
+npm run build && npm start # prod build only; live checks use a test copy (Five entries, entry 2), never this dev server
 npm run lint && npm test   # eslint; vitest (RTL)
 npm run format             # prettier --write .
 ```
@@ -38,7 +38,17 @@ npm run format             # prettier --write .
 - `.env.local`: `NEXT_PUBLIC_BACKEND_API_URL=http://localhost:8001`, `BACKEND_API_URL=http://localhost:8001`, `NEXTAUTH_URL=http://localhost:3001` (defaults point at 8000 = wrong backend). `NEXT_PUBLIC_*` are baked at BUILD time.
 - Real auth only (no mock mode). Vitest config `vitest.config.mts`.
 
-CI runs pytest + vitest on every PR and gates the deploy on them (`.github/workflows/deploy.yml`, see `DEPLOY.md` "CI"); coders still run targeted globs locally during a lane.
+CI runs pytest + vitest on every PR and gates the deploy on them (`.github/workflows/deploy.yml`, see `DEPLOY.md` "CI"); the builder runs the targeted globs locally before the commit.
+
+## Five entries (the same five in every repo, in this order)
+
+1. **Gate.** The seven check runs of `.github/workflows/deploy.yml`, by name, pinned in `scripts/deploy_ci_green_guard.sh`: Single alembic head per module (fast gate); Lint conventions (no emdash, brand spelling); Validate backend (import + pytest collect); Validate frontend (next build); Test backend (pytest); Test frontend (lint + vitest); Test planner3d worker (pytest). A pull request merges at green on these seven.
+2. **Test copy.** `scripts/test-copy.sh up|down|env <name>`: `up` starts a backend, one Celery worker on the workflow, jobs and jobs_docs queues (non-eager, as production) and a frontend; `up` claims the first free slot (1-12) for the name in the registry; the slot gives backend 8100+slot, frontend 3100+slot, Redis db = slot, and database `foundryx_service_t<slot>` cloned from `TEMPLATE_DB`. `COPY_DATABASE_BASE`, `TEMPLATE_DB` and `FERNET_KEY` come from Infinitary Secrets at run time (`infinitary-secrets-axi`; the captain is asked when a live run needs them), never a file in the repo. A live run uses a throwaway `FERNET_KEY` and a `TEMPLATE_DB` with no live Sorento connections. `down <name> --drop-db` also drops the clone. `env <name>` prints the copy's settings with the password masked.
+3. **Browser check.** Only where a screen changes: `agent-browser` (headless) against a test copy, real clicks from the sidebar at 375px and 1280px. A change that changes no screen has no browser check.
+4. **Deploy.** After merge, dispatch `deploy.yml` on `main` (Actions, Run workflow, or the API). Inputs: `skip_tests` (only when this exact sha already has all seven gate checks green) and `force_sha` (deploy the dispatched sha even when it is not main's head). Done when `GET /be/health` returns `git_sha` equal to the deployed sha.
+5. **Rollback.** Dispatch `deploy.yml` on the older ref with `force_sha` ticked, then read `/be/health` as above. A rollback never downgrades a schema automatically; see `DEPLOY.md` "Rollback".
+
+AutoCount: live books are read with SELECT only. Test writes go to db3 only (`AUTOCOUNT_WRITE_ALLOWED_BOOKS=db3`); a test copy never writes to a live book.
 
 ## Architecture in one screen (details: `documentation/engineering/`)
 
@@ -101,25 +111,25 @@ CI runs pytest + vitest on every PR and gates the deploy on them (`.github/workf
 
 ## Development methodology (summary; full order + gates in `PRINCIPLES.md`, detail in `process-lessons.md`)
 
-Grill -> **UAC first** (`<NN>-<feature>-acceptance-criteria.md`) -> plan (`<NN>-<feature>.md`) -> plan review (`lavish-axi` markup, mandatory) -> frontend-first against a `PHASE 1 MOCK` -> backend test-FIRST (tester's red tests, then coder) -> `agent-browser` evidence run with real clicks at 375px AND 1280px + AC-keyed test report -> code review (hard-fail rules + DoD gate) -> merge. Branch per feature `sprint-<N>/<feature>`. Run `/feature` (`.claude/skills/feature/SKILL.md`) - it drives the order and names the executor per step.
+Grill -> **UAC first** (`<NN>-<feature>-acceptance-criteria.md`) -> plan (`<NN>-<feature>.md`) -> frontend-first against a `PHASE 1 MOCK` -> backend test-FIRST (the failing test first, then the builder's code) -> `agent-browser` evidence run with real clicks at 375px AND 1280px + AC-keyed test report -> checks green on the pull request -> merge at green -> deploy by workflow dispatch (Five entries above). Branch per feature `sprint-<N>/<feature>`. Run `/feature` (`.claude/skills/feature/SKILL.md`) - it drives the order and names the executor per step.
 
 ### Code-review hard-fail rules
 DB queries / raw SQL in a router; a component calling fetch/axios; `any`; raw CSS / `<style>`; a module altering core `public` tables; a "done" slice still bound to a mock; a new column/engine with no backfill; hardcoded lookup of a tenant-editable key; a new permission with no grant path for existing tenants; em/en dashes.
 
 ### Definition of Done
-(1) mock swapped to real and live-verified with real data; (2) backfill for existing rows/tenants; (3) no hardcoded editable key; (4) permission grant sweep; (5) verified from the user's perspective with real clicks at 375px AND 1280px on a fresh build against correctly-owned ports (3001 FE, 8001 BE). Tests passing is not user-verifiable.
+(1) mock swapped to real and live-verified with real data; (2) backfill for existing rows/tenants; (3) no hardcoded editable key; (4) permission grant sweep; (5) verified from the user's perspective with real clicks at 375px AND 1280px on a test copy with its own frontend and backend ports (Five entries, entry 3). Tests passing is not user-verifiable.
 
 ### Branching, worktrees, concurrent plans
-- Park a branch with a `wip(...)` commit before switching plans; finish it from a git worktree at `.claude/worktrees/<name>`: symlink backend `.env`/`.venv` + frontend `.env.local` in; **`node_modules` is installed per worktree, NEVER symlinked** (a coder's `rm -rf node_modules/` through the symlink wiped the main install); isolated ports :8002/:3002.
+- Park a branch with a `wip(...)` commit before switching plans; finish it from a git worktree at `.claude/worktrees/<name>`: symlink backend `.env`/`.venv` + frontend `.env.local` in; **`node_modules` is installed per worktree, NEVER symlinked** (a coder's `rm -rf node_modules/` through the symlink wiped the main install); its own test copy (Five entries, entry 2), so it gets its own slot's ports.
 - **The user codes concurrently in the main checkout:** `git status` immediately before any merge/rebase/checkout; ask before touching in-flight user edits.
 - Servers track the checked-out code: after a branch switch restart/rebuild the moved side. One Postgres serves every worktree: never reseed from a stale branch while another branch's feature is under test.
-- Port ownership is the #1 time sink: `lsof -p $(lsof -ti :3001) | grep cwd`; `pkill -9 -f next-server` before a clean `npm start`.
+- Port ownership is the #1 time sink: `lsof -p $(lsof -ti :PORT) | grep cwd` shows who holds a port. Stop your own copy with `scripts/test-copy.sh down <name>`; never `pkill` by process name, which stops every other crewmate's copy.
 
-### Subagent crew v2 (standing rule, 2026-09-05)
-Seats live in `.claude/agents/`: `coder`, `tester`, `reviewer`, `security-reviewer`, `planner`, `guide-writer`, `triage`; `/feature` names the executor per step; a `general-purpose` agent doing one of these jobs is a process violation (agent types load at session start - after adding/porting seats, start a fresh session via `/handoff` + `/clear` + `/resume-handoff`). Rules: **tester writes the red tests BEFORE the coder** (from the UAC + the Phase 1 contract block + the captain's test list); **one coder per lane, continued via message, never respawned**; **reviewer + security-reviewer + tester browser-verify run in PARALLEL once per lane**, reviewer runs a **kill test**; plan review = `lavish-axi` markup + grill. Models: execution on Sonnet, review + planner on Opus 5.5 medium (no Fable, owner 21-22 Nov); escalate a single spawn with `model: "opus"` + medium effort, never by editing agent files; never Opus for coding, testing or scripting; xhigh/max only when the owner asks by name. Every brief carries the DoD gate + hard-fail rules (a subagent starts with zero project memory). Browser verification = **`agent-browser` CLI, headless**; the former E2E runner is retired entirely (user ruling 2026-09-04, plan 23 D15): `[E2E]` = one recorded agent-browser run per user flow, evidence under `documentation/plans/sprint-<N>/<NN>-evidence/`. **Never run the built-in `/code-review` skill**: it forks on the main session's model and fans out 20+ same-model verifiers; reviews go to the `reviewer` seat with a compact brief (branch, diff range, plan + UAC paths, hard-fail list).
+### Subagent crew (one builder per task)
+Seats in `.claude/agents/` (`coder`, `tester`, `reviewer`, `security-reviewer`, `planner`, `guide-writer`, `triage`) are optional and only for hand-run sessions; Infinitary's crewmates do not spawn them. One builder per task builds, tests and checks its own screen; Careful review is Infinitary's review step after the commit. Write the failing test first for new behaviour. Models: Sonnet 5.5 for small changes, Opus 5.5 for large and Careful work; never Fable; xhigh/max only when the owner asks by name. Browser verification = `agent-browser` CLI, headless, on a test copy (Five entries, entry 3), for changed screens only. **Never run the built-in `/code-review` skill**: it forks on the main session's model and fans out 20+ same-model verifiers.
 
 ### Agents-team orchestration (what works)
-Audit before building (per-AC gap matrix); sequential coders on a shared branch when files overlap; tester verifies from the USER's perspective (real clicks, real data, fresh build) and writes the AC-id-keyed PASS/FAIL/DEFERRED report; reviewer re-checks the recurring-gap gate, not only correctness.
+One builder audits against the UAC (per-AC gap matrix), builds, and writes the AC-keyed PASS/FAIL/DEFERRED report from the user's perspective (real clicks, real data, a test copy). Careful review follows the commit.
 
 ## Agent skills and routing
 

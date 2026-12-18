@@ -29,48 +29,27 @@ The plugin was written for a different repo. Two standing overrides:
    hand it the whole feature - scope it to the backend phase only (PRINCIPLES.md
    step 4), or run the frontend-mock phase yourself first.
 
-## Who executes each step (delegation is part of the order)
+## Who executes each step
 
-Every step has a named executor in `.claude/agents/` (ported from sorento-crm's crew v2,
-2026-09-05). Running a step in the wrong seat - e.g. a `general-purpose` agent doing a
-coder/tester/reviewer job - is the same process violation as skipping the step.
+One crewmate executes a feature end to end. The main session (the captain, strongest model,
+holds the grill context) does grill, UAC, plan and every user-in-the-loop moment; planning is
+never delegated for a normal feature. The builder is one crewmate per task: it writes a failing
+test for each new behaviour before the code, builds, runs its own checks, and runs the browser
+check on a test copy (AGENTS.md "Five entries", entry 3) for changed screens only. Careful review
+is Infinitary's review step after the commit, not a second session of the builder's.
 
-- **Main session** (the captain, strongest model, holds the grill context): grill, UAC, plan,
-  plan review (`lavish` markup + grill), all user-in-the-loop moments, orchestration, briefs.
-  Planning is NEVER delegated for a normal feature; `planner` exists only for module/engine-sized
-  work needing parallel exploration.
-- **`tester` agent** (sonnet): writes Phase 2's failing tests BEFORE the coder sees the slice -
-  from the UAC, the Phase 1 contract block in the service file, and the captain's test list (one
-  line per UAC id: test name + the assertion in words) - with no implementation to look at,
-  confirms each fails for the right reason, commits `test(<slug>): red tests for <slice>`. Also
-  runs the end-of-lane browser verification (`agent-browser`, headless) and writes the AC-keyed
-  Test Execution Report.
-- **`coder` agent** (sonnet): Phase 1 and Phase 2 implementation, ONE agent kept alive for the
-  whole lane - the captain continues it with a message for later slices and fix rounds instead of
-  respawning, so worktree state and context carry over. Spawn with its own worktree
-  (`.claude/worktrees/<lane>/`, own `npm install`, `.env`/`.venv`/`.env.local` symlinked, NEVER
-  `node_modules`). Its prompt is ONLY the PLAN path, the UAC path, the slice id and the phase -
-  the files are the contract. In Phase 2 it makes the tester's red tests green; it never authors
-  or deletes a test.
-- **`reviewer`** (opus, medium effort) + **`security-reviewer`** (opus, medium effort) + browser verification (`tester`):
-  Phase 3, run in **parallel**, once per lane, not per slice. `reviewer` runs the hard-fail rules,
-  the DoD gate and a **kill test** (disable the implementing branch for 2-3 UAC lines, the test
-  must go red). `security-reviewer` runs only when the diff touches its trigger paths (auth, RBAC,
-  tenant scoping, public/API-key gateways, uploads/storage, secrets, SQL source). Optional
-  `/codex-review` for a cross-model second opinion on large diffs.
-- **`guide-writer`** (sonnet): after review passes, when the lane touched a consumer-visible
-  contract (public gateway, sink payload) - updates the ONE guide file for that contract.
-- **Model routing**: execution agents run on Sonnet; review + planner on Opus 5.5 medium; no Fable,
-  owner 21-22 Nov. Escalate a single spawn to Opus 5.5 medium (`model: "opus"`, `effort: "medium"` on
-  the Agent call, never by editing the agent files) only for tangled architecture, a bug that
-  survived a Sonnet pass, a critical security review, or drift control (a Sonnet coder that
-  rewrote the plan). Never Opus for coding, testing or scripting (those stay on Sonnet); xhigh/max effort
-  only when the owner asks for it by name. Name the reason in the brief.
-- Trivial one-file changes may run inline in the main session; say so instead of silently
-  absorbing a real slice.
-- **Every coder/tester brief MUST embed PRINCIPLES.md's Design mandates + DoD gate +
-  hard-fail rules** (CLAUDE.md "Agents-team orchestration") - a subagent starts with zero
-  project memory.
+- **Builder** (Sonnet 5.5 for small changes; Opus 5.5 for large or Careful work): one builder per
+  task, in its own worktree with its own `npm install`; `.env`, `.venv` and `.env.local` are
+  symlinked, `node_modules` is never symlinked. Its brief is the plan path, the UAC path and the
+  slice; the files are the contract.
+- **Optional seats** in `.claude/agents/` (`coder`, `tester`, `reviewer`, `security-reviewer`,
+  `planner`, `guide-writer`, `triage`) exist for hand-run sessions only; Infinitary does not spawn them.
+- **Guide update**: when the change touches a consumer-visible contract (public gateway, sink
+  payload), the builder updates the one guide file for that contract.
+- **Model routing**: Sonnet 5.5 for small changes, Opus 5.5 for large and Careful work; never Fable.
+  xhigh or max effort only when the owner asks for it by name.
+- Trivial one-file changes may run inline in the main session; say so.
+- **Every brief names AGENTS.md as its guardrail**: a crewmate starts with zero project memory.
 
 ## The pipeline
 
@@ -103,10 +82,8 @@ Service-Repository, tenant scoping) and must not become the shipped code.
 
 ### Step 3 - Review the plan
 
-Render the plan with **`lavish-axi`** (`.lavish/<sprint>-<NN>-<slug>.html`, playbooks `plan` +
-`input`, this app's design tokens) so the user marks it up in the browser, `lavish-axi poll`
-for the feedback, then `mattpocock-skills:grilling` on the plan itself. Grill before code,
-always. This step is mandatory, not optional.
+Grill the plan with `mattpocock-skills:grilling` before code, always. This step is mandatory,
+not optional.
 
 ### Step 4 - Component-library discipline (applies throughout)
 
@@ -137,10 +114,9 @@ Models → migration → schema → service → route (Service-Repository layeri
 matching the Phase 1 contract exactly. Then swap the mock for the real
 `api-client` call at the service boundary - a one-line change.
 
-**Tester writes the red tests FIRST.** Before the coder opens the slice, the `tester` agent
-gets the UAC, the Phase 1 contract block and the captain's test list, writes the failing tests
-with no implementation to look at, confirms each fails for the right reason, commits them.
-**Then the same lane `coder` makes them green** (continued via message, not respawned).
+**The failing test comes first.** Before the code, the builder writes one failing test per UAC
+line from the UAC, the Phase 1 contract block and the captain's test list, confirms each fails for
+the right reason, and commits them. **Then the same builder makes them green.**
 
 **Red → green → refactor, not test-after.** `mattpocock-skills:tdd` drives this
 loop, scoped to this phase only (never the whole feature - see the override
@@ -155,9 +131,9 @@ sqlite** - CLAUDE.md "DB = Postgres everywhere"), Vitest + RTL (frontend), one
 recorded `agent-browser` run per user flow (real clicks from the sidebar, never
 a typed URL, 375 AND 1280, evidence under
 `documentation/plans/sprint-<N>/<NN>-evidence/<slice>/` with a README run log).
-Re-verify live against the running stack - `rm -rf .next && npm run build`
-before any live check (PRINCIPLES.md "Ops quick-reference"; a stale `.next`
-renders the old build).
+Re-verify live against a test copy (AGENTS.md "Five entries", entry 2): after a
+change, `scripts/test-copy.sh down <name>` then `up <name>` restarts its frontend
+on the new code (PRINCIPLES.md "Ops quick-reference").
 
 If something breaks and the fix isn't obvious, use
 `mattpocock-skills:diagnosing-bugs` before guessing.
@@ -170,15 +146,15 @@ full:
 2. Existing rows/tenants backfilled (new column/engine on an existing entity).
 3. No hardcoded lookup of a tenant-editable key.
 4. New permission → grant sweep for already-provisioned tenants.
-5. Verified from the user's perspective - real clicks, real data, fresh build,
-   **375px AND 1280px**, correct ports (3001 FE / 8001 backend).
+5. Verified from the user's perspective - real clicks, real data, a test copy started by `up`,
+   **375px AND 1280px**, on a test copy's own ports (AGENTS.md "Five entries", entry 2).
 
-### Step 8 - Review, in parallel
+### Step 8 - Review after the commit
 
-Once the coder is green for the whole lane, run `reviewer` + `security-reviewer` (when in
-scope) + the `tester`'s browser verification **in parallel, once per lane**. The `reviewer`
-agent (Opus 5.5 medium; no Fable, owner 21-22 Nov, `.claude/agents/reviewer.md`) is the primary pass: brief it with the branch, the
-diff range, the plan + UAC paths and the hard-fail list. NEVER the built-in `code-review`
+Once the builder is green, Careful review runs on the committed version, and the browser check runs
+on a test copy for changed screens only. The builder checks its
+own diff against the plan, the UAC and the hard-fail list before the commit; the Careful review is Infinitary's reviewer
+(Opus 5.5 medium; no Fable, owner 21-22 Nov) on the committed version. NEVER the built-in `code-review`
 skill: it forks on the main session's model and spawns 20+ same-model verifiers.
 `mattpocock-skills:code-review` (parallel Standards + Spec review) is a second lens only if
 it is run as a Sonnet or Opus 5.5 medium agent, not a fork. Then
@@ -194,8 +170,8 @@ Branch per feature: `sprint-<N>/<feature>` (PRINCIPLES.md step 8). The user may
 be coding concurrently in the main checkout - run `git status` immediately
 before any branch/merge/rebase operation, never assume the tree is clean
 (CLAUDE.md "The user codes concurrently in the main checkout"). Merge to `main`
-only after review passes. Hand off on a prod build (`npm run build && npm
-start`), never a dev server.
+at green (the seven gate checks), then deploy by workflow dispatch (AGENTS.md "Five
+entries", entry 4).
 
 For work parked mid-flight while switching to another plan's branch, follow
 CLAUDE.md "Concurrent plans": a `wip(...)` commit, then finish/review/merge from
@@ -211,14 +187,14 @@ active plan.
 | 1b terms shifting | `mattpocock-skills:domain-modeling` | main session |
 | 2 UAC + plan | manual - files are the contract | main session (plan mode) |
 | 2b design options | `mattpocock-skills:prototype` (throwaway) | main session |
-| 3 plan review | `lavish-axi` (mandatory) then `mattpocock-skills:grilling` | main session (user in loop) |
-| 5 Phase 1 FE mock | `agent-browser` CLI to verify (headless) | `coder` agent (worktree if concurrent) |
-| 6 red tests | UAC + contract block + captain's test list, no implementation | `tester` agent, BEFORE the coder |
-| 6 Phase 2 TDD | `mattpocock-skills:tdd` (scoped to backend phase) | the lane `coder` agent (same instance) |
-| 6 hard bugs | `mattpocock-skills:diagnosing-bugs` | main session or `coder` agent |
-| 8 review | `reviewer` agent on Opus 5.5 medium; no Fable, owner 21-22 Nov (never the built-in `code-review` fork) + kill test, then optional `/codex-review` | `reviewer` agent, parallel with `security-reviewer` + tester browser verify |
-| 8 security review | trigger paths in `.claude/agents/security-reviewer.md` | `security-reviewer` agent |
-| 8 contract guide | ONE guide file per contract | `guide-writer` agent, after review |
+| 3 plan review | `mattpocock-skills:grilling` | main session (user in loop) |
+| 5 Phase 1 FE mock | `agent-browser` CLI to verify (headless) | the builder (worktree if concurrent) |
+| 6 red tests | UAC + contract block + captain's test list, no implementation | the builder, failing test first |
+| 6 Phase 2 TDD | `mattpocock-skills:tdd` (scoped to backend phase) | the builder (same task) |
+| 6 hard bugs | `mattpocock-skills:diagnosing-bugs` | main session or the builder |
+| 8 review | Careful review of the committed version (Opus 5.5 medium; no Fable, owner 21-22 Nov); never the built-in `code-review` fork; optional `/codex-review` | Infinitary's reviewer, after the commit |
+| 8 security review | trigger paths in `.claude/agents/security-reviewer.md` | Careful review after the commit |
+| 8 contract guide | ONE guide file per contract | the builder, same task |
 | periodic | `mattpocock-skills:codebase-design` | main session |
 | context capture | `mattpocock-skills:research` | main session or background agent |
 
@@ -233,7 +209,7 @@ whenever the feature touches UI, not on every feature:
 | 2 UAC | `find-animation-opportunities` | Read-only; capped output becomes ACs or an explicit no-motion list |
 | 5 Phase 1 FE mock | `animate` | Decision gate for any new motion added in Phase 1 |
 | 8 review | `emil-design-eng` | Before/After/Why table on every UI diff |
-| 8 review | `review-animations` | Only when the diff touches motion. Runs as ONE `general-purpose` agent on Opus 5.5 medium (no Fable, owner 21-22 Nov) - **never** the built-in `/code-review` fork, and never delegated to the `reviewer` agent's own pass (they check different things: `reviewer` = correctness + hard-fails, `review-animations` = feel) |
+| 8 review | `review-animations` | Only when the diff touches motion. The builder runs its checks itself, reading the motion rules in `docs/reference/design-language.md`; no separate agent. **Never** the built-in `/code-review` fork |
 | Any new FE dependency | `pick-ui-library` | First - repo picks already made: `motion`, `sonner`, `vaul`, `@dnd-kit` |
 | Periodic | `improve-animations` | - |
 
