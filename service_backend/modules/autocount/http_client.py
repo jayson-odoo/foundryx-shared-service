@@ -91,12 +91,17 @@ def _dev_local_exempt(host: str) -> bool:
     return settings.environment == "development" and _is_dev_local_host(host)
 
 
-def autocount_guarded_client(timeout: float, *, limits: Optional[httpx.Limits] = None) -> httpx.Client:
+def autocount_guarded_client(
+    timeout: Any, *, limits: Optional[httpx.Limits] = None, verify: bool = True
+) -> httpx.Client:
     """A fresh client for an AutoCount base URL: redirects are not followed and
     the connection goes only to an address that passed the guard, with the same
-    development carve-out for local hosts as the pre-flight."""
+    development carve-out for local hosts as the pre-flight. ``verify`` is the
+    connection's own TLS policy (``verifyTls``)."""
     return httpx.Client(
-        transport=GuardedTransport(subject="baseUrl", exempt_host=_dev_local_exempt, limits=limits),
+        transport=GuardedTransport(
+            subject="baseUrl", exempt_host=_dev_local_exempt, limits=limits, verify=verify
+        ),
         timeout=timeout,
         follow_redirects=False,
     )

@@ -1,10 +1,12 @@
-"""A tenant-set CRM address never reaches an internal address.
+"""A tenant-set HTTP address never reaches an internal address.
 
-Pen-test finding: a tenant admin could set the Sorento CRM base URL to an
+Pen-test findings: a tenant admin could set the Sorento CRM base URL to an
 internal address (cloud metadata, a private service) and have the server send
 the stored API key there, and an anonymous visitor could set it off through the
-feedback phone check. Every call site of that address goes through the egress
-guard: the address is refused before anything is sent, and at connect time.
+feedback phone check; the older AutoCount sign-in client checked its base URL
+only when it was saved. Every call site of such an address goes through the
+egress guard: the address is refused before anything is sent, and at connect
+time. (SMTP hosts: ``test_smtp_host_guard.py``.)
 
 The real network is never touched: ``connections`` records every TCP connect
 any client would have made and refuses it, so "nothing was sent" is observed,
@@ -89,3 +91,13 @@ def test_the_feedback_status_poke_never_reaches_a_private_address(connections, c
 
     assert connections == []
     assert "not a public address" in caplog.text
+
+
+def test_the_autocount_sign_in_never_reaches_a_private_address(connections):
+    from modules.autocount.client import AutoCountClient, AutoCountTransportError
+
+    client = AutoCountClient(base_url=PRIVATE_BASE, app_id="app", user_id="user", password=KEY)
+
+    with pytest.raises(AutoCountTransportError, match="not allowed"):
+        client.login()
+    assert connections == []
