@@ -72,6 +72,25 @@ describe('ShareDialog (Google model)', () => {
     expect(screen.getByText(/Public links are turned off/i)).toBeInTheDocument();
   });
 
+  it('without Manage documents, Editor is locked for people and general access', async () => {
+    // Edit lets the holder upload over the files, which only a manager may do.
+    ensureShare.mockResolvedValue({
+      ...baseShare,
+      generalAccess: 'workspace',
+      people: [{ id: 'u-1', name: 'Ada Lovelace', email: 'ada@example.com', capability: 'view' }],
+    });
+    render(<ShareDialog target={TARGET} ceiling="edit" canManage={false} onClose={() => {}} />);
+    await screen.findByTestId('share-url');
+    expect(screen.getByText('Edit access requires the Manage documents permission.')).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole('combobox', { name: 'Person role' }));
+    fireEvent.click(screen.getByRole('option', { name: 'Editor (locked)' }));
+    fireEvent.click(screen.getByRole('combobox', { name: 'General role' }));
+    fireEvent.click(screen.getByRole('option', { name: 'Editor (locked)' }));
+
+    expect(updateShare).not.toHaveBeenCalled();
+  });
+
   it('renders the People + General access sections', async () => {
     render(<ShareDialog target={TARGET} ceiling="view" canManage onClose={() => {}} />);
     await screen.findByTestId('share-url');
