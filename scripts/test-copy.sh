@@ -3,7 +3,7 @@
 #
 #   scripts/test-copy.sh up|down|env <name> [--drop-db]
 #
-# up claims the first free slot (1-12) for <name> in the registry and keeps it
+# up claims the first free slot (1-12) for <name> and keeps it
 # until down. A slot maps to backend 8100+slot, frontend 3100+slot, Redis db
 # <slot> and database foundryx_service_t<slot>, cloned from TEMPLATE_DB. A
 # clone made for another worktree or copy name is dropped and cloned again.
@@ -11,7 +11,8 @@
 #   COPY_DATABASE_BASE  postgresql://user:password@host:port (no database name)
 #   TEMPLATE_DB         a migrated database to clone (up only)
 #   FERNET_KEY          key for the clone's stored credentials
-# Registry, logs and pids live under TESTCOPY_DIR (default ~/.cache/test-copy).
+# Slot claims (slot-<n> files), logs and pids live under TESTCOPY_DIR (default
+# ~/.cache/test-copy), the folder sorento-crm's test copy script shares.
 # The JWT and NextAuth secrets are generated per run and handed only to the
 # processes that need them.
 # AutoCount: AUTOCOUNT_WRITE_ALLOWED_BOOKS=db3 is the only writable book.
@@ -22,7 +23,6 @@ die() { echo "test-copy: $*" >&2; exit 1; }
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
 PY="$ROOT/service_backend/.venv/bin/python"
 STATE="${TESTCOPY_DIR:-$HOME/.cache/test-copy}"
-REGISTRY="$STATE/registry"
 
 cmd=${1:-}
 name=${2:-}
@@ -33,9 +33,16 @@ case "$name" in
   *[!A-Za-z0-9._-]*) die "name may use letters, digits, dot, dash and underscore only" ;;
 esac
 
+# Each claimed slot is one file, slot-<n>, holding the copy's name. set -C
+# makes the create atomic, so two runs cannot take the same slot.
 registry_slot() {
-  [ -f "$REGISTRY" ] || return 0
-  awk -v n="$name" '$1 == n { print $2 }' "$REGISTRY"
+  local s
+  for s in $(seq 1 12); do
+    if [ -f "$STATE/slot-$s" ] && [ "$(cat "$STATE/slot-$s")" = "$name" ]; then
+      echo "$s"
+      return 0
+    fi
+  done
 }
 
 port_listening() {
@@ -46,12 +53,11 @@ claim_slot() {
   local s
   mkdir -p "$STATE"
   for s in $(seq 1 12); do
-    if [ -f "$REGISTRY" ] && awk -v s="$s" '$2 == s { found = 1 } END { exit !found }' "$REGISTRY"; then
+    ( set -C; printf '%s\n' "$name" >"$STATE/slot-$s" ) 2>/dev/null || continue
+    if port_listening $((8100 + s)) || port_listening $((3100 + s)); then
+      rm -f "$STATE/slot-$s"
       continue
     fi
-    port_listening $((8100 + s)) && continue
-    port_listening $((3100 + s)) && continue
-    echo "$name $s" >>"$REGISTRY"
     echo "$s"
     return 0
   done
@@ -59,8 +65,10 @@ claim_slot() {
 }
 
 release_slot() {
-  [ -f "$REGISTRY" ] || return 0
-  awk -v n="$name" '$1 != n' "$REGISTRY" >"$REGISTRY.tmp" && mv "$REGISTRY.tmp" "$REGISTRY"
+  local s
+  s=$(registry_slot)
+  [ -n "$s" ] && rm -f "$STATE/slot-$s"
+  return 0
 }
 
 init_slot() {
