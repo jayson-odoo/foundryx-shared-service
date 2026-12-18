@@ -3,7 +3,7 @@
 POST / PUT / DELETE, JSON body, the allowlist guard re-run before every request,
 the house SSRF-guarded transport with redirects off, and never a retry here (a
 ``DtlKey 0`` row would be added twice): after a timeout ``timeout_readback.send_settled``
-reads the document and resends only an idempotent edit, once. A path never carries a query string; the
+reads the document and resends the write once when it was not saved. A path never carries a query string; the
 one door that needs one (plan 61 cancel, ``DELETE /Cancel<Doc>bydocno?DocNo=``)
 goes through ``delete_query``, which lets httpx encode the parameters. Every
 request (and every request the guard refuses) is one ``ac_api_call_log`` row when

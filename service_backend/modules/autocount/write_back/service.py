@@ -824,7 +824,7 @@ class WriteBackService(WriteFrame):
         client = self._client_for(base_url)
         self._check_deadline(row)
         self._put_sent = True
-        try:  # a timeout is read back; only an idempotent edit is ever sent twice (timeout_readback)
+        try:  # a timeout is read back; an unsaved write is resent once (timeout_readback)
             settled = self._send_settled(client, body, plan, reader, before)
         except WriteTransportError as exc:
             return self._finish(row, OUTCOME_PENDING, exc.code)

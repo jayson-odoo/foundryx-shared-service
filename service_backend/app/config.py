@@ -258,6 +258,11 @@ class Settings(BaseSettings):
     # Read per call (env AUTOCOUNT_PROJECT_REGISTRATION_ENABLED).
     autocount_project_registration_enabled: bool = False
 
+    # AutoCount write timeout read-back: how many times a write that timed out and reads back as not
+    # saved is sent again (0 = never resend, read back only). Read per call (env
+    # AUTOCOUNT_WRITE_TIMEOUT_RETRIES); AutoCount itself governs whether a repeat applies.
+    autocount_write_timeout_retries: int = 1
+
     # Environment
     environment: str = "development"
     debug: bool = False
@@ -917,6 +922,13 @@ class Settings(BaseSettings):
                 f"autocount_sink_batch_size must be between 1 and {SORENTO_MAX_BATCH} "
                 f"(Sorento's per-request ingest ceiling)."
             )
+        return v
+
+    @field_validator("autocount_write_timeout_retries")
+    @classmethod
+    def _autocount_write_timeout_retries_bounds(cls, v: int) -> int:
+        if v < 0 or v > 5:
+            raise ValueError("autocount_write_timeout_retries must be between 0 and 5.")
         return v
 
     @field_validator("autocount_sink_retry_attempts")

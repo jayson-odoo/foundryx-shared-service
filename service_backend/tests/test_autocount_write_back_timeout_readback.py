@@ -85,6 +85,28 @@ def test_not_saved_idempotent_edit_is_retried_once_then_done(h):
     assert _checks(h, res.action_id) == [tr.RETRY_AFTER_TIMEOUT]
 
 
+def test_retry_count_setting_zero_never_resends(h, monkeypatch):
+    # owner ruling 18 Dec: the retry count is a setting, not fixed in code
+    monkeypatch.setattr(tr.settings, "autocount_write_timeout_retries", 0)
+    keys = _po(h)
+    h.vendor.timeout_next("PUT", EDIT_PO)
+    res = h.edit("PO", 7001, {}, [{"DtlKey": keys[0], "Qty": 12}])
+    assert res.outcome == "pending_verification", (res.outcome, res.error_code)
+    assert len(_puts(h)) == 1
+    assert _checks(h, res.action_id) == [tr.NOT_SAVED_NO_RETRY]
+
+
+def test_retry_count_setting_two_resends_twice_then_done(h, monkeypatch):
+    monkeypatch.setattr(tr.settings, "autocount_write_timeout_retries", 2)
+    keys = _po(h)
+    h.vendor.timeout_next("PUT", EDIT_PO)
+    h.vendor.timeout_next("PUT", EDIT_PO)
+    res = h.edit("PO", 7001, {}, [{"DtlKey": keys[0], "Qty": 12}])
+    assert res.outcome == "done", (res.outcome, res.error_code)
+    assert len(_puts(h)) == 3 and _qty(h, keys[0]) == 12
+    assert _checks(h, res.action_id) == [tr.RETRY_AFTER_TIMEOUT, tr.RETRY_AFTER_TIMEOUT]
+
+
 def test_partly_saved_is_mismatch_check_in_autocount_never_retried(h):
     keys = _po(h)
 
@@ -110,7 +132,7 @@ def test_retry_times_out_too_and_still_unsaved_is_pending_check_in_autocount(h):
     assert res.outcome == "pending_verification", (res.outcome, res.error_code)
     assert res.error_code == "WRITE_TIMEOUT"
     assert res.message.startswith(tr.CHECK_IN_AUTOCOUNT) and "PO-TEST-1" in res.message
-    assert len(_puts(h)) == 2  # never a second retry
+    assert len(_puts(h)) == 2  # default setting: one retry
     assert _qty(h, keys[0]) == 10
     assert _checks(h, res.action_id) == [tr.RETRY_AFTER_TIMEOUT, tr.TIMEOUT_AGAIN]
 
@@ -125,16 +147,16 @@ def test_retry_times_out_but_saved_is_done(h):
     assert _checks(h, res.action_id) == [tr.RETRY_AFTER_TIMEOUT, tr.SAVED_AFTER_TIMEOUT]
 
 
-# ---- never resent when a second send could add rows twice ---------------------------------------------------
+# ---- adds and creates are resent once too (owner ruling 18 Dec) ---------------------------------------------------
 
-def test_add_line_unsaved_is_pending_and_never_resent(h):
+def test_add_line_unsaved_is_retried_once_then_done(h):
     _po(h)
     h.vendor.timeout_next("PUT", EDIT_PO)
     res = h.service().add_line(**h.args("PO", doc_key=7001, line=_line("C", 1, 3.0)))
-    assert res.outcome == "pending_verification", (res.outcome, res.error_code)
-    assert len(_puts(h)) == 1
-    assert len(h.vendor.rows("PO", 7001)) == 2
-    assert _checks(h, res.action_id) == [tr.NOT_SAVED_NO_RETRY]
+    assert res.outcome == "done", (res.outcome, res.error_code)
+    assert len(_puts(h)) == 2
+    assert len(h.vendor.rows("PO", 7001)) == 3
+    assert _checks(h, res.action_id) == [tr.RETRY_AFTER_TIMEOUT]
 
 
 def test_add_line_saved_before_the_timeout_is_done(h):
@@ -154,12 +176,12 @@ def test_create_with_its_number_saved_before_the_timeout_is_done(h):
     assert _checks(h, res.action_id) == [tr.SAVED_AFTER_TIMEOUT]
 
 
-def test_create_unsaved_is_pending_and_never_resent(h):
+def test_create_unsaved_is_retried_once_then_done(h):
     h.vendor.timeout_next("POST", "NewPurchaseOrder")
     res = h.create("PO", header=_header("PO", DocNo="PO-NEW-2"), lines=[_line()])
-    assert res.outcome == "pending_verification", (res.outcome, res.error_code)
-    assert len([c for c in h.vendor.calls if c.method == "POST"]) == 1
-    assert _checks(h, res.action_id) == [tr.NOT_SAVED_NO_RETRY]
+    assert res.outcome == "done", (res.outcome, res.error_code)
+    assert len([c for c in h.vendor.calls if c.method == "POST"]) == 2
+    assert _checks(h, res.action_id) == [tr.RETRY_AFTER_TIMEOUT]
 
 
 # ---- unchanged behaviour ------------------------------------------------------------------------------------
@@ -198,25 +220,6 @@ def test_connect_error_is_not_read_back(h, monkeypatch):
     res = h.edit("PO", 7001, {}, [{"DtlKey": keys[0], "Qty": 12}])
     assert res.outcome == "pending_verification" and res.error_code == "WRITE_CONNECT"
     assert _checks(h, res.action_id) == []
-
-
-# ---- the idempotency rule -----------------------------------------------------------------------------------
-
-@pytest.mark.parametrize("method,body,expected", [
-    ("PUT", {"DocKey": 1, "Details": [{"DtlKey": 5}, {"DtlKey": 6, "FullTransferOption": "F"}]}, True),
-    # a row delete: what AutoCount does with a "D" for a row already gone is an open vendor question: never resent
-    ("PUT", {"DocKey": 1, "Details": [{"DtlKey": 5}, {"DtlKey": 6, "FullTransferOption": "D"}]}, False),
-    ("PUT", {"DocKey": 1, "Details": [{"Dtlkey": 5}]}, True),  # DO casing
-    ("PUT", {"DocKey": 1}, True),  # header only
-    ("PUT", {"DocKey": 1, "Details": [{"DtlKey": 5}, {"DtlKey": 0}]}, False),  # a new row
-    ("PUT", {"DocKey": 1, "Details": [{"ItemCode": "A"}]}, False),  # no key = a new row
-    ("PUT", {"DocKey": 1, "Details": [{"DtlKey": "x"}]}, False),
-    ("PUT", {"Details": [{"DtlKey": 5}]}, False),  # no DocKey
-    ("POST", {"DocKey": 1, "Details": [{"DtlKey": 5}]}, False),  # a create
-    ("DELETE", None, False),  # a cancel
-])
-def test_is_idempotent_edit(method, body, expected):
-    assert tr.is_idempotent_edit(method, body) is expected
 
 
 # ---- plan 55 flows (service.WriteBackService): relocate and the split's restore PUT -------------------------
@@ -408,19 +411,19 @@ def test_split_first_put_saved_after_a_timeout_is_judged_on_its_own(oh, world):
     oh.vendor.apply_then_timeout_next("PUT", EDIT_PO)  # PUT 1 (adds a row) lands, its answer is lost
     oh.vendor.fail_next("PUT", EDIT_PO, 500, "kaput")  # the restore PUT then fails: the split is not clean
     res = _split(oh, world)
-    assert len(_puts(oh)) == 2  # PUT 1 never resent
+    assert len(_puts(oh)) == 2  # PUT 1 saved, so not resent
     assert _op_checks(oh)[0] == tr.SAVED_AFTER_TIMEOUT  # PUT 1 itself saved in full
     assert tr.PARTLY_SAVED not in _op_checks(oh)
 
 
-def test_delete_line_unsaved_is_pending_and_never_resent(h):
+def test_delete_line_unsaved_is_retried_once_then_done(h):
     keys = _po(h)
     h.flag("PO", "delete_line", True)
     h.vendor.timeout_next("PUT", EDIT_PO)
     res = h.service().delete_line(**h.args("PO", doc_key=7001, dtl_key=keys[1]))
-    assert res.outcome == "pending_verification", (res.outcome, res.error_code)
-    assert len(_puts(h)) == 1 and len(h.vendor.rows("PO", 7001)) == 2
-    assert _checks(h, res.action_id) == [tr.NOT_SAVED_NO_RETRY]
+    assert res.outcome == "done", (res.outcome, res.error_code)
+    assert len(_puts(h)) == 2 and len(h.vendor.rows("PO", 7001)) == 1
+    assert _checks(h, res.action_id) == [tr.RETRY_AFTER_TIMEOUT]
 
 
 def test_split_restore_saved_after_a_timeout_with_shipping_po_changed_is_check_in_autocount(oh, world):

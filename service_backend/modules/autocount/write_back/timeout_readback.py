@@ -5,17 +5,15 @@ and the save may or may not have landed. ``send_settled`` is the ONE place that 
 write (``primitives._send``, ``service._put_and_verify`` and the split's second PUT):
 
 * one read of the document right after the timeout (the caller's own read-back);
-* the document reads exactly as before -> not saved: an idempotent edit (PUT by DocKey, every row carrying its
-  DtlKey, no row delete, so a late first save and the retry write the same values) is sent ONCE more; anything
-  else (a create, an edit adding a ``DtlKey 0`` row, a row delete, a cancel) is never resent and stays unknown;
+* the document reads exactly as before (or a create cannot be found) -> not saved: the write is sent again (``settings.autocount_write_timeout_retries`` times, default 1),
+  whatever it is (owner ruling, 18 Dec: AutoCount itself governs whether a repeat applies);
 * the document changed -> ``after`` goes back to the caller, whose own verify says saved (``SAVED_AFTER_TIMEOUT``)
   or partly saved (``PARTLY_SAVED``, never retried: "check in AutoCount");
 * the retry answered a refusal -> read again: changed = the first save landed meanwhile (judged as above),
   unchanged = the refusal stands;
-* the document cannot be read, the action's deadline has passed or the retry timed out too -> unknown, as before.
+* the document cannot be read, the action's deadline has passed or every retry timed out -> unknown, as before.
 
-An unchanged read cannot tell a lost write from one AutoCount is still saving: for an idempotent edit that is
-harmless (both write the same absolute values), which is why only those are ever resent.
+An unchanged read cannot tell a lost write from one AutoCount is still saving; AutoCount's own rules decide a repeat.
 
 Only a timeout starts this: a connect error, a vendor answer and a guard refusal are unchanged. Every step is a
 row in ``ac_api_call_log`` (the timed-out call, the GET and the retry by the client and reader themselves, the
@@ -28,6 +26,7 @@ import logging
 from dataclasses import dataclass
 from typing import Any, Callable, Dict, Optional
 
+from app.config import settings
 from modules.autocount.write_back.client import WriteResponse, WriteTransportError
 from modules.autocount.write_back.reader import DocReadError
 
@@ -38,7 +37,7 @@ WRITE_TIMEOUT = "WRITE_TIMEOUT"
 # the decision codes (``ac_api_call_log.error_code`` of the ``timeout_check`` row)
 SAVED_AFTER_TIMEOUT = "SAVED_AFTER_TIMEOUT"
 RETRY_AFTER_TIMEOUT = "RETRY_AFTER_TIMEOUT"
-NOT_SAVED_NO_RETRY = "NOT_SAVED_NO_RETRY"
+NOT_SAVED_NO_RETRY = "NOT_SAVED_NO_RETRY"  # retries set to 0
 PARTLY_SAVED = "PARTLY_SAVED"
 CHECK_UNREADABLE = "CHECK_UNREADABLE"
 TIMEOUT_AGAIN = "TIMEOUT_AGAIN"
@@ -52,35 +51,6 @@ Doc = Dict[str, Any]
 def check_message(doc_no: Any) -> str:
     """The plain answer the CRM shows when only a person can tell what AutoCount holds."""
     return f"{CHECK_IN_AUTOCOUNT}: {doc_no}" if doc_no else CHECK_IN_AUTOCOUNT
-
-
-def _dtl_key(row: Any) -> Any:
-    if not isinstance(row, dict):
-        return None
-    return row.get("DtlKey", row.get("Dtlkey"))  # GRN / PO casing, DO casing (mapping.py)
-
-
-def is_idempotent_edit(method: str, body: Any) -> bool:
-    """An edit sending it twice cannot change twice: a PUT by DocKey whose every row names an existing row
-    (non-zero ``DtlKey`` / ``Dtlkey``) with absolute values. A ``DtlKey 0`` (or missing) row is a NEW row and a
-    ``FullTransferOption "D"`` row deletes one: never."""
-    if method.upper() != "PUT" or not isinstance(body, dict) or not body.get("DocKey"):
-        return False
-    rows = body.get("Details")
-    if rows is None:
-        return True  # a header-only edit
-    if not isinstance(rows, list):
-        return False
-    for row in rows:
-        if isinstance(row, dict) and str(row.get("FullTransferOption") or "").upper() == "D":
-            return False  # a row delete: AutoCount's answer to a "D" for a row already gone is unconfirmed (vendor Q16)
-        key = _dtl_key(row)
-        try:
-            if key is None or isinstance(key, bool) or int(key) <= 0:
-                return False
-        except (TypeError, ValueError):
-            return False
-    return True
 
 
 @dataclass
@@ -115,49 +85,55 @@ def send_settled(
     in_time: Callable[[], bool],
     before_read: Optional[Callable[[], None]] = None,
 ) -> Settled:
-    """Send once; on a timeout read, then retry an idempotent edit once (see the module doc). ``read`` raises
+    """Send once; on a timeout read, then resend an unsaved write up to ``autocount_write_timeout_retries`` times (see the module doc). ``read`` raises
     ``DocReadError`` when the document cannot be told (``DOC_NOT_FOUND`` for a create = not saved)."""
     try:
         return Settled(response=send())
     except WriteTransportError as exc:
         if exc.code != WRITE_TIMEOUT:
             raise
-    retry_ok = is_idempotent_edit(method, body)
-    retried = False
+    max_retries = settings.autocount_write_timeout_retries
+    sent = 0
     while True:
+        retried = sent > 0
         after = _read(client, method, path, read, in_time, before_read, retried)
         if isinstance(after, Settled):
             return after
-        if not unchanged(after):
+        if after is _NOT_THERE:  # a create that cannot be found yet reads as not saved
+            after = None
+        elif not unchanged(after):
             return Settled(after=after, retried=retried, timed_out=True)
-        if retried:  # the retry timed out too and the document still reads as before: never a second retry
+        if sent >= max_retries:  # the last allowed retry timed out too (or none allowed): the document decides
+            if not retried:
+                note(client, method, path, NOT_SAVED_NO_RETRY)
+                return Settled(pending=WRITE_TIMEOUT, timed_out=True)
             note(client, method, path, TIMEOUT_AGAIN)
             return Settled(pending=WRITE_TIMEOUT, retried=True, timed_out=True)
-        if not retry_ok:
-            note(client, method, path, NOT_SAVED_NO_RETRY)
-            return Settled(pending=WRITE_TIMEOUT, timed_out=True)
         if not in_time():
             note(client, method, path, NO_TIME_LEFT)
             return Settled(pending=WRITE_TIMEOUT, timed_out=True)
         note(client, method, path, RETRY_AFTER_TIMEOUT)
-        retried = True
+        sent += 1
         try:
             response = send()
         except WriteTransportError as exc:
             if exc.code != WRITE_TIMEOUT:
                 note(client, method, path, exc.code)
                 return Settled(pending=exc.code, retried=True, timed_out=True)
-            continue  # second timeout: one more read, never a second retry
+            continue  # timed out again: read once more, then retry only while retries remain
         if response.ok:
             return Settled(response=response, retried=True, timed_out=True)
         # the retry was refused: the first save may have landed meanwhile (the read could not see it coming), so
         # the document decides, never the answer alone
-        after = _read(client, method, path, read, in_time, before_read, retried)
+        after = _read(client, method, path, read, in_time, before_read, True)
         if isinstance(after, Settled):
             return after
-        if not unchanged(after):
+        if after is not _NOT_THERE and not unchanged(after):
             return Settled(after=after, retried=True, timed_out=True)
         return Settled(response=response, retried=True, timed_out=True)
+
+
+_NOT_THERE: Any = object()
 
 
 def _read(
@@ -173,7 +149,9 @@ def _read(
         return read()
     except DocReadError as exc:
         if exc.code == "DOC_NOT_FOUND" and method.upper() == "POST":
-            note(client, method, path, TIMEOUT_AGAIN if retried else NOT_SAVED_NO_RETRY)  # a create not there (yet)
+            if not retried:
+                return _NOT_THERE
+            note(client, method, path, TIMEOUT_AGAIN)  # the retried create is still not there
         else:
             note(client, method, path, CHECK_UNREADABLE)
         return Settled(pending=WRITE_TIMEOUT, retried=retried, timed_out=True)

@@ -3,7 +3,7 @@
 One frame for every level-1 primitive over the kind table (QT | SO | PO | SPO):
 company -> db3-guarded write connection -> capability -> busy -> document date
 (AC-57-20) -> fresh GET -> stale -> pure builder + transfer guards -> commit the
-``in_flight`` action row -> ONE vendor call (after a timeout: read back, an idempotent edit resent once) -> GET back -> verify
+``in_flight`` action row -> ONE vendor call (after a timeout: read back, an unsaved write resent once) -> GET back -> verify
 -> finish -> stage + push (SO / PO / SPO; QT is answered only).
 
 AC-57-19: the action row records the exact call (method, path without host, body,
@@ -853,7 +853,7 @@ class PrimitiveService(WriteFrame):
                 return client.delete_query(request.path, request.params or {})
             return client.put(request.path, request.body)
 
-        try:  # a timeout is read back; only an idempotent edit is ever sent twice (timeout_readback)
+        try:  # a timeout is read back; an unsaved write is resent once (timeout_readback)
             settled = timeout_readback.send_settled(
                 client, request.method, request.path, request.body, send=send,
                 read=lambda: self._read_back(call, reader, None, request, before, read_date, row),

@@ -22,19 +22,15 @@ was never known).
    - **matches the request** (the change is in AutoCount and verifies like a 2xx answer would) -> `done`,
      the call log records `SAVED_AFTER_TIMEOUT`.
    - **unchanged** (the document reads exactly as before: same `LastModified`, same rows) -> not saved:
-     - the write is an **idempotent edit** (PUT by DocKey, every `Details` row carries a non-zero
-       `DtlKey`/`Dtlkey`, no new row) -> retry the same body ONCE (`RETRY_AFTER_TIMEOUT`), then the normal
-       path judges that answer;
-     - anything else (a create / POST, an edit carrying a `DtlKey 0` new row, a cancel) -> no retry, the
-       action stays `pending_verification` (`NOT_SAVED_NO_RETRY`): a late save is still possible and a
-       second send could add the rows twice.
+     - whatever the write is (an edit, a row add, a row delete, a create, a cancel) -> retry the same body ONCE
+       (`RETRY_AFTER_TIMEOUT`), then the normal path judges that answer. Owner ruling, 18 Dec: AutoCount itself
+       governs whether a repeat applies.
    - **partly changed** (the document changed but does not verify as the request) -> no retry, `mismatch`
      with the message "Check in AutoCount: <DocNo>" (`PARTLY_SAVED`).
    - **cannot be read** -> `pending_verification` as today (`CHECK_UNREADABLE`).
 3. The retry answered with a refusal -> read again before trusting it: changed = the first save landed while the
    retry was in flight (judged as in rule 2), unchanged = the refusal stands. An unchanged read cannot tell a lost
-   write from one AutoCount is still saving; for an idempotent edit that is harmless (both write the same absolute
-   values), which is why only those are ever resent.
+   write from one AutoCount is still saving; AutoCount's own rules decide a repeat.
 4. A second timeout on the retry -> one more read: landed -> `done`; else `pending_verification` with
    "Check in AutoCount: <DocNo>". Never a second retry.
 5. Every step is a row in `ac_api_call_log`: the timed-out call (already), the GET (already, via the reader),
@@ -49,8 +45,7 @@ was never known).
    sees the PO saved, no second PUT.
 2. PO edit times out, AutoCount never got it: read shows the PO unchanged -> one retry PUT -> 200 -> read
    back verifies -> `done`.
-3. PO link split (adds a `DtlKey 0` row) times out, read shows unchanged -> no retry, `pending_verification`
-   (the existing look-up settles it later, AUTOCOUNT-STRANDED-OPS-B).
+3. PO link split (adds a `DtlKey 0` row) times out, read shows unchanged -> one retry like any write.
 4. PO edit of two rows times out, read shows only one row changed -> `mismatch`, "Check in AutoCount: <DocNo>".
 5. Retry also times out, second read unchanged -> `pending_verification`, "Check in AutoCount: <DocNo>".
 
@@ -60,11 +55,11 @@ was never known).
   (as `payloads.change_landed` / `verify_*` already do); an unrelated change with ours absent is "partly
   changed" -> check in AutoCount, never a retry over a moved document.
 - Create with an auto number (`<<New>>`): cannot be found by DocNo -> `pending_verification` (unchanged).
+- Create with its own number not found after the timeout -> resent once.
 - Simulated company: the simulated client never times out, nothing changes.
-- A late save landing after our "unchanged" read on an idempotent edit: the retry writes the same absolute
-  values, so the end state is the same.
+- A late save landing after our "unchanged" read: AutoCount decides the repeat; the next read judges the result.
 
-A split link (PUT 1 adds a row, never resent; PUT 2 restores the new row's values, resendable) writes one decision
+A split link (each PUT resendable once, judged on its own) writes one decision
 row per PUT, each judged on its own.
 
 ## Crew ruling
