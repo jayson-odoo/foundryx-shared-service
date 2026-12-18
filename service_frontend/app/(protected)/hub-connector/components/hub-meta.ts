@@ -58,6 +58,7 @@ export const WIN_STATUS_REGISTRY: StatusRegistry<WinStatus> = {
   won: { label: 'Won', tone: 'info' },
   paid: { label: 'Paid', tone: 'success' },
   lapsed: { label: 'Lapsed', tone: 'secondary' },
+  cancelled: { label: 'Cancelled', tone: 'danger' },
 };
 
 export const WIN_SEND_STATUS_REGISTRY: StatusRegistry<WinSendStatus> = {

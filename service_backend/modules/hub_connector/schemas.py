@@ -340,8 +340,10 @@ class EventWinLine(BaseModel):
     qty: Qty
     price: Money
     winner_name: Annotated[str, Field(min_length=1, max_length=200)]
-    winner_phone: Annotated[str, Field(min_length=3, max_length=40)]
-    status: Literal["won", "paid", "lapsed"]
+    # A walk-in at the till has no phone: null or absent is valid, a given one is 3 to 40 chars.
+    winner_phone: Optional[Annotated[str, Field(min_length=3, max_length=40)]] = None
+    status: Literal["won", "paid", "lapsed", "cancelled"]
+    channel: Optional[Literal["counter", "online", "bidding"]] = None
     won_at: IsoTime
     paid_at: Optional[IsoTime] = None
     lapsed_at: Optional[IsoTime] = None
@@ -374,6 +376,7 @@ class EventWinItem(ApiModel):
     qty: str
     price: str
     status: str
+    channel: Optional[str] = None
     sendStatus: str = Field(validation_alias="send_status")
     attempt: int = 0
     lastError: Optional[str] = Field(default=None, validation_alias="last_error")
