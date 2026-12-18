@@ -90,8 +90,8 @@ logger = logging.getLogger("foundryx.autocount")
 # imported from ``.client`` since sprint-5/10 confirm-3 S1 - see
 # ``connection_sizing``'s own docstring) and restarts the walk from page 1,
 # at most MAX_PAGE_HALVINGS times per walk before the existing failure rule
-# applies unchanged. A connect error or another 5xx (never a timeout, never
-# a 4xx) gets its own, separate ladder - up to
+# applies unchanged. A connect error or another 5xx (never a timeout, only the
+# 400 of the 4xx) gets its own, separate ladder - up to
 # ``len(TRANSPORT_RETRY_BACKOFFS_SECONDS)`` retries with a longer backoff
 # and NO halving.
 MAX_PAGE_HALVINGS = 2

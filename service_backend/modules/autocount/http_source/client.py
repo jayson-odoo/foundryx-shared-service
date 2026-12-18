@@ -483,12 +483,16 @@ class HttpApiClient:
         return drained
 
 
-def fetch_with_retry(get: Callable[[], httpx.Response]) -> httpx.Response:
+def fetch_with_retry(
+    get: Callable[[], httpx.Response], *, retry_timeouts: bool = True,
+) -> httpx.Response:
     """One single-page GET behind the bounded retry ladder (AC-10-75), shared
     by the document feeds and the task preview: a timeout (a Cloudflare 524
     counts) gets one retry; a connect error, 5xx or the wrapper's intermittent
     bare 400 gets up to ``len(TRANSPORT_RETRY_BACKOFFS_SECONDS)`` retries; the
-    server's safety stop and a busy turn are never retried. Returns the last
+    server's safety stop and a busy turn are never retried. ``retry_timeouts=
+    False`` (the synchronous column probe, AC-11-29: a request must end under
+    Cloudflare's cut) skips the timeout / 524 retry and keeps the others. Returns the last
     response (the caller judges its status) or raises ``HttpTransportError``."""
     timeout_attempts = 0
     transport_attempts = 0
@@ -500,7 +504,7 @@ def fetch_with_retry(get: Callable[[], httpx.Response]) -> httpx.Response:
                 raise
             if exc.is_timeout:
                 timeout_attempts += 1
-                if timeout_attempts >= MAX_TIMEOUT_ATTEMPTS_PER_PAGE:
+                if not retry_timeouts or timeout_attempts >= MAX_TIMEOUT_ATTEMPTS_PER_PAGE:
                     raise
                 time.sleep(TIMEOUT_RETRY_BACKOFF_SECONDS)
                 continue
@@ -511,7 +515,7 @@ def fetch_with_retry(get: Callable[[], httpx.Response]) -> httpx.Response:
             continue
         if response.status_code == CLOUDFLARE_TIMEOUT_STATUS:
             timeout_attempts += 1
-            if timeout_attempts >= MAX_TIMEOUT_ATTEMPTS_PER_PAGE:
+            if not retry_timeouts or timeout_attempts >= MAX_TIMEOUT_ATTEMPTS_PER_PAGE:
                 return response
             time.sleep(TIMEOUT_RETRY_BACKOFF_SECONDS)
             continue

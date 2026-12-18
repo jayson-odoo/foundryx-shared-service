@@ -116,6 +116,9 @@ def run_http_preview(
     # before the page-1 request and before each lookup's own request.
     # ``None`` (every caller before this) leaves the walk exactly as it was.
     on_page: Optional[Callable[[str, int, Optional[int]], None]] = None,
+    # The synchronous column probe sets this False so a timeout is answered
+    # once and named (AC-11-29), never retried past Cloudflare's cut.
+    retry_timeouts: bool = True,
 ) -> HttpPreviewResult:
     # Local import (AC-10-05) - ``http_source.lookups`` imports
     # ``validate_http_path`` FROM this module at ITS OWN top level, so a
@@ -143,7 +146,8 @@ def run_http_preview(
             on_page("source", 1, None)
         try:
             response = fetch_with_retry(
-                lambda: client.get(path, {"page": 1, "pageSize": PREVIEW_PAGE_SIZE})
+                lambda: client.get(path, {"page": 1, "pageSize": PREVIEW_PAGE_SIZE}),
+                retry_timeouts=retry_timeouts,
             )
         except HttpTransportError as exc:
             raise HttpPreviewError(exc.message, field="path") from exc
@@ -233,7 +237,8 @@ def run_http_preview(
                 lookup_response = fetch_with_retry(
                     lambda: client.get(
                         lookup_path, {"page": 1, "pageSize": PREVIEW_PAGE_SIZE}
-                    )
+                    ),
+                    retry_timeouts=retry_timeouts,
                 )
             except HttpTransportError as exc:
                 raise HttpPreviewError(
