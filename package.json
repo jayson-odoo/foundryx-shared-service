@@ -1,0 +1,5 @@
+{
+  "name": "foundryx-shared-service-packages",
+  "private": true,
+  "workspaces": ["packages/*"]
+}

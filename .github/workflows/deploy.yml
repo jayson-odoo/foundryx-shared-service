@@ -252,6 +252,30 @@ jobs:
       - name: Lint
         working-directory: service_frontend
         run: npm run lint
+      # Module packages (documentation/engineering/module-packages.md): the
+      # generated client types must match the backend's app.openapi(). Lives in
+      # this job so the seven gate check names stay unchanged.
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: service_backend/requirements.txt
+      - name: Install backend dependencies (for app.openapi())
+        working-directory: service_backend
+        run: pip install -r requirements.txt
+      - name: Install workspace packages
+        run: npm ci
+      - name: Client types drift check
+        env:
+          DATABASE_URL: postgresql://x:x@localhost/x
+          JWT_SECRET: ci-dummy-secret
+          FERNET_KEY: ${{ env.CI_FERNET_KEY }}
+          OMNICHANNEL_FERNET_KEY: ${{ env.CI_FERNET_KEY }}
+          REDIS_URL: redis://localhost:6379/0
+          ENVIRONMENT: development
+        run: npm run check:types -w @foundryx/shared-service-client
+      - name: Package tests
+        run: npm test -w @foundryx/shared-service-client
       # CI-only knobs (vitest.config.mts stays untouched so local runs keep
       # their defaults): the hosted runner has 4 cores and vitest's default
       # worker count starves the RTL `waitFor` polls (a different

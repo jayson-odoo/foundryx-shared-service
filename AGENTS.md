@@ -80,6 +80,7 @@ AutoCount: live books are read with SELECT only. Test writes go to db3 only (`AU
 | Auth / tenancy / RBAC | `auth-tenancy-rbac.md` | Login contract, throttle, forgot-password, impersonation invariants |
 | Frontend + design | `frontend-and-design-system.md` | Resource shell contract, canvas-editor interaction principles, foolproof-UI, responsive |
 | Design language (plan 23, LIVE) | `docs/reference/design-language.md` (repo root `docs/`) | Canonical motion/material/z-scale/type tokens, `lib/motion.ts` spring API, primitives roster (`DataGrid`, `PageHeader`, `DeferredActionButton`, ...), D1-D16 + T5-T8 rulings that feed the hard-fail list; read before ANY UI file change |
+| Module packages | `module-packages.md` | Server stays in the shared service; screens ship as npm packages under `packages/` (release files, `<package>-v<version>`); generated client types guarded by a drift check in Test frontend; host forwards with its own key + permission check; "Install in a host" |
 | Module platform / App Store | `module-platform-and-app-store.md` | Manifest, loader, lifecycle, capabilities, soft refs, per-module Alembic |
 | BR build hand-off | `ideation-build-handoff.md` | Send to build = one GitHub crew-intake issue per BR (idempotent, marker br-id), write-back key appends Trace only, merged/released -> delivered via the engine |
 | Omnichannel Service | `omnichannel-service.md` | WhatsApp BSP, WABA tabs, public gateway (guide IS the contract), signed media URLs, AI workflow nodes |
