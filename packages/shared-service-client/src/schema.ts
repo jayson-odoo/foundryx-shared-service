@@ -222,6 +222,8 @@ export interface components {
             nodes: unknown;
             /** Options */
             options: unknown;
+            /** Workspaceid */
+            workspaceId: unknown;
         };
         /** PublicValidateResponse */
         PublicValidateResponse: {
