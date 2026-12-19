@@ -220,16 +220,23 @@ Hub key (section 3). Push the event's live standing whenever it changes; aggrega
 
 ### 5.3 Winners: `POST /api/v1/hub-connector/events/{code}/wins`
 
-Hub key. 1 to 200 wins per call; send a win again whenever its status changes (`won` then `paid` or `lapsed`):
+Hub key. 1 to 200 wins per call; send a win again whenever its status changes (`won` then `paid`, `lapsed` or `cancelled`):
 
 ```json
 {"v": 1, "wins": [{"order_ref": "SO-0001", "product_code": "P-1", "qty": "1.0000", "price": "130.00",
-                   "winner_name": "...", "winner_phone": "...", "status": "won",
+                   "winner_name": "...", "winner_phone": "...", "status": "won", "channel": "counter",
                    "won_at": "2026-12-10T04:00:00Z", "paid_at": null, "lapsed_at": null}]}
 ```
 
-- `winner_name` at most 200, `winner_phone` 3 to 40 characters. `paid_at` is required for `paid`, `lapsed_at` for
-  `lapsed`. `order_ref` identifies the win across the tenant: reuse it only for the same win.
+- `winner_name` at most 200. `winner_phone` is optional: null or absent for a walk-in, otherwise 3 to 40 characters.
+  `paid_at` is required for `paid`, `lapsed_at` for `lapsed`; `cancelled` (a void) takes no time field.
+- One win is one order line: a line is identified by `(order_ref, product_code)`, so the lines of one order share an
+  `order_ref` and each is stored, sent and answered on its own. Send a line again to change its status. An
+  `order_ref` already used by another hub or event is rejected.
+- `channel` is optional: `counter`, `online` or `bidding`. A line sent without it keeps the channel it already has; a
+  new line without it has none (rows from before this field read `bidding`). A stored channel is passed to the CRM
+  with the line.
+- Payment fields (`payment_method`, `payment_reference`, `walk_in`) are ignored.
 - Each line is checked on its own: one bad line never fails the call.
   `200 {"v": 1, "results": [{"index": 0, "order_ref": "SO-0001", "outcome": "accepted|unchanged|rejected", "reason": null}]}`.
   A `reason` names the field and the rule, never the value sent.

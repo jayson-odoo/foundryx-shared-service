@@ -336,7 +336,7 @@ class HcEventStanding(HubConnectorBase):
 
 
 class HcEventWin(HubConnectorBase):
-    """One won line from a hub, idempotent on its order ref, with its send to
+    """One won order line from a hub, idempotent on (order ref, product), with its send to
     the CRM. Holds the CURRENT state; a send always reads it fresh.
 
     Personal data (security review): the winner's name and phone are the only
@@ -345,7 +345,7 @@ class HcEventWin(HubConnectorBase):
 
     __tablename__ = "hc_event_wins"
     __table_args__ = (
-        UniqueConstraint("tenant_id", "order_ref", name="uq_hc_event_wins_tenant_order"),
+        UniqueConstraint("tenant_id", "order_ref", "product_code", name="uq_hc_event_wins_tenant_line"),
         Index("ix_hc_event_wins_due", "send_status", "next_at"),
     )
 
@@ -357,10 +357,11 @@ class HcEventWin(HubConnectorBase):
     product_code = Column(String(64), nullable=False)
     qty = Column(String(32), nullable=False)  # "1.0000" (contract: 4 places)
     price = Column(String(32), nullable=False)  # "130.00" (contract: 2 places)
-    status = Column(String(16), nullable=False)  # won | paid | lapsed
+    status = Column(String(16), nullable=False)  # won | paid | lapsed | cancelled
     won_at = Column(String(40), nullable=False)  # ISO 8601 with offset, as received
     paid_at = Column(String(40), nullable=True)
     lapsed_at = Column(String(40), nullable=True)
+    channel = Column(String(16), nullable=True)  # counter | online | bidding; NULL = the hub did not say
     winner_encrypted = Column(Text, nullable=False)
     send_status = Column(String(16), nullable=False, default=WIN_HELD)
     # One send at a time: set when a send takes the row, cleared when the hub

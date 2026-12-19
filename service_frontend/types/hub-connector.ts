@@ -153,7 +153,7 @@ export interface SyncState {
   intervalMinutes: number;
 }
 
-export type WinStatus = 'won' | 'paid' | 'lapsed';
+export type WinStatus = 'won' | 'paid' | 'lapsed' | 'cancelled';
 export type WinSendStatus = 'HELD' | 'PENDING' | 'SENT' | 'FAILED';
 
 /** One winner a hub reported, as staff see it: never the winner's name or phone. */

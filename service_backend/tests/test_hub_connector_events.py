@@ -787,3 +787,88 @@ def test_a_second_sender_with_a_stale_read_never_posts_a_win_in_flight(client, s
     assert inner == [1]  # the second sender posted nothing
     db1.close()
     db2.close()
+
+
+# ── till lines (the shape of ecohub-backend PR 514's outbox; values invented) ─
+def _till(order_ref="TILL-77", product="P-1", **extra) -> dict:
+    return _win(order_ref, product_code=product, status="paid", paid_at="2026-12-10T12:01:00+08:00",
+                channel="counter", payment_method="cash", payment_reference="REF-0001", walk_in=True, **extra)
+
+
+def test_two_lines_under_one_order_ref_are_two_rows_and_two_crm_lines(client, staff, crm, hub_rx, hc):
+    hub = _hub(client, staff, hub_rx, sendWins=True)
+    res = _push_wins(client, hub, [_till(product="P-1"), _till(product="P-2", qty="2")])
+    assert [r["outcome"] for r in res.json()["results"]] == ["accepted", "accepted"]
+    db = hc()
+    assert sorted((w.product_code, w.send_status) for w in db.query(HcEventWin).all()) == [
+        ("P-1", "SENT"), ("P-2", "SENT")]
+    db.close()
+    sent = json.loads(crm.wins_posts()[0].content)["wins"]
+    assert [(w["order_ref"], w["product_code"], w["channel"]) for w in sent] == [
+        ("TILL-77", "P-1", "counter"), ("TILL-77", "P-2", "counter")]
+    assert all(not {"payment_method", "payment_reference", "walk_in"} & set(w) for w in sent)
+    again = _push_wins(client, hub, [_till(product="P-1")])
+    assert again.json()["results"][0]["outcome"] == "unchanged"
+
+
+def test_a_walk_in_with_a_null_phone_is_accepted_and_sent_without_one(client, staff, crm, hub_rx):
+    hub = _hub(client, staff, hub_rx, sendWins=True)
+    res = _push_wins(client, hub, [_till(winner_phone=None)])
+    assert res.json()["results"][0]["outcome"] == "accepted"
+    assert json.loads(crm.wins_posts()[0].content)["wins"][0]["winner_phone"] is None
+
+
+def test_a_void_reaches_the_crm_as_cancelled(client, staff, crm, hub_rx):
+    hub = _hub(client, staff, hub_rx, sendWins=True)
+    _push_wins(client, hub, [_till()])
+    res = _push_wins(client, hub, [_win("TILL-77", status="cancelled", channel="counter")])
+    assert res.json()["results"][0]["outcome"] == "accepted"
+    assert json.loads(crm.wins_posts()[1].content)["wins"][0]["status"] == "cancelled"
+    row = client.get(f"/hub-connector/hubs/{hub['id']}/wins?status=cancelled", headers=staff).json()["data"]
+    assert [(r["status"], r["channel"]) for r in row] == [("cancelled", "counter")]
+
+
+def test_a_bid_win_is_unchanged_without_a_channel(client, staff, crm, hub_rx):
+    hub = _hub(client, staff, hub_rx, sendWins=True)
+    _push_wins(client, hub, [_win()])
+    line = json.loads(crm.wins_posts()[0].content)["wins"][0]
+    assert "channel" not in line and line["winner_phone"] == PHONE
+
+
+def test_a_ref_used_by_another_event_is_rejected_for_a_new_product_too(client, staff, crm, hub_rx):
+    hub = _hub(client, staff, hub_rx)
+    _push_wins(client, hub, [_till(product="P-1")])
+    res = client.post("/api/v1/hub-connector/events/EV-OTHER/wins", headers=hub["key"],
+                      json={"v": 1, "wins": [_till(product="P-2")]})
+    assert res.json()["results"][0]["outcome"] == "rejected"
+
+
+def test_crm_answers_match_by_product_code_when_given_else_by_position(client, staff, crm, hub_rx, hc):
+    hub = _hub(client, staff, hub_rx, sendWins=True)
+    crm.wins_responder = lambda body: httpx.Response(200, json={"v": 1, "results": [
+        {"order_ref": "TILL-77", "product_code": "P-2", "outcome": "skipped", "reason": "event_not_ended"},
+        {"order_ref": "TILL-77", "product_code": "P-1", "outcome": "created", "reason": None}]})
+    _push_wins(client, hub, [_till(product="P-1"), _till(product="P-2")])
+    db = hc()
+    by = {w.product_code: w.send_status for w in db.query(HcEventWin).all()}
+    assert by == {"P-1": "SENT", "P-2": "FAILED"}
+    db.close()
+    crm.wins_responder = lambda body: httpx.Response(200, json={"v": 1, "results": [
+        {"order_ref": "TILL-88", "outcome": "created", "reason": None},
+        {"order_ref": "TILL-88", "outcome": "skipped", "reason": "event_not_ended"}]})
+    _push_wins(client, hub, [_till("TILL-88", "P-1"), _till("TILL-88", "P-2")])
+    db = hc()
+    by = {w.product_code: w.send_status for w in db.query(HcEventWin).filter(HcEventWin.order_ref == "TILL-88")}
+    assert by == {"P-1": "SENT", "P-2": "FAILED"}
+    db.close()
+
+
+def test_a_backfilled_bidding_row_re_pushed_without_a_channel_is_unchanged(client, staff, crm, hub_rx, hc):
+    hub = _hub(client, staff, hub_rx, sendWins=True)
+    _push_wins(client, hub, [_win()])
+    db = hc()
+    db.query(HcEventWin).update({"channel": "bidding"})  # what migration 0006 does to old rows
+    db.commit()
+    db.close()
+    assert _push_wins(client, hub, [_win()]).json()["results"][0]["outcome"] == "unchanged"
+    assert len(crm.wins_posts()) == 1

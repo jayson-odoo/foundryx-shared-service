@@ -132,7 +132,7 @@ export function useWinsListConfig(hubId: string, sendWinsOn: boolean): ResourceL
             <StatusBadge status={row.original.status} registry={WIN_STATUS_REGISTRY} />
           </div>
         ),
-        size: 110,
+        size: 130,
         enableSorting: true,
       },
       {

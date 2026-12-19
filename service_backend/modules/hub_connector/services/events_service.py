@@ -463,8 +463,8 @@ def _differs(win: HcEventWin, line: schemas.EventWinLine) -> bool:
     except Exception:  # noqa: BLE001
         return True
     return (
-        (win.product_code, win.qty, win.price, win.status, win.won_at, win.paid_at, win.lapsed_at)
-        != (line.product_code, line.qty, line.price, line.status, line.won_at, line.paid_at, line.lapsed_at)
+        (win.qty, win.price, win.status, win.won_at, win.paid_at, win.lapsed_at, win.channel)
+        != (line.qty, line.price, line.status, line.won_at, line.paid_at, line.lapsed_at, line.channel or win.channel)
         or winner.get("name") != line.winner_name
         or winner.get("phone") != line.winner_phone
     )
@@ -488,15 +488,17 @@ def receive_wins(db: Session, tenant_id: str, hub_id: str, code: str, raw: bytes
             results.append({"index": index, "order_ref": str(ref)[:64] if ref else None,
                             "outcome": "rejected", "reason": safe_errors(exc)})
     refs = list(dict.fromkeys(line.order_ref for _, line in lines))
-    existing = {
-        w.order_ref: w
-        for w in db.query(HcEventWin).filter(HcEventWin.tenant_id == tenant_id, HcEventWin.order_ref.in_(refs)).all()
-    } if refs else {}
+    rows = db.query(HcEventWin).filter(HcEventWin.tenant_id == tenant_id, HcEventWin.order_ref.in_(refs)).all() if refs else []
+    existing = {(w.order_ref, w.product_code): w for w in rows}
+    # A ref is one order: all its lines belong to one hub and event.
+    owner = {w.order_ref: (w.hub_id, w.event_code) for w in rows}
     now = _now()
     changed: List[HcEventWin] = []
     for index, line in lines:
-        win = existing.get(line.order_ref)
-        if win is not None and (win.hub_id != hub.id or win.event_code != code):
+        key = (line.order_ref, line.product_code)
+        win = existing.get(key)
+        held_by = owner.get(line.order_ref)
+        if held_by is not None and held_by != (hub.id, code):
             results.append({"index": index, "order_ref": line.order_ref, "outcome": "rejected",
                             "reason": "This order ref belongs to another event."})
             continue
@@ -506,8 +508,11 @@ def receive_wins(db: Session, tenant_id: str, hub_id: str, code: str, raw: bytes
         if win is None:
             win = HcEventWin(tenant_id=tenant_id, hub_id=hub.id, event_code=code, order_ref=line.order_ref)
             db.add(win)
-            existing[line.order_ref] = win
+            existing[key] = win
+            owner[line.order_ref] = (hub.id, code)
         win.product_code, win.qty, win.price = line.product_code, line.qty, line.price
+        # A line without a channel (a bid win, or a row backfilled to bidding) keeps the stored one.
+        win.channel = line.channel or win.channel
         win.status, win.won_at, win.paid_at, win.lapsed_at = line.status, line.won_at, line.paid_at, line.lapsed_at
         win.winner_encrypted = encrypt_secret({"name": line.winner_name, "phone": line.winner_phone})
         win.attempt, win.last_error, win.claim = 0, None, None
@@ -586,7 +591,7 @@ def _send_chunk(db: Session, cfg: Optional[crm_feed.FeedConfig], hub_code: str, 
             continue
         try:
             winner = decrypt_secret(win.winner_encrypted) or {}
-            name, phone = winner["name"], winner["phone"]
+            name, phone = winner["name"], winner.get("phone")
         except Exception:  # noqa: BLE001 - undecryptable or wiped
             _settle(db, c, {"send_status": WIN_FAILED, "next_at": None, "last_error": UNREADABLE})
             continue
@@ -595,6 +600,7 @@ def _send_chunk(db: Session, cfg: Optional[crm_feed.FeedConfig], hub_code: str, 
             "order_ref": win.order_ref, "product_code": win.product_code, "qty": win.qty, "price": win.price,
             "winner_name": name, "winner_phone": phone,
             "status": win.status, "won_at": win.won_at, "paid_at": win.paid_at, "lapsed_at": win.lapsed_at,
+            **({"channel": win.channel} if win.channel else {}),
         })
     db.commit()  # ends the read transaction before the network call
     if not sendable:
@@ -611,9 +617,16 @@ def _send_chunk(db: Session, cfg: Optional[crm_feed.FeedConfig], hub_code: str, 
     finally:
         lines.clear()  # the only clear-text copy of names and phones
     now = _now()
-    by_ref = {str(r.get("order_ref")): r for r in results}
-    for c, win in sendable:
-        result = by_ref.get(win.order_ref) or {}
+    # A line's answer is found by (order_ref, product_code) when the CRM
+    # returns the product, else by position: the CRM answers in the order sent.
+    by_line = {(str(r.get("order_ref")), str(r["product_code"])): r for r in results if r.get("product_code")}
+    for position, (c, win) in enumerate(sendable):
+        result = by_line.get((win.order_ref, win.product_code))
+        if result is None and position < len(results):
+            at = results[position]
+            if not at.get("product_code") and str(at.get("order_ref")) == win.order_ref:
+                result = at
+        result = result or {}
         outcome = result.get("outcome")
         if outcome in ("created", "updated", "unchanged"):
             _settle(db, c, {"send_status": WIN_SENT, "next_at": None, "last_error": None, "sent_at": now})
