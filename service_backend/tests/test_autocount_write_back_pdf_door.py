@@ -117,13 +117,57 @@ def test_gates_match_the_document_read(client, gw, door, db):
     assert door.calls == []
 
 
-def test_honours_the_db3_write_guard(client, gw, door):
+def _give_door(gw, conn_id, url=DOOR_URL, api_key=None):
+    from app.models import Connection
+    from app.secrets import decrypt_secret, encrypt_secret
+
+    conn = gw.db.get(Connection, conn_id)
+    conn.config_json = {**conn.config_json, "printDoorUrl": url,
+                        **{f"printLayout{t}": f"{t} Standard" for t in KIND_TYPES.values()}}
+    if api_key:
+        conn.credentials_json = encrypt_secret({**decrypt_secret(conn.credentials_json), "apiKey": api_key})
+    gw.db.commit()
+
+
+def test_a_book_off_the_write_list_is_refused_before_the_door_is_called(client, gw, door):
     from tests.test_autocount_write_back_service import DB1
 
-    gw.h.company.write_connection_id = gw.h._connection(DB1, DEFAULT_TENANT_ID).id
+    conn = gw.h._connection(DB1, DEFAULT_TENANT_ID)
+    _give_door(gw, conn.id)  # the door IS set, so only the write guard can refuse
+    gw.h.company.write_connection_id = conn.id
     gw.db.commit()
     r = _pdf(client, gw)
-    assert r.status_code in (403, 503) and door.calls == []
+    assert r.status_code == 403 and code(r) == "WRITE_NOT_ALLOWED"
+    assert door.calls == []
+
+
+def test_a_live_book_company_is_refused_before_the_door_is_called(client, gw, door, monkeypatch):
+    from modules.autocount.write_back import guard
+
+    def live(*_a, **_k):
+        raise guard.WriteConnectionError("WRITE_COMPANY_NOT_TEST")
+
+    monkeypatch.setattr(guard, "assert_test_company", live)
+    r = _pdf(client, gw)
+    assert r.status_code == 409 and code(r) == "WRITE_COMPANY_NOT_TEST"
+    assert door.calls == []
+
+
+def test_the_api_key_goes_only_to_a_door_on_the_books_own_host(client, gw, door):
+    from urllib.parse import urlsplit
+
+    from app.models import Connection
+
+    conn = gw.db.get(Connection, gw.h.company.write_connection_id)
+    own_host = urlsplit(conn.config_json["baseUrl"]).hostname
+    _give_door(gw, conn.id, api_key="key-abc-123")
+    conn.config_json = {**conn.config_json, "apiKeyOnReads": "no"}
+    gw.db.commit()
+    assert _pdf(client, gw).status_code == 200
+    assert "x-api-key" not in door.calls[-1].headers  # another host: no key
+    _give_door(gw, conn.id, url=f"https://{own_host}/api/print")
+    assert _pdf(client, gw).status_code == 200
+    assert door.calls[-1].headers["x-api-key"] == "key-abc-123"
 
 
 def test_write_capabilities_list_pdf_on_only_where_the_door_is_set(client, gw, door):

@@ -1,0 +1,27 @@
+# AutoCount print door contract (lane SS-PDF-DOOR)
+
+The small web service on the AutoCount PC that draws a sales document with AutoCount's own report layout and
+hands back the PDF. The AutoCount vendor's API or a helper of ours can provide it; both follow this contract.
+The shared service calls it through the company's AutoCount connection (setting `printDoorUrl`; see
+`57-autocount-write-qtso-contract.md` section 1b for what the shared service then answers).
+
+Same transport as the AutoCount API: https, the same API key header when the door is on the same host.
+
+## `GET /DocumentPDFbydockey`
+
+Query: `DocType` = `IV`, `CS`, `CN` or `DN` (sales invoice, cash sale, credit note, debit note), `DocKey` =
+the AutoCount document key (integer), `ReportName` = the layout name (optional; the door's own default when
+absent).
+
+- `200` with the PDF bytes: body starts with `%PDF-`, `Content-Type: application/pdf`,
+  `Content-Disposition: attachment; filename="<DocNo>.pdf"` (the document number; the shared service uses it
+  as the download name). At most 10 MB, answered within 60 seconds.
+- `404` when no such document (or no such `DocType`) exists in the book.
+- Any other status is read as the door being unavailable.
+
+The door only reads and prints; it never changes a document.
+
+## `GET /DocumentPDFLayouts`
+
+Query: `DocType`. Answers `200` with a JSON array of the layout names available for that type, for example
+`["Invoice Standard", "Invoice Tax"]`. Used to choose each company's default layout.

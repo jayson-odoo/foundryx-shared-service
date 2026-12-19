@@ -3164,9 +3164,8 @@ class OperationService:
         door = self.prims.print_settings(company)
         for slug, doc_type in print_door.PDF_KINDS.items():
             ready = print_door.enabled_for(door, doc_type)
-            enabled = ready and off is None
-            reason = None if enabled else (off if ready else print_door.PDF_NOT_SET_UP)
-            items.append({"op": "pdf", "kind": slug, "enabled": enabled, "reasonCode": reason})
+            reason = off or (None if ready else print_door.PDF_NOT_SET_UP)  # same precedence as entry()
+            items.append({"op": "pdf", "kind": slug, "enabled": reason is None, "reasonCode": reason})
         return items
 
     def run_primitive(

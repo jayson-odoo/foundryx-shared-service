@@ -7,6 +7,10 @@ and the size cap are unchanged and not repeated here. Names below are quoted fro
 
 ## Changes
 
+- 2026-12-19 (lane SS-PDF-DOOR): new read route `GET /documents/{kind}/{docKey}/pdf` (section 1b) and `pdf`
+  entries in write-capabilities (section 7). Additive: no existing route or answer changes. Switched off
+  until a company's AutoCount connection sets a print door. The door contract the vendor builds is
+  `documentation/plans/sprint-5/57-autocount-print-door-contract.md`.
 - 2026-12-10 (lane SS-AUTOCOUNT-SO-WRITE): new routes for till-order Sales Orders, idempotent on the
   consumer order number whatever API key sends it (section 9): `POST /api/v1/autocount/till-orders`,
   `POST /till-orders/{orderRef}/cancel`, `GET /till-orders/{orderRef}`. Additive: no existing route or
@@ -95,6 +99,20 @@ and `actionId` null and `document` = AutoCount's fields as read (`DocKey`, `DocN
 `LastModified`, `Details[].DtlKey`, ...). A refusal uses the same shape and status mapping:
 `403 WRITE_DISABLED` / `WRITE_NOT_ALLOWED`, `409 DOC_DATE_REQUIRED`, `DOC_NOT_FOUND`, `DOC_AMBIGUOUS`,
 `DOC_KIND_MISMATCH`, `READ_FAILED`. A cancelled document is returned (`Cancelled "T"`), not refused.
+
+### 1b. Read a document as AutoCount's own PDF
+
+`GET /api/v1/autocount/documents/{kind}/{docKey}/pdf?companyCode=SRT[&reportName=<layout>]` for `{kind}` in
+`iv`, `cs`, `cn`, `dn` answers the print AutoCount itself draws, `200 application/pdf`,
+`Content-Disposition: attachment; filename="<DocNo>.pdf"`, `Cache-Control: no-store`. Same key,
+`write_back` scope, company resolution, write guard and call log as 1a; it never writes and stores no PDF.
+`reportName` picks a layout (at most 100 characters); without it the company's default layout for the kind
+is used. The bytes come from the print door set on the company's AutoCount connection (door contract:
+`57-autocount-print-door-contract.md`) and must start with `%PDF-`, be at most 10 MB and arrive within 60
+seconds. Errors are the flat `{code, message}` body: `503 PDF_NOT_SET_UP` (no door address or no default
+layout for the kind), `404 DOC_NOT_FOUND`, `502 UNREACHABLE`, `504 RENDER_TIMEOUT`, `502 NOT_A_PDF`, plus
+1a's `403 WRITE_DISABLED` / `WRITE_NOT_ALLOWED`, `409 WRITE_COMPANY_NOT_TEST`, `404 UNKNOWN_KIND` and `422
+INVALID_REQUEST`.
 
 ## 2. Idempotency
 
@@ -438,6 +456,11 @@ The other operation entries are enabled only when delete line, add line and edit
 (the replace PUT deletes and adds in one write), and for `link_row` / `relink_row` / `unlink_row` the
 vendor's whole-row link / unlink switch too: today the purchase-order operations read on and the
 shipping-purchase-order operations off.
+
+One `pdf` entry per `kind` in `iv`, `cs`, `cn`, `dn` (short codes, not the write kinds' URL slugs): enabled
+only when the company's connection sets the print door address AND a default layout for that kind.
+`reasonCode` is null when enabled, else `PDF_NOT_SET_UP`; with no usable write connection every entry reads
+`WRITE_DISABLED` or `WRITE_NOT_ALLOWED` first, like the rest.
 
 ## 8. Correlation and tracing
 

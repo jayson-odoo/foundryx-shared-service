@@ -22,6 +22,7 @@ from urllib.parse import urlsplit
 import httpx
 
 from modules.autocount.http_client import shared_autocount_client
+from modules.autocount.http_source import server_gate
 from modules.autocount.write_back import call_log as cl
 
 PDF_KINDS: Mapping[str, str] = {"iv": "IV", "cs": "CS", "cn": "CN", "dn": "DN"}
@@ -115,10 +116,12 @@ def _doc_no_of(disposition: str) -> Optional[str]:
 def fetch_pdf(
     settings: PrintDoorSettings, doc_type: str, doc_key: int, report_name: str, *,
     headers: Optional[Mapping[str, str]] = None, log: Optional[cl.CallLog] = None, book_url: str = "",
-    transport: Optional[httpx.BaseTransport] = None,
+    transport: Optional[httpx.BaseTransport] = None, tenant_id: str = "",
 ) -> PrintedPdf:
     """One GET to the print door through the guarded client (redirects off), logged as one call row.
-    Raises ``PrintDoorError``. The answer must start ``%PDF-``, be at most 10 MB and arrive within 60 s."""
+    Raises ``PrintDoorError``. The answer must start ``%PDF-``, be at most 10 MB and arrive within 60 s.
+    The call takes the print door server's turn like every person-waited AutoCount call (load strategy):
+    it queues behind the page in flight and counts toward the safety stop, which never refuses it."""
     params: Dict[str, str] = {"DocType": doc_type, "DocKey": str(doc_key), "ReportName": report_name}
     path = "/DocumentPDFbydockey"
     started = log.started() if log else None
@@ -128,38 +131,42 @@ def fetch_pdf(
         if log is not None and started is not None:
             log.record(base_url=book_url or settings.url, method="GET", path=sent_path, started=started,
                        status=status, body=text, outcome=outcome, error_code=code)
+        # counted toward the safety stop like every person-waited call: a refused or unreachable door is a failure
+        server_gate.record_result(settings.url, ok=bool(status and status < 500), tenant_id=tenant_id)
 
     deadline = time.monotonic() + RENDER_SECONDS
     timeout = httpx.Timeout(RENDER_SECONDS, connect=CONNECT_SECONDS)
     client = httpx.Client(transport=transport, timeout=timeout, follow_redirects=False) if transport else None
     try:
-        http = client or shared_autocount_client()
-        request = http.build_request("GET", settings.url + path, params=params, headers=dict(headers or {}), timeout=timeout)
-        response = http.send(request, stream=True)
-        try:
-            if response.status_code == 404:
-                done(404, None, cl.HTTP_ERROR, DOC_NOT_FOUND)
-                raise PrintDoorError(DOC_NOT_FOUND)
-            if not response.is_success:
-                done(response.status_code, None, cl.HTTP_ERROR, UNREACHABLE)
-                raise PrintDoorError(UNREACHABLE)
-            chunks, size = [], 0
-            for chunk in response.iter_bytes():
-                size += len(chunk)
-                if size > MAX_PDF_BYTES:
-                    done(response.status_code, f"over {MAX_PDF_BYTES} bytes", cl.HTTP_ERROR, NOT_A_PDF)
+        with server_gate.turn(settings.url, priority=server_gate.PRIORITY_USER, hold_seconds=RENDER_SECONDS,
+                              tenant_id=tenant_id):
+            http = client or shared_autocount_client()
+            request = http.build_request("GET", settings.url + path, params=params, headers=dict(headers or {}), timeout=timeout)
+            response = http.send(request, stream=True)
+            try:
+                if response.status_code == 404:
+                    done(404, None, cl.HTTP_ERROR, DOC_NOT_FOUND)
+                    raise PrintDoorError(DOC_NOT_FOUND)
+                if not response.is_success:
+                    done(response.status_code, None, cl.HTTP_ERROR, UNREACHABLE)
+                    raise PrintDoorError(UNREACHABLE)
+                chunks, size = [], 0
+                for chunk in response.iter_bytes():
+                    size += len(chunk)
+                    if size > MAX_PDF_BYTES:
+                        done(response.status_code, f"over {MAX_PDF_BYTES} bytes", cl.HTTP_ERROR, NOT_A_PDF)
+                        raise PrintDoorError(NOT_A_PDF)
+                    if time.monotonic() > deadline:
+                        raise httpx.ReadTimeout("deadline")
+                    chunks.append(chunk)
+                content = b"".join(chunks)
+                if not content.startswith(b"%PDF-"):
+                    done(response.status_code, "not a PDF", cl.HTTP_ERROR, NOT_A_PDF)
                     raise PrintDoorError(NOT_A_PDF)
-                if time.monotonic() > deadline:
-                    raise httpx.ReadTimeout("deadline")
-                chunks.append(chunk)
-            content = b"".join(chunks)
-            if not content.startswith(b"%PDF-"):
-                done(response.status_code, "not a PDF", cl.HTTP_ERROR, NOT_A_PDF)
-                raise PrintDoorError(NOT_A_PDF)
-            done(response.status_code, f"PDF {len(content)} bytes", cl.OK, None)
-            return PrintedPdf(content, _doc_no_of(response.headers.get("content-disposition", "")))
-        finally:
-            response.close()
+                done(response.status_code, f"PDF {len(content)} bytes", cl.OK, None)
+                return PrintedPdf(content, _doc_no_of(response.headers.get("content-disposition", "")))
+            finally:
+                response.close()
     except PrintDoorError:
         raise
     except httpx.ConnectTimeout:

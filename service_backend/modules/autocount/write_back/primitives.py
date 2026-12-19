@@ -600,7 +600,8 @@ class PrimitiveService(WriteFrame):
         headers = self._write_headers if print_door.same_host(settings.url, base_url) else {}
         try:
             return print_door.fetch_pdf(
-                settings, doc_type, doc_key, layout, headers=headers, log=log, book_url=base_url, transport=self.print_transport)
+                settings, doc_type, doc_key, layout, headers=headers, log=log, book_url=base_url, transport=self.print_transport,
+                tenant_id=company.tenant_id)
         finally:
             self.db.rollback()
 
