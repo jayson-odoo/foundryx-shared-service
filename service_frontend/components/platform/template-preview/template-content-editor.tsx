@@ -19,7 +19,7 @@ import {
 } from '@/components/ui/dialog';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
-import { templateEngineService } from '@/services/template-service';
+import { useBuilderAdapter } from '@/components/platform/workflow-canvas/builder-adapter';
 import type { TemplateContextFact, TemplateDocument } from '@/types/templates';
 
 export interface TemplateContentEditorProps {
@@ -47,6 +47,7 @@ export function TemplateContentEditor({
   title = 'Edit email content',
   disabled = false,
 }: TemplateContentEditorProps) {
+  const { templates: templateEngineService } = useBuilderAdapter();
   const [mergeFields, setMergeFields] = useState<TemplateContextFact[]>([]);
 
   useEffect(() => {
@@ -55,7 +56,7 @@ export function TemplateContentEditor({
       .listContexts()
       .then((contexts) => setMergeFields(contexts.find((c) => c.key === contextKey)?.facts ?? []))
       .catch(() => undefined);
-  }, [open, contextKey]);
+  }, [open, contextKey, templateEngineService]);
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>

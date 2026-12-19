@@ -14,7 +14,17 @@ How other Foundryx systems install a module's screens. Governing rule: the serve
 
 - Root `package.json` is an npm workspace over `packages/*`; `package-lock.json` at the root is committed and CI uses `npm ci`.
 - `packages/shared-service-client` (`@foundryx/shared-service-client`): generated types plus `createTransport({ basePath, headers?, fetch? })`, a small fetch wrapper that joins the base path and route, sends JSON, returns the parsed body and throws `SharedServiceError` (status and body) on a non-2xx answer.
+- `packages/workflow-builder` (`@foundryx/workflow-builder`): the workflow canvas, node palette, node config drawer, run list and run replay, plus a workflow list and editor screen. See "Workflow builder" below.
 - `service_frontend` is not part of the workspace; its own lockfile is unchanged.
+
+## Workflow builder
+
+`@foundryx/workflow-builder` is built from the dashboard's own source, never a copy: `scripts/build.mjs` bundles `service_frontend/components/platform/workflow-canvas` and `workflow-runs` (and what they import) with esbuild, every npm package left external, so a fix to the canvas reaches the dashboard and the next package release alike. It publishes only when `version` in its `package.json` changes; bump it when the shared source changes and hosts should get the change.
+
+- **One adapter.** The shared components import no service, session or Next.js module. They read a `BuilderAdapter` (`components/platform/workflow-canvas/builder-adapter.tsx`) from context: workflow calls, template calls, `isModuleActive` and `formatDateTime`. The dashboard supplies it once in `app/(protected)/layout.tsx` (`DashboardBuilderAdapter`, from its own services, installed modules and the user's time zone). A host gives the package one `WorkflowBuilderAdapter` prop; `createKeyAdapter({ basePath, headers?, fetch? })` builds it on `@foundryx/shared-service-client`, so every call is `<basePath>/workflows...`, which the host forwards to `/api/v1/omnichannel/workflows...`.
+- **Node types come from the server.** The screens load `GET /workflows/catalog`, map it to the editor's catalog (`src/catalog.ts`) and call `setNodeCatalog`, so a node type added on the server shows in every host with no package release. The dashboard keeps the fixed list in `lib/workflow-catalog.ts` until a catalog is set. The server sends no icon, palette section or branch ports; those come from the bundled entry of the same type, else from the type's prefix. A new server node type that branches needs the server to say so before a host can draw its ports.
+- **Styles.** `dist/styles.css` is compiled at build time from `css/config.reui.css`, `css/foundryx-tokens.css` and Tailwind's scan of the bundled files; no source CSS file was added. Every rule sits under the `.fx-wfb` root the screens render, cascade layers are flattened away, and dialogs and popovers render inside the root (`components/ui/portal-container.tsx`), so the host page is neither reset nor restyled. Colour variables (`--primary`, `--background`, `--foreground`, `--border`, and the rest of the token set) are declared on `:where(.fx-wfb)`, which has no specificity: a host overrides any of them with its own `.fx-wfb { --primary: ... }`.
+- **Proof.** `npm test -w @foundryx/workflow-builder` rebuilds and renders the built `dist/` in jsdom against `test/fixtures/catalog.json`, a `GET /workflows/catalog` answer captured from the backend (`scripts/capture_catalog.py` regenerates it). It also checks that `dist/index.js` imports nothing from Next.js or next-auth and that `dist/styles.css` has no rule outside the root.
 
 ## Publishing
 
@@ -31,4 +41,16 @@ For a host's owner. You need the shared service address, a workspace key for you
 5. **Map its colour variables.** The package styles read CSS variables; define them in the host's theme from its own palette.
 6. **Upgrade by changing the address.** When a new release is announced, replace the release file address in step 1, run `npm install`, and check the builder page.
 
-Steps 3 to 5 apply to the builder package (`@foundryx/workflow-builder`), which lands after this standard; steps 1, 2 and 6 and the client package work today.
+For the builder package, step 3 is:
+
+```tsx
+import { WorkflowBuilder, createKeyAdapter } from '@foundryx/workflow-builder';
+import '@foundryx/workflow-builder/styles.css';
+
+const adapter = createKeyAdapter({ basePath: '/api/shared', timeZone: 'Asia/Kuala_Lumpur' });
+export default function Page() {
+  return <WorkflowBuilder adapter={adapter} />;
+}
+```
+
+`WorkflowList` and `WorkflowEditor` are the two screens separately for a host that routes by address. React and react-dom are peer dependencies; the package declares everything else it needs.

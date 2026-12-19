@@ -1245,10 +1245,33 @@ export const IF_CATALOG: IfCatalogEntry[] = [
   },
 ];
 
-const CATALOG: NodeCatalogEntry[] = [...TRIGGER_CATALOG, ...ACTION_CATALOG, ...IF_CATALOG];
+const FIXED_CATALOG: NodeCatalogEntry[] = [...TRIGGER_CATALOG, ...ACTION_CATALOG, ...IF_CATALOG];
+
+/** The catalog the editor reads. The shared service's own pages keep the fixed
+ * list above; a host that installs the builder package replaces it once with
+ * the server's `GET /workflows/catalog`, so a node type added on the server
+ * reaches that host without a package release. One catalog per page: the
+ * server a page talks to is the only source of truth for its node types. */
+let activeCatalog: NodeCatalogEntry[] = FIXED_CATALOG;
+
+export function setNodeCatalog(entries: NodeCatalogEntry[] | null): void {
+  activeCatalog = entries ?? FIXED_CATALOG;
+}
+
+export function triggerCatalog(): TriggerCatalogEntry[] {
+  return activeCatalog.filter((e): e is TriggerCatalogEntry => e.kind === 'trigger');
+}
+
+export function actionCatalog(): ActionCatalogEntry[] {
+  return activeCatalog.filter((e): e is ActionCatalogEntry => e.kind === 'action');
+}
+
+export function ifCatalog(): IfCatalogEntry[] {
+  return activeCatalog.filter((e): e is IfCatalogEntry => e.kind === 'if');
+}
 
 export function catalogEntry(type: string): NodeCatalogEntry | undefined {
-  return CATALOG.find((e) => e.type === type);
+  return activeCatalog.find((e) => e.type === type);
 }
 
 /** True when the entry declares a `permission` (e.g. `workflows.code` on
@@ -1280,7 +1303,7 @@ export function deniedNodePermissions(flags: {
 }
 
 export function isTriggerType(type: string): boolean {
-  return TRIGGER_CATALOG.some((e) => e.type === type);
+  return activeCatalog.some((e) => e.kind === 'trigger' && e.type === type);
 }
 
 /** Whether `entry`'s type is backend-registered TODAY (plan 31 S3 review

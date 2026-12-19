@@ -7,3 +7,5 @@ export { NodeConfigDrawer } from './node-config-drawer';
 export type { TemplateOption } from './node-config-drawer';
 export { DynamicContentField } from './dynamic-content-picker';
 export type { DynamicContentGroup } from './dynamic-content-picker';
+export { BuilderAdapterProvider, useBuilderAdapter } from './builder-adapter';
+export type { BuilderAdapter } from './builder-adapter';

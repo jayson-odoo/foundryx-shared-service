@@ -1,0 +1,26 @@
+'use client';
+
+import { useMemo, type ReactNode } from 'react';
+import { useDatetime } from '@/hooks/use-datetime';
+import { useInstalledModules } from '@/hooks/use-app-store';
+import { templateEngineService } from '@/services/template-service';
+import { workflowService } from '@/services/workflow-service';
+import { BuilderAdapterProvider, type BuilderAdapter } from './builder-adapter';
+
+/** The shared service's own adapter: the dashboard's services, installed
+ * modules and the signed-in user's time zone. */
+export function DashboardBuilderAdapter({ children }: { children: ReactNode }) {
+  const { isActive } = useInstalledModules();
+  const { formatDateTime } = useDatetime();
+  const adapter = useMemo<BuilderAdapter>(
+    () => ({
+      workflows: workflowService,
+      templates: templateEngineService,
+      isModuleActive: isActive,
+      templateEditHref: (id) => `/settings/templates/${id}?edit=1`,
+      formatDateTime,
+    }),
+    [isActive, formatDateTime],
+  );
+  return <BuilderAdapterProvider adapter={adapter}>{children}</BuilderAdapterProvider>;
+}

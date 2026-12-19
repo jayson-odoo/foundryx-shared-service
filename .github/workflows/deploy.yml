@@ -276,6 +276,12 @@ jobs:
         run: npm run check:types -w @foundryx/shared-service-client
       - name: Package tests
         run: npm test -w @foundryx/shared-service-client
+      # The workflow builder package is built from service_frontend's own source;
+      # its tests render the built output with no dashboard around it.
+      - name: Workflow builder package typecheck and built-output tests
+        run: |
+          npm run typecheck -w @foundryx/workflow-builder
+          npm test -w @foundryx/workflow-builder
       # CI-only knobs (vitest.config.mts stays untouched so local runs keep
       # their defaults): the hosted runner has 4 cores and vitest's default
       # worker count starves the RTL `waitFor` polls (a different

@@ -9,8 +9,7 @@ import { useCallback, useEffect, useState } from 'react';
 import { FlaskConical, LoaderCircleIcon } from 'lucide-react';
 import type { WorkflowRunDetail, WorkflowRunListItem } from '@/types/workflows';
 import { cn } from '@/lib/utils';
-import { useDatetime } from '@/hooks/use-datetime';
-import { workflowService } from '@/services/workflow-service';
+import { useBuilderAdapter } from '@/components/platform/workflow-canvas/builder-adapter';
 import { Button } from '@/components/ui/button';
 import { PRESSED_CLASS } from '@/components/ui/primitive-classes';
 import { Skeleton } from '@/components/ui/skeleton';
@@ -49,7 +48,7 @@ export function WorkflowRuns({
   onDebugInEditor,
   reloadToken = 0,
 }: WorkflowRunsProps) {
-  const { formatDateTime } = useDatetime();
+  const { formatDateTime, workflows: workflowService } = useBuilderAdapter();
   const [rows, setRows] = useState<WorkflowRunListItem[]>([]);
   const [total, setTotal] = useState(0);
   const [page, setPage] = useState(0);

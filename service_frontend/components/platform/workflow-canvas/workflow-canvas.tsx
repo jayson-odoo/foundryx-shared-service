@@ -57,12 +57,12 @@ import type {
   WorkflowRunNode,
 } from '@/types/workflows';
 import {
-  ACTION_CATALOG,
+  actionCatalog,
   catalogEntry,
   deniedNodePermissions,
   isNodeTypeRegistered,
   isPermissionDenied,
-  TRIGGER_CATALOG,
+  triggerCatalog,
 } from '@/lib/workflow-catalog';
 import {
   addEdge as addDocEdge,
@@ -472,9 +472,9 @@ export function WorkflowCanvas({
   );
   const contextReplaceOptions = (
     contextNode?.kind === 'trigger'
-      ? TRIGGER_CATALOG
+      ? triggerCatalog()
       : contextNode?.kind === 'action'
-        ? ACTION_CATALOG
+        ? actionCatalog()
         : []
   ).filter(
     (entry) =>
