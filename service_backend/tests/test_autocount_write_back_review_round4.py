@@ -14,6 +14,8 @@ from typing import Any, List
 from unittest import mock
 
 import pytest
+
+pytestmark = pytest.mark.usefixtures("no_timeout_resend")
 from sqlalchemy.dialects import postgresql
 
 from app.main import app  # noqa: F401

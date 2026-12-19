@@ -1022,3 +1022,10 @@ def _default_line_notes_source(monkeypatch):
     from modules.autocount.write_back.frame import WriteFrame
 
     monkeypatch.setattr(WriteFrame, "_line_notes_source", lambda self, company: _EchoDocDb(), raising=False)
+
+
+@pytest.fixture
+def no_timeout_resend(monkeypatch):
+    """Pin AUTOCOUNT_WRITE_TIMEOUT_RETRIES to 0 for tests about the unknown-outcome path itself: one injected
+    timeout must leave the write pending, with no resend that a fake vendor would answer."""
+    monkeypatch.setattr(settings, "autocount_write_timeout_retries", 0)

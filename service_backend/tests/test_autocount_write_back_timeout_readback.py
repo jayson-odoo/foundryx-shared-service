@@ -334,7 +334,7 @@ def test_no_retry_once_the_action_deadline_has_passed():
     clock = iter([True, False])  # time for the read, none left for the retry
     client = _NoteClient()
     settled = tr.send_settled(
-        client, "PUT", "/EditPurchaseOrderbydockey", {"DocKey": 1, "Details": [{"DtlKey": 5}]},
+        client, "PUT", "/EditPurchaseOrderbydockey",
         send=send, read=lambda: {"DocKey": 1}, unchanged=lambda after: True, in_time=lambda: next(clock),
     )
     assert settled.pending == "WRITE_TIMEOUT" and len(sent) == 1
@@ -354,7 +354,7 @@ def test_no_read_once_the_action_deadline_has_passed():
         return {}
 
     client = _NoteClient()
-    settled = tr.send_settled(client, "PUT", "/x", {"DocKey": 1}, send=send, read=read,
+    settled = tr.send_settled(client, "PUT", "/x", send=send, read=read,
                               unchanged=lambda after: True, in_time=lambda: False)
     assert settled.pending == "WRITE_TIMEOUT" and reads == [] and client.notes == [tr.NO_TIME_LEFT]
 

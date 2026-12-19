@@ -24,6 +24,8 @@ from typing import Any, Dict, List
 import httpx
 import pytest
 
+pytestmark = pytest.mark.usefixtures("no_timeout_resend")
+
 from app.main import app  # noqa: F401 - the gateway rig overrides dependencies on it
 from modules.autocount.write_back.client import AutoCountWriteClient
 from modules.autocount.write_back.reader import AutoCountDocReader, DocReadError

@@ -20,6 +20,8 @@ from typing import Any, Dict, List, Optional
 
 import pytest
 
+pytestmark = pytest.mark.usefixtures("no_timeout_resend")
+
 from app.models import DEFAULT_TENANT_ID
 from modules.autocount.models import AcStagedRecord, AcWriteAction
 from tests.autocount_write_back_fake_vendor import new_doc
