@@ -6,7 +6,8 @@ The door runs on the AutoCount PC (the vendor's API, or our own helper; one cont
   ``Content-Disposition: attachment; filename="<DocNo>.pdf"``, or 404 when the document is unknown.
 * ``GET /DocumentPDFLayouts?DocType=<type>`` lists the layout names (a JSON array of strings).
 
-Settings live on the company's AutoCount write connection (``config_json``), never in code:
+Settings live on an AutoCount connection of the company (``config_json``): its own source connection,
+else its write connection; never in code:
 ``printDoorUrl`` and one default layout per kind (``printLayoutIV`` ...). Unset = switched off.
 Nothing here writes to AutoCount or stores a PDF.
 """

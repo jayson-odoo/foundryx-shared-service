@@ -3140,7 +3140,8 @@ class OperationService:
     def capabilities(self, company: AcCompany) -> List[Dict[str, Any]]:
         """Every primitive per kind and every operation, enabled or not and why
         (reads the flags now; no AutoCount call). No usable write connection =
-        every entry off with that reason."""
+        every write entry off with that reason; the pdf entries follow the print door's own
+        settings (source connection, else write connection), not the write gate."""
         base_url, refusal = self.prims._resolve_write_base_url(company)
         off = None if base_url is not None else (refusal[0] if refusal else WRITE_DISABLED)
         items: List[Dict[str, Any]] = []

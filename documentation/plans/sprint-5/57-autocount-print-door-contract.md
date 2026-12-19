@@ -5,7 +5,10 @@ hands back the PDF. The AutoCount vendor's API or a helper of ours can provide i
 The shared service calls it through the company's AutoCount connection (setting `printDoorUrl`; see
 `57-autocount-write-qtso-contract.md` section 1b for what the shared service then answers).
 
-Same transport as the AutoCount API: https, the same API key header when the door is on the same host.
+Same transport as the AutoCount API: https. The API key header comes as on the vendor's other reads: only when
+the connection that carries the door has "Send API key on reads" set to Yes, and only to a door on that
+connection's own host. A door that requires the key needs that setting set to Yes on the connection (it is No
+by default); otherwise every call arrives without the key.
 
 ## `GET /DocumentPDFbydockey`
 

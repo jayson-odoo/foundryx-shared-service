@@ -439,7 +439,7 @@ Reads the switches now; no AutoCount call. Always `200`:
 
 `book` is the AutoCount book (database) SS writes to for this company: the `<book>` of the write
 connection's `/api/<book>` URL (`db3` in the test period; a live book later). It is `null` when there is
-no usable write connection (every entry then reads `WRITE_DISABLED` or `WRITE_NOT_ALLOWED`; a book off the
+no usable write connection (every write entry then reads `WRITE_DISABLED` or `WRITE_NOT_ALLOWED`; a book off the
 write allowlist is never named). A `DocKey` is only unique inside its book: a consumer that keys documents
 `{book}:{DocKey}` (e.g. `db1:12008`) must refuse an edit, add line, delete line or cancel when its book is
 not this `book` (or `book` is `null`), else the `DocKey` would address an unrelated document in the book
@@ -451,7 +451,7 @@ One entry per primitive (`create_doc`, `edit_doc`, `add_line`, `delete_line`, `c
 one `split_link` on `purchase-orders` and one per operation (`link_row`, `unlink_row`, `relink_row` on
 `purchase-orders`; `spo_link_row`, `spo_unlink_row`, `spo_relink_row` on `shipping-purchase-orders`).
 `reasonCode` is null when enabled, else `WRITE_DISABLED` or `WRITE_NOT_ALLOWED` (no usable write
-connection: every entry is off with that reason) or `VENDOR_UNSUPPORTED`. `split_link` (a part-row link on
+connection: every write entry is off with that reason; the pdf entries do not take it) or `VENDOR_UNSUPPORTED`. `split_link` (a part-row link on
 `po-links`) is enabled when purchase-order edit and add line and the vendor's link on a new row are on.
 The other operation entries are enabled only when delete line, add line and edit are all on for their kind
 (the replace PUT deletes and adds in one write), and for `link_row` / `relink_row` / `unlink_row` the
