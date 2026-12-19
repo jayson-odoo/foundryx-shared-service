@@ -36,6 +36,7 @@ from .http_client import (
     assert_autocount_base_url_deliverable,
     probe_open_connection_timed,
 )
+from .write_back import print_door
 from .write_back.guard import host_allowlisted
 from .write_back.auth import (
     DEFAULT_FORMAT,
@@ -398,6 +399,25 @@ class AutoCountProvider:
                 ],
                 "showWhen": {"field": "auth", "values": [AUTH_NONE]},
             },
+            # The AutoCount print door (write_back/print_door.py): blank address = PDF switched off.
+            {
+                "key": "printDoorUrl",
+                "label": "AutoCount print door URL",
+                "type": "text",
+                "required": False,
+                "placeholder": "https://autocount.customer.com/api/print",
+                "showWhen": {"field": "auth", "values": [AUTH_NONE]},
+            },
+            *(
+                {
+                    "key": f"printLayout{doc_type}",
+                    "label": f"Default print layout ({doc_type})",
+                    "type": "text",
+                    "required": False,
+                    "showWhen": {"field": "auth", "values": [AUTH_NONE]},
+                }
+                for doc_type in print_door.PDF_KINDS.values()
+            ),
         ]
 
     def field_hints(self, db: Any, connection: Any) -> Dict[str, Dict[str, Any]]:
@@ -494,6 +514,15 @@ class AutoCountProvider:
         gentle_problem = validate_gentle_config(config)
         if gentle_problem:
             return gentle_problem
+
+        door = str((config or {}).get("printDoorUrl") or "").strip()
+        if door and not door.lower().startswith("https://"):
+            return "The print door URL must start with https://."
+        for doc_type in print_door.PDF_KINDS.values():
+            try:
+                print_door.clean_report_name(str((config or {}).get(f"printLayout{doc_type}") or ""))
+            except ValueError:
+                return f"printLayout{doc_type} is not a valid layout name."
 
         auth_problem = settings_problem(config)
         if auth_problem:

@@ -30,7 +30,7 @@ from sqlalchemy.exc import IntegrityError
 from modules.autocount.canonical.documents import ENTITY_PURCHASE_ORDER
 from modules.autocount.models import AcCompany, AcWriteAction
 from modules.autocount.repositories import CompanyRepository
-from modules.autocount.write_back import capabilities, frame, guard, payloads, timeout_readback
+from modules.autocount.write_back import capabilities, frame, guard, payloads, print_door, timeout_readback
 from modules.autocount.write_back.line_notes import attach_so_notes, stored_fields_changed
 from modules.autocount.write_back.client import WriteTransportError
 from modules.autocount.write_back.doc_kinds import DocKind, kind_of
@@ -281,6 +281,7 @@ def _vendor_refusal(primitive: str, status: int, body: Any) -> Optional[str]:
 
 
 class PrimitiveService(WriteFrame):
+    print_transport: Optional[Any] = None  # tests: a stand-in print door's transport
     # ── public primitives ────────────────────────────────────────────────────
 
     def create_doc(
@@ -562,6 +563,46 @@ class PrimitiveService(WriteFrame):
         return PrimitiveResult(
             None, frame.OUTCOME_DONE, doc_key=doc.get("DocKey"), doc_no=doc.get("DocNo"), document=doc,
         )
+
+    def print_settings(self, company: AcCompany) -> Optional[print_door.PrintDoorSettings]:
+        """The print door set on the company's write connection (None = switched off, also for a
+        simulated company, which has no connection)."""
+        if self.simulating(company):
+            return None
+        conn = self._write_connection(company)
+        return print_door.settings_of(getattr(conn, "config_json", None)) if conn is not None else None
+
+    def print_pdf(
+        self, *, tenant_id: str, company_id: str, kind: str, doc_key: int, report_name: Optional[str] = None,
+    ) -> print_door.PrintedPdf:
+        """AutoCount's own PDF of one IV / CS / CN / DN. The same gates as ``read_doc`` (company of this
+        tenant, write connection + db3 guard, test company); never writes, stores nothing. Raises
+        ``PrintDoorError`` for the door's own failures and ``PrintRefused`` for a gate."""
+        doc_type = print_door.PDF_KINDS[kind]
+        company = CompanyRepository(self.db).get(tenant_id, company_id)
+        if company is None:
+            raise print_door.PrintRefused(WRITE_DISABLED)
+        base_url, refusal = self._resolve_write_base_url(company)
+        settings = self.print_settings(company)
+        if settings is None:
+            raise print_door.PrintDoorError(print_door.PDF_NOT_SET_UP)
+        if base_url is None:
+            raise print_door.PrintRefused(refusal[0])  # type: ignore[index]
+        try:
+            guard.assert_test_company(self.db, company.tenant_id, company.id, book=guard.book_of(base_url))
+        except guard.WriteConnectionError as exc:
+            raise print_door.PrintRefused(exc.code) from None
+        layout = report_name or settings.layout_for(doc_type)
+        if not layout or settings.layout_for(doc_type) is None:
+            raise print_door.PrintDoorError(print_door.PDF_NOT_SET_UP)
+        log = self.new_call_log(company, kind=doc_type, doc_key=doc_key)
+        self.db.commit()  # no transaction open during the print
+        headers = self._write_headers if print_door.same_host(settings.url, base_url) else {}
+        try:
+            return print_door.fetch_pdf(
+                settings, doc_type, doc_key, layout, headers=headers, log=log, book_url=base_url, transport=self.print_transport)
+        finally:
+            self.db.rollback()
 
     def _new_row(self, call: _Call, company_id: str) -> AcWriteAction:
         return self.actions.add(

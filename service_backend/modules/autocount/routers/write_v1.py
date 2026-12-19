@@ -15,7 +15,7 @@ from datetime import date
 from typing import Any, Callable, Dict, List, Optional, Sequence, Tuple
 
 from fastapi import APIRouter, Depends, Request
-from fastapi.responses import JSONResponse
+from fastapi.responses import JSONResponse, Response
 from sqlalchemy.orm import Session
 
 from app.database import get_db
@@ -33,7 +33,7 @@ from ..write_back.call_log import (
     person_of,
     request_id_of,
 )
-from ..write_back import simulate
+from ..write_back import print_door, simulate
 from ..write_back.deps import get_operation_service, get_primitive_service, get_till_order_service
 from ..write_back.frame import with_retry_after
 from ..write_back.operations import MATCH_REF, MAX_BATCH_LINKS, OperationResult, OperationService
@@ -48,6 +48,7 @@ from .pull_v1 import (
     _internal_error_response,
     _location_code,
     _json_response,
+    NO_STORE_HEADERS,
     _merge_error_context,
     _optional_text,
     _parse_write_json,
@@ -262,13 +263,20 @@ def _path_key(value: str, name: str) -> int:
 
 # ── the frame ────────────────────────────────────────────────────────────────
 
-Run = Callable[[WriteBody, AcPullApiKey, AcCompany, Optional[str]], Tuple[int, Dict[str, Any]]]
+Run = Callable[[WriteBody, AcPullApiKey, AcCompany, Optional[str]], Tuple[int, Any]]
+
+
+class _Attachment:
+    """A PDF answer: the one gateway answer that is not JSON (never cached, never stored)."""
+
+    def __init__(self, content: bytes, filename: str) -> None:
+        self.content, self.filename = content, filename
 
 
 def _frame(
     request: Request, db: Session, raw_body: bytes, action: str, run: Run, *,
     key_required: bool = False, with_body: bool = True, services: Sequence[Any] = (),
-) -> JSONResponse:
+) -> Response:
     """Auth, scope, idempotency header, body, company resolution (no service call
     on any failure), then ``run``; one audit row at the end. ``services`` learn the
     caller's request id for the AutoCount call log (``X-Request-ID``, else the
@@ -299,6 +307,11 @@ def _frame(
         simulate.pin(services, company.id, simulated)
         status, answer = run(raw, key_row, company, idem)
         _finalize(db, ctx, action, status)
+        if isinstance(answer, _Attachment):
+            return Response(
+                content=answer.content, status_code=status, media_type="application/pdf",
+                headers={**NO_STORE_HEADERS, "Content-Disposition": f'attachment; filename="{answer.filename}"',
+                         "X-Content-Type-Options": "nosniff"})
         if simulated:
             return _json_response(status, simulate.mark(answer), {simulate.MARKER_HEADER: "true"})
         return _json_response(status, answer)
@@ -382,6 +395,36 @@ def read_document(
         })
 
     return _frame(request, db, b"", "write_read_doc", run, with_body=False, services=(prims,))
+
+
+@router.get("/documents/{kind}/{docKey}/pdf")
+def read_document_pdf(
+    kind: str, docKey: str, request: Request, db: Session = Depends(get_db),
+    prims: PrimitiveService = Depends(get_primitive_service),
+) -> Response:
+    """AutoCount's own print of one sales document (iv, cs, cn, dn) as ``application/pdf``, named
+    ``<DocNo>.pdf``. Same key, scope, db3 guard and call log as the document read; it never writes and
+    stores no PDF. ``?companyCode=`` required, ``?reportName=`` optional (else the company's default layout)."""
+
+    def run(raw: WriteBody, key: AcPullApiKey, company: AcCompany, idem: Optional[str]):
+        if kind not in print_door.PDF_KINDS:
+            raise PullGatewayError(404, "UNKNOWN_KIND", "Unknown document kind.")
+        doc_key = _path_key(docKey, "docKey")
+        try:
+            report = print_door.clean_report_name(request.query_params.get("reportName"))
+        except ValueError:
+            raise _bad("INVALID_REQUEST", "reportName is not a valid layout name.") from None
+        try:
+            printed = prims.print_pdf(
+                tenant_id=key.tenant_id, company_id=company.id, kind=kind, doc_key=doc_key, report_name=report)
+        except print_door.PrintDoorError as exc:
+            raise PullGatewayError(exc.status_code, exc.code, exc.message) from None
+        except print_door.PrintRefused as exc:
+            raise PullGatewayError(403 if exc.code in _WRITE_DISABLED_CODES else 409, exc.code,
+                                   "The AutoCount PDF is refused for this company.") from None
+        return 200, _Attachment(printed.content, f"{printed.doc_no or f'{kind}-{doc_key}'}.pdf")
+
+    return _frame(request, db, b"", "write_read_doc_pdf", run, with_body=False, services=(prims,))
 
 
 @router.patch("/documents/{kind}/{docKey}")

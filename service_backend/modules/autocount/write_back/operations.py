@@ -37,7 +37,7 @@ from sqlalchemy.orm import Session
 from modules.autocount.alerts import _safe_subject, alert_recipients
 from modules.autocount.models import AcCompany, AcSpoPoLink, AcWriteAction, AcWriteOperation
 from modules.autocount.repositories import CompanyRepository
-from modules.autocount.write_back import call_log as cl, capabilities, frame, guard, payloads, simulate
+from modules.autocount.write_back import call_log as cl, capabilities, frame, guard, payloads, print_door, simulate
 from modules.autocount.write_back.guard import WriteConnectionError
 from modules.autocount.write_back.constants import EDIT_PO_PATH
 from modules.autocount.write_back.frame import (
@@ -3160,6 +3160,13 @@ class OperationService:
             entry(name, defn.kind, op_capable(defn))
         # plan 71: project registrations, behind their own admin switch (OFF by default)
         items.extend(ProjectRegistrationService(self.db).capabilities(off))
+        # the AutoCount print door: on per kind only when the company's connection sets the door and that kind's layout
+        door = self.prims.print_settings(company)
+        for slug, doc_type in print_door.PDF_KINDS.items():
+            ready = print_door.enabled_for(door, doc_type)
+            enabled = ready and off is None
+            reason = None if enabled else (off if ready else print_door.PDF_NOT_SET_UP)
+            items.append({"op": "pdf", "kind": slug, "enabled": enabled, "reasonCode": reason})
         return items
 
     def run_primitive(
