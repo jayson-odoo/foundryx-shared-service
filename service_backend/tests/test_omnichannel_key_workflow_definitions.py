@@ -805,6 +805,38 @@ def test_ac_38_135_catalog_allowed_registered_workspace_options(client, session_
 
 
 # -- review round 1 guards ------------------------------------------------------
+def test_key_route_round_trip_of_a_package_shaped_definition(client, session_factory):
+    """Package contract (workflow-builder): the package reads the key's workspace
+    from the catalog, stamps it on every node whose type has a workspace field
+    and sends no workspace on the trigger. Such a definition must save, reopen,
+    validate and publish through the key routes with an action that needs a
+    workspace; the six workspace actions failed Validate/Publish before the
+    catalog named the workspace."""
+    w = _world(client, session_factory)
+    hdr = w["hdr1"]
+    cat = client.get(f"{BASE}/workflows/catalog", headers=hdr).json()
+    ws, tag = cat["workspaceId"], cat["options"]["contactTags"][0]["id"]
+    assert ws == w["ws1"] and tag == w["tag1"]
+
+    doc = _doc(_node("tag_1", "omnichannel.add_tag", {
+        "contactId": "{{ trigger.contact.id }}", "workspaceId": ws, "tagId": tag}))
+    made = _post(client, hdr, doc)
+    assert made.status_code == 201, made.text
+    wid = made.json()["id"]
+
+    reopened = client.get(f"{BASE}/workflows/{wid}", headers=hdr).json()
+    saved = next(n for n in reopened["draftDefinition"]["nodes"] if n["id"] == "tag_1")
+    assert saved["config"]["workspaceId"] == ws and saved["config"]["tagId"] == tag
+
+    checked = client.post(f"{BASE}/workflows/validate", json={"draftDefinition": reopened["draftDefinition"]},
+                          headers=hdr)
+    assert checked.status_code == 200 and checked.json() == {"valid": True, "issues": []}, checked.text
+
+    pub = client.post(f"{BASE}/workflows/{wid}/publish", headers=hdr)
+    assert pub.status_code == 200, pub.text
+    assert pub.json()["publishedVersionId"] and _versions(session_factory, wid) == 1
+
+
 def test_ac_38_133_publish_pins_a_staff_edited_draft(client, session_factory):
     """A staff edit can put another workspace's literal id into the draft of a key-owned
     workflow; publish must re-check pinning and refuse, publishing nothing."""
