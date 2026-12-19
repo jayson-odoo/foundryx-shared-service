@@ -171,6 +171,14 @@ from app.api_errors import install_api_error_handler  # noqa: E402
 
 install_api_error_handler(app)
 
+# Every 502 or 504 leaves as 503 with its own body, since the edge in front of the
+# backend replaces a 502 or 504 with its own page (app/edge_status.py). Registered
+# FIRST, so it is the innermost middleware: the activity log records the 503 the
+# caller receives.
+from app.edge_status import EdgeStatusMiddleware  # noqa: E402
+
+app.add_middleware(EdgeStatusMiddleware)
+
 # Body size cap for the API-key gateway. Registered BEFORE the activity
 # middleware, so it sits just INSIDE it: the activity row of a refused call is
 # written with its real 422 answer (the cap swallows the disconnect it handed the

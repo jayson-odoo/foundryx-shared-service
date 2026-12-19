@@ -2,7 +2,7 @@
 
 The live pass got 502 on every turn because the tool schema left `operations.items` open. These tests
 pin: a fully specified, inline, non-strict schema (constrained by the request's catalogue.draws and a
-subset of contract section 2), and a plain 200 reply (not 502) when the model's draft fails twice.
+subset of contract section 2), and a plain 200 reply (not 503 ai_failed) when the model's draft fails twice.
 """
 from __future__ import annotations
 
@@ -218,7 +218,7 @@ def test_schema_has_no_ref_and_no_strict(client, dash, llm):
     assert "strict" not in llm.calls[0]
 
 
-# -- 4. invalid drafts: plain 200 reply, not 502 ---------------------------------------------------
+# -- 4. invalid drafts: plain 200 reply, not 503 ---------------------------------------------------
 
 JARGON_WORDS = ("spec", "tile", "entity", "catalogue", "schema", "422", "validation")
 
@@ -275,9 +275,9 @@ def test_the_retry_call_carries_plain_problems_and_differs_from_the_first(client
         assert bad not in low
 
 
-# -- 6. transport failure stays a 502 --------------------------------------------------------------
+# -- 6. transport failure stays a 503 --------------------------------------------------------------
 
-def test_a_transport_failure_is_still_502_ai_failed(client, dash):
+def test_a_transport_failure_is_still_503_ai_failed(client, dash):
     boom = StubResponse(error="boom")
     with stub_fixtures(boom, boom):
-        assert_flat_error(turn(client, dash.sorento, OWNER, "x"), 502, "ai_failed")
+        assert_flat_error(turn(client, dash.sorento, OWNER, "x"), 503, "ai_failed")

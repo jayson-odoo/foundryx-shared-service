@@ -325,7 +325,7 @@ Answer (HTTP 200, `outcome` `done`):
 there, and in `freeLine`, is a decimal STRING. `freeLine` is the PO row that stays with the unlinked
 remainder (`poDtlKey` is the original `poDtlKey`), or `null` when the links took the whole row. The other
 fields are those of section 4.5, with `actionId` null on this route. Other outcomes (`pending_verification`
-202, `mismatch` 502, `vendor_error` 502, `refused`) carry the same body without `links` content
+202, `mismatch` 503, `vendor_error` 503, `refused`) carry the same body without `links` content
 (`links` `[]`, `freeLine` null). A `pending_verification` is reconciled by resending with the same key and
 the same body (section 4.0).
 
@@ -365,7 +365,7 @@ read back alike, and each must get its own row's restore values).
 
 Outcome of the whole call: `done` (200) when at least one line is linked and nothing is in doubt, even if
 other lines are `skipped` / `failed` (then `warnings` carries `SOME_LINES_NOT_LINKED`: read `lines`); `refused` `ALL_LINKS_SKIPPED` (409) when every line was skipped (nothing
-sent); `vendor_error` `VENDOR_REFUSED` (502) when AutoCount refused the FIRST chunk and nothing landed (key
+sent); `vendor_error` `VENDOR_REFUSED` (503) when AutoCount refused the FIRST chunk and nothing landed (key
 released); `pending_verification` (202) / `needs_attention` when a chunk is in doubt (its lines `checking`,
 later chunks `NOT_SENT`). The PO document itself being cancelled, stale (`expectedLastModified`) or busy refuses
 the whole call (`DOC_CANCELLED`, `DOC_STALE`, `DOC_BUSY`).
@@ -537,20 +537,20 @@ The same JSON is returned for every outcome, with only the HTTP status differing
 | outcome | HTTP | errorCode | Meaning |
 |---|---|---|---|
 | `done` | 200 | null, or `LOCATION_NOT_MOVED` | Written and verified: every sent row read back as sent and every other row unchanged. `LOCATION_NOT_MOVED` only on the single part-row link. The header money and tax fields and stamps AutoCount recomputes on a save (totals, tax, `TaxEntityID`, `LastModified`) are not judged. Plan 73: `warnings` may carry `STORED_FIELDS_CHANGED` when, after a landed PO / SPO write, a stored field the change did not intend (a header field, or a kept line's Further Description) reads back different; the outcome stays `done`  Plan 73: the new linked line of a split (the original keeps a rest) carries only the S/O note in its Further Description; a whole link carries the original's note plus the S/O note |
-| `needs_attention` | 502 | `RESTORE_NOT_LANDED` | Batch link, whole-row link or relink: the links stand but the restore of the new rows (location, unit price, delivery date, discount, note) did not land. Resumable (section 4.0a) |
-| `needs_attention` | 502 | `SPO_NOT_FOLLOWED` | Batch link (plan 71 slice 2, `spo_move` switch on): the links stand but a shipping purchase order row did not move onto its new PO row; it still sits on the kept PO row. `spoLines` names the rows that did move. Resumable (section 4.0a) |
+| `needs_attention` | 503 | `RESTORE_NOT_LANDED` | Batch link, whole-row link or relink: the links stand but the restore of the new rows (location, unit price, delivery date, discount, note) did not land. Resumable (section 4.0a) |
+| `needs_attention` | 503 | `SPO_NOT_FOLLOWED` | Batch link (plan 71 slice 2, `spo_move` switch on): the links stand but a shipping purchase order row did not move onto its new PO row; it still sits on the kept PO row. `spoLines` names the rows that did move. Resumable (section 4.0a) |
 | `pending_verification` | 202 | `WRITE_TIMEOUT`, `WRITE_CONNECT`, `DOC_NOT_FOUND`, `DOC_AMBIGUOUS`, `READ_FAILED`, `INTERNAL_ERROR`, `DEADLINE_EXCEEDED` | The write may or may not have happened; the server could not confirm it |
 | `refused` | 403 | `WRITE_DISABLED` | This company has no write connection, or the company or its write connection is inactive |
 | `refused` | 403 | `WRITE_NOT_ALLOWED` | The company's write target is not an allowed book |
 | `refused` | 422 | `LOCATION_UNKNOWN` | Plan 70: a `location` the request names is not in AutoCount's Location master; nothing written, key released. `message` is a plain reason to show as is ("Location X does not exist in AutoCount, so nothing was changed. ...") |
 | `refused` | 409 | `AUTOCOUNT_DB_UNREAD` | Plan 73: only when a line notes database is set for the company and it cannot be read (a company with none set writes as before); nothing sent to AutoCount, retry-safe. `message` is plain text to show as is: "The purchase order could not be read from AutoCount, so the change was not made. Try again." |
 | `refused` | 409 | any code below | Refused before anything was written |
-| `mismatch` | 502 | `READBACK_MISMATCH` | AutoCount accepted the write but the document read back differently from what was sent |
-| `mismatch` | 502 | `ROW_VALUES_NOT_KEPT` | Split link: the link landed, but the new row's unit price or delivery date could not be put back to the PO row's values (section 5) |
-| `vendor_error` | 502 | `VENDOR_ERROR` | AutoCount answered the write with an error; nothing is assumed written |
-| `vendor_error` | 502 | `VENDOR_REFUSED` | AutoCount refused the write by its own rules; nothing was written and the key is released (section 4.0) |
-| `vendor_error` | 502 | `VENDOR_TIMEOUT` | AutoCount's SQL command timed out ("Timeout expired", "The wait operation timed out"). The write may still be saved: unknown, the key is kept; a same-key look-up or Resume reads the PO and decides (section 4.0). A lock wait ("Lock request time out period exceeded") rolls back and stays `VENDOR_REFUSED` |
-| `needs_attention` | 502 | `VENDOR_TIMEOUT` | AutoCount timed out and the PO could not be read back: a person checks; Resume reads again |
+| `mismatch` | 503 | `READBACK_MISMATCH` | AutoCount accepted the write but the document read back differently from what was sent |
+| `mismatch` | 503 | `ROW_VALUES_NOT_KEPT` | Split link: the link landed, but the new row's unit price or delivery date could not be put back to the PO row's values (section 5) |
+| `vendor_error` | 503 | `VENDOR_ERROR` | AutoCount answered the write with an error; nothing is assumed written |
+| `vendor_error` | 503 | `VENDOR_REFUSED` | AutoCount refused the write by its own rules; nothing was written and the key is released (section 4.0) |
+| `vendor_error` | 503 | `VENDOR_TIMEOUT` | AutoCount's SQL command timed out ("Timeout expired", "The wait operation timed out"). The write may still be saved: unknown, the key is kept; a same-key look-up or Resume reads the PO and decides (section 4.0). A lock wait ("Lock request time out period exceeded") rolls back and stays `VENDOR_REFUSED` |
+| `needs_attention` | 503 | `VENDOR_TIMEOUT` | AutoCount timed out and the PO could not be read back: a person checks; Resume reads again |
 | `refused` | 409 | `ROW_ALREADY_LINKED` | Split link or batch line: SS already tied this quantity of this PO row to this SO row and that tied row still stands (a Change whose unlink did not free it, or a resend); nothing written |
 | `refused` | 200 (close) / replay | `SUPERSEDED` | Closed by an operator (`close-superseded`); nothing was written by the close |
 
@@ -595,7 +595,7 @@ reads the document back. The call answers `done` once the link and those values 
 location did not land, it still answers `done` (200) with `errorCode` `LOCATION_NOT_MOVED`: the link
 stands, the row sits at the default location, and the CRM should offer "Move location" (the relocate
 route above). If the unit price, delivery date or discount did not land or could not be verified (second write
-failed, skipped at the deadline, ignored, or written but not read back before the deadline), it answers `mismatch` (502) with `errorCode` `ROW_VALUES_NOT_KEPT`: the link
+failed, skipped at the deadline, ignored, or written but not read back before the deadline), it answers `mismatch` (503) with `errorCode` `ROW_VALUES_NOT_KEPT`: the link
 stands but the new row is mispriced; show "needs review" and fix the row in AutoCount. The second
 write is never retried.
 

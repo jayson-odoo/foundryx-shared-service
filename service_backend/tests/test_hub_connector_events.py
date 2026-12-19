@@ -283,11 +283,11 @@ def test_signal_is_deduped_on_its_id(client, staff, crm, hub_rx):
     assert len(hub_rx.received) == 2
 
 
-def test_signal_when_the_crm_read_fails_is_502_and_can_be_retried(client, staff, crm, hub_rx, hc):
+def test_signal_when_the_crm_read_fails_is_503_and_can_be_retried(client, staff, crm, hub_rx, hc):
     _hub(client, staff, hub_rx, sendEvents=True)
     crm.read_status = 404
     res = _signal(client)
-    assert res.status_code == 502 and res.json()["code"] == "event_read_failed"
+    assert res.status_code == 503 and res.json()["code"] == "event_read_failed"
     assert "no such event" in res.json()["message"]
     assert hub_rx.received == []
     db = hc()

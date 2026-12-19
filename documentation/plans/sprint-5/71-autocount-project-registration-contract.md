@@ -112,7 +112,7 @@ records, possibly empty).
 | `refused` | `WRITE_DISABLED`, `WRITE_NOT_ALLOWED`, `WRITE_COMPANY_NOT_TEST` | 403 / 409 | no usable write connection / not the test book / the company is not a test book |
 | `pending_verification` | `WRITE_TIMEOUT`, `WRITE_CONNECT`, `VENDOR_ERROR` (bare 5xx), `READ_FAILED`, `REGISTRATION_NOT_FOUND`, `REGISTRATION_AMBIGUOUS`, `DEADLINE_EXCEEDED`, `INTERNAL_ERROR` | 202 | the write may or may not have landed and the read-back could not settle it |
 | `refused` | `DEADLINE_EXCEEDED` | 409 | the call ran past its overall budget (270 s) before the write was sent; nothing sent |
-| `vendor_error` | `VENDOR_ERROR` | 502 | a bare 4xx with no reason and nothing applied |
+| `vendor_error` | `VENDOR_ERROR` | 503 | a bare 4xx with no reason and nothing applied |
 
 Any answer other than 2xx is judged by reading the ProjNo back, never by the answer text: a record that
 appeared (create) or changed (edit) landed and is answered as a 2xx would be (`done`, warnings as above).

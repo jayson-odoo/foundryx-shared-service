@@ -392,7 +392,7 @@ def test_test_lead_on_a_source_not_receiving_leads_is_409(client, lc, fgraph):
     assert not any(c.url.path.endswith("/test_leads") for c in fgraph.calls)
 
 
-def test_meta_unreachable_is_502(client, lc, fgraph, monkeypatch):
+def test_meta_unreachable_is_503(client, lc, fgraph, monkeypatch):
     from modules.lead_capture import meta_leads
 
     headers = _login(client)
@@ -403,9 +403,9 @@ def test_meta_unreachable_is_502(client, lc, fgraph, monkeypatch):
 
     monkeypatch.setattr(meta_leads.MetaLeadClient, "_http", lambda self: httpx.Client(transport=httpx.MockTransport(boom)))
     res = client.get(f"/lead-capture/sources/{sid}/forms/{FORM_ID}/questions", headers=headers)
-    assert res.status_code == 502 and res.json()["detail"]["code"] == "meta_unreachable"
+    assert res.status_code == 503 and res.json()["detail"]["code"] == "meta_unreachable"
     res = client.post(f"/lead-capture/sources/{sid}/test-lead", json={"formId": FORM_ID}, headers=headers)
-    assert res.status_code == 502 and res.json()["detail"]["code"] == "meta_unreachable"
+    assert res.status_code == 503 and res.json()["detail"]["code"] == "meta_unreachable"
 
 
 def test_dev_test_lead_runs_the_ingest_and_flips_live(client, lc, monkeypatch):

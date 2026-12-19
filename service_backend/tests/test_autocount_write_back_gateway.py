@@ -193,8 +193,8 @@ def setup(db):
         ("refused", "DOC_UNKNOWN", 409),
         ("refused", "ITEM_MISMATCH", 409),
         ("refused", "QTY_ABOVE_OUTSTANDING", 409),
-        ("vendor_error", None, 502),
-        ("mismatch", None, 502),
+        ("vendor_error", None, 503),
+        ("mismatch", None, 503),
     ],
 )
 def test_ac_55_43_outcome_to_status(client, setup, outcome, code, status):
@@ -493,7 +493,7 @@ def test_ac_55_04_response_and_row_never_hold_the_key_or_hash(client, db, sessio
 
 def test_ac_55_04_refused_response_has_no_key_material(client, db, session_factory, setup):
     r, _fake = _e2e(client, db, session_factory, setup, put_mode="vendor_error")
-    assert r.status_code == 502
+    assert r.status_code == 503
     assert setup.plain not in r.text and setup.key.key_hash not in r.text
 
 

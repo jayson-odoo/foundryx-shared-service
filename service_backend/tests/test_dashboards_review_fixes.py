@@ -160,7 +160,7 @@ def test_llm_failure_still_writes_exactly_one_usage_row(client, dash):
     tid = new_idem()
     with stub_fixtures(StubResponse(error="boom")):
         res = turn(client, dash.sorento, OWNER, "x", turn_id=tid)
-    assert_flat_error(res, 502, "ai_failed")
+    assert_flat_error(res, 503, "ai_failed")
     rows = usage_rows(dash.sf)
     assert len(rows) == 1, rows
     r = rows[0]

@@ -101,7 +101,7 @@ def test_r2b_refused_pre_check_carries_empty_links_and_a_null_free_line(client, 
 def test_r2b_vendor_error_carries_empty_links_and_a_null_free_line(client, h, gw, rig):
     h.vendor.invalid_items = {"ITEM-A"}
     r = client.post(ROUTE, json=rig.body(rig.three()), headers=gw.hdr("w-2"))
-    assert r.status_code == 502 and r.json()["outcome"] == "vendor_error"
+    assert r.status_code == 503 and r.json()["outcome"] == "vendor_error"
     assert_empty_batch_fields(r)
 
 

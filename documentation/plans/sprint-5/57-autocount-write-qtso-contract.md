@@ -208,7 +208,7 @@ Header fields allowed: `ref`, `description`, `remark1`..`remark4`, `displayTerm`
 (each line needs an integer `dtlKey`): `qty`, `unitPrice`, `discount`, `location`, `description`,
 `deliveryDate`. Anything else (including `itemCode`, `uom`, `docNo`, `docDate`, party codes): `422
 FIELD_NOT_EDITABLE`, the name in `message`. `qty` not above zero (or over 8 decimal places): `422 QTY_INVALID`; negative `unitPrice`:
-`422 PRICE_INVALID`. Both are checked before AutoCount is read. A change AutoCount accepts but does not apply: `502`, `outcome: mismatch`,
+`422 PRICE_INVALID`. Both are checked before AutoCount is read. A change AutoCount accepts but does not apply: `503`, `outcome: mismatch`,
 `errorCode: FIELD_IGNORED`, `message` `ignored: <names>` and the same names in `warnings`; the names are camelCase
 (for example `ref`).
 AutoCount copies `remark1` into `remark2`..`remark4` on an edit. When the edit sets `remark1`, a `remark2`..`remark4`
@@ -329,13 +329,13 @@ Status mapping:
 | `refused` | `FIELD_REQUIRED`, `FIELD_NOT_EDITABLE`, `INVALID_PARAMS`, `DOCNO_REQUIRED`, `QTY_INVALID`, `PRICE_INVALID`, `DEBTOR_TERM_MISSING` | 422 |
 | `refused` | `WRITE_DISABLED`, `WRITE_NOT_ALLOWED` | 403 |
 | `refused` | any other code of section 5 | 409 |
-| `vendor_error`, `mismatch`, `recovered`, `needs_attention` | (section 5) | 502 |
+| `vendor_error`, `mismatch`, `recovered`, `needs_attention` | (section 5) | 503 |
 
 `recovered` = the intent failed, the original line is back under a new row number. `needs_attention` =
 the line is missing in AutoCount; an alert mail was sent; use resume. `GET /write-operations/{id}` always
 answers 200 with the stored answer, whatever its outcome. `POST .../resume`: a resume that ends `done` or
 `recovered` answers 200 (the line is safe again); every other resume outcome maps as in the table (still
-`needs_attention` = 502, a resume while the operation runs = `409 OPERATION_IN_PROGRESS`, an operation
+`needs_attention` = 503, a resume while the operation runs = `409 OPERATION_IN_PROGRESS`, an operation
 that is neither `needs_attention` nor `pending_verification` returns its stored answer unchanged). Resume
 takes `{ "companyCode": "SRT" }` and no other field; `Idempotency-Key` is not used. An unknown or other
 company's operation id is `404 UNKNOWN_OPERATION` (flat body).
@@ -379,16 +379,16 @@ Other outcomes:
   landed), `ANSWER_UNPARSEABLE`, `READ_FAILED` (the read-back failed after a write), `DOC_AMBIGUOUS`,
   `INTERNAL_ERROR`, `DEADLINE_EXCEEDED` (an operation that ran past its overall deadline; for a
   primitive it stays a 409 refusal). For an operation, resume reads AutoCount and decides.
-- `vendor_error` (502): `VENDOR_REFUSED` (AutoCount refused the write, for example a replace PUT whose
+- `vendor_error` (503): `VENDOR_REFUSED` (AutoCount refused the write, for example a replace PUT whose
   new row it rejects, or a delete of a received line; nothing was applied; its text is in `message`),
   `VENDOR_ERROR` (a bare failure; no text is passed on; inside an operation it is `pending_verification`
   because the write may have landed).
-- `mismatch` (502; the write was accepted, the read-back differs): `FIELD_IGNORED`, `ROW_MISMATCH`,
+- `mismatch` (503; the write was accepted, the read-back differs): `FIELD_IGNORED`, `ROW_MISMATCH`,
   `LINK_MISMATCH`, `ROWS_DROPPED`, `ROWS_UNEXPECTED`, `LINE_NOT_DELETED`,
   `CANCEL_IGNORED`, `COLLATERAL_CHANGE`, `READBACK_MISMATCH` (plan 55 flows). Inside an operation a
   replace PUT that landed wrong is recovered from the snapshot (`recovered`, or `needs_attention` when the
   recovery fails too).
-- `needs_attention` (502): `errorCode` is the code of the step that failed before the line went missing.
+- `needs_attention` (503): `errorCode` is the code of the step that failed before the line went missing.
 For a part-row operation the alert mail names the cut quantity and the remainder quantity.
 
 Warnings (in `warnings`, on `done` or `recovered`; they do not fail the call): `LOCATION_NOT_MOVED` (the
@@ -474,7 +474,7 @@ payloadChanged, warnings}`. `outcome` / `errorCode` are section 4 / 5's, when Au
 | `in_progress` | a write for this `orderRef` is running; retry later | 202 |
 | `unknown` | AutoCount may have saved it; retry: the retry looks it up first and never writes blind | 202 |
 | `failed` | refused before anything was saved (`errorCode` says why); a retry with a corrected body runs fresh | section 5's status for `errorCode` |
-| `needs_attention` | the look-up found more than one candidate; a person decides | 502 |
+| `needs_attention` | the look-up found more than one candidate; a person decides | 503 |
 | `cancelled` | SO cancelled now | 200 |
 | `already_cancelled` | SO already cancelled (by SS or in AutoCount); nothing changed | 200 |
 | `not_found` | no SO was made for this `orderRef` (or it is gone from AutoCount); a cancel of an `unknown` create only looks AutoCount up and never creates one | 200 |

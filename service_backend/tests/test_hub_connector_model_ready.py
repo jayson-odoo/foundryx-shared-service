@@ -162,11 +162,11 @@ def test_model_ready_is_deduped_on_its_id(client, staff, crm, hub_rx, hc):
     assert len(crm.requests) == 1
 
 
-def test_model_ready_read_failure_is_502_and_can_be_retried(client, staff, crm, hub_rx, hc):
+def test_model_ready_read_failure_is_503_and_can_be_retried(client, staff, crm, hub_rx, hc):
     _seed_items(hc, "SR-1")
     crm.status = 500
     res = _signal(client, _raw(["SR-1"]))
-    assert res.status_code == 502 and res.json()["code"] == "products_read_failed"
+    assert res.status_code == 503 and res.json()["code"] == "products_read_failed"
     db = hc()
     assert db.query(HcEventSignal).count() == 0  # not recorded: the same id may come again
     db.close()

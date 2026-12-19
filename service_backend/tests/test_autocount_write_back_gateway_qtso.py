@@ -435,12 +435,12 @@ def test_ac_57_14_fields_outside_the_allowlist_are_422_field_not_editable(client
     gw.h.no_http()
 
 
-def test_ac_57_14_a_change_autocount_ignores_is_502_mismatch_naming_the_field(client, gw):
+def test_ac_57_14_a_change_autocount_ignores_is_503_mismatch_naming_the_field(client, gw):
     _so(gw)
     gw.h.vendor.ignored_fields = {"Remark1"}
     r = client.patch(f"{PREFIX}/documents/sales-orders/5001", headers=gw.hdr(),
                      json={"companyCode": "SRT", "header": {"remark1": "x"}})
-    assert r.status_code == 502 and r.json()["outcome"] == "mismatch"
+    assert r.status_code == 503 and r.json()["outcome"] == "mismatch"
     assert "Remark1" in r.text or "remark1" in r.text
 
 
@@ -515,28 +515,28 @@ def test_ac_57_61_status_mapping_for_every_outcome(client, gw, world):
     r = client.post(f"{PREFIX}/po-links/unlink", headers=gw.hdr("k-busy"),
                     json={"companyCode": "SRT", "poDocKey": 7001, "poDtlKey": world.p_linked})
     assert r.status_code == 409 and code(r) == "DOC_BUSY"
-    # 502 vendor_error
+    # 503 vendor_error
     _so(gw)
     gw.h.vendor.fail_next("PUT", "EditSalesOrderbydockey", 500, "kaput")
     r = client.patch(f"{PREFIX}/documents/sales-orders/5001", headers=gw.hdr("k-vendor"),
                      json={"companyCode": "SRT", "header": {"ref": "x"}})
-    assert r.status_code == 502 and r.json()["outcome"] == "vendor_error"
-    # 502 recovered, on its OWN document (PO 7101)
+    assert r.status_code == 503 and r.json()["outcome"] == "vendor_error"
+    # 503 recovered, on its OWN document (PO 7101)
     link = dict(FromDocType="SO", FromDocNo="SO-7002", FromDocDtlKey=world.so_a, FromSODtlKey=world.so_a)
     doc = gw.h.seed_doc("PO", 7101, [_line("ITEM-A", 4, 5.0, "BR1", **link)])
     drop_new_row_once(gw.h)  # plan 61: the replace deleted the row but lost its new row
     r = client.post(f"{PREFIX}/po-links/relink", headers=gw.hdr("k-recovered"), json={
         "companyCode": "SRT", "poDocKey": 7101, "poDtlKey": doc["Details"][0]["DtlKey"],
         "soDocKey": 7002, "soDtlKey": world.so_b})
-    assert r.status_code == 502 and r.json()["outcome"] == "recovered", r.text
+    assert r.status_code == 503 and r.json()["outcome"] == "recovered", r.text
 
 
-def test_ac_57_61_needs_attention_is_502_and_resume_is_available(client, gw, world):
+def test_ac_57_61_needs_attention_is_503_and_resume_is_available(client, gw, world):
     drop_new_row_once(gw.h)  # plan 61: the replace lost its new row, then the recovery add fails
     gw.h.vendor.fail_next("PUT", "EditPurchaseOrderbydockey", 500, "recovery failed", after=1)
     r = client.post(f"{PREFIX}/po-links/unlink", headers=gw.hdr("k-na"),
                     json={"companyCode": "SRT", "poDocKey": 7001, "poDtlKey": world.p_linked})
-    assert r.status_code == 502 and r.json()["outcome"] == "needs_attention"
+    assert r.status_code == 503 and r.json()["outcome"] == "needs_attention"
     op_id = r.json()["operationId"]
     got = client.get(f"{PREFIX}/write-operations/{op_id}?companyCode=SRT", headers=_hdr(gw.plain))
     assert got.status_code == 200 and got.json()["outcome"] == "needs_attention"
@@ -760,14 +760,14 @@ def test_ac_57_32_spo_link_above_the_target_po_rows_outstanding_is_409(client, g
 CREDIT = "This account had violated the credit limit. You are not allow to save."
 
 
-def test_ac_57_61_vendor_refused_is_502_with_the_code_and_autocount_message(client, gw):
+def test_ac_57_61_vendor_refused_is_503_with_the_code_and_autocount_message(client, gw):
     import json as _json
 
     gw.h.vendor.fail_next("POST", "NewQuotation", 500, _json.dumps(
         {"Message": "An error has occurred.", "ExceptionMessage": CREDIT,
          "ExceptionType": "System.Exception", "StackTrace": "at Foo.Bar() in C:\\src\\x.cs:line 9"}))
     r = client.post(f"{PREFIX}/documents/quotations", json=create_body(), headers=gw.hdr())
-    assert r.status_code == 502, r.text
+    assert r.status_code == 503, r.text
     body = r.json()
     assert body["outcome"] == "vendor_error" and body["errorCode"] == "VENDOR_REFUSED"
     assert CREDIT in body["message"]
