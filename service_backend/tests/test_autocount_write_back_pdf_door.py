@@ -191,11 +191,19 @@ def test_write_capabilities_list_pdf_on_only_where_the_door_is_set(client, gw, d
     assert all(not e["enabled"] and e["reasonCode"] == "PDF_NOT_SET_UP" for e in pdf_entries().values())
 
 
-def test_an_unknown_layout_is_422_and_not_a_failed_request(client, gw, door):
+def test_an_unknown_layout_is_422_and_not_a_failed_request(client, gw, door, fake_gate):
     door.layouts = ["IV Standard"]
-    r = _pdf(client, gw, query="companyCode=SRT&reportName=Typo")
-    assert r.status_code == 422 and r.json()["code"] == "INVALID_REQUEST"
+    for _ in range(3):
+        r = _pdf(client, gw, query="companyCode=SRT&reportName=Typo")
+        assert r.status_code == 422 and r.json()["code"] == "INVALID_REQUEST"
+    assert fake_gate.stopped_until(DOOR_URL, tenant_id=DEFAULT_TENANT_ID) is None
     assert _pdf(client, gw, query="companyCode=SRT&reportName=IV%20Standard").status_code == 200
+
+
+def test_a_saved_default_layout_the_door_lacks_is_a_setup_fault_not_the_callers(client, gw, door):
+    door.layouts = ["Another Layout"]
+    r = _pdf(client, gw)  # the caller sent no reportName
+    assert r.status_code == 503 and r.json()["code"] == "PDF_NOT_SET_UP"
 
 
 @pytest.fixture

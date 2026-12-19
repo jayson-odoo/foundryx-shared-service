@@ -601,8 +601,13 @@ class PrimitiveService(WriteFrame):
         headers = self._write_headers if print_door.same_host(settings.url, base_url) else {}
         try:
             return print_door.fetch_pdf(
-                settings, doc_type, doc_key, layout, headers=headers, log=log, book_url=base_url, transport=self.print_transport,
-                tenant_id=company.tenant_id)
+                settings, doc_type, doc_key, layout, headers=headers, log=log, book_url=base_url,
+                transport=self.print_transport, tenant_id=company.tenant_id)
+        except print_door.PrintDoorError as exc:
+            if exc.code == print_door.INVALID_REQUEST and report_name is None:
+                # the saved default layout is the one the door lacks: the setup is wrong, not the caller
+                raise print_door.PrintDoorError(print_door.PDF_NOT_SET_UP) from None
+            raise
         finally:
             self.db.rollback()
 
