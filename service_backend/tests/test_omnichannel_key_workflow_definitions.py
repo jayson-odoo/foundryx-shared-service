@@ -806,12 +806,11 @@ def test_ac_38_135_catalog_allowed_registered_workspace_options(client, session_
 
 # -- review round 1 guards ------------------------------------------------------
 def test_key_route_round_trip_of_a_package_shaped_definition(client, session_factory):
-    """Package contract (workflow-builder): the package reads the key's workspace
-    from the catalog, stamps it on every node whose type has a workspace field
-    and sends no workspace on the trigger. Such a definition must save, reopen,
-    validate and publish through the key routes with an action that needs a
-    workspace; the six workspace actions failed Validate/Publish before the
-    catalog named the workspace."""
+    """Package contract (workflow-builder): the package stamps the catalog's
+    workspaceId on every node whose type has a workspace field (the
+    message_received trigger used here has none). A definition shaped that way
+    must save, reopen, validate and publish through the key routes with an
+    action that needs a workspace."""
     w = _world(client, session_factory)
     hdr = w["hdr1"]
     cat = client.get(f"{BASE}/workflows/catalog", headers=hdr).json()
