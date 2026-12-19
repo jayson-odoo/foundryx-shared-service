@@ -60,14 +60,6 @@ class PrintDoorError(Exception):
         super().__init__(code)
 
 
-class PrintRefused(Exception):
-    """A write-gate refusal (db3 guard, write off): ``code`` is the guard's own code."""
-
-    def __init__(self, code: str) -> None:
-        self.code = code
-        super().__init__(code)
-
-
 @dataclass(frozen=True)
 class PrintDoorSettings:
     url: str

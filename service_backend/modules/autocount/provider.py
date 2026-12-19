@@ -406,7 +406,6 @@ class AutoCountProvider:
                 "type": "text",
                 "required": False,
                 "placeholder": "https://autocount.customer.com/api/print",
-                "showWhen": {"field": "auth", "values": [AUTH_NONE]},
             },
             *(
                 {
@@ -414,7 +413,6 @@ class AutoCountProvider:
                     "label": f"Default print layout ({doc_type})",
                     "type": "text",
                     "required": False,
-                    "showWhen": {"field": "auth", "values": [AUTH_NONE]},
                 }
                 for doc_type in print_door.PDF_KINDS.values()
             ),

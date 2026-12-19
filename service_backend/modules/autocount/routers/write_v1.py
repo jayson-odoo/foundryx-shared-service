@@ -403,8 +403,8 @@ def read_document_pdf(
     prims: PrimitiveService = Depends(get_primitive_service),
 ) -> Response:
     """AutoCount's own print of one sales document (iv, cs, cn, dn) as ``application/pdf``, named
-    ``<DocNo>.pdf``. Same key, scope, db3 guard and call log as the document read; it never writes and
-    stores no PDF. ``?companyCode=`` required, ``?reportName=`` optional (else the company's default layout)."""
+    ``<DocNo>.pdf``. Same key, company scope and call log as the document read, but no write gate (a read of
+    the print door, which needs no write connection); it never writes and stores no PDF. ``?companyCode=`` required, ``?reportName=`` optional (else the company's default layout)."""
 
     def run(raw: WriteBody, key: AcPullApiKey, company: AcCompany, idem: Optional[str]):
         if kind not in print_door.PDF_KINDS:
@@ -419,9 +419,6 @@ def read_document_pdf(
                 tenant_id=key.tenant_id, company_id=company.id, kind=kind, doc_key=doc_key, report_name=report)
         except print_door.PrintDoorError as exc:
             raise PullGatewayError(exc.status_code, exc.code, exc.message) from None
-        except print_door.PrintRefused as exc:
-            raise PullGatewayError(403 if exc.code in _WRITE_DISABLED_CODES else 409, exc.code,
-                                   "The AutoCount PDF is refused for this company.") from None
         return 200, _Attachment(printed.content, f"{printed.doc_no or f'{kind}-{doc_key}'}.pdf")
 
     return _frame(request, db, b"", "write_read_doc_pdf", run, with_body=False, services=(prims,))

@@ -2,8 +2,8 @@
 
 The captain's ask: the invoice PDF drawn by AutoCount itself, through a print door on the AutoCount PC.
 The door is a stand-in (``fake_print_door.FakePrintDoor``) behind the same contract the vendor and our
-own helper share. The route reuses the B6 document read's key, scope and db3 guard, never writes and
-stores no PDF; the door address and each kind's default layout are connection settings (unset = off).
+own helper share. The route reuses the B6 document read's key and company scope, needs no write connection
+or write-book check (SOC-248 ruling), never writes and stores no PDF; the door address and each kind's default layout are connection settings (unset = off).
 """
 
 from __future__ import annotations
@@ -129,31 +129,49 @@ def _give_door(gw, conn_id, url=DOOR_URL, api_key=None):
     gw.db.commit()
 
 
-def test_a_book_off_the_write_list_is_refused_before_the_door_is_called(client, gw, door):
+def test_a_book_outside_the_write_list_still_gets_its_pdf(client, gw, door):
+    # the captain's ruling (SOC-248): the door is a read, so a book no write may reach (Mocha's) is served
+    from app.models import Connection
     from tests.test_autocount_write_back_service import DB1
 
-    conn = gw.h._connection(DB1, DEFAULT_TENANT_ID)
-    _give_door(gw, conn.id)  # the door IS set, so only the write guard can refuse
+    source = gw.db.get(Connection, gw.h.company.connection_id)
+    source.config_json = {k: v for k, v in source.config_json.items() if not k.startswith("print")}
+    conn = gw.h._connection(DB1, DEFAULT_TENANT_ID)  # DB1 is outside the write list: a write is refused
+    _give_door(gw, conn.id)
     gw.h.company.write_connection_id = conn.id
     gw.db.commit()
+    assert _pdf(client, gw).status_code == 200
+    assert len(door.calls) == 1
+
+
+def test_the_door_comes_from_the_source_connection_with_no_write_connection(client, gw, door):
+    from app.models import Connection
+
+    old = gw.db.get(Connection, gw.h.company.connection_id)
+    old.config_json = {k: v for k, v in old.config_json.items() if not k.startswith("print")}
+    source = gw.h._connection("https://ac.example.test/api/db3", DEFAULT_TENANT_ID)
+    _give_door(gw, source.id)
+    gw.h.company.connection_id = source.id
+    gw.h.company.write_connection_id = None
+    gw.db.commit()
+    assert _pdf(client, gw).status_code == 200
+
+
+def test_a_print_link_to_another_tenants_connection_reads_as_not_set_up(client, gw, door):
+    from app.models import Connection
+
+    other = gw.h._connection("https://ac.example.test/api/db3", "other-tenant")  # a connection of another tenant that carries a door
+    _give_door(gw, other.id)
+    write_conn = gw.db.get(Connection, gw.h.company.write_connection_id)
+    write_conn.config_json = {k: v for k, v in write_conn.config_json.items() if not k.startswith("print")}
+    gw.h.company.connection_id = other.id
+    gw.db.commit()
     r = _pdf(client, gw)
-    assert r.status_code == 403 and code(r) == "WRITE_NOT_ALLOWED"
+    assert r.status_code == 503 and code(r) == "PDF_NOT_SET_UP"
     assert door.calls == []
 
 
-def test_a_live_book_company_is_refused_before_the_door_is_called(client, gw, door, monkeypatch):
-    from modules.autocount.write_back import guard
-
-    def live(*_a, **_k):
-        raise guard.WriteConnectionError("WRITE_COMPANY_NOT_TEST")
-
-    monkeypatch.setattr(guard, "assert_test_company", live)
-    r = _pdf(client, gw)
-    assert r.status_code == 409 and code(r) == "WRITE_COMPANY_NOT_TEST"
-    assert door.calls == []
-
-
-def test_the_api_key_goes_only_to_a_door_on_the_books_own_host(client, gw, door):
+def test_the_api_key_goes_only_to_a_door_on_the_books_own_host_and_only_when_reads_carry_it(client, gw, door):
     from urllib.parse import urlsplit
 
     from app.models import Connection
@@ -161,13 +179,17 @@ def test_the_api_key_goes_only_to_a_door_on_the_books_own_host(client, gw, door)
     conn = gw.db.get(Connection, gw.h.company.write_connection_id)
     own_host = urlsplit(conn.config_json["baseUrl"]).hostname
     _give_door(gw, conn.id, api_key="key-abc-123")
-    conn.config_json = {**conn.config_json, "apiKeyOnReads": "no"}
+    conn.config_json = {**conn.config_json, "apiKeyOnReads": "yes"}
     gw.db.commit()
     assert _pdf(client, gw).status_code == 200
     assert "x-api-key" not in door.calls[-1].headers  # another host: no key
     _give_door(gw, conn.id, url=f"https://{own_host}/api/print")
     assert _pdf(client, gw).status_code == 200
     assert door.calls[-1].headers["x-api-key"] == "key-abc-123"
+    conn.config_json = {**conn.config_json, "apiKeyOnReads": "no"}
+    gw.db.commit()
+    assert _pdf(client, gw).status_code == 200
+    assert "x-api-key" not in door.calls[-1].headers  # the connection does not send its key on reads
 
 
 def test_write_capabilities_list_pdf_on_only_where_the_door_is_set(client, gw, door):
@@ -189,6 +211,21 @@ def test_write_capabilities_list_pdf_on_only_where_the_door_is_set(client, gw, d
     conn.config_json = {k: v for k, v in conn.config_json.items() if not k.startswith("print")}
     gw.db.commit()
     assert all(not e["enabled"] and e["reasonCode"] == "PDF_NOT_SET_UP" for e in pdf_entries().values())
+
+
+def test_pdf_entries_stay_on_when_writes_are_off(client, gw, door):
+    from app.models import Connection
+
+    old = gw.db.get(Connection, gw.h.company.connection_id)
+    old.config_json = {k: v for k, v in old.config_json.items() if not k.startswith("print")}
+    source = gw.h._connection("https://ac.example.test/api/db3", DEFAULT_TENANT_ID)
+    _give_door(gw, source.id)
+    gw.h.company.connection_id = source.id
+    gw.h.company.write_connection_id = None
+    gw.db.commit()
+    caps = client.get(f"{PREFIX}/write-capabilities?companyCode=SRT", headers=_hdr(gw.plain)).json()["capabilities"]
+    assert all(e["enabled"] for e in caps if e["op"] == "pdf")
+    assert all(e["reasonCode"] == "WRITE_DISABLED" for e in caps if e["op"] != "pdf")
 
 
 def test_an_unknown_layout_is_422_and_not_a_failed_request(client, gw, door, fake_gate):

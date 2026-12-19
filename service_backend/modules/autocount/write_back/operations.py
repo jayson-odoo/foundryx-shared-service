@@ -3160,12 +3160,13 @@ class OperationService:
             entry(name, defn.kind, op_capable(defn))
         # plan 71: project registrations, behind their own admin switch (OFF by default)
         items.extend(ProjectRegistrationService(self.db).capabilities(off))
-        # the AutoCount print door: on per kind only when the company's connection sets the door and that kind's layout
+        # the AutoCount print door is a read, not tied to the write connection: on per kind only when the
+        # company's connection sets the door and that kind's layout, whatever ``off`` says about writes
         door = self.prims.print_settings(company)
         for slug, doc_type in print_door.PDF_KINDS.items():
             ready = print_door.enabled_for(door, doc_type)
-            reason = off or (None if ready else print_door.PDF_NOT_SET_UP)  # same precedence as entry()
-            items.append({"op": "pdf", "kind": slug, "enabled": reason is None, "reasonCode": reason})
+            items.append({"op": "pdf", "kind": slug, "enabled": ready,
+                          "reasonCode": None if ready else print_door.PDF_NOT_SET_UP})
         return items
 
     def run_primitive(
