@@ -110,9 +110,8 @@ and `actionId` null and `document` = AutoCount's fields as read (`DocKey`, `DocN
 is used. The bytes come from the print door set on the company's AutoCount connection (door contract:
 `57-autocount-print-door-contract.md`) and must start with `%PDF-`, be at most 10 MB and arrive within 60
 seconds. Errors are the flat `{code, message}` body: `503 PDF_NOT_SET_UP` (no door address or no default
-layout for the kind), `404 DOC_NOT_FOUND`, `502 UNREACHABLE`, `504 RENDER_TIMEOUT`, `502 NOT_A_PDF`, plus
-1a's `403 WRITE_DISABLED` / `WRITE_NOT_ALLOWED`, `409 WRITE_COMPANY_NOT_TEST`, `404 UNKNOWN_KIND` and `422
-INVALID_REQUEST`.
+layout for the kind), `404 DOC_NOT_FOUND`, `422 INVALID_REQUEST` (the door has no such `reportName`), `502 UNREACHABLE`, `504 RENDER_TIMEOUT`, `502 NOT_A_PDF`, plus
+1a's `403 WRITE_DISABLED` / `WRITE_NOT_ALLOWED`, `409 WRITE_COMPANY_NOT_TEST`, `404 UNKNOWN_KIND`.
 
 ## 2. Idempotency
 

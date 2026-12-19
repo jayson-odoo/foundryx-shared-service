@@ -3,14 +3,13 @@ vendor path and our own helper share, served behind an ``httpx.MockTransport``.
 
 ``GET /DocumentPDFbydockey?DocType=&DocKey=[&ReportName=]`` answers the seeded PDF with
 ``Content-Disposition: attachment; filename="<DocNo>.pdf"``, or 404 for a document it was not given;
-``GET /DocumentPDFLayouts?DocType=`` answers the layout names. Failure injection (``mode``) is
+a ``ReportName`` outside ``layouts`` (when any are seeded) answers 400. Failure injection (``mode``) is
 consumed by every call until reset: ``timeout`` (read timeout), ``connect`` (refused), ``html``
 (a login page instead of a PDF), ``huge`` (over the size cap), ``error`` (500).
 """
 
 from __future__ import annotations
 
-import json
 from typing import Dict, List, Optional, Tuple
 
 import httpx
@@ -21,7 +20,7 @@ PDF_BYTES = b"%PDF-1.4\n1 0 obj<<>>endobj\ntrailer<<>>\n%%EOF\n"
 class FakePrintDoor:
     def __init__(self) -> None:
         self.docs: Dict[Tuple[str, int], str] = {}  # (DocType, DocKey) -> DocNo
-        self.layouts: Dict[str, List[str]] = {}
+        self.layouts: Optional[List[str]] = None  # None = every layout name is accepted
         self.calls: List[httpx.Request] = []
         self.mode: Optional[str] = None
         self.transport = httpx.MockTransport(self._handle)
@@ -37,13 +36,12 @@ class FakePrintDoor:
             raise httpx.ConnectError("injected")
         leaf = request.url.path.rsplit("/", 1)[-1].lower()
         params = dict(request.url.params)
-        if leaf == "documentpdflayouts":
-            return httpx.Response(200, content=json.dumps(self.layouts.get(params.get("DocType", ""), [])),
-                                  headers={"content-type": "application/json"})
         if leaf != "documentpdfbydockey":
             return httpx.Response(404, text="no such door")
         if self.mode == "error":
             return httpx.Response(500, text="boom")
+        if self.layouts is not None and params.get("ReportName") not in self.layouts:
+            return httpx.Response(400, text="no such layout")
         doc_no = self.docs.get((params.get("DocType", ""), int(params.get("DocKey") or 0)))
         if doc_no is None:
             return httpx.Response(404, text="no such document")

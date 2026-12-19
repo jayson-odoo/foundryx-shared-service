@@ -191,5 +191,60 @@ def test_write_capabilities_list_pdf_on_only_where_the_door_is_set(client, gw, d
     assert all(not e["enabled"] and e["reasonCode"] == "PDF_NOT_SET_UP" for e in pdf_entries().values())
 
 
-def test_pdf_route_exists_in_the_api():
-    assert "get" in app.openapi()["paths"][f"{PREFIX}/documents/{{kind}}/{{docKey}}/pdf"]
+def test_an_unknown_layout_is_422_and_not_a_failed_request(client, gw, door):
+    door.layouts = ["IV Standard"]
+    r = _pdf(client, gw, query="companyCode=SRT&reportName=Typo")
+    assert r.status_code == 422 and r.json()["code"] == "INVALID_REQUEST"
+    assert _pdf(client, gw, query="companyCode=SRT&reportName=IV%20Standard").status_code == 200
+
+
+@pytest.fixture
+def fake_gate(monkeypatch):
+    import fakeredis
+
+    from modules.autocount.http_source import server_gate
+
+    server_gate.set_client(fakeredis.FakeStrictRedis(decode_responses=True))
+    monkeypatch.setattr(server_gate, "POLL_SECONDS_USER", 0.001)
+    yield server_gate
+    server_gate.set_client(False)
+
+
+def test_a_pdf_call_takes_the_servers_turn_as_a_person(client, gw, door, fake_gate, monkeypatch):
+    seen = []
+    real = fake_gate.turn
+
+    def spy(base_url, **kw):
+        seen.append((base_url, kw["priority"], kw["tenant_id"]))
+        return real(base_url, **kw)
+
+    monkeypatch.setattr(fake_gate, "turn", spy)
+    assert _pdf(client, gw).status_code == 200
+    assert seen == [(DOOR_URL, fake_gate.PRIORITY_USER, DEFAULT_TENANT_ID)]
+
+
+def test_three_failed_door_calls_in_a_row_switch_the_safety_stop_on(client, gw, door, fake_gate):
+    door.mode = "error"
+    assert fake_gate.stopped_until(DOOR_URL, tenant_id=DEFAULT_TENANT_ID) is None
+    for _ in range(3):
+        assert _pdf(client, gw).status_code == 502
+    assert fake_gate.stopped_until(DOOR_URL, tenant_id=DEFAULT_TENANT_ID) is not None
+    door.mode = None
+    assert _pdf(client, gw).status_code == 200  # the stop never refuses a person's call
+
+
+def test_waiting_for_the_turn_does_not_eat_the_render_time(client, gw, door, monkeypatch):
+    import contextlib
+    import time
+
+    from modules.autocount.http_source import server_gate
+    from modules.autocount.write_back import print_door
+
+    @contextlib.contextmanager
+    def slow_turn(*_a, **_k):
+        time.sleep(0.15)  # longer than the whole render budget below
+        yield 0.15
+
+    monkeypatch.setattr(server_gate, "turn", slow_turn)
+    monkeypatch.setattr(print_door, "RENDER_SECONDS", 0.05)
+    assert _pdf(client, gw).status_code == 200

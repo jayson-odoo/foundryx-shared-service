@@ -17,6 +17,8 @@ absent).
   `Content-Disposition: attachment; filename="<DocNo>.pdf"` (the document number; the shared service uses it
   as the download name). At most 10 MB, answered within 60 seconds.
 - `404` when no such document (or no such `DocType`) exists in the book.
+- `400` when `ReportName` names a layout the door does not have. Never a 5xx for a caller's typo: the shared
+  service counts every 5xx toward the safety stop of the company's scheduled sync.
 - Any other status is read as the door being unavailable.
 
 The door only reads and prints; it never changes a document.

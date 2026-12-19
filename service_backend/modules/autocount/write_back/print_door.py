@@ -21,6 +21,8 @@ from urllib.parse import urlsplit
 
 import httpx
 
+from app.services.url_guard import UrlGuardError
+
 from modules.autocount.http_client import shared_autocount_client
 from modules.autocount.http_source import server_gate
 from modules.autocount.write_back import call_log as cl
@@ -35,14 +37,17 @@ DOC_NOT_FOUND = "DOC_NOT_FOUND"
 UNREACHABLE = "UNREACHABLE"
 RENDER_TIMEOUT = "RENDER_TIMEOUT"
 NOT_A_PDF = "NOT_A_PDF"
+INVALID_REQUEST = "INVALID_REQUEST"  # the door does not have the asked layout
 
-_STATUS = {PDF_NOT_SET_UP: 503, DOC_NOT_FOUND: 404, UNREACHABLE: 502, RENDER_TIMEOUT: 504, NOT_A_PDF: 502}
+_STATUS = {PDF_NOT_SET_UP: 503, DOC_NOT_FOUND: 404, UNREACHABLE: 502, RENDER_TIMEOUT: 504, NOT_A_PDF: 502,
+           INVALID_REQUEST: 422}
 _MESSAGES = {
     PDF_NOT_SET_UP: "The AutoCount PDF is not set up for this company and document kind.",
     DOC_NOT_FOUND: "AutoCount has no such document.",
     UNREACHABLE: "The AutoCount print door could not be reached.",
     RENDER_TIMEOUT: "AutoCount did not draw the PDF in time.",
     NOT_A_PDF: "AutoCount did not answer a PDF.",
+    INVALID_REQUEST: "reportName is not a layout of the AutoCount print door.",
 }
 _FILENAME = re.compile(r'filename\*?=(?:UTF-8\'\')?"?([^";]+)"?', re.IGNORECASE)
 _SAFE_NAME = re.compile(r"[^A-Za-z0-9._-]+")
@@ -134,12 +139,12 @@ def fetch_pdf(
         # counted toward the safety stop like every person-waited call: a refused or unreachable door is a failure
         server_gate.record_result(settings.url, ok=bool(status and status < 500), tenant_id=tenant_id)
 
-    deadline = time.monotonic() + RENDER_SECONDS
     timeout = httpx.Timeout(RENDER_SECONDS, connect=CONNECT_SECONDS)
     client = httpx.Client(transport=transport, timeout=timeout, follow_redirects=False) if transport else None
     try:
         with server_gate.turn(settings.url, priority=server_gate.PRIORITY_USER, hold_seconds=RENDER_SECONDS,
                               tenant_id=tenant_id):
+            deadline = time.monotonic() + RENDER_SECONDS  # the render's clock starts when the turn is ours
             http = client or shared_autocount_client()
             request = http.build_request("GET", settings.url + path, params=params, headers=dict(headers or {}), timeout=timeout)
             response = http.send(request, stream=True)
@@ -147,6 +152,9 @@ def fetch_pdf(
                 if response.status_code == 404:
                     done(404, None, cl.HTTP_ERROR, DOC_NOT_FOUND)
                     raise PrintDoorError(DOC_NOT_FOUND)
+                if response.status_code == 400:
+                    done(400, None, cl.HTTP_ERROR, INVALID_REQUEST)
+                    raise PrintDoorError(INVALID_REQUEST)
                 if not response.is_success:
                     done(response.status_code, None, cl.HTTP_ERROR, UNREACHABLE)
                     raise PrintDoorError(UNREACHABLE)
@@ -175,7 +183,7 @@ def fetch_pdf(
     except httpx.TimeoutException:
         done(None, None, cl.TIMEOUT, RENDER_TIMEOUT)
         raise PrintDoorError(RENDER_TIMEOUT) from None
-    except Exception:  # noqa: BLE001 - connect errors, a refused address (guard), a broken stream: all unreachable
+    except (httpx.HTTPError, httpx.InvalidURL, httpx.StreamError, UrlGuardError):  # refused, guard, broken stream
         done(None, None, cl.CONNECT_ERROR, UNREACHABLE)
         raise PrintDoorError(UNREACHABLE) from None
     finally:

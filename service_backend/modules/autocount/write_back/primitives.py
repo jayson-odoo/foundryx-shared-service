@@ -592,9 +592,10 @@ class PrimitiveService(WriteFrame):
             guard.assert_test_company(self.db, company.tenant_id, company.id, book=guard.book_of(base_url))
         except guard.WriteConnectionError as exc:
             raise print_door.PrintRefused(exc.code) from None
-        layout = report_name or settings.layout_for(doc_type)
-        if not layout or settings.layout_for(doc_type) is None:
+        default_layout = settings.layout_for(doc_type)
+        if default_layout is None:
             raise print_door.PrintDoorError(print_door.PDF_NOT_SET_UP)
+        layout = report_name or default_layout
         log = self.new_call_log(company, kind=doc_type, doc_key=doc_key)
         self.db.commit()  # no transaction open during the print
         headers = self._write_headers if print_door.same_host(settings.url, base_url) else {}
