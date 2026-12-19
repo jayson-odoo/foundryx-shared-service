@@ -118,19 +118,23 @@ function EditorBody({ workflowId, onSaved, onBack }: Omit<WorkflowEditorProps, '
   const publish = () =>
     run(async () => {
       let current = workflow;
-      if (dirty || !current) {
-        const draftDefinition = stamped(doc);
-        current = current
-          ? await adapter.workflows.update(current.id, { name, draftDefinition, expectedUpdatedAt: current.updatedAt })
-          : await adapter.workflows.create({ name: name.trim() || 'Untitled workflow', draftDefinition });
-        // Kept before publishing, so a refused publish retries on this
-        // workflow instead of creating a second one.
-        adopt(current);
+      const isNew = !workflow;
+      try {
+        if (dirty || !current) {
+          const draftDefinition = stamped(doc);
+          current = current
+            ? await adapter.workflows.update(current.id, { name, draftDefinition, expectedUpdatedAt: current.updatedAt })
+            : await adapter.workflows.create({ name: name.trim() || 'Untitled workflow', draftDefinition });
+          // Kept before publishing, so a refused publish retries on this
+          // workflow instead of creating a second one.
+          adopt(current);
+        }
+        adopt(await adapter.workflows.publish(current.id));
+      } finally {
+        // The host learns of a new workflow whatever the publish outcome,
+        // after it settles so the editor shows a refusal before any follow.
+        if (isNew && current) onSaved?.(current.id);
       }
-      // The host hears of a new workflow only once publishing has settled, so
-      // a refused publish is still shown here.
-      adopt(await adapter.workflows.publish(current.id));
-      if (!workflow) onSaved?.(current.id);
     });
 
   const unpublish = () =>
@@ -263,6 +267,7 @@ export function WorkflowEditor({ adapter, className, onSaved, ...rest }: Workflo
   if (rest.workflowId !== shown.current) {
     shown.current = rest.workflowId;
     if (rest.workflowId !== savedHere.current) setMount((n) => n + 1);
+    savedHere.current = null;
   }
   return (
     <BuilderRoot adapter={adapter} className={className}>

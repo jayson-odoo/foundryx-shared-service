@@ -1,6 +1,6 @@
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
-import { describe, expect, it } from 'vitest';
-import { WorkflowBuilder, createKeyAdapter } from '../dist/index.js';
+import { describe, expect, it, vi } from 'vitest';
+import { WorkflowBuilder, WorkflowEditor, createKeyAdapter } from '../dist/index.js';
 import type { ServerCatalog } from '../dist/index.js';
 import catalog from './fixtures/catalog.json';
 import { BASE, REJECTED_NAME, WORKFLOW, serviceFetch } from './helpers';
@@ -138,6 +138,17 @@ describe('built workflow builder against a captured catalog', () => {
     expect(await screen.findByText('The definition is not valid.')).toBeInTheDocument();
     expect(screen.getByLabelText('Workflow name')).toHaveValue(REJECTED_NAME);
     expect(screen.getByRole('button', { name: 'Runs' })).toBeInTheDocument();
+  });
+
+  it('tells the host about a new workflow even when its first publish is refused', async () => {
+    const { fetch } = serviceFetch();
+    const onSaved = vi.fn();
+    render(<WorkflowEditor adapter={createKeyAdapter({ basePath: BASE, fetch })} onSaved={onSaved} />);
+    await screen.findByTestId('node-palette');
+    fireEvent.change(screen.getByLabelText('Workflow name'), { target: { value: REJECTED_NAME } });
+    fireEvent.click(screen.getByRole('button', { name: 'Publish' }));
+    expect(await screen.findByText('The definition is not valid.')).toBeInTheDocument();
+    expect(onSaved).toHaveBeenCalledTimes(1);
   });
 
   it('opens a run into its replay with the nodes it ran', async () => {
