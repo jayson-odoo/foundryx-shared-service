@@ -435,6 +435,18 @@ def test_split_first_put_saved_after_a_timeout_is_judged_on_its_own(oh, world):
     assert tr.PARTLY_SAVED not in _op_checks(oh)
 
 
+def test_split_first_put_unsaved_is_resent_and_adds_exactly_one_linked_row(oh, world):
+    """The Link PO case: PUT 1 adds a DtlKey 0 row, times out before AutoCount saved it, and is resent."""
+    oh.vendor.timeout_next("PUT", EDIT_PO)  # PUT 1 never applies
+    res = _split(oh, world)
+    assert res.outcome == "done", (res.outcome, res.error_code)
+    assert len(_puts(oh)) == 3  # PUT 1 twice, then the restore PUT
+    linked = [r for r in oh.vendor.rows("PO", 7001)
+              if r["FromSODtlKey"] == world.so_a and r["DtlKey"] != world.p_linked]
+    assert len(linked) == 1
+    assert _op_checks(oh) == [tr.RETRY_AFTER_TIMEOUT]
+
+
 def test_delete_line_unsaved_is_retried_once_then_done(h):
     keys = _po(h)
     h.flag("PO", "delete_line", True)
