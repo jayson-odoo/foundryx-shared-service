@@ -27,9 +27,9 @@ export interface BuilderAdapter {
   /** Whether a module is installed and active for the host's organisation;
    * node types owned by an inactive module stay out of the palette. */
   isModuleActive(moduleKey: string): boolean;
-  /** Address of a template's full editor, when the host has one; the preview
-   * offers no edit link without it. */
-  templateEditHref?(templateId: string): string;
+  /** Tells the person editing why an action was refused (a loop, a second
+   * trigger); the dashboard shows a toast, the package its own alert. */
+  notifyError(message: string): void;
   /** Formats a backend timestamp in the viewer's time zone. */
   formatDateTime(iso: string | null | undefined): string;
 }

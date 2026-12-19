@@ -76,31 +76,25 @@ function formatter(timeZone?: string) {
  */
 export function createKeyAdapter(options: KeyAdapterOptions): WorkflowBuilderAdapter {
   const transport = createTransport(options);
-  // Run pages come by cursor; a page index is reached by walking the cursors
-  // once and remembering where each page starts.
-  const runCursors = new Map<string, Array<string | undefined>>();
+  // Run pages come by cursor, so a page is reachable only from the one before
+  // it: remember the cursor the newest page answered with, per workflow.
+  const nextRunCursor = new Map<string, string | null>();
 
   async function listRuns(workflowId: string, query: ListQuery) {
     const size = Math.min(query.pageSize, RUN_PAGE_LIMIT);
-    const starts = runCursors.get(workflowId) ?? [undefined];
-    runCursors.set(workflowId, starts);
-    if (query.page === 0) starts.length = 1;
-    let nextCursor: string | null = null;
+    const cursor = query.page === 0 ? undefined : nextRunCursor.get(workflowId);
     let data: PublicRun[] = [];
-    for (let page = Math.max(0, starts.length - 1); page <= query.page; page++) {
-      const cursor = starts[page];
+    let nextCursor: string | null = null;
+    if (query.page === 0 || cursor) {
       const res: { data: PublicRun[]; nextCursor: string | null } = await transport.request(
         'GET',
         `/workflows/${encodeURIComponent(workflowId)}/runs` as never,
-        { query: { limit: size, cursor } },
+        { query: { limit: size, cursor: cursor ?? undefined } },
       );
       data = res.data;
       nextCursor = res.nextCursor;
-      if (page === query.page) break;
-      if (!nextCursor) break;
-      starts[page + 1] = nextCursor;
+      nextRunCursor.set(workflowId, nextCursor);
     }
-    if (nextCursor) starts[query.page + 1] = nextCursor;
     const segment = query.segment && query.segment !== 'all' ? query.segment : null;
     const rows = data.filter((r) => !segment || r.status === segment).map(mapRun);
     return {

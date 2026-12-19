@@ -62,7 +62,7 @@ describe('built stylesheet', () => {
 
   it('puts every rule below the builder root so the host page is neither reset nor restyled', () => {
     const outside = selectors.filter(
-      (s) => !(s.startsWith('.fx-wfb') || s.startsWith(':where(.fx-wfb)') || s.startsWith('.dark .fx-wfb')),
+      (s) => !(s.startsWith('.fx-wfb') || s.startsWith(':where(.fx-wfb') || s.startsWith(':where(.dark .fx-wfb')),
     );
     expect(outside).toEqual([]);
   });
@@ -83,5 +83,20 @@ describe('built stylesheet', () => {
       });
     });
     expect(decls).toEqual(expect.arrayContaining(['--primary', '--background', '--foreground', '--border']));
+  });
+
+  it('declares the dark colour variables at zero specificity too, so a host override wins in dark mode', () => {
+    const dark = selectors.filter((s) => s.startsWith(':where(.dark .fx-wfb)') || s.startsWith(':where(.fx-wfb.dark)'));
+    expect(dark).toEqual(expect.arrayContaining([':where(.dark .fx-wfb)', ':where(.fx-wfb.dark)']));
+    expect(selectors.filter((s) => /^\.fx-wfb\.dark$|^\.dark \.fx-wfb$/.test(s))).toEqual([]);
+  });
+
+  it('keeps the dashboard base rules for reduced motion and focus rings', () => {
+    let reducedMotion = 0;
+    root.walkAtRules('media', (m) => {
+      if (m.params.includes('prefers-reduced-motion')) reducedMotion++;
+    });
+    expect(reducedMotion).toBeGreaterThan(0);
+    expect(selectors).toContain('.fx-wfb *:focus-visible');
   });
 });

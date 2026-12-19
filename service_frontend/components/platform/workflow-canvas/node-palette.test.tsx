@@ -2,7 +2,7 @@
  * NodePalette module-tagged filtering (plan sprint-4/17 AC-OA-20) - a
  * `module`-tagged catalog entry (the 3 omnichannel nodes) is hidden unless
  * that module is ACTIVE for the tenant; `ai_agent.run` (no module tag) is
- * always visible. Mocks `useInstalledModules` the way the palette consumes it.
+ * always visible. Supplies `isModuleActive` through the builder adapter, the way the palette consumes it.
  */
 import { DndContext } from '@dnd-kit/core';
 import { fireEvent, screen } from '@testing-library/react';

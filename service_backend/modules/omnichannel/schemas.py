@@ -2706,6 +2706,7 @@ class PublicValidateResponse(ApiModel):
 
 
 class PublicCatalogResponse(ApiModel):
+    workspaceId: str
     nodes: List[Dict[str, Any]]
     options: Dict[str, List[Dict[str, Any]]]
 

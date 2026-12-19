@@ -12,7 +12,7 @@ export type CatalogState =
 /** Loads `GET /workflows/catalog` once and makes it the catalog every builder
  * component reads. Components render only after it is in place. */
 export function useServerCatalog(): CatalogState {
-  const adapter = useBuilderAdapter() as WorkflowBuilderAdapter;
+  const adapter = useBuilderAdapter() as unknown as WorkflowBuilderAdapter;
   const [state, setState] = useState<CatalogState>({ status: 'loading' });
   useEffect(() => {
     let cancelled = false;

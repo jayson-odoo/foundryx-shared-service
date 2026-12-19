@@ -12,6 +12,7 @@ export function testAdapter(overrides: Partial<BuilderAdapter> = {}): BuilderAda
       preview: async () => ({ subject: '', html: '', text: '' }),
     },
     isModuleActive: () => true,
+    notifyError: () => {},
     formatDateTime: (iso) => iso ?? '',
     ...overrides,
   };

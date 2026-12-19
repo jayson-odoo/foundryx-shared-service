@@ -1657,25 +1657,25 @@
   "options": {
     "channels": [
       {
-        "id": "ee591e31-ae9d-48c9-bb3b-7bcb84cde3d9",
+        "id": "9b0b8971-e21f-4ce7-81bb-16d6d96821d2",
         "name": "Test WA"
       }
     ],
     "closeReasons": [
       {
-        "id": "6499dc02-17a3-455d-89e5-06287fba11ca",
+        "id": "c04fb76f-ff36-4663-9c9e-6e09a7771d8b",
         "name": "General Inquiry"
       },
       {
-        "id": "cab8f9b2-8dda-4f08-a3c4-ac30b1d7be17",
+        "id": "488b48b2-3e07-459b-a6de-d891e3556082",
         "name": "Others"
       },
       {
-        "id": "92dd11f7-d707-4878-892c-59ef01149635",
+        "id": "65351b67-dffd-4a8f-8b3e-443e858536a8",
         "name": "Payment Issue"
       },
       {
-        "id": "206df7eb-a3dc-47ee-a7a3-544fcb43bc94",
+        "id": "5de917c2-29a7-4a55-a7df-ef2be7a24b40",
         "name": "Sales Inquiry"
       }
     ],
@@ -1683,26 +1683,27 @@
     "contactTags": [],
     "lifecycleStages": [
       {
-        "id": "64b9adf5-3ee8-4f2a-92d0-67088dbc9bbe",
+        "id": "f744f4f4-4e5a-47f7-a231-a9520431ce70",
         "name": "\ud83c\udd95 New Lead"
       },
       {
-        "id": "d97bc756-4044-4667-9cf0-7bf1027bb3ff",
+        "id": "9e06d36b-7842-4478-be97-0471c08413b8",
         "name": "\ud83d\udd25 Hot Lead"
       },
       {
-        "id": "2fe5c795-a910-4751-8a4c-ad6fa1aa3a23",
+        "id": "5bb9b572-ca71-468f-b3f8-1fd592478812",
         "name": "\ud83d\udcb5 Payment"
       },
       {
-        "id": "b965a530-faf3-41f1-90d1-488d2bbcca1a",
+        "id": "bc2c7e73-058b-4466-a8b7-8bfde65d9ae4",
         "name": "\ud83e\udd29 Customer"
       },
       {
-        "id": "9dc5e340-8371-47af-98d0-ddcf6b80f157",
+        "id": "d1e91fe0-74e7-42a3-b333-f2b53ef68984",
         "name": "\ud83e\uddca Cold Lead"
       }
     ],
     "templates": []
-  }
+  },
+  "workspaceId": "4543a48f-780b-4063-a471-e343d9e6c676"
 }

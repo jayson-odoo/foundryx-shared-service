@@ -715,10 +715,11 @@ A workflow is a graph of trigger, action and `if` nodes that runs inside your wo
 
 ### Node catalog - `GET /api/v1/omnichannel/workflows/catalog`
 
-Lists the node types a key may use, with the pickers for your workspace only.
+Lists the node types a key may use, with the pickers for your workspace only. `workspaceId` is your key's workspace: put it in the `workspaceId` field of each action that has one (triggers get it stamped on save).
 
 ```json
 {
+  "workspaceId": "<your workspace id>",
   "nodes": [
     {
       "type": "omnichannel.message_received",

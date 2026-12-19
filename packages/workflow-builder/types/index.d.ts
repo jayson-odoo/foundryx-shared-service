@@ -15,11 +15,25 @@ export interface PackageWorkflow {
   updatedAt: string;
 }
 
+export interface WorkflowNode {
+  id: string;
+  kind: 'trigger' | 'action' | 'if';
+  type: string;
+  config: Record<string, unknown>;
+  position: { x: number; y: number };
+}
+
+export interface WorkflowEdge {
+  id: string;
+  source: string;
+  target: string;
+  sourcePort?: string;
+}
+
 export interface WorkflowDefinition {
   schemaVersion: number;
-  nodes: Array<Record<string, unknown>>;
-  edges: Array<Record<string, unknown>>;
-  [key: string]: unknown;
+  nodes: WorkflowNode[];
+  edges: WorkflowEdge[];
 }
 
 export interface WorkflowPage {
@@ -43,6 +57,8 @@ export interface DefinitionIssue {
 
 /** The server's `GET /workflows/catalog` answer, as sent. */
 export interface ServerCatalog {
+  /** The key's own workspace; every node that has a workspace names it. */
+  workspaceId: string;
   nodes: Array<Record<string, unknown>>;
   options: Record<string, Array<Record<string, unknown>>>;
 }
@@ -69,7 +85,6 @@ export interface WorkflowBuilderAdapter {
     preview(doc: unknown, contextKey: string, subject: string): Promise<{ subject: string; html: string; text: string }>;
   };
   isModuleActive(moduleKey: string): boolean;
-  templateEditHref?(templateId: string): string;
   formatDateTime(iso: string | null | undefined): string;
   catalog(): Promise<ServerCatalog>;
 }

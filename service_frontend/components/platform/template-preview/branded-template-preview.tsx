@@ -10,7 +10,7 @@ import { useEffect, useState } from 'react';
 import { ExternalLink, LoaderCircleIcon } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 
-import { useBuilderAdapter } from '@/components/platform/workflow-canvas/builder-adapter';
+import { templateEngineService } from '@/services/template-service';
 import { isCanvasDoc } from '@/types/templates';
 
 export interface BrandedTemplatePreviewProps {
@@ -20,12 +20,16 @@ export interface BrandedTemplatePreviewProps {
   className?: string;
 }
 
+/** Full block editor for a template (brand header/footer/buttons are editable). */
+function templateEditHref(id: string): string {
+  return `/settings/templates/${id}?edit=1`;
+}
+
 export function BrandedTemplatePreview({
   templateId,
   subjectOverride,
   className,
 }: BrandedTemplatePreviewProps) {
-  const { templates: templateEngineService, templateEditHref } = useBuilderAdapter();
   const [html, setHtml] = useState<string | null>(null);
   const [subject, setSubject] = useState('');
   const [status, setStatus] = useState<'idle' | 'loading' | 'error'>('idle');
@@ -55,7 +59,7 @@ export function BrandedTemplatePreview({
     return () => {
       cancelled = true;
     };
-  }, [templateId, subjectOverride, templateEngineService]);
+  }, [templateId, subjectOverride]);
 
   if (!templateId) {
     return (
@@ -84,13 +88,11 @@ export function BrandedTemplatePreview({
         <div className="min-w-0 flex-1 rounded-md border border-dashed border-input bg-muted/40 px-3 py-1.5 text-sm font-medium text-foreground">
           {subject || <span className="font-normal text-muted-foreground">(no subject)</span>}
         </div>
-        {templateEditHref && (
-          <Button variant="outline" size="sm" className="shrink-0" asChild>
-            <a href={templateEditHref(templateId)} target="_blank" rel="noopener noreferrer">
-              <ExternalLink className="size-3.5" /> Edit template
-            </a>
-          </Button>
-        )}
+        <Button variant="outline" size="sm" className="shrink-0" asChild>
+          <a href={templateEditHref(templateId)} target="_blank" rel="noopener noreferrer">
+            <ExternalLink className="size-3.5" /> Edit template
+          </a>
+        </Button>
       </div>
       <iframe
         title="Email preview"

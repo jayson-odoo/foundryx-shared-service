@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { WorkflowCanvas } from '@/components/platform/workflow-canvas';
 import { useBuilderAdapter } from '@/components/platform/workflow-canvas/builder-adapter';
 import { WorkflowRuns } from '@/components/platform/workflow-runs';
@@ -9,7 +9,7 @@ import { Input } from '@/components/ui/input';
 import { Skeleton } from '@/components/ui/skeleton';
 import { SharedServiceError } from '@foundryx/shared-service-client';
 import type { WorkflowDefinition } from '@/types/workflows';
-import { withKeyWorkspace, withoutKeyWorkspace } from './catalog';
+import { withWorkspace } from './catalog';
 import { BuilderRoot } from './root';
 import type { DefinitionIssue, PackageWorkflow, WorkflowBuilderAdapter } from './types';
 import { useServerCatalog } from './use-catalog';
@@ -36,7 +36,7 @@ function errorText(e: unknown): string {
 }
 
 function EditorBody({ workflowId, onSaved, onBack }: Omit<WorkflowEditorProps, 'adapter' | 'className'>) {
-  const adapter = useBuilderAdapter() as WorkflowBuilderAdapter;
+  const adapter = useBuilderAdapter() as unknown as WorkflowBuilderAdapter;
   const catalog = useServerCatalog();
   const [workflow, setWorkflow] = useState<PackageWorkflow | null>(null);
   const [name, setName] = useState('');
@@ -51,7 +51,7 @@ function EditorBody({ workflowId, onSaved, onBack }: Omit<WorkflowEditorProps, '
   const adopt = useCallback((w: PackageWorkflow) => {
     setWorkflow(w);
     setName(w.name);
-    setDoc(withKeyWorkspace(w.draftDefinition));
+    setDoc(w.draftDefinition);
     setDirty(false);
   }, []);
 
@@ -85,10 +85,16 @@ function EditorBody({ workflowId, onSaved, onBack }: Omit<WorkflowEditorProps, '
     }
   }, []);
 
+  const mapped = catalog.status === 'ready' ? catalog.catalog : null;
+  const stamped = useCallback(
+    (d: WorkflowDefinition) => (mapped ? withWorkspace(d, mapped) : d),
+    [mapped],
+  );
+
   const save = useCallback(
     () =>
       run(async () => {
-        const draftDefinition = withoutKeyWorkspace(doc);
+        const draftDefinition = stamped(doc);
         const saved = workflow
           ? await adapter.workflows.update(workflow.id, {
               name,
@@ -99,12 +105,12 @@ function EditorBody({ workflowId, onSaved, onBack }: Omit<WorkflowEditorProps, '
         adopt(saved);
         if (!workflow) onSaved?.(saved.id);
       }),
-    [adapter, adopt, doc, name, onSaved, run, workflow],
+    [adapter, adopt, doc, name, onSaved, run, stamped, workflow],
   );
 
   const validate = () =>
     run(async () => {
-      const res = await adapter.workflows.validate(withoutKeyWorkspace(doc));
+      const res = await adapter.workflows.validate(stamped(doc));
       setIssues(res.issues);
       setMessage(res.valid ? 'The workflow is valid.' : null);
     });
@@ -113,13 +119,18 @@ function EditorBody({ workflowId, onSaved, onBack }: Omit<WorkflowEditorProps, '
     run(async () => {
       let current = workflow;
       if (dirty || !current) {
-        const draftDefinition = withoutKeyWorkspace(doc);
+        const draftDefinition = stamped(doc);
         current = current
           ? await adapter.workflows.update(current.id, { name, draftDefinition, expectedUpdatedAt: current.updatedAt })
           : await adapter.workflows.create({ name: name.trim() || 'Untitled workflow', draftDefinition });
-        if (!workflow) onSaved?.(current.id);
+        // Kept before publishing, so a refused publish retries on this
+        // workflow instead of creating a second one.
+        adopt(current);
       }
+      // The host hears of a new workflow only once publishing has settled, so
+      // a refused publish is still shown here.
       adopt(await adapter.workflows.publish(current.id));
+      if (!workflow) onSaved?.(current.id);
     });
 
   const unpublish = () =>
@@ -135,7 +146,6 @@ function EditorBody({ workflowId, onSaved, onBack }: Omit<WorkflowEditorProps, '
     });
 
   const ready = catalog.status === 'ready' && loaded;
-  const mapped = catalog.status === 'ready' ? catalog.catalog : null;
   const published = Boolean(workflow?.publishedVersionId);
   const titleBadge = useMemo(
     () => (published ? <Badge variant="success">Published</Badge> : <Badge variant="secondary">Draft</Badge>),
@@ -228,7 +238,7 @@ function EditorBody({ workflowId, onSaved, onBack }: Omit<WorkflowEditorProps, '
         <WorkflowCanvas
           doc={doc}
           onChange={(next) => {
-            setDoc(next);
+            setDoc(stamped(next));
             setDirty(true);
           }}
           editing
@@ -243,10 +253,27 @@ function EditorBody({ workflowId, onSaved, onBack }: Omit<WorkflowEditorProps, '
   );
 }
 
-export function WorkflowEditor({ adapter, className, ...rest }: WorkflowEditorProps) {
+export function WorkflowEditor({ adapter, className, onSaved, ...rest }: WorkflowEditorProps) {
+  // A new editor mounts when the host points it at another workflow, never
+  // when the host follows the editor's own first save: a remount there would
+  // refetch mid-action and drop a publish error.
+  const [mount, setMount] = useState(0);
+  const shown = useRef(rest.workflowId);
+  const savedHere = useRef<string | null>(null);
+  if (rest.workflowId !== shown.current) {
+    shown.current = rest.workflowId;
+    if (rest.workflowId !== savedHere.current) setMount((n) => n + 1);
+  }
   return (
     <BuilderRoot adapter={adapter} className={className}>
-      <EditorBody key={rest.workflowId ?? 'new'} {...rest} />
+      <EditorBody
+        key={mount}
+        {...rest}
+        onSaved={(id) => {
+          savedHere.current = id;
+          onSaved?.(id);
+        }}
+      />
     </BuilderRoot>
   );
 }

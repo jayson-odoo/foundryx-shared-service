@@ -48,7 +48,6 @@ import {
   Undo2,
   Wand2,
 } from 'lucide-react';
-import { toast } from '@/lib/toast';
 import type {
   WorkflowCatalogStatus,
   WorkflowDefinition,
@@ -91,6 +90,7 @@ import {
 } from '@/components/platform/flow-canvas';
 import { NodeConfigDrawer, type TemplateOption } from './node-config-drawer';
 import { NodePalette } from './node-palette';
+import { useBuilderAdapter } from './builder-adapter';
 import { WorkflowFlowNode, type WorkflowNodeData } from './workflow-node';
 
 const NODE_TYPES = { workflow: WorkflowFlowNode };
@@ -156,6 +156,7 @@ export function WorkflowCanvas({
   currentWorkflowId,
   catalogStatus = 'ready',
 }: WorkflowCanvasProps) {
+  const { notifyError } = useBuilderAdapter();
   const deniedPermissions = useMemo(
     () => deniedNodePermissions({ code: canCode, http: canHttp }),
     [canCode, canHttp],
@@ -332,7 +333,7 @@ export function WorkflowCanvas({
     (connection: Connection) => {
       if (!editing || !connection.source || !connection.target) return;
       if (wouldCreateCycle(doc, connection.source, connection.target)) {
-        toast.error('That connection would create a loop.');
+        notifyError('That connection would create a loop.');
         return;
       }
       emit(
@@ -343,7 +344,7 @@ export function WorkflowCanvas({
         }),
       );
     },
-    [doc, editing, emit],
+    [doc, editing, emit, notifyError],
   );
 
   const addNodeAt = useCallback(
@@ -355,7 +356,7 @@ export function WorkflowCanvas({
       // not add a node the backend can't publish/run either.
       if (!isNodeTypeRegistered(entry, metadata.registeredNodeTypes)) return;
       if (entry?.kind === 'trigger' && hasTrigger(doc)) {
-        toast.error('A workflow can have only one trigger.');
+        notifyError('A workflow can have only one trigger.');
         return;
       }
       const pos =
@@ -377,7 +378,7 @@ export function WorkflowCanvas({
       emit(addDocNode(doc, node));
       setSelectedNodeId(node.id);
     },
-    [deniedPermissions, doc, emit, metadata.registeredNodeTypes],
+    [deniedPermissions, doc, emit, metadata.registeredNodeTypes, notifyError],
   );
 
   const sensors = useSensors(

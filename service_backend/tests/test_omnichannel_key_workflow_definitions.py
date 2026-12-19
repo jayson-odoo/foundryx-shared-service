@@ -754,7 +754,8 @@ def test_ac_38_135_catalog_allowed_registered_workspace_options(client, session_
     r = client.get(f"{BASE}/workflows/catalog", headers=w["hdr1"])
     assert r.status_code == 200, r.text
     body = r.json()
-    assert set(body) == {"nodes", "options"}
+    assert set(body) == {"workspaceId", "nodes", "options"}
+    assert body["workspaceId"] == w["ws1"], "the key's own workspace, for the workspaceId fields a node needs"
 
     types = [n["type"] for n in body["nodes"]]
     assert len(types) == len(set(types))
@@ -800,6 +801,7 @@ def test_ac_38_135_catalog_allowed_registered_workspace_options(client, session_
     assert client.get(f"{BASE}/workflows/catalog", headers=hdr1b).json() == body
     other = client.get(f"{BASE}/workflows/catalog", headers=w["hdr2"]).json()
     assert {c["id"] for c in other["options"]["channels"]} == {w["ch2"]}
+    assert other["workspaceId"] == w["ws2"]
 
 
 # -- review round 1 guards ------------------------------------------------------

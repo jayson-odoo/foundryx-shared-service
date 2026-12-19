@@ -15,7 +15,7 @@ export interface WorkflowListProps {
 }
 
 function ListBody({ onOpen }: Pick<WorkflowListProps, 'onOpen'>) {
-  const adapter = useBuilderAdapter() as WorkflowBuilderAdapter;
+  const adapter = useBuilderAdapter() as unknown as WorkflowBuilderAdapter;
   const [rows, setRows] = useState<PackageWorkflow[]>([]);
   const [next, setNext] = useState<string | null>(null);
   const [state, setState] = useState<'loading' | 'ready' | 'error'>('loading');

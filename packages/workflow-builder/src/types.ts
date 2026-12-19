@@ -37,13 +37,15 @@ export interface DefinitionIssue {
 
 /** The server's `GET /workflows/catalog` answer, as sent. */
 export interface ServerCatalog {
+  /** The key's own workspace; every node that has a workspace names it. */
+  workspaceId: string;
   nodes: Array<Record<string, unknown>>;
   options: Record<string, Array<Record<string, unknown>>>;
 }
 
 /** What the builder needs from its host: the four component seams plus the
  * workflow calls the list and editor screens make. */
-export interface WorkflowBuilderAdapter extends BuilderAdapter {
+export interface WorkflowBuilderAdapter extends Omit<BuilderAdapter, 'notifyError' | 'workflows'> {
   workflows: BuilderAdapter['workflows'] & {
     list(cursor?: string | null): Promise<WorkflowPage>;
     get(id: string): Promise<PackageWorkflow>;
@@ -62,5 +64,8 @@ export interface WorkflowBuilderAdapter extends BuilderAdapter {
 export interface MappedCatalog {
   entries: NodeCatalogEntry[];
   metadata: WorkflowMetadata;
+  /** The key's workspace, and the node types whose config must name it. */
+  workspaceId: string;
+  workspaceNodeTypes: ReadonlySet<string>;
   templateOptions: { value: string; label: string }[];
 }

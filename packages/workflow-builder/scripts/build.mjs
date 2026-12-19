@@ -28,8 +28,20 @@ const result = await build({
   jsx: 'automatic',
   alias: { '@': frontend },
   // Every bare import (react, radix-ui, @xyflow/react ...) stays an import the
-  // host's bundler resolves from this package's declared dependencies.
+  // host's bundler resolves from this package's declared dependencies. The
+  // shared service client is the one exception: it ships only as a release
+  // file, so a host could not install it by name; it is bundled instead.
   packages: 'external',
+  plugins: [
+    {
+      name: 'bundle-shared-service-client',
+      setup(b) {
+        b.onResolve({ filter: /^@foundryx\/shared-service-client$/ }, () => ({
+          path: resolve(pkg, '../shared-service-client/dist/index.js'),
+        }));
+      },
+    },
+  ],
   define: { 'process.env.NODE_ENV': '"production"' },
   banner: { js: '"use client";' },
   metafile: true,
@@ -41,14 +53,16 @@ writeFileSync(join(dist, 'metafile.json'), JSON.stringify(result.metafile));
 const sources = Object.keys(result.metafile.inputs)
   .filter((f) => /\.(tsx?|ts)$/.test(f))
   .map((f) => resolve(pkg, f));
+// The dashboard's own base stylesheet gives the shared components their
+// reduced-motion, contrast and focus-ring rules. Its Metronic component and
+// demo imports style screens the builder does not have, so they stay out.
+const baseCss = readFileSync(join(frontend, 'css/styles.css'), 'utf8')
+  .split('\n')
+  .filter((line) => !/^@import '\.\/(components|demos)\//.test(line))
+  .join('\n');
 const entry = [
-  "@import 'tailwindcss';",
-  `@import '${frontend}/css/config.reui.css';`,
-  `@import '${frontend}/css/foundryx-tokens.css';`,
+  baseCss,
   "@import '@xyflow/react/dist/style.css';",
-  '@custom-variant dark (&:is(.dark *));',
-  '@custom-variant light (&:not(.dark *));',
-  '@layer base { * { @apply border-border; } }',
   ...sources.map((f) => `@source '${f}';`),
 ].join('\n');
 
@@ -57,7 +71,8 @@ const LAYER_ORDER = ['theme', 'base', 'components', 'utilities'];
 function scopeSelector(sel) {
   const s = sel.trim();
   if (/^(:root|:host|html|body|:root, :host)$/.test(s)) return [':where(.fx-wfb)'];
-  if (s === '.dark') return ['.fx-wfb.dark', '.dark .fx-wfb'];
+  // Zero specificity, like the light variables, so a host's `.dark .fx-wfb { --primary: ... }` wins.
+  if (s === '.dark') return [':where(.fx-wfb.dark)', ':where(.dark .fx-wfb)'];
   if (s.startsWith('.dark ')) {
     const rest = s.slice(6);
     return [`.dark .fx-wfb ${rest}`, `.fx-wfb.dark ${rest}`];

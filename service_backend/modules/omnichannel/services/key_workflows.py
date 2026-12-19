@@ -804,7 +804,7 @@ class KeyWorkflowService:
             "closeReasons": entry.get("closeReasons", []),
             "templates": entry.get("templates", []),
         }
-        return PublicCatalogResponse(nodes=nodes, options=options)
+        return PublicCatalogResponse(workspaceId=workspace_id, nodes=nodes, options=options)
 
     # ── lifecycle toggles, versions, runs ────────────────────────────────────
     def unpublish(self, tenant_id: str, workspace_id: str, workflow_id: str) -> PublicWorkflowItem:

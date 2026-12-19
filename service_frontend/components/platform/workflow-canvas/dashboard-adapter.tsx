@@ -1,6 +1,7 @@
 'use client';
 
 import { useMemo, type ReactNode } from 'react';
+import { toast } from '@/lib/toast';
 import { useDatetime } from '@/hooks/use-datetime';
 import { useInstalledModules } from '@/hooks/use-app-store';
 import { templateEngineService } from '@/services/template-service';
@@ -17,7 +18,9 @@ export function DashboardBuilderAdapter({ children }: { children: ReactNode }) {
       workflows: workflowService,
       templates: templateEngineService,
       isModuleActive: isActive,
-      templateEditHref: (id) => `/settings/templates/${id}?edit=1`,
+      notifyError: (message) => {
+        toast.error(message);
+      },
       formatDateTime,
     }),
     [isActive, formatDateTime],

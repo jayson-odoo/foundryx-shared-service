@@ -5,14 +5,12 @@ import type {
   NodeFieldDef,
   WorkflowDefinition,
   WorkflowMetadata,
+  WorkflowTriggerableEntity,
 } from '@/types/workflows';
 import type { MappedCatalog, ServerCatalog } from './types';
 
-/** The one workspace a key reaches. The editor's workspace-scoped pickers read
- * the workspace a node names; a key has exactly one, so every node names this
- * stand-in while it is edited and the stand-in is dropped before a save. */
-export const KEY_WORKSPACE_ID = 'key-workspace';
-
+/** A key reaches one workspace, so the builder never offers a workspace picker:
+ * it names that workspace on the nodes that need one (see `withWorkspace`). */
 const KEY_ONLY_FIELDS = new Set(['workspaceId']);
 
 function categoryOf(type: string, kind: string): string {
@@ -53,12 +51,30 @@ function mapField(raw: Record<string, unknown>): NodeFieldDef {
  */
 export function mapCatalog(server: ServerCatalog): MappedCatalog {
   const entries: NodeCatalogEntry[] = [];
+  const workspaceNodeTypes = new Set<string>();
+  const entities = new Map<string, WorkflowTriggerableEntity>();
   for (const raw of server.nodes) {
     const type = str(raw.type);
     const kind = str(raw.kind);
     if (!type || (kind !== 'trigger' && kind !== 'action' && kind !== 'if')) continue;
     const known = catalogEntry(type);
-    const fields = (Array.isArray(raw.fields) ? (raw.fields as Record<string, unknown>[]) : [])
+    const rawFields = Array.isArray(raw.fields) ? (raw.fields as Record<string, unknown>[]) : [];
+    if (rawFields.some((f) => KEY_ONLY_FIELDS.has(str(f.key)))) workspaceNodeTypes.add(type);
+    for (const f of rawFields) {
+      if (f.type !== 'entity' || !Array.isArray(f.options)) continue;
+      for (const o of f.options as { value: string; label: string }[]) {
+        entities.set(o.value, {
+          type: o.value,
+          label: o.label,
+          fields: [],
+          writableFields: [],
+          hasStatus: false,
+          statuses: [],
+          supportsShortcut: true,
+        });
+      }
+    }
+    const fields = rawFields
       .filter((f) => !KEY_ONLY_FIELDS.has(str(f.key)))
       .map(mapField);
     const outputs = (Array.isArray(raw.outputs) ? (raw.outputs as { key: string; label: string }[]) : []).map(
@@ -96,11 +112,11 @@ export function mapCatalog(server: ServerCatalog): MappedCatalog {
     }
   }
   const metadata: WorkflowMetadata = {
-    entities: [],
+    entities: Array.from(entities.values()),
     omnichannelChannels: opt('channels') as { id: string; name: string }[],
     omnichannelWorkspaces: [
       {
-        id: KEY_WORKSPACE_ID,
+        id: server.workspaceId,
         name: 'This workspace',
         contactTags: opt('contactTags') as { id: string; name: string }[],
         contactFields: opt('contactFields') as { key: string; label: string; type: never }[],
@@ -113,28 +129,19 @@ export function mapCatalog(server: ServerCatalog): MappedCatalog {
     registeredNodeTypes: entries.map((e) => e.type),
     codeRunnerAvailable: false,
   };
-  return { entries, metadata, templateOptions: [] };
+  return { entries, metadata, workspaceId: server.workspaceId, workspaceNodeTypes, templateOptions: [] };
 }
 
-/** Names the key's one workspace on every node that has none, so the node
- * drawer's workspace-scoped pickers open on it. */
-export function withKeyWorkspace(doc: WorkflowDefinition): WorkflowDefinition {
-  return {
-    ...doc,
-    nodes: doc.nodes.map((n) =>
-      n.kind === 'if' || n.config.workspaceId ? n : { ...n, config: { ...n.config, workspaceId: KEY_WORKSPACE_ID } },
-    ),
-  };
-}
-
-/** Drops the stand-in workspace; the server owns the workspace of every node. */
-export function withoutKeyWorkspace(doc: WorkflowDefinition): WorkflowDefinition {
-  return {
-    ...doc,
-    nodes: doc.nodes.map((n) => {
-      if (n.config.workspaceId !== KEY_WORKSPACE_ID) return n;
-      const { workspaceId: _drop, ...config } = n.config;
-      return { ...n, config };
-    }),
-  };
+/** Names the key's workspace on every node whose type has a workspace field
+ * and does not name one yet. The field is hidden, so a node added from the
+ * palette would otherwise fail validation on a value its user cannot enter;
+ * the server stamps only triggers on save, never actions. */
+export function withWorkspace(doc: WorkflowDefinition, catalog: MappedCatalog): WorkflowDefinition {
+  let changed = false;
+  const nodes = doc.nodes.map((n) => {
+    if (!catalog.workspaceNodeTypes.has(n.type) || n.config.workspaceId) return n;
+    changed = true;
+    return { ...n, config: { ...n.config, workspaceId: catalog.workspaceId } };
+  });
+  return changed ? { ...doc, nodes } : doc;
 }
