@@ -43,12 +43,12 @@ import type {
 import { CHANNEL_TYPES, channelCapabilities } from '@/lib/channel-capabilities';
 import { cn } from '@/lib/utils';
 import {
-  ACTION_CATALOG,
+  actionCatalog,
   catalogEntry,
   deniedNodePermissions,
   isNodeTypeRegistered,
   isPermissionDenied,
-  TRIGGER_CATALOG,
+  triggerCatalog,
 } from '@/lib/workflow-catalog';
 import {
   AI_OUTPUT_PARAM_KEY_RE,
@@ -56,7 +56,7 @@ import {
   nodeDisplayName,
   validAiOutputParams,
 } from '@/lib/workflow-doc';
-import { templateEngineService } from '@/services/template-service';
+import { useBuilderAdapter } from './builder-adapter';
 import { Button } from '@/components/ui/button';
 import {
   Dialog,
@@ -1117,6 +1117,7 @@ export function NodeConfigDrawer({
   canHttp = true,
   currentWorkflowId,
 }: NodeConfigDrawerProps) {
+  const { templates: templateEngineService } = useBuilderAdapter();
   const [emailDialogOpen, setEmailDialogOpen] = useState(false);
   const [templatePreviewOpen, setTemplatePreviewOpen] = useState(false);
   if (!node) {
@@ -1150,7 +1151,7 @@ export function NodeConfigDrawer({
     );
   // Quick-replace within the same kind (ports stay compatible).
   const replaceOptions = (
-    node.kind === 'trigger' ? TRIGGER_CATALOG : ACTION_CATALOG
+    node.kind === 'trigger' ? triggerCatalog() : actionCatalog()
   )
     .filter(
       (e) =>

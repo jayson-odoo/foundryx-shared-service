@@ -2,18 +2,18 @@
  * NodePalette module-tagged filtering (plan sprint-4/17 AC-OA-20) - a
  * `module`-tagged catalog entry (the 3 omnichannel nodes) is hidden unless
  * that module is ACTIVE for the tenant; `ai_agent.run` (no module tag) is
- * always visible. Mocks `useInstalledModules` the way the palette consumes it.
+ * always visible. Supplies `isModuleActive` through the builder adapter, the way the palette consumes it.
  */
 import { DndContext } from '@dnd-kit/core';
-import { fireEvent, render, screen } from '@testing-library/react';
+import { fireEvent, screen } from '@testing-library/react';
+import { renderWithAdapter } from '@/components/platform/workflow-canvas/test-adapter';
 import { describe, expect, it, vi } from 'vitest';
 import { NodePalette } from './node-palette';
 
-const isActiveMock = vi.fn();
+const render = (ui: React.ReactElement) =>
+  renderWithAdapter(ui, { isModuleActive: (name) => isActiveMock(name) });
 
-vi.mock('@/hooks/use-app-store', () => ({
-  useInstalledModules: () => ({ ready: true, isActive: isActiveMock }),
-}));
+const isActiveMock = vi.fn();
 
 // Every type these tests probe - as if the backend registry already resolves
 // all of them, so these pre-existing tests exercise module/permission

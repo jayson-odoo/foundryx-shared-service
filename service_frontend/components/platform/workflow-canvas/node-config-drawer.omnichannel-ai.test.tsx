@@ -3,7 +3,8 @@
  * omnichannelChannel picker, aiAgent picker, output-parameter editor, and the
  * omnichannel actions' mergeable text/textarea fields.
  */
-import { render, screen } from '@testing-library/react';
+import { screen } from '@testing-library/react';
+import { renderWithAdapter } from '@/components/platform/workflow-canvas/test-adapter';
 import userEvent from '@testing-library/user-event';
 import { describe, expect, it, vi } from 'vitest';
 import { NodeConfigDrawer } from './node-config-drawer';
@@ -43,7 +44,7 @@ describe('NodeConfigDrawer - omnichannel + AI Agent field paths', () => {
       },
     };
     const doc: WorkflowDefinition = { schemaVersion: 2, nodes: [node], edges: [] };
-    render(<NodeConfigDrawer node={node} doc={doc} editing templateOptions={[]} metadata={BASE_METADATA} onConfigChange={vi.fn()} onDelete={vi.fn()} />);
+    renderWithAdapter(<NodeConfigDrawer node={node} doc={doc} editing templateOptions={[]} metadata={BASE_METADATA} onConfigChange={vi.fn()} onDelete={vi.fn()} />);
     const picker = screen.getByLabelText('Clarification output');
     await user.click(picker);
     expect(screen.getByText('reply')).toBeInTheDocument();
@@ -54,7 +55,7 @@ describe('NodeConfigDrawer - omnichannel + AI Agent field paths', () => {
   it('renders the Code drawer and runner prerequisite warning', () => {
     const { doc } = docWith('code.run');
     const node = doc.nodes[0];
-    render(<NodeConfigDrawer node={node} doc={doc} editing templateOptions={[]} metadata={{ ...BASE_METADATA, codeRunnerAvailable: false }} onConfigChange={vi.fn()} onDelete={vi.fn()} />);
+    renderWithAdapter(<NodeConfigDrawer node={node} doc={doc} editing templateOptions={[]} metadata={{ ...BASE_METADATA, codeRunnerAvailable: false }} onConfigChange={vi.fn()} onDelete={vi.fn()} />);
     expect(screen.getByTestId('code-editor')).toBeInTheDocument();
     expect(screen.getByTestId('code-inputs-editor')).toBeInTheDocument();
     expect(screen.getByTestId('code-capabilities')).toBeInTheDocument();
@@ -65,7 +66,7 @@ describe('NodeConfigDrawer - omnichannel + AI Agent field paths', () => {
     const user = userEvent.setup();
     const { doc, nodeId } = docWith('omnichannel.message_received');
     const node = doc.nodes[0];
-    render(
+    renderWithAdapter(
       <NodeConfigDrawer
         node={node}
         doc={doc}
@@ -89,7 +90,7 @@ describe('NodeConfigDrawer - omnichannel + AI Agent field paths', () => {
     const { doc } = docWith('omnichannel.message_received');
     const node = doc.nodes[0];
     const onConfigChange = vi.fn();
-    render(
+    renderWithAdapter(
       <NodeConfigDrawer
         node={node}
         doc={doc}
@@ -110,7 +111,7 @@ describe('NodeConfigDrawer - omnichannel + AI Agent field paths', () => {
     const user = userEvent.setup();
     const { doc } = docWith('omnichannel.message_received');
     const node = doc.nodes[0];
-    render(
+    renderWithAdapter(
       <NodeConfigDrawer
         node={node}
         doc={doc}
@@ -134,7 +135,7 @@ describe('NodeConfigDrawer - omnichannel + AI Agent field paths', () => {
     const { doc } = docWith('omnichannel.message_received');
     const node = doc.nodes[0];
     const onConfigChange = vi.fn();
-    render(
+    renderWithAdapter(
       <NodeConfigDrawer
         node={node}
         doc={doc}
@@ -154,7 +155,7 @@ describe('NodeConfigDrawer - omnichannel + AI Agent field paths', () => {
     const user = userEvent.setup();
     const { doc } = docWith('ai_agent.run');
     const node = doc.nodes[0];
-    render(
+    renderWithAdapter(
       <NodeConfigDrawer
         node={node}
         doc={doc}
@@ -179,7 +180,7 @@ describe('NodeConfigDrawer - omnichannel + AI Agent field paths', () => {
     const { doc } = docWith('ai_agent.run');
     const node = doc.nodes[0];
     const onConfigChange = vi.fn();
-    render(
+    renderWithAdapter(
       <NodeConfigDrawer
         node={node}
         doc={doc}
@@ -199,7 +200,7 @@ describe('NodeConfigDrawer - omnichannel + AI Agent field paths', () => {
   it('renders mergeable text/textarea fields on the omnichannel actions', () => {
     const { doc } = docWith('omnichannel.send_message');
     const node = doc.nodes[0];
-    render(
+    renderWithAdapter(
       <NodeConfigDrawer
         node={node}
         doc={doc}

@@ -1,4 +1,5 @@
-import { render, screen } from '@testing-library/react';
+import { screen } from '@testing-library/react';
+import { renderWithAdapter } from '@/components/platform/workflow-canvas/test-adapter';
 import { describe, expect, it, vi } from 'vitest';
 import type { WorkflowDefinition } from '@/types/workflows';
 import { NodeConfigDrawer, readStateOutputParams } from './node-config-drawer';
@@ -101,7 +102,7 @@ describe('NodeConfigDrawer - agentNode picker warning (AC-ASR-02)', () => {
       ],
       edges: [{ id: 'e1', source: 'trg', target: 'read_1', sourcePort: 'out' }],
     };
-    render(
+    renderWithAdapter(
       <NodeConfigDrawer
         node={doc.nodes[1]}
         doc={doc}
@@ -119,7 +120,7 @@ describe('NodeConfigDrawer - agentNode picker warning (AC-ASR-02)', () => {
   it('does not warn once a stateful AI Agent is reachable upstream', () => {
     const doc = readNode('ai_1');
     const read = doc.nodes.find((n) => n.id === 'read_1')!;
-    render(
+    renderWithAdapter(
       <NodeConfigDrawer
         node={read}
         doc={doc}
