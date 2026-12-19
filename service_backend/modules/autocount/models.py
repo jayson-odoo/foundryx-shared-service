@@ -1293,7 +1293,7 @@ class AcApiCallLog(AutocountBase):
     response_body = Column(Text, nullable=True)  # cut at 32 KB
     response_truncated = Column(Boolean, nullable=False, default=False)
     duration_ms = Column(Integer, nullable=False, default=0)
-    outcome = Column(String, nullable=False)  # ok | http_error | timeout | connect_error | guard_refused
+    outcome = Column(String, nullable=False)  # ok | http_error | timeout | connect_error | guard_refused | timeout_check
     error_code = Column(String, nullable=True)
     # plan 63: the person in the calling system who caused the write (NULL = unknown)
     acting_user_id = Column(String, nullable=True)

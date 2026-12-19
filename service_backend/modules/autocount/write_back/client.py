@@ -1,8 +1,9 @@
 """The one class that writes to AutoCount (plan 55 section 6b, AC-55-01..05).
 
 POST / PUT / DELETE, JSON body, the allowlist guard re-run before every request,
-the house SSRF-guarded transport with redirects off, and never a retry (a
-``DtlKey 0`` row would be added twice). A path never carries a query string; the
+the house SSRF-guarded transport with redirects off, and no retry here: after a timeout
+``timeout_readback.send_settled`` reads the document and resends it (up to
+autocount_write_timeout_retries times) when it was not saved. A path never carries a query string; the
 one door that needs one (plan 61 cancel, ``DELETE /Cancel<Doc>bydocno?DocNo=``)
 goes through ``delete_query``, which lets httpx encode the parameters. Every
 request (and every request the guard refuses) is one ``ac_api_call_log`` row when
@@ -172,6 +173,12 @@ class AutoCountWriteClient:
             has_safe=bool(self._secrets),
             ok=response.is_success,
         )
+
+    def note_timeout_check(self, method: str, path: str, code: str) -> None:
+        """AUTOCOUNT-PO-TIMEOUT-READBACK: one ``timeout_check`` row naming what was decided after a timed-out write
+        (nothing is sent; no body is stored)."""
+        started = self._call_log.started() if self._call_log else None
+        self._log(method, path, None, started, None, None, cl.TIMEOUT_CHECK, code)
 
     def _log(self, method: str, path: str, body: Any, started: Any, status: Optional[int],
              text: Optional[str], outcome: str, code: Optional[str]) -> None:

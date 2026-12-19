@@ -43,6 +43,9 @@ HTTP_ERROR = "http_error"
 TIMEOUT = "timeout"
 CONNECT_ERROR = "connect_error"
 GUARD_REFUSED = "guard_refused"
+# AUTOCOUNT-PO-TIMEOUT-READBACK: not a request - the decision after a timed-out write (``timeout_readback``),
+# its code in ``error_code``
+TIMEOUT_CHECK = "timeout_check"
 
 # The caller's optional correlation header (contract 57 section 8); else the Idempotency-Key.
 REQUEST_ID_HEADER = "X-Request-ID"

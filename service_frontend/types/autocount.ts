@@ -1910,7 +1910,13 @@ export interface DocFeedBackfillStartInput {
 
 // ── AutoCount calls (plan 63) ────────────────────────────────────────────────
 
-export type CallOutcome = 'ok' | 'http_error' | 'timeout' | 'connect_error' | 'guard_refused';
+export type CallOutcome =
+  | 'ok'
+  | 'http_error'
+  | 'timeout'
+  | 'connect_error'
+  | 'guard_refused'
+  | 'timeout_check';
 
 /** `GET /autocount/calls` row (`ac_api_call_log`, no bodies). */
 export interface AutocountCall {

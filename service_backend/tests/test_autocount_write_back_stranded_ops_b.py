@@ -75,6 +75,7 @@ def _strand(h, monkeypatch, client, gw, path, body, key, *, after_put: bool):
     if not after_put:
         leaf = "EditPurchaseOrderbydockey"
         h.vendor.timeout_next("PUT", leaf)
+        h.vendor.timeout_next("PUT", leaf)  # and its one retry (timeout read-back): nothing applied
     _send(client, gw, path, body, key)
     row = op_row(h, key)
     row.status, row.error_code, row.result_json = "in_progress", None, None
@@ -121,7 +122,7 @@ def test_swept_edit_that_never_landed_runs_fresh_on_the_same_key_resend(client, 
     r = client.patch(EDIT, json=edit_body(), headers=gw.hdr("b-2"))
     assert r.status_code == 200, r.text
     assert r.json()["outcome"] == "done"
-    assert len(puts(h)) == 2  # the timed-out one, then the one fresh PUT
+    assert len(puts(h)) == 3  # the timed-out one and its retry, then the one fresh PUT
     assert h.vendor.find("PO", 7001)["Remark1"] == "checked"
     h.db.expire_all()
     old = h.db.get(AcWriteOperation, row.id)
@@ -207,9 +208,12 @@ def _age_actions(h, seconds):
     h.db.commit()
 
 
-def test_timed_out_add_line_is_not_resent_until_autocount_had_time_to_finish(client, h, gw):
-    """A timed-out PUT may still land: "not found" right away is not trusted (no second write); once the write
+def test_timed_out_add_line_is_not_resent_until_autocount_had_time_to_finish(client, h, gw, monkeypatch):
+    """With the timeout retry count at 0 (owner ruling 18 Dec: the count is a setting), a timed-out PUT may still land: "not found" right away is not trusted (no second write); once the write
     is older than the vendor timeout plus margin, not found releases the key and the line is added once."""
+    from app.config import settings
+
+    monkeypatch.setattr(settings, "autocount_write_timeout_retries", 0)
     lines = len(h.vendor.rows("PO", 7001))
     h.vendor.timeout_next("PUT", "EditPurchaseOrderbydockey")
     first = client.post(ADD, json=add_body(), headers=gw.hdr("b-5"))
@@ -265,7 +269,7 @@ def test_legacy_row_with_no_matching_action_keeps_its_pending_answer(client, h, 
     body = r.json()
     assert body["outcome"] == "pending_verification", r.text
     assert "Check the document in AutoCount" in body["message"]
-    assert len(puts(h)) == 1  # only the first, timed-out one
+    assert len(puts(h)) == 2  # only the first, timed-out one and its timed-out retry
     assert op_row(h, "b-14").id == row.id  # key not released
 
 

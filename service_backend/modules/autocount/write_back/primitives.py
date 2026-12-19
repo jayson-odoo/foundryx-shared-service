@@ -3,7 +3,7 @@
 One frame for every level-1 primitive over the kind table (QT | SO | PO | SPO):
 company -> db3-guarded write connection -> capability -> busy -> document date
 (AC-57-20) -> fresh GET -> stale -> pure builder + transfer guards -> commit the
-``in_flight`` action row -> ONE vendor call (never retried) -> GET back -> verify
+``in_flight`` action row -> ONE vendor call (after a timeout: read back, an unsaved write resent, count = autocount_write_timeout_retries) -> GET back -> verify
 -> finish -> stage + push (SO / PO / SPO; QT is answered only).
 
 AC-57-19: the action row records the exact call (method, path without host, body,
@@ -30,7 +30,7 @@ from sqlalchemy.exc import IntegrityError
 from modules.autocount.canonical.documents import ENTITY_PURCHASE_ORDER
 from modules.autocount.models import AcCompany, AcWriteAction
 from modules.autocount.repositories import CompanyRepository
-from modules.autocount.write_back import capabilities, frame, guard, payloads
+from modules.autocount.write_back import capabilities, frame, guard, payloads, timeout_readback
 from modules.autocount.write_back.line_notes import attach_so_notes, stored_fields_changed
 from modules.autocount.write_back.client import WriteTransportError
 from modules.autocount.write_back.doc_kinds import DocKind, kind_of
@@ -249,10 +249,12 @@ def _groups_of(call: "_Call") -> List[Tuple[int, Sequence[Dict[str, Any]]]]:
     return [(int(call.dtl_key or 0), call.lines or [])]
 
 
-def _unchanged(before: Doc, after: Doc) -> bool:
+def doc_unchanged(before: Doc, after: Doc) -> bool:
     """The document reads back exactly as before the PUT (its stamp and every row)."""
     return (before.get("LastModified") == after.get("LastModified")
             and _rows_as_read(before) == _rows_as_read(after))
+
+
 
 
 def _rows_as_read(doc: Doc) -> List[Doc]:
@@ -842,15 +844,30 @@ class PrimitiveService(WriteFrame):
         client = self._client_for(base_url)
         self._check_deadline(row)
         self._put_sent = True
-        try:  # never retried
+
+        def send() -> Any:
             if request.method == "POST":
-                response = client.post(request.path, request.body)
-            elif request.method == "DELETE":  # plan 61 cancel: query string, no body
-                response = client.delete_query(request.path, request.params or {})
-            else:
-                response = client.put(request.path, request.body)
+                return client.post(request.path, request.body)
+            if request.method == "DELETE":  # plan 61 cancel: query string, no body
+                return client.delete_query(request.path, request.params or {})
+            return client.put(request.path, request.body)
+
+        try:  # a timeout is read back; an unsaved write is resent up to autocount_write_timeout_retries times
+            settled = timeout_readback.send_settled(
+                client, request.method, request.path, send=send,
+                read=lambda: self._read_back(call, reader, None, request, before, read_date, row),
+                unchanged=lambda after: before is not None and doc_unchanged(before, after),
+                in_time=lambda: not self._expired(), before_read=self.db.commit,
+            )
         except WriteTransportError as exc:
             return self._wrap(self._finish(row, OUTCOME_PENDING, exc.code))
+        if settled.pending is not None:
+            doc_no = (before or {}).get("DocNo") or call.doc_no or (request.body or {}).get("DocNo")
+            message = timeout_readback.check_message(doc_no) if settled.retried else ""
+            return self._wrap(self._finish(row, OUTCOME_PENDING, settled.pending, message=message))
+        if settled.after is not None:
+            return self._settle_after_timeout(client, call, company, row, request, before, settled.after, extra)
+        response = settled.response
         row.response_status = response.status_code
         if response.ok:
             row.response_json = _safe_body(response.stored)
@@ -900,7 +917,7 @@ class PrimitiveService(WriteFrame):
         except DocReadError:
             return self._wrap(self._finish(row, OUTCOME_PENDING, VENDOR_TIMEOUT if timeout else VENDOR_REFUSED,
                                            message=message), vendor_class=vendor_class)
-        if before is not None and _unchanged(before, after):
+        if before is not None and doc_unchanged(before, after):
             row.after_json = payloads.public_doc(after)
             if timeout:  # nothing YET: the save may still commit; the operation checks again (never released here)
                 return self._wrap(self._finish(row, OUTCOME_VENDOR_ERROR, VENDOR_TIMEOUT, message=message),
@@ -909,6 +926,20 @@ class PrimitiveService(WriteFrame):
         logger.warning("autocount PUT answered a refusal but the document changed (action %s): judged landed",
                        row.id)
         return self._verified(call, company, row, request, before, after, extra)
+
+    def _settle_after_timeout(
+        self, client: Any, call: _Call, company: AcCompany, row: AcWriteAction, request: VendorRequest,
+        before: Optional[Doc], after: Doc, extra: Dict[str, Any],
+    ) -> PrimitiveResult:
+        """AUTOCOUNT-PO-TIMEOUT-READBACK: the document changed after a timed-out write. The normal verify decides:
+        saved (``done``) or partly saved (``mismatch``, "Check in AutoCount: <DocNo>", never retried)."""
+        result = self._verified(call, company, row, request, before, after, extra)
+        saved = result.outcome == OUTCOME_DONE
+        timeout_readback.note(client, request.method, request.path,
+                              timeout_readback.SAVED_AFTER_TIMEOUT if saved else timeout_readback.PARTLY_SAVED)
+        if not saved:
+            result.message = timeout_readback.check_message(after.get("DocNo"), result.message)
+        return result
 
     def _verified(
         self, call: _Call, company: AcCompany, row: AcWriteAction, request: VendorRequest,

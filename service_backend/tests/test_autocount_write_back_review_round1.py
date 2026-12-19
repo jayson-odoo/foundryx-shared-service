@@ -13,6 +13,8 @@ from typing import Any, Dict, List
 
 import pytest
 
+pytestmark = pytest.mark.usefixtures("no_timeout_resend")
+
 from app.main import app  # noqa: F401
 from app.models import DEFAULT_TENANT_ID
 from modules.autocount.write_back.primitives import PrimitiveResult

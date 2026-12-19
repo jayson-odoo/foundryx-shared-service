@@ -14,6 +14,8 @@ from decimal import Decimal
 
 import pytest
 
+pytestmark = pytest.mark.usefixtures("no_timeout_resend")
+
 from app.models import DEFAULT_TENANT_ID
 from modules.autocount.models import (
     SOURCE_IMPL_SQL_DB,

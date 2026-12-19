@@ -40,7 +40,7 @@ from app.config import settings
 from modules.autocount.http_source.client import USER_AGENT
 from modules.autocount.models import AcCompany, AcWriteAction, AcWriteOperation
 from modules.autocount.repositories import CompanyRepository
-from modules.autocount.write_back import frame, guard
+from modules.autocount.write_back import frame, guard, timeout_readback
 from modules.autocount.write_back.client import WriteTransportError
 from modules.autocount.write_back.guard import WriteConnectionError
 from modules.autocount.write_back.frame import (
@@ -409,10 +409,26 @@ class ProjectRegistrationService(WriteFrame):
             client = self._client_for(base_url)
             self._put_sent = True
             self.sent_when_absent = before is None
-            try:
-                response = client.post(path, body) if method == "POST" else client.put(path, body)
-            except WriteTransportError as exc:  # may or may not have landed: look it up now
+            try:  # a timeout is read back and an unsaved write resent (timeout_readback, same rule as a document)
+                settled = timeout_readback.send_settled(
+                    client, method, path,
+                    send=lambda: client.post(path, body) if method == "POST" else client.put(path, body),
+                    read=lambda: self._read_for_timeout(row, reader, proj_no),
+                    unchanged=lambda after: after == before,
+                    in_time=lambda: not self._expired(), before_read=self.db.commit,
+                )
+            except WriteTransportError as exc:
                 return self._after_send(row, reader, body, before, proj_no, exc.code)
+            if settled.pending is not None:
+                message = timeout_readback.check_message(proj_no) if settled.retried else ""
+                return _of(self._finish(row, OUTCOME_PENDING, settled.pending, message=message), proj_no)
+            if settled.after is not None:  # it landed: an edit holding something else is not ours
+                if row.action == "edit_doc" and changed_fields(body, settled.after):
+                    return _of(self._finish(row, OUTCOME_PENDING, timeout_readback.WRITE_TIMEOUT,
+                                            message=timeout_readback.check_message(proj_no)),
+                               proj_no, registration=settled.after)
+                return self._done(row, body, settled.after, proj_no)
+            response = settled.response
             row.response_status, row.response_json = response.status_code, _json_safe(response.stored)
             if not response.ok:
                 return self._after_refusal(row, reader, body, before, proj_no, response, base_url)
@@ -431,6 +447,14 @@ class ProjectRegistrationService(WriteFrame):
         since = datetime.now(timezone.utc) - timedelta(seconds=frame.BUSY_WINDOW_SECONDS)
         return (self.ops.has_recent_pending(company.tenant_id, company.id, KIND, self._lock, since)
                 or self.actions.has_open(company.tenant_id, company.id, self._lock, since, standalone_only=True))
+
+    def _read_for_timeout(self, row: AcWriteAction, reader: Any, proj_no: str) -> Record:
+        """The ProjNo for ``send_settled``: an absent one is ``DOC_NOT_FOUND`` (a create not saved), any
+        failed read is the reader's own ``DocReadError``."""
+        found = self._read_after(row, reader, proj_no)
+        if found is None:
+            raise DocReadError("DOC_NOT_FOUND")
+        return found
 
     def _read_after(self, row: AcWriteAction, reader: Any, proj_no: str) -> Optional[Record]:
         """The ProjNo read after a send (no read past the deadline: ``pending_verification``)."""
