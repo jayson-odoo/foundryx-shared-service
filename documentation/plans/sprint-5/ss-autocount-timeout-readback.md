@@ -57,11 +57,11 @@ was never known).
   (as `payloads.change_landed` / `verify_*` already do); an unrelated change with ours absent is "partly
   changed" -> check in AutoCount, never a retry over a moved document.
 - Create with an auto number (`<<New>>`): cannot be found by DocNo -> `pending_verification` (unchanged).
-- Create with its own number not found after the timeout -> resent once.
+- Create with its own number not found after the timeout -> resent, up to the setting's count.
 - Simulated company: the simulated client never times out, nothing changes.
 - A late save landing after our "unchanged" read: AutoCount decides the repeat; the next read judges the result.
 
-A split link (each PUT resendable once, judged on its own) writes one decision
+A split link (each PUT resendable up to the setting's count, judged on its own) writes one decision
 row per PUT, each judged on its own.
 
 ## Crew ruling

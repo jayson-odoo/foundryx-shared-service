@@ -390,7 +390,8 @@ def test_a_refused_resend_after_a_timeout_answers_the_refusal(client, rig):
     rig.vendor.next("POST", "NewProjectReg", "timeout")
     rig.vendor.next("POST", "NewProjectReg", "refuse", text="Sales agent is not valid.")
     r = client.post(PREFIX, json=create_body(), headers=rig.hdr())
-    assert r.json()["outcome"] != "pending_verification", r.text
+    assert r.status_code == 409 and r.json()["outcome"] == "refused" and code(r) == "VENDOR_REFUSED", r.text
+    assert r.json()["message"] == "Sales agent is not valid."
     assert len(rig.vendor.writes()) == 2
 
 

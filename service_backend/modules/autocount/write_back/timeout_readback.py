@@ -2,7 +2,8 @@
 
 The client sends every write once (``client.py``): a timeout raises ``WriteTransportError("WRITE_TIMEOUT")``
 and the save may or may not have landed. ``send_settled`` is the ONE place that decides it, for every document
-write (``primitives._send``, ``service._put_and_verify`` and the split's second PUT):
+write (``primitives._send``, ``service._put_and_verify``, the split's second PUT and the project
+registration create / edit in ``project_registration``):
 
 * one read of the document right after the timeout (the caller's own read-back);
 * the document reads exactly as before (or a create cannot be found) -> not saved: the write is sent again (``settings.autocount_write_timeout_retries`` times, default 1),
