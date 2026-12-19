@@ -143,12 +143,13 @@ describe('built workflow builder against a captured catalog', () => {
   it('tells the host about a new workflow even when its first publish is refused', async () => {
     const { fetch } = serviceFetch();
     const onSaved = vi.fn();
-    render(<WorkflowEditor adapter={createKeyAdapter({ basePath: BASE, fetch })} onSaved={onSaved} />);
+    render(<WorkflowEditor adapter={createKeyAdapter({ basePath: BASE, fetch })} workflowId={null} onSaved={onSaved} />);
     await screen.findByTestId('node-palette');
     fireEvent.change(screen.getByLabelText('Workflow name'), { target: { value: REJECTED_NAME } });
     fireEvent.click(screen.getByRole('button', { name: 'Publish' }));
     expect(await screen.findByText('The definition is not valid.')).toBeInTheDocument();
     expect(onSaved).toHaveBeenCalledTimes(1);
+    expect(onSaved).toHaveBeenCalledWith(WORKFLOW.id);
   });
 
   it('opens a run into its replay with the nodes it ran', async () => {
