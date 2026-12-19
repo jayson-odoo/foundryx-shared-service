@@ -5,7 +5,8 @@
  * `omnichannel.assign_conversation` in S3) - this test injects a synthetic
  * catalog entry so the field-rendering branch is exercised in isolation.
  */
-import { render, screen } from '@testing-library/react';
+import { screen } from '@testing-library/react';
+import { renderWithAdapter } from '@/components/platform/workflow-canvas/test-adapter';
 import userEvent from '@testing-library/user-event';
 import { describe, expect, it, vi } from 'vitest';
 
@@ -51,7 +52,7 @@ describe('NodeConfigDrawer - team NodeField (plan 28)', () => {
     const user = userEvent.setup();
     const node = makeNode();
     const doc: WorkflowDefinition = { schemaVersion: 2, nodes: [node], edges: [] };
-    render(
+    renderWithAdapter(
       <NodeConfigDrawer
         node={node}
         doc={doc}
@@ -75,7 +76,7 @@ describe('NodeConfigDrawer - team NodeField (plan 28)', () => {
     const node = makeNode();
     const doc: WorkflowDefinition = { schemaVersion: 2, nodes: [node], edges: [] };
     const onConfigChange = vi.fn();
-    render(
+    renderWithAdapter(
       <NodeConfigDrawer
         node={node}
         doc={doc}
@@ -96,7 +97,7 @@ describe('NodeConfigDrawer - team NodeField (plan 28)', () => {
     const user = userEvent.setup();
     const node = makeNode();
     const doc: WorkflowDefinition = { schemaVersion: 2, nodes: [node], edges: [] };
-    render(
+    renderWithAdapter(
       <NodeConfigDrawer
         node={node}
         doc={doc}

@@ -1,0 +1,68 @@
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { describe, expect, it } from 'vitest';
+import { WorkflowBuilder, createKeyAdapter } from '../dist/index.js';
+import type { ServerCatalog } from '../dist/index.js';
+import catalog from './fixtures/catalog.json';
+import { BASE, WORKFLOW, serviceFetch } from './helpers';
+
+const NEW_TYPE = {
+  type: 'demo.zebra_stamp',
+  kind: 'action',
+  label: 'Zebra stamp',
+  description: 'A node type only this server knows.',
+  fields: [{ key: 'stampText', label: 'Stamp text', type: 'text', required: true, options: null, showWhen: null, mergeable: false }],
+  outputs: [],
+};
+
+async function openEditor(served: ServerCatalog) {
+  const { fetch, calls } = serviceFetch(served);
+  render(<WorkflowBuilder adapter={createKeyAdapter({ basePath: BASE, fetch })} />);
+  fireEvent.click(await screen.findByText(WORKFLOW.name));
+  await screen.findByTestId('node-palette');
+  return calls;
+}
+
+function paletteSearch(text: string) {
+  fireEvent.change(screen.getByTestId('palette-search'), { target: { value: text } });
+}
+
+describe('built workflow builder against a captured catalog', () => {
+  it('lists workflows, then opens the editor with the server catalog in the palette', async () => {
+    const calls = await openEditor(catalog as unknown as ServerCatalog);
+    expect(calls.some((c) => c.url === `${BASE}/workflows/catalog`)).toBe(true);
+
+    paletteSearch('Incoming omnichannel message');
+    expect(within(screen.getByTestId('node-palette')).getByText('Incoming omnichannel message')).toBeInTheDocument();
+    paletteSearch('Business hours');
+    expect(within(screen.getByTestId('node-palette')).getByText('Business hours')).toBeInTheDocument();
+  });
+
+  it('shows a node type that only the server lists, with no package release', async () => {
+    await openEditor({ ...(catalog as unknown as ServerCatalog), nodes: [...(catalog as unknown as ServerCatalog).nodes, NEW_TYPE] });
+    paletteSearch('Zebra');
+    expect(within(screen.getByTestId('node-palette')).getByText('Zebra stamp')).toBeInTheDocument();
+  });
+
+  it('omits a node type the server does not list', async () => {
+    const nodes = (catalog as unknown as ServerCatalog).nodes.filter((n) => n.type !== 'omnichannel.wait');
+    await openEditor({ ...(catalog as unknown as ServerCatalog), nodes });
+    paletteSearch('Wait');
+    await waitFor(() => expect(within(screen.getByTestId('node-palette')).queryByText('Wait')).not.toBeInTheDocument());
+  });
+
+  it('draws the workflow from its saved definition and lists its runs', async () => {
+    await openEditor(catalog as unknown as ServerCatalog);
+    expect(await screen.findByTestId('workflow-node-n1')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Runs' }));
+    expect(await screen.findByTestId('run-row-run_example_1')).toBeInTheDocument();
+  });
+
+  it('shows a catalog failure instead of a blank page', async () => {
+    const { fetch } = serviceFetch();
+    const failing = (async (input: RequestInfo | URL, init?: RequestInit) =>
+      String(input).endsWith('/workflows/catalog') ? new Response('{}', { status: 502 }) : fetch(input, init)) as typeof globalThis.fetch;
+    render(<WorkflowBuilder adapter={createKeyAdapter({ basePath: BASE, fetch: failing })} />);
+    fireEvent.click(await screen.findByText(WORKFLOW.name));
+    expect(await screen.findByText('The node catalog could not be loaded.')).toBeInTheDocument();
+  });
+});

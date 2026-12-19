@@ -69,14 +69,18 @@ describe('built stylesheet', () => {
 
   it('has no cascade layers, which would let the host outrank the builder', () => {
     let layers = 0;
-    root.walkAtRules('layer', () => layers++);
+    root.walkAtRules('layer', () => {
+      layers++;
+    });
     expect(layers).toBe(0);
   });
 
   it('declares colour variables at zero specificity so a host override wins', () => {
     const decls: string[] = [];
     root.walkRules(':where(.fx-wfb)', (rule) => {
-      rule.walkDecls(/^--(primary|background|foreground|border)$/, (d) => decls.push(d.prop));
+      rule.walkDecls(/^--(primary|background|foreground|border)$/, (d) => {
+        decls.push(d.prop);
+      });
     });
     expect(decls).toEqual(expect.arrayContaining(['--primary', '--background', '--foreground', '--border']));
   });

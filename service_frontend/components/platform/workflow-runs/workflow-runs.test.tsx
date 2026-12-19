@@ -1,4 +1,5 @@
-import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { fireEvent, screen, waitFor } from '@testing-library/react';
+import { renderWithAdapter } from '@/components/platform/workflow-canvas/test-adapter';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { WorkflowRuns } from './workflow-runs';
 
@@ -7,16 +8,11 @@ const { listRuns, getRun } = vi.hoisted(() => ({
   getRun: vi.fn(),
 }));
 
-vi.mock('@/services/workflow-service', () => ({
-  workflowService: {
-    listRuns,
-    getRun,
-  },
-}));
-
-vi.mock('@/hooks/use-datetime', () => ({
-  useDatetime: () => ({ formatDateTime: (value: string) => value }),
-}));
+const render = (ui: React.ReactElement) =>
+  renderWithAdapter(ui, {
+    workflows: { listRuns, getRun },
+    formatDateTime: (value) => value ?? '',
+  });
 
 vi.mock('./run-replay', () => ({
   RunReplay: () => null,
