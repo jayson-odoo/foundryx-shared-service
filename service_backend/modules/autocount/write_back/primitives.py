@@ -255,7 +255,6 @@ def doc_unchanged(before: Doc, after: Doc) -> bool:
             and _rows_as_read(before) == _rows_as_read(after))
 
 
-_unchanged = doc_unchanged
 
 
 def _rows_as_read(doc: Doc) -> List[Doc]:
@@ -857,7 +856,7 @@ class PrimitiveService(WriteFrame):
             settled = timeout_readback.send_settled(
                 client, request.method, request.path, send=send,
                 read=lambda: self._read_back(call, reader, None, request, before, read_date, row),
-                unchanged=lambda after: before is not None and _unchanged(before, after),
+                unchanged=lambda after: before is not None and doc_unchanged(before, after),
                 in_time=lambda: not self._expired(), before_read=self.db.commit,
             )
         except WriteTransportError as exc:
@@ -918,7 +917,7 @@ class PrimitiveService(WriteFrame):
         except DocReadError:
             return self._wrap(self._finish(row, OUTCOME_PENDING, VENDOR_TIMEOUT if timeout else VENDOR_REFUSED,
                                            message=message), vendor_class=vendor_class)
-        if before is not None and _unchanged(before, after):
+        if before is not None and doc_unchanged(before, after):
             row.after_json = payloads.public_doc(after)
             if timeout:  # nothing YET: the save may still commit; the operation checks again (never released here)
                 return self._wrap(self._finish(row, OUTCOME_VENDOR_ERROR, VENDOR_TIMEOUT, message=message),
@@ -939,8 +938,7 @@ class PrimitiveService(WriteFrame):
         timeout_readback.note(client, request.method, request.path,
                               timeout_readback.SAVED_AFTER_TIMEOUT if saved else timeout_readback.PARTLY_SAVED)
         if not saved:
-            result.message = timeout_readback.check_message(after.get("DocNo")) + (
-                f" ({result.message})" if result.message else "")
+            result.message = timeout_readback.check_message(after.get("DocNo"), result.message)
         return result
 
     def _verified(

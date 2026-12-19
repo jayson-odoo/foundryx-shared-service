@@ -832,7 +832,7 @@ class WriteBackService(WriteFrame):
             message = timeout_readback.check_message(before.get("DocNo")) if settled.retried else ""
             return self._finish(row, OUTCOME_PENDING, settled.pending, message=message)
         if settled.after is not None:  # the PO changed after a timeout: the normal verify decides
-            return self._verify_put(plan, company, base_url, client, row, reader, before, body, so_doc, settled.after,
+            return self._verify_put(plan, company, client, row, reader, before, body, so_doc, settled.after,
                                     timeout_client=client)
         response = settled.response
         row.response_status = response.status_code
@@ -848,7 +848,7 @@ class WriteBackService(WriteFrame):
         after = self._read_back(plan, reader, before)
         if isinstance(after, WriteActionResult):
             return self._finish(row, OUTCOME_PENDING, after.error_code)
-        return self._verify_put(plan, company, base_url, client, row, reader, before, body, so_doc, after)
+        return self._verify_put(plan, company, client, row, reader, before, body, so_doc, after)
 
     def _send_settled(
         self, client: Any, body: Doc, plan: _Plan, reader: AutoCountDocReader, before: Doc,
@@ -874,14 +874,13 @@ class WriteBackService(WriteFrame):
     def _partly_after_timeout(client: Any, result: WriteActionResult, doc_no: Any) -> WriteActionResult:
         """A PUT that timed out and then read back changed but NOT as sent: never retried, "Check in AutoCount"."""
         timeout_readback.note(client, "PUT", EDIT_PO_PATH, timeout_readback.PARTLY_SAVED)
-        result.message = timeout_readback.check_message(doc_no) + (f" ({result.message})" if result.message else "")
+        result.message = timeout_readback.check_message(doc_no, result.message)
         return result
 
     def _verify_put(
         self,
         plan: _Plan,
         company: AcCompany,
-        base_url: str,
         client: Any,
         row: AcWriteAction,
         reader: AutoCountDocReader,
@@ -1112,8 +1111,7 @@ class WriteBackService(WriteFrame):
             else:
                 self._partly_after_timeout(client, result, final.get("DocNo"))
         elif unknown_after_retry:  # sent twice, both timed out, still as before: only a person can tell
-            result.message = timeout_readback.check_message(after1.get("DocNo")) + (
-                f" ({result.message})" if result.message else "")
+            result.message = timeout_readback.check_message(after1.get("DocNo"), result.message)
         return result
 
     def _split_verdict(

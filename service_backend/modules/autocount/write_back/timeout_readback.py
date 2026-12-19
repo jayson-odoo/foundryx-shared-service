@@ -49,9 +49,11 @@ CHECK_IN_AUTOCOUNT = "Check in AutoCount"
 Doc = Dict[str, Any]
 
 
-def check_message(doc_no: Any) -> str:
-    """The plain answer the CRM shows when only a person can tell what AutoCount holds."""
-    return f"{CHECK_IN_AUTOCOUNT}: {doc_no}" if doc_no else CHECK_IN_AUTOCOUNT
+def check_message(doc_no: Any, detail: str = "") -> str:
+    """The plain answer the CRM shows when only a person can tell what AutoCount holds (``detail`` = the
+    verify's own words, kept in brackets)."""
+    text = f"{CHECK_IN_AUTOCOUNT}: {doc_no}" if doc_no else CHECK_IN_AUTOCOUNT
+    return f"{text} ({detail})" if detail else text
 
 
 @dataclass
