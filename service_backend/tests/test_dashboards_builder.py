@@ -199,8 +199,8 @@ def test_ask_with_five_options_of_sixty_chars_is_valid(client, dash):
 
 
 def _never_a_question(res, base_draft):
-    assert res.status_code in (200, 502), res.text
-    if res.status_code == 502:
+    assert res.status_code in (200, 503), res.text
+    if res.status_code == 503:
         assert res.json()["error"] == "ai_failed"
         return
     body = res.json()
@@ -221,8 +221,8 @@ def test_ask_mixed_with_another_op_is_not_applied(client, dash):
     mixed = ops_out("both", add_op(f1_tiles()[0]), _ask())
     with stub_fixtures(mixed, mixed):
         res = turn(client, dash.sorento, OWNER, "sales by month")
-    assert res.status_code in (200, 502), res.text
-    if res.status_code == 502:
+    assert res.status_code in (200, 503), res.text
+    if res.status_code == 503:
         assert res.json()["error"] == "ai_failed"
     else:
         body = res.json()
@@ -300,11 +300,11 @@ def test_a_tile_whose_show_is_not_in_the_entitys_show_list_is_refused(client, da
     assert_invalid_draft_reply(res)
 
 
-def test_llm_error_is_502_ai_failed(client, dash):
+def test_llm_error_is_503_ai_failed(client, dash):
     boom = StubResponse(error="boom")
     with stub_fixtures(boom, boom):
         res = turn(client, dash.sorento, OWNER, MSG)
-    assert_flat_error(res, 502, "ai_failed")
+    assert_flat_error(res, 503, "ai_failed")
 
 
 def test_f12_no_llm_configured_is_409_ai_not_configured(client, dash, monkeypatch, llm):

@@ -98,6 +98,7 @@ AutoCount: live books are read with SELECT only. Test writes go to db3 only (`AU
 - **Foolproof-UI:** no instructional/hint copy on screen; only offer options that will work; warn on missing prerequisites; never auto-derive an ambiguous action. Editable names must not masquerade as types.
 - **Responsive:** every surface verified at ~375px AND ~1280px before "done".
 - **Every dropdown searchable** (`SearchSelect`/`MultiSelect`); long catalogs collapse + search; side panels scroll internally; floating menus clamp to the viewport.
+- **The backend never answers 502 or 504:** `app/edge_status.py` sends them as 503 with the same body, because Cloudflare replaces an origin 502 or 504 with its own page. A route may raise 502; its test and its contract read 503 (`tests/test_edge_status.py`).
 - **Contracts are part of the diff:** a wire change to a public gateway (`Rio*`, `api_v1.py`, canonical sink payloads) without the matching guide/addendum change is an automatic review finding. Never justify a breaking change with "only external clients consume it".
 - **Tenant-editable keys are a code contract:** never hardcode-lookup a status key a tenant can rename; lock system rows or resolve by flags.
 - **New column/engine on an existing entity needs a BACKFILL**, not seed-if-absent. `create_all` never ALTERs; deploy with `bootstrap_db`. A new module table does not appear on a legacy `create_all` local DB by itself.

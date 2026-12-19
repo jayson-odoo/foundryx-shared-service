@@ -418,7 +418,7 @@ def test_h_field_ignored_names_the_field_in_the_callers_camel_case(client, gw):
     gw.h.vendor.ignored_fields = {"Remark1"}
     r = client.patch(f"{PREFIX}/documents/sales-orders/5001", headers=gw.hdr(),
                      json={"companyCode": "SRT", "header": {"remark1": "x"}})
-    assert r.status_code == 502, r.text
+    assert r.status_code == 503, r.text
     body = r.json()
     named = (body.get("message") or "") + json.dumps(body.get("warnings"))
     assert "remark1" in named and "Remark1" not in named, named
@@ -592,6 +592,6 @@ def test_refusal_text_is_passed_through_unchanged_by_the_gateway(client, gw):
     gw.h.vendor.fail_next("PUT", "EditSalesOrderbydockey", 500, json.dumps({"ExceptionMessage": REFUSAL}))
     r = client.patch(f"{PREFIX}/documents/sales-orders/5001", headers=gw.hdr(),
                      json={"companyCode": "SRT", "header": {"remark1": "x"}})
-    assert r.status_code == 502, r.text
+    assert r.status_code == 503, r.text
     body = r.json()
     assert body["errorCode"] == "VENDOR_REFUSED" and body["message"] == REFUSAL

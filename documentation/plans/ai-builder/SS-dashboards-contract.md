@@ -297,7 +297,7 @@ Response 200:
 - Errors: 401 `invalid_api_key`, 403 `service_not_enabled` / `tenant_mismatch` / `product_mismatch`, 404 `not_found`
   (dashboard_id given and not the actor's own), 403 `not_owner` (dashboard shared with the actor, not owned),
   422 `spec_invalid` (the incoming draft or catalogue is malformed), 422 `images_invalid`, 409 `ai_not_configured` (no LLM configured for
-  the tenant), 502 `ai_failed` (the LLM call failed or produced a draft that failed validation twice; nothing saved).
+  the tenant), 503 `ai_failed` (the LLM call failed or produced a draft that failed validation twice; nothing saved).
 
 ### 3.2 `GET /api/v1/dashboards?actor_ref=<ref>&scope=all|mine|shared&q=<text>&sort=name|updated_at|owner_ref&dir=asc|desc&page=1&limit=25`
 
@@ -390,7 +390,7 @@ Body: `{"error": "<code>", "message": "<plain sentence>"}` (+ `problems` for `sp
 | 409 | `version_conflict` | `base_version` is stale |
 | 409 | `ai_not_configured` | builder turn with no LLM configured |
 | 422 | `spec_invalid` | schema or rule failure, with `problems` |
-| 502 | `ai_failed` | the LLM call failed or its draft failed validation twice |
+| 503 | `ai_failed` | the LLM call failed or its draft failed validation twice |
 
 ## 4. The catalogue (CRM -> SS on every builder turn: index always, full entries on demand)
 
@@ -477,7 +477,7 @@ tenant `t-default`, product `ecohub`; `ss-test-key-off` = product with dashboard
 | F1 | builder/turn | empty draft, "monthly invoiced sales this year and top 10 customers" | 200, two tiles below, `changed_tile_ids` `["t1","t2"]` |
 | F2 | builder/turn | F1 draft, "make the first one by quarter" | 200, t1 bucket `quarter`, t2 unchanged, `changed_tile_ids` `["t1"]` |
 | F3 | builder/turn | empty draft, "sales by month" | 200, `question` {"text": "Invoiced or delivered sales?", "options": ["Invoiced sales", "Delivered orders"]}, draft unchanged |
-| F4 | builder/turn | catalogue without `billing_document` | 502 `ai_failed` |
+| F4 | builder/turn | catalogue without `billing_document` | 503 `ai_failed` |
 | F5 | any | no key / `bad-key` | 401 `invalid_api_key` |
 | F6 | any | `ss-test-key-off` | 403 `service_not_enabled` |
 | F7 | any | body `product: "ecohub"` with the sorento key | 403 `product_mismatch` |

@@ -1263,7 +1263,7 @@ def test_import_preview_fails_cleanly_for_a_connection_with_a_bad_endpoint(
         res = client.get(f"/imports/{job.id}/preview", headers=_admin(client))
     except Exception as exc:  # noqa: BLE001
         pytest.fail(f"unhandled {type(exc).__name__} from the preview route")
-    assert 400 <= res.status_code < 500 or res.status_code == 502, res.text
+    assert 400 <= res.status_code < 500 or res.status_code == 503, res.text
     assert CANARY not in res.text
     assert client_builds == []
     assert net.attempts == []
@@ -2171,7 +2171,7 @@ def test_import_preview_fails_cleanly_when_the_client_library_rejects_the_endpoi
     res = _call(
         lambda: client.get(f"/imports/{job.id}/preview", headers=_admin(client)), "the preview route"
     )
-    assert 400 <= res.status_code < 500 or res.status_code == 502, res.text
+    assert 400 <= res.status_code < 500 or res.status_code == 503, res.text
     db.close()
 
 
@@ -2185,7 +2185,7 @@ def test_import_error_file_fails_cleanly_when_the_client_library_rejects_the_end
         lambda: client.get(f"/imports/{job.id}/errors-file", headers=_admin(client)),
         "the error file route",
     )
-    assert 400 <= res.status_code < 500 or res.status_code == 502, res.text
+    assert 400 <= res.status_code < 500 or res.status_code == 503, res.text
     db.close()
 
 
@@ -2643,7 +2643,7 @@ def test_preview_and_error_file_fail_cleanly_for_an_endpoint_with_a_query_or_fra
         (f"/imports/{errors_job.id}/errors-file", "the error file route"),
     ):
         res = _call(lambda: client.get(url, headers=headers), label)
-        assert 400 <= res.status_code < 500 or res.status_code == 502, res.text
+        assert 400 <= res.status_code < 500 or res.status_code == 503, res.text
     assert client_builds == []
     assert net.attempts == []
     db.close()

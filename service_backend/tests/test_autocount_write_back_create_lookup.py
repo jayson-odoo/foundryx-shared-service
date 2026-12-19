@@ -50,7 +50,7 @@ def body(docno=None, **header) -> dict:
 def first_attempt_landed(client, h, gw, key, b):
     h.vendor.apply_then_500_next("POST", "NewPurchaseOrder")
     r = client.post(URL, json=b, headers=gw.hdr(key))
-    assert r.status_code == 502 and r.json()["outcome"] == "vendor_error", r.text
+    assert r.status_code == 503 and r.json()["outcome"] == "vendor_error", r.text
     assert len(posts(h)) == 1 and len(h.vendor.docs["PO"]) == 1
 
 

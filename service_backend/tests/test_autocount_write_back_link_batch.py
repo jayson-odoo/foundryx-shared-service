@@ -294,7 +294,7 @@ def test_ac_62_05_vendor_refusal_is_vendor_error_with_no_put_2_and_nothing_linke
 def test_ac_62_05_route_vendor_error_reports_no_linked_row(client, h, gw, rig):
     h.vendor.invalid_items = {"ITEM-A"}
     r = client.post(ROUTE, json=rig.body(rig.three()), headers=gw.hdr("b-v"))
-    assert r.status_code == 502 and r.json()["outcome"] == "vendor_error", r.text
+    assert r.status_code == 503 and r.json()["outcome"] == "vendor_error", r.text
     assert not r.json().get("links")
     assert len(puts(h)) == 1
 

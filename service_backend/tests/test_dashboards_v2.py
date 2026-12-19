@@ -459,7 +459,7 @@ def test_set_layout_out_of_range_is_not_applied(client, dash):
     op = {"op": "set_layout", "tile_id": "t1", "size": {"w": 9, "h": 1}, "position": {"x": 0, "y": 0}}
     with stub_fixtures(ops_out("bad", op), ops_out("bad", op)):
         res = turn(client, dash.sorento, OWNER, "x", draft=draft)
-    assert res.status_code == 502 or "size" not in res.json()["draft"]["tiles"][0]
+    assert res.status_code == 503 or "size" not in res.json()["draft"]["tiles"][0]
 
 
 # -- 7. builder on catalogue: PENDING crew decision (a) -------------------------------------------
