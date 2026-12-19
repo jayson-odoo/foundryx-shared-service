@@ -184,6 +184,25 @@ def test_create_unsaved_is_retried_once_then_done(h):
     assert _checks(h, res.action_id) == [tr.RETRY_AFTER_TIMEOUT]
 
 
+def test_create_resend_follows_the_setting_and_stops_at_the_count(h, monkeypatch):
+    # owner ruling 18 Dec: the count is a setting; a create is read by its number, so a still-absent one is resent
+    monkeypatch.setattr(tr.settings, "autocount_write_timeout_retries", 2)
+    for _ in range(3):
+        h.vendor.timeout_next("POST", "NewPurchaseOrder")
+    res = h.create("PO", header=_header("PO", DocNo="PO-NEW-3"), lines=[_line()])
+    assert res.outcome == "pending_verification", (res.outcome, res.error_code)
+    assert len([c for c in h.vendor.calls if c.method == "POST"]) == 3
+    assert _checks(h, res.action_id) == [tr.RETRY_AFTER_TIMEOUT, tr.RETRY_AFTER_TIMEOUT, tr.TIMEOUT_AGAIN]
+
+
+def test_create_resend_that_autocount_refuses_answers_the_refusal(h):
+    h.vendor.timeout_next("POST", "NewPurchaseOrder")
+    h.vendor.fail_next("POST", "NewPurchaseOrder", 500, "kaput")
+    res = h.create("PO", header=_header("PO", DocNo="PO-NEW-4"), lines=[_line()])
+    assert res.outcome == "vendor_error", (res.outcome, res.error_code)
+    assert len([c for c in h.vendor.calls if c.method == "POST"]) == 2
+
+
 # ---- unchanged behaviour ------------------------------------------------------------------------------------
 
 def test_unreadable_after_the_timeout_stays_pending(h):

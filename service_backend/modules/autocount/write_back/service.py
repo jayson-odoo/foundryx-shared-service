@@ -824,7 +824,7 @@ class WriteBackService(WriteFrame):
         client = self._client_for(base_url)
         self._check_deadline(row)
         self._put_sent = True
-        try:  # a timeout is read back; an unsaved write is resent once (timeout_readback)
+        try:  # a timeout is read back; an unsaved write is resent up to autocount_write_timeout_retries times
             settled = self._send_settled(client, body, plan, reader, before)
         except WriteTransportError as exc:
             return self._finish(row, OUTCOME_PENDING, exc.code)
@@ -865,7 +865,7 @@ class WriteBackService(WriteFrame):
             return after
 
         return timeout_readback.send_settled(
-            client, "PUT", EDIT_PO_PATH, body, send=lambda: client.put(EDIT_PO_PATH, body), read=read,
+            client, "PUT", EDIT_PO_PATH, send=lambda: client.put(EDIT_PO_PATH, body), read=read,
             unchanged=lambda after: doc_unchanged(base, after), in_time=lambda: not self._expired(),
             before_read=self.db.commit,
         )
@@ -1010,8 +1010,8 @@ class WriteBackService(WriteFrame):
     ) -> WriteActionResult:
         """Second write of a split link: put the vendor-placed new row back to what
         the split sent, at the SO row's location. AutoCount resets a new
-        SO-transferred row to HQ, price 0 and an empty date (B4). Sent once; after a timeout it is
-        read back and, unchanged, sent once more (it names its row: AUTOCOUNT-PO-TIMEOUT-READBACK).
+        SO-transferred row to HQ, price 0 and an empty date (B4). After a timeout it is read back and,
+        unchanged, sent again up to autocount_write_timeout_retries times (AUTOCOUNT-PO-TIMEOUT-READBACK).
         Only the location not landing is ``done`` with ``LOCATION_NOT_MOVED`` (the
         link stands); a price / date not landing is ``mismatch``
         ``ROW_VALUES_NOT_KEPT``, never a quiet ``done`` on a zero-priced row. The values are
@@ -1061,7 +1061,7 @@ class WriteBackService(WriteFrame):
         try:
             if self._expired():
                 raise _SkipMove()
-            # a timeout is read back against the PO after PUT 1; this PUT names its row: retried once when unchanged
+            # a timeout is read back against the PO after PUT 1; this PUT is resent when unchanged
             settled = self._send_settled(client, body2, plan, reader, before, unchanged_from=after1)
             if settled.pending is not None:
                 unknown_after_retry = settled.retried

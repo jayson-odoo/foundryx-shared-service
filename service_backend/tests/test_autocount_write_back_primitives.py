@@ -507,11 +507,11 @@ def test_ac_57_18_so_qty_below_transferred_refused(h):
     assert ok.outcome == "done", ok.error_code
 
 
-# ---- AC-57-05: one retry only for an idempotent edit after a timeout; vendor errors ----------------------
+# ---- AC-57-05: a timed-out write is resent up to the setting's count; vendor errors ----------------------
 
 def test_ac_57_05_timeout_unsaved_edit_is_retried_once_then_pending(h):
-    """AUTOCOUNT-PO-TIMEOUT-READBACK (owner R335): a timed-out edit that read back unchanged is sent ONCE more
-    (an idempotent edit); a second timeout leaves it pending, never a third send."""
+    """AUTOCOUNT-PO-TIMEOUT-READBACK (owner R335, 18 Dec): a timed-out edit that read back unchanged is
+    sent again (default count 1); a second timeout leaves it pending, never a third send."""
     _so(h)
     h.vendor.timeout_next("PUT", "EditSalesOrderbydockey")
     h.vendor.timeout_next("PUT", "EditSalesOrderbydockey")

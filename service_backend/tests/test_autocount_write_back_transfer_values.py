@@ -110,7 +110,7 @@ def test_restore_write_failure_is_a_mismatch_not_done(h, mode):
     h.ac.put2_mode = mode
     res = h.link_split()
     assert res.outcome == "mismatch" and res.error_code == "ROW_VALUES_NOT_KEPT"
-    # never retried, link not undone; a timed-out restore that reads back unchanged is sent once more
+    # the link is not undone; a timed-out restore that reads back unchanged is sent again (default count 1)
     assert len(h.ac.put_calls) == (3 if mode == "timeout" else 2)
     row = h.action(res)
     assert row.outcome == "mismatch" and row.error_code == "ROW_VALUES_NOT_KEPT"

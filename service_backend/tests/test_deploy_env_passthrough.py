@@ -59,6 +59,14 @@ def test_every_rendered_setting_reaches_the_backend_containers(backend_env, rend
     )
 
 
+def test_write_timeout_retries_is_settable_in_production(backend_env, rendered_env):
+    """The retry count is a setting, not fixed in code (owner, 18 Dec): a GitHub variable must reach it."""
+    name = "AUTOCOUNT_WRITE_TIMEOUT_RETRIES"
+    default = Settings.model_fields[name.lower()].default
+    assert backend_env.get(name) == f"${{{name}:-{default}}}"
+    assert rendered_env.get(name) == f"${{{{ vars.{name} || '{default}' }}}}"
+
+
 @pytest.mark.parametrize("name", ADMIN_SWITCHES)
 def test_admin_switch_is_settable_from_a_github_variable(name, backend_env, rendered_env):
     field = name.lower()

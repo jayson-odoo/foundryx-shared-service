@@ -62,7 +62,6 @@ class Settled:
     after: Optional[Doc] = None
     pending: Optional[str] = None
     retried: bool = False
-    timed_out: bool = False
 
 
 def note(client: Any, method: str, path: str, code: str) -> None:
@@ -77,7 +76,6 @@ def send_settled(
     client: Any,
     method: str,
     path: str,
-    body: Any,
     *,
     send: Callable[[], WriteResponse],
     read: Callable[[], Doc],
@@ -85,7 +83,8 @@ def send_settled(
     in_time: Callable[[], bool],
     before_read: Optional[Callable[[], None]] = None,
 ) -> Settled:
-    """Send once; on a timeout read, then resend an unsaved write up to ``autocount_write_timeout_retries`` times (see the module doc). ``read`` raises
+    """Send once; on a timeout read, then resend an unsaved write up to ``autocount_write_timeout_retries``
+    times (see the module doc). ``read`` raises
     ``DocReadError`` when the document cannot be told (``DOC_NOT_FOUND`` for a create = not saved)."""
     try:
         return Settled(response=send())
@@ -102,16 +101,16 @@ def send_settled(
         if after is _NOT_THERE:  # a create that cannot be found yet reads as not saved
             after = None
         elif not unchanged(after):
-            return Settled(after=after, retried=retried, timed_out=True)
+            return Settled(after=after, retried=retried)
         if sent >= max_retries:  # the last allowed retry timed out too (or none allowed): the document decides
             if not retried:
                 note(client, method, path, NOT_SAVED_NO_RETRY)
-                return Settled(pending=WRITE_TIMEOUT, timed_out=True)
+                return Settled(pending=WRITE_TIMEOUT)
             note(client, method, path, TIMEOUT_AGAIN)
-            return Settled(pending=WRITE_TIMEOUT, retried=True, timed_out=True)
+            return Settled(pending=WRITE_TIMEOUT, retried=True)
         if not in_time():
             note(client, method, path, NO_TIME_LEFT)
-            return Settled(pending=WRITE_TIMEOUT, timed_out=True)
+            return Settled(pending=WRITE_TIMEOUT)
         note(client, method, path, RETRY_AFTER_TIMEOUT)
         sent += 1
         try:
@@ -119,18 +118,18 @@ def send_settled(
         except WriteTransportError as exc:
             if exc.code != WRITE_TIMEOUT:
                 note(client, method, path, exc.code)
-                return Settled(pending=exc.code, retried=True, timed_out=True)
+                return Settled(pending=exc.code, retried=True)
             continue  # timed out again: read once more, then retry only while retries remain
         if response.ok:
-            return Settled(response=response, retried=True, timed_out=True)
+            return Settled(response=response, retried=True)
         # the retry was refused: the first save may have landed meanwhile (the read could not see it coming), so
         # the document decides, never the answer alone
         after = _read(client, method, path, read, in_time, before_read, True)
         if isinstance(after, Settled):
             return after
         if after is not _NOT_THERE and not unchanged(after):
-            return Settled(after=after, retried=True, timed_out=True)
-        return Settled(response=response, retried=True, timed_out=True)
+            return Settled(after=after, retried=True)
+        return Settled(response=response, retried=True)
 
 
 _NOT_THERE: Any = object()
@@ -142,16 +141,14 @@ def _read(
 ) -> "Doc | Settled":
     if not in_time():
         note(client, method, path, NO_TIME_LEFT)
-        return Settled(pending=WRITE_TIMEOUT, retried=retried, timed_out=True)
+        return Settled(pending=WRITE_TIMEOUT, retried=retried)
     if before_read is not None:
         before_read()
     try:
         return read()
     except DocReadError as exc:
         if exc.code == "DOC_NOT_FOUND" and method.upper() == "POST":
-            if not retried:
-                return _NOT_THERE
-            note(client, method, path, TIMEOUT_AGAIN)  # the retried create is still not there
+            return _NOT_THERE  # the loop decides: resend while retries remain, else unknown
         else:
             note(client, method, path, CHECK_UNREADABLE)
-        return Settled(pending=WRITE_TIMEOUT, retried=retried, timed_out=True)
+        return Settled(pending=WRITE_TIMEOUT, retried=retried)

@@ -597,7 +597,8 @@ stands, the row sits at the default location, and the CRM should offer "Move loc
 route above). If the unit price, delivery date or discount did not land or could not be verified (second write
 failed, skipped at the deadline, ignored, or written but not read back before the deadline), it answers `mismatch` (502) with `errorCode` `ROW_VALUES_NOT_KEPT`: the link
 stands but the new row is mispriced; show "needs review" and fix the row in AutoCount. The second
-write is never retried.
+write is read back and, when a timeout left it unsaved, resent up to `autocount_write_timeout_retries` times
+(see `ss-autocount-timeout-readback.md`).
 
 `DEADLINE_EXCEEDED`: an action has an overall time budget (under 5 minutes). Past it before any write was
 sent the call is refused `409 DEADLINE_EXCEEDED` (nothing changed); past it after a write was sent it

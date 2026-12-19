@@ -22,8 +22,9 @@ was never known).
    - **matches the request** (the change is in AutoCount and verifies like a 2xx answer would) -> `done`,
      the call log records `SAVED_AFTER_TIMEOUT`.
    - **unchanged** (the document reads exactly as before: same `LastModified`, same rows) -> not saved:
-     - whatever the write is (an edit, a row add, a row delete, a create, a cancel) -> retry the same body ONCE
-       (`RETRY_AFTER_TIMEOUT`), then the normal path judges that answer. Owner ruling, 18 Dec: AutoCount itself
+     - whatever the write is (an edit, a row add, a row delete, a create, a cancel) -> retry the same body, up to
+       `autocount_write_timeout_retries` times (default 1, 0 = never; env `AUTOCOUNT_WRITE_TIMEOUT_RETRIES`;
+       `RETRY_AFTER_TIMEOUT` per resend, `NOT_SAVED_NO_RETRY` when the count is 0), then the normal path judges that answer. Owner ruling, 18 Dec: AutoCount itself
        governs whether a repeat applies.
    - **partly changed** (the document changed but does not verify as the request) -> no retry, `mismatch`
      with the message "Check in AutoCount: <DocNo>" (`PARTLY_SAVED`).
@@ -31,12 +32,13 @@ was never known).
 3. The retry answered with a refusal -> read again before trusting it: changed = the first save landed while the
    retry was in flight (judged as in rule 2), unchanged = the refusal stands. An unchanged read cannot tell a lost
    write from one AutoCount is still saving; AutoCount's own rules decide a repeat.
-4. A second timeout on the retry -> one more read: landed -> `done`; else `pending_verification` with
-   "Check in AutoCount: <DocNo>". Never a second retry.
+4. A timeout on a retry -> one more read: landed -> `done`; unchanged and retries remain -> resend; else
+   `pending_verification` with "Check in AutoCount: <DocNo>" (`TIMEOUT_AGAIN`).
 5. Every step is a row in `ac_api_call_log`: the timed-out call (already), the GET (already, via the reader),
    one `timeout_check` row carrying the decision code, and the retry PUT (via the client).
 6. The action deadline (`ACTION_DEADLINE_SECONDS`) still holds: no read and no retry after it.
-7. One shared function decides (`write_back/timeout_readback.py`); every document write that goes through the
+7. Project registration (create / edit by ProjNo) goes through the same function (owner, 18 Dec: every AutoCount
+   write). One shared function decides (`write_back/timeout_readback.py`); every document write that goes through the
    client calls it (primitives `_send`, plan-55 `_put_and_verify`, the split's second PUT).
 
 ### Real cases

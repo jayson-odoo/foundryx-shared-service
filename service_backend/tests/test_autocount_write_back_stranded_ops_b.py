@@ -208,9 +208,12 @@ def _age_actions(h, seconds):
     h.db.commit()
 
 
-def test_timed_out_add_line_is_not_resent_until_autocount_had_time_to_finish(client, h, gw):
-    """A timed-out PUT may still land: "not found" right away is not trusted (no second write); once the write
+def test_timed_out_add_line_is_not_resent_until_autocount_had_time_to_finish(client, h, gw, monkeypatch):
+    """With the timeout retry count at 0 (owner ruling 18 Dec: the count is a setting), a timed-out PUT may still land: "not found" right away is not trusted (no second write); once the write
     is older than the vendor timeout plus margin, not found releases the key and the line is added once."""
+    from app.config import settings
+
+    monkeypatch.setattr(settings, "autocount_write_timeout_retries", 0)
     lines = len(h.vendor.rows("PO", 7001))
     h.vendor.timeout_next("PUT", "EditPurchaseOrderbydockey")
     first = client.post(ADD, json=add_body(), headers=gw.hdr("b-5"))
