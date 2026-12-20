@@ -110,7 +110,7 @@ records, possibly empty).
 | `refused` | `VENDOR_UNSUPPORTED` | 409 | the switch is off |
 | `refused` | `IDEMPOTENCY_CONFLICT`, `OPERATION_IN_PROGRESS`, `DOC_BUSY` | 409 | same key with another body; same key still running; another write of the same ProjNo still running (any key, or none; a run that crashed stops holding it after 10 minutes); every busy 409 carries `retryAfterSeconds`) |
 | `refused` | `WRITE_DISABLED`, `WRITE_NOT_ALLOWED`, `WRITE_COMPANY_NOT_TEST` | 403 / 409 | no usable write connection / not the test book / the company is not a test book |
-| `pending_verification` | `WRITE_TIMEOUT`, `WRITE_CONNECT`, `VENDOR_ERROR` (bare 5xx), `READ_FAILED`, `REGISTRATION_NOT_FOUND`, `REGISTRATION_AMBIGUOUS`, `DEADLINE_EXCEEDED`, `INTERNAL_ERROR` | 202 | the write may or may not have landed and the read-back could not settle it |
+| `pending_verification` | `WRITE_TIMEOUT`, `WRITE_CONNECT`, `VENDOR_ERROR` (bare 5xx), `READ_FAILED`, `REGISTRATION_NOT_FOUND`, `REGISTRATION_AMBIGUOUS`, `DEADLINE_EXCEEDED`, `INTERNAL_ERROR` | 202 | the write may or may not have landed and the read-back could not settle it (after a `WRITE_TIMEOUT` the write was already read back and sent again up to `autocount_write_timeout_retries` times) |
 | `refused` | `DEADLINE_EXCEEDED` | 409 | the call ran past its overall budget (270 s) before the write was sent; nothing sent |
 | `vendor_error` | `VENDOR_ERROR` | 503 | a bare 4xx with no reason and nothing applied |
 

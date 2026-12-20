@@ -14,6 +14,8 @@ from typing import Any, Dict, List
 
 import pytest
 
+pytestmark = pytest.mark.usefixtures("no_timeout_resend")
+
 from app.main import app  # noqa: F401
 from tests.test_autocount_write_back_gateway_qtso import Gw, code
 from tests.test_autocount_write_back_link_batch import OP, ROUTE, Rig, d_rows, linked_rows, new_rows, puts

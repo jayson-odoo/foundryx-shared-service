@@ -1643,7 +1643,9 @@ class _BatchRun:
         posts = self._posts_since(since)
         found = second.get("outcome") == "done" and second.get("docNo")
         landed = fault == "after"
-        ok = (first.get("outcome") == "pending_verification" and second.get("outcome") == "done" and bool(found)
+        # AUTOCOUNT-PO-TIMEOUT-READBACK: a numbered create that landed is found by the timeout read-back itself
+        first_expected = "done" if landed and number else "pending_verification"
+        ok = (first.get("outcome") == first_expected and second.get("outcome") == "done" and bool(found)
               and third.get("docNo") == second.get("docNo") and posts == 1)
         if landed:
             try:  # the document the resend named is the one AutoCount saved
@@ -1665,8 +1667,8 @@ class _BatchRun:
         self._create_case(case, "b09", "before", None, 4)
 
     def b10(self, case: CaseResult) -> None:
-        case.expected = ("numbered body: the POST lands, then times out; the resend finds the document by DocNo, "
-                         "answers done, 0 second POST")
+        case.expected = ("numbered body: the POST lands, then times out; the timeout read-back finds it by DocNo "
+                         "(done), the resend answers done, 0 second POST")
         self._create_case(case, "b10", "after", f"{_doc_prefix(self.tag)}-QTN", 5)
 
 

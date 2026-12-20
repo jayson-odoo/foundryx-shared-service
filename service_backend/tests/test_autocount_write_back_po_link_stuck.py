@@ -26,6 +26,8 @@ from typing import Any, List
 import httpx
 import pytest
 
+pytestmark = pytest.mark.usefixtures("no_timeout_resend")
+
 from app.main import app  # noqa: F401 - the gateway rig overrides dependencies on it
 from app.models import DEFAULT_TENANT_ID
 from modules.autocount.models import AcWriteAction, AcWriteOperation

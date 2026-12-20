@@ -12,6 +12,8 @@ from types import MappingProxyType
 
 import pytest
 
+pytestmark = pytest.mark.usefixtures("no_timeout_resend")
+
 from modules.autocount.write_back.repository import SpoPoLinkRepository
 from tests.test_autocount_write_back_operations import OpHarness, _line
 from tests.write_back_host_pin import pin_test_write_host  # noqa: F401

@@ -20,7 +20,7 @@ Test file: `service_backend/tests/test_autocount_project_registration.py` (the t
 | AC-71-14 | [BE][T] Same key, same body: the stored answer comes back and nothing is sent |
 | AC-71-15 | [BE][T] Same key, another body: `409 IDEMPOTENCY_CONFLICT`, nothing is sent |
 | AC-71-16 | [BE][T] A create whose POST timed out but landed is read back and answers `done` (one POST) |
-| AC-71-17 | [BE][T] A create whose POST timed out and did not land answers `202 pending_verification WRITE_TIMEOUT`; a same-key resend looks the ProjNo up BEFORE any re-send and, still absent, sends it once more and answers `done` |
+| AC-71-17 | [BE][T] A create whose POST timed out and did not land is read back and sent again (default once); only when every send timed out and the ProjNo is still absent does it answer `202 pending_verification WRITE_TIMEOUT`, and a same-key resend looks the ProjNo up BEFORE any re-send and, still absent, sends it once more and answers `done` |
 | AC-71-18 | [BE][T] A create that landed but whose read-back failed answers `202 pending_verification`; the same-key resend finds it with the same fields and answers `done` with no second POST |
 | AC-71-19 | [BE][T] AutoCount refusing the create is `409 refused VENDOR_REFUSED` with AutoCount's own reason (redacted, first line, capped); the refusal releases the key: the same key runs again after the cause is fixed |
 | AC-71-20 | [BE][T] A field AutoCount holds differently after a create is a warning, not a failure: `200 done`, `warnings ["FIELD_CHANGED"]`, `changedFields [{field, sent, autocount}]` (caller's field names) |
