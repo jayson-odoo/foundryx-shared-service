@@ -37,7 +37,7 @@ from sqlalchemy.orm import Session
 from modules.autocount.alerts import _safe_subject, alert_recipients
 from modules.autocount.models import AcCompany, AcSpoPoLink, AcWriteAction, AcWriteOperation
 from modules.autocount.repositories import CompanyRepository
-from modules.autocount.write_back import call_log as cl, capabilities, frame, guard, payloads, simulate
+from modules.autocount.write_back import call_log as cl, capabilities, frame, guard, payloads, print_door, simulate
 from modules.autocount.write_back.guard import WriteConnectionError
 from modules.autocount.write_back.constants import EDIT_PO_PATH
 from modules.autocount.write_back.frame import (
@@ -3140,7 +3140,8 @@ class OperationService:
     def capabilities(self, company: AcCompany) -> List[Dict[str, Any]]:
         """Every primitive per kind and every operation, enabled or not and why
         (reads the flags now; no AutoCount call). No usable write connection =
-        every entry off with that reason."""
+        every write entry off with that reason; the pdf entries follow the print door's own
+        settings (source connection, else write connection), not the write gate."""
         base_url, refusal = self.prims._resolve_write_base_url(company)
         off = None if base_url is not None else (refusal[0] if refusal else WRITE_DISABLED)
         items: List[Dict[str, Any]] = []
@@ -3160,6 +3161,13 @@ class OperationService:
             entry(name, defn.kind, op_capable(defn))
         # plan 71: project registrations, behind their own admin switch (OFF by default)
         items.extend(ProjectRegistrationService(self.db).capabilities(off))
+        # the AutoCount print door is a read, not tied to the write connection: on per kind only when the
+        # company's connection sets the door and that kind's layout, whatever ``off`` says about writes
+        door = self.prims.print_settings(company)
+        for slug, doc_type in print_door.PDF_KINDS.items():
+            ready = print_door.enabled_for(door, doc_type)
+            items.append({"op": "pdf", "kind": slug, "enabled": ready,
+                          "reasonCode": None if ready else print_door.PDF_NOT_SET_UP})
         return items
 
     def run_primitive(

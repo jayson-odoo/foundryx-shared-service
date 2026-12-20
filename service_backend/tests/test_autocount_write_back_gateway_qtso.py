@@ -656,7 +656,8 @@ def _caps(client, gw, **kw):
     body = r.json()
     items = body if isinstance(body, list) else body["capabilities"]
     short = {"quotations": "QT", "sales-orders": "SO", "purchase-orders": "PO", "shipping-purchase-orders": "SPO",
-             "project-registrations": "PROJREG"}  # plan 71 adds project registrations
+             "project-registrations": "PROJREG",  # plan 71 adds project registrations
+             **{k: k.upper() for k in ("iv", "cs", "cn", "dn")}}  # the pdf door entries
     assert {i["kind"] for i in items} <= set(short), {i["kind"] for i in items}  # wire kind names only
     return {(i["op"], short[i["kind"]]): {**i, "kind": short[i["kind"]]} for i in items}
 
@@ -694,7 +695,8 @@ def test_ac_57_61_write_capabilities_unknown_company_404_and_write_disabled_comp
     body = client.get(f"{PREFIX}/write-capabilities?companyCode=SRT", headers=_hdr(gw.plain))
     assert body.status_code == 200
     items = body.json() if isinstance(body.json(), list) else body.json()["capabilities"]
-    assert items and all(i["enabled"] is False and i["reasonCode"] == "WRITE_DISABLED" for i in items)
+    writes = [i for i in items if i["op"] != "pdf"]  # the pdf door is a read: it does not follow the write-off reason
+    assert writes and all(i["enabled"] is False and i["reasonCode"] == "WRITE_DISABLED" for i in writes)
     assert body.json()["book"] is None  # no write connection = no book SS would write to
 
 
@@ -715,7 +717,7 @@ def test_ss_writecap_book_is_null_when_the_connection_names_a_refused_book(clien
     gw.db.commit()
     body = client.get(f"{PREFIX}/write-capabilities?companyCode=SRT", headers=_hdr(gw.plain)).json()
     assert body["book"] is None and "db1" not in str(body)  # a refused book is never named (AC-57-47)
-    assert all(i["reasonCode"] == "WRITE_NOT_ALLOWED" for i in body["capabilities"])
+    assert all(i["reasonCode"] == "WRITE_NOT_ALLOWED" for i in body["capabilities"] if i["op"] != "pdf")
 
 
 # ---- hygiene -------------------------------------------------------------------------------------------------------------------

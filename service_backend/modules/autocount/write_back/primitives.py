@@ -29,8 +29,9 @@ from sqlalchemy.exc import IntegrityError
 
 from modules.autocount.canonical.documents import ENTITY_PURCHASE_ORDER
 from modules.autocount.models import AcCompany, AcWriteAction
+from modules.autocount.provider import PROVIDER_KEY
 from modules.autocount.repositories import CompanyRepository
-from modules.autocount.write_back import capabilities, frame, guard, payloads, timeout_readback
+from modules.autocount.write_back import auth, capabilities, frame, guard, payloads, print_door, timeout_readback
 from modules.autocount.write_back.line_notes import attach_so_notes, stored_fields_changed
 from modules.autocount.write_back.client import WriteTransportError
 from modules.autocount.write_back.doc_kinds import DocKind, kind_of
@@ -281,6 +282,7 @@ def _vendor_refusal(primitive: str, status: int, body: Any) -> Optional[str]:
 
 
 class PrimitiveService(WriteFrame):
+    print_transport: Optional[Any] = None  # tests: a stand-in print door's transport
     # ── public primitives ────────────────────────────────────────────────────
 
     def create_doc(
@@ -562,6 +564,61 @@ class PrimitiveService(WriteFrame):
         return PrimitiveResult(
             None, frame.OUTCOME_DONE, doc_key=doc.get("DocKey"), doc_no=doc.get("DocNo"), document=doc,
         )
+
+    def _print_connection(self, company: AcCompany) -> Any:
+        """The connection that carries the company's print door: its own source connection when that is an
+        AutoCount connection with a door set, else its write connection. Resolved WITH tenant_id, active only.
+        Not tied to writes: a book outside the write list can set its door on its source connection."""
+        if not company.is_active or self.simulating(company):
+            return None
+        for connection_id in (company.connection_id, company.write_connection_id):
+            conn = (self.connections.get_for_provider(company.tenant_id, connection_id, PROVIDER_KEY)
+                    if connection_id else None)
+            if conn is not None and conn.is_active and print_door.settings_of(conn.config_json) is not None:
+                return conn
+        return None
+
+    def print_settings(self, company: AcCompany) -> Optional[print_door.PrintDoorSettings]:
+        """The company's print door (None = switched off, also for a simulated company)."""
+        conn = self._print_connection(company)
+        return print_door.settings_of(conn.config_json) if conn is not None else None
+
+    def print_pdf(
+        self, *, tenant_id: str, company_id: str, kind: str, doc_key: int, report_name: Optional[str] = None,
+    ) -> print_door.PrintedPdf:
+        """AutoCount's own PDF of one IV / CS / CN / DN, for a company of this tenant whose connection sets a
+        print door. A read: no write connection, write-book list or test-company check applies (the pull key's
+        company scope and the guarded client with redirects off do); never writes, stores nothing. Raises
+        ``PrintDoorError``."""
+        doc_type = print_door.PDF_KINDS[kind]
+        company = CompanyRepository(self.db).get(tenant_id, company_id)
+        conn = self._print_connection(company) if company is not None else None
+        settings = print_door.settings_of(conn.config_json) if conn is not None else None
+        if settings is None:
+            raise print_door.PrintDoorError(print_door.PDF_NOT_SET_UP)
+        default_layout = settings.layout_for(doc_type)
+        if default_layout is None:
+            raise print_door.PrintDoorError(print_door.PDF_NOT_SET_UP)
+        layout = report_name or default_layout
+        book_url = str((conn.config_json or {}).get("baseUrl") or "")
+        try:
+            # the read headers: the API key only when the connection sends it on reads, and only to its own host
+            headers = auth.read_headers(conn) if print_door.same_host(settings.url, book_url) else {}
+        except auth.AuthConfigInvalid:
+            raise print_door.PrintDoorError(print_door.PDF_NOT_SET_UP) from None
+        log = self.new_call_log(company, kind=doc_type, doc_key=doc_key)
+        self.db.commit()  # no transaction open during the print
+        try:
+            return print_door.fetch_pdf(
+                settings, doc_type, doc_key, layout, headers=headers, log=log, book_url=book_url,
+                transport=self.print_transport, tenant_id=company.tenant_id)
+        except print_door.PrintDoorError as exc:
+            if exc.code == print_door.INVALID_REQUEST and report_name is None:
+                # the saved default layout is the one the door lacks: the setup is wrong, not the caller
+                raise print_door.PrintDoorError(print_door.PDF_NOT_SET_UP) from None
+            raise
+        finally:
+            self.db.rollback()
 
     def _new_row(self, call: _Call, company_id: str) -> AcWriteAction:
         return self.actions.add(

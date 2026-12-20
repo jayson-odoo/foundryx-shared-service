@@ -7,6 +7,10 @@ and the size cap are unchanged and not repeated here. Names below are quoted fro
 
 ## Changes
 
+- 2026-12-19 (lane SS-PDF-DOOR): new read route `GET /documents/{kind}/{docKey}/pdf` (section 1b) and `pdf`
+  entries in write-capabilities (section 7). Additive: no existing route or answer changes. Switched off
+  until a company's AutoCount connection sets a print door; it needs no write connection. The door contract the vendor builds is
+  `documentation/plans/sprint-5/57-autocount-print-door-contract.md`.
 - 2026-12-10 (lane SS-AUTOCOUNT-SO-WRITE): new routes for till-order Sales Orders, idempotent on the
   consumer order number whatever API key sends it (section 9): `POST /api/v1/autocount/till-orders`,
   `POST /till-orders/{orderRef}/cancel`, `GET /till-orders/{orderRef}`. Additive: no existing route or
@@ -95,6 +99,21 @@ and `actionId` null and `document` = AutoCount's fields as read (`DocKey`, `DocN
 `LastModified`, `Details[].DtlKey`, ...). A refusal uses the same shape and status mapping:
 `403 WRITE_DISABLED` / `WRITE_NOT_ALLOWED`, `409 DOC_DATE_REQUIRED`, `DOC_NOT_FOUND`, `DOC_AMBIGUOUS`,
 `DOC_KIND_MISMATCH`, `READ_FAILED`. A cancelled document is returned (`Cancelled "T"`), not refused.
+
+### 1b. Read a document as AutoCount's own PDF
+
+`GET /api/v1/autocount/documents/{kind}/{docKey}/pdf?companyCode=SRT[&reportName=<layout>]` for `{kind}` in
+`iv`, `cs`, `cn`, `dn` answers the print AutoCount itself draws, `200 application/pdf`,
+`Content-Disposition: attachment; filename="<DocNo>.pdf"`, `Cache-Control: no-store`. Same key,
+`write_back` scope, company resolution and call log as 1a, but no write gate: no write connection, write-book
+list or test-company check applies, because the door is a read (a book outside the write list gets its PDF too).
+It never writes and stores no PDF.
+`reportName` picks a layout (at most 100 characters); without it the company's default layout for the kind
+is used. The bytes come from the print door set on the company's AutoCount connection, its own source connection or else its write connection (door contract:
+`57-autocount-print-door-contract.md`) and must start with `%PDF-`, be at most 10 MB and arrive within 60
+seconds. Errors are the flat `{code, message}` body: `503 PDF_NOT_SET_UP` (no door address, no default
+layout for the kind, or a saved default layout the door does not have), `404 DOC_NOT_FOUND`, `422 INVALID_REQUEST` (an unknown `reportName` the caller sent, a `docKey` that is not an integer, a `reportName` over 100 characters), `503 UNREACHABLE`, `503 RENDER_TIMEOUT`, `503 NOT_A_PDF`, plus
+`404 UNKNOWN_KIND`. 1a's write refusals (`WRITE_DISABLED`, `WRITE_NOT_ALLOWED`, `WRITE_COMPANY_NOT_TEST`) never apply.
 
 ## 2. Idempotency
 
@@ -420,7 +439,7 @@ Reads the switches now; no AutoCount call. Always `200`:
 
 `book` is the AutoCount book (database) SS writes to for this company: the `<book>` of the write
 connection's `/api/<book>` URL (`db3` in the test period; a live book later). It is `null` when there is
-no usable write connection (every entry then reads `WRITE_DISABLED` or `WRITE_NOT_ALLOWED`; a book off the
+no usable write connection (every write entry then reads `WRITE_DISABLED` or `WRITE_NOT_ALLOWED`; a book off the
 write allowlist is never named). A `DocKey` is only unique inside its book: a consumer that keys documents
 `{book}:{DocKey}` (e.g. `db1:12008`) must refuse an edit, add line, delete line or cancel when its book is
 not this `book` (or `book` is `null`), else the `DocKey` would address an unrelated document in the book
@@ -432,12 +451,17 @@ One entry per primitive (`create_doc`, `edit_doc`, `add_line`, `delete_line`, `c
 one `split_link` on `purchase-orders` and one per operation (`link_row`, `unlink_row`, `relink_row` on
 `purchase-orders`; `spo_link_row`, `spo_unlink_row`, `spo_relink_row` on `shipping-purchase-orders`).
 `reasonCode` is null when enabled, else `WRITE_DISABLED` or `WRITE_NOT_ALLOWED` (no usable write
-connection: every entry is off with that reason) or `VENDOR_UNSUPPORTED`. `split_link` (a part-row link on
+connection: every write entry is off with that reason; the pdf entries do not take it) or `VENDOR_UNSUPPORTED`. `split_link` (a part-row link on
 `po-links`) is enabled when purchase-order edit and add line and the vendor's link on a new row are on.
 The other operation entries are enabled only when delete line, add line and edit are all on for their kind
 (the replace PUT deletes and adds in one write), and for `link_row` / `relink_row` / `unlink_row` the
 vendor's whole-row link / unlink switch too: today the purchase-order operations read on and the
 shipping-purchase-order operations off.
+
+One `pdf` entry per `kind` in `iv`, `cs`, `cn`, `dn` (short codes, not the write kinds' URL slugs): enabled
+only when the company's connection sets the print door address AND a default layout for that kind.
+`reasonCode` is null when enabled, else `PDF_NOT_SET_UP`. The `pdf` entries never take the write-off reason
+(`WRITE_DISABLED` / `WRITE_NOT_ALLOWED`) that every other entry reads when there is no usable write connection.
 
 ## 8. Correlation and tracing
 

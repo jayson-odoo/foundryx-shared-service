@@ -146,6 +146,8 @@ def test_provider_fields_have_no_appsecret_and_no_company(client):
         "stockPageSize", "oneRequestAtATime", "slowPageSeconds",
         "stopAfterFailures", "stopMinutes",
         "apiKey", "apiKeyHeader", "apiKeyFormat", "apiKeyOnReads",
+        # SS-PDF-DOOR
+        "printDoorUrl", "printLayoutIV", "printLayoutCS", "printLayoutCN", "printLayoutDN",
     ]
 
     fields = {f["key"]: f for f in AutoCountProvider().fields()}
