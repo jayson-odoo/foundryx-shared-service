@@ -75,8 +75,8 @@ def test_never_writes_and_logs_one_call_row(client, gw, door):
 
 
 @pytest.mark.parametrize("mode,status,error", [
-    ("timeout", 504, "RENDER_TIMEOUT"), ("connect", 502, "UNREACHABLE"),
-    ("html", 502, "NOT_A_PDF"), ("huge", 502, "NOT_A_PDF"), ("error", 502, "UNREACHABLE"),
+    ("timeout", 503, "RENDER_TIMEOUT"), ("connect", 503, "UNREACHABLE"),
+    ("html", 503, "NOT_A_PDF"), ("huge", 503, "NOT_A_PDF"), ("error", 503, "UNREACHABLE"),
 ])
 def test_door_failures_answer_a_coded_error(client, gw, door, mode, status, error):
     door.mode = mode
@@ -272,7 +272,7 @@ def test_three_failed_door_calls_in_a_row_switch_the_safety_stop_on(client, gw, 
     door.mode = "error"
     assert fake_gate.stopped_until(DOOR_URL, tenant_id=DEFAULT_TENANT_ID) is None
     for _ in range(3):
-        assert _pdf(client, gw).status_code == 502
+        assert _pdf(client, gw).status_code == 503
     assert fake_gate.stopped_until(DOOR_URL, tenant_id=DEFAULT_TENANT_ID) is not None
     door.mode = None
     assert _pdf(client, gw).status_code == 200  # the stop never refuses a person's call
