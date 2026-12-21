@@ -77,6 +77,7 @@ from app.status_engine.scoped import (
     materialize_scope,
 )
 from app.import_engine.sanitize import sanitize_row
+from app.schemas.base import utc_iso_z
 
 # The minimal seed graph every new form's submissions start on (D4). Flag
 # semantics, never labels: ``is_active`` on a SCOPED status means "the
@@ -1385,6 +1386,8 @@ def _camel_value(row: Dict[str, Any], column: str) -> str:
     uses snake keys - the schema aliases to camel only at serialization)."""
     snake = re.sub(r"(?<!^)(?=[A-Z])", "_", column).lower()
     value = row.get(snake, row.get(column, ""))
+    if isinstance(value, datetime):
+        return utc_iso_z(value)
     return "" if value is None else str(value)
 
 
