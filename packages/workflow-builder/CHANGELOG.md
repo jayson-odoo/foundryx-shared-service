@@ -9,6 +9,17 @@ A pull request that changes an exported type file (`types/index.d.ts`, `src/type
 
 ## [Unreleased]
 
+## [0.3.0] - 2026-12-22
+
+Release tag: `foundryx-workflow-builder-v0.3.0`.
+
+### Added
+- `WorkflowEditor` options `hideToolbar` (hides the built-in header row) and `hideTabs` (hides the Editor and Runs switch), so a host can draw its own header.
+- `WorkflowEditor` state and actions for a host header: `onStateChange` (workflow id, name, `dirty`, `valid`, `published`, `saving`, `ready`) and `actionsRef` (`setName`, `save`, `validate`, `publish`, `unpublish`, `archive`), or the `useWorkflowEditorControls()` hook that wires both.
+- `WorkflowEditor` events `onPublished`, `onUnpublished` and `onArchived`.
+- `WorkflowEditor` options `initialView="runs"` and `initialRunId`, which open the editor on its Runs view with a given run selected, for a host's run history page.
+- `WorkflowList` options `hideToolbar` and `emptyState` (replaces the built-in "No workflows yet." line).
+
 ## [0.1.0] - 2026-12-19
 
 Release tag: `foundryx-workflow-builder-v0.1.0` (commit 2036b494).

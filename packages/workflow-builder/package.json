@@ -1,6 +1,6 @@
 {
   "name": "@foundryx/workflow-builder",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "description": "The Foundryx workflow canvas, node palette, node drawer, run list and run replay, with a workflow list and editor, for any host that reaches the shared service.",
   "type": "module",
   "license": "UNLICENSED",
