@@ -29,7 +29,7 @@ from app.import_engine.registry import (
     RESOLVE_FIND_OR_CREATE,
     get_importer,
 )
-from app.import_engine.sanitize import sanitize_cell
+from app.import_engine.sanitize import excel_list_formula, sanitize_cell
 from app.models.import_job import (
     IMPORT_MODES,
     ImportJob,
@@ -728,9 +728,9 @@ class ImportService:
             # in-cell dropdown for bounded enum/option columns
             opts = col.options if isinstance(col.options, list) else None
             if opts:
-                values = ",".join(str(o["value"] if isinstance(o, dict) else o) for o in opts)
-                if len(values) <= 255:
-                    dv = DataValidation(type="list", formula1=f'"{values}"', allow_blank=not col.required)
+                formula = excel_list_formula(o["value"] if isinstance(o, dict) else o for o in opts)
+                if formula is not None:
+                    dv = DataValidation(type="list", formula1=formula, allow_blank=not col.required)
                     ws.add_data_validation(dv)
                     letter = openpyxl.utils.get_column_letter(col_idx)
                     dv.add(f"{letter}2:{letter}1000")
