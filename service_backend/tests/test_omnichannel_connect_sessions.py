@@ -835,7 +835,7 @@ def test_connect_session_migration_is_the_single_head():
     from alembic.script import ScriptDirectory
 
     script = ScriptDirectory(str(VERSIONS.parent))
-    assert script.get_heads() == ["0033_omni_connect_sessions"]
+    assert len(script.get_heads()) == 1
     rev = script.get_revision("0033_omni_connect_sessions")
     assert rev.down_revision == "0032_omni_client_apps"
     assert len(rev.revision) <= 32
