@@ -19,6 +19,7 @@ import pytest
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 
 TOKEN_MODULES = [
+    "app/assertions.py",
     "app/security.py",
     "app/dependencies.py",
     "app/scoped_tokens.py",

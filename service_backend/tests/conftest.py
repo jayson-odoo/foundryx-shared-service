@@ -489,6 +489,23 @@ def _release_fastapi_callable_caches():
 
 
 @pytest.fixture(autouse=True)
+def _record_dev_mail(monkeypatch):
+    """FOSS-27: stored mail keeps no link token, so record each dev-delivered
+    link for ``tests/link_mail.py`` (the way a user receives it)."""
+    from app.services.email_service import OutboxEmailService
+    from tests import link_mail
+
+    link_mail.DELIVERED.clear()
+    original = OutboxEmailService._dev_deliver
+
+    def _record(self, template_key, to_email, link):
+        link_mail.DELIVERED.append((to_email, template_key, link))
+        return original(self, template_key, to_email, link)
+
+    monkeypatch.setattr(OutboxEmailService, "_dev_deliver", _record)
+
+
+@pytest.fixture(autouse=True)
 def _isolate_reference_guards():
     """Snapshot/restore the process-global reference-guard registry per test.
 

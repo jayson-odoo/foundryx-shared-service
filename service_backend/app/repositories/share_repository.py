@@ -19,7 +19,7 @@ class ShareRepository:
 
     def get_by_token(self, token: str) -> Optional[FileShare]:
         """The ONE non-tenant-scoped lookup - the token is the global capability."""
-        return self.db.query(FileShare).filter(FileShare.token == token).first()
+        return self.db.query(FileShare).filter(FileShare.token.matches(token)).first()
 
     def get(self, tenant_id: str, share_id: str) -> Optional[FileShare]:
         return (

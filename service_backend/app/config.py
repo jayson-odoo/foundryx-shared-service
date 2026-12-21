@@ -31,6 +31,11 @@ class Settings(BaseSettings):
     # The backend JWT exp is the real session boundary either way.
     remember_me_expire_minutes: int = 43200  # 30d
 
+    # Maximum age of an impersonation session (FOSS-27). Past it the session
+    # ends and requests run as the admin again (signed back to themselves,
+    # never signed out). Env IMPERSONATION_MAX_AGE_MINUTES.
+    impersonation_max_age_minutes: int = 60
+
     # ── Auth hardening (plan 10) ─────────────────────────────────────────────
     # Single-use token TTLs (per-tenant control = BL-039).
     reset_token_ttl_minutes: int = 60

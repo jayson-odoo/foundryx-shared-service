@@ -6,6 +6,7 @@ tenant scoping reflect the target. `get_real_user` ignores the header (used by t
 impersonation endpoints). `get_actor_user_id` always returns the real admin, so
 records are never attributed to the impersonated user (plan 03 §13).
 """
+from datetime import datetime, timezone
 from typing import Callable, Optional, Set
 
 from fastapi import Depends, HTTPException, Request, status
@@ -197,6 +198,12 @@ def _maybe_apply_impersonation(request: Request, db: Session, real_user: User) -
         .first()
     )
     if row is None:
+        return real_user
+    if row.is_past_max_age():
+        # FOSS-27: a session past its maximum age ends here; this request and
+        # every later one run as the admin (no error, not signed out).
+        row.ended_at = datetime.now(timezone.utc)
+        db.commit()
         return real_user
 
     target = UserRepository(db).get_by_id(target_id, real_user.tenant_id)

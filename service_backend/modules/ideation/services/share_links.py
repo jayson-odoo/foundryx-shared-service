@@ -106,7 +106,7 @@ def resolve_share(db: Session, token: str) -> Optional[Tuple[IdeaShareLink, Idea
     tenant)."""
     if not LINK_TOKEN_RE.fullmatch(token or ""):
         return None
-    row = db.query(IdeaShareLink).filter(IdeaShareLink.token == token).first()
+    row = db.query(IdeaShareLink).filter(IdeaShareLink.token.matches(token)).first()
     if row is None or row.revoked_at is not None:
         return None
     idea = (

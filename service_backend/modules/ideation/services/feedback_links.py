@@ -166,7 +166,7 @@ def resolve_link(db: Session, token: str) -> Optional[Tuple[IdeaContactLink, Con
     cancelled, or a contact that no longer exists in the link's tenant)."""
     if not LINK_TOKEN_RE.fullmatch(token or ""):
         return None
-    row = db.query(IdeaContactLink).filter(IdeaContactLink.token == token).first()
+    row = db.query(IdeaContactLink).filter(IdeaContactLink.token.matches(token)).first()
     if row is None or row.revoked_at is not None:
         return None
     contact = _contact(db, row.tenant_id, row.contact_id)

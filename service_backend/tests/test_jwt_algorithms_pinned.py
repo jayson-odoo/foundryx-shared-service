@@ -5,9 +5,10 @@ confusion out of reach:
 - every ``jwt.decode`` names a literal ``algorithms=`` list of HMAC
   algorithms, never ``none``;
 - every ``jwt.encode`` signs with a named HMAC algorithm;
-- signature checks are never switched off, except the one unverified read of
+- signature checks are never switched off, except the unverified read of
   ``iss`` that picks the omnichannel embed connection whose secret then
-  verifies the same assertion;
+  verifies the same assertion, and the refusal-text choice in
+  ``app/assertions.py`` for an assertion that already failed;
 - nothing imports python-jose or ecdsa, and ``jwt`` is PyJWT.
 """
 from __future__ import annotations
@@ -18,8 +19,10 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 SOURCES = [p for d in ("app", "modules", "scripts") for p in (ROOT / d).rglob("*.py")]
 
-# The only place an unverified decode is allowed (the issuer lookup).
-UNVERIFIED_READS = {"modules/omnichannel/services/embed_session_service.py"}
+# The only places an unverified decode is allowed: the issuer lookup that
+# picks the connection, and the refusal-text choice for an assertion that
+# already failed verification (FOSS-27).
+UNVERIFIED_READS = {"modules/omnichannel/services/embed_session_service.py", "app/assertions.py"}
 
 
 def _calls(name: str):
