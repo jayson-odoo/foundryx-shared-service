@@ -147,6 +147,23 @@ def test_a_staff_socket_closes_when_its_user_is_blocked(client, session_factory)
     assert _open_until_closed(client, wid, _token(client), block) == 4403
 
 
+def test_a_staff_socket_closes_when_its_user_is_trashed(client, session_factory):
+    """Trashing a user changes neither status nor the revocation stamp, so the
+    socket's liveness check must read the trash flag itself, as REST does."""
+    from app.models import User
+    from tests.conftest import ACTIVE_EMAIL
+
+    wid = _default_ws_id(session_factory)
+
+    def trash():
+        db = session_factory()
+        db.query(User).filter(User.email == ACTIVE_EMAIL).one().is_trashed = True
+        db.commit()
+        db.close()
+
+    assert _open_until_closed(client, wid, _token(client), trash) == 4403
+
+
 def test_an_embed_socket_closes_when_its_workspace_is_trashed(client, session_factory):
     from modules.omnichannel.models import Workspace
     from tests.test_omnichannel_embed import _assertion, _exchange, _make_connection

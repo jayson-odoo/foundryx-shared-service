@@ -661,7 +661,11 @@ def ensure_share(
 ) -> ShareOut:
     try:
         return ShareService(db).ensure(
-            current_user.tenant_id, current_user, body.targetKind, body.targetId
+            current_user.tenant_id,
+            current_user,
+            body.targetKind,
+            body.targetId,
+            can_manage="documents.manage" in effective_permission_keys(current_user),
         )
     except (ShareNotFound, ShareInvalid) as exc:
         raise _share_http(exc)

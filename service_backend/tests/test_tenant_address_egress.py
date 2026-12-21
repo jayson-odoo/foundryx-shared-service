@@ -125,3 +125,19 @@ def test_the_autocount_sign_in_never_reaches_a_private_address(connections):
     with pytest.raises(AutoCountTransportError, match="not allowed"):
         client.login()
     assert connections == []
+
+
+def test_the_development_loopback_exemption_is_an_address_not_a_name_prefix(monkeypatch):
+    """Development lets a CRM on loopback through; a host NAME that merely
+    starts with "127." can resolve anywhere and must not ride that exemption."""
+    from app.config import settings
+    from app.services.url_guard import dev_loopback_exempt
+
+    monkeypatch.setattr(settings, "environment", "development")
+    assert dev_loopback_exempt("localhost")
+    assert dev_loopback_exempt("127.0.0.1")
+    assert dev_loopback_exempt("127.5.6.7")
+    assert not dev_loopback_exempt("127.attacker.example")
+    assert not dev_loopback_exempt("127.0.0.1.attacker.example")
+    monkeypatch.setattr(settings, "environment", "production")
+    assert not dev_loopback_exempt("127.0.0.1")

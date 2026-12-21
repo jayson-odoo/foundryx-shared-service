@@ -93,6 +93,31 @@ describe('ShareDialog (Google model)', () => {
     },
   );
 
+  // A restricted share can carry a stored Editor role; widening it to the
+  // workspace without Manage documents would hand out edit (server 403), so
+  // the dialog widens it as Viewer instead.
+  it('without Manage documents, widening a restricted Editor share sends Viewer', async () => {
+    ensureShare.mockResolvedValue({ ...baseShare, generalAccess: 'restricted', capability: 'edit' });
+    render(<ShareDialog target={TARGET} ceiling="edit" canManage={false} onClose={() => {}} />);
+    await screen.findByTestId('share-url');
+
+    fireEvent.click(screen.getByRole('combobox', { name: 'General access' }));
+    fireEvent.click(screen.getByRole('option', { name: 'Anyone in the workspace' }));
+
+    expect(updateShare).toHaveBeenCalledWith('s-1', { generalAccess: 'workspace', capability: 'view' });
+  });
+
+  it('a manager widening a restricted Editor share keeps Editor', async () => {
+    ensureShare.mockResolvedValue({ ...baseShare, generalAccess: 'restricted', capability: 'edit' });
+    render(<ShareDialog target={TARGET} ceiling="edit" canManage onClose={() => {}} />);
+    await screen.findByTestId('share-url');
+
+    fireEvent.click(screen.getByRole('combobox', { name: 'General access' }));
+    fireEvent.click(screen.getByRole('option', { name: 'Anyone in the workspace' }));
+
+    expect(updateShare).toHaveBeenCalledWith('s-1', { generalAccess: 'workspace' });
+  });
+
   it('renders the People + General access sections', async () => {
     render(<ShareDialog target={TARGET} ceiling="view" canManage onClose={() => {}} />);
     await screen.findByTestId('share-url');

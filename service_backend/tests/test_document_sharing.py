@@ -234,6 +234,55 @@ def test_an_edit_grant_a_manager_gave_stays_when_a_sharer_edits_the_share(client
     assert {p["id"]: p["capability"] for p in body["people"]} == {editor_id: "edit", uid: "view"}
 
 
+def _revoked_edit_share(client, session_factory):
+    """A manager's workspace+edit share with a named editor, then revoked."""
+    email, pw, _ = _make_user(session_factory, ["documents.read", "documents.share"])
+    _, _, editor_id = _make_user(session_factory, ["documents.read"])
+    admin = _admin(client)
+    f = _upload(client, admin, "doc.pdf", PDF)
+    share = _share(
+        client, admin, "file", f["id"],
+        generalAccess="workspace", capability="edit",
+        people=[{"userId": editor_id, "capability": "edit"}],
+    )
+    assert client.post(
+        "/documents/shares/revoke", json={"ids": [share["id"]]}, headers=admin
+    ).status_code == 204
+    return _headers(client, email, pw), f, share, editor_id
+
+
+def test_a_sharer_reopening_a_revoked_link_does_not_bring_back_edit(client, session_factory):
+    """Revoke ends the manager's edit grants; a user without Manage documents
+    re-opening the dialog (which re-enables the link) gets it back view-only."""
+    h, f, _, editor_id = _revoked_edit_share(client, session_factory)
+
+    body = _ensure(client, h, "file", f["id"])
+
+    assert body["isDisabled"] is False
+    assert body["capability"] == "view"
+    assert {p["id"]: p["capability"] for p in body["people"]} == {editor_id: "view"}
+
+
+def test_a_sharer_re_enabling_a_revoked_link_does_not_bring_back_edit(client, session_factory):
+    h, _, share, editor_id = _revoked_edit_share(client, session_factory)
+
+    res = _update(client, h, share["id"], isDisabled=False)
+
+    assert res.status_code == 200, res.text
+    body = res.json()
+    assert body["capability"] == "view"
+    assert {p["id"]: p["capability"] for p in body["people"]} == {editor_id: "view"}
+
+
+def test_a_manager_reopening_a_revoked_link_keeps_its_grants(client, session_factory):
+    _, f, _, editor_id = _revoked_edit_share(client, session_factory)
+
+    body = _ensure(client, _admin(client), "file", f["id"])
+
+    assert body["capability"] == "edit"
+    assert {p["id"]: p["capability"] for p in body["people"]} == {editor_id: "edit"}
+
+
 def test_ensure_requires_share_permission(client, session_factory):
     email, pw, _ = _make_user(session_factory, ["documents.read"])
     admin = _admin(client)

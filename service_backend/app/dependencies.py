@@ -114,13 +114,18 @@ def user_session_valid(user: Optional[User], payload: dict) -> bool:
 
     Shared by every path that turns a staff JWT into a user (``_resolve_user``,
     the omnichannel media route, the omnichannel WS staff branch) so they can
-    never drift: only an ACTIVE user's token authenticates (a user later set
+    never drift: only an ACTIVE, untrashed user's token authenticates (a user later set
     BLOCKED / INACTIVE is signed out on their next request), and only a token
     issued after the user's last revocation stamp.
     """
     if user is None:
         return False
     if user.status != UserStatus.ACTIVE.value:
+        return False
+    # A trashed user keeps their status and revocation stamp, so check it here:
+    # the media route and the live socket load the user without the trash
+    # filter `_resolve_user` applies.
+    if getattr(user, "is_trashed", False):
         return False
     # Revoked by a password set/reset, block or logout after this token was issued.
     if token_issued_before(payload, user.tokens_valid_after):

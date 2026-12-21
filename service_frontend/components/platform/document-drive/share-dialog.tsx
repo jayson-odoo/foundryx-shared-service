@@ -229,7 +229,18 @@ function Body({
             <SearchSelect
               options={accessOptions}
               value={share.generalAccess}
-              onChange={(v) => patch({ generalAccess: v as ShareGeneralAccess })}
+              onChange={(v) => {
+                const next = v as ShareGeneralAccess;
+                // Without Manage documents a stored Editor role cannot become a
+                // new workspace or public edit grant (the server refuses it):
+                // widen as Viewer instead.
+                const wouldGiveEdit =
+                  !canManage &&
+                  share.capability === 'edit' &&
+                  next !== 'restricted' &&
+                  (share.generalAccess === 'restricted' || next === 'public');
+                void patch(wouldGiveEdit ? { generalAccess: next, capability: 'view' } : { generalAccess: next });
+              }}
               ariaLabel="General access"
             />
           </div>

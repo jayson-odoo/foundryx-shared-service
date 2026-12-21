@@ -493,10 +493,16 @@ def dev_loopback_exempt(host: str) -> bool:
     local service (a CRM on ``localhost``): loopback only, development only."""
     from app.config import settings
 
+    if settings.environment != "development":
+        return False
     lowered = (host or "").strip().lower()
-    return settings.environment == "development" and (
-        lowered == "localhost" or lowered.startswith("127.")
-    )
+    if lowered == "localhost":
+        return True
+    # An address literal only: a NAME starting with "127." resolves anywhere.
+    try:
+        return ipaddress.ip_address(lowered).is_loopback
+    except ValueError:
+        return False
 
 
 def public_addresses(host: str, port: int, *, subject: str) -> typing.List[str]:

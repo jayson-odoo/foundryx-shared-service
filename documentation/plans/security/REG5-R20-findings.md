@@ -56,3 +56,28 @@ Checked against the code on the PR head. None of FOSS-20..30 is closed outright 
 | Egress guard / https-only on tenant-set CRM, Sorento, AutoCount and SMTP addresses | A tenant whose CRM, Sorento or AutoCount base URL or SMTP host is a private address or plain http. Prod CRM origin is https. Development loopback stays exempt (`dev_loopback_exempt`, `_dev_local_exempt`). The platform SMTP row (deployment relay) may use any host (`operator_owned`). The newer AutoCount client already had this guard, so the older client now matches it | `test_tenant_address_egress.py`, `test_smtp_host_guard.py` allow cases |
 | 4403 on an open socket | Staff after sign-out, block, permission or membership loss (an expired staff token alone does NOT close it). Embed sockets at token expiry: the widget renews at about 80% of the token life (`omnichannel-embed/use-embed-session.ts`) and the socket client reconnects with the fresh token after a 4403, retry budget reset on every open (`services/conversation-service.real.ts:345`) | `test_omnichannel_ws.py` live-socket tests |
 | `frame-ancestors 'self'` + `X-Frame-Options: SAMEORIGIN` on sign-in and staff pages | Any site framing a staff page. Every partner frame lives under an open segment and keeps its policy: the CRM frames `/public/feedback/board` and `/public/feedback/share` (`feedback-link-contract.md`), embeds use `/embed/feedback` and `/embed/omnichannel`, public forms and documents `/public/*`, the portal `/portal/*`, the Meta callback `/wa-callback`. The planner3d page is top-level by contract (`planner3d/module-contract.md` item 10) | `middleware.test.ts` open-segment cases |
+
+## 4. Security review on the PR head (lane TAKEOVER-FOSS-11)
+
+Run on `950951ff` (security-reviewer, read-only). No blockers. Fixed in this PR, each with a red-first test:
+
+| Review item | Fix | Test |
+|---|---|---|
+| A trashed staff user kept an open live socket and could open a new one (trash changes neither status nor the revocation stamp) | `user_session_valid` refuses a trashed user, so the socket, its re-check and the media route all follow REST (`app/dependencies.py`) | `test_omnichannel_ws.py::test_a_staff_socket_closes_when_its_user_is_trashed` |
+| A revoked share's edit grants came back when a non-manager re-opened the dialog or re-enabled the link | Re-enabling without Manage documents turns every edit grant into view; a manager keeps them (`share_service.py` `_drop_edit_grants`) | `test_document_sharing.py` revoked-link tests (3) |
+| The development loopback exemption matched any host name starting with "127." | Address literal check (`ipaddress.is_loopback`) plus `localhost` (`url_guard.dev_loopback_exempt`) | `test_tenant_address_egress.py::test_the_development_loopback_exemption_is_an_address_not_a_name_prefix` |
+| Share dialog let a non-manager widen a restricted share stored as Editor (guaranteed 403) | Widen as Viewer for a non-manager | `share-dialog.test.tsx` widen tests (2) |
+
+Left open, each with its owner (stored rows written before these fixes, or outside this branch's fixes):
+
+| Open item | Owner |
+|---|---|
+| Cross-tenant `workspace_members` rows written before `a3078f11` stay; `member_exists`, `member_ids_subset` and `key_workflows.py` `omnichannelMember` read them without the user-tenant join. Needs a cleanup migration or the join | FOSS-30 / TAKEOVER-FOSS-TENANT |
+| Meetings: calendar ownership is "not someone else's" only; duplicate `calendar_email` rows saved before `5a0ef52d` keep syncing; no unique index on `(tenant_id, lower(calendar_email))` | TAKEOVER-FOSS-TENANT |
+| Pull keys issued before `ac4f101e` by issuers without `autocount.sync.read` keep reading goods received notes; needs a sweep | TAKEOVER-FOSS-TOKEN |
+| The impersonation banner (`ImpersonationService.current`) does not apply the per-request ceiling, so it can say "impersonating" while the admin acts as themselves | FOSS-27 |
+| `url_guard.public_addresses` calls `getaddrinfo` with no deadline (slow resolver can stall a dispatcher pass) | FOSS-22 / TAKEOVER-FOSS-NET |
+| The older `modules/autocount/http_client._is_dev_local_host` keeps the "127." name-prefix match (development only) | TAKEOVER-FOSS-NET |
+| `settings.environment` defaults to "development", which turns on every development exemption on a host started without it | FOSS-29 |
+| `/portal/**` and `/public/**` pages (password entry, upload) can be framed by any site, by design | TAKEOVER-FOSS-FILES |
+| Any `documents.share` holder can edit or revoke any share in the tenant (no owner scoping) | TAKEOVER-FOSS-FILES |
