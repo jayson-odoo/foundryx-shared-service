@@ -1,0 +1,475 @@
+"""FOSS-27 exploit tests (REG5-R20 Shared Service pen-test fix plan).
+
+General cause: bearer secrets stored and trusted without hashing, expiry or a
+maximum age. Each test performs the attack:
+
+(a) a database dump of every link-token table holds no usable token: the stored
+    values never contain the URL token, and replaying a stored value fails;
+(b) a link issued before the migration (plaintext + backfilled hash) still
+    works, once where it is single-use;
+(c) used, expired and revoked tokens still fail;
+(d) an externally signed embed assertion without ``exp`` is refused, one with
+    ``exp`` still passes;
+(e) an impersonation session older than the cap ends and the request runs as
+    the admin.
+
+Every value here is a fake, stable test value.
+"""
+import hashlib
+import re
+import time
+from datetime import datetime, timedelta, timezone
+
+import pytest
+from jose import jwt
+from sqlalchemy import select
+
+from app.config import settings
+from app.models import DEFAULT_TENANT_ID
+from app.models.email_change_request import EmailChangeRequest
+from app.models.email_outbox import EmailOutbox
+from app.models.invite_token import InviteToken
+from app.models.user import User
+from tests.conftest import ACTIVE_EMAIL, ACTIVE_PASSWORD
+
+STRONG_PASSWORD = "NewPass1!"
+
+
+def _sha(raw: str) -> str:
+    return hashlib.sha256(raw.encode("utf-8")).hexdigest()
+
+
+def _dump(db, model) -> list:
+    """Every stored string value of every row: what a leaked backup holds."""
+    table = model.__table__
+    out = []
+    for row in db.execute(select(table)).mappings():
+        out.extend(str(v) for v in row.values() if isinstance(v, str))
+    return out
+
+
+def _assert_not_in_dump(db, model, raw: str) -> None:
+    for value in _dump(db, model):
+        assert raw not in value, f"{model.__tablename__} stores the link token in plaintext"
+
+
+def _link_token(html: str, path: str) -> str:
+    m = re.search(re.escape(path) + r"\?token=([A-Za-z0-9_\-]+)", html)
+    assert m, f"no {path} link in the mail"
+    return m.group(1)
+
+
+def _latest_mail(db, to: str, template_key: str) -> EmailOutbox:
+    row = (
+        db.query(EmailOutbox)
+        .filter(EmailOutbox.to_email == to, EmailOutbox.template_key == template_key)
+        .order_by(EmailOutbox.created_at.desc(), EmailOutbox.id.desc())
+        .first()
+    )
+    assert row is not None
+    return row
+
+
+def _login(client, email=ACTIVE_EMAIL, password=ACTIVE_PASSWORD) -> str:
+    res = client.post("/auth/login", json={"email": email, "password": password})
+    assert res.status_code == 200, res.text
+    return res.json()["access_token"]
+
+
+def _auth(token: str) -> dict:
+    return {"Authorization": f"Bearer {token}"}
+
+
+# ── (a)-(c) password reset / invite (invite_tokens) ──────────────────────────
+
+
+def test_reset_token_is_not_stored_and_stored_value_does_not_redeem(client, session_factory):
+    client.post("/auth/forgot-password", json={"email": ACTIVE_EMAIL})
+    db = session_factory()
+    try:
+        raw = _link_token(_latest_mail(db, ACTIVE_EMAIL, "auth.password_reset").html_body, "/change-password")
+        _assert_not_in_dump(db, InviteToken, raw)
+        stored = [v for v in _dump(db, InviteToken) if len(v) >= 32]
+    finally:
+        db.close()
+
+    # Replaying anything a dump holds fails.
+    for value in stored:
+        res = client.post("/auth/set-password", json={"token": value, "password": STRONG_PASSWORD})
+        assert res.status_code == 400
+    # The emailed link still works, once.
+    assert client.post("/auth/set-password", json={"token": raw, "password": STRONG_PASSWORD}).status_code == 200
+    assert client.post("/auth/set-password", json={"token": raw, "password": "Another1!"}).status_code == 400
+
+
+def test_reset_link_issued_before_migration_still_works_once(client, session_factory):
+    raw = "legacy-reset-token-0000000000000000000000000"
+    db = session_factory()
+    try:
+        user = db.query(User).filter(User.email == ACTIVE_EMAIL).first()
+        # Exactly what the migration leaves behind: plaintext + backfilled hash.
+        db.execute(
+            InviteToken.__table__.insert().values(
+                id="legacy-reset-1",
+                token=raw,
+                token_hash=_sha(raw),
+                user_id=user.id,
+                tenant_id=DEFAULT_TENANT_ID,
+                expires_at=datetime.now(timezone.utc) + timedelta(minutes=30),
+            )
+        )
+        db.commit()
+    finally:
+        db.close()
+    assert client.post("/auth/set-password", json={"token": raw, "password": STRONG_PASSWORD}).status_code == 200
+    assert client.post("/auth/set-password", json={"token": raw, "password": "Another1!"}).status_code == 400
+
+
+def test_expired_reset_token_still_fails(client, session_factory):
+    client.post("/auth/forgot-password", json={"email": ACTIVE_EMAIL})
+    db = session_factory()
+    try:
+        raw = _link_token(_latest_mail(db, ACTIVE_EMAIL, "auth.password_reset").html_body, "/change-password")
+        row = db.query(InviteToken).order_by(InviteToken.created_at.desc()).first()
+        row.expires_at = datetime.now(timezone.utc) - timedelta(minutes=1)
+        db.commit()
+    finally:
+        db.close()
+    assert client.post("/auth/set-password", json={"token": raw, "password": STRONG_PASSWORD}).status_code == 400
+
+
+# ── (a) email change (email_change_requests old/new) ─────────────────────────
+
+NEW_EMAIL = "foss27-new@example.com"
+
+
+def test_email_change_tokens_are_not_stored(client, session_factory):
+    token = _login(client)
+    res = client.post(
+        "/me/change-email",
+        headers=_auth(token),
+        json={"newEmail": NEW_EMAIL, "password": ACTIVE_PASSWORD},
+    )
+    assert res.status_code in (200, 201, 202), res.text
+    db = session_factory()
+    try:
+        old_raw = _link_token(_latest_mail(db, ACTIVE_EMAIL, "account.email_change_approve").html_body, "/approve-email-change")
+        _assert_not_in_dump(db, EmailChangeRequest, old_raw)
+        stored = [v for v in _dump(db, EmailChangeRequest) if len(v) >= 32]
+    finally:
+        db.close()
+    for value in stored:
+        assert client.post("/auth/approve-email-change", json={"token": value}).status_code == 400
+
+    assert client.post("/auth/approve-email-change", json={"token": old_raw}).status_code == 200
+    db = session_factory()
+    try:
+        new_raw = _link_token(_latest_mail(db, NEW_EMAIL, "account.email_change_verify").html_body, "/verify-email-change")
+        _assert_not_in_dump(db, EmailChangeRequest, new_raw)
+        _assert_not_in_dump(db, EmailChangeRequest, old_raw)
+    finally:
+        db.close()
+    # Used old token fails; the new one works once.
+    assert client.post("/auth/approve-email-change", json={"token": old_raw}).status_code == 400
+    assert client.post("/auth/verify-email-change", json={"token": new_raw}).status_code == 200
+    assert client.post("/auth/verify-email-change", json={"token": new_raw}).status_code == 400
+
+
+# ── (a)-(c) document share link (file_shares) ────────────────────────────────
+
+
+def _make_folder(client, headers) -> str:
+    res = client.post("/documents/folders", headers=headers, json={"name": f"foss27-{time.time_ns()}"})
+    assert res.status_code in (200, 201), res.text
+    return res.json()["id"]
+
+
+def test_document_share_token_is_not_stored(client, session_factory):
+    from app.models.document import FileShare
+
+    headers = _auth(_login(client))
+    folder_id = _make_folder(client, headers)
+    share = client.post("/documents/shares/ensure", headers=headers, json={"targetKind": "folder", "targetId": folder_id})
+    assert share.status_code in (200, 201), share.text
+    body = share.json()
+    raw = body["token"]
+    client.patch(f"/documents/shares/{body['id']}", headers=headers, json={"generalAccess": "public"})
+
+    db = session_factory()
+    try:
+        _assert_not_in_dump(db, FileShare, raw)
+        stored = [v for v in _dump(db, FileShare) if len(v) >= 32]
+    finally:
+        db.close()
+    for value in stored:
+        assert client.get(f"/public/documents/{value}").status_code == 404
+    # The link still opens and is shown again unchanged.
+    assert client.get(f"/public/documents/{raw}").json()["state"] == "open"
+    again = client.post("/documents/shares/ensure", headers=headers, json={"targetKind": "folder", "targetId": folder_id})
+    assert again.json()["token"] == raw
+    assert again.json()["url"].endswith(f"/public/documents/{raw}")
+
+
+def test_document_share_link_issued_before_migration_still_works(client, session_factory):
+    from app.models.document import FileShare
+
+    headers = _auth(_login(client))
+    folder_id = _make_folder(client, headers)
+    share = client.post("/documents/shares/ensure", headers=headers, json={"targetKind": "folder", "targetId": folder_id}).json()
+    client.patch(f"/documents/shares/{share['id']}", headers=headers, json={"generalAccess": "public"})
+
+    legacy = "legacy-share-token-00000000000000000000000000"
+    db = session_factory()
+    try:
+        db.execute(
+            FileShare.__table__.update()
+            .where(FileShare.__table__.c.id == share["id"])
+            .values(token=legacy, token_hash=_sha(legacy), token_enc=None)
+        )
+        db.commit()
+    finally:
+        db.close()
+    assert client.get(f"/public/documents/{legacy}").json()["state"] == "open"
+    shown = client.post("/documents/shares/ensure", headers=headers, json={"targetKind": "folder", "targetId": folder_id}).json()
+    assert shown["token"] == legacy
+
+
+# ── (a)-(c) feedback links (app_ideation) ────────────────────────────────────
+
+
+@pytest.fixture
+def ideation_db(ideation_session_factory):
+    db = ideation_session_factory()
+    try:
+        yield db
+    finally:
+        db.close()
+
+
+def _contact(db) -> str:
+    from modules.omnichannel.models import Contact, Workspace
+
+    ws = (
+        db.query(Workspace)
+        .filter(Workspace.tenant_id == DEFAULT_TENANT_ID, Workspace.is_default.is_(True))
+        .first()
+    )
+    c = Contact(tenant_id=DEFAULT_TENANT_ID, workspace_id=ws.id, first_name="Fake", phone="+60100000027")
+    db.add(c)
+    db.commit()
+    return c.id
+
+
+def _idea(db) -> "object":
+    from modules.ideation.models import Idea, Product
+    from modules.ideation.services.statuses import idea_status_id
+
+    product = Product(tenant_id=DEFAULT_TENANT_ID, name=f"FOSS27 {time.time_ns()}", kind="software")
+    db.add(product)
+    db.flush()
+    idea = Idea(
+        tenant_id=DEFAULT_TENANT_ID,
+        product_id=product.id,
+        status_id=idea_status_id(db, "captured"),
+        intake_definition_key="ideation",
+        problem="Fake problem",
+        raw_text="Fake problem",
+        source="whatsapp",
+    )
+    db.add(idea)
+    db.commit()
+    return idea
+
+
+def test_feedback_board_link_is_not_stored(ideation_db):
+    from modules.ideation.models import IdeaContactLink
+    from modules.ideation.services.feedback_links import (
+        cancel_links_for_contact,
+        get_or_create_link,
+        resolve_link,
+    )
+
+    db = ideation_db
+    cid = _contact(db)
+    row = get_or_create_link(db, DEFAULT_TENANT_ID, cid)
+    db.commit()
+    raw = row.token
+    db.expire_all()
+
+    _assert_not_in_dump(db, IdeaContactLink, raw)
+    for value in _dump(db, IdeaContactLink):
+        if len(value) >= 32:
+            assert resolve_link(db, value) is None
+    assert resolve_link(db, raw) is not None
+    # The live link is re-sent unchanged.
+    assert get_or_create_link(db, DEFAULT_TENANT_ID, cid).token == raw
+    # Revoked still fails.
+    cancel_links_for_contact(db, DEFAULT_TENANT_ID, cid)
+    db.commit()
+    assert resolve_link(db, raw) is None
+
+
+def test_feedback_board_link_issued_before_migration_still_works(ideation_db):
+    from modules.ideation.models import IdeaContactLink
+    from modules.ideation.services.feedback_links import resolve_link
+
+    db = ideation_db
+    cid = _contact(db)
+    legacy = "legacy-board-token-000000000000000000000000000"
+    db.execute(
+        IdeaContactLink.__table__.insert().values(
+            id="legacy-link-1", tenant_id=DEFAULT_TENANT_ID, contact_id=cid, token=legacy, token_hash=_sha(legacy)
+        )
+    )
+    db.commit()
+    assert resolve_link(db, legacy) is not None
+
+
+def test_feedback_share_link_is_not_stored(ideation_db):
+    from modules.ideation.models import IdeaShareLink
+    from modules.ideation.services.share_links import get_or_create_share_link as get_or_create, resolve_share, stop_sharing
+
+    db = ideation_db
+    idea = _idea(db)
+    row = get_or_create(db, idea)
+    db.commit()
+    raw = row.token
+    db.expire_all()
+
+    _assert_not_in_dump(db, IdeaShareLink, raw)
+    for value in _dump(db, IdeaShareLink):
+        if len(value) >= 32:
+            assert resolve_share(db, value) is None
+    assert resolve_share(db, raw) is not None
+    assert get_or_create(db, idea).token == raw
+    stop_sharing(db, DEFAULT_TENANT_ID, idea.id)
+    db.commit()
+    assert resolve_share(db, raw) is None
+
+
+def test_feedback_status_link_is_not_stored(ideation_db):
+    from modules.ideation.models import Idea
+    from modules.ideation.services.numbering import mint_idea_identity
+    from modules.ideation.services.public_status import PublicIdeaStatusService
+    from modules.ideation.services.sinks import mint_idea_link
+
+    db = ideation_db
+    idea = _idea(db)
+    mint_idea_identity(db, idea)
+    db.commit()
+    raw = idea.status_token
+    link = mint_idea_link(db, idea)
+    assert link.endswith(raw)
+    db.expire_all()
+
+    _assert_not_in_dump(db, Idea, raw)
+    svc = PublicIdeaStatusService(db)
+    for value in _dump(db, Idea):
+        if 16 <= len(value) <= 64 and re.fullmatch(r"[A-Za-z0-9_\-]+", value):
+            assert svc._load(value) is None
+    assert svc._load(raw) is not None
+    # The link is rebuilt unchanged from the stored copy.
+    fresh = db.query(Idea).filter(Idea.id == idea.id).first()
+    assert mint_idea_link(db, fresh) == link
+
+
+def test_feedback_status_link_issued_before_migration_still_works(ideation_db):
+    from modules.ideation.models import Idea
+    from modules.ideation.services.public_status import PublicIdeaStatusService
+
+    db = ideation_db
+    idea = _idea(db)
+    legacy = "legacy-status-token-0000000000"
+    db.execute(
+        Idea.__table__.update()
+        .where(Idea.__table__.c.id == idea.id)
+        .values(idea_number="IDEA-9027", status_token=legacy, status_token_hash=_sha(legacy))
+    )
+    db.commit()
+    assert PublicIdeaStatusService(db)._load(legacy) is not None
+
+
+# ── (d) embed assertions must carry exp ──────────────────────────────────────
+
+
+def _strip_exp(token: str, secret: str) -> str:
+    claims = jwt.get_unverified_claims(token)
+    claims.pop("exp", None)
+    return jwt.encode(claims, secret, algorithm=jwt.get_unverified_header(token)["alg"])
+
+
+def test_ideation_embed_assertion_without_exp_is_refused(ideation_session_factory):
+    from fastapi.testclient import TestClient
+
+    from app.database import get_db
+    from app.main import app
+    from tests import test_ideation_embed as ie
+
+    def override_get_db():
+        db = ideation_session_factory()
+        try:
+            yield db
+        finally:
+            db.close()
+
+    app.dependency_overrides[get_db] = override_get_db
+    try:
+        with TestClient(app) as client:
+            ie._seed_connection(ideation_session_factory)
+            no_exp = _strip_exp(ie._assertion(), ie.SIGNING_SECRET)
+            res = ie._session(client, assertion=no_exp)
+            assert res.status_code == 401, res.text
+            assert "exp" in res.text
+            assert ie._session(client).status_code == 200
+    finally:
+        app.dependency_overrides.clear()
+
+
+def test_omnichannel_embed_assertion_without_exp_is_refused(client, session_factory):
+    from tests import test_omnichannel_embed as oe
+
+    cid = oe._make_connection(session_factory)
+    wid = oe._workspace_id(session_factory)
+    no_exp = _strip_exp(oe._assertion(iss=cid, workspace_id=wid), oe.SECRET_A)
+    res = oe._exchange(client, no_exp)
+    assert res.status_code == 401, res.text
+    assert res.json()["error"]["code"] == "invalid_assertion"
+    assert "exp" in res.json()["error"]["message"]
+    assert oe._exchange(client, oe._assertion(iss=cid, workspace_id=wid)).status_code == 200
+
+
+# ── (e) impersonation maximum age ────────────────────────────────────────────
+
+
+def test_impersonation_older_than_cap_ends_and_runs_as_admin(client, session_factory):
+    from app.models.impersonation import ImpersonationSession
+    from tests.test_impersonation import _make_user
+
+    target = _make_user(session_factory, "foss27-t@foundryx.io", "pw12345678", perm_keys=["roles.read"])
+    admin = _auth(_login(client))
+    assert client.post("/impersonation/start", headers=admin, json={"targetUserId": target}).status_code in (200, 201)
+    hdr = {**admin, "X-Impersonate-User-Id": target}
+    # Inside the cap: runs as the target (no users.read).
+    assert client.get("/users", headers=hdr).status_code == 403
+
+    db = session_factory()
+    try:
+        row = db.query(ImpersonationSession).filter(ImpersonationSession.ended_at.is_(None)).first()
+        row.started_at = datetime.now(timezone.utc) - timedelta(
+            minutes=settings.impersonation_max_age_minutes + 1
+        )
+        db.commit()
+    finally:
+        db.close()
+
+    # Past the cap: the admin is signed back to themselves, not signed out.
+    res = client.get("/users", headers=hdr)
+    assert res.status_code == 200
+    me = client.get("/auth/me", headers=hdr).json()
+    assert me["email"] == ACTIVE_EMAIL
+    db = session_factory()
+    try:
+        assert db.query(ImpersonationSession).filter(ImpersonationSession.ended_at.is_(None)).count() == 0
+    finally:
+        db.close()
+    assert client.get("/impersonation/current", headers=admin).json() is None
