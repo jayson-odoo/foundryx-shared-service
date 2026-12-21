@@ -76,6 +76,8 @@ from app.status_engine.scoped import (
     initial_scope_status,
     materialize_scope,
 )
+from app.import_engine.sanitize import sanitize_row
+from app.schemas.base import utc_iso_z
 
 # The minimal seed graph every new form's submissions start on (D4). Flag
 # semantics, never labels: ``is_active`` on a SCOPED status means "the
@@ -1373,9 +1375,9 @@ class FormService:
 def _write_csv(columns: List[str], rows: List[Dict[str, Any]], cell) -> str:
     buffer = io.StringIO()
     writer = csv.writer(buffer)
-    writer.writerow(columns)
+    writer.writerow(sanitize_row(columns))
     for row in rows:
-        writer.writerow([cell(row, c) for c in columns])
+        writer.writerow(sanitize_row(cell(row, c) for c in columns))
     return buffer.getvalue()
 
 
@@ -1384,6 +1386,8 @@ def _camel_value(row: Dict[str, Any], column: str) -> str:
     uses snake keys - the schema aliases to camel only at serialization)."""
     snake = re.sub(r"(?<!^)(?=[A-Z])", "_", column).lower()
     value = row.get(snake, row.get(column, ""))
+    if isinstance(value, datetime):
+        return utc_iso_z(value)
     return "" if value is None else str(value)
 
 

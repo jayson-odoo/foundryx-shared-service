@@ -37,6 +37,7 @@ from sqlalchemy.orm import Session
 
 from app.config import settings
 from app.secrets import decrypt_secret, encrypt_secret
+from app.assertions import EXP_TOO_FAR_MESSAGE, assertion_failure_message, exp_too_far
 from app.security import create_access_token, decode_access_token
 
 from ..models import EmbedConnection
@@ -292,16 +293,19 @@ def verify_and_mint(
 
     # Signature + audience + expiry, verified against THIS connection's secret.
     try:
+        # FOSS-27: ``exp`` is REQUIRED - a signed assertion without it would
+        # never expire.
         claims = jwt.decode(
             assertion,
             secret,
             algorithms=[settings.jwt_algorithm],
             audience=ASSERTION_AUDIENCE,
+            options={"require_exp": True},
         )
     except ExpiredSignatureError:
         raise IdeationEmbedError(401, "expired", "Assertion has expired.")
     except (JWTClaimsError, JWTError):
-        raise IdeationEmbedError(401, "invalid_assertion", "Assertion verification failed.")
+        raise IdeationEmbedError(401, "invalid_assertion", assertion_failure_message(assertion))
 
     if claims.get("iss") != ASSERTION_ISSUER:
         raise IdeationEmbedError(401, "invalid_assertion", "Unexpected assertion issuer.")
@@ -311,6 +315,8 @@ def verify_and_mint(
     iat = claims.get("iat")
     if isinstance(iat, (int, float)) and iat > int(_now().timestamp()) + IAT_SKEW_SECONDS:
         raise IdeationEmbedError(401, "invalid_assertion", "Assertion issued in the future.")
+    if exp_too_far(claims, _now().timestamp()):
+        raise IdeationEmbedError(401, "invalid_assertion", EXP_TOO_FAR_MESSAGE)
 
     # FOSS-24: a suspended tenant or a deactivated Feedback module mints nothing.
     _assert_tenant_serves(db, conn.tenant_id)

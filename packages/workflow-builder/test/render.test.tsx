@@ -103,7 +103,7 @@ describe('built workflow builder against a captured catalog', () => {
       config: { workspaceId: SERVED.workspaceId, contactId: '{{trigger.contact.id}}' },
     });
     await openEditor(withTag, stored);
-    fireEvent.click(screen.getByTestId('workflow-node-n2'));
+    fireEvent.click(await screen.findByTestId('workflow-node-n2'));
     const tag = await screen.findByRole('combobox', { name: 'Tag' });
     expect(tag).not.toBeDisabled();
   });
@@ -116,7 +116,7 @@ describe('built workflow builder against a captured catalog', () => {
       config: { entityType: 'omnichannel_contact' },
     });
     await openEditor(SERVED, { ...stored, draftDefinition: { ...stored.draftDefinition, nodes: stored.draftDefinition.nodes.slice(1) } });
-    fireEvent.click(screen.getByTestId('workflow-node-n2'));
+    fireEvent.click(await screen.findByTestId('workflow-node-n2'));
     const entity = await screen.findByRole('combobox', { name: 'Entity' });
     expect(entity).toHaveTextContent('Contact');
   });

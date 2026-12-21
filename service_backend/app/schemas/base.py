@@ -19,16 +19,22 @@ from typing import Any
 from pydantic import BaseModel, SerializerFunctionWrapHandler, field_serializer
 
 
+def utc_iso_z(value: datetime) -> str:
+    """The wire form of a datetime: Z-suffixed UTC ISO-8601 (naive = UTC).
+    Shared by ApiModel and by writers outside pydantic (CSV exports)."""
+    aware = (
+        value.replace(tzinfo=timezone.utc)  # naive = UTC by convention
+        if value.tzinfo is None
+        else value.astimezone(timezone.utc)
+    )
+    return aware.isoformat().replace("+00:00", "Z")
+
+
 class ApiModel(BaseModel):
     @field_serializer("*", mode="wrap", when_used="json")
     def _serialize_datetimes_utc_z(
         self, value: Any, handler: SerializerFunctionWrapHandler
     ) -> Any:
         if isinstance(value, datetime):
-            aware = (
-                value.replace(tzinfo=timezone.utc)  # naive = UTC by convention
-                if value.tzinfo is None
-                else value.astimezone(timezone.utc)
-            )
-            return aware.isoformat().replace("+00:00", "Z")
+            return utc_iso_z(value)
         return handler(value)

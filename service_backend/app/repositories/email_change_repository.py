@@ -75,7 +75,7 @@ class EmailChangeRepository:
         return (
             self.db.query(EmailChangeRequest)
             .filter(
-                column == token,
+                column.matches(token),
                 EmailChangeRequest.status == expected_status,
                 EmailChangeRequest.expires_at > _now(),
             )
