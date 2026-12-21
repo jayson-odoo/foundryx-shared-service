@@ -158,3 +158,72 @@ def downgrade(bind, schema: Optional[str], cols: Sequence[TokenColumn]) -> None:
         bind.exec_driver_sql(f'ALTER TABLE {t} DROP COLUMN IF EXISTS "{c.hash_col}"')
         if c.reshown:
             bind.exec_driver_sql(f'ALTER TABLE {t} DROP COLUMN IF EXISTS "{c.enc_col}"')
+
+
+# ── stored mail (email_outbox) ───────────────────────────────────────────────
+
+# Same placeholder and token pattern as ``app.link_tokens`` (copied: frozen).
+_OUTBOX_PLACEHOLDER = "link-token-hidden"
+_OUTBOX_TOKEN_RE = "(?<![A-Za-z0-9_])token=[A-Za-z0-9_-]+"
+OUTBOX_LINK_TEMPLATES = (
+    "invite",
+    "password_reset",
+    "verification",
+    "email_change_approve",
+    "email_change_verify",
+    "auth.invite",
+    "auth.password_reset",
+    "auth.verification",
+    "account.email_change_approve",
+    "account.email_change_verify",
+)
+
+
+def add_outbox_link_column(bind) -> None:
+    bind.exec_driver_sql('ALTER TABLE "email_outbox" ADD COLUMN IF NOT EXISTS "link_enc" TEXT NULL')
+
+
+def mask_sent_outbox(bind, batch: int = BATCH) -> tuple:
+    """Mask the link token in every SENT link mail (keyset batches by ``id``).
+    FAILED / CANCELLED rows (retryable) are sealed by the app's housekeeping
+    sweep, which has the Fernet key; PENDING rows are masked once sent.
+    Returns ``(rows, seconds)``."""
+    masked = f"regexp_replace({{col}}, '{_OUTBOX_TOKEN_RE}', 'token={_OUTBOX_PLACEHOLDER}', 'g')"
+    last = ""
+    done = 0
+    started = time.monotonic()
+    while True:
+        ids: List[str] = [
+            r[0]
+            for r in bind.execute(
+                sa.text(
+                    'SELECT id FROM "email_outbox" WHERE id > :last AND status = \'sent\' '
+                    "AND template_key = ANY(:keys) AND html_body ~ :pat "
+                    "AND strpos(html_body, :done) = 0 ORDER BY id LIMIT :n"
+                ),
+                {
+                    "last": last,
+                    "keys": list(OUTBOX_LINK_TEMPLATES),
+                    "pat": _OUTBOX_TOKEN_RE,
+                    "done": f"token={_OUTBOX_PLACEHOLDER}",
+                    "n": batch,
+                },
+            )
+        ]
+        if not ids:
+            break
+        bind.execute(
+            sa.text(
+                f'UPDATE "email_outbox" SET html_body = {masked.format(col="html_body")}, '
+                f'text_body = {masked.format(col="text_body")} WHERE id = ANY(:ids)'
+            ),
+            {"ids": ids},
+        )
+        done += len(ids)
+        last = ids[-1]
+    return done, round(time.monotonic() - started, 1)
+
+
+def drop_outbox_link_column(bind) -> None:
+    """Masked bodies stay masked (the token is gone by design)."""
+    bind.exec_driver_sql('ALTER TABLE "email_outbox" DROP COLUMN IF EXISTS "link_enc"')

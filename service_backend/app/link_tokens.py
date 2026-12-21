@@ -55,6 +55,37 @@ def mask_link_token(link: str) -> str:
     return _TOKEN_PARAM.sub(r"\1***", link or "")
 
 
+# The stored copy of a mail (``email_outbox``) never holds a link token: the
+# token is replaced by this placeholder and kept sealed in ``link_enc`` until
+# the dispatcher has sent it. Same text as the migration's mask of old rows.
+OUTBOX_TOKEN_PLACEHOLDER = "link-token-hidden"
+# A link token is ``secrets.token_urlsafe``: only these characters. Strict, so
+# masking a body never eats the HTML around the link.
+_TOKEN_VALUE = re.compile(r"(?<![A-Za-z0-9_])token=([A-Za-z0-9_\-]+)")
+
+
+def link_token_of(link: str) -> Optional[str]:
+    """The ``token=`` value of ``link``, or None."""
+    m = _TOKEN_VALUE.search(link or "")
+    return m.group(1) if m else None
+
+
+def hide_token(body: str, raw: str) -> str:
+    """``body`` with every occurrence of ``raw`` replaced by the placeholder."""
+    return (body or "").replace(raw, OUTBOX_TOKEN_PLACEHOLDER) if raw else body
+
+
+def show_token(body: str, raw: str) -> str:
+    """Inverse of ``hide_token``: put ``raw`` back for the send only."""
+    return (body or "").replace(OUTBOX_TOKEN_PLACEHOLDER, raw)
+
+
+def mask_body_tokens(body: str) -> str:
+    """Every ``token=`` value in ``body`` replaced by the placeholder (stored
+    copies written before FOSS-27, which kept the raw token)."""
+    return _TOKEN_VALUE.sub("token=" + OUTBOX_TOKEN_PLACEHOLDER, body or "")
+
+
 def hash_token(raw: str) -> str:
     """sha256 hex of a link token: what is stored and looked up."""
     return hashlib.sha256(raw.encode("utf-8")).hexdigest()

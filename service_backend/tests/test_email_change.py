@@ -53,10 +53,11 @@ def _row(db, user_email=ACTIVE_EMAIL) -> EmailChangeRequest:
 def _mailed(db, template_key: str, path: str) -> str:
     """FOSS-27: only token hashes are stored; the link comes from the newest
     sent mail of that kind."""
-    import re as _re
+    from tests.link_mail import DELIVERED, _token
 
-    mail = _outbox(db, template_key)[0]
-    return _re.search(_re.escape(path) + r"\?token=([A-Za-z0-9_\-]+)", mail.html_body).group(1)
+    links = [link for _to, key, link in DELIVERED if key == template_key]
+    assert links, f"no {template_key} mail"
+    return _token(links[-1], path)
 
 
 def _old_tok(db) -> str:

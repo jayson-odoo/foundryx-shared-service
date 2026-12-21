@@ -31,6 +31,7 @@ from app.models.email_outbox import EmailOutbox
 from app.models.invite_token import InviteToken
 from app.models.user import User
 from tests.conftest import ACTIVE_EMAIL, ACTIVE_PASSWORD
+from tests.link_mail import token_from_mail
 
 STRONG_PASSWORD = "NewPass1!"
 
@@ -53,23 +54,6 @@ def _assert_not_in_dump(db, model, raw: str) -> None:
         assert raw not in value, f"{model.__tablename__} stores the link token in plaintext"
 
 
-def _link_token(html: str, path: str) -> str:
-    m = re.search(re.escape(path) + r"\?token=([A-Za-z0-9_\-]+)", html)
-    assert m, f"no {path} link in the mail"
-    return m.group(1)
-
-
-def _latest_mail(db, to: str, template_key: str) -> EmailOutbox:
-    row = (
-        db.query(EmailOutbox)
-        .filter(EmailOutbox.to_email == to, EmailOutbox.template_key == template_key)
-        .order_by(EmailOutbox.created_at.desc(), EmailOutbox.id.desc())
-        .first()
-    )
-    assert row is not None
-    return row
-
-
 def _login(client, email=ACTIVE_EMAIL, password=ACTIVE_PASSWORD) -> str:
     res = client.post("/auth/login", json={"email": email, "password": password})
     assert res.status_code == 200, res.text
@@ -87,8 +71,9 @@ def test_reset_token_is_not_stored_and_stored_value_does_not_redeem(client, sess
     client.post("/auth/forgot-password", json={"email": ACTIVE_EMAIL})
     db = session_factory()
     try:
-        raw = _link_token(_latest_mail(db, ACTIVE_EMAIL, "auth.password_reset").html_body, "/change-password")
+        raw = token_from_mail(db, ACTIVE_EMAIL, "auth.password_reset", "/change-password")
         _assert_not_in_dump(db, InviteToken, raw)
+        _assert_not_in_dump(db, EmailOutbox, raw)  # nor the stored mail
         stored = [v for v in _dump(db, InviteToken) if len(v) >= 32]
     finally:
         db.close()
@@ -129,7 +114,7 @@ def test_expired_reset_token_still_fails(client, session_factory):
     client.post("/auth/forgot-password", json={"email": ACTIVE_EMAIL})
     db = session_factory()
     try:
-        raw = _link_token(_latest_mail(db, ACTIVE_EMAIL, "auth.password_reset").html_body, "/change-password")
+        raw = token_from_mail(db, ACTIVE_EMAIL, "auth.password_reset", "/change-password")
         row = db.query(InviteToken).order_by(InviteToken.created_at.desc()).first()
         row.expires_at = datetime.now(timezone.utc) - timedelta(minutes=1)
         db.commit()
@@ -153,8 +138,9 @@ def test_email_change_tokens_are_not_stored(client, session_factory):
     assert res.status_code in (200, 201, 202), res.text
     db = session_factory()
     try:
-        old_raw = _link_token(_latest_mail(db, ACTIVE_EMAIL, "account.email_change_approve").html_body, "/approve-email-change")
+        old_raw = token_from_mail(db, ACTIVE_EMAIL, "account.email_change_approve", "/approve-email-change")
         _assert_not_in_dump(db, EmailChangeRequest, old_raw)
+        _assert_not_in_dump(db, EmailOutbox, old_raw)
         stored = [v for v in _dump(db, EmailChangeRequest) if len(v) >= 32]
     finally:
         db.close()
@@ -164,8 +150,9 @@ def test_email_change_tokens_are_not_stored(client, session_factory):
     assert client.post("/auth/approve-email-change", json={"token": old_raw}).status_code == 200
     db = session_factory()
     try:
-        new_raw = _link_token(_latest_mail(db, NEW_EMAIL, "account.email_change_verify").html_body, "/verify-email-change")
+        new_raw = token_from_mail(db, NEW_EMAIL, "account.email_change_verify", "/verify-email-change")
         _assert_not_in_dump(db, EmailChangeRequest, new_raw)
+        _assert_not_in_dump(db, EmailOutbox, new_raw)
         _assert_not_in_dump(db, EmailChangeRequest, old_raw)
     finally:
         db.close()
@@ -486,7 +473,7 @@ def test_reset_token_never_in_logs_or_responses(client, session_factory, caplog)
     forgot = client.post("/auth/forgot-password", json={"email": ACTIVE_EMAIL})
     db = session_factory()
     try:
-        raw = _link_token(_latest_mail(db, ACTIVE_EMAIL, "auth.password_reset").html_body, "/change-password")
+        raw = token_from_mail(db, ACTIVE_EMAIL, "auth.password_reset", "/change-password")
     finally:
         db.close()
     weak = client.post("/auth/set-password", json={"token": raw, "password": "short"})
@@ -510,7 +497,7 @@ def test_email_change_token_never_in_logs_or_responses(client, session_factory, 
     pending = client.get("/me/change-email", headers=_auth(token))
     db = session_factory()
     try:
-        raw = _link_token(_latest_mail(db, ACTIVE_EMAIL, "account.email_change_approve").html_body, "/approve-email-change")
+        raw = token_from_mail(db, ACTIVE_EMAIL, "account.email_change_approve", "/approve-email-change")
     finally:
         db.close()
     ok = client.post("/auth/approve-email-change", json={"token": raw})
@@ -611,3 +598,166 @@ def test_changed_fernet_key_cannot_show_link_and_never_falls_back(client, sessio
     assert "key changed" in shown.json()["detail"]
     # The link itself (hash lookup) still opens for its holder.
     assert client.get(f"/public/documents/{raw}").json()["state"] == "open"
+
+
+# ── (a) the stored mail (email_outbox) holds no link token ──────────────────
+
+
+def _smtp_connection(db):
+    from app.models.connection import CONNECTION_STATUS_UNVERIFIED, Connection
+    from app.secrets import encrypt_secret
+
+    conn = Connection(
+        tenant_id=DEFAULT_TENANT_ID,
+        provider="smtp",
+        type="email",
+        name="SMTP foss27",
+        config_json={"host": "smtp.example.test", "port": "587", "security": "starttls",
+                     "username": "mailer@example.test", "fromEmail": "no-reply@example.test"},
+        credentials_json=encrypt_secret({"password": "fake-foss27"}),
+        status=CONNECTION_STATUS_UNVERIFIED,
+    )
+    db.add(conn)
+    db.commit()
+    return conn
+
+
+def _due_now(db):
+    from app.models.email_outbox import OUTBOX_PENDING
+
+    for row in db.query(EmailOutbox).filter(EmailOutbox.status == OUTBOX_PENDING):
+        row.next_attempt_at = datetime.now(timezone.utc) - timedelta(seconds=1)
+    db.commit()
+
+
+RAW_MAIL_TOKEN = "foss27-mail-token-AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"
+
+
+def test_queued_mail_keeps_token_sealed_and_sends_the_real_link(session_factory, monkeypatch):
+    from app.integrations import get_provider
+    from app.services.email_dispatcher import dispatch_pending
+    from app.services.email_service import email_service
+
+    db = session_factory()
+    try:
+        _smtp_connection(db)
+        link = f"http://app.example.test/change-password?token={RAW_MAIL_TOKEN}"
+        email_service.send_password_reset(db, "u@example.test", link, DEFAULT_TENANT_ID)
+        row = db.query(EmailOutbox).one()
+        assert row.status == "pending" and row.link_enc
+        _assert_not_in_dump(db, EmailOutbox, RAW_MAIL_TOKEN)
+
+        sent = []
+        monkeypatch.setattr(get_provider("smtp"), "send", lambda c, cr, to, s, h, t: sent.append((h, t)))
+        _due_now(db)
+        assert dispatch_pending(db) == 1
+        # The recipient gets the working link ...
+        assert link in sent[0][0] and link in sent[0][1]
+        # ... and the stored copy keeps no way back to it.
+        db.refresh(row)
+        assert row.status == "sent" and row.link_enc is None
+        _assert_not_in_dump(db, EmailOutbox, RAW_MAIL_TOKEN)
+    finally:
+        db.close()
+
+
+def test_mail_queued_before_migration_is_masked_once_sent(session_factory, monkeypatch):
+    from app.integrations import get_provider
+    from app.services.email_dispatcher import dispatch_pending
+
+    db = session_factory()
+    try:
+        _smtp_connection(db)
+        body = f"<a href=\"http://app.example.test/change-password?token={RAW_MAIL_TOKEN}\">Reset</a>"
+        db.add(EmailOutbox(
+            tenant_id=DEFAULT_TENANT_ID, to_email="u@example.test", subject="Reset",
+            html_body=body, text_body=body, template_key="auth.password_reset",
+            status="pending", next_attempt_at=datetime.now(timezone.utc) - timedelta(seconds=1),
+        ))
+        db.commit()
+        sent = []
+        monkeypatch.setattr(get_provider("smtp"), "send", lambda c, cr, to, s, h, t: sent.append(h))
+        assert dispatch_pending(db) == 1
+        assert RAW_MAIL_TOKEN in sent[0]  # still delivered as written
+        _assert_not_in_dump(db, EmailOutbox, RAW_MAIL_TOKEN)
+    finally:
+        db.close()
+
+
+def test_queued_mail_with_unreadable_token_fails_and_is_never_sent(session_factory, monkeypatch):
+    from app.integrations import get_provider
+    from app.services.email_dispatcher import dispatch_pending
+    from app.services.email_service import email_service
+
+    db = session_factory()
+    try:
+        conn = _smtp_connection(db)
+        email_service.send_password_reset(
+            db, "u@example.test", f"http://app.example.test/change-password?token={RAW_MAIL_TOKEN}", DEFAULT_TENANT_ID
+        )
+        row = db.query(EmailOutbox).one()
+        row.link_enc = "not-a-sealed-value"
+        db.commit()
+        sent = []
+        monkeypatch.setattr(get_provider("smtp"), "send", lambda *a: sent.append(a))
+        _due_now(db)
+        dispatch_pending(db)
+        db.refresh(row)
+        db.refresh(conn)
+        assert sent == []
+        assert row.status == "failed" and "key changed" in row.last_error
+        assert conn.status != "ERROR"  # not a transport fault
+    finally:
+        db.close()
+
+
+def test_queued_mail_without_fernet_key_is_refused_before_any_write(client, session_factory, monkeypatch):
+    db = session_factory()
+    try:
+        _smtp_connection(db)
+    finally:
+        db.close()
+    monkeypatch.setattr(settings, "fernet_key", "")
+    res = client.post("/auth/forgot-password", json={"email": ACTIVE_EMAIL})
+    assert res.status_code == 503
+    assert "encryption key" in res.json()["detail"]
+    db = session_factory()
+    try:
+        assert db.query(EmailOutbox).count() == 0  # never a plaintext body
+    finally:
+        db.close()
+
+
+def test_housekeeping_hides_tokens_in_settled_mail_written_by_old_code(session_factory):
+    """Mail written with a raw token (before this release, or by the old colour
+    during blue/green): sent rows are masked, retryable rows keep it sealed."""
+    from app.link_tokens import unseal
+    from app.services.email_dispatcher import hide_stored_link_tokens
+
+    db = session_factory()
+    try:
+        def add(rid, status, key="auth.password_reset"):
+            body = f"<a href=\"http://app.example.test/change-password?token={RAW_MAIL_TOKEN}{rid}\">Reset</a>"
+            db.add(EmailOutbox(
+                id=rid, tenant_id=DEFAULT_TENANT_ID, to_email="u@example.test", subject="Reset",
+                html_body=body, text_body=body, template_key=key, status=status,
+                next_attempt_at=datetime.now(timezone.utc),
+            ))
+        add("sent1", "sent")
+        add("failed1", "failed")
+        add("pending1", "pending")
+        add("other1", "sent", key="status_notification")
+        db.commit()
+
+        assert hide_stored_link_tokens(db) == 2
+        rows = {r.id: r for r in db.query(EmailOutbox)}
+        assert RAW_MAIL_TOKEN not in rows["sent1"].html_body + rows["sent1"].text_body
+        assert rows["sent1"].html_body.endswith('">Reset</a>')  # HTML intact
+        assert rows["sent1"].link_enc is None
+        assert RAW_MAIL_TOKEN not in rows["failed1"].html_body
+        assert unseal(rows["failed1"].link_enc) == RAW_MAIL_TOKEN + "failed1"  # a retry still works
+        assert RAW_MAIL_TOKEN in rows["pending1"].html_body  # left to the dispatcher
+        assert RAW_MAIL_TOKEN in rows["other1"].html_body  # not a link mail
+        assert hide_stored_link_tokens(db) == 0  # idempotent
+    finally:
+        db.close()
