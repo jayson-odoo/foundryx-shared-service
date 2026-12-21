@@ -206,3 +206,21 @@ def test_the_worker_keeps_an_event_the_receiver_already_verified(client, stripe_
     finally:
         db.close()
     assert "WORKER_TOLERANCE_SECONDS" in inspect.getsource(payment_worker.process_payment_webhook)
+
+
+def test_a_flood_for_an_unknown_connection_logs_no_warning_past_the_limit(client, queued, monkeypatch, caplog):
+    """crew review 0cd7c1af item 1: once the caller's IP bucket is full, an
+    unknown-connection flood must not write a warning line per request."""
+    import logging
+
+    monkeypatch.setattr(settings, "throttle_payment_webhook_max_fails", 2)
+    body = _event()
+    with caplog.at_level(logging.WARNING, logger="foundryx.payments.webhook"):
+        codes = [
+            client.post(f"{URL}/stripe/no-such-connection", content=body, headers=_signed(body)).status_code
+            for _ in range(6)
+        ]
+    assert codes == [200, 200, 429, 429, 429, 429]
+    warnings = [r for r in caplog.records if "unknown connection" in r.getMessage()]
+    assert len(warnings) == 2
+    assert queued == []
