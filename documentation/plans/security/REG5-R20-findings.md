@@ -64,9 +64,10 @@ Run on `950951ff` (security-reviewer, read-only). No blockers. Fixed in this PR,
 | Review item | Fix | Test |
 |---|---|---|
 | A trashed staff user kept an open live socket and could open a new one (trash changes neither status nor the revocation stamp) | `user_session_valid` refuses a trashed user, so the socket, its re-check and the media route all follow REST (`app/dependencies.py`) | `test_omnichannel_ws.py::test_a_staff_socket_closes_when_its_user_is_trashed` |
-| A revoked share's edit grants came back when a non-manager re-opened the dialog or re-enabled the link | Re-enabling without Manage documents turns every edit grant into view; a manager keeps them (`share_service.py` `_drop_edit_grants`) | `test_document_sharing.py` revoked-link tests (3) |
+| A revoked share's edit grants came back when a non-manager re-opened the dialog or re-enabled the link | Re-enabling without Manage documents turns every edit grant into view; a manager keeps them (`share_service.py` `_drop_edit_grants`) | `test_document_sharing.py` revoked-link tests (5) |
 | The development loopback exemption matched any host name starting with "127." | Address literal check (`ipaddress.is_loopback`) plus `localhost` (`url_guard.dev_loopback_exempt`) | `test_tenant_address_egress.py::test_the_development_loopback_exemption_is_an_address_not_a_name_prefix` |
-| Share dialog let a non-manager widen a restricted share stored as Editor (guaranteed 403) | Widen as Viewer for a non-manager | `share-dialog.test.tsx` widen tests (2) |
+| Share dialog let a non-manager widen a restricted share stored as Editor, or anyone make it a public link under a view-only ceiling (guaranteed 403) | Widen as Viewer in both cases | `share-dialog.test.tsx` widen tests (3) |
+| (code review) A change that left a revoked share revoked still dropped its edit grants | Only re-enabling drops them | `test_document_sharing.py::test_a_sharer_editing_a_revoked_link_it_leaves_revoked_keeps_the_grants`, `..._re_enabling_a_revoked_link_with_edit_is_refused` |
 
 Left open, each with its owner (stored rows written before these fixes, or outside this branch's fixes):
 
