@@ -17,7 +17,16 @@ pymysql>=1.1.0
 pydantic==2.14.4
 pydantic-settings>=2.1.0
 email-validator>=2.2.0
-python-jose[cryptography]>=3.3.0
+# FOSS-29: 3.5.0 closes CVE-2024-33663 / CVE-2024-33664 (fixed 3.4.0) and the
+# 3.3.0 JWE bomb PYSEC-2025-185. Still open with no fixed release:
+# GHSA-3qf3-8w2g-rqmx (HMAC key confusion when algorithms are not restricted);
+# unreachable here: every jwt.decode passes algorithms=[HS*] and nothing uses jwe
+# (pinned by tests/test_jose_advisory_reachability.py).
+python-jose[cryptography]>=3.5.0
+# jose's transitive dependency. 0.19.2 is the latest; GHSA-wj6h-64fc-37mp
+# (CVE-2024-23342, Minerva timing) has no fixed release and needs ECDSA signing,
+# which nothing here does (HS256 only, the cryptography backend).
+ecdsa>=0.19.2
 python-multipart>=0.0.6
 alembic>=1.12.1
 python-dotenv>=1.0.0
