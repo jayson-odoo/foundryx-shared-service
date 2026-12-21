@@ -1703,7 +1703,7 @@ A short-lived **JWT,** `**HS256**`**, signed with** `**embedSecret**` - minted *
 | `caps` | string\[\] | subset of `["reply","assign","close","note","send_template"]`, or `["read_only"]` |
 | `allowedOrigins` | string\[\] | your parent origins (mirrors the connection's `allowedOrigins`) |
 | `iat` | number | issued-at (epoch seconds) |
-| `exp` | number | `iat + 900` (15 min) |
+| `exp` | number | `iat + 900` (15 min). **Required**: an assertion without `exp` is refused `401 invalid_assertion` ("Assertion must carry an exp claim.") |
 | `jti` | string | unique id - **single-use**; mint a FRESH one for every handshake (see §12.4) |
 
 `contactId` = the Foundryx contact id you already store per record (from the `message.inbound` webhook's `data.contact.id`, or a `GET /contacts` lookup). This is the only mapping you own: "this lead ↔ this Foundryx contact." Foundryx enforces the rest.
@@ -1842,6 +1842,7 @@ Everything else (conversation reads/sends, templates, quick-replies, members, We
 |----|----|
 | Widget spins forever | It never got `init`. Your parent must reply to `ready` with `init { assertion }`. Opening the embed URL directly (no parent) always spins - by design. |
 | `401 invalid_assertion` | Bad signature (wrong `embedSecret`), wrong `aud`, malformed JWT, or unknown `iss`. |
+| `401 invalid_assertion` "Assertion must carry an exp claim." | The assertion has no `exp` claim. Add `exp` (`iat + 900`); an assertion without it would never expire, so it is refused. |
 | `401 replayed` | You reused an assertion. Mint a fresh one per `ready`/`needToken` (§12.4). |
 | `401 expired` | Assertion older than 15 min, or clocks skewed >60s. |
 | `403 tenant_suspended` | Your tenant is suspended or archived. |
