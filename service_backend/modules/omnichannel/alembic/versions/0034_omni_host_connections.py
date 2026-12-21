@@ -7,14 +7,14 @@ and creating it takes no lock on an existing table beyond the foreign key to
 `workspaces`. Idempotent guard (inspector check), same style as
 `0033_omni_connect_sessions`. Revision id <= 32 chars.
 
-Revision ID: 20261222_0300_omni_host_conn
+Revision ID: 0034_omni_host_connections
 Revises: 0033_omni_connect_sessions
 Create Date: 2026-12-22
 """
 from alembic import op
 import sqlalchemy as sa
 
-revision = "20261222_0300_omni_host_conn"
+revision = "0034_omni_host_connections"
 down_revision = "0033_omni_connect_sessions"
 branch_labels = None
 depends_on = None
