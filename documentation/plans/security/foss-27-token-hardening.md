@@ -47,20 +47,55 @@ sealed copy needs `FERNET_KEY`, which is not in the database.
 
 ### Migration (back-compat)
 
-Core alembic + ideation module alembic, one revision each, single head each:
+Core alembic `foss27_link_token_hash` + ideation module alembic `0027_ideation_link_token_hash`,
+single head each. Steps (`app/link_tokens_migration.py`, frozen once applied):
 
-1. add `*_hash` (unique index) and, for links shown again, `*_enc`;
-2. make the plaintext column nullable;
-3. backfill `*_hash = encode(sha256(convert_to(plaintext, 'UTF8')), 'hex')` in one UPDATE per
-   column, so every link already emailed or shared keeps working;
-4. lookups switch to the hash; new rows store no plaintext.
+1. add `*_hash` and, for links shown again, `*_enc` (nullable); make the plaintext nullable;
+2. backfill `*_hash = encode(sha256(convert_to(plaintext, 'UTF8')), 'hex')` in keyset batches
+   of 10,000 rows (by `id`), so every link already emailed or shared keeps working; for the
+   mailed-once tokens (`invite_tokens`, `email_change_requests`) the same UPDATE clears the
+   plaintext (crew review, fix 1);
+3. build the unique hash index once, after the backfill;
+4. install a `BEFORE INSERT OR UPDATE` trigger per table: during a blue/green deploy the old
+   colour keeps serving and still writes plaintext; the trigger hashes it (and clears it for
+   the mailed-once tokens), so no link minted in that window is lost;
+5. lookups switch to the hash; new rows store no plaintext.
 
-Downgrade drops the new columns. Rows created after the deploy have no plaintext, so after a
-rollback their links stop working (legacy rows still work); reset / invite / email-change are
-short-lived (60 min / 7 days / TTL) and can be re-sent.
+Everything runs in the migration's own transaction (no side connection, no mid-run COMMIT).
+Lock risk: `ALTER TABLE ... ADD COLUMN` takes the table's ACCESS EXCLUSIVE lock, held until the
+migration commits, so reads and writes of these six tables wait for the whole backfill (old
+colour included). This is also what guarantees no row slips past the backfill.
 
-Follow-up (later release, NOT this PR): seal the legacy plaintext of reversible links into
-`*_enc`, then null every plaintext column and drop it.
+Timing on a local Postgres 16 with synthetic rows (1,000,000 per table, fake values):
+
+| Step | Rows | Seconds |
+|---|---|---|
+| core `invite_tokens.token` | 1,000,000 | 13.7 |
+| core `email_change_requests.old_token` | 1,000,000 | 22.6 |
+| core `email_change_requests.new_token` | 500,000 | 12.7 |
+| core `file_shares.token` | 1,000,000 | 33.6 |
+| core revision total (with index build + triggers) | | 90 |
+| ideation revision total (`ideas`, `idea_contact_links`, `idea_share_links`) | 3,000,000 | 116 |
+
+Rule for the deploy (DEPLOY.md: a migration over about 4 minutes aborts the deploy): at up to a
+few hundred thousand rows per table the two revisions take seconds; at around 1M rows per table
+they take about 3.5 minutes together, so run them out of band first (`SKIP_MIGRATIONS=1` path).
+Production counts were not available; crew should check
+`select count(*)` on the six tables before deploy.
+
+Round trip checked: main `bootstrap_db` -> this branch `bootstrap_db` (upgrade, 6M rows hashed)
+-> `downgrade` both heads (3 s, no FOSS-27 column/trigger left) -> `upgrade` again -> second
+`bootstrap_db` (5 s, idempotent, drift guard clean). After upgrade: 0 plaintext left in
+`invite_tokens` / `email_change_requests`, every reshown row's hash equals sha256 of its legacy
+plaintext, ORM lookups by hash find legacy links, an old-colour INSERT is hashed by the trigger.
+
+Downgrade drops triggers, functions, indexes and the new columns; the plaintext stays nullable.
+After a rollback, links minted after the deploy stop working (no plaintext) and the
+mailed-once links whose plaintext was cleared stop working too (60 min / 7 days / TTL, re-send).
+
+Follow-up F50 (FOSS-27-B, tracked by crew, later release, NOT this PR): seal the legacy
+plaintext of reshown links into `*_enc`, null it, then drop the plaintext columns, the triggers
+and the descriptor's legacy fallback; sweep stored copies of `share:<token>` actor ids.
 
 ## 2. Assertions without `exp`
 
@@ -80,4 +115,20 @@ A missing `exp` is a 401 with code `invalid_assertion` and the message
 
 Setting `impersonation_max_age_minutes` (default 60). In `_maybe_apply_impersonation`, a session
 older than the cap is ended (`ended_at` set) and the request runs as the admin (the existing
-fall-back): the admin is signed back to themselves, not signed out.
+fall-back): the admin is signed back to themselves, not signed out. `GET /impersonation/current`
+(the banner) ends it the same way, so the banner never says "impersonating" past the cap.
+
+## 4. Other leaks found while testing (same cause class)
+
+- Dev "no mail connection" fallback (`email_service.py`) logged the full link in every
+  environment: the log line now masks `token=`; the full link prints to the console only when
+  `ENVIRONMENT=development`.
+- Anonymous public-edit uploads attributed the file event to `share:<token>`: now
+  `share:<share id>`.
+
+## 5. Fail closed without the key
+
+A reshown link needs `FERNET_KEY`: without it, creating one answers 503 "Links cannot be created
+or shown right now: the link encryption key is not configured." and writes nothing; with a
+changed key, showing one answers 503 "This link can no longer be shown: the link encryption key
+changed..." and never falls back to plaintext. The link itself still opens (hash lookup).

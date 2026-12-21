@@ -42,12 +42,14 @@ def upgrade() -> None:
     bind = op.get_bind()
     if bind.dialect.name != "postgresql":
         return
-    from app.link_tokens_migration import add_columns, backfill, install_triggers
+    from app.link_tokens_migration import add_columns, add_indexes, backfill, install_triggers
 
     cols = _cols()
     add_columns(bind, SCHEMA, cols)
+    done = backfill(bind, SCHEMA, cols)
+    add_indexes(bind, SCHEMA, cols)
     install_triggers(bind, SCHEMA, cols)
-    logger.info("foss27 ideation backfill: %s", backfill(bind, SCHEMA, cols))
+    logger.info("foss27 ideation backfill (rows, seconds): %s", done)
 
 
 def downgrade() -> None:

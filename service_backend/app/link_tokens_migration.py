@@ -12,6 +12,7 @@ OLD code during a blue/green deploy (the old colour keeps serving while the new
 one migrates). ``null_plain=True`` (links mailed once: invite/reset, email
 change) also clears the plaintext, in the backfill and in the trigger.
 
+Order: ``add_columns`` -> ``backfill`` -> ``add_indexes`` -> ``install_triggers``.
 Everything runs on Alembic's own connection (``op.get_bind()``) and commits with
 the migration: no side connection, no mid-run COMMIT (process-lessons: a side
 commit corrupts ``alembic_version``). Batching bounds each statement; the row
@@ -21,6 +22,8 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from typing import List, Optional, Sequence
+
+import time
 
 import sqlalchemy as sa
 
@@ -50,17 +53,31 @@ def _q(schema: Optional[str], table: str) -> str:
 
 
 def add_columns(bind, schema: Optional[str], cols: Sequence[TokenColumn]) -> None:
+    """New nullable columns only (metadata-only in Postgres 11+). The unique
+    hash index is built AFTER the backfill (``add_indexes``): one index build
+    is far cheaper than maintaining it row by row during the UPDATEs."""
     for c in cols:
         t = _q(schema, c.table)
         bind.exec_driver_sql(f'ALTER TABLE {t} ADD COLUMN IF NOT EXISTS "{c.hash_col}" VARCHAR(64) NULL')
         if c.reshown:
             bind.exec_driver_sql(f'ALTER TABLE {t} ADD COLUMN IF NOT EXISTS "{c.enc_col}" TEXT NULL')
         bind.exec_driver_sql(f'ALTER TABLE {t} ALTER COLUMN "{c.plain}" DROP NOT NULL')
-        bind.exec_driver_sql(f'CREATE UNIQUE INDEX IF NOT EXISTS "{c.index_name}" ON {t} ("{c.hash_col}")')
+
+
+def add_indexes(bind, schema: Optional[str], cols: Sequence[TokenColumn]) -> None:
+    for c in cols:
+        bind.exec_driver_sql(
+            f'CREATE UNIQUE INDEX IF NOT EXISTS "{c.index_name}" ON {_q(schema, c.table)} ("{c.hash_col}")'
+        )
 
 
 def backfill(bind, schema: Optional[str], cols: Sequence[TokenColumn], batch: int = BATCH) -> dict:
-    """Keyset-batched (by ``id``) hash backfill. Returns rows touched per column."""
+    """Keyset-batched (by ``id``) hash backfill. Returns ``{column: (rows, seconds)}``.
+
+    Runs BEFORE the triggers exist (a trigger would re-hash every updated
+    row). No row can slip past: the ``ALTER TABLE`` in ``add_columns`` holds
+    the table's ACCESS EXCLUSIVE lock until the migration commits, so no other
+    session writes these tables while the backfill runs."""
     out = {}
     for c in cols:
         t = _q(schema, c.table)
@@ -69,6 +86,7 @@ def backfill(bind, schema: Optional[str], cols: Sequence[TokenColumn], batch: in
             sets.append(f'"{c.plain}" = NULL')
         last = ""
         done = 0
+        started = time.monotonic()
         while True:
             ids: List[str] = [
                 r[0]
@@ -89,7 +107,7 @@ def backfill(bind, schema: Optional[str], cols: Sequence[TokenColumn], batch: in
             )
             done += len(ids)
             last = ids[-1]
-        out[f"{c.table}.{c.plain}"] = done
+        out[f"{c.table}.{c.plain}"] = (done, round(time.monotonic() - started, 1))
     return out
 
 
