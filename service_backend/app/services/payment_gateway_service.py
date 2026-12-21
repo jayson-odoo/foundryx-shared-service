@@ -12,7 +12,7 @@ Idempotency (AC-07-30) = ``UNIQUE(tenant, provider, external_event_id)`` on
 hard-failing.
 """
 import logging
-from typing import Dict, Optional
+from typing import Dict, Optional, Tuple
 
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
@@ -33,6 +33,15 @@ from app.secrets import decrypt_secret
 logger = logging.getLogger("foundryx.payments.webhook")
 
 
+class WebhookRejected(Exception):
+    """The webhook cannot be trusted (unknown connection, provider mismatch,
+    undecryptable credentials, bad signature or stale timestamp)."""
+
+    def __init__(self, reason: str):
+        super().__init__(reason)
+        self.reason = reason
+
+
 class RetryableWebhook(Exception):
     """The event is valid but references state not yet present (out-of-order,
     AC-07-34). The worker retries; never a hard fail."""
@@ -44,12 +53,15 @@ class PaymentGatewayService:
         self.conn_repo = ConnectionRepository(db)
         self.log_repo = IntegrationLogRepository(db)
 
-    def ingest_webhook(
+    def verify_inbound(
         self, provider_key: str, connection_id: str, body: bytes, headers: Dict[str, str]
-    ) -> Dict[str, str]:
-        """Verify + log + dispatch one inbound webhook. Returns a small status
-        dict. Tenant is resolved from the connection (AC-07-28) - NEVER from the
-        body."""
+    ) -> Tuple[str, WebhookEvent]:
+        """Resolve the connection and verify the signature + timestamp of one
+        inbound webhook. Returns ``(tenant_id, event)`` or raises
+        ``WebhookRejected``. Tenant is resolved from the connection (AC-07-28) -
+        NEVER from the body. The public receiver runs this BEFORE queueing
+        (FOSS-23) so an unknown connection or a forged body costs no job; the
+        worker runs it again (the stored row may have changed since)."""
         # Resolve the connection → tenant (unscoped lookup, then the tenant is
         # taken FROM the row; the webhook is unauthenticated so there is no JWT
         # tenant - this row IS the trust anchor, AC-07-28/49).
@@ -58,7 +70,7 @@ class PaymentGatewayService:
             # No tenant to scope a log to → reject without persisting (can't
             # enumerate connections either way).
             logger.warning("webhook for unknown connection %s (%s)", connection_id, provider_key)
-            return {"status": "rejected", "reason": "unknown_connection"}
+            raise WebhookRejected("unknown_connection")
         tenant_id = conn.tenant_id
 
         provider = get_provider(provider_key)
@@ -66,7 +78,7 @@ class PaymentGatewayService:
             self._log(tenant_id, conn.id, provider_key, None, None, LOG_STATUS_REJECTED,
                       body, error="provider not available")
             self.db.commit()
-            return {"status": "rejected", "reason": "no_provider"}
+            raise WebhookRejected("no_provider")
 
         config = conn.config_json or {}
         try:
@@ -75,7 +87,7 @@ class PaymentGatewayService:
             self._log(tenant_id, conn.id, provider_key, None, None, LOG_STATUS_REJECTED,
                       body, error="credentials undecryptable")
             self.db.commit()
-            return {"status": "rejected", "reason": "bad_credentials"}
+            raise WebhookRejected("bad_credentials")
 
         # ── signature + timestamp tolerance (AC-07-29) ──
         from app.config import settings
@@ -90,7 +102,21 @@ class PaymentGatewayService:
             self._log(tenant_id, conn.id, provider_key, None, None, LOG_STATUS_REJECTED,
                       body, error=str(e))
             self.db.commit()
-            return {"status": "rejected", "reason": "verify_failed"}
+            raise WebhookRejected("verify_failed")
+
+        return tenant_id, event
+
+    def ingest_webhook(
+        self, provider_key: str, connection_id: str, body: bytes, headers: Dict[str, str]
+    ) -> Dict[str, str]:
+        """Verify + log + dispatch one inbound webhook. Returns a small status
+        dict (the reason stays internal: the public receiver answers one
+        uniform rejected body)."""
+        try:
+            tenant_id, event = self.verify_inbound(provider_key, connection_id, body, headers)
+        except WebhookRejected as rejected:
+            return {"status": "rejected", "reason": rejected.reason}
+        conn_id = connection_id
 
         # ── idempotent ingest (AC-07-30) ──
         if event.event_id:
@@ -100,7 +126,7 @@ class PaymentGatewayService:
                 return {"status": "duplicate"}
 
         log = self._log(
-            tenant_id, conn.id, provider_key, event.event_id, event.event_type,
+            tenant_id, conn_id, provider_key, event.event_id, event.event_type,
             LOG_STATUS_RECEIVED, body,
         )
         try:

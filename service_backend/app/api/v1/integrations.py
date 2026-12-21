@@ -32,6 +32,7 @@ from app.schemas.integration import (
 from app.schemas.user import FilterGroup
 from app.services.filter_translator import FilterError
 from app.services.integration_service import IntegrationService
+from app.services.throttle import Throttled, ThrottleService, client_ip
 
 router = APIRouter()
 
@@ -191,11 +192,15 @@ def test_connection(
 
 # ── PUBLIC payment-webhook receiver (Cluster F slice 3, AC-07-28) ────────────
 # Unauthenticated by design: the gateway calls it. Trust = signature verify in
-# the provider adapter + tenant resolved FROM the connection row. Fast-ACK +
-# Celery (mirrors omnichannel). Body size guarded.
+# the provider adapter + tenant resolved FROM the connection row. FOSS-23: the
+# connection is resolved and the signature verified BEFORE anything is queued;
+# unknown connection and bad signature answer the SAME body; rejected requests
+# count against a per-IP bucket (genuine signed deliveries never do). Then
+# fast-ACK + Celery (mirrors omnichannel). Body size guarded.
 webhooks_router = APIRouter()
 
 _MAX_WEBHOOK_BYTES = 1_000_000
+_REJECTED = {"status": "rejected"}
 
 
 @webhooks_router.post("/{provider}/{connection_id}")
@@ -205,23 +210,46 @@ async def receive_payment_webhook(
     request: Request,
     db: Session = Depends(get_db),
 ) -> dict:
+    from app.services.payment_gateway_service import (
+        PaymentGatewayService,
+        RetryableWebhook,
+        WebhookRejected,
+    )
+
+    ip = client_ip(request)
+    throttle = ThrottleService(db)
+    try:
+        throttle.enforce_payment_webhook(ip=ip)
+    except Throttled as exc:
+        raise HTTPException(
+            status.HTTP_429_TOO_MANY_REQUESTS,
+            "Too many requests.",
+            headers={"Retry-After": str(exc.retry_after_seconds)},
+        )
+
     body = await request.body()
     if len(body) > _MAX_WEBHOOK_BYTES:
         raise HTTPException(status.HTTP_413_REQUEST_ENTITY_TOO_LARGE, "Payload too large")
     headers = {k.lower(): v for k, v in request.headers.items()}
 
+    service = PaymentGatewayService(db)
+    try:
+        service.verify_inbound(provider, connection_id, body, headers)
+    except WebhookRejected:
+        throttle.record_payment_webhook_rejected(ip=ip)
+        return dict(_REJECTED)
+
     if settings.celery_task_always_eager:
         # Eager (tests / no-worker dev): run inline on the request session so the
         # test DB is the one mutated (the Celery task would open its own
         # SessionLocal against the real DATABASE_URL).
-        from app.services.payment_gateway_service import PaymentGatewayService, RetryableWebhook
-
         try:
-            return PaymentGatewayService(db).ingest_webhook(provider, connection_id, body, headers)
+            result = service.ingest_webhook(provider, connection_id, body, headers)
         except RetryableWebhook:
             # No worker to retry in eager mode - surface 202 so the gateway
             # re-delivers later (idempotent ingest makes the re-delivery safe).
             return {"status": "retry"}
+        return dict(_REJECTED) if result.get("status") == "rejected" else result
 
     from app.services.payment_worker import process_payment_webhook
 

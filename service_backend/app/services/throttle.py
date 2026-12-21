@@ -28,6 +28,7 @@ from app.config import settings
 from app.models.auth_throttle import (
     THROTTLE_SCOPE_BUILD,
     THROTTLE_SCOPE_CHANNEL_TOKEN,
+    THROTTLE_SCOPE_PAYMENT_WEBHOOK,
     THROTTLE_SCOPE_CONNECTOR,
     THROTTLE_SCOPE_CONNECTOR_CALL,
     THROTTLE_SCOPE_DOC_SHARE,
@@ -186,6 +187,12 @@ def _scope_policy(scope: str) -> tuple[int, timedelta, Optional[timedelta]]:
         return (
             settings.throttle_idea_portal_comment_max,
             timedelta(minutes=settings.throttle_idea_portal_comment_window_minutes),
+            None,
+        )
+    if scope == THROTTLE_SCOPE_PAYMENT_WEBHOOK:
+        return (
+            settings.throttle_payment_webhook_max_fails,
+            timedelta(minutes=settings.throttle_payment_webhook_window_minutes),
             None,
         )
     if scope == THROTTLE_SCOPE_CHANNEL_TOKEN:
@@ -701,6 +708,16 @@ class ThrottleService:
 
     def record_channel_token(self, *, channel_id: str) -> None:
         self.store.record_failure(THROTTLE_SCOPE_CHANNEL_TOKEN, channel_id)
+
+    # ---- public payment webhook receiver (own bucket, FOSS-23) ----
+
+    def enforce_payment_webhook(self, *, ip: str) -> None:
+        retry = self.store.check(THROTTLE_SCOPE_PAYMENT_WEBHOOK, ip)
+        if retry is not None:
+            raise Throttled(retry)
+
+    def record_payment_webhook_rejected(self, *, ip: str) -> None:
+        self.store.record_failure(THROTTLE_SCOPE_PAYMENT_WEBHOOK, ip)
 
     # ---- Ideation BR build write-back gateway (own bucket, AC-STB-16) ----
 

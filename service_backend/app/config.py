@@ -182,6 +182,10 @@ class Settings(BaseSettings):
     # Omnichannel replace-token attempts per channel (plan 42).
     throttle_channel_token_max: int = 10
     throttle_channel_token_window_minutes: int = 10
+    # Public payment webhook (FOSS-23): rejected deliveries per client IP;
+    # window-throttle (no permanent lock), valid signed deliveries never count.
+    throttle_payment_webhook_max_fails: int = 30
+    throttle_payment_webhook_window_minutes: int = 15
     # Profile Portal email one-time-code TTL (short - emailed login fallback).
     profile_otp_ttl_minutes: int = 10
     # Form upload caps (D12). Per-file hard ceiling (DoS guard - capped reads
