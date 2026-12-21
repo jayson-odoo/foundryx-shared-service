@@ -229,3 +229,56 @@ def test_an_empty_allowlist_refuses_the_relay_name(monkeypatch, dns):
     monkeypatch.setattr(settings, "autocount_sql_allowed_hosts", "")
     dns["host.docker.internal"] = ["172.21.0.1"]
     assert _validate(_config("host.docker.internal")) == REFUSED
+
+
+# -- the cached run engine (code-review round) --------------------------------
+
+
+def _pg(host: str) -> dict:
+    return _config(host, db_type="postgresql", port="5432")
+
+
+def test_a_resolver_outage_keeps_serving_the_engine_already_checked(dns):
+    """A short DNS outage must not stop every run: the engine already built
+    for the same target stays pinned to the address that passed the guard."""
+    from modules.autocount.sql_source.runtime import SqlSourceRuntime
+
+    runtime = SqlSourceRuntime()
+    dns["db.example.test"] = ["93.184.215.14"]
+    first = runtime.engine_for("conn-1", _pg("db.example.test"), CREDS)
+    dns.clear()
+    assert runtime.engine_for("conn-1", _pg("db.example.test"), CREDS) is first
+    # A target with no engine yet still fails closed.
+    with pytest.raises(SqlSourceError) as exc:
+        runtime.engine_for("conn-2", _pg("db.example.test"), CREDS)
+    assert "could not be reached" in str(exc.value)
+    runtime.dispose_all()
+
+
+def test_a_name_that_turns_inward_is_refused_even_with_a_cached_engine(dns):
+    from modules.autocount.sql_source.runtime import SqlSourceRuntime
+
+    runtime = SqlSourceRuntime()
+    dns["db.example.test"] = ["93.184.215.14"]
+    runtime.engine_for("conn-1", _pg("db.example.test"), CREDS)
+    dns["db.example.test"] = ["10.0.0.5"]
+    with pytest.raises(SqlSourceError) as exc:
+        runtime.engine_for("conn-1", _pg("db.example.test"), CREDS)
+    assert str(exc.value) == REFUSED
+
+
+def test_the_host_lookup_runs_outside_the_shared_runtime_lock(monkeypatch):
+    """A slow resolver for one connection must not stall every other
+    connection's callers, so the lookup never runs under the shared lock."""
+    from modules.autocount.sql_source.runtime import SqlSourceRuntime
+
+    runtime = SqlSourceRuntime()
+    held = []
+
+    def fake(host, port, *args, **kwargs):
+        held.append(runtime._lock.locked())
+        return [(socket.AF_INET, socket.SOCK_STREAM, 6, "", ("93.184.215.14", port or 0))]
+
+    monkeypatch.setattr(socket, "getaddrinfo", fake)
+    runtime.engine_for("conn-1", _pg("db.example.test"), CREDS)
+    assert held and not any(held)

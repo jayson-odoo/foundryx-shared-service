@@ -161,6 +161,8 @@ def test_an_expired_session_token_is_capped(client):
         ("POST", "/embed/ideas/some-idea/attachments"),
         ("POST", "/portal/ideas/some-idea/attachments"),
         ("POST", "/omnichannel/contacts/some-contact/media"),
+        ("POST", "/omnichannel/contacts/some-contact/template"),
+        ("POST", "/omnichannel/contacts/some-contact/interactive"),
         ("POST", "/api/v1/planner3d/uploads"),
         ("POST", "/public/planner3d/some-company/designs"),
         ("PUT", "/public/planner3d/some-company/designs/some-design"),
@@ -215,6 +217,10 @@ def test_allowances_are_not_below_the_module_ceilings():
     assert attachment_caps and allowance("POST", "/embed/ideas/i/attachments") >= max(attachment_caps)
     assert allowance("POST", "/portal/ideas/i/attachments") >= max(attachment_caps)
     assert allowance("POST", "/omnichannel/contacts/c/media") >= max(META_CEILINGS.values())
+    # An embed caller's template and interactive sends carry a media header
+    # file read up to the same Meta ceiling (conversations.py).
+    assert allowance("POST", "/omnichannel/contacts/c/template") >= max(META_CEILINGS.values())
+    assert allowance("POST", "/omnichannel/contacts/c/interactive") >= max(META_CEILINGS.values())
     assert allowance("POST", "/api/v1/planner3d/uploads") >= UPLOAD_CAP + 64 * 1024
     assert allowance("PUT", "/planner3d/worker/jobs/j/outputs/a.glb", "application/octet-stream") >= max(
         GLB_CAP, PNG_CAP, JSON_CAP

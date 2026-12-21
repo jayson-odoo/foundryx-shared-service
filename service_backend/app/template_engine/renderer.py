@@ -255,7 +255,10 @@ def _fetch_external_image(url: str) -> Dict[str, Any]:
                     raise ValueError("image too large")
                 chunks.append(chunk)
             mime = (response.headers.get("content-type") or "").split(";", 1)[0].strip() or None
-    return {"string": b"".join(chunks), "mime_type": mime, "redirected_url": url}
+    fetched = {"string": b"".join(chunks), "redirected_url": url}
+    if mime:
+        fetched["mime_type"] = mime
+    return fetched
 
 
 def _is_blocked_fetch_url(url: str) -> bool:

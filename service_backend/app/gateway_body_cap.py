@@ -92,7 +92,7 @@ ALLOWANCES: Tuple[Tuple[frozenset, "re.Pattern[str]", bool, Callable[[], int]], 
     # Ideation embed / portal attachments: 25 MB per file (embed.py, portal.py).
     (frozenset({"POST"}), re.compile(r"^/(embed|portal)/ideas/[^/]+/attachments/?$"), True, lambda: 25 * MB + _MARGIN),
     # Omnichannel embed media send: the Meta DOCUMENT ceiling, like the gateway.
-    (frozenset({"POST"}), re.compile(r"^/omnichannel/contacts/[^/]+/media/?$"), True, lambda: MULTIPART_BODY_CAP),
+    (frozenset({"POST"}), re.compile(r"^/omnichannel/contacts/[^/]+/(media|template|interactive)/?$"), True, lambda: MULTIPART_BODY_CAP),
     # Planner 3D gateway upload: 20 MB + 64 KB declared (gateway.py).
     (frozenset({"POST"}), re.compile(r"^/api/v1/planner3d/uploads/?$"), True, lambda: 20 * MB + 64 * 1024 + _MARGIN),
     # Planner 3D worker outputs: GLB_CAP 100 MB (job_service.cap_for).
