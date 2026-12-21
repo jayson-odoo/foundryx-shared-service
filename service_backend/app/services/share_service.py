@@ -263,9 +263,10 @@ class ShareService:
         if share is None:
             raise ShareNotFound()
         fields = req.model_fields_set
-        if share.is_disabled and not can_manage and req.isDisabled is not True:
+        if share.is_disabled and not can_manage and req.isDisabled is False:
             # A revoked share's edit grants no longer stand: re-enabling it
-            # without Manage documents brings it back view-only.
+            # without Manage documents brings it back view-only. A change that
+            # leaves it revoked keeps them for a manager to bring back.
             self._drop_edit_grants(share)
 
         new_access = req.generalAccess if req.generalAccess is not None else share.general_access

@@ -122,9 +122,8 @@ def user_session_valid(user: Optional[User], payload: dict) -> bool:
         return False
     if user.status != UserStatus.ACTIVE.value:
         return False
-    # A trashed user keeps their status and revocation stamp, so check it here:
-    # the media route and the live socket load the user without the trash
-    # filter `_resolve_user` applies.
+    # A trashed user keeps their status and revocation stamp, so check it here
+    # for every caller (the live socket loads the user without a trash filter).
     if getattr(user, "is_trashed", False):
         return False
     # Revoked by a password set/reset, block or logout after this token was issued.

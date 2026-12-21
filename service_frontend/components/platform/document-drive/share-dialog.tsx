@@ -231,14 +231,14 @@ function Body({
               value={share.generalAccess}
               onChange={(v) => {
                 const next = v as ShareGeneralAccess;
-                // Without Manage documents a stored Editor role cannot become a
-                // new workspace or public edit grant (the server refuses it):
-                // widen as Viewer instead.
+                // A stored Editor role the server would refuse as a new grant
+                // (no Manage documents, or a public link under a view-only
+                // ceiling) widens as Viewer instead.
                 const wouldGiveEdit =
-                  !canManage &&
                   share.capability === 'edit' &&
                   next !== 'restricted' &&
-                  (share.generalAccess === 'restricted' || next === 'public');
+                  ((!canManage && share.generalAccess === 'restricted') ||
+                    (next === 'public' && publicEditLocked));
                 void patch(wouldGiveEdit ? { generalAccess: next, capability: 'view' } : { generalAccess: next });
               }}
               ariaLabel="General access"

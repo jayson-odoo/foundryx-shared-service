@@ -274,6 +274,27 @@ def test_a_sharer_re_enabling_a_revoked_link_does_not_bring_back_edit(client, se
     assert {p["id"]: p["capability"] for p in body["people"]} == {editor_id: "view"}
 
 
+def test_a_sharer_editing_a_revoked_link_it_leaves_revoked_keeps_the_grants(client, session_factory):
+    """Only re-enabling ends the edit grants: a change that leaves the link
+    revoked keeps them for a manager to bring back."""
+    h, f, share, editor_id = _revoked_edit_share(client, session_factory)
+
+    res = _update(client, h, share["id"], password="Secret12!")
+
+    assert res.status_code == 200, res.text
+    body = _ensure(client, _admin(client), "file", f["id"])
+    assert body["capability"] == "edit"
+    assert {p["id"]: p["capability"] for p in body["people"]} == {editor_id: "edit"}
+
+
+def test_a_sharer_re_enabling_a_revoked_link_with_edit_is_refused(client, session_factory):
+    h, _, share, _ = _revoked_edit_share(client, session_factory)
+
+    res = _update(client, h, share["id"], isDisabled=False, generalAccess="workspace", capability="edit")
+
+    assert res.status_code == 403, res.text
+
+
 def test_a_manager_reopening_a_revoked_link_keeps_its_grants(client, session_factory):
     _, f, _, editor_id = _revoked_edit_share(client, session_factory)
 

@@ -118,6 +118,17 @@ describe('ShareDialog (Google model)', () => {
     expect(updateShare).toHaveBeenCalledWith('s-1', { generalAccess: 'workspace' });
   });
 
+  it('a manager on a view-only ceiling making a restricted Editor share public sends Viewer', async () => {
+    ensureShare.mockResolvedValue({ ...baseShare, generalAccess: 'restricted', capability: 'edit' });
+    render(<ShareDialog target={TARGET} ceiling="view" canManage onClose={() => {}} />);
+    await screen.findByTestId('share-url');
+
+    fireEvent.click(screen.getByRole('combobox', { name: 'General access' }));
+    fireEvent.click(screen.getByRole('option', { name: 'Anyone with the link' }));
+
+    expect(updateShare).toHaveBeenCalledWith('s-1', { generalAccess: 'public', capability: 'view' });
+  });
+
   it('renders the People + General access sections', async () => {
     render(<ShareDialog target={TARGET} ceiling="view" canManage onClose={() => {}} />);
     await screen.findByTestId('share-url');
