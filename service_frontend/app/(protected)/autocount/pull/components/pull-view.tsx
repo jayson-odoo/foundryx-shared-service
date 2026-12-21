@@ -5,6 +5,8 @@ import { Container } from '@/components/common/container';
 import { useHideMainAction } from '@/components/fx/actions/page-actions-context';
 import { ResourceList } from '@/components/platform/resource-list';
 import { useAutocountCompanies } from '@/hooks/use-autocount-pull';
+import { useCan } from '@/hooks/use-can';
+import { AC_SYNC_READ } from '../../components/autocount-meta';
 import { BuildSnapshotDialog } from './build-snapshot-dialog';
 import { IssueKeyDialog } from './issue-key-dialog';
 import { useAutocountPullListConfig } from './use-pull-list-config';
@@ -16,6 +18,7 @@ import { useAutocountPullListConfig } from './use-pull-list-config';
  */
 export function PullView() {
   const { companies } = useAutocountCompanies();
+  const { can } = useCan();
   const [issueOpen, setIssueOpen] = useState(false);
   const [buildOpen, setBuildOpen] = useState(false);
   const [reloadKey, setReloadKey] = useState(0);
@@ -27,6 +30,7 @@ export function PullView() {
     companies,
     onIssueKey: () => setIssueOpen(true),
     onBuildSnapshot: () => setBuildOpen(true),
+    canIssueKey: can(AC_SYNC_READ),
   });
 
   return (

@@ -46,6 +46,23 @@ function config() {
 }
 
 describe('useAutocountPullListConfig (AC-10-38)', () => {
+  it('offers Issue key only to a user who may issue one (the server also needs AutoCount Sync view)', () => {
+    const onIssueKey = vi.fn();
+    const allowed = renderHook(() =>
+      useAutocountPullListConfig({ companies: COMPANIES, onIssueKey, onBuildSnapshot: vi.fn() }),
+    ).result;
+    expect(allowed.current.onCreate).toBe(onIssueKey);
+    const refused = renderHook(() =>
+      useAutocountPullListConfig({
+        companies: COMPANIES,
+        onIssueKey,
+        onBuildSnapshot: vi.fn(),
+        canIssueKey: false,
+      }),
+    ).result;
+    expect(refused.current.onCreate).toBeUndefined();
+  });
+
   it('the keys segment fetches keys and shapes rows as kind: "key"', async () => {
     listPullKeys.mockResolvedValueOnce([
       { id: 'k1', name: 'Prod', companyIds: ['c1'], keyPrefix: 'fxa_live_ab', createdAt: null, lastUsedAt: null, revokedAt: null },

@@ -27,6 +27,9 @@ export interface UsePullListConfigOptions {
   companies: AutocountCompany[];
   onIssueKey: () => void;
   onBuildSnapshot: () => void;
+  /** Issuing a key also needs AutoCount Sync view on the server (a key reads
+   *  goods received notes): without it, Issue key is not offered. */
+  canIssueKey?: boolean;
 }
 
 function companyName(companies: AutocountCompany[], id: string): string {
@@ -48,6 +51,7 @@ export function useAutocountPullListConfig({
   companies,
   onIssueKey,
   onBuildSnapshot,
+  canIssueKey = true,
 }: UsePullListConfigOptions): ResourceListConfig<AutocountPullListRow> {
   const { formatDateTime } = useDatetime();
   const [activeSegment, setActiveSegment] = useState<'keys' | 'snapshots'>('keys');
@@ -347,7 +351,7 @@ export function useAutocountPullListConfig({
       defaultSegment: 'keys',
       createLabel: activeSegment === 'snapshots' ? 'Build snapshot' : 'Issue key',
       createPermission: AC_PULL_MANAGE,
-      onCreate: activeSegment === 'snapshots' ? onBuildSnapshot : onIssueKey,
+      onCreate: activeSegment === 'snapshots' ? onBuildSnapshot : canIssueKey ? onIssueKey : undefined,
       // Foundryx UIUX switch only (slice W5-AC-OPS); ignored while off. Issue
       // key and Build snapshot stay the list's own red action (Create).
       fx: {
@@ -355,5 +359,5 @@ export function useAutocountPullListConfig({
         columnKind: { status: 'status' },
       },
     };
-  }, [activeSegment, companies, formatDateTime, onBuildSnapshot, onIssueKey]);
+  }, [activeSegment, canIssueKey, companies, formatDateTime, onBuildSnapshot, onIssueKey]);
 }
