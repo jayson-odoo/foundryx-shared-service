@@ -157,3 +157,20 @@ changed..." and never falls back to plaintext. The link itself still opens (hash
   written by the old code are masked right after the new dispatcher sends them.
 - Out of scope: the omnichannel message log and ideation mails carry reshown links (status,
   board), the same class as F50.
+
+## 7. Crew security review on 6e234729 (should-fix)
+
+- S1 lock timeout: each FOSS-27 upgrade (`foss27_link_token_hash`, `foss27_outbox_link_mask`,
+  ideation `0027_ideation_link_token_hash`) first runs `SET LOCAL lock_timeout = '5s'`
+  (`set_lock_timeout`, frozen helper). Checked on PG 16: with another session holding a lock on
+  `email_outbox`, the upgrade stopped after about 6 s with `LockNotAvailable`, the version
+  stayed put, and a retry after the lock was released went through. Before deploy, check the
+  row counts of the token tables and `email_outbox` on production (timings in section 1 and 6
+  are for 1M rows).
+- S2 embed `exp` ceiling: an assertion whose `exp` is more than 15 minutes ahead (plus 60 s
+  clock skew) is refused `401 invalid_assertion` "Assertion exp must be at most 15 minutes
+  ahead." (`app/assertions.py` `exp_too_far`, ideation `embed.py`, omnichannel
+  `embed_session_service.py`). Who loses access: an issuer minting assertions longer than
+  15 minutes. The omnichannel guide documents `iat + 900`; the ideation tests mint 2 minutes.
+- S3 plain-text mail bodies: ideation board and status link mails and portal one-time codes go
+  through `enqueue_raw` and are stored as written. Tracked with F50, not in this PR.

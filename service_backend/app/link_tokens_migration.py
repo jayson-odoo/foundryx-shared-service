@@ -227,3 +227,17 @@ def mask_sent_outbox(bind, batch: int = BATCH) -> tuple:
 def drop_outbox_link_column(bind) -> None:
     """Masked bodies stay masked (the token is gone by design)."""
     bind.exec_driver_sql('ALTER TABLE "email_outbox" DROP COLUMN IF EXISTS "link_enc"')
+
+
+# ── lock timeout ─────────────────────────────────────────────────────────────
+
+LOCK_TIMEOUT = "5s"
+
+
+def set_lock_timeout(bind) -> None:
+    """First statement of each FOSS-27 upgrade. ``ADD COLUMN`` waits for
+    ACCESS EXCLUSIVE, and while it waits every new request on that table
+    queues behind it. With a timeout the deploy fails fast (and is retried)
+    instead of stalling the site behind a long transaction. ``SET LOCAL`` ends
+    with the migration's transaction."""
+    bind.exec_driver_sql(f"SET LOCAL lock_timeout = '{LOCK_TIMEOUT}'")

@@ -44,7 +44,9 @@ def upgrade() -> None:
     bind = op.get_bind()
     if bind.dialect.name != "postgresql":
         return
-    from app.link_tokens_migration import add_columns, add_indexes, backfill, install_triggers
+    from app.link_tokens_migration import set_lock_timeout, add_columns, add_indexes, backfill, install_triggers
+
+    set_lock_timeout(bind)  # fail fast instead of queueing requests behind a held lock
 
     cols = _cols()
     add_columns(bind, None, cols)

@@ -28,7 +28,9 @@ def upgrade() -> None:
     bind = op.get_bind()
     if bind.dialect.name != "postgresql":
         return
-    from app.link_tokens_migration import add_outbox_link_column, mask_sent_outbox
+    from app.link_tokens_migration import set_lock_timeout, add_outbox_link_column, mask_sent_outbox
+
+    set_lock_timeout(bind)  # fail fast instead of queueing requests behind a held lock
 
     add_outbox_link_column(bind)
     logger.info("foss27 outbox mask (rows, seconds): %s", mask_sent_outbox(bind))

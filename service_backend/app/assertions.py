@@ -23,3 +23,17 @@ def assertion_failure_message(assertion: str) -> str:
     if isinstance(claims, dict) and "exp" not in claims:
         return EXP_REQUIRED_MESSAGE
     return VERIFY_FAILED_MESSAGE
+
+
+# An assertion lives at most 15 minutes (the documented lifetime is
+# ``iat + 900``), plus the same clock-skew tolerance the embeds give ``iat``.
+# A longer-lived signed assertion is a replayable credential.
+MAX_ASSERTION_LIFETIME_SECONDS = 900
+EXP_SKEW_SECONDS = 60
+EXP_TOO_FAR_MESSAGE = "Assertion exp must be at most 15 minutes ahead."
+
+
+def exp_too_far(claims: dict, now_ts: float) -> bool:
+    """True when ``exp`` lies further ahead than an assertion may live."""
+    exp = claims.get("exp")
+    return isinstance(exp, (int, float)) and exp > now_ts + MAX_ASSERTION_LIFETIME_SECONDS + EXP_SKEW_SECONDS

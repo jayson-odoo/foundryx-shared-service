@@ -10,6 +10,7 @@
 >
 > | Date | Change |
 > |----|----|
+> | **2026-12-21** | **Embed assertion `exp` is enforced** (section 12.2). An embed assertion must carry `exp`, at most 15 minutes ahead (60 s clock-skew allowance); otherwise `POST /embed/session` answers `401 invalid_assertion` with "Assertion must carry an exp claim." or "Assertion exp must be at most 15 minutes ahead." The guide already documented `exp = iat + 900`, so an assertion minted as documented is unaffected. |
 > | **2026-11-24** | **Partner API: Page list hardening** (section 6e, "Connecting a Facebook Page"). On the Foundryx Page list, a Page id that was not offered now counts toward the per-address throttle, and the third such id ends the session `FAILED` with the new `errorCode` `page_select_attempts_exceeded` (the browser returns to your `returnUrl` with `status=failed`). The Foundryx page only sends Page ids from its own list, so this happens only to a tampered request. Additive: no route or field changes. |
 > | **2026-11-24** | **Partner API: hosted Facebook Page connect** (section 6e, "Connecting a Facebook Page (Messenger and Instagram)"). `POST /partner/workspaces/{workspaceId}/connect-sessions` accepts `"channelType": "FACEBOOK"`: the user signs in with Facebook, picks one Page on the Foundryx page, and `complete` creates a `FACEBOOK` (Messenger) channel for the Page and an `INSTAGRAM` channel for its linked Instagram professional account. New `errorCode` values `no_page_found`, `page_not_found`, `page_in_use`. The public `/connect/wa-callback` answer gains `pagePicker` for this flow, and a new public `POST /api/v1/omnichannel/connect/page-select` (used only by the Foundryx page) with code `invalid_page` (422). Off until the deployment configures it. Additive: WhatsApp sessions, every existing field and code are unchanged. |
 > | **2026-11-20** | **Partner API: hosted WhatsApp connect sessions** (section 6e, "Connecting WhatsApp numbers"). New `POST /partner/workspaces/{workspaceId}/connect-sessions` returns a Meta sign-up link for one of your workspaces; the user signs in to Meta and is sent back to your `returnUrl`, whose origin must be one of the partner key's allowed return origins. Then `GET /partner/connect-sessions/{id}`, `POST /partner/connect-sessions/{id}/complete` (creates one channel per number of the Meta account that is not connected anywhere yet) and `POST /partner/connect-sessions/{id}/cancel`. New public `POST /api/v1/omnichannel/connect/wa-callback`, used only by the sign-up page. New codes `connect_not_configured` (503), `connect_session_not_found` (404), `invalid_return_url` (422), `connect_session_not_authorized` (409). Off until the deployment configures it. Additive: no existing route, field or code changes. |
@@ -1703,7 +1704,7 @@ A short-lived **JWT,** `**HS256**`**, signed with** `**embedSecret**` - minted *
 | `caps` | string\[\] | subset of `["reply","assign","close","note","send_template"]`, or `["read_only"]` |
 | `allowedOrigins` | string\[\] | your parent origins (mirrors the connection's `allowedOrigins`) |
 | `iat` | number | issued-at (epoch seconds) |
-| `exp` | number | `iat + 900` (15 min). **Required**: an assertion without `exp` is refused `401 invalid_assertion` ("Assertion must carry an exp claim.") |
+| `exp` | number | `iat + 900` (15 min). **Required**: an assertion without `exp` is refused `401 invalid_assertion` ("Assertion must carry an exp claim."), and so is one whose `exp` is more than 15 minutes ahead (60 s clock-skew allowance): "Assertion exp must be at most 15 minutes ahead." |
 | `jti` | string | unique id - **single-use**; mint a FRESH one for every handshake (see §12.4) |
 
 `contactId` = the Foundryx contact id you already store per record (from the `message.inbound` webhook's `data.contact.id`, or a `GET /contacts` lookup). This is the only mapping you own: "this lead ↔ this Foundryx contact." Foundryx enforces the rest.
@@ -1843,6 +1844,7 @@ Everything else (conversation reads/sends, templates, quick-replies, members, We
 | Widget spins forever | It never got `init`. Your parent must reply to `ready` with `init { assertion }`. Opening the embed URL directly (no parent) always spins - by design. |
 | `401 invalid_assertion` | Bad signature (wrong `embedSecret`), wrong `aud`, malformed JWT, or unknown `iss`. |
 | `401 invalid_assertion` "Assertion must carry an exp claim." | The assertion has no `exp` claim. Add `exp` (`iat + 900`); an assertion without it would never expire, so it is refused. |
+| `401 invalid_assertion` "Assertion exp must be at most 15 minutes ahead." | The assertion lives longer than 15 minutes. Mint a fresh one per session with `exp = iat + 900` or less. |
 | `401 replayed` | You reused an assertion. Mint a fresh one per `ready`/`needToken` (§12.4). |
 | `401 expired` | Assertion older than 15 min, or clocks skewed >60s. |
 | `403 tenant_suspended` | Your tenant is suspended or archived. |

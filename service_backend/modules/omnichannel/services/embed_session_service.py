@@ -21,7 +21,7 @@ from jose.exceptions import ExpiredSignatureError, JWTClaimsError, JWTError
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
-from app.assertions import assertion_failure_message
+from app.assertions import EXP_TOO_FAR_MESSAGE, assertion_failure_message, exp_too_far
 from app.models.connection import Connection
 from app.repositories.module_repository import ModuleRepository
 from app.secrets import decrypt_secret
@@ -175,6 +175,8 @@ class EmbedSessionService:
         iat = claims.get("iat")
         if isinstance(iat, (int, float)) and iat > int(_now().timestamp()) + IAT_SKEW_SECONDS:
             raise EmbedError(401, "invalid_assertion", "Assertion issued in the future.")
+        if exp_too_far(claims, _now().timestamp()):
+            raise EmbedError(401, "invalid_assertion", EXP_TOO_FAR_MESSAGE)
 
         jti = claims.get("jti")
         if not jti:

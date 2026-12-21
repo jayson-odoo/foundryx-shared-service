@@ -37,7 +37,7 @@ from sqlalchemy.orm import Session
 
 from app.config import settings
 from app.secrets import decrypt_secret, encrypt_secret
-from app.assertions import assertion_failure_message
+from app.assertions import EXP_TOO_FAR_MESSAGE, assertion_failure_message, exp_too_far
 from app.security import create_access_token, decode_access_token
 
 from ..models import EmbedConnection
@@ -304,6 +304,8 @@ def verify_and_mint(
     iat = claims.get("iat")
     if isinstance(iat, (int, float)) and iat > int(_now().timestamp()) + IAT_SKEW_SECONDS:
         raise IdeationEmbedError(401, "invalid_assertion", "Assertion issued in the future.")
+    if exp_too_far(claims, _now().timestamp()):
+        raise IdeationEmbedError(401, "invalid_assertion", EXP_TOO_FAR_MESSAGE)
 
     expires_at = _now() + timedelta(minutes=EMBED_TOKEN_TTL_MINUTES)
     token = create_access_token(
