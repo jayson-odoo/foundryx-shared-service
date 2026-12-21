@@ -84,8 +84,10 @@ class PaymentGatewayService:
         conn = self.conn_repo.get_by_id(connection_id)
         if conn is None or conn.provider != provider_key:
             # No tenant to scope a log to → reject without persisting (can't
-            # enumerate connections either way).
-            logger.warning("webhook for unknown connection %s (%s)", connection_id, provider_key)
+            # enumerate connections either way). Past the caller's IP limit
+            # nothing is written, not even this line (no log flood).
+            if log_rejections:
+                logger.warning("webhook for unknown connection %s (%s)", connection_id, provider_key)
             raise WebhookRejected("unknown_connection")
         tenant_id = conn.tenant_id
 

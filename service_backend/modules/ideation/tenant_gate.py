@@ -38,13 +38,21 @@ class FeedbackNotServed(Exception):
     message = NOT_ENABLED_MESSAGE
 
 
-def ideation_serves(db: Session, tenant_id: str) -> bool:
+def ideation_serves(db: Session, tenant_id: str, *, missing_row_serves: bool = False) -> bool:
+    """Tenant exists, may sign in, and Feedback is active.
+
+    ``missing_row_serves=True`` (public status links only) keeps serving a
+    tenant that has no ideation module row at all, as those links did before
+    FOSS-24; a row that is not active still refuses."""
     if not tenant_id:
         return False
     tenant = db.get(Tenant, tenant_id)
     if tenant is None or not tenant.signin_allowed:
         return False
-    return ModuleRepository(db).is_active(tenant_id, MODULE_NAME)
+    modules = ModuleRepository(db)
+    if modules.is_active(tenant_id, MODULE_NAME):
+        return True
+    return missing_row_serves and modules.installed_version(tenant_id, MODULE_NAME) is None
 
 
 def assert_ideation_serves(db: Session, tenant_id: str) -> None:

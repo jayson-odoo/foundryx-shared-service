@@ -146,7 +146,7 @@ class PublicIdeaStatusService:
         # one shared Feedback gate (FOSS-24, ``modules.ideation.tenant_gate``).
         from ..tenant_gate import ideation_serves
 
-        if not ideation_serves(self.db, idea.tenant_id):
+        if not ideation_serves(self.db, idea.tenant_id, missing_row_serves=True):
             return None
 
         # AC-94-13 (issue #94, plan section 3.4): a merged child's status,
