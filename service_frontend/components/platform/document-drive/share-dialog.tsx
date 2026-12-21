@@ -176,8 +176,8 @@ function Body({
         </p>
       </div>
 
-      {/* People with access */}
-      <div className="grid gap-2">
+      {/* People with access. `grid-cols-1` = minmax(0, 1fr): a long name truncates instead of widening the column past the dialog. */}
+      <div className="grid grid-cols-1 gap-2">
         <Label className="flex items-center gap-1.5">
           <Users className="size-4" /> People with access
         </Label>
@@ -189,10 +189,10 @@ function Body({
           ariaLabel="Add people"
         />
         {share.people.length > 0 && (
-          <ul className="grid gap-1.5">
+          <ul className="grid grid-cols-1 gap-1.5">
             {share.people.map((p) => (
               <li key={p.id} className="flex items-center gap-2 rounded-md border px-2.5 py-1.5" data-testid="share-person">
-                <span className="min-w-0 flex-1 truncate text-sm">{p.name || p.email || p.id}</span>
+                <ClampedText className="min-w-0 flex-1 text-sm" lines={1} text={p.name || p.email || p.id} />
                 <div className={cn('shrink-0', !canManage && p.capability === 'edit' ? 'w-40' : 'w-24')}>
                   <SearchSelect
                     options={roleOptions(!canManage)}
@@ -219,7 +219,7 @@ function Body({
       </div>
 
       {/* General access */}
-      <div className="grid gap-2 border-t pt-3">
+      <div className="grid grid-cols-1 gap-2 border-t pt-3">
         <Label className="flex items-center gap-1.5">
           {share.generalAccess === 'public' ? <Globe className="size-4" /> : <Lock className="size-4" />}
           General access

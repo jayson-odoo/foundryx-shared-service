@@ -6,7 +6,7 @@ crew test copy
 ## Setup
 1. Sign in as the tenant Admin of the test copy.
 2. A second staff user with Documents view and Share documents but WITHOUT Manage documents.
-3. A file in Documents. As Admin, share it with "Anyone in the workspace" as Editor and add the second user as Editor (so the second user holds standing Editor grants; not "Anyone with the link", which refuses every change without Manage documents).
+3. A file in Documents. Give the second user a long name (at least 25 characters). As Admin, share it with "Anyone in the workspace" as Editor and add the second user as Editor (so the second user holds standing Editor grants; not "Anyone with the link", which refuses every change without Manage documents).
 4. AutoCount installed on the tenant; a third user with AutoCount Companies view, Pull view and Pull manage, but WITHOUT AutoCount Sync view.
 
 ## Steps
@@ -16,7 +16,7 @@ crew test copy
 4. Sign out, sign in as the second user, right-click the same file and choose Share.
 5. Read the closed role picker next to the person and the closed General access role picker, then open each and pick "Editor (locked)".
 6. In the same dialog, set the person to Viewer, then try "Editor (locked)" again.
-7. [mac-only] From a page on another origin, load the sign-in page and a staff page inside an iframe.
+7. [mac-only] From a page on another origin, load the sign-in page and the Documents page inside an iframe.
 8. Sign in as the third user and open AutoCount, then Pull.
 9. Repeat steps 1 to 6 at 375 px wide.
 
@@ -29,4 +29,4 @@ crew test copy
 6. The person stays Viewer.
 7. The browser refuses to show both pages inside the frame; a /public page still opens in a frame.
 8. The Keys list loads and there is no Issue key button.
-9. Same results at 375 px, nothing clipped, no sideways scroll.
+9. Same results at 375 px: the person row stays inside the dialog with the remove button reachable, a long name ends in "..." and shows in full on hover, no sideways scroll.
