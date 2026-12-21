@@ -29,6 +29,8 @@ import httpx
 from sqlalchemy import event
 from sqlalchemy.orm import Session
 
+from app.services.url_guard import UrlGuardError, guarded_client
+
 logger = logging.getLogger(__name__)
 
 # Provisional, pending the CRM lane's relay (FEEDBACK-STATUS-WA, CRM #2433).
@@ -109,10 +111,18 @@ def _tenant_target(db: Session, tenant_id: str) -> Optional[Tuple[str, str]]:
 
 
 def _post(url: str, key: str, body: Dict[str, Any]) -> None:
-    with httpx.Client(timeout=POKE_TIMEOUT_SECONDS, transport=_transport) as client:
+    try:
+        client = guarded_client(url, POKE_TIMEOUT_SECONDS, subject="The CRM address", transport=_transport)
+    except UrlGuardError as exc:
+        logger.warning("crm poke refused: %s", exc)
+        return
+    with client:
         for attempt in range(1, MAX_ATTEMPTS + 1):
             try:
                 res = client.post(url, json=body, headers={"X-API-Key": key})
+            except UrlGuardError:
+                logger.warning("crm poke refused: the CRM address is not a public address")
+                return
             except httpx.HTTPError as exc:
                 logger.warning("crm poke attempt %s failed: %s", attempt, type(exc).__name__)
                 continue

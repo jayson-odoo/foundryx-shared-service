@@ -10,9 +10,11 @@ import { Container } from '@/components/common/container';
 import { PageHeader } from '@/components/platform/page-header';
 import { JobProgress } from '@/components/platform/autocount/job-progress';
 import { useAutocountCompanies } from '@/hooks/use-autocount-pull';
+import { useCan } from '@/hooks/use-can';
 import { useDocLookup, useDocLookupTypes, type UseDocLookupOptions } from '@/hooks/use-autocount-doc-lookup';
 import { formatVendorDay, stepsDone } from '@/lib/autocount-doc-lookup';
 import type { DocLookupStartInput } from '@/types/autocount-doc-lookup';
+import { AC_COMPANIES_READ } from '../../components/autocount-meta';
 import { DocResult } from './doc-result';
 import { DocSearchForm } from './doc-search-form';
 import { SearchSteps } from './search-steps';
@@ -27,7 +29,11 @@ export interface FindDocumentViewProps {
  * first, then the live AutoCount search fills in the current record.
  */
 export function FindDocumentView({ lookupOptions }: FindDocumentViewProps) {
-  const { companies } = useAutocountCompanies();
+  const { can, ready } = useCan();
+  // Permission hint standard: the search picks a company, so without
+  // AutoCount Companies view the page never asks for them and names the right.
+  const canReadCompanies = can(AC_COMPANIES_READ);
+  const { companies } = useAutocountCompanies(ready && canReadCompanies);
   const [companyId, setCompanyId] = useState<string | null>(null);
   const { types } = useDocLookupTypes(companyId, lookupOptions?.service);
   const lookup = useDocLookup(lookupOptions);
@@ -55,17 +61,23 @@ export function FindDocumentView({ lookupOptions }: FindDocumentViewProps) {
       <div className="flex flex-col gap-4">
         <Card>
           <CardContent>
-            <DocSearchForm
-              companies={companies}
-              types={types}
-              companyId={companyId}
-              onCompanyChange={(id) => {
-                setCompanyId(id);
-                lookup.reset();
-              }}
-              busy={searching}
-              onSearch={search}
-            />
+            {ready && !canReadCompanies ? (
+              <p className="text-xs text-warning">
+                Finding a document requires the AutoCount Companies: View permission.
+              </p>
+            ) : (
+              <DocSearchForm
+                companies={companies}
+                types={types}
+                companyId={companyId}
+                onCompanyChange={(id) => {
+                  setCompanyId(id);
+                  lookup.reset();
+                }}
+                busy={searching}
+                onSearch={search}
+              />
+            )}
           </CardContent>
         </Card>
 

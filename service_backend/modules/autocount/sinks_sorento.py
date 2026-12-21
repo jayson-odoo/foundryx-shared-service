@@ -992,6 +992,14 @@ class SorentoSink:
         # single sync makes.
         self._concurrency_warned = False
 
+    def _client(self) -> httpx.Client:
+        """The client for every call to the tenant-typed base URL. Raises
+        ``OpenProbeError`` before the API key leaves the process when the URL
+        fails the egress guard (BL-SS-376)."""
+        from .http_client import guarded_client_for
+
+        return guarded_client_for(self._base_url, self._timeout, self._transport)
+
     # ── operator-facing text ────────────────────────────────────────────────
 
     _REDACT_MIN_KEY_LEN = 8
@@ -1150,6 +1158,10 @@ class SorentoSink:
         handled 429 - the whole batch is then unresolved and the caller must not
         mark anything delivered.
         """
+        from app.services.url_guard import UrlGuardError
+
+        from .http_client import OpenProbeError
+
         url = f"{self._base_url}/api/v1/external/{path}"
         params = {"dry_run": "true"} if dry_run else None
         body = self._body(payload)
@@ -1164,8 +1176,11 @@ class SorentoSink:
             # Plan 34 - never hold the caller's app-DB read transaction
             # across a Sorento POST (300 s timeout, 429 waits).
             release_read_transactions()
-            with httpx.Client(timeout=self._timeout, transport=self._transport) as client:
-                response = client.post(url, params=params, json=body, headers=headers)
+            try:
+                with self._client() as client:
+                    response = client.post(url, params=params, json=body, headers=headers)
+            except (OpenProbeError, UrlGuardError) as exc:
+                raise SorentoSinkError(f"The Sorento base URL is not allowed: {exc}") from exc
 
             if response.status_code == 200:
                 return response.json()
@@ -1524,7 +1539,7 @@ class SorentoSink:
         headers = {"X-API-Key": self._api_key}
         release_read_transactions()  # plan 34
         try:
-            with httpx.Client(timeout=self._timeout, transport=self._transport) as client:
+            with self._client() as client:
                 response = client.get(url, headers=headers)
             if response.status_code != 200:
                 return None
@@ -1556,29 +1571,15 @@ class SorentoSink:
         ``SorentoWorkCalendarError`` with a plain reason on any failure."""
         from app.services.url_guard import UrlGuardError
 
-        from .http_client import (
-            OpenProbeError,
-            assert_autocount_base_url_deliverable,
-            autocount_guarded_client,
-        )
+        from .http_client import OpenProbeError
 
-        # Security review round 1 (S1): the base URL is tenant-typed, and this
-        # call runs on opening the connection and from the scheduler - the
-        # SSRF guard runs before the key leaves the process, and the send
-        # goes through the guarded transport (no private/loopback targets,
-        # no redirects).
         try:
-            assert_autocount_base_url_deliverable(self._base_url)
+            client = self._client()
         except OpenProbeError as exc:
             raise SorentoWorkCalendarError("the Sorento base URL is not allowed") from exc
         headers = {"X-API-Key": self._api_key}
         release_read_transactions()  # plan 34
         bodies: List[Optional[Dict[str, Any]]] = []
-        client = (
-            httpx.Client(timeout=self._timeout, transport=self._transport, follow_redirects=False)
-            if self._transport is not None
-            else autocount_guarded_client(self._timeout)
-        )
         with client:
             for path in ("/api/v1/external/work-calendar", "/api/v1/external/work-calendar/is-working-day"):
                 try:
@@ -1617,7 +1618,7 @@ class SorentoSink:
         headers = {"X-API-Key": self._api_key}
         release_read_transactions()  # plan 34
         try:
-            with httpx.Client(timeout=self._timeout, transport=self._transport) as client:
+            with self._client() as client:
                 response = client.get(url, headers=headers)
             if response.status_code != 200:
                 return None

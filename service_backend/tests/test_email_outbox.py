@@ -91,7 +91,7 @@ def test_dispatch_sends_and_marks_connection_active(db, monkeypatch):
     sent_calls = []
     monkeypatch.setattr(
         get_provider("smtp"), "send",
-        lambda config, creds, to, subject, html, text: sent_calls.append((to, subject)),
+        lambda config, creds, to, subject, html, text, **kw: sent_calls.append((to, subject)),
     )
     assert dispatch_pending(db) == 1
 

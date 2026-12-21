@@ -39,7 +39,7 @@ EXPECTED_FIELD = {
 SORENTO_PAYLOAD = {
     "provider": "sorento",
     "name": "Sorento",
-    "config": {"baseUrl": "http://sorento.test"},
+    "config": {"baseUrl": "https://sorento.test"},
     "credentials": {"apiKey": "sk_test"},
 }
 
@@ -135,7 +135,7 @@ def test_patching_only_the_contract_version_keeps_base_url(client):
     assert res.status_code == 200, res.text
     cfg = res.json()["config"]
     assert cfg["sorentoContractVersion"] == "2"
-    assert cfg["baseUrl"] == "http://sorento.test"
+    assert cfg["baseUrl"] == "https://sorento.test"
 
 
 # ── (4) test() checks the chosen version against Sorento's advertised one ──

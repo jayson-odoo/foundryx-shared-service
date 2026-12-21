@@ -32,6 +32,7 @@ from ..services.business_hours import BusinessHoursService, BusinessHoursValidat
 from ..services.workspace_service import (
     DefaultWorkspaceProtected,
     WorkspaceExternalRefInUse,
+    WorkspaceMemberNotInTenant,
     WorkspaceNotFound,
     WorkspaceService,
 )
@@ -239,6 +240,8 @@ def assign_members(
         WorkspaceService(db).assign_members(ws_id, body.userIds, current_user.tenant_id)
     except WorkspaceNotFound:
         raise HTTPException(status.HTTP_404_NOT_FOUND, "Workspace not found.")
+    except WorkspaceMemberNotInTenant:
+        raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY, "User not found.")
     return Response(status_code=status.HTTP_204_NO_CONTENT)
 
 

@@ -247,6 +247,32 @@ def test_key_routes_require_manage_not_merely_read(client, db):
     ).status_code == 403
 
 
+def test_a_key_issuer_must_be_able_to_read_goods_received_notes(client, db):
+    """Pen-test finding: a key reads every entity of its companies on the public
+    gateway, goods received notes included, so a user holding pull manage
+    without sync view could issue a key that reads supplier and cost data the
+    operator routes hide from them."""
+    company = _company(db)
+    _limited_user(db, ["autocount.pull.manage"], "pull-manage-only@example.com")
+    _limited_user(
+        db, ["autocount.pull.manage", "autocount.sync.read"], "pull-manage-sync@example.com",
+    )
+    body = {"name": "k", "companyIds": [company.id]}
+
+    refused = client.post(
+        "/autocount/pull/keys", json=body,
+        headers=_auth(client, "pull-manage-only@example.com", "limited1234"),
+    )
+    issued = client.post(
+        "/autocount/pull/keys", json=body,
+        headers=_auth(client, "pull-manage-sync@example.com", "limited1234"),
+    )
+
+    assert refused.status_code == 403, refused.text
+    assert refused.json()["detail"] == "Issuing a pull key needs the AutoCount Sync view permission."
+    assert issued.status_code == 201, issued.text
+
+
 def test_key_routes_scoped_to_the_tenant(client, db):
     """AC-10-47: keys are never resolved unscoped - a second tenant's Admin
     never sees this tenant's keys."""

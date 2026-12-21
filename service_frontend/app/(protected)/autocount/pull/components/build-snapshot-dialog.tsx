@@ -40,7 +40,7 @@ export function BuildSnapshotDialog({ open, onOpenChange, companies, onBuilt }: 
   // The selected company's OWN entities - the entity picker offers only the
   // ones actually enabled for pull on THIS company (review round 1 item 2:
   // foolproof-UI, never offer an entity the build would 409 PULL_NOT_ENABLED
-  // for). `companyId` starts blank; the hook harmlessly no-ops until picked.
+  // for). `companyId` starts blank; the hook asks for nothing until picked.
   const { detail } = useAutocountCompany(companyId);
 
   useEffect(() => {

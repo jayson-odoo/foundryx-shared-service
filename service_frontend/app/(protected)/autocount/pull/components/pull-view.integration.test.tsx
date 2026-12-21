@@ -31,6 +31,9 @@ vi.mock('@/services/autocount-service', () => ({
   autocountService: mockAutocountService,
 }));
 
+vi.mock('@/hooks/use-can', () => ({
+  useCan: () => ({ can: () => true, ready: true, permissions: new Set<string>() }),
+}));
 vi.mock('next/navigation', () => ({
   useRouter: () => ({ push: vi.fn(), prefetch: vi.fn() }),
 }));
