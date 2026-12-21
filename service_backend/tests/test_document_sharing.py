@@ -571,7 +571,7 @@ def test_public_edit_upload_honeypot_sniff_audit_version(client):
     finally:
         unregister_event_subscriber(_sub)
     created = [e for e in events if e["entity_type"] == "file" and e["action"] == "created"]
-    assert created and any((e.get("actor") or {}).get("id") == f"share:{token}" for e in created)
+    assert created and any((e.get("actor") or {}).get("id") == f"share:{share['id']}" for e in created)
 
 
 def test_public_edit_version_append_on_collision(client):

@@ -254,13 +254,11 @@ def _reset_token(session_factory, email):
     UserService(db)._issue_reset(user)
     db.close()
     db = session_factory()
-    token = (
-        db.query(InviteToken)
-        .filter(InviteToken.user_id == uid, InviteToken.used_at.is_(None))
-        .order_by(InviteToken.created_at.desc())
-        .first()
-        .token
-    )
+    # FOSS-27: only the hash is stored; the link comes from the sent mail.
+    assert db.query(InviteToken).filter(InviteToken.user_id == uid, InviteToken.used_at.is_(None)).count() == 1
+    from tests.link_mail import token_from_mail
+
+    token = token_from_mail(db, email, "auth.password_reset", "/change-password")
     db.close()
     return token
 

@@ -209,7 +209,11 @@ def test_set_password_activates_invited_user(client, session_factory):
     token_row = (
         db.query(InviteToken).filter(InviteToken.user_id == created["id"]).first()
     )
-    token = token_row.token
+    assert token_row is not None
+    # FOSS-27: only the hash is stored; the link comes from the sent mail.
+    from tests.link_mail import token_from_mail
+
+    token = token_from_mail(db, "invitee@foundryx.io", "auth.invite", "/change-password")
     db.close()
 
     res = client.post(

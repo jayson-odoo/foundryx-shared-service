@@ -10,6 +10,7 @@ from sqlalchemy.sql import func
 from app.models.utc_datetime import UTCDateTime
 
 from app.database import Base
+from app.link_tokens import LinkToken
 from app.models.tenant import DEFAULT_TENANT_ID
 
 
@@ -17,7 +18,11 @@ class InviteToken(Base):
     __tablename__ = "invite_tokens"
 
     id = Column(String, primary_key=True, default=lambda: str(uuid.uuid4()))
-    token = Column(String, nullable=False, unique=True, index=True)
+    # FOSS-27: the URL token is never stored. ``token_hash`` is the lookup key;
+    # ``token_legacy`` holds links issued before the migration (read-only).
+    token_legacy = Column("token", String, nullable=True, unique=True, index=True)
+    token_hash = Column(String(64), nullable=True, unique=True, index=True)
+    token = LinkToken("token_hash", "token_legacy")
     user_id = Column(
         String, ForeignKey("users.id", ondelete="CASCADE"), nullable=False, index=True
     )

@@ -7,11 +7,13 @@ row exists for that (admin, target) pair. Audit / actor always stays the real
 admin - see ``app.dependencies.get_actor_user_id``.
 """
 import uuid
+from datetime import datetime, timedelta, timezone
 
 from sqlalchemy import Column, ForeignKey, Index, String
 from sqlalchemy.sql import func
 from app.models.utc_datetime import UTCDateTime
 
+from app.config import settings
 from app.database import Base
 from app.models.tenant import DEFAULT_TENANT_ID
 
@@ -40,3 +42,14 @@ class ImpersonationSession(Base):
             postgresql_where="ended_at IS NULL",
         ),
     )
+
+    def is_past_max_age(self, now: "datetime | None" = None) -> bool:
+        """True once the session is older than ``impersonation_max_age_minutes``
+        (FOSS-27). The request path and the banner both end such a session."""
+        started = self.started_at
+        if started is None:
+            return False
+        if started.tzinfo is None:  # defensive: UTCDateTime reads come back aware
+            started = started.replace(tzinfo=timezone.utc)
+        now = now or datetime.now(timezone.utc)
+        return now - started > timedelta(minutes=settings.impersonation_max_age_minutes)
