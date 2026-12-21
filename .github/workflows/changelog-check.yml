@@ -1,0 +1,36 @@
+name: Package changelog check
+
+# Policy: documentation/engineering/package-versioning.md. A PR that changes an
+# exported type file of a package under packages/ must change that package's
+# CHANGELOG.md. Separate from deploy.yml so the deploy gate is untouched.
+on:
+  pull_request:
+    branches:
+      - main
+    paths:
+      - "packages/**"
+      - "scripts/check-package-changelog.*"
+      - ".github/workflows/changelog-check.yml"
+
+permissions:
+  contents: read
+
+jobs:
+  changelog:
+    name: Package changelog check
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 2
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+      - name: Script tests
+        run: node --test scripts/check-package-changelog.test.mjs
+      - name: Changed exported types need a CHANGELOG line
+        env:
+          PR_LABELS: ${{ join(github.event.pull_request.labels.*.name, ',') }}
+          PR_BODY: ${{ github.event.pull_request.body }}
+        run: BASE_SHA="$(git rev-parse HEAD^1)" node scripts/check-package-changelog.mjs

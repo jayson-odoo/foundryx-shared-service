@@ -30,7 +30,7 @@ A security fix may skip the warning; the CHANGELOG line says why.
 
 ## CI check
 
-`scripts/check-package-changelog.mjs` runs in the `Test frontend` job of `deploy.yml` on every pull request. It fails when the diff changes an exported type file of a package without also changing that package's `CHANGELOG.md`. The files that count are listed in `PACKAGES` at the top of the script (workflow builder: `types/index.d.ts`, `src/types.ts`, `src/index.ts`, `src/key-adapter.ts`; client: `src/schema.ts`, `src/transport.ts`, `src/index.ts`). A pull request that touches neither package, or only tests, scripts or other source, is not affected.
+`scripts/check-package-changelog.mjs` runs as its own workflow, `.github/workflows/changelog-check.yml`, on every pull request that touches `packages/**`. It fails when the diff changes an exported type file of a package without also changing that package's `CHANGELOG.md`. The files that count are listed in `PACKAGES` at the top of the script (workflow builder: `types/index.d.ts`, `src/types.ts`, `src/index.ts`, `src/key-adapter.ts`; client: `src/schema.ts`, `src/transport.ts`, `src/index.ts`). A pull request that touches neither package, or only tests, scripts or other source, is not affected.
 
 Escape hatch for a change that is not public (a comment, a type moved with no change to what is exported): add the `skip-changelog` label to the pull request, or put a line that is exactly `[skip-changelog]` in its description. Say why in the description.
 
