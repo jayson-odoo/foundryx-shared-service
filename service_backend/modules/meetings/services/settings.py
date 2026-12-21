@@ -133,7 +133,9 @@ class MeetingsSettingsService:
             from app.ai.client import LLM_TYPE
 
             connection = _llm_connection(self.db, tenant_id, sent["llmConnectionId"])
-            if connection is None:
+            # A platform connection that is not an AI provider reads as not
+            # found too, so the answer never reveals the platform's others.
+            if connection is None or (connection.type != LLM_TYPE and connection.tenant_id != tenant_id):
                 raise LlmConnectionNotFound(sent["llmConnectionId"])
             if connection.type != LLM_TYPE:
                 raise LlmConnectionNotAi(sent["llmConnectionId"])

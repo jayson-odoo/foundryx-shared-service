@@ -144,6 +144,11 @@ class UserRepository:
                 User.status == UserStatus.ACTIVE.value,
                 User.is_trashed.is_(False),
             )
+            # Lock the Admin rows (Postgres; a no-op on SQLite) in one order, so
+            # two requests removing each other's Admin cannot both see "one
+            # left": the second waits and re-reads after the first commits.
+            .order_by(User.id)
+            .with_for_update(of=User)
             .all()
         )
         return {r[0] for r in rows}

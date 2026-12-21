@@ -64,7 +64,8 @@ SYSTEM_FLAG_LOCKED_DETAIL = "Only the system can mark a role as a system role."
 # The seeded tenant Admin role (``seed.ROLES``). Its grant is computed by the
 # platform (``tenant_admin_grant`` + App Store install/uninstall), never edited
 # by tenant users.
-SYSTEM_ADMIN_ROLE_NAME = "Admin"
+# One source of truth with the FOSS-25 guards.
+from app.services.admin_guards import TENANT_ADMIN_ROLE_NAME as SYSTEM_ADMIN_ROLE_NAME  # noqa: E402
 
 
 def apply_implied_read(keys: List[str]) -> List[str]:
@@ -233,6 +234,13 @@ class RoleService:
             # (an edit by a narrower caller must not strip them), removals are
             # never an escalation.
             ensure_within(caller_keys, {p.key for p in new_perms} - current)
+            if current - {p.key for p in new_perms}:
+                from app.services.admin_guards import ensure_role_change_within
+
+                # FOSS-25: removing keys must not strip a stronger holder.
+                ensure_role_change_within(
+                    caller_keys, role, self._holders(role_id, tenant_id), {p.key for p in new_perms}
+                )
         if caller_keys is not None and self._is_tenant_admin_role(role):
             # The name is a code contract too (App Store grants + the Admin
             # grant sweep find this role by it).
@@ -246,6 +254,14 @@ class RoleService:
                 raise AdminRoleLocked()
         if caller_keys is not None and is_system is not None and bool(is_system) != bool(role.is_system):
             raise SystemFlagLocked()
+        if caller_keys is not None and name is not None and name != role.name:
+            from app.services.admin_guards import is_admin_role
+
+            # FOSS-25: the last-Admin guard (and the seed) find the tenant's
+            # Admin role by name - "Platform Admin" on the platform tenant too.
+            # A rename would switch the guard off, so no caller renames either.
+            if is_admin_role(role):
+                raise AdminRoleLocked()
         changes: dict = {}
         if name is not None and role.name != name:
             changes["name"] = {"from": role.name, "to": name}
@@ -265,10 +281,23 @@ class RoleService:
         notify_entity_event(self.db, "role", "updated", saved, tenant_id=tenant_id, changes=changes or None)
         return saved
 
-    def delete(self, role_id: str, tenant_id: str = DEFAULT_TENANT_ID) -> None:
+    def _holders(self, role_id: str, tenant_id: str) -> List[User]:
+        return [u for u, _ in self.repo.get_assigned_users(role_id, tenant_id, None)]
+
+    def delete(
+        self,
+        role_id: str,
+        tenant_id: str = DEFAULT_TENANT_ID,
+        *,
+        caller_keys: Optional[Set[str]] = None,
+    ) -> None:
         role = self.get(role_id, tenant_id)
         if role.is_system:
             raise SystemRoleProtected()
+        from app.services.admin_guards import ensure_role_change_within
+
+        # FOSS-25: deleting a role takes its keys from every holder at once.
+        ensure_role_change_within(caller_keys, role, self._holders(role_id, tenant_id), None)
         # Emit BEFORE the delete commits - record facts captured while live; the
         # delete's own commit drains the buffer (rolled-back delete discards it).
         emit_entity_event(self.db, "role", "deleted", role, tenant_id=tenant_id)
@@ -312,7 +341,9 @@ class RoleService:
         )
 
         role = self.get(role_id, tenant_id)
-        target = UserRepository(self.db).get_by_id(user_id, tenant_id)
+        # Trashed users too: a restore must not bring back a stronger user
+        # with roles a weaker caller removed.
+        target = UserRepository(self.db).get_by_id(user_id, tenant_id, include_trashed=True)
         if target is not None and role in target.roles:
             ensure_target_within(caller_keys, target)
             if is_admin_role(role) and holds_active_admin(target):

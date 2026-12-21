@@ -161,3 +161,19 @@ def test_gateway_key_create_and_revoke_are_audited_with_the_calling_key(client, 
         m == "POST" and p.endswith("/keys") and s == 201 for m, p, s in seen
     )
     assert any(m == "DELETE" and "/keys/" in p and s == 204 for m, p, s in seen)
+
+
+def test_the_service_never_mints_a_key_wider_than_its_minter(session_factory):
+    """Defence in depth under the route gate: even a direct service call with
+    a leads minter cannot produce a manage key (no widening)."""
+    from modules.lead_capture.services.key_service import ScopeTooWide, issue
+
+    db = session_factory()
+    try:
+        with pytest.raises(ScopeTooWide):
+            issue(db, DEFAULT_TENANT_ID, name="wide", created_by=None, scope="manage", caller_scope="leads")
+        row, _ = issue(db, DEFAULT_TENANT_ID, name="same", created_by=None, scope="leads", caller_scope="leads")
+        assert row.scope == "leads"
+        assert db.query(LcApiKey).filter(LcApiKey.name == "wide").count() == 0
+    finally:
+        db.close()

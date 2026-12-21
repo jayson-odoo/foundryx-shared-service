@@ -93,8 +93,10 @@ export const realPlanner3dService: Planner3dService = {
     return (await apiFetch<{ data: ScheduledTask[] }>(`${BASE}/scheduled-tasks`)).data;
   },
   async runScheduledTask(key) {
+    // FOSS-28: the ticks are platform-wide, so Run now is the platform route
+    // (offered only to holders of the platform key, see PLANNER3D_TASK_SOURCE).
     const res = await apiFetch<{ data: ScheduledTask[] }>(
-      `${BASE}/scheduled-tasks/${encodeURIComponent(key)}/run`,
+      `/platform/planner3d/scheduled-tasks/${encodeURIComponent(key)}/run`,
       { method: 'POST' },
     );
     return res.data;

@@ -308,13 +308,6 @@ def verify_and_mint(
     if header.get("alg") != settings.jwt_algorithm:
         raise IdeationEmbedError(401, "invalid_assertion", "Unsupported assertion algorithm.")
 
-    # FOSS-30 read-time check: a scope stored before the write check (or a
-    # product since moved or deleted) must not scope this tenant's embed.
-    if not product_in_tenant(db, conn.tenant_id, conn.product_id):
-        raise IdeationEmbedError(
-            401, "invalid_connection", "Embed is not configured for this connection."
-        )
-
     secret = _decrypt_signing_secret(conn)
 
     # Signature + audience + expiry, verified against THIS connection's secret.
@@ -338,6 +331,14 @@ def verify_and_mint(
     iat = claims.get("iat")
     if isinstance(iat, (int, float)) and iat > int(_now().timestamp()) + IAT_SKEW_SECONDS:
         raise IdeationEmbedError(401, "invalid_assertion", "Assertion issued in the future.")
+
+    # FOSS-30 read-time check (after the signature, so an unauthenticated
+    # caller learns nothing about the scope): a scope stored before the write check (or a
+    # product since moved or deleted) must not scope this tenant's embed.
+    if not product_in_tenant(db, conn.tenant_id, conn.product_id):
+        raise IdeationEmbedError(
+            401, "invalid_connection", "Embed is not configured for this connection."
+        )
 
     expires_at = _now() + timedelta(minutes=EMBED_TOKEN_TTL_MINUTES)
     token = create_access_token(

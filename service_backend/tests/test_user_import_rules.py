@@ -230,16 +230,31 @@ def test_impersonation_follows_patch_actor_rules(client, session_factory):
 
 
 def test_commit_uses_the_committers_rights(client, session_factory):
+    """Commit re-checks users.update against the committer's rights NOW: an
+    owner who loses users.update between Test and Commit changes nothing."""
     weak = _make_user(session_factory, "weak6@example.com", ["users.read"])
-    _make_user(session_factory, "createonly2@example.com", ["users.read", "users.create"])
-    admin_h = _hdr(client, ACTIVE_EMAIL, ACTIVE_PASSWORD)
-    job_id, job = _run(client, admin_h, f"ID,Name\n{weak},Renamed by admin\n")
+    _make_user(session_factory, "loses-update@example.com", IMPORT_KEYS)
+    h = _hdr(client, "loses-update@example.com")
+    job_id, job = _run(client, h, f"ID,Name\n{weak},Renamed by owner\n")
     assert job["validRows"] == 1
-    # Someone without users.update tries to commit the admin's tested job:
-    # since FOSS-28 a job is its owner's, so it is not even found.
-    h = _hdr(client, "createonly2@example.com")
-    assert client.post(f"/imports/{job_id}/commit", headers=h).status_code == 404
+    db = session_factory()
+    role = db.query(Role).filter(Role.name == "role-loses-update@example.com").one()
+    role.permissions = PermissionRepository(db).get_by_keys(["users.read", "users.create"])
+    db.commit()
+    db.close()
+    client.post(f"/imports/{job_id}/commit", headers=h)
     assert _user(session_factory, weak)["name"] == "Weak6"
+
+
+def test_another_user_cannot_commit_someone_elses_job(client, session_factory):
+    """FOSS-28: a job is its owner's; anyone else gets 404, even an Admin."""
+    weak = _make_user(session_factory, "weak6b@example.com", ["users.read"])
+    _make_user(session_factory, "owner6b@example.com", IMPORT_KEYS)
+    job_id, job = _run(client, _hdr(client, "owner6b@example.com"), f"ID,Name\n{weak},Renamed\n")
+    assert job["validRows"] == 1
+    admin_h = _hdr(client, ACTIVE_EMAIL, ACTIVE_PASSWORD)
+    assert client.post(f"/imports/{job_id}/commit", headers=admin_h).status_code == 404
+    assert _user(session_factory, weak)["name"] == "Weak6B"
 
 
 def test_import_by_blocked_uploader_changes_nothing(client, session_factory):

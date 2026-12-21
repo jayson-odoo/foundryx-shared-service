@@ -53,10 +53,10 @@ describe('CreateKeyDialog', () => {
     expect(screen.queryByDisplayValue(FULL)).not.toBeInTheDocument();
   });
 
-  it('issues a leads-only key when Leads only is picked (FOSS-28)', async () => {
+  it('issues a leads-scope key when No keys or settings is picked (FOSS-28)', async () => {
     render(<Harness onCreated={vi.fn()} />);
     fireEvent.change(screen.getByLabelText('Name *'), { target: { value: 'Runtime' } });
-    fireEvent.click(screen.getByRole('radio', { name: 'Leads only' }));
+    fireEvent.click(screen.getByRole('radio', { name: 'No keys or settings' }));
     fireEvent.click(screen.getByRole('button', { name: 'Create' }));
     await waitFor(() => expect(createKey).toHaveBeenCalledWith('Runtime', 'leads'));
   });

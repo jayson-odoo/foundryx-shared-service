@@ -4,7 +4,7 @@ actor (authorized at publish, D10); every load is tenant-scoped. Their writes
 emit ``entity.updated`` / ``status_changed`` domain events → loop-guarded by the
 originating run chain (D5). The run owns the transaction (``commit=False``).
 """
-from typing import Any, Dict
+from typing import Any, Dict, Optional, Set
 
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session
@@ -48,6 +48,75 @@ def entity_transition_status(db: Session, tenant_id: str, config: Dict[str, Any]
     return {"status": to_status_id, "recordId": getattr(record, "id", None)}
 
 
+def _workflow_author_keys(db: Session, tenant_id: str, ctx: Dict[str, Any]) -> Optional[Set[str]]:
+    """The permission keys of the person the run acts for: the publisher of
+    the running version (the draft's creator for a draft run). ``None`` only
+    when the version was published by the system (no person)."""
+    from app.dependencies import effective_permission_keys
+    from app.models.user import User
+    from app.models.workflow import Workflow, WorkflowRun, WorkflowVersion
+
+    run_id = ctx.get("_workflow.runId")
+    run = (
+        db.query(WorkflowRun).filter(WorkflowRun.id == run_id, WorkflowRun.tenant_id == tenant_id).first()
+        if run_id
+        else None
+    )
+    if run is None:
+        return set()  # no run to attribute: act with no rights (fail closed)
+    author_id: Optional[str]
+    if run.version_id:
+        version = db.query(WorkflowVersion).filter(WorkflowVersion.id == run.version_id).first()
+        if version is None:
+            return set()
+        if not version.published_by:
+            return None  # system publish (seed, migration): trusted
+        author_id = version.published_by
+    else:
+        workflow = (
+            db.query(Workflow).filter(Workflow.id == run.workflow_id, Workflow.tenant_id == tenant_id).first()
+        )
+        author_id = workflow.created_by if workflow is not None else None
+        if not author_id:
+            return set()
+    author = (
+        db.query(User)
+        .filter(User.id == author_id, User.tenant_id == tenant_id, User.is_trashed.is_(False))
+        .first()
+    )
+    return effective_permission_keys(author) if author is not None else set()
+
+
+def _guard_user_status(
+    db: Session, tenant_id: str, record: Any, pending: Dict[str, str], ctx: Dict[str, Any]
+) -> None:
+    """FOSS-25: a workflow changing a user's status passes the same checks as
+    the user form - an assignable status, the target within the workflow
+    author's rights, and never the tenant's last active Admin."""
+    from app.services.admin_guards import (
+        LAST_ADMIN_DETAIL,
+        TARGET_OUTRANKS_CALLER_DETAIL,
+        LastAdminRemoval,
+        TargetOutranksCaller,
+    )
+    from app.services.user_service import ASSIGNABLE_STATUSES, UserService, status_locked
+
+    status = str(pending["status"] or "").strip().upper()
+    if status not in ASSIGNABLE_STATUSES:
+        raise ActionError(f'"{pending["status"]}" is not a user status.')
+    if status_locked(record) and status != record.status:
+        raise ActionError("An invited user's status changes only when they set a password.")
+    pending["status"] = status
+    try:
+        UserService(db).guard_access_change(
+            record, tenant_id, status=status, caller_keys=_workflow_author_keys(db, tenant_id, ctx)
+        )
+    except TargetOutranksCaller as exc:
+        raise ActionError(TARGET_OUTRANKS_CALLER_DETAIL) from exc
+    except LastAdminRemoval as exc:
+        raise ActionError(LAST_ADMIN_DETAIL) from exc
+
+
 def entity_update(db: Session, tenant_id: str, config: Dict[str, Any], ctx: Dict[str, Any]) -> Dict[str, Any]:
     from app.workflow_engine.entity_events import emit_entity_event
 
@@ -69,12 +138,16 @@ def entity_update(db: Session, tenant_id: str, config: Dict[str, Any], ctx: Dict
         return {"recordId": getattr(record, "id", None)}
 
     if entity.entity_type == "role" and "name" in pending:
-        from app.services.role_service import is_tenant_admin_role
+        from app.services.admin_guards import is_admin_role
 
         # Same lock as the role form: the system Admin role's name is a code
-        # contract (App Store grants and the grant sweep find it by name).
-        if is_tenant_admin_role(record) and pending["name"] != record.name:
+        # contract (App Store grants, the grant sweep and the FOSS-25 last-Admin
+        # guard find it by name; "Platform Admin" on the platform tenant).
+        if is_admin_role(record) and pending["name"] != record.name:
             raise ActionError("The Admin role is managed by the system.")
+
+    if entity.entity_type == "user" and "status" in pending:
+        _guard_user_status(db, tenant_id, record, pending, ctx)
 
     # B11 (plan-25 round-3 codex triage): an entity with its own validated
     # write path (type coercion, normalization, realtime/webhook fan-out)

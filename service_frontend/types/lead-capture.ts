@@ -4,7 +4,7 @@
  * Everything is the signed-in company's own data (one product = one company).
  */
 
-/** What a gateway key may do: every route, or the lead and source routes only. */
+/** What a gateway key may do: every route (`manage`), or every route except keys and settings (`leads`). */
 export type LeadKeyScope = 'manage' | 'leads';
 
 /** A gateway key as listed (never the plaintext). */

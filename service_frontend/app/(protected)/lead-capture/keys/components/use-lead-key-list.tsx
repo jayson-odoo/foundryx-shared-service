@@ -30,10 +30,10 @@ const KEYS_MANAGE = 'lead_capture.keys.manage';
 
 /** What each key scope may do (FOSS-28). A row stored before the scope column reads as manage. */
 export const LEAD_KEY_ACCESS: Record<LeadKeyScope, string> = {
-  manage: 'Keys and settings',
-  leads: 'Leads only',
+  manage: 'Full access',
+  leads: 'No keys or settings',
 };
-const accessOf = (k: LeadKeyItem): string => LEAD_KEY_ACCESS[k.scope ?? 'manage'];
+const accessOf = (k: LeadKeyItem): string => LEAD_KEY_ACCESS[k.scope];
 
 const spec: ClientListSpec<LeadKeyItem> = {
   searchText: (k) => [k.name, k.keyMasked],

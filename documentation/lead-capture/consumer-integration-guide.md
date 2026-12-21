@@ -27,9 +27,9 @@ Authorization: Bearer fxl_live_<secret>
   last 4 characters is shown.
 - Every key has a `scope`. `manage` (the default, and every key made before scopes existed) can use every route,
   including the key routes and `PUT /settings`. `leads` can use every route except `GET/PUT /settings` and
-  `GET/POST/DELETE /keys`, which answer `403 insufficient_scope`. A key can create a key with its own scope or a
-  narrower one only: a `leads` key cannot create a `manage` key (`403 insufficient_scope`). Give a backend that
-  only reads leads and runs sources a `leads` key.
+  `GET/POST/DELETE /keys`, which answer `403 insufficient_scope`, so a `leads` key can never create a key. A
+  `leads` key still runs sources, fields and webhooks. Give a backend that does not manage keys or settings a
+  `leads` key.
 - Creating and revoking keys has its own budget per tenant (30 per hour by default); over it answers
   `429 rate_limited` with `Retry-After`.
 - The key decides the tenant. Nothing in a request body or query chooses it.
@@ -52,7 +52,7 @@ Every gateway error has one shape:
 |---|---|---|
 | 401 | `invalid_api_key` | Missing, malformed, unknown or revoked key |
 | 403 | `service_not_enabled` | Module off for the tenant, or tenant suspended |
-| 403 | `insufficient_scope` | A `leads` key called a key or settings route, or asked for a `manage` key |
+| 403 | `insufficient_scope` | A `leads` key called a key or settings route |
 | 404 | `endpoint_not_found` | Webhook id not found for this tenant |
 | 404 | `source_not_found` | Source id not found for this tenant |
 | 409 | `PAGE_IN_USE` | Connect: the Page is used by another product and sharing is not allowed on both sides |

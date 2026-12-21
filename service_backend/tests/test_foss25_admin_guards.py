@@ -10,6 +10,7 @@ working (who-loses-access).
    de-roled by any path (one shared check, ``app/services/admin_guards.py``).
 3. A client cannot make a role ``isSystem`` (or turn it off).
 """
+import pytest
 from datetime import timedelta
 
 from sqlalchemy.sql import func
@@ -340,3 +341,253 @@ def test_role_form_save_with_unchanged_is_system_still_works(client, session_fac
         headers=h,
     )
     assert res.status_code == 200, res.text
+
+
+# ---- review round: rename, batch import, deferred last-admin ----
+
+
+def test_platform_admin_role_cannot_be_renamed(client, session_factory):
+    """The last-Admin guard finds "Platform Admin" by name; a rename would
+    switch it off for the platform tenant."""
+    from tests.conftest import PLATFORM_EMAIL, PLATFORM_PASSWORD
+
+    h = _hdr(client, PLATFORM_EMAIL, PLATFORM_PASSWORD, slug="platform")
+    rid = _id(session_factory, Role, tenant_id=PLATFORM_TENANT_ID, name="Platform Admin")
+    res = client.patch(f"/roles/{rid}", json={"name": "Operators"}, headers=h)
+    assert res.status_code == 403, res.text
+    assert _id(session_factory, Role, tenant_id=PLATFORM_TENANT_ID, name="Platform Admin") == rid
+
+
+def test_tenant_admin_role_cannot_be_renamed(client, session_factory):
+    h = _hdr(client, ACTIVE_EMAIL, ACTIVE_PASSWORD)
+    res = client.patch(f"/roles/{_admin_role_id(session_factory)}", json={"name": "Owners"}, headers=h)
+    assert res.status_code == 403, res.text
+
+
+def test_a_custom_role_can_still_be_renamed(client, session_factory):
+    h = _hdr(client, ACTIVE_EMAIL, ACTIVE_PASSWORD)
+    _, rid = _make_user(session_factory, "renamer@example.com", ["users.read"])
+    res = client.patch(f"/roles/{rid}", json={"name": "Renamed role"}, headers=h)
+    assert res.status_code == 200, res.text
+
+
+def test_import_cannot_block_every_admin_across_rows(session_factory):
+    """Each row alone leaves another Admin; together they leave none."""
+    from app.import_engine.core_importers import _validate_user_rows
+
+    admin = _demo_id(session_factory)
+    second, _ = _make_user(session_factory, "admin-batch@example.com", role_name="Admin")
+    db = session_factory()
+    errs = _validate_user_rows(
+        db,
+        DEFAULT_TENANT_ID,
+        [
+            {"__op__": "update", "__id__": admin, "row": 2, "status": "BLOCKED"},
+            {"__op__": "update", "__id__": second, "row": 3, "status": "BLOCKED"},
+        ],
+        {ACTOR_CTX_KEY: admin},
+    )
+    db.close()
+    assert errs, "blocking every Admin across rows must be refused"
+    assert {e["column"] for e in errs} == {"status"}
+
+
+def test_import_can_block_one_of_two_admins(session_factory):
+    from app.import_engine.core_importers import _validate_user_rows
+
+    admin = _demo_id(session_factory)
+    second, _ = _make_user(session_factory, "admin-one@example.com", role_name="Admin")
+    db = session_factory()
+    errs = _validate_user_rows(
+        db,
+        DEFAULT_TENANT_ID,
+        [{"__op__": "update", "__id__": second, "row": 2, "status": "BLOCKED"}],
+        {ACTOR_CTX_KEY: admin},
+    )
+    db.close()
+    assert errs == []
+
+
+def test_deferred_trash_of_the_last_admin_fails_at_commit(client, session_factory):
+    from app.deferred_actions.service import PendingActionService
+    from app.models import PendingAction
+
+    admin = _demo_id(session_factory)
+    h = _hdr(client, ACTIVE_EMAIL, ACTIVE_PASSWORD)
+    res = client.post(
+        "/api/v1/pending-actions",
+        json={"actionKey": "users.trash", "entityType": "user", "entityId": admin},
+        headers=h,
+    )
+    assert res.status_code in (200, 201, 202), res.text
+    db = session_factory()
+    row = db.query(PendingAction).filter(PendingAction.entity_id == admin).first()
+    row.commit_at = row.commit_at - timedelta(days=1)
+    db.commit()
+    out = PendingActionService(db).commit_one(row)
+    assert out.status == "failed"
+    db.close()
+    assert _user(session_factory, admin)[1] is False
+
+
+# ---- workflow "Update a record" on a user's status (security review) ----
+
+
+def _run_published_by(session_factory, publisher_id):
+    from app.models.workflow import Workflow, WorkflowRun, WorkflowVersion
+
+    db = session_factory()
+    wf = Workflow(tenant_id=DEFAULT_TENANT_ID, name="wf-foss25", created_by=publisher_id)
+    db.add(wf)
+    db.flush()
+    ver = WorkflowVersion(workflow_id=wf.id, version_number=1, definition_json={}, published_by=publisher_id)
+    db.add(ver)
+    db.flush()
+    run = WorkflowRun(
+        tenant_id=DEFAULT_TENANT_ID, workflow_id=wf.id, version_id=ver.id, version_number=1,
+        definition_snapshot_json={},
+    )
+    db.add(run)
+    db.commit()
+    rid = run.id
+    db.close()
+    return {"_workflow.runId": rid}
+
+
+def _wf_set_status(session_factory, uid, value, ctx):
+    from app.workflow_engine.actions.entity_actions import entity_update
+    from app.workflow_engine.actions.entity_actions import ActionError
+
+    db = session_factory()
+    try:
+        entity_update(
+            db, DEFAULT_TENANT_ID,
+            {"entityType": "user", "recordId": uid, "assignments": [{"field": "status", "value": value}]},
+            ctx,
+        )
+        db.commit()
+        return None
+    except ActionError as exc:
+        db.rollback()
+        return str(exc)
+    finally:
+        db.close()
+
+
+def test_workflow_cannot_block_the_last_admin(session_factory):
+    admin = _demo_id(session_factory)
+    err = _wf_set_status(session_factory, admin, "BLOCKED", _run_published_by(session_factory, admin))
+    assert err == "A tenant needs at least one active Admin."
+    assert _user(session_factory, admin)[0] == UserStatus.ACTIVE.value
+
+
+def test_workflow_by_a_user_manager_cannot_block_a_stronger_user(session_factory):
+    um, _ = _make_user(session_factory, "um-wf@example.com", USER_MANAGER_KEYS + ["workflows.manage"])
+    second, _ = _make_user(session_factory, "admin-wf@example.com", role_name="Admin")
+    err = _wf_set_status(session_factory, second, "BLOCKED", _run_published_by(session_factory, um))
+    assert err == "You can only change users whose permissions you also have."
+    assert _user(session_factory, second)[0] == UserStatus.ACTIVE.value
+
+
+def test_workflow_without_a_run_cannot_block_anyone_stronger(session_factory):
+    admin = _demo_id(session_factory)
+    assert _wf_set_status(session_factory, admin, "BLOCKED", {}) is not None
+
+
+def test_workflow_rejects_an_unknown_status(session_factory):
+    weak, _ = _make_user(session_factory, "weak-wf@example.com", ["users.read"])
+    admin = _demo_id(session_factory)
+    err = _wf_set_status(session_factory, weak, "INVITED", _run_published_by(session_factory, admin))
+    assert err and "is not a user status" in err
+
+
+def test_workflow_by_an_admin_still_blocks_a_weaker_user(session_factory):
+    """Legit caller: an Admin-published workflow blocks a normal user."""
+    weak, _ = _make_user(session_factory, "weak-wf2@example.com", ["users.read"])
+    admin = _demo_id(session_factory)
+    assert _wf_set_status(session_factory, weak, "blocked", _run_published_by(session_factory, admin)) is None
+    assert _user(session_factory, weak)[0] == UserStatus.BLOCKED.value
+
+
+def test_workflow_cannot_rename_the_platform_admin_role(session_factory):
+    from app.workflow_engine.actions.entity_actions import entity_update
+    from app.workflow_engine.actions.entity_actions import ActionError
+
+    rid = _id(session_factory, Role, tenant_id=PLATFORM_TENANT_ID, name="Platform Admin")
+    db = session_factory()
+    try:
+        with pytest.raises(ActionError):
+            entity_update(
+                db, PLATFORM_TENANT_ID,
+                {"entityType": "role", "recordId": rid, "assignments": [{"field": "name", "value": "Ops"}]},
+                {},
+            )
+    finally:
+        db.close()
+
+
+# ---- role delete / key removal reach every holder (security review) ----
+
+ROLE_EDITOR_KEYS = ["roles.read", "roles.update", "roles.delete", "users.read"]
+
+
+def _shared_role(session_factory, keys, holder_ids, name):
+    db = session_factory()
+    role = Role(tenant_id=DEFAULT_TENANT_ID, name=name)
+    role.permissions = PermissionRepository(db).get_by_keys(keys)
+    db.add(role)
+    db.flush()
+    for uid in holder_ids:
+        holder = db.query(User).get(uid)
+        holder.roles = [*holder.roles, role]
+    db.commit()
+    rid = role.id
+    db.close()
+    return rid
+
+
+def test_role_editor_cannot_delete_a_role_a_stronger_user_needs(client, session_factory):
+    _make_user(session_factory, "re1@example.com", ROLE_EDITOR_KEYS)
+    strong, _ = _make_user(session_factory, "strong1@example.com", ["users.read", "users.update", "users.delete"])
+    rid = _shared_role(session_factory, ["users.create"], [strong], "Finance-1")
+    h = _hdr(client, "re1@example.com")
+    res = client.delete(f"/roles/{rid}", headers=h)
+    assert res.status_code == 403, res.text
+    assert res.json()["detail"] == "You can only change users whose permissions you also have."
+
+
+def test_role_editor_cannot_strip_keys_a_stronger_user_needs(client, session_factory):
+    _make_user(session_factory, "re2@example.com", ROLE_EDITOR_KEYS + ["users.create"])
+    strong, _ = _make_user(session_factory, "strong2@example.com", ["users.update", "users.delete"])
+    rid = _shared_role(session_factory, ["users.create"], [strong], "Finance-2")
+    h = _hdr(client, "re2@example.com")
+    res = client.patch(f"/roles/{rid}", json={"permissionKeys": []}, headers=h)
+    assert res.status_code == 403, res.text
+    assert res.json()["detail"] == "You can only change users whose permissions you also have."
+
+
+def test_role_editor_still_deletes_a_role_only_weaker_users_hold(client, session_factory):
+    _make_user(session_factory, "re3@example.com", ROLE_EDITOR_KEYS)
+    weak, _ = _make_user(session_factory, "weak3@example.com", ["users.read"])
+    rid = _shared_role(session_factory, ["users.read"], [weak], "Readers-3")
+    h = _hdr(client, "re3@example.com")
+    assert client.delete(f"/roles/{rid}", headers=h).status_code == 204
+
+
+def test_admin_still_deletes_any_custom_role(client, session_factory):
+    strong, _ = _make_user(session_factory, "strong4@example.com", ["users.update"])
+    rid = _shared_role(session_factory, ["users.create"], [strong], "Finance-4")
+    h = _hdr(client, ACTIVE_EMAIL, ACTIVE_PASSWORD)
+    assert client.delete(f"/roles/{rid}", headers=h).status_code == 204
+
+
+def test_role_editor_cannot_de_role_a_trashed_stronger_user(client, session_factory):
+    _make_user(session_factory, "re5@example.com", ROLE_EDITOR_KEYS)
+    strong, srole = _make_user(session_factory, "strong5@example.com", ["users.update", "users.delete"])
+    db = session_factory()
+    db.query(User).get(strong).is_trashed = True
+    db.commit()
+    db.close()
+    h = _hdr(client, "re5@example.com")
+    res = client.delete(f"/roles/{srole}/users/{strong}", headers=h)
+    assert res.status_code == 403, res.text

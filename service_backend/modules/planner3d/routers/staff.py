@@ -8,7 +8,7 @@ from fastapi import APIRouter, Depends, File, Form, HTTPException, Query, Respon
 from sqlalchemy.orm import Session
 
 from app.database import get_db
-from app.dependencies import get_actor_user_id, require_permission, require_platform_permission
+from app.dependencies import get_actor_user_id, require_permission
 from app.models.user import User
 
 from .. import schemas
@@ -24,7 +24,6 @@ _KEYS = require_permission("planner3d.keys.manage")
 _HOOKS = require_permission("planner3d.webhooks.manage")
 _SETTINGS = require_permission("planner3d.settings.manage")
 # Platform key that may start the platform-wide ticks (same key as the operator routes).
-RUN_TASKS_PERMISSION = "tenants.manage_modules"
 
 # SS-PLANNER3D-JOBS-LIST: the admin Jobs list + read-only detail, own tenant only.
 router.include_router(admin_jobs.build(_READ, lambda user: user.tenant_id), prefix="/job-list")
@@ -268,17 +267,6 @@ def scheduled_tasks(user: User = Depends(_READ), db: Session = Depends(get_db)) 
     return _tasks(db)
 
 
-# FOSS-28: both ticks are platform-wide (they work every tenant's queue), so
-# Run now is the platform operator's (``platform.py``); a tenant caller is refused.
-@router.post("/scheduled-tasks/{job}/run", response_model=schemas.ScheduledTaskList)
-def run_scheduled_task(
-    job: str,
-    user: User = Depends(require_platform_permission(RUN_TASKS_PERMISSION)),
-    db: Session = Depends(get_db),
-) -> schemas.ScheduledTaskList:
-    try:
-        tasks_service.run_now(job)
-    except P3Error as exc:
-        raise _http(exc)
-    db.expire_all()
-    return _tasks(db)
+# FOSS-28: Run now is not here. Both ticks are platform-wide (they work every
+# tenant's queue), so only the platform operator starts them
+# (``POST /platform/planner3d/scheduled-tasks/{job}/run``).

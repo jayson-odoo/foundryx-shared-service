@@ -334,6 +334,8 @@ def update_role(
         raise HTTPException(status.HTTP_404_NOT_FOUND, "Role not found.")
     except RoleNameExists:
         raise HTTPException(status.HTTP_409_CONFLICT, "A role with this name already exists.")
+    except TargetOutranksCaller:
+        raise HTTPException(status.HTTP_403_FORBIDDEN, TARGET_OUTRANKS_CALLER_DETAIL)
     except GrantExceedsCaller:
         raise HTTPException(status.HTTP_403_FORBIDDEN, GRANT_EXCEEDS_CALLER_DETAIL)
     except AdminRoleLocked:
@@ -353,9 +355,13 @@ def delete_role(
     db: Session = Depends(get_db),
 ) -> Response:
     try:
-        RoleService(db).delete(role_id, current_user.tenant_id)
+        RoleService(db).delete(
+            role_id, current_user.tenant_id, caller_keys=effective_permission_keys(current_user)
+        )
     except RoleNotFound:
         raise HTTPException(status.HTTP_404_NOT_FOUND, "Role not found.")
     except SystemRoleProtected:
         raise HTTPException(status.HTTP_409_CONFLICT, "System roles cannot be deleted.")
+    except TargetOutranksCaller:
+        raise HTTPException(status.HTTP_403_FORBIDDEN, TARGET_OUTRANKS_CALLER_DETAIL)
     return Response(status_code=status.HTTP_204_NO_CONTENT)

@@ -816,8 +816,9 @@ def test_run_now_is_platform_only(client, staff, claude_tenant, fakes, p3):
     fakes.client = FakeClient([reply(box("v1")), reply(box("v2")), reply(box("v3"))])
     job_id = submit_model(client, staff).json()["id"]
     nobody = login(client, NONE_EMAIL)
-    assert client.post("/planner3d/scheduled-tasks/claude-models/run", headers=nobody).status_code == 403
-    assert client.post("/planner3d/scheduled-tasks/claude-models/run", headers=staff).status_code == 403
+    # The tenant route is gone: nothing under /planner3d starts a tick.
+    assert client.post("/planner3d/scheduled-tasks/claude-models/run", headers=nobody).status_code in (404, 405)
+    assert client.post("/planner3d/scheduled-tasks/claude-models/run", headers=staff).status_code in (404, 405)
     assert _job(p3, job_id).status != "succeeded"
     # A tenant user calling the platform route is refused too.
     assert client.post("/platform/planner3d/scheduled-tasks/claude-models/run", headers=staff).status_code == 403

@@ -18,7 +18,9 @@ from .. import schemas
 from ..services import tasks_service
 from ..services.errors import P3Error
 from . import admin_jobs
-from .staff import RUN_TASKS_PERMISSION
+
+# FOSS-28: the ticks work every tenant's queue, so Run now is a platform key.
+RUN_TASKS_PERMISSION = "tenants.manage_modules"
 
 router = APIRouter()
 router.include_router(

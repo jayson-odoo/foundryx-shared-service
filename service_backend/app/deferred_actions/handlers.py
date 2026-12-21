@@ -72,9 +72,15 @@ def _users_trash_exists(db: Session, tenant_id: str, entity_id: str) -> bool:
 
 
 def _roles_delete(db: Session, tenant_id: str, entity_id: str, payload: dict, actor_user_id: str) -> None:
+    from app.dependencies import effective_permission_keys
+    from app.services.admin_guards import TARGET_OUTRANKS_CALLER_DETAIL, TargetOutranksCaller
     from app.services.role_service import RoleService
 
-    RoleService(db).delete(entity_id, tenant_id)
+    effective = _load_actor(db, tenant_id, payload.get("_effectiveUserId") or actor_user_id)
+    try:
+        RoleService(db).delete(entity_id, tenant_id, caller_keys=effective_permission_keys(effective))
+    except TargetOutranksCaller:
+        raise ValueError(TARGET_OUTRANKS_CALLER_DETAIL)
 
 
 def _roles_exists(db: Session, tenant_id: str, entity_id: str) -> bool:

@@ -98,8 +98,8 @@ export function CreateKeyDialog({ open, onOpenChange, onCreated }: CreateKeyDial
                 aria-labelledby="lead-key-scope"
                 className="justify-start"
               >
-                <ToggleGroupItem value="manage">Keys and settings</ToggleGroupItem>
-                <ToggleGroupItem value="leads">Leads only</ToggleGroupItem>
+                <ToggleGroupItem value="manage">Full access</ToggleGroupItem>
+                <ToggleGroupItem value="leads">No keys or settings</ToggleGroupItem>
               </ToggleGroup>
             </DialogBody>
             <DialogFooter>

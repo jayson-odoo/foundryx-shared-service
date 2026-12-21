@@ -69,6 +69,26 @@ def ensure_target_within(caller_keys: Optional[Set[str]], target: User) -> None:
         raise TargetOutranksCaller()
 
 
+def ensure_role_change_within(
+    caller_keys: Optional[Set[str]],
+    role: Role,
+    holders: Iterable[User],
+    new_keys: Optional[Set[str]],
+) -> None:
+    """A role edit (``new_keys``) or delete (``new_keys=None``) takes keys away
+    from every holder at once. Refuse it when a holder who actually LOSES a key
+    holds permissions the caller does not (same subset rule, applied per
+    holder). A holder who keeps every key through another role is untouched."""
+    if caller_keys is None:
+        return
+    for user in holders:
+        before = role_keys(user.roles)
+        others = role_keys([r for r in user.roles if r.id != role.id])
+        after = others | (new_keys or set())
+        if (before - after) and not before <= caller_keys:
+            raise TargetOutranksCaller()
+
+
 def ensure_admin_remains(db: Session, tenant_id: str, losing: Iterable[str]) -> None:
     """Raise :class:`LastAdminRemoval` when every active Admin of the tenant
     is in ``losing`` (the ids that stop being an active Admin)."""
