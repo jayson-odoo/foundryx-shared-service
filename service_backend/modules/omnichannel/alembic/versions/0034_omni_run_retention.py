@@ -9,14 +9,14 @@ there is nothing to backfill, and creating it takes no lock on an existing table
 beyond the foreign-key reference (online-safe). Idempotent guard (inspector
 check), same style as `0033_omni_connect_sessions`. Revision id <= 32 chars.
 
-Revision ID: 202612220210_omni_run_retention
+Revision ID: 0034_omni_run_retention
 Revises: 0033_omni_connect_sessions
 Create Date: 2026-12-22
 """
 from alembic import op
 import sqlalchemy as sa
 
-revision = "202612220210_omni_run_retention"
+revision = "0034_omni_run_retention"
 down_revision = "0033_omni_connect_sessions"
 branch_labels = None
 depends_on = None
