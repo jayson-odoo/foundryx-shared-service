@@ -28,6 +28,7 @@ from app.security import hash_password, revoke_user_tokens
 from app.services.email_service import email_service
 from app.services.filter_translator import FilterError, translate_filter
 from app.services.grant_ceiling import ensure_within, role_keys
+from app.import_engine.sanitize import sanitize_row
 
 def status_locked(user: User) -> bool:
     """INVITED is system-managed: it ends only when the user sets a password,
@@ -388,9 +389,9 @@ class UserService:
 
         buffer = io.StringIO()
         writer = csv.writer(buffer)
-        writer.writerow(columns)
+        writer.writerow(sanitize_row(columns))
         for user in rows:
-            writer.writerow([_column_value(user, c) for c in columns])
+            writer.writerow(sanitize_row(_column_value(user, c) for c in columns))
         return buffer.getvalue()
 
     # ---- internal ----

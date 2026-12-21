@@ -60,12 +60,12 @@ def _csv(columns, rows, colmap) -> str:
     import csv as _csvmod
     import io
 
-    from app.import_engine.sanitize import sanitize_cell
+    from app.import_engine.sanitize import sanitize_cell, sanitize_row
 
     cols = [c for c in columns if c in colmap] or list(colmap.keys())
     buf = io.StringIO()
     w = _csvmod.writer(buf)
-    w.writerow(cols)
+    w.writerow(sanitize_row(cols))
     for r in rows:
         w.writerow([sanitize_cell(colmap[c](r)) for c in cols])
     return buf.getvalue()

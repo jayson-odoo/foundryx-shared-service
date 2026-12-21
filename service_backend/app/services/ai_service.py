@@ -54,6 +54,7 @@ from app.schemas.ai import (
 )
 from app.schemas.user import FilterGroup
 from app.services.filter_translator import translate_filter
+from app.import_engine.sanitize import sanitize_row
 
 LLM_TYPE = "llm"
 
@@ -261,9 +262,9 @@ class AgentService:
         }
         buffer = io.StringIO()
         writer = csv.writer(buffer)
-        writer.writerow([labels.get(c, c) for c in columns])
+        writer.writerow(sanitize_row(labels.get(c, c) for c in columns))
         for row in out:
-            writer.writerow([_csv_cell(getattr(row, c, "")) for c in columns])
+            writer.writerow(sanitize_row(_csv_cell(getattr(row, c, "")) for c in columns))
         return buffer.getvalue()
 
     # ── writes ────────────────────────────────────────────────────────────
@@ -559,10 +560,10 @@ class SkillService:
         }
         buffer = io.StringIO()
         writer = csv.writer(buffer)
-        writer.writerow([labels.get(c, c) for c in columns])
+        writer.writerow(sanitize_row(labels.get(c, c) for c in columns))
         for skill in rows:
             out = self._to_out(skill)
-            writer.writerow([_csv_cell(getattr(out, c, "")) for c in columns])
+            writer.writerow(sanitize_row(_csv_cell(getattr(out, c, "")) for c in columns))
         return buffer.getvalue()
 
     def versions(self, tenant_id: str, skill_id: str) -> List[SkillVersionOut]:
