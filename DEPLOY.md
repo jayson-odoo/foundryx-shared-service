@@ -408,7 +408,6 @@ baked into the frontend image; the script also writes it as `PUBLIC_BASE_URL`),
 the secret `OMNI_PARTNER_META_CONFIG_ID` adds the Facebook Page connect),
 `PLATFORM_SMTP_HOST`/`_PORT`/`_SECURITY`/`_FROM_EMAIL`/`_FROM_NAME`.
 `AUTOCOUNT_PROJECT_REGISTRATIONS_FEED_BOOKS` (default `db3`; comma list of books the AutoCount project-registration feed reads, e.g. `db1`; containers must be recreated to pick it up).
-`AUTOCOUNT_SQL_ALLOWED_HOSTS` (default `host.docker.internal`; comma list of `host` or `host:port` an AutoCount SQL source may use although it points at a private address, FOSS-22; set `host.docker.internal:<sql-port>` to allow only the relay port; containers must be recreated to pick it up).
 `AUTOCOUNT_WRITE_TIMEOUT_RETRIES` (default `1`, 0 to 5; how many times an AutoCount write that timed out and reads back as not saved is sent again, 0 = read back only; containers must be recreated to pick it up).
 `AUTOCOUNT_PROJECT_REGISTRATION_ENABLED` (default `false`; `true` turns on the four AutoCount project-registration routes; containers must be recreated to pick it up).
 `AUTOCOUNT_OPEN_BILLS_BELOW_FLOOR` (default `true`, repository variable of the same name; `false` stops billing reconciles from reading bills dated before the task's start date that AR still lists open; containers must be recreated to pick it up).
@@ -833,18 +832,6 @@ with its existing planner3d gateway key) is in the fork's `sorento/ADAPTER-CONTR
 - A failed migration (core OR module) exits the new API container → the
   script aborts with a named error and the **old color keeps serving**. See
   "Deploy-time migrations" below. `SKIP_MIGRATIONS=1` is the only bypass.
-- `ENVIRONMENT` defaults to `production` when unset (FOSS-29), in the app as in
-  compose; `deploy.yml` writes `ENVIRONMENT=production`, crew test copies write
-  `staging`. Any non-prod host (a dev box, the Mac Mini pilot host's `.env`, a
-  sandbox) sets it explicitly, or it runs with no development relaxation.
-  `/docs`, `/redoc` and `/openapi.json` answer only on `development`, `test` and
-  `staging`.
-- Requests with no bearer token this server signed are capped at 1 MiB, with
-  named allowances for the upload routes (`app/gateway_body_cap.py`, FOSS-20).
-  An over-cap call answers 413 `body_too_large`.
-- `AUTOCOUNT_SQL_ALLOWED_HOSTS` lists the only private hosts an AutoCount SQL
-  source may use (FOSS-22, default `host.docker.internal`, see
-  `documentation/ops/sorento-sql-relay.md`).
 - The email-outbox dispatcher is a lifespan thread inside each gunicorn worker;
   it claims under a DB lease, so multiple workers are safe.
 - Meetings transcription (`meetings.transcribe`, sprint-5 prod-enablement) now

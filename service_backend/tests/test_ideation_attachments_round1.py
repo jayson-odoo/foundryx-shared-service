@@ -2,7 +2,7 @@
 import io
 
 import pytest
-import jwt
+from jose import jwt
 from sqlalchemy import text
 
 from app.config import settings
@@ -64,7 +64,7 @@ def test_delete_item_with_report_and_comment_files(ctx, media_root):
 
 # ── 2: embed comment upload does not need manage rights ───────────────────────
 def _embed_token_no_manage(client, sub="user-9"):
-    claims = _unverified_claims(_assertion(sub=sub))
+    claims = jwt.get_unverified_claims(_assertion(sub=sub))
     claims["ideas_manage"] = False
     a = jwt.encode(claims, SIGNING_SECRET, algorithm=settings.jwt_algorithm)
     res = client.post("/embed/session", json={"connection_id": CONNECTION_ID, "assertion": a})
@@ -272,10 +272,3 @@ def test_big_jpeg_previews_from_its_reduced_decode(ctx, monkeypatch):
     assert max(Image.open(io.BytesIO(res.content)).size) <= 320
     png = _up(c, h, iid, _real_png((2400, 1800)), name="big.png").json()
     assert _thumb(c, h, png["contentPath"]).status_code == 404
-
-
-def _unverified_claims(token: str) -> dict:
-    """A token's claims without checking its signature (test inspection only)."""
-    import jwt
-
-    return jwt.decode(token, options={"verify_signature": False})

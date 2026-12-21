@@ -17,14 +17,7 @@ pymysql>=1.1.0
 pydantic==2.14.4
 pydantic-settings>=2.1.0
 email-validator>=2.2.0
-# FOSS-29: JWTs are PyJWT. python-jose (GHSA-3qf3-8w2g-rqmx) and its ecdsa
-# dependency (GHSA-wj6h-64fc-37mp) have no fixed release, so both are gone.
-# 2.15.1 is the first release with no open advisory (2.14.0 / 2.15.0 fixes).
-# HS* only, algorithms always named: tests/test_jwt_algorithms_pinned.py.
-PyJWT>=2.15.1
-# Fernet (app/secrets.py) and others import it directly; it used to arrive
-# only through python-jose[cryptography].
-cryptography>=51.0.1
+python-jose[cryptography]>=3.3.0
 python-multipart>=0.0.6
 alembic>=1.12.1
 python-dotenv>=1.0.0

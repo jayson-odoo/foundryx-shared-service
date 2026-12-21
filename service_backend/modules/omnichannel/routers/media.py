@@ -22,7 +22,7 @@ from typing import Optional, Tuple
 
 from fastapi import APIRouter, Depends, Header, HTTPException, Query
 from fastapi.responses import Response
-from jwt import PyJWTError
+from jose import JWTError
 from sqlalchemy.orm import Session
 
 from app.database import get_db
@@ -96,7 +96,7 @@ def _resolve_principal(
     # Session JWT (agent path).
     try:
         payload = decode_access_token(token)
-    except PyJWTError:
+    except JWTError:
         raise HTTPException(status_code=401, detail="Invalid credentials.")
     user_id = payload.get("sub")
     if not user_id:

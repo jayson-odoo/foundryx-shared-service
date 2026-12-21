@@ -12,7 +12,7 @@ from __future__ import annotations
 from datetime import datetime, timedelta, timezone
 
 import pytest
-import jwt
+from jose import jwt
 
 from app.config import settings
 from tests.conftest import DEFAULT_TENANT_ID
@@ -133,7 +133,7 @@ def test_g3_bad_body_is_422(client, pub, body):
 def test_g3_needs_no_bearer_and_ignores_one(client, pub, tok):
     res = client.post(START, json={"company": CODE}, headers=_h(tok))
     assert res.status_code == 200
-    claims = _unverified_claims(res.json()["access_token"])
+    claims = jwt.get_unverified_claims(res.json()["access_token"])
     assert claims["guest"] is True
 
 
@@ -476,10 +476,3 @@ def test_sr2_client_written_forwarded_for_does_not_mint_a_guest_bucket(client, g
 def test_sr2_guest_designs_stay_out_of_the_unlinked_view(client, guest, tok):
     rows = client.get(f"{BASE}/v1/studio/designs?unlinked=1", headers=_h(tok)).json()
     assert guest["designId"] not in [d["id"] for d in rows]
-
-
-def _unverified_claims(token: str) -> dict:
-    """A token's claims without checking its signature (test inspection only)."""
-    import jwt
-
-    return jwt.decode(token, options={"verify_signature": False})

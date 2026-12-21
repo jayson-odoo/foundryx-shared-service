@@ -188,7 +188,7 @@ def test_an_embed_socket_closes_once_its_token_expires(client, session_factory):
     import time
     from datetime import datetime, timedelta, timezone
 
-    import jwt
+    from jose import jwt
 
     from app.config import settings
     from tests.test_omnichannel_embed import _assertion, _exchange, _make_connection
@@ -196,7 +196,7 @@ def test_an_embed_socket_closes_once_its_token_expires(client, session_factory):
     wid = _default_ws_id(session_factory)
     cid = _make_connection(session_factory)
     token = _exchange(client, _assertion(iss=cid, workspace_id=wid)).json()["accessToken"]
-    claims = jwt.decode(token, options={"verify_signature": False})
+    claims = jwt.get_unverified_claims(token)
     # `exp` and the JWT library's clock are both whole seconds (truncated): 3 s
     # leaves at least 2 s for the handshake to see a live token, and the token
     # reads as expired only once a full second has passed after `expires`.
@@ -216,12 +216,12 @@ def test_an_open_staff_socket_outlives_its_token_expiry(client, session_factory)
     import time
     from datetime import datetime, timedelta, timezone
 
-    import jwt
+    from jose import jwt
 
     from app.config import settings
 
     wid = _default_ws_id(session_factory)
-    claims = jwt.decode(_token(client), options={"verify_signature": False})
+    claims = jwt.get_unverified_claims(_token(client))
     # `exp` and the JWT library's clock are both whole seconds (truncated): 3 s
     # leaves at least 2 s for the handshake to see a live token, and the token
     # reads as expired only once a full second has passed after `expires`.

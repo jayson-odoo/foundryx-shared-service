@@ -31,7 +31,7 @@ from datetime import datetime, timedelta, timezone
 from typing import Optional, Tuple
 from uuid import uuid4
 
-from jwt import PyJWTError
+from jose import JWTError
 
 from app.security import create_access_token, decode_access_token
 
@@ -117,12 +117,12 @@ def mint_visitor_token(
 def verify_visitor_token(token: str, channel: Channel) -> VisitorClaims:
     """Decode + verify a visitor token is valid for THIS channel right now.
     Raises `InvalidVisitorToken` on any failure (AC-WEB-27/R4) - a forged
-    signature, an expired token (`decode_access_token` enforces `exp`),
+    signature, an expired token (`decode_access_token`/jose enforces `exp`),
     the wrong `typ`, a token minted for a DIFFERENT tenant or channel, or an
     epoch that no longer matches (an admin's "sign out all visitors")."""
     try:
         claims = decode_access_token(token)
-    except PyJWTError as exc:
+    except JWTError as exc:
         raise InvalidVisitorToken("invalid token") from exc
     if claims.get("typ") != WEBCHAT_TOKEN_TYP:
         raise InvalidVisitorToken("wrong typ")
