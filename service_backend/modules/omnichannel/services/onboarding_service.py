@@ -38,6 +38,18 @@ class OnboardingResolveError(Exception):
     """Token exchanged, but no WhatsApp number could be resolved from it."""
 
 
+NUMBER_NOT_REACHABLE = "This WhatsApp number is not reachable with the account you connected."
+
+
+class PhoneNumberNotReachable(Exception):
+    """FOSS-21: the client named a phone number id / WABA id the exchanged
+    token was not granted. Ids sent by the client are never trusted on their
+    own - another business's number would route its inbound to this tenant."""
+
+    def __init__(self, message: str = NUMBER_NOT_REACHABLE):
+        super().__init__(message)
+
+
 def _digits(value: str) -> str:
     return "".join(c for c in (value or "") if c.isdigit())
 
@@ -104,6 +116,18 @@ class OnboardingService:
                 "Connected to Meta, but no WhatsApp number was found on this account. "
                 "Finish WhatsApp setup in Meta Business, then try again."
             )
+
+        # FOSS-21: ids from the client body prove nothing - the number (and
+        # its WABA, when one is named) must be among those the exchanged token
+        # was granted. Dev credentials only exist with no Meta app configured.
+        if not credentials.get("dev"):
+            granted = adapter.list_onboarded_numbers(credentials)
+            if not any(
+                n.get("phone_number_id") == str(phone_number_id)
+                and (not waba_id or n.get("waba_id") == str(waba_id))
+                for n in granted
+            ):
+                raise PhoneNumberNotReachable()
 
         # Resolve display number + verified name from Meta when the client didn't
         # supply them (real Embedded Signup hands back only ids).
@@ -172,6 +196,13 @@ class OnboardingService:
         status = adapter.test_connection(credentials, phone_number_id)
         if not status.ok:
             raise ManualConnectError(status.message)
+
+        # FOSS-21: a pasted WABA id is stored and later used for webhook
+        # subscription and template management - it must own the number.
+        if payload.wabaId and adapter._configured:
+            on_waba = adapter.list_waba_numbers(credentials, payload.wabaId)
+            if not any(str(n.get("id")) == str(phone_number_id) for n in on_waba):
+                raise ManualConnectError(NUMBER_NOT_REACHABLE)
 
         self._assert_phone_available(phone_number_id)
 
