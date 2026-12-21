@@ -24,7 +24,10 @@ for pkg_json in packages/*/package.json; do
   if [ "$dry" = "1" ]; then
     echo "would publish $name@$version as release $tag with $(basename "$tgz")"
   else
-    gh release create "$tag" "$tgz" --title "$tag" --notes "Install: npm install <this release's $(basename "$tgz") download address>"
+    repo="${GITHUB_REPOSITORY:-jayson-odoo/foundryx-shared-service}"
+    notes="$name $version. What changed: https://github.com/$repo/blob/main/$dir/CHANGELOG.md
+Install: npm install <this release's $(basename "$tgz") download address>"
+    gh release create "$tag" "$tgz" --title "$tag" --notes "$notes"
     echo "published $name@$version as release $tag"
   fi
   rm -f "$out"/*.tgz
