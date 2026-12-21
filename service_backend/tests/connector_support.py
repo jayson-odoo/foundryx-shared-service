@@ -14,7 +14,7 @@ from typing import Any, Callable, Optional
 from urllib.parse import parse_qs, parse_qsl, quote, urlparse
 
 import httpx
-from jose import jwt
+import jwt
 from sqlalchemy import text
 
 PUBLIC_BASE = "https://ss.test"

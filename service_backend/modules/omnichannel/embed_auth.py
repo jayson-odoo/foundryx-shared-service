@@ -23,7 +23,7 @@ from dataclasses import dataclass, field
 from typing import List, Optional, Set
 
 from fastapi import Depends, Header, HTTPException, Request, status
-from jose import JWTError
+from jwt import PyJWTError
 from sqlalchemy.orm import Session
 
 from app.database import get_db
@@ -262,7 +262,7 @@ async def read_body_after_bearer_check(
         raise _credentials_exc()
     try:
         payload = decode_access_token(token)
-    except JWTError:
+    except PyJWTError:
         raise _credentials_exc()
     # Embed tokens keep their later checks in _resolve_embed; every other token
     # takes the staff path, so it gets the same database-free refusals.

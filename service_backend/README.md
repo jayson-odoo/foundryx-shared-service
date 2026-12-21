@@ -5,7 +5,7 @@ NextAuth `CredentialsProvider` calls `POST /auth/login` and carries the returned
 JWT in its session; protected calls send it as `Authorization: Bearer <jwt>`.
 
 ## Stack
-FastAPI · SQLAlchemy · Pydantic v2 · python-jose (JWT) · bcrypt · Alembic (later).
+FastAPI · SQLAlchemy · Pydantic v2 · PyJWT · bcrypt · Alembic (later).
 Dev DB defaults to SQLite; switch to Postgres (`docker-compose.yml`) for prod parity.
 
 ## Run (dev)
