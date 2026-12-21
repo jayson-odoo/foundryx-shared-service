@@ -149,6 +149,38 @@ def test_roles_export_cells_are_formula_safe(client):
     assert "'@SUM(1) role" in cells and "'=1+1" in cells
 
 
+def test_drive_type_and_share_exports_are_formula_safe(client):
+    h = _admin(client)
+    res = client.post(
+        "/documents/types",
+        json={"name": "=1+1 type", "description": "@SUM(1)", "allowedExts": ["pdf"], "maxMb": 5},
+        headers=h,
+    )
+    assert res.status_code == 201, res.text
+    res = client.get("/documents/types/export", headers=h)
+    assert res.status_code == 200, res.text
+    cells = [c for row in _rows(res.text) for c in row]
+    _assert_no_formula(cells)
+    assert "'=1+1 type" in cells and "'@SUM(1)" in cells
+
+    import uuid
+
+    folder = client.post(
+        "/documents/folders", json={"name": f"S-{uuid.uuid4().hex[:8]}", "parentId": None}, headers=h
+    ).json()
+    up = _upload(client, h, "seed.txt", TEXT, folder["id"])
+    assert client.patch(f"/documents/files/{up['id']}", json={"name": "+cmd.txt"}, headers=h).status_code == 200
+    share = client.post(
+        "/documents/shares/ensure", json={"targetKind": "file", "targetId": up["id"]}, headers=h
+    )
+    assert share.status_code == 200, share.text
+    res = client.get("/documents/shares/export", headers=h)
+    assert res.status_code == 200, res.text
+    cells = [c for row in _rows(res.text) for c in row]
+    _assert_no_formula(cells)
+    assert "'+cmd.txt" in cells
+
+
 # ---- Drive ZIP names ----
 
 PDF = b"%PDF-1.4\n%test\n" + b"0" * 64
@@ -202,7 +234,7 @@ def _extract_inside(zf, tmp_path):
 
 def test_zip_entries_never_escape_the_extract_folder(client, tmp_path):
     h = _admin(client)
-    names = ["../../x.txt", "/etc/x", "C:\\x", "evil\x00.txt", "a/b/../../c.txt", "..", "\x01\x1f"]
+    names = ["../../x.txt", "/etc/x", "C:\\x", "evil\x00.txt", "a/b/../../c.txt", "..", "\x01\x1f", "b.txt:ads", "z.txt. "]
     zf = _zip_for(client, h, names, tmp_path)
     for info in zf.infolist():
         name = info.filename
@@ -210,6 +242,7 @@ def test_zip_entries_never_escape_the_extract_folder(client, tmp_path):
         assert name not in ("", ".", ".."), name
         assert not any(ord(ch) < 32 or ord(ch) == 127 for ch in name), name
         assert ":" not in name, name
+        assert not name.endswith((".", " ")), name
     extracted = _extract_inside(zf, tmp_path)
     assert len(extracted) == len(names)
     assert "x.txt" in extracted and "c.txt" in extracted
@@ -234,6 +267,13 @@ def test_zip_ordinary_names_are_byte_identical(client, tmp_path):
         ("C:x.txt", "x.txt"),
         ("evil\x00.txt", "evil.txt"),
         ("..", "file"),
+        ("...", "file"),
+        ("report.txt. ", "report.txt"),
+        ("a.txt:evil", "a.txt_evil"),
+        ("CON", "_CON"),
+        ("nul.txt", "_nul.txt"),
+        ("fdp\u202eexe.pdf", "fdpexe.pdf"),
+        ("\x85x.txt", "x.txt"),
         ("", "file"),
         ("   ", "file"),
         ("报告.pdf", "报告.pdf"),

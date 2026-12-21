@@ -60,7 +60,10 @@ ZIP_NAME_FALLBACK = "file"
 ZIP_NAME_MAX_BYTES = 200
 _ZIP_EXT_MAX_CHARS = 16
 _DRIVE_PREFIX = re.compile(r"^[A-Za-z]:")
-_CONTROL_CHARS = re.compile(r"[\x00-\x1f\x7f]")
+# C0/C1 controls and the bidi overrides that can spoof an extension.
+_CONTROL_CHARS = re.compile(r"[\x00-\x1f\x7f-\x9f\u200e\u200f\u202a-\u202e\u2066-\u2069]")
+# Windows device names: extracting ``CON`` or ``NUL.txt`` fails there.
+_RESERVED_STEMS = {"con", "prn", "aux", "nul"} | {f"{p}{n}" for p in ("com", "lpt") for n in range(1, 10)}
 
 
 def _cap_utf8(text: str, max_bytes: int) -> str:
@@ -69,14 +72,21 @@ def _cap_utf8(text: str, max_bytes: int) -> str:
 
 def safe_zip_name(name: Optional[str]) -> str:
     """Base name only, safe to extract anywhere: no directory part (either
-    separator), no drive prefix, no ``.``/``..``, no control characters, at
-    most ``ZIP_NAME_MAX_BYTES`` UTF-8 bytes with the extension kept. An
-    ordinary name (spaces, dots, non-Latin letters) comes out unchanged."""
+    separator), no drive prefix, no ``.``/``..``, no control or bidi
+    characters, ``:`` written as ``_``, no trailing dot or space, Windows
+    device names prefixed with ``_``, at most ``ZIP_NAME_MAX_BYTES`` UTF-8
+    bytes with the extension kept. An ordinary name (spaces, dots, non-Latin
+    letters) comes out unchanged."""
     text = _CONTROL_CHARS.sub("", name or "")
     text = text.replace("\\", "/").rsplit("/", 1)[-1]
-    text = _DRIVE_PREFIX.sub("", text).strip()
-    if text in ("", ".", ".."):
+    # ``:`` after the drive prefix would open an NTFS alternate data stream.
+    text = _DRIVE_PREFIX.sub("", text).replace(":", "_")
+    # Windows drops trailing dots and spaces, so ``...`` and ``x. `` collapse.
+    text = text.strip().rstrip(". ")
+    if not text:
         return ZIP_NAME_FALLBACK
+    if text.split(".", 1)[0].strip().lower() in _RESERVED_STEMS:
+        text = "_" + text
     if len(text.encode("utf-8")) <= ZIP_NAME_MAX_BYTES:
         return text
     stem, dot, ext = text.rpartition(".")
