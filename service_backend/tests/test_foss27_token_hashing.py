@@ -600,6 +600,32 @@ def test_changed_fernet_key_cannot_show_link_and_never_falls_back(client, sessio
     assert client.get(f"/public/documents/{raw}").json()["state"] == "open"
 
 
+def test_one_unreadable_share_does_not_break_shared_with_me(client, session_factory, monkeypatch):
+    from types import SimpleNamespace
+
+    from app.models.document import FileShare
+    from app.services.share_service import ShareService
+
+    headers = _auth(_login(client))
+    ids = []
+    for _ in range(2):
+        folder_id = _make_folder(client, headers)
+        res = client.post("/documents/shares/ensure", headers=headers, json={"targetKind": "folder", "targetId": folder_id})
+        assert res.status_code == 200
+        ids.append((res.json()["id"], res.json()["token"]))
+    db = session_factory()
+    try:
+        db.query(FileShare).filter(FileShare.id == ids[0][0]).update({"token_enc": "sealed-under-an-old-key"})
+        db.commit()
+        svc = ShareService(db)
+        monkeypatch.setattr(svc, "_effective_capability", lambda share, user: "view")
+        other = SimpleNamespace(id="someone-else", tenant_id=DEFAULT_TENANT_ID)
+        items = svc.list_shared_with_me(DEFAULT_TENANT_ID, other)
+    finally:
+        db.close()
+    assert [i.token for i in items] == [ids[1][1]]
+
+
 # ── (a) the stored mail (email_outbox) holds no link token ──────────────────
 
 

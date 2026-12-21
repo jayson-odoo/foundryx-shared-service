@@ -125,6 +125,9 @@ fall-back): the admin is signed back to themselves, not signed out. `GET /impers
   `ENVIRONMENT=development`.
 - Anonymous public-edit uploads attributed the file event to `share:<token>`: now
   `share:<share id>`.
+- The email outbox (`email_outbox`) kept the rendered reset, invite and email change mail with
+  the raw token, so a dump (or the Email log, which serves the stored body to tenant admins)
+  still yielded a working link (security review on the head). See section 6.
 
 ## 5. Fail closed without the key
 
@@ -132,3 +135,25 @@ A reshown link needs `FERNET_KEY`: without it, creating one answers 503 "Links c
 or shown right now: the link encryption key is not configured." and writes nothing; with a
 changed key, showing one answers 503 "This link can no longer be shown: the link encryption key
 changed..." and never falls back to plaintext. The link itself still opens (hash lookup).
+
+## 6. Stored mail (`email_outbox`)
+
+- The stored body never holds a link token: `_enqueue` replaces it with the placeholder
+  `link-token-hidden` (`app/link_tokens.py`). A mail still to be sent keeps the token sealed in
+  `email_outbox.link_enc`; the dispatcher puts it back in memory for the send only, then clears
+  `link_enc`. Without a connection (dev delivery) nothing is sealed: the mail is "sent" at once.
+- Fails closed: with a connection and no `FERNET_KEY`, the request answers 503 before any outbox
+  row is written. A sealed token that cannot be read fails that mail ("key changed"), the
+  connection stays healthy, and no mail with a broken link goes out.
+- Migration `foss27_outbox_link_mask` (core, after `foss27_link_token_hash`) adds `link_enc` and
+  masks the token in every SENT link mail, keyset batches of 10k. Synthetic 1M-row outbox
+  (798k link mails): 94 s first run, 0 rows / 2 s on a re-run; down, up, down round trip clean.
+  The outbox is bounded by `email_outbox_retention_days`, so real counts are far smaller. Lock:
+  the ADD COLUMN holds `email_outbox` ACCESS EXCLUSIVE until commit, so mail enqueue and the
+  dispatcher wait for the mask (seconds at real volume).
+- Housekeeping sweep `hide_stored_link_tokens` (dispatcher first pass, then every prune cycle):
+  masks SENT link mails written with a raw token (by the old colour during blue/green), and
+  seals FAILED / CANCELLED ones so an operator retry still sends a working link. PENDING rows
+  written by the old code are masked right after the new dispatcher sends them.
+- Out of scope: the omnichannel message log and ideation mails carry reshown links (status,
+  board), the same class as F50.
