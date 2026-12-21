@@ -27,6 +27,10 @@ How other Foundryx systems install a module's screens. Governing rule: the serve
 - **Workspace.** `GET /workflows/catalog` names the key's own `workspaceId`. The builder hides the workspace field, so it writes that id into the config of every node whose type has one before it saves or validates; the server stamps triggers on save but never actions. The client package is bundled into `dist/index.js` (it ships only as a release file, so a host could not install it by name); every other import stays a declared dependency.
 - **Proof.** `npm test -w @foundryx/workflow-builder` rebuilds and renders the built `dist/` in jsdom against `test/fixtures/catalog.json`, a `GET /workflows/catalog` answer captured from the backend (`packages/workflow-builder/scripts/capture-catalog.sh` regenerates it). It also checks that `dist/index.js` imports nothing from Next.js or next-auth and that `dist/styles.css` has no rule outside the root. `npm run typecheck` builds first and also fails when `types/index.d.ts` drifts from the source types (`test/types-drift.ts`).
 
+## Versioning
+
+Semver, the changelog, the deprecation rule and the CI changelog check are in `package-versioning.md`.
+
 ## Publishing
 
 `.github/workflows/publish-packages.yml` runs on pushes to `main` that touch `packages/**`. `scripts/publish-packages.sh` packs each non-private package and creates a GitHub release named `<package>-v<version>` with the package scope marker dropped and the slash made a dash, for example `foundryx-shared-service-client-v0.1.0`, with the `.tgz` attached. A version that already has a release is skipped, so bump `version` in the package to publish. `DRY_RUN=1 bash scripts/publish-packages.sh` packs and prints without creating anything. Registry choice: release files, no token and no new account; the cost is no privacy and no semver ranges (each host pins one address).

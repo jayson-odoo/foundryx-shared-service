@@ -276,6 +276,18 @@ jobs:
         run: npm run check:types -w @foundryx/shared-service-client
       - name: Package tests
         run: npm test -w @foundryx/shared-service-client
+      # Policy: documentation/engineering/package-versioning.md. A PR that changes
+      # an exported type file of a package must change that package's CHANGELOG.md.
+      - name: Package changelog check (script tests, then the PR diff)
+        env:
+          PR_LABELS: ${{ join(github.event.pull_request.labels.*.name, ',') }}
+          PR_BODY: ${{ github.event.pull_request.body }}
+        run: |
+          node --test scripts/check-package-changelog.test.mjs
+          if [ "${{ github.event_name }}" = "pull_request" ]; then
+            git fetch --no-tags --deepen=1
+            BASE_SHA="$(git rev-parse HEAD^1)" node scripts/check-package-changelog.mjs
+          fi
       # The workflow builder package is built from service_frontend's own source;
       # its tests render the built output with no dashboard around it.
       - name: Workflow builder package typecheck and built-output tests
