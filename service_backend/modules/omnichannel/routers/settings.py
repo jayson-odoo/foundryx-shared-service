@@ -7,7 +7,7 @@ always clamped ≤ the Meta ceiling at enforcement.
 """
 from typing import Optional
 
-from fastapi import APIRouter, Depends, Query
+from fastapi import APIRouter, Depends, HTTPException, Query, status
 from sqlalchemy.orm import Session
 
 from app.database import get_db
@@ -18,6 +18,11 @@ from ..schemas import OmnichannelSettingsResponse, OmnichannelSettingsUpdate
 from ..services.media_settings_service import MediaSettingsService
 
 router = APIRouter()
+
+
+def _require_workspace(svc: MediaSettingsService, tenant_id: str, workspace_id: Optional[str]) -> None:
+    if not svc.workspace_in_tenant(tenant_id, workspace_id):
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "Workspace not found.")
 
 
 def _response(svc: MediaSettingsService, tenant_id: str, workspace_id: Optional[str]) -> OmnichannelSettingsResponse:
@@ -37,6 +42,7 @@ def get_settings(
     db: Session = Depends(get_db),
 ) -> OmnichannelSettingsResponse:
     svc = MediaSettingsService(db)
+    _require_workspace(svc, current_user.tenant_id, workspace_id)
     return _response(svc, current_user.tenant_id, workspace_id)
 
 
@@ -48,6 +54,7 @@ def update_settings(
     db: Session = Depends(get_db),
 ) -> OmnichannelSettingsResponse:
     svc = MediaSettingsService(db)
+    _require_workspace(svc, current_user.tenant_id, workspace_id)
     # Only explicitly-sent fields are applied (omitted = keep; null = clear).
     overrides = {k: getattr(payload, k) for k in payload.model_fields_set}
     svc.set_overrides(current_user.tenant_id, workspace_id, overrides)

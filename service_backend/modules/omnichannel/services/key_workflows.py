@@ -20,6 +20,7 @@ from sqlalchemy.orm import Session
 
 from app.api_errors import ApiError
 from app.models.status import Status as CoreStatus
+from app.models.user import User
 from app.models.workflow import Workflow
 from app.services.workflow_service import (
     ShortcutCodeNotAuthorized,
@@ -318,11 +319,19 @@ def pinning_issues(
                     CloseReason.workspace_id == workspace_id,
                 )
             elif f.type == "omnichannelMember":
-                ok = exists(
-                    WorkspaceMember,
-                    WorkspaceMember.user_id == value,
-                    WorkspaceMember.tenant_id == tenant_id,
-                    WorkspaceMember.workspace_id == workspace_id,
+                # FOSS-30: the member must also be a user OF this tenant (a
+                # pre-a3078f11 row can name another tenant's user).
+                ok = (
+                    db.query(WorkspaceMember.id)
+                    .join(User, User.id == WorkspaceMember.user_id)
+                    .filter(
+                        WorkspaceMember.user_id == value,
+                        WorkspaceMember.tenant_id == tenant_id,
+                        WorkspaceMember.workspace_id == workspace_id,
+                        User.tenant_id == tenant_id,
+                    )
+                    .first()
+                    is not None
                 )
             elif f.type == "whatsappTemplate":
                 ok = (
