@@ -931,6 +931,19 @@ def public_serve_share_file(
     db: Session = Depends(get_db),
 ):
     password = request.headers.get("x-share-password")
+    # A request carrying a password is a password guess like an unlock, so it
+    # shares the unlock's throttle; without this, guesses here were unlimited.
+    throttle = ThrottleService(db)
+    ip = client_ip(request)
+    if password is not None:
+        try:
+            throttle.enforce_doc_share(ip=ip)
+        except Throttled as exc:
+            raise HTTPException(
+                status.HTTP_429_TOO_MANY_REQUESTS,
+                "Too many attempts. Please try again later.",
+                headers={"Retry-After": str(exc.retry_after_seconds)},
+            )
     service = ShareService(db)
     try:
         storage_key, mime, filename = service.serve_file(
@@ -939,6 +952,8 @@ def public_serve_share_file(
     except ShareNotFound:
         raise HTTPException(status.HTTP_404_NOT_FOUND, "Not found.")
     except SharePasswordInvalid:
+        if password:
+            throttle.record_doc_share(ip=ip)
         raise HTTPException(status.HTTP_403_FORBIDDEN, "Password required.")
     tenant_id = service.tenant_for_token(token)
     return _serve_blob(db, tenant_id, storage_key, mime, filename, disposition)

@@ -88,7 +88,7 @@ def test_jittered_interval_scales_within_the_documented_band(monkeypatch):
 
 
 def test_jittered_interval_is_computed_once_per_socket_not_per_tick(monkeypatch):
-    """`revalidate_visitor` must read the jitter ONCE at task start, never
+    """`revalidate` must read the jitter ONCE at task start, never
     re-roll it inside the `while True` loop (which would defeat the
     anti-lockstep point - a socket could still land back near the original
     cadence on a later tick)."""
@@ -102,6 +102,122 @@ def test_jittered_interval_is_computed_once_per_socket_not_per_tick(monkeypatch)
     ws_module._jittered_interval(60.0)
     ws_module._jittered_interval(60.0)
     # Two INDEPENDENT calls (two sockets) each roll once - the guarantee this
-    # pins is per-call, not global: `revalidate_visitor` itself calls this
+    # pins is per-call, not global: `revalidate` itself calls this
     # helper exactly once, before its loop starts (see ws.py).
     assert calls["n"] == 2
+
+
+# ── an open socket is re-verified for every principal ───────────────────────
+# Pen-test finding: only the visitor socket was re-checked after the handshake,
+# so a staff or embed socket kept streaming after its access ended.
+
+
+def _open_until_closed(client, wid, token, revoke):
+    """Open a socket, revoke access, then publish a frame well after the next
+    check. A socket that was re-verified is closed by then (4403); one that
+    was not receives the frame."""
+    import time
+
+    ws_module.set_reverify_seconds(0.05)
+    try:
+        with pytest.raises(WebSocketDisconnect) as exc:
+            with client.websocket_connect(f"/omnichannel/ws?workspaceId={wid}&token={token}") as sock:
+                revoke()
+                time.sleep(0.3)
+                realtime.publish(wid, {"type": "message.status", "messageId": "after-revoke"})
+                sock.receive_text()
+    finally:
+        ws_module.set_reverify_seconds(60.0)
+    return exc.value.code
+
+
+def test_a_staff_socket_closes_when_its_user_is_blocked(client, session_factory):
+    from app.models import User
+    from app.models.user import UserStatus
+    from tests.conftest import ACTIVE_EMAIL
+
+    wid = _default_ws_id(session_factory)
+
+    def block():
+        db = session_factory()
+        db.query(User).filter(User.email == ACTIVE_EMAIL).one().status = UserStatus.BLOCKED.value
+        db.commit()
+        db.close()
+
+    assert _open_until_closed(client, wid, _token(client), block) == 4403
+
+
+def test_an_embed_socket_closes_when_its_workspace_is_trashed(client, session_factory):
+    from modules.omnichannel.models import Workspace
+    from tests.test_omnichannel_embed import _assertion, _exchange, _make_connection
+
+    wid = _default_ws_id(session_factory)
+    cid = _make_connection(session_factory)
+    token = _exchange(client, _assertion(iss=cid, workspace_id=wid)).json()["accessToken"]
+
+    def trash():
+        db = session_factory()
+        db.query(Workspace).filter(Workspace.id == wid).one().is_trashed = True
+        db.commit()
+        db.close()
+
+    assert _open_until_closed(client, wid, token, trash) == 4403
+
+
+def test_an_embed_socket_closes_once_its_token_expires(client, session_factory):
+    """Security review of the pen-test fixes: rotating the embed secret stops new
+    sessions, so an open embed socket must end with its token, as the REST calls
+    do, or it would stream the workspace forever."""
+    import time
+    from datetime import datetime, timedelta, timezone
+
+    from jose import jwt
+
+    from app.config import settings
+    from tests.test_omnichannel_embed import _assertion, _exchange, _make_connection
+
+    wid = _default_ws_id(session_factory)
+    cid = _make_connection(session_factory)
+    token = _exchange(client, _assertion(iss=cid, workspace_id=wid)).json()["accessToken"]
+    claims = jwt.get_unverified_claims(token)
+    # `exp` and the JWT library's clock are both whole seconds (truncated): 3 s
+    # leaves at least 2 s for the handshake to see a live token, and the token
+    # reads as expired only once a full second has passed after `expires`.
+    expires = datetime.now(timezone.utc) + timedelta(seconds=3)
+    claims["exp"] = expires
+    short = jwt.encode(claims, settings.jwt_secret, algorithm=settings.jwt_algorithm)
+
+    def wait_past_expiry():
+        time.sleep((expires - datetime.now(timezone.utc)).total_seconds() + 1.1)
+
+    assert _open_until_closed(client, wid, short, wait_past_expiry) == 4403
+
+
+def test_an_open_staff_socket_outlives_its_token_expiry(client, session_factory):
+    """The staff client takes a fresh token only when it reconnects, so expiry
+    alone must not close an open staff socket; revocation does (above)."""
+    import time
+    from datetime import datetime, timedelta, timezone
+
+    from jose import jwt
+
+    from app.config import settings
+
+    wid = _default_ws_id(session_factory)
+    claims = jwt.get_unverified_claims(_token(client))
+    # `exp` and the JWT library's clock are both whole seconds (truncated): 3 s
+    # leaves at least 2 s for the handshake to see a live token, and the token
+    # reads as expired only once a full second has passed after `expires`.
+    expires = datetime.now(timezone.utc) + timedelta(seconds=3)
+    claims["exp"] = expires
+    short = jwt.encode(claims, settings.jwt_secret, algorithm=settings.jwt_algorithm)
+
+    ws_module.set_reverify_seconds(0.05)
+    try:
+        with client.websocket_connect(f"/omnichannel/ws?workspaceId={wid}&token={short}") as sock:
+            # Past the expiry, many checks later.
+            time.sleep((expires - datetime.now(timezone.utc)).total_seconds() + 1.1)
+            realtime.publish(wid, {"type": "message.status", "messageId": "after-expiry"})
+            assert json.loads(sock.receive_text())["messageId"] == "after-expiry"
+    finally:
+        ws_module.set_reverify_seconds(60.0)

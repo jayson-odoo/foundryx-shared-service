@@ -91,12 +91,17 @@ def _dev_local_exempt(host: str) -> bool:
     return settings.environment == "development" and _is_dev_local_host(host)
 
 
-def autocount_guarded_client(timeout: float, *, limits: Optional[httpx.Limits] = None) -> httpx.Client:
+def autocount_guarded_client(
+    timeout: Any, *, limits: Optional[httpx.Limits] = None, verify: bool = True
+) -> httpx.Client:
     """A fresh client for an AutoCount base URL: redirects are not followed and
     the connection goes only to an address that passed the guard, with the same
-    development carve-out for local hosts as the pre-flight."""
+    development carve-out for local hosts as the pre-flight. ``verify`` is the
+    connection's own TLS policy (``verifyTls``)."""
     return httpx.Client(
-        transport=GuardedTransport(subject="baseUrl", exempt_host=_dev_local_exempt, limits=limits),
+        transport=GuardedTransport(
+            subject="baseUrl", exempt_host=_dev_local_exempt, limits=limits, verify=verify
+        ),
         timeout=timeout,
         follow_redirects=False,
     )
@@ -225,6 +230,19 @@ def _get_with_retry(
             return response, elapsed
         time.sleep(TRANSPORT_RETRY_BACKOFFS_SECONDS[attempt])
         attempt += 1
+
+
+def guarded_client_for(
+    base_url: str, timeout: Any, transport: Optional[httpx.BaseTransport] = None
+) -> httpx.Client:
+    """The client for one call to a tenant-typed base URL (AutoCount or Sorento).
+    Raises ``OpenProbeError`` before anything is sent when the URL fails the
+    egress guard; the transport re-checks the address at connect time and
+    redirects are never followed. ``transport`` (tests) is used as given."""
+    if transport is not None:
+        return httpx.Client(timeout=timeout, transport=transport, follow_redirects=False)
+    assert_autocount_base_url_deliverable(base_url)
+    return autocount_guarded_client(timeout)
 
 
 def probe_open_connection(

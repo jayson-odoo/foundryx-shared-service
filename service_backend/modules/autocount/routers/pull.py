@@ -41,6 +41,7 @@ from ..services.pull_key_service import (
     PullKeyValidationError,
 )
 from ..services.pull_service import (
+    SNAPSHOT_ENTITY_READ_PERMISSION,
     PullBuildCooldownError,
     PullPushActiveError,
     PullService,
@@ -50,6 +51,11 @@ from ..services.pull_service import (
 
 # Plan 55: issuing a write_back-scoped key is a company-write grant.
 WRITE_BACK_ISSUE_PERMISSION = "autocount.companies.manage"
+# A key reads every entity of its companies on the public gateway, which has
+# no per-entity filter, so whoever issues one must already be allowed to read
+# each entity the operator routes hide (goods received notes: supplier and
+# cost data). Otherwise a key would hand out more than its issuer can see.
+PULL_KEY_ISSUE_PERMISSIONS = frozenset(SNAPSHOT_ENTITY_READ_PERMISSION.values())
 
 router = APIRouter()
 
@@ -128,9 +134,13 @@ def issue_pull_key(
     actor_id: str = Depends(get_actor_user_id),
     db: Session = Depends(get_db),
 ):
-    if SCOPE_WRITE_BACK in (body.scopes or []) and (
-        WRITE_BACK_ISSUE_PERMISSION not in effective_permission_keys(current_user)
-    ):
+    held = effective_permission_keys(current_user)
+    if not PULL_KEY_ISSUE_PERMISSIONS <= held:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Issuing a pull key needs the AutoCount Sync view permission.",
+        )
+    if SCOPE_WRITE_BACK in (body.scopes or []) and WRITE_BACK_ISSUE_PERMISSION not in held:
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
             detail="Issuing a write_back key needs the companies manage permission.",

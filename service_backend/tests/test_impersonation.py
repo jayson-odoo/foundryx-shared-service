@@ -149,6 +149,30 @@ def test_header_swaps_effective_user_only_with_active_session(client, session_fa
     assert me["email"] == "t2@foundryx.io"
 
 
+def test_a_target_granted_more_after_start_is_no_longer_impersonated(client, session_factory):
+    """Pen-test finding: the ceiling (the target holds nothing the admin lacks)
+    was checked only at start, so a role edit afterwards let the session use
+    permissions the admin never had."""
+    _make_user(
+        session_factory, "support2@foundryx.io", "pw12345678",
+        perm_keys=["users.impersonate", "users.read"],
+    )
+    target = _make_user(session_factory, "t3@foundryx.io", "pw12345678", perm_keys=["users.read"])
+    support = _auth(client, email="support2@foundryx.io", password="pw12345678")
+    started = client.post("/impersonation/start", headers=support, json={"targetUserId": target})
+    assert started.status_code == 200, started.text
+
+    db = session_factory()
+    role = db.query(Role).filter(Role.name == "role-t3@foundryx.io").one()
+    role.permissions = PermissionRepository(db).get_by_keys(["users.read", "roles.read"])
+    db.commit()
+    db.close()
+
+    as_target = {**support, "X-Impersonate-User-Id": target}
+    assert client.get("/auth/me", headers=as_target).json()["email"] == "support2@foundryx.io"
+    assert client.get("/roles", headers=as_target).status_code == 403
+
+
 def test_stop_ends_session(client, session_factory):
     target = _make_user(session_factory, "t3@foundryx.io", "pw12345678", perm_keys=["roles.read"])
     client.post("/impersonation/start", headers=_auth(client), json={"targetUserId": target})

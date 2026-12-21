@@ -474,6 +474,29 @@ def test_admin_mutations_need_both_keys(ideation_client):
     assert rot.status_code == 200
 
 
+def test_another_tenants_connection_id_cannot_be_taken_over(ideation_client):
+    """Pen-test finding: the id is public (host pages send it), and a re-save
+    under it used to move the connection, secret and all, to the saver's tenant."""
+    from modules.ideation.models import EmbedConnection
+
+    _seed_connection(ideation_client._factory, tenant_id="tenant-other")
+
+    res = _admin_create(
+        ideation_client, _auth(ideation_client), connection_id=CONNECTION_ID, secret="an-attackers-secret"
+    )
+
+    assert res.status_code == 409, res.text
+    db = ideation_client._factory()
+    try:
+        assert db.get(EmbedConnection, CONNECTION_ID).tenant_id == "tenant-other"
+    finally:
+        db.close()
+    # The owner's own secret still signs sessions; the posted one does not.
+    assert _session(ideation_client).status_code == 200
+    forged = _assertion(secret="an-attackers-secret")
+    assert _session(ideation_client, assertion=forged).status_code == 401
+
+
 def test_existing_connection_still_mints_sessions(ideation_client):
     _seed_connection(ideation_client._factory)
     assert _session(ideation_client).status_code == 200
