@@ -50,6 +50,24 @@ def _row(db, user_email=ACTIVE_EMAIL) -> EmailChangeRequest:
     )
 
 
+def _mailed(db, template_key: str, path: str) -> str:
+    """FOSS-27: only token hashes are stored; the link comes from the newest
+    sent mail of that kind."""
+    from tests.link_mail import DELIVERED, _token
+
+    links = [link for _to, key, link in DELIVERED if key == template_key]
+    assert links, f"no {template_key} mail"
+    return _token(links[-1], path)
+
+
+def _old_tok(db) -> str:
+    return _mailed(db, "account.email_change_approve", "/approve-email-change")
+
+
+def _new_tok(db) -> str:
+    return _mailed(db, "account.email_change_verify", "/verify-email-change")
+
+
 def _outbox(db, template_key: str):
     return (
         db.query(EmailOutbox)
@@ -79,8 +97,8 @@ def test_full_ceremony_flips_email_only_after_verify(client, session_factory):
         assert "/approve-email-change?token=" in approve_mails[0].html_body
 
         row = _row(db)
-        old_token = row.old_token
-        assert row.new_token is None  # new-side token only exists after approve
+        old_token = _old_tok(db)
+        assert row.new_token_hash is None  # new-side token only exists after approve
     finally:
         db.close()
 
@@ -96,7 +114,7 @@ def test_full_ceremony_flips_email_only_after_verify(client, session_factory):
         assert "/verify-email-change?token=" in verify_mails[0].html_body
         row = _row(db)
         assert row.status == CHANGE_PENDING_NEW
-        new_token = row.new_token
+        new_token = _new_tok(db)
         # Email has NOT flipped yet.
         assert db.query(User).filter(User.email == ACTIVE_EMAIL).first() is not None
     finally:
@@ -150,7 +168,7 @@ def test_pending_status_readable_and_cancellable(client, session_factory):
     try:
         row = _row(db)
         assert row.status == CHANGE_CANCELLED
-        old_token = row.old_token
+        old_token = _old_tok(db)
     finally:
         db.close()
     res = client.post("/auth/approve-email-change", json={"token": old_token})
@@ -162,7 +180,7 @@ def test_re_request_invalidates_prior_request(client, session_factory):
     _request_change(client, token, new_email="first.choice@example.com")
     db = session_factory()
     try:
-        first_token = _row(db).old_token
+        first_token = _old_tok(db)
     finally:
         db.close()
 
@@ -205,7 +223,7 @@ def test_bad_and_reused_tokens_4xx(client, session_factory):
     _request_change(client, token)
     db = session_factory()
     try:
-        old_token = _row(db).old_token
+        old_token = _old_tok(db)
     finally:
         db.close()
 
@@ -221,7 +239,7 @@ def test_bad_and_reused_tokens_4xx(client, session_factory):
 
     db = session_factory()
     try:
-        new_token = _row(db).new_token
+        new_token = _new_tok(db)
     finally:
         db.close()
     assert client.post("/auth/verify-email-change", json={"token": new_token}).status_code == 200
@@ -236,7 +254,7 @@ def test_expired_request_redeems_nothing(client, session_factory):
     db = session_factory()
     try:
         row = _row(db)
-        old_token = row.old_token
+        old_token = _old_tok(db)
         row.expires_at = datetime.now(timezone.utc).replace(tzinfo=None) - timedelta(minutes=1)
         db.add(row)
         db.commit()
@@ -255,7 +273,7 @@ def test_typoed_new_email_never_flips_anything(client, session_factory):
     _request_change(client, token, new_email="typo@nowhere-real.example.com")
     db = session_factory()
     try:
-        old_token = _row(db).old_token
+        old_token = _old_tok(db)
     finally:
         db.close()
     client.post("/auth/approve-email-change", json={"token": old_token})
@@ -278,14 +296,14 @@ def test_uniqueness_race_409_at_verify(client, session_factory):
 
     db = session_factory()
     try:
-        old_token = _row(db).old_token
+        old_token = _old_tok(db)
     finally:
         db.close()
     assert client.post("/auth/approve-email-change", json={"token": old_token}).status_code == 200
 
     db = session_factory()
     try:
-        new_token = _row(db).new_token
+        new_token = _new_tok(db)
     finally:
         db.close()
     res = client.post("/auth/verify-email-change", json={"token": new_token})
@@ -387,13 +405,13 @@ def test_verify_collision_with_trashed_user_is_409_not_500(client, session_facto
     _request_change(client, token, new_email=INACTIVE_EMAIL)
     db = session_factory()
     try:
-        old_token = _row(db).old_token
+        old_token = _old_tok(db)
     finally:
         db.close()
     assert client.post("/auth/approve-email-change", json={"token": old_token}).status_code == 200
     db = session_factory()
     try:
-        new_token = _row(db).new_token
+        new_token = _new_tok(db)
     finally:
         db.close()
     res = client.post("/auth/verify-email-change", json={"token": new_token})

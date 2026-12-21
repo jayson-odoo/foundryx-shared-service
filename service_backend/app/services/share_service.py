@@ -16,8 +16,9 @@ Access resolution (``_effective_capability``):
 Security invariants (never the client): the ceiling is clamped at every public
 serve; stored ``user_id``/``file_links`` ids are validated to the share's tenant
 at save and tenant-scoped at resolve; public writes ride their own throttle
-bucket + honeypot + sniff floor + quota + per-link caps + ``share:{token}`` audit.
+bucket + honeypot + sniff floor + quota + per-link caps + ``share:{share_id}`` audit (FOSS-27: never the token itself).
 """
+import logging
 import secrets
 from datetime import datetime, timezone
 from typing import Dict, List, Optional, Tuple
@@ -25,6 +26,7 @@ from typing import Dict, List, Optional, Tuple
 from sqlalchemy.orm import Session
 
 from app.config import settings
+from app.link_tokens import LinkTokenUnreadable
 from app.models.document import (
     SHARE_ACCESS_LEVELS,
     SHARE_ACCESS_PUBLIC,
@@ -60,6 +62,8 @@ from app.schemas.document import (
     ShareUserOut,
 )
 from app.security import hash_password, verify_password
+
+logger = logging.getLogger("foundryx.shares")
 
 MB = 1024 * 1024
 # The honeypot field name the public upload form renders off-screen (D6).
@@ -405,9 +409,16 @@ class ShareService:
             name = self._target_name(s)
             if name is None:  # target gone
                 continue
+            try:
+                token = s.token
+            except LinkTokenUnreadable:
+                # FOSS-27: one link sealed under an older key cannot take the
+                # whole list down; that item is left out until it is re-shared.
+                logger.warning("share %s: link unreadable, left out of shared-with-me", s.id)
+                continue
             out.append(
                 SharedWithMeItem(
-                    token=s.token,
+                    token=token,
                     target_kind=s.target_kind,
                     target_id=s.target_id,
                     name=name,
@@ -709,7 +720,7 @@ class ShareService:
             None,
             "replace",
             user,
-            actor_id=None if user else f"share:{token}",
+            actor_id=None if user else f"share:{share.id}",
         )
         share.uploads_count += 1
         share.uploads_bytes += len(content)

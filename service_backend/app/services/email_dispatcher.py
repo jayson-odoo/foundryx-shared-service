@@ -43,9 +43,19 @@ from app.models.email_outbox import (
 )
 from app.models.tenant import PLATFORM_TENANT_ID
 from app.repositories.connection_repository import ConnectionRepository
+from app.link_tokens import (
+    OUTBOX_TOKEN_PLACEHOLDER,
+    LinkTokenError,
+    hide_token,
+    link_token_of,
+    mask_body_tokens,
+    seal,
+    show_token,
+    unseal,
+)
 from app.secrets import decrypt_secret
 from app.services.throttle import prune_stale as prune_stale_throttle_rows
-from app.services.email_service import EMAIL_PROVIDER
+from app.services.email_service import EMAIL_PROVIDER, LINK_TEMPLATE_KEYS
 
 logger = logging.getLogger("foundryx.email.dispatcher")
 
@@ -77,6 +87,24 @@ def _window_count(db: Session, connection_id: str) -> int:
         )
         .count()
     )
+
+
+def _bodies_for_send(row: EmailOutbox) -> tuple:
+    """The bodies with the link token put back, in memory only (FOSS-27).
+    Raises ``LinkTokenError`` when the sealed token cannot be read."""
+    raw = unseal(row.link_enc) if row.link_enc else None
+    if raw is None:
+        return row.html_body, row.text_body
+    return show_token(row.html_body, raw), show_token(row.text_body, raw)
+
+
+def _settle_link(row: EmailOutbox) -> None:
+    """Once a mail is out, the stored copy keeps no way back to its link token:
+    drop the sealed token, and mask a raw token in a row written before FOSS-27."""
+    if row.link_enc is None and row.template_key in LINK_TEMPLATE_KEYS:
+        row.html_body = mask_body_tokens(row.html_body)
+        row.text_body = mask_body_tokens(row.text_body)
+    row.link_enc = None
 
 
 def _fail_or_retry(db: Session, row: EmailOutbox, conn: Connection, error: str) -> None:
@@ -173,6 +201,7 @@ def _dispatch(db: Session, limit: int = _CLAIM_BATCH) -> tuple:
             logger.info("[email:%s] to=%s (no connection - dev log)", row.template_key, row.to_email)
             row.status = OUTBOX_SENT
             row.sent_at = _now()
+            _settle_link(row)
             db.commit()
             continue
 
@@ -192,18 +221,30 @@ def _dispatch(db: Session, limit: int = _CLAIM_BATCH) -> tuple:
             continue
 
         try:
+            html_body, text_body = _bodies_for_send(row)
+        except LinkTokenError as e:
+            # Not a transport fault: the connection stays healthy, the mail
+            # fails with a clear reason and is never sent with a broken link.
+            logger.warning("email link unreadable (outbox=%s)", row.id)
+            row.status = OUTBOX_FAILED
+            row.last_error = e.message
+            db.commit()
+            continue
+
+        try:
             credentials = decrypt_secret(conn.credentials_json) if conn.credentials_json else {}
             provider.send(
                 conn.config_json or {},
                 credentials,
                 row.to_email,
                 row.subject,
-                row.html_body,
-                row.text_body,
+                html_body,
+                text_body,
                 operator_owned=conn.tenant_id == PLATFORM_TENANT_ID,
             )
             row.status = OUTBOX_SENT
             row.sent_at = _now()
+            _settle_link(row)
             row.last_error = None
             conn.status = CONNECTION_STATUS_ACTIVE
             conn.last_error = None
@@ -245,6 +286,47 @@ def prune_sent(db: Session) -> int:
     return deleted
 
 
+def hide_stored_link_tokens(db: Session, limit: int = 500) -> int:
+    """FOSS-27 housekeeping: a settled mail written with a raw link token (before
+    this release, or by the old code during a blue/green deploy) keeps no
+    usable token. SENT rows are masked; FAILED / CANCELLED rows (an operator can
+    retry them) keep the token sealed in ``link_enc`` instead, or masked when no
+    key is set. PENDING / SENDING rows are left to the dispatcher (the old
+    colour may still be sending them). Returns the number of rows changed."""
+    from app.models.email_outbox import OUTBOX_CANCELLED
+
+    rows = (
+        db.query(EmailOutbox)
+        .filter(
+            EmailOutbox.status.in_((OUTBOX_SENT, OUTBOX_FAILED, OUTBOX_CANCELLED)),
+            EmailOutbox.link_enc.is_(None),
+            EmailOutbox.template_key.in_(sorted(LINK_TEMPLATE_KEYS)),
+            EmailOutbox.html_body.contains("token="),
+            ~EmailOutbox.html_body.contains("token=" + OUTBOX_TOKEN_PLACEHOLDER),
+        )
+        .limit(limit)
+        .with_for_update(skip_locked=True)
+        .all()
+    )
+    for row in rows:
+        raw = link_token_of(row.html_body) or link_token_of(row.text_body)
+        sealed = None
+        if raw and row.status != OUTBOX_SENT:
+            try:
+                sealed = seal(raw)
+            except LinkTokenError:
+                sealed = None
+        if sealed:
+            row.html_body = hide_token(row.html_body, raw)
+            row.text_body = hide_token(row.text_body, raw)
+            row.link_enc = sealed
+        else:
+            row.html_body = mask_body_tokens(row.html_body)
+            row.text_body = mask_body_tokens(row.text_body)
+    db.commit()
+    return len(rows)
+
+
 # ── daemon thread (started from the FastAPI lifespan) ────────────────────────
 
 _stop = threading.Event()
@@ -266,6 +348,8 @@ def _run() -> None:
                     # Idle backoff - nothing claimable, don't hammer the DB.
                     interval = _IDLE_INTERVAL_SECONDS
                 passes += 1
+                if passes == 1 or passes % _PRUNE_EVERY == 0:
+                    hide_stored_link_tokens(db)
                 if passes % _PRUNE_EVERY == 0:
                     prune_sent(db)
                     # Auth-throttle stale rows ride the same housekeeping

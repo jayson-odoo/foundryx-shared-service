@@ -26,6 +26,7 @@ from sqlalchemy import (
 from sqlalchemy.sql import func, text
 from sqlalchemy.types import JSON
 
+from app.link_tokens import LinkToken
 from app.models.catalog import Product
 from app.models.status import Status
 from app.models.utc_datetime import UTCDateTime
@@ -229,7 +230,13 @@ class Idea(IdeationBase):
     # minted once alongside ``idea_number``. The token itself IS the
     # capability; ``GET /public/ideas/{token}`` looks it up with no tenant
     # scoping (AC-1601/1603). NULL until captured.
-    status_token = Column(String, nullable=True, unique=True)
+    # FOSS-27: stored as a hash (lookup) + a Fernet-sealed copy (the link is
+    # rebuilt for outbound messages); the plaintext column holds only tokens
+    # minted before the migration.
+    status_token_legacy = Column("status_token", String, nullable=True, unique=True)
+    status_token_hash = Column(String(64), nullable=True, unique=True, index=True)
+    status_token_enc = Column(Text, nullable=True)
+    status_token = LinkToken("status_token_hash", "status_token_legacy", enc_attr="status_token_enc")
     # Turn-algorithm bookkeeping (S1) - ``{skipped: [...], declined_candidates:
     # [...], pending_candidate: id|None, voted_for: id|None}``. Never holds
     # answers (those stay in ``captured_json``).
@@ -790,7 +797,12 @@ class IdeaContactLink(IdeationBase):
     # Plain indexed column, no FK into core ``public.products`` (a product
     # delete must never be blocked by a link; it resolves to an empty board).
     product_id = Column(String, nullable=True, index=True)
-    token = Column(String, nullable=False, unique=True)
+    # FOSS-27: hash for lookup + Fernet-sealed copy (the live link is shown
+    # again); ``token_legacy`` = links minted before the migration.
+    token_legacy = Column("token", String, nullable=True, unique=True)
+    token_hash = Column(String(64), nullable=True, unique=True, index=True)
+    token_enc = Column(Text, nullable=True)
+    token = LinkToken("token_hash", "token_legacy", enc_attr="token_enc")
     created_at = Column(UTCDateTime(), server_default=func.now(), nullable=False)
     revoked_at = Column(UTCDateTime(), nullable=True)
 
@@ -849,7 +861,12 @@ class IdeaShareLink(IdeationBase):
     id = Column(String, primary_key=True, default=_uuid)
     tenant_id = Column(String, nullable=False, index=True)
     idea_id = Column(String, ForeignKey(_IDEA_FK), nullable=False, index=True)
-    token = Column(String, nullable=False, unique=True)
+    # FOSS-27: hash for lookup + Fernet-sealed copy (the live link is shown
+    # again); ``token_legacy`` = links minted before the migration.
+    token_legacy = Column("token", String, nullable=True, unique=True)
+    token_hash = Column(String(64), nullable=True, unique=True, index=True)
+    token_enc = Column(Text, nullable=True)
+    token = LinkToken("token_hash", "token_legacy", enc_attr="token_enc")
     created_at = Column(UTCDateTime(), server_default=func.now(), nullable=False)
     revoked_at = Column(UTCDateTime(), nullable=True)
 

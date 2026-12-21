@@ -14,6 +14,8 @@ from typing import Any, Dict
 
 from sqlalchemy.orm import Session
 
+from app.config import settings
+from app.link_tokens import hide_token, link_token_of, mask_link_token, seal
 from app.models.email_outbox import OUTBOX_PENDING, OUTBOX_SENT, EmailOutbox
 from app.repositories.connection_repository import ConnectionRepository
 from app.services.email_templates import render_email
@@ -26,6 +28,24 @@ EMAIL_PROVIDER = "smtp"
 def _now() -> datetime:
     # House convention since plan sprint-2/05: AWARE UTC everywhere (columns are timestamptz).
     return datetime.now(timezone.utc)
+
+
+# Mails whose link carries a bearer token (FOSS-27): the stored copy keeps
+# the token only sealed, never in the body.
+LINK_TEMPLATE_KEYS = frozenset(
+    {
+        "invite",
+        "password_reset",
+        "verification",
+        "email_change_approve",
+        "email_change_verify",
+        "auth.invite",
+        "auth.password_reset",
+        "auth.verification",
+        "account.email_change_approve",
+        "account.email_change_verify",
+    }
+)
 
 
 # Legacy Jinja key → (engine template key, link-fact name) - plan 07 D7.
@@ -123,20 +143,25 @@ class OutboxEmailService:
             subject, html, text = render_email(template_key, context)
         connection = ConnectionRepository(db).resolve_for_send(tenant_id, EMAIL_PROVIDER)
 
+        # FOSS-27: the stored copy never holds the link token. It is replaced
+        # by a placeholder; a mail still to be sent keeps it sealed (the key
+        # is not in the database) and the dispatcher puts it back in memory.
+        link = context.get("link", "")
+        raw = link_token_of(link)
+        sealed = seal(raw) if raw and connection is not None else None  # fails closed before any write
         row = EmailOutbox(
             tenant_id=tenant_id,
             to_email=to_email,
             subject=subject,
-            html_body=html,
-            text_body=text,
+            html_body=hide_token(html, raw),
+            text_body=hide_token(text, raw),
             template_key=template_key,
             next_attempt_at=_now(),
+            link_enc=sealed,
         )
         if connection is None:
             # Dev fallback - identical DX to the old DevLog adapter.
-            link = context.get("link", "")
-            logger.info("[email:%s] to=%s link=%s", template_key, to_email, link)
-            print(f"[email:{template_key}] to={to_email} link={link}")
+            self._dev_deliver(template_key, to_email, link)
             row.status = OUTBOX_SENT
             row.sent_at = _now()
         else:
@@ -148,6 +173,14 @@ class OutboxEmailService:
         # row would silently roll back when the request session closes.
         db.commit()
         return row
+
+    def _dev_deliver(self, template_key: str, to_email: str, link: str) -> None:
+        """No mail connection: the mail is "sent" to the log. A link carries a
+        bearer token, so logs keep it masked; only a development console shows
+        the full link (dev DX). Tests read links from here."""
+        logger.info("[email:%s] to=%s link=%s", template_key, to_email, mask_link_token(link))
+        if settings.environment == "development":
+            print(f"[email:{template_key}] to={to_email} link={link}")
 
     def enqueue_raw(
         self,

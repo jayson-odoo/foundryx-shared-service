@@ -171,6 +171,19 @@ from app.api_errors import install_api_error_handler  # noqa: E402
 
 install_api_error_handler(app)
 
+from app.link_tokens import LinkTokenError  # noqa: E402
+
+
+async def _link_token_error(request, exc: LinkTokenError):  # noqa: ANN001
+    # FOSS-27: a reshown link that cannot be sealed/unsealed fails closed with
+    # a plain message, never a plaintext write and never a 500 stack.
+    from fastapi.responses import JSONResponse
+
+    return JSONResponse(status_code=503, content={"detail": exc.message})
+
+
+app.add_exception_handler(LinkTokenError, _link_token_error)
+
 # Every 502 or 504 leaves as 503 with its own body, since the edge in front of the
 # backend replaces a 502 or 504 with its own page (app/edge_status.py). Registered
 # FIRST, so it is the innermost middleware: the activity log records the 503 the

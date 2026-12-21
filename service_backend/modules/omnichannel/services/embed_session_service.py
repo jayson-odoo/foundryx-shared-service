@@ -21,6 +21,7 @@ from jose.exceptions import ExpiredSignatureError, JWTClaimsError, JWTError
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
+from app.assertions import EXP_TOO_FAR_MESSAGE, assertion_failure_message, exp_too_far
 from app.models.connection import Connection
 from app.repositories.module_repository import ModuleRepository
 from app.secrets import decrypt_secret
@@ -149,16 +150,19 @@ class EmbedSessionService:
         # 3) Verify signature + audience + expiry. A rotated embedSecret makes an
         #    outstanding assertion fail here (blast radius = one connection).
         try:
+            # FOSS-27: ``exp`` is REQUIRED - a signed assertion without it
+            # would never expire.
             claims = jwt.decode(
                 assertion,
                 embed_secret,
                 algorithms=["HS256"],
                 audience=EMBED_AUDIENCE,
+                options={"require_exp": True},
             )
         except ExpiredSignatureError:
             raise EmbedError(401, "expired", "Assertion has expired.")
         except (JWTClaimsError, JWTError):
-            raise EmbedError(401, "invalid_assertion", "Assertion verification failed.")
+            raise EmbedError(401, "invalid_assertion", assertion_failure_message(assertion))
 
         # A tenant that may not sign in (suspended or archived) gets no new session; checked once the assertion is verified and before it is consumed.
         from app.dependencies import tenant_signin_allowed
@@ -171,6 +175,8 @@ class EmbedSessionService:
         iat = claims.get("iat")
         if isinstance(iat, (int, float)) and iat > int(_now().timestamp()) + IAT_SKEW_SECONDS:
             raise EmbedError(401, "invalid_assertion", "Assertion issued in the future.")
+        if exp_too_far(claims, _now().timestamp()):
+            raise EmbedError(401, "invalid_assertion", EXP_TOO_FAR_MESSAGE)
 
         jti = claims.get("jti")
         if not jti:
