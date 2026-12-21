@@ -434,7 +434,8 @@ def test_deferred_trash_of_the_last_admin_fails_at_commit(client, session_factor
 
 
 def _run_published_by(session_factory, publisher_id):
-    from app.models.workflow import Workflow, WorkflowRun, WorkflowVersion
+    """An event run of the published version (acts for the publisher)."""
+    from app.models.workflow import TRIGGER_EVENT, Workflow, WorkflowRun, WorkflowVersion
 
     db = session_factory()
     wf = Workflow(tenant_id=DEFAULT_TENANT_ID, name="wf-foss25", created_by=publisher_id)
@@ -445,7 +446,7 @@ def _run_published_by(session_factory, publisher_id):
     db.flush()
     run = WorkflowRun(
         tenant_id=DEFAULT_TENANT_ID, workflow_id=wf.id, version_id=ver.id, version_number=1,
-        definition_snapshot_json={},
+        definition_snapshot_json={}, triggered_by=TRIGGER_EVENT,
     )
     db.add(run)
     db.commit()
@@ -524,6 +525,129 @@ def test_workflow_cannot_rename_the_platform_admin_role(session_factory):
             )
     finally:
         db.close()
+
+
+# ---- draft runs act for the person running them (crew review of #451) ----
+
+WF_EDITOR_KEYS = ["workflows.read", "workflows.manage", "workflows.run", "users.read"]
+
+
+def _status_doc(target_id, value="BLOCKED"):
+    return {
+        "schemaVersion": 1,
+        "nodes": [
+            {"id": "trg", "kind": "trigger", "type": "manual", "config": {"inputs": []}, "position": {"x": 0, "y": 0}},
+            {
+                "id": "upd", "kind": "action", "type": "entity.update", "position": {"x": 0, "y": 100},
+                "config": {
+                    "entityType": "user", "recordId": target_id,
+                    "assignments": [{"field": "status", "value": value}],
+                },
+            },
+        ],
+        "edges": [{"id": "e1", "source": "trg", "target": "upd", "sourcePort": "out"}],
+    }
+
+
+def _admin_published_workflow(client, target_id):
+    admin = _hdr(client, ACTIVE_EMAIL, ACTIVE_PASSWORD)
+    res = client.post(
+        "/workflows",
+        json={"name": f"wf-{target_id[:8]}", "description": "", "draftDefinition": _status_doc(target_id)},
+        headers=admin,
+    )
+    assert res.status_code in (200, 201), res.text
+    wid = res.json()["id"]
+    assert client.post(f"/workflows/{wid}/publish", headers=admin).status_code == 200
+    return wid, admin
+
+
+def test_editor_cannot_run_an_admin_published_draft_against_a_stronger_user(client, session_factory):
+    """Exploit: a workflows.manage + run holder edits the draft of a workflow an
+    Admin published and runs it; the run must act with the editor's ceiling,
+    not the publisher's."""
+    weak, _ = _make_user(session_factory, "wfweak-a@example.com", ["users.read"])
+    strong, _ = _make_user(session_factory, "wfstrong-a@example.com", role_name="Admin")
+    _make_user(session_factory, "wfeditor-a@example.com", WF_EDITOR_KEYS)
+    wid, _ = _admin_published_workflow(client, weak)
+    editor = _hdr(client, "wfeditor-a@example.com")
+    res = client.patch(f"/workflows/{wid}", json={"name": "edited", "draftDefinition": _status_doc(strong)}, headers=editor)
+    assert res.status_code == 200, res.text
+    client.post(f"/workflows/{wid}/run", json={"inputs": {}}, headers=editor)
+    assert _user(session_factory, strong)[0] == UserStatus.ACTIVE.value
+
+
+def test_editor_cannot_run_the_unchanged_admin_draft_against_a_stronger_user(client, session_factory):
+    strong, _ = _make_user(session_factory, "wfstrong-b@example.com", role_name="Admin")
+    _make_user(session_factory, "wfeditor-b@example.com", WF_EDITOR_KEYS)
+    wid, _ = _admin_published_workflow(client, strong)
+    editor = _hdr(client, "wfeditor-b@example.com")
+    client.post(f"/workflows/{wid}/run", json={"inputs": {}}, headers=editor)
+    assert _user(session_factory, strong)[0] == UserStatus.ACTIVE.value
+
+
+def test_editor_cannot_debug_an_admin_run_onto_a_stronger_user(client, session_factory):
+    """Same cause through POST /workflows/{id}/debug: scratch re-points the
+    node at a stronger user; the pass acts for the debugger."""
+    weak, _ = _make_user(session_factory, "wfweak-c@example.com", ["users.read"])
+    strong, _ = _make_user(session_factory, "wfstrong-c@example.com", role_name="Admin")
+    _make_user(session_factory, "wfeditor-c@example.com", WF_EDITOR_KEYS)
+    wid, admin = _admin_published_workflow(client, weak)
+    run = client.post(f"/workflows/{wid}/run", json={"inputs": {}}, headers=admin)
+    assert run.status_code == 200, run.text
+    assert _user(session_factory, weak)[0] == UserStatus.BLOCKED.value
+    editor = _hdr(client, "wfeditor-c@example.com")
+    client.post(
+        f"/workflows/{wid}/debug",
+        json={"runId": run.json()["id"], "targetNodeId": "upd", "scratch": {"upd": {"recordId": strong}}, "staleNodeIds": ["upd"]},
+        headers=editor,
+    )
+    assert _user(session_factory, strong)[0] == UserStatus.ACTIVE.value
+
+
+def test_admin_running_the_draft_still_blocks_a_weaker_user(client, session_factory):
+    """Legit caller: the Admin runs the draft through the route."""
+    weak, _ = _make_user(session_factory, "wfweak-d@example.com", ["users.read"])
+    wid, admin = _admin_published_workflow(client, weak)
+    assert client.post(f"/workflows/{wid}/run", json={"inputs": {}}, headers=admin).status_code == 200
+    assert _user(session_factory, weak)[0] == UserStatus.BLOCKED.value
+
+
+def test_editor_running_a_draft_still_blocks_a_weaker_user(client, session_factory):
+    """Legit caller: a user manager with workflow rights acts within their own ceiling."""
+    weak, _ = _make_user(session_factory, "wfweak-e@example.com", ["users.read"])
+    _make_user(session_factory, "wfeditor-e@example.com", WF_EDITOR_KEYS + ["users.update", "users.delete"])
+    wid, _ = _admin_published_workflow(client, weak)
+    editor = _hdr(client, "wfeditor-e@example.com")
+    assert client.post(f"/workflows/{wid}/run", json={"inputs": {}}, headers=editor).status_code == 200
+    assert _user(session_factory, weak)[0] == UserStatus.BLOCKED.value
+
+
+def test_a_manual_run_of_a_system_published_workflow_acts_for_the_runner(session_factory):
+    """A system publish (published_by NULL) is trusted only for its own event or
+    schedule runs; a person running its draft keeps their own ceiling."""
+    from app.models.workflow import Workflow, WorkflowRun, WorkflowVersion
+
+    strong, _ = _make_user(session_factory, "wfstrong-f@example.com", role_name="Admin")
+    runner, _ = _make_user(session_factory, "wfeditor-f@example.com", WF_EDITOR_KEYS)
+    db = session_factory()
+    wf = Workflow(tenant_id=DEFAULT_TENANT_ID, name="wf-system", created_by=None)
+    db.add(wf)
+    db.flush()
+    ver = WorkflowVersion(workflow_id=wf.id, version_number=1, definition_json={}, published_by=None)
+    db.add(ver)
+    db.flush()
+    run = WorkflowRun(
+        tenant_id=DEFAULT_TENANT_ID, workflow_id=wf.id, version_id=ver.id, version_number=1,
+        definition_snapshot_json={"edited": True}, actor_id=runner,
+    )
+    db.add(run)
+    db.commit()
+    ctx = {"_workflow.runId": run.id}
+    db.close()
+    err = _wf_set_status(session_factory, strong, "BLOCKED", ctx)
+    assert err == "You can only change users whose permissions you also have."
+    assert _user(session_factory, strong)[0] == UserStatus.ACTIVE.value
 
 
 # ---- role delete / key removal reach every holder (security review) ----
