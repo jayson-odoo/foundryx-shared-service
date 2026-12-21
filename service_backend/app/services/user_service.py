@@ -34,6 +34,7 @@ from app.services.admin_guards import (
     is_admin_role,
 )
 from app.services.grant_ceiling import ensure_within, role_keys
+from app.import_engine.sanitize import sanitize_row
 
 def status_locked(user: User) -> bool:
     """INVITED is system-managed: it ends only when the user sets a password,
@@ -434,9 +435,9 @@ class UserService:
 
         buffer = io.StringIO()
         writer = csv.writer(buffer)
-        writer.writerow(columns)
+        writer.writerow(sanitize_row(columns))
         for user in rows:
-            writer.writerow([_column_value(user, c) for c in columns])
+            writer.writerow(sanitize_row(_column_value(user, c) for c in columns))
         return buffer.getvalue()
 
     # ---- internal ----

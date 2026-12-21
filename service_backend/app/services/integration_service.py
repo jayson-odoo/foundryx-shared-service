@@ -34,6 +34,7 @@ from app.schemas.user import FilterGroup
 from app.secrets import decrypt_secret, encrypt_secret
 from app.services.filter_translator import translate_filter
 from app.workflow_engine.entity_events import emit_entity_event
+from app.import_engine.sanitize import sanitize_row
 
 logger = logging.getLogger("foundryx.integrations")
 
@@ -268,9 +269,9 @@ class IntegrationService:
 
         buffer = io.StringIO()
         writer = csv.writer(buffer)
-        writer.writerow([labels.get(c, c) for c in columns])
+        writer.writerow(sanitize_row(labels.get(c, c) for c in columns))
         for row in rows:
-            writer.writerow([cell(row, c) for c in columns])
+            writer.writerow(sanitize_row(cell(row, c) for c in columns))
         return buffer.getvalue()
 
     def create(self, tenant_id: str, req: ConnectionCreateRequest) -> ConnectionOut:

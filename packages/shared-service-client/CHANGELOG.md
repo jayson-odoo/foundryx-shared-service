@@ -1,0 +1,24 @@
+# Changelog
+
+All notable changes to `@foundryx/shared-service-client` are listed here. The format follows
+[Keep a Changelog](https://keepachangelog.com/en/1.1.0/); versions follow
+[Semantic Versioning](../../documentation/engineering/package-versioning.md).
+
+A pull request that changes an exported type file (`src/schema.ts`, `src/transport.ts`,
+`src/index.ts`) must add a line under Unreleased; CI checks it. `src/schema.ts` is generated:
+regenerate it, then describe what changed in the public routes.
+
+## [Unreleased]
+
+### Changed
+- The catalog response type gained `workspaceId` (commit 2036b494, after tag `foundryx-shared-service-client-v0.1.0`; it shipped only inside `@foundryx/workflow-builder` 0.1.0, which bundles this client). The next release of this package carries it.
+
+## [0.1.0] - 2026-12-19
+
+Release tag: `foundryx-shared-service-client-v0.1.0` (commit 34253491).
+
+### Added
+- First release: types generated from the shared service OpenAPI document, limited to the
+  workflow and business hours routes under `/api/v1/omnichannel`.
+- `createTransport({ basePath, headers?, fetch? })`, a small fetch wrapper that sends JSON and
+  throws `SharedServiceError` (status and body) on a non-2xx answer.

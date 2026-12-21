@@ -21,6 +21,7 @@ from app.schemas.filters import FilterGroup
 from app.services.filter_translator import translate_filter
 from app.services.grant_ceiling import ensure_within, role_keys
 from app.workflow_engine.entity_events import emit_entity_event, notify_entity_event
+from app.import_engine.sanitize import sanitize_row
 
 # Whitelisted filter columns for the roles list (field -> column).
 _ROLE_FILTER_COLUMNS = {
@@ -379,9 +380,9 @@ class RoleService:
 
         buffer = io.StringIO()
         writer = csv.writer(buffer)
-        writer.writerow(columns)
+        writer.writerow(sanitize_row(columns))
         for role in rows:
-            writer.writerow([_column_value(role, c, counts.get(role.id, 0)) for c in columns])
+            writer.writerow(sanitize_row(_column_value(role, c, counts.get(role.id, 0)) for c in columns))
         return buffer.getvalue()
 
 

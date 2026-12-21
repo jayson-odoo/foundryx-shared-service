@@ -91,3 +91,7 @@ Add `dark` to the builder root's class (`<WorkflowBuilder className="dark" ... /
   <!-- the builder renders its .fx-wfb root in here -->
 </div>
 ```
+
+## Versioning and changes
+
+This package follows semver, with the exported types as the public API. What changed in each release is in [CHANGELOG.md](./CHANGELOG.md); what counts as a breaking change and how a feature is deprecated is in `documentation/engineering/package-versioning.md`.

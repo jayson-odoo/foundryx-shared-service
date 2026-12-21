@@ -34,6 +34,7 @@ from app.dependencies import (
     get_db,
     require_permission,
 )
+from app.import_engine.sanitize import sanitize_row
 from app.models.user import User
 from app.services.throttle import (
     ThrottleService,
@@ -534,7 +535,7 @@ def export_types(
             t.name, t.description or "", " ".join(t.allowed_exts),
             str(t.max_mb or ""), str(t.file_count),
         ]
-        lines.append(",".join(f'"{c.replace(chr(34), chr(34) * 2)}"' for c in cells))
+        lines.append(",".join(f'"{c.replace(chr(34), chr(34) * 2)}"' for c in sanitize_row(cells)))
     return "\n".join(lines)
 
 
@@ -721,7 +722,7 @@ def export_shares(
             s.created_by_name or "", s.expires_at.isoformat() if s.expires_at else "",
             s.created_at.isoformat(),
         ]
-        lines.append(",".join(f'"{c.replace(chr(34), chr(34) * 2)}"' for c in cells))
+        lines.append(",".join(f'"{c.replace(chr(34), chr(34) * 2)}"' for c in sanitize_row(cells)))
     return "\n".join(lines)
 
 

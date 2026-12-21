@@ -15,6 +15,7 @@ existingFileId}, ``QuotaExceeded`` 413, ``UploadRejected`` 415, ``CycleError``
 """
 import io
 import logging
+import re
 import zipfile
 from datetime import datetime, timezone
 from typing import List, Optional, Tuple
@@ -52,6 +53,64 @@ from app.uploads import detect_document_mime
 from app.workflow_engine.entity_events import emit_entity_event
 
 logger = logging.getLogger(__name__)
+
+# FOSS-26: a ZIP entry name comes from a stored, user-typed file name. Written
+# raw, ``../../x``, ``/etc/x`` or ``C:\\x`` extract outside the target folder.
+ZIP_NAME_FALLBACK = "file"
+ZIP_NAME_MAX_BYTES = 200
+_ZIP_EXT_MAX_CHARS = 16
+_DRIVE_PREFIX = re.compile(r"^[A-Za-z]:")
+# C0/C1 controls and the bidi overrides that can spoof an extension.
+_CONTROL_CHARS = re.compile(r"[\x00-\x1f\x7f-\x9f\u200e\u200f\u202a-\u202e\u2066-\u2069]")
+# Windows device names: extracting ``CON`` or ``NUL.txt`` fails there.
+_RESERVED_STEMS = {"con", "prn", "aux", "nul"} | {f"{p}{n}" for p in ("com", "lpt") for n in range(1, 10)}
+
+
+def _cap_utf8(text: str, max_bytes: int) -> str:
+    return text.encode("utf-8")[:max_bytes].decode("utf-8", "ignore")
+
+
+def safe_zip_name(name: Optional[str]) -> str:
+    """Base name only, safe to extract anywhere: no directory part (either
+    separator), no drive prefix, no ``.``/``..``, no control or bidi
+    characters, ``:`` written as ``_``, no trailing dot or space, Windows
+    device names prefixed with ``_``, at most ``ZIP_NAME_MAX_BYTES`` UTF-8
+    bytes with the extension kept. An ordinary name (spaces, dots, non-Latin
+    letters) comes out unchanged."""
+    text = _CONTROL_CHARS.sub("", name or "")
+    text = text.replace("\\", "/").rsplit("/", 1)[-1]
+    # ``:`` after the drive prefix would open an NTFS alternate data stream.
+    text = _DRIVE_PREFIX.sub("", text).replace(":", "_")
+    # Windows drops trailing dots and spaces, so ``...`` and ``x. `` collapse.
+    text = text.strip().rstrip(". ")
+    if not text:
+        return ZIP_NAME_FALLBACK
+    if text.split(".", 1)[0].strip().lower() in _RESERVED_STEMS:
+        text = "_" + text
+    if len(text.encode("utf-8")) <= ZIP_NAME_MAX_BYTES:
+        return text
+    stem, dot, ext = text.rpartition(".")
+    if dot and stem and len(ext) <= _ZIP_EXT_MAX_CHARS:
+        suffix = "." + ext
+        stem = _cap_utf8(stem, ZIP_NAME_MAX_BYTES - len(suffix.encode("utf-8"))).rstrip()
+        return (stem or ZIP_NAME_FALLBACK) + suffix
+    return _cap_utf8(text, ZIP_NAME_MAX_BYTES).rstrip() or ZIP_NAME_FALLBACK
+
+
+def _unique_zip_name(base: str, used: set) -> str:
+    """``name (1).ext`` de-dup; compared case-insensitively so two entries
+    never overwrite each other on a case-insensitive file system."""
+    stem, dot, ext = base.rpartition(".")
+    if not (dot and stem):
+        stem, ext = base, ""
+    candidate, n = base, 1
+    while candidate.casefold() in used:
+        tail = f" ({n}).{ext}" if ext else f" ({n})"
+        room = ZIP_NAME_MAX_BYTES - len(tail.encode("utf-8"))
+        candidate = (_cap_utf8(stem, room).rstrip() or ZIP_NAME_FALLBACK) + tail
+        n += 1
+    used.add(candidate.casefold())
+    return candidate
 
 MB = 1024 * 1024
 
@@ -556,13 +615,7 @@ class DocumentService:
                     data = self._read_blob(storage, current.storage_key)
                     if data is None:
                         continue
-                    arcname = file.name
-                    n = 1
-                    while arcname in used_names:
-                        stem, dot, ext = file.name.rpartition(".")
-                        arcname = f"{stem} ({n}).{ext}" if dot else f"{file.name} ({n})"
-                        n += 1
-                    used_names.add(arcname)
+                    arcname = _unique_zip_name(safe_zip_name(file.name), used_names)
                     zf.writestr(arcname, data)
             key = storage.save(f"downloads/{job.id}.zip", buffer.getvalue(), "application/zip")
             job.zip_storage_key = key
