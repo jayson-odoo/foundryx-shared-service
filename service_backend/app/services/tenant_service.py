@@ -31,6 +31,7 @@ from app.services.status_machine import (
     TransitionForbidden,
     TransitionNotAllowed,
 )
+from app.import_engine.sanitize import sanitize_row
 
 # Whitelisted filter columns for the tenants list (field -> column). The list
 # query always joins Status, so the category column is directly filterable.
@@ -501,10 +502,10 @@ class TenantService:
 
         buffer = io.StringIO()
         writer = csv.writer(buffer)
-        writer.writerow(columns)
+        writer.writerow(sanitize_row(columns))
         for tenant in rows:
             writer.writerow(
-                [_column_value(tenant, c, counts.get(tenant.id, 0)) for c in columns]
+                sanitize_row(_column_value(tenant, c, counts.get(tenant.id, 0)) for c in columns)
             )
         return buffer.getvalue()
 
