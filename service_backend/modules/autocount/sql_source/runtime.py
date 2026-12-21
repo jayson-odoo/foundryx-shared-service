@@ -79,7 +79,9 @@ def dialect_label(db_type: str) -> str:
     return entry[2] if entry else str(db_type or "")
 
 
-def build_url(config: Dict[str, Any], credentials: Dict[str, Any]) -> URL:
+def build_url(
+    config: Dict[str, Any], credentials: Dict[str, Any], *, pin: bool = True
+) -> URL:
     """A SQLAlchemy ``URL`` from a ``sql_database`` connection's config +
     DECRYPTED credentials. Raises ``SqlSourceError`` (operator message) when a
     required field is missing or the dialect is not one we ship."""
@@ -108,6 +110,15 @@ def build_url(config: Dict[str, Any], credentials: Dict[str, Any]) -> URL:
     username = str(config.get("username", "") or "").strip() or None
     password = credentials.get("password")
     password = str(password) if password not in (None, "") else None
+    # FOSS-22: refuse an internal host and pin the driver to the checked
+    # address (raises SqlSourceError with an operator sentence).
+    # ``pin=False`` only names the target (the engine cache key); nothing
+    # connects with an unpinned URL.
+    from .host_guard import connect_target
+
+    query: Dict[str, str] = {}
+    if pin:
+        host, query = connect_target(host, port, db_type)
     return URL.create(
         driver,
         username=username,
@@ -115,6 +126,7 @@ def build_url(config: Dict[str, Any], credentials: Dict[str, Any]) -> URL:
         host=host,
         port=port,
         database=database,
+        query=query,
     )
 
 
@@ -342,6 +354,9 @@ class SqlSourceRuntime:
     def __init__(self) -> None:
         self._engines: Dict[Tuple[str, int], Tuple[str, Engine]] = {}
         self._injected: Dict[str, Engine] = {}
+        # Engine cache key -> fingerprint of the UNPINNED target (FOSS-22
+        # resolver-outage fallback in ``engine_for``).
+        self._named: Dict[Tuple[str, int], str] = {}
         self._lock = threading.Lock()
 
     def engine_for(
@@ -352,14 +367,37 @@ class SqlSourceRuntime:
         *,
         query_timeout: int = QUERY_TIMEOUT_SECONDS,
     ) -> Engine:
+        key = (connection_id, int(query_timeout))
         with self._lock:
             injected = self._injected.get(connection_id)
             if injected is not None:
                 return injected
-            key = (connection_id, int(query_timeout))
-            held = self._engines.get(key)
+        # FOSS-22: the host check resolves DNS (up to RESOLVE_TIMEOUT_SECONDS),
+        # so it runs OUTSIDE the shared lock: a slow resolver for one
+        # connection never stalls every other connection's callers.
+        named = _fingerprint(build_url(config, credentials, pin=False), config, query_timeout)
+        try:
             url = build_url(config, credentials)
-            fingerprint = _fingerprint(url, config, query_timeout)
+        except SqlSourceError as exc:
+            # A resolver outage keeps serving the engine already built for
+            # this same target: it is pinned to an address that passed the
+            # guard when it was built. A refusal (internal address, host off
+            # the allowlist) always re-raises.
+            from .host_guard import UNREACHABLE
+
+            if str(exc) != UNREACHABLE:
+                raise
+            with self._lock:
+                held = self._engines.get(key)
+                if held is not None and self._named.get(key) == named:
+                    return held[1]
+            raise
+        fingerprint = _fingerprint(url, config, query_timeout)
+        with self._lock:
+            injected = self._injected.get(connection_id)
+            if injected is not None:
+                return injected
+            held = self._engines.get(key)
             if held is not None and held[0] == fingerprint:
                 return held[1]
             if held is not None:
@@ -398,6 +436,7 @@ class SqlSourceRuntime:
                 ),
             ))
             self._engines[key] = (fingerprint, engine)
+            self._named[key] = named
             return engine
 
     def put_engine(self, connection_id: str, engine: Engine) -> None:

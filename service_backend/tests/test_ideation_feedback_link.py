@@ -744,9 +744,9 @@ def test_rr1_portal_token_subject_must_match_the_links_contact(setup):
     b = _contact(s, phone="+60123450888")
     _link(s, a)
     res = _exchange(s, _link(s, a))
-    from jose import jwt
+    import jwt
 
-    lid = jwt.get_unverified_claims(res.json()["token"])["lid"]
+    lid = _unverified_claims(res.json()["token"])["lid"]
     forged = mint_portal_token(
         PortalPrincipal(tenant_id=DEFAULT_TENANT_ID, kind=KIND_CONTACT, subject=b, link_id=lid)
     )
@@ -933,3 +933,10 @@ def test_rb_whatsapp_vote_after_board_vote_is_not_a_second_vote(setup):
         assert db.query(Idea).filter(Idea.id == iid).first().upvotes == 1
     finally:
         db.close()
+
+
+def _unverified_claims(token: str) -> dict:
+    """A token's claims without checking its signature (test inspection only)."""
+    import jwt
+
+    return jwt.decode(token, options={"verify_signature": False})

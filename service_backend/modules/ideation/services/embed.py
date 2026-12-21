@@ -31,8 +31,8 @@ from datetime import datetime, timedelta, timezone
 from typing import Any, Dict, List, Optional
 
 from cryptography.fernet import InvalidToken
-from jose import jwt
-from jose.exceptions import ExpiredSignatureError, JWTClaimsError, JWTError
+import jwt
+from jwt import ExpiredSignatureError, PyJWTError
 from sqlalchemy.orm import Session
 
 from app.config import settings
@@ -48,7 +48,7 @@ ASSERTION_TYP = "assertion"
 EMBED_TOKEN_TYP = "embed"
 EMBED_TOKEN_TTL_MINUTES = 5
 # Reject an assertion minted "in the future" beyond this clock-skew tolerance
-# (jose validates ``exp`` but not a future ``iat``).
+# (the library's own future-``iat`` check is off so this skew applies).
 IAT_SKEW_SECONDS = 60
 
 
@@ -273,7 +273,7 @@ def verify_and_mint(
     # blocks an alg-confusion downgrade.
     try:
         header = jwt.get_unverified_header(assertion)
-    except JWTError:
+    except PyJWTError:
         raise IdeationEmbedError(401, "invalid_assertion", "Malformed assertion.")
     if header.get("alg") != settings.jwt_algorithm:
         raise IdeationEmbedError(401, "invalid_assertion", "Unsupported assertion algorithm.")
@@ -289,11 +289,12 @@ def verify_and_mint(
             secret,
             algorithms=[settings.jwt_algorithm],
             audience=ASSERTION_AUDIENCE,
-            options={"require_exp": True},
+            # A future ``iat`` is judged below with IAT_SKEW_SECONDS of grace; ``exp`` is required (FOSS-27).
+            options={"verify_iat": False, "require": ["exp"]},
         )
     except ExpiredSignatureError:
         raise IdeationEmbedError(401, "expired", "Assertion has expired.")
-    except (JWTClaimsError, JWTError):
+    except PyJWTError:
         raise IdeationEmbedError(401, "invalid_assertion", assertion_failure_message(assertion))
 
     if claims.get("iss") != ASSERTION_ISSUER:
@@ -353,7 +354,7 @@ def resolve_embed_token(db: Session, token: str) -> EmbedTokenPrincipal:
         raise IdeationEmbedError(401, "invalid_token", "Missing embed token.")
     try:
         payload = decode_access_token(token)
-    except JWTError:
+    except PyJWTError:
         raise IdeationEmbedError(401, "invalid_token", "Invalid or expired session.")
     if payload.get("typ") != EMBED_TOKEN_TYP:
         raise IdeationEmbedError(401, "invalid_token", "Not an embed token.")
