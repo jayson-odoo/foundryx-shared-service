@@ -17,6 +17,13 @@ import { validateEmbedOrigin } from './lib/embed-origin';
  * (`documentation/ideation/feedback-link-contract.md` section 3), so it allows
  * `'self'` + the deployment's CRM origins from env - see `boardFrameAncestors`.
  * The read-only share page (`/public/feedback/share/**`) uses the same list.
+ *
+ * Every other page (sign-in and the staff app) may be framed only by its own
+ * origin (`frame-ancestors 'self'` + `X-Frame-Options: SAMEORIGIN`), so another
+ * site cannot overlay it and trick a signed-in user into clicks. The first path
+ * segments in `OPEN_SEGMENTS` are the surfaces other sites legitimately frame
+ * or open (the feedback embed, public forms and documents, the portal, the
+ * Meta callback) and keep whatever policy they had.
  */
 const BACKEND =
   process.env.BACKEND_API_URL ??
@@ -31,8 +38,13 @@ export const config = {
     '/public/feedback/share/:path*',
     '/public/lead-capture/:path*',
     '/p/:path*',
+    // Every page outside OPEN_SEGMENTS (keep the two lists in step).
+    '/((?!api/|_next/|embed/|public/|portal/|p/|wa-callback(?:/|$)).*)',
   ],
 };
+
+const OPEN_SEGMENTS = new Set(['api', '_next', 'embed', 'public', 'portal', 'p', 'wa-callback']);
+const OMNICHANNEL_EMBED_PREFIX = '/embed/omnichannel';
 
 const BOARD_PREFIX = '/public/feedback/board/';
 // The read-only share page is framed by the CRM's `/feedback/share/{token}`
@@ -102,6 +114,12 @@ export async function middleware(req: NextRequest): Promise<NextResponse> {
   const res = NextResponse.next();
   const { pathname, searchParams } = req.nextUrl;
 
+  if (!OPEN_SEGMENTS.has(pathname.split('/')[1] ?? '')) {
+    res.headers.set('Content-Security-Policy', "frame-ancestors 'self'");
+    res.headers.set('X-Frame-Options', 'SAMEORIGIN');
+    return res;
+  }
+
   if (pathname.startsWith(PUBLIC_PLANNER_PREFIX)) {
     // The public bathroom planner (PLANNER-3D-PUBLIC-S1) is a top-level page in
     // slice 1: nothing may frame it, and its URL never leaves as a Referer.
@@ -136,13 +154,15 @@ export async function middleware(req: NextRequest): Promise<NextResponse> {
         `${BACKEND}/public/omnichannel/webchat/${encodeURIComponent(widgetKey)}/frame-policy`,
       );
     }
-  } else {
+  } else if (pathname.startsWith(OMNICHANNEL_EMBED_PREFIX)) {
     const connectionId = searchParams.get('c');
     if (connectionId) {
       origins = await fetchAllowedOrigins(
         `${BACKEND}/embed/frame-policy?c=${encodeURIComponent(connectionId)}`,
       );
     }
+  } else {
+    return res;
   }
 
   const ancestors = origins.length > 0 ? origins.join(' ') : "'none'";

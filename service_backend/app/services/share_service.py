@@ -215,7 +215,12 @@ class ShareService:
     # ---- ensure / update / list / revoke ----
 
     def ensure(
-        self, tenant_id: str, actor: User, target_kind: str, target_id: str
+        self,
+        tenant_id: str,
+        actor: User,
+        target_kind: str,
+        target_id: str,
+        can_manage: bool = False,
     ) -> ShareOut:
         """Get-or-create the ONE stable share for a target (opening the dialog).
         Created Restricted/View by default - like Google, the link exists
@@ -234,6 +239,10 @@ class ShareService:
             share = existing[0]
             if share.is_disabled:  # re-enable on re-open (Google re-creates the link)
                 share.is_disabled = False
+                if not can_manage:
+                    # Revoke ended the edit grants; only a manager may hand
+                    # them out again.
+                    self._drop_edit_grants(share)
                 self.db.commit()
             return self._share_out(share)
 
@@ -258,6 +267,11 @@ class ShareService:
         if share is None:
             raise ShareNotFound()
         fields = req.model_fields_set
+        if share.is_disabled and not can_manage and req.isDisabled is False:
+            # A revoked share's edit grants no longer stand: re-enabling it
+            # without Manage documents brings it back view-only. A change that
+            # leaves it revoked keeps them for a manager to bring back.
+            self._drop_edit_grants(share)
 
         new_access = req.generalAccess if req.generalAccess is not None else share.general_access
         new_cap = req.capability if req.capability is not None else share.general_capability
@@ -265,6 +279,26 @@ class ShareService:
             raise ShareInvalid("Invalid access level.")
         if new_cap not in SHARE_CAPABILITIES:
             raise ShareInvalid("Invalid capability.")
+
+        # Edit lets the holder upload over the target's files, which is
+        # `documents.manage` work: only a manager may hand it out, to anyone.
+        # An edit grant that already stood may stay.
+        if not can_manage:
+            had_general_edit = (
+                share.general_access in (SHARE_ACCESS_WORKSPACE, SHARE_ACCESS_PUBLIC)
+                and share.general_capability == SHARE_CAP_EDIT
+            )
+            gives_general_edit = (
+                new_access in (SHARE_ACCESS_WORKSPACE, SHARE_ACCESS_PUBLIC)
+                and new_cap == SHARE_CAP_EDIT
+            )
+            previous_people = self._people_caps(share)
+            gives_person_edit = any(
+                p.capability == SHARE_CAP_EDIT and previous_people.get(p.userId) != SHARE_CAP_EDIT
+                for p in (req.people or [])
+            )
+            if (gives_general_edit and not had_general_edit) or gives_person_edit:
+                raise ShareForbidden("Edit access requires the Manage documents permission.")
 
         # Public-access ceiling + manage gates (server-side, never trust client).
         if new_access == SHARE_ACCESS_PUBLIC:
@@ -412,6 +446,14 @@ class ShareService:
         return [ShareUserOut(id=u.id, name=u.name, email=u.email) for u in rows]
 
     # ---- access resolution ----
+
+    def _drop_edit_grants(self, share: FileShare) -> None:
+        """Turn every edit grant on ``share`` (general and named) into view."""
+        if share.general_capability == SHARE_CAP_EDIT:
+            share.general_capability = SHARE_CAP_VIEW
+        for su in self.repo.share_users(share.id):
+            if su.capability == SHARE_CAP_EDIT:
+                su.capability = SHARE_CAP_VIEW
 
     def _people_caps(self, share: FileShare) -> Dict[str, str]:
         return {su.user_id: su.capability for su in self.repo.share_users(share.id)}

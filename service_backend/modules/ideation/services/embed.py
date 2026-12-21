@@ -96,6 +96,10 @@ def _now() -> datetime:
 
 
 # ── admin / seed ──────────────────────────────────────────────────────────────
+class EmbedConnectionTaken(ValueError):
+    """The ``connection_id`` is registered to another tenant."""
+
+
 def upsert_connection(
     db: Session,
     *,
@@ -108,7 +112,8 @@ def upsert_connection(
 ) -> EmbedConnection:
     """Create or update an embed connection (admin/seed path, AC-E-5). The signing
     secret is Fernet-encrypted at rest and never returned in plaintext. Idempotent
-    by ``connection_id`` so a seed script / admin re-save is safe."""
+    by ``connection_id`` within one tenant so a seed script / admin re-save is
+    safe; raises ``EmbedConnectionTaken`` when another tenant holds the id."""
     if not connection_id or not tenant_id or not signing_secret:
         raise ValueError("connection_id, tenant_id and signing_secret are required")
     origins = [o for o in (allowed_origins or []) if isinstance(o, str) and o]
@@ -129,7 +134,10 @@ def upsert_connection(
         )
         db.add(row)
     else:
-        row.tenant_id = tenant_id
+        # The id is a public handle (host pages send it to /embed/session), so
+        # a re-save never moves a row to another tenant.
+        if row.tenant_id != tenant_id:
+            raise EmbedConnectionTaken(connection_id)
         row.signing_secret_ciphertext = ciphertext
         row.allowed_origins = origins
         row.product_id = product_id

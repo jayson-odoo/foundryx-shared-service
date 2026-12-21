@@ -674,7 +674,7 @@ def test_queued_mail_keeps_token_sealed_and_sends_the_real_link(session_factory,
         _assert_not_in_dump(db, EmailOutbox, RAW_MAIL_TOKEN)
 
         sent = []
-        monkeypatch.setattr(get_provider("smtp"), "send", lambda c, cr, to, s, h, t: sent.append((h, t)))
+        monkeypatch.setattr(get_provider("smtp"), "send", lambda c, cr, to, s, h, t, **k: sent.append((h, t)))
         _due_now(db)
         assert dispatch_pending(db) == 1
         # The recipient gets the working link ...
@@ -702,7 +702,7 @@ def test_mail_queued_before_migration_is_masked_once_sent(session_factory, monke
         ))
         db.commit()
         sent = []
-        monkeypatch.setattr(get_provider("smtp"), "send", lambda c, cr, to, s, h, t: sent.append(h))
+        monkeypatch.setattr(get_provider("smtp"), "send", lambda c, cr, to, s, h, t, **k: sent.append(h))
         assert dispatch_pending(db) == 1
         assert RAW_MAIL_TOKEN in sent[0]  # still delivered as written
         _assert_not_in_dump(db, EmailOutbox, RAW_MAIL_TOKEN)
@@ -725,7 +725,7 @@ def test_queued_mail_with_unreadable_token_fails_and_is_never_sent(session_facto
         row.link_enc = "not-a-sealed-value"
         db.commit()
         sent = []
-        monkeypatch.setattr(get_provider("smtp"), "send", lambda *a: sent.append(a))
+        monkeypatch.setattr(get_provider("smtp"), "send", lambda *a, **k: sent.append(a))
         _due_now(db)
         dispatch_pending(db)
         db.refresh(row)

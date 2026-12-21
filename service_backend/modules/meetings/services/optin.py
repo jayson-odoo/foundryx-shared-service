@@ -14,17 +14,23 @@ from sqlalchemy.orm import Session
 
 from ..models import UserOptIn
 
-def calendar_address_for(opt_in: Any, user: Any) -> Optional[str]:
+def calendar_address_for(opt_in: Any, user: Any, *, impersonating: bool = False) -> Optional[str]:
     """The calendar address to read for this user.
 
     ``calendar_email`` when they set one - a Workspace that blocks external
     sharing cannot share its own users' calendars with our service account, so
     the calendar they CAN share is often a personal address - else their login
-    email, which is what domain-wide delegation always impersonates."""
+    email. Domain-wide delegation (``impersonating``) always reads the login
+    email: it can open ANY mailbox in the domain, so a typed address would let
+    a user read someone else's calendar."""
     explicit = (getattr(opt_in, "calendar_email", None) or "").strip()
-    if explicit:
+    if explicit and not impersonating:
         return explicit
     return (getattr(user, "email", None) or "").strip() or None
+
+
+class CalendarAddressTaken(ValueError):
+    """The calendar address is another user's login or calendar address."""
 
 
 def enabled_calendar_email_index(opt_ins: List[UserOptIn]) -> Dict[str, str]:
@@ -79,6 +85,31 @@ class OptInService:
     def __init__(self, db: Session):
         self.db = db
 
+    def _refuse_another_users_address(self, tenant_id: str, user_id: str, address: str) -> None:
+        """A shared calendar the service account can read is only this user's
+        to name if no other user in the tenant signs in with it or set it."""
+        from sqlalchemy import func
+
+        from app.models.user import User
+
+        lowered = address.lower()
+        other_login = (
+            self.db.query(User.id)
+            .filter(User.tenant_id == tenant_id, User.id != user_id, func.lower(User.email) == lowered)
+            .first()
+        )
+        other_opt_in = (
+            self.db.query(UserOptIn.user_id)
+            .filter(
+                UserOptIn.tenant_id == tenant_id,
+                UserOptIn.user_id != user_id,
+                func.lower(UserOptIn.calendar_email) == lowered,
+            )
+            .first()
+        )
+        if other_login is not None or other_opt_in is not None:
+            raise CalendarAddressTaken(address)
+
     def _row(self, tenant_id: str, user_id: str) -> Optional[UserOptIn]:
         return (
             self.db.query(UserOptIn)
@@ -116,6 +147,8 @@ class OptInService:
         the toggle from anywhere else never silently clears it. Changing the
         address DROPS the sync token - it belongs to the calendar that minted it,
         and reusing it against a different calendar is a 400 from Google."""
+        if set_calendar_email and (calendar_email or "").strip():
+            self._refuse_another_users_address(tenant_id, user_id, calendar_email.strip())
         row = self._row(tenant_id, user_id)
         if row is None:
             row = UserOptIn(tenant_id=tenant_id, user_id=user_id, enabled=enabled)

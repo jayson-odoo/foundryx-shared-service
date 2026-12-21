@@ -182,6 +182,128 @@ def test_public_edit_requires_manage(client, session_factory):
     assert res.status_code == 403
 
 
+def test_share_permission_alone_cannot_hand_out_edit(client, session_factory):
+    """Pen-test finding: Share documents alone let a user give edit (to
+    themselves or the whole workspace) and then upload over a file, which is
+    Manage documents work."""
+    email, pw, uid = _make_user(session_factory, ["documents.read", "documents.share"])
+    admin = _admin(client)
+    f = _upload(client, admin, "doc.pdf", PDF)
+    h = _headers(client, email, pw)
+    share = _ensure(client, h, "file", f["id"])
+
+    to_self = _update(client, h, share["id"], people=[{"userId": uid, "capability": "edit"}])
+    to_workspace = _update(client, h, share["id"], generalAccess="workspace", capability="edit")
+
+    assert to_self.status_code == 403, to_self.text
+    assert to_workspace.status_code == 403, to_workspace.text
+    upload = client.post(
+        f"/documents/shares/by-token/{share['token']}/upload",
+        headers=h,
+        files={"file": ("doc.pdf", PDF, "application/pdf")},
+    )
+    assert upload.status_code == 403, upload.text
+    # View grants stay theirs to give.
+    assert _update(client, h, share["id"], people=[{"userId": uid, "capability": "view"}]).status_code == 200
+
+
+def test_an_edit_grant_a_manager_gave_stays_when_a_sharer_edits_the_share(client, session_factory):
+    """The edit-grant limit is on new grants only: a user with Share documents
+    alone can still change a share that already carries a manager's edit
+    grants, and those grants stay."""
+    email, pw, uid = _make_user(session_factory, ["documents.read", "documents.share"])
+    _, _, editor_id = _make_user(session_factory, ["documents.read"])
+    admin = _admin(client)
+    f = _upload(client, admin, "doc.pdf", PDF)
+    share = _share(
+        client, admin, "file", f["id"],
+        generalAccess="workspace", capability="edit",
+        people=[{"userId": editor_id, "capability": "edit"}],
+    )
+    h = _headers(client, email, pw)
+
+    res = _update(
+        client, h, share["id"],
+        generalAccess="workspace", capability="edit",
+        people=[{"userId": editor_id, "capability": "edit"}, {"userId": uid, "capability": "view"}],
+    )
+
+    assert res.status_code == 200, res.text
+    body = res.json()
+    assert (body["generalAccess"], body["capability"]) == ("workspace", "edit")
+    assert {p["id"]: p["capability"] for p in body["people"]} == {editor_id: "edit", uid: "view"}
+
+
+def _revoked_edit_share(client, session_factory):
+    """A manager's workspace+edit share with a named editor, then revoked."""
+    email, pw, _ = _make_user(session_factory, ["documents.read", "documents.share"])
+    _, _, editor_id = _make_user(session_factory, ["documents.read"])
+    admin = _admin(client)
+    f = _upload(client, admin, "doc.pdf", PDF)
+    share = _share(
+        client, admin, "file", f["id"],
+        generalAccess="workspace", capability="edit",
+        people=[{"userId": editor_id, "capability": "edit"}],
+    )
+    assert client.post(
+        "/documents/shares/revoke", json={"ids": [share["id"]]}, headers=admin
+    ).status_code == 204
+    return _headers(client, email, pw), f, share, editor_id
+
+
+def test_a_sharer_reopening_a_revoked_link_does_not_bring_back_edit(client, session_factory):
+    """Revoke ends the manager's edit grants; a user without Manage documents
+    re-opening the dialog (which re-enables the link) gets it back view-only."""
+    h, f, _, editor_id = _revoked_edit_share(client, session_factory)
+
+    body = _ensure(client, h, "file", f["id"])
+
+    assert body["isDisabled"] is False
+    assert body["capability"] == "view"
+    assert {p["id"]: p["capability"] for p in body["people"]} == {editor_id: "view"}
+
+
+def test_a_sharer_re_enabling_a_revoked_link_does_not_bring_back_edit(client, session_factory):
+    h, _, share, editor_id = _revoked_edit_share(client, session_factory)
+
+    res = _update(client, h, share["id"], isDisabled=False)
+
+    assert res.status_code == 200, res.text
+    body = res.json()
+    assert body["capability"] == "view"
+    assert {p["id"]: p["capability"] for p in body["people"]} == {editor_id: "view"}
+
+
+def test_a_sharer_editing_a_revoked_link_it_leaves_revoked_keeps_the_grants(client, session_factory):
+    """Only re-enabling ends the edit grants: a change that leaves the link
+    revoked keeps them for a manager to bring back."""
+    h, f, share, editor_id = _revoked_edit_share(client, session_factory)
+
+    res = _update(client, h, share["id"], password="Secret12!")
+
+    assert res.status_code == 200, res.text
+    body = _ensure(client, _admin(client), "file", f["id"])
+    assert body["capability"] == "edit"
+    assert {p["id"]: p["capability"] for p in body["people"]} == {editor_id: "edit"}
+
+
+def test_a_sharer_re_enabling_a_revoked_link_with_edit_is_refused(client, session_factory):
+    h, _, share, _ = _revoked_edit_share(client, session_factory)
+
+    res = _update(client, h, share["id"], isDisabled=False, generalAccess="workspace", capability="edit")
+
+    assert res.status_code == 403, res.text
+
+
+def test_a_manager_reopening_a_revoked_link_keeps_its_grants(client, session_factory):
+    _, f, _, editor_id = _revoked_edit_share(client, session_factory)
+
+    body = _ensure(client, _admin(client), "file", f["id"])
+
+    assert body["capability"] == "edit"
+    assert {p["id"]: p["capability"] for p in body["people"]} == {editor_id: "edit"}
+
+
 def test_ensure_requires_share_permission(client, session_factory):
     email, pw, _ = _make_user(session_factory, ["documents.read"])
     admin = _admin(client)
@@ -331,6 +453,25 @@ def test_password_gate_and_throttle(client, monkeypatch):
         f"/public/documents/{token}/file/{f['id']}", headers={"X-Share-Password": "s3cret!!"}
     )
     assert served.status_code == 200
+
+
+def test_password_guesses_on_the_file_route_share_the_unlock_throttle(client, monkeypatch):
+    """Pen-test finding: the file route checked the password with no throttle,
+    so it answered unlimited guesses (403 wrong, 200 right)."""
+    monkeypatch.setattr(settings, "throttle_doc_share_max_fails", 2)
+    h = _admin(client)
+    _set_ceiling(client, h, "view")
+    f = _upload(client, h, "doc.pdf", PDF)
+    share = _share(client, h, "file", f["id"], generalAccess="public", capability="view", password="s3cret!!")
+    url = f"/public/documents/{share['token']}/file/{f['id']}"
+
+    assert client.get(url, headers={"X-Share-Password": "guess-1"}).status_code == 403
+    assert client.get(url, headers={"X-Share-Password": "guess-2"}).status_code == 403
+    # The right password no longer gets through once the guesses ran out.
+    assert client.get(url, headers={"X-Share-Password": "s3cret!!"}).status_code == 429
+    assert client.post(
+        f"/public/documents/{share['token']}/unlock", json={"password": "s3cret!!"}
+    ).status_code == 429
 
 
 # ---- workspace / named-people (authed) ----

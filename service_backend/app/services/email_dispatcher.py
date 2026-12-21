@@ -240,6 +240,7 @@ def _dispatch(db: Session, limit: int = _CLAIM_BATCH) -> tuple:
                 row.subject,
                 html_body,
                 text_body,
+                operator_owned=conn.tenant_id == PLATFORM_TENANT_ID,
             )
             row.status = OUTBOX_SENT
             row.sent_at = _now()
