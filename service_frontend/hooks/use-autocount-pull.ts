@@ -148,12 +148,23 @@ export interface UseAutocountCompaniesResult {
 /** Every company of the tenant, unpaginated (a small list) - the Issue-key
  * dialog's company `MultiSelect` and the Build-snapshot dialog's company
  * picker. */
-export function useAutocountCompanies(): UseAutocountCompaniesResult {
+/**
+ * `enabled` is the caller's AutoCount Companies view check: without it the
+ * hook never asks (permission hint standard, the page must not call an API
+ * the user cannot use) and reports an empty, settled list.
+ */
+export function useAutocountCompanies(enabled = true): UseAutocountCompaniesResult {
   const [companies, setCompanies] = useState<AutocountCompany[]>([]);
-  const [isLoading, setIsLoading] = useState(true);
+  const [isLoading, setIsLoading] = useState(enabled);
 
   useEffect(() => {
+    if (!enabled) {
+      setCompanies([]);
+      setIsLoading(false);
+      return;
+    }
     let cancelled = false;
+    setIsLoading(true);
     autocountService
       .listCompanies({ page: 0, pageSize: 200 })
       .then((result) => {
@@ -168,7 +179,7 @@ export function useAutocountCompanies(): UseAutocountCompaniesResult {
     return () => {
       cancelled = true;
     };
-  }, []);
+  }, [enabled]);
 
   return { companies, isLoading };
 }

@@ -1,4 +1,4 @@
-import { act, renderHook, waitFor } from '@testing-library/react';
+import { act, render, renderHook, screen, waitFor } from '@testing-library/react';
 import { describe, expect, it, vi } from 'vitest';
 import type { ListQuery } from '@/types/resource';
 import type { AutocountCompany } from '@/types/autocount';
@@ -61,6 +61,57 @@ describe('useAutocountPullListConfig (AC-10-38)', () => {
       }),
     ).result;
     expect(refused.current.onCreate).toBeUndefined();
+  });
+
+  it('without AutoCount Companies view, offers neither Create action and shows the permission hint instead', async () => {
+    const onIssueKey = vi.fn();
+    const onBuildSnapshot = vi.fn();
+    const result = renderHook(() =>
+      useAutocountPullListConfig({ companies: [], onIssueKey, onBuildSnapshot, canReadCompanies: false }),
+    ).result;
+    expect(result.current.onCreate).toBeUndefined();
+    render(<>{result.current.pageDescription}</>);
+    expect(screen.getByText('Issuing a key requires the AutoCount Companies: View permission.')).toBeTruthy();
+    listPullSnapshots.mockResolvedValueOnce({ data: [], total: 0, page: 0 });
+    await act(async () => {
+      await result.current.fetcher({ page: 0, pageSize: 25, segment: 'snapshots' });
+    });
+    expect(result.current.onCreate).toBeUndefined();
+    render(<>{result.current.pageDescription}</>);
+    expect(screen.getByText('Building a snapshot requires the AutoCount Companies: View permission.')).toBeTruthy();
+  });
+
+  it('the Issue key hint names every missing right', () => {
+    const result = renderHook(() =>
+      useAutocountPullListConfig({
+        companies: [],
+        onIssueKey: vi.fn(),
+        onBuildSnapshot: vi.fn(),
+        canReadCompanies: false,
+        canIssueKey: false,
+      }),
+    ).result;
+    render(<>{result.current.pageDescription}</>);
+    expect(
+      screen.getByText('Issuing a key requires the AutoCount Companies: View and AutoCount Sync: View permissions.'),
+    ).toBeTruthy();
+  });
+
+  it('shows no hint to a user who may not manage pull at all, or who holds every right', () => {
+    const full = renderHook(() =>
+      useAutocountPullListConfig({ companies: COMPANIES, onIssueKey: vi.fn(), onBuildSnapshot: vi.fn() }),
+    ).result;
+    expect(full.current.pageDescription).toBeUndefined();
+    const viewer = renderHook(() =>
+      useAutocountPullListConfig({
+        companies: [],
+        onIssueKey: vi.fn(),
+        onBuildSnapshot: vi.fn(),
+        canReadCompanies: false,
+        canManagePull: false,
+      }),
+    ).result;
+    expect(viewer.current.pageDescription).toBeUndefined();
   });
 
   it('the keys segment fetches keys and shapes rows as kind: "key"', async () => {

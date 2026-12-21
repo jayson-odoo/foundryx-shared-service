@@ -30,7 +30,15 @@ export interface UsePullListConfigOptions {
   /** Issuing a key also needs AutoCount Sync view on the server (a key reads
    *  goods received notes): without it, Issue key is not offered. */
   canIssueKey?: boolean;
+  /** AutoCount Companies view: both Create dialogs pick companies, so
+   *  without it neither is offered and the page names the missing right. */
+  canReadCompanies?: boolean;
+  /** AutoCount Pull manage: the hint is only for a user who could create. */
+  canManagePull?: boolean;
 }
+
+const AC_COMPANIES_READ_LABEL = 'AutoCount Companies: View';
+const AC_SYNC_READ_LABEL = 'AutoCount Sync: View';
 
 function companyName(companies: AutocountCompany[], id: string): string {
   return companies.find((c) => c.id === id)?.name ?? id;
@@ -52,11 +60,23 @@ export function useAutocountPullListConfig({
   onIssueKey,
   onBuildSnapshot,
   canIssueKey = true,
+  canReadCompanies = true,
+  canManagePull = true,
 }: UsePullListConfigOptions): ResourceListConfig<AutocountPullListRow> {
   const { formatDateTime } = useDatetime();
   const [activeSegment, setActiveSegment] = useState<'keys' | 'snapshots'>('keys');
 
   return useMemo<ResourceListConfig<AutocountPullListRow>>(() => {
+    // Permission hint standard: a manager missing a right the Create dialog
+    // needs sees which one, instead of a button that would 403.
+    const missing: string[] = [];
+    if (!canReadCompanies) missing.push(AC_COMPANIES_READ_LABEL);
+    if (activeSegment === 'keys' && !canIssueKey) missing.push(AC_SYNC_READ_LABEL);
+    const action = activeSegment === 'snapshots' ? 'Building a snapshot' : 'Issuing a key';
+    const hint =
+      canManagePull && missing.length > 0
+        ? `${action} requires the ${missing.join(' and ')} ${missing.length > 1 ? 'permissions' : 'permission'}.`
+        : null;
     // Hoisted so the Keys table's own `actions` column (below) and the
     // config-level `actions` field (bulk/card surfaces) share the SAME
     // registry - browser round 2, AC-10-37/38: Revoke was declared here but
@@ -351,7 +371,14 @@ export function useAutocountPullListConfig({
       defaultSegment: 'keys',
       createLabel: activeSegment === 'snapshots' ? 'Build snapshot' : 'Issue key',
       createPermission: AC_PULL_MANAGE,
-      onCreate: activeSegment === 'snapshots' ? onBuildSnapshot : canIssueKey ? onIssueKey : undefined,
+      onCreate: !canReadCompanies
+        ? undefined
+        : activeSegment === 'snapshots'
+          ? onBuildSnapshot
+          : canIssueKey
+            ? onIssueKey
+            : undefined,
+      pageDescription: hint ? <p className="text-xs text-warning">{hint}</p> : undefined,
       // Foundryx UIUX switch only (slice W5-AC-OPS); ignored while off. Issue
       // key and Build snapshot stay the list's own red action (Create).
       fx: {
@@ -359,5 +386,14 @@ export function useAutocountPullListConfig({
         columnKind: { status: 'status' },
       },
     };
-  }, [activeSegment, canIssueKey, companies, formatDateTime, onBuildSnapshot, onIssueKey]);
+  }, [
+    activeSegment,
+    canIssueKey,
+    canManagePull,
+    canReadCompanies,
+    companies,
+    formatDateTime,
+    onBuildSnapshot,
+    onIssueKey,
+  ]);
 }

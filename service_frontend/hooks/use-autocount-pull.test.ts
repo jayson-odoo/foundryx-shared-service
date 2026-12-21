@@ -8,6 +8,7 @@ const issuePullKey = vi.fn();
 const buildPullSnapshot = vi.fn();
 const getPullSnapshot = vi.fn();
 const getPullSnapshotRows = vi.fn();
+const listCompanies = vi.fn();
 
 vi.mock('@/services/autocount-service', () => ({
   autocountService: {
@@ -17,6 +18,7 @@ vi.mock('@/services/autocount-service', () => ({
     buildPullSnapshot: (...a: unknown[]) => buildPullSnapshot(...a),
     getPullSnapshot: (...a: unknown[]) => getPullSnapshot(...a),
     getPullSnapshotRows: (...a: unknown[]) => getPullSnapshotRows(...a),
+    listCompanies: (...a: unknown[]) => listCompanies(...a),
   },
 }));
 
@@ -27,6 +29,7 @@ const {
   useBuildPullSnapshot,
   usePullSnapshotDetail,
   usePullSnapshotRows,
+  useAutocountCompanies,
 } = await import('./use-autocount-pull');
 
 describe('useSetDeliveryMode (AC-10-11/16)', () => {
@@ -166,5 +169,27 @@ describe('usePullSnapshotRows (AC-10-49)', () => {
     });
     expect(result.current.state.status).toBe('success');
     expect(getPullSnapshotRows).toHaveBeenCalledWith('s1', 0, 1000);
+  });
+});
+
+describe('useAutocountCompanies (permission hint standard)', () => {
+  it('never asks for companies when the user may not view them', async () => {
+    listCompanies.mockReset();
+    const { result } = renderHook(() => useAutocountCompanies(false));
+    await waitFor(() => expect(result.current.isLoading).toBe(false));
+    expect(listCompanies).not.toHaveBeenCalled();
+    expect(result.current.companies).toEqual([]);
+  });
+
+  it('loads companies once the user may view them', async () => {
+    listCompanies.mockReset();
+    listCompanies.mockResolvedValueOnce({ data: [{ id: 'c1', name: 'Acme' }], total: 1, page: 0 });
+    const { result, rerender } = renderHook(({ on }) => useAutocountCompanies(on), {
+      initialProps: { on: false },
+    });
+    expect(listCompanies).not.toHaveBeenCalled();
+    rerender({ on: true });
+    await waitFor(() => expect(result.current.companies).toEqual([{ id: 'c1', name: 'Acme' }]));
+    expect(listCompanies).toHaveBeenCalledTimes(1);
   });
 });

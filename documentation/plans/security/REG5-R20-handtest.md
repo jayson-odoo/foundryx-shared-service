@@ -19,6 +19,7 @@ crew test copy
 7. [mac-only] From a page on another origin, load the sign-in page and the Documents page inside an iframe.
 8. Sign in as the third user and open AutoCount, then Pull.
 9. Repeat steps 1 to 6 at 375 px wide.
+10. As Admin, remove AutoCount Companies view from the third user's role. Sign in as the third user, open AutoCount, then Pull, then Find document, with the browser's network panel open.
 
 ## Expected
 1. Sign-in page loads normally.
@@ -30,3 +31,4 @@ crew test copy
 7. The browser refuses to show both pages inside the frame; a /public page still opens in a frame.
 8. The Keys list loads and there is no Issue key button.
 9. Same results at 375 px: the person row stays inside the dialog with the remove button reachable, a long name ends in "..." and shows in full on hover, no sideways scroll.
+10. Pull shows "Issuing a key requires the AutoCount Companies: View and AutoCount Sync: View permissions." with no Issue key button; on Snapshots it reads "Building a snapshot requires the AutoCount Companies: View permission." with no Build snapshot button. Find document shows "Finding a document requires the AutoCount Companies: View permission." instead of the search. No request to /autocount/companies and no 403 on either page.
