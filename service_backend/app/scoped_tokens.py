@@ -21,7 +21,7 @@ from __future__ import annotations
 
 from typing import Any, Dict, Optional
 
-from jwt import PyJWTError
+from jose import JWTError
 
 from app.security import create_access_token, decode_access_token
 
@@ -43,7 +43,7 @@ def decode_scoped_token(token: Optional[str], typ: str) -> Optional[Dict[str, An
         return None
     try:
         payload = decode_access_token(token)
-    except PyJWTError:
+    except JWTError:
         return None
     if payload.get("typ") != typ:
         return None

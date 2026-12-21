@@ -21,7 +21,7 @@ import time
 from datetime import datetime, timedelta, timezone
 
 import pytest
-import jwt
+from jose import jwt
 from sqlalchemy import select
 
 from app.config import settings
@@ -381,7 +381,7 @@ def test_feedback_status_link_issued_before_migration_still_works(ideation_db):
 
 
 def _strip_exp(token: str, secret: str) -> str:
-    claims = jwt.decode(token, options={"verify_signature": False})
+    claims = jwt.get_unverified_claims(token)
     claims.pop("exp", None)
     return jwt.encode(claims, secret, algorithm=jwt.get_unverified_header(token)["alg"])
 

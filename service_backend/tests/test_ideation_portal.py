@@ -7,7 +7,7 @@ through the ideation embed SSO). Dealers cannot sign in (owner Q1, 13 Oct).
 """
 from datetime import datetime, timedelta, timezone
 
-import jwt
+from jose import jwt
 import pytest
 
 from app.config import settings
@@ -57,7 +57,7 @@ def _crm_session(s, *, sub="crm-user-1", name="Alice Tan", product_id=None, idea
         secret="portal-secret-value-123", connection_id="sorento-portal", sub=sub, name=name
     )
     if ideas_manage is not None:
-        claims = _unverified_claims(a)
+        claims = jwt.get_unverified_claims(a)
         claims["ideas_manage"] = ideas_manage
         a = jwt.encode(claims, "portal-secret-value-123", algorithm=settings.jwt_algorithm)
     emb = s["client"].post("/embed/session", json={"connection_id": "sorento-portal", "assertion": a})
@@ -697,9 +697,9 @@ def test_sec_token_lifetimes(setup):
 
     s = setup
     now = datetime.now(timezone.utc).timestamp()
-    staff = _unverified_claims(s["client"].post("/portal/ideas/session/staff", headers=s["h"]).json()["token"])
+    staff = jwt.get_unverified_claims(s["client"].post("/portal/ideas/session/staff", headers=s["h"]).json()["token"])
     assert staff["exp"] - now <= 12 * 3600 + 5
-    crm = _unverified_claims(_crm_session(s)["Authorization"].split(" ", 1)[1])
+    crm = jwt.get_unverified_claims(_crm_session(s)["Authorization"].split(" ", 1)[1])
     assert crm["exp"] - now <= 2 * 3600 + 5
 
 
@@ -826,10 +826,3 @@ def test_use_cases_accepts_idea_core_list_shape():
     assert as_use_case_list(["Dealer asks for an ETA", "  ", "Showroom plan"]) == ["Dealer asks for an ETA", "Showroom plan"]
     assert as_use_case_list("- one\n• two\n\n") == ["one", "two"]
     assert as_use_case_list([]) is None and as_use_case_list(None) is None and as_use_case_list("") is None
-
-
-def _unverified_claims(token: str) -> dict:
-    """A token's claims without checking its signature (test inspection only)."""
-    import jwt
-
-    return jwt.decode(token, options={"verify_signature": False})

@@ -43,8 +43,7 @@ from dataclasses import dataclass, field
 from datetime import datetime, timedelta, timezone
 from typing import Any, Dict, Iterable, List, Optional, Sequence, Set, Tuple
 
-import jwt
-from jwt import PyJWTError
+from jose import JWTError, jwt
 from fastapi import HTTPException
 from sqlalchemy import and_, func, or_
 from sqlalchemy.exc import IntegrityError
@@ -307,12 +306,8 @@ def _staff_user(db: Session, tenant_id: str, user_id: str) -> Optional[User]:
 
 def resolve_portal_token(db: Session, token: str) -> PortalPrincipal:
     try:
-        # ``iat`` is informational (python-jose never refused a future one);
-        # PyJWT's zero-leeway check would 401 a token from a host a second ahead.
-        claims = jwt.decode(
-            token, _signing_key(), algorithms=["HS256"], audience=PORTAL_AUD, options={"verify_iat": False}
-        )
-    except PyJWTError:
+        claims = jwt.decode(token, _signing_key(), algorithms=["HS256"], audience=PORTAL_AUD)
+    except JWTError:
         raise _unauthorized()
     if claims.get("typ") != PORTAL_TYP:
         raise _unauthorized()

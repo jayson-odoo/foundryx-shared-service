@@ -11,7 +11,7 @@ import time
 from urllib.parse import parse_qsl, quote
 
 import pytest
-import jwt
+from jose import jwt
 
 from modules.connector import crypto
 

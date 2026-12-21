@@ -1,6 +1,6 @@
 """Connector OAuth authorization server (plan sprint-4/19, AC-19-20..30).
 
-Product side is emulated in-test with PyJWT using the product->SS secret.
+Product side is emulated in-test with python-jose using the product->SS secret.
 No network, no real data.
 """
 
@@ -8,7 +8,7 @@ import time
 from urllib.parse import parse_qs, urlparse
 
 import pytest
-import jwt
+from jose import jwt
 
 from app.models import DEFAULT_TENANT_ID
 from tests.connector_support import (

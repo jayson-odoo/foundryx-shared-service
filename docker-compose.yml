@@ -95,10 +95,6 @@ x-backend-env: &backend-env
   # Settings is an import-time singleton: a change needs the containers
   # RECREATED (`docker compose up -d`), a `restart` keeps the old environment.
   AUTOCOUNT_WRITE_ALLOWED_BOOKS: ${AUTOCOUNT_WRITE_ALLOWED_BOOKS:-db3}
-  # FOSS-22: host names (or host:port) an AutoCount SQL source may use although they
-  # point at a private address; every other internal host is refused. The default is
-  # the SQL relay on the pinned gateway (documentation/ops/sorento-sql-relay.md).
-  AUTOCOUNT_SQL_ALLOWED_HOSTS: ${AUTOCOUNT_SQL_ALLOWED_HOSTS:-host.docker.internal}
   AUTOCOUNT_PROJECT_REGISTRATION_ENABLED: ${AUTOCOUNT_PROJECT_REGISTRATION_ENABLED:-false}
   AUTOCOUNT_WRITE_TIMEOUT_RETRIES: ${AUTOCOUNT_WRITE_TIMEOUT_RETRIES:-1}
   AUTOCOUNT_PROJECT_REGISTRATIONS_FEED_BOOKS: ${AUTOCOUNT_PROJECT_REGISTRATIONS_FEED_BOOKS:-db3}

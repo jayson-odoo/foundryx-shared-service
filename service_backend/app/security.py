@@ -8,7 +8,7 @@ from datetime import datetime, timedelta, timezone
 from typing import Any, Optional
 
 import bcrypt
-import jwt
+from jose import JWTError, jwt
 
 from app.config import settings
 
@@ -81,16 +81,12 @@ def create_access_token(
 
 
 def decode_access_token(token: str, *, verify_exp: bool = True) -> dict[str, Any]:
-    """Decode/verify a JWT. Raises ``jwt.PyJWTError`` on failure.
-
-    ``verify_exp=False`` only re-checks a token that already opened a live
-    connection (the omnichannel socket); the signature is always verified.
-    ``iat`` is the millisecond revocation stamp compared against
-    ``tokens_valid_after`` (``token_revoked``), not a validity bound, so the
-    library's own "issued in the future" check is off."""
+    """Decode/verify a JWT. Raises JWTError on failure. ``verify_exp=False``
+    only re-checks a token that already opened a live connection (the
+    omnichannel socket); the signature is always verified."""
     return jwt.decode(
         token,
         settings.jwt_secret,
         algorithms=[settings.jwt_algorithm],
-        options={"verify_exp": verify_exp, "verify_iat": False},
+        options={"verify_exp": verify_exp},
     )

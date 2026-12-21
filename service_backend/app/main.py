@@ -3,10 +3,10 @@ import logging
 from contextlib import asynccontextmanager
 from urllib.parse import urlparse
 
-from fastapi import FastAPI, HTTPException
+from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.openapi.docs import get_redoc_html, get_swagger_ui_html
-from fastapi.responses import HTMLResponse, JSONResponse
+from fastapi.responses import HTMLResponse
 
 from app.api.v1 import (
     ai,
@@ -150,47 +150,20 @@ app = FastAPI(
     lifespan=lifespan,
     docs_url=None,
     redoc_url=None,
-    # FOSS-29: the spec is served by `openapi_spec` below, behind the same gate
-    # as the docs pages. `app.openapi()` still builds it in process.
-    openapi_url=None,
     servers=[{"url": _DOCS_PREFIX}] if _DOCS_PREFIX else None,
 )
-
-_OPENAPI_PATH = "/openapi.json"
-# FOSS-29: the API docs and the spec are open only on these environments (a
-# developer box, CI, a crew test copy). Production, and any name not listed
-# (a typo fails closed), answers 404 as if the routes did not exist. Read per
-# request.
-_DOCS_ENVIRONMENTS = frozenset({"development", "test", "staging"})
-
-
-def api_docs_open() -> bool:
-    return (settings.environment or "").strip().lower() in _DOCS_ENVIRONMENTS
-
-
-def _docs_gate() -> None:
-    if not api_docs_open():
-        raise HTTPException(status_code=404, detail="Not Found")
-
-
-@app.get(_OPENAPI_PATH, include_in_schema=False)
-def openapi_spec() -> JSONResponse:
-    _docs_gate()
-    return JSONResponse(app.openapi())
 
 
 @app.get("/docs", include_in_schema=False)
 def swagger_ui() -> HTMLResponse:
-    _docs_gate()
     return get_swagger_ui_html(
-        openapi_url=f"{_DOCS_PREFIX}{_OPENAPI_PATH}", title=f"{app.title} - Swagger UI"
+        openapi_url=f"{_DOCS_PREFIX}{app.openapi_url}", title=f"{app.title} - Swagger UI"
     )
 
 
 @app.get("/redoc", include_in_schema=False)
 def redoc_ui() -> HTMLResponse:
-    _docs_gate()
-    return get_redoc_html(openapi_url=f"{_DOCS_PREFIX}{_OPENAPI_PATH}", title=f"{app.title} - ReDoc")
+    return get_redoc_html(openapi_url=f"{_DOCS_PREFIX}{app.openapi_url}", title=f"{app.title} - ReDoc")
 
 
 # Structured error envelope for the public gateway API (`/api/v1/*`, AC-01-36).

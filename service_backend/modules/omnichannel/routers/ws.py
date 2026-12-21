@@ -24,7 +24,7 @@ from typing import Any, Optional
 
 import redis.asyncio as aioredis
 from fastapi import APIRouter, Query, WebSocket, WebSocketDisconnect
-from jwt import PyJWTError
+from jose import JWTError
 
 from app.config import settings
 from app.database import SessionLocal
@@ -142,7 +142,7 @@ def _authorize(
     try:
         try:
             payload = decode_access_token(token, verify_exp=check_expiry)
-        except PyJWTError:
+        except JWTError:
             return None
         # ── Embed access token branch (plan 11H) ──────────────────────────────
         # An `inbox` token → whole-workspace fan-out. A `thread:<contactId>`

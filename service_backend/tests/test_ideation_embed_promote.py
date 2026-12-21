@@ -6,7 +6,7 @@ token's tenant; that user must hold ``ideation.business_requirements.manage``
 """
 import pytest
 from fastapi.testclient import TestClient
-import jwt
+from jose import jwt
 
 from app.config import settings
 from app.database import get_db
