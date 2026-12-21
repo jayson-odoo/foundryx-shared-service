@@ -125,14 +125,16 @@ export interface WorkflowCanvasProps {
 
 /** Branch-port edge styling - green true / red false (D8 IF node), extended
  * (plan 31 D-A5-14) with the same labelled-handle convention for Ask a
- * question (answer/timeout) and Business hours (inside/outside). */
+ * question (answer/timeout) and Business hours (inside/outside). Each colour
+ * is a CSS variable (`--fx-branch-<port>`) a host can set on `.fx-wfb`; the
+ * fallback is the colour the line always had. */
 const BRANCH_EDGE: Record<string, { label: string; stroke: string }> = {
-  true: { label: 'True', stroke: '#16a34a' },
-  false: { label: 'False', stroke: '#dc2626' },
-  answer: { label: 'Answer', stroke: '#2563eb' },
-  timeout: { label: 'Timeout', stroke: '#d97706' },
-  inside: { label: 'Inside hours', stroke: '#16a34a' },
-  outside: { label: 'Outside hours', stroke: '#64748b' },
+  true: { label: 'True', stroke: 'var(--fx-branch-true, #16a34a)' },
+  false: { label: 'False', stroke: 'var(--fx-branch-false, #dc2626)' },
+  answer: { label: 'Answer', stroke: 'var(--fx-branch-answer, #2563eb)' },
+  timeout: { label: 'Timeout', stroke: 'var(--fx-branch-timeout, #d97706)' },
+  inside: { label: 'Inside hours', stroke: 'var(--fx-branch-inside, #16a34a)' },
+  outside: { label: 'Outside hours', stroke: 'var(--fx-branch-outside, #64748b)' },
 };
 
 function CanvasDropZone({ children }: { children: React.ReactNode }) {
