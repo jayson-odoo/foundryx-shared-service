@@ -229,6 +229,18 @@ class Settings(BaseSettings):
     def autocount_write_allowed_books_list(self) -> List[str]:
         return [b.strip() for b in self.autocount_write_allowed_books.split(",") if b.strip()]
 
+    # FOSS-22: host names (or host:port pairs) an AutoCount SQL source may use
+    # although they point at a private address. Operator setting, never
+    # tenant-editable; the default is the production SQL relay name (the pinned
+    # compose gateway, documentation/ops/sorento-sql-relay.md). Every other
+    # private, loopback, link-local or metadata host is refused at save and
+    # before connecting (modules/autocount/sql_source/host_guard.py).
+    autocount_sql_allowed_hosts: str = "host.docker.internal"
+
+    @property
+    def autocount_sql_allowed_hosts_list(self) -> List[str]:
+        return [h.strip() for h in self.autocount_sql_allowed_hosts.split(",") if h.strip()]
+
     # Plan 72 (AUTOCOUNT-PROJECT-SYNC S0): comma list of books the project
     # registrations feed may read. Default the test book only (owner: db3,
     # never db1 / db2 while the feed is being proven); widen per environment.

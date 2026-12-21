@@ -31,6 +31,7 @@ from app.database import scrub_error_params
 from app.integrations.base import TestResult
 
 from .sql_source.errors import SqlSourceError
+from .sql_source.host_guard import save_error
 from .sql_source.runtime import (
     DIALECTS,
     build_url,
@@ -133,6 +134,21 @@ class SqlDatabaseProvider:
                 "secret": True,
             },
         ]
+
+    def validate_config(self, config: Dict[str, Any]) -> Optional[str]:
+        """FOSS-22: a host that is, or resolves to, a private, loopback,
+        link-local or metadata address is refused at SAVE (the integrations
+        service turns the text into a 422). A name that does not resolve yet is
+        accepted; ``build_url`` checks again right before every connection."""
+        host = str((config or {}).get("host") or "").strip()
+        if not host:
+            return None
+        db_type = str((config or {}).get("dbType") or "").strip().lower()
+        port = DIALECTS[db_type][1] if db_type in DIALECTS else 0
+        raw_port = str((config or {}).get("port") or "").strip()
+        if raw_port.isdigit():
+            port = int(raw_port)
+        return save_error(host, port)
 
     def test(
         self,

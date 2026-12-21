@@ -108,6 +108,11 @@ def build_url(config: Dict[str, Any], credentials: Dict[str, Any]) -> URL:
     username = str(config.get("username", "") or "").strip() or None
     password = credentials.get("password")
     password = str(password) if password not in (None, "") else None
+    # FOSS-22: refuse an internal host and pin the driver to the checked
+    # address (raises SqlSourceError with an operator sentence).
+    from .host_guard import pinned_host
+
+    host = pinned_host(host, port)
     return URL.create(
         driver,
         username=username,
