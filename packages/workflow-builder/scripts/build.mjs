@@ -68,16 +68,52 @@ const entry = [
 
 const LAYER_ORDER = ['theme', 'base', 'components', 'utilities'];
 
+/** Splits `:root<compound><rest>` into the root's own conditions (attributes,
+ * classes, pseudo-classes such as `[data-fx='on'].dark:not(...)`) and the rest. */
+function splitRootCompound(s) {
+  let i = ':root'.length;
+  let depth = 0;
+  for (; i < s.length; i++) {
+    const c = s[i];
+    if (c === '\\') {
+      i++;
+      continue;
+    }
+    if (c === '(' || c === '[') depth++;
+    else if (c === ')' || c === ']') depth--;
+    else if (depth === 0 && /[\s>+~,]/.test(c)) break;
+  }
+  return { cond: s.slice(':root'.length, i), rest: s.slice(i) };
+}
+
+/** `:root[data-fx='on']...` (the Foundryx palette switch and its settings)
+ * holds when the builder root itself, or an ancestor such as the host's
+ * <html>, carries the conditions. Declaration-only rules stay at zero
+ * specificity so a host's `.fx-wfb { --fx-ink: ... }` wins. */
+function scopeRootCompound(s) {
+  const { cond, rest } = splitRootCompound(s);
+  const onRoot = [`.fx-wfb${cond}`, `${cond} .fx-wfb`];
+  // `.dark` may sit on the host page while the switch sits on the builder.
+  const noDark = cond.replace(/(?<![\w-]|:not\()\.dark(?![\w-])/g, '');
+  if (noDark !== cond) onRoot.push(`.dark .fx-wfb${noDark}`);
+  const list = onRoot.join(', ');
+  if (!rest.trim()) return [`:where(${list})`];
+  return [`.fx-wfb:where(${list})${rest}`];
+}
+
 function scopeSelector(sel) {
   const s = sel.trim();
   if (/^(:root|:host|html|body|:root, :host)$/.test(s)) return [':where(.fx-wfb)'];
+  if (/^:root[[.:]/.test(s) && !s.startsWith(':root,')) return scopeRootCompound(s);
   // Zero specificity, like the light variables, so a host's `.dark .fx-wfb { --primary: ... }` wins.
   if (s === '.dark') return [':where(.fx-wfb.dark)', ':where(.dark .fx-wfb)'];
   if (s.startsWith('.dark ')) {
     const rest = s.slice(6);
     return [`.dark .fx-wfb ${rest}`, `.fx-wfb.dark ${rest}`];
   }
-  return [`.fx-wfb ${s.replaceAll(':root', ':where(.fx-wfb)')}`];
+  // `:root` inside an escaped class name (`.\[\:root\[...\]_\&\]`) is part of
+  // the class the markup carries; only a real `:root` is the page root.
+  return [`.fx-wfb ${s.replace(/(?<!\\):root/g, ':where(.fx-wfb)')}`];
 }
 
 /** Keeps every rule below the builder's root and flattens cascade layers so
