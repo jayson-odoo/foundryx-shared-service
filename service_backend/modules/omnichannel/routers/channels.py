@@ -15,6 +15,7 @@ from app.models.user import User
 from app.schemas.filters import FilterGroup
 from app.services.throttle import Throttled
 from app.services.filter_translator import FilterError
+from app.import_engine.sanitize import sanitize_row
 from ..origins import InvalidOrigin
 from ..schemas import (
     ChannelItem,
@@ -165,9 +166,9 @@ def export_channels(
     }
     buf = io.StringIO()
     writer = csv.writer(buf)
-    writer.writerow(body.columns)
+    writer.writerow(sanitize_row(body.columns))
     for c in items:
-        writer.writerow([col_value.get(col, lambda _c: "")(c) for col in body.columns])
+        writer.writerow(sanitize_row(col_value.get(col, lambda _c: "")(c) for col in body.columns))
     return buf.getvalue()
 
 

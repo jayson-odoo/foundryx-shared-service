@@ -11,6 +11,7 @@ from sqlalchemy.orm import Session
 from app.database import get_db
 from app.dependencies import get_actor_user_id, require_permission
 from app.models.user import User
+from app.import_engine.sanitize import sanitize_row
 from ..schemas import (
     AssignMembersRequest,
     BusinessHoursResponse,
@@ -135,9 +136,9 @@ def export_workspaces(
     }
     buf = io.StringIO()
     writer = csv.writer(buf)
-    writer.writerow(body.columns)
+    writer.writerow(sanitize_row(body.columns))
     for w in items:
-        writer.writerow([col_value.get(c, lambda _w: "")(w) for c in body.columns])
+        writer.writerow(sanitize_row(col_value.get(c, lambda _w: "")(w) for c in body.columns))
     return buf.getvalue()
 
 
