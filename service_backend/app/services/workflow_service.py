@@ -677,7 +677,8 @@ class WorkflowService:
         # or change its type, so gating on the snapshot covers scratch too.
         self.assert_node_permissions(actor, run.definition_snapshot_json)
         touched = _debug_execute(
-            self.db, run, target_node_id=target_node_id, scratch=scratch, stale_node_ids=stale_node_ids
+            self.db, run, target_node_id=target_node_id, scratch=scratch, stale_node_ids=stale_node_ids,
+            caller_id=actor.id if actor is not None else None,
         )
         self.db.commit()  # debug runs have real side effects (e.g. enqueued mail)
         return [

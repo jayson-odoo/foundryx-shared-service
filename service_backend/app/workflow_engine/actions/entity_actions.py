@@ -49,36 +49,59 @@ def entity_transition_status(db: Session, tenant_id: str, config: Dict[str, Any]
 
 
 def _workflow_author_keys(db: Session, tenant_id: str, ctx: Dict[str, Any]) -> Optional[Set[str]]:
-    """The permission keys of the person the run acts for: the publisher of
-    the running version (the draft's creator for a draft run). ``None`` only
-    when the version was published by the system (no person)."""
+    """The permission keys of the person the run acts for (FOSS-25).
+
+    - A debug pass acts for the person debugging it (``_workflow.callerId``,
+      set by the executor, never from trigger data).
+    - An event or schedule run of the published version acts for the
+      publisher of that version; ``None`` (trusted) only when the system
+      published it (seed, migration).
+    - Every other run executes the DRAFT (manual Run, test-trigger run), so it
+      acts for the person who started it (``run.actor_id``), never for the
+      publisher: someone with ``workflows.manage`` could otherwise edit an
+      Admin-published draft and run it with the Admin's ceiling.
+    No person to attribute = act with no rights (fail closed)."""
     from app.dependencies import effective_permission_keys
     from app.models.user import User
-    from app.models.workflow import Workflow, WorkflowRun, WorkflowVersion
-
-    run_id = ctx.get("_workflow.runId")
-    run = (
-        db.query(WorkflowRun).filter(WorkflowRun.id == run_id, WorkflowRun.tenant_id == tenant_id).first()
-        if run_id
-        else None
+    from app.models.workflow import (
+        TRIGGER_EVENT,
+        TRIGGER_SCHEDULE,
+        WorkflowRun,
+        WorkflowVersion,
     )
-    if run is None:
-        return set()  # no run to attribute: act with no rights (fail closed)
+
     author_id: Optional[str]
-    if run.version_id:
-        version = db.query(WorkflowVersion).filter(WorkflowVersion.id == run.version_id).first()
-        if version is None:
-            return set()
-        if not version.published_by:
-            return None  # system publish (seed, migration): trusted
-        author_id = version.published_by
+    if "_workflow.callerId" in ctx:
+        author_id = str(ctx.get("_workflow.callerId") or "") or None
     else:
-        workflow = (
-            db.query(Workflow).filter(Workflow.id == run.workflow_id, Workflow.tenant_id == tenant_id).first()
+        run_id = ctx.get("_workflow.runId")
+        run = (
+            db.query(WorkflowRun).filter(WorkflowRun.id == run_id, WorkflowRun.tenant_id == tenant_id).first()
+            if run_id
+            else None
         )
-        author_id = workflow.created_by if workflow is not None else None
-        if not author_id:
-            return set()
+        if run is None:
+            return set()  # no run to attribute: act with no rights (fail closed)
+        version = (
+            db.query(WorkflowVersion)
+            .filter(WorkflowVersion.id == run.version_id, WorkflowVersion.workflow_id == run.workflow_id)
+            .first()
+            if run.version_id
+            else None
+        )
+        runs_published_version = (
+            version is not None
+            and run.triggered_by in (TRIGGER_EVENT, TRIGGER_SCHEDULE)
+            and run.definition_snapshot_json == version.definition_json
+        )
+        if runs_published_version:
+            if not version.published_by:
+                return None  # system publish (seed, migration): trusted
+            author_id = version.published_by
+        else:
+            author_id = run.actor_id
+    if not author_id:
+        return set()
     author = (
         db.query(User)
         .filter(User.id == author_id, User.tenant_id == tenant_id, User.is_trashed.is_(False))
