@@ -25,6 +25,7 @@ import hmac
 import math
 import logging
 import secrets
+import time
 import uuid
 from datetime import datetime, timedelta, timezone
 from typing import Any, Dict, Optional, Tuple
@@ -33,7 +34,6 @@ import httpx
 from sqlalchemy.orm import Session
 
 from app.config import settings
-from app.models.catalog import Product
 from app.services.throttle import Throttled, ThrottleService
 from app.services.url_guard import UrlGuardError, guarded_client
 from modules.omnichannel.models import Contact, Workspace
@@ -146,15 +146,10 @@ def _no_target(reason: str, connection_id: Optional[str] = None) -> None:
     )
 
 
-def _product_name(db: Session, tenant_id: str, product_id: Optional[str]) -> str:
-    row = (
-        db.query(Product.name)
-        .filter(Product.id == product_id, Product.tenant_id == tenant_id)
-        .first()
-        if product_id
-        else None
-    )
-    return (row[0] if row else None) or "us"
+def _pad(seconds: float) -> None:
+    """Stand in for the delivery call an unknown phone does not make (FOSS-24
+    timing class). Capped at the product call timeout."""
+    time.sleep(min(max(seconds, 0.0), TIMEOUT_SECONDS))
 
 
 def _now() -> datetime:
@@ -222,37 +217,42 @@ class PhoneStep:
             raise _unavailable()
         return digits, target, {"phone": f"+{digits}", "phoneDigits": digits}
 
-    def _not_registered(self) -> PortalError:
-        name = _product_name(self.db, self.p.tenant_id, self.p.product_id)
-        return PortalError(
-            404,
-            "not_registered",
-            f"This number isn't registered with {name}. Ask your {name} contact to add you.",
-        )
-
-    def _common_errors(self, res: httpx.Response) -> None:
-        if res.status_code == 404:
-            raise self._not_registered()
+    @staticmethod
+    def _lookup_errors(res: httpx.Response) -> None:
+        """Lookup outcomes that do not depend on whether the phone is a contact
+        (the product's own throttle, a missing permission, an outage)."""
         if res.status_code == 429:
             raise _too_many(900)
         if res.status_code == 403:
             raise _not_set_up()
+        if res.status_code not in (200, 404):
+            raise _unavailable()
 
     def send_code(self, phone: str) -> Dict[str, Any]:
         """Ask the product whether this phone is one of its contacts; if so,
         issue a fresh code (earlier ones for this phone are cancelled) and have
-        the product deliver it over WhatsApp."""
+        the product deliver it over WhatsApp.
+
+        FOSS-24: the answer never tells whether the phone is a contact. A phone
+        the product does not know gets the same ``{"sent": true}``, in the same
+        timing class (the missing delivery call is padded by one product round
+        trip), and a decoy code row no 6-digit code can verify, so the verify
+        step answers the same as well. A delivery failure, which only a contact
+        can reach, is logged for the operator and the code voided."""
         digits, target, body = self._prepare(phone)
+        started = time.monotonic()
         res = _call(target, LOOKUP_PATH, body)
+        round_trip = time.monotonic() - started
         if res.status_code not in (200, 404):
             logger.warning("feedback phone step: lookup refused: HTTP %s", res.status_code)
-        self._common_errors(res)
-        if res.status_code != 200:
-            raise _unavailable()
-        try:
-            name = str((res.json() or {}).get("name") or "").strip() or None
-        except ValueError:
-            raise _unavailable()
+        self._lookup_errors(res)
+        registered = res.status_code == 200
+        name: Optional[str] = None
+        if registered:
+            try:
+                name = str((res.json() or {}).get("name") or "").strip() or None
+            except ValueError:
+                name = None
 
         now = _now()
         self.db.query(IdeaPhoneCode).filter(
@@ -264,7 +264,9 @@ class PhoneStep:
         row_id = str(uuid.uuid4())
         row = IdeaPhoneCode(
             id=row_id,
-            code_hash=_hash(row_id, code),
+            # Decoy for an unknown phone: the hash of a secret no 6-digit code
+            # equals, so it counts tries like a real code but never verifies.
+            code_hash=_hash(row_id, code if registered else secrets.token_hex(16)),
             tenant_id=self.p.tenant_id,
             phone_digits=digits,
             contact_name=name,
@@ -275,18 +277,20 @@ class PhoneStep:
         self.db.add(row)
         self.db.commit()
 
+        if not registered:
+            _pad(round_trip)
+            return {"sent": True}
+
         try:
             sent = _call(target, SEND_CODE_PATH, {**body, "code": code})
         except PortalError:
             self._void(row_id)
-            raise
-        if 200 <= sent.status_code < 300:
             return {"sent": True}
-        # Not delivered: the code must not stay usable.
-        self._void(row_id)
-        logger.warning("feedback phone step: send-code refused: HTTP %s", sent.status_code)
-        self._common_errors(sent)
-        raise _unavailable()
+        if not 200 <= sent.status_code < 300:
+            # Not delivered: the code must not stay usable.
+            self._void(row_id)
+            logger.warning("feedback phone step: send-code refused: HTTP %s", sent.status_code)
+        return {"sent": True}
 
     def verify(self, phone: str, code: str) -> Dict[str, Any]:
         """Check the code SS issued for this phone; on success the visitor

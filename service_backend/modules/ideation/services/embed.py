@@ -240,6 +240,17 @@ def _decrypt_signing_secret(conn: EmbedConnection) -> str:
     return secret
 
 
+def _assert_tenant_serves(db: Session, tenant_id: str) -> None:
+    """The shared Feedback tenant gate (``modules.ideation.tenant_gate``),
+    surfaced as this module's error type."""
+    from ..tenant_gate import FeedbackNotServed, assert_ideation_serves
+
+    try:
+        assert_ideation_serves(db, tenant_id)
+    except FeedbackNotServed as exc:
+        raise IdeationEmbedError(exc.status_code, exc.code, exc.message)
+
+
 # ── the SSO exchange ──────────────────────────────────────────────────────────
 def verify_and_mint(
     db: Session,
@@ -300,6 +311,9 @@ def verify_and_mint(
     iat = claims.get("iat")
     if isinstance(iat, (int, float)) and iat > int(_now().timestamp()) + IAT_SKEW_SECONDS:
         raise IdeationEmbedError(401, "invalid_assertion", "Assertion issued in the future.")
+
+    # FOSS-24: a suspended tenant or a deactivated Feedback module mints nothing.
+    _assert_tenant_serves(db, conn.tenant_id)
 
     expires_at = _now() + timedelta(minutes=EMBED_TOKEN_TTL_MINUTES)
     token = create_access_token(
@@ -365,6 +379,9 @@ def resolve_embed_token(db: Session, token: str) -> EmbedTokenPrincipal:
     )
     if conn is None or conn.tenant_id != tenant_id:
         raise IdeationEmbedError(401, "invalid_token", "Embed connection is no longer active.")
+    # FOSS-24: live embed tokens stop on the next request once the tenant is
+    # suspended or the Feedback module is deactivated.
+    _assert_tenant_serves(db, tenant_id)
     return EmbedTokenPrincipal(
         tenant_id=tenant_id,
         connection_id=connection_id,

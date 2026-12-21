@@ -578,16 +578,16 @@ def test_ac_fs_03_code_never_stored_in_clear(setup, product):
     assert product["codes"][0] not in row.code_hash
 
 
-def test_ac_fs_03_unknown_phone_names_the_product_and_sends_nothing(setup, product):
+def test_ac_fs_03_unknown_phone_answers_like_a_known_one_and_sends_nothing(setup, product):
+    """FOSS-24: the answer never tells whether the phone is a contact (it used
+    to say ``not_registered``); nothing is delivered."""
     s = setup
     _product_connection(s)
     product["lookup"] = 404
     _iid, token = _shared_item(s, 542)
     res = _send(s, token, "+60123450002")
-    assert res.status_code == 404
-    err = res.json()["error"]
-    assert err["code"] == "not_registered"
-    assert "Sorento CRM" in err["message"]
+    assert res.status_code == 200
+    assert res.json() == {"sent": True}
     assert product["codes"] == []
 
 
@@ -625,7 +625,7 @@ def test_lookup_403_says_phone_check_not_set_up(setup, product):
     assert product["codes"] == []
 
 
-def test_send_code_403_says_phone_check_not_set_up_and_voids_the_code(setup, product):
+def test_send_code_403_voids_the_code_without_telling_the_visitor(setup, product):
     from modules.ideation.models import IdeaPhoneCode
 
     s = setup
@@ -633,8 +633,10 @@ def test_send_code_403_says_phone_check_not_set_up_and_voids_the_code(setup, pro
     product["send"] = 403
     _iid, token = _shared_item(s, 561)
     res = _send(s, token, "+60123450002")
-    assert res.status_code == 503
-    assert res.json()["error"] == {**res.json()["error"], "code": "not_set_up", "message": NOT_SET_UP}
+    # FOSS-24: only a contact reaches the delivery call, so its failure is not
+    # shown (it would reveal the contact); the code is voided and logged.
+    assert res.status_code == 200
+    assert res.json() == {"sent": True}
     db = s["factory"]()
     try:
         assert all(r.used_at is not None for r in db.query(IdeaPhoneCode).all())
@@ -673,7 +675,7 @@ def test_ac_fs_03_undelivered_code_is_dead(setup, product):
     _product_connection(s)
     product["send"] = 500
     _iid, token = _shared_item(s, 545)
-    assert _send(s, token, "+60123450002").status_code == 503
+    assert _send(s, token, "+60123450002").json() == {"sent": True}
     assert _verify(s, token, "+60123450002", product["codes"][0]).status_code == 400
 
 
@@ -845,7 +847,7 @@ def test_rr1_undelivered_code_after_timeout_is_dead(setup, monkeypatch):
 
     monkeypatch.setattr(phone_verify, "_transport", httpx.MockTransport(handler))
     _iid, token = _shared_item(s, 562)
-    assert _send(s, token, "+60123450002").status_code == 503
+    assert _send(s, token, "+60123450002").json() == {"sent": True}
     assert _verify(s, token, "+60123450002", codes[0]).status_code == 400
 
 

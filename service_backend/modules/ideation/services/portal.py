@@ -52,7 +52,6 @@ from sqlalchemy.orm import Session
 from app.config import settings
 from app.models.catalog import Product
 from app.models.status import Status
-from app.models.tenant import Tenant
 from app.models.user import User
 
 from ..models import (
@@ -274,12 +273,6 @@ def mint_portal_token(p: PortalPrincipal, extra: Optional[Dict[str, Any]] = None
 first_name = project_first_name
 
 
-def _module_active(db: Session, tenant_id: str) -> bool:
-    from app.repositories.module_repository import ModuleRepository
-
-    return ModuleRepository(db).is_active(tenant_id, "ideation")
-
-
 def _can_manage_staff(user: User) -> bool:
     from app.dependencies import effective_permission_keys
 
@@ -287,8 +280,10 @@ def _can_manage_staff(user: User) -> bool:
 
 
 def _tenant_ok(db: Session, tenant_id: str) -> bool:
-    tenant = db.query(Tenant).filter(Tenant.id == tenant_id).first()
-    return tenant is not None and tenant.signin_allowed and _module_active(db, tenant_id)
+    """The shared Feedback tenant gate (FOSS-24, ``modules.ideation.tenant_gate``)."""
+    from ..tenant_gate import ideation_serves
+
+    return ideation_serves(db, tenant_id)
 
 
 def _staff_user(db: Session, tenant_id: str, user_id: str) -> Optional[User]:

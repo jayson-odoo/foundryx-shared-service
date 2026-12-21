@@ -474,11 +474,31 @@ def test_admin_mutations_need_both_keys(ideation_client):
     assert rot.status_code == 200
 
 
+def _other_tenant_with_feedback(factory, tenant_id):
+    """A real, active tenant with the Feedback module on (the embed serves a
+    connection only for such a tenant, FOSS-24)."""
+    from app.models.module import MODULE_STATUS_ACTIVE, Module, TenantModule
+    from app.models.status import TENANT_STATUS_ACTIVE, TENANT_STATUS_IDS
+    from app.models.tenant import Tenant
+
+    db = factory()
+    try:
+        db.add(Tenant(id=tenant_id, name="Other Co", slug=tenant_id,
+                      status_id=TENANT_STATUS_IDS[TENANT_STATUS_ACTIVE]))
+        module = db.query(Module).filter(Module.name == "ideation").one()
+        db.add(TenantModule(tenant_id=tenant_id, module_id=module.id,
+                            status=MODULE_STATUS_ACTIVE, installed_version=module.version))
+        db.commit()
+    finally:
+        db.close()
+
+
 def test_another_tenants_connection_id_cannot_be_taken_over(ideation_client):
     """Pen-test finding: the id is public (host pages send it), and a re-save
     under it used to move the connection, secret and all, to the saver's tenant."""
     from modules.ideation.models import EmbedConnection
 
+    _other_tenant_with_feedback(ideation_client._factory, "tenant-other")
     _seed_connection(ideation_client._factory, tenant_id="tenant-other")
 
     res = _admin_create(
