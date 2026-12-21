@@ -292,3 +292,16 @@ def test_safe_zip_name_caps_length_and_keeps_extension():
     out = safe_zip_name("a" * 400 + ".pdf")
     assert out.endswith(".pdf")
     assert len(out.encode("utf-8")) <= 200
+
+
+def test_zip_dedup_is_case_insensitive_and_capped():
+    from app.services.document_service import ZIP_NAME_MAX_BYTES, _unique_zip_name, safe_zip_name
+
+    used: set = set()
+    assert _unique_zip_name("Report.txt", used) == "Report.txt"
+    assert _unique_zip_name("report.txt", used) == "report (1).txt"
+    long = safe_zip_name("b" * 400 + ".pdf")
+    assert _unique_zip_name(long, used) == long
+    second = _unique_zip_name(long, used)
+    assert second.endswith(" (1).pdf")
+    assert len(second.encode("utf-8")) <= ZIP_NAME_MAX_BYTES

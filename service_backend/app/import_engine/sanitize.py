@@ -7,7 +7,9 @@ values with ``'`` so they render as literal text.
 
 One exception keeps numbers readable: a plain negative number (``-5``,
 ``-12.50``) is a constant, not a formula, so it is written as is. Anything
-else after the ``-`` (``-2+3``, ``-5\\n=1``) is still guarded.
+else after the ``-`` (``-2+3``, ``-5\\n=1``) is still guarded, and so
+are forms Excel would also read as numbers (``-.5``, ``-1e3``), on the
+safe side.
 """
 import re
 from typing import Any, Iterable, List

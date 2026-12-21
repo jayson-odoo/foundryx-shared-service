@@ -749,7 +749,7 @@ class ImportService:
         w = _csv.writer(buf)
         w.writerow(["row", "_error"])
         for rownum in sorted(by_row):
-            w.writerow([rownum, sanitize_cell("; ".join(by_row[rownum]))])
+            w.writerow([sanitize_cell(rownum), sanitize_cell("; ".join(by_row[rownum]))])
         store = storage_for_tenant(self.db, job.tenant_id)
         return store.save(
             f"imports/{job.id}/errors.csv", buf.getvalue().encode("utf-8"), "text/csv"

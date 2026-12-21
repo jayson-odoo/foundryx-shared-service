@@ -105,7 +105,9 @@ def _unique_zip_name(base: str, used: set) -> str:
         stem, ext = base, ""
     candidate, n = base, 1
     while candidate.casefold() in used:
-        candidate = f"{stem} ({n}).{ext}" if ext else f"{stem} ({n})"
+        tail = f" ({n}).{ext}" if ext else f" ({n})"
+        room = ZIP_NAME_MAX_BYTES - len(tail.encode("utf-8"))
+        candidate = (_cap_utf8(stem, room).rstrip() or ZIP_NAME_FALLBACK) + tail
         n += 1
     used.add(candidate.casefold())
     return candidate
