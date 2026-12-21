@@ -235,9 +235,10 @@ def test_commit_uses_the_committers_rights(client, session_factory):
     admin_h = _hdr(client, ACTIVE_EMAIL, ACTIVE_PASSWORD)
     job_id, job = _run(client, admin_h, f"ID,Name\n{weak},Renamed by admin\n")
     assert job["validRows"] == 1
-    # Someone without users.update commits the admin's tested job.
+    # Someone without users.update tries to commit the admin's tested job:
+    # since FOSS-28 a job is its owner's, so it is not even found.
     h = _hdr(client, "createonly2@example.com")
-    _commit(client, h, job_id)
+    assert client.post(f"/imports/{job_id}/commit", headers=h).status_code == 404
     assert _user(session_factory, weak)["name"] == "Weak6"
 
 

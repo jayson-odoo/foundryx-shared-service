@@ -375,6 +375,7 @@ def register_core_importers() -> None:
             existing_ids=_product_existing_ids,
             module="core",
             write_permission="products.create",
+            update_permission="products.update",
         )
     )
     register_importer(
@@ -408,5 +409,8 @@ def register_core_importers() -> None:
             after_commit=_after_user_import,
             module="core",
             write_permission="users.create",
+            # Updates are checked PER ROW (`_user_update_error`: users.update +
+            # the target ceiling), so upsert keeps creating rows for a
+            # users.create holder - no job-level update_permission here.
         )
     )

@@ -29,7 +29,7 @@ from app.dependencies import (
     require_permission,
 )
 from app.import_engine.registry import PHASE_ACTOR_KEY, get_importer
-from app.models.import_job import IMPORT_MODES, MODE_CREATE_ONLY
+from app.models.import_job import IMPORT_MODES, MODE_CREATE_ONLY, MODE_UPDATE_ONLY, MODE_UPSERT
 from app.models.user import User
 from app.schemas.base import ApiModel
 from app.schemas.import_engine import (
@@ -49,7 +49,9 @@ router = APIRouter()
 _MAX_UPLOAD = 64 * 1024 * 1024
 
 
-def _require_entity_write(entity_type: str, user: User, db: Session) -> None:
+def _require_entity_write(
+    entity_type: str, user: User, db: Session, mode: Optional[str] = None
+) -> None:
     importer = get_importer(entity_type)
     if importer is None:
         raise HTTPException(404, f"No importer for '{entity_type}'.")
@@ -59,9 +61,25 @@ def _require_entity_write(entity_type: str, user: User, db: Session) -> None:
 
     if not is_visible(importer.module, active_modules(db, user.tenant_id)):
         raise HTTPException(404, f"No importer for '{entity_type}'.")
+    held = effective_permission_keys(user)
     perm = importer.write_permission
-    if perm and perm not in effective_permission_keys(user):
+    if perm and perm not in held:
         raise HTTPException(403, f"Missing permission: {perm}")
+    # FOSS-28: an import that edits existing records needs the update perm too.
+    upd = importer.update_permission
+    if mode in (MODE_UPDATE_ONLY, MODE_UPSERT) and upd and upd not in held:
+        raise HTTPException(403, f"Missing permission: {upd}")
+
+
+def _job_for(db: Session, job_id: str, user: User, *, write: bool = False):
+    """The caller's own job, or (reads only) any job with imports.read_all."""
+    return ImportService(db).get_job_for(
+        user.tenant_id,
+        job_id,
+        user.id,
+        read_all="imports.read_all" in effective_permission_keys(user),
+        write=write,
+    )
 
 
 def _job_out(job, *, include_errors: bool = True) -> ImportJobOut:
@@ -160,7 +178,7 @@ async def create_import(
     real_actor_id: str = Depends(get_actor_user_id),
     db: Session = Depends(get_db),
 ):
-    _require_entity_write(entityType, current_user, db)
+    _require_entity_write(entityType, current_user, db, mode)
     content = await file.read(_MAX_UPLOAD + 1)
     if len(content) > _MAX_UPLOAD:
         raise HTTPException(413, "File too large.")
@@ -188,7 +206,7 @@ def preview(
     current_user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ):
-    job = ImportService(db).get_job(current_user.tenant_id, job_id)
+    job = _job_for(db, job_id, current_user)
     _require_entity_write(job.entity_type, current_user, db)
     return ImportService(db).preview(current_user.tenant_id, job_id, sheet)
 
@@ -201,8 +219,8 @@ def set_mapping(
     real_actor_id: str = Depends(get_actor_user_id),
     db: Session = Depends(get_db),
 ):
-    job = ImportService(db).get_job(current_user.tenant_id, job_id)
-    _require_entity_write(job.entity_type, current_user, db)
+    job = _job_for(db, job_id, current_user, write=True)
+    _require_entity_write(job.entity_type, current_user, db, job.mode)
     job = ImportService(db).set_mapping(
         current_user.tenant_id,
         job_id,
@@ -229,8 +247,8 @@ def commit(
     real_actor_id: str = Depends(get_actor_user_id),
     db: Session = Depends(get_db),
 ):
-    job = ImportService(db).get_job(current_user.tenant_id, job_id)
-    _require_entity_write(job.entity_type, current_user, db)
+    job = _job_for(db, job_id, current_user, write=True)
+    _require_entity_write(job.entity_type, current_user, db, job.mode)
     opts = body or CommitRequest()
     job = ImportService(db).commit_job(
         current_user.tenant_id,
@@ -250,6 +268,7 @@ def errors_file(
     current_user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ):
+    _job_for(db, job_id, current_user)
     content, filename = ImportService(db).error_file(current_user.tenant_id, job_id)
     return StreamingResponse(
         io.BytesIO(content),
@@ -264,7 +283,7 @@ def get_job(
     current_user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ):
-    job = ImportService(db).get_job(current_user.tenant_id, job_id)
+    job = _job_for(db, job_id, current_user)
     return _job_out(job)
 
 

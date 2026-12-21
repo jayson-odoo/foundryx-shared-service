@@ -122,6 +122,10 @@ class ImporterDef:
     context_keys: Tuple[str, ...] = ()
     module: str = "core"
     write_permission: str = ""  # the entity write perm gating import (D12)
+    # FOSS-28: the perm an update_only / upsert import ALSO needs (an import
+    # that edits existing records). "" = ``write_permission`` covers updates
+    # (a dedicated import key such as ``contacts.import``).
+    update_permission: str = ""
     # Dynamic EXTRA columns beyond the static ``columns`` tuple (plan 26 S3) -
     # e.g. one column per a workspace's REGISTERED custom fields, which cannot
     # be known at boot-time registration. Resolved from the job's own tenant +
