@@ -556,7 +556,7 @@ def test_sorento_test_rejects_missing_url_and_key():
     provider = SorentoProvider()
     assert provider.test({"baseUrl": ""}, {"apiKey": "k"}).ok is False
     non_http = provider.test({"baseUrl": "sorento.example.com"}, {"apiKey": "k"})
-    assert non_http.ok is False and "http://" in non_http.message
+    assert non_http.ok is False and "https://" in non_http.message
     no_key = provider.test({"baseUrl": "http://sorento.test"}, {"apiKey": ""})
     assert no_key.ok is False
 

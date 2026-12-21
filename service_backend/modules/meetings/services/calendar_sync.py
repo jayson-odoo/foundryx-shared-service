@@ -146,9 +146,17 @@ def sync_tenant(
         # WHICH calendar, not which identity: a user whose Workspace blocks
         # sharing points this at a personal address, and participant matching
         # still runs off their login email.
-        address = calendar_address_for(opt_in, user)
+        address = calendar_address_for(
+            opt_in, user, impersonating=bool(getattr(source, "impersonates", False))
+        )
         if user is None or not address:
             result.errors.append(f"No calendar address for user {opt_in.user_id}")
+            continue
+        # The save refuses a colleague's address; this catches a row saved
+        # before that rule, which would otherwise mirror their calendar here.
+        owner_id = tenant_users_by_email.get(address.lower())
+        if owner_id is not None and owner_id != opt_in.user_id:
+            result.errors.append(f"{address}: this calendar belongs to another user")
             continue
         try:
             read = _read_calendar(source, address, opt_in, now)

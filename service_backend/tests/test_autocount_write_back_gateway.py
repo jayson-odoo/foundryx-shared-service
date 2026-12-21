@@ -434,7 +434,8 @@ def test_ac_55_41_unknown_scope_is_422_and_no_key(client, db, scopes):
 
 def test_ac_55_41_write_back_scope_needs_companies_manage(client, db):
     c = _company(db)
-    _limited(db, {"autocount.pull.manage"}, "pullonly-s55@example.com")
+    # sync view is what any pull key issuer needs; companies manage is the one missing
+    _limited(db, {"autocount.pull.manage", "autocount.sync.read"}, "pullonly-s55@example.com")
     headers = _login(client, "pullonly-s55@example.com", "limited1234")
     before = db.query(AcPullApiKey).count()
     r = client.post(
@@ -442,6 +443,7 @@ def test_ac_55_41_write_back_scope_needs_companies_manage(client, db):
         json={"name": "k", "companyIds": [c.id], "scopes": ["write_back"]}, headers=headers,
     )
     assert r.status_code == 403, r.text
+    assert r.json()["detail"] == "Issuing a write_back key needs the companies manage permission."
     db.expire_all()
     assert db.query(AcPullApiKey).count() == before
     # the plain pull key is still allowed for that user

@@ -72,7 +72,7 @@ Two distinct features, one plan:
    - **Public page** `app/(public)/public/documents/[token]/` (literal `public/` segment - the route-group-collision lesson from sprint-3/02): white-labeled (tenant branding), minimal chrome. File share → preview + Download. Folder share → a read-only Drive-lite tree/grid (+ upload affordance when public+edit). Password gate page when required. Friendly closed/expired message (200 state, not a raw 404 page) when the token resolved but the link is closed. Responsive (≤375px) - house mandate.
    - **Policy** lives on the slice-04 `/documents/settings` form: the `public_sharing` enum (off/view/edit) + (this slice) default per-link expiry / max-upload defaults.
 
-12. **D12 - Permissions.** `documents.share` (declared in slice 04) is **enforced here**: mint/revoke links. `public+edit` minting additionally requires `documents.manage`. Public endpoints are perm-free (token is the capability). `/documents/shares` oversight gated `documents.share`.
+12. **D12 - Permissions.** `documents.share` (declared in slice 04) is **enforced here**: mint/revoke links. `public+edit` minting additionally requires `documents.manage`. **Since the pen-test fix pass (2026-12), every new edit grant needs `documents.manage`**, not only `public+edit`: workspace edit and a named person's edit too (`share_service.update`; an edit grant that already stood may stay). `documents.share` alone can no longer give anyone, the holder included, write access to a file. Test: `tests/test_document_sharing.py::test_share_permission_alone_cannot_hand_out_edit`. Public endpoints are perm-free (token is the capability). `/documents/shares` oversight gated `documents.share`.
 
 ---
 

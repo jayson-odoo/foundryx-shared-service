@@ -72,6 +72,81 @@ describe('ShareDialog (Google model)', () => {
     expect(screen.getByText(/Public links are turned off/i)).toBeInTheDocument();
   });
 
+  // Pen-test finding: Share documents alone could hand out edit, which lets the
+  // holder upload over the files; only a manager may, so the dialog locks it.
+  it.each(['Person role', 'General role'])(
+    'without Manage documents, Editor is locked in %s',
+    async (select) => {
+      ensureShare.mockResolvedValue({
+        ...baseShare,
+        generalAccess: 'workspace',
+        people: [{ id: 'u-1', name: 'Ada Lovelace', email: 'ada@example.com', capability: 'view' }],
+      });
+      render(<ShareDialog target={TARGET} ceiling="edit" canManage={false} onClose={() => {}} />);
+      await screen.findByTestId('share-url');
+      expect(screen.getByText('Edit access requires the Manage documents permission.')).toBeInTheDocument();
+
+      fireEvent.click(screen.getByRole('combobox', { name: select }));
+      fireEvent.click(screen.getByRole('option', { name: 'Editor (locked)' }));
+
+      expect(updateShare).not.toHaveBeenCalled();
+    },
+  );
+
+  // A restricted share can carry a stored Editor role; widening it to the
+  // workspace without Manage documents would hand out edit (server 403), so
+  // the dialog widens it as Viewer instead.
+  it('without Manage documents, widening a restricted Editor share sends Viewer', async () => {
+    ensureShare.mockResolvedValue({ ...baseShare, generalAccess: 'restricted', capability: 'edit' });
+    render(<ShareDialog target={TARGET} ceiling="edit" canManage={false} onClose={() => {}} />);
+    await screen.findByTestId('share-url');
+
+    fireEvent.click(screen.getByRole('combobox', { name: 'General access' }));
+    fireEvent.click(screen.getByRole('option', { name: 'Anyone in the workspace' }));
+
+    expect(updateShare).toHaveBeenCalledWith('s-1', { generalAccess: 'workspace', capability: 'view' });
+  });
+
+  it('a manager widening a restricted Editor share keeps Editor', async () => {
+    ensureShare.mockResolvedValue({ ...baseShare, generalAccess: 'restricted', capability: 'edit' });
+    render(<ShareDialog target={TARGET} ceiling="edit" canManage onClose={() => {}} />);
+    await screen.findByTestId('share-url');
+
+    fireEvent.click(screen.getByRole('combobox', { name: 'General access' }));
+    fireEvent.click(screen.getByRole('option', { name: 'Anyone in the workspace' }));
+
+    expect(updateShare).toHaveBeenCalledWith('s-1', { generalAccess: 'workspace' });
+  });
+
+  it('a manager on a view-only ceiling making a restricted Editor share public sends Viewer', async () => {
+    ensureShare.mockResolvedValue({ ...baseShare, generalAccess: 'restricted', capability: 'edit' });
+    render(<ShareDialog target={TARGET} ceiling="view" canManage onClose={() => {}} />);
+    await screen.findByTestId('share-url');
+
+    fireEvent.click(screen.getByRole('combobox', { name: 'General access' }));
+    fireEvent.click(screen.getByRole('option', { name: 'Anyone with the link' }));
+
+    expect(updateShare).toHaveBeenCalledWith('s-1', { generalAccess: 'public', capability: 'view' });
+  });
+
+  // L20: a closed picker holding a locked Editor role reads in full.
+  it('without Manage documents, a held Editor role gets a picker wide enough for "Editor (locked)"', async () => {
+    ensureShare.mockResolvedValue({
+      ...baseShare,
+      generalAccess: 'workspace',
+      capability: 'edit',
+      people: [{ id: 'u-1', name: 'Ada Lovelace', email: 'ada@example.com', capability: 'edit' }],
+    });
+    render(<ShareDialog target={TARGET} ceiling="edit" canManage={false} onClose={() => {}} />);
+    await screen.findByTestId('share-url');
+
+    for (const name of ['Person role', 'General role']) {
+      const trigger = screen.getByRole('combobox', { name });
+      expect(trigger).toHaveTextContent('Editor (locked)');
+      expect(trigger.closest('.shrink-0')).toHaveClass('w-40');
+    }
+  });
+
   it('renders the People + General access sections', async () => {
     render(<ShareDialog target={TARGET} ceiling="view" canManage onClose={() => {}} />);
     await screen.findByTestId('share-url');

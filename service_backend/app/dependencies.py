@@ -114,13 +114,17 @@ def user_session_valid(user: Optional[User], payload: dict) -> bool:
 
     Shared by every path that turns a staff JWT into a user (``_resolve_user``,
     the omnichannel media route, the omnichannel WS staff branch) so they can
-    never drift: only an ACTIVE user's token authenticates (a user later set
+    never drift: only an ACTIVE, untrashed user's token authenticates (a user later set
     BLOCKED / INACTIVE is signed out on their next request), and only a token
     issued after the user's last revocation stamp.
     """
     if user is None:
         return False
     if user.status != UserStatus.ACTIVE.value:
+        return False
+    # A trashed user keeps their status and revocation stamp, so check it here
+    # for every caller (the live socket loads the user without a trash filter).
+    if getattr(user, "is_trashed", False):
         return False
     # Revoked by a password set/reset, block or logout after this token was issued.
     if token_issued_before(payload, user.tokens_valid_after):
@@ -197,6 +201,11 @@ def _maybe_apply_impersonation(request: Request, db: Session, real_user: User) -
 
     target = UserRepository(db).get_by_id(target_id, real_user.tenant_id)
     if target is None or target.status != UserStatus.ACTIVE.value:
+        return real_user
+    # The start rules hold on every request, not only at start: a role edit
+    # after start must not let the session reach a permission the admin lacks.
+    target_keys = effective_permission_keys(target)
+    if IMPERSONATE_PERMISSION in target_keys or not target_keys <= effective_permission_keys(real_user):
         return real_user
 
     request.state.impersonation_session_id = row.id
