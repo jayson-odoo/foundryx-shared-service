@@ -426,6 +426,96 @@ def test_omnichannel_embed_assertion_without_exp_is_refused(client, session_fact
     assert oe._exchange(client, oe._assertion(iss=cid, workspace_id=wid)).status_code == 200
 
 
+def test_ideation_embed_assertion_exp_more_than_15_minutes_ahead_is_refused(ideation_session_factory):
+    from fastapi.testclient import TestClient
+
+    from app.database import get_db
+    from app.main import app
+    from tests import test_ideation_embed as ie
+
+    def override_get_db():
+        db = ideation_session_factory()
+        try:
+            yield db
+        finally:
+            db.close()
+
+    app.dependency_overrides[get_db] = override_get_db
+    try:
+        with TestClient(app) as client:
+            ie._seed_connection(ideation_session_factory)
+            now = int(time.time())
+            res = ie._session(client, assertion=ie._assertion(iat=now, exp=now + 3600))
+            assert res.status_code == 401, res.text
+            assert "15 minutes" in res.text
+            # The documented lifetime (15 min) passes, with clock skew.
+            assert ie._session(client, assertion=ie._assertion(iat=now, exp=now + 900 + 30)).status_code == 200
+    finally:
+        app.dependency_overrides.clear()
+
+
+def test_omnichannel_embed_assertion_exp_more_than_15_minutes_ahead_is_refused(client, session_factory):
+    from tests import test_omnichannel_embed as oe
+
+    cid = oe._make_connection(session_factory)
+    wid = oe._workspace_id(session_factory)
+    now = int(time.time())
+    res = oe._exchange(client, oe._assertion(iss=cid, workspace_id=wid, iat=now, exp=now + 3600))
+    assert res.status_code == 401, res.text
+    assert res.json()["error"]["code"] == "invalid_assertion"
+    assert "15 minutes" in res.json()["error"]["message"]
+    ok = oe._exchange(client, oe._assertion(iss=cid, workspace_id=wid, iat=now, exp=now + 900 + 30))
+    assert ok.status_code == 200, ok.text
+
+
+# ── migrations fail fast on a held lock ──────────────────────────────────────
+
+
+class _RecordingBind:
+    """A Postgres-shaped bind that records every statement (no database)."""
+
+    class dialect:  # noqa: N801 - mimics ``bind.dialect.name``
+        name = "postgresql"
+
+    def __init__(self):
+        self.sql = []
+
+    def exec_driver_sql(self, sql, *args, **kwargs):
+        self.sql.append(str(sql))
+
+    def execute(self, stmt, *args, **kwargs):
+        self.sql.append(str(stmt))
+        return []
+
+
+@pytest.mark.parametrize(
+    "path",
+    [
+        "alembic/versions/foss27_link_token_hash.py",
+        "alembic/versions/foss27_outbox_link_mask.py",
+        "modules/ideation/alembic/versions/0027_ideation_link_token_hash.py",
+    ],
+)
+def test_foss27_migration_sets_lock_timeout_before_any_lock(path, monkeypatch):
+    """ADD COLUMN takes ACCESS EXCLUSIVE until the migration commits: the
+    upgrade must give up after a short wait instead of queueing every request
+    behind a lock held by a long transaction."""
+    import importlib.util
+    import pathlib
+    from types import SimpleNamespace
+
+    full = pathlib.Path(__file__).resolve().parents[1] / path
+    spec = importlib.util.spec_from_file_location(f"foss27_mig_{full.stem}", full)
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    bind = _RecordingBind()
+    monkeypatch.setattr(mod, "op", SimpleNamespace(get_bind=lambda: bind))
+    mod.upgrade()
+    assert bind.sql, "upgrade ran no statement"
+    assert bind.sql[0].strip().upper().startswith("SET LOCAL LOCK_TIMEOUT"), bind.sql[0]
+    assert "5s" in bind.sql[0]
+
+
 # ── (e) impersonation maximum age ────────────────────────────────────────────
 
 
