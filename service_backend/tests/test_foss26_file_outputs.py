@@ -305,3 +305,43 @@ def test_zip_dedup_is_case_insensitive_and_capped():
     second = _unique_zip_name(long, used)
     assert second.endswith(" (1).pdf")
     assert len(second.encode("utf-8")) <= ZIP_NAME_MAX_BYTES
+
+
+def test_submission_export_fills_the_ui_columns(client):
+    """The Submissions tab's Export now calls the server route with its own
+    column keys, segment sentinel and sort (form-submissions-tab.tsx)."""
+    h = _admin(client)
+    form = _public_form(client, h)
+    assert client.post(
+        f"/public/forms/default/{form['slug']}/submissions", json={"answers": {"note": "=1+1"}}
+    ).status_code == 204
+    res = client.get(
+        f"/forms/{form['id']}/submissions/export"
+        "?columns=respondent,statusLabel,versionNumber,submittedAt,answers.note"
+        "&segment=all&sort_by=submittedAt&sort_dir=desc&search=",
+        headers=h,
+    )
+    assert res.status_code == 200, res.text
+    rows = _rows(res.text)
+    assert rows[0] == ["respondent", "statusLabel", "versionNumber", "submittedAt", "answers.note"]
+    respondent, status_label, version, submitted_at, note = rows[1]
+    assert respondent == "Anonymous"
+    assert status_label and version and submitted_at
+    assert note == "'=1+1"
+
+
+def test_forms_list_export_fills_the_ui_columns(client):
+    """The Forms list Export calls the server route with the list config's
+    column keys (use-forms-list-config.tsx)."""
+    h = _admin(client)
+    form = _public_form(client, h, name="Plain list form")
+    res = client.get(
+        "/forms/export?columns=name,slug,status,access,submissionCount,updatedAt&status_view=active",
+        headers=h,
+    )
+    assert res.status_code == 200, res.text
+    rows = _rows(res.text)
+    assert rows[0] == ["name", "slug", "status", "access", "submissionCount", "updatedAt"]
+    row = next(r for r in rows[1:] if r[0] == "Plain list form")
+    assert row[1] == form["slug"] and row[3] == "public" and row[4] == "0"
+    assert row[2] and row[5]
