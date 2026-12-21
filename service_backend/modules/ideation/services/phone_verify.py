@@ -285,9 +285,12 @@ class PhoneStep:
         self.db.add(row)
         self.db.commit()
 
+        # Both paths answer no sooner than this: the floor, or one lookup plus
+        # a delivery call as long as the lookup, whichever is later.
+        answer_at = max(RESPONSE_FLOOR_SECONDS, 2 * round_trip)
         if not registered:
             # Stand in for the delivery call this phone does not get.
-            _pad_until(started, max(RESPONSE_FLOOR_SECONDS, 2 * round_trip))
+            _pad_until(started, answer_at)
             return {"sent": True}
 
         try:
@@ -301,7 +304,7 @@ class PhoneStep:
             # Not delivered: the code must not stay usable, and the row must
             # answer verify exactly like an unknown phone's decoy.
             self._decoy(row_id)
-        _pad_until(started, RESPONSE_FLOOR_SECONDS)
+        _pad_until(started, answer_at)
         return {"sent": True}
 
     def verify(self, phone: str, code: str) -> Dict[str, Any]:

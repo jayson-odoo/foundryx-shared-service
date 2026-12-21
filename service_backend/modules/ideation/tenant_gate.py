@@ -19,7 +19,7 @@ from fastapi import Depends
 from sqlalchemy.orm import Session
 
 from app.api_errors import ApiError
-from app.database import get_db
+from app.database import get_db, release_read_transactions
 from app.models.tenant import Tenant
 from app.repositories.module_repository import ModuleRepository
 from modules.omnichannel.api_auth import ApiWorkspace, get_api_workspace
@@ -61,4 +61,7 @@ def require_ideation_api_workspace(
     omnichannel key dependency."""
     if not ideation_serves(db, api_ws.tenant_id):
         raise ApiError(403, NOT_ENABLED_CODE, NOT_ENABLED_MESSAGE)
+    # get_api_workspace released its read transaction before yielding; the
+    # gate's reads opened a new one, so release it again before slow work.
+    release_read_transactions()
     return api_ws
