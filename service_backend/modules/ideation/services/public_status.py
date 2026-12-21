@@ -138,7 +138,7 @@ class PublicIdeaStatusService:
         if not _TOKEN_RE.fullmatch(token or ""):
             return None
 
-        idea = self.db.query(Idea).filter(Idea.status_token == token).first()
+        idea = self.db.query(Idea).filter(Idea.status_token.matches(token)).first()
         if idea is None:
             return None
 

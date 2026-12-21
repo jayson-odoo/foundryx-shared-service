@@ -16,7 +16,7 @@ Access resolution (``_effective_capability``):
 Security invariants (never the client): the ceiling is clamped at every public
 serve; stored ``user_id``/``file_links`` ids are validated to the share's tenant
 at save and tenant-scoped at resolve; public writes ride their own throttle
-bucket + honeypot + sniff floor + quota + per-link caps + ``share:{token}`` audit.
+bucket + honeypot + sniff floor + quota + per-link caps + ``share:{share_id}`` audit (FOSS-27: never the token itself).
 """
 import secrets
 from datetime import datetime, timezone
@@ -667,7 +667,7 @@ class ShareService:
             None,
             "replace",
             user,
-            actor_id=None if user else f"share:{token}",
+            actor_id=None if user else f"share:{share.id}",
         )
         share.uploads_count += 1
         share.uploads_bytes += len(content)

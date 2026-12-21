@@ -179,6 +179,7 @@ def test_email_change_tokens_are_not_stored(client, session_factory):
 
 
 def _make_folder(client, headers) -> str:
+    assert client.put("/documents/settings", json={"publicSharing": "view"}, headers=headers).status_code == 200
     res = client.post("/documents/folders", headers=headers, json={"name": f"foss27-{time.time_ns()}"})
     assert res.status_code in (200, 201), res.text
     return res.json()["id"]
@@ -193,7 +194,7 @@ def test_document_share_token_is_not_stored(client, session_factory):
     assert share.status_code in (200, 201), share.text
     body = share.json()
     raw = body["token"]
-    client.patch(f"/documents/shares/{body['id']}", headers=headers, json={"generalAccess": "public"})
+    client.patch(f"/documents/shares/{body['id']}", headers=headers, json={"generalAccess": "public", "capability": "view"})
 
     db = session_factory()
     try:
@@ -216,7 +217,7 @@ def test_document_share_link_issued_before_migration_still_works(client, session
     headers = _auth(_login(client))
     folder_id = _make_folder(client, headers)
     share = client.post("/documents/shares/ensure", headers=headers, json={"targetKind": "folder", "targetId": folder_id}).json()
-    client.patch(f"/documents/shares/{share['id']}", headers=headers, json={"generalAccess": "public"})
+    client.patch(f"/documents/shares/{share['id']}", headers=headers, json={"generalAccess": "public", "capability": "view"})
 
     legacy = "legacy-share-token-00000000000000000000000000"
     db = session_factory()
@@ -473,3 +474,140 @@ def test_impersonation_older_than_cap_ends_and_runs_as_admin(client, session_fac
     finally:
         db.close()
     assert client.get("/impersonation/current", headers=admin).json() is None
+
+
+# ── crew review additions ────────────────────────────────────────────────────
+
+
+def test_reset_token_never_in_logs_or_responses(client, session_factory, caplog):
+    import logging
+
+    caplog.set_level(logging.DEBUG)
+    forgot = client.post("/auth/forgot-password", json={"email": ACTIVE_EMAIL})
+    db = session_factory()
+    try:
+        raw = _link_token(_latest_mail(db, ACTIVE_EMAIL, "auth.password_reset").html_body, "/change-password")
+    finally:
+        db.close()
+    weak = client.post("/auth/set-password", json={"token": raw, "password": "short"})
+    ok = client.post("/auth/set-password", json={"token": raw, "password": STRONG_PASSWORD})
+    used = client.post("/auth/set-password", json={"token": raw, "password": STRONG_PASSWORD})
+    assert ok.status_code == 200 and used.status_code == 400
+    for res in (forgot, weak, ok, used):
+        assert raw not in res.text
+    assert raw not in caplog.text
+    assert _sha(raw) not in caplog.text
+
+
+def test_email_change_token_never_in_logs_or_responses(client, session_factory, caplog):
+    import logging
+
+    caplog.set_level(logging.DEBUG)
+    token = _login(client)
+    req = client.post(
+        "/me/change-email", headers=_auth(token), json={"newEmail": NEW_EMAIL, "password": ACTIVE_PASSWORD}
+    )
+    pending = client.get("/me/change-email", headers=_auth(token))
+    db = session_factory()
+    try:
+        raw = _link_token(_latest_mail(db, ACTIVE_EMAIL, "account.email_change_approve").html_body, "/approve-email-change")
+    finally:
+        db.close()
+    ok = client.post("/auth/approve-email-change", json={"token": raw})
+    again = client.post("/auth/approve-email-change", json={"token": raw})
+    for res in (req, pending, ok, again):
+        assert raw not in res.text
+    assert raw not in caplog.text
+
+
+def test_unknown_share_token_is_not_echoed(client, caplog):
+    import logging
+
+    caplog.set_level(logging.DEBUG)
+    probe = "probe-share-token-0000000000000000000000000000"
+    res = client.get(f"/public/documents/{probe}")
+    assert res.status_code == 404
+    assert probe not in res.text
+
+
+def test_public_edit_upload_audit_actor_is_not_the_token(client, session_factory):
+    from app.workflow_engine.entity_events import register_event_subscriber, unregister_event_subscriber
+
+    headers = _auth(_login(client))
+    folder_id = _make_folder(client, headers)
+    assert client.put("/documents/settings", json={"publicSharing": "edit"}, headers=headers).status_code == 200
+    share = client.post("/documents/shares/ensure", headers=headers, json={"targetKind": "folder", "targetId": folder_id}).json()
+    upd = client.patch(f"/documents/shares/{share['id']}", headers=headers, json={"generalAccess": "public", "capability": "edit"})
+    assert upd.status_code == 200, upd.text
+    events = []
+
+    def _sub(db, event):
+        events.append(event)
+
+    register_event_subscriber(_sub)
+    try:
+        pdf = b"%PDF-1.4\n1 0 obj<<>>endobj\ntrailer<<>>\n%%EOF\n"
+        res = client.post(
+            f"/public/documents/{share['token']}/upload", files={"file": ("a.pdf", pdf, "application/pdf")}
+        )
+        assert res.status_code == 204, res.text
+    finally:
+        unregister_event_subscriber(_sub)
+    actors = [str((e.get("actor") or {}).get("id")) for e in events]
+    assert f"share:{share['id']}" in actors
+    assert not any(share["token"] in a for a in actors)
+
+
+def test_lookup_is_by_hash_only(client, session_factory):
+    """A row holding the plaintext but no hash (never backfilled) is NOT found:
+    lookups never compare the plaintext column."""
+    raw = "unhashed-plain-token-0000000000000000000000000"
+    db = session_factory()
+    try:
+        user = db.query(User).filter(User.email == ACTIVE_EMAIL).first()
+        db.execute(
+            InviteToken.__table__.insert().values(
+                id="unhashed-1",
+                token=raw,
+                token_hash=None,
+                user_id=user.id,
+                tenant_id=DEFAULT_TENANT_ID,
+                expires_at=datetime.now(timezone.utc) + timedelta(minutes=30),
+            )
+        )
+        db.commit()
+    finally:
+        db.close()
+    assert client.post("/auth/set-password", json={"token": raw, "password": STRONG_PASSWORD}).status_code == 400
+
+
+def test_missing_fernet_key_fails_closed_for_reshown_links(client, session_factory, monkeypatch):
+    from app.models.document import FileShare
+
+    headers = _auth(_login(client))
+    folder_id = _make_folder(client, headers)
+    monkeypatch.setattr(settings, "fernet_key", "")
+    res = client.post("/documents/shares/ensure", headers=headers, json={"targetKind": "folder", "targetId": folder_id})
+    assert res.status_code == 503
+    assert "encryption key" in res.json()["detail"]
+    db = session_factory()
+    try:
+        # Nothing written, and never a plaintext fallback.
+        assert db.query(FileShare).filter(FileShare.target_id == folder_id).count() == 0
+    finally:
+        db.close()
+
+
+def test_changed_fernet_key_cannot_show_link_and_never_falls_back(client, session_factory, monkeypatch):
+    headers = _auth(_login(client))
+    folder_id = _make_folder(client, headers)
+    share = client.post("/documents/shares/ensure", headers=headers, json={"targetKind": "folder", "targetId": folder_id})
+    assert share.status_code == 200
+    raw = share.json()["token"]
+    client.patch(f"/documents/shares/{share.json()['id']}", headers=headers, json={"generalAccess": "public", "capability": "view"})
+    monkeypatch.setattr(settings, "fernet_key", "MTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTE=")
+    shown = client.post("/documents/shares/ensure", headers=headers, json={"targetKind": "folder", "targetId": folder_id})
+    assert shown.status_code == 503
+    assert "key changed" in shown.json()["detail"]
+    # The link itself (hash lookup) still opens for its holder.
+    assert client.get(f"/public/documents/{raw}").json()["state"] == "open"

@@ -386,7 +386,7 @@ class DocumentService:
     ) -> FileOut:
         """Upload pipeline. ``actor`` is the authenticated User, or None for an
         anonymous public-edit write - in which case ``actor_id`` carries the
-        synthetic ``share:{token}`` id so the audit/file event is attributed to
+        synthetic ``share:{share_id}`` id (never the link token, FOSS-27) so the audit/file event is attributed to
         the share, never a User (D6). ``created_by``/``uploaded_by`` stay NULL
         for anonymous writes."""
         author_id = actor.id if actor else None

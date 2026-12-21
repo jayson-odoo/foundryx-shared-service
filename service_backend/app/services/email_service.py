@@ -14,6 +14,8 @@ from typing import Any, Dict
 
 from sqlalchemy.orm import Session
 
+from app.config import settings
+from app.link_tokens import mask_link_token
 from app.models.email_outbox import OUTBOX_PENDING, OUTBOX_SENT, EmailOutbox
 from app.repositories.connection_repository import ConnectionRepository
 from app.services.email_templates import render_email
@@ -135,8 +137,11 @@ class OutboxEmailService:
         if connection is None:
             # Dev fallback - identical DX to the old DevLog adapter.
             link = context.get("link", "")
-            logger.info("[email:%s] to=%s link=%s", template_key, to_email, link)
-            print(f"[email:{template_key}] to={to_email} link={link}")
+            # FOSS-27: a link carries a bearer token; logs keep it masked.
+            # Only a development console shows the full link (dev DX).
+            logger.info("[email:%s] to=%s link=%s", template_key, to_email, mask_link_token(link))
+            if settings.environment == "development":
+                print(f"[email:{template_key}] to={to_email} link={link}")
             row.status = OUTBOX_SENT
             row.sent_at = _now()
         else:

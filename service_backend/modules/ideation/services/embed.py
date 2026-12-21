@@ -37,6 +37,7 @@ from sqlalchemy.orm import Session
 
 from app.config import settings
 from app.secrets import decrypt_secret, encrypt_secret
+from app.assertions import assertion_failure_message
 from app.security import create_access_token, decode_access_token
 
 from ..models import EmbedConnection
@@ -273,16 +274,19 @@ def verify_and_mint(
 
     # Signature + audience + expiry, verified against THIS connection's secret.
     try:
+        # FOSS-27: ``exp`` is REQUIRED - a signed assertion without it would
+        # never expire.
         claims = jwt.decode(
             assertion,
             secret,
             algorithms=[settings.jwt_algorithm],
             audience=ASSERTION_AUDIENCE,
+            options={"require_exp": True},
         )
     except ExpiredSignatureError:
         raise IdeationEmbedError(401, "expired", "Assertion has expired.")
     except (JWTClaimsError, JWTError):
-        raise IdeationEmbedError(401, "invalid_assertion", "Assertion verification failed.")
+        raise IdeationEmbedError(401, "invalid_assertion", assertion_failure_message(assertion))
 
     if claims.get("iss") != ASSERTION_ISSUER:
         raise IdeationEmbedError(401, "invalid_assertion", "Unexpected assertion issuer.")
