@@ -846,7 +846,7 @@ Starts the **published** version of an owned, active workflow whose trigger is t
 Only these node types. Anything else is refused with `422 node_not_allowed`, naming the node id and `nodeType`, on create, edit, validate and publish. The check also runs when a run starts, whoever published the version, so a run with a node outside this list fails before any node executes.
 
 * **Triggers:** `omnichannel.message_received`, `omnichannel.conversation_opened`, `omnichannel.conversation_closed`, `omnichannel.conversation_assigned`, `omnichannel.contact_tag_added`, `omnichannel.contact_tag_removed`, `omnichannel.contact_field_changed`, `omnichannel.lifecycle_changed`, `omnichannel.broadcast_completed`, and `entity.shortcut` with `entityType` `omnichannel_contact` only.
-* **Actions:** `omnichannel.get_contact`, `omnichannel.send_message`, `omnichannel.add_tag`, `omnichannel.remove_tag`, `omnichannel.update_field`, `omnichannel.update_lifecycle`, `omnichannel.open_conversation`, `omnichannel.close_conversation`, `omnichannel.add_comment`, `omnichannel.ask_question`, `omnichannel.wait`, `omnichannel.business_hours`, `http.request`.
+* **Actions:** `omnichannel.get_contact`, `omnichannel.send_message`, `omnichannel.add_tag`, `omnichannel.remove_tag`, `omnichannel.update_field`, `omnichannel.update_lifecycle`, `omnichannel.open_conversation`, `omnichannel.close_conversation`, `omnichannel.add_comment`, `omnichannel.ask_question`, `omnichannel.wait`, `omnichannel.business_hours`, `omnichannel.host_call`, `http.request`.
 * **Branch:** `if`.
 
 A node's `position` (`{ "x": 0, "y": 0 }`, finite numbers) is optional. On create, edit and validate, a node with no valid position is given one: `x` `0`, one row of 120 per node in definition order, starting 120 below the largest `y` you gave (or at `y` `0` when none), so the dashboard editor can draw it. Positions you gave that are valid are kept. The stored draft and every published version carry the positions.
@@ -873,6 +873,25 @@ The `http.request` node calls a URL you control. The rule is the one the consume
 * A response is read up to 256 KB; the cap counts the bytes received.
 * A target is refused when it is, or a public-looking name resolves to, an address in any of these ranges: IPv4 `0.0.0.0/8`, `10.0.0.0/8`, `100.64.0.0/10`, `127.0.0.0/8`, `169.254.0.0/16`, `172.16.0.0/12`, `192.0.0.0/24`, `192.0.2.0/24`, `192.88.99.0/24`, `192.168.0.0/16`, `198.18.0.0/15`, `198.51.100.0/24`, `203.0.113.0/24`, `224.0.0.0/4`, `240.0.0.0/4`, `255.255.255.255`; IPv6 `::`, `::1`, `::ffff:0:0/96` (judged by the mapped IPv4 address), `64:ff9b::/96`, `64:ff9b:1::/48`, `100::/64`, `2001::/23`, `2001:db8::/32`, `2002::/16`, `fc00::/7`, `fe80::/10`, `fec0::/10`, `ff00::/8`. `localhost` and `.local` names are refused too. This is one rule for every outbound call the service makes for you (workflow requests, webhooks and media URLs).
 * A refused target fails the node with the guard's message, the nodes after it are `skipped`, and no connection is attempted. The URL is checked when the node runs, so a URL taken from `inputs` is checked then.
+
+### Calling your app - `omnichannel.host_call`
+
+The `omnichannel.host_call` node calls your own app, signed, and hands the result to later steps. Connect your app once per workspace, with the workspace key.
+
+* `PUT /api/v1/omnichannel/host-connection` body `{ "url", "secret", "actions" }`. `url` is an `https://` address (same address rule as `http.request`). `secret` is 32 to 200 characters you choose; it is stored encrypted, never returned, and may be left out on a later PUT to keep it. `actions` lists what your app declares: `{ "key", "label", "inputs": [{ "key", "label", "type", "required" }], "outputs": [{ "key", "label", "type" }] }`, with `type` one of `text`, `number`, `boolean`, up to 50 actions and 20 fields each.
+* `GET /api/v1/omnichannel/host-connection` returns `{ workspaceId, url, actions, updatedAt }` (404 until connected). `DELETE` removes it (204).
+* `GET /workflows/catalog` lists the declared actions under `options.hostActions`.
+
+A node config is `{ "action": "<key>", "inputs": [{ "key", "value" }] }`; each value may hold merge tokens. At save, validate and publish the action must be declared and every required input given, else `422 invalid_definition` (`details.field` `action` or `inputs`). At run the inputs are typed as declared; an empty required input fails the node.
+
+Each run step sends one `POST` to `url` with a JSON body `{ "action", "workspaceId", "workflowId", "runId", "nodeId", "input" }` and these headers:
+
+* `X-Fx-Timestamp`: Unix seconds. Refuse a request whose timestamp is more than five minutes old.
+* `X-Fx-Content-Sha256`: hex SHA-256 of the raw body.
+* `X-Fx-Signature`: `sha256=` and the hex HMAC-SHA256 of `{timestamp}.{raw body}` with your secret (the same signature as consumer webhooks).
+* `X-Fx-Idempotency-Key`: `{runId}:{nodeId}`. A retry of the same step repeats it.
+
+Answer `2xx` with `{ "result": { "<output key>": value } }` holding every declared output with its declared type. Any other status, a missing output or a wrong type fails the node. Later steps read an output as `nodes.<nodeId>.result.<key>`. A test or sandbox run does not call your app; the node succeeds with `skipped` true and no result.
 
 ---
 

@@ -989,6 +989,29 @@ class WorkflowOwner(OmniBase):
     created_at = Column(UTCDateTime(), server_default=func.now(), nullable=False)
 
 
+class HostConnection(OmniBase):
+    """The host app a workspace's workflows may call (the signed host step).
+
+    One row per workspace. ``url`` is the single https endpoint every signed
+    call is POSTed to; ``secret_encrypted`` is the Fernet-encrypted per-workspace
+    signing secret (never returned by any route); ``actions_json`` is the list
+    of typed actions the host declares (key, label, typed inputs and outputs).
+    """
+
+    __tablename__ = "host_connections"
+
+    id = Column(String, primary_key=True, default=_uuid)
+    tenant_id = Column(String, nullable=False, index=True)
+    workspace_id = Column(String, ForeignKey("workspaces.id"), nullable=False, unique=True)
+    url = Column(String, nullable=False)
+    secret_encrypted = Column(Text, nullable=False)
+    actions_json = Column(JSON(none_as_null=True), nullable=False, default=list)
+    created_at = Column(UTCDateTime(), server_default=func.now(), nullable=False)
+    updated_at = Column(
+        UTCDateTime(), server_default=func.now(), onupdate=func.now(), nullable=False
+    )
+
+
 class WebhookDelivery(OmniBase):
     """One durable delivery attempt-set for an event → endpoint (AC-01-24).
 

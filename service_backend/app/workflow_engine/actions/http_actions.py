@@ -248,6 +248,23 @@ def http_request(
 
     headers = _headers(config, ctx)
     body, default_content_type = _body_and_content_type(config, ctx)
+    return perform_request(method, url, headers, body, default_content_type, timeout, started)
+
+
+def perform_request(
+    method: str,
+    url: str,
+    headers: Dict[str, str],
+    body: bytes,
+    default_content_type: str,
+    timeout: int,
+    started: float,
+) -> Dict[str, Any]:
+    """Send an already-built request through the guarded transport and read the
+    capped response. ``started`` is the monotonic start of the whole node: the
+    deadline covers everything since then. Shared by ``http.request`` and the
+    signed host call, which builds its body itself and must not have it
+    merge-rendered a second time."""
     if default_content_type and not any(k.lower() == "content-type" for k in headers):
         headers["Content-Type"] = default_content_type
 
