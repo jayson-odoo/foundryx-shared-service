@@ -7,6 +7,7 @@ Behaviour card: documentation/plans/sprint-5/ss-autocount-timeout-readback.md. T
 
 from __future__ import annotations
 
+from types import SimpleNamespace
 from typing import Any, List
 
 import pytest
@@ -320,6 +321,16 @@ class _NoteClient:
 
     def note_timeout_check(self, method, path, code):
         self.notes.append(code)
+
+
+def test_db3_runner_wrappers_forward_the_timeout_check_so_no_decision_row_is_dropped():
+    # the db3 runner's test taps wrap the real client; a timeout check through them must reach it
+    from modules.autocount.write_back.runner import _FaultClient, _Tap, _TapClient
+
+    inner = _NoteClient()
+    wrapped = _FaultClient(_TapClient(inner, _Tap()), SimpleNamespace(fault=None))
+    tr.note(wrapped, "PUT", "/x", tr.SAVED_AFTER_TIMEOUT)
+    assert inner.notes == [tr.SAVED_AFTER_TIMEOUT]
 
 
 def test_no_retry_once_the_action_deadline_has_passed():

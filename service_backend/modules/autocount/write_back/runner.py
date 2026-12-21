@@ -882,6 +882,11 @@ class _TapClient:
     def attach_call_log(self, log: cl.CallLog) -> None:
         cl.attach_call_log(self._inner, log)
 
+    def note_timeout_check(self, method: str, path: str, code: str) -> None:
+        hook = getattr(self._inner, "note_timeout_check", None)
+        if callable(hook):
+            hook(method, path, code)
+
     def set_auth_headers(self, headers: Dict[str, str]) -> None:
         auth.attach_headers(self._inner, headers)
 
@@ -1302,6 +1307,9 @@ class _FaultClient:
     def attach_call_log(self, log: cl.CallLog) -> None:
         self._inner.attach_call_log(log)
 
+    def note_timeout_check(self, method: str, path: str, code: str) -> None:
+        self._inner.note_timeout_check(method, path, code)
+
     def post(self, path: str, body: object):
         mode, self._run.fault = self._run.fault, None
         if mode == "before":
@@ -1397,10 +1405,11 @@ class _BatchRun:
         return int(self.db.query(sa_func.count(AcApiCallLog.id)).filter(
             AcApiCallLog.tenant_id == self.tenant_id, AcApiCallLog.company_id == self.company.id,
             AcApiCallLog.actor == cl.ACTOR_RUNNER, AcApiCallLog.created_at >= since,
-            AcApiCallLog.method == "POST").scalar() or 0)
+            AcApiCallLog.method == "POST", AcApiCallLog.outcome != cl.TIMEOUT_CHECK).scalar() or 0)
 
     def _call_log_counts(self, since: datetime) -> "tuple[int, int]":
-        """``(rows, PUT rows)`` this company's runner calls added to ``ac_api_call_log`` since ``since``."""
+        """``(rows, PUT rows)`` this company's runner calls added to ``ac_api_call_log`` since ``since``. A timeout
+        check is a decision, not a call, so it is not counted."""
         from sqlalchemy import func as sa_func
         from modules.autocount.models import AcApiCallLog
 
@@ -1408,6 +1417,7 @@ class _BatchRun:
         base = self.db.query(sa_func.count(AcApiCallLog.id)).filter(
             AcApiCallLog.tenant_id == self.tenant_id, AcApiCallLog.company_id == self.company.id,
             AcApiCallLog.actor == cl.ACTOR_RUNNER, AcApiCallLog.created_at >= since,
+            AcApiCallLog.outcome != cl.TIMEOUT_CHECK,
         )
         return int(base.scalar() or 0), int(base.filter(AcApiCallLog.method == "PUT").scalar() or 0)
 

@@ -833,7 +833,7 @@ class WriteBackService(WriteFrame):
             return self._finish(row, OUTCOME_PENDING, settled.pending, message=message)
         if settled.after is not None:  # the PO changed after a timeout: the normal verify decides
             return self._verify_put(plan, company, client, row, reader, before, body, so_doc, settled.after,
-                                    timeout_client=client)
+                                    timed_out=True)
         response = settled.response
         row.response_status = response.status_code
         # a failure keeps its status and the redacted text only (AC-57-47); a success as it came
@@ -889,16 +889,16 @@ class WriteBackService(WriteFrame):
         so_doc: Optional[Doc],
         after: Doc,
         *,
-        timeout_client: Any = None,
+        timed_out: bool = False,
     ) -> WriteActionResult:
-        """The PO as read back after the PUT, judged (moved out of ``_put_and_verify``). ``timeout_client`` = the PUT
-        timed out and this is the timeout read-back: THIS PUT's own verdict is its decision row (a split's restore
-        PUT that follows writes its own)."""
+        """The PO as read back after the PUT, judged (moved out of ``_put_and_verify``). ``timed_out`` = the PUT
+        timed out and this is the timeout read-back: THIS PUT's own verdict is its decision row on ``client`` (a
+        split's restore PUT that follows writes its own)."""
         row.after_json = payloads.public_doc(after)  # a read-back in hand is always verified, whatever the clock says
         changed = self._shipping_po_changed(row, before, after)
         if changed is not None:
-            if timeout_client is not None:
-                return self._partly_after_timeout(timeout_client, changed, after.get("DocNo"))
+            if timed_out:
+                return self._partly_after_timeout(client, changed, after.get("DocNo"))
             return changed
         is_split = plan.action == ACTION_LINK and any(
             not r.get("DtlKey") for r in body.get("Details") or []
@@ -915,11 +915,11 @@ class WriteBackService(WriteFrame):
             ok = verify_readback(before, after, body, ignore_new_row_location=is_split)
         if not ok:
             result = self._finish(row, OUTCOME_MISMATCH, "READBACK_MISMATCH")
-            if timeout_client is not None:
-                return self._partly_after_timeout(timeout_client, result, after.get("DocNo"))
+            if timed_out:
+                return self._partly_after_timeout(client, result, after.get("DocNo"))
             return result
-        if timeout_client is not None:
-            timeout_readback.note(timeout_client, "PUT", EDIT_PO_PATH, timeout_readback.SAVED_AFTER_TIMEOUT)
+        if timed_out:
+            timeout_readback.note(client, "PUT", EDIT_PO_PATH, timeout_readback.SAVED_AFTER_TIMEOUT)
         if plan.action == ACTION_LINK:  # the next guard sees PUT 1 before the SO row lock is released
             refresh_po_links_from_doc(self.db, company.tenant_id, company.id,
                                       f"{company.database_name}:{plan.doc_key}", after)
