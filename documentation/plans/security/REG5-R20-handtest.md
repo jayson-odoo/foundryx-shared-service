@@ -5,25 +5,28 @@ crew test copy
 
 ## Setup
 1. Sign in as the tenant Admin of the test copy.
-2. Have a second staff user with Documents access (documents.read, documents.share) but WITHOUT Manage documents.
-3. Have a document folder with at least one file.
+2. A second staff user with Documents view and Share documents but WITHOUT Manage documents.
+3. A file in Documents. As Admin, share it with "Anyone in the workspace" as Editor and add the second user as Editor (so the second user holds standing Editor grants; not "Anyone with the link", which refuses every change without Manage documents).
+4. AutoCount installed on the tenant; a third user with AutoCount Companies view, Pull view and Pull manage, but WITHOUT AutoCount Sync view.
 
 ## Steps
 1. Open the sign-in page in a browser tab at 1280 px wide.
-2. Sign in and open Documents from the sidebar.
-3. Open the "..." menu of a file and choose Share.
-4. Sign out, sign in as the second user, open the same file's Share dialog.
-5. Open the role picker next to a person, then the General access role picker.
-6. [mac-only] From a page on another origin, load the sign-in page and a staff page inside an iframe.
-7. Open AutoCount, then Pull, as a user with AutoCount Pull manage but without AutoCount Sync view.
-8. Repeat steps 1 to 5 at 375 px wide.
+2. Sign in as Admin and open Documents from the sidebar.
+3. Right-click the file (long-press on touch) and choose Share.
+4. Sign out, sign in as the second user, right-click the same file and choose Share.
+5. Read the closed role picker next to the person and the closed General access role picker, then open each and pick "Editor (locked)".
+6. In the same dialog, set the person to Viewer, then try "Editor (locked)" again.
+7. [mac-only] From a page on another origin, load the sign-in page and a staff page inside an iframe.
+8. Sign in as the third user and open AutoCount, then Pull.
+9. Repeat steps 1 to 6 at 375 px wide.
 
 ## Expected
 1. Sign-in page loads normally.
 2. Documents list loads normally.
-3. The Admin can choose Editor for people and for general access.
+3. Admin can choose Editor for people and for general access.
 4. The dialog shows "Edit access requires the Manage documents permission."
-5. Editor reads "Editor (locked)" in both pickers and cannot be chosen.
-6. The browser refuses to show both pages inside the frame (frame-ancestors 'self').
-7. The Keys list loads and there is no Issue key button.
-8. Same results at 375 px, nothing clipped.
+5. Both closed pickers read "Editor (locked)" in full; picking it changes nothing.
+6. The person stays Viewer.
+7. The browser refuses to show both pages inside the frame; a /public page still opens in a frame.
+8. The Keys list loads and there is no Issue key button.
+9. Same results at 375 px, nothing clipped, no sideways scroll.

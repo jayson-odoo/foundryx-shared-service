@@ -129,6 +129,24 @@ describe('ShareDialog (Google model)', () => {
     expect(updateShare).toHaveBeenCalledWith('s-1', { generalAccess: 'public', capability: 'view' });
   });
 
+  // L20: a closed picker holding a locked Editor role reads in full.
+  it('without Manage documents, a held Editor role gets a picker wide enough for "Editor (locked)"', async () => {
+    ensureShare.mockResolvedValue({
+      ...baseShare,
+      generalAccess: 'workspace',
+      capability: 'edit',
+      people: [{ id: 'u-1', name: 'Ada Lovelace', email: 'ada@example.com', capability: 'edit' }],
+    });
+    render(<ShareDialog target={TARGET} ceiling="edit" canManage={false} onClose={() => {}} />);
+    await screen.findByTestId('share-url');
+
+    for (const name of ['Person role', 'General role']) {
+      const trigger = screen.getByRole('combobox', { name });
+      expect(trigger).toHaveTextContent('Editor (locked)');
+      expect(trigger.closest('.shrink-0')).toHaveClass('w-40');
+    }
+  });
+
   it('renders the People + General access sections', async () => {
     render(<ShareDialog target={TARGET} ceiling="view" canManage onClose={() => {}} />);
     await screen.findByTestId('share-url');

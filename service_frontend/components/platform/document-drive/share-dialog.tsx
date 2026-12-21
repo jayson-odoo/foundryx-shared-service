@@ -193,7 +193,7 @@ function Body({
             {share.people.map((p) => (
               <li key={p.id} className="flex items-center gap-2 rounded-md border px-2.5 py-1.5" data-testid="share-person">
                 <span className="min-w-0 flex-1 truncate text-sm">{p.name || p.email || p.id}</span>
-                <div className="w-24 shrink-0">
+                <div className={cn('shrink-0', !canManage && p.capability === 'edit' ? 'w-40' : 'w-24')}>
                   <SearchSelect
                     options={roleOptions(!canManage)}
                     value={p.capability ?? 'view'}
@@ -225,7 +225,8 @@ function Body({
           General access
         </Label>
         <div className="flex flex-wrap items-center gap-2">
-          <div className="min-w-0 flex-1">
+          {/* Full row on a phone so the chosen access reads in full; the role picker wraps below. */}
+          <div className="min-w-0 shrink grow basis-full sm:basis-0">
             <SearchSelect
               options={accessOptions}
               value={share.generalAccess}
@@ -245,7 +246,7 @@ function Body({
             />
           </div>
           {share.generalAccess !== 'restricted' && (
-            <div className="w-28 shrink-0">
+            <div className={cn('shrink-0', generalEditDisabled && share.capability === 'edit' ? 'w-40' : 'w-28')}>
               <SearchSelect
                 options={roleOptions(generalEditDisabled)}
                 value={share.capability}
