@@ -28,6 +28,10 @@ class DefaultWorkspaceProtected(Exception):
     pass
 
 
+class WorkspaceMemberNotInTenant(Exception):
+    """A user id to add is not a live user of the workspace's tenant."""
+
+
 class WorkspaceExternalRefInUse(Exception):
     def __init__(self, workspace_id: str):
         super().__init__(workspace_id)
@@ -254,6 +258,8 @@ class WorkspaceService:
     ) -> None:
         if self.repo.get_by_id(ws_id, tenant_id) is None:
             raise WorkspaceNotFound()
+        if set(user_ids) - self.repo.tenant_user_ids(tenant_id, list(user_ids)):
+            raise WorkspaceMemberNotInTenant()
         for uid in user_ids:
             if not self.repo.member_exists(ws_id, uid):
                 self.repo.add_member(ws_id, tenant_id, uid)

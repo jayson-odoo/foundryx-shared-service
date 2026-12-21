@@ -43,7 +43,9 @@ import httpx
 from app.config import settings
 from app.database import release_read_transactions
 from app.integrations.base import TestResult
+from app.services.url_guard import UrlGuardError
 
+from .http_client import OpenProbeError, assert_autocount_base_url_deliverable, guarded_client_for
 from .sinks_sorento import DEFAULT_CONTRACT_VERSION, SINK_CONCURRENCY_KEY, contract_major
 
 SORENTO_PROVIDER_KEY = "sorento"
@@ -154,6 +156,18 @@ class SorentoProvider:
         text = office_hours.hint_text(read)
         return {"baseUrl": {"kind": "text", "text": text}} if text else {}
 
+    def validate_config(self, config: Dict[str, Any]) -> Optional[str]:
+        """The egress guard at save time too (BL-SS-376); it runs again before
+        every request. Blank is the wizard's ``required`` check, not this one."""
+        base_url = str((config or {}).get("baseUrl") or "").strip()
+        if not base_url:
+            return None
+        try:
+            assert_autocount_base_url_deliverable(base_url)
+        except OpenProbeError as exc:
+            return exc.message
+        return None
+
     def test(
         self,
         config: Dict[str, Any],
@@ -173,7 +187,7 @@ class SorentoProvider:
             return TestResult(ok=False, message="Enter the Sorento base URL.")
         if not base_url.lower().startswith(("http://", "https://")):
             return TestResult(
-                ok=False, message="The base URL must start with http:// or https://."
+                ok=False, message="The base URL must start with https://."
             )
         api_key = str(credentials.get("apiKey", "")).strip()
         if not api_key:
@@ -192,7 +206,7 @@ class SorentoProvider:
         url = f"{base_url.rstrip('/')}{_PROBE_PATH}"
         release_read_transactions()  # plan 34
         try:
-            with httpx.Client(timeout=10.0, transport=transport) as client:
+            with guarded_client_for(base_url, 10.0, transport) as client:
                 response = client.post(
                     url,
                     json={"source_refs": [_PROBE_REF]},
@@ -202,6 +216,10 @@ class SorentoProvider:
                         "Content-Type": "application/json",
                     },
                 )
+        except OpenProbeError as exc:
+            return TestResult(ok=False, message=exc.message)
+        except UrlGuardError as exc:
+            return TestResult(ok=False, message=str(exc))
         except httpx.HTTPError:
             # Unreachable / timeout / DNS - distinct from an auth rejection.
             return TestResult(
@@ -253,9 +271,9 @@ class SorentoProvider:
         detail = "its contract endpoint was unreachable"
         release_read_transactions()  # plan 34
         try:
-            with httpx.Client(timeout=10.0, transport=transport) as client:
+            with guarded_client_for(base_url, 10.0, transport) as client:
                 response = client.get(url, headers={"X-API-Key": api_key})
-        except httpx.HTTPError:
+        except (httpx.HTTPError, OpenProbeError, UrlGuardError):
             response = None
         if response is not None:
             detail = f"its contract endpoint answered HTTP {response.status_code}"

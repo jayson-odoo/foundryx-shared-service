@@ -468,7 +468,7 @@ def test_ws_visitor_socket_closes_when_the_epoch_is_bumped_while_open(
         client, session_factory, name="S4 Revoke Live"
     )
     h = _auth(client)
-    ws_module.set_visitor_reverify_seconds(0.05)
+    ws_module.set_reverify_seconds(0.05)
     try:
         with pytest.raises(WebSocketDisconnect) as exc:
             with client.websocket_connect(
@@ -480,24 +480,26 @@ def test_ws_visitor_socket_closes_when_the_epoch_is_bumped_while_open(
                 assert res.status_code == 200
                 sock.receive_text()  # blocks until the revalidator closes it
     finally:
-        ws_module.set_visitor_reverify_seconds(60.0)
+        ws_module.set_reverify_seconds(60.0)
     assert exc.value.code == 4403
 
 
-def test_ws_staff_socket_is_not_revalidated_on_a_timer(client, session_factory, _fake_redis):
-    """Only the VISITOR branch re-verifies (S4) - the staff/embed principals
-    keep their existing behaviour, which this slice is not the place to
-    change. Pinned so a later reader does not "generalize" it by accident."""
+def test_ws_staff_socket_stays_open_while_its_user_keeps_access(
+    client, session_factory, _fake_redis
+):
+    """Every principal re-verifies on the timer now; a staff user who still
+    has access keeps receiving frames across several checks."""
     _wk, _cid, workspace_id, _vid, _token, contact_id = _bootstrap_thread(
         client, session_factory, name="S4 Staff Untouched"
     )
     h = _auth(client)
     staff_token = h["Authorization"].split(" ", 1)[1]
-    ws_module.set_visitor_reverify_seconds(0.05)
+    ws_module.set_reverify_seconds(0.05)
     try:
         with client.websocket_connect(
             f"/omnichannel/ws?workspaceId={workspace_id}&token={staff_token}"
         ) as sock:
+            time.sleep(0.3)  # several checks at ~0.05 s
             client.post(
                 f"/omnichannel/contacts/{contact_id}/messages",
                 headers=h,
@@ -506,7 +508,7 @@ def test_ws_staff_socket_is_not_revalidated_on_a_timer(client, session_factory, 
             frame = json.loads(sock.receive_text())
             assert frame["type"] == "message.created"
     finally:
-        ws_module.set_visitor_reverify_seconds(60.0)
+        ws_module.set_reverify_seconds(60.0)
 
 
 # ── Review round 2, N-new-1: revalidation must NOT stamp presence ───────────
@@ -523,7 +525,7 @@ def test_ws_visitor_revalidation_ticks_do_not_advance_last_seen_at(
         client, session_factory, name="N-new-1 Presence"
     )
 
-    ws_module.set_visitor_reverify_seconds(0.05)
+    ws_module.set_reverify_seconds(0.05)
     try:
         with client.websocket_connect(
             f"/omnichannel/ws?workspaceId={workspace_id}&token={token}"
@@ -535,7 +537,7 @@ def test_ws_visitor_revalidation_ticks_do_not_advance_last_seen_at(
             time.sleep(0.5)  # several revalidation ticks at ~0.05s (+/-20% jitter)
             after_ticks = _identity_for(session_factory, channel_id, visitor_id).last_seen_at
     finally:
-        ws_module.set_visitor_reverify_seconds(60.0)
+        ws_module.set_reverify_seconds(60.0)
 
     assert after_ticks == after_connect
 

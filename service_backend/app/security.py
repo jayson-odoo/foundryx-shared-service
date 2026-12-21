@@ -80,6 +80,13 @@ def create_access_token(
     return jwt.encode(to_encode, settings.jwt_secret, algorithm=settings.jwt_algorithm)
 
 
-def decode_access_token(token: str) -> dict[str, Any]:
-    """Decode/verify a JWT. Raises JWTError on failure."""
-    return jwt.decode(token, settings.jwt_secret, algorithms=[settings.jwt_algorithm])
+def decode_access_token(token: str, *, verify_exp: bool = True) -> dict[str, Any]:
+    """Decode/verify a JWT. Raises JWTError on failure. ``verify_exp=False``
+    only re-checks a token that already opened a live connection (the
+    omnichannel socket); the signature is always verified."""
+    return jwt.decode(
+        token,
+        settings.jwt_secret,
+        algorithms=[settings.jwt_algorithm],
+        options={"verify_exp": verify_exp},
+    )
