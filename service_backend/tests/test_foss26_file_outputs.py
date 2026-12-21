@@ -365,3 +365,41 @@ def test_form_exports_write_dates_as_iso_utc(client):
     forms = _rows(client.get("/forms/export?columns=name,updatedAt", headers=h).text)
     row = next(r for r in forms[1:] if r[0] == "Dated form")
     assert iso_z.match(row[1]), row[1]
+
+
+# ---- xlsx import template dropdowns (same cause: tenant text in a formula) ----
+
+
+def _template_validations(options):
+    import openpyxl
+
+    from app.import_engine.registry import ImportColumn
+    from app.import_engine.service import ImportService
+
+    col = ImportColumn(key="tier", label="Tier", type="enum", options=options)
+    content, _, _ = ImportService(None)._build_xlsx_template([col], ["Tier"])
+    ws = openpyxl.load_workbook(io.BytesIO(content)).active
+    return [dv.formula1 for dv in ws.data_validations.dataValidation]
+
+
+def test_template_dropdown_escapes_quotes():
+    formulas = _template_validations(['Gold "VIP"', "Silver"])
+    assert formulas == ['"Gold ""VIP"",Silver"']
+
+
+def test_template_dropdown_strips_control_characters():
+    formulas = _template_validations(["Gold\x00\x1f", "Sil\nver"])
+    assert formulas == ['"Gold,Silver"']
+
+
+def test_template_dropdown_skipped_when_options_cannot_be_listed():
+    # A comma would split one option into two; over 255 chars Excel refuses it.
+    assert _template_validations(["Gold, plus", "Silver"]) == []
+    assert _template_validations(["x" * 200, "y" * 60]) == []
+    # 255 is the limit after escaping: 127 quotes double to 254, plus "a" = 255.
+    assert _template_validations(['"' * 127 + "a"]) == ['"' + '""' * 127 + 'a"']
+    assert _template_validations(['"' * 128]) == []
+
+
+def test_template_dropdown_ordinary_options_unchanged():
+    assert _template_validations(["Gold", "Silver", "Emas Muda", "金卡"]) == ['"Gold,Silver,Emas Muda,金卡"']
