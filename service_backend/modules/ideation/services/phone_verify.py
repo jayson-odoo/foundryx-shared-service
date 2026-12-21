@@ -146,10 +146,18 @@ def _no_target(reason: str, connection_id: Optional[str] = None) -> None:
     )
 
 
-def _pad(seconds: float) -> None:
-    """Stand in for the delivery call an unknown phone does not make (FOSS-24
-    timing class). Capped at the product call timeout."""
-    time.sleep(min(max(seconds, 0.0), TIMEOUT_SECONDS))
+# FOSS-24: every send-code answer past the lookup takes at least this long, so
+# a registered phone (lookup + the product's WhatsApp delivery) and an unknown
+# one (lookup only) land in the same timing class. Covers a usual delivery call.
+RESPONSE_FLOOR_SECONDS = 2.0
+
+
+def _pad_until(started: float, seconds: float) -> None:
+    """Sleep until ``seconds`` have passed since ``started`` (monotonic),
+    never longer than the product call timeout."""
+    remaining = min(seconds, TIMEOUT_SECONDS) - (time.monotonic() - started)
+    if remaining > 0:
+        time.sleep(remaining)
 
 
 def _now() -> datetime:
@@ -278,18 +286,22 @@ class PhoneStep:
         self.db.commit()
 
         if not registered:
-            _pad(round_trip)
+            # Stand in for the delivery call this phone does not get.
+            _pad_until(started, max(RESPONSE_FLOOR_SECONDS, 2 * round_trip))
             return {"sent": True}
 
         try:
             sent = _call(target, SEND_CODE_PATH, {**body, "code": code})
+            delivered = 200 <= sent.status_code < 300
+            if not delivered:
+                logger.warning("feedback phone step: send-code refused: HTTP %s", sent.status_code)
         except PortalError:
-            self._void(row_id)
-            return {"sent": True}
-        if not 200 <= sent.status_code < 300:
-            # Not delivered: the code must not stay usable.
-            self._void(row_id)
-            logger.warning("feedback phone step: send-code refused: HTTP %s", sent.status_code)
+            delivered = False
+        if not delivered:
+            # Not delivered: the code must not stay usable, and the row must
+            # answer verify exactly like an unknown phone's decoy.
+            self._decoy(row_id)
+        _pad_until(started, RESPONSE_FLOOR_SECONDS)
         return {"sent": True}
 
     def verify(self, phone: str, code: str) -> Dict[str, Any]:
@@ -359,10 +371,12 @@ class PhoneStep:
         contact = self._contact_for(digits, row.contact_name)
         return self._session(contact)
 
-    def _void(self, row_id: str) -> None:
-        self.db.query(IdeaPhoneCode).filter(
-            IdeaPhoneCode.id == row_id, IdeaPhoneCode.used_at.is_(None)
-        ).update({IdeaPhoneCode.used_at: _now()}, synchronize_session=False)
+    def _decoy(self, row_id: str) -> None:
+        """Turn an undelivered code into a decoy: it keeps counting tries like
+        an unknown phone's row but no 6-digit code verifies it."""
+        self.db.query(IdeaPhoneCode).filter(IdeaPhoneCode.id == row_id).update(
+            {IdeaPhoneCode.code_hash: _hash(row_id, secrets.token_hex(16))}, synchronize_session=False
+        )
         self.db.commit()
 
     def _contact_for(self, digits: str, name: Optional[str]) -> Contact:

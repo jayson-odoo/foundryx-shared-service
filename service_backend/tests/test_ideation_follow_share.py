@@ -481,6 +481,14 @@ PRODUCT_BASE = "https://crm.example.test"
 PRODUCT_KEY = "product-test-key-not-real"
 
 
+@pytest.fixture(autouse=True)
+def _no_phone_step_floor(monkeypatch):
+    """The FOSS-24 response floor only matters for timing; keep tests fast."""
+    from modules.ideation.services import phone_verify
+
+    monkeypatch.setattr(phone_verify, "RESPONSE_FLOOR_SECONDS", 0.0)
+
+
 @pytest.fixture
 def product(monkeypatch):
     """The item's product answering lookup / send-code (mock transport). The
@@ -626,22 +634,16 @@ def test_lookup_403_says_phone_check_not_set_up(setup, product):
 
 
 def test_send_code_403_voids_the_code_without_telling_the_visitor(setup, product):
-    from modules.ideation.models import IdeaPhoneCode
-
     s = setup
     _product_connection(s)
     product["send"] = 403
     _iid, token = _shared_item(s, 561)
     res = _send(s, token, "+60123450002")
     # FOSS-24: only a contact reaches the delivery call, so its failure is not
-    # shown (it would reveal the contact); the code is voided and logged.
+    # shown (it would reveal the contact); the code can no longer verify.
     assert res.status_code == 200
     assert res.json() == {"sent": True}
-    db = s["factory"]()
-    try:
-        assert all(r.used_at is not None for r in db.query(IdeaPhoneCode).all())
-    finally:
-        db.close()
+    assert _verify(s, token, "+60123450002", product["codes"][0]).status_code == 400
 
 
 def test_no_connection_logs_why_without_secrets(setup, product, caplog):

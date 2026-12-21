@@ -132,3 +132,77 @@ def test_eager_path_answers_the_same_rejected_body(client, stripe_conn):
     ok = client.post(f"{URL}/stripe/{stripe_conn}", content=body, headers=_signed(body))
     assert ok.status_code == 200
     assert ok.json()["status"] in ("processed", "duplicate")
+
+
+def test_a_full_bucket_never_refuses_a_verified_delivery(client, stripe_conn, queued, monkeypatch):
+    """Review M1: the gateways send for every tenant from shared addresses.
+    Someone else's rejections must not turn away a signed delivery."""
+    monkeypatch.setattr(settings, "throttle_payment_webhook_max_fails", 2)
+    for n in range(2):
+        client.post(f"{URL}/stripe/forged-{n}", content=_event(n), headers=_signed(_event(n)))
+    assert client.post(f"{URL}/stripe/forged-y", content=_event(), headers=_signed(_event())).status_code == 429
+    body = _event(77)
+    ok = client.post(f"{URL}/stripe/{stripe_conn}", content=body, headers=_signed(body))
+    assert ok.status_code == 200 and ok.json() == {"status": "queued"}
+    assert len(queued) == 1
+
+
+def test_a_flood_past_the_limit_writes_no_rejected_logs(client, stripe_conn, queued, session_factory, monkeypatch):
+    from app.models.integration_log import IntegrationLog
+
+    monkeypatch.setattr(settings, "throttle_payment_webhook_max_fails", 2)
+    body = _event()
+    codes = [
+        client.post(f"{URL}/stripe/{stripe_conn}", content=body, headers=_signed(body, secret="whsec_wrong")).status_code
+        for _ in range(6)
+    ]
+    assert codes == [200, 200, 429, 429, 429, 429]
+    db = session_factory()
+    try:
+        assert db.query(IntegrationLog).filter(IntegrationLog.connection_id == stripe_conn).count() == 2
+    finally:
+        db.close()
+
+
+def test_our_side_failures_do_not_count_against_the_caller(client, session_factory, queued, monkeypatch):
+    """Credentials we can no longer decrypt are our fault, not the sender's."""
+    from app.models.connection import Connection
+
+    monkeypatch.setattr(settings, "throttle_payment_webhook_max_fails", 2)
+    db = session_factory()
+    conn = Connection(
+        tenant_id=DEFAULT_TENANT_ID, provider="stripe", type="payment", name="Broken",
+        config_json={}, credentials_json="not-a-fernet-token",
+    )
+    db.add(conn)
+    db.commit()
+    conn_id = conn.id
+    db.close()
+    for n in range(4):
+        res = client.post(f"{URL}/stripe/{conn_id}", content=_event(n), headers=_signed(_event(n)))
+        assert res.status_code == 200 and res.json() == {"status": "rejected"}
+    assert queued == []
+
+
+def test_the_worker_keeps_an_event_the_receiver_already_verified(client, stripe_conn, session_factory):
+    """Review L2: a backlog or retry backoff past the 5-minute window must not
+    drop an event the receiver accepted; the worker uses its wider window."""
+    import inspect
+
+    from app.services import payment_worker
+    from app.services.payment_gateway_service import PaymentGatewayService
+
+    body = _event(5)
+    headers = {k.lower(): v for k, v in _signed(body, ts=time.time() - 900).items()}
+    db = session_factory()
+    try:
+        strict = PaymentGatewayService(db).ingest_webhook("stripe", stripe_conn, body, headers)
+        assert strict["status"] == "rejected"
+        wide = PaymentGatewayService(db).ingest_webhook(
+            "stripe", stripe_conn, body, headers,
+            tolerance_seconds=payment_worker.WORKER_TOLERANCE_SECONDS,
+        )
+        assert wide["status"] in ("processed", "duplicate")
+    finally:
+        db.close()
+    assert "WORKER_TOLERANCE_SECONDS" in inspect.getsource(payment_worker.process_payment_webhook)

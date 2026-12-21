@@ -37,9 +37,12 @@ class WebhookRejected(Exception):
     """The webhook cannot be trusted (unknown connection, provider mismatch,
     undecryptable credentials, bad signature or stale timestamp)."""
 
-    def __init__(self, reason: str):
+    def __init__(self, reason: str, *, ours: bool = False):
         super().__init__(reason)
         self.reason = reason
+        # True when the cause is on our side (no provider, credentials we can
+        # no longer decrypt): never counted against the caller's IP.
+        self.ours = ours
 
 
 class RetryableWebhook(Exception):
@@ -54,14 +57,27 @@ class PaymentGatewayService:
         self.log_repo = IntegrationLogRepository(db)
 
     def verify_inbound(
-        self, provider_key: str, connection_id: str, body: bytes, headers: Dict[str, str]
+        self,
+        provider_key: str,
+        connection_id: str,
+        body: bytes,
+        headers: Dict[str, str],
+        *,
+        log_rejections: bool = True,
+        tolerance_seconds: Optional[int] = None,
     ) -> Tuple[str, WebhookEvent]:
         """Resolve the connection and verify the signature + timestamp of one
         inbound webhook. Returns ``(tenant_id, event)`` or raises
         ``WebhookRejected``. Tenant is resolved from the connection (AC-07-28) -
         NEVER from the body. The public receiver runs this BEFORE queueing
         (FOSS-23) so an unknown connection or a forged body costs no job; the
-        worker runs it again (the stored row may have changed since)."""
+        worker runs it again (the stored row may have changed since).
+
+        ``log_rejections=False`` skips the rejected-log row (the receiver passes
+        it once the caller's IP bucket is full, so a flood writes nothing).
+        ``tolerance_seconds`` overrides the timestamp tolerance (the worker
+        widens it: the receiver already held the event to the strict window,
+        and a queue backlog or a retry must not drop it as stale)."""
         # Resolve the connection → tenant (unscoped lookup, then the tenant is
         # taken FROM the row; the webhook is unauthenticated so there is no JWT
         # tenant - this row IS the trust anchor, AC-07-28/49).
@@ -75,19 +91,17 @@ class PaymentGatewayService:
 
         provider = get_provider(provider_key)
         if provider is None or getattr(provider, "type", None) != "payment":
-            self._log(tenant_id, conn.id, provider_key, None, None, LOG_STATUS_REJECTED,
-                      body, error="provider not available")
-            self.db.commit()
-            raise WebhookRejected("no_provider")
+            self._reject_log(log_rejections, tenant_id, conn.id, provider_key, body,
+                             "provider not available")
+            raise WebhookRejected("no_provider", ours=True)
 
         config = conn.config_json or {}
         try:
             credentials = decrypt_secret(conn.credentials_json) if conn.credentials_json else {}
         except Exception:  # noqa: BLE001 - InvalidToken etc.
-            self._log(tenant_id, conn.id, provider_key, None, None, LOG_STATUS_REJECTED,
-                      body, error="credentials undecryptable")
-            self.db.commit()
-            raise WebhookRejected("bad_credentials")
+            self._reject_log(log_rejections, tenant_id, conn.id, provider_key, body,
+                             "credentials undecryptable")
+            raise WebhookRejected("bad_credentials", ours=True)
 
         # ── signature + timestamp tolerance (AC-07-29) ──
         from app.config import settings
@@ -96,24 +110,40 @@ class PaymentGatewayService:
             event: WebhookEvent = provider.verify_webhook(
                 config, credentials,
                 body=body, headers=headers,
-                tolerance_seconds=settings.payment_webhook_tolerance_seconds,
+                tolerance_seconds=(
+                    tolerance_seconds
+                    if tolerance_seconds is not None
+                    else settings.payment_webhook_tolerance_seconds
+                ),
             )
         except PaymentError as e:
-            self._log(tenant_id, conn.id, provider_key, None, None, LOG_STATUS_REJECTED,
-                      body, error=str(e))
-            self.db.commit()
+            self._reject_log(log_rejections, tenant_id, conn.id, provider_key, body, str(e))
             raise WebhookRejected("verify_failed")
 
         return tenant_id, event
 
+    def _reject_log(self, enabled, tenant_id, conn_id, provider_key, body, error) -> None:
+        if not enabled:
+            return
+        self._log(tenant_id, conn_id, provider_key, None, None, LOG_STATUS_REJECTED, body, error=error)
+        self.db.commit()
+
     def ingest_webhook(
-        self, provider_key: str, connection_id: str, body: bytes, headers: Dict[str, str]
+        self,
+        provider_key: str,
+        connection_id: str,
+        body: bytes,
+        headers: Dict[str, str],
+        *,
+        tolerance_seconds: Optional[int] = None,
     ) -> Dict[str, str]:
         """Verify + log + dispatch one inbound webhook. Returns a small status
         dict (the reason stays internal: the public receiver answers one
         uniform rejected body)."""
         try:
-            tenant_id, event = self.verify_inbound(provider_key, connection_id, body, headers)
+            tenant_id, event = self.verify_inbound(
+                provider_key, connection_id, body, headers, tolerance_seconds=tolerance_seconds
+            )
         except WebhookRejected as rejected:
             return {"status": "rejected", "reason": rejected.reason}
         conn_id = connection_id

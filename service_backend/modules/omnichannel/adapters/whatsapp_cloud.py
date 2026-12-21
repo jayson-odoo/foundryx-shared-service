@@ -55,6 +55,12 @@ def _scrub_credential(text: str, token: str) -> str:
     return out
 
 
+# Numbers asked for per WABA in one call (Meta pages ``/phone_numbers``): a
+# WABA past the default page would otherwise hide its later numbers from the
+# ownership check (FOSS-21).
+PHONE_NUMBERS_PAGE = 100
+
+
 class WhatsAppCloudAdapter(MetaGraphMixin):
     channel_type = "WHATSAPP"
 
@@ -215,7 +221,7 @@ class WhatsAppCloudAdapter(MetaGraphMixin):
                 try:
                     pr = client.get(
                         f"{self._base}/{waba_id}/phone_numbers",
-                        params={"fields": "id,display_phone_number,verified_name"},
+                        params={"fields": "id,display_phone_number,verified_name", "limit": PHONE_NUMBERS_PAGE},
                         headers={"Authorization": f"Bearer {token}"},
                     )
                 except httpx.HTTPError:
@@ -363,7 +369,7 @@ class WhatsAppCloudAdapter(MetaGraphMixin):
         try:
             resp = client.get(
                 f"{self._base}/{waba_id}/phone_numbers",
-                params={"fields": "id,display_phone_number,verified_name"},
+                params={"fields": "id,display_phone_number,verified_name", "limit": PHONE_NUMBERS_PAGE},
                 headers={"Authorization": f"Bearer {credentials.get('access_token', '')}"},
             )
             return _dict_items(_list_field(_json_obj(resp), "data")) if resp.status_code == 200 else []

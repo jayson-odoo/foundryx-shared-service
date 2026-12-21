@@ -497,6 +497,16 @@ def test_public_status_returns_page_fields(setup):
         assert step["state"] in ("done", "current", "upcoming")
 
 
+def _install_feedback(db, tenant_id):
+    """Feedback ACTIVE for a hand-made tenant: the public status page serves
+    only such a tenant (the shared gate, FOSS-24)."""
+    from app.models.module import MODULE_STATUS_ACTIVE, Module, TenantModule
+
+    module = db.query(Module).filter(Module.name == "ideation").one()
+    db.add(TenantModule(tenant_id=tenant_id, module_id=module.id,
+                        status=MODULE_STATUS_ACTIVE, installed_version=module.version))
+
+
 def test_public_timeline_order_and_states(setup):
     """AC-90-102: the platform set's 5 main-path steps (captured/triaged/
     linked/building/delivered), ordered by ``sort_order``; the states around
@@ -533,6 +543,8 @@ def test_public_timeline_order_and_states(setup):
             name="Swapped Order Co", slug="swapped-order-90", status_id=default_tenant.status_id
         )
         db.add(tenant)
+        db.flush()
+        _install_feedback(db, tenant.id)
         db.commit()
         tenant_id = tenant.id
     finally:
@@ -816,6 +828,7 @@ def test_next_step_copy_and_fallback(setup):
         )
         db.add(tenant)
         db.flush()
+        _install_feedback(db, tenant.id)
         custom_status = Status(
             id="idea-status-custom-90",
             entity_type=IDEA_ENTITY,

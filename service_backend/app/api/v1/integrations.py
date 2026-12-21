@@ -195,7 +195,8 @@ def test_connection(
 # the provider adapter + tenant resolved FROM the connection row. FOSS-23: the
 # connection is resolved and the signature verified BEFORE anything is queued;
 # unknown connection and bad signature answer the SAME body; rejected requests
-# count against a per-IP bucket (genuine signed deliveries never do). Then
+# count against a per-IP bucket, which only ever refuses requests that fail
+# verification (genuine signed deliveries are never counted or refused). Then
 # fast-ACK + Celery (mirrors omnichannel). Body size guarded.
 webhooks_router = APIRouter()
 
@@ -216,27 +217,36 @@ async def receive_payment_webhook(
         WebhookRejected,
     )
 
-    ip = client_ip(request)
-    throttle = ThrottleService(db)
-    try:
-        throttle.enforce_payment_webhook(ip=ip)
-    except Throttled as exc:
-        raise HTTPException(
-            status.HTTP_429_TOO_MANY_REQUESTS,
-            "Too many requests.",
-            headers={"Retry-After": str(exc.retry_after_seconds)},
-        )
-
     body = await request.body()
     if len(body) > _MAX_WEBHOOK_BYTES:
         raise HTTPException(status.HTTP_413_REQUEST_ENTITY_TOO_LARGE, "Payload too large")
     headers = {k.lower(): v for k, v in request.headers.items()}
 
+    # The IP bucket only ever refuses a request that FAILS verification: the
+    # gateways send for every tenant from shared addresses, so a delivery whose
+    # signature verifies is never turned away by someone else's rejections.
+    ip = client_ip(request)
+    throttle = ThrottleService(db)
+    try:
+        throttle.enforce_payment_webhook(ip=ip)
+        over_limit: Optional[Throttled] = None
+    except Throttled as exc:
+        over_limit = exc
+
     service = PaymentGatewayService(db)
     try:
-        service.verify_inbound(provider, connection_id, body, headers)
-    except WebhookRejected:
-        throttle.record_payment_webhook_rejected(ip=ip)
+        service.verify_inbound(
+            provider, connection_id, body, headers, log_rejections=over_limit is None
+        )
+    except WebhookRejected as rejected:
+        if over_limit is not None:
+            raise HTTPException(
+                status.HTTP_429_TOO_MANY_REQUESTS,
+                "Too many requests.",
+                headers={"Retry-After": str(over_limit.retry_after_seconds)},
+            )
+        if not rejected.ours:
+            throttle.record_payment_webhook_rejected(ip=ip)
         return dict(_REJECTED)
 
     if settings.celery_task_always_eager:

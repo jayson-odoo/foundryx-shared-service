@@ -36,7 +36,6 @@ from sqlalchemy.orm import Session
 
 from app.models.catalog import Product
 from app.models.status import Status
-from app.models.tenant import Tenant
 from app.repositories.status_repository import StatusRepository
 
 from ..models import Idea
@@ -142,25 +141,12 @@ class PublicIdeaStatusService:
         if idea is None:
             return None
 
-        # A tenant whose sign-in is blocked (suspended/archived) never serves
-        # a public surface either - the same chokepoint core checks per
-        # request (`Tenant.signin_allowed`, e.g. `FormService._resolve_public`).
-        tenant = self.db.query(Tenant).filter(Tenant.id == idea.tenant_id).first()
-        if tenant is None or not tenant.signin_allowed:
-            return None
+        # A tenant whose sign-in is blocked (suspended/archived), or whose
+        # Feedback module is not active (AC-19-38), serves nothing public: the
+        # one shared Feedback gate (FOSS-24, ``modules.ideation.tenant_gate``).
+        from ..tenant_gate import ideation_serves
 
-        # AC-19-38: a tenant whose Ideation module is installed but not active
-        # (disabled / suspended) serves nothing public. Core tables are only
-        # read, never altered.
-        from app.models.module import MODULE_STATUS_ACTIVE, Module, TenantModule
-
-        module_state = (
-            self.db.query(TenantModule.status)
-            .join(Module, Module.id == TenantModule.module_id)
-            .filter(TenantModule.tenant_id == idea.tenant_id, Module.name == "ideation")
-            .first()
-        )
-        if module_state is not None and module_state[0] != MODULE_STATUS_ACTIVE:
+        if not ideation_serves(self.db, idea.tenant_id):
             return None
 
         # AC-94-13 (issue #94, plan section 3.4): a merged child's status,

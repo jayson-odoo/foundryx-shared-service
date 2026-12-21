@@ -12,6 +12,7 @@ import time
 import httpx
 
 from tests.test_ideation_follow_share import (  # noqa: F401
+    _no_phone_step_floor,
     _product_connection,
     _send,
     _shared_item,
@@ -72,27 +73,27 @@ def test_the_decoy_code_never_verifies(setup, product):
 
 
 def test_send_failure_answers_like_a_sent_code(setup, product):
-    """A delivery failure only a registered number can reach is not shown:
-    the code is voided and the failure is logged for the operator."""
-    from modules.ideation.models import IdeaPhoneCode
-
+    """A delivery failure only a registered number can reach is not shown,
+    neither at send-code nor at verify: the row turns into a decoy and answers
+    verify exactly like an unknown number's (review M2b)."""
     s = setup
     _product_connection(s)
     product["send"] = 500
     _iid, token = _shared_item(s, 904)
     res = _send(s, token, REGISTERED)
     assert res.status_code == 200 and res.json() == {"sent": True}
-    db = s["factory"]()
-    try:
-        assert all(r.used_at is not None for r in db.query(IdeaPhoneCode).all())
-    finally:
-        db.close()
+    after_failure = _verify(s, token, REGISTERED, product["codes"][0])
+    product["lookup"] = 404
+    _send(s, token, UNKNOWN)
+    unknown = _verify(s, token, UNKNOWN, "000000")
+    assert after_failure.status_code == unknown.status_code == 400
+    assert after_failure.json()["error"] == unknown.json()["error"]
 
 
 def test_registered_and_unknown_take_the_same_timing_class(setup, monkeypatch):
     """Each product call costs ~80 ms; a registered number makes two calls
-    (lookup + send), an unknown one only the lookup - the unknown path is
-    padded so both land in the same class."""
+    (lookup + send), an unknown one only the lookup - both answers wait for
+    the same response floor (shortened here to 0.3 s)."""
     import json
 
     from modules.ideation.services import phone_verify
@@ -109,6 +110,7 @@ def test_registered_and_unknown_take_the_same_timing_class(setup, monkeypatch):
         return httpx.Response(202, json={})
 
     monkeypatch.setattr(phone_verify, "_transport", httpx.MockTransport(handler))
+    monkeypatch.setattr(phone_verify, "RESPONSE_FLOOR_SECONDS", 0.3)
     s = setup
     _product_connection(s)
     _iid, token = _shared_item(s, 905)

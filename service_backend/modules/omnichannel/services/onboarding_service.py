@@ -118,16 +118,23 @@ class OnboardingService:
             )
 
         # FOSS-21: ids from the client body prove nothing - the number (and
-        # its WABA, when one is named) must be among those the exchanged token
-        # was granted. Dev credentials only exist with no Meta app configured.
+        # its WABA, when the client named one) must be among those the
+        # exchanged token was granted, and the stored WABA id is the granted
+        # entry's own. Dev credentials only exist with no Meta app configured.
         if not credentials.get("dev"):
-            granted = adapter.list_onboarded_numbers(credentials)
-            if not any(
-                n.get("phone_number_id") == str(phone_number_id)
-                and (not waba_id or n.get("waba_id") == str(waba_id))
-                for n in granted
-            ):
+            client_waba = payload.wabaId or None
+            match = next(
+                (
+                    n
+                    for n in adapter.list_onboarded_numbers(credentials)
+                    if n.get("phone_number_id") == str(phone_number_id)
+                    and (not client_waba or n.get("waba_id") == str(client_waba))
+                ),
+                None,
+            )
+            if match is None:
                 raise PhoneNumberNotReachable()
+            waba_id = match.get("waba_id") or waba_id
 
         # Resolve display number + verified name from Meta when the client didn't
         # supply them (real Embedded Signup hands back only ids).

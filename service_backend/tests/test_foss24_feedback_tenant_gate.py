@@ -125,16 +125,18 @@ def test_module_off_intake_is_refused(ideation_client):
 
 
 def test_one_shared_gate_backs_every_public_feedback_entry():
-    """The gate is ONE function: the portal/share check, the build key, the
-    embed token and the intake key all call it (no per-route copy)."""
+    """The gate is ONE function: the portal/share check, the status page, the
+    build key, the embed token and the intake key all call it (no per-route
+    copy)."""
     import inspect
 
     from modules.ideation import build_auth, tenant_gate
     from modules.ideation.routers import intake, intake_reads
-    from modules.ideation.services import embed, portal
+    from modules.ideation.services import embed, portal, public_status
 
     assert "ideation_serves" in inspect.getsource(portal._tenant_ok)
     assert "ideation_serves" in inspect.getsource(build_auth.get_build_key)
+    assert "ideation_serves" in inspect.getsource(public_status.PublicIdeaStatusService._load)
     assert "_assert_tenant_serves" in inspect.getsource(embed.resolve_embed_token)
     assert "_assert_tenant_serves" in inspect.getsource(embed.verify_and_mint)
     assert "assert_ideation_serves" in inspect.getsource(embed._assert_tenant_serves)

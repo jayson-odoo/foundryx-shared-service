@@ -122,3 +122,19 @@ def test_manual_connect_refuses_a_waba_the_number_is_not_on(client, session_fact
         "workspaceId": ws, "accessToken": "fake-system-user-token",
         "wabaId": "waba-own", "phoneNumberId": "pn-own-m"})
     assert ok.status_code == 201, ok.text
+
+
+def test_a_number_on_a_second_waba_connects_with_that_waba(client, session_factory, real, monkeypatch):
+    """Review L4: the client sends only the phone id; the number sits on the
+    token's SECOND WABA. It connects, and the stored WABA is the number's own."""
+    _fake_meta(monkeypatch, {"waba-a": ["pn-a1"], "waba-b": ["pn-b1"]})
+    res = client.post(CB, headers=_auth(client), json={
+        "workspaceId": _default_workspace_id(session_factory), "code": "c6", "phoneNumberId": "pn-b1"})
+    assert res.status_code == 201, res.text
+    from modules.omnichannel.models import Channel
+
+    db = session_factory()
+    try:
+        assert db.query(Channel).filter(Channel.phone_number_id == "pn-b1").one().waba_id == "waba-b"
+    finally:
+        db.close()
