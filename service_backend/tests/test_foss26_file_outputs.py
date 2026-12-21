@@ -345,3 +345,23 @@ def test_forms_list_export_fills_the_ui_columns(client):
     row = next(r for r in rows[1:] if r[0] == "Plain list form")
     assert row[1] == form["slug"] and row[3] == "public" and row[4] == "0"
     assert row[2] and row[5]
+
+
+def test_form_exports_write_dates_as_iso_utc(client):
+    """The Export buttons switched from the browser builder (ISO `...Z` from
+    the API) to the server routes; dates must keep that same Z form."""
+    import re
+
+    iso_z = re.compile(r"^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d+)?Z$")
+    h = _admin(client)
+    form = _public_form(client, h, name="Dated form")
+    assert client.post(
+        f"/public/forms/default/{form['slug']}/submissions", json={"answers": {"note": "x"}}
+    ).status_code == 204
+    subs = _rows(
+        client.get(f"/forms/{form['id']}/submissions/export?columns=submittedAt", headers=h).text
+    )
+    assert iso_z.match(subs[1][0]), subs[1][0]
+    forms = _rows(client.get("/forms/export?columns=name,updatedAt", headers=h).text)
+    row = next(r for r in forms[1:] if r[0] == "Dated form")
+    assert iso_z.match(row[1]), row[1]
