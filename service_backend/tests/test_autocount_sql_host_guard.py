@@ -133,9 +133,25 @@ def test_the_test_button_refuses_before_any_connection(dns):
 def test_a_public_name_passes_and_the_connection_is_pinned_to_the_checked_address(dns):
     dns["db.example.test"] = ["93.184.215.14"]
     assert _validate(_config("db.example.test")) is None
-    url = build_url(_config("db.example.test", db_type="postgresql", port="5432"), CREDS)
+    url = build_url(_config("db.example.test", port="1433"), CREDS)
     assert url.host == "93.184.215.14"
-    assert url.port == 5432
+    assert url.port == 1433
+
+
+def test_postgres_keeps_the_name_and_connects_to_the_checked_address(dns):
+    """Hosted Postgres routes on the TLS server name (SNI): libpq keeps the
+    typed name as ``host`` and connects to ``hostaddr`` without a lookup of
+    its own (security review of this PR)."""
+    dns["db.example.test"] = ["93.184.215.14"]
+    url = build_url(_config("db.example.test", db_type="postgresql", port="5432"), CREDS)
+    assert url.host == "db.example.test"
+    assert url.query == {"hostaddr": "93.184.215.14"}
+
+
+def test_postgres_with_a_literal_address_needs_no_hostaddr(dns):
+    url = build_url(_config("93.184.215.15", db_type="postgresql", port="5432"), CREDS)
+    assert url.host == "93.184.215.15"
+    assert url.query == {}
 
 
 def test_a_public_literal_passes(dns):
@@ -194,6 +210,19 @@ def test_an_operator_can_allow_a_private_vpn_address(monkeypatch, dns):
     operator adds it to the setting (never tenant-editable)."""
     monkeypatch.setattr(settings, "autocount_sql_allowed_hosts", "host.docker.internal, 10.20.30.40")
     assert build_url(_config("10.20.30.40"), CREDS).host == "10.20.30.40"
+
+
+@pytest.mark.parametrize("entry", ["fd00::1", "[fd00::1]", "[fd00::1]:1433"])
+def test_an_ipv6_allowlist_entry_matches(monkeypatch, dns, entry):
+    monkeypatch.setattr(settings, "autocount_sql_allowed_hosts", entry)
+    assert build_url(_config("fd00::1"), CREDS).host == "fd00::1"
+
+
+@pytest.mark.parametrize("entry", ["[fd00::1]:5432", "[fd00::1", "host.docker.internal:x"])
+def test_a_malformed_or_other_port_allowlist_entry_does_not_match(monkeypatch, dns, entry):
+    monkeypatch.setattr(settings, "autocount_sql_allowed_hosts", entry)
+    with pytest.raises(SqlSourceError):
+        build_url(_config("fd00::1"), CREDS)
 
 
 def test_an_empty_allowlist_refuses_the_relay_name(monkeypatch, dns):

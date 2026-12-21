@@ -408,6 +408,7 @@ baked into the frontend image; the script also writes it as `PUBLIC_BASE_URL`),
 the secret `OMNI_PARTNER_META_CONFIG_ID` adds the Facebook Page connect),
 `PLATFORM_SMTP_HOST`/`_PORT`/`_SECURITY`/`_FROM_EMAIL`/`_FROM_NAME`.
 `AUTOCOUNT_PROJECT_REGISTRATIONS_FEED_BOOKS` (default `db3`; comma list of books the AutoCount project-registration feed reads, e.g. `db1`; containers must be recreated to pick it up).
+`AUTOCOUNT_SQL_ALLOWED_HOSTS` (default `host.docker.internal`; comma list of `host` or `host:port` an AutoCount SQL source may use although it points at a private address, FOSS-22; set `host.docker.internal:<sql-port>` to allow only the relay port; containers must be recreated to pick it up).
 `AUTOCOUNT_WRITE_TIMEOUT_RETRIES` (default `1`, 0 to 5; how many times an AutoCount write that timed out and reads back as not saved is sent again, 0 = read back only; containers must be recreated to pick it up).
 `AUTOCOUNT_PROJECT_REGISTRATION_ENABLED` (default `false`; `true` turns on the four AutoCount project-registration routes; containers must be recreated to pick it up).
 `AUTOCOUNT_OPEN_BILLS_BELOW_FLOOR` (default `true`, repository variable of the same name; `false` stops billing reconciles from reading bills dated before the task's start date that AR still lists open; containers must be recreated to pick it up).

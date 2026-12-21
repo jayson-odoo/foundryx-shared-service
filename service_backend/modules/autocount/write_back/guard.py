@@ -46,8 +46,11 @@ class WriteConnectionError(Exception):
 
 def is_production() -> bool:
     """The ONE production check of AutoCount writes (the guard and simulate mode): ``environment`` exactly
-    ``production``. Anything else is not production: db3 only, every company simulated by default."""
-    return settings.environment == _PRODUCTION
+    ``production`` AND set explicitly. Anything else is not production: db3 only, every company simulated
+    by default. FOSS-29 made ``production`` the default of an unset ENVIRONMENT (safe for the API surface);
+    for writes the old fail-safe stays: a host that only rides the default (a bare run, a pilot box whose
+    ``.env`` lacks the line) is not production. Compose and deploy.yml set it explicitly."""
+    return settings.environment == _PRODUCTION and "environment" in settings.model_fields_set
 
 
 def writable_books() -> frozenset[str]:

@@ -212,3 +212,23 @@ def test_a_data_url_still_renders_inline(session_factory, weasy_calls):
     finally:
         db.close()
     assert result is not None
+
+
+def test_autocount_writes_need_an_explicit_production_environment(monkeypatch):
+    """Security review of this PR: the AutoCount write guard read the old
+    "development" default as its fail-safe (db3 only, simulate by default).
+    A host that only rides the new "production" default keeps that fail-safe;
+    an explicit ENVIRONMENT=production (compose, deploy.yml) is production."""
+    from modules.autocount.write_back import guard
+
+    monkeypatch.delenv("ENVIRONMENT", raising=False)
+    defaulted = Settings(_env_file=None, database_url="postgresql://x:x@localhost/x", jwt_secret="fake-secret")
+    assert defaulted.environment == "production"
+    monkeypatch.setattr(guard, "settings", defaulted)
+    assert guard.is_production() is False
+    assert guard.writable_books() <= guard.TEST_BOOKS
+
+    monkeypatch.setenv("ENVIRONMENT", "production")
+    explicit = Settings(_env_file=None, database_url="postgresql://x:x@localhost/x", jwt_secret="fake-secret")
+    monkeypatch.setattr(guard, "settings", explicit)
+    assert guard.is_production() is True

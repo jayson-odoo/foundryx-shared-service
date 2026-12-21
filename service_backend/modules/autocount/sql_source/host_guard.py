@@ -9,9 +9,10 @@ applied here to the tenant-typed ``host``:
   (offline CI, a name created later), like ``url_guard.assert_deliverable``;
 - right before CONNECTING (``runtime.build_url``, shared by the Test button
   engine and the cached run engine): the name is resolved once, every address
-  is checked, and the driver is given the checked address, so a second lookup
-  by the driver cannot swap in an internal one (DNS rebinding). A name that
-  does not resolve is not handed to the driver.
+  is checked, and the driver is given the checked address (PostgreSQL as
+  libpq ``hostaddr``, keeping the name for TLS and SNI), so a second lookup by
+  the driver cannot swap in an internal one (DNS rebinding). A name that does
+  not resolve is not handed to the driver.
 
 The block rule is ``url_guard._is_blocked_ip`` (private, loopback, link-local
 incl. the 169.254.169.254 metadata address, reserved, shared address space,
@@ -27,7 +28,7 @@ from __future__ import annotations
 
 import ipaddress
 import socket
-from typing import List, Optional, Tuple
+from typing import Dict, List, Optional, Tuple
 
 from app.config import settings
 from app.services.url_guard import _is_blocked_ip, call_within
@@ -53,17 +54,31 @@ def _bare(name: str) -> str:
     return name.rstrip(".")
 
 
+def _entry(raw: str) -> Tuple[str, Optional[int], bool]:
+    """(host, port or None, well formed) of one allowlist entry: ``name``,
+    ``name:port``, a bare IPv6 address or ``[v6]:port``."""
+    entry = raw.strip().lower()
+    port_text = ""
+    if entry.startswith("["):
+        host, closed, rest = entry[1:].partition("]")
+        if not closed or (rest and not rest.startswith(":")):
+            return "", None, False
+        port_text = rest[1:]
+    elif entry.count(":") == 1:
+        host, _, port_text = entry.partition(":")
+    else:
+        host = entry  # a name, or a bare IPv6 address
+    if not port_text:
+        return _bare(host), None, True
+    if not port_text.isdigit():
+        return "", None, False
+    return _bare(host), int(port_text), True
+
+
 def _allowed(name: str, port: int) -> bool:
-    for entry in settings.autocount_sql_allowed_hosts_list:
-        entry = entry.strip().lower()
-        allowed_port: Optional[int] = None
-        if entry.count(":") == 1 and not entry.startswith("["):
-            entry, _, raw = entry.partition(":")
-            try:
-                allowed_port = int(raw)
-            except ValueError:
-                continue
-        if _bare(entry) == name and (allowed_port is None or allowed_port == port):
+    for raw in settings.autocount_sql_allowed_hosts_list:
+        host, allowed_port, ok = _entry(raw)
+        if ok and host and host == name and (allowed_port is None or allowed_port == port):
             return True
     return False
 
@@ -124,16 +139,22 @@ def check_sql_host(host: str, port: int, *, resolve_strict: bool) -> Optional[st
     return sorted(addresses)[0]
 
 
-def pinned_host(host: str, port: int) -> str:
-    """The host string for the driver: the checked address in place of the
-    name (instance suffix kept), or the typed host when allowlisted."""
+def connect_target(host: str, port: int, db_type: str) -> Tuple[str, Dict[str, str]]:
+    """(host for the URL, extra URL query) so the driver connects only to the
+    checked address. PostgreSQL keeps the typed name as ``host`` (TLS and SNI
+    routing of hosted databases need it) and connects to ``hostaddr`` (libpq
+    then does no lookup of its own). The other drivers get the checked address
+    in place of the name (instance suffix kept). An allowlisted host connects
+    by name."""
     address = check_sql_host(host, port, resolve_strict=True)
-    if address is None:
-        return host
+    if address is None or address == _bare(split_instance(host)[0]):
+        return host, {}
+    if db_type == "postgresql":
+        return host, {"hostaddr": address}
     instance = split_instance(host)[1]
     if ":" in address and not instance:
-        return address  # URL.create brackets an IPv6 host itself
-    return address + instance
+        return address, {}  # URL.create brackets an IPv6 host itself
+    return address + instance, {}
 
 
 def save_error(host: str, port: int) -> Optional[str]:

@@ -114,6 +114,36 @@ def test_a_staff_session_keeps_its_uploads_uncapped(client, admin_token):
     assert res.status_code != 413
 
 
+@pytest.mark.parametrize(
+    "claims",
+    [
+        {"sub": "visitor-1", "typ": "webchat"},  # handed out by the anonymous webchat session route
+        {"sub": "embed-user", "typ": "embed"},
+        {"sub": "profile-1", "kind": "profile"},
+        {"tenant_id": "t"},  # no subject
+    ],
+)
+def test_a_scoped_token_signed_with_the_same_secret_does_not_lift_the_cap(client, claims):
+    """Security review of this PR: scoped tokens share the JWT secret and some
+    are issued to anonymous callers (``POST /public/omnichannel/webchat/
+    {widget_key}/session``), so only a staff session token lifts the cap."""
+    token = create_access_token(claims, expires_minutes=60)
+    res = client.post(
+        "/auth/login", content=b"x" * BIG,
+        headers={"content-type": "application/json", "authorization": f"Bearer {token}"},
+    )
+    assert res.status_code == 413
+
+
+def test_bearer_scheme_casing_is_irrelevant_to_the_cap(client):
+    token = create_access_token({"sub": "visitor-1", "typ": "webchat"}, expires_minutes=60)
+    res = client.post(
+        "/auth/login", content=b"x" * BIG,
+        headers={"content-type": "application/json", "authorization": f"bEaReR {token}"},
+    )
+    assert res.status_code == 413
+
+
 def test_an_expired_session_token_is_capped(client):
     token = create_access_token({"sub": "nobody", "tenant_id": "t"}, expires_minutes=-1)
     res = client.post(

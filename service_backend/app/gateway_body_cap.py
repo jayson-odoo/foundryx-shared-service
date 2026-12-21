@@ -1,5 +1,5 @@
 """Request body size cap: the API-key gateways' own caps, and a default cap for
-every request that carries no bearer token this server signed (FOSS-20).
+every request that carries no staff session token this server signed (FOSS-20).
 
 Pure ASGI. Bytes are counted as they stream through `receive()`, so a chunked
 body with no Content-Length and a body longer than its declared length are
@@ -16,13 +16,14 @@ its whole body before any check: FastAPI reads (and parses) the body before it
 runs the route's dependencies, so a session check, an API key, an HMAC
 signature or a token in the URL all ran AFTER the body was in memory, and
 in-handler size checks ran after ``await request.body()``. So a request with
-no bearer token this server signed (``app.security.decode_access_token``) now
+no staff session token this server signed (``_staff_session_bearer``) now
 gets ``DEFAULT_BODY_CAP`` on every route, refused on the declared length and
 while streaming, before the route reads anything. Routes whose legitimate
 upload is larger get a NAMED allowance below (``ALLOWANCES``); each one is
 pinned against the module's own ceiling by tests/test_body_cap_default.py. A
-request with a valid signed bearer token keeps today's behaviour (the route's
-own caps).
+request with a valid staff session token keeps today's behaviour (the route's
+own caps); a scoped token (webchat visitor, embed ...) does not, since anonymous
+callers can obtain one.
 """
 import re
 from typing import Callable, Optional, Tuple
@@ -128,26 +129,32 @@ def _header(scope: Scope, name: bytes) -> Optional[str]:
     return None
 
 
-def _signed_bearer(scope: Scope) -> bool:
-    """True when the request carries a bearer token this server signed and that
-    has not expired (a staff session or another token issued with the
-    deployment's JWT secret). Signature and expiry only: the route still runs
-    every check of its own."""
+def _staff_session_bearer(scope: Scope) -> bool:
+    """True when the request carries an unexpired STAFF SESSION token this
+    server signed: a subject, no ``typ`` and not a profile-portal token (the
+    rule of ``app.dependencies.assert_staff_token``). Scoped tokens signed with
+    the same secret (webchat visitor, embed, wizard ...) are handed to
+    anonymous callers, so they never lift the cap. Signature, expiry and kind
+    only, no database: the route still runs every check of its own."""
     auth = _header(scope, b"authorization") or ""
     scheme, _, token = auth.strip().partition(" ")
     if scheme.lower() != "bearer" or not token.strip():
         return False
+    from app.dependencies import assert_staff_token
     from app.security import decode_access_token
 
     try:
-        decode_access_token(token.strip())
-    except Exception:  # noqa: BLE001 - any decode failure means "not ours"
+        payload = decode_access_token(token.strip())
+        if not payload.get("sub"):
+            return False
+        assert_staff_token(payload)
+    except Exception:  # noqa: BLE001 - any decode or kind failure means "not a staff session"
         return False
     return True
 
 
 def default_cap(scope: Scope, path: str) -> int:
-    """The cap of a request with no signed bearer token: a named allowance or
+    """The cap of a request with no staff session token: a named allowance or
     ``DEFAULT_BODY_CAP``."""
     method = scope.get("method") or ""
     multipart = is_multipart(_header(scope, b"content-type"))
@@ -176,8 +183,8 @@ class GatewayBodyCapMiddleware:
         )
         if not path.startswith(GATEWAY_PREFIX) and not dashboards and events_cap is None:
             # FOSS-20: every other route gets the default cap unless the
-            # request carries a bearer token this server signed.
-            if _signed_bearer(scope):
+            # request carries a staff session token this server signed.
+            if _staff_session_bearer(scope):
                 await self.app(scope, receive, send)
                 return
             await self._capped(scope, receive, send, default_cap(scope, path), "events")

@@ -36,7 +36,7 @@ A systemd unit on the server runs the relay, bound to the gateway only, and rest
 
 Provider `sql_database` (type `erp`), read-only login.
 
-The backend refuses a SQL source host that is, or resolves to, a private, loopback, link-local or metadata address, at save and again before every connection (FOSS-22). `host.docker.internal` resolves to the gateway, a private address, so it is listed in the operator setting `AUTOCOUNT_SQL_ALLOWED_HOSTS` (compose default `host.docker.internal`; comma list of `host` or `host:port`). Production should narrow it to `host.docker.internal:<sql-port>`. Local dev on the VPN adds `<sql-host>` to the same setting in its `.env`. Tenants cannot edit it, and an allowed name does not allow its address typed as a literal.
+The backend refuses a SQL source host that is, or resolves to, a private, loopback, link-local or metadata address, at save and again before every connection (FOSS-22). `host.docker.internal` resolves to the gateway, a private address, so it is listed in the operator setting `AUTOCOUNT_SQL_ALLOWED_HOSTS` (compose default `host.docker.internal`; comma list of `host` or `host:port`). Production should narrow it to `host.docker.internal:<sql-port>` (GitHub variable `AUTOCOUNT_SQL_ALLOWED_HOSTS`, rendered by deploy.yml). Local dev on the VPN adds `<sql-host>` to the same setting in its `.env`. Tenants cannot edit it, and an allowed name does not allow its address typed as a literal.
 
 ## Runbook
 
