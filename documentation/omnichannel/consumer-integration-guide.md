@@ -10,6 +10,7 @@
 >
 > | Date | Change |
 > |----|----|
+> | **2026-12-22** | **All runs and run retention under the API key** (section 6c). New `GET /workflows/runs` (every run of every workflow your workspace owns, newest first, filters `workflow_id`, `status`, `from`, `to`) and `GET` / `PUT /workflows/settings` (`runRetentionDays`, 1 to 3650, default 30). Additive and not breaking: no existing route, field or code changes. |
 > | **2026-11-24** | **Partner API: Page list hardening** (section 6e, "Connecting a Facebook Page"). On the Foundryx Page list, a Page id that was not offered now counts toward the per-address throttle, and the third such id ends the session `FAILED` with the new `errorCode` `page_select_attempts_exceeded` (the browser returns to your `returnUrl` with `status=failed`). The Foundryx page only sends Page ids from its own list, so this happens only to a tampered request. Additive: no route or field changes. |
 > | **2026-11-24** | **Partner API: hosted Facebook Page connect** (section 6e, "Connecting a Facebook Page (Messenger and Instagram)"). `POST /partner/workspaces/{workspaceId}/connect-sessions` accepts `"channelType": "FACEBOOK"`: the user signs in with Facebook, picks one Page on the Foundryx page, and `complete` creates a `FACEBOOK` (Messenger) channel for the Page and an `INSTAGRAM` channel for its linked Instagram professional account. New `errorCode` values `no_page_found`, `page_not_found`, `page_in_use`. The public `/connect/wa-callback` answer gains `pagePicker` for this flow, and a new public `POST /api/v1/omnichannel/connect/page-select` (used only by the Foundryx page) with code `invalid_page` (422). Off until the deployment configures it. Additive: WhatsApp sessions, every existing field and code are unchanged. |
 > | **2026-11-20** | **Partner API: hosted WhatsApp connect sessions** (section 6e, "Connecting WhatsApp numbers"). New `POST /partner/workspaces/{workspaceId}/connect-sessions` returns a Meta sign-up link for one of your workspaces; the user signs in to Meta and is sent back to your `returnUrl`, whose origin must be one of the partner key's allowed return origins. Then `GET /partner/connect-sessions/{id}`, `POST /partner/connect-sessions/{id}/complete` (creates one channel per number of the Meta account that is not connected anywhere yet) and `POST /partner/connect-sessions/{id}/cancel`. New public `POST /api/v1/omnichannel/connect/wa-callback`, used only by the sign-up page. New codes `connect_not_configured` (503), `connect_session_not_found` (404), `invalid_return_url` (422), `connect_session_not_authorized` (409). Off until the deployment configures it. Additive: no existing route, field or code changes. |
@@ -804,6 +805,7 @@ Newest first, paged like the list. `{ "data": [ { "id", "versionNumber", "publis
 ### Runs
 
 * `GET /api/v1/omnichannel/workflows/{id}/runs?limit=&cursor=` - newest first, paged like the list: `{ "data": [ run ], "nextCursor" }`.
+* `GET /api/v1/omnichannel/workflows/runs?limit=&cursor=&workflow_id=&status=&from=&to=` - every run of every workflow your workspace owns (archived workflows included), newest first, paged the same way (`limit` 1 to 100, default 50). `workflow_id` narrows to one owned workflow (another workspace's id answers `404 not_found`). `status` is `pending`, `running`, `waiting`, `success`, `failed` or `cancelled`. `from` (inclusive) and `to` (exclusive) are ISO-8601 timestamps on the run's creation time; a value with no offset is read as UTC, and `from` must be earlier than `to`. A bad filter or cursor answers `422 invalid_request`.
 * `GET /api/v1/omnichannel/workflows/runs/{runId}` - one run with its nodes. A run of a workflow your workspace does not own answers `404 not_found`.
 
 ```json
@@ -827,6 +829,10 @@ Newest first, paged like the list. `{ "data": [ { "id", "versionNumber", "publis
 A run item has `id`, `workflowId`, `status`, `triggeredBy`, `actorId` (`apikey:<keyId>` when started through a key, else `null`), `error`, `startedAt` and `finishedAt` (`null` until set). `status` is one of `pending`, `running`, `waiting`, `success`, `failed`, `cancelled`; a node `status` is `pending`, `running`, `success`, `failed` or `skipped`. A node's `input` is `{ "config", "resolved" }`: the node's saved config, and `resolved`, the merge-token fields as rendered for this run (absent when there are none). Fields that carry secrets are masked in `config`: the `value` of each `http.request` header row reads `"***"` and its `key` stays. Trigger nodes have `input` `null`.
 
 A run that is refused before any node executes has status `failed`, no node results, and an `error` that starts with a code: `node_not_allowed: …` (a node type outside the list below) or `record_not_in_workspace: …` (the contact, or the event the run started from, is outside the workflow's workspace). A node that touches a record outside the workspace at run fails with an `error` starting `record_not_in_workspace`.
+
+### Run retention - `GET` / `PUT /api/v1/omnichannel/workflows/settings`
+
+`GET` answers `{ "runRetentionDays": 30, "isDefault": true }`. `PUT` with `{ "runRetentionDays": 14 }` keeps the runs of the workflows your workspace owns for that many days (a whole number from 1 to 3650; anything else is `422 invalid_request`) and answers `{ "runRetentionDays": 14, "isDefault": false }`. The value is your workspace's own: it never changes another workspace's runs, even in the same account. Runs older than the value are deleted by a nightly job, and a lower value deletes older runs at the next run of that job. A run that is waiting is never deleted. Until you set a value, `isDefault` is `true` and the account's window (30 days unless changed) applies.
 
 ### Run a workflow for one contact - `POST /api/v1/omnichannel/workflows/{id}/runs`
 
@@ -2019,6 +2025,8 @@ Filter by **source**, **status**, **time**, or **workspace**; search by request 
 | PUT | `/api/v1/omnichannel/workflows/{id}/active` | Turn on or off (`{isActive}`) | workflow |
 | GET | `/api/v1/omnichannel/workflows/{id}/versions` | Published versions (paged) | `{data[], nextCursor}` |
 | GET | `/api/v1/omnichannel/workflows/{id}/runs` | Runs of a workflow (paged) | `{data[], nextCursor}` |
+| GET | `/api/v1/omnichannel/workflows/runs` | Every run of every owned workflow (paged, filters `workflow_id`, `status`, `from`, `to`) | `{data[], nextCursor}` |
+| GET \| PUT | `/api/v1/omnichannel/workflows/settings` | Run retention days for the workspace (`{runRetentionDays}`, 1 to 3650) | `{runRetentionDays, isDefault}` |
 | GET | `/api/v1/omnichannel/workflows/runs/{runId}` | One run with its nodes | run + `nodes[]` |
 | POST | `/api/v1/omnichannel/workflows/{id}/runs` | Run the published workflow for one contact (`{contact, inputs?}`) | `202` run |
 | GET | `/api/v1/omnichannel/business-hours` | The workspace's hours and their `source` | `{workspaceId, timezone, windows, source}` |

@@ -15,12 +15,20 @@ from datetime import datetime, timezone
 from typing import Any, Dict, List, Optional
 
 from pydantic import ValidationError
-from sqlalchemy import event
+from sqlalchemy import event, select
 from sqlalchemy.orm import Session
 
 from app.api_errors import ApiError
 from app.models.status import Status as CoreStatus
-from app.models.workflow import Workflow
+from app.models.workflow import (
+    RUN_CANCELLED,
+    RUN_FAILED,
+    RUN_PENDING,
+    RUN_RUNNING,
+    RUN_SUCCESS,
+    RUN_WAITING,
+    Workflow,
+)
 from app.services.workflow_service import (
     ShortcutCodeNotAuthorized,
     ShortcutNotFound,
@@ -29,6 +37,7 @@ from app.services.workflow_service import (
 )
 from app.workflow_engine.actions.http_actions import is_forbidden_header_name
 from app.workflow_engine.executor import RunRefused, register_run_guard
+from app.workflow_engine.scheduler import register_retention_scope_provider
 from app.workflow_engine.registry import (
     get_action,
     get_trigger,
@@ -46,6 +55,7 @@ from ..models import (
     WhatsappTemplate,
     WorkflowOwner,
     Workspace,
+    WorkspaceWorkflowSettings,
     WorkspaceMember,
 )
 from ..repositories.workflow_owner_repository import (
@@ -65,6 +75,7 @@ from ..schemas import (
     PublicWorkflowRunItem,
     PublicWorkflowRunListResponse,
     PublicWorkflowRunNode,
+    PublicWorkflowSettings,
     PublicWorkflowVersionItem,
     PublicWorkflowVersionListResponse,
 )
@@ -72,6 +83,7 @@ from . import lifecycle_service
 from .business_hours import BusinessHoursService, BusinessHoursValidationError
 from .public_gateway_service import PublicGatewayService
 
+RUN_STATUSES = frozenset({RUN_PENDING, RUN_RUNNING, RUN_WAITING, RUN_SUCCESS, RUN_FAILED, RUN_CANCELLED})
 MAX_OWNED_WORKFLOWS = 200
 MAX_DEFINITION_NODES = 200
 KEY_SCHEMA_VERSION = 1
@@ -527,10 +539,27 @@ def _node_item(kind: str, d: Any, members: List[Dict[str, str]]) -> Dict[str, An
     }
 
 
+def workspace_retention_scopes(db: Session) -> List[Any]:
+    """The nightly prune's per-workspace windows: each workspace that set its
+    own days is pruned by them over the workflows it owns, and those workflows
+    leave the tenant-wide pass."""
+    scopes: List[Any] = []
+    for row in db.query(WorkspaceWorkflowSettings).all():
+        # A Select, not a scalar subquery: IN over a scalar subquery compares
+        # against its first row only.
+        owned = select(WorkflowOwner.workflow_id).where(
+            WorkflowOwner.tenant_id == row.tenant_id,
+            WorkflowOwner.workspace_id == row.workspace_id,
+        )
+        scopes.append((row.tenant_id, row.run_retention_days, owned))
+    return scopes
+
+
 def register_key_workflow_run_guard() -> None:
     """Hold an owned workflow's runs to the allow-list at run start, whoever
     published the version. Idempotent."""
     register_run_guard(_owned_run_guard)
+    register_retention_scope_provider(workspace_retention_scopes)
 
 
 def _owned_run_guard(db: Session, run: Any, doc: Any) -> None:
@@ -857,6 +886,77 @@ class KeyWorkflowService:
             data=[run_item(r) for r in rows],
             nextCursor=encode_cursor(*nxt) if nxt else None,
         )
+
+    def list_all_runs(
+        self,
+        tenant_id: str,
+        workspace_id: str,
+        *,
+        limit: int,
+        cursor: Optional[str],
+        workflow_id: Optional[str],
+        status: Optional[str],
+        created_from: Optional[datetime],
+        created_to: Optional[datetime],
+    ) -> PublicWorkflowRunListResponse:
+        """Every run of every workflow the key's workspace owns, newest first."""
+        # A timestamp with no offset is read as UTC, the way the rest of the API stores time.
+        if created_from is not None and created_from.tzinfo is None:
+            created_from = created_from.replace(tzinfo=timezone.utc)
+        if created_to is not None and created_to.tzinfo is None:
+            created_to = created_to.replace(tzinfo=timezone.utc)
+        if status is not None and status not in RUN_STATUSES:
+            raise ApiError(
+                422, "invalid_request", f"status must be one of {', '.join(sorted(RUN_STATUSES))}."
+            )
+        if created_from and created_to and created_from >= created_to:
+            raise ApiError(422, "invalid_request", "from must be earlier than to.")
+        if workflow_id is not None:
+            self._owned_or_404(tenant_id, workspace_id, workflow_id)
+        position = None
+        if cursor:
+            try:
+                position = decode_cursor(cursor)
+            except InvalidCursor:
+                raise ApiError(422, "invalid_request", "cursor is not valid.")
+        rows, nxt = self.owners.list_owned_runs(
+            tenant_id,
+            workspace_id,
+            limit=limit,
+            cursor=position,
+            workflow_id=workflow_id,
+            status=status,
+            created_from=created_from,
+            created_to=created_to,
+        )
+        return PublicWorkflowRunListResponse(
+            data=[run_item(r) for r in rows],
+            nextCursor=encode_cursor(*nxt) if nxt else None,
+        )
+
+    def get_settings(self, tenant_id: str, workspace_id: str) -> PublicWorkflowSettings:
+        row = self.db.get(WorkspaceWorkflowSettings, workspace_id)
+        if row is not None and row.tenant_id == tenant_id:
+            return PublicWorkflowSettings(runRetentionDays=row.run_retention_days, isDefault=False)
+        # No value of its own: the window the nightly prune applies to this
+        # workspace is the tenant's (its override, else the global default).
+        days, is_default = self.workflows.get_run_retention(tenant_id)
+        return PublicWorkflowSettings(runRetentionDays=days, isDefault=is_default)
+
+    def put_settings(
+        self, tenant_id: str, workspace_id: str, days: int
+    ) -> PublicWorkflowSettings:
+        row = self.db.get(WorkspaceWorkflowSettings, workspace_id)
+        if row is None:
+            self.db.add(
+                WorkspaceWorkflowSettings(
+                    workspace_id=workspace_id, tenant_id=tenant_id, run_retention_days=days
+                )
+            )
+        else:
+            row.run_retention_days = days
+        self.db.commit()
+        return PublicWorkflowSettings(runRetentionDays=days, isDefault=False)
 
     def run_detail(self, tenant_id: str, workspace_id: str, run_id: str) -> PublicWorkflowRunDetail:
         run = self.owners.get_owned_run(tenant_id, workspace_id, run_id)
