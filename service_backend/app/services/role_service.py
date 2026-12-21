@@ -52,6 +52,15 @@ class AdminRoleLocked(RoleServiceError):
     """A tenant caller tried to change the system Admin role's keys or flag."""
 
 
+class SystemFlagLocked(RoleServiceError):
+    """FOSS-25: a client tried to set or clear a role's ``is_system`` flag.
+    The flag is seeded (system roles) and read as a privilege marker by the
+    Admin grant sweeps, so it is never client-settable."""
+
+
+SYSTEM_FLAG_LOCKED_DETAIL = "Only the system can mark a role as a system role."
+
+
 # The seeded tenant Admin role (``seed.ROLES``). Its grant is computed by the
 # platform (``tenant_admin_grant`` + App Store install/uninstall), never edited
 # by tenant users.
@@ -187,6 +196,8 @@ class RoleService:
         is_system: bool = False,
         caller_keys: Optional[Set[str]] = None,
     ) -> Role:
+        if caller_keys is not None and is_system:
+            raise SystemFlagLocked()
         role = Role(tenant_id=tenant_id, name=name, description=description, is_system=is_system)
         keys = apply_implied_read(permission_keys or [])
         perms = self._grantable(keys, tenant_id)
@@ -233,6 +244,8 @@ class RoleService:
                 raise AdminRoleLocked()
             if is_system is not None and bool(is_system) != bool(role.is_system):
                 raise AdminRoleLocked()
+        if caller_keys is not None and is_system is not None and bool(is_system) != bool(role.is_system):
+            raise SystemFlagLocked()
         changes: dict = {}
         if name is not None and role.name != name:
             changes["name"] = {"from": role.name, "to": name}
@@ -280,8 +293,30 @@ class RoleService:
             ensure_within(caller_keys, role_keys([role]))
         self.repo.assign_users(role, user_ids, tenant_id)
 
-    def remove_user(self, role_id: str, user_id: str, tenant_id: str = DEFAULT_TENANT_ID) -> None:
+    def remove_user(
+        self,
+        role_id: str,
+        user_id: str,
+        tenant_id: str = DEFAULT_TENANT_ID,
+        *,
+        caller_keys: Optional[Set[str]] = None,
+    ) -> None:
+        """FOSS-25: same guards as the user form's role change - the target's
+        keys within the caller's, and never the tenant's last active Admin."""
+        from app.repositories.user_repository import UserRepository
+        from app.services.admin_guards import (
+            ensure_admin_remains,
+            ensure_target_within,
+            holds_active_admin,
+            is_admin_role,
+        )
+
         role = self.get(role_id, tenant_id)
+        target = UserRepository(self.db).get_by_id(user_id, tenant_id)
+        if target is not None and role in target.roles:
+            ensure_target_within(caller_keys, target)
+            if is_admin_role(role) and holds_active_admin(target):
+                ensure_admin_remains(self.db, tenant_id, [target.id])
         self.repo.remove_user(role, user_id, tenant_id)
 
     # ---- export ----

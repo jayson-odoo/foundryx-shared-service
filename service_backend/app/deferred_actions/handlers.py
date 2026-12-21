@@ -51,9 +51,20 @@ def _load_actor(db: Session, tenant_id: str, actor_user_id: str):
 def _users_trash(db: Session, tenant_id: str, entity_id: str, payload: dict, actor_user_id: str) -> None:
     from app.services.user_service import UserService
 
+    from app.dependencies import effective_permission_keys
+    from app.services.admin_guards import LAST_ADMIN_DETAIL, TARGET_OUTRANKS_CALLER_DETAIL, LastAdminRemoval, TargetOutranksCaller
+
     if UserRepository(db).get_by_id(entity_id, tenant_id, include_trashed=True) is None:
         raise DeferredTargetGone("User no longer exists.")
-    UserService(db).trash([entity_id], tenant_id)
+    # FOSS-25: the same guards as POST /users/trash, as the EFFECTIVE user
+    # who parked it (server-stamped `_effectiveUserId`, see `park`).
+    effective = _load_actor(db, tenant_id, payload.get("_effectiveUserId") or actor_user_id)
+    try:
+        UserService(db).trash([entity_id], tenant_id, caller_keys=effective_permission_keys(effective))
+    except TargetOutranksCaller:
+        raise ValueError(TARGET_OUTRANKS_CALLER_DETAIL)
+    except LastAdminRemoval:
+        raise ValueError(LAST_ADMIN_DETAIL)
 
 
 def _users_trash_exists(db: Session, tenant_id: str, entity_id: str) -> bool:

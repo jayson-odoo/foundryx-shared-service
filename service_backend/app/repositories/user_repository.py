@@ -4,13 +4,13 @@ No business logic here; no HTTP concerns. Every lookup is bounded by `tenant_id`
 so one tenant can never read another's rows (multi-tenancy groundwork, BL-004).
 """
 from datetime import datetime, timezone
-from typing import List, Optional, Tuple
+from typing import List, Optional, Set, Tuple
 
 from sqlalchemy import or_
 from sqlalchemy.orm import Session
 
 from app.models.tenant import DEFAULT_TENANT_ID
-from app.models.user import User
+from app.models.user import User, UserStatus
 
 # Sortable list columns (frontend column id -> User column).
 _SORT_COLUMNS = {
@@ -53,6 +53,16 @@ class UserRepository:
         if not include_trashed:
             q = q.filter(User.is_trashed.is_(False))
         return q.first()
+
+    def get_many(self, ids: List[str], tenant_id: str) -> List[User]:
+        """Untrashed users among ``ids`` in ONE tenant-scoped query."""
+        if not ids:
+            return []
+        return (
+            self.db.query(User)
+            .filter(User.tenant_id == tenant_id, User.id.in_(list(ids)), User.is_trashed.is_(False))
+            .all()
+        )
 
     def exists_by_email(
         self,
@@ -116,6 +126,27 @@ class UserRepository:
         self.db.commit()
         self.db.refresh(user)
         return user
+
+    def active_admin_ids(self, tenant_id: str, admin_role_name: str) -> Set[str]:
+        """Ids of the tenant's ACTIVE, untrashed users holding its system
+        Admin role (FOSS-25 last-Admin guard). Role and user both tenant-scoped."""
+        from app.models.role import Role, user_roles
+
+        rows = (
+            self.db.query(User.id)
+            .join(user_roles, user_roles.c.user_id == User.id)
+            .join(Role, Role.id == user_roles.c.role_id)
+            .filter(
+                User.tenant_id == tenant_id,
+                Role.tenant_id == tenant_id,
+                Role.name == admin_role_name,
+                Role.is_system.is_(True),
+                User.status == UserStatus.ACTIVE.value,
+                User.is_trashed.is_(False),
+            )
+            .all()
+        )
+        return {r[0] for r in rows}
 
     def set_trashed(self, ids: List[str], tenant_id: str, trashed: bool) -> None:
         if not ids:

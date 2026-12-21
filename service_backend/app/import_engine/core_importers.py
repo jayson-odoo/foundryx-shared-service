@@ -23,6 +23,14 @@ from app.import_engine.registry import (
 )
 from app.models.catalog import Product, ProductCategory
 from app.models.user import User, UserStatus
+from app.services.admin_guards import (
+    LAST_ADMIN_DETAIL,
+    TARGET_OUTRANKS_CALLER_DETAIL,
+    LastAdminRemoval,
+    TargetOutranksCaller,
+    ensure_admin_remains,
+    holds_active_admin,
+)
 
 _EMAIL_RE = re.compile(r"^[^@\s]+@[^@\s]+\.[^@\s]+$")
 _STATUS_OPTIONS = [{"value": s.value, "label": s.value.title()} for s in UserStatus]
@@ -149,6 +157,13 @@ def _user_update_error(
             return "status", "An invited user becomes active when they set their password."
         if status not in ASSIGNABLE_STATUSES:
             return "status", "Invited is set by the system when a user is invited."
+        # FOSS-25: the same guard as PATCH /users/{id} (target ceiling + last Admin).
+        try:
+            service.guard_access_change(user, tenant_id, status=status, caller_keys=caller_keys)
+        except TargetOutranksCaller:
+            return "status", TARGET_OUTRANKS_CALLER_DETAIL
+        except LastAdminRemoval:
+            return "status", LAST_ADMIN_DETAIL
     return None
 
 
@@ -176,6 +191,20 @@ def _validate_user_rows(db: Session, tenant_id: str, rows: List[dict], ctx: dict
         err = _user_update_error(service, user, r, tenant_id, real_actor_id, caller_keys)
         if err:
             errors.append({"row": r["row"], "column": err[0], "message": err[1]})
+    # FOSS-25: rows that each leave another Admin can still remove them all together.
+    failed = {e["row"] for e in errors}
+    demoting = [
+        r
+        for r in updates
+        if r["row"] not in failed
+        and users.get(r.get("__id__")) is not None
+        and holds_active_admin(users[r["__id__"]])
+        and r.get("status") not in (None, UserStatus.ACTIVE.value)
+    ]
+    try:
+        ensure_admin_remains(db, tenant_id, [r["__id__"] for r in demoting])
+    except LastAdminRemoval:
+        errors.extend({"row": r["row"], "column": "status", "message": LAST_ADMIN_DETAIL} for r in demoting)
     return errors
 
 

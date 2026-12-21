@@ -27,6 +27,12 @@ from app.schemas.user import FilterGroup
 from app.security import hash_password, revoke_user_tokens
 from app.services.email_service import email_service
 from app.services.filter_translator import FilterError, translate_filter
+from app.services.admin_guards import (
+    ensure_admin_remains,
+    ensure_target_within,
+    holds_active_admin,
+    is_admin_role,
+)
 from app.services.grant_ceiling import ensure_within, role_keys
 
 def status_locked(user: User) -> bool:
@@ -222,6 +228,7 @@ class UserService:
             # Only roles being ADDED count (removals never escalate; roles the
             # user already holds stay untouched by a narrower editor).
             ensure_within(caller_keys, role_keys(r for r in new_roles if r.id not in current_ids))
+        self.guard_access_change(user, tenant_id, new_roles=new_roles, status=status, caller_keys=caller_keys)
         changes: dict = {}
         if name is not None and user.name != name:
             changes["name"] = {"from": user.name, "to": name}
@@ -250,6 +257,33 @@ class UserService:
         if old_email is not None:
             self.notify_email_change(tenant_id, old_email, saved.email)
         return saved
+
+    def guard_access_change(
+        self,
+        user: User,
+        tenant_id: str,
+        *,
+        new_roles: Optional[List[Role]] = None,
+        status: Optional[str] = None,
+        caller_keys: Optional[Set[str]] = None,
+    ) -> None:
+        """FOSS-25: the ONE check before a role or status change (user form
+        AND bulk import). A change to the roles or the status of a user needs
+        the target's keys within the caller's, and must not remove the
+        tenant's last active Admin. Pure check - writes nothing.
+        Raises ``TargetOutranksCaller`` / ``LastAdminRemoval``."""
+        roles_change = new_roles is not None and {r.id for r in new_roles} != {r.id for r in user.roles}
+        status_change = status is not None and not status_locked(user) and status != user.status
+        if not (roles_change or status_change):
+            return
+        ensure_target_within(caller_keys, user)
+        if not holds_active_admin(user):
+            return
+        still_admin = (status or user.status) == UserStatus.ACTIVE.value if status_change else True
+        if roles_change and not any(is_admin_role(r) for r in new_roles):
+            still_admin = False
+        if not still_admin:
+            ensure_admin_remains(self.db, tenant_id, [user.id])
 
     def guard_email_change(
         self,
@@ -293,7 +327,19 @@ class UserService:
                 new_email=new_email,
             )
 
-    def trash(self, ids: List[str], tenant_id: str = DEFAULT_TENANT_ID) -> None:
+    def trash(
+        self,
+        ids: List[str],
+        tenant_id: str = DEFAULT_TENANT_ID,
+        *,
+        caller_keys: Optional[Set[str]] = None,
+    ) -> None:
+        """Soft-trash. FOSS-25: every target within the caller's keys, and
+        never the tenant's last active Admin(s) - all or nothing."""
+        targets = self.users.get_many(ids, tenant_id)
+        for target in targets:
+            ensure_target_within(caller_keys, target)
+        ensure_admin_remains(self.db, tenant_id, [t.id for t in targets if holds_active_admin(t)])
         self.users.set_trashed(ids, tenant_id, True)
 
     def restore(self, ids: List[str], tenant_id: str = DEFAULT_TENANT_ID) -> None:

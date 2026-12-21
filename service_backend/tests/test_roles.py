@@ -128,8 +128,11 @@ def test_update_toggle_is_system(client):
         "/roles", headers=_auth(client), json={"name": "Toggle", "permissionKeys": []}
     ).json()
     assert created["isSystem"] is False
+    # FOSS-25: the flag is not client-settable (422); an unchanged value is fine.
     res = client.patch(f"/roles/{created['id']}", headers=_auth(client), json={"isSystem": True})
-    assert res.json()["isSystem"] is True
+    assert res.status_code == 422
+    res = client.patch(f"/roles/{created['id']}", headers=_auth(client), json={"isSystem": False})
+    assert res.json()["isSystem"] is False
 
 
 # ---- delete + system guard ----

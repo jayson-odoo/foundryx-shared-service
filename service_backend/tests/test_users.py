@@ -139,7 +139,13 @@ def test_update_assigns_roles(client, session_factory):
     role_id = role.id
     db.close()
 
-    user = client.get("/users?search=demo", headers=_auth(client)).json()["data"][0]
+    # A fresh user: re-roling the tenant's only Admin is refused (FOSS-25,
+    # tests/test_foss25_admin_guards.py).
+    user = client.post(
+        "/users",
+        headers=_auth(client),
+        json={"name": "Coord", "email": "coord@foundryx.io", "roleIds": [], "status": "ACTIVE"},
+    ).json()
     res = client.patch(
         f"/users/{user['id']}", headers=_auth(client), json={"roleIds": [role_id]}
     )

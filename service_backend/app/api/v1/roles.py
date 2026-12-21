@@ -27,12 +27,20 @@ from app.schemas.role import (
 )
 from app.schemas.filters import FilterGroup
 from app.services.filter_translator import FilterError
+from app.services.admin_guards import (
+    LAST_ADMIN_DETAIL,
+    TARGET_OUTRANKS_CALLER_DETAIL,
+    LastAdminRemoval,
+    TargetOutranksCaller,
+)
 from app.services.grant_ceiling import GRANT_EXCEEDS_CALLER_DETAIL, GrantExceedsCaller
 from app.services.role_service import (
     AdminRoleLocked,
     RoleNameExists,
     RoleNotFound,
     RoleService,
+    SYSTEM_FLAG_LOCKED_DETAIL,
+    SystemFlagLocked,
     SystemRoleProtected,
 )
 
@@ -246,9 +254,18 @@ def remove_user(
     db: Session = Depends(get_db),
 ) -> Response:
     try:
-        RoleService(db).remove_user(role_id, user_id, current_user.tenant_id)
+        RoleService(db).remove_user(
+            role_id,
+            user_id,
+            current_user.tenant_id,
+            caller_keys=effective_permission_keys(current_user),
+        )
     except RoleNotFound:
         raise HTTPException(status.HTTP_404_NOT_FOUND, "Role not found.")
+    except TargetOutranksCaller:
+        raise HTTPException(status.HTTP_403_FORBIDDEN, TARGET_OUTRANKS_CALLER_DETAIL)
+    except LastAdminRemoval:
+        raise HTTPException(status.HTTP_409_CONFLICT, LAST_ADMIN_DETAIL)
     return Response(status_code=status.HTTP_204_NO_CONTENT)
 
 
@@ -275,6 +292,8 @@ def create_role(
         raise HTTPException(status.HTTP_409_CONFLICT, "A role with this name already exists.")
     except GrantExceedsCaller:
         raise HTTPException(status.HTTP_403_FORBIDDEN, GRANT_EXCEEDS_CALLER_DETAIL)
+    except SystemFlagLocked:
+        raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY, SYSTEM_FLAG_LOCKED_DETAIL)
     return _detail(role, 0)
 
 
@@ -322,6 +341,8 @@ def update_role(
             status.HTTP_403_FORBIDDEN,
             "The Admin role is managed by the system.",
         )
+    except SystemFlagLocked:
+        raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY, SYSTEM_FLAG_LOCKED_DETAIL)
     return _detail(role, service.user_count(role_id, current_user.tenant_id))
 
 
