@@ -307,7 +307,11 @@ def _staff_user(db: Session, tenant_id: str, user_id: str) -> Optional[User]:
 
 def resolve_portal_token(db: Session, token: str) -> PortalPrincipal:
     try:
-        claims = jwt.decode(token, _signing_key(), algorithms=["HS256"], audience=PORTAL_AUD)
+        # ``iat`` is informational (python-jose never refused a future one);
+        # PyJWT's zero-leeway check would 401 a token from a host a second ahead.
+        claims = jwt.decode(
+            token, _signing_key(), algorithms=["HS256"], audience=PORTAL_AUD, options={"verify_iat": False}
+        )
     except PyJWTError:
         raise _unauthorized()
     if claims.get("typ") != PORTAL_TYP:

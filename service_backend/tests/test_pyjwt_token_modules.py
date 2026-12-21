@@ -158,3 +158,48 @@ def test_planner3d_studio_refuses_an_unsigned_token(session_factory):
         assert getattr(exc.value, "status", getattr(exc.value, "status_code", None)) == 401
     finally:
         db.close()
+
+
+# -- clock drift between hosts (security review of the swap) -----------------
+# python-jose never refused a future ``iat``; PyJWT does, with zero leeway.
+# A token minted on a host a few seconds ahead must still be accepted.
+
+
+def test_ideation_portal_accepts_a_token_minted_a_few_seconds_ahead(session_factory):
+    import jwt
+
+    from modules.ideation.services import portal
+
+    now = int(time.time())
+    token = jwt.encode(
+        {"typ": portal.PORTAL_TYP, "aud": portal.PORTAL_AUD, "iat": now + 5, "exp": now + 600},
+        portal._signing_key(),
+        algorithm="HS256",
+    )
+    db = session_factory()
+    try:
+        with pytest.raises(Exception) as exc:
+            portal.resolve_portal_token(db, token)
+        # Refused for the missing tenant and subject, not for the clock.
+        assert getattr(exc.value, "status_code", None) == 401
+        assert "ImmatureSignature" not in repr(exc.value.__context__)
+    finally:
+        db.close()
+
+
+def test_planner3d_studio_accepts_a_token_minted_a_few_seconds_ahead(session_factory):
+    import jwt
+
+    from modules.planner3d.studio_adapter import auth
+
+    now = int(time.time())
+    token = jwt.encode(
+        {"aud": auth.AUDIENCE, "iat": now + 5, "exp": now + 600}, auth._key(), algorithm=auth._ALG
+    )
+    db = session_factory()
+    try:
+        with pytest.raises(Exception) as exc:
+            auth.resolve(db, f"Bearer {token}")
+        assert "ImmatureSignature" not in repr(exc.value.__context__)
+    finally:
+        db.close()

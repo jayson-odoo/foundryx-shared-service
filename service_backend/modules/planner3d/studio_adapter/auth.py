@@ -189,7 +189,7 @@ def resolve(db: Session, authorization: Optional[str], guest_scope: Any = None) 
     if token is None:
         raise P3Error(401, "unauthorized", "Sign in again from the CRM.")
     try:
-        claims = jwt.decode(token, _key(), algorithms=[_ALG], audience=AUDIENCE, options={"verify_exp": False})
+        claims = jwt.decode(token, _key(), algorithms=[_ALG], audience=AUDIENCE, options={"verify_exp": False, "verify_iat": False})
     except PyJWTError:
         raise P3Error(401, "unauthorized", "Sign in again from the CRM.") from None
     exp = claims.get("exp")
