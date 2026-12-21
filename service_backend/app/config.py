@@ -145,6 +145,9 @@ class Settings(BaseSettings):
     throttle_lead_gateway_window_minutes: int = 15
     throttle_lead_gateway_key_max_requests: int = 600
     throttle_lead_gateway_key_window_minutes: int = 5
+    # FOSS-28: gateway key create + revoke per tenant (a key can mint keys).
+    throttle_lead_key_admin_max: int = 30
+    throttle_lead_key_admin_window_minutes: int = 60
     # Hub Connector hub read API: bad keys per IP, then requests per key.
     throttle_hub_api_max_fails: int = 30
     throttle_hub_api_window_minutes: int = 15

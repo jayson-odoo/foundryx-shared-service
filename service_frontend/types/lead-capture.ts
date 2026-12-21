@@ -4,11 +4,15 @@
  * Everything is the signed-in company's own data (one product = one company).
  */
 
+/** What a gateway key may do: every route, or the lead and source routes only. */
+export type LeadKeyScope = 'manage' | 'leads';
+
 /** A gateway key as listed (never the plaintext). */
 export interface LeadKeyItem {
   id: string;
   name: string;
   keyMasked: string;
+  scope: LeadKeyScope;
   createdAt: string;
   lastUsedAt: string | null;
   revokedAt: string | null;

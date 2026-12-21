@@ -125,7 +125,9 @@ def create_key(
         origins = connect_session_service.clean_origins(body.allowedOrigins)
     except connect_session_service.SessionError as exc:
         raise _http(exc)
-    row, full_key = key_service.issue(db, user.tenant_id, name=body.name, created_by=actor_id)
+    row, full_key = key_service.issue(
+        db, user.tenant_id, name=body.name, created_by=actor_id, scope=body.scope or key_service.SCOPE_MANAGE
+    )
     if origins:
         row = connect_session_service.set_key_origins(db, user.tenant_id, row.id, origins)
     return schemas.KeyCreated(**read_service.key_item(row).model_dump(), key=full_key)

@@ -9,7 +9,7 @@ import { ClampedText } from '@/components/platform/clamped-text';
 import { ActionMenu } from '@/components/platform/resource-actions/action-menu';
 import type { ResourceAction, ResourceListConfig } from '@/components/platform/resource-list';
 import type { ListQuery, ListResult } from '@/types/resource';
-import type { LeadKeyItem } from '@/types/lead-capture';
+import type { LeadKeyItem, LeadKeyScope } from '@/types/lead-capture';
 import { useDatetime } from '@/hooks/use-datetime';
 import { applyClientQuery, type ClientListSpec } from '@/lib/client-list-query';
 import { toCsv } from '@/lib/csv';
@@ -28,6 +28,13 @@ export function leadKeyStatus(key: LeadKeyItem): LeadKeyStatus {
 
 const KEYS_MANAGE = 'lead_capture.keys.manage';
 
+/** What each key scope may do (FOSS-28). A row stored before the scope column reads as manage. */
+export const LEAD_KEY_ACCESS: Record<LeadKeyScope, string> = {
+  manage: 'Keys and settings',
+  leads: 'Leads only',
+};
+const accessOf = (k: LeadKeyItem): string => LEAD_KEY_ACCESS[k.scope ?? 'manage'];
+
 const spec: ClientListSpec<LeadKeyItem> = {
   searchText: (k) => [k.name, k.keyMasked],
   value: (k, field) => {
@@ -36,6 +43,8 @@ const spec: ClientListSpec<LeadKeyItem> = {
         return k.name.toLowerCase();
       case 'key':
         return k.keyMasked;
+      case 'access':
+        return accessOf(k);
       case 'status':
         return leadKeyStatus(k);
       case 'created':
@@ -100,6 +109,15 @@ export function useLeadKeyList(onCreate: () => void, refreshKey = 0): ResourceLi
           <ClampedText text={row.original.keyMasked} lines={1} className="font-mono text-sm text-muted-foreground" />
         ),
         size: 170,
+        enableSorting: true,
+      },
+      {
+        id: 'access',
+        accessorFn: (r) => accessOf(r),
+        meta: { headerTitle: 'Access' },
+        header: ({ column }) => <DataGridColumnHeader title="Access" column={column} />,
+        cell: ({ row }) => <ClampedText text={accessOf(row.original)} lines={1} className="text-sm" />,
+        size: 160,
         enableSorting: true,
       },
       {
@@ -171,10 +189,11 @@ export function useLeadKeyList(onCreate: () => void, refreshKey = 0): ResourceLi
     const exporter = async (query: ListQuery): Promise<string> => {
       const { data } = await fetcher({ ...query, page: 0, pageSize: 10_000 });
       return toCsv(
-        ['Name', 'Key', 'Created', 'Last used', 'Status'],
+        ['Name', 'Key', 'Access', 'Created', 'Last used', 'Status'],
         data.map((k) => [
           k.name,
           k.keyMasked,
+          accessOf(k),
           formatDmyDateTime(k.createdAt),
           k.lastUsedAt ? formatDmyDateTime(k.lastUsedAt) : '-',
           LEAD_KEY_STATUS[leadKeyStatus(k)].label,
@@ -203,6 +222,7 @@ export function useLeadKeyList(onCreate: () => void, refreshKey = 0): ResourceLi
       exportColumns: [
         { id: 'name', label: 'Name' },
         { id: 'key', label: 'Key' },
+        { id: 'access', label: 'Access' },
         { id: 'created', label: 'Created' },
         { id: 'lastUsed', label: 'Last used' },
         { id: 'status', label: 'Status' },

@@ -4,7 +4,7 @@ of record for every gateway shape here: change one, change the guide."""
 from __future__ import annotations
 
 from datetime import datetime
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, List, Literal, Optional
 
 from pydantic import BaseModel, ConfigDict, Field
 
@@ -121,6 +121,8 @@ class SettingsUpdate(BaseModel):
 class KeyCreate(BaseModel):
     name: str = Field(default="", max_length=200)
     allowedOrigins: List[str] = Field(default_factory=list, max_length=10)
+    # FOSS-28: "manage" (default for staff) or "leads"; gateway default = the caller's scope.
+    scope: Optional[Literal["manage", "leads"]] = None
 
 
 class KeyOriginsUpdate(BaseModel):
@@ -131,6 +133,7 @@ class KeyItem(ApiModel):
     id: str
     name: str
     keyMasked: str
+    scope: str = "manage"
     allowedOrigins: List[str] = []
     createdAt: datetime
     lastUsedAt: Optional[datetime] = None

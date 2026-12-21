@@ -43,7 +43,7 @@ describe('CreateKeyDialog', () => {
     fireEvent.change(screen.getByLabelText('Name *'), { target: { value: ' CRM sync ' } });
     fireEvent.click(screen.getByRole('button', { name: 'Create' }));
     await waitFor(() => expect(screen.getByLabelText('Key')).toHaveValue(FULL));
-    expect(createKey).toHaveBeenCalledWith('CRM sync');
+    expect(createKey).toHaveBeenCalledWith('CRM sync', 'manage');
     expect(onCreated).toHaveBeenCalledTimes(1);
 
     fireEvent.click(screen.getByRole('button', { name: 'Done' }));
@@ -51,5 +51,13 @@ describe('CreateKeyDialog', () => {
     fireEvent.click(screen.getByText('reopen'));
     await waitFor(() => expect(screen.getByLabelText('Name *')).toHaveValue(''));
     expect(screen.queryByDisplayValue(FULL)).not.toBeInTheDocument();
+  });
+
+  it('issues a leads-only key when Leads only is picked (FOSS-28)', async () => {
+    render(<Harness onCreated={vi.fn()} />);
+    fireEvent.change(screen.getByLabelText('Name *'), { target: { value: 'Runtime' } });
+    fireEvent.click(screen.getByRole('radio', { name: 'Leads only' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Create' }));
+    await waitFor(() => expect(createKey).toHaveBeenCalledWith('Runtime', 'leads'));
   });
 });

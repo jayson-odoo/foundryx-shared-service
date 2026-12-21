@@ -84,6 +84,8 @@ THROTTLE_SCOPE_CHANNEL_TOKEN = "channel_token"
 # pattern: per IP counts 401s only; per key counts every authenticated call.
 THROTTLE_SCOPE_LEAD_GATEWAY = "lead_gateway"
 THROTTLE_SCOPE_LEAD_GATEWAY_KEY = "lead_gateway_key"
+# FOSS-28: key create / revoke through the gateway, per tenant (every attempt counts).
+THROTTLE_SCOPE_LEAD_KEY_ADMIN = "lead_key_admin"
 # Hub Connector hub read API: failed keys per IP, and the request budget per key.
 THROTTLE_SCOPE_HUB_API = "hub_api"
 THROTTLE_SCOPE_HUB_API_KEY = "hub_api_key"

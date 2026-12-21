@@ -248,6 +248,10 @@ class LcApiKey(LeadCaptureBase):
     # Origins a connect session may post back to (AC-64-06, migration 0005):
     # ["https://crm.example.com", ...]; NULL or [] = no connect sessions.
     allowed_origins_json = Column(_JSON, nullable=True)
+    # FOSS-28 (migration 0007): "manage" = every gateway route (owner ruling
+    # D13: keys, settings); "leads" = lead + source routes only. NULL (a row
+    # written before 0007's backfill) reads as "manage".
+    scope = Column(String(16), nullable=True, default="manage")
 
 
 class LcApiAudit(LeadCaptureBase):

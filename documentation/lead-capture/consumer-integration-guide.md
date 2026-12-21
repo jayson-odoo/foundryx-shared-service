@@ -25,6 +25,13 @@ Authorization: Bearer fxl_live_<secret>
   After that, a key holder can list, create and revoke the product's keys itself (`/keys`, section 3), so the
   product can show a Keys screen in its own app. The full key is shown once; afterwards only `fxl_live_****` + its
   last 4 characters is shown.
+- Every key has a `scope`. `manage` (the default, and every key made before scopes existed) can use every route,
+  including the key routes and `PUT /settings`. `leads` can use every route except `GET/PUT /settings` and
+  `GET/POST/DELETE /keys`, which answer `403 insufficient_scope`. A key can create a key with its own scope or a
+  narrower one only: a `leads` key cannot create a `manage` key (`403 insufficient_scope`). Give a backend that
+  only reads leads and runs sources a `leads` key.
+- Creating and revoking keys has its own budget per tenant (30 per hour by default); over it answers
+  `429 rate_limited` with `Retry-After`.
 - The key decides the tenant. Nothing in a request body or query chooses it.
 - A missing, malformed, unknown or revoked key answers `401 invalid_api_key`. Too many `401`s from one IP answer
   `429 rate_limited` with `Retry-After`. Each key has a request budget (600 calls per 5 minutes by default); over it
@@ -45,6 +52,7 @@ Every gateway error has one shape:
 |---|---|---|
 | 401 | `invalid_api_key` | Missing, malformed, unknown or revoked key |
 | 403 | `service_not_enabled` | Module off for the tenant, or tenant suspended |
+| 403 | `insufficient_scope` | A `leads` key called a key or settings route, or asked for a `manage` key |
 | 404 | `endpoint_not_found` | Webhook id not found for this tenant |
 | 404 | `source_not_found` | Source id not found for this tenant |
 | 409 | `PAGE_IN_USE` | Connect: the Page is used by another product and sharing is not allowed on both sides |
@@ -116,7 +124,7 @@ Every gateway error has one shape:
 | DELETE | `/webhooks/{id}` | - | `204` |
 | POST | `/webhooks/{id}/test` | - | `202` `Delivery` (one signed sample lead, `isTest: true`, to that endpoint only) |
 | GET | `/keys` | - | `{"data": [Key]}` (newest first, revoked keys included) |
-| POST | `/keys` | `{"name"}` | `201` `Key` + `key` (the full key, shown once) |
+| POST | `/keys` | `{"name", "scope"?}` (`"manage"` or `"leads"`; default: the calling key's scope) | `201` `Key` + `key` (the full key, shown once) |
 | DELETE | `/keys/{id}` | - | `204` (revoked at once; `409 key_in_use` for the calling key) |
 | GET | `/leads` | `since`, `cursor`, `source`, `limit` (1-100, default 50) | `{"data": [Lead], "nextCursor", "hasMore"}` |
 | POST | `/deliveries/{id}/redeliver` | - | `Delivery` |
@@ -349,7 +357,7 @@ signature check before real leads arrive.
 ### Key
 
 ```json
-{"id": "5c2b...", "name": "CRM sync", "keyMasked": "fxl_live_****Jk4Q", "createdAt": "2026-11-17T02:00:00Z",
+{"id": "5c2b...", "name": "CRM sync", "keyMasked": "fxl_live_****Jk4Q", "scope": "manage", "createdAt": "2026-11-17T02:00:00Z",
  "lastUsedAt": "2026-11-17T07:40:00Z", "revokedAt": null}
 ```
 
