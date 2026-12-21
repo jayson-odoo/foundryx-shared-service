@@ -39,6 +39,8 @@ from ..schemas import (
     BusinessHoursUpdate,
     PublicBusinessHoursResponse,
     PublicCatalogResponse,
+    PublicHostConnectionItem,
+    PublicHostConnectionRequest,
     PublicValidateRequest,
     PublicWorkflowActiveRequest,
     PublicWorkflowRunDetail,
@@ -67,7 +69,7 @@ from ..schemas import (
     WebhookEndpointUpdateRequest,
     WebhookSecretResponse,
 )
-from ..services import payload_version
+from ..services import host_connection_service, payload_version
 from ..services.business_hours import BusinessHoursService
 from ..services.key_workflows import KeyWorkflowService, put_business_hours
 from ..services.media_pipeline import META_CEILINGS
@@ -907,6 +909,55 @@ async def create_workflow(
         name=payload.name,
         description=payload.description,
         definition=payload.draftDefinition,
+    )
+
+
+@router.get("/host-connection", response_model=PublicHostConnectionItem)
+def get_host_connection(
+    api_ws: ApiWorkspace = Depends(get_api_workspace),
+    db: Session = Depends(get_db),
+) -> PublicHostConnectionItem:
+    row = host_connection_service.get_connection(db, api_ws.tenant_id, api_ws.workspace_id)
+    if row is None:
+        raise ApiError(404, "not_found", "No host app is connected.")
+    return _host_connection_item(row)
+
+
+@router.put("/host-connection", response_model=PublicHostConnectionItem)
+async def put_host_connection(
+    request: Request,
+    api_ws: ApiWorkspace = Depends(get_api_workspace),
+    db: Session = Depends(get_db),
+) -> PublicHostConnectionItem:
+    payload = _validated(PublicHostConnectionRequest, await _read_workflow_body(request))
+    row = await run_in_threadpool(
+        host_connection_service.upsert_connection,
+        db,
+        api_ws.tenant_id,
+        api_ws.workspace_id,
+        url=payload.url,
+        secret=payload.secret,
+        actions=payload.actions,
+    )
+    return _host_connection_item(row)
+
+
+@router.delete("/host-connection", status_code=status.HTTP_204_NO_CONTENT)
+def delete_host_connection(
+    api_ws: ApiWorkspace = Depends(get_api_workspace),
+    db: Session = Depends(get_db),
+) -> Response:
+    if not host_connection_service.delete_connection(db, api_ws.tenant_id, api_ws.workspace_id):
+        raise ApiError(404, "not_found", "No host app is connected.")
+    return Response(status_code=status.HTTP_204_NO_CONTENT)
+
+
+def _host_connection_item(row) -> PublicHostConnectionItem:
+    return PublicHostConnectionItem(
+        workspaceId=row.workspace_id,
+        url=row.url,
+        actions=list(row.actions_json or []),
+        updatedAt=row.updated_at,
     )
 
 
