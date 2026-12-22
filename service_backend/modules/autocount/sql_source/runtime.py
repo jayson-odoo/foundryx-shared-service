@@ -22,10 +22,12 @@ and code. The driver's text never reaches the message; it goes to the log.
 from __future__ import annotations
 
 import hashlib
+import ipaddress
 import json
 import logging
 import re
 import threading
+import traceback
 from contextlib import contextmanager
 from typing import Any, Dict, Iterator, List, Sequence, Tuple
 
@@ -35,7 +37,7 @@ from sqlalchemy.engine import Connection, Engine, URL
 from app.database import release_read_transactions, scrub_error_params
 from app.db_errors import db_error_text, error_code_of
 
-from .errors import SqlConnectError, SqlGuardError, SqlQueryError, SqlSourceError
+from .errors import SqlConnectError, SqlGuardError, SqlHostNotFound, SqlQueryError, SqlSourceError
 
 __all__ = [
     "CONNECT_TIMEOUT_SECONDS",
@@ -80,7 +82,7 @@ def dialect_label(db_type: str) -> str:
 
 
 def build_url(
-    config: Dict[str, Any], credentials: Dict[str, Any], *, pin: bool = True
+    config: Dict[str, Any], credentials: Dict[str, Any], *, pin: bool = True, ref: str = ""
 ) -> URL:
     """A SQLAlchemy ``URL`` from a ``sql_database`` connection's config +
     DECRYPTED credentials. Raises ``SqlSourceError`` (operator message) when a
@@ -113,12 +115,12 @@ def build_url(
     # FOSS-22: refuse an internal host and pin the driver to the checked
     # address (raises SqlSourceError with an operator sentence).
     # ``pin=False`` only names the target (the engine cache key); nothing
-    # connects with an unpinned URL.
+    # connects with it. ``ref`` = the connection id the guard's mark names.
     from .host_guard import connect_target
 
     query: Dict[str, str] = {}
     if pin:
-        host, query = connect_target(host, port, db_type)
+        host, query = connect_target(host, port, db_type, ref=ref)
     return URL.create(
         driver,
         username=username,
@@ -154,13 +156,12 @@ def connect_args_for(
 
 
 def secrets_of(config: Dict[str, Any], credentials: Dict[str, Any]) -> List[str]:
-    """Every value that must never appear in an operator message.
+    """Every value starred in a log line: the credential values and the server
+    name (no message holds driver text at all, see ``sanitize_error``)."""
+    from .host_guard import split_instance
 
-    Only credential VALUES (password etc.) are redacted - the username and
-    host live in the plain ``config`` and are deliberately NOT redacted, since
-    the operator needs them to make sense of "could not connect to <host>".
-    """
-    out: List[str] = []
+    server = split_instance(str(config.get("host") or "").strip())[0]
+    out: List[str] = [server] if len(server) >= 3 else []
     for value in credentials.values():
         if isinstance(value, str) and len(value) >= 3:
             out.append(value)
@@ -204,6 +205,41 @@ _LIBPQ_PHRASES = (
 )
 
 
+_ADDRESS = re.compile(r"[0-9A-Fa-f:.]{3,}")
+
+
+def _without_servers(text: str, secrets: Sequence[str]) -> str:
+    """``text`` with the connection's own values and every IP address starred:
+    a log carries no server of ours."""
+    for value in sorted(set(secrets), key=len, reverse=True):
+        text = re.sub(re.escape(value), "***", text, flags=re.IGNORECASE)
+
+    def star(match: "re.Match[str]") -> str:
+        candidate = match.group().strip(".")
+        for literal in (candidate, candidate.rsplit(":", 1)[0]):
+            try:
+                ipaddress.ip_address(literal)
+            except ValueError:
+                continue
+            return "***"
+        return match.group()
+
+    return _ADDRESS.sub(star, text)
+
+
+def _log_driver_error(exc: BaseException, secrets: Sequence[str]) -> None:
+    """The driver's detail for the server log. ``exc_text`` is what every
+    formatter prints, so the starred text stands in for the raw traceback."""
+    if not logger.isEnabledFor(logging.WARNING):
+        return
+    info = (type(exc), exc, exc.__traceback__)
+    record = logger.makeRecord(
+        logger.name, logging.WARNING, __file__, 0, "SQL source database error", (), info, "sanitize_error"
+    )
+    record.exc_text = _without_servers("".join(traceback.format_exception(*info)).rstrip(), secrets)
+    logger.handle(record)
+
+
 def _libpq_sentence(exc: BaseException) -> str:
     """A fixed sentence for a code-less psycopg2 connect failure, else ``""``.
     An error that carries a pgcode never comes here: it goes through
@@ -230,10 +266,11 @@ def sanitize_error(exc: BaseException, *, secrets: Sequence[str] = ()) -> str:
     a host, a user or a DSN). A known code, or a known libpq fragment for a
     code-less Postgres connect failure, maps to a fixed sentence; any other
     error becomes its class and code through ``db_error_text``. The detail
-    goes to the server log only. ``secrets`` is kept so callers do not
-    change; no output holds driver text, so there is nothing to redact.
+    goes to the server log only, with ``secrets`` and every address starred.
+    Callers raise the sentence ``from None``: a chained driver error would put
+    its raw text into whichever log prints the traceback.
     """
-    logger.warning("SQL source database error", exc_info=exc)
+    _log_driver_error(exc, secrets)
     code = error_code_of(exc)
     text = (
         _KNOWN_CODES.get(code or "")
@@ -277,14 +314,14 @@ def open_readonly(
     except Exception as exc:  # noqa: BLE001 - every driver has its own class
         raise SqlConnectError(
             "Could not connect to the database: " + sanitize_error(exc, secrets=secrets)
-        ) from exc
+        ) from None
     try:
         try:
             _begin_readonly(conn, engine.dialect.name, timeout_s)
         except Exception as exc:  # noqa: BLE001
             raise SqlConnectError(
                 "Could not open a read-only session: " + sanitize_error(exc, secrets=secrets)
-            ) from exc
+            ) from None
         yield conn
     finally:
         try:
@@ -377,19 +414,15 @@ class SqlSourceRuntime:
         # connection never stalls every other connection's callers.
         named = _fingerprint(build_url(config, credentials, pin=False), config, query_timeout)
         try:
-            url = build_url(config, credentials)
-        except SqlSourceError as exc:
+            url = build_url(config, credentials, ref=connection_id)
+        except SqlHostNotFound:
             # A resolver outage keeps serving the engine already built for
-            # this same target: it is pinned to an address that passed the
-            # guard when it was built. A refusal (internal address, host off
-            # the allowlist) always re-raises.
-            from .host_guard import UNREACHABLE
-
-            if str(exc) != UNREACHABLE:
-                raise
+            # this same target, when it is pinned to an address that passed
+            # the guard (one built by name while refusing was off is not). A
+            # refusal (internal address, server off the list) always re-raises.
             with self._lock:
                 held = self._engines.get(key)
-                if held is not None and self._named.get(key) == named:
+                if held is not None and held[0] != named and self._named.get(key) == named:
                     return held[1]
             raise
         fingerprint = _fingerprint(url, config, query_timeout)

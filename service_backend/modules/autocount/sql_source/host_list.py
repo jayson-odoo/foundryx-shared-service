@@ -1,0 +1,236 @@
+"""The list of AutoCount servers inside our network, and its switch.
+
+One row of ``connections`` in the PLATFORM tenant (provider
+``autocount_sql_hosts``) holds both, so a platform operator edits them on
+Settings > Integrations and no deploy or restart is needed: ``load_policy``
+reads the row again before every connection, in every process.
+
+- No row yet: the relay name only, refusing is off (what ships).
+- The row cannot be read, or holds something this code does not know: the relay
+  name only, refusing is ON. Only a person's saved "off" lets a server that is
+  not on the list through, never an error.
+
+A row in any other tenant is never read.
+"""
+from __future__ import annotations
+
+import ipaddress
+import logging
+import re
+from dataclasses import dataclass
+from typing import Any, Callable, Dict, List, Optional, Tuple
+
+from sqlalchemy.orm import Session
+
+from app.integrations.base import TestResult
+from app.models.connection import CONNECTION_STATUS_UNVERIFIED, Connection
+from app.models.tenant import PLATFORM_TENANT_ID
+
+logger = logging.getLogger("foundryx.autocount")
+
+SQL_HOSTS_PROVIDER_KEY = "autocount_sql_hosts"
+SQL_HOSTS_CONNECTION_TYPE = "autocount_servers"
+TITLE = "AutoCount servers inside our network"
+# The pinned compose gateway, where the SQL relay listens
+# (documentation/ops/sorento-sql-relay.md).
+RELAY_HOST = "host.docker.internal"
+HOSTS = "hosts"
+REFUSE = "refuse"
+ON, OFF = "on", "off"
+MAX_ENTRIES = 500
+
+_NAME = re.compile(r"[a-z0-9_]([a-z0-9._-]{0,251}[a-z0-9_])?")
+
+
+@dataclass(frozen=True)
+class HostPolicy:
+    entries: Tuple[str, ...]
+    refuse: bool
+    readable: bool = True
+
+
+SHIPPED = HostPolicy((RELAY_HOST,), refuse=False)
+UNREADABLE = HostPolicy((RELAY_HOST,), refuse=True, readable=False)
+
+
+def split_entries(text: str) -> Tuple[str, ...]:
+    return tuple(line.strip() for line in text.splitlines() if line.strip())
+
+
+def parse_entry(raw: str) -> Tuple[str, Optional[int], bool]:
+    """(host, port or None, well formed) of one entry: ``name``, ``name:port``,
+    a bare IPv6 address or ``[v6]:port``."""
+    entry = raw.strip().lower()
+    port_text = ""
+    if entry.startswith("["):
+        host, closed, rest = entry[1:].partition("]")
+        if not closed or (rest and not rest.startswith(":")):
+            return "", None, False
+        port_text = rest[1:]
+    elif entry.count(":") == 1:
+        host, _, port_text = entry.partition(":")
+        if not port_text:
+            return "", None, False
+    else:
+        host = entry  # a name, or a bare IPv6 address
+    host = host.rstrip(".")
+    if not port_text:
+        return host, None, True
+    if not (port_text.isascii() and port_text.isdigit()):
+        return "", None, False
+    return host, int(port_text), True
+
+
+def _valid_entry(raw: str) -> bool:
+    host, port, ok = parse_entry(raw)
+    if not ok or (port is not None and not 1 <= port <= 65535):
+        return False
+    if ":" in host:
+        try:
+            return ipaddress.ip_address(host).version == 6
+        except ValueError:
+            return False
+    return _NAME.fullmatch(host) is not None
+
+
+def policy_of(config: Any) -> HostPolicy:
+    """The policy a saved row stands for; ``UNREADABLE`` when it is not one."""
+    if not isinstance(config, dict):
+        return UNREADABLE
+    hosts, refuse = config.get(HOSTS), config.get(REFUSE)
+    if not isinstance(hosts, str) or refuse not in (ON, OFF):
+        return UNREADABLE
+    return HostPolicy(split_entries(hosts), refuse=refuse == ON)
+
+
+def policy_row(db: Session) -> Optional[Connection]:
+    return (
+        db.query(Connection)
+        .filter(Connection.tenant_id == PLATFORM_TENANT_ID, Connection.provider == SQL_HOSTS_PROVIDER_KEY)
+        .order_by(Connection.is_active.desc(), Connection.created_at, Connection.id)
+        .first()
+    )
+
+
+_session_factory: Optional[Callable[[], Session]] = None
+
+
+def set_session_factory(factory: Optional[Callable[[], Session]]) -> None:
+    """Where ``load_policy`` opens its session; None = the app's own database.
+    The test suite binds its database here (a driver thread has no ``get_db``)."""
+    global _session_factory
+    _session_factory = factory
+
+
+def load_policy() -> HostPolicy:
+    """The policy as saved right now. Its own short session: the caller may be a
+    worker thread, or hold a transaction that began before the last save."""
+    try:
+        factory = _session_factory
+        if factory is None:
+            from app.database import SessionLocal as factory
+        db = factory()
+        try:
+            row = policy_row(db)
+            return SHIPPED if row is None else policy_of(row.config_json)
+        finally:
+            db.close()
+    except Exception as exc:  # noqa: BLE001 - never let a server through because the list failed to load
+        logger.error("autocount server list could not be read (%s): refusing internal servers", type(exc).__name__)
+        return UNREADABLE
+
+
+def seed_policy_row(db: Session) -> bool:
+    """Add the entry, refusing off, when it is missing. Never edits one."""
+    if policy_row(db) is not None:
+        return False
+    db.add(
+        Connection(
+            tenant_id=PLATFORM_TENANT_ID,
+            provider=SQL_HOSTS_PROVIDER_KEY,
+            type=SQL_HOSTS_CONNECTION_TYPE,
+            name=TITLE,
+            config_json={HOSTS: RELAY_HOST, REFUSE: OFF},
+            credentials_json="",
+            status=CONNECTION_STATUS_UNVERIFIED,
+        )
+    )
+    db.flush()
+    return True
+
+
+class SqlHostListProvider:
+    """The entry on Settings > Integrations. Platform tenant only."""
+
+    provider = SQL_HOSTS_PROVIDER_KEY
+    type = SQL_HOSTS_CONNECTION_TYPE
+    title = TITLE
+    description = "The servers inside our network that a company's AutoCount connection may use."
+    icon = "database"
+    platform_only = True
+    test_label = "Check connections"
+    test_target = None
+    test_needs_context = True
+
+    def fields(self) -> List[Dict[str, Any]]:
+        return [
+            {
+                "key": HOSTS,
+                "label": "Allowed servers",
+                "type": "textarea",
+                "required": False,
+                "defaultValue": RELAY_HOST,
+                "placeholder": "sql.example.test:1433",
+            },
+            {
+                "key": REFUSE,
+                "label": "Refuse servers that are not on the list",
+                "type": "select",
+                "required": True,
+                "defaultValue": OFF,
+                "options": [{"value": OFF, "label": "Off"}, {"value": ON, "label": "On"}],
+            },
+        ]
+
+    def validate_config(self, config: Dict[str, Any]) -> Optional[str]:
+        if config.get(REFUSE) not in (ON, OFF):
+            return "Choose On or Off for refusing servers that are not on the list."
+        hosts = config.get(HOSTS)
+        if not isinstance(hosts, str):
+            return "Enter the allowed servers, one per line."
+        if len(split_entries(hosts)) > MAX_ENTRIES:
+            return f"The list can hold {MAX_ENTRIES} servers."
+        for number, line in enumerate(hosts.splitlines(), start=1):
+            if line.strip() and not _valid_entry(line):
+                return f"Line {number} is not a server or server:port."
+        return None
+
+    def check_change(self, db: Session, before: Dict[str, Any], after: Dict[str, Any]) -> Optional[str]:
+        """The switch goes on (or a server comes off the list while it is on)
+        only when no connection in use would stop working."""
+        from ..services.sql_host_service import SqlHostService
+
+        return SqlHostService(db).change_refusal(before, after)
+
+    def check_disconnect(self, config: Dict[str, Any]) -> Optional[str]:
+        """Without the entry nothing is refused, so removing it while the switch
+        is on would turn it off with no record of that choice."""
+        if policy_of(config).refuse:
+            return "Turn off refusing servers that are not on the list before you disconnect this."
+        return None
+
+    def test(
+        self,
+        config: Dict[str, Any],
+        credentials: Dict[str, Any],
+        target: Optional[str] = None,
+        *,
+        db: Session,
+        tenant_id: str,
+    ) -> TestResult:
+        from ..services.sql_host_service import SqlHostService, named
+
+        blocked = [view for view in SqlHostService(db).not_listed() if view.in_use]
+        if blocked:
+            return TestResult(ok=False, message="Connections in use that are not on the list: " + named(blocked))
+        return TestResult(ok=True, message="Every connection in use is on the list or outside our network.")

@@ -11,8 +11,9 @@ attempt against whatever database answers).
 The guard runs at SAVE (``SqlDatabaseProvider.validate_config``) and again
 right before connecting (``build_url``, shared by the Test button engine and
 the cached run engine), where it also pins the connection to the address it
-checked. An operator-only setting (``AUTOCOUNT_SQL_ALLOWED_HOSTS``) keeps the
-production relay host (``host.docker.internal``) working.
+checked. A list only a platform operator edits keeps the production relay host
+(``host.docker.internal``) working. Every test here has refusing switched on;
+the switch itself and the saved list are in ``test_autocount_sql_host_list.py``.
 """
 from __future__ import annotations
 
@@ -20,10 +21,10 @@ import socket
 
 import pytest
 
-from app.config import settings
 from modules.autocount.sql_provider import SqlDatabaseProvider
 from modules.autocount.sql_source.errors import SqlSourceError
 from modules.autocount.sql_source.runtime import build_url
+from tests.sql_host_policy import set_policy
 
 REFUSED = "The database host points at a private or internal address."
 CREDS = {"password": "fake-password"}
@@ -64,8 +65,7 @@ def dns(monkeypatch):
 
 @pytest.fixture(autouse=True)
 def _default_allowlist(monkeypatch):
-    if "autocount_sql_allowed_hosts" in type(settings).model_fields:  # absent before FOSS-22 (red run)
-        monkeypatch.setattr(settings, "autocount_sql_allowed_hosts", "host.docker.internal")
+    set_policy(monkeypatch, "host.docker.internal")
 
 
 INTERNAL_LITERALS = [
@@ -198,7 +198,7 @@ def test_the_allowlist_matches_the_name_only_not_its_address(dns):
 
 
 def test_an_allowlist_entry_with_a_port_allows_only_that_port(monkeypatch, dns):
-    monkeypatch.setattr(settings, "autocount_sql_allowed_hosts", "host.docker.internal:14330")
+    set_policy(monkeypatch, "host.docker.internal:14330")
     dns["host.docker.internal"] = ["172.21.0.1"]
     assert build_url(_config("host.docker.internal", port="14330"), CREDS).host == "host.docker.internal"
     with pytest.raises(SqlSourceError):
@@ -207,26 +207,26 @@ def test_an_allowlist_entry_with_a_port_allows_only_that_port(monkeypatch, dns):
 
 def test_an_operator_can_allow_a_private_vpn_address(monkeypatch, dns):
     """Local dev on the VPN types the SQL host's private address; the
-    operator adds it to the setting (never tenant-editable)."""
-    monkeypatch.setattr(settings, "autocount_sql_allowed_hosts", "host.docker.internal, 10.20.30.40")
+    operator adds it to the list (never tenant-editable)."""
+    set_policy(monkeypatch, "host.docker.internal", "10.20.30.40")
     assert build_url(_config("10.20.30.40"), CREDS).host == "10.20.30.40"
 
 
 @pytest.mark.parametrize("entry", ["fd00::1", "[fd00::1]", "[fd00::1]:1433"])
 def test_an_ipv6_allowlist_entry_matches(monkeypatch, dns, entry):
-    monkeypatch.setattr(settings, "autocount_sql_allowed_hosts", entry)
+    set_policy(monkeypatch, entry)
     assert build_url(_config("fd00::1"), CREDS).host == "fd00::1"
 
 
 @pytest.mark.parametrize("entry", ["[fd00::1]:5432", "[fd00::1", "host.docker.internal:x"])
 def test_a_malformed_or_other_port_allowlist_entry_does_not_match(monkeypatch, dns, entry):
-    monkeypatch.setattr(settings, "autocount_sql_allowed_hosts", entry)
+    set_policy(monkeypatch, entry)
     with pytest.raises(SqlSourceError):
         build_url(_config("fd00::1"), CREDS)
 
 
 def test_an_empty_allowlist_refuses_the_relay_name(monkeypatch, dns):
-    monkeypatch.setattr(settings, "autocount_sql_allowed_hosts", "")
+    set_policy(monkeypatch)
     dns["host.docker.internal"] = ["172.21.0.1"]
     assert _validate(_config("host.docker.internal")) == REFUSED
 

@@ -68,13 +68,15 @@ class IntegrationProvider(Protocol):
     # (our own app at a vendor). Only the platform tenant is offered it.
     # ``copy_values()`` returns [{"label", "value"}] to copy into the vendor's
     # console, shown on the connection's page.
+    # ``check_change(db, before, after)`` returns why a new config may not be
+    # saved (409), ``check_disconnect(config)`` why the connection may not go.
 
     def fields(self) -> List[Dict[str, Any]]:
         """Config schema rows (key/label/type/required/secret/…) for the
         wizard. Every row is a plain dict (no typed schema class - the
         wire IS the contract); the keys the frontend form understands:
 
-        * ``key``/``label``/``type`` (``text``/``password``/``select``/…)/
+        * ``key``/``label``/``type`` (``text``/``textarea``/``password``/``select``/…)/
           ``required``/``secret``/``placeholder``/``default`` - the base
           shape every field carries.
         * ``options`` - ``[{"value", "label"}, ...]`` for a ``select`` field.

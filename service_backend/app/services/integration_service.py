@@ -114,6 +114,15 @@ def _validate_provider_config(
         raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY, error)
 
 
+def _refuse_unsafe_change(db: Session, provider: Optional[IntegrationProvider], before: Dict, after: Dict) -> None:
+    """A provider's optional ``check_change``: a 409 with its reason when the
+    new config would break something that works today."""
+    check = getattr(provider, "check_change", None)
+    reason = check(db, before, after) if check is not None else None
+    if reason:
+        raise HTTPException(status.HTTP_409_CONFLICT, reason)
+
+
 def _offered_to(provider: IntegrationProvider, tenant_id: str) -> bool:
     """A ``platform_only`` provider holds something of ours (our own app at a
     vendor): only the platform tenant is offered it."""
@@ -381,6 +390,7 @@ class IntegrationService:
                 )
         _refuse_secret_in_config(provider, req.config)
         _validate_provider_config(provider, dict(req.config), tenant_id)
+        _refuse_unsafe_change(self.db, provider, {}, dict(req.config))
         connection = Connection(
             tenant_id=tenant_id,
             provider=provider.provider,
@@ -427,11 +437,15 @@ class IntegrationService:
             # MERGE, don't replace - config is a partial PATCH field (its
             # sibling `credentials` merges too); wholesale replace would let a
             # partial body silently wipe omitted keys.
+            if hasattr(provider, "check_change"):
+                # Two saves at once must not each check, then drop, the other.
+                self.db.refresh(connection, with_for_update=True)
             before = connection.config_json or {}
             merged_config = {**before, **req.config}
             if provider is not None:
                 _refuse_secret_in_config(provider, req.config)
                 _validate_provider_config(provider, merged_config, tenant_id)
+                _refuse_unsafe_change(self.db, provider, before, merged_config)
             connection.config_json = merged_config
             touched += _changed_fields(
                 provider, [k for k, v in req.config.items() if str(before.get(k) or "") != str(v or "")]
@@ -503,6 +517,10 @@ class IntegrationService:
     def delete(self, tenant_id: str, connection_id: str, *, actor_id: Optional[str] = None) -> None:
         connection = self._get_or_404(tenant_id, connection_id)
         self._guard_not_migrating(tenant_id, connection_id)
+        check = getattr(get_provider(connection.provider), "check_disconnect", None)
+        reason = check(connection.config_json or {}) if check is not None else None
+        if reason:
+            raise HTTPException(status.HTTP_409_CONFLICT, reason)
         self._record(connection, CONNECTION_DISCONNECTED, actor_id)
         emit_entity_event(self.db, "connection", "deleted", connection, tenant_id=tenant_id)
         self.repo.delete(connection)

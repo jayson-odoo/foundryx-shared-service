@@ -18,25 +18,31 @@ The block rule is ``url_guard._is_blocked_ip`` (private, loopback, link-local
 incl. the 169.254.169.254 metadata address, reserved, shared address space,
 IPv4-mapped IPv6), so the SQL source and the HTTP clients cannot drift apart.
 
-``AUTOCOUNT_SQL_ALLOWED_HOSTS`` (operator setting, never tenant-editable) lists
-host names, or ``host:port`` pairs, that may point at a private address: the
-production SQL relay is ``host.docker.internal`` (the pinned compose gateway,
-documentation/ops/sorento-sql-relay.md). An entry matches the typed host
-exactly; its resolved address typed as a literal is still refused.
+The list of servers that may be internal, and whether anything else internal is
+refused, are saved by a platform operator (``host_list``) and read again before
+every connection. An entry matches the typed host exactly; its resolved address
+typed as a literal is not covered. While refusing is off a server that is not on
+the list connects by name with no check, as it did before this guard, and one
+log line per connection and process marks an internal one (no host in it); the entry's own page lists all
+of them.
 """
 from __future__ import annotations
 
 import ipaddress
+import logging
 import socket
-from typing import Dict, List, Optional, Tuple
+from typing import Any, Dict, List, Optional, Set, Tuple
 
-from app.config import settings
 from app.services.url_guard import _is_blocked_ip, call_within
 
-from .errors import SqlSourceError
+from .errors import SqlHostNotFound, SqlHostRefused, SqlSourceError
+from .host_list import HostPolicy, load_policy, parse_entry
+
+logger = logging.getLogger("foundryx.autocount")
 
 INTERNAL_HOST = "The database host points at a private or internal address."
 UNREACHABLE = "The database server could not be reached. Check the host and port."
+LIST_UNREADABLE = "The list of allowed servers could not be read, so this server is refused. Try again."
 RESOLVE_TIMEOUT_SECONDS = 5.0
 
 
@@ -54,30 +60,31 @@ def _bare(name: str) -> str:
     return name.rstrip(".")
 
 
-def _entry(raw: str) -> Tuple[str, Optional[int], bool]:
-    """(host, port or None, well formed) of one allowlist entry: ``name``,
-    ``name:port``, a bare IPv6 address or ``[v6]:port``."""
-    entry = raw.strip().lower()
-    port_text = ""
-    if entry.startswith("["):
-        host, closed, rest = entry[1:].partition("]")
-        if not closed or (rest and not rest.startswith(":")):
-            return "", None, False
-        port_text = rest[1:]
-    elif entry.count(":") == 1:
-        host, _, port_text = entry.partition(":")
-    else:
-        host = entry  # a name, or a bare IPv6 address
-    if not port_text:
-        return _bare(host), None, True
-    if not port_text.isdigit():
-        return "", None, False
-    return _bare(host), int(port_text), True
+def host_and_port(config: Dict[str, Any]) -> Optional[Tuple[str, int]]:
+    """The typed server and port of a ``sql_database`` connection, the port
+    falling back to the dialect's own; None when no server is typed."""
+    from .runtime import DIALECTS
+
+    host = str((config or {}).get("host") or "").strip()
+    if not host:
+        return None
+    entry = DIALECTS.get(str((config or {}).get("dbType") or "").strip().lower())
+    port = entry[1] if entry else 0
+    raw_port = str((config or {}).get("port") or "").strip()
+    if raw_port.isascii() and raw_port.isdigit():
+        port = int(raw_port)
+    return host, port
 
 
-def _allowed(name: str, port: int) -> bool:
-    for raw in settings.autocount_sql_allowed_hosts_list:
-        host, allowed_port, ok = _entry(raw)
+def list_entry(host: str, port: int) -> str:
+    """How ``host`` and ``port`` are written on the list."""
+    name = _bare(split_instance(host)[0])
+    return f"[{name}]:{port}" if ":" in name else f"{name}:{port}"
+
+
+def _allowed(name: str, port: int, policy: HostPolicy) -> bool:
+    for raw in policy.entries:
+        host, allowed_port, ok = parse_entry(raw)
         if ok and host and host == name and (allowed_port is None or allowed_port == port):
             return True
     return False
@@ -107,46 +114,82 @@ def _resolve(name: str, port: int) -> List[str]:
     return out
 
 
-def check_sql_host(host: str, port: int, *, resolve_strict: bool) -> Optional[str]:
-    """The address to connect to for ``host`` (``server`` part only), or None
-    to connect by name (an allowlisted host, or a name not resolved at save).
-
-    Raises ``SqlSourceError`` with ``INTERNAL_HOST`` when the host is, or
-    resolves to, a blocked address, and with ``UNREACHABLE`` when
-    ``resolve_strict`` and the name does not resolve."""
-    name = _bare(split_instance(host)[0])
-    if _allowed(name, port):
-        return None
+def _strict_address(name: str, port: int, *, resolve_strict: bool) -> Optional[str]:
+    """The checked address of a server that is not on the list."""
     if name == "localhost" or name.endswith(".localhost"):
-        raise SqlSourceError(INTERNAL_HOST)
+        raise SqlHostRefused(INTERNAL_HOST)
     literal = _literal(name)
     if literal is not None:
         if _is_blocked_ip(literal):
-            raise SqlSourceError(INTERNAL_HOST)
+            raise SqlHostRefused(INTERNAL_HOST)
         return str(literal)
     try:
         addresses = _resolve(name, port)
     except OSError:
         if resolve_strict:
-            raise SqlSourceError(UNREACHABLE) from None
+            raise SqlHostNotFound(UNREACHABLE) from None
         return None
     for addr in addresses:
         ip = _literal(addr)
         if ip is None or _is_blocked_ip(ip):
-            raise SqlSourceError(INTERNAL_HOST)
+            raise SqlHostRefused(INTERNAL_HOST)
     # A stable pick so the cached engine's fingerprint does not flip on a
     # round-robin answer.
     return sorted(addresses)[0]
 
 
-def connect_target(host: str, port: int, db_type: str) -> Tuple[str, Dict[str, str]]:
+# (connection id, server, port) looked at in this process while refusing is off.
+_looked_at: Set[Tuple[str, str, int]] = set()
+
+
+def _mark(ref: str, name: str, port: int) -> None:
+    """One log line for a connection that refusing would stop. Looked up once
+    per connection and process, so it adds no wait to the next ones."""
+    if not ref or (ref, name, port) in _looked_at:
+        return
+    _looked_at.add((ref, name, port))
+    try:
+        _strict_address(name, port, resolve_strict=False)
+    except SqlHostRefused:
+        logger.warning(
+            "autocount connection %s uses a server inside our network that is not on the list (refusing is off)", ref
+        )
+
+
+def check_sql_host(
+    host: str, port: int, *, resolve_strict: bool, policy: Optional[HostPolicy] = None, ref: str = ""
+) -> Optional[str]:
+    """The address to connect to for ``host`` (``server`` part only), or None
+    to connect by name: a server on the list, a name not resolved at save, or
+    any server while refusing is off.
+
+    With refusing on it raises ``SqlHostRefused`` when the host is, or resolves
+    to, a blocked address, and ``SqlHostNotFound`` when ``resolve_strict`` and
+    the name does not resolve. ``policy`` defaults to the saved one."""
+    name = _bare(split_instance(host)[0])
+    if policy is None:
+        policy = load_policy()
+    if _allowed(name, port, policy):
+        return None
+    if not policy.refuse:
+        _mark(ref, name, port)
+        return None
+    try:
+        return _strict_address(name, port, resolve_strict=resolve_strict)
+    except SqlHostRefused:
+        if policy.readable:
+            raise
+        raise SqlHostRefused(LIST_UNREADABLE) from None
+
+
+def connect_target(host: str, port: int, db_type: str, *, ref: str = "") -> Tuple[str, Dict[str, str]]:
     """(host for the URL, extra URL query) so the driver connects only to the
     checked address. PostgreSQL keeps the typed name as ``host`` (TLS and SNI
     routing of hosted databases need it) and connects to ``hostaddr`` (libpq
     then does no lookup of its own). The other drivers get the checked address
-    in place of the name (instance suffix kept). An allowlisted host connects
-    by name."""
-    address = check_sql_host(host, port, resolve_strict=True)
+    in place of the name (instance suffix kept). A server on the list, or any
+    server while refusing is off, connects by name."""
+    address = check_sql_host(host, port, resolve_strict=True, ref=ref)
     if address is None or address == _bare(split_instance(host)[0]):
         return host, {}
     if db_type == "postgresql":
@@ -164,3 +207,19 @@ def save_error(host: str, port: int) -> Optional[str]:
     except SqlSourceError as exc:
         return exc.message
     return None
+
+
+def name_not_found(config: Dict[str, Any]) -> bool:
+    """Whether the connection's server name does not resolve (the release check
+    tells a missing name from a server that does not answer)."""
+    target = host_and_port(config)
+    if target is None:
+        return False
+    name = _bare(split_instance(target[0])[0])
+    if _literal(name) is not None:
+        return False
+    try:
+        _resolve(name, target[1])
+    except OSError:
+        return True
+    return False

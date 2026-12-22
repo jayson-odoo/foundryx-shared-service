@@ -1,0 +1,392 @@
+"""The AutoCount server list and its switch (AUTOCOUNT-HOSTS-AGAIN).
+
+The saved row decides on every connection; refusing ships off; only a platform
+operator sees or edits it; nothing prints a server name. Names are made up.
+"""
+from __future__ import annotations
+
+import logging
+import socket
+
+import pytest
+import sqlalchemy as sa
+
+from app.models import DEFAULT_TENANT_ID
+from app.models.connection import Connection
+from app.models.tenant import PLATFORM_TENANT_ID
+from app.secrets import encrypt_secret
+from modules.autocount.models import AcCompany, AcEntityConfig
+from modules.autocount.sql_provider import SqlDatabaseProvider
+from modules.autocount.sql_source import host_guard, host_list
+from modules.autocount.sql_source.errors import SqlConnectError, SqlHostNotFound, SqlHostRefused, SqlSourceError
+from modules.autocount.sql_source.host_list import OFF, ON, RELAY_HOST, SHIPPED, UNREADABLE, load_policy, policy_of
+from modules.autocount.sql_source.runtime import SqlSourceRuntime, build_url
+from tests.test_autocount_sql_host_guard import REFUSED, _config, _resolver
+from tests.test_integrations import _demo_headers, _platform_headers
+
+PRIVATE = "10.20.30.40"
+NAME = "sql.example.test"
+CREDS = {"password": "fake-password"}
+ENTRY = "/integrations/connections"
+
+
+@pytest.fixture
+def dns(monkeypatch):
+    mapping = {NAME: [PRIVATE], "db.example.test": ["93.184.215.14"]}
+    monkeypatch.setattr(socket, "getaddrinfo", _resolver(mapping))
+    monkeypatch.setattr(host_guard, "_looked_at", set())
+    return mapping
+
+
+@pytest.fixture
+def db(session_factory):
+    session = session_factory()
+    yield session
+    session.close()
+
+
+def _entry(db, hosts=RELAY_HOST, refuse=OFF, tenant_id=PLATFORM_TENANT_ID) -> Connection:
+    db.query(Connection).filter_by(tenant_id=tenant_id, provider=host_list.SQL_HOSTS_PROVIDER_KEY).delete()
+    row = Connection(
+        tenant_id=tenant_id, provider=host_list.SQL_HOSTS_PROVIDER_KEY, type=host_list.SQL_HOSTS_CONNECTION_TYPE,
+        name=host_list.TITLE, config_json={"hosts": hosts, "refuse": refuse}, credentials_json="",
+    )
+    db.add(row)
+    db.commit()
+    return row
+
+
+def _sql_connection(db, host=PRIVATE, *, name="Main books", used_by="Example Trading", port="1433") -> Connection:
+    conn = Connection(
+        tenant_id=DEFAULT_TENANT_ID, provider="sql_database", type="erp", name=name,
+        config_json=_config(host, port=port), credentials_json=encrypt_secret(CREDS),
+    )
+    db.add(conn)
+    db.flush()
+    if used_by:
+        db.add(AcCompany(tenant_id=DEFAULT_TENANT_ID, connection_id=conn.id, database_name=name, name=used_by))
+    db.commit()
+    return conn
+
+
+# -- the switch --------------------------------------------------------------
+
+
+@pytest.mark.parametrize("host", [PRIVATE, NAME, "127.0.0.1", "localhost"])
+def test_refusing_off_saves_and_connects_as_before(db, dns, host):
+    _entry(db)
+    assert SqlDatabaseProvider().validate_config(_config(host)) is None
+    assert build_url(_config(host), CREDS).host == host
+
+
+def test_no_entry_yet_means_the_relay_name_and_refusing_off(session_factory):
+    db = session_factory()
+    db.query(Connection).filter_by(provider=host_list.SQL_HOSTS_PROVIDER_KEY).delete()
+    db.commit()
+    assert load_policy() == SHIPPED
+    assert SHIPPED.entries == ("host.docker.internal",) and SHIPPED.refuse is False
+
+
+def test_refusing_off_connects_by_name_even_when_the_name_does_not_resolve(db, dns):
+    _entry(db)
+    runtime = SqlSourceRuntime()
+    assert runtime.engine_for("c1", _config("later.example.test"), CREDS).url.host == "later.example.test"
+    runtime.dispose_all()
+
+
+@pytest.mark.parametrize("host", [PRIVATE, NAME])
+def test_refusing_on_stops_save_test_and_connect_until_the_server_is_listed(db, dns, host):
+    row = _entry(db, refuse=ON)
+    assert SqlDatabaseProvider().validate_config(_config(host)) == REFUSED
+    result = SqlDatabaseProvider().test(_config(host), CREDS)
+    assert (result.ok, result.message) == (False, REFUSED)
+    with pytest.raises(SqlHostRefused):
+        SqlSourceRuntime().engine_for("c1", _config(host), CREDS)
+
+    row.config_json = {"hosts": f"{RELAY_HOST}\n{host}:1433", "refuse": ON}
+    db.commit()
+    assert SqlDatabaseProvider().validate_config(_config(host)) is None
+    reached = []
+
+    def factory(config, credentials):
+        reached.append(build_url(config, credentials).host)
+        return sa.create_engine("sqlite://")
+
+    assert SqlDatabaseProvider().test(_config(host), CREDS, engine_factory=factory).ok
+    assert reached == [host]
+    assert SqlSourceRuntime().engine_for("c1", _config(host), CREDS).url.host == host
+    with pytest.raises(SqlHostRefused):
+        build_url(_config(host, port="1434"), CREDS)
+
+
+def test_a_change_is_followed_by_the_next_connection_in_every_worker(db, dns):
+    """Two runtimes stand for two workers; each keeps its engine between calls."""
+    row = _entry(db, refuse=OFF)
+    workers = [SqlSourceRuntime(), SqlSourceRuntime()]
+    for worker in workers:
+        worker.engine_for("c1", _config(PRIVATE), CREDS)
+    row.config_json = {"hosts": RELAY_HOST, "refuse": ON}
+    db.commit()
+    for worker in workers:
+        with pytest.raises(SqlHostRefused):
+            worker.engine_for("c1", _config(PRIVATE), CREDS)
+    row.config_json = {"hosts": PRIVATE, "refuse": ON}
+    db.commit()
+    for worker in workers:
+        assert worker.engine_for("c1", _config(PRIVATE), CREDS)
+        worker.dispose_all()
+
+
+def test_an_engine_built_while_refusing_was_off_is_not_served_in_a_resolver_outage(db, dns):
+    row = _entry(db, refuse=OFF)
+    runtime = SqlSourceRuntime()
+    runtime.engine_for("c1", _config(NAME), CREDS)
+    row.config_json = {"hosts": RELAY_HOST, "refuse": ON}
+    db.commit()
+    dns.clear()
+    with pytest.raises(SqlHostNotFound):
+        runtime.engine_for("c1", _config(NAME), CREDS)
+    runtime.dispose_all()
+
+
+def test_a_list_that_cannot_be_read_refuses_and_says_so(monkeypatch, dns):
+    def down():
+        raise RuntimeError("no database")
+
+    monkeypatch.setattr(host_list, "_session_factory", down)
+    assert load_policy() == UNREADABLE
+    with pytest.raises(SqlHostRefused) as err:
+        build_url(_config(PRIVATE), CREDS)
+    assert err.value.message == host_guard.LIST_UNREADABLE
+    assert build_url(_config("db.example.test"), CREDS).host == "93.184.215.14"
+    assert build_url(_config(RELAY_HOST), CREDS).host == RELAY_HOST
+
+
+@pytest.mark.parametrize("config", [None, {}, {"hosts": "a"}, {"hosts": None, "refuse": OFF}, {"hosts": "a", "refuse": "maybe"}])
+def test_a_saved_value_this_code_does_not_know_refuses(config):
+    assert policy_of(config) == UNREADABLE
+
+
+def test_a_row_planted_in_a_tenant_is_never_read(db, dns):
+    _entry(db, refuse=ON)
+    _entry(db, hosts=PRIVATE, refuse=OFF, tenant_id=DEFAULT_TENANT_ID)
+    with pytest.raises(SqlHostRefused):
+        build_url(_config(PRIVATE), CREDS)
+
+
+def test_an_unlisted_server_is_marked_once_without_its_name(db, dns, caplog):
+    _entry(db)
+    runtime = SqlSourceRuntime()
+    with caplog.at_level(logging.DEBUG):
+        runtime.engine_for("conn-7", _config(NAME), CREDS)
+        runtime.engine_for("conn-7", _config(NAME), CREDS)
+        runtime.engine_for("conn-8", _config("db.example.test"), CREDS)
+    marks = [r.getMessage() for r in caplog.records if "not on the list" in r.getMessage()]
+    assert len(marks) == 1 and "conn-7" in marks[0]
+    assert NAME not in caplog.text and PRIVATE not in caplog.text
+    runtime.dispose_all()
+
+
+def test_bootstrap_adds_the_entry_once_and_never_edits_it(db):
+    db.query(Connection).filter_by(provider=host_list.SQL_HOSTS_PROVIDER_KEY).delete()
+    assert host_list.seed_policy_row(db) is True
+    row = host_list.policy_row(db)
+    assert row.tenant_id == PLATFORM_TENANT_ID and policy_of(row.config_json) == SHIPPED
+    row.config_json = {"hosts": PRIVATE, "refuse": ON}
+    db.commit()
+    assert host_list.seed_policy_row(db) is False
+    assert policy_of(host_list.policy_row(db).config_json).entries == (PRIVATE,)
+
+
+# -- the entry on Settings > Integrations ------------------------------------
+
+
+@pytest.mark.parametrize(
+    "hosts,line",
+    [("a b", 1), ("sql.example.test:0", 1), ("ok.example.test\n\nx:99999", 3), ("a,b", 1), ("http://a", 1), ("a:", 1), ("[fd00::1", 1), ("a:b:c", 1)],
+)
+def test_a_malformed_line_is_named_by_number_only(client, db, hosts, line):
+    row = _entry(db)
+    res = client.patch(f"{ENTRY}/{row.id}", json={"config": {"hosts": hosts}}, headers=_platform_headers(client))
+    assert res.status_code == 422
+    assert res.json()["detail"] == f"Line {line} is not a server or server:port."
+
+
+@pytest.mark.parametrize("hosts", ["", "sql.example.test", "SQL.example.test:1433", "10.20.30.40", "fd00::1", "[fd00::1]:1433", " a \n\n b:1 "])
+def test_a_well_formed_list_is_saved(client, db, hosts):
+    row = _entry(db)
+    res = client.patch(f"{ENTRY}/{row.id}", json={"config": {"hosts": hosts}}, headers=_platform_headers(client))
+    assert res.status_code == 200, res.text
+
+
+def test_a_tenant_admin_never_sees_or_changes_the_entry(client, db, dns):
+    row, conn = _entry(db), _sql_connection(db)
+    h = _demo_headers(client)
+    providers = client.get("/integrations/providers", headers=h).json()
+    assert host_list.SQL_HOSTS_PROVIDER_KEY not in [p["provider"] for p in providers]
+    listed = client.get(ENTRY, headers=h).json()
+    assert row.id not in str(listed)
+    body = {"config": {"hosts": PRIVATE, "refuse": OFF}}
+    calls = [
+        client.get(f"{ENTRY}/{row.id}", headers=h),
+        client.get(f"{ENTRY}/{row.id}/history", headers=h),
+        client.patch(f"{ENTRY}/{row.id}", json=body, headers=h),
+        client.post(f"{ENTRY}/{row.id}/test", json={}, headers=h),
+        client.delete(f"{ENTRY}/{row.id}", headers=h),
+        client.get("/autocount/sql-hosts/not-listed", headers=h),
+        client.post(f"/autocount/sql-hosts/not-listed/{conn.id}/allow", headers=h),
+    ]
+    assert [r.status_code for r in calls] == [404, 404, 404, 404, 404, 403, 403]
+    created = client.post(ENTRY, json={"provider": host_list.SQL_HOSTS_PROVIDER_KEY, "name": "x", "credentials": {}, **body}, headers=h)
+    assert created.status_code == 422 and "Unknown provider" in created.json()["detail"]
+    assert client.get("/autocount/sql-hosts/not-listed").status_code == 401
+    db.refresh(row)
+    assert policy_of(row.config_json) == SHIPPED
+
+
+def test_an_operator_needs_the_right_for_the_routes(client, db, session_factory):
+    from app.dependencies import require_platform_permission
+    from modules.autocount.routers import sql_hosts
+
+    assert sql_hosts.MANAGE == "integrations.manage"
+    for route in sql_hosts.router.routes:
+        guards = [d.call.__qualname__ for d in route.dependant.dependencies]
+        assert any(q.startswith(require_platform_permission.__name__) for q in guards), route.path
+
+
+def test_the_not_listed_rows_and_allow(client, db, dns):
+    row = _entry(db)
+    used = _sql_connection(db)
+    _sql_connection(db, name="Old books", used_by=None, host="gone.example.test")
+    _sql_connection(db, name="Hosted books", host="db.example.test")
+    h = _platform_headers(client)
+    rows = client.get("/autocount/sql-hosts/not-listed", headers=h).json()
+    by_name = {r["connectionName"]: r for r in rows}
+    assert set(by_name) == {"Main books", "Old books"}
+    main = by_name["Main books"]
+    assert main["companies"] == ["Example Trading"] and main["server"] == f"{PRIVATE}:1433"
+    assert main["inUse"] is True and main["reason"] == "internal" and main["workspace"]
+    assert by_name["Old books"]["inUse"] is False and by_name["Old books"]["reason"] == "not_found"
+
+    assert client.post(f"/autocount/sql-hosts/not-listed/{used.id}/allow", headers=h).status_code == 204
+    assert client.post(f"/autocount/sql-hosts/not-listed/{used.id}/allow", headers=h).status_code == 204
+    db.refresh(row)
+    assert row.config_json == {"hosts": f"{RELAY_HOST}\n{PRIVATE}:1433", "refuse": OFF}
+    rows = client.get("/autocount/sql-hosts/not-listed", headers=h).json()
+    assert [r["connectionName"] for r in rows] == ["Old books"]
+    history = client.get(f"{ENTRY}/{row.id}/history", headers=h).json()
+    assert len(history) == 1 and history[0]["fields"] == ["Allowed servers"] and history[0]["who"]
+    assert PRIVATE not in str(history)
+
+
+def test_allow_takes_only_an_accounting_database_connection(client, db, dns):
+    row = _entry(db)
+    h = _platform_headers(client)
+    for wrong in (row.id, "missing"):
+        assert client.post(f"/autocount/sql-hosts/not-listed/{wrong}/allow", headers=h).status_code == 404
+
+
+def test_the_switch_cannot_go_on_while_a_connection_in_use_is_not_listed(client, db, dns):
+    row, conn = _entry(db), _sql_connection(db)
+    h = _platform_headers(client)
+    res = client.patch(f"{ENTRY}/{row.id}", json={"config": {"refuse": ON}}, headers=h)
+    assert res.status_code == 409
+    assert '"Main books" (Example Trading)' in res.json()["detail"] and PRIVATE not in res.text
+    db.refresh(row)
+    assert policy_of(row.config_json).refuse is False
+    assert client.get(f"{ENTRY}/{row.id}/history", headers=h).json() == []
+
+    client.post(f"/autocount/sql-hosts/not-listed/{conn.id}/allow", headers=h)
+    assert client.patch(f"{ENTRY}/{row.id}", json={"config": {"refuse": ON}}, headers=h).status_code == 200
+    # While it is on, taking that server off again is refused the same way.
+    res = client.patch(f"{ENTRY}/{row.id}", json={"config": {"hosts": RELAY_HOST}}, headers=h)
+    assert res.status_code == 409 and "Main books" in res.json()["detail"]
+    # Turning it off always works.
+    assert client.patch(f"{ENTRY}/{row.id}", json={"config": {"hosts": RELAY_HOST, "refuse": OFF}}, headers=h).status_code == 200
+
+
+@pytest.mark.parametrize("where", ["line_notes_connection_id", "task"])
+def test_a_line_notes_or_task_connection_is_in_use_too(client, db, dns, where):
+    row = _entry(db)
+    conn = _sql_connection(db, used_by=None)
+    company = AcCompany(tenant_id=DEFAULT_TENANT_ID, connection_id="another", database_name="AED_X", name="Example Trading")
+    db.add(company)
+    db.flush()
+    if where == "task":
+        db.add(AcEntityConfig(tenant_id=DEFAULT_TENANT_ID, company_id=company.id, entity_type="customer",
+                              source_config={"connectionId": conn.id}))
+    else:
+        setattr(company, where, conn.id)
+    db.commit()
+    res = client.patch(f"{ENTRY}/{row.id}", json={"config": {"refuse": ON}}, headers=_platform_headers(client))
+    assert res.status_code == 409 and "Example Trading" in res.json()["detail"]
+
+
+def test_an_unused_connection_does_not_hold_the_switch(client, db, dns):
+    row = _entry(db)
+    _sql_connection(db, used_by=None)
+    res = client.patch(f"{ENTRY}/{row.id}", json={"config": {"refuse": ON}}, headers=_platform_headers(client))
+    assert res.status_code == 200, res.text
+
+
+def test_a_connection_already_refused_does_not_block_another_edit(client, db, dns):
+    row, _conn = _entry(db, refuse=ON), _sql_connection(db)
+    res = client.patch(f"{ENTRY}/{row.id}", json={"config": {"hosts": f"{RELAY_HOST}\nother.example.test"}}, headers=_platform_headers(client))
+    assert res.status_code == 200, res.text
+
+
+def test_the_entry_cannot_go_while_refusing_is_on(client, db):
+    row = _entry(db, refuse=ON)
+    h = _platform_headers(client)
+    assert client.delete(f"{ENTRY}/{row.id}", headers=h).status_code == 409
+    client.patch(f"{ENTRY}/{row.id}", json={"config": {"refuse": OFF}}, headers=h)
+    assert client.delete(f"{ENTRY}/{row.id}", headers=h).status_code == 204
+
+
+def test_check_connections_names_what_is_not_listed(client, db, dns):
+    row, conn = _entry(db), _sql_connection(db)
+    h = _platform_headers(client)
+    body = client.post(f"{ENTRY}/{row.id}/test", json={}, headers=h).json()
+    assert body["ok"] is False and "Main books" in body["message"] and PRIVATE not in body["message"]
+    client.post(f"/autocount/sql-hosts/not-listed/{conn.id}/allow", headers=h)
+    assert client.post(f"{ENTRY}/{row.id}/test", json={}, headers=h).json()["ok"] is True
+
+
+# -- nothing prints a server -------------------------------------------------
+
+SECRET_NAME = "made-up-server.example.test"
+
+
+def test_a_driver_error_reaches_neither_the_log_nor_the_chain(db, dns, monkeypatch, caplog):
+    _entry(db)
+    runtime = SqlSourceRuntime()
+    driver_text = f'server at "{SECRET_NAME}" ({PRIVATE}), port 1433 failed ({PRIVATE}:1433) fd00::5 user ro'
+
+    class Down:
+        def connect(self):
+            raise sa.exc.OperationalError("connect", {}, Exception(driver_text))
+
+    monkeypatch.setattr(runtime, "engine_for", lambda *a, **k: Down())
+    with caplog.at_level(logging.DEBUG):
+        try:
+            with runtime.readonly_connection("c1", _config(f"{SECRET_NAME}\\A2006"), CREDS):
+                raise AssertionError("must not connect")
+        except SqlConnectError as exc:
+            logging.getLogger("caller").exception("run failed")
+            assert SECRET_NAME not in str(exc) and PRIVATE not in str(exc)
+    assert "SQL source database error" in caplog.text and "port 1433 failed" in caplog.text
+    for value in (SECRET_NAME, PRIVATE, "fd00::5"):
+        assert value not in caplog.text
+
+
+@pytest.mark.parametrize("refuse", [ON, OFF])
+def test_a_refused_or_missing_server_is_in_no_message_or_log(db, dns, caplog, refuse):
+    dns[SECRET_NAME] = [PRIVATE]
+    _entry(db, refuse=refuse)
+    with caplog.at_level(logging.DEBUG):
+        for host in (SECRET_NAME, "missing-" + SECRET_NAME):
+            try:
+                SqlSourceRuntime().engine_for("c1", _config(host), CREDS)
+            except SqlSourceError as exc:
+                assert SECRET_NAME not in str(exc) and PRIVATE not in str(exc)
+    assert SECRET_NAME not in caplog.text and PRIVATE not in caplog.text

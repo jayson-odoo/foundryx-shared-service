@@ -1,0 +1,136 @@
+"""What the server list would refuse, and adding a server to it.
+
+Platform operators only (the routes carry the check): it reads every tenant's
+``sql_database`` connections. No server name is logged or put in an error here.
+"""
+from __future__ import annotations
+
+from collections import defaultdict
+from concurrent.futures import ThreadPoolExecutor
+from dataclasses import dataclass, replace
+from typing import Any, Dict, List, Optional, Sequence, Set, Tuple
+
+from fastapi import HTTPException, status
+from sqlalchemy.orm import Session
+
+from app.models.tenant import PLATFORM_TENANT_ID
+from app.schemas.integration import ConnectionUpdateRequest
+from app.services.integration_service import IntegrationService
+
+from ..repositories.sql_host_repository import SqlHostRepository
+from ..sql_source.errors import SqlHostNotFound, SqlHostRefused
+from ..sql_source.host_guard import check_sql_host, host_and_port, list_entry
+from ..sql_source.host_list import HOSTS, HostPolicy, SHIPPED, policy_of, policy_row, seed_policy_row
+
+INTERNAL = "internal"
+NOT_FOUND = "not_found"
+_NAMES_IN_MESSAGE = 10
+_LOOKUPS = 16
+
+
+@dataclass(frozen=True)
+class NotListedView:
+    connection_id: str
+    connection_name: str
+    workspace: str
+    companies: Tuple[str, ...]
+    server: str
+    reason: str  # internal | not_found
+
+    @property
+    def in_use(self) -> bool:
+        return bool(self.companies)
+
+
+def named(views: Sequence[NotListedView]) -> str:
+    names = [f'"{v.connection_name}" ({", ".join(v.companies) or v.workspace})' for v in views[:_NAMES_IN_MESSAGE]]
+    more = len(views) - len(names)
+    return ", ".join(names) + (f" and {more} more" if more > 0 else "") + "."
+
+
+def _reason(host: str, port: int, policy: HostPolicy) -> Optional[str]:
+    """Why ``policy`` would stop this server once refusing is on, or None. A
+    name that does not resolve now counts: where it points is not known."""
+    try:
+        check_sql_host(host, port, resolve_strict=True, policy=replace(policy, refuse=True, readable=True))
+    except SqlHostRefused:
+        return INTERNAL
+    except SqlHostNotFound:
+        return NOT_FOUND
+    return None
+
+
+class SqlHostService:
+    def __init__(self, db: Session):
+        self.db = db
+        self.repo = SqlHostRepository(db)
+
+    def _policy(self) -> HostPolicy:
+        row = policy_row(self.db)
+        return SHIPPED if row is None else policy_of(row.config_json)
+
+    def not_listed(self, policy: Optional[HostPolicy] = None) -> List[NotListedView]:
+        """Every saved connection that refusing would stop."""
+        policy = policy or self._policy()
+        companies: Dict[Tuple[str, str], Set[str]] = defaultdict(set)
+        for tenant_id, connection_id, company in self.repo.uses():
+            companies[(tenant_id, connection_id)].add(company)
+        rows = []
+        for conn, workspace in self.repo.connections():
+            target = host_and_port(conn.config_json or {})
+            if target is not None:
+                rows.append((conn, workspace, target))
+        targets = sorted({target for _conn, _workspace, target in rows})
+        if not targets:
+            return []
+        with ThreadPoolExecutor(max_workers=min(_LOOKUPS, len(targets))) as pool:
+            reasons = dict(zip(targets, pool.map(lambda t: _reason(t[0], t[1], policy), targets)))
+        return [
+            NotListedView(
+                connection_id=conn.id,
+                connection_name=conn.name,
+                workspace=workspace,
+                companies=tuple(sorted(companies[(conn.tenant_id, conn.id)])),
+                server=list_entry(*target),
+                reason=reasons[target],
+            )
+            for conn, workspace, target in rows
+            if reasons[target]
+        ]
+
+    def change_refusal(self, before: Dict[str, Any], after: Dict[str, Any]) -> Optional[str]:
+        """Why ``after`` may not be saved over ``before``: it would stop a
+        connection in use that works today. None = it may."""
+        new = policy_of(after)
+        if not new.refuse:
+            return None
+        blocked = [view for view in self.not_listed(new) if view.in_use]
+        old = policy_of(before) if before else SHIPPED
+        if blocked and old.refuse and old.readable:
+            already = {view.connection_id for view in self.not_listed(old)}
+            blocked = [view for view in blocked if view.connection_id not in already]
+        if not blocked:
+            return None
+        return "Not saved. These connections in use are not on the list: " + named(blocked)
+
+    def allow(self, connection_id: str, *, actor_id: Optional[str]) -> None:
+        """Put the saved server of one connection on the list. The server comes
+        from the connection, never from the caller."""
+        conn = self.repo.connection(connection_id)
+        target = host_and_port(conn.config_json or {}) if conn is not None else None
+        if target is None:
+            raise HTTPException(status.HTTP_404_NOT_FOUND, "Connection not found.")
+        seed_policy_row(self.db)
+        row = policy_row(self.db)
+        self.db.refresh(row, with_for_update=True)  # two operators pressing Allow both land
+        policy = policy_of(row.config_json)
+        if not policy.readable:
+            raise HTTPException(
+                status.HTTP_409_CONFLICT, "The list holds something that cannot be read. Open Configuration and save it."
+            )
+        if _reason(target[0], target[1], policy) is None:
+            return
+        hosts = "\n".join((*policy.entries, list_entry(*target)))
+        IntegrationService(self.db).update(
+            PLATFORM_TENANT_ID, row.id, ConnectionUpdateRequest(config={HOSTS: hosts}), actor_id=actor_id
+        )

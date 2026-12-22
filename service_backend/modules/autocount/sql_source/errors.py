@@ -27,6 +27,14 @@ class SqlConnectError(SqlSourceError):
     """Could not open a read-only session on the source (AC-22-02)."""
 
 
+class SqlHostRefused(SqlSourceError):
+    """The host guard refused the server (FOSS-22). Never carries the host."""
+
+
+class SqlHostNotFound(SqlSourceError):
+    """The server name does not resolve right now."""
+
+
 class SqlQueryError(SqlSourceError):
     """The source rejected the statement (sanitised driver message, AC-22-06)."""
 

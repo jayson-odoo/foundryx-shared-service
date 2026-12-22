@@ -94,11 +94,10 @@ def test_planner3d_worker_token_hash_reaches_the_prod_backend(backend_env, rende
     assert f"`{name}`" in DEPLOY_DOC_PATH.read_text()
 
 
-def test_sql_source_allowlist_is_settable_from_a_github_variable(backend_env, rendered_env):
-    """FOSS-22: the owner narrows the SQL relay allowlist to host:port through
-    the GitHub variable, with the same default as app/config.py."""
+def test_the_sql_server_list_is_not_an_environment_variable(backend_env, rendered_env):
+    """The list lives in the database (Settings > Integrations of the platform),
+    so allowing a server never needs a deploy."""
     name = "AUTOCOUNT_SQL_ALLOWED_HOSTS"
-    default = Settings.model_fields["autocount_sql_allowed_hosts"].default
-    assert backend_env.get(name) == f"${{{name}:-{default}}}"
-    assert rendered_env.get(name) == f"${{{{ vars.{name} || '{default}' }}}}"
-    assert f"`{name}`" in DEPLOY_DOC_PATH.read_text()
+    assert name not in backend_env and name not in rendered_env
+    assert name.lower() not in Settings.model_fields
+    assert name not in DEPLOY_DOC_PATH.read_text()

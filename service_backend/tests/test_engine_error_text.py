@@ -23,9 +23,9 @@ def _fake_host_on_the_operator_allowlist(monkeypatch):
     """``db.invalid`` never resolves; these tests build engines without
     connecting, so the fake host sits on the operator allowlist (FOSS-22
     refuses an unresolvable host right before connecting)."""
-    from app.config import settings
+    from tests.sql_host_policy import set_policy
 
-    monkeypatch.setattr(settings, "autocount_sql_allowed_hosts", "db.invalid")
+    set_policy(monkeypatch, "db.invalid")
 
 
 def _spy_create_engine(monkeypatch):

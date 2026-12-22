@@ -2,7 +2,7 @@
 
 For every active company with a write connection (all tenants) the line notes source is resolved exactly as a write
 resolves it (``WriteFrame._line_notes_source``) and one tiny read-only probe runs through it. One line per company:
-its id and OK / NO_CONNECTION / READ_FAILED, never a host, database name, value or credential. Exit 0 when all OK or
+its id and OK / NO_CONNECTION / HOST_REFUSED / HOST_NOT_FOUND / CONNECT / QUERY / READ_FAILED, never a host, database name, value or credential. Exit 0 when all OK or
 no company can write; 1 otherwise. The deploy runs it in the NEW backend container before the swap.
 """
 from __future__ import annotations
@@ -107,3 +107,105 @@ def test_the_probe_statements_are_two_tiny_selects():
 
     assert str(ln._PROBE_HEADER) == "SELECT TOP 1 DocKey FROM PO"
     assert str(ln._PROBE_ROWS) == "SELECT TOP 1 DtlKey FROM PODTL"
+
+
+# -- AUTOCOUNT-HOSTS-AGAIN: the release that #452 stopped, and the word that says why --------------------------------
+
+PRIVATE = "10.20.30.40"
+
+
+@pytest.fixture
+def source(h, monkeypatch):
+    """The company's own source is a SQL connection; the driver is a local file database with the two tables."""
+    import socket
+
+    import sqlalchemy as sa
+
+    from modules.autocount.sql_source.runtime import RUNTIME
+    from modules.autocount.write_back import line_notes as ln
+    from tests.test_autocount_sql_host_guard import _resolver
+
+    names: dict = {}
+    monkeypatch.setattr(socket, "getaddrinfo", _resolver(names))
+    real = sa.create_engine
+    state = {"tables": True, "answers": True}
+
+    def fake(url, **_kwargs):
+        engine = real("sqlite://", poolclass=sa.pool.StaticPool, connect_args={"check_same_thread": False})
+        if not state["answers"]:
+            def refuse(*_a, **_k):
+                raise sa.exc.OperationalError("connect", {}, Exception(f"no answer from {url.host}"))
+
+            monkeypatch.setattr(engine, "connect", refuse)
+        elif state["tables"]:
+            with engine.begin() as conn:
+                conn.exec_driver_sql("CREATE TABLE PO (DocKey INTEGER)")
+                conn.exec_driver_sql("CREATE TABLE PODTL (DtlKey INTEGER)")
+        return engine
+
+    monkeypatch.setattr(sa, "create_engine", fake)
+    monkeypatch.setattr(ln, "_PROBE_HEADER", sa.text("SELECT DocKey FROM PO LIMIT 1"))
+    monkeypatch.setattr(ln, "_PROBE_ROWS", sa.text("SELECT DtlKey FROM PODTL LIMIT 1"))
+
+    def build(host, *, refuse=False):
+        from tests.test_autocount_sql_host_list import _entry
+
+        _entry(h.db, refuse="on" if refuse else "off")
+        conn = _sql_conn(h)
+        conn.config_json = {"dbType": "mssql", "host": host, "port": "1433", "database": "AED_SECRET", "username": "ro"}
+        _company(h, source_id=conn.id)
+        return state, names
+
+    yield build
+    RUNTIME.dispose_all()
+
+
+def _code(h, capsys):
+    exit_code = admin.main(["check-line-notes"])
+    out = capsys.readouterr()
+    text = out.out + out.err
+    assert SECRET_HOST not in text and PRIVATE not in text and "AED_SECRET" not in text
+    return exit_code, out.out.split()[-1]
+
+
+@pytest.mark.parametrize("entry", ["saved, refusing off", "not there yet"])
+def test_the_failed_release_replayed_passes_as_shipped(h, source, capsys, entry):
+    """A writing company saved with a private address nobody listed: #452 stopped the release here."""
+    source(PRIVATE)
+    if entry == "not there yet":
+        h.db.query(Connection).filter_by(provider="autocount_sql_hosts").delete()
+        h.db.commit()
+    assert _code(h, capsys) == (0, "OK")
+
+
+def test_the_same_release_fails_with_its_reason_when_refusing_is_on(h, source, capsys):
+    source(PRIVATE, refuse=True)
+    assert _code(h, capsys) == (1, "HOST_REFUSED")
+
+
+@pytest.mark.parametrize("refuse", [True, False])
+def test_a_server_name_that_does_not_resolve(h, source, capsys, refuse):
+    state, _names = source(SECRET_HOST, refuse=refuse)
+    state["answers"] = False
+    assert _code(h, capsys) == (1, "HOST_NOT_FOUND")
+
+
+def test_a_server_that_does_not_answer(h, source, capsys):
+    state, names = source(SECRET_HOST)
+    names[SECRET_HOST] = [PRIVATE]
+    state["answers"] = False
+    assert _code(h, capsys) == (1, "CONNECT")
+
+
+def test_a_database_without_the_tables(h, source, capsys):
+    state, _names = source(PRIVATE)
+    state["tables"] = False
+    assert _code(h, capsys) == (1, "QUERY")
+
+
+def test_a_check_that_cannot_start_prints_the_error_class_only(h, monkeypatch, capsys):
+    def boom(_db):
+        raise RuntimeError(f"cannot reach {SECRET_HOST}")
+
+    monkeypatch.setattr(admin, "check_line_notes", boom)
+    assert _code(h, capsys) == (1, "RuntimeError")

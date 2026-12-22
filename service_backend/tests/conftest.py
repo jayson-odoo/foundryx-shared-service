@@ -326,8 +326,15 @@ def session_factory(_session_factory_template):
     _webchat_visitor.set_preflight_session_factory(TestingSessionLocal)
     _webchat_visitor.reset_origins_cache()
 
+    # The AutoCount SQL guard reads its server list in a session of its own
+    # (a driver thread has no `get_db`): same seam, same reason.
+    from modules.autocount.sql_source import host_list as _sql_host_list
+
+    _sql_host_list.set_session_factory(TestingSessionLocal)
+
     yield TestingSessionLocal
 
+    _sql_host_list.set_session_factory(None)
     _webchat_visitor.set_preflight_session_factory(None)
     _webchat_visitor.reset_origins_cache()
     engine.dispose()
