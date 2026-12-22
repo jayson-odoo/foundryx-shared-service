@@ -181,17 +181,18 @@ def public_daily_saves(db: Session, tenant_id: str) -> int:
     return int(value) if isinstance(value, int) and value >= 0 else DEFAULT_PUBLIC_DAILY_SAVES
 
 
-def _int_setting(db: Session, tenant_id: str, attr: str, default: int) -> int:
-    row = _settings_row(db, tenant_id)
+def _int_setting(db: Session, tenant_id: str, attr: str, default: int, *, lock: bool = False) -> int:
+    row = _settings_row(db, tenant_id, lock)
     value = getattr(row, attr, None) if row is not None else None
     return int(value) if isinstance(value, int) and value >= 0 else default
 
 
-def studio_daily_starts(db: Session, tenant_id: str) -> int:
-    """Designs the public designer page may start per UTC day for this tenant; no row = default."""
+def studio_daily_starts(db: Session, tenant_id: str, *, lock: bool = False) -> int:
+    """Designs the public designer page may start per UTC day for this tenant; no row = default. ``lock`` holds the row
+    until the caller commits (the page is only open with a row, so there is always one to hold)."""
     from ..models import DEFAULT_STUDIO_DAILY_STARTS
 
-    return _int_setting(db, tenant_id, "studio_daily_starts", DEFAULT_STUDIO_DAILY_STARTS)
+    return _int_setting(db, tenant_id, "studio_daily_starts", DEFAULT_STUDIO_DAILY_STARTS, lock=lock)
 
 
 def public_renders_per_design(db: Session, tenant_id: str) -> int:

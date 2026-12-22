@@ -6,15 +6,19 @@ token's tenant and company: another company's design answers 404, never 403.
 from __future__ import annotations
 
 import json
+import logging
 import secrets
 from datetime import datetime, timezone
 from typing import Any, Dict, List, Optional
 
+from cryptography.fernet import InvalidToken
 from sqlalchemy.orm import Session
 
 from ..models import P3StudioDesign, P3StudioDesignVersion
 from ..services.errors import P3Error
 from .auth import StudioUser
+
+logger = logging.getLogger(__name__)
 
 DRAFT_MAX_BYTES = 2 * 1024 * 1024
 NAME_MAX = 120
@@ -23,6 +27,7 @@ DEFAULT_NAME = "Untitled design"
 # A public guest (G3) keeps at most this many versions of its one design (each copies up to 2 MB).
 GUEST_MAX_VERSIONS = 20
 GUEST_REF_PREFIX = "guest:"
+LEAD_FIXED = "This design belongs to the customer's lead. The lead cannot be changed."
 TAKEN_OVER = "Sorento is working on this design now. You can still look at it."
 
 
@@ -154,11 +159,15 @@ def rename(db: Session, user: StudioUser, design_id: str, body: Any) -> Dict[str
     b = body if isinstance(body, dict) else {}
     row = _get_to_change(db, user, design_id)
     name = check_name(b.get("name"), required=False)
-    if name:
-        row.name = name
     if "leadId" in b and not user.guest:  # a guest renames only; leads are linked by the CRM (G4)
         lead = b["leadId"]
-        row.lead_ref = lead[:100] if isinstance(lead, str) and lead else None
+        lead_ref = lead[:100] if isinstance(lead, str) and lead else None
+        if row.person_encrypted and lead_ref != row.lead_ref:  # only ``contact.take_over`` links a customer's own design
+            db.rollback()
+            raise P3Error(409, "lead_fixed", LEAD_FIXED)
+        row.lead_ref = lead_ref
+    if name:
+        row.name = name
     row.updated_at = _now()
     db.commit()
     return full(db, user, row)
@@ -233,8 +242,12 @@ def _lead_event(db: Session, user: StudioUser, row: P3StudioDesign, number: int,
             return []
         from .contact import event_data
 
-        return events_service.add_event_deliveries(
-            db, row.tenant_id, events_service.EVENT_DESIGN_SAVED, event_data(user, row, number, saved_at, row.draft_json))
+        try:
+            data = event_data(user, row, number, saved_at, row.draft_json)
+        except InvalidToken:  # the encryption key changed: the save itself still counts
+            logger.error("studio design %s: the stored visitor details cannot be read, lead not updated", row.id)
+            return []
+        return events_service.add_event_deliveries(db, row.tenant_id, events_service.EVENT_DESIGN_SAVED, data)
     from .lines import design_lines
 
     data = {

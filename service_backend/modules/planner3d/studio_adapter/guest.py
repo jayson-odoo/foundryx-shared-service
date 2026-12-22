@@ -27,13 +27,15 @@ NOT_AVAILABLE = "This page is not available."
 
 
 def _check_daily_starts(db: Session, tenant_id: str) -> None:
+    """Holds the tenant's settings row until the design is committed, so starts at the same moment count one by one."""
+    cap = settings_service.studio_daily_starts(db, tenant_id, lock=True)
     today = datetime.now(timezone.utc).replace(hour=0, minute=0, second=0, microsecond=0)
     count = (
         db.query(func.count(P3StudioDesign.id))
         .filter(P3StudioDesign.tenant_id == tenant_id, P3StudioDesign.guest.is_(True), P3StudioDesign.created_at >= today)
         .scalar()
     ) or 0
-    if count >= settings_service.studio_daily_starts(db, tenant_id):
+    if count >= cap:
         raise P3Error(429, "rate_limited", "Too many designs were started today. Try again tomorrow.")
 
 

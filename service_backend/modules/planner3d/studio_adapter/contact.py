@@ -7,6 +7,7 @@ person with a higher revision, until a salesperson opens the design from the lea
 """
 from __future__ import annotations
 
+import logging
 from datetime import datetime, timezone
 from typing import Any, Dict, Optional
 
@@ -21,7 +22,10 @@ from . import designs
 from .auth import StudioUser
 from .lines import design_lines
 
+logger = logging.getLogger(__name__)
+
 THANKS = {"sent": True}
+NOT_SENT = "Your details were not sent. Please try again later."
 NAME_MAX = 200
 
 
@@ -80,6 +84,10 @@ def send(db: Session, user: StudioUser, design_id: str, body: Any) -> Dict[str, 
         db, row.tenant_id, events_service.EVENT_DESIGN_SAVED,
         event_data(user, row, version.version, version.created_at, version.draft_json),
     )
+    if not ids:  # nobody listens for saved designs: never thank a visitor for details that reach no one
+        db.rollback()
+        logger.error("studio design %s: no active receiver for %s, visitor details not sent", design_id, events_service.EVENT_DESIGN_SAVED)
+        raise P3Error(503, "not_sent", NOT_SENT)
     db.commit()
     events_service.enqueue(ids)
     return dict(THANKS)
