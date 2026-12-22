@@ -94,7 +94,8 @@ class SqlHostService:
                 connection_name=conn.name,
                 workspace=workspace,
                 companies=tuple(sorted(companies[(conn.tenant_id, conn.id)])),
-                server=list_entry(*target),
+                # What makes a text not one server must stay visible.
+                server=f"{target[0]}:{target[1]}" if reasons[target] == NOT_A_SERVER else list_entry(*target),
                 reason=reasons[target],
             )
             for conn, workspace, target in rows

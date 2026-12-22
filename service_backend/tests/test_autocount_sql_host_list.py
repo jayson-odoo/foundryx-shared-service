@@ -433,6 +433,7 @@ def test_a_host_that_is_not_one_server_is_refused_and_never_listed(client, db, d
     h = _platform_headers(client)
     [shown] = client.get("/autocount/sql-hosts/not-listed", headers=h).json()
     assert shown["reason"] == "not_a_server"
+    assert shown["server"] == f"{host}:1433"
     assert _allow(client, h, conn.id, shown["server"]).status_code == 409
     row = host_list.policy_row(db)
     db.refresh(row)
