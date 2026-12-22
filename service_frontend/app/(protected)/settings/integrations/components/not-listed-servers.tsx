@@ -30,9 +30,7 @@ const COLUMNS: {
   size: number;
   text: (r: NotListedServer) => string;
 }[] = [
-  // First: a phone keeps the first column in view, so nobody presses Allow
-  // without seeing the server.
-  { id: 'server', title: 'Server', size: 210, text: (r) => r.server },
+  { id: 'server', title: 'Server', size: 224, text: (r) => r.server },
   {
     id: 'company',
     title: 'Company',
@@ -54,6 +52,25 @@ const COLUMNS: {
   { id: 'reason', title: 'Why', size: 160, text: (r) => REASONS[r.reason] },
   { id: 'workspace', title: 'Workspace', size: 170, text: (r) => r.workspace },
 ];
+
+/** Nobody may press Allow without seeing what it allows, so the server is held
+ *  on the left at every width, in full, and cannot be moved, hidden or unpinned.
+ *  Classes and not the grid's own pin, which has an unpin button. */
+const SERVER_COLUMN: Partial<ColumnDef<NotListedServer>> = {
+  meta: {
+    headerTitle: 'Server',
+    primary: true,
+    reorderable: false,
+    headerClassName: 'sticky! start-0! z-(--z-sticky-header)! bg-muted!',
+    cellClassName:
+      'sticky! start-0! z-(--z-sticky-content)! bg-background! group-hover:bg-(--pinned-cell-hover)! group-data-[state=selected]:bg-(--pinned-cell-selected)!',
+  },
+  enablePinning: false,
+  enableHiding: false,
+  cell: ({ row }) => (
+    <p className="whitespace-normal break-all">{row.original.server}</p>
+  ),
+};
 
 const FILTERS: FilterFieldDef[] = [
   ...['company', 'connection', 'server', 'workspace'].map((field) => ({
@@ -126,6 +143,7 @@ export function NotListedServers({
       ),
       cell: ({ row }) => <ClampedText text={c.text(row.original)} lines={1} />,
       size: c.size,
+      ...(c.id === 'server' ? SERVER_COLUMN : {}),
     }));
     if (canManage) {
       columns.push({
