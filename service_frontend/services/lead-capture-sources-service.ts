@@ -6,7 +6,8 @@
  */
 import { apiFetch } from '@/lib/api-client';
 import type { FilterGroup, FilterRule, ListQuery, ListResult } from '@/types/resource';
-import type { LeadDelivery, StaffLead, StaffLeadDetail, StaffSource } from '@/types/lead-capture-sources';
+import type { SourceQuery } from '@foundryx/lead-capture/types';
+import type { LeadDelivery, StaffLead, StaffLeadDetail, StaffSource } from '@foundryx/lead-capture/types/lead-capture-sources';
 
 const BASE = '/lead-capture';
 
@@ -24,7 +25,7 @@ function values(v: unknown): string[] {
   return v === null || v === undefined || v === '' ? [] : [String(v)];
 }
 
-function baseParams(query: ListQuery, sorts: Set<string>): URLSearchParams {
+function baseParams(query: Pick<SourceQuery, 'page' | 'pageSize' | 'search' | 'sort'>, sorts: Set<string>): URLSearchParams {
   const p = new URLSearchParams();
   p.set('page', String(query.page));
   p.set('pageSize', String(query.pageSize));
@@ -36,12 +37,10 @@ function baseParams(query: ListQuery, sorts: Set<string>): URLSearchParams {
   return p;
 }
 
-export function sourceListParams(query: ListQuery): URLSearchParams {
+export function sourceListParams(query: SourceQuery): URLSearchParams {
   const p = baseParams(query, SOURCE_SORTS);
-  for (const rule of conditions(query.filter)) {
-    if (rule.kind !== 'condition') continue;
-    if (rule.field === 'status' || rule.field === 'platform') values(rule.value).forEach((v) => p.append(rule.field, v));
-  }
+  query.statuses.forEach((v) => p.append('status', v));
+  query.platforms.forEach((v) => p.append('platform', v));
   return p;
 }
 
@@ -72,7 +71,7 @@ export function leadListParams(query: ListQuery, sourceId?: string | null): URLS
 }
 
 export interface LeadCaptureSourcesService {
-  listSources(query: ListQuery): Promise<ListResult<StaffSource>>;
+  listSources(query: SourceQuery): Promise<ListResult<StaffSource>>;
   listLeads(query: ListQuery, sourceId?: string | null): Promise<ListResult<StaffLead>>;
   leadDetail(id: string): Promise<StaffLeadDetail>;
   redeliver(deliveryId: string): Promise<LeadDelivery>;

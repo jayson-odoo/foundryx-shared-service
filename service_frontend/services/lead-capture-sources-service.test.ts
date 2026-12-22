@@ -8,7 +8,7 @@ describe('lead capture list params', () => {
   it('sends server sort only for known columns', () => {
     expect(leadListParams({ ...base, sort: { id: 'email', desc: false } }).toString()).toContain('sort=email&order=asc');
     expect(leadListParams({ ...base, sort: { id: 'name', desc: true } }).has('sort')).toBe(false);
-    expect(sourceListParams({ ...base, sort: { id: 'leads7d', desc: true } }).get('order')).toBe('desc');
+    expect(sourceListParams({ page: 0, pageSize: 25, statuses: [], platforms: [], sort: { id: 'leads7d', desc: true } }).get('order')).toBe('desc');
   });
 
   it('flattens multi-select and date filters', () => {
@@ -38,11 +38,9 @@ describe('lead capture list params', () => {
     expect(p.get('page')).toBe('1');
   });
 
-  it('ignores OR groups rather than narrowing wrongly', () => {
-    const p = sourceListParams({
-      ...base,
-      filter: { kind: 'group', combinator: 'or', rules: [{ kind: 'condition', field: 'status', operator: 'in', value: ['LIVE'] }] },
-    });
-    expect(p.has('status')).toBe(false);
+  it('repeats a param per chosen status and channel', () => {
+    const p = sourceListParams({ page: 0, pageSize: 25, statuses: ['LIVE', 'DRAFT'], platforms: ['google'] });
+    expect(p.getAll('status')).toEqual(['LIVE', 'DRAFT']);
+    expect(p.getAll('platform')).toEqual(['google']);
   });
 });

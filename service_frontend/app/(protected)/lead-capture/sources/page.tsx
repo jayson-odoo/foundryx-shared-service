@@ -1,25 +1,22 @@
 'use client';
 
-import { useState } from 'react';
+import { LeadSources } from '@foundryx/lead-capture/sources/lead-sources';
 import { Container } from '@/components/common/container';
 import { RequirePermission } from '@/components/common/require-permission';
 import { PageHeader } from '@/components/platform/page-header';
-import { ResourceList } from '@/components/platform/resource-list';
-import { useLeadCaptureWizardLauncher } from '@/hooks/use-lead-capture-sources';
-import { useSourcesListConfig } from './components/use-sources-list-config';
+import { useLeadCaptureHost } from '@/hooks/use-lead-capture-host';
 
-/** Lead Capture > Sources (plan 64 AC-64-05). */
+/** A source opens its leads. */
+const sourceHref = (source: { id: string }) => `/lead-capture/leads?source=${encodeURIComponent(source.id)}`;
+
+/** Lead Capture > Sources. The screen itself is `@foundryx/lead-capture`. */
 export default function LeadCaptureSourcesPage() {
-  const [version, setVersion] = useState(0);
-  const openWizard = useLeadCaptureWizardLauncher(() => setVersion((v) => v + 1));
-  const config = useSourcesListConfig(openWizard);
+  const host = useLeadCaptureHost();
   return (
     <RequirePermission permission="lead_capture.view">
       <Container width="fluid">
-        {/* Create sits on the grid's toolbar row (standing rule): the page
-            owns the header, the list renders without its own. */}
-        <PageHeader title={config.pageTitle} />
-        <ResourceList key={version} config={config} hideHeader />
+        <PageHeader title="Sources" />
+        <LeadSources {...host} sourceHref={sourceHref} />
       </Container>
     </RequirePermission>
   );

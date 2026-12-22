@@ -9,7 +9,7 @@ import { ClampedText } from '@/components/platform/clamped-text';
 import { ActionMenu } from '@/components/platform/resource-actions/action-menu';
 import type { ResourceAction, ResourceListConfig } from '@/components/platform/resource-list';
 import type { ListQuery, ListResult } from '@/types/resource';
-import type { LeadKeyItem } from '@/types/lead-capture';
+import type { LeadKeyItem } from '@foundryx/lead-capture/types/lead-capture';
 import { useDatetime } from '@/hooks/use-datetime';
 import { applyClientQuery, type ClientListSpec } from '@/lib/client-list-query';
 import { toCsv } from '@/lib/csv';

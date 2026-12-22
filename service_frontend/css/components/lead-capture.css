@@ -1,0 +1,3 @@
+/* The lead capture screens live in packages/lead-capture; Tailwind scans only
+   this folder by itself. */
+@source '../../../packages/lead-capture/src';

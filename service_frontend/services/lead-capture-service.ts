@@ -14,7 +14,7 @@ import type {
   LeadReceiverCreated,
   LeadReceiverItem,
   LeadSourceItem,
-} from '@/types/lead-capture';
+} from '@foundryx/lead-capture/types/lead-capture';
 import { BASE_URL } from '@/lib/api-client';
 import { realLeadCaptureService } from './lead-capture-service.real';
 

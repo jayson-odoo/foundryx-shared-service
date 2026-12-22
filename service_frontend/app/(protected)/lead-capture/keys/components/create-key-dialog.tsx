@@ -15,7 +15,8 @@ import {
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { OneTimeSecret } from '@/components/platform/one-time-secret';
-import { leadCaptureErrorMessage, useCreateLeadKey } from '@/hooks/use-lead-capture';
+import { useCreateLeadKey } from '@/hooks/use-create-lead-key';
+import { leadCaptureErrorMessage } from '@foundryx/lead-capture/lib/errors';
 
 export interface CreateKeyDialogProps {
   open: boolean;

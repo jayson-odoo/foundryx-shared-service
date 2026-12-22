@@ -12,7 +12,7 @@ import type {
   LeadReceiverCreated,
   LeadReceiverItem,
   LeadSourceItem,
-} from '@/types/lead-capture';
+} from '@foundryx/lead-capture/types/lead-capture';
 import type { LeadCaptureService } from './lead-capture-service';
 
 const BASE = '/lead-capture';
