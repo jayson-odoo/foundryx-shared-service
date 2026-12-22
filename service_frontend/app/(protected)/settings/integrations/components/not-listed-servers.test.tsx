@@ -65,6 +65,12 @@ describe('NotListedServers', () => {
     expect(screen.queryByRole('button', { name: /^Allow / })).not.toBeInTheDocument();
   });
 
+  it('gives Allow a 44px box of its own on a touch screen, so a thumb never lands on the next row', async () => {
+    render(<NotListedServers onAllowed={vi.fn()} />);
+    const [allow] = await screen.findAllByRole('button', { name: /^Allow / });
+    expect(allow).toHaveClass('pointer-coarse:h-11', 'pointer-coarse:min-w-11');
+  });
+
   it('keeps the row when Allow fails', async () => {
     service.allow.mockRejectedValue(new Error('No.'));
     const onAllowed = vi.fn();

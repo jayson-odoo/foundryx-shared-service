@@ -331,6 +331,31 @@ def test_the_not_listed_rows_and_allow(client, db, dns):
     assert PRIVATE not in str(history)
 
 
+def test_the_not_listed_rows_take_the_same_number_of_queries_however_many_there_are(client, db, dns):
+    _entry(db)
+    h = _platform_headers(client)
+    engine, count = db.get_bind(), []
+
+    def counted(*_args):
+        count.append(1)
+
+    def read(expected):
+        count.clear()
+        sa.event.listen(engine, "before_cursor_execute", counted)
+        try:
+            res = client.get("/autocount/sql-hosts/not-listed", headers=h)
+        finally:
+            sa.event.remove(engine, "before_cursor_execute", counted)
+        assert len(res.json()) == expected
+        return len(count)
+
+    _sql_connection(db, name="Books 0", used_by="Example 0")
+    one = read(1)
+    for i in range(1, 13):
+        _sql_connection(db, name=f"Books {i}", used_by=f"Example {i}", host=f"10.20.31.{i}")
+    assert one > 0 and read(13) == one
+
+
 def test_allow_takes_only_an_accounting_database_connection(client, db, dns):
     row = _entry(db)
     h = _platform_headers(client)
