@@ -16,6 +16,8 @@ import httpx
 
 TOKEN_URL = "https://oauth2.googleapis.com/token"
 USERINFO_URL = "https://openidconnect.googleapis.com/v1/userinfo"
+# Google does not accept our own client: a setting on this server is wrong.
+CLIENT_ERRORS = ("invalid_client", "deleted_client", "disabled_client")
 TIMEOUT = 15.0
 DEV_EMAIL = "signed-in@example.com"
 
@@ -81,11 +83,15 @@ class GoogleOAuthClient:
             "dev": False,
         }
 
-    def refresh(self, refresh_token: str) -> str:
+    def refresh(self, refresh_token: str, *, other_client: bool = False) -> str:
         """A fresh access token. ``token_invalid`` only when Google says this
         sign-in is over (``invalid_grant``): an outage, a limit or a wrong
         client setting on this server is ``unreachable`` and is tried again,
-        so it never asks every customer to sign in again."""
+        so it never asks every customer to sign in again.
+
+        ``other_client``: the sign-in was made with another Client ID. Google
+        knowing today's client and still refusing (any 400 but a client error)
+        then means the sign-in is over too, whatever word Google uses."""
         client_id, client_secret = self._oauth_client()
         if not client_id:
             return "dev"
@@ -104,7 +110,10 @@ class GoogleOAuthClient:
         body = json_object(res)
         if res.status_code == 200 and body.get("access_token"):
             return str(body["access_token"])
-        if body.get("error") == "invalid_grant":
+        error = body.get("error")
+        if error == "invalid_grant" or (
+            other_client and res.status_code in (400, 401) and error and error not in CLIENT_ERRORS
+        ):
             raise GoogleError("token_invalid", "Google stopped sharing this account. Sign in again.")
         raise GoogleError("unreachable", "Google could not be reached. Try again.")
 

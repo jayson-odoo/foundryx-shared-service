@@ -14,7 +14,7 @@ Decisions:
 
 - **Switch**: On, Off, or Practice (sample forms, refused outside development, test and staging). Practice lets a test copy
   run the whole flow without Google.
-- **Changing the Client ID** to another app stops every sign-in made with the old one; each source asks to reconnect.
+- **Changing the Client ID** to another app stops every sign-in made with the old one; each source asks to reconnect at its next read. A Client ID Google does not know asks nobody: it is a setting to correct.
 - **A lead id longer than 64 characters** is stored as its SHA-256.
 - **Reading**: one run per source, 200 seconds, commit per answer, the cursor moves last.
 - Shared drives are not listed in the picker in this version.

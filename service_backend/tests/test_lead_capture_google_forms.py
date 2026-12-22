@@ -137,7 +137,7 @@ class FakeGoogle:
             body = {"responses": rows[start:start + self.page_size]}
             if start + self.page_size < len(rows):
                 body["nextPageToken"] = str(start + self.page_size)
-            return httpx.Response(200, json=body)
+            return httpx.Response(200, content=json.dumps(body))  # escaped, as Google sends it
         return httpx.Response(404, json={"error": {"code": 404, "status": "NOT_FOUND"}})
 
 
@@ -562,6 +562,54 @@ def test_a_wrong_server_setting_never_asks_customers_to_sign_in_again(google, lc
 
 
 @pytest.mark.parametrize(
+    "answer, status",
+    [
+        ((400, {"error": "unauthorized_client"}), "NEEDS_RECONNECT"),
+        ((400, {"error": "a_word_google_may_choose"}), "NEEDS_RECONNECT"),
+        ((401, {"error": "invalid_client"}), "LIVE"),  # a mistyped Client ID: ours to correct
+        ((503, {"error": "backend_error"}), "LIVE"),
+        ((429, {"error": "rate_limited"}), "LIVE"),
+        ((400, {}), "LIVE"),
+    ],
+)
+def test_a_changed_client_id_asks_to_reconnect(google, lc, posts, source, monkeypatch, answer, status):  # noqa: F811
+    google.token_answer = answer
+    # The same refusal with the client the sign-in was made with asks nobody.
+    assert _run(lc, source) == 0 and _row(lc, source).status == "LIVE"
+    monkeypatch.setitem(globals(), "CLIENT_ID", "999999999999-other.apps.googleusercontent.com")
+    _save_app(lc, client_id=CLIENT_ID)
+    assert _run(lc, source) == 0
+    assert _row(lc, source).status == status
+    assert _changes(posts) == (["needs_reconnect"] if status == "NEEDS_RECONNECT" else [])
+
+
+def test_a_sign_in_made_before_the_client_id_changed_is_asked_again(client, crm, google, lc, monkeypatch):  # noqa: F811
+    wiz = _wizard(client, crm, channel="google_forms", stopAfter="forms")
+    assert _sign_in(client, wiz).status_code == 204
+    _save_app(lc, client_id="999999999999-other.apps.googleusercontent.com")
+    res = client.post(f"{WIZ}/google-forms/connect", json={"formId": FORM}, headers=wiz)
+    assert res.status_code == 409 and "LOGIN_REQUIRED" in res.text
+
+
+@pytest.mark.parametrize("became", ["NEEDS_RECONNECT", "DISCONNECTED"])
+def test_a_source_that_stops_while_it_is_reconnected_ends_live(client, crm, google, lc, posts, source, monkeypatch, became):  # noqa: F811
+    """Its state changes between the page's first look and the lock."""
+    with lc() as db:
+        assert db.get(LcSource, source).status == "LIVE"
+    check = google_forms.GoogleFormsClient.check_answers
+
+    def meanwhile(self, *a, **k):
+        with lc() as db:
+            db.query(LcSource).filter(LcSource.id == source).update({"status": became})
+            db.commit()
+        return check(self, *a, **k)
+
+    monkeypatch.setattr(google_forms.GoogleFormsClient, "check_answers", meanwhile)
+    assert _connect(client, crm, sourceId=source)["id"] == source
+    assert _row(lc, source).status == "LIVE"
+
+
+@pytest.mark.parametrize(
     "break_it",
     [
         lambda g: setattr(g, "token_answer", (400, {"error": "invalid_grant"})),
@@ -703,6 +751,20 @@ def test_import_existing_marks_and_never_repeats(client, crm, google, lc, posts,
     assert len(_leads(lc)) == 4 and len(_sent(posts, "lead.created")) == 4
     flags = {d["platformLeadId"]: d["isBackfill"] for d in client.get(f"{GW}/leads", headers=_gw(crm)).json()["data"]}
     assert flags == {"new": False, "old1": True, "old2": True, "old3": True}
+
+
+def test_an_import_in_flight_is_not_doubled(google, lc, source):  # noqa: F811
+    google.responses = [_response("old", T0 - timedelta(days=1))]
+    now = datetime.now(timezone.utc)
+
+    def claim(at):
+        with lc() as db:
+            db.query(LcSource).filter(LcSource.id == source).update({"import_requested_at": now, "import_started_at": at})
+            db.commit()
+            return google_forms_service.import_existing(db, source)
+
+    assert claim(now) == 0 and _leads(lc) == []
+    assert claim(now - google_forms_service.STALE_CLAIM - timedelta(minutes=1)) == 1  # its worker died
 
 
 def test_an_interrupted_import_is_finished_by_the_tick(client, crm, google, lc, source):  # noqa: F811
@@ -860,6 +922,14 @@ def test_one_answer_the_database_refuses_does_not_stop_the_rest(client, crm, goo
     assert row.cursor_at > before and "could not be stored" in row.backfill_last_error
     logged = "\n".join(f"{r.getMessage()} {r.exc_text or ''}" for r in caplog.records)
     assert refused in logged and ANSWER not in logged
+
+
+def test_an_answer_with_a_broken_character_does_not_stop_the_rest(google, lc, source):  # noqa: F811
+    google.responses = _three()
+    google.responses[1]["respondentEmail"] = "a\ud800@example.com"
+    before = _row(lc, source).cursor_at
+    assert _run(lc, source) == 2
+    assert _row(lc, source).cursor_at > before
 
 
 def test_a_token_is_not_in_a_repr():

@@ -25,7 +25,7 @@ crew test copy
 - Step 3: "Client secret is required." and "Picker API key is required.", with the cursor in Client secret and its message on the screen; nothing is saved. History has one row with your name and "Connected"; no key anywhere.
 - Step 4: Google Forms is not in the company's list, nor offered to connect.
 - Step 6: a summary names the form; the source is Live in the list without a test lead.
-- Step 7: two sample leads are in Leads at first, on the Google Forms channel; Practice adds one more at each five-minute check. Name, Email and Phone show "-": no field map was made for this form.
+- Step 7: two sample leads are in Leads at first, on the Google Forms channel; Practice adds one more at the first five-minute check, and no more after that. Name, Email and Phone show "-": no field map was made for this form.
 - Step 8: the source's status reads "Switched off" and Import earlier answers is gone (with nothing left to offer, the row has no menu). Google Forms is no longer offered under Create. Facebook and Google Ads are as before.
 - Step 10: Test connection says it worked, or names the field that is wrong.
 - Step 11: only the new answer arrives as a lead.

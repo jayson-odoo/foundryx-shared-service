@@ -717,4 +717,4 @@ coming back, clears it (`problem_cleared`). Reworded or added questions change n
 
 **Old answers.** `POST /sources/{id}/import-existing` (`202 {"sourceId"}`) brings every answer older than the moment
 the source was connected, once each, with `"isBackfill": true`. While one import runs a second call answers
-`429 backfill_cooldown`. A lead whose personal data was deleted (section 6) is not brought in again.
+`429 backfill_cooldown`.

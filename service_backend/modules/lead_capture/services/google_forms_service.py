@@ -134,6 +134,7 @@ def wizard_login(db: Session, principal: WizardPrincipal, code: str, redirect_ur
             "refreshToken": creds["refreshToken"],
             "email": api.email(creds["accessToken"], dev=dev),
             "dev": dev,
+            "clientId": app.client_id,
         }
     )
     row.google_forms_expires_at = _now() + min(LOGIN_TTL, timedelta(seconds=creds["expiresIn"]))
@@ -149,7 +150,7 @@ def _login(principal: WizardPrincipal, app: GoogleFormsApp) -> Dict[str, Any]:
         login = decrypt_secret(row.google_forms_encrypted)
     except Exception:  # noqa: BLE001 - undecryptable: sign in again
         raise SessionError(409, "LOGIN_REQUIRED", SIGN_IN_AGAIN) from None
-    if bool(login.get("dev")) != app.simulated:
+    if bool(login.get("dev")) != app.simulated or login.get("clientId", app.client_id) != app.client_id:
         raise SessionError(409, "LOGIN_REQUIRED", SIGN_IN_AGAIN)
     return login
 
@@ -219,6 +220,8 @@ def connect(db: Session, principal: WizardPrincipal, form_id: str) -> LcSource:
     lock_page(db, PLATFORM_GOOGLE_FORMS, clean)
     now = _now()
     source = _own_source(db, principal.tenant_id, clean)
+    if source is not None:
+        db.refresh(source)  # its state may have changed while Google answered
     before = source.status if source is not None else None
     if source is None:
         source = LcSource(
@@ -232,7 +235,9 @@ def connect(db: Session, principal: WizardPrincipal, form_id: str) -> LcSource:
     source.status = SOURCE_LIVE  # no test lead: the form was just read
     source.name = source.account_name = form.title
     source.account_email = login.get("email")
-    source.credentials_encrypted = encrypt_secret({"googleRefreshToken": login["refreshToken"], "dev": dev})
+    source.credentials_encrypted = encrypt_secret(
+        {"googleRefreshToken": login["refreshToken"], "dev": dev, "clientId": app.client_id}
+    )
     config = dict(source.config_json or {})
     config.pop(source_service.LAST_ROUTING_KEY, None)
     config.pop(source_service.LEFT_ROUTING_AT_KEY, None)
@@ -278,7 +283,10 @@ def _access(source: LcSource, api: GoogleFormsClient) -> _Access:
     # one is never answered with sample data.
     if not creds.get("googleRefreshToken") or dev != api.app.simulated:
         raise GoogleError("token_invalid", RECONNECT)
-    return _Access("dev" if dev else api.refresh(creds["googleRefreshToken"]), dev)
+    if dev:
+        return _Access("dev", dev)
+    other_client = creds.get("clientId", api.app.client_id) != api.app.client_id
+    return _Access(api.refresh(creds["googleRefreshToken"], other_client=other_client), dev)
 
 
 def form_questions(db: Session, source: LcSource, form_id: str) -> Dict[str, Any]:
@@ -427,7 +435,7 @@ def _read_answers(
                 return _Read(leads, False, skipped)
             try:
                 leads += _store(db, source_id, form, response, lead_id, labels, old=old)
-            except DataError:
+            except (DataError, UnicodeError):
                 # This answer can never be stored. Anybody can send one, so it
                 # may not hold up the answers after it.
                 db.rollback()
