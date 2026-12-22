@@ -410,7 +410,15 @@ least as wide, door swings and windows kept clear, categories already in the roo
   makes ONE new empty design (`Untitled design`, no lead) and a guest token for it: role `DESIGNER`, name `Guest`,
   scoped to that design only. `GET /v1/auth/me` answers `"guest": true` for it (`false` for a CRM user).
 - A guest's design stays out of the CRM users' design list (`GET /v1/studio/designs`) until it is linked to a lead.
-- Deploy: the studio reads the visitor from the last `X-Forwarded-For` entry, the one the host's own proxy wrote.
+- An IPv6 visitor counts per /64 network.
+- Deploy: the host's proxy sets `X-Studio-Client` (the visitor's address) on every `/studio/*` request, over anything sent
+  from outside (`scripts/blue_green_deploy.sh`); the studio reads only that header.
+- Once a guest design is linked to a lead, its guest keeps reading the design as it was at that moment: that drawing, name and
+  the versions up to it. Later staff versions answer `404`; every guest change answers `409`. The lead of a guest design
+  with details sent, or already linked, cannot be changed in the studio (`PATCH` with another `leadId`: `409`).
+- A guest design with no details sent and no lead is removed 30 days after its last change, versions included: daily task
+  "Clean-up of old public designs" on Scheduled tasks. Count only, nothing removed:
+  `python -m scripts.planner3d_guest_designs_dry_run`.
 
 **Send to lead quotation, `POST /planner3d/studio/v1/studio/designs/{id}/sync-quotation`** (v1.6). Body `{"version": <n>}`,
 default the latest saved version. SS posts that version to the CRM, `POST /api/v1/external/planner/quotations` on the
@@ -432,6 +440,7 @@ customer. A missing or bad field: `422` with `loc: ["body", "<field>"]`.
 - The first send saves a version when the drawing changed and sends one `design.saved` event (5.5) with `designId`,
   `revision`, `company`, `plannerCode` (the link's `ref`), `savedAt`, `person {name, mobile, email}`, `consent {contact,
   marketing: false, text, acceptedAt}` and `lines`; no `leadId`, `shareUrl` or `room`. The CRM makes one NEW lead from it.
+- No active receiver for `design.saved`: `503`, nothing is stored and the guest can send again.
 - A second send changes nothing. Each later version sends the same person with a higher `revision`.
 - `GET /v1/auth/me` gives a guest `consentText`, the sentence beside the tick and the one that is stored.
 - Ticket `lead` takes an optional `designId` (the CRM sends the design it holds for the lead): a guest design of that company with details sent and no
