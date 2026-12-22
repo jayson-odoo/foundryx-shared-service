@@ -34,7 +34,10 @@ def address(request: Request) -> str:
         signed = hmac.compare_digest(sign(session_secret.derive(), ip, at).encode(), given.encode())
         if signed and abs(time.time() - at) <= TOLERANCE_SECONDS:
             try:
-                return str(ipaddress.ip_address(ip))
+                found = ipaddress.ip_address(ip)
             except ValueError:
-                pass
+                return client_ip(request)
+            found = getattr(found, "ipv4_mapped", None) or found
+            # One home or phone gets a whole IPv6 /64: any address in it is the same visitor.
+            return str(found if found.version == 4 else ipaddress.ip_network((found, 64), strict=False))
     return client_ip(request)

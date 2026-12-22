@@ -34,6 +34,17 @@ def test_each_visitor_has_their_own_start_limit(client, pub, monkeypatch):
     assert _start(client, sign("2001:db8::1")) == 200
 
 
+def test_one_ipv6_home_network_is_one_visitor(client, pub, monkeypatch):
+    """A visitor gets a whole /64, so a new address in it is not a new visitor."""
+    monkeypatch.setattr(settings, "throttle_planner3d_studio_start_max_requests", 1)
+    sign = lambda ip: visitor.sign(session_secret.derive(), ip, int(time.time()))  # noqa: E731
+    assert _start(client, sign("2001:db8:1:2::1")) == 200
+    assert _start(client, sign("2001:db8:1:2:ffff::9")) == 429
+    assert _start(client, sign("2001:db8:1:3::1")) == 200
+    assert _start(client, sign("::ffff:203.0.113.7")) == 200
+    assert _start(client, sign("203.0.113.7")) == 429
+
+
 @pytest.mark.parametrize("case", ["wrong_secret", "changed_ip", "old", "future", "junk", "not_an_ip"])
 def test_an_address_that_is_not_signed_right_counts_as_the_callers_own(client, pub, monkeypatch, case):
     monkeypatch.setattr(settings, "throttle_planner3d_studio_start_max_requests", 1)
