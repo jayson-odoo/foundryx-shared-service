@@ -65,6 +65,8 @@ const CARVE_OUTS = [
   'app/(protected)/omnichannel/contacts/components/use-contact-erase-action.tsx',
   // Plan 52 (AC-SYNC-52): the sync card's Stop (cutover) must open a confirm dialog.
   'app/(protected)/omnichannel/settings/migration/components/migration-sync-card.tsx',
+  // Issue 357: revoking a partner key asks for confirmation.
+  'app/(protected)/omnichannel/settings/client-apps/components/use-partner-key-list.tsx',
 ];
 
 /**
@@ -172,6 +174,12 @@ const DISCLOSED_PLAIN_CONFIRMS: { file: string; count: number; reason: string }[
     count: 2,
     reason:
       'Continuous sync Stop (plan 52, AC-SYNC-52) - the cutover action; the UAC mandates a confirm dialog and the sync is not a deferred-actions entity. Plus Rotate link: it invalidates the webhook URL already configured at respond.io.',
+  },
+  {
+    file: 'app/(protected)/omnichannel/settings/client-apps/components/use-partner-key-list.tsx',
+    count: 1,
+    reason:
+      'Partner key Revoke (issue 357 asks for a confirmation) - partner keys have no deferred-actions registration, so there is no grace window to park.',
   },
 ];
 

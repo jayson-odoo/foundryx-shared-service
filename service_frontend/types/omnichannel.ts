@@ -74,6 +74,36 @@ export interface UpdateClientAppInput {
   name: string;
 }
 
+export type PartnerKeyStatus = 'ACTIVE' | 'REVOKED';
+
+/** A tenant partner key (`fxp_live_`) as listed: never the plaintext. */
+export interface PartnerKey {
+  id: string;
+  name: string;
+  keyPrefix: string;
+  /** Display-safe masked form, "fxp_live_{prefix}" plus dots. */
+  maskedKey: string;
+  status: PartnerKeyStatus;
+  allowedReturnOrigins: string[];
+  lastUsedAt: string | null; // ISO
+  revokedAt: string | null; // ISO
+  createdAt: string; // ISO
+  clientAppId: string | null;
+  clientAppName: string | null;
+}
+
+export interface CreatePartnerKeyInput {
+  name: string;
+  clientAppId: string;
+  allowedReturnOrigins: string[];
+}
+
+/** `fullKey` is returned by this one call only. */
+export interface MintPartnerKeyResult {
+  key: PartnerKey;
+  fullKey: string;
+}
+
 /** A core user that is a member of a workspace (RBAC capability is separate). */
 export interface WorkspaceMember {
   id: string; // membership row id

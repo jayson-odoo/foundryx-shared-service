@@ -68,7 +68,7 @@ from ..schemas import (
     PublicWorkflowVersionItem,
     PublicWorkflowVersionListResponse,
 )
-from . import lifecycle_service
+from . import host_connection_service, lifecycle_service
 from .business_hours import BusinessHoursService, BusinessHoursValidationError
 from .public_gateway_service import PublicGatewayService
 
@@ -108,6 +108,7 @@ KEY_WORKFLOW_NODE_TYPES = frozenset(
         "omnichannel.ask_question",
         "omnichannel.wait",
         "omnichannel.business_hours",
+        "omnichannel.host_call",
         "http.request",
         # built-in branch node
         "if",
@@ -346,6 +347,40 @@ def pinning_issues(
                 )
             if not ok:
                 outside(node, f.key)
+    out += _host_call_issues(db, tenant_id, workspace_id, doc)
+    return out
+
+
+def _host_call_issues(db: Session, tenant_id: str, workspace_id: str, doc: Any) -> List[DefinitionIssue]:
+    """A host-call step must name an action the workspace's host declares, and
+    give every input that action marks required and no input it does not know."""
+    nodes = [n for n in doc.nodes if n.type == "omnichannel.host_call"]
+    if not nodes:
+        return []
+    declared = {a["key"]: a for a in host_connection_service.declared_actions(db, tenant_id, workspace_id)}
+    out: List[DefinitionIssue] = []
+
+    def bad(node: Any, field: str, message: str) -> None:
+        out.append(DefinitionIssue("invalid_definition", f'Node "{node.id}": {message}', node_id=node.id, field=field))
+
+    for node in nodes:
+        key = str(node.config.get("action") or "").strip()
+        action = declared.get(key)
+        if action is None:
+            bad(node, "action", "the host does not declare this action.")
+            continue
+        rows = node.config.get("inputs")
+        given = {
+            str(r.get("key") or "").strip(): r.get("value")
+            for r in (rows if isinstance(rows, list) else [])
+            if isinstance(r, dict)
+        }
+        known = {f["key"]: f for f in action["inputs"]}
+        for name in sorted(set(given) - set(known)):
+            bad(node, "inputs", f'"{name}" is not an input of this action.')
+        for name, f in known.items():
+            if f["required"] and not str(given.get(name) or "").strip():
+                bad(node, "inputs", f'"{f["label"]}" is required.')
     return out
 
 
@@ -803,6 +838,7 @@ class KeyWorkflowService:
             "lifecycleStages": entry.get("lifecycleStages", []),
             "closeReasons": entry.get("closeReasons", []),
             "templates": entry.get("templates", []),
+            "hostActions": host_connection_service.declared_actions(self.db, tenant_id, workspace_id),
         }
         return PublicCatalogResponse(workspaceId=workspace_id, nodes=nodes, options=options)
 
