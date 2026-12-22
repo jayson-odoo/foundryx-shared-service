@@ -1,7 +1,6 @@
 import { fileURLToPath } from 'node:url';
 import { FEEDBACK_REDIRECTS } from './lib/feedback-redirects.mjs';
 
-const leadCaptureSource = fileURLToPath(new URL('../packages/lead-capture/src', import.meta.url));
 const ownModules = fileURLToPath(new URL('./node_modules', import.meta.url));
 
 /** @type {import('next').NextConfig} */
@@ -15,7 +14,8 @@ const nextConfig = {
   // package: one copy, compiled here with this app's own node_modules.
   experimental: { externalDir: true },
   webpack(config) {
-    config.module.rules.push({ include: leadCaptureSource, resolve: { modules: [ownModules] } });
+    // Its npm imports: that folder has no node_modules of its own in the image.
+    config.resolve.modules = [...(config.resolve.modules ?? ['node_modules']), ownModules];
     return config;
   },
   images: {},

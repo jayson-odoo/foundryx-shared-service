@@ -4,6 +4,8 @@
  * Everything is the signed-in company's own data (one product = one company).
  */
 
+import type { LeadSourceStatus } from './lead-capture-wizard';
+
 /** A gateway key as listed (never the plaintext). */
 export interface LeadKeyItem {
   id: string;
@@ -61,7 +63,7 @@ export interface LeadSourceItem {
   id: string;
   platform: string;
   name: string;
-  status: string;
+  status: LeadSourceStatus;
   pageId: string | null;
   pageName: string | null;
   formsMode: string | null;

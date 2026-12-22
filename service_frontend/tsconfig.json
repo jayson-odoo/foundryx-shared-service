@@ -22,10 +22,10 @@
     "paths": {
       "@/*": ["./*", "./app/components/*"],
       "@foundryx/lead-capture/*": ["../packages/lead-capture/src/*"],
-      "react": ["./node_modules/@types/react"],
-      "react/*": ["./node_modules/@types/react/*"],
-      "lucide-react": ["./node_modules/lucide-react"],
-      "@tanstack/react-table": ["./node_modules/@tanstack/react-table"]
+      "react": ["./node_modules/@types/react/index.d.ts"],
+      "react/*": ["./node_modules/@types/react/*.d.ts"],
+      "lucide-react": ["./node_modules/lucide-react/dist/lucide-react.d.ts"],
+      "@tanstack/react-table": ["./node_modules/@tanstack/react-table/build/lib/index.d.ts"]
     }
   },
   "include": ["next-env.d.ts", "**/*.ts", "**/*.tsx", ".next/types/**/*.ts"],
