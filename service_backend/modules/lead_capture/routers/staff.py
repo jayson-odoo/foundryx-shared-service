@@ -20,6 +20,7 @@ from ..services import (
     delivery_service,
     field_service,
     form_service,
+    google_forms_service,
     google_source_service,
     key_service,
     read_service,
@@ -291,6 +292,17 @@ def run_backfill(source_id: str, user: User = Depends(_MANAGE), db: Session = De
         raise _http(exc)
 
 
+@router.post("/sources/{source_id}/import-existing", response_model=schemas.ImportAccepted, status_code=202)
+def import_existing(
+    source_id: str, user: User = Depends(_MANAGE), db: Session = Depends(get_db)
+) -> schemas.ImportAccepted:
+    """Google Forms: bring in every answer sent before the form was connected."""
+    try:
+        return schemas.ImportAccepted(sourceId=google_forms_service.request_import(db, user.tenant_id, source_id))
+    except source_service.SourceError as exc:
+        raise _http(exc)
+
+
 @router.get("/sources/{source_id}/history", response_model=schemas.SourceEventList, response_model_by_alias=True)
 def source_history(source_id: str, user: User = Depends(_VIEW), db: Session = Depends(get_db)) -> schemas.SourceEventList:
     try:
@@ -326,7 +338,8 @@ def create_connect_session(
     """The staff door to the hosted wizard ("Connect a source", Reconnect)."""
     try:
         row, url = connect_session_service.create_session(
-            db, user.tenant_id, return_origin=body.returnOrigin, user_id=actor_id, source_id=body.sourceId
+            db, user.tenant_id, return_origin=body.returnOrigin, user_id=actor_id, source_id=body.sourceId,
+            channel=body.channel, stop_after=body.stopAfter,
         )
     except (connect_session_service.SessionError, source_service.SourceError) as exc:
         raise _http(exc)

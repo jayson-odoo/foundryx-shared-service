@@ -1,7 +1,5 @@
-import { fileURLToPath } from 'node:url';
+import { join } from 'node:path';
 import { FEEDBACK_REDIRECTS } from './lib/feedback-redirects.mjs';
-
-const ownModules = fileURLToPath(new URL('./node_modules', import.meta.url));
 
 /** @type {import('next').NextConfig} */
 const nextConfig = {
@@ -13,9 +11,9 @@ const nextConfig = {
   // The lead capture screens are the source of the @foundryx/lead-capture
   // package: one copy, compiled here with this app's own node_modules.
   experimental: { externalDir: true },
-  webpack(config) {
+  webpack(config, { dir }) {
     // Its npm imports: that folder has no node_modules of its own in the image.
-    config.resolve.modules = [...(config.resolve.modules ?? ['node_modules']), ownModules];
+    config.resolve.modules = [...(config.resolve.modules ?? ['node_modules']), join(dir, 'node_modules')];
     return config;
   },
   images: {},

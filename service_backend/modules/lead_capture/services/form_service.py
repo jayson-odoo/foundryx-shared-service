@@ -28,7 +28,14 @@ from app.config import settings
 from app.secrets import decrypt_secret
 
 from ..meta_leads import SUBCODE_TEST_LEAD_EXISTS, MetaLeadClient, MetaLeadError
-from ..models import PLATFORM_FACEBOOK, PLATFORM_GOOGLE, SOURCE_ROUTING_STATES, LcLead, LcSource
+from ..models import (
+    PLATFORM_FACEBOOK,
+    PLATFORM_GOOGLE,
+    PLATFORM_GOOGLE_FORMS,
+    SOURCE_ROUTING_STATES,
+    LcLead,
+    LcSource,
+)
 from . import source_service
 
 logger = logging.getLogger(__name__)
@@ -82,6 +89,28 @@ def _source(db: Session, tenant_id: str, source_id: str) -> LcSource:
     return row
 
 
+def _google_form_source(db: Session, tenant_id: str, source_id: str) -> Optional[LcSource]:
+    """The source when it is this tenant's Google Form, else None (the other
+    platforms keep their own checks, in their own order)."""
+    return (
+        db.query(LcSource)
+        .filter(
+            LcSource.id == source_id, LcSource.tenant_id == tenant_id, LcSource.platform == PLATFORM_GOOGLE_FORMS
+        )
+        .first()
+    )
+
+
+def _google_form_questions(db: Session, source: LcSource, form_id: str) -> Dict[str, Any]:
+    """A Google Form's ids are letters, digits, ``_`` and ``-``."""
+    from . import google_forms_service
+
+    try:
+        return google_forms_service.form_questions(db, source, (form_id or "").strip())
+    except source_service.SourceError as exc:
+        raise FormError(exc.status_code, exc.code, exc.message) from None
+
+
 def _page_token(source: LcSource, meta: MetaLeadClient) -> Dict[str, Any]:
     """``{"pageToken", "dev"}`` of a Facebook source, or ``token_invalid``."""
     if source.platform != PLATFORM_FACEBOOK or not source.credentials_encrypted:
@@ -100,6 +129,9 @@ def form_questions(
     db: Session, tenant_id: str, source_id: str, form_id: str, *, client: Optional[MetaLeadClient] = None
 ) -> Dict[str, Any]:
     """``{"formId", "formName", "data": [{key, label, type, options}]}``."""
+    google_form = _google_form_source(db, tenant_id, source_id)
+    if google_form is not None:
+        return _google_form_questions(db, google_form, form_id)
     form_id = _check_form_id(form_id)
     source = _source(db, tenant_id, source_id)
     if source.platform == PLATFORM_GOOGLE:
@@ -185,6 +217,8 @@ def send_test_lead(
 ) -> Dict[str, str]:
     """Ask Meta for a fresh test lead on the form. Answers ``{"formId"}``; the
     lead arrives later through the webhook."""
+    if _google_form_source(db, tenant_id, source_id) is not None:
+        raise FormError(409, "not_supported", "A Google Form needs no test lead.")
     form_id = _check_form_id(form_id)
     source = _source(db, tenant_id, source_id)
     if source.status not in SOURCE_ROUTING_STATES:

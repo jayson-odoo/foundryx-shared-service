@@ -44,6 +44,8 @@ SOURCE_ROUTING_STATES = (SOURCE_WAITING_FOR_TEST, SOURCE_LIVE)
 PLATFORM_FACEBOOK = "facebook"
 # Google Ads lead form, guided path (card 68a): Google POSTs to our inbound URL.
 PLATFORM_GOOGLE = "google"
+# One Google Form (its answers are read every few minutes).
+PLATFORM_GOOGLE_FORMS = "google_forms"
 MODE_GUIDED = "guided"
 
 DELIVERY_PENDING = "PENDING"
@@ -108,6 +110,13 @@ class LcSource(LeadCaptureBase):
     # Claim of a run in flight (cleared at the end; a claim older than the
     # stale limit is taken over, so a crashed worker never blocks for good).
     backfill_started_at = Column(UTCDateTime(), nullable=True)
+    # Migration 0008. Who signed in (null = not known for this platform).
+    account_email = Column(String(254), nullable=True)
+    # {"code", "questionKeys"}: still receives leads, but needs a person.
+    problem_json = Column(_JSON, nullable=True)
+    # An import of old answers: asked for (null = none open) and its claim.
+    import_requested_at = Column(UTCDateTime(), nullable=True)
+    import_started_at = Column(UTCDateTime(), nullable=True)
 
 
 class LcSourceEvent(LeadCaptureBase):
@@ -176,6 +185,8 @@ class LcLead(LeadCaptureBase):
     email = Column(String(320), nullable=True)
     duplicate_of = Column(String, nullable=True)
     is_test = Column(Boolean, nullable=False, default=False)
+    # Brought in by "import existing" (migration 0008).
+    is_backfill = Column(Boolean, nullable=False, default=False, server_default=text("false"))
     purged_at = Column(UTCDateTime(), nullable=True)  # personal data deleted (clean_up_service)
 
 
@@ -315,4 +326,10 @@ class LcConnectSession(LeadCaptureBase):
     # Google sign-in (plan 68): Fernet {refreshToken, accessToken, email, dev}.
     google_encrypted = Column(Text, nullable=True)
     google_expires_at = Column(UTCDateTime(), nullable=True)
+    # Migration 0008: the channel the page opens on, where it ends, and the
+    # Google Forms sign-in (Fernet {refreshToken, accessToken, email, dev}).
+    channel = Column(String(32), nullable=True)
+    stop_after = Column(String(16), nullable=True)
+    google_forms_encrypted = Column(Text, nullable=True)
+    google_forms_expires_at = Column(UTCDateTime(), nullable=True)
     created_at = _created()

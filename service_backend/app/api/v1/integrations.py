@@ -8,10 +8,12 @@ Cluster F slice 3 (sprint-4/07) adds the PUBLIC payment-webhook receiver
 tenant resolved from the connection id, fast-ACK + Celery.
 """
 import base64
-from typing import List, Optional
+from typing import Callable, List, Optional
 
-from fastapi import APIRouter, Depends, HTTPException, Query, Request, status
+from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response, status
+from fastapi.exceptions import RequestValidationError
 from fastapi.responses import PlainTextResponse
+from fastapi.routing import APIRoute
 from pydantic import ValidationError
 from sqlalchemy.orm import Session
 
@@ -21,6 +23,7 @@ from app.dependencies import require_permission
 from app.models.user import User
 from app.schemas.integration import (
     ConnectionCreateRequest,
+    ConnectionHistoryItem,
     ConnectionListResponse,
     ConnectionNeighborResponse,
     ConnectionOut,
@@ -33,7 +36,26 @@ from app.schemas.user import FilterGroup
 from app.services.filter_translator import FilterError
 from app.services.integration_service import IntegrationService
 
-router = APIRouter()
+
+class _NoEchoRoute(APIRoute):
+    """A refused body may carry a secret, and FastAPI's 422 repeats what was
+    sent (``input``). Here it says what is wrong and where, nothing else."""
+
+    def get_route_handler(self) -> Callable:
+        handle = super().get_route_handler()
+
+        async def no_echo(request: Request) -> Response:
+            try:
+                return await handle(request)
+            except RequestValidationError as exc:
+                raise RequestValidationError(
+                    [{k: v for k, v in e.items() if k in ("type", "loc", "msg")} for e in exc.errors()]
+                ) from None
+
+        return no_echo
+
+
+router = APIRouter(route_class=_NoEchoRoute)
 
 
 def _parse_filter(raw: Optional[str]) -> Optional[FilterGroup]:
@@ -50,7 +72,7 @@ def list_providers(
     user: User = Depends(require_permission("integrations.read")),
     db: Session = Depends(get_db),
 ) -> List[ProviderOut]:
-    return IntegrationService(db).providers()
+    return IntegrationService(db).providers(user.tenant_id)
 
 
 @router.get("/connections", response_model=ConnectionListResponse)
@@ -138,7 +160,7 @@ def create_connection(
     user: User = Depends(require_permission("integrations.manage")),
     db: Session = Depends(get_db),
 ) -> ConnectionOut:
-    return IntegrationService(db).create(user.tenant_id, payload)
+    return IntegrationService(db).create(user.tenant_id, payload, actor_id=user.id)
 
 
 @router.get("/connections/{connection_id}", response_model=ConnectionOut)
@@ -150,6 +172,15 @@ def get_connection(
     return IntegrationService(db).get(user.tenant_id, connection_id)
 
 
+@router.get("/connections/{connection_id}/history", response_model=List[ConnectionHistoryItem])
+def connection_history(
+    connection_id: str,
+    user: User = Depends(require_permission("integrations.read")),
+    db: Session = Depends(get_db),
+) -> List[ConnectionHistoryItem]:
+    return IntegrationService(db).history(user.tenant_id, connection_id)
+
+
 @router.patch("/connections/{connection_id}", response_model=ConnectionOut)
 def update_connection(
     connection_id: str,
@@ -157,7 +188,7 @@ def update_connection(
     user: User = Depends(require_permission("integrations.manage")),
     db: Session = Depends(get_db),
 ) -> ConnectionOut:
-    return IntegrationService(db).update(user.tenant_id, connection_id, payload)
+    return IntegrationService(db).update(user.tenant_id, connection_id, payload, actor_id=user.id)
 
 
 @router.delete("/connections/{connection_id}", status_code=status.HTTP_204_NO_CONTENT)
@@ -166,7 +197,7 @@ def delete_connection(
     user: User = Depends(require_permission("integrations.manage")),
     db: Session = Depends(get_db),
 ) -> None:
-    IntegrationService(db).delete(user.tenant_id, connection_id)
+    IntegrationService(db).delete(user.tenant_id, connection_id, actor_id=user.id)
 
 
 @router.post("/connections/{connection_id}/activate", response_model=ConnectionOut)
@@ -176,7 +207,7 @@ def activate_connection(
     db: Session = Depends(get_db),
 ) -> ConnectionOut:
     """Make this STORAGE connection the tenant's active write-target."""
-    return IntegrationService(db).set_active(user.tenant_id, connection_id)
+    return IntegrationService(db).set_active(user.tenant_id, connection_id, actor_id=user.id)
 
 
 @router.post("/connections/{connection_id}/test", response_model=TestResultOut)

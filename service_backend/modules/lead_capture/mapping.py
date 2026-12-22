@@ -28,6 +28,8 @@ STANDARD_KEYS = {
     "PHONE_NUMBER": "phone",
     "WORK_PHONE": "phone",
 }
+# The address a Google Form collects by itself (no question of its own).
+RESPONDENT_EMAIL = "respondent_email"
 NAME_PARTS = ("first_name", "last_name")
 # Google's name-part column ids -> the Meta name-part keys they stand for.
 NAME_PART_ALIASES = {"FIRST_NAME": "first_name", "LAST_NAME": "last_name"}
@@ -96,7 +98,11 @@ def map_answers(
     name/phone/email/notes). An answer goes to the target the map names; else
     a Meta standard question goes to the first target of its type; else it is
     one ``key: value`` line in the first ``notes``-type target and counts as
-    unmapped. ``fields`` always has every target key."""
+    unmapped. ``fields`` always has every target key.
+
+    Only a Google Forms answer carries a ``label``: its notes line starts with
+    that, never the question id, and the address the form collected fills the
+    email field when no question is mapped there."""
     form_map = form_map or {}
     targets = list(targets or DEFAULT_FIELDS)
     keys = [k for k, _t in targets]
@@ -116,8 +122,11 @@ def map_answers(
         if target in fields and target != notes_key:
             fields[target] = value if fields[target] is None else f"{fields[target]}, {value}"
             continue
+        label = ans.get("label")
         if target is None:
             std = STANDARD_KEYS.get(key)
+            if label and key == RESPONDENT_EMAIL and by_type.get("email") not in form_map.values():
+                std = "email"
             std_target = by_type.get(std) if std else None
             if std_target and fields[std_target] is None:
                 fields[std_target] = value
@@ -127,7 +136,7 @@ def map_answers(
                 name_parts[part] = value
                 continue
             unmapped += 1
-        notes.append(f"{key}: {value}")
+        notes.append(f"{label or key}: {value}")
     name_key = by_type.get("name")
     if name_key and fields[name_key] is None and name_parts:
         fields[name_key] = " ".join(name_parts[p] for p in NAME_PARTS if p in name_parts)
@@ -176,6 +185,7 @@ def lead_body(
     fields: Dict[str, Optional[str]],
     answers: List[Dict[str, Any]],
     attribution: Dict[str, Any],
+    is_backfill: bool = False,
 ) -> Dict[str, Any]:
     """The ONE lead shape: webhook ``data`` and every pull item (AC-64-65)."""
     return {
@@ -190,6 +200,7 @@ def lead_body(
         "receivedAt": iso_z(received_at),
         "createdAt": iso_z(platform_created_at),
         "isTest": bool(is_test),
+        "isBackfill": bool(is_backfill),
         "duplicateOf": duplicate_of,
         "fields": fields,
         "answers": answers,

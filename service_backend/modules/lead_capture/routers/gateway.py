@@ -24,6 +24,7 @@ from ..services import (
     delivery_service,
     field_service,
     form_service,
+    google_forms_service,
     google_signin_service,
     google_source_service,
     key_service,
@@ -311,6 +312,17 @@ def run_backfill(
         raise _api(exc)
 
 
+@router.post("/sources/{source_id}/import-existing", response_model=schemas.ImportAccepted, status_code=202)
+def import_existing(
+    source_id: str, key: LeadGatewayKey = Depends(get_lead_gateway_key), db: Session = Depends(get_db)
+) -> schemas.ImportAccepted:
+    """Google Forms: bring in every answer sent before the form was connected."""
+    try:
+        return schemas.ImportAccepted(sourceId=google_forms_service.request_import(db, key.tenant_id, source_id))
+    except source_service.SourceError as exc:
+        raise _api(exc)
+
+
 @router.get("/sources/{source_id}/history", response_model=schemas.SourceEventList, response_model_by_alias=True)
 def source_history(
     source_id: str, key: LeadGatewayKey = Depends(get_lead_gateway_key), db: Session = Depends(get_db)
@@ -347,7 +359,8 @@ def create_connect_session(
         raise ApiError(401, "invalid_api_key", "Missing, malformed, unknown or revoked key.")
     try:
         row, url = connect_session_service.create_session(
-            db, key.tenant_id, return_origin=body.returnOrigin, key=row_key, source_id=body.sourceId
+            db, key.tenant_id, return_origin=body.returnOrigin, key=row_key, source_id=body.sourceId,
+            channel=body.channel, stop_after=body.stopAfter,
         )
     except connect_session_service.SessionError as exc:
         raise _api(exc)
@@ -357,8 +370,10 @@ def create_connect_session(
 
 
 @router.get("/channels", response_model=schemas.ChannelList)
-def list_channels(key: LeadGatewayKey = Depends(get_lead_gateway_key)) -> schemas.ChannelList:
-    return schemas.ChannelList(data=[schemas.Channel(**c) for c in connect_session_service.channels()])
+def list_channels(
+    key: LeadGatewayKey = Depends(get_lead_gateway_key), db: Session = Depends(get_db)
+) -> schemas.ChannelList:
+    return schemas.ChannelList(data=[schemas.Channel(**c) for c in connect_session_service.channels(db)])
 
 
 @router.get("/google/login-config", response_model=schemas.GoogleLoginConfig)

@@ -117,13 +117,13 @@ def _templates_exists(db: Session, tenant_id: str, entity_id: str) -> bool:
 def _connections_delete(db: Session, tenant_id: str, entity_id: str, payload: dict, actor_user_id: str) -> None:
     from app.services.integration_service import IntegrationService
 
-    IntegrationService(db).delete(tenant_id, entity_id)
+    IntegrationService(db).delete(tenant_id, entity_id, actor_id=actor_user_id)
 
 
 def _connections_activate(db: Session, tenant_id: str, entity_id: str, payload: dict, actor_user_id: str) -> None:
     from app.services.integration_service import IntegrationService
 
-    IntegrationService(db).set_active(tenant_id, entity_id)
+    IntegrationService(db).set_active(tenant_id, entity_id, actor_id=actor_user_id)
 
 
 def _connections_exists(db: Session, tenant_id: str, entity_id: str) -> bool:

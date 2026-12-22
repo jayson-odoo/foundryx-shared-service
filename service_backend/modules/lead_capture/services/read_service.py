@@ -13,7 +13,7 @@ from sqlalchemy.orm import Session
 
 from .. import schemas
 from ..mapping import parse_meta_time
-from ..models import LcApiKey, LcDelivery, LcLead, LcSource, LcWebhookEndpoint
+from ..models import SOURCE_ROUTING_STATES, LcApiKey, LcDelivery, LcLead, LcSource, LcWebhookEndpoint
 from . import key_service
 from .connect_service import get_settings
 from .leadgen_service import lead_item
@@ -52,6 +52,10 @@ def source_item(row: LcSource) -> schemas.SourceItem:
         lastLeadAt=row.last_lead_at,
         backfillLastRunAt=row.backfill_last_run_at,
         backfillLastError=row.backfill_last_error,
+        accountEmail=row.account_email,
+        problem=schemas.SourceProblem(**row.problem_json)
+        if row.problem_json and row.status in SOURCE_ROUTING_STATES
+        else None,
         createdAt=row.created_at,
     )
 

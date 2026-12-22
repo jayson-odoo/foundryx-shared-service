@@ -31,10 +31,14 @@ def register_capabilities() -> None:
 
 def register_engine_entities() -> None:
     """Idempotent boot registration of the Meta webhook change handler."""
+    from app.integrations import register_provider
     from app.integrations.meta.pages import register_page_fields
     from app.integrations.meta.webhook_registry import register_meta_change_handler
 
+    from .google_forms_app import GoogleFormsProvider
     from .services.leadgen_service import handle_leadgen_change
+
+    register_provider(GoogleFormsProvider())
 
     register_meta_change_handler("page", LEADGEN_FIELD, MODULE_NAME, handle_leadgen_change)
     register_page_fields(MODULE_NAME, [LEADGEN_FIELD])

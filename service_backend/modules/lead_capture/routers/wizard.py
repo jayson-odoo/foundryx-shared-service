@@ -16,7 +16,7 @@ from __future__ import annotations
 
 from typing import Optional
 
-from fastapi import APIRouter, Depends, Header, Request
+from fastapi import APIRouter, Depends, Header, Request, Response
 from sqlalchemy.orm import Session
 
 from app.api_errors import ApiError
@@ -29,6 +29,7 @@ from ..services import (
     connect_session_service as sessions,
     field_service,
     form_service,
+    google_forms_service,
     google_signin_service,
     google_source_service,
     read_service,
@@ -110,9 +111,12 @@ def context(principal: WizardPrincipal = Depends(get_wizard), db: Session = Depe
         source = read_service.source_item(_source(db, principal, principal.session.source_id))
     return schemas.WizardContext(
         branding=schemas.WizardBranding(**sessions.wizard_branding(db, principal.tenant_id)),
-        channels=[schemas.Channel(**c) for c in sessions.channels()],
+        channels=[schemas.Channel(**c) for c in sessions.channels(db)],
         login=schemas.LoginConfig(**sessions.login_config()),
         googleLogin=schemas.GoogleLoginConfig(**google_signin_service.login_config()),
+        googleFormsLogin=schemas.GoogleLoginConfig(**google_forms_service.login_config(db)),
+        channel=principal.session.channel,
+        stopAfter=principal.session.stop_after,
         returnOrigin=principal.session.return_origin,
         source=source,
     )
@@ -186,6 +190,36 @@ def google_connect(
     return schemas.GoogleConnectResult(
         source=read_service.source_item(row), forms=[schemas.GoogleFormResult(**r) for r in results]
     )
+
+
+@router.post("/wizard/google-forms/login", response_model=schemas.GoogleFormsLogin)
+def google_forms_login(
+    body: schemas.GoogleLoginRequest,
+    response: Response,
+    principal: WizardPrincipal = Depends(get_wizard),
+    db: Session = Depends(get_db),
+) -> schemas.GoogleFormsLogin:
+    try:
+        out = google_forms_service.wizard_login(db, principal, body.code, body.redirectUri)
+    except sessions.SessionError as exc:
+        raise _api(exc)
+    response.headers["Cache-Control"] = "no-store"  # the picker's access token
+    return schemas.GoogleFormsLogin(**out)
+
+
+@router.post("/wizard/google-forms/connect", response_model=schemas.SourceItem)
+def google_forms_connect(
+    body: schemas.GoogleFormsConnect,
+    principal: WizardPrincipal = Depends(get_wizard),
+    db: Session = Depends(get_db),
+) -> schemas.SourceItem:
+    try:
+        row = google_forms_service.connect(db, principal, body.formId)
+    except sessions.SessionError as exc:
+        raise _api(exc)
+    except source_service.SourceError as exc:
+        raise _api(exc)
+    return read_service.source_item(row)
 
 
 @router.get("/wizard/facebook/pages", response_model=schemas.FacebookPageList)

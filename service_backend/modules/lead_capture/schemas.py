@@ -74,6 +74,13 @@ class FieldMapUpdate(BaseModel):
     map: Dict[str, Optional[str]]
 
 
+class SourceProblem(BaseModel):
+    """A source that still receives leads but needs a person."""
+
+    code: str  # question_removed
+    questionKeys: List[str] = []
+
+
 class SourceItem(ApiModel):
     id: str
     platform: str
@@ -88,6 +95,8 @@ class SourceItem(ApiModel):
     lastLeadAt: Optional[datetime] = None
     backfillLastRunAt: Optional[datetime] = None
     backfillLastError: Optional[str] = None
+    accountEmail: Optional[str] = None  # who signed in; None = not known
+    problem: Optional[SourceProblem] = None
     createdAt: datetime
 
 
@@ -208,6 +217,10 @@ class BackfillAccepted(BaseModel):
     sourceId: str
 
 
+class ImportAccepted(BaseModel):
+    sourceId: str
+
+
 class EventActor(BaseModel):
     type: str
     name: str
@@ -235,6 +248,8 @@ class SourceEventList(BaseModel):
 class ConnectSessionCreate(BaseModel):
     returnOrigin: Optional[str] = Field(default=None, max_length=255)
     sourceId: Optional[str] = Field(default=None, max_length=64)
+    channel: Optional[str] = Field(default=None, max_length=255)
+    stopAfter: Optional[str] = Field(default=None, max_length=255)
 
 
 class ConnectSessionCreated(ApiModel):
@@ -325,6 +340,32 @@ class GoogleConnectResult(BaseModel):
     forms: List[GoogleFormResult]
 
 
+class PickableForm(BaseModel):
+    id: str
+    name: str
+
+
+class GoogleFormsLogin(BaseModel):
+    """What Google's picker needs, and only once the sign-in is done.
+    ``accessToken`` dies within the hour; the refresh token never leaves the
+    server. ``pickerApiKey`` is a browser key limited to our own web address.
+    Simulated: only ``forms``."""
+
+    accessToken: Optional[str] = None
+    pickerApiKey: Optional[str] = None
+    projectNumber: Optional[str] = None
+    forms: List[PickableForm] = []
+
+    def __repr__(self) -> str:  # the token never reaches a repr / log line
+        return "GoogleFormsLogin(accessToken=***)"
+
+    __str__ = __repr__
+
+
+class GoogleFormsConnect(BaseModel):
+    formId: str = Field(min_length=1, max_length=64)
+
+
 class FacebookLoginRequest(BaseModel):
     code: str = Field(min_length=1, max_length=2048)
     redirectUri: Optional[str] = Field(default=None, max_length=2048)
@@ -367,6 +408,9 @@ class WizardContext(BaseModel):
     channels: List[Channel]
     login: LoginConfig
     googleLogin: GoogleLoginConfig
+    googleFormsLogin: GoogleLoginConfig
+    channel: Optional[str] = None
+    stopAfter: Optional[str] = None
     returnOrigin: Optional[str] = None
     source: Optional[SourceItem] = None
 

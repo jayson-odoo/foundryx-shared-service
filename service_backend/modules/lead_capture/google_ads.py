@@ -1,8 +1,6 @@
 """Google calls the Lead Capture Google sign-in needs (plan 68).
 
-- OAuth 2.0 web server flow: the code is exchanged server-side at
-  ``https://oauth2.googleapis.com/token`` (doc:
-  https://developers.google.com/identity/protocols/oauth2/web-server).
+- OAuth 2.0 web server flow: ``google_oauth``.
 - Google Ads API REST (doc: https://developers.google.com/google-ads/api/rest/overview):
   ``customers:listAccessibleCustomers``, ``googleAds:search`` (GAQL) for account
   names and LEAD_FORM assets, ``assets:mutate`` to set a lead form's webhook
@@ -18,23 +16,24 @@ from __future__ import annotations
 
 import logging
 import re
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, List, Optional, Tuple
 
 import httpx
 
 from app.config import settings
 
+from .google_oauth import DEV_EMAIL, TOKEN_URL, USERINFO_URL, GoogleOAuthClient  # noqa: F401 - part of this module's surface
+from .google_oauth import GoogleError as GoogleAdsError
+from .google_oauth import json_object as _json
+
 logger = logging.getLogger(__name__)
 
-TOKEN_URL = "https://oauth2.googleapis.com/token"
-USERINFO_URL = "https://openidconnect.googleapis.com/v1/userinfo"
 ADS_BASE = "https://googleads.googleapis.com"
 ADS_SCOPE = "https://www.googleapis.com/auth/adwords"
 # Plan 68 G-D2: Google Ads + who signed in (shown on the done screen).
 LOGIN_SCOPES = (ADS_SCOPE, "openid", "email")
 # Google's lead form webhook payload version we read (card 68a).
 PAYLOAD_SCHEMA_VERSION = 3
-_TIMEOUT = 15.0
 _CUSTOMER_RE = re.compile(r"^[0-9]{1,20}$")
 _ASSET_RE = re.compile(r"^[0-9]{1,30}$")
 
@@ -47,17 +46,6 @@ DEV_FORMS: List[Dict[str, str]] = [
     {"id": "40000000001", "name": "Sample lead form"},
     {"id": "40000000002", "name": "Sample quote form"},
 ]
-DEV_EMAIL = "signed-in@example.com"
-
-
-class GoogleAdsError(Exception):
-    """``code``: ``login_failed`` | ``token_invalid`` | ``refused`` |
-    ``unreachable``. ``message`` is safe to show and to log."""
-
-    def __init__(self, code: str, message: str):
-        super().__init__(message)
-        self.code = code
-        self.message = message
 
 
 def configured() -> bool:
@@ -74,71 +62,11 @@ def valid_asset_id(value: Any) -> Optional[str]:
     return text if _ASSET_RE.fullmatch(text) else None
 
 
-class GoogleAdsClient:
-    def __init__(self, client: Optional[httpx.Client] = None):
-        self._client = client
+class GoogleAdsClient(GoogleOAuthClient):
+    scopes = LOGIN_SCOPES
 
-    def _http(self) -> httpx.Client:
-        return self._client or httpx.Client(timeout=_TIMEOUT)
-
-    # ── OAuth ───────────────────────────────────────────────────────────────
-    def exchange_code(self, code: str, redirect_uri: Optional[str]) -> Dict[str, Any]:
-        """``{"accessToken", "refreshToken", "scopes": [..], "dev"}``."""
-        if not configured():
-            return {"accessToken": "dev", "refreshToken": "dev", "scopes": list(LOGIN_SCOPES), "dev": True}
-        try:
-            res = self._http().post(
-                TOKEN_URL,
-                data={
-                    "code": code,
-                    "client_id": settings.google_ads_client_id,
-                    "client_secret": settings.google_ads_client_secret,
-                    "redirect_uri": redirect_uri or "",
-                    "grant_type": "authorization_code",
-                },
-            )
-        except httpx.HTTPError:
-            raise GoogleAdsError("unreachable", "Google could not be reached. Try again.") from None
-        body = _json(res)
-        if res.status_code != 200 or not body.get("access_token"):
-            raise GoogleAdsError("login_failed", "Google did not finish the sign-in. Try again.")
-        return {
-            "accessToken": str(body["access_token"]),
-            "refreshToken": str(body.get("refresh_token") or ""),
-            "scopes": str(body.get("scope") or "").split(),
-            "dev": False,
-        }
-
-    def refresh(self, refresh_token: str) -> str:
-        """A fresh access token from a stored refresh token."""
-        if not configured():
-            return "dev"
-        try:
-            res = self._http().post(
-                TOKEN_URL,
-                data={
-                    "refresh_token": refresh_token,
-                    "client_id": settings.google_ads_client_id,
-                    "client_secret": settings.google_ads_client_secret,
-                    "grant_type": "refresh_token",
-                },
-            )
-        except httpx.HTTPError:
-            raise GoogleAdsError("unreachable", "Google could not be reached. Try again.") from None
-        body = _json(res)
-        if res.status_code != 200 or not body.get("access_token"):
-            raise GoogleAdsError("token_invalid", "Google stopped sharing this account. Sign in again.")
-        return str(body["access_token"])
-
-    def email(self, access_token: str, *, dev: bool) -> Optional[str]:
-        if dev:
-            return DEV_EMAIL
-        try:
-            res = self._http().get(USERINFO_URL, headers={"Authorization": f"Bearer {access_token}"})
-        except httpx.HTTPError:
-            return None
-        value = _json(res).get("email") if res.status_code == 200 else None
-        return str(value)[:254] if value else None
+    def _oauth_client(self) -> Tuple[str, str]:
+        return settings.google_ads_client_id, settings.google_ads_client_secret
 
     # ── Google Ads API ──────────────────────────────────────────────────────
     def _headers(self, access_token: str) -> Dict[str, str]:
@@ -240,14 +168,6 @@ class GoogleAdsClient:
         body = self._call("POST", f"customers/{customer_id}/googleAds:search", access_token, {"query": query})
         results = body.get("results")
         return [r for r in results if isinstance(r, dict)] if isinstance(results, list) else []
-
-
-def _json(res: httpx.Response) -> Dict[str, Any]:
-    try:
-        body = res.json()
-    except ValueError:
-        return {}
-    return body if isinstance(body, dict) else {}
 
 
 def _refusal_text(body: Dict[str, Any]) -> str:

@@ -116,7 +116,9 @@ def live_sources_for_page(db: Session, platform: str, page_id: str) -> list:
     )
 
 
-def _parked_source(db: Session, tenant_id: str, page_id: str) -> Optional[LcSource]:
+def _parked_source(
+    db: Session, tenant_id: str, page_id: str, platform: str = PLATFORM_FACEBOOK
+) -> Optional[LcSource]:
     """This tenant's newest source on the Page that left routing (needs a
     reconnect, or was disconnected): a reconnect revives it in place."""
     for status in (SOURCE_NEEDS_RECONNECT, SOURCE_DISCONNECTED):
@@ -124,7 +126,7 @@ def _parked_source(db: Session, tenant_id: str, page_id: str) -> Optional[LcSour
             db.query(LcSource)
             .filter(
                 LcSource.tenant_id == tenant_id,
-                LcSource.platform == PLATFORM_FACEBOOK,
+                LcSource.platform == platform,
                 LcSource.account_ref == page_id,
                 LcSource.status == status,
             )

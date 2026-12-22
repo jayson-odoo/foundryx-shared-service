@@ -7,7 +7,8 @@ Status: release 1. Sources: Facebook Page Instant Forms. Events sent: `lead.crea
 17 Nov 2026). Connect sessions (the hosted wizard) and the Facebook login API for your own wizard: section 7
 (added 17 Nov 2026, lane L-C). Instagram, the `lead.updated` event and the duplicate rule arrive in later releases
 and will be added here first. Google Ads lead form sources (URL + key the customer pastes into Google Ads): section
-8 (added 18 Nov 2026, release 2).
+8 (added 18 Nov 2026, release 2). Google Forms sources, `channel` / `stopAfter` on connect sessions, `accountEmail` and
+`problem` on a source, `isBackfill` and `answers[].label` on a lead: section 9 (added 22 Dec 2026, additive).
 
 Everything is per product (one Shared Service tenant per consuming CRM): its own key, its own endpoints and signing
 secrets, its own lead field list and field maps. Two CRMs reading the same Facebook Page each receive the lead in
@@ -55,7 +56,13 @@ Every gateway error has one shape:
 | 400 | `PERMISSION_DECLINED` | Facebook login: the person did not grant the lead permission (`leads_retrieval`) |
 | 400 | `LOGIN_FAILED` | Facebook login: Meta refused the code (used, expired, wrong redirect URI) |
 | 409 | `source_exists` | Wizard: the Page is already one of your sources; reconnect it with a session for that `sourceId` |
-| 409 | `channel_unavailable` | Facebook login while Facebook is not set up on this server (`GET /channels` lists none) |
+| 409 | `channel_unavailable` | Facebook login while Facebook is not set up on this server (`GET /channels` lists none). Connect session: the `channel` is unknown or not switched on. Google Forms calls while it is not offered |
+| 409 | `wrong_channel` | Connect session: `sourceId` is a source of another channel than `channel` |
+| 422 | `invalid_stop_after` | Connect session: `stopAfter` is not `"forms"` |
+| 409 | `not_supported` | The call does not exist for this source's platform: a test lead or a forms choice on a Google Form, `import-existing` on anything else |
+| 404 | `form_not_found` | Questions of a form that is not this Google Forms source's own form |
+| 400 | `google_refused` | Google does not let the signed-in account read the form; `message` says why in plain words |
+| 503 | `google_unreachable` | Google could not be reached; try again |
 | 422 | `invalid_code` | Facebook login: `code` is empty or too long |
 | 503 | `subscribe_failed` | Connect: Meta could not be reached, or refused the Page's lead subscription; try again |
 | 404 | `delivery_not_found` | Delivery id not found for this tenant |
@@ -79,7 +86,7 @@ Every gateway error has one shape:
 | 422 | `invalid_since` | `since` is not an ISO-8601 time |
 | 429 | `rate_limited` | Throttled; see `Retry-After` |
 | 429 | `test_lead_cooldown` | A test lead was asked for the same source and form less than 60 seconds ago, or 10 forms of the source already had one in the last hour; see `Retry-After` |
-| 429 | `backfill_cooldown` | `POST /sources/{id}/backfill` less than 60 seconds after the last run, or while a run is still going; see `Retry-After` |
+| 429 | `backfill_cooldown` | `POST /sources/{id}/backfill` less than 60 seconds after the last run, or while a run is still going; `import-existing` while an import is still running; see `Retry-After` |
 | 503 | `meta_unreachable` | Meta could not be reached for a form, form-list or test-lead call; try again |
 
 ## 3. Routes
@@ -98,7 +105,7 @@ Every gateway error has one shape:
 | POST | `/google/login` | `{"code", "redirectUri"?}` | `201` `{"loginId", "accounts": [Account], "expiresAt"}` (section 8b) |
 | GET | `/google/logins/{loginId}/accounts/{accountId}/forms` | - | `{"data": [GoogleForm]}` (section 8b) |
 | POST | `/sources/google/connect` | `{"loginId", "accountId", "formIds": [..]}` | `{"source": Source, "forms": [FormResult]}` (section 8b) |
-| POST | `/connect-sessions` | `{"returnOrigin", "sourceId"?}` | `201` `{"url", "expiresAt"}` (section 7) |
+| POST | `/connect-sessions` | `{"returnOrigin", "sourceId"?, "channel"?, "stopAfter"?}` | `201` `{"url", "expiresAt"}` (section 7) |
 | GET | `/channels` | - | `{"data": [Channel]}` (section 7) |
 | GET | `/facebook/login-config` | - | `LoginConfig` (section 7) |
 | POST | `/facebook/login` | `{"code", "redirectUri"?}` | `201` `{"loginId", "pages": [Page], "expiresAt"}` (section 7) |
@@ -107,6 +114,7 @@ Every gateway error has one shape:
 | GET | `/sources/{id}/forms` | - | `{"formsMode", "formIds", "tosAccepted", "data": [Form]}` |
 | PUT | `/sources/{id}/forms` | `{"formsMode": "all"}` or `{"formsMode": "pick", "formIds": ["<form id>", ...]}` | `Source` |
 | POST | `/sources/{id}/backfill` | - | `202` `{"sourceId"}` |
+| POST | `/sources/{id}/import-existing` | - | `202` `{"sourceId"}` (Google Forms only, section 9) |
 | GET | `/sources/{id}/history` | - | `{"data": [HistoryItem]}` (newest first, at most 200) |
 | GET | `/sources/{id}/forms/{formId}/questions` | - | `{"formId", "formName", "data": [Question]}` |
 | POST | `/sources/{id}/test-lead` | `{"formId": "<form id>"}` | `202` `{"formId"}` |
@@ -138,9 +146,15 @@ Every gateway error has one shape:
   "lastLeadAt": "2026-11-15T05:19:16Z",
   "backfillLastRunAt": "2026-11-17T08:15:02Z",
   "backfillLastError": null,
+  "accountEmail": null,
+  "problem": null,
   "createdAt": "2026-11-15T05:00:00Z"
 }
 ```
+
+- `accountEmail` (every platform): who signed in to connect the source, or `null` when that is not known.
+- `problem` (every platform): `null`, or a source that still receives leads but needs a person. Today one code:
+  `{"code": "question_removed", "questionKeys": ["1a2b3c4d"]}` (section 9).
 
 `status` is one of:
 
@@ -381,6 +395,7 @@ The same object is the webhook `data` and every `/leads` item.
   "receivedAt": "2026-11-15T05:19:16Z",
   "createdAt": "2026-11-15T05:19:11Z",
   "isTest": true,
+  "isBackfill": false,
   "duplicateOf": null,
   "fields": {
     "name": "Test Lead",
@@ -407,7 +422,10 @@ The same object is the webhook `data` and every `/leads` item.
 
 - `id` is the Lead Capture lead id: use it to make your create idempotent.
 - `fields` has exactly your field keys (section 3, Field), each a string or `null`. The example uses the defaults.
-- `answers` are the form's questions exactly as Facebook sent them.
+- `answers` are the form's questions exactly as Facebook sent them. A Google Form's answers also carry `label`, the
+  question's words (section 9).
+- `isBackfill` is `true` only for an answer brought in by `POST /sources/{id}/import-existing`, `false` on every
+  other lead of every platform.
 - `isTest` is `true` for a Meta test lead (Lead Ads Testing Tool or the test-lead API).
 - `formName` is the Instant Form's name as Facebook shows it (added 15 Nov 2026, additive). It is `null` when
   Facebook did not give it (the lead is never held back for it); a later lead of the same form may then carry it.
@@ -450,6 +468,8 @@ exactly as `GET /sources` shows it, plus `change`:
 | `reconnected` | The Page was connected again (same source id) |
 | `forms_changed` | The forms choice changed (`PUT /sources/{id}/forms`) |
 | `needs_reconnect` | Facebook stopped accepting the Page's access; sent once per break, together with one email to the Shared Service users who manage Lead Capture. Reading a lead (webhook or backfill) or the backfill's read of the Page's form list decides this; a refusal of one form, a screen opening the form list, or a made-up form id on the test lead never does on its own (only an access token Facebook rejects outright does) |
+| `questions_changed` | Google Forms: a mapped question was removed from the form; `problem` is set. Sent once |
+| `problem_cleared` | Google Forms: the map was saved without that question, or the question came back; `problem` is `null` |
 | `disconnected` | `DELETE /sources/{id}` |
 
 Use it to refresh the source shown in your CRM (e.g. a "Reconnect" badge). It carries no lead data.
@@ -514,13 +534,18 @@ the hosted wizard is the reference UI).
 
    ```
    POST /api/v1/lead-capture/connect-sessions
-   {"returnOrigin": "https://crm.example.com", "sourceId": null}
+   {"returnOrigin": "https://crm.example.com", "sourceId": null, "channel": null, "stopAfter": null}
    -> 201 {"url": "https://<shared-service-host>/public/lead-capture/connect#s=<secret>", "expiresAt": "2026-11-17T09:10:00Z"}
    ```
 
    - `returnOrigin` must be on the key's allowed origins, else `422 ORIGIN_NOT_ALLOWED`.
    - `sourceId` (optional) reopens the wizard for one of your sources: Reconnect (`NEEDS_RECONNECT`,
      `DISCONNECTED`) or Map fields (`needsMapping` not empty). Another tenant's id = `404 source_not_found`.
+   - `channel` (optional): `facebook`, `google` or `google_forms`. The page opens on that channel's sign-in. Unknown
+     or switched off: `409 channel_unavailable`.
+   - `stopAfter: "forms"` (optional): the page ends once the Page, account or form is chosen, with no Fields and no
+     Test step, and posts `lead-capture:done` with the `sourceId`. Any other value: `422 invalid_stop_after`.
+     Neither field given = the full wizard, as before.
    - Revoking the key, or taking `returnOrigin` off its allowed origins, ends its unused links and running
      wizards at once.
    - The page cannot be framed (`frame-ancestors 'none'`): open it as a popup or a new tab.
@@ -540,13 +565,14 @@ the hosted wizard is the reference UI).
 4. The wizard runs on its own scoped token (30 minutes; it can do the wizard's steps for this session's source and
    nothing else; every other route answers 401). It shows your tenant's name and logo (Shared Service > Settings >
    Branding), never the platform's. Steps: Channel (Facebook) -> Sign in -> Page -> Forms -> Fields -> Test -> Done;
-   Channel (Google Ads) -> Copy (URL + key) -> Test -> Fields -> Done (section 8).
+   Channel (Google Ads) -> Copy (URL + key) -> Test -> Fields -> Done (section 8); Channel (Google Forms) -> Sign in ->
+   Form -> Done (section 9).
 5. When the person finishes or closes it, the wizard posts ONE message to `window.opener` with `targetOrigin` =
    your `returnOrigin` (never `*`), then closes:
 
    | `type` | `sourceId` | When |
    |---|---|---|
-   | `lead-capture:done` | always | Finished; the source passed its test lead (`LIVE`) |
+   | `lead-capture:done` | always | Finished; the source passed its test lead (`LIVE`). With `stopAfter: "forms"`: the form is chosen, and a Facebook or Google Ads source may still be `WAITING_FOR_TEST`. A Google Form is `LIVE` at once |
    | `lead-capture:closed` | when a Page was connected | Closed before the end (the source may be `WAITING_FOR_TEST`) |
 
    Treat the message as a hint to refresh `GET /sources`; the list is the truth.
@@ -555,7 +581,7 @@ the hosted wizard is the reference UI).
 
 | Step | Call |
 |---|---|
-| Channel | `GET /channels` -> `{"data": [{"key": "facebook", "label": "Facebook", "setup": "automatic"}, {"key": "google", "label": "Google Ads", "setup": "guided"}]}`; Facebook is listed only when it is set up on this server; Google Ads (guided, section 8) always |
+| Channel | `GET /channels` -> `{"data": [{"key": "facebook", "label": "Facebook", "setup": "automatic"}, {"key": "google", "label": "Google Ads", "setup": "guided"}]}`; Facebook is listed only when it is set up on this server; Google Ads (guided, section 8) always; `{"key": "google_forms", "label": "Google Forms", "setup": "automatic"}` only when it is offered (section 9) |
 | Sign in | `GET /facebook/login-config` -> `{"available", "simulated", "appId", "configId", "graphVersion", "scopes"}`. Open Facebook Login for Business with `appId` + `configId` (`response_type=code`, your registered redirect URI). Then `POST /facebook/login {"code", "redirectUri"}` -> `{"loginId", "pages": [{"id", "name"}], "expiresAt"}`. The Facebook token stays on the server; `loginId` is opaque, works for 30 minutes, for this key only. `simulated: true` = no Meta app on this server (development): any non-empty `code` works and two sample Pages come back |
 | Page | Pick from `pages` (one Page = choose it for the person). `GET /facebook/logins/{loginId}/pages` lists them again |
 | Connect | `POST /sources/facebook {"pageId", "loginId", "formsMode": "all"}` -> `201 Source` (`WAITING_FOR_TEST`). `409 PAGE_IN_USE`: the Page belongs to another product |
@@ -581,6 +607,7 @@ The hosted page calls `/public/lead-capture/*` with its scoped token; you never 
 `POST /wizard/google/source` (`201 {"source", "url", "key"}`; again in the same session = same source, new key),
 `POST /wizard/google/login`, `GET /wizard/google/accounts`, `GET /wizard/google/accounts/{accountId}/forms`,
 `POST /wizard/google/connect {"accountId", "formIds"}` (section 8b),
+`POST /wizard/google-forms/login`, `POST /wizard/google-forms/connect {"formId"}` (section 9),
 `GET /wizard/sources/{id}`, `GET|PUT /wizard/sources/{id}/forms`, `GET /wizard/fields`,
 `GET /wizard/sources/{id}/forms/{formId}/questions`, `PUT /wizard/sources/{id}/field-map`,
 `POST /wizard/sources/{id}/test-lead`, `GET /wizard/sources/{id}/test-lead` (newest test lead: the Test step passes on a NEW one), `POST /wizard/finish`.
@@ -643,3 +670,56 @@ One Google source per Google Ads account: a second connect on an account that al
 `409 source_exists`. Errors: `400 PERMISSION_DECLINED` (the Google Ads permission was not given), `400 LOGIN_FAILED`,
 `409 LOGIN_REQUIRED` (sign in again), `404 account_not_found`, `422 invalid_forms`, `409 channel_unavailable`
 (sign-in is off on this server).
+
+## 9. Google Forms sources (added 22 Dec 2026)
+
+Your customer signs in with Google, picks one of their Google Forms, and every new answer arrives as a lead. One
+source per form. `GET /channels` lists `google_forms` only while the Shared Service offers it; until then nothing in
+this section can be reached and everything else in this guide is unchanged.
+
+**Connect.** Only through the hosted page (section 7a), because Google's own picker needs it: open a session with
+`"channel": "google_forms"` (and `"stopAfter": "forms"` if your CRM has its own field screen). The page can read the
+one form the person picks and nothing else in their Drive. The form is read once before it is connected; when Google
+refuses, the page says why and lets the person choose again. The form already connected for your account: the same
+source is reconnected (same `id`, field map and leads).
+
+**The source.** `platform: "google_forms"`, `pageId` = the form's id, `pageName` = its title, `formsMode: "pick"`,
+`formIds` = that one form, `accountEmail` = who signed in. It is `LIVE` at once: there is no test lead
+(`POST /sources/{id}/test-lead` answers `409 not_supported`) and no forms choice (`PUT /sources/{id}/forms` the same).
+
+**The lead.** The body of section 4 with `platform: "google_forms"`, `pageId: null`, `formId`, `formName` = the
+form's title, `createdAt` = when the person sent it, `isTest: false`, and:
+
+```json
+"answers": [
+  {"key": "1a2b3c4d", "label": "Mobile number", "values": ["+15550100001"]},
+  {"key": "5e6f7a8b", "label": "Looking for", "values": ["Kitchen", "Bathroom"]},
+  {"key": "respondent_email", "label": "Email", "values": ["lead@example.com"]}
+]
+```
+
+- `key` is Google's question id and stays the same when the question is reworded; `label` is its words.
+- A checkbox question gives several `values`. Each row of a grid is its own question, labelled `<grid> - <row>`. A
+  file upload gives the file names only.
+- When the form collects email addresses, the address arrives as `respondent_email` and fills your email field unless
+  you mapped another question to that field.
+- An answer with no map goes to notes as `<label>: <value>` (other platforms keep `<key>: <value>`).
+- An answer the person edits later stores nothing new: the first version is the lead.
+
+**Questions.** `GET /sources/{id}/forms/{formId}/questions` reads the live form: `key`, `label`, `options`, and `type`
+one of `text`, `paragraph`, `radio`, `checkbox`, `dropdown`, `scale`, `rating`, `date`, `time`, `file`, `email`. The
+`formId` may hold letters, digits, `_` and `-`. Errors: `404 form_not_found`, `400 token_invalid` or
+`400 google_refused` (the source moves to `NEEDS_RECONNECT`), `503 google_unreachable`.
+
+**When answers arrive.** Every 5 minutes each `LIVE` source is read from where the last read ended;
+`POST /sources/{id}/backfill` reads it now. While Google is busy or down the next run continues from the same point;
+`backfillLastError` says so in plain words. When Google refuses the sign-in or the form is gone, the source moves to
+`NEEDS_RECONNECT` (one `source.updated`); after reconnecting, the answers sent meanwhile arrive once.
+
+**A form that changed.** A mapped question that is removed from the form sets `problem` and sends one `source.updated`
+(`questions_changed`); leads keep arriving without that field. Saving a map without the question, or the question
+coming back, clears it (`problem_cleared`). Reworded or added questions change nothing.
+
+**Old answers.** `POST /sources/{id}/import-existing` (`202 {"sourceId"}`) brings every answer older than the moment
+the source was connected, once each, with `"isBackfill": true`. While one import runs a second call answers
+`429 backfill_cooldown`. A lead whose personal data was deleted (section 6) is not brought in again.
