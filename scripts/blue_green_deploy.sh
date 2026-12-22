@@ -277,6 +277,12 @@ NEW_BACKEND_CID=$(docker compose ps -q "backend_${NEW}")
 docker exec "$NEW_BACKEND_CID" python -m modules.autocount.write_back.admin check-line-notes \
   || abort_new_color backend "AutoCount line notes check failed"
 
+# 3c. Report only (FOSS-30 / PR 451): embed connections whose saved product is not a product of their own tenant stop
+#     working once the product is resolved with the connection's tenant. One line of numbers (public logs); a failure
+#     prints "unknown" and never stops the deploy.
+echo "==> Counting embed connections whose product is another tenant's"
+${_exec_timeout[@]+"${_exec_timeout[@]}"} docker exec "$NEW_BACKEND_CID" python -m modules.ideation.release_check 2>/dev/null || echo "EMBED_PRODUCT_OTHER_TENANT unknown"
+
 # 4. Swap Caddy to the new color (rewrite fragment + graceful reload).
 echo "==> Swapping Caddy to ${NEW} (frontend:${NEW_FE_PORT} backend:${NEW_BE_PORT} under ${BACKEND_PATH})"
 # The studio keeps the /studio prefix (handle, not handle_path): its basePath is /studio.

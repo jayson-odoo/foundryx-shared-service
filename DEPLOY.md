@@ -518,6 +518,16 @@ waited for a lock on the same table.
    that needs more than about 4 minutes now aborts the deploy. Run such a
    migration out of band first (`SKIP_MIGRATIONS=1` below, or a one-off
    `docker compose run`), then deploy.
+
+   **Embed product report (report only).** After the health wait and before
+   the swap, the new backend container prints one line,
+   `EMBED_PRODUCT_OTHER_TENANT active=<n> all=<n>` (or `unknown` when it
+   cannot read): the Ideation embed connections whose saved product is not a
+   product of their own tenant. Those connections stop working once PR 451
+   (FOSS-30) is live, so a non-zero count is the list to fix before or right
+   after that deploy (`python -m modules.ideation.release_check` reruns it).
+   It reads only, prints numbers only (the logs are public) and never stops
+   the deploy.
 6. Only after the new API colour is healthy are the Celery workers + beat
    recreated on the new image, and each is health-gated: a worker must log
    Celery's `celery@<host> ready.` line within 90s (`WORKER_WAIT_TICKS=45`);
