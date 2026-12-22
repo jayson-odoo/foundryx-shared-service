@@ -21,13 +21,13 @@ class SlowCrm(cs._CrmSource):
             self.crm.reads.append(company)
         assert self.crm.gate.wait(5)
         if self.crm.fails:
-            raise cs.CatalogueUnavailable("status 500")
+            raise self.crm.fails
         return {"data": [{"code": company, "price": len(self.crm.reads)}], "total": 1}
 
 
 class Crm:
     def __init__(self):
-        self.lock, self.gate, self.reads, self.fails, self.key = threading.Lock(), threading.Event(), [], False, "k"
+        self.lock, self.gate, self.reads, self.fails, self.key = threading.Lock(), threading.Event(), [], None, "k"
 
 
 @pytest.fixture
@@ -67,10 +67,10 @@ def test_the_next_read_asks_the_crm_again(crm):
 
 
 def test_a_failed_read_fails_for_everyone_who_shared_it_and_is_not_kept(crm):
-    crm.fails = True
+    crm.fails = cs.CatalogueUnavailable("status 500")
     assert _together(crm, [()] * 6) == ["unavailable"] * 6
     assert crm.reads == ["SRT"]
-    crm.fails = False
+    crm.fails = None
     assert _ask() == [{"code": "SRT", "price": 2}]
 
 
@@ -80,11 +80,61 @@ def test_companies_and_tenants_never_share_a_read(crm):
     assert sorted(crm.reads) == ["MCH", "SRT", "SRT"]
 
 
-def test_a_slow_crm_holds_a_limited_number_of_requests(crm, monkeypatch):
-    monkeypatch.setattr(cs, "MAX_WAITING_PER_READ", 3)
-    answers = _together(crm, [()] * 9)
-    assert answers.count("unavailable") == 5
-    assert crm.reads == ["SRT"]
+def test_a_slow_crm_holds_a_limited_number_of_requests_of_one_tenant(crm, monkeypatch):
+    """The limit counts every waiting request of the tenant, whichever company it asks for."""
+    monkeypatch.setattr(cs, "MAX_WAITING_PER_TENANT", 3)
+    with ThreadPoolExecutor(13) as pool:
+        first = [pool.submit(_ask, c) for c in ("SRT", "MCH")]
+        time.sleep(0.2)
+        more = [pool.submit(_ask, c) for c in ("SRT", "MCH") * 5]
+        other = pool.submit(_ask, "SRT", "t2")
+        time.sleep(0.4)
+        assert sum(f.done() for f in more) == 7
+        crm.gate.set()
+        answers = [f.result(5) for f in more]
+        assert answers.count("unavailable") == 7
+        assert "unavailable" not in [f.result(5) for f in (*first, other)]
+    # The places are free again.
+    crm.gate.clear()
+    assert "unavailable" not in _together(crm, [()] * 4)
+
+
+def test_an_unexpected_error_does_not_block_the_next_read(crm):
+    crm.fails = RuntimeError("bug")
+    crm.gate.set()
+    with pytest.raises(RuntimeError):
+        cs.products(None, "t1", "SRT")
+    crm.fails = None
+    assert _ask() == [{"code": "SRT", "price": 2}]
+
+
+def test_a_changed_connection_does_not_share_the_old_connections_read(crm):
+    with ThreadPoolExecutor(2) as pool:
+        old = pool.submit(_ask)
+        time.sleep(0.2)
+        crm.key = "new key"
+        new = pool.submit(_ask)
+        time.sleep(0.2)
+        crm.gate.set()
+        old.result(5), new.result(5)
+    assert crm.reads == ["SRT", "SRT"]
+
+
+def test_a_waiting_request_gives_its_database_connection_back(crm, monkeypatch):
+    released = []
+    monkeypatch.setattr(cs, "release_read_transactions", lambda: released.append(1))
+    _together(crm, [()] * 4)
+    assert len(released) == 3
+
+
+def test_a_waiting_request_gives_up_at_the_time_limit(crm, monkeypatch):
+    with ThreadPoolExecutor(2) as pool:
+        reader = pool.submit(_ask)
+        time.sleep(0.2)
+        monkeypatch.setattr(cs, "TIMEOUT_SECONDS", 0.2)
+        assert pool.submit(_ask).result(2) == "unavailable"
+        crm.gate.set()
+        assert reader.result(5) == [{"code": "SRT", "price": 1}]
 
 
 def test_one_reader_changing_its_rows_does_not_change_anothers(crm):
