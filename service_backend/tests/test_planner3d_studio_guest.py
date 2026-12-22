@@ -63,6 +63,16 @@ def _row(sf, design_id):
         db.close()
 
 
+def _hand_over(sf, design_id, lead):
+    """What "Open designer" on the customer's lead does (``contact.take_over``)."""
+    db = sf()
+    try:
+        studio_designs.hand_over(db, db.get(P3StudioDesign, design_id), lead)
+        db.commit()
+    finally:
+        db.close()
+
+
 # ── G3 start ────────────────────────────────────────────────────────────────
 
 def test_g3_start_answers_a_guest_token_and_one_new_design(client, pub):
@@ -310,8 +320,8 @@ def test_g5_guest_design_is_403_for_a_guest_of_a_made_up_design_id(client, guest
     assert res.status_code == 403
 
 
-def test_g5_crm_user_still_reaches_everything(client, tok, guest, crm):
-    """The guest's design is a normal company design to the CRM user (they will pick it up as a lead)."""
+def test_g5_crm_user_reaches_everything_and_a_guests_design_once_its_lead_opened_it(client, pub, tok, guest, crm):
+    _hand_over(pub, guest["designId"], "L-1001")
     assert client.get(f"{BASE}/v1/studio/designs/{guest['designId']}", headers=_h(tok)).status_code == 200
     assert client.get(f"{BASE}/v1/studio/designs", headers=_h(tok)).status_code == 200
     assert client.get(f"{BASE}/v1/leads", headers=_h(tok)).status_code == 200
@@ -397,8 +407,8 @@ def test_sr1_guest_rename_never_links_a_lead(client, pub, guest):
 
 def test_sr1_guest_never_sees_a_linked_lead(client, pub, guest, tok):
     _remember_lead(pub)
-    client.patch(f"{BASE}/v1/studio/designs/{guest['designId']}", json={"leadId": "L-1001"}, headers=_h(tok))
-    assert _row(pub, guest["designId"]).lead_ref == "L-1001"  # a CRM user may link it
+    _hand_over(pub, guest["designId"], "L-1001")
+    assert _row(pub, guest["designId"]).lead_ref == "L-1001"
     res = client.get(f"{BASE}/v1/studio/designs/{guest['designId']}", headers=_h(guest["access_token"]))
     assert res.json()["leadId"] is None and res.json()["leadName"] is None and "Customer One" not in res.text
 
@@ -440,7 +450,7 @@ def test_sr1_guest_designs_stay_out_of_the_crm_list_until_linked(client, pub, gu
     _design(client, tok, name="Staff design")
     names = [d["id"] for d in client.get(f"{BASE}/v1/studio/designs", headers=_h(tok)).json()]
     assert guest["designId"] not in names and len(names) == 1
-    client.patch(f"{BASE}/v1/studio/designs/{guest['designId']}", json={"leadId": "L-1001"}, headers=_h(tok))
+    _hand_over(pub, guest["designId"], "L-1001")
     names = [d["id"] for d in client.get(f"{BASE}/v1/studio/designs", headers=_h(tok)).json()]
     assert guest["designId"] in names
 

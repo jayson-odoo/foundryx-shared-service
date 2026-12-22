@@ -235,9 +235,10 @@ def update(db: Session, tenant_id: str, user_id: Optional[str], body: schemas.Se
     conn_id = body.anthropicConnectionId or None
     if conn_id and _connection(db, tenant_id, conn_id) is None:
         raise P3Error(422, "anthropicConnectionId", "Choose one of your Anthropic connections.")
+    # Locked before the company row, the order a public start takes them in (``studio_adapter/guest.py``): no deadlock.
+    row = _settings_row(db, tenant_id, lock=True)
     # PLANNER-CODE-SETTING: checked first, so a taken or bad code writes nothing
     company_service.set_tenant_code(db, tenant_id, body.plannerCode)
-    row = _settings_row(db, tenant_id, lock=True)
     if row is None:
         row = P3Settings(tenant_id=tenant_id)
         db.add(row)

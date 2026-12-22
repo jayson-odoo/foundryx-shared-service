@@ -75,7 +75,8 @@ def _get(db: Session, user: StudioUser, design_id: str, *, lock: bool = False) -
         P3StudioDesign.id == design_id, P3StudioDesign.tenant_id == user.tenant_id, P3StudioDesign.company_id == user.company_id
     )
     row = (q.with_for_update() if lock else q).first()
-    if row is None:
+    # A visitor's design is nobody else's until "Open designer" on its lead hands it over (``contact.take_over``).
+    if row is None or (row.guest and not user.guest and not row.lead_ref):
         raise P3Error(404, "not_found", "Design not found.")
     return row
 
@@ -121,7 +122,7 @@ def summary(row: P3StudioDesign, lead_name: Optional[str] = None) -> Dict[str, A
 def full(db: Session, user: StudioUser, row: P3StudioDesign) -> Dict[str, Any]:
     from .leads import names
 
-    if user.guest and row.handover_json:
+    if user.guest and row.lead_ref:
         return _as_handed_over(db, user, row)
     lead_ref = None if user.guest else row.lead_ref  # a guest never sees the CRM lead (G5)
     lead_name = names(db, row.company_id, [lead_ref]).get(lead_ref) if lead_ref else None
@@ -133,6 +134,8 @@ def full(db: Session, user: StudioUser, row: P3StudioDesign) -> Dict[str, Any]:
 def _as_handed_over(db: Session, user: StudioUser, row: P3StudioDesign) -> Dict[str, Any]:
     """The guest's answer once a salesperson works on the design: nothing of the staff's work, names or labels."""
     kept = row.handover_json
+    if not kept:  # never the live design instead
+        raise P3Error(404, "not_found", "Design not found.")
     versions = saved_versions(db, row).filter(P3StudioDesignVersion.version <= kept["version"]).order_by(P3StudioDesignVersion.version).all()
     last = versions[-1]
     return {"id": row.id, "name": kept["name"], "orgId": user.company_code, "leadId": None, "leadName": None,
@@ -180,11 +183,9 @@ def rename(db: Session, user: StudioUser, design_id: str, body: Any) -> Dict[str
         lead = b["leadId"]
         lead_ref = lead[:100] if isinstance(lead, str) and lead else None
         if lead_ref != row.lead_ref:
-            if row.person_encrypted or (row.guest and row.lead_ref):  # details sent: only ``contact.take_over`` links it
+            if row.guest:
                 db.rollback()
                 raise P3Error(409, "lead_fixed", LEAD_FIXED)
-            if row.guest:
-                hand_over(db, row, lead_ref)
             row.lead_ref = lead_ref
     if name:
         row.name = name
@@ -212,7 +213,7 @@ def version_document(db: Session, user: StudioUser, design_id: str, number: str)
     """The frozen document of one saved version, as EDS reads it (the bare design file)."""
     row = _get(db, user, design_id)
     n = int(number) if number.isdigit() else 0
-    if user.guest and row.handover_json and n > row.handover_json["version"]:
+    if user.guest and row.lead_ref and n > (row.handover_json or {}).get("version", 0):
         n = 0  # a version saved by staff
     version = saved_versions(db, row).filter(P3StudioDesignVersion.version == n).first() if n > 0 else None
     if version is None:

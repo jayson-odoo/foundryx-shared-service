@@ -414,8 +414,8 @@ least as wide, door swings and windows kept clear, categories already in the roo
 - Deploy: the host's proxy sets `X-Studio-Client` (the visitor's address) on every `/studio/*` request, over anything sent
   from outside (`scripts/blue_green_deploy.sh`); the studio reads only that header.
 - Once a guest design is linked to a lead, its guest keeps reading the design as it was at that moment: that drawing, name and
-  the versions up to it. Later staff versions answer `404`; every guest change answers `409`. The lead of a guest design
-  with details sent, or already linked, cannot be changed in the studio (`PATCH` with another `leadId`: `409`).
+  the versions up to it. Later staff versions answer `404`; every guest change answers `409`. Before that, a CRM user gets
+  `404` for it on every route; only the ticket's `lead.designId` (G4) links it, and its lead cannot be changed after (`409`).
 - A guest design with no details sent and no lead is removed 30 days after its last change, versions included: daily task
   "Clean-up of old public designs" on Scheduled tasks. Count only, nothing removed:
   `python -m scripts.planner3d_guest_designs_dry_run`.
@@ -453,8 +453,8 @@ models, catalog, MEP symbols, symbol products, product search, title blocks, ren
 empty lists (templates, option lists, factory settings, material packages, floor plans). Everything else (design
 list, design create, leads, a single floor plan, any other studio path) and every other design: `403 {"detail":
 "Not available as a guest."}`. Cost is never sent (the same as for a CRM user). A guest's rename changes the
-name only (`leadId` is ignored), and its design answers `leadId` / `leadName` as `null` even once a CRM user has
-linked a lead. A guest keeps at most 20 versions per design: the 21st `POST .../versions` answers `409
+name only (`leadId` is ignored), and its design answers `leadId` / `leadName` as `null` even once it has
+a lead. A guest keeps at most 20 versions per design: the 21st `POST .../versions` answers `409
 {"detail": "This design already has 20 versions."}`. Every guest request counts in that guest's own bucket, 300 per
 5 minutes (`throttle_planner3d_studio_guest_*`); over it: `429` with `Retry-After`. Every studio body over
 4 MB answers `413 {"detail": "Request body is too large."}`. The token stops working after
