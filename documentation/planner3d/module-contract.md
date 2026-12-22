@@ -399,8 +399,9 @@ least as wide, door swings and windows kept clear, categories already in the roo
 - `ref` (letters, numbers, `-`, `_`, up to 64) is kept on the design for the lead's owner; a bad one is dropped (v1.7).
 - At most `studioDailyStarts` starts per tenant per UTC day (default 200, `p3_settings.studio_daily_starts`), all its
   companies together, checked after the `404`: `429 {"detail": "Too many designs were started today. Try again tomorrow."}`.
-- Every call counts in its own per-IP bucket, 5 per hour (`throttle_planner3d_studio_start_*`), keyed by the
-  caller's address (X-Forwarded-For only from a trusted proxy, as on every SS throttle). Over it: `429`
+- Every call counts in the visitor's own bucket, 5 per hour (`throttle_planner3d_studio_start_*`). The studio names the
+  visitor in `X-Studio-Visitor: <ip>;<unix seconds>;<hex HMAC-SHA256 of "studio-visitor|<ip>|<unix seconds>">`, keyed with
+  its cookie secret, valid 5 minutes either way. Missing, old or not signed right: the caller's address counts. Over it: `429`
   `{"detail": "Too many requests. Try again shortly."}` with `Retry-After`.
 - Unknown code, inactive company, planner3d off or the tenant's "Public designer page" switch off (3D Planner
   settings, off by default; NOT the public planner switch of 7.1) all answer the same `404 {"detail": "This page
@@ -409,10 +410,7 @@ least as wide, door swings and windows kept clear, categories already in the roo
   makes ONE new empty design (`Untitled design`, no lead) and a guest token for it: role `DESIGNER`, name `Guest`,
   scoped to that design only. `GET /v1/auth/me` answers `"guest": true` for it (`false` for a CRM user).
 - A guest's design stays out of the CRM users' design list (`GET /v1/studio/designs`) until it is linked to a lead.
-- Deploy: both guest buckets key on the caller's address (`client_ip`). When guest calls reach SS through the EDS
-  server's proxy, that proxy must append the browser's address to `X-Forwarded-For`, and its outbound address
-  must be in `trusted_proxies` with `trust_proxy_headers` on; otherwise every guest shares the proxy's one bucket.
-  Set this before any tenant turns "Public designer page" on.
+- Deploy: the studio reads the visitor from the last `X-Forwarded-For` entry, the one the host's own proxy wrote.
 
 **Send to lead quotation, `POST /planner3d/studio/v1/studio/designs/{id}/sync-quotation`** (v1.6). Body `{"version": <n>}`,
 default the latest saved version. SS posts that version to the CRM, `POST /api/v1/external/planner/quotations` on the
@@ -436,7 +434,7 @@ list, design create, leads, a single floor plan, any other studio path) and ever
 "Not available as a guest."}`. Cost is never sent (the same as for a CRM user). A guest's rename changes the
 name only (`leadId` is ignored), and its design answers `leadId` / `leadName` as `null` even once a CRM user has
 linked a lead. A guest keeps at most 20 versions per design: the 21st `POST .../versions` answers `409
-{"detail": "This design already has 20 versions."}`. Every guest request counts in a per-IP bucket, 300 per
+{"detail": "This design already has 20 versions."}`. Every guest request counts in that guest's own bucket, 300 per
 5 minutes (`throttle_planner3d_studio_guest_*`); over it: `429` with `Retry-After`. Every studio body over
 4 MB answers `413 {"detail": "Request body is too large."}`. The token stops working after
 24 h (`401`) and as soon as the tenant's public planner switch is off or the company is inactive (`403`).
@@ -1219,7 +1217,7 @@ For lanes that started from an earlier version (C1, C3, C6 were sent v0.1):
 
 | Lane | Change |
 |---|---|
-| Designer studio | v1.7, 3.10: guest start takes the link's `ref` and has a daily cap per tenant. |
+| Designer studio | v1.7, 3.10: guest start takes the link's `ref`, has a daily cap per tenant and counts per signed visitor (`X-Studio-Visitor`); later guest calls count per guest. |
 | Designer studio | v1.6, 3.10: `sync-quotation` makes or updates the lead's CRM quotation; the CRM key needs `integration.planner.quotations`. |
 | Designer studio | v1.5, 3.9 and 3.10: two switches in 3D Planner settings, both off by default. "Designer for sales staff" off: ticket `409 designer_off`. "Public designer page" off: guest start `404`; guests no longer follow the public planner switch. |
 | Designer studio | v1.4, 3.10: `render-providers` serves one provider (unavailable with a reason); new `designs/{id}/suggest-layout`. |

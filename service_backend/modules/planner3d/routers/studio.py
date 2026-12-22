@@ -15,10 +15,10 @@ from fastapi.responses import JSONResponse, Response
 from sqlalchemy.orm import Session
 
 from app.database import get_db
-from app.services.throttle import Throttled, ThrottleService, client_ip
+from app.services.throttle import Throttled, ThrottleService
 
 from ..services.errors import P3Error
-from ..studio_adapter import auth, designs, guest, leads, pricing, products, quotations, renders, suggest_layout, symbols
+from ..studio_adapter import auth, designs, guest, leads, pricing, products, quotations, renders, suggest_layout, symbols, visitor
 
 router = APIRouter()
 
@@ -67,7 +67,8 @@ def _signed_in(db: Session, request: Request, work: Callable[[auth.StudioUser], 
         user = auth.resolve(db, request.headers.get("authorization"), guest_scope)
         if user.guest:
             throttle = ThrottleService(db)
-            ip = client_ip(request)
+            # Per guest, not per address: every call comes from the studio server (``visitor``).
+            ip = user.user_ref
             try:
                 throttle.enforce_planner3d_studio_guest(ip=ip)
             except Throttled as exc:
@@ -100,10 +101,10 @@ async def launch(request: Request, db: Session = Depends(get_db)):
 
 @router.post("/v1/sorento/public/start")
 async def public_start(request: Request, db: Session = Depends(get_db)):
-    """G3: a public guest's first call. No bearer; every start counts in its own per-IP bucket, keyed by
-    ``client_ip`` (X-Forwarded-For only from a trusted proxy, SS-118)."""
+    """G3: a public guest's first call. No bearer; every start counts in the visitor's own bucket
+    (``visitor.address``: the address the studio signed, else ``client_ip``)."""
     body = await _body(request)
-    ip = client_ip(request)
+    ip = visitor.address(request)
 
     def work():
         throttle = ThrottleService(db)

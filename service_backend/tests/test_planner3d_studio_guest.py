@@ -421,7 +421,7 @@ def test_sr1_crm_user_versions_are_not_capped(client, tok, monkeypatch):
     assert codes == [201, 201, 201]
 
 
-def test_sr1_guest_requests_are_rate_limited_per_ip(client, guest, crm, monkeypatch):
+def test_sr1_guest_requests_are_rate_limited_per_guest(client, guest, crm, monkeypatch):
     monkeypatch.setattr(settings, "throttle_planner3d_studio_guest_max_requests", 3)
     h = _h(guest["access_token"])
     codes = [client.get(f"{BASE}/v1/studio/designs/{guest['designId']}", headers=h).status_code for _ in range(4)]
