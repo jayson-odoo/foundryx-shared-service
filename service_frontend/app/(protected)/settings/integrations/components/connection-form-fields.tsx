@@ -53,7 +53,7 @@ const TYPE_LABELS: Record<string, string> = {
   calendar: 'Calendar',
   meeting_bot: 'Meeting bot',
   catalogue: 'Catalogue',
-  autocount_servers: 'AutoCount servers',
+  autocount_servers: 'AutoCount',
 };
 
 export interface ConfigurationTabProps {

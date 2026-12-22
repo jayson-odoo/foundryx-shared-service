@@ -81,7 +81,7 @@ export function NotListedServers({ onAllowed }: { onAllowed: () => void }) {
     }));
     if (canManage) {
       columns.push({
-        id: 'allow',
+        id: 'actions',
         meta: { reorderable: false },
         header: () => null,
         cell: ({ row }) => (
@@ -126,6 +126,7 @@ export function NotListedServers({ onAllowed }: { onAllowed: () => void }) {
       filterFields: FILTERS,
       exportColumns: COLUMNS.map((c) => ({ id: c.id, label: c.title })),
       actions: [],
+      pinRowActions: true,
       fx: { compactStates: true },
     };
   }, [rows, canManage, allowing, allow]);
@@ -160,11 +161,5 @@ export function NotListedServers({ onAllowed }: { onAllowed: () => void }) {
       </Card>
     );
   }
-  return (
-    <Card>
-      <CardContent className="py-4">
-        <ResourceList key={rows.length} config={config} hideHeader />
-      </CardContent>
-    </Card>
-  );
+  return <ResourceList key={rows.length} config={config} hideHeader />;
 }
