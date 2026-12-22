@@ -417,6 +417,7 @@ tenant's `planner_catalogue` connection: `{company, leadId, userId, designId, re
 `design.saved`, `userId` = the CRM user of the launch ticket). The key needs `integration.planner.quotations` ticked on
 its own role. The CRM checks the person's rights and makes the quotation, or updates one nobody worked on.
 - `200` with `quotationNumber`, `created`, `itemCount`, `quotationTotal`; a product not in the catalogue is a `warnings` row.
+  `version` is the one the CRM quoted: an older version sent after a newer one keeps the newer lines and names the newer version.
 - `403`, `404`, `409`, `422`: the CRM's own sentence, e.g. the quotation was changed by hand or already sent.
 - `422` no saved version or no product; `409` no lead; a guest always gets `409`.
 - `503` the CRM is down, or the key or its right is wrong.
