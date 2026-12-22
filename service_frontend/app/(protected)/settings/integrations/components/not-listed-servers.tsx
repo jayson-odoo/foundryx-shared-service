@@ -8,6 +8,7 @@ import type { FilterFieldDef, ListQuery, ListResult } from '@/types/resource';
 import { matchesFilterGroup } from '@/lib/client-filter';
 import { toCsv } from '@/lib/csv';
 import { useCan } from '@/hooks/use-can';
+import { useMediaQuery } from '@/hooks/use-media-query';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent } from '@/components/ui/card';
 import { DataGridColumnHeader } from '@/components/ui/data-grid-column-header';
@@ -61,16 +62,21 @@ const SERVER_COLUMN: Partial<ColumnDef<NotListedServer>> = {
     headerTitle: 'Server',
     primary: true,
     reorderable: false,
-    headerClassName: 'sticky! start-0! z-(--z-sticky-header)! bg-muted!',
+    headerClassName: 'max-sm:px-2 sticky! start-0! z-(--z-sticky-header)! bg-muted!',
     cellClassName:
-      'sticky! start-0! z-(--z-sticky-content)! bg-background! group-hover:bg-(--pinned-cell-hover)! group-data-[state=selected]:bg-(--pinned-cell-selected)!',
+      'max-sm:px-2 sticky! start-0! z-(--z-sticky-content)! bg-background! group-hover:bg-(--pinned-cell-hover)! group-data-[state=selected]:bg-(--pinned-cell-selected)!',
   },
   enablePinning: false,
   enableHiding: false,
-  cell: ({ row }) => (
-    <p className="whitespace-normal break-all">{row.original.server}</p>
-  ),
+  enableResizing: false,
 };
+
+/** Between the server and Allow a phone needs room to read the other columns. */
+const PHONE = '(max-width: 639px)';
+const PHONE_SERVER_SIZE = 180;
+const PHONE_ALLOW_SIZE = 70;
+// A phone cannot hover for the full name, so a long one gets its full width.
+const PHONE_CONNECTION_SIZE = 300;
 
 const FILTERS: FilterFieldDef[] = [
   ...['company', 'connection', 'server', 'workspace'].map((field) => ({
@@ -131,6 +137,7 @@ export function NotListedServers({
     useNotListedServers(onAllowed);
   const { can } = useCan();
   const canManage = can('integrations.manage');
+  const phone = useMediaQuery(PHONE);
 
   const config = useMemo<ResourceListConfig<NotListedServer>>(() => {
     const data = rows ?? [];
@@ -142,13 +149,32 @@ export function NotListedServers({
         <DataGridColumnHeader title={c.title} column={column} />
       ),
       cell: ({ row }) => <ClampedText text={c.text(row.original)} lines={1} />,
-      size: c.size,
-      ...(c.id === 'server' ? SERVER_COLUMN : {}),
+      size: phone && c.id === 'connection' ? PHONE_CONNECTION_SIZE : c.size,
+      ...(c.id === 'server' && {
+        ...SERVER_COLUMN,
+        size: phone ? PHONE_SERVER_SIZE : c.size,
+        cell: ({ row }) => (
+          <>
+            <p className="whitespace-normal break-all max-sm:text-xs">
+              {row.original.server}
+            </p>
+            {phone && (
+              <p className="whitespace-normal break-words text-xs text-muted-foreground">
+                {textOf(row.original, 'company')}
+              </p>
+            )}
+          </>
+        ),
+      }),
     }));
     if (canManage) {
       columns.push({
         id: 'actions',
-        meta: { reorderable: false },
+        meta: {
+          reorderable: false,
+          headerClassName: 'max-sm:px-2',
+          cellClassName: 'max-sm:px-2',
+        },
         header: () => null,
         cell: ({ row }) =>
           row.original.reason !== 'internal' ? null : (
@@ -171,7 +197,7 @@ export function NotListedServers({
               </Button>
             </div>
           ),
-        size: 100,
+        size: phone ? PHONE_ALLOW_SIZE : 100,
         enableSorting: false,
         enableHiding: false,
         enableResizing: false,
@@ -207,7 +233,7 @@ export function NotListedServers({
       pinRowActions: true,
       fx: { compactStates: true },
     };
-  }, [rows, canManage, allowing, allow]);
+  }, [rows, canManage, allowing, allow, phone]);
 
   if (error) {
     return (
