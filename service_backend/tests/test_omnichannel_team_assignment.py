@@ -137,7 +137,7 @@ def test_manifest_version_and_model_shape(session_factory):
     # change) to 0.10.1 - this test pins "the CURRENT manifest version", not
     # a fixed string (updated the same way every prior version bump updated
     # it before).
-    assert manifest["version"] == "0.10.1"
+    assert manifest["version"] == "0.10.2"
     assert any(r["name"] == "team_settings" for r in manifest["routers"])
     assert hasattr(Contact, "assigned_team_id")
     assert TeamAssignmentSetting.__tablename__ == "team_assignment_settings"

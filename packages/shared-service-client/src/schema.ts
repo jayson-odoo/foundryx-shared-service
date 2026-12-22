@@ -594,6 +594,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/omnichannel/workflows/runs": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List All Workflow Runs */
+        get: operations["list_all_workflow_runs_api_v1_omnichannel_workflows_runs_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/omnichannel/workflows/runs/{run_id}": {
         parameters: {
             query?: never;
@@ -604,6 +621,24 @@ export interface paths {
         /** Get Workflow Run */
         get: operations["get_workflow_run_api_v1_omnichannel_workflows_runs__run_id__get"];
         put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/omnichannel/workflows/settings": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get Workflow Settings */
+        get: operations["get_workflow_settings_api_v1_omnichannel_workflows_settings_get"];
+        /** Put Workflow Settings */
+        put: operations["put_workflow_settings_api_v1_omnichannel_workflows_settings_put"];
         post?: never;
         delete?: never;
         options?: never;
@@ -1146,6 +1181,13 @@ export interface components {
             data: unknown;
             /** Nextcursor */
             nextCursor?: unknown;
+        };
+        /** PublicWorkflowSettings */
+        PublicWorkflowSettings: {
+            /** Isdefault */
+            isDefault: unknown;
+            /** Runretentiondays */
+            runRetentionDays: unknown;
         };
         /** PublicWorkflowVersionListResponse */
         PublicWorkflowVersionListResponse: {
@@ -2707,6 +2749,46 @@ export interface operations {
             };
         };
     };
+    list_all_workflow_runs_api_v1_omnichannel_workflows_runs_get: {
+        parameters: {
+            query?: {
+                limit?: number;
+                cursor?: string | null;
+                workflow_id?: string | null;
+                status?: string | null;
+                from?: string | null;
+                to?: string | null;
+            };
+            header?: {
+                /** @description Response payload version. Absent or `1` = the documented shapes as they are today. A higher version adds the keys introduced in it. */
+                "X-Fx-Api-Version"?: string | null;
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PublicWorkflowRunListResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     get_workflow_run_api_v1_omnichannel_workflows_runs__run_id__get: {
         parameters: {
             query?: never;
@@ -2729,6 +2811,72 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["PublicWorkflowRunDetail"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_workflow_settings_api_v1_omnichannel_workflows_settings_get: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Response payload version. Absent or `1` = the documented shapes as they are today. A higher version adds the keys introduced in it. */
+                "X-Fx-Api-Version"?: string | null;
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PublicWorkflowSettings"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    put_workflow_settings_api_v1_omnichannel_workflows_settings_put: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Response payload version. Absent or `1` = the documented shapes as they are today. A higher version adds the keys introduced in it. */
+                "X-Fx-Api-Version"?: string | null;
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PublicWorkflowSettings"];
                 };
             };
             /** @description Validation Error */
