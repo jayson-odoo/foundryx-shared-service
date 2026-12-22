@@ -159,14 +159,6 @@ class LcLead(LeadCaptureBase):
         Index("ix_lc_lead_tenant_received", "tenant_id", "received_at", "id"),
         Index("ix_lc_lead_tenant_phone", "tenant_id", "phone_e164"),
         Index("ix_lc_lead_tenant_email", "tenant_id", "email"),
-        # The clean-up's due query (migration 0007).
-        Index(
-            "ix_lc_lead_clean_up_due",
-            "received_at",
-            "id",
-            postgresql_where=text("purged_at IS NULL"),
-            sqlite_where=text("purged_at IS NULL"),
-        ),
     )
 
     id = Column(String, primary_key=True, default=_uuid)
@@ -187,7 +179,7 @@ class LcLead(LeadCaptureBase):
     is_test = Column(Boolean, nullable=False, default=False)
     # Brought in by "import existing" (migration 0008).
     is_backfill = Column(Boolean, nullable=False, default=False, server_default=text("false"))
-    purged_at = Column(UTCDateTime(), nullable=True)  # personal data deleted (clean_up_service)
+    purged_at = Column(UTCDateTime(), nullable=True)
 
 
 class LcConsumerField(LeadCaptureBase):

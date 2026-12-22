@@ -14,7 +14,7 @@ Additive only:
 Idempotent; Postgres-only.
 
 Revision ID: 0008_lc_google_forms
-Revises: 0007_lc_lead_clean_up_idx
+Revises: 0006_lc_google_login
 Create Date: 2026-12-22
 """
 
@@ -22,7 +22,7 @@ from __future__ import annotations
 from alembic import op
 
 revision = "0008_lc_google_forms"
-down_revision = "0007_lc_lead_clean_up_idx"
+down_revision = "0006_lc_google_login"
 branch_labels = None
 depends_on = None
 
