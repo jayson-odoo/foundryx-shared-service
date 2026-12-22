@@ -352,7 +352,7 @@ class SinkTargetValidationError(AutocountServiceError):
 
 CONTRACT_VERSION_UNREADABLE_MESSAGE = (
     "Sorento did not answer its contract version, so nothing was pushed. "
-    "Everything stays waiting and goes out on the next run that can read it."
+    "Every record is still waiting. Try again once Sorento answers."
 )
 
 
@@ -969,9 +969,9 @@ class CompanyService:
             # ``/external/contract`` (version >= its own required version
             # AND its own name in ``entities``), so the plain membership
             # check (``sorento_supports_entity(entity_type)``, no kwargs)
-            # can never open for it - it needs a LIVE contract read. Every
-            # other entity keeps the original zero-network early-out
-            # unchanged.
+            # can never open for it - it needs a LIVE contract read.
+            # ``CONTRACT_FIELD_ENTITIES`` read it too, below, for their
+            # gated fields. Every other entity makes no network call here.
             gated = entity_type in CONTRACT_GATED_ENTITIES
             if not gated and not sorento_supports_entity(entity_type):
                 # Sorento ingests masters only; a document entity (GRN, PO, …)

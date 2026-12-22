@@ -173,7 +173,8 @@ class DocStager:
         try:
             sink = self._sink_factory(tenant_id, company, entity_type)
         except ContractVersionUnreadable:
-            # Stays STAGED for the pull path to push; the write still answers.
+            # Stays STAGED for the entity's next auto-push or a document pull; the
+            # write still answers.
             logger.warning("autocount write-back push held: consumer contract version unreadable")
             return False
         request_id = f"write-back:{row_id}"

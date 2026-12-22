@@ -296,6 +296,37 @@ def test_a_sync_that_cannot_read_the_version_fails_visibly_and_recovers(rig, crm
     assert config.last_run_error is None
 
 
+@pytest.mark.parametrize("version", [None, True])
+def test_an_answer_that_names_no_version_is_not_a_version(rig, crm, version):
+    """A 200 without a version used to count as contract 1.0: sent blind, marked pushed."""
+    crm.version = version
+    db, company, config = rig
+    _by_sync(db, company, config)
+    db.refresh(config)
+    assert crm.ingests == [] and _row(db).status == STAGED
+    assert "contract version" in config.last_run_error
+
+
+def test_a_run_with_nothing_waiting_stays_clean_while_the_crm_is_down(rig, crm):
+    db, company, config = rig
+    _by_sync(db, company, config)
+    crm.contract_down = True
+    job = _run(db, company, "incremental")
+    run = db.query(AcSyncRun).filter(AcSyncRun.job_id == job.id).one()
+    db.refresh(config)
+    assert run.error is None and config.last_run_error is None
+
+
+def test_an_unreadable_version_is_the_consumers_fault_not_bad_input():
+    from fastapi import HTTPException
+
+    from modules.autocount.routers.sync import _raise
+
+    with pytest.raises(HTTPException) as caught:
+        _raise(company_module.ContractVersionUnreadable("x"))
+    assert caught.value.status_code == 502  # edge_status sends it as 503
+
+
 def test_an_approval_that_cannot_read_the_version_returns_the_batch_to_review(rig, crm):
     db, company, config = rig
     config.etl_status = "draft"

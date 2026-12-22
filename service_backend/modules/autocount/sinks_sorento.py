@@ -813,6 +813,8 @@ class SorentoContractInfo:
 
     version: "ContractVersion"
     entities: List[str]
+    # False = the answer named no version and ``version`` is the 1.0 fallback.
+    version_stated: bool = True
 
 
 class SorentoSinkError(Exception):
@@ -1570,7 +1572,8 @@ class SorentoSink:
             if not isinstance(body, dict):
                 return None
             raw_version = body.get("version")
-            if isinstance(raw_version, bool) or raw_version is None:
+            stated = not (isinstance(raw_version, bool) or raw_version is None)
+            if not stated:
                 version = ContractVersion(1, 0)
             else:
                 # BL-SS-289 - (major, minor) integers, never a float parse:
@@ -1582,7 +1585,9 @@ class SorentoSink:
                 version = parsed
             entities = body.get("entities")
             entities_list = [str(e) for e in entities] if isinstance(entities, list) else []
-            return SorentoContractInfo(version=version, entities=entities_list)
+            return SorentoContractInfo(
+                version=version, entities=entities_list, version_stated=stated,
+            )
         except Exception:  # noqa: BLE001 - advisory only, must never propagate
             return None
 
@@ -1591,14 +1596,15 @@ class SorentoSink:
         the answer: a failed read is retried like a chunk POST
         (``autocount_sink_retry_attempts``, the same backoff) because the CRM's
         proxy answers a bare 502 now and then. A read that was itself slow is
-        not repeated. ``None`` = still unreadable."""
+        not repeated. ``None`` = still unreadable, an answer that names no
+        version included."""
         from app.config import settings as _settings
 
         started = time.monotonic()
         attempts = max(1, int(_settings.autocount_sink_retry_attempts))
         for attempt in range(1, attempts + 1):
             info = self.fetch_contract_detail()
-            if info is not None:
+            if info is not None and info.version_stated:
                 return info
             if attempt == attempts or time.monotonic() - started > CONTRACT_READ_RETRY_SECONDS:
                 break
