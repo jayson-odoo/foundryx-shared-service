@@ -86,9 +86,11 @@ def _undelivered_delete(db: Session, tenant_id: str, entity_id: str, payload: di
 
     try:
         days = (payload or {}).get("days")
-        clean_up_service.clean_undelivered(
+        deleted = clean_up_service.clean_undelivered(
             db, tenant_id, str((payload or {}).get("countedAt") or ""), days if type(days) is int else 0
         )
+        if not deleted:
+            raise clean_up_service.CleanUpError("Nothing was deleted: these leads changed meanwhile.")
     except clean_up_service.CleanUpError as exc:
         raise ValueError(str(exc)) from None
     except Exception:  # noqa: BLE001 - a database error's text can hold row values

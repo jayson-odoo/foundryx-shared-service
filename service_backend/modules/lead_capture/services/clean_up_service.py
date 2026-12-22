@@ -40,6 +40,9 @@ BATCH_SIZE = 1000
 RUN_BUDGET_SECONDS = 200
 # Below the 60 s after which a countdown action still running is taken for dead.
 PERSON_BUDGET_SECONDS = 40
+# A delivery is stamped just before it is saved, maybe on another server: one
+# changed this shortly before a count is neither counted nor deleted.
+SETTLE = timedelta(minutes=1)
 
 
 class CleanUpError(Exception):
@@ -98,7 +101,7 @@ def setting_item(db: Session, tenant_id: str, *, now: Optional[datetime] = None)
         enabled=True,
         days=days,
         due=_old(db.query(LcLead.id), tenant_id, before).filter(_delivered()).count(),
-        undelivered=_old(db.query(LcLead.id), tenant_id, before).filter(_undelivered()).count(),
+        undelivered=_old(db.query(LcLead.id), tenant_id, before).filter(_undelivered(now)).count(),
         countedAt=now,
     )
 
@@ -125,14 +128,23 @@ def _delivered():
     )
 
 
-def _undelivered():
-    """Not delivered and nobody is still trying: a lead with a push waiting is
-    neither cleaned nor offered for deletion until that push is settled."""
-    return and_(not_(_delivered()), not_(_has_delivery(LcDelivery.status == DELIVERY_PENDING)))
-
-
-def _changed_since(moment: datetime):
-    return _has_delivery(or_(LcDelivery.created_at > moment, LcDelivery.changed_at > moment))
+def _undelivered(counted_at: datetime):
+    """Not delivered as counted at ``counted_at``. A lead with a push waiting,
+    or whose deliveries changed after the count or shortly before it, is
+    neither counted nor deleted: the next count shows it."""
+    moment = counted_at - SETTLE
+    return and_(
+        not_(_delivered()),
+        not_(
+            _has_delivery(
+                or_(
+                    LcDelivery.status == DELIVERY_PENDING,
+                    LcDelivery.created_at > moment,
+                    LcDelivery.changed_at > moment,
+                )
+            )
+        ),
+    )
 
 
 def count_due(db: Session, *, now: Optional[datetime] = None) -> CleanUpCount:
@@ -147,7 +159,7 @@ def count_due(db: Session, *, now: Optional[datetime] = None) -> CleanUpCount:
         deliveries += _old(pushes, tenant_id, before).filter(
             LcLead.id.in_(_old(db.query(LcLead.id), tenant_id, before).filter(_delivered()))
         ).count()
-        undelivered += _old(db.query(LcLead.id), tenant_id, before).filter(_undelivered()).count()
+        undelivered += _old(db.query(LcLead.id), tenant_id, before).filter(_undelivered(now)).count()
     return CleanUpCount(leads, deliveries, undelivered)
 
 
@@ -255,17 +267,21 @@ def clean_undelivered(
     if warned is None or warned.tzinfo is None or warned > now or days_shown < schemas.CLEAN_UP_MIN_DAYS:
         raise CleanUpError("Reload the page and try again.")
     deadline = time.monotonic() + PERSON_BUDGET_SECONDS
+    which = _undelivered(warned)
     total = 0
     while True:
         days = _days(db, tenant_id)
         if days is None:
-            raise CleanUpError("Deleting old lead data is switched off.")
+            so_far = f" Deleted {total} before that." if total else ""
+            raise CleanUpError(f"Deleting old lead data is switched off.{so_far}")
         before = warned - timedelta(days=max(days, days_shown))
-        batch = clean_batch(db, tenant_id, before, now, and_(_undelivered(), not_(_changed_since(warned))))
+        batch = clean_batch(db, tenant_id, before, now, which)
         total += batch.leads
         if batch.picked < BATCH_SIZE:
             break
         if time.monotonic() >= deadline:
+            if _old(db.query(LcLead.id), tenant_id, before).filter(which).first() is None:
+                break
             raise CleanUpError(f"Deleted {total} so far. Press Delete again for the rest.")
     logger.info("lead clean-up: %s undelivered leads cleaned by a person", total)
     return total

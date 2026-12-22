@@ -592,6 +592,60 @@ def test_batch_size_is_the_contract_number():
     assert clean_up_service.BATCH_SIZE == 1000 and clean_up_service.DEFAULT_DAYS == 90
 
 
+def test_a_push_settled_just_before_the_count_is_neither_counted_nor_deleted(db):
+    """Stamped before the count, but it may be saved only after it."""
+    lead = _seed(db, n=1, days=400, push=DELIVERY_FAILED)
+    _change(db, lead, DELIVERY_FAILED, NOW - timedelta(seconds=30))
+    seen = _warn(db)
+    assert seen["undelivered"] == 0 and clean_up_service.count_due(db, now=NOW).undelivered == 0
+    assert _delete(db, seen) == 0
+    later = NOW + timedelta(minutes=2)
+    seen = clean_up_service.setting_item(db, DEFAULT_TENANT_ID, now=later).model_dump(mode="json")
+    assert seen["undelivered"] == 1 and _delete(db, seen, later) == 1
+
+
+def test_a_delete_that_deletes_nothing_says_so(db):
+    execute = deferred_action_for("lead_capture_clean_up.delete_undelivered").execute
+    lead = _seed(db, n=1, days=400, push=DELIVERY_PENDING)
+    seen = {"countedAt": "2026-01-22T03:00:00Z", "days": 90}
+    with pytest.raises(ValueError, match="Nothing was deleted"):
+        execute(db, DEFAULT_TENANT_ID, "undelivered", seen, "user-1")
+    db.refresh(lead)
+    assert lead.email
+
+
+def test_a_delete_done_on_the_last_batch_is_done(db, monkeypatch):
+    monkeypatch.setattr(clean_up_service, "BATCH_SIZE", 1)
+    monkeypatch.setattr(clean_up_service, "PERSON_BUDGET_SECONDS", 0)
+    _seed(db, n=1, days=400, push=None)
+    assert _delete(db, _warn(db)) == 1
+
+
+def test_a_delete_switched_off_partway_says_how_many_went(db, monkeypatch):
+    monkeypatch.setattr(clean_up_service, "BATCH_SIZE", 1)
+    _seed(db, n=1, days=400, push=None), _seed(db, n=2, days=400, push=None)
+    seen, answers = _warn(db), iter([90, None])
+    monkeypatch.setattr(clean_up_service, "_days", lambda *_: next(answers))
+    with pytest.raises(clean_up_service.CleanUpError, match="switched off. Deleted 1 before that"):
+        _delete(db, seen)
+
+
+def test_redeliver_locks_the_lead_before_it_looks(db, monkeypatch):
+    """sqlite drops FOR UPDATE, so the lock is read from the query itself."""
+    from sqlalchemy.orm import Query
+
+    _seed(db, n=1, days=400)
+    locked, real = [], Query.with_for_update
+
+    def spy(query, *a, **k):
+        locked.append(query.column_descriptions[0]["entity"])
+        return real(query, *a, **k)
+
+    monkeypatch.setattr(Query, "with_for_update", spy)
+    delivery_service.redeliver(db, DEFAULT_TENANT_ID, db.query(LcDelivery.id).scalar())
+    assert LcLead in locked
+
+
 def test_a_run_out_of_time_says_there_is_more(db, monkeypatch):
     monkeypatch.setattr(clean_up_service, "BATCH_SIZE", 1)
     monkeypatch.setattr(clean_up_service, "RUN_BUDGET_SECONDS", 0)
