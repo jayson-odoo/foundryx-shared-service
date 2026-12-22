@@ -2771,6 +2771,15 @@ class PublicWorkflowRunListResponse(ApiModel):
     nextCursor: Optional[str] = None
 
 
+class PublicWorkflowSettings(ApiModel):
+    runRetentionDays: int
+    isDefault: bool
+
+
+class PublicWorkflowSettingsUpdate(BaseModel):
+    runRetentionDays: StrictInt = Field(ge=1, le=3650)
+
+
 class PublicWorkflowActiveRequest(BaseModel):
     isActive: StrictBool
 

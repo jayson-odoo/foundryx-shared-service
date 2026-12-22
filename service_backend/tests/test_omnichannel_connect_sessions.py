@@ -831,7 +831,7 @@ def test_dashboard_onboarding_still_connects_the_first_number_only(client, sessi
 
 
 # ── schema: migration chain, model and Alembic agree ─────────────────────────
-def test_connect_session_migration_is_the_single_head():
+def test_connect_session_migration_follows_client_apps_in_a_single_chain():
     from alembic.script import ScriptDirectory
 
     script = ScriptDirectory(str(VERSIONS.parent))

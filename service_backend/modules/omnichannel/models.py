@@ -1012,6 +1012,25 @@ class HostConnection(OmniBase):
     )
 
 
+class WorkspaceWorkflowSettings(OmniBase):
+    """Run retention of the workflows one workspace owns, set through its API key.
+
+    One row per workspace, so one organisation's value never deletes another
+    organisation's runs when a tenant holds several workspaces. No row means the
+    tenant-wide window applies. ``tenant_id`` is stored beside the workspace so
+    the nightly prune can group scopes without a join.
+    """
+
+    __tablename__ = "workspace_workflow_settings"
+
+    workspace_id = Column(String, ForeignKey("workspaces.id"), primary_key=True)
+    tenant_id = Column(String, nullable=False, index=True)
+    run_retention_days = Column(Integer, nullable=False)
+    updated_at = Column(
+        UTCDateTime(), server_default=func.now(), onupdate=func.now(), nullable=False
+    )
+
+
 class WebhookDelivery(OmniBase):
     """One durable delivery attempt-set for an event → endpoint (AC-01-24).
 
