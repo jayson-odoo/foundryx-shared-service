@@ -31,7 +31,7 @@ def _switch(sf, on=True, tenant_id=DEFAULT_TENANT_ID):
         if row is None:
             row = P3Settings(tenant_id=tenant_id)
             db.add(row)
-        row.public_planner_enabled = on
+        row.studio_public_enabled = on
         db.commit()
     finally:
         db.close()

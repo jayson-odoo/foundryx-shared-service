@@ -24,6 +24,16 @@ FAKE_DOCKER = r"""#!/usr/bin/env bash
 echo "docker $*" >> "$FAKE_LOG"
 args="$*"
 case "$args" in
+  *"studio_adapter.session_secret"*)
+    [ -n "$FAKE_STUDIO_SECRET" ] && echo "$FAKE_STUDIO_SECRET"; exit 0 ;;
+  *"--profile studio up "*)
+    # The cookie secret reaches compose in an override FILE, never on the command line.
+    for a in "$@"; do
+      if [ -f "$a" ] && [ -n "$FAKE_STUDIO_SECRET" ] && grep -q "AUTH_SECRET: .*$FAKE_STUDIO_SECRET" "$a"; then
+        echo "stub: studio override carries the derived secret" >> "$FAKE_LOG"
+      fi
+    done
+    exit 0 ;;
   *"compose up -d db pgbackups"*)
     if [ -n "$FAKE_DB_FAIL_MSG" ] && [ ! -e "$FAKE_LOG.db_failed" ]; then
       touch "$FAKE_LOG.db_failed"; echo "$FAKE_DB_FAIL_MSG" >&2; exit 1
@@ -100,7 +110,7 @@ def _exe(path: Path, body: str) -> None:
 FAKE_REDIS_PW = "deadbeef" * 8  # obvious fake (64 hex chars, valid form), never a real secret
 
 
-def _run(tmp_path, dotenv=None, **env_over):
+def _run(tmp_path, dotenv=None, compose=None, **env_over):
     if shutil.which("bash") is None:
         pytest.skip("bash not available")
     root = tmp_path / "deploy"
@@ -109,6 +119,8 @@ def _run(tmp_path, dotenv=None, **env_over):
     (root / ".env").write_text(
         f"REDIS_PASSWORD={FAKE_REDIS_PW}\n" if dotenv is None else dotenv
     )
+    if compose is not None:
+        (root / "docker-compose.yml").write_text(compose)
     bin_dir = tmp_path / "bin"
     bin_dir.mkdir()
     log = tmp_path / "calls.log"
@@ -228,38 +240,71 @@ def test_bootstrap_attempts_fit_the_health_budget():
     assert "BOOTSTRAP_ATTEMPTS: ${BOOTSTRAP_ATTEMPTS:-4}" in (REPO / "docker-compose.yml").read_text()
 
 
-# ── Sorento designer studio (ECOHUB-DESIGNER-FORK slice 3): opt-in, off unless STUDIO_IMAGE is set ──
+# ── Sorento designer studio: hosted once its image is pinned in docker-compose.yml ──
 
-def test_without_studio_image_no_studio_route_and_no_studio_container(tmp_path):
-    result, calls, _active = _run(tmp_path)
+STUDIO_PIN = "example/private-studio:0123abc"
+
+
+def _studio_compose(image):
+    return f"services:\n  web:\n    image: example/web:1\n  studio:\n    container_name: x\n    image: {image}\n"
+
+
+@pytest.mark.parametrize("compose", [None, _studio_compose("example/private-studio:unset")])
+def test_without_a_pinned_image_no_studio_route_and_no_studio_container(tmp_path, compose):
+    result, calls, _active = _run(tmp_path, compose=compose)
     assert result.returncode == 0, result.stdout + result.stderr
     assert "/studio" not in (tmp_path / "site.caddy").read_text()
     assert "--profile studio" not in calls and " studio\n" not in calls
 
 
-def test_studio_image_adds_the_studio_route_and_starts_it_after_the_swap(tmp_path):
-    result, calls, _active = _run(
-        tmp_path, dotenv=f"REDIS_PASSWORD={FAKE_REDIS_PW}\nSTUDIO_IMAGE=ghcr.io/example/studio:abc\n"
-    )
+def test_a_pinned_image_adds_the_studio_route_and_starts_it_after_the_swap(tmp_path):
+    result, calls, _active = _run(tmp_path, compose=_studio_compose(STUDIO_PIN), FAKE_STUDIO_SECRET="ab" * 32)
     assert result.returncode == 0, result.stdout + result.stderr
     site = (tmp_path / "site.caddy").read_text()
     # handle (not handle_path): the app's basePath is /studio, so the prefix must reach it.
     assert "\thandle /studio/* {\n\t\treverse_proxy 127.0.0.1:3300 {" in site
     assert site.index("handle /studio/*") < site.index("\thandle {\n")
-    assert calls.index("sudo caddy reload") < calls.index("compose --profile studio up -d --no-deps studio")
-    assert "compose --profile studio pull studio" in calls
+    assert calls.index("sudo caddy reload") < calls.index("--profile studio up -d --no-deps studio")
+    assert "--profile studio pull studio" in calls
 
 
-def test_compose_studio_service_is_opt_in_and_loopback_only():
+def test_the_studio_gets_a_derived_cookie_secret_that_never_shows(tmp_path):
+    secret = "ab" * 32
+    result, calls, _active = _run(tmp_path, compose=_studio_compose(STUDIO_PIN), FAKE_STUDIO_SECRET=secret)
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert "exec cid_backend_green python -m modules.planner3d.studio_adapter.session_secret" in calls
+    assert "stub: studio override carries the derived secret" in calls
+    assert secret not in calls and secret not in result.stdout + result.stderr
+    assert not [p for p in (tmp_path / "deploy").rglob("*") if p.is_file() and secret in p.read_text(errors="ignore")]
+
+
+def test_no_cookie_secret_means_a_warning_not_a_failed_release_or_an_open_studio(tmp_path):
+    result, calls, active = _run(tmp_path, compose=_studio_compose(STUDIO_PIN), FAKE_STUDIO_SECRET="")
+    assert result.returncode == 0 and active == "green"
+    assert "--profile studio up" not in calls
+    assert "::warning::studio did not start" in result.stdout + result.stderr
+
+
+def test_compose_studio_service_is_loopback_only_and_takes_nothing_from_env():
     import yaml
     svc = yaml.safe_load((REPO / "docker-compose.yml").read_text())["services"]["studio"]
-    assert svc["profiles"] == ["studio"]
-    assert svc["ports"] == ["127.0.0.1:${STUDIO_HOST_PORT:-3300}:4620"]
-    env = svc["environment"]
-    assert env["AUTH_SECRET"] == "${STUDIO_AUTH_SECRET:-}"
-    assert env["STUDIO_BACKEND_URL"].endswith("/planner3d/studio}")
-    assert env["EN_URL"] == ""
+    assert svc["profiles"] == ["studio"] and "env_file" not in svc
+    assert svc["ports"] == ["127.0.0.1:3300:4620"]
+    # The image is pinned here, never in env, and never under a public repository.
+    assert "$" not in svc["image"] and "foundryx-shared-service" not in svc["image"] and "jayden" not in svc["image"]
+    assert "AUTH_SECRET" not in svc["environment"]  # blue_green_deploy.sh adds the derived one
+    # Never empty: an empty URL would put the studio on its mock data.
+    assert svc["environment"]["STUDIO_BACKEND_URL"] == "https://${APP_DOMAIN:-localhost}${BACKEND_PATH:-/be}/planner3d/studio"
+    assert svc["environment"]["EN_URL"] == ""
     assert "mem_limit" in svc and svc["networks"] == ["foundryx_ss_web"]
+
+
+def test_no_studio_setting_is_read_from_env_anywhere():
+    import re
+    for name in ("docker-compose.yml", ".env.example", "scripts/blue_green_deploy.sh", ".github/workflows/deploy.yml", "DEPLOY.md"):
+        text = (REPO / name).read_text()
+        for key in ("STUDIO_IMAGE", "STUDIO_AUTH_SECRET", "STUDIO_EN_ORIGINS", "STUDIO_HOST_PORT"):
+            assert not re.search(rf"\b{key}\b", text), f"{name} still names {key}"
 
 
 # ── Plan 39: Redis password step (7a-7c) ─────────────────────────────────────
