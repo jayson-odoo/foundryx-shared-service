@@ -226,3 +226,68 @@ def test_a_save_still_works_when_the_stored_details_cannot_be_read(client, pub, 
         db.close()
     assert client.post(_url(visitor[0], "/versions"), json={}, headers=visitor[1]).status_code == 201
     assert len(sent()) == 1
+
+
+# ── what the visitor sees once a salesperson works on the design (crew s16) ──
+
+def _codes(body):
+    return [p["productId"] for p in body["draft"]["levels"][0]["mepPoints"]]
+
+
+def _staff_works(client, staff, did, *, version):
+    draft = _draft([_point(0, "STAFF-ONLY")])
+    assert client.put(_url(did, "/draft"), json={"draft": draft}, headers={**staff, "If-Match": str(version)}).status_code == 200
+    assert client.post(_url(did, "/versions"), json={"label": "Internal margin note"}, headers=staff).status_code == 201
+    assert client.patch(_url(did), json={"name": "Difficult customer"}, headers=staff).status_code == 200
+
+
+def test_the_visitor_keeps_seeing_the_design_as_the_salesperson_opened_it(client, pub, visitor, sent):
+    did, h = visitor
+    _draw(client, visitor, "SRTWC1")
+    _contact(client, visitor)
+    _draw(client, visitor, "SRTWC1", "SRTBF2", version=2)  # drawn after the last saved version
+    before = client.get(_url(did), headers=h).json()
+    staff = _h(_open_from_crm(client, pub, did)["access_token"])
+    _staff_works(client, staff, did, version=3)
+    res = client.get(_url(did), headers=h)
+    seen = res.json()
+    assert _codes(seen) == ["SRTWC1", "SRTBF2"] and seen["draft"] == before["draft"] and seen["name"] == before["name"]
+    assert seen["draftVersion"] == before["draftVersion"]
+    assert {v["createdBy"] for v in seen["versions"]} == {"Guest"} and [v["version"] for v in seen["versions"]] == [1, 2]
+    for text in ("STAFF-ONLY", "Internal margin note", "Difficult customer", "Seller"):
+        assert text not in res.text
+    assert client.get(_url(did, "/versions/2"), headers=h).json() == before["draft"]
+    assert client.get(_url(did, "/versions/3"), headers=h).status_code == 404
+
+
+def test_the_salesperson_sees_their_own_work_and_the_visitors(client, pub, visitor, sent):
+    did, _ = visitor
+    _draw(client, visitor, "SRTWC1")
+    _contact(client, visitor)
+    staff = _h(_open_from_crm(client, pub, did)["access_token"])
+    _staff_works(client, staff, did, version=2)
+    seen = client.get(_url(did), headers=staff).json()
+    assert _codes(seen) == ["STAFF-ONLY"] and seen["name"] == "Difficult customer"
+    assert [(v["version"], v["createdBy"]) for v in seen["versions"]] == [(1, "Guest"), (2, "Seller")]
+
+
+def test_opening_the_lead_again_does_not_move_what_the_visitor_sees(client, pub, visitor, sent):
+    did, h = visitor
+    _draw(client, visitor, "SRTWC1")
+    _contact(client, visitor)
+    staff = _h(_open_from_crm(client, pub, did)["access_token"])
+    _staff_works(client, staff, did, version=2)
+    _open_from_crm(client, pub, did)
+    assert _codes(client.get(_url(did), headers=h).json()) == ["SRTWC1"]
+
+
+def test_a_design_a_salesperson_links_in_the_studio_is_handed_over_the_same_way(client, pub, visitor, sent, tok):
+    """No details sent, but linked by hand: the visitor sees the same frozen design, and the lead stays."""
+    did, h = visitor
+    _draw(client, visitor, "SRTWC1")
+    staff = _h(tok)
+    assert client.patch(_url(did), json={"leadId": "L-9", "name": "Internal"}, headers=staff).status_code == 200
+    _staff_works(client, staff, did, version=2)
+    seen = client.get(_url(did), headers=h).json()
+    assert _codes(seen) == ["SRTWC1"] and seen["name"] == "Untitled design"
+    assert client.patch(_url(did), json={"leadId": None}, headers=staff).status_code == 409
