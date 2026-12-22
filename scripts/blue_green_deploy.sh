@@ -342,32 +342,6 @@ echo "==> Recreating Celery workers + beat on new image"
 # The Planner 3D script runner first (no db/redis/env; NOT health-gated: a runner
 # problem only fails Claude 3D jobs with a plain message, never the release).
 docker compose up -d --force-recreate --no-deps planner3d_runner || echo "::warning::planner3d_runner did not start - Claude 3D jobs will fail until it does"
-# The designer studio: NOT health-gated, a studio problem never fails the release. Its cookie secret is derived
-# from the master secret inside the new backend and reaches compose in a private file that is removed at once:
-# never in .env, on a command line or in the log. The image is private: it is pulled as the robot account saved in
-# the operator's Settings > Integrations ("Designer image"), under a throwaway docker config, never the host's own.
-start_studio() (
-  # A subshell, so the trap removes the folder on every way out, a killed deploy included.
-  work=$(mktemp -d "${TMPDIR:-/tmp}/studio.XXXXXX") || exit 1
-  trap 'rm -rf "$work"' EXIT
-  trap 'exit 1' HUP INT TERM
-  login=$(docker exec "$NEW_BACKEND_CID" python -m modules.planner3d.studio_adapter.image_registry | tail -1)
-  if ! [[ "$login" =~ ^[A-Za-z0-9-]+:[A-Za-z0-9_]+$ ]]; then
-    echo "::warning::no sign-in for the designer image - add \"Designer image\" in the operator's Settings > Integrations"
-    exit 1
-  fi
-  mkdir "$work/docker"
-  printf '%s' "${login#*:}" | docker --config "$work/docker" login ghcr.io -u "${login%%:*}" --password-stdin >/dev/null || exit 1
-  docker --config "$work/docker" pull "$STUDIO_PIN" || exit 1
-  secret=$(docker exec "$NEW_BACKEND_CID" python -m modules.planner3d.studio_adapter.session_secret | tail -1)
-  [[ "$secret" =~ ^[0-9a-f]{64}$ ]] || exit 1
-  override="$work/override.yml"
-  printf 'services:\n  studio:\n    environment:\n      AUTH_SECRET: "%s"\n' "$secret" > "$override"
-  docker compose -f docker-compose.yml -f "$override" --profile studio up -d --no-deps studio
-)
-if [ "$STUDIO_ENABLED" = "1" ]; then
-  start_studio || echo "::warning::studio did not start - the designer studio at /studio is down until it does"
-fi
 docker compose up -d --force-recreate --no-deps worker_workflow worker_jobs worker_jobs_docs worker_omni worker_planner3d beat
 
 # 6b. Health-gate the celery containers (sorento-crm pattern: a positive
@@ -462,6 +436,40 @@ if ! grep -q 'NOAUTH' <<<"$noauth_reply"; then
   exit 1
 fi
 echo "    redis authenticated PING ok, unauthenticated refused"
+
+# 7d. The designer studio, last: everything the release itself needs is done, so a slow or refusing registry can only
+#     cost the studio. NOT health-gated, a studio problem never fails the release. Its cookie secret is derived from
+#     the master secret inside the new backend and reaches compose in a private file that is removed at once: never in
+#     .env, on a command line or in the log. The image is private: it is pulled as the robot account saved in the
+#     operator's Settings > Integrations ("Designer image"), under a throwaway docker config, never the host's own.
+start_studio() (
+  # A subshell, so the trap removes the folder on every way out, a killed deploy included. A deploy killed the hard
+  # way (KILL, power) runs no trap: the next one, which holds the deploy lock, removes what it left.
+  rm -rf "${TMPDIR:-/tmp}"/foundryx-studio.* || true
+  work=$(mktemp -d "${TMPDIR:-/tmp}/foundryx-studio.XXXXXX") || exit 1
+  within() { if command -v timeout >/dev/null 2>&1; then timeout "$@"; else shift; "$@"; fi; }
+  # Signed out too: a host with its own credential store keeps the token there, not in the folder.
+  cleanup() { within 15 docker --config "$work/docker" logout ghcr.io >/dev/null 2>&1; rm -rf "$work"; }
+  trap cleanup EXIT
+  trap 'exit 1' HUP INT TERM
+  mkdir "$work/docker" || exit 1
+  login=$(within 60 docker exec "$NEW_BACKEND_CID" python -m modules.planner3d.studio_adapter.image_registry | tail -1)
+  if ! [[ "$login" =~ ^[A-Za-z0-9-]+:[A-Za-z0-9_]+$ ]]; then
+    echo "::warning::no sign-in for the designer image - add \"Designer image\" in the operator's Settings > Integrations"
+    exit 1
+  fi
+  printf '%s' "${login#*:}" | within 60 docker --config "$work/docker" login ghcr.io -u "${login%%:*}" --password-stdin >/dev/null || exit 1
+  within 420 docker --config "$work/docker" pull "$STUDIO_PIN" || exit 1
+  secret=$(within 60 docker exec "$NEW_BACKEND_CID" python -m modules.planner3d.studio_adapter.session_secret | tail -1)
+  [[ "$secret" =~ ^[0-9a-f]{64}$ ]] || exit 1
+  override="$work/override.yml"
+  printf 'services:\n  studio:\n    environment:\n      AUTH_SECRET: "%s"\n' "$secret" > "$override" || exit 1
+  within 120 docker compose -f docker-compose.yml -f "$override" --profile studio up -d --no-deps studio
+)
+if [ "$STUDIO_ENABLED" = "1" ]; then
+  echo "==> Starting the designer studio"
+  start_studio || echo "::warning::studio did not start - a studio that was already running keeps running"
+fi
 
 # 8. Prune dangling images.
 docker image prune -f >/dev/null || true
