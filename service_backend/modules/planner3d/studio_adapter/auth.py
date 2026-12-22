@@ -153,6 +153,8 @@ def redeem(db: Session, ticket: Any) -> Optional[Launch]:
     company = db.get(P3Company, row.company_id)
     if company is None or not company.active or not module_enabled(db, row.tenant_id):
         return None
+    if not settings_service.studio_staff_enabled(db, row.tenant_id):
+        return None
     expires = now + timedelta(hours=TOKEN_HOURS)
     claims = {
         "aud": AUDIENCE, "iat": int(now.timestamp()), "exp": int(expires.timestamp()),

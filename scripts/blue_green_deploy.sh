@@ -29,7 +29,7 @@ BACKEND_PATH="${BACKEND_PATH:-/be}"   # path prefix the backend is served under
 # Sorento designer studio: hosted once its image is pinned in docker-compose.yml (services.studio.image;
 # the tag "unset" = not hosted). Then it is pulled, started after the swap and routed at /studio/*.
 # Who may open it is data: the two switches in 3D Planner settings.
-STUDIO_PIN=$(awk '/^  studio:/{s=1;next} s&&/^  [^ ]/{exit} s&&$1=="image:"{print $2;exit}' docker-compose.yml 2>/dev/null || true)
+STUDIO_PIN=$(awk '/^  studio:/{s=1;next} s&&/^  [^ ]/{exit} s&&$1=="image:"{gsub(/["\047]/,"",$2);print $2;exit}' docker-compose.yml 2>/dev/null || true)
 STUDIO_ENABLED=0
 case "$STUDIO_PIN" in ""|*:unset) ;; *) STUDIO_ENABLED=1 ;; esac
 export IMAGE_TAG
@@ -345,17 +345,17 @@ docker compose up -d --force-recreate --no-deps planner3d_runner || echo "::warn
 # The designer studio: NOT health-gated, a studio problem never fails the release. Its cookie secret is derived
 # from the master secret inside the new backend and reaches compose in a private file that is removed at once:
 # never in .env, on a command line or in the log.
-start_studio() {
-  local secret override rc=0
+start_studio() (
+  # A subshell, so the trap removes the file on every way out, a killed deploy included.
+  docker compose --profile studio pull studio || exit 1
   secret=$(docker exec "$NEW_BACKEND_CID" python -m modules.planner3d.studio_adapter.session_secret | tail -1)
-  [[ "$secret" =~ ^[0-9a-f]{64}$ ]] || return 1
+  [[ "$secret" =~ ^[0-9a-f]{64}$ ]] || exit 1
   override=$(mktemp)
+  trap 'rm -f "$override"' EXIT
+  trap 'exit 1' HUP INT TERM
   printf 'services:\n  studio:\n    environment:\n      AUTH_SECRET: "%s"\n' "$secret" > "$override"
-  { docker compose --profile studio pull studio \
-    && docker compose -f docker-compose.yml -f "$override" --profile studio up -d --no-deps studio; } || rc=1
-  rm -f "$override"
-  return "$rc"
-}
+  docker compose -f docker-compose.yml -f "$override" --profile studio up -d --no-deps studio
+)
 if [ "$STUDIO_ENABLED" = "1" ]; then
   start_studio || echo "::warning::studio did not start - the designer studio at /studio is down until it does"
 fi

@@ -249,7 +249,7 @@ def _studio_compose(image):
     return f"services:\n  web:\n    image: example/web:1\n  studio:\n    container_name: x\n    image: {image}\n"
 
 
-@pytest.mark.parametrize("compose", [None, _studio_compose("example/private-studio:unset")])
+@pytest.mark.parametrize("compose", [None, _studio_compose("example/private-studio:unset"), _studio_compose('"example/private-studio:unset"')])
 def test_without_a_pinned_image_no_studio_route_and_no_studio_container(tmp_path, compose):
     result, calls, _active = _run(tmp_path, compose=compose)
     assert result.returncode == 0, result.stdout + result.stderr
@@ -275,6 +275,9 @@ def test_the_studio_gets_a_derived_cookie_secret_that_never_shows(tmp_path):
     assert "exec cid_backend_green python -m modules.planner3d.studio_adapter.session_secret" in calls
     assert "stub: studio override carries the derived secret" in calls
     assert secret not in calls and secret not in result.stdout + result.stderr
+    # The image is pulled before the secret exists on disk, and the file goes even when the deploy is killed.
+    assert calls.index("--profile studio pull studio") < calls.index("studio_adapter.session_secret")
+    assert "trap 'rm -f \"$override\"' EXIT" in SCRIPT.read_text()
     assert not [p for p in (tmp_path / "deploy").rglob("*") if p.is_file() and secret in p.read_text(errors="ignore")]
 
 

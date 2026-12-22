@@ -58,6 +58,12 @@ def test_turning_the_staff_switch_off_ends_open_sessions(client, world):
     assert client.get(f"{BASE}/v1/auth/me", headers=_h(token)).status_code == 200
 
 
+def test_a_ticket_issued_before_the_switch_went_off_no_longer_signs_in(client, world):
+    ticket = _ticket(client, _gateway_key(world)).json()["ticket"]
+    _studio_switches(world, staff=False)
+    assert client.post(f"{BASE}/v1/sorento/launch", json={"ticket": ticket}).status_code == 401
+
+
 # ── public ──────────────────────────────────────────────────────────────────
 
 def test_the_public_planner_switch_alone_never_opens_the_studio_to_guests(client, world):
