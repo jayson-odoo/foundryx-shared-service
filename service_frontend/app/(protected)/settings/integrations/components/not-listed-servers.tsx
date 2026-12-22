@@ -140,6 +140,9 @@ export function NotListedServers({
                 type="button"
                 size="sm"
                 variant="outline"
+                // Its own box, not an overflowing target: that would reach
+                // into the next row and allow the wrong server.
+                className="pointer-coarse:h-11 pointer-coarse:min-w-11"
                 disabled={allowing !== null}
                 aria-label={`Allow ${row.original.server}`}
                 onClick={() => void allow(row.original)}
