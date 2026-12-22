@@ -38,7 +38,7 @@ Provider `sql_database` (type `erp`), read-only login.
 
 ## Servers inside our network
 
-A platform operator keeps the list on Settings > Integrations of the `platform` workspace, entry **AutoCount servers inside our network** (right `integrations.manage`). It needs no deploy and no restart: every connection reads it again. Tenants never see it.
+A platform operator keeps the list on Settings > Integrations of the `platform` workspace, entry **AutoCount servers** (right `integrations.manage`). It needs no deploy and no restart: every connection reads it again. Tenants never see it.
 
 - **To allow a server:** open the entry, tab **Not on the list**, check that the server is ours, press **Allow**. Or press Edit and add a line: `host` (any port) or `host:port`. A name that is not found has no Allow, because where it points is not known: correct the connection, or add the name yourself. A listed name is trusted wherever it points, so list a name only when we control it, otherwise its address. The list starts with `host.docker.internal`, the relay; narrow it to `host.docker.internal:<sql-port>`.
 - **Refuse servers that are not on the list** is off when it ships: such a server works as before and shows on the **Not on the list** tab. It cannot be turned on while a connection in use is not on the list; the message names the connections. Way back: turn it off.

@@ -21,4 +21,5 @@ database, reports first, and refuses only once a person turns that on. Names her
 | AC-14 | [FE] | The entry works at 1280 and 375 px. |
 | AC-16 | [BE] | Given the switch on, when a host text holds anything but one server name or address (with an optional instance), then it is refused at save, test and connect. |
 | AC-17 | [BE] | Given a process that has read the list, when a later read fails, then the list and switch read last still count: off stays off, on stays on. The next read that works wins. |
+| AC-18 | [BE][FE] | The entry is called "AutoCount servers" and is not cut in the phone heading. A deploy renames an entry that still has the first shipped name; a name somebody typed stays. |
 | AC-15 | [BE] | The entry cannot be disconnected while the switch is on. |

@@ -31,7 +31,10 @@ logger = logging.getLogger("foundryx.autocount")
 
 SQL_HOSTS_PROVIDER_KEY = "autocount_sql_hosts"
 SQL_HOSTS_CONNECTION_TYPE = "autocount_servers"
-TITLE = "AutoCount servers inside our network"
+# Short enough for the heading on a phone.
+TITLE = "AutoCount servers"
+# The name it first shipped with; ``rename_shipped_entry`` replaces it.
+_FIRST_TITLE = "AutoCount servers inside our network"
 # The pinned compose gateway, where the SQL relay listens
 # (documentation/ops/sorento-sql-relay.md).
 RELAY_HOST = "host.docker.internal"
@@ -169,6 +172,15 @@ def seed_policy_row(db: Session) -> bool:
     )
     db.flush()
     return True
+
+
+def rename_shipped_entry(db: Session) -> None:
+    """Shorten the first shipped name on deploy. A name somebody typed stays."""
+    db.query(Connection).filter(
+        Connection.tenant_id == PLATFORM_TENANT_ID,
+        Connection.provider == SQL_HOSTS_PROVIDER_KEY,
+        Connection.name == _FIRST_TITLE,
+    ).update({Connection.name: TITLE}, synchronize_session=False)
 
 
 class SqlHostListProvider:
