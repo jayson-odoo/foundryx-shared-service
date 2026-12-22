@@ -97,7 +97,8 @@ TICK_SECONDS=2
 # this process exits, however it exits (no stale-lock cleanup needed).
 DEPLOY_LOCK_FILE="${DEPLOY_LOCK_FILE:-.blue_green_deploy.lock}"
 # 5 min: a full deploy itself can take ~11 min worst case (4 min health + drain
-# + 4 x 90s worker gates), and wait + deploy must fit the CI step's 18 min.
+# + 4 x 90s worker gates), the designer studio after it at most 5 min (step 7d),
+# and wait + deploy + studio must fit the CI step's 21 min.
 DEPLOY_LOCK_TIMEOUT_SECONDS="${DEPLOY_LOCK_TIMEOUT_SECONDS:-300}"
 if ! command -v flock >/dev/null 2>&1; then
   echo "::error::DEPLOY ABORTED (flock not found - install util-linux). Refusing to deploy without the deploy lock." >&2
@@ -447,28 +448,29 @@ start_studio() (
   # way (KILL, power) runs no trap: the next one, which holds the deploy lock, removes what it left.
   rm -rf "${TMPDIR:-/tmp}"/foundryx-studio.* || true
   work=$(mktemp -d "${TMPDIR:-/tmp}/foundryx-studio.XXXXXX") || exit 1
-  within() { if command -v timeout >/dev/null 2>&1; then timeout "$@"; else shift; "$@"; fi; }
+  # The limits below add up to less than the lock wait above: a CI retry then gets the lock.
+  within() { if command -v timeout >/dev/null 2>&1; then timeout -k 2 "$@"; else shift; "$@"; fi; }
   # Signed out too: a host with its own credential store keeps the token there, not in the folder.
-  cleanup() { within 15 docker --config "$work/docker" logout ghcr.io >/dev/null 2>&1; rm -rf "$work"; }
+  cleanup() { within 8 docker --config "$work/docker" logout ghcr.io >/dev/null 2>&1; rm -rf "$work"; }
   trap cleanup EXIT
   trap 'exit 1' HUP INT TERM
   mkdir "$work/docker" || exit 1
-  login=$(within 60 docker exec "$NEW_BACKEND_CID" python -m modules.planner3d.studio_adapter.image_registry | tail -1)
+  login=$(within 20 docker exec "$NEW_BACKEND_CID" python -m modules.planner3d.studio_adapter.image_registry | tail -1)
   if ! [[ "$login" =~ ^[A-Za-z0-9-]+:[A-Za-z0-9_]+$ ]]; then
     echo "::warning::no sign-in for the designer image - add \"Designer image\" in the operator's Settings > Integrations"
     exit 1
   fi
-  printf '%s' "${login#*:}" | within 60 docker --config "$work/docker" login ghcr.io -u "${login%%:*}" --password-stdin >/dev/null || exit 1
-  within 420 docker --config "$work/docker" pull "$STUDIO_PIN" || exit 1
-  secret=$(within 60 docker exec "$NEW_BACKEND_CID" python -m modules.planner3d.studio_adapter.session_secret | tail -1)
+  printf '%s' "${login#*:}" | within 20 docker --config "$work/docker" login ghcr.io -u "${login%%:*}" --password-stdin >/dev/null || exit 1
+  within 160 docker --config "$work/docker" pull "$STUDIO_PIN" || exit 1
+  secret=$(within 20 docker exec "$NEW_BACKEND_CID" python -m modules.planner3d.studio_adapter.session_secret | tail -1)
   [[ "$secret" =~ ^[0-9a-f]{64}$ ]] || exit 1
   override="$work/override.yml"
   printf 'services:\n  studio:\n    environment:\n      AUTH_SECRET: "%s"\n' "$secret" > "$override" || exit 1
-  within 120 docker compose -f docker-compose.yml -f "$override" --profile studio up -d --no-deps studio
+  within 60 docker compose -f docker-compose.yml -f "$override" --profile studio up -d --no-deps studio
 )
 if [ "$STUDIO_ENABLED" = "1" ]; then
   echo "==> Starting the designer studio"
-  start_studio || echo "::warning::studio did not start - a studio that was already running keeps running"
+  start_studio || echo "::warning::studio did not start - the release itself is complete; check foundryx_ss_studio on the host, then deploy again"
 fi
 
 # 8. Prune dangling images.
