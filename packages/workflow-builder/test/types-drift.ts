@@ -3,6 +3,7 @@
 // or when what the code produces no longer fits what hosts compile against.
 import type * as Pub from '../types/index';
 import type * as Src from '../src/types';
+import type * as Src2 from '../src/index';
 import type { KeyAdapterOptions as SrcKeyOptions } from '../src/key-adapter';
 
 type SameKeys<A, B> = [keyof A] extends [keyof B] ? ([keyof B] extends [keyof A] ? true : never) : never;
@@ -18,7 +19,11 @@ const keys: [
   SameKeys<Src.WorkflowBuilderAdapter['workflows'], Pub.WorkflowBuilderAdapter['workflows']>,
   SameKeys<Src.WorkflowBuilderAdapter['templates'], Pub.WorkflowBuilderAdapter['templates']>,
   SameKeys<SrcKeyOptions, Pub.KeyAdapterOptions>,
-] = [true, true, true, true, true, true, true, true, true];
+  SameKeys<Src2.WorkflowEditorState, Pub.WorkflowEditorState>,
+  SameKeys<Src2.WorkflowEditorActions, Pub.WorkflowEditorActions>,
+  SameKeys<Src2.WorkflowEditorProps, Pub.WorkflowEditorProps>,
+  SameKeys<Src2.WorkflowListProps, Pub.WorkflowListProps>,
+] = [true, true, true, true, true, true, true, true, true, true, true, true, true];
 
 // What the key adapter returns is what the published types promise.
 const fits: [

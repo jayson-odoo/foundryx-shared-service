@@ -92,6 +92,21 @@ Add `dark` to the builder root's class (`<WorkflowBuilder className="dark" ... /
 </div>
 ```
 
+## Host options
+
+A host that draws its own header mounts `WorkflowEditor` with `hideToolbar` and feeds the header from the editor's state and actions:
+
+```tsx
+const { state, actions, editorProps } = useWorkflowEditorControls();
+// state: { workflowId, name, dirty, valid, published, saving, ready } | null
+// actions: setName, save, validate, publish, unpublish, archive
+<MyHeader state={state} onPublish={actions.publish} />
+<WorkflowEditor adapter={adapter} workflowId={id} hideToolbar hideTabs {...editorProps}
+  onPublished={...} onUnpublished={...} onArchived={...} />
+```
+
+`initialView="runs"` with `initialRunId` opens the Runs view on a given run. `WorkflowList` takes `hideToolbar` and `emptyState`. Every option is optional; without them nothing changes.
+
 ## Versioning and changes
 
 This package follows semver, with the exported types as the public API. What changed in each release is in [CHANGELOG.md](./CHANGELOG.md); what counts as a breaking change and how a feature is deprecated is in `documentation/engineering/package-versioning.md`.
