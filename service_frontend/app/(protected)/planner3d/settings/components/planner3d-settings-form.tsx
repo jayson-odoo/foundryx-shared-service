@@ -54,6 +54,7 @@ interface Draft {
   monthlyCap: string;
   rendersPerDesign: string;
   dailyRenders: string;
+  studioDailyStarts: string;
   plannerCode: string;
 }
 
@@ -65,6 +66,7 @@ function draftOf(s: Planner3dSettings): Draft {
     monthlyCap: s.monthlyCapUsd.toFixed(2),
     rendersPerDesign: String(s.publicRendersPerDesign),
     dailyRenders: String(s.publicDailyRenders),
+    studioDailyStarts: String(s.studioDailyStarts),
     plannerCode: s.plannerCode ?? '',
   };
 }
@@ -87,6 +89,7 @@ export function Planner3dSettingsForm() {
     connection?: string;
     rendersPerDesign?: string;
     dailyRenders?: string;
+    studioDailyStarts?: string;
     plannerCode?: string;
   }>({});
 
@@ -239,6 +242,8 @@ export function Planner3dSettingsForm() {
           : undefined,
       rendersPerDesign: countError(draft.rendersPerDesign, 100) ?? undefined,
       dailyRenders: countError(draft.dailyRenders, 10000) ?? undefined,
+      studioDailyStarts:
+        countError(draft.studioDailyStarts, 10000) ?? undefined,
     };
     setErrors(next);
     if (
@@ -246,7 +251,8 @@ export function Planner3dSettingsForm() {
       next.monthlyCap ||
       next.connection ||
       next.rendersPerDesign ||
-      next.dailyRenders
+      next.dailyRenders ||
+      next.studioDailyStarts
     )
       return;
     try {
@@ -258,6 +264,7 @@ export function Planner3dSettingsForm() {
         publicPlannerEnabled: settings.publicPlannerEnabled,
         publicRendersPerDesign: Number(draft.rendersPerDesign.trim()),
         publicDailyRenders: Number(draft.dailyRenders.trim()),
+        studioDailyStarts: Number(draft.studioDailyStarts.trim()),
         ...(codeDirty ? { plannerCode: draft.plannerCode.trim() } : {}),
       });
       setDraft(draftOf(result));
@@ -401,6 +408,11 @@ export function Planner3dSettingsForm() {
           [
             ['rendersPerDesign', 'p3-renders-per-design', 'Renders per design'],
             ['dailyRenders', 'p3-daily-renders', 'Renders per day'],
+            [
+              'studioDailyStarts',
+              'p3-studio-daily-starts',
+              'Public designs per day',
+            ],
           ] as const
         ).map(([field, id, label]) => (
           <FormRow key={field} label={label} required>

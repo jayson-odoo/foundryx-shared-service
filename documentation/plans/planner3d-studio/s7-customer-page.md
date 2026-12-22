@@ -10,7 +10,7 @@ Behind "Public designer page" (off by default). Today's public planner page stay
   else email, matches, stores the consent and finds the owner from the salesperson code
   (`planner_event_service.py` `_design_saved`). It needs a mobile number and a consent.
 
-## Rules (recommended)
+## Rules (crew s14, 22 Dec: 1 to 9 approved)
 1. The contact step sends the SAME event as today's public planner. No new CRM route.
 2. One guest design = one new lead. A matching phone links the customer; it never opens or changes an existing lead: a
    visitor who types someone else's phone must not reach that person's lead.
@@ -26,17 +26,19 @@ Behind "Public designer page" (off by default). Today's public planner page stay
 9. The link carries the company and, if wanted, the salesperson code: `/studio/sorento/public?company=<code>&ref=<code>`.
 
 ## Before the switch goes on (BL-SS-384)
-- A daily scheduled task removes guest designs with no details sent, 30 days after the last change; listed on Scheduled
+- NOT answered yet, build nothing that deletes: a daily scheduled task removes guest designs with no details sent, 30 days after the last change; listed on Scheduled
   tasks with last run, last error and Run now.
-- A daily cap on guest starts per workspace, like `public_daily_saves`.
+- A daily cap on guest starts per workspace: "Public designs per day" in 3D Planner settings, 200 by default.
 - A real column marks a guest design instead of the `guest:` prefix, with a backfill.
 - Limits per visitor. Every guest call reaches SS from the studio server's own address, so ALL visitors shared one bucket
   of 5 starts an hour. The studio now signs the visitor's address with the cookie secret SS derives (`visitor.py`); later
   calls count per guest, because the base's own proxy file must stay unedited.
 
 ## Built (branch `crew/designer-3d-s6-customer`, fork `crew/designer-3d-s6-contact`)
-- Guest column with backfill, daily start cap, salesperson code (migration 0014, contract v1.7), limits per visitor; the link's `company` and
+- Guest column with backfill, daily start cap, salesperson code (migration 0014, contract v1.7), limits per visitor; the contact step and the
+  hand-over to the salesperson (`studio_adapter/contact.py`); the form with the consent tick and the link's `company` and
   `ref` in the fork.
+- CRM branch `crew/designer-3d-s6-lead-design`: "Open designer" sends the design the lead holds. Its test has not run yet.
 
 ## Examples
 | The visitor | Sales sees |

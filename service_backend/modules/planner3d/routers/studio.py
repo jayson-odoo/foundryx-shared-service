@@ -18,7 +18,7 @@ from app.database import get_db
 from app.services.throttle import Throttled, ThrottleService
 
 from ..services.errors import P3Error
-from ..studio_adapter import auth, designs, guest, leads, pricing, products, quotations, renders, suggest_layout, symbols, visitor
+from ..studio_adapter import auth, contact, designs, guest, leads, pricing, products, quotations, renders, suggest_layout, symbols, visitor
 
 router = APIRouter()
 
@@ -121,8 +121,9 @@ async def public_start(request: Request, db: Session = Depends(get_db)):
 @router.get("/v1/auth/me")
 async def me(request: Request, db: Session = Depends(get_db)):
     def work(u: auth.StudioUser):
+        extra = {"consentText": contact.consent_text(db, u)} if u.guest else {}
         return {"user": {
-            "id": u.user_ref, "name": u.name, "email": None, "role": u.role, "organization_id": u.company_code,
+            **extra, "id": u.user_ref, "name": u.name, "email": None, "role": u.role, "organization_id": u.company_code,
             "organization_count": 1, "studio_access": True, "can_view_cost_price": False, "mask_cost_price": True,
             "guest": u.guest,
         }}
@@ -282,6 +283,12 @@ async def price_preview(design_id: str, request: Request, db: Session = Depends(
 async def suggest_layout_route(design_id: str, request: Request, db: Session = Depends(get_db)):
     body = await _body(request)
     return await _run(_signed_in(db, request, lambda u: suggest_layout.run(db, u, design_id, body), design_id))
+
+
+@router.post("/v1/studio/designs/{design_id}/contact")
+async def send_contact(design_id: str, request: Request, db: Session = Depends(get_db)):
+    body = await _body(request)
+    return await _run(_signed_in(db, request, lambda u: contact.send(db, u, design_id, body), design_id))
 
 
 @router.get("/v1/studio/designs/{design_id}/quotation")

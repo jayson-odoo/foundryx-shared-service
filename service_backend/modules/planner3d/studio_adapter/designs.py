@@ -23,6 +23,7 @@ DEFAULT_NAME = "Untitled design"
 # A public guest (G3) keeps at most this many versions of its one design (each copies up to 2 MB).
 GUEST_MAX_VERSIONS = 20
 GUEST_REF_PREFIX = "guest:"
+TAKEN_OVER = "Sorento is working on this design now. You can still look at it."
 
 
 def _now() -> datetime:
@@ -71,6 +72,15 @@ def _get(db: Session, user: StudioUser, design_id: str, *, lock: bool = False) -
     row = (q.with_for_update() if lock else q).first()
     if row is None:
         raise P3Error(404, "not_found", "Design not found.")
+    return row
+
+
+def _get_to_change(db: Session, user: StudioUser, design_id: str) -> P3StudioDesign:
+    """The locked row, unless a salesperson works on this guest's design already: then the guest can only look."""
+    row = _get(db, user, design_id, lock=True)
+    if user.guest and row.lead_ref:
+        db.rollback()
+        raise P3Error(409, "taken_over", TAKEN_OVER)
     return row
 
 
@@ -142,7 +152,7 @@ def list_(db: Session, user: StudioUser, *, q: Optional[str], lead_id: Optional[
 
 def rename(db: Session, user: StudioUser, design_id: str, body: Any) -> Dict[str, Any]:
     b = body if isinstance(body, dict) else {}
-    row = _get(db, user, design_id, lock=True)
+    row = _get_to_change(db, user, design_id)
     name = check_name(b.get("name"), required=False)
     if name:
         row.name = name
@@ -156,7 +166,7 @@ def rename(db: Session, user: StudioUser, design_id: str, body: Any) -> Dict[str
 
 def save_draft(db: Session, user: StudioUser, design_id: str, body: Any, if_match: Optional[str]) -> Dict[str, Any]:
     b = body if isinstance(body, dict) else {}
-    row = _get(db, user, design_id, lock=True)
+    row = _get_to_change(db, user, design_id)
     draft = check_draft(b.get("draft"))
     if (if_match or "").strip().strip('"') != str(row.draft_version):
         db.rollback()
@@ -184,19 +194,11 @@ def version_document(db: Session, user: StudioUser, design_id: str, number: str)
 
 def save_version(db: Session, user: StudioUser, design_id: str, body: Any) -> Dict[str, Any]:
     b = body if isinstance(body, dict) else {}
-    row = _get(db, user, design_id, lock=True)
+    row = _get_to_change(db, user, design_id)
     if user.guest and row.version_count >= GUEST_MAX_VERSIONS:
         raise P3Error(409, "version_limit", f"This design already has {GUEST_MAX_VERSIONS} versions.")
-    number = row.version_count + 1
-    label = check_name(b.get("label"), required=False) or f"Version {number}"
-    version = P3StudioDesignVersion(
-        tenant_id=row.tenant_id, design_id=row.id, version=number, label=label, draft_json=row.draft_json,
-        created_by_name=user.name, created_at=_now(),
-    )
-    row.version_count = number
-    row.updated_at = version.created_at
-    db.add(version)
-    deliveries = _lead_event(db, user, row, number, version.created_at)
+    version = add_version(db, user, row, b.get("label"))
+    deliveries = _lead_event(db, user, row, version.version, version.created_at)
     db.commit()
     if deliveries:
         from ..services import events_service
@@ -205,13 +207,34 @@ def save_version(db: Session, user: StudioUser, design_id: str, body: Any) -> Di
     return version_out(version)
 
 
+def add_version(db: Session, user: StudioUser, row: P3StudioDesign, label: Any) -> P3StudioDesignVersion:
+    """A frozen copy of the locked ``row``'s draft. Does not commit."""
+    number = row.version_count + 1
+    label = check_name(label, required=False) or f"Version {number}"
+    version = P3StudioDesignVersion(
+        tenant_id=row.tenant_id, design_id=row.id, version=number, label=label, draft_json=row.draft_json,
+        created_by_name=user.name, created_at=_now(),
+    )
+    row.version_count = number
+    row.updated_at = version.created_at
+    db.add(version)
+    return version
+
+
 def _lead_event(db: Session, user: StudioUser, row: P3StudioDesign, number: int, saved_at: datetime) -> List[str]:
     """A saved version of a lead's design goes to the CRM lead (plan s3 D4-D6): the public planner's
     signed ``design.saved`` path, with ``leadId`` and the product lines instead of a person. Added in
-    the same transaction as the version. A design without a lead sends nothing."""
-    if not row.lead_ref:
-        return []
+    the same transaction as the version. A guest's design with details sent and no lead opened yet sends the
+    person again (``contact.event_data``); any other design without a lead sends nothing."""
     from ..services import events_service
+
+    if not row.lead_ref:
+        if not row.person_encrypted:
+            return []
+        from .contact import event_data
+
+        return events_service.add_event_deliveries(
+            db, row.tenant_id, events_service.EVENT_DESIGN_SAVED, event_data(user, row, number, saved_at, row.draft_json))
     from .lines import design_lines
 
     data = {

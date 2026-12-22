@@ -426,6 +426,18 @@ its own role. The CRM checks the person's rights and makes the quotation, or upd
 - `503` the CRM is down, or the key or its right is wrong.
 `GET .../designs/{id}/quotation` answers what the last Send returned.
 
+**G4 contact step, `POST /planner3d/studio/v1/studio/designs/{id}/contact`** (v1.7). Guests only (a CRM user: `409`). Body
+`{"name", "phone", "email"?, "consent": true}`. Answer, always the same: `200 {"sent": true}`; nothing about a lead or a known
+customer. A missing or bad field: `422` with `loc: ["body", "<field>"]`.
+- The first send saves a version when the drawing changed and sends one `design.saved` event (5.5) with `designId`,
+  `revision`, `company`, `plannerCode` (the link's `ref`), `savedAt`, `person {name, mobile, email}`, `consent {contact,
+  marketing: false, text, acceptedAt}` and `lines`; no `leadId`, `shareUrl` or `room`. The CRM makes one NEW lead from it.
+- A second send changes nothing. Each later version sends the same person with a higher `revision`.
+- `GET /v1/auth/me` gives a guest `consentText`, the sentence beside the tick and the one that is stored.
+- Ticket `lead` takes an optional `designId` (the CRM sends the design it holds for the lead): a guest design of that company with details sent and no
+  lead yet becomes the lead's and opens. From then on the guest can only look: changes answer `409 {"detail": "Sorento is
+  working on this design now. You can still look at it."}`.
+
 **G5 guest scope.** A guest token reaches, on ITS design only: get, rename, draft save, versions (save and read),
 price preview, suggest-layout, quotation, sync-quotation (always `409 not_available`), parity report and MEP versions. It also reads the catalogue the editor needs (products, product
 models, catalog, MEP symbols, symbol products, product search, title blocks, render providers) and the constant
@@ -1217,7 +1229,7 @@ For lanes that started from an earlier version (C1, C3, C6 were sent v0.1):
 
 | Lane | Change |
 |---|---|
-| Designer studio | v1.7, 3.10: guest start takes the link's `ref`, has a daily cap per tenant and counts per signed visitor (`X-Studio-Visitor`); later guest calls count per guest. |
+| Designer studio | v1.7, 3.10: guest start takes the link's `ref`, has a daily cap per tenant and counts per signed visitor (`X-Studio-Visitor`); later guest calls count per guest; `designs/{id}/contact` makes a CRM lead; ticket `lead.designId`. |
 | Designer studio | v1.6, 3.10: `sync-quotation` makes or updates the lead's CRM quotation; the CRM key needs `integration.planner.quotations`. |
 | Designer studio | v1.5, 3.9 and 3.10: two switches in 3D Planner settings, both off by default. "Designer for sales staff" off: ticket `409 designer_off`. "Public designer page" off: guest start `404`; guests no longer follow the public planner switch. |
 | Designer studio | v1.4, 3.10: `render-providers` serves one provider (unavailable with a reason); new `designs/{id}/suggest-layout`. |

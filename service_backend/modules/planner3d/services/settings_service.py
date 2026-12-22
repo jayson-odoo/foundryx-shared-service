@@ -149,6 +149,7 @@ def present(db: Session, tenant_id: str) -> schemas.SettingsOut:
         plannerCode=company_service.tenant_code(db, tenant_id),
         studioStaffEnabled=studio_staff_enabled(db, tenant_id),
         studioPublicEnabled=studio_public_enabled(db, tenant_id),
+        studioDailyStarts=studio_daily_starts(db, tenant_id),
     )
 
 
@@ -257,6 +258,8 @@ def update(db: Session, tenant_id: str, user_id: Optional[str], body: schemas.Se
         row.studio_staff_enabled = bool(body.studioStaffEnabled)
     if body.studioPublicEnabled is not None:
         row.studio_public_enabled = bool(body.studioPublicEnabled)
+    if body.studioDailyStarts is not None:
+        row.studio_daily_starts = int(body.studioDailyStarts)
     row.updated_by = user_id
     # a queued model job follows the saved engine (same transaction). With Claude the only
     # engine this also repairs any job still stamped with the dropped GPU engine.

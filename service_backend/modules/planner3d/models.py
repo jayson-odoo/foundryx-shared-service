@@ -433,6 +433,9 @@ class P3StudioDesign(Planner3dBase):
     # Made by a visitor of the public designer page; the salesperson code on that visitor's link.
     guest = Column(Boolean, nullable=False, default=False, server_default="false")
     planner_code = Column(String(64), nullable=True)
+    # The visitor's details once sent (Fernet) and their consent; NULL = not sent. Never logged, never in a studio answer.
+    person_encrypted = Column(Text, nullable=True)
+    consent_json = Column(_JSON, nullable=True)
     created_by_ref = Column(String(100), nullable=False)
     created_at = Column(UTCDateTime(), default=_now, nullable=False)
     updated_at = Column(UTCDateTime(), default=_now, nullable=False)
