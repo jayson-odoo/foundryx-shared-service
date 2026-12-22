@@ -182,16 +182,29 @@ def test_an_operation_push_omits_replaces_line_ref_when_the_consumer_advertises_
     assert staged_po(h).status == STAGED_PUSHED
 
 
-def test_the_advertised_contract_is_probed_so_an_unreachable_contract_omits_the_field(rig):
+def test_an_unreadable_contract_holds_the_document_until_it_can_be_read(rig, monkeypatch):
+    """SS-SO-CREATED-BY - it used to go out without its version-gated fields and be
+    marked pushed, so the CRM never got them. The write itself still answers done."""
+    from modules.autocount import sinks_sorento
+    from modules.autocount.write_back.pull_docs import MODE_DOC_DATE, pull_documents
+
+    monkeypatch.setattr(sinks_sorento.time, "sleep", lambda _s: None)
     h = rig
     h.sorento.version = "garbage"
     h.delete_on()
     w = World(h)
     res = _link(h, w)
     assert res.outcome == "done"
-    (record,) = h.sorento.po_posts()[-1]["body"]["records"]
-    assert not any("replaces_line_ref" in line for line in record["lines"])  # unknown = fail closed
-    assert h.sorento.po_posts()  # and the document itself still went out
+    assert h.sorento.po_posts() == []
+    row = staged_po(h)
+    assert row.status == STAGED and row.pushed_at is None
+
+    h.sorento.version = "2.12"
+    pull_documents(h.db, tenant_id=DEFAULT_TENANT_ID, company_id=h.company.id,
+                   date_from=date(2026, 11, 4), date_to=date(2026, 11, 4),
+                   mode=MODE_DOC_DATE, reader_factory=h.factories()["reader_factory"])
+    assert h.sorento.po_posts()
+    assert staged_po(h).status == STAGED_PUSHED
 
 
 # ---- (3) the plan 55 pull path re-pushes a STAGED row ----------------------------------------------------------

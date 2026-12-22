@@ -25,6 +25,7 @@ from cryptography.fernet import InvalidToken
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
+from app.config import settings
 from app.models.connection import Connection
 from app.secrets import decrypt_secret
 
@@ -125,6 +126,7 @@ from ..repositories import (
 from ..sinks import EntitySink, UnknownSinkImpl, sink_for
 from ..sinks_sorento import (
     BRAND_REQUIRED_CONTRACT_VERSION,
+    CONTRACT_FIELD_ENTITIES,
     CONTRACT_GATED_ENTITIES,
     DOC_FEED_CONTRACT_VERSION,
     doc_feed_contract_version,
@@ -346,6 +348,17 @@ class SinkTargetValidationError(AutocountServiceError):
             "The push target could not be saved. Fix the highlighted fields."
         )
         self.field_errors = field_errors
+
+
+CONTRACT_VERSION_UNREADABLE_MESSAGE = (
+    "Sorento did not answer its contract version, so nothing was pushed. "
+    "Every record is still waiting. Try again once Sorento answers."
+)
+
+
+class ContractVersionUnreadable(AutocountServiceError):
+    """The consumer's contract version could not be read for an entity in
+    ``CONTRACT_FIELD_ENTITIES`` (SS-SO-CREATED-BY)."""
 
 
 class EntityConfigNotFound(AutocountServiceError):
@@ -956,9 +969,9 @@ class CompanyService:
             # ``/external/contract`` (version >= its own required version
             # AND its own name in ``entities``), so the plain membership
             # check (``sorento_supports_entity(entity_type)``, no kwargs)
-            # can never open for it - it needs a LIVE contract read. Every
-            # other entity keeps the original zero-network early-out
-            # unchanged.
+            # can never open for it - it needs a LIVE contract read.
+            # ``CONTRACT_FIELD_ENTITIES`` read it too, below, for their
+            # gated fields. Every other entity makes no network call here.
             gated = entity_type in CONTRACT_GATED_ENTITIES
             if not gated and not sorento_supports_entity(entity_type):
                 # Sorento ingests masters only; a document entity (GRN, PO, …)
@@ -1010,6 +1023,14 @@ class CompanyService:
                 # gated line columns too (consignment `TransferedQty` from
                 # 2.9), so the payload never needs a second probe.
                 sink.advertised_contract_version = contract.version if contract else None
+            elif entity_type in CONTRACT_FIELD_ENTITIES:
+                # SS-SO-CREATED-BY - unreadable is a failed run, never a push
+                # with `created_by` / `branch_code` silently missing.
+                contract = sink.read_contract_detail()
+                if contract is None:
+                    raise ContractVersionUnreadable(CONTRACT_VERSION_UNREADABLE_MESSAGE)
+                sink.advertised_contract_version = contract.version
+                sink.omit_line_notes = not settings.autocount_sink_line_notes
             if entity_type in LINKED_DOCUMENT_ENTITY_TYPES and not getattr(sink, "book", None):
                 raise AutocountServiceError(LINKED_DOCUMENT_NO_BOOK_MESSAGE)
             return sink
