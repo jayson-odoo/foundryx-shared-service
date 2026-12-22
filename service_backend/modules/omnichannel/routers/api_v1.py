@@ -43,6 +43,8 @@ from ..schemas import (
     PublicWorkflowActiveRequest,
     PublicWorkflowRunDetail,
     PublicWorkflowRunListResponse,
+    PublicWorkflowSettings,
+    PublicWorkflowSettingsUpdate,
     PublicWorkflowRunRequest,
     PublicWorkflowVersionListResponse,
     PublicWorkflowRunItem,
@@ -930,6 +932,52 @@ async def validate_workflow(
         api_ws.tenant_id,
         api_ws.workspace_id,
         payload.draftDefinition,
+    )
+
+
+@router.get("/workflows/runs", response_model=PublicWorkflowRunListResponse)
+def list_all_workflow_runs(
+    limit: int = Query(default=50, ge=1, le=100),
+    cursor: Optional[str] = Query(default=None),
+    workflow_id: Optional[str] = Query(default=None, max_length=64),
+    run_status: Optional[str] = Query(default=None, alias="status", max_length=32),
+    from_: Optional[datetime] = Query(default=None, alias="from"),
+    to: Optional[datetime] = Query(default=None),
+    api_ws: ApiWorkspace = Depends(get_api_workspace),
+    db: Session = Depends(get_db),
+) -> PublicWorkflowRunListResponse:
+    return KeyWorkflowService(db).list_all_runs(
+        api_ws.tenant_id,
+        api_ws.workspace_id,
+        limit=limit,
+        cursor=cursor,
+        workflow_id=workflow_id,
+        status=run_status,
+        created_from=from_,
+        created_to=to,
+    )
+
+
+@router.get("/workflows/settings", response_model=PublicWorkflowSettings)
+def get_workflow_settings(
+    api_ws: ApiWorkspace = Depends(get_api_workspace),
+    db: Session = Depends(get_db),
+) -> PublicWorkflowSettings:
+    return KeyWorkflowService(db).get_settings(api_ws.tenant_id, api_ws.workspace_id)
+
+
+@router.put("/workflows/settings", response_model=PublicWorkflowSettings)
+async def put_workflow_settings(
+    request: Request,
+    api_ws: ApiWorkspace = Depends(get_api_workspace),
+    db: Session = Depends(get_db),
+) -> PublicWorkflowSettings:
+    payload = _validated(PublicWorkflowSettingsUpdate, await _read_workflow_body(request))
+    return await run_in_threadpool(
+        KeyWorkflowService(db).put_settings,
+        api_ws.tenant_id,
+        api_ws.workspace_id,
+        payload.runRetentionDays,
     )
 
 

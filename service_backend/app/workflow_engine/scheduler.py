@@ -8,7 +8,7 @@ two beats can't double-fire), enqueue a run, and advance ``next_run_at``.
 import json
 import logging
 from datetime import datetime, timedelta, timezone
-from typing import Any, Dict, Optional
+from typing import Any, Callable, Dict, List, Optional, Tuple
 from zoneinfo import ZoneInfo
 
 from croniter import croniter
@@ -107,6 +107,22 @@ def run_due_workflows(db: Session, *, now: Optional[datetime] = None) -> int:
     return fired
 
 
+# A module that owns workflows may give a subset of them their own retention
+# window (the omnichannel workspace value). Each provider returns scopes for
+# the workflows it overrides; core prunes those by the scope's days and leaves
+# them out of the tenant-wide pass, so one scope's value never deletes the
+# runs of workflows outside it.
+RetentionScope = Tuple[str, int, Any]  # (tenant_id, days, Select of workflow ids)
+RetentionScopeProvider = Callable[[Session], List[RetentionScope]]
+_retention_scope_providers: List[RetentionScopeProvider] = []
+
+
+def register_retention_scope_provider(fn: RetentionScopeProvider) -> None:
+    """Register a retention scope provider. Idempotent."""
+    if fn not in _retention_scope_providers:
+        _retention_scope_providers.append(fn)
+
+
 def prune_runs(db: Session, *, now: Optional[datetime] = None) -> int:
     """Housekeeping (plan sprint-2/10 D4) - delete workflow runs older than the
     retention window, PER TENANT (plan 10 follow-up): each tenant's retention is
@@ -131,29 +147,40 @@ def prune_runs(db: Session, *, now: Optional[datetime] = None) -> int:
     }
     tenant_ids = [row[0] for row in db.query(WorkflowRun.tenant_id).distinct()]
 
-    deleted = 0
-    for tenant_id in tenant_ids:
-        days = overrides.get(tenant_id, default_days)
-        cutoff = now - timedelta(days=days)
+    scopes: List[RetentionScope] = []
+    for provider in _retention_scope_providers:
+        scopes.extend(provider(db))
+
+    def _delete_older_than(tenant_id: str, cutoff: datetime, *extra: Any) -> int:
         # A `waiting` run is PARKED, not history - retention never deletes it
         # (or its module wait row would point at nothing, AC-WFP-52). It ages
         # out normally once it resumes, times out or is cancelled.
-        old_run_ids = db.query(WorkflowRun.id).filter(
+        conds = (
             WorkflowRun.tenant_id == tenant_id,
             WorkflowRun.created_at < cutoff,
             WorkflowRun.status != RUN_WAITING,
+            *extra,
         )
+        old_run_ids = db.query(WorkflowRun.id).filter(*conds)
         db.query(WorkflowRunNode).filter(
             WorkflowRunNode.run_id.in_(old_run_ids.scalar_subquery())
         ).delete(synchronize_session=False)
-        deleted += (
-            db.query(WorkflowRun)
-            .filter(
-                WorkflowRun.tenant_id == tenant_id,
-                WorkflowRun.created_at < cutoff,
-                WorkflowRun.status != RUN_WAITING,
-            )
-            .delete(synchronize_session=False)
+        return db.query(WorkflowRun).filter(*conds).delete(synchronize_session=False)
+
+    deleted = 0
+    for scope_tenant, scope_days, workflow_ids in scopes:
+        deleted += _delete_older_than(
+            scope_tenant,
+            now - timedelta(days=scope_days),
+            WorkflowRun.workflow_id.in_(workflow_ids),
+        )
+    for tenant_id in tenant_ids:
+        days = overrides.get(tenant_id, default_days)
+        scoped = [ids for t, _d, ids in scopes if t == tenant_id]
+        deleted += _delete_older_than(
+            tenant_id,
+            now - timedelta(days=days),
+            *[WorkflowRun.workflow_id.notin_(ids) for ids in scoped],
         )
     db.commit()
     return deleted
