@@ -356,10 +356,13 @@ def test_migration_is_the_single_head_and_the_column_is_nullable():
     from app.module_platform.drift_guard import module_code_head
 
     mod = importlib.import_module("modules.omnichannel.alembic.versions.0035_omni_msg_referral")
+    merge = importlib.import_module("modules.omnichannel.alembic.versions.20261222_1258_omni_merge_heads")
     manifest = {**json.loads((Path(mod.__file__).parents[2] / "manifest.json").read_text()), "_dir": "omnichannel"}
-    assert module_code_head(manifest) == mod.revision == "0035_omni_msg_referral"
-    assert len(mod.revision) <= 32
+    assert module_code_head(manifest) == merge.revision == "20261222_1258_omni_merge_heads"
+    assert len(merge.revision) <= 32
+    assert mod.revision == "0035_omni_msg_referral"
     assert mod.down_revision == "0034_omni_run_retention"
+    assert mod.revision in merge.down_revision
     assert ConversationMessage.__table__.c.referral_json.nullable is True
 
 
