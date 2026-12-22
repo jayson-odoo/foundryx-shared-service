@@ -102,6 +102,10 @@ def _validate_provider_config(
         raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY, error)
 
 
+def _offered(provider: IntegrationProvider, tenant_id: str) -> bool:
+    return tenant_id == PLATFORM_TENANT_ID or not getattr(provider, "platform_only", False)
+
+
 def _provider_out(p: IntegrationProvider) -> ProviderOut:
     return ProviderOut(
         provider=p.provider,
@@ -139,8 +143,8 @@ class IntegrationService:
         self.repo = ConnectionRepository(db)
 
     # ── catalog ──────────────────────────────────────────────────────────
-    def providers(self) -> List[ProviderOut]:
-        return [_provider_out(p) for p in all_providers()]
+    def providers(self, tenant_id: str) -> List[ProviderOut]:
+        return [_provider_out(p) for p in all_providers() if _offered(p, tenant_id)]
 
     # ── connections (Resource-list contract, plan 06 D6) ─────────────────
     def list(
@@ -276,7 +280,7 @@ class IntegrationService:
 
     def create(self, tenant_id: str, req: ConnectionCreateRequest) -> ConnectionOut:
         provider = get_provider(req.provider)
-        if provider is None:
+        if provider is None or not _offered(provider, tenant_id):
             raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY, f'Unknown provider "{req.provider}".')
         # ONE connection per TYPE per tenant (plan 06 D7) - resolution must
         # stay deterministic (which bucket does StorageService write to?).

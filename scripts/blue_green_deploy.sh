@@ -344,15 +344,24 @@ echo "==> Recreating Celery workers + beat on new image"
 docker compose up -d --force-recreate --no-deps planner3d_runner || echo "::warning::planner3d_runner did not start - Claude 3D jobs will fail until it does"
 # The designer studio: NOT health-gated, a studio problem never fails the release. Its cookie secret is derived
 # from the master secret inside the new backend and reaches compose in a private file that is removed at once:
-# never in .env, on a command line or in the log.
+# never in .env, on a command line or in the log. The image is private: it is pulled as the robot account saved in
+# the operator's Settings > Integrations ("Designer image"), under a throwaway docker config, never the host's own.
 start_studio() (
-  # A subshell, so the trap removes the file on every way out, a killed deploy included.
-  docker compose --profile studio pull studio || exit 1
+  # A subshell, so the trap removes the folder on every way out, a killed deploy included.
+  work=$(mktemp -d "${TMPDIR:-/tmp}/studio.XXXXXX") || exit 1
+  trap 'rm -rf "$work"' EXIT
+  trap 'exit 1' HUP INT TERM
+  login=$(docker exec "$NEW_BACKEND_CID" python -m modules.planner3d.studio_adapter.image_registry | tail -1)
+  if ! [[ "$login" =~ ^[A-Za-z0-9-]+:[A-Za-z0-9_]+$ ]]; then
+    echo "::warning::no sign-in for the designer image - add \"Designer image\" in the operator's Settings > Integrations"
+    exit 1
+  fi
+  mkdir "$work/docker"
+  printf '%s' "${login#*:}" | docker --config "$work/docker" login ghcr.io -u "${login%%:*}" --password-stdin >/dev/null || exit 1
+  docker --config "$work/docker" pull "$STUDIO_PIN" || exit 1
   secret=$(docker exec "$NEW_BACKEND_CID" python -m modules.planner3d.studio_adapter.session_secret | tail -1)
   [[ "$secret" =~ ^[0-9a-f]{64}$ ]] || exit 1
-  override=$(mktemp)
-  trap 'rm -f "$override"' EXIT
-  trap 'exit 1' HUP INT TERM
+  override="$work/override.yml"
   printf 'services:\n  studio:\n    environment:\n      AUTH_SECRET: "%s"\n' "$secret" > "$override"
   docker compose -f docker-compose.yml -f "$override" --profile studio up -d --no-deps studio
 )

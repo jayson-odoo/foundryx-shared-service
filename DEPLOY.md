@@ -801,12 +801,18 @@ users in through the planner3d studio adapter (`/be/planner3d/studio`,
 
 **Host it / update it.** `docker-compose.yml` `services.studio.image` pins the image, tag =
 the fork's commit sha. Change the tag in a pull request and deploy. `:unset` = not hosted.
-The repository must be private (it holds EcoHub's source build), so the host needs a
-registry sign-in that can pull it. With a pinned tag, `scripts/blue_green_deploy.sh`:
+The package must stay private (it holds EcoHub's source build) and this repository gets no
+access to it. The deploy pulls it as a robot GitHub account: sign in on the operator's
+workspace, Settings > Integrations > "Designer image", enter the robot's user name and a
+classic token with `read:packages` only, and press Test connection. The token is stored
+encrypted and never shown again. With a pinned tag, `scripts/blue_green_deploy.sh`:
 - adds `handle /studio/*` to the Caddy site block before the frontend catch-all
   (`handle`, not `handle_path`: the app's basePath is `/studio`, the prefix must reach it);
-- after the swap, derives the studio's cookie secret from `JWT_SECRET` in the new backend
-  (`python -m modules.planner3d.studio_adapter.session_secret`), then pulls and starts the
+- after the swap, reads the robot's sign-in from the new backend and pulls the image under a
+  throwaway docker config. No sign-in, or a refused one: a warning, the release goes on and a
+  running studio stays as it is;
+- derives the studio's cookie secret from `JWT_SECRET` in the new backend
+  (`python -m modules.planner3d.studio_adapter.session_secret`), then starts the
   container. Not health-gated: a studio problem warns and never fails the release.
   A new `JWT_SECRET` signs everybody out of the studio, as it does out of the platform.
 

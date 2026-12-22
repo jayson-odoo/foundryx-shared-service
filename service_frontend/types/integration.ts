@@ -24,7 +24,9 @@ export type IntegrationType =
   // one-active-per-type index.
   | 'migration'
   // PLANNER-3D-PUBLIC-S1: the public planner's product catalogue (CRM C1).
-  | 'catalogue';
+  | 'catalogue'
+  // DESIGNER-3D-FINISH: the designer image's registry sign-in (operator workspace only).
+  | 'image_registry';
 
 /** Connection health - UNVERIFIED until a test passes, ERROR on failures. */
 export type ConnectionStatus = 'ACTIVE' | 'UNVERIFIED' | 'ERROR';
