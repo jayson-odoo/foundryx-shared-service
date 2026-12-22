@@ -84,6 +84,15 @@ def test_the_design_remembers_its_quotation(client, crm, lead_design):
     assert (link["exists"], link["quotationNumber"], link["total"], link["version"], link["syncCount"]) == (True, "Q-101", "2520.00", 1, 2)
 
 
+def test_the_version_named_is_the_one_the_crm_quoted(client, crm, lead_design):
+    """An older version sent after a newer one: the CRM keeps the newer lines and says so in ``revision``."""
+    h, did = lead_design
+    _version(client, h, did)
+    crm["body"]["revision"] = 3
+    assert _sync(client, h, did, version=1).json()["version"] == 3
+    assert client.get(f"{BASE}/v1/studio/designs/{did}/quotation", headers=h).json()["version"] == 3
+
+
 def test_products_missing_from_the_catalogue_are_named(client, crm, lead_design):
     h, did = lead_design
     _version(client, h, did)
@@ -105,6 +114,7 @@ def test_a_crm_refusal_reads_as_the_crm_said_it_and_nothing_is_remembered(client
     ("down", {}), (500, {"message": "secret trace"}), (401, {"message": "bad key"}), (200, ["not", "an", "answer"]), (200, {}),
     (403, {"detail": {"code": "permission_denied", "message": "Permission required: integration.planner.quotations"}}),
     (403, {"code": "permission_denied", "message": "Permission required: integration.planner.quotations"}),
+    (403, {"detail": {"code": "planner_company_unresolved", "message": "This key cannot read that company."}}),
 ])
 def test_a_crm_that_cannot_answer_is_one_plain_503(client, crm, lead_design, status, body):
     """A wrong key or a right nobody ticked is set-up, not the salesperson's fault: never shown as theirs."""
