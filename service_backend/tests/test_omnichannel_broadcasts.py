@@ -179,8 +179,8 @@ def test_grant_sweep_on_update(client, session_factory):
     # pins "the CURRENT manifest version", not a fixed string (updated the
     # same way every prior version bump updated it before, e.g.
     # plan 27/28/29/31/33).
-    assert module.version == "0.10.1"
-    assert new_state.installed_version == "0.10.1"
+    assert module.version == "0.10.2"
+    assert new_state.installed_version == "0.10.2"
     db2.close()
 
     h = _auth(client)
