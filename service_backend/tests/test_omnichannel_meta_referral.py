@@ -1,6 +1,5 @@
 """Meta ad-click referral kept at parse, stored, and sent at payload version 3
-(ECN-449 plan card plan-meta-ad-source, part fss-referral; Lead Capture plan 64
-D10 / lane L6). Payload shapes follow Meta's documented examples:
+(Lead Capture plan 64 D10 / lane L6). Payload shapes follow Meta's documented examples:
 WhatsApp Cloud API "received message from Click to WhatsApp ad" and the
 Messenger ``messaging_referrals`` / ``message.referral`` reference.
 """
@@ -13,7 +12,12 @@ from app.models import DEFAULT_TENANT_ID
 from modules.omnichannel.adapters.messenger import MessengerAdapter
 from modules.omnichannel.adapters.referral import normalise_meta_referral, normalise_whatsapp_referral
 from modules.omnichannel.adapters.whatsapp_cloud import WhatsAppCloudAdapter
-from modules.omnichannel.models import ConversationMessage
+from modules.omnichannel.models import (
+    Contact,
+    ContactChannelIdentity,
+    ConversationMessage,
+    WebhookDelivery,
+)
 from modules.omnichannel.services import payload_version as pv
 from modules.omnichannel.services import webhook_delivery as wd
 from tests.test_omnichannel_api_gateway import _auth, _default_workspace_id, _mint, _seed_channel
@@ -316,7 +320,16 @@ def test_standalone_referral_from_an_unknown_contact_is_dropped_without_error(se
             }
         ],
     }
+    def counts():
+        db = session_factory()
+        try:
+            return tuple(db.query(m).count() for m in (Contact, ContactChannelIdentity, WebhookDelivery, ConversationMessage))
+        finally:
+            db.close()
+
+    before = counts()
     _process_fb(session_factory, fb, payload)
+    assert counts() == before
 
 
 # ── version gating and registry ──────────────────────────────────────────────
@@ -337,18 +350,17 @@ def test_messenger_subscribed_fields_include_referrals_and_keep_the_rest():
     assert {"messages", "messaging_postbacks", "message_reads", "message_deliveries", "message_reactions"} <= set(fields)
 
 
-def test_migration_adds_a_nullable_referral_column_on_the_single_head():
+def test_migration_is_the_single_head_and_the_column_is_nullable():
     import importlib
 
+    from app.module_platform.drift_guard import module_code_head
+
     mod = importlib.import_module("modules.omnichannel.alembic.versions.0035_omni_msg_referral")
-    assert mod.revision == "0035_omni_msg_referral" and len(mod.revision) <= 32
+    manifest = {**json.loads((Path(mod.__file__).parents[2] / "manifest.json").read_text()), "_dir": "omnichannel"}
+    assert module_code_head(manifest) == mod.revision == "0035_omni_msg_referral"
+    assert len(mod.revision) <= 32
     assert mod.down_revision == "0034_omni_run_retention"
-    heads = {
-        p.stem
-        for p in Path(mod.__file__).parent.glob("*.py")
-        if p.stem != "__init__"
-    }
-    assert mod.down_revision in heads
+    assert ConversationMessage.__table__.c.referral_json.nullable is True
 
 
 def test_module_update_resubscribes_connected_facebook_pages_once_each(session_factory, monkeypatch):
@@ -377,23 +389,28 @@ def test_module_update_resubscribes_connected_facebook_pages_once_each(session_f
     assert seen == [("page-tok", "pg-resub-1", f"/omnichannel/webhooks/{fb}")]
 
 
-def test_a_meta_refusal_during_resubscribe_does_not_stop_the_module_update(session_factory, monkeypatch):
+def test_a_meta_refusal_on_one_page_does_not_stop_the_next_page_being_subscribed(session_factory, monkeypatch):
     from modules.omnichannel import bootstrap
     from modules.omnichannel.models import Channel
     from modules.omnichannel.security import encrypt_credentials
 
-    fb = _fb_channel(session_factory, external_account_id="pg-resub-2")
+    refused = _fb_channel(session_factory, external_account_id="pg-resub-2")
+    kept = _fb_channel(session_factory, external_account_id="pg-resub-3")
     db = session_factory()
     try:
-        db.query(Channel).filter(Channel.id == fb).update(
-            {"credentials_json": encrypt_credentials({"access_token": "page-tok"})}
+        db.query(Channel).filter(Channel.id.in_([refused, kept])).update(
+            {"credentials_json": encrypt_credentials({"access_token": "page-tok"})}, synchronize_session=False
         )
         db.commit()
+        seen = []
 
-        def refuse(self, creds, page_id, url):
-            raise RuntimeError("Meta refused")
+        def subscribe(self, creds, page_id, url):
+            seen.append(page_id)
+            if page_id == "pg-resub-2":
+                raise RuntimeError("Meta refused")
 
-        monkeypatch.setattr(MessengerAdapter, "subscribe_webhook", refuse)
+        monkeypatch.setattr(MessengerAdapter, "subscribe_webhook", subscribe)
         bootstrap._resubscribe_messenger_pages(db, DEFAULT_TENANT_ID)
     finally:
         db.close()
+    assert sorted(seen) == ["pg-resub-2", "pg-resub-3"]
