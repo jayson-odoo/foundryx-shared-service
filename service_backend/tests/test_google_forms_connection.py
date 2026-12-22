@@ -103,11 +103,37 @@ def test_the_page_decides_what_is_offered_with_no_restart(client, ops, lc):  # n
 
 
 @pytest.mark.parametrize("missing", ["clientSecret", "pickerApiKey"])
-def test_a_half_filled_app_is_not_offered(client, ops, lc, missing):  # noqa: F811
+def test_a_half_filled_app_is_refused_and_never_offered(client, ops, saved, lc, missing):  # noqa: F811
     creds = {k: v for k, v in BODY["credentials"].items() if k != missing}
-    assert client.post(URL, json={**BODY, "credentials": creds}, headers=ops).status_code == 201
-    with lc() as db:
+    label = {"clientSecret": "Client secret", "pickerApiKey": "Picker API key"}[missing]
+    client.delete(saved, headers=ops)
+    refused = client.post(URL, json={**BODY, "credentials": creds}, headers=ops)
+    assert (refused.status_code, refused.json()["detail"]) == (422, f"The {label} is missing.")
+    # Made while Off, then switched On without the key.
+    made = client.post(URL, json={**BODY, "config": {"switch": "off"}, "credentials": creds}, headers=ops).json()
+    url = f"{URL}/{made['id']}"
+    refused = client.patch(url, json={"config": BODY["config"]}, headers=ops)
+    assert (refused.status_code, refused.json()["detail"]) == (422, f"The {label} is missing.")
+    with lc() as db:  # and a row that got there all the same is not offered
+        row = db.query(Connection).filter(Connection.provider == "google_forms").one()
+        assert row.config_json == {"switch": "off"}
+        row.config_json = BODY["config"]
+        db.commit()
         assert google_forms_app.load(db) is None
+    whole = {"config": BODY["config"], "credentials": {missing: "given-now"}}
+    assert client.patch(url, json=whole, headers=ops).status_code == 200
+
+
+def test_the_page_learns_which_keys_are_saved_never_their_value(client, ops):
+    made = client.post(URL, json={**BODY, "config": {"switch": "off"}, "credentials": {}}, headers=ops).json()
+    url = f"{URL}/{made['id']}"
+    assert client.get(url, headers=ops).json()["savedSecrets"] == []
+    res = client.patch(url, json={"credentials": {"clientSecret": SECRET}}, headers=ops)
+    assert res.json()["savedSecrets"] == ["clientSecret"] and SECRET not in res.text
+    # Another provider says nothing about its own: its page is as before.
+    tenant = _demo_headers(client)
+    smtp = client.post(URL, json=SMTP_PAYLOAD, headers=tenant).json()
+    assert client.get(f"{URL}/{smtp['id']}", headers=tenant).json()["savedSecrets"] is None
 
 
 def test_practice_is_never_on_production(client, ops, saved, lc, monkeypatch):  # noqa: F811
@@ -187,7 +213,7 @@ def test_history_says_who_changed_which_field_and_never_the_value(client, ops, s
     client.patch(saved, json={"config": {"switch": "off", "clientId": CLIENT_ID}, "credentials": {"clientSecret": "new-value"}}, headers=ops)
     client.patch(saved, json={"config": {"switch": "off"}, "credentials": {"clientSecret": "new-value", "pickerApiKey": ""}}, headers=ops)
     res = client.get(f"{saved}/history", headers=ops)
-    rows = res.json()
+    rows = res.json()["data"]
     assert [(r["action"], r["fields"]) for r in rows] == [("changed", ["Offer Google Forms", "Client secret"]), ("connected", [])]
     assert all(r["who"] and r["at"].endswith("Z") for r in rows)
     assert "new-value" not in res.text and CLIENT_ID not in res.text
@@ -195,6 +221,31 @@ def test_history_says_who_changed_which_field_and_never_the_value(client, ops, s
     with lc() as db:  # the trail outlives the connection
         last = db.query(ConnectionEvent).order_by(ConnectionEvent.created_at.desc()).first()
         assert last.action == "disconnected" and last.actor_user_id and last.tenant_id == PLATFORM_TENANT_ID
+
+
+def test_history_is_paged_searched_filtered_and_sorted_on_the_server(client, ops, saved):  # noqa: F811
+    for switch in ("off", "on", "off"):
+        client.patch(saved, json={"config": {"switch": switch}}, headers=ops)
+    client.patch(saved, json={"credentials": {"clientSecret": "another"}}, headers=ops)
+
+    def ask(**params):
+        res = client.get(f"{saved}/history", params=params, headers=ops)
+        assert res.status_code == 200, res.text
+        body = res.json()
+        return [" ".join([r["action"], *r["fields"]]) for r in body["data"]], body["total"], body["page"]
+
+    assert ask(page_size=2) == (["changed Client secret", "changed Offer Google Forms"], 5, 0)
+    assert ask(page_size=2, page=2) == (["connected"], 5, 2)
+    assert ask(search="client SECRET")[:2] == (["changed Client secret"], 1)
+    assert ask(search="connected")[1] == 1 and ask(search="%")[1] == 0
+    only = {"kind": "group", "combinator": "and", "rules": [
+        {"kind": "condition", "field": "action", "operator": "in", "value": ["connected"]}]}
+    assert ask(filter=json.dumps(only))[:2] == (["connected"], 1)
+    assert ask(sort_by="at", sort_dir="asc", page_size=1)[0] == ["connected"]
+    assert ask(sort_by="who", page_size=200)[1] == 5
+    only["rules"][0]["field"] = "fields_json"
+    for bad in ({"filter": json.dumps(only)}, {"page_size": 201}, {"page": -1}):
+        assert client.get(f"{saved}/history", params=bad, headers=ops).status_code == 422
 
 
 # ── the Test button ─────────────────────────────────────────────────────────

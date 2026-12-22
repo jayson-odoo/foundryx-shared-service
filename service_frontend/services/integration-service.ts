@@ -50,8 +50,8 @@ export interface IntegrationService {
   /** Make a STORAGE connection the tenant's active write-target
    *  (POST …/{id}/activate). Deactivates every other storage connection. */
   activate(id: string): Promise<Connection>;
-  /** Who changed what, newest first (GET …/{id}/history). Field names only. */
-  history(id: string): Promise<ConnectionHistoryItem[]>;
+  /** Who changed what, one page (GET …/{id}/history). Field names only. */
+  history(id: string, query: ListQuery): Promise<ListResult<ConnectionHistoryItem>>;
 }
 
 // Phase B swap done - mock retained in integration-service.mock.ts for tests.

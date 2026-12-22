@@ -11,7 +11,7 @@ import type {
   IntegrationProvider,
   TestConnectionResult,
 } from '@/types/integration';
-import type { ListQuery } from '@/types/resource';
+import type { ListQuery, ListResult } from '@/types/resource';
 import type { IntegrationService } from './integration-service';
 
 function queryParams(query: ListQuery, index?: number): URLSearchParams {
@@ -76,7 +76,9 @@ export const realIntegrationService: IntegrationService = {
       method: 'POST',
     });
   },
-  history(id) {
-    return apiFetch<ConnectionHistoryItem[]>(`/integrations/connections/${id}/history`);
+  history(id, query) {
+    return apiFetch<ListResult<ConnectionHistoryItem>>(
+      `/integrations/connections/${id}/history?${queryParams(query).toString()}`,
+    );
   },
 };

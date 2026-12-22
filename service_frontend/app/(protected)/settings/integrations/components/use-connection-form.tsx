@@ -8,13 +8,13 @@ import { CircleCheck, HardDriveDownload, History, Plug, PlugZap, Unplug } from '
 import { toast } from '@/lib/toast';
 import { useFx } from '@/hooks/use-fx';
 import { useFxActor } from '@/components/fx/pages/w4-templates/use-fx-actor';
-import { RecordHistory } from '@/components/platform/record-history';
+import { PagedRecordHistory } from '@/components/platform/record-history';
 import type { ResourceFormConfig } from '@/components/platform/resource-form';
 import type { ListQuery } from '@/types/resource';
 import { integrationService } from '@/services/integration-service';
 import type { Connection, IntegrationProvider } from '@/types/integration';
 import { ConfigurationTab, HealthCard } from './connection-form-fields';
-import { connectionHistoryRows } from './connection-history';
+import { connectionHistoryPage, HISTORY_ACTIONS } from './connection-history';
 import { useConnectionActions } from './use-connection-actions';
 import { connectionFormHref, connectionFormPath, integrationsListPath } from './paths';
 import {
@@ -136,7 +136,7 @@ export function useConnectionForm(
       return false;
     }
     // Per-provider required checks (dynamic fields sit outside the zod base).
-    const errors = requiredFieldErrors(provider, values, creating);
+    const errors = requiredFieldErrors(provider, values, creating, connection?.savedSecrets);
     if (errors.length) {
       for (const e of errors) form.setError(e.path, { message: e.message });
       return false;
@@ -174,7 +174,7 @@ export function useConnectionForm(
   );
   const recordId = connection?.id;
   const loadHistory = useCallback(
-    () => (recordId ? connectionHistoryRows(recordId) : Promise.resolve([])),
+    (query: ListQuery) => connectionHistoryPage(recordId!, query),
     [recordId],
   );
   const buildRecordHref = useCallback(
@@ -237,10 +237,11 @@ export function useConnectionForm(
                 label: 'History',
                 icon: History,
                 render: () => (
-                  <RecordHistory
+                  <PagedRecordHistory
                     key={`${connection.id}:${connection.updatedAt}`}
                     viewKey="integrations.connection.history"
-                    load={loadHistory}
+                    fetchPage={loadHistory}
+                    actions={HISTORY_ACTIONS}
                   />
                 ),
               },

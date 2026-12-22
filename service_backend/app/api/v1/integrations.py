@@ -23,7 +23,7 @@ from app.dependencies import get_actor_user_id, require_permission
 from app.models.user import User
 from app.schemas.integration import (
     ConnectionCreateRequest,
-    ConnectionHistoryItem,
+    ConnectionHistoryPage,
     ConnectionListResponse,
     ConnectionNeighborResponse,
     ConnectionOut,
@@ -173,13 +173,32 @@ def get_connection(
     return IntegrationService(db).get(user.tenant_id, connection_id)
 
 
-@router.get("/connections/{connection_id}/history", response_model=List[ConnectionHistoryItem])
+@router.get("/connections/{connection_id}/history", response_model=ConnectionHistoryPage)
 def connection_history(
     connection_id: str,
     user: User = Depends(require_permission("integrations.read")),
     db: Session = Depends(get_db),
-) -> List[ConnectionHistoryItem]:
-    return IntegrationService(db).history(user.tenant_id, connection_id)
+    page: int = Query(0, ge=0),
+    page_size: int = Query(25, ge=1, le=200),
+    search: Optional[str] = None,
+    sort_by: Optional[str] = None,
+    sort_dir: str = Query("desc", pattern="^(asc|desc)$"),
+    filter: Optional[str] = None,
+) -> ConnectionHistoryPage:
+    try:
+        rows, total = IntegrationService(db).history(
+            user.tenant_id,
+            connection_id,
+            page=page,
+            page_size=page_size,
+            search=search,
+            sort_by=sort_by,
+            sort_dir=sort_dir,
+            filter_group=_parse_filter(filter),
+        )
+    except FilterError as exc:
+        raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY, str(exc))
+    return ConnectionHistoryPage(data=rows, total=total, page=page)
 
 
 @router.patch("/connections/{connection_id}", response_model=ConnectionOut)

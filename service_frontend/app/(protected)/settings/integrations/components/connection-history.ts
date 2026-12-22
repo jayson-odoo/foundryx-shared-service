@@ -1,6 +1,7 @@
 import { integrationService } from '@/services/integration-service';
 import type { ConnectionHistoryItem } from '@/types/integration';
 import type { HistoryEntry } from '@/types/record-history';
+import type { ListQuery, ListResult } from '@/types/resource';
 
 const ACTIONS: Record<ConnectionHistoryItem['action'], string> = {
   connected: 'Connected',
@@ -8,6 +9,8 @@ const ACTIONS: Record<ConnectionHistoryItem['action'], string> = {
   set_active: 'Set as active',
   disconnected: 'Disconnected',
 };
+
+export const HISTORY_ACTIONS = Object.entries(ACTIONS).map(([value, label]) => ({ value, label }));
 
 /** "Changed Client secret, Offer Google Forms": the names, never a value. */
 export function connectionHistoryEntry(item: ConnectionHistoryItem): HistoryEntry {
@@ -22,6 +25,7 @@ export function connectionHistoryEntry(item: ConnectionHistoryItem): HistoryEntr
   };
 }
 
-export async function connectionHistoryRows(connectionId: string): Promise<HistoryEntry[]> {
-  return (await integrationService.history(connectionId)).map(connectionHistoryEntry);
+export async function connectionHistoryPage(connectionId: string, query: ListQuery): Promise<ListResult<HistoryEntry>> {
+  const res = await integrationService.history(connectionId, query);
+  return { ...res, data: res.data.map(connectionHistoryEntry) };
 }

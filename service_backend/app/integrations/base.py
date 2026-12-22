@@ -68,6 +68,9 @@ class IntegrationProvider(Protocol):
     # (our own app at a vendor). Only the platform tenant is offered it.
     # ``copy_values()`` returns [{"label", "value"}] to copy into the vendor's
     # console, shown on the connection's page.
+    # ``validate_credentials(config, credentials)`` returns an error message or
+    # None. It sees what WILL be stored at every save; a connection of such a
+    # provider also says which secrets are saved (``savedSecrets``, names only).
 
     def fields(self) -> List[Dict[str, Any]]:
         """Config schema rows (key/label/type/required/secret/…) for the

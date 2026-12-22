@@ -41,6 +41,7 @@ import { fxRunConnectionTest, targetedKey, useConnectionTestResult } from './con
 import {
   dependentDefault,
   isFieldVisible,
+  isSecretSaved,
   type ConnectionFormValues,
   storedOrEffective,
 } from './connection-schema';
@@ -112,6 +113,7 @@ function ProviderFieldRow({
   const liveValue = useWatch({ control: form.control, name: fieldName(f) });
   const liveConfig = useWatch({ control: form.control, name: 'config' });
   const hint = connection?.fieldHints?.[f.key];
+  const saved = !creating && isSecretSaved(f, connection?.savedSecrets);
   if (!editing) {
     // Same resolution as the edit prefill (`storedOrEffective`): a legacy
     // Sorento connection reads "1 (legacy)" here too, never "-".
@@ -121,7 +123,9 @@ function ProviderFieldRow({
     const hintText = f.secret ? null : fieldHintText(hint, stored[f.key], stored);
     return (
       <FormRow label={f.label}>
-        {f.secret ? (
+        {f.secret && !saved ? (
+          '-'
+        ) : f.secret ? (
           fx ? (
             // Write-only (gap audit 11): never a value, never a mask that
             // looks like one. The API returns no ending to show.
@@ -143,14 +147,14 @@ function ProviderFieldRow({
   const editHintText = f.secret ? null : fieldHintText(hint, liveValue, liveConfig ?? {});
 
   return (
-    <FormRow label={f.label} required={f.required && (creating || !f.secret)}>
+    <FormRow label={f.label} required={f.required && (!f.secret || !saved)}>
       <FormField
         control={form.control}
         name={fieldName(f)}
         render={({ field }) => (
           <FormItem className="max-w-sm">
             <FormControl>
-              {f.secret && fx && !creating ? (
+              {f.secret && fx && saved ? (
                 <FxSavedSecretField
                   field={f}
                   value={field.value ?? ''}
@@ -161,7 +165,7 @@ function ProviderFieldRow({
                 />
               ) : f.secret ? (
                 <SecretInput
-                  placeholder={creating ? f.placeholder : '•••••••• (leave blank to keep)'}
+                  placeholder={!saved ? f.placeholder : '•••••••• (leave blank to keep)'}
                   {...field}
                   value={field.value ?? ''}
                 />

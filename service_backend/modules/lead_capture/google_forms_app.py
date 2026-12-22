@@ -138,6 +138,15 @@ class GoogleFormsProvider:
             return "The Client ID must look like 1234567890-abc.apps.googleusercontent.com."
         return None
 
+    def validate_credentials(self, config: Dict[str, Any], credentials: Dict[str, Any]) -> Optional[str]:
+        """On with a key missing would look saved and offer nothing."""
+        if config.get("switch") != SWITCH_ON:
+            return None
+        for key, label in (("clientSecret", "Client secret"), ("pickerApiKey", "Picker API key")):
+            if not str(credentials.get(key) or "").strip():
+                return f"The {label} is missing."
+        return None
+
     # ── the Test button ──────────────────────────────────────────────────
     def _http(self) -> httpx.Client:
         return httpx.Client(timeout=TIMEOUT)

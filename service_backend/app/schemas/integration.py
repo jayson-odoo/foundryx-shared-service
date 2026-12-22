@@ -47,6 +47,9 @@ class ConnectionOut(ApiModel):
     # (``provider.field_hints(db, connection)``, optional) - only on the
     # single-connection read, never the list. Keyed by field key.
     fieldHints: Dict[str, Dict[str, Any]] = Field(default_factory=dict)
+    # Which secret fields hold a value, by key, never the value. None = not
+    # said (list rows, and providers that do not check their secrets at save).
+    savedSecrets: Optional[List[str]] = None
 
 
 class ConnectionHistoryItem(ApiModel):
@@ -57,6 +60,12 @@ class ConnectionHistoryItem(ApiModel):
     who: Optional[str] = None
     action: str  # connected | changed | set_active | disconnected
     fields: List[str] = Field(default_factory=list)
+
+
+class ConnectionHistoryPage(ApiModel):
+    data: List[ConnectionHistoryItem]
+    total: int
+    page: int
 
 
 class ConnectionCreateRequest(ApiModel):

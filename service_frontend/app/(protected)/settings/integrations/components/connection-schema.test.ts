@@ -112,6 +112,14 @@ describe('connection-schema (blank-to-keep contract, plan 06 D6)', () => {
     ]);
   });
 
+  it('edit: a secret the server says is not saved is still required', () => {
+    const values = valuesForConnection(r2, connection);
+    expect(requiredFieldErrors(r2, values, false, ['accessKeyId']).map((e) => e.path)).toEqual([
+      'credentials.secretAccessKey',
+    ]);
+    expect(requiredFieldErrors(r2, values, false, null)).toEqual([]);
+  });
+
   it('payload strips blank secrets so the API keeps stored values', () => {
     const values = valuesForConnection(r2, connection);
     values.credentials.accessKeyId = '  ';

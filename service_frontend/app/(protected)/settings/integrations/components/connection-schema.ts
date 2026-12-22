@@ -35,6 +35,12 @@ export function isFieldVisible(f: ProviderField, config: Record<string, string>)
   return f.showWhen.values.includes(value);
 }
 
+/** Whether a secret already holds a value. When the server does not say, a
+ * saved connection's secret counts as set. */
+export function isSecretSaved(f: ProviderField, savedSecrets?: string[] | null): boolean {
+  return !savedSecrets || savedSecrets.includes(f.key);
+}
+
 /** Default form values for a freshly-picked provider (field defaults applied). */
 export function defaultsForProvider(provider: IntegrationProvider): ConnectionFormValues {
   const config: Record<string, string> = {};
@@ -119,12 +125,14 @@ export function valuesForConnection(
 /**
  * Per-provider required validation (plan 06 D6): config required-fields must
  * be non-empty always; secret required-fields only when CREATING - on edit a
- * blank secret means "keep the stored one" (write-only contract).
+ * blank secret means "keep the stored one" (write-only contract), unless the
+ * server says there is none (`savedSecrets`).
  */
 export function requiredFieldErrors(
   provider: IntegrationProvider,
   values: ConnectionFormValues,
   creating: boolean,
+  savedSecrets?: string[] | null,
 ): { path: `config.${string}` | `credentials.${string}`; message: string }[] {
   const errors: { path: `config.${string}` | `credentials.${string}`; message: string }[] = [];
   for (const f of provider.fields) {
@@ -133,7 +141,7 @@ export function requiredFieldErrors(
     // AppId/user/password are not required when Auth = "none" (AC-08-04).
     if (!isFieldVisible(f, values.config)) continue;
     if (isSecretField(f)) {
-      if (creating && !(values.credentials[f.key] ?? '').trim()) {
+      if ((creating || !isSecretSaved(f, savedSecrets)) && !(values.credentials[f.key] ?? '').trim()) {
         errors.push({ path: `credentials.${f.key}`, message: `${f.label} is required.` });
       }
     } else if (!(values.config[f.key] ?? '').trim()) {

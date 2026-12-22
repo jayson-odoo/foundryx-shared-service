@@ -10,7 +10,7 @@ from typing import Dict, List, Optional, Tuple
 
 from cryptography.fernet import InvalidToken
 from fastapi import HTTPException, status
-from sqlalchemy import and_
+from sqlalchemy import String, and_, cast, func, or_
 from sqlalchemy.orm import Session
 
 from app.integrations import all_providers, get_provider
@@ -23,6 +23,7 @@ from app.models.connection import (
     Connection,
 )
 from app.models.connection_event import (
+    CONNECTION_ACTION_WORDS,
     CONNECTION_CHANGED,
     CONNECTION_CONNECTED,
     CONNECTION_DISCONNECTED,
@@ -47,8 +48,6 @@ from app.workflow_engine.entity_events import emit_entity_event
 from app.import_engine.sanitize import sanitize_row
 
 logger = logging.getLogger("foundryx.integrations")
-
-HISTORY_LIMIT = 500
 
 # Whitelisted filterable columns (never arbitrary attributes - the translator
 # contract). Wire names are camelCase like every Resource entity.
@@ -112,6 +111,25 @@ def _validate_provider_config(
     error = validate(config)
     if error:
         raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY, error)
+
+
+def _validate_provider_credentials(
+    provider: Optional[IntegrationProvider], config: Dict, credentials: Dict
+) -> None:
+    """The secrets half of the same hook, on what WILL be stored."""
+    validate = getattr(provider, "validate_credentials", None)
+    error = validate(config, credentials) if validate else None
+    if error:
+        raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY, error)
+
+
+def _saved_secrets(connection: Connection) -> Optional[List[str]]:
+    """Keys of the secrets that hold a value; None = the provider does not
+    check them, so nothing is said."""
+    if not hasattr(get_provider(connection.provider), "validate_credentials"):
+        return None
+    stored = _decrypt_or_none(connection.credentials_json) or {}
+    return sorted(k for k, v in stored.items() if str(v or "").strip())
 
 
 def _offered_to(provider: IntegrationProvider, tenant_id: str) -> bool:
@@ -214,6 +232,7 @@ class IntegrationService:
         connection = self._get_or_404(tenant_id, connection_id)
         out = _connection_out(connection)
         out.fieldHints = self._field_hints(connection)
+        out.savedSecrets = _saved_secrets(connection)
         return out
 
     def _field_hints(self, connection: Connection) -> Dict[str, Dict]:
@@ -324,22 +343,51 @@ class IntegrationService:
             )
         )
 
-    def history(self, tenant_id: str, connection_id: str) -> List[ConnectionHistoryItem]:
+    def history(
+        self,
+        tenant_id: str,
+        connection_id: str,
+        *,
+        page: int = 0,
+        page_size: int = 25,
+        search: Optional[str] = None,
+        sort_by: Optional[str] = None,
+        sort_dir: str = "desc",
+        filter_group: Optional[FilterGroup] = None,
+    ) -> Tuple[List[ConnectionHistoryItem], int]:
         connection = self._get_or_404(tenant_id, connection_id)
-        rows = (
-            self.db.query(ConnectionEvent, User.name, User.email)
+        who = func.coalesce(func.nullif(User.name, ""), User.email)
+        columns = {"at": ConnectionEvent.created_at, "who": who, "action": ConnectionEvent.action}
+        q = (
+            self.db.query(ConnectionEvent, who)
             .outerjoin(User, and_(User.id == ConnectionEvent.actor_user_id, User.tenant_id == ConnectionEvent.tenant_id))
             .filter(ConnectionEvent.tenant_id == tenant_id, ConnectionEvent.connection_id == connection.id)
-            .order_by(ConnectionEvent.created_at.desc(), ConnectionEvent.id.desc())
-            .limit(HISTORY_LIMIT)
-            .all()
         )
-        return [
-            ConnectionHistoryItem(
-                id=event.id, at=event.created_at, who=name or email, action=event.action, fields=event.fields_json or []
+        term = (search or "").strip()
+        if term:
+            named = [k for k, word in CONNECTION_ACTION_WORDS.items() if term.lower() in word.lower()]
+            q = q.filter(
+                or_(
+                    who.icontains(term, autoescape=True),
+                    cast(ConnectionEvent.fields_json, String).icontains(term, autoescape=True),
+                    ConnectionEvent.action.in_(named),
+                )
             )
-            for event, name, email in rows
+        clause = translate_filter(filter_group, columns)
+        if clause is not None:
+            q = q.filter(clause)
+        total = q.count()
+        order = columns.get(sort_by or "at", ConnectionEvent.created_at)
+        newest = (ConnectionEvent.created_at.desc(), ConnectionEvent.id.desc())
+        q = q.order_by(order.asc() if sort_dir == "asc" else order.desc(), *newest)
+        rows = q.offset(page * page_size).limit(page_size).all()
+        items = [
+            ConnectionHistoryItem(
+                id=event.id, at=event.created_at, who=name, action=event.action, fields=event.fields_json or []
+            )
+            for event, name in rows
         ]
+        return items, total
 
     def create(
         self, tenant_id: str, req: ConnectionCreateRequest, *, actor_id: Optional[str] = None
@@ -381,6 +429,7 @@ class IntegrationService:
                 )
         _refuse_secret_in_config(provider, req.config)
         _validate_provider_config(provider, dict(req.config), tenant_id)
+        _validate_provider_credentials(provider, req.config, req.credentials)
         connection = Connection(
             tenant_id=tenant_id,
             provider=provider.provider,
@@ -449,6 +498,9 @@ class IntegrationService:
             touched += _changed_fields(provider, [k for k, v in given.items() if stored.get(k) != v])
             stored.update(given)
             connection.credentials_json = encrypt_secret(stored)
+        _validate_provider_credentials(
+            provider, connection.config_json or {}, _decrypt_or_none(connection.credentials_json) or {}
+        )
         # Config changes invalidate the last verification.
         connection.status = CONNECTION_STATUS_UNVERIFIED
         connection.last_error = None
@@ -461,6 +513,7 @@ class IntegrationService:
         # or they vanish until the next reload.
         out = _connection_out(connection)
         out.fieldHints = self._field_hints(connection)
+        out.savedSecrets = _saved_secrets(connection)
         return out
 
     def set_active(self, tenant_id: str, connection_id: str, *, actor_id: Optional[str] = None) -> ConnectionOut:

@@ -151,6 +151,9 @@ export interface Connection {
    * key (single-connection read only; absent on list rows).
    */
   fieldHints?: Record<string, FieldHint>;
+  /** Keys of the secret fields that hold a value, never the value. Absent or
+   * null = the server does not say. */
+  savedSecrets?: string[] | null;
   createdAt: string; // ISO
   updatedAt: string; // ISO
 }

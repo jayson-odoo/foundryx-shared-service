@@ -2,19 +2,14 @@
 
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { LoaderCircleIcon } from 'lucide-react';
-import type { ColumnDef } from '@tanstack/react-table';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent } from '@/components/ui/card';
-import { DataGridColumnHeader } from '@/components/ui/data-grid-column-header';
-import { ClampedText } from '@/components/platform/clamped-text';
 import { ResourceList, type ResourceListConfig } from '@/components/platform/resource-list';
 import { useDatetime } from '@/hooks/use-datetime';
 import { matchesFilterGroup, type ClientFilterValue } from '@/lib/client-filter';
-import { toCsv } from '@/lib/csv';
-import type { FilterFieldDef, ListQuery, ListResult } from '@/types/resource';
+import type { ListQuery, ListResult } from '@/types/resource';
 import type { HistoryEntry } from '@/types/record-history';
-
-const DASH = '-';
+import { HISTORY_COLUMNS, historyColumns, historyCsv, historyFilterFields } from './history-columns';
 
 const SORT_KEYS: Record<string, (r: HistoryEntry) => string> = {
   at: (r) => r.at ?? '',
@@ -53,15 +48,6 @@ export function historyPage(rows: HistoryEntry[], query: ListQuery): ListResult<
   const start = query.page * query.pageSize;
   return { data: data.slice(start, start + query.pageSize), total: data.length, page: query.page };
 }
-
-const COLUMNS: { id: keyof typeof SORT_KEYS; title: string; size: number }[] = [
-  { id: 'at', title: 'When', size: 200 },
-  { id: 'who', title: 'Who', size: 160 },
-  { id: 'onBehalfOf', title: 'On behalf of', size: 150 },
-  { id: 'action', title: 'Action', size: 170 },
-  { id: 'from', title: 'From', size: 200 },
-  { id: 'to', title: 'To', size: 200 },
-];
 
 export interface RecordHistoryProps {
   /** Per-user column preferences key, e.g. `ideation.idea.history`. */
@@ -108,46 +94,22 @@ export function RecordHistory({ viewKey, load }: RecordHistoryProps) {
 
   const config = useMemo<ResourceListConfig<HistoryEntry>>(() => {
     const data = rows ?? [];
-    const text = (r: HistoryEntry, id: string): string => {
-      if (id === 'at') return r.at ? formatDmyDateTime(r.at) : DASH;
-      const v = r[id as keyof HistoryEntry];
-      return v ? String(v) : DASH;
-    };
-    const columns: ColumnDef<HistoryEntry>[] = COLUMNS.map((c) => ({
-      id: c.id,
-      accessorFn: (r: HistoryEntry) => SORT_KEYS[c.id](r),
-      meta: { headerTitle: c.title },
-      header: ({ column }) => <DataGridColumnHeader title={c.title} column={column} />,
-      cell: ({ row }) => <ClampedText text={text(row.original, c.id)} lines={1} />,
-      size: c.size,
-    }));
     const actions = Array.from(new Set(data.map((r) => r.action))).sort();
-    const filterFields: FilterFieldDef[] = [
-      { field: 'action', label: 'Action', type: 'enum', options: actions.map((a) => ({ label: a, value: a })) },
-      { field: 'who', label: 'Who', type: 'text' },
-      { field: 'onBehalfOf', label: 'On behalf of', type: 'text' },
-      { field: 'at', label: 'When', type: 'date' },
-    ];
     return {
       viewKey,
       getRowId: (r) => r.id,
       rowHref: () => '#',
       fetcher: async (query: ListQuery) => historyPage(data, query),
       exporter: async (query, cols, ids) => {
-        const picked = COLUMNS.filter((c) => cols.includes(c.id));
         const all = historyPage(data, { ...query, page: 0, pageSize: 100_000 }).data;
-        const chosen = ids && ids.length ? all.filter((r) => ids.includes(r.id)) : all;
-        return toCsv(
-          picked.map((c) => c.title),
-          chosen.map((r) => picked.map((c) => text(r, c.id))),
-        );
+        return historyCsv(ids && ids.length ? all.filter((r) => ids.includes(r.id)) : all, cols, formatDmyDateTime);
       },
       exportFilename: 'history',
       searchPlaceholder: 'Search history…',
       enableStatusViews: false,
-      columns,
-      filterFields,
-      exportColumns: COLUMNS.map((c) => ({ id: c.id, label: c.title })),
+      columns: historyColumns(formatDmyDateTime),
+      filterFields: historyFilterFields(actions.map((a) => ({ label: a, value: a }))),
+      exportColumns: HISTORY_COLUMNS.map((c) => ({ id: c.id, label: c.title })),
       actions: [],
     };
   }, [rows, viewKey, formatDmyDateTime]);

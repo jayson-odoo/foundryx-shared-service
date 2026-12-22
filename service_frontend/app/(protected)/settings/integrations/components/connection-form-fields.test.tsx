@@ -203,3 +203,32 @@ describe('ConfigurationTab - copyValues', () => {
     expect(screen.queryByRole('button', { name: /^Copy / })).not.toBeInTheDocument();
   });
 });
+
+describe('ConfigurationTab - a secret that was never saved', () => {
+  const SECRET = { ...PAUSE_PROVIDER, fields: [{ key: 'token', label: 'Token', type: 'password' as const, required: true, secret: true }] };
+  function View({ savedSecrets }: { savedSecrets?: string[] | null }) {
+    const form = useForm<ConnectionFormValues>({ defaultValues: defaultsForProvider(SECRET) });
+    return (
+      <Form {...form}>
+        <ConfigurationTab
+          form={form}
+          editing={false}
+          creating={false}
+          providers={[SECRET]}
+          provider={SECRET}
+          onProviderChange={vi.fn()}
+          connection={{ ...PAUSE_CONNECTION, savedSecrets }}
+        />
+      </Form>
+    );
+  }
+
+  it.each([
+    [[], 0],
+    [['token'], 1],
+    [null, 1],
+  ])('shows dots only for a saved one (%s)', (savedSecrets, dots) => {
+    render(<View savedSecrets={savedSecrets} />);
+    expect(screen.queryAllByText('••••••••')).toHaveLength(dots);
+  });
+});
