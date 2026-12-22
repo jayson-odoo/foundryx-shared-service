@@ -519,21 +519,20 @@ waited for a lock on the same table.
    migration out of band first (`SKIP_MIGRATIONS=1` below, or a one-off
    `docker compose run`), then deploy.
 
-   **Embed product report (report only).** After the health wait and before
-   the swap, the new backend container prints one line,
-   `EMBED_PRODUCT_OTHER_TENANT active=<n> all=<n>` (or `unknown` when it
-   cannot read): the Ideation embed connections whose saved product is not a
-   product of their own tenant. Those connections stop working once PR 451
-   (FOSS-30) is live, so a non-zero count is the list to fix before or right
-   after that deploy (`python -m modules.ideation.release_check` reruns it).
-   A second line, `FEEDBACK_WILL_BE_ADDED tenants=<n> with_grill_agent=<n>`
-   (or `unknown`), counts the tenants the Feedback module backfill of PR 450
-   (FOSS-24) will mark installed: not the platform tenant, no Feedback
-   module row of any status, and an embed connection, an idea or a live
-   workspace API key; `with_grill_agent` is those that still have their own
-   `ideation-grill` agent. It counts only and never runs the backfill.
-   Both lines read only, print numbers only (the logs are public) and never
-   stop the deploy.
+   **Release counts (report only).** After the health wait and before the
+   swap, the new backend container prints a count of embed connections and
+   Feedback tenants to check before the next releases, two lines:
+   `EMBED_PRODUCT_OTHER_TENANT active=<n> all=<n>` (embed connections whose
+   saved product is not a product of their own tenant) and
+   `FEEDBACK_WILL_BE_ADDED tenants=<n> with_grill_agent=<n>` (tenants with
+   Feedback data but no Feedback module row, and how many of those have
+   their own `ideation-grill` agent). The Feedback number counts only in a
+   deploy before the release that adds the Feedback module backfill: in that
+   release's own deploy the backfill runs first, so it shows 0. Each count
+   runs read-only with its own statement and lock timeouts, the deploy ends
+   the command after 15 s (`timeout -k 5 15`), and a count that fails or runs
+   out of time prints `unknown`. Numbers only (the logs are public); it never
+   stops the deploy. `python -m modules.ideation.release_check` reruns it.
 6. Only after the new API colour is healthy are the Celery workers + beat
    recreated on the new image, and each is health-gated: a worker must log
    Celery's `celery@<host> ready.` line within 90s (`WORKER_WAIT_TICKS=45`);

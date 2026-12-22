@@ -1,34 +1,28 @@
-"""Release check: embed connections whose saved product is not a product of
-their own tenant.
+"""Release report: count of embed connections and Feedback tenants to check before the next releases.
 
     python -m modules.ideation.release_check
 
-Runs in the new backend container before traffic moves (scripts/blue_green_deploy.sh).
-Once the embed product is resolved with the connection's tenant (FOSS-30), these
-connections stop working, so the deploy log says how many there are. Same rule
-as the use-time check: no product is fine, a deleted product of the same tenant
-is fine; any other saved id (another tenant's product, or one that resolves
-nowhere) is counted.
-
-Second line, for #450 (FOSS-24): how many tenants the Feedback module backfill
-will mark installed, and how many of those still have their own ``ideation-grill``
-AI agent. Rule copied from #450's ``tenant_has_data`` + ``_backfill_tenant_modules``
-(its uninstall table is not on main yet): not the platform tenant, no
-``tenant_modules`` row of any status for ideation, and an embed connection, an
-idea, or a live workspace API key (not revoked, on a same-tenant workspace that
-is not trashed). Counts only: the backfill itself is never called.
-
-Prints exactly two lines and always exits 0 (it never stops a deploy); a line
-whose counts could not be read says ``unknown``:
+Runs in the new backend container before traffic moves (scripts/blue_green_deploy.sh)
+and prints exactly two lines; it always exits 0 and never stops a deploy:
 
     EMBED_PRODUCT_OTHER_TENANT active=<n> all=<n>
     FEEDBACK_WILL_BE_ADDED tenants=<n> with_grill_agent=<n>
 
-Numbers only: the deploy logs are public, so no ids, names or error text.
+First line: embed connections whose saved product is not a product of their own
+tenant (no product, or a deleted product of the same tenant, is not counted).
+Second line: tenants with Feedback data but no Feedback module row of any status
+(not the platform tenant; data = an embed connection, an idea, or a workspace API
+key that is not revoked on a same-tenant workspace that is not trashed), and how
+many of those have their own ``ideation-grill`` agent.
+
+Each count runs in its own read-only transaction with a statement timeout, a lock
+timeout and a time budget; a count that fails or runs out of time prints
+``unknown``. Numbers only: the deploy logs are public.
 """
 
 from __future__ import annotations
 
+import time
 from typing import Optional, Tuple
 
 from sqlalchemy import exists, inspect, text
@@ -37,6 +31,24 @@ from sqlalchemy.orm import Session
 LINE = "EMBED_PRODUCT_OTHER_TENANT"
 FEEDBACK_LINE = "FEEDBACK_WILL_BE_ADDED"
 GRILL_AGENT_KEY = "ideation-grill"
+
+# Both counts together stay well under the deploy's 15 s limit (timeout -k 5 15):
+# each count may start statements for COUNT_BUDGET_SECONDS, and the last one is
+# cut by statement_timeout, so 2 x (2 s + 3 s) = 10 s at most.
+STATEMENT_TIMEOUT_MS = 3000
+LOCK_TIMEOUT_MS = 1000
+COUNT_BUDGET_SECONDS = 2
+
+_deadline: Optional[float] = None
+
+
+class CountOutOfTime(Exception):
+    """The count used up its budget; it reads as ``unknown``."""
+
+
+def _check_time() -> None:
+    if _deadline is not None and time.monotonic() > _deadline:
+        raise CountOutOfTime()
 
 
 def _present(db: Session, model) -> bool:
@@ -56,6 +68,7 @@ def embed_product_other_tenant(db: Session) -> Tuple[int, int]:
 
     if not _present(db, EmbedConnection):
         return 0, 0
+    _check_time()
     own_product = exists().where(
         Product.id == EmbedConnection.product_id,
         Product.tenant_id == EmbedConnection.tenant_id,
@@ -65,11 +78,13 @@ def embed_product_other_tenant(db: Session) -> Tuple[int, int]:
         EmbedConnection.product_id != "",
         ~own_product,
     )
-    return stale.filter(EmbedConnection.is_active.is_(True)).count(), stale.count()
+    active = stale.filter(EmbedConnection.is_active.is_(True)).count()
+    _check_time()
+    return active, stale.count()
 
 
 def feedback_will_be_added(db: Session) -> Tuple[int, int]:
-    """``(tenants, with_grill_agent)`` the #450 Feedback backfill will add."""
+    """``(tenants, with_grill_agent)``: tenants with Feedback data and no module row."""
     from app.models.ai import AiAgent
     from app.models.module import Module, TenantModule
     from app.models.tenant import Tenant
@@ -84,6 +99,7 @@ def feedback_will_be_added(db: Session) -> Tuple[int, int]:
     has_keys = _present(db, WorkspaceApiKey) and _present(db, Workspace)
 
     def has_data(tenant_id: str) -> bool:
+        _check_time()
         if has_embed and db.query(EmbedConnection.connection_id).filter(
             EmbedConnection.tenant_id == tenant_id
         ).first():
@@ -115,7 +131,8 @@ def feedback_will_be_added(db: Session) -> Tuple[int, int]:
     with_grill = sum(
         1
         for tenant_id in added
-        if db.query(AiAgent.id).filter(AiAgent.tenant_id == tenant_id, AiAgent.key == GRILL_AGENT_KEY).first()
+        if _check_time() is None
+        and db.query(AiAgent.id).filter(AiAgent.tenant_id == tenant_id, AiAgent.key == GRILL_AGENT_KEY).first()
     )
     return len(added), with_grill
 
@@ -127,14 +144,20 @@ def _open_session() -> Session:
 
 
 def _read(db: Session, count) -> Optional[Tuple[int, int]]:
-    """One count in its own read-only transaction; ``None`` when it fails."""
+    """One count in its own read-only transaction with a statement timeout, a
+    lock timeout and a time budget; ``None`` when it fails or runs out of time."""
+    global _deadline
     try:
         if db.get_bind().dialect.name == "postgresql":
             db.execute(text("SET TRANSACTION READ ONLY"))
+            db.execute(text(f"SET LOCAL statement_timeout = '{STATEMENT_TIMEOUT_MS}ms'"))
+            db.execute(text(f"SET LOCAL lock_timeout = '{LOCK_TIMEOUT_MS}ms'"))
+        _deadline = time.monotonic() + COUNT_BUDGET_SECONDS
         return count(db)
     except Exception:  # noqa: BLE001 - reads as unknown; never print the error (public logs)
         return None
     finally:
+        _deadline = None
         try:
             db.rollback()
         except Exception:  # noqa: BLE001
@@ -156,6 +179,7 @@ def main() -> int:
     print(f"{LINE} active={embed[0]} all={embed[1]}" if embed else f"{LINE} unknown")
     print(f"{FEEDBACK_LINE} tenants={feedback[0]} with_grill_agent={feedback[1]}" if feedback else f"{FEEDBACK_LINE} unknown")
     return 0
+
 
 if __name__ == "__main__":
     raise SystemExit(main())
