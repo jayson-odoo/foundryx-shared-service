@@ -1071,7 +1071,41 @@ def update_tenant(db: Session, tenant_id: str, from_version: str) -> None:
     close_reason_service.CloseReasonService(db).backfill_tenant(tenant_id)
     ContactRepository(db).backfill_phone_digits(tenant_id)
     messaging_policy.backfill_identity_windows(db, tenant_id)
+    _resubscribe_messenger_pages(db, tenant_id)
     db.flush()
+
+
+def _resubscribe_messenger_pages(db: Session, tenant_id: str) -> None:
+    """0.10.1 -> 0.10.2: Pages connected before `messaging_referrals` joined the
+    Messenger field set re-subscribe once through the core union subscribe, so
+    Lead Capture's `leadgen` stays. Only FACEBOOK channels hold the Page id
+    (`external_account_id`); an Instagram channel stores the IG account id, and
+    its Page is covered by the Page's own Facebook channel or the next
+    reconnect. Best-effort: a Meta refusal never blocks the module update."""
+    from .adapters import get_adapter
+    from .models import Channel
+    from .security import decrypt_credentials
+
+    channels = (
+        db.query(Channel)
+        .filter(
+            Channel.tenant_id == tenant_id,
+            Channel.channel_type == "FACEBOOK",
+            Channel.is_trashed.is_(False),
+            Channel.external_account_id.isnot(None),
+        )
+        .all()
+    )
+    for channel in channels:
+        try:
+            creds = decrypt_credentials(channel.credentials_json) if channel.credentials_json else None
+            if not creds or not creds.get("access_token"):
+                continue
+            get_adapter("FACEBOOK").subscribe_webhook(
+                creds, channel.external_account_id, f"/omnichannel/webhooks/{channel.id}"
+            )
+        except Exception:  # noqa: BLE001
+            logger.warning("Page re-subscribe failed for channel %s", channel.id)
 
 
 def uninstall_tenant(db: Session, tenant_id: str) -> None:

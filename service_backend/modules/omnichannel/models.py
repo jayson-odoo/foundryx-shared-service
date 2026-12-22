@@ -625,6 +625,10 @@ class ConversationMessage(OmniBase):
     # Structured payload for non-text types (interactive/location/contacts/
     # reaction definitions - slices 2/3). JSON(none_as_null) per the house rule.
     payload_json = Column(JSON(none_as_null=True), nullable=True)
+    # Normalised Meta ad-click referral of an inbound first message
+    # (`adapters/referral.py`; Lead Capture plan 64 D10 / L6). NULL on every
+    # other row; never backfilled - Meta sent nothing on past messages.
+    referral_json = Column(JSON(none_as_null=True), nullable=True)
     external_message_id = Column(String, nullable=True, index=True)
     delivery_status = Column(String, nullable=True)  # QUEUED | SENT | DELIVERED | READ | FAILED
     error_code = Column(String, nullable=True)
