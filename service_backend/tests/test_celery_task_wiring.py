@@ -11,6 +11,11 @@ sat on its own Celery app's default ``celery`` queue.
 Each worker app is loaded in a fresh interpreter, the way ``celery -A <app>``
 loads it, so a task that only the API process happens to import does not
 count.
+
+Scope: the queue checked is the task's route (``task_routes`` or the app's
+default queue). A per-call ``apply_async(queue=...)`` override is not seen;
+today ``jobs.run`` uses one for the ``stt`` and ``bots`` job types, whose
+workers run on a separate pilot host.
 """
 import json
 import os
@@ -32,7 +37,8 @@ OFF_COMPOSE_QUEUES = {
     ("modules.meetings.worker", "bots"),
 }
 
-_TASK_DECORATOR = re.compile(r"@\w+\.task\((.*?)\)\s*\ndef ", re.S)
+# ``@app.task(...)`` and a bare ``@app.task`` (which then has no name and fails).
+_TASK_DECORATOR = re.compile(r"@\w+\.task\b(?:\((.*?)\))?\s*\ndef ", re.S)
 _TASK_NAME = re.compile(r"""name\s*=\s*["']([^"']+)["']""")
 
 _PROBE = """
@@ -70,7 +76,7 @@ def _defined_task_names():
     for root in ("app", "modules"):
         for path in (BACKEND / root).rglob("*.py"):
             for args in _TASK_DECORATOR.findall(path.read_text(encoding="utf-8")):
-                match = _TASK_NAME.search(args)
+                match = _TASK_NAME.search(args or "")
                 assert match, f"{path.relative_to(BACKEND)}: a Celery task without an explicit name="
                 names[match.group(1)] = str(path.relative_to(BACKEND))
     return names
