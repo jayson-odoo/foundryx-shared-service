@@ -1,8 +1,8 @@
 """Public studio guest (SS-STUDIO-ADAPTER-S4 G3, contract 3.10).
 
 ``start`` opens one new empty design for an anonymous visitor and answers a guest token scoped to it.
-The company code goes through the public planner's own gate (``company_service.resolve_public``): unknown
-code, inactive company, planner3d off or the tenant's public planner switch off all answer the SAME 404,
+The company code goes through ``company_service.resolve_studio_public``: unknown code, inactive company,
+planner3d off or the tenant's "Public designer page" switch off all answer the SAME 404,
 so codes cannot be enumerated. The per-IP throttle runs in the router before this.
 """
 from __future__ import annotations
@@ -28,7 +28,7 @@ def start(db: Session, body: Any) -> Dict[str, Any]:
     source = b.get("source")
     if source is not None and (not isinstance(source, str) or len(source) > SOURCE_MAX):
         raise designs.invalid("source", f"source is text of up to {SOURCE_MAX} characters.")
-    planner = company_service.resolve_public(db, company.strip())
+    planner = company_service.resolve_studio_public(db, company.strip())
     if planner is None:
         raise P3Error(404, "not_found", NOT_AVAILABLE)
     ref = designs.GUEST_REF_PREFIX + secrets.token_urlsafe(12)

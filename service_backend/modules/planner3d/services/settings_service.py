@@ -147,6 +147,8 @@ def present(db: Session, tenant_id: str) -> schemas.SettingsOut:
         stubRendersOnPublicPage=stub_renders_on_public_page(db, tenant_id),
         workerConfigured=worker_configured(),
         plannerCode=company_service.tenant_code(db, tenant_id),
+        studioStaffEnabled=studio_staff_enabled(db, tenant_id),
+        studioPublicEnabled=studio_public_enabled(db, tenant_id),
     )
 
 
@@ -154,6 +156,19 @@ def public_planner_enabled(db: Session, tenant_id: str) -> bool:
     """The per-tenant switch of the public planner page (PLANNER-3D-PUBLIC-S1); no row = OFF."""
     row = _settings_row(db, tenant_id)
     return bool(row is not None and row.public_planner_enabled)
+
+
+def studio_staff_enabled(db: Session, tenant_id: str) -> bool:
+    """"Designer for sales staff" (DESIGNER-3D-FINISH S2): the CRM may open the designer studio; no row = OFF."""
+    row = _settings_row(db, tenant_id)
+    return bool(row is not None and row.studio_staff_enabled)
+
+
+def studio_public_enabled(db: Session, tenant_id: str) -> bool:
+    """"Public designer page": guests may start a design in the studio; no row = OFF. Separate from the
+    public bathroom planner's switch."""
+    row = _settings_row(db, tenant_id)
+    return bool(row is not None and row.studio_public_enabled)
 
 
 def public_daily_saves(db: Session, tenant_id: str) -> int:
@@ -231,6 +246,10 @@ def update(db: Session, tenant_id: str, user_id: Optional[str], body: schemas.Se
         row.public_daily_renders = int(body.publicDailyRenders)
     if body.stubRendersOnPublicPage is not None:
         row.stub_renders_on_public_page = bool(body.stubRendersOnPublicPage)
+    if body.studioStaffEnabled is not None:
+        row.studio_staff_enabled = bool(body.studioStaffEnabled)
+    if body.studioPublicEnabled is not None:
+        row.studio_public_enabled = bool(body.studioPublicEnabled)
     row.updated_by = user_id
     # a queued model job follows the saved engine (same transaction). With Claude the only
     # engine this also repairs any job still stamped with the dropped GPU engine.

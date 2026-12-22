@@ -26,12 +26,12 @@ cd "$(dirname "$0")/.."   # repo root containing docker-compose.yml
 : "${APP_DOMAIN:?must be set (the single domain, e.g. icp-demo.foundryx.my)}"
 : "${TLS_EMAIL:?must be set (Caddy ACME email)}"
 BACKEND_PATH="${BACKEND_PATH:-/be}"   # path prefix the backend is served under
-# Sorento designer studio (ECOHUB-DESIGNER-FORK): OPT-IN. Only with STUDIO_IMAGE
-# set (env or .env) is it pulled, started after the swap and routed at /studio/*.
+# Sorento designer studio: hosted once its image is pinned in docker-compose.yml (services.studio.image;
+# the tag "unset" = not hosted). Then it is pulled, started after the swap and routed at /studio/*.
+# Who may open it is data: the two switches in 3D Planner settings.
+STUDIO_PIN=$(awk '/^  studio:/{s=1;next} s&&/^  [^ ]/{exit} s&&$1=="image:"{print $2;exit}' docker-compose.yml 2>/dev/null || true)
 STUDIO_ENABLED=0
-if [ -n "${STUDIO_IMAGE:-}" ] || grep -qE '^STUDIO_IMAGE=.+' .env 2>/dev/null; then STUDIO_ENABLED=1; fi
-STUDIO_HOST_PORT="${STUDIO_HOST_PORT:-$(sed -n 's/^STUDIO_HOST_PORT=//p' .env 2>/dev/null | tail -1)}"
-STUDIO_HOST_PORT="${STUDIO_HOST_PORT:-3300}"
+case "$STUDIO_PIN" in ""|*:unset) ;; *) STUDIO_ENABLED=1 ;; esac
 export IMAGE_TAG
 
 # REDIS_PASSWORD: ONE reader used by the pre-flight check below and by the Redis
@@ -282,7 +282,7 @@ echo "==> Swapping Caddy to ${NEW} (frontend:${NEW_FE_PORT} backend:${NEW_BE_POR
 # The studio keeps the /studio prefix (handle, not handle_path): its basePath is /studio.
 STUDIO_CADDY=""
 if [ "$STUDIO_ENABLED" = "1" ]; then
-  STUDIO_CADDY=$(printf '\t# Sorento designer studio (opt-in, STUDIO_IMAGE).\n\thandle /studio/* {\n\t\treverse_proxy 127.0.0.1:%s {\n\t\t\theader_up Host {host}\n\t\t}\n\t}\n_' "$STUDIO_HOST_PORT")
+  STUDIO_CADDY=$(printf '\t# Sorento designer studio.\n\thandle /studio/* {\n\t\treverse_proxy 127.0.0.1:3300 {\n\t\t\theader_up Host {host}\n\t\t}\n\t}\n_')
   STUDIO_CADDY="${STUDIO_CADDY%_}"
 fi
 TMP_CADDY=$(mktemp)
@@ -342,10 +342,22 @@ echo "==> Recreating Celery workers + beat on new image"
 # The Planner 3D script runner first (no db/redis/env; NOT health-gated: a runner
 # problem only fails Claude 3D jobs with a plain message, never the release).
 docker compose up -d --force-recreate --no-deps planner3d_runner || echo "::warning::planner3d_runner did not start - Claude 3D jobs will fail until it does"
-# The designer studio (opt-in): NOT health-gated, a studio problem never fails the release.
+# The designer studio: NOT health-gated, a studio problem never fails the release. Its cookie secret is derived
+# from the master secret inside the new backend and reaches compose in a private file that is removed at once:
+# never in .env, on a command line or in the log.
+start_studio() {
+  local secret override rc=0
+  secret=$(docker exec "$NEW_BACKEND_CID" python -m modules.planner3d.studio_adapter.session_secret | tail -1)
+  [[ "$secret" =~ ^[0-9a-f]{64}$ ]] || return 1
+  override=$(mktemp)
+  printf 'services:\n  studio:\n    environment:\n      AUTH_SECRET: "%s"\n' "$secret" > "$override"
+  { docker compose --profile studio pull studio \
+    && docker compose -f docker-compose.yml -f "$override" --profile studio up -d --no-deps studio; } || rc=1
+  rm -f "$override"
+  return "$rc"
+}
 if [ "$STUDIO_ENABLED" = "1" ]; then
-  { docker compose --profile studio pull studio && docker compose --profile studio up -d --no-deps studio; } \
-    || echo "::warning::studio did not start - the designer studio at /studio is down until it does"
+  start_studio || echo "::warning::studio did not start - the designer studio at /studio is down until it does"
 fi
 docker compose up -d --force-recreate --no-deps worker_workflow worker_jobs worker_jobs_docs worker_omni worker_planner3d beat
 

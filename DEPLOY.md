@@ -339,7 +339,7 @@ Variable in GitHub and re-run the workflow - never SSH in to hand-edit `.env`.
        @connector_wellknown path /.well-known/oauth-authorization-server/be/* /.well-known/oauth-protected-resource/be/*
        handle @connector_wellknown { reverse_proxy 127.0.0.1:8001 { header_up Host {host} … } }
        handle_path /be/* { reverse_proxy 127.0.0.1:8001 { header_up Host {host} … } }
-       handle /studio/* { reverse_proxy 127.0.0.1:3300 { … } }   # only with STUDIO_IMAGE ("Designer studio")
+       handle /studio/* { reverse_proxy 127.0.0.1:3300 { … } }   # only with a pinned studio image ("Designer studio")
        handle          { reverse_proxy 127.0.0.1:3001 { header_up Host {host} … } }
        encode gzip
        tls you@foundryx.my
@@ -792,38 +792,36 @@ Claude 3D model jobs run inside Shared Service, no Mac needed:
   render and convert jobs.
 - Kill switch without a deploy: `PLANNER3D_CLAUDE_ENABLED=false` (queued Claude jobs wait).
 
-## Designer studio (ECOHUB-DESIGNER-FORK, opt-in)
+## Designer studio
 
 The Sorento designer studio is a separate Next.js app (private fork
-`jayson-odoo/ecohub-designer-studio`, image on GHCR) served at
-`https://<APP_DOMAIN>/studio/`. It signs users in through the planner3d studio
-adapter (`/be/planner3d/studio`, `modules/planner3d/studio_adapter/`).
+`jayson-odoo/ecohub-designer-studio`) served at `https://<APP_DOMAIN>/studio/`. It signs
+users in through the planner3d studio adapter (`/be/planner3d/studio`,
+`modules/planner3d/studio_adapter/`). Nothing about it is set in `.env` or in GitHub.
 
-It is OFF unless `STUDIO_IMAGE` is set. With it set, `scripts/blue_green_deploy.sh`:
+**Host it / update it.** `docker-compose.yml` `services.studio.image` pins the image, tag =
+the fork's commit sha. Change the tag in a pull request and deploy. `:unset` = not hosted.
+The repository must be private (it holds EcoHub's source build), so the host needs a
+registry sign-in that can pull it. With a pinned tag, `scripts/blue_green_deploy.sh`:
 - adds `handle /studio/*` to the Caddy site block before the frontend catch-all
   (`handle`, not `handle_path`: the app's basePath is `/studio`, the prefix must reach it);
-- after the swap, runs `docker compose --profile studio pull studio` and
-  `up -d --no-deps studio`. Not health-gated: a studio problem warns and never fails
-  the release (the image's own HEALTHCHECK still marks the container).
+- after the swap, derives the studio's cookie secret from `JWT_SECRET` in the new backend
+  (`python -m modules.planner3d.studio_adapter.session_secret`), then pulls and starts the
+  container. Not health-gated: a studio problem warns and never fails the release.
+  A new `JWT_SECRET` signs everybody out of the studio, as it does out of the platform.
 
-Container: compose service `studio` (`foundryx_ss_studio`), profile `studio`,
-loopback port `127.0.0.1:${STUDIO_HOST_PORT:-3300}` -> 4620, volume
-`foundryx_ss_studio_data` (`/app/.data`), `mem_limit: 768m`, network
-`foundryx_ss_web` only (no db or redis).
+**Who may open it.** 3D Planner > Settings, per tenant, both off until someone turns them on:
+- "Designer for sales staff": off = the CRM's "Open designer" says "The designer is not set
+  up" and open sessions end.
+- "Public designer page": off = `/studio/sorento/public` is not available to guests. It does
+  not follow the "Public bathroom planner" switch.
 
-| Variable | Required | Meaning |
-|---|---|---|
-| `STUDIO_IMAGE` | to turn it on | Full image reference, e.g. `ghcr.io/jayson-odoo/ecohub-designer-studio:<tag>`. The host must be logged in to GHCR for this private image (`docker login ghcr.io`, a read-only package token). |
-| `STUDIO_AUTH_SECRET` | yes, with the studio | Signs the studio session cookie the launch route sets. At least 32 characters, its own value (not the SS `JWT_SECRET`). |
-| `STUDIO_EN_ORIGINS` | when the CRM frames it | The CRM origin(s) allowed to show the studio in a frame (`frame-ancestors`). Unset: only the same origin. |
-| `STUDIO_HOST_PORT` | no (3300) | Loopback port for Caddy. Must not clash with 8200/8210/3200/3210 or the dreamz stack's ports. |
-| `STUDIO_BACKEND_URL` | no | Defaults to `https://<APP_DOMAIN><BACKEND_PATH>/planner3d/studio` (the public adapter URL, so a colour swap never strands the studio). Never set it empty: an empty URL puts the studio on mock data. |
+Container: compose service `studio` (`foundryx_ss_studio`), profile `studio`, loopback port
+`127.0.0.1:3300` -> 4620, volume `foundryx_ss_studio_data` (`/app/.data`),
+`mem_limit: 768m`, network `foundryx_ss_web` only (no db or redis).
 
-Not done in this repo (needs the release owner): the new keys must also go into
-the `ENV_CONTENT` block of `.github/workflows/deploy.yml` and the GitHub
-environment, or the server `.env` loses them on the next deploy ("Config = GitHub,
-not the server"). The CRM side (the ticket call to `POST /be/api/v1/planner3d/studio/tickets`
-with its existing planner3d gateway key) is in the fork's `sorento/ADAPTER-CONTRACT.md`.
+**Take it down.** Turn both switches off (at once, no deploy). To remove the container, set
+the tag back to `:unset`, deploy, then `docker rm -f foundryx_ss_studio` on the host.
 
 ## Notes / gotchas
 

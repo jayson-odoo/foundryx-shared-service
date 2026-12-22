@@ -3,7 +3,8 @@
 The CRM asks for a ticket with its planner3d gateway key; the EDS copy trades it once, within 60 s, for a
 studio token. The token is an HS256 JWT on a key DERIVED from ``jwt_secret`` (label ``planner3d-studio``),
 so it can never pass as an SS user token and an SS user token never passes here. Each request re-checks
-that the tenant may sign in, planner3d is active and the company code is active.
+that the tenant may sign in, planner3d is active, the company code is active and the studio's switch
+(staff or public, 3D Planner settings) is on.
 
 Tickets and tokens are never logged; only a ticket's sha256 is stored.
 """
@@ -105,6 +106,8 @@ def issue_ticket(db: Session, tenant_id: str, company: Any, user: Any, lead: Any
         )
     if row is None or not row.active:
         raise P3Error(404, "not_found", "No active company with this code for this key.")
+    if not settings_service.studio_staff_enabled(db, tenant_id):
+        raise P3Error(409, "designer_off", "The designer is not set up.")
     u = user if isinstance(user, dict) else {}
     ref, name, role = _text(u.get("id"), 100), _text(u.get("name"), 200), u.get("role")
     if not ref or not name or role not in ROLES:
@@ -207,9 +210,10 @@ def resolve(db: Session, authorization: Optional[str], guest_scope: Any = None) 
     company = db.get(P3Company, cid)
     if company is None or company.tenant_id != tid or not company.active or not module_enabled(db, tid):
         raise P3Error(403, "forbidden", "The designer studio is not available for this company now.")
+    switch = settings_service.studio_public_enabled if guest else settings_service.studio_staff_enabled
+    if not switch(db, tid):
+        raise P3Error(403, "forbidden", "The designer studio is not available for this company now.")
     if guest:
-        if not settings_service.public_planner_enabled(db, tid):
-            raise P3Error(403, "forbidden", "The designer studio is not available for this company now.")
         if guest_scope is None or (guest_scope is not GUEST_CATALOGUE and guest_scope != did):
             raise P3Error(403, "forbidden", _GUEST_DENIED)
     return StudioUser(tid, cid, company.code, sub, name, role, guest=guest, design_id=did)

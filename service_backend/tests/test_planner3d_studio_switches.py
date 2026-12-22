@@ -6,7 +6,7 @@ from __future__ import annotations
 import pytest
 
 from tests.conftest import ACTIVE_EMAIL, ACTIVE_PASSWORD, DEFAULT_TENANT_ID
-from tests.planner3d_helpers import login, p3  # noqa: F401
+from tests.planner3d_helpers import login, p3, worker_token  # noqa: F401
 from tests.test_planner3d_studio_adapter import (  # noqa: F401
     BASE, CODE, _company, _gateway_key, _h, _studio_switches, _ticket, _token, world,
 )

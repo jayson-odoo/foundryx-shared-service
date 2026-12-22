@@ -509,26 +509,24 @@ services:
     ports:
       - "127.0.0.1:3210:3001"
 
-  # ---------------- Sorento designer studio (ECOHUB-DESIGNER-FORK) -----------
-  # OPT-IN: off unless STUDIO_IMAGE is set in .env. Only then does
-  # scripts/blue_green_deploy.sh pull + start it (profile "studio") and route
-  # https://${APP_DOMAIN}/studio/* to it (Caddy `handle`, prefix kept: the app's
-  # basePath is /studio). Image: the private EDS Sorento fork
-  # (jayson-odoo/ecohub-designer-studio). Env list: DEPLOY.md "Designer studio".
+  # ---------------- Sorento designer studio ----------------------------------
+  # The private EDS Sorento fork, served at https://${APP_DOMAIN}/studio/* (Caddy
+  # `handle`, prefix kept: the app's basePath is /studio). The image is pinned HERE,
+  # tag = the fork's commit sha; "unset" = not hosted (scripts/blue_green_deploy.sh
+  # then neither starts nor routes it). Its repository must be PRIVATE. Who may open
+  # it: the two switches in 3D Planner settings. See DEPLOY.md "Designer studio".
   # It reaches the planner3d studio adapter through the PUBLIC backend URL, so a
   # blue/green colour swap never strands it.
   studio:
-    image: ${STUDIO_IMAGE:-ghcr.io/jayson-odoo/ecohub-designer-studio:unset}
+    image: jayson1004/ecohub-designer-studio:unset
     container_name: foundryx_ss_studio
     restart: unless-stopped
     profiles: ["studio"]
     environment:
       # Never empty: an empty URL would put the studio on its mock data.
-      STUDIO_BACKEND_URL: ${STUDIO_BACKEND_URL:-https://${APP_DOMAIN:-localhost}${BACKEND_PATH:-/be}/planner3d/studio}
-      # Signs the studio session cookie the launch route sets (>= 32 chars, its own value).
-      AUTH_SECRET: ${STUDIO_AUTH_SECRET:-}
-      # The CRM origin, so the CRM may show the studio in a frame.
-      STUDIO_EN_ORIGINS: ${STUDIO_EN_ORIGINS:-}
+      STUDIO_BACKEND_URL: https://${APP_DOMAIN:-localhost}${BACKEND_PATH:-/be}/planner3d/studio
+      # AUTH_SECRET (signs the session cookie) is derived at deploy time and added by
+      # scripts/blue_green_deploy.sh; without it the studio signs nobody in.
       # No links back to EcoHub pages on the Sorento copy.
       EN_URL: ""
     cap_drop: [ALL]
@@ -543,7 +541,7 @@ services:
     networks:
       - foundryx_ss_web
     ports:
-      - "127.0.0.1:${STUDIO_HOST_PORT:-3300}:4620"
+      - "127.0.0.1:3300:4620"
 
 volumes:
   foundryx_ss_pg:

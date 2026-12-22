@@ -341,6 +341,7 @@ def sandbox(client, p3, monkeypatch):
     monkeypatch.setattr(settings, "planner3d_sample_catalogue", True)
     monkeypatch.setattr(settings, "environment", "development")
     _company(p3)
+    _studio_switches(p3, staff=True)
     return _token(client, p3)
 
 

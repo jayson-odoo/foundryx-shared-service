@@ -135,6 +135,9 @@ export interface Planner3dSettings {
   workerConfigured: boolean;
   /** The tenant's public planner link code (`/p/<code>/planner`); null until set. */
   plannerCode: string | null;
+  /** The designer studio (DESIGNER-3D-FINISH): opened by CRM users / by guests. OFF until turned on. */
+  studioStaffEnabled: boolean;
+  studioPublicEnabled: boolean;
 }
 
 export interface Planner3dSettingsUpdate {
@@ -149,6 +152,9 @@ export interface Planner3dSettingsUpdate {
   stubRendersOnPublicPage?: boolean;
   /** PLANNER-CODE-SETTING: absent = keep the saved code. */
   plannerCode?: string;
+  /** Absent = keep the saved value. */
+  studioStaffEnabled?: boolean;
+  studioPublicEnabled?: boolean;
 }
 
 export const PLANNER3D_ENGINE_LABELS: Record<Planner3dEngine, string> = {
