@@ -303,3 +303,97 @@ def test_deploy_prints_unknown_for_both_lines_when_the_command_fails():
     check = text.index(CMD)
     line = text[text.rindex("\n", 0, check) + 1 : text.index("\n", check)]
     assert "FEEDBACK_WILL_BE_ADDED unknown" in line
+
+
+# ── s8: the time limit must end the query in the container, not only the
+# docker client; and the public text stays neutral. ──
+
+NEUTRAL = "count of embed connections and Feedback tenants to check before the next releases"
+DEPLOY_MD = SCRIPT.parents[1] / "DEPLOY.md"
+
+
+class _FakeBind:
+    class dialect:
+        name = "postgresql"
+
+
+class _RecordingSession:
+    def __init__(self):
+        self.sql = []
+
+    def get_bind(self):
+        return _FakeBind()
+
+    def execute(self, clause):
+        self.sql.append(str(clause))
+
+    def rollback(self):
+        self.sql.append("ROLLBACK")
+
+
+def test_each_read_sets_local_statement_and_lock_timeouts_on_postgres():
+    from modules.ideation import release_check
+
+    db = _RecordingSession()
+    assert release_check._read(db, lambda _db: (1, 2)) == (1, 2)
+    head = db.sql[: db.sql.index("ROLLBACK")]
+    assert "SET TRANSACTION READ ONLY" in head
+    stmt = [s for s in head if s.startswith("SET LOCAL statement_timeout")]
+    lock = [s for s in head if s.startswith("SET LOCAL lock_timeout")]
+    assert stmt and lock
+    ms = lambda s: int(s.split("=")[1].strip().strip("'").rstrip("ms"))  # noqa: E731
+    # both counts together stay well under the deploy's 15 s limit
+    assert 2 * (release_check.COUNT_BUDGET_SECONDS * 1000 + ms(stmt[0])) <= 12_000
+    assert ms(lock[0]) <= ms(stmt[0])
+
+
+def test_a_count_that_runs_out_of_time_prints_unknown(idb, monkeypatch, capsys):
+    from modules.ideation import release_check
+
+    for slug in ("late1", "late2"):
+        _idea(idb, _tenant(idb, slug))
+    clock = iter(range(0, 10_000, 100))
+    monkeypatch.setattr(release_check.time, "monotonic", lambda: next(clock))
+    monkeypatch.setattr(release_check, "_open_session", lambda: idb)
+    assert release_check.main() == 0
+    lines = capsys.readouterr().out.splitlines()
+    assert lines == ["EMBED_PRODUCT_OTHER_TENANT unknown", "FEEDBACK_WILL_BE_ADDED unknown"]
+
+
+def test_deploy_kills_the_count_after_15_seconds():
+    text = SCRIPT.read_text()
+    check = text.index(CMD)
+    line = text[text.rindex("\n", 0, check) + 1 : text.index("\n", check)]
+    assert "timeout -k 5 15 docker exec" in line
+
+
+def _deploy_block() -> str:
+    text = SCRIPT.read_text()
+    check = text.index(CMD)
+    return text[text.rindex("# 3c.", 0, check) : text.index("\n", check)]
+
+
+def _deploy_md_paragraph() -> str:
+    text = DEPLOY_MD.read_text()
+    start = text.index("EMBED_PRODUCT_OTHER_TENANT")
+    return text[text.rindex("\n\n", 0, start) : text.index("\n6. ", start)]
+
+
+@pytest.mark.parametrize("where", ["docstring", "script", "deploy_md"])
+def test_public_wording_is_neutral(where):
+    from modules.ideation import release_check
+
+    text = {
+        "docstring": lambda: release_check.__doc__,
+        "script": _deploy_block,
+        "deploy_md": _deploy_md_paragraph,
+    }[where]()
+    flat = " ".join(text.split())
+    assert NEUTRAL in flat
+    for banned in ("FOSS-", "stop working", "PR 45", "#45"):
+        assert banned not in flat
+
+
+def test_deploy_md_says_the_feedback_number_counts_only_before_that_release():
+    flat = " ".join(_deploy_md_paragraph().split())
+    assert "before" in flat and "shows 0" in flat
