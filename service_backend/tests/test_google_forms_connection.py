@@ -244,3 +244,23 @@ def test_the_test_button_with_google_down_or_a_value_missing(client, ops, saved,
     assert client.post(f"{saved}/test", json={}, headers=ops).json()["message"] == "Google could not be reached. Try again."
     result = GoogleFormsProvider().test({"switch": "on", "clientId": CLIENT_ID}, {"clientSecret": SECRET})
     assert not result.ok and result.message == "The Picker API key is missing."
+
+
+def test_the_test_button_with_a_character_google_never_uses():
+    result = GoogleFormsProvider().test(
+        {"switch": "on", "clientId": CLIENT_ID}, {"clientSecret": SECRET, "pickerApiKey": "AIza\u2011key"}
+    )
+    assert not result.ok and result.message.startswith("The Picker API key has a character")
+
+
+def test_history_names_the_real_person_behind_an_impersonation(client, ops, saved, lc):  # noqa: F811
+    from app.dependencies import get_actor_user_id
+    from app.main import app
+
+    routes = {
+        (r.path, m): {d.call for d in r.dependant.dependencies}
+        for r in app.routes if getattr(r, "path", "").startswith(URL) for m in r.methods
+    }
+    one = URL + "/{connection_id}"
+    for route in ((URL, "POST"), (one, "PATCH"), (one, "DELETE"), (one + "/activate", "POST")):
+        assert get_actor_user_id in routes[route], route

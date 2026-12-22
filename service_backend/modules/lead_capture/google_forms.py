@@ -171,7 +171,7 @@ def answers_from_response(response: Dict[str, Any], labels: Dict[str, str]) -> L
         answer = _dict(given[key])
         texts = [_dict(a).get("value") for a in _list(_dict(answer.get("textAnswers")).get("answers"))]
         files = [_dict(a).get("fileName") for a in _list(_dict(answer.get("fileUploadAnswers")).get("answers"))]
-        values = [v for v in texts + files if isinstance(v, str)]
+        values = [v.replace("\x00", "") for v in texts + files if isinstance(v, str)]
         out.append({"key": str(key)[:200], "label": labels.get(key) or UNTITLED, "values": values})
     email = response.get("respondentEmail")
     if isinstance(email, str) and email:

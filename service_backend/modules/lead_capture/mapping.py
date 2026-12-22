@@ -153,9 +153,13 @@ def typed_value(fields: Dict[str, Optional[str]], targets: Optional[List[Tuple[s
     return None
 
 
+MAX_EMAIL = 320  # lc_lead.email
+
+
 def normalise_email(value: Optional[str]) -> Optional[str]:
+    """None too for what ``lc_lead.email`` cannot hold: anybody can send one."""
     v = (value or "").strip().lower()
-    return v if "@" in v else None
+    return v if "@" in v and len(v) <= MAX_EMAIL and "\x00" not in v else None
 
 
 def normalise_phone(value: Optional[str]) -> Optional[str]:

@@ -149,6 +149,8 @@ class GoogleFormsProvider:
         for value, label in ((client_id, "Client ID"), (secret, "Client secret"), (key, "Picker API key")):
             if not value:
                 return TestResult(False, f"The {label} is missing.")
+            if not value.isascii():
+                return TestResult(False, f"The {label} has a character Google never uses. Copy it again from Google.")
         try:
             problem = self._client_problem(client_id, secret) or self._key_problem(key)
         except httpx.HTTPError:

@@ -26,6 +26,7 @@ from datetime import datetime, timedelta, timezone
 from typing import Any, Dict, List, NamedTuple, Optional, Set
 
 from sqlalchemy import or_
+from sqlalchemy.exc import DataError
 from sqlalchemy.orm import Session
 
 from app.secrets import decrypt_secret, encrypt_secret
@@ -40,6 +41,7 @@ from ..models import (
     SOURCE_LIVE,
     SOURCE_NEEDS_RECONNECT,
     SOURCE_ROUTING_STATES,
+    LcConnectSession,
     LcLead,
     LcSource,
 )
@@ -60,6 +62,7 @@ QUESTION_LABELS_KEY = "questionLabels"
 MAX_QUESTION_LABELS = 500
 MORE_WAITING = "More answers are waiting than one run reads; the next run continues."
 RECONNECT = "Google no longer accepts this sign-in for the form. Reconnect it."
+NOT_STORED = "An answer could not be stored and was left out. The form's other answers are not affected."
 SIGN_IN_AGAIN = "Sign in to Google again."
 
 
@@ -88,8 +91,23 @@ def _app(db: Session) -> GoogleFormsApp:
     return app
 
 
+def _open(principal: WizardPrincipal) -> None:
+    """A finished page is done with Google: it may not undo a disconnect."""
+    if principal.session.finished_at is not None:
+        raise SessionError(410, "SESSION_EXPIRED", "This link has expired. Start again from your app.")
+
+
+def _forget_old_sign_ins(db: Session) -> None:
+    """Delete the sign-ins nobody finished, of every tenant."""
+    db.query(LcConnectSession).filter(
+        LcConnectSession.google_forms_encrypted.isnot(None), LcConnectSession.google_forms_expires_at < _now()
+    ).update({"google_forms_encrypted": None, "google_forms_expires_at": None}, synchronize_session=False)
+    db.commit()
+
+
 def wizard_login(db: Session, principal: WizardPrincipal, code: str, redirect_uri: Optional[str]) -> None:
     """Exchange ``code`` and keep the sign-in (Fernet) on the session."""
+    _open(principal)
     app = _app(db)
     code = (code or "").strip()
     if not code or len(code) > 2048:
@@ -140,6 +158,7 @@ def picker(db: Session, principal: WizardPrincipal) -> Dict[str, Any]:
     """What Google's picker needs, read each time it opens so the page holds
     it only then: the short-lived access token (never the refresh token), the
     picker's key and the project number. Practice: the sample forms."""
+    _open(principal)
     app = _app(db)
     login = _login(principal, app)
     if app.simulated:
@@ -172,6 +191,7 @@ def connect(db: Session, principal: WizardPrincipal, form_id: str) -> LcSource:
     """Connect the chosen form, or reconnect this tenant's source on it (same
     id, field map and leads). The form is read once first: what Google refuses
     now would only fail later, with nobody watching."""
+    _open(principal)
     app = _app(db)
     login = _login(principal, app)
     clean = google_forms.valid_form_id(form_id)
@@ -228,6 +248,8 @@ def connect(db: Session, principal: WizardPrincipal, form_id: str) -> LcSource:
     source_service.record_event(db, source, action, principal.actor, before, SOURCE_LIVE)
     delivery_ids = source_service.emit_source_updated(db, source, action)
     session.source_id = source.id
+    # From here only the source holds the sign-in, so a disconnect ends it.
+    session.google_forms_encrypted = session.google_forms_expires_at = None
     db.commit()
     delivery_service.enqueue(delivery_ids)
     if before == SOURCE_NEEDS_RECONNECT:
@@ -241,6 +263,9 @@ def connect(db: Session, principal: WizardPrincipal, form_id: str) -> LcSource:
 class _Access(NamedTuple):
     token: str
     dev: bool
+
+    def __repr__(self) -> str:
+        return f"_Access(dev={self.dev})"
 
 
 def _access(source: LcSource, api: GoogleFormsClient) -> _Access:
@@ -362,6 +387,13 @@ def _store(
 class _Read(NamedTuple):
     leads: int
     complete: bool
+    skipped: int = 0
+
+    @property
+    def note(self) -> Optional[str]:
+        if not self.complete:
+            return MORE_WAITING
+        return NOT_STORED if self.skipped else None
 
 
 def _read_answers(
@@ -379,7 +411,7 @@ def _read_answers(
     since = None if old else max(cursor - OVERLAP, joined)
     db.rollback()  # no transaction held open while Google answers
     deadline = time.monotonic() + RUN_BUDGET_SECONDS
-    leads = 0
+    leads = skipped = 0
     for page in api.response_pages(access.token, form_id, since=since, dev=access.dev):
         wanted: Dict[str, Dict[str, Any]] = {}
         for response in page:
@@ -392,10 +424,17 @@ def _read_answers(
             if lead_id in held:
                 continue
             if time.monotonic() >= deadline:
-                return _Read(leads, False)
-            leads += _store(db, source_id, form, response, lead_id, labels, old=old)
+                return _Read(leads, False, skipped)
+            try:
+                leads += _store(db, source_id, form, response, lead_id, labels, old=old)
+            except DataError:
+                # This answer can never be stored. Anybody can send one, so it
+                # may not hold up the answers after it.
+                db.rollback()
+                skipped += 1
+                logger.error("google forms answer %s of source %s was refused by the database", lead_id, source_id)
         db.rollback()
-    return _Read(leads, True)
+    return _Read(leads, True, skipped)
 
 
 def _client_for(db: Session, source_id: str) -> Optional[GoogleFormsClient]:
@@ -442,7 +481,7 @@ def read_source(db: Session, source_id: str) -> int:
         backfill_service._finish(db, source_id, error="The last read failed. It runs again in 5 minutes.")
         raise
     backfill_service._finish(
-        db, source_id, error=None if read.complete else MORE_WAITING, cursor=started if read.complete else None
+        db, source_id, error=read.note, cursor=started if read.complete else None
     )
     return read.leads
 
@@ -534,7 +573,7 @@ def import_existing(db: Session, source_id: str) -> int:
     except Exception:
         _end_import(db, source_id, done=False)
         raise
-    _end_import(db, source_id, done=read.complete)
+    _end_import(db, source_id, done=read.complete, error=read.note if read.complete else None)
     if not read.complete:
         enqueue_import(source_id)
     return read.leads
@@ -545,6 +584,7 @@ def import_existing(db: Session, source_id: str) -> int:
 def run_due(db: Session) -> int:
     """Every 5 minutes: one task per ``LIVE`` source of every tenant, so a
     slow or failing form holds nobody else up, plus any import left open."""
+    _forget_old_sign_ins(db)
     if google_forms_app.load(db) is None:
         return 0
     live = db.query(LcSource.id).filter(LcSource.platform == PLATFORM_GOOGLE_FORMS, LcSource.status == SOURCE_LIVE)

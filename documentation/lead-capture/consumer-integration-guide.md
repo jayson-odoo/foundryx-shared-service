@@ -705,6 +705,7 @@ form's title, `createdAt` = when the person sent it, `isTest: false`, and:
   you mapped another question to that field.
 - An answer with no map goes to notes as `<label>: <value>` (other platforms keep `<key>: <value>`).
 - An answer the person edits later stores nothing new: the first version is the lead.
+- An answer the database refuses is left out so the ones after it still arrive; `backfillLastError` says so.
 
 **Questions.** `GET /sources/{id}/forms/{formId}/questions` reads the live form: `key`, `label`, `options`, and `type`
 one of `text`, `paragraph`, `radio`, `checkbox`, `dropdown`, `scale`, `rating`, `date`, `time`, `file`, `email`. The

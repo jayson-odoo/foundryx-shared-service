@@ -19,7 +19,7 @@ from sqlalchemy.orm import Session
 
 from app.config import settings
 from app.database import get_db
-from app.dependencies import require_permission
+from app.dependencies import get_actor_user_id, require_permission
 from app.models.user import User
 from app.schemas.integration import (
     ConnectionCreateRequest,
@@ -158,9 +158,10 @@ def export_connections(
 def create_connection(
     payload: ConnectionCreateRequest,
     user: User = Depends(require_permission("integrations.manage")),
+    actor_id: str = Depends(get_actor_user_id),
     db: Session = Depends(get_db),
 ) -> ConnectionOut:
-    return IntegrationService(db).create(user.tenant_id, payload, actor_id=user.id)
+    return IntegrationService(db).create(user.tenant_id, payload, actor_id=actor_id)
 
 
 @router.get("/connections/{connection_id}", response_model=ConnectionOut)
@@ -186,28 +187,31 @@ def update_connection(
     connection_id: str,
     payload: ConnectionUpdateRequest,
     user: User = Depends(require_permission("integrations.manage")),
+    actor_id: str = Depends(get_actor_user_id),
     db: Session = Depends(get_db),
 ) -> ConnectionOut:
-    return IntegrationService(db).update(user.tenant_id, connection_id, payload, actor_id=user.id)
+    return IntegrationService(db).update(user.tenant_id, connection_id, payload, actor_id=actor_id)
 
 
 @router.delete("/connections/{connection_id}", status_code=status.HTTP_204_NO_CONTENT)
 def delete_connection(
     connection_id: str,
     user: User = Depends(require_permission("integrations.manage")),
+    actor_id: str = Depends(get_actor_user_id),
     db: Session = Depends(get_db),
 ) -> None:
-    IntegrationService(db).delete(user.tenant_id, connection_id, actor_id=user.id)
+    IntegrationService(db).delete(user.tenant_id, connection_id, actor_id=actor_id)
 
 
 @router.post("/connections/{connection_id}/activate", response_model=ConnectionOut)
 def activate_connection(
     connection_id: str,
     user: User = Depends(require_permission("integrations.manage")),
+    actor_id: str = Depends(get_actor_user_id),
     db: Session = Depends(get_db),
 ) -> ConnectionOut:
     """Make this STORAGE connection the tenant's active write-target."""
-    return IntegrationService(db).set_active(user.tenant_id, connection_id, actor_id=user.id)
+    return IntegrationService(db).set_active(user.tenant_id, connection_id, actor_id=actor_id)
 
 
 @router.post("/connections/{connection_id}/test", response_model=TestResultOut)

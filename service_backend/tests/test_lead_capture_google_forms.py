@@ -12,12 +12,20 @@ from urllib.parse import parse_qs, unquote
 
 import httpx
 import pytest
+from sqlalchemy.exc import DataError
 
 from app.models import DEFAULT_TENANT_ID, PLATFORM_TENANT_ID, Connection
 from app.secrets import decrypt_secret, encrypt_secret
 from modules.lead_capture import google_forms, google_forms_app, google_oauth, mapping
 from modules.lead_capture.models import LcConnectSession, LcLead, LcSource
-from modules.lead_capture.services import backfill_service, connect_session_service, google_forms_service, key_service
+from modules.lead_capture.services import (
+    backfill_service,
+    connect_session_service,
+    google_forms_service,
+    key_service,
+    leadgen_service,
+    source_service,
+)
 from tests.test_lead_capture_lc import ORIGIN, _gw, _key_with_origins, _wizard
 from tests.test_lead_capture_prototype import (  # noqa: F401 - pytest fixtures
     TENANT_B,
@@ -779,3 +787,71 @@ def test_times_with_nine_digits_parse():
 
 def test_every_form_id_google_uses_is_accepted():
     assert google_forms.valid_form_id("1a_B-9") and not google_forms.valid_form_id("a/b") and not google_forms.valid_form_id("")
+
+
+# ── security review ─────────────────────────────────────────────────────────
+
+def _sessions(session_factory) -> list:
+    with session_factory() as db:
+        return [s.google_forms_encrypted for s in db.query(LcConnectSession)]
+
+
+def test_the_sign_in_is_gone_once_the_form_is_connected(client, crm, google, lc):  # noqa: F811
+    """The page may not reconnect a source somebody disconnected since."""
+    wiz = _wizard(client, crm, channel="google_forms")
+    _sign_in(client, wiz)
+    made = client.post(f"{WIZ}/google-forms/connect", json={"formId": FORM}, headers=wiz).json()
+    assert _sessions(lc) == [None]
+    assert client.post(f"{WIZ}/finish", headers=wiz).status_code == 200
+    with lc() as db:
+        source_service.disconnect(db, DEFAULT_TENANT_ID, made["id"], source_service.Actor.user(None))
+    for call in (
+        client.post(f"{WIZ}/google-forms/picker", headers=wiz),
+        client.post(f"{WIZ}/google-forms/connect", json={"formId": FORM}, headers=wiz),
+        _sign_in(client, wiz),
+    ):
+        assert (call.status_code, call.json()["error"]["code"]) == (410, "SESSION_EXPIRED")
+    assert _row(lc, made["id"]).status == "DISCONNECTED" and _sessions(lc) == [None]
+
+
+def test_an_abandoned_sign_in_is_deleted_by_the_tick(client, crm, google, lc):  # noqa: F811
+    _sign_in(client, _wizard(client, crm, channel="google_forms"))
+    with lc() as db:
+        google_forms_service.run_due(db)
+    assert _sessions(lc) != [None]  # still in use
+    with lc() as db:
+        db.query(LcConnectSession).update({"google_forms_expires_at": datetime.now(timezone.utc) - timedelta(seconds=1)})
+        db.commit()
+    _save_app(lc, "off")  # also while the channel is off
+    with lc() as db:
+        google_forms_service.run_due(db)
+    assert _sessions(lc) == [None]
+
+
+@pytest.mark.parametrize("bad", ["a@" + "b" * 400, "a\x00b@example.com"])
+def test_an_email_no_column_holds_is_not_one(bad):
+    assert mapping.normalise_email(bad) is None
+
+
+def test_one_answer_the_database_refuses_does_not_stop_the_rest(client, crm, google, lc, posts, source, monkeypatch, caplog):  # noqa: F811
+    google.responses = _three()
+    refused = google.responses[1]["responseId"]
+    store = leadgen_service.store_for_sources
+
+    def pick(db, sources, **kw):
+        if kw["platform_lead_id"] == refused:
+            raise DataError("insert", {}, Exception(ANSWER))
+        return store(db, sources, **kw)
+
+    monkeypatch.setattr(leadgen_service, "store_for_sources", pick)
+    before = _row(lc, source).cursor_at
+    assert _run(lc, source) == 2
+    row = _row(lc, source)
+    assert refused not in {lead.platform_lead_id for lead in _leads(lc)}
+    assert row.cursor_at > before and "could not be stored" in row.backfill_last_error
+    logged = "\n".join(f"{r.getMessage()} {r.exc_text or ''}" for r in caplog.records)
+    assert refused in logged and ANSWER not in logged
+
+
+def test_a_token_is_not_in_a_repr():
+    assert ACCESS not in repr(google_forms_service._Access(ACCESS, False))
