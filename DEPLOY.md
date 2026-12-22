@@ -536,8 +536,8 @@ waited for a lock on the same table.
   either. The workflow's file-sync step writes the script, compose and
   `.env` under the same lock (60s wait, then a named error), so CI never
   rewrites files under a running manual deploy. The script waits up to
-  `DEPLOY_LOCK_TIMEOUT_SECONDS` (default 300: wait + a worst-case ~11 min
-  deploy, and a studio step of at most 5 min, must fit the CI step's 21 min), then
+  `DEPLOY_LOCK_TIMEOUT_SECONDS` (default 300: wait + a worst-case 17.5 min
+  deploy, and a studio step of at most 5 min, must fit the CI step's 35 min), then
   exits 1 with `::error::DEPLOY ABORTED (another blue/green deploy holds ...;
   holder: pid=.. image_tag=.. started=..)` having pulled, started and swapped
   nothing. The lock lives with the process: a killed deploy releases it.

@@ -96,9 +96,10 @@ TICK_SECONDS=2
 # remotely. Taken BEFORE .active_color is read. The kernel drops the lock when
 # this process exits, however it exits (no stale-lock cleanup needed).
 DEPLOY_LOCK_FILE="${DEPLOY_LOCK_FILE:-.blue_green_deploy.lock}"
-# 5 min: a full deploy itself can take ~11 min worst case (4 min health + drain
-# + 4 x 90s worker gates), the designer studio after it at most 5 min (step 7d),
-# and wait + deploy + studio must fit the CI step's 21 min.
+# 5 min: a full deploy itself can wait 17.5 min worst case (2 x 4 min health +
+# drain + 6 x 90s worker gates), the designer studio after it at most 5 min (step
+# 7d), and ssh port + lock + deploy + studio must fit the CI step's 35 min, with
+# the rest left for the image pulls.
 DEPLOY_LOCK_TIMEOUT_SECONDS="${DEPLOY_LOCK_TIMEOUT_SECONDS:-300}"
 if ! command -v flock >/dev/null 2>&1; then
   echo "::error::DEPLOY ABORTED (flock not found - install util-linux). Refusing to deploy without the deploy lock." >&2

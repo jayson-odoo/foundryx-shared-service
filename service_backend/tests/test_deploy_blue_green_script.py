@@ -330,16 +330,26 @@ def test_the_studio_comes_after_everything_the_release_needs_and_every_step_has_
     for step in ("image_registry", " login ghcr.io ", f" pull {STUDIO_PIN}", "session_secret", "--profile studio up "):
         assert any(step in line for line in limited), step
     assert _line_index(calls, " logout ghcr.io") > _line_index(calls, f" pull {STUDIO_PIN}")
-    # `timeout -k <grace> <limit> ...` (0 = no limit). A wait for the lock, the slowest release (~11 min) and the
+    # `timeout -k <grace> <limit> ...` (0 = no limit). A wait for the ssh port and the lock, the slowest release and the
     # slowest studio together fit the CI step, or a stalled download turns a finished release red.
     studio = [line.split() for line in limited if line.split()[1] == "-k"]
     assert len(studio) == 6 and all(int(words[3]) > 0 for words in studio)
     slowest = sum(int(words[2]) + int(words[3]) for words in studio)
-    lock_wait = int(re.search(r"DEPLOY_LOCK_TIMEOUT_SECONDS:-(\d+)", SCRIPT.read_text())[1])
+    text = SCRIPT.read_text()
+
+    def default(name):
+        return int(re.search(name + r":-(\d+)", text)[1])
+
+    def waited_for(first):  # how many containers the loop that starts with `first` waits for, one after the other
+        return len(re.search(rf"^for svc in ({first} [^;]+); do", text, re.M)[1].split())
+
+    lock_wait, tick = default("DEPLOY_LOCK_TIMEOUT_SECONDS"), int(re.search(r"^TICK_SECONDS=(\d+)", text, re.M)[1])
+    release = default("DRAIN_SECONDS") + tick * (
+        waited_for("backend") * default("HEALTH_WAIT_TICKS") + waited_for("worker_workflow") * default("WORKER_WAIT_TICKS"))
     assert slowest <= lock_wait  # so a CI retry gets the lock from a first attempt that is still at the studio
     steps = [s for job in yaml.safe_load((REPO / ".github/workflows/deploy.yml").read_text())["jobs"].values() for s in job.get("steps", [])]
     [step] = [s for s in steps if "scripts/blue_green_deploy.sh" in str(s.get("with", {}).get("command", "")) and "IMAGE_TAG" in s["with"]["command"]]
-    assert int(step["with"]["timeout_minutes"]) * 60 >= 11 * 60 + lock_wait + slowest
+    assert int(step["with"]["timeout_minutes"]) * 60 >= 120 + lock_wait + release + slowest
     assert list(scratch.iterdir()) == []
 
 
