@@ -49,9 +49,9 @@ TIMEOUT_SECONDS = 8.0
 # At most this many CRM reads at once per tenant (per backend process); one more answers
 # 503 at once, so a slow CRM cannot hold the shared worker threads.
 MAX_CONCURRENT_PER_TENANT = 4
-# At most this many requests wait for a read another request has started (``_shared_read``);
-# one more answers 503 at once, for the same reason.
-MAX_WAITING_PER_READ = 12
+# At most this many requests per tenant, over all its companies, wait for a read another request
+# has started (``_shared_read``); one more answers 503 at once, for the same reason.
+MAX_WAITING_PER_TENANT = 12
 PAGE_SIZE = 200
 MAX_PAGES = 3
 MAX_RESPONSE_BYTES = 8 * 1024 * 1024
@@ -80,46 +80,44 @@ def _tenant_slot(tenant_id: str) -> Iterator[None]:
         slot.release()
 
 
-class _Read:
-    def __init__(self) -> None:
-        self.answer: Future = Future()
-        self.waiting = 0
-
-
 _reads_lock = threading.Lock()
-_reads: Dict[Hashable, _Read] = {}
+_reads: Dict[Hashable, Future] = {}
+_waiting: Dict[str, int] = {}
 
 
-def _shared_read(key: Hashable, read: Callable[[], List[Dict[str, Any]]]) -> List[Dict[str, Any]]:
-    """``read()``, or the answer of an equal read already under way in this process: opening the
-    designer asks for the same list many times at once. Nothing is kept after the read has ended,
-    so the next request asks the CRM again. A failure is everyone's failure."""
+def _shared_read(tenant_id: str, key: Hashable, read: Callable[[], List[Dict[str, Any]]]) -> List[Dict[str, Any]]:
+    """``read()``, or the answer of the tenant's equal read already under way in this process:
+    opening the designer asks for the same list many times at once. Nothing is kept after the read
+    has ended, so the next request asks the CRM again. A failure is everyone's failure."""
+    key = (tenant_id, key)
+    mine: Future = Future()
     with _reads_lock:
-        shared = _reads.get(key)
-        if shared is None:
-            mine = _reads[key] = _Read()
-        elif shared.waiting >= MAX_WAITING_PER_READ:
-            raise CatalogueUnavailable("busy")
-        else:
-            shared.waiting += 1
-    if shared is not None:
-        release_read_transactions()
+        shared = _reads.setdefault(key, mine)
+        if shared is not mine:
+            if _waiting.get(tenant_id, 0) >= MAX_WAITING_PER_TENANT:
+                raise CatalogueUnavailable("busy")
+            _waiting[tenant_id] = _waiting.get(tenant_id, 0) + 1
+    if shared is not mine:
         try:
-            rows = shared.answer.result(TIMEOUT_SECONDS)
+            release_read_transactions()
+            rows = shared.result(TIMEOUT_SECONDS)
         except FutureTimeout:
             raise CatalogueUnavailable("over budget") from None
+        finally:
+            with _reads_lock:
+                _waiting[tenant_id] -= 1
+                if not _waiting[tenant_id]:
+                    del _waiting[tenant_id]
+        if rows is None:
+            raise CatalogueUnavailable("shared read failed")
         return [dict(row) for row in rows]
+    rows = None
     try:
         rows = read()
-    except BaseException as exc:
-        failure = exc if isinstance(exc, CatalogueUnavailable) else CatalogueUnavailable("shared read failed")
+    finally:
         with _reads_lock:
             del _reads[key]
-        mine.answer.set_exception(failure)
-        raise
-    with _reads_lock:
-        del _reads[key]
-    mine.answer.set_result(rows)
+        mine.set_result(rows)  # None = it failed; the reader itself raises the cause
     return [dict(row) for row in rows]
 
 
@@ -387,7 +385,7 @@ def products(db: Session, tenant_id: str, company: str) -> Dict[str, Any]:
         with _tenant_slot(tenant_id):
             return placeable_rows(source, company)
 
-    rows = _shared_read((tenant_id, company, source.identity), read)
+    rows = _shared_read(tenant_id, (company, source.identity), read)
     return {"data": rows, "total": len(rows), "limit": len(rows), "offset": 0}
 
 
