@@ -23,7 +23,8 @@ from .lines import design_lines
 logger = logging.getLogger(__name__)
 
 UNAVAILABLE = "The quotation could not be sent to the CRM. Try again in a minute."
-KEY_REFUSED = "permission_denied"  # the key's own right, not the person's
+# The key's own set-up (its right, its company), never the person's fault.
+KEY_REFUSED = ("permission_denied", "planner_company_unresolved")
 ANSWER_TEXT = ("quotationId", "quotationNumber", "status", "total")
 
 
@@ -77,10 +78,15 @@ def send(db: Session, user: StudioUser, design_id: str, body: Any) -> Dict[str, 
     if status in (403, 404, 409, 422):
         refusal = _refusal(answer)
         message = refusal.get("message")
-        if refusal.get("code") != KEY_REFUSED and isinstance(message, str) and message.strip():
+        if refusal.get("code") not in KEY_REFUSED and isinstance(message, str) and message.strip():
             raise P3Error(status, str(refusal.get("code") or "refused"), message.strip()[:500])
     if status != 200 or not isinstance(answer, dict) or not all(isinstance(answer.get(k), str) for k in ANSWER_TEXT):
         raise _unavailable(design_id, f"status {status}")
+
+    # The CRM never goes back to an older version, so what it quoted may be newer than what was sent.
+    quoted = answer.get("revision")
+    if isinstance(quoted, int) and not isinstance(quoted, bool) and quoted > 0:
+        number = quoted
 
     # The CRM call held no row: lock now, so two answers count one after the other.
     db.expire_all()
