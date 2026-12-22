@@ -36,7 +36,27 @@ A systemd unit on the server runs the relay, bound to the gateway only, and rest
 
 Provider `sql_database` (type `erp`), read-only login.
 
-The backend refuses a SQL source host that is, or resolves to, a private, loopback, link-local or metadata address, at save and again before every connection (FOSS-22). `host.docker.internal` resolves to the gateway, a private address, so it is listed in the operator setting `AUTOCOUNT_SQL_ALLOWED_HOSTS` (compose default `host.docker.internal`; comma list of `host` or `host:port`). Production should narrow it to `host.docker.internal:<sql-port>` (GitHub variable `AUTOCOUNT_SQL_ALLOWED_HOSTS`, rendered by deploy.yml). Local dev on the VPN adds `<sql-host>` to the same setting in its `.env`. Tenants cannot edit it, and an allowed name does not allow its address typed as a literal. The connection is pinned to the checked address: PostgreSQL keeps the name (libpq `hostaddr` carries the address, so TLS and SNI still see the name), while SQL Server and MySQL connect to the address itself. A hosted SQL Server or MySQL that routes or checks its certificate by server name (for example an Azure SQL gateway) therefore needs its name on the allowlist, which connects by name without pinning.
+## Servers inside our network
+
+A platform operator keeps the list on Settings > Integrations of the `platform` workspace, entry **AutoCount servers inside our network** (right `integrations.manage`). It needs no deploy and no restart: every connection reads it again. Tenants never see it.
+
+- **To allow a server:** open the entry, tab **Not on the list**, check that the server is ours, press **Allow**. Or press Edit and add a line: `host` (any port) or `host:port`. The list starts with `host.docker.internal`, the relay; narrow it to `host.docker.internal:<sql-port>`.
+- **Refuse servers that are not on the list** is off when it ships: such a server works as before and shows on the **Not on the list** tab. It cannot be turned on while a connection in use is not on the list; the message names the connections. Way back: turn it off.
+- With it on, a host that is, or resolves to, a private, loopback, link-local or metadata address and is not on the list is refused at save, at Test connection and before every connection. An allowed name does not allow its address typed as a number.
+- With it on, a connection to a server outside our network goes to the address that was checked: PostgreSQL keeps the name (libpq `hostaddr`, so TLS and SNI still see it), SQL Server and MySQL connect to the address itself. A hosted SQL Server or MySQL that routes or checks its certificate by server name (for example an Azure SQL gateway) needs its name on the list before the switch goes on, which connects by name.
+- If the list cannot be read, only the relay and servers outside our network connect.
+
+The release check `check-line-notes` prints a company id and one word:
+
+| Word | Meaning | Release |
+|---|---|---|
+| `OK` | the line notes database answered | goes on |
+| `NO_CONNECTION` | the company has none set | goes on |
+| `HOST_REFUSED` | the switch is on and the server is not on the list: allow it | stops |
+| `HOST_NOT_FOUND` | the server name does not resolve | stops |
+| `CONNECT` | no answer, or the login or database name was refused | stops |
+| `QUERY` | connected, but the `PO` / `PODTL` tables did not answer | stops |
+| `READ_FAILED` | anything else, for example a stored password that cannot be read | stops |
 
 ## Runbook
 

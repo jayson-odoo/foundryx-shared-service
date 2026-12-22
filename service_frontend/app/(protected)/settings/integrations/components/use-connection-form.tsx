@@ -4,7 +4,7 @@ import { useCallback, useEffect, useMemo, useState } from 'react';
 import { useRouter } from 'next/navigation';
 import { zodResolver } from '@hookform/resolvers/zod';
 import { useForm, type UseFormReturn } from 'react-hook-form';
-import { CircleCheck, HardDriveDownload, History, Plug, PlugZap, Unplug } from 'lucide-react';
+import { CircleCheck, HardDriveDownload, History, ListX, Plug, PlugZap, Unplug } from 'lucide-react';
 import { toast } from '@/lib/toast';
 import { useFx } from '@/hooks/use-fx';
 import { useFxActor } from '@/components/fx/pages/w4-templates/use-fx-actor';
@@ -15,6 +15,7 @@ import { integrationService } from '@/services/integration-service';
 import type { Connection, IntegrationProvider } from '@/types/integration';
 import { ConfigurationTab, HealthCard } from './connection-form-fields';
 import { connectionHistoryRows } from './connection-history';
+import { NotListedServers } from './not-listed-servers';
 import { useConnectionActions } from './use-connection-actions';
 import { connectionFormHref, connectionFormPath, integrationsListPath } from './paths';
 import {
@@ -32,6 +33,9 @@ const FX_FORM_ICONS = {
   'migrate-storage': <HardDriveDownload aria-hidden="true" className="size-[18px]" />,
   disconnect: <Unplug aria-hidden="true" className="size-[18px]" />,
 };
+
+/** Platform-only records: new, so no frozen old look holds them back. */
+const PLATFORM_ONLY_TYPES = ['google_forms', 'autocount_servers'];
 
 const BLANK: ConnectionFormValues = { provider: '', name: '', config: {}, credentials: {} };
 
@@ -177,6 +181,14 @@ export function useConnectionForm(
     () => (recordId ? connectionHistoryRows(recordId) : Promise.resolve([])),
     [recordId],
   );
+  // Re-pull the record: a test flips its status, Allow adds to its list.
+  const reloadConnection = useCallback(() => {
+    if (!recordId) return;
+    integrationService
+      .get(recordId)
+      .then(setConnection)
+      .catch(() => {});
+  }, [recordId]);
   const buildRecordHref = useCallback(
     (recordId: string, ctx: string, index: number) => connectionFormHref(recordId, { ctx, index }),
     [],
@@ -228,9 +240,19 @@ export function useConnectionForm(
             </>
           ),
         },
-        // The old look is frozen by its parity snapshots, so there only our own
-        // app's record, which it never had, shows its History.
-        ...(connection && (fx || connection.type === 'google_forms')
+        ...(connection?.type === 'autocount_servers'
+          ? [
+              {
+                id: 'not-listed',
+                label: 'Not on the list',
+                icon: ListX,
+                render: () => <NotListedServers onAllowed={reloadConnection} />,
+              },
+            ]
+          : []),
+        // The old look is frozen by its parity snapshots, so there only a
+        // platform-only record, which it never had, shows its History.
+        ...(connection && (fx || PLATFORM_ONLY_TYPES.includes(connection.type))
           ? [
               {
                 id: 'history',
@@ -251,13 +273,7 @@ export function useConnectionForm(
       actionRows: connection ? [connection] : [],
       // Form-surface Test flips status/lastTestedAt - re-pull the record so
       // the Health card reflects it without a page refresh.
-      onReload: () => {
-        if (!connection) return;
-        integrationService
-          .get(connection.id)
-          .then(setConnection)
-          .catch(() => {});
-      },
+      onReload: reloadConnection,
       editable: !creating,
       editPermission: 'integrations.manage',
       initialEditing: creating ? true : initialEditing,
@@ -300,6 +316,7 @@ export function useConnectionForm(
     fetchRecordAt,
     buildRecordHref,
     loadHistory,
+    reloadConnection,
   ]);
 
   return { config, form, isLoading, notFound };

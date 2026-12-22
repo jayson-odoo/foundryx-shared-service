@@ -180,3 +180,37 @@ describe('ConfigurationTab - field hint (SS-STOCK-PAGE-PAUSE-CONFIG)', () => {
     expect(container.querySelector('[data-field-hint]')).toBeNull();
   });
 });
+
+describe('a textarea field', () => {
+  const LIST: IntegrationProvider = {
+    ...PROVIDER,
+    fields: [{ key: 'hosts', label: 'Allowed servers', type: 'textarea', required: false, defaultValue: 'a\nb:1' }],
+  };
+
+  function Host({ editing }: { editing: boolean }) {
+    const form = useForm<ConnectionFormValues>({ defaultValues: defaultsForProvider(LIST) });
+    const saved = { type: 'erp', provider: 'fixture', name: 'x', config: { hosts: 'a\nb:1' } } as unknown as Connection;
+    return (
+      <Form {...form}>
+        <ConfigurationTab
+          form={form}
+          editing={editing}
+          creating={false}
+          providers={[LIST]}
+          provider={LIST}
+          onProviderChange={vi.fn()}
+          connection={saved}
+        />
+      </Form>
+    );
+  }
+
+  it('keeps one line per entry, in edit and in read mode', () => {
+    const { unmount } = render(<Host editing />);
+    const box = document.querySelector('textarea');
+    expect(box?.value).toBe('a\nb:1');
+    unmount();
+    render(<Host editing={false} />);
+    expect(screen.getByText((_t, el) => el?.textContent === 'a\nb:1' && el.tagName === 'SPAN')).toHaveClass('whitespace-pre-line');
+  });
+});

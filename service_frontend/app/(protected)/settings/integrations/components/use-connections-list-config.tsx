@@ -67,6 +67,7 @@ export const FX_TYPE_LABELS: Record<string, string> = {
   scm: 'Source control',
   catalogue: 'Catalogue',
   google_forms: 'Google Forms',
+  autocount_servers: 'AutoCount servers',
 };
 
 export interface UseConnectionsListConfigOptions {
