@@ -10,7 +10,7 @@ from __future__ import annotations
 
 from typing import Any, Dict, List
 
-from .spec import AGGREGATES, BUCKETS, FILTER_OPS, PERIODS, SHOWS_NOW, final_lookup_round
+from .spec import AGGREGATES, BUCKETS, FILTER_OPS, LAYOUTS, PERIODS, PERIODS_ALL, SHOWS_NOW, final_lookup_round
 
 DEFAULT_DRAWS = list(SHOWS_NOW)
 _PATH = r"^[a-z][a-z0-9_]{0,63}(\.[a-z][a-z0-9_]{0,63}){0,2}$"
@@ -46,11 +46,14 @@ def _query() -> Dict[str, Any]:
 
 
 def _tile(draws: List[str], with_id: bool) -> Dict[str, Any]:
+    display: Dict[str, Any] = {"horizontal": {"type": "boolean"}}
+    if "ranking" in draws:
+        display["layout"] = {"type": "string", "enum": list(LAYOUTS)}
     props: Dict[str, Any] = {
         "title": {"type": "string", "minLength": 1, "maxLength": 80},
         "show": {"type": "string", "enum": list(draws)},
         "source": _obj({"kind": {"type": "string", "enum": ["query"]}, "spec": _query()}, ["kind", "spec"]),
-        "display": _obj({"horizontal": {"type": "boolean"}}, []),
+        "display": _obj(display, []),
     }
     required = ["title", "show", "source"]
     if with_id:
@@ -68,7 +71,9 @@ def build_output_schema(catalogue: Dict[str, Any]) -> Dict[str, Any]:
     if not (isinstance(draws, list) and draws and all(isinstance(d, str) for d in draws)):
         draws = DEFAULT_DRAWS
     tile_id = {"type": "string", "pattern": r"^t[0-9]{1,3}$"}
-    period = {"anyOf": [{"type": "string", "enum": list(PERIODS)},
+    # A product that does not draw `ranking` yet predates contract v5 and refuses its period names too.
+    periods = PERIODS_ALL if "ranking" in draws else PERIODS
+    period = {"anyOf": [{"type": "string", "enum": list(periods)},
                         _obj({"from": {"type": "string"}, "to": {"type": "string"}}, ["from", "to"])]}
     ops = [
         _op("add_tile", {"tile": _tile(draws, True)}, ["tile"]),

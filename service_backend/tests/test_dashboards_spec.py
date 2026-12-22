@@ -77,7 +77,8 @@ def test_rich_spec_validates_clean():
 
 def test_all_named_periods_accepted():
     for p in ("today", "yesterday", "this_week", "last_week", "this_month", "last_month",
-              "this_quarter", "last_quarter", "this_year", "last_year"):
+              "this_quarter", "last_quarter", "this_year", "last_year",
+              "mtd", "qtd", "ytd", "last_1m", "last_3m", "last_6m", "last_12m"):
         assert vs(spec_with(tile(1), period=p)) == [], p
 
 

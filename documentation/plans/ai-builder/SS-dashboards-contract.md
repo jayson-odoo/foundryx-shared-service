@@ -1,6 +1,8 @@
-# Contract: shared service dashboards (builder + store), v4
+# Contract: shared service dashboards (builder + store), v5
 
-Status: v4 (3 Dec 2026, lanes AI-DASHBOARD-BUILDER-S2 + SS-DASHBOARD-LOOKUP-NOMATCH): a name lookup with no match
+Status: v5 (22 Dec 2026, lane AI-DASH-BUILDER-S3, slice A1): seven period names, `show: "ranking"`, `display.layout`,
+`size` drawn, `popup` listed in `drill`. Every new word is optional and spec `version` stays 1, so a v4 spec is a valid
+v5 spec. The shared service accepts these words BEFORE the CRM sends them. v4 (3 Dec 2026, lanes AI-DASHBOARD-BUILDER-S2 + SS-DASHBOARD-LOOKUP-NOMATCH): a name lookup with no match
 comes back as data (`field_label` / `value_count` / `values` on a `catalogue.names` entry) and the CRM sends
 `catalogue.lookups_left` (2, 1, 0) so the last call never stops at a cap; see 3.1 and 4. v3: the name lookup round
 (`resolvable` fields, `catalogue.names`, `need_names`). v2 written by lane AI-DASHBOARD-BUILDER-S1-CRM (28 Nov 2026). v2 = owner 28 Nov ~13:45: up to 5 images per
@@ -55,7 +57,8 @@ tile `title` 1-80 chars, tile `id` matches `^t[0-9]{1,3}$` and is unique within 
     "period": {
       "oneOf": [
         {"enum": ["today", "yesterday", "this_week", "last_week", "this_month", "last_month",
-                  "this_quarter", "last_quarter", "this_year", "last_year"]},
+                  "this_quarter", "last_quarter", "this_year", "last_year",
+                  "mtd", "qtd", "ytd", "last_1m", "last_3m", "last_6m", "last_12m"]},
         {"type": "object", "additionalProperties": false, "required": ["from", "to"],
          "properties": {"from": {"type": "string", "format": "date"}, "to": {"type": "string", "format": "date"}}}
       ]
@@ -69,7 +72,7 @@ tile `title` 1-80 chars, tile `id` matches `^t[0-9]{1,3}$` and is unique within 
         "id": {"type": "string", "pattern": "^t[0-9]{1,3}$"},
         "title": {"type": "string", "minLength": 1, "maxLength": 80},
         "show": {"enum": ["number", "kpi_target", "gauge", "line", "area", "bar", "stacked_bar", "combo", "pie",
-                          "scatter", "heatmap", "table", "pivot", "map", "widget"]},
+                          "scatter", "heatmap", "table", "pivot", "map", "widget", "ranking"]},
         "source": {"$ref": "#/$defs/source"},
         "series": {"type": "array", "minItems": 1, "maxItems": 4, "items": {"$ref": "#/$defs/series_item"}},
         "calc": {"type": "array", "maxItems": 4, "items": {"$ref": "#/$defs/calc"}},
@@ -81,7 +84,7 @@ tile `title` 1-80 chars, tile `id` matches `^t[0-9]{1,3}$` and is unique within 
         "position": {"type": "object", "additionalProperties": false, "required": ["x", "y"],
                      "properties": {"x": {"type": "integer", "minimum": 0, "maximum": 3},
                                     "y": {"type": "integer", "minimum": 0, "maximum": 99}}},
-        "drill": {"enum": ["list", "none"]}
+        "drill": {"enum": ["list", "popup", "none"]}
       }
     },
     "series_item": {
@@ -117,7 +120,8 @@ tile `title` 1-80 chars, tile `id` matches `^t[0-9]{1,3}$` and is unique within 
         "axis_min": {"type": "number"}, "axis_max": {"type": "number"},
         "top_n": {"type": "integer", "minimum": 1, "maximum": 50},
         "other_bucket": {"type": "boolean"},
-        "horizontal": {"type": "boolean"}
+        "horizontal": {"type": "boolean"},
+        "layout": {"enum": ["race", "podium"]}
       }
     },
     "source": {
@@ -194,10 +198,20 @@ Rules on top of the schema (both sides check them; SS on save, builder turn and 
   `bucket`, exactly 1 aggregate ("This table needs one grouping down, one date grouping across and one total.");
   `pie` = exactly 1 `group_by` without a `bucket`, exactly 1 aggregate ("A pie needs one grouping and one total.");
   `stacked_bar` = exactly 2 `group_by`, exactly 1 aggregate ("A stacked bar needs two groupings and one total.").
-  A ranking is a `bar` with one group, sorted by its total desc, with a `limit` (no new `show` word).
+  Until v5 a ranking was a `bar` with one group, sorted by its total desc, with a `limit`; that spec stays valid.
   `display.horizontal` (boolean, absent = false = upright bars) draws the bars sideways; `true` is accepted on `bar`
   and `stacked_bar` only, on any other chart it is refused ("Only a bar chart can be drawn sideways."). The builder
   sets it when the ask reads as a ranking or the user asks for sideways bars (model judgement, no keyword rule).
+- Slice S3 A1 (22 Dec 2026) also DRAWS `ranking` and obeys `size`; both sides check the shape, plain reasons:
+  `ranking` = exactly 1 `group_by` without a `bucket` and 1 to 4 aggregates, the first being the ranked figure ("A
+  ranking needs one grouping and one to four totals."). `display.layout` is accepted on `ranking` only ("Only a ranking
+  can use this layout."); absent = `race`. `size.w` 3 or 4 = the full width; absent = half the width, except a
+  `ranking`, which is full width. The builder uses `ranking` when the ask ranks people, teams, regions, customers or
+  products; a sideways `bar` stays valid.
+- The period names `mtd`, `qtd`, `ytd` run from the start of the month, quarter or calendar year to today.
+  `last_1m`, `last_3m`, `last_6m`, `last_12m` end today and start the day after the same date that many months back (a
+  short month clamps to its last day). `this_month`, `this_quarter` and `this_year` keep their meaning: the whole
+  period. Dates are Asia/Kuala_Lumpur.
 - Meaning of the later options (fixed now so later slices add renderers, not schema): `series` = up to 4 sources on
   one chart (combo, two-source over registered relations, each its own `run_query` as the viewer); `as` = how a
   series draws on a combo; `calc` = a computed column over the chart's aggregates or series (`args` name an
@@ -232,7 +246,7 @@ Request:
   "message": "monthly invoiced sales this year and top 10 customers",
   "images": [{"name": "mockup.png", "media_type": "image/png", "data_base64": "<base64>"}],
   "turn_id": "9b1c7e2a-0000-4000-8000-0000000000a1",
-  "catalogue": {"version": 2, "index": [ "... section 4 ..." ], "entities": [ "... section 4 ..." ], "draws": ["number", "line", "bar", "table", "pivot", "pie", "stacked_bar"]},
+  "catalogue": {"version": 2, "index": [ "... section 4 ..." ], "entities": [ "... section 4 ..." ], "draws": ["number", "line", "bar", "table", "pivot", "pie", "stacked_bar", "ranking"]},
   "refusals": [{"tile_id": "t2", "code": "no_access", "reason": "Billing documents are outside this user's access."}],
   "history": [{"role": "user", "text": "..."}, {"role": "assistant", "text": "..."}]
 }
@@ -297,7 +311,7 @@ Response 200:
 - Errors: 401 `invalid_api_key`, 403 `service_not_enabled` / `tenant_mismatch` / `product_mismatch`, 404 `not_found`
   (dashboard_id given and not the actor's own), 403 `not_owner` (dashboard shared with the actor, not owned),
   422 `spec_invalid` (the incoming draft or catalogue is malformed), 422 `images_invalid`, 409 `ai_not_configured` (no LLM configured for
-  the tenant), 503 `ai_failed` (the LLM call failed or produced a draft that failed validation twice; nothing saved).
+  the tenant), 502 `ai_failed` (the LLM call failed or produced a draft that failed validation twice; nothing saved).
 
 ### 3.2 `GET /api/v1/dashboards?actor_ref=<ref>&scope=all|mine|shared&q=<text>&sort=name|updated_at|owner_ref&dir=asc|desc&page=1&limit=25`
 
@@ -390,7 +404,7 @@ Body: `{"error": "<code>", "message": "<plain sentence>"}` (+ `problems` for `sp
 | 409 | `version_conflict` | `base_version` is stale |
 | 409 | `ai_not_configured` | builder turn with no LLM configured |
 | 422 | `spec_invalid` | schema or rule failure, with `problems` |
-| 503 | `ai_failed` | the LLM call failed or its draft failed validation twice |
+| 502 | `ai_failed` | the LLM call failed or its draft failed validation twice |
 
 ## 4. The catalogue (CRM -> SS on every builder turn: index always, full entries on demand)
 
@@ -401,7 +415,7 @@ is left OUT, not flagged.
 ```json
 {
   "version": 2,
-  "draws": ["number", "line", "bar", "table", "pivot", "pie", "stacked_bar"],
+  "draws": ["number", "line", "bar", "table", "pivot", "pie", "stacked_bar", "ranking"],
   "index": [
     {"entity": "billing_document", "label": "Billing documents (invoices, cash sales, debit and credit notes)", "module": "finance"},
     {"entity": "retail_quotation", "label": "Quotations", "module": "sales"}
@@ -477,7 +491,7 @@ tenant `t-default`, product `ecohub`; `ss-test-key-off` = product with dashboard
 | F1 | builder/turn | empty draft, "monthly invoiced sales this year and top 10 customers" | 200, two tiles below, `changed_tile_ids` `["t1","t2"]` |
 | F2 | builder/turn | F1 draft, "make the first one by quarter" | 200, t1 bucket `quarter`, t2 unchanged, `changed_tile_ids` `["t1"]` |
 | F3 | builder/turn | empty draft, "sales by month" | 200, `question` {"text": "Invoiced or delivered sales?", "options": ["Invoiced sales", "Delivered orders"]}, draft unchanged |
-| F4 | builder/turn | catalogue without `billing_document` | 503 `ai_failed` |
+| F4 | builder/turn | catalogue without `billing_document` | 502 `ai_failed` |
 | F5 | any | no key / `bad-key` | 401 `invalid_api_key` |
 | F6 | any | `ss-test-key-off` | 403 `service_not_enabled` |
 | F7 | any | body `product: "ecohub"` with the sorento key | 403 `product_mismatch` |
