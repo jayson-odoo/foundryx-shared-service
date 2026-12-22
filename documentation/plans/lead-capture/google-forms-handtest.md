@@ -10,7 +10,7 @@ crew test copy
 2. Set Offer Google Forms to Practice and press Create integration. Run Test connection from the menu.
 3. Press Edit, set the switch to On, type `1-a.apps.googleusercontent.com` as the Client ID, leave the two keys empty and press Save integration. Press Cancel. Open the History tab.
 4. As the company admin open Settings, Integrations and look for Google Forms.
-5. Open Lead Capture, Sources. Press Create, choose Google Forms, press Continue with Google.
+5. Open Lead Capture, Sources. Press Create (the setup opens in its own window), choose Google Forms, press Continue with Google.
 6. Pick a sample form, press Connect form, then Done.
 7. In the new source's menu press Import earlier answers. After a minute open Lead Capture, Leads.
 8. As the operator press Edit, set the switch to Off and press Save integration. As the admin open Sources, open the menu of the Google Forms source, then press Create.
@@ -22,7 +22,7 @@ crew test copy
 ## Expected
 - Step 1: the page shows the origin and the redirect address, each with a copy button.
 - Step 2: "Practice mode: sample forms only, Google is not used."
-- Step 3: "Client secret is required." and "Picker API key is required."; nothing is saved. History has one row with your name and "Connected"; no key anywhere.
+- Step 3: "Client secret is required." and "Picker API key is required.", with the cursor in Client secret and its message on the screen; nothing is saved. History has one row with your name and "Connected"; no key anywhere.
 - Step 4: Google Forms is not in the company's list, nor offered to connect.
 - Step 6: a summary names the form; the source is Live in the list without a test lead.
 - Step 7: two sample leads are in Leads at first, on the Google Forms channel; Practice adds one more at each five-minute check. Name, Email and Phone show "-": no field map was made for this form.

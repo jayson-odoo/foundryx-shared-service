@@ -128,7 +128,7 @@ export function useConnectionForm(
   };
 
   const onSave = async (): Promise<boolean> => {
-    const valid = await form.trigger();
+    const valid = await form.trigger(undefined, { shouldFocus: true });
     if (!valid) return false;
     const values = form.getValues();
     if (!provider) {
@@ -138,7 +138,8 @@ export function useConnectionForm(
     // Per-provider required checks (dynamic fields sit outside the zod base).
     const errors = requiredFieldErrors(provider, values, creating, connection?.savedSecrets);
     if (errors.length) {
-      for (const e of errors) form.setError(e.path, { message: e.message });
+      // The cursor goes to the first one, which also scrolls it into view.
+      errors.forEach((e, i) => form.setError(e.path, { message: e.message }, { shouldFocus: i === 0 }));
       return false;
     }
     try {
