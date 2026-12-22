@@ -219,3 +219,75 @@ def test_bootstrap_installs_nothing_for_a_tenant_that_never_used_feedback(ideati
     _drop_module_row(ideation_client._factory)
     _bootstrap_backfill(ideation_client._factory)
     assert _module_rows(ideation_client._factory) == []
+
+
+def test_bootstrap_gives_a_tenant_with_a_live_intake_key_an_active_row(ideation_client):
+    """crew review 514f4bae4: a workspace key that calls intake today, on a
+    tenant with no Feedback row, no idea and no embed connection."""
+    key = _mint_key(ideation_client._factory)
+    _drop_module_row(ideation_client._factory)
+    assert _intake_calls(ideation_client, key)[0].status_code == 403
+
+    _bootstrap_backfill(ideation_client._factory)
+
+    assert _module_rows(ideation_client._factory) == ["ACTIVE"]
+    for res in _intake_calls(ideation_client, key):
+        assert res.status_code == 200, res.text
+
+
+def test_a_revoked_key_alone_does_not_install_feedback(ideation_client):
+    from datetime import datetime, timezone
+
+    from modules.omnichannel.models import WorkspaceApiKey
+
+    _mint_key(ideation_client._factory)
+    db = ideation_client._factory()
+    try:
+        db.query(WorkspaceApiKey).update({WorkspaceApiKey.revoked_at: datetime.now(timezone.utc)})
+        db.commit()
+    finally:
+        db.close()
+    _drop_module_row(ideation_client._factory)
+    _bootstrap_backfill(ideation_client._factory)
+    assert _module_rows(ideation_client._factory) == []
+
+
+def _app_store(factory, action):
+    from app.services.app_store_service import AppStoreService
+
+    db = factory()
+    try:
+        service = AppStoreService(db)
+        if action == "uninstall":
+            service.uninstall(DEFAULT_TENANT_ID, "ideation", "ideation")
+        else:
+            service.install(DEFAULT_TENANT_ID, "ideation")
+        db.commit()
+    finally:
+        db.close()
+
+
+def test_an_uninstalled_feedback_is_not_brought_back_by_later_use(ideation_client):
+    """The uninstall leaves a trace; later use (a live key, an embed
+    connection) does not make bootstrap reinstall Feedback."""
+    _app_store(ideation_client._factory, "uninstall")
+    assert _module_rows(ideation_client._factory) == []
+    _mint_key(ideation_client._factory)
+    _seed_connection(ideation_client._factory)
+
+    _bootstrap_backfill(ideation_client._factory)
+
+    assert _module_rows(ideation_client._factory) == []
+
+
+def test_reinstalling_feedback_clears_the_uninstall_trace(ideation_client):
+    from modules.ideation.bootstrap import tenant_has_data
+
+    _app_store(ideation_client._factory, "uninstall")
+    _app_store(ideation_client._factory, "install")
+    _seed_connection(ideation_client._factory)
+    db = ideation_client._factory()
+    try:
+        assert tenant_has_data(db, DEFAULT_TENANT_ID) is True
+    finally:
+        db.close()
