@@ -167,6 +167,53 @@ def test_a_list_that_cannot_be_read_refuses_and_says_so(monkeypatch, dns):
     assert build_url(_config(RELAY_HOST), CREDS).host == RELAY_HOST
 
 
+def _database_down(monkeypatch):
+    def down():
+        raise RuntimeError("no database")
+
+    monkeypatch.setattr(host_list, "_session_factory", down)
+
+
+def test_a_saved_off_stays_off_when_the_list_cannot_be_read(db, dns, monkeypatch):
+    _entry(db, refuse=OFF)
+    assert build_url(_config(PRIVATE), CREDS).host == PRIVATE
+    _database_down(monkeypatch)
+    assert build_url(_config(PRIVATE), CREDS).host == PRIVATE
+
+
+def test_a_saved_on_stays_on_with_its_list_when_the_list_cannot_be_read(db, dns, monkeypatch):
+    _entry(db, hosts=f"{RELAY_HOST}\n{NAME}", refuse=ON)
+    assert build_url(_config(NAME), CREDS).host == NAME
+    _database_down(monkeypatch)
+    assert build_url(_config(NAME), CREDS).host == NAME
+    with pytest.raises(SqlHostRefused) as err:
+        build_url(_config(PRIVATE), CREDS)
+    assert err.value.message == REFUSED
+
+
+def test_the_newest_read_is_the_one_kept_and_a_later_read_wins(db, dns, monkeypatch):
+    working = host_list._session_factory
+    _entry(db, refuse=OFF)
+    load_policy()
+    _entry(db, refuse=ON)
+    load_policy()
+    _database_down(monkeypatch)
+    assert load_policy() == host_list.HostPolicy((RELAY_HOST,), refuse=True)
+    monkeypatch.setattr(host_list, "_session_factory", working)
+    _entry(db, refuse=OFF)
+    assert load_policy().refuse is False
+
+
+def test_a_saved_value_this_code_does_not_know_is_not_replaced_by_an_older_off(db, dns, monkeypatch):
+    row = _entry(db, refuse=OFF)
+    load_policy()
+    row.config_json = {"hosts": RELAY_HOST, "refuse": "maybe"}
+    db.commit()
+    assert load_policy() == UNREADABLE
+    _database_down(monkeypatch)
+    assert load_policy() == UNREADABLE
+
+
 @pytest.mark.parametrize("config", [None, {}, {"hosts": "a"}, {"hosts": None, "refuse": OFF}, {"hosts": "a", "refuse": "maybe"}])
 def test_a_saved_value_this_code_does_not_know_refuses(config):
     assert policy_of(config) == UNREADABLE
