@@ -30,6 +30,9 @@ const COLUMNS: {
   size: number;
   text: (r: NotListedServer) => string;
 }[] = [
+  // First: a phone keeps the first column in view, so nobody presses Allow
+  // without seeing the server.
+  { id: 'server', title: 'Server', size: 210, text: (r) => r.server },
   {
     id: 'company',
     title: 'Company',
@@ -42,7 +45,6 @@ const COLUMNS: {
     size: 190,
     text: (r) => r.connectionName,
   },
-  { id: 'server', title: 'Server', size: 210, text: (r) => r.server },
   {
     id: 'inUse',
     title: 'In use',

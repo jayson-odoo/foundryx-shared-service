@@ -24,7 +24,7 @@ crew test copy
 
 ## Expected
 - Step 1: the switch reads Off.
-- Step 2: one row: the company, the connection name, `10.20.30.40:1433`, In use Yes, and an Allow button.
+- Step 2: one row: `10.20.30.40:1433`, the company, the connection name, In use Yes, and an Allow button.
 - Step 3: not saved. The message names the connection.
 - Step 4: the row goes away.
 - Step 5: `10.20.30.40:1433` is on the list, under `host.docker.internal`.
@@ -34,4 +34,4 @@ crew test copy
 - Step 9: rows with your name and "Changed ...", no server in them.
 - Step 10: refused, the switch must be off first.
 - Step 11: the switch is off at once and the company admin can save `10.20.30.41`.
-- Step 12: nothing is cut off and the page does not scroll sideways.
+- Step 12: in the "Not on the list" tab the server stays in full view beside Allow, also when the list is scrolled sideways. Nothing is cut off and the page does not scroll sideways.
