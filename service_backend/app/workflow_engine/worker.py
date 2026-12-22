@@ -113,6 +113,9 @@ celery_app.conf.beat_schedule = {
     # Lead Capture backfill (plan 64 AC-64-28) - re-reads every routing
     # source's forms for leads the webhook missed. Module-absence safe.
     "lead-capture-backfill-due": {"task": "lead_capture.backfill_due", "schedule": 900.0},
+    # Lead Capture clean-up - deletes the personal data of leads received 90
+    # days ago or more, once a day at a quiet hour. Module-absence safe.
+    "lead-capture-clean-up": {"task": "lead_capture.clean_up_due", "schedule": crontab(minute=20, hour=19)},
     # Hub Connector availability webhooks (AC-18) - re-drives PENDING rows
     # whose retry time passed (a lost self-reschedule). Module-absence safe.
     "hub-connector-deliveries-due": {"task": "hub_connector.deliveries_due", "schedule": 60.0},
@@ -463,6 +466,29 @@ def lead_capture_backfill_due() -> dict:
         logger.exception("lead_capture backfill tick failed")
         db.rollback()
         return {"sources": 0}
+    finally:
+        db.close()
+
+
+@celery_app.task(name="lead_capture.clean_up_due")
+def lead_capture_clean_up_due() -> dict:
+    """One clean-up run; out of time with leads still due, it queues itself again."""
+    from app.database import SessionLocal
+
+    try:
+        from modules.lead_capture.services.clean_up_service import run_due
+    except ImportError:
+        return {"leads": 0, "deliveries": 0}
+    db = SessionLocal()
+    try:
+        result = run_due(db)
+        if result.more and not settings.celery_task_always_eager:
+            lead_capture_clean_up_due.apply_async(countdown=5)
+        return {"leads": result.leads, "deliveries": result.deliveries}
+    except Exception as exc:  # noqa: BLE001 - type only: a database error's text can hold row values
+        logger.error("lead_capture clean-up failed (%s)", type(exc).__name__)
+        db.rollback()
+        return {"leads": 0, "deliveries": 0}
     finally:
         db.close()
 
