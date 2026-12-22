@@ -1,6 +1,6 @@
 # 3D module contract (PLANNER-3D-S0)
 
-Status: contract v1.5, written 20/11/2026, updated 22/12/2026, against `main` at `9fe0099c`. No module
+Status: contract v1.6, written 20/11/2026, updated 22/12/2026, against `main` at `9fe0099c`. No module
 code exists yet. v0.2 applied the review of v0.1; v0.3 takes in the C1 lane's draft shape (section 7.2);
 v0.4 takes in the owner's ruling on the CRM key (one key for the whole Sorento CRM product) and C1's
 `company` parameter, so the planner path now names a CRM company (section 7.1); v0.5 closes open point
@@ -411,9 +411,19 @@ least as wide, door swings and windows kept clear, categories already in the roo
   must be in `trusted_proxies` with `trust_proxy_headers` on; otherwise every guest shares the proxy's one bucket.
   Set this before any tenant turns "Public designer page" on.
 
+**Send to lead quotation, `POST /planner3d/studio/v1/studio/designs/{id}/sync-quotation`** (v1.6). Body `{"version": <n>}`,
+default the latest saved version. SS posts that version to the CRM, `POST /api/v1/external/planner/quotations` on the
+tenant's `planner_catalogue` connection: `{company, leadId, userId, designId, revision, lines}` (`lines` as in
+`design.saved`, `userId` = the CRM user of the launch ticket). The key needs `integration.planner.quotations` ticked on
+its own role. The CRM checks the person's rights and makes the quotation, or updates one nobody worked on.
+- `200` with `quotationNumber`, `created`, `itemCount`, `quotationTotal`; a product not in the catalogue is a `warnings` row.
+- `403`, `404`, `409`, `422`: the CRM's own sentence, e.g. the quotation was changed by hand or already sent.
+- `422` no saved version or no product; `409` no lead; a guest always gets `409`.
+- `503` the CRM is down, or the key or its right is wrong.
+`GET .../designs/{id}/quotation` answers what the last Send returned.
+
 **G5 guest scope.** A guest token reaches, on ITS design only: get, rename, draft save, versions (save and read),
-price preview, suggest-layout, quotation, sync-quotation (the same `409 not_available` as a CRM user until the
-quotation slice), parity report and MEP versions. It also reads the catalogue the editor needs (products, product
+price preview, suggest-layout, quotation, sync-quotation (always `409 not_available`), parity report and MEP versions. It also reads the catalogue the editor needs (products, product
 models, catalog, MEP symbols, symbol products, product search, title blocks, render providers) and the constant
 empty lists (templates, option lists, factory settings, material packages, floor plans). Everything else (design
 list, design create, leads, a single floor plan, any other studio path) and every other design: `403 {"detail":
@@ -1203,6 +1213,7 @@ For lanes that started from an earlier version (C1, C3, C6 were sent v0.1):
 
 | Lane | Change |
 |---|---|
+| Designer studio | v1.6, 3.10: `sync-quotation` makes or updates the lead's CRM quotation; the CRM key needs `integration.planner.quotations`. |
 | Designer studio | v1.5, 3.9 and 3.10: two switches in 3D Planner settings, both off by default. "Designer for sales staff" off: ticket `409 designer_off`. "Public designer page" off: guest start `404`; guests no longer follow the public planner switch. |
 | Designer studio | v1.4, 3.10: `render-providers` serves one provider (unavailable with a reason); new `designs/{id}/suggest-layout`. |
 | CRM "Open designer" | v1.3, 3.9: new gateway route `POST /studio/tickets` (one-time designer studio launch ticket). Nothing else changes. |

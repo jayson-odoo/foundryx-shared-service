@@ -14,12 +14,10 @@ a hand-changed or sent quotation is left alone and named; an untouched draft is 
 - `p3_studio_design.quotation_json` (SS, migration 0013) keeps the number for `GET .../quotation`.
 
 ## Status at the 22 Dec checkpoint
-- SS half: written on branch `crew/designer-3d-s4` (on top of #467). Red test commit first.
+- SS half: branch `crew/designer-3d-s4` (on top of #467); 221 studio and public planner tests pass.
 - CRM half: written on branch `crew/designer-3d-s4-quotation`.
 
 ## Left
-1. Run both halves' tests green; migration checks (SS 0013, CRM `studio_q_0001_send`).
-2. Contract: `documentation/planner3d/module-contract.md` 3.10 still says sync-quotation is always 409.
-3. CRM: regenerate `config/permission-registry.generated.json` (`scripts/export_menu_gate_data.py`); planner-setup guide.
-4. Reviewer and security review; pull requests.
-5. Fork: show the number as a link and name skipped products. Needs a mock ask to crew first.
+1. CRM tests on the crew servers (`crew node run`, priority 2); CRM migration check.
+2. Reviewer and security review; pull requests.
+3. Fork: show the number as a link and name skipped products. Needs a mock ask to crew first.
