@@ -7,7 +7,7 @@ PATCH operations (assign / lifecycle / priority).
 import logging
 import uuid
 from datetime import datetime, timezone
-from typing import Dict, List, Optional, Tuple
+from typing import Any, Dict, List, Optional, Tuple
 
 from sqlalchemy.orm import Session
 
@@ -22,6 +22,7 @@ from ..schemas import (
     ContactTagRefItem,
     MessageItem,
     MessageSenderItem,
+    ReferralItem,
     ReplyRefItem,
     ThreadDetailItem,
     ThreadItem,
@@ -151,6 +152,17 @@ def _message_sender(m: ConversationMessage, meta: dict, agent, user_name: Option
 def contact_display_name(c: Contact) -> str:
     parts = [p for p in [c.first_name, c.last_name] if p]
     return " ".join(parts) if parts else (c.phone or "Contact")
+
+
+def _stored_referral(raw: Any) -> Optional[ReferralItem]:
+    """The stored referral as its wire shape; a row that does not validate
+    (older code, hand edit) reads as no referral rather than failing a page."""
+    if not isinstance(raw, dict):
+        return None
+    try:
+        return ReferralItem(**raw)
+    except (TypeError, ValueError):
+        return None
 
 
 class ConversationService:
@@ -469,6 +481,7 @@ class ConversationService:
                     sender=_message_sender(
                         m, meta, agent, names.get(m.sender_id) if m.sender_id else None
                     ),
+                    referral=_stored_referral(m.referral_json),
                 )
             )
         return items

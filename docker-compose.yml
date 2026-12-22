@@ -107,6 +107,9 @@ x-backend-env: &backend-env
   # concurrency per tenant from that Sorento connection's own Push concurrency
   # field instead (feat/sink-concurrency-ui), not by editing this default.
   AUTOCOUNT_SINK_CONCURRENCY: ${AUTOCOUNT_SINK_CONCURRENCY:-1}
+  # SS-SO-CREATED-BY - true = bulk sales / purchase order pushes also carry the
+  # raw line notes (up to 2 MB a line). Confirm the CRM's request limit first.
+  AUTOCOUNT_SINK_LINE_NOTES: ${AUTOCOUNT_SINK_LINE_NOTES:-false}
   # SS-SO-FAST-QUEUE - the queue document incrementals are published on
   # (consumed by worker_jobs_docs). `-` not `:-` on purpose: an EMPTY value is
   # the rollback lever (documents ride `jobs` again), it must not be replaced

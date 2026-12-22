@@ -188,6 +188,10 @@ version the key is left out. `line_remark` is unchanged. A value over 2 MiB (UTF
 is left out (so the CRM keeps its stored copy) and one warning names the line. It is never cut, because
 cut RTF is broken RTF. An ingest POST also closes early once its documents' RTF reaches 8 MiB.
 
+**Off on bulk pushes (SS-SO-CREATED-BY).** `AUTOCOUNT_SINK_LINE_NOTES` (default false) keeps the key off
+every sync, Repush and approval, whatever the CRM advertises, until the CRM's request size limit is
+confirmed. A single write-back document still carries it.
+
 - SO: the preset line query already selects `FurtherDescription`. The preset adds a second row
   for it, `FurtherDescription -> further_description_rtf` (`raw_text`).
 - PO: the preset line query adds `d.FurtherDescription AS FurtherDescription`, plus the same row.
@@ -202,7 +206,7 @@ cut RTF is broken RTF. An ingest POST also closes early once its documents' RTF 
   Each `Details[]` row carries the stored `FurtherDescription` unchanged, read through the company's
   line-notes database connection. If no connection is set, or the read fails, the rows carry no
   `FurtherDescription` key at all, never a guessed value. Repush on the task is the SS-side
-  alternative.
+  alternative, only while `AUTOCOUNT_SINK_LINE_NOTES` is true.
 
 ## 8. Customer area as `region` (SS-DEBTOR-AREA-REGION)
 
@@ -275,4 +279,9 @@ Contract-gated: sent only on a v2 connection to a CRM advertising >= 2.24 (`CREA
 for such a CRM the key is always present (`null` when unknown), an older CRM never sees it. Each book
 sends its own AutoCount login (no merging across books). No new query, row or migration. After the CRM
 release that advertises 2.24, press Repush on each SO task so every SO is re-sent once with `created_by`.
+
+`CompanyService.sink_for_company` reads the CRM's version for every entity in `CONTRACT_FIELD_ENTITIES`
+(SO, PO, SPO: open door, version-gated fields). A version that cannot be read, or an answer that names
+none, holds the push: rows stay staged, the run shows the error, approve and preview answer 503. A new
+version-gated field on another entity adds that entity to the list; a test enforces it.
 

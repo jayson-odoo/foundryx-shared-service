@@ -118,7 +118,7 @@ from ..sinks_sorento import (
     describe_consumer_failure,
 )
 from ..sync import AUTOCOUNT_SYNC
-from .company_service import AutocountServiceError, CompanyService
+from .company_service import AutocountServiceError, CompanyService, ContractVersionUnreadable
 
 logger = logging.getLogger("foundryx.autocount")
 
@@ -676,6 +676,13 @@ class SyncService:
         try:
             company = self.companies.get(tenant_id, company_id)
             sink = self.companies.sink_for_company(tenant_id, company, entity_type)
+        except ContractVersionUnreadable as exc:
+            # SS-SO-CREATED-BY - only a run that had something to push failed.
+            if self.staged.list_pending_for_entity(
+                tenant_id, company_id, entity_type, job_type=AUTOCOUNT_SYNC
+            ):
+                summary["error"] = exc.message
+            return summary
         except AutocountServiceError as exc:
             summary["error"] = exc.message
             return summary

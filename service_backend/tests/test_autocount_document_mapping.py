@@ -3065,6 +3065,8 @@ def test_shipping_order_pushes_through_the_real_sync_path(session_factory, monke
 
         def handle(request: httpx.Request) -> httpx.Response:
             import json as _json
+            if request.url.path.endswith("/external/contract"):  # read before every document push
+                return httpx.Response(200, json={"version": "2.24", "entities": ["shipping_orders"]})
             requests.append(_json.loads(request.content or b"{}"))
             return httpx.Response(200, json=responses.pop(0))
 
