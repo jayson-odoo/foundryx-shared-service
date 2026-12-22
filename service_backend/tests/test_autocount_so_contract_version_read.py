@@ -38,6 +38,7 @@ from modules.autocount.canonical.documents import (
     ENTITY_SALES_ORDER,
     ENTITY_SHIPPING_ORDER,
     CanonicalSalesOrder,
+    CanonicalSalesOrderLine,
 )
 from modules.autocount.canonical.masters import ENTITY_CUSTOMER
 from modules.autocount.mapping import SCOPE_HEADER, SCOPE_LINE
@@ -248,6 +249,22 @@ def test_every_bulk_path_sends_the_creator_and_the_branch(rig, crm, path, times)
     assert _row(db).status == STAGED_PUSHED
 
 
+def test_the_raw_line_notes_stay_off_until_the_switch_is_on(rig, crm, monkeypatch):
+    db, company, _config = rig
+    order = CanonicalSalesOrder(source_ref="X:1", so_number="SO-9", status="open", lines=[
+        CanonicalSalesOrderLine(source_ref="X:1:1", further_description_rtf=NOTE)])
+
+    def line():
+        sink = CompanyService(db).sink_for_company(DEFAULT_TENANT_ID, company, ENTITY_SALES_ORDER)
+        sink.write_batch([order], request_id="t")
+        return crm.sent[-1]["lines"][0]
+
+    assert settings.autocount_sink_line_notes is False
+    assert "further_description_rtf" not in line()  # absent, never null
+    monkeypatch.setattr(settings, "autocount_sink_line_notes", True)
+    assert line()["further_description_rtf"] == NOTE
+
+
 def test_an_older_crm_still_gets_todays_payload(rig, crm):
     crm.version = "2.15"
     db, company, config = rig
@@ -312,11 +329,14 @@ def test_a_write_back_push_never_replaces_a_known_version_or_sends_blind(rig, cr
     from modules.autocount.write_back.staging import DocStager
 
     db, company, _config = rig
-    order = CanonicalSalesOrder(source_ref="X:1", so_number="SO-9", status="open", created_user_id="CS1")
+    order = CanonicalSalesOrder(
+        source_ref="X:1", so_number="SO-9", status="open", created_user_id="CS1",
+        lines=[CanonicalSalesOrderLine(source_ref="X:1:1", further_description_rtf=NOTE)])
     sink = CompanyService(db).sink_for_company(DEFAULT_TENANT_ID, company, ENTITY_SALES_ORDER)
     crm.contract_down = True  # a second read would lose the version just read
     assert DocStager._deliver(sink, order, "t") is True
     assert crm.sent[0]["created_by"] == "CS1"
+    assert crm.sent[0]["lines"][0]["further_description_rtf"] == NOTE  # as before this lane
 
 
 # ── the guard ────────────────────────────────────────────────────────────────
@@ -367,14 +387,13 @@ def test_every_entity_with_a_version_gated_field_reads_the_version():
     }
     # The scan sees what it must see.
     assert {ENTITY_SALES_ORDER, ENTITY_PURCHASE_ORDER, ENTITY_SHIPPING_ORDER, ENTITY_CUSTOMER} <= field_gated
-    reads = set(sinks_sorento.CONTRACT_GATED_ENTITIES) | set(
-        getattr(sinks_sorento, "CONTRACT_FIELD_ENTITIES", ()))
+    reads = set(sinks_sorento.CONTRACT_GATED_ENTITIES) | set(sinks_sorento.CONTRACT_FIELD_ENTITIES)
     # The customer sink reads it itself, only when a batch carries payment terms.
     reads.add(ENTITY_CUSTOMER)
     assert field_gated - reads == set()
 
 
-@pytest.mark.parametrize("entity", sorted(getattr(sinks_sorento, "CONTRACT_FIELD_ENTITIES", ())))
+@pytest.mark.parametrize("entity", sorted(sinks_sorento.CONTRACT_FIELD_ENTITIES))
 def test_sink_for_company_carries_the_version_for_each_listed_entity(rig, crm, entity):
     db, company, _config = rig
     sink = CompanyService(db).sink_for_company(DEFAULT_TENANT_ID, company, entity)

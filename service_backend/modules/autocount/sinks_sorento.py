@@ -559,6 +559,16 @@ CONTRACT_GATED_ENTITIES: Dict[str, Tuple[float, str]] = {
     ENTITY_PAYMENT_TERM: (PAYMENT_TERMS_CONTRACT_VERSION, "payment_terms"),
 }
 
+# SS-SO-CREATED-BY - entities whose DOOR is open to every CRM but whose payload
+# carries version-gated FIELDS (`created_by`, `branch_code`, the raw line notes,
+# `replaces_line_ref`). ``CompanyService.sink_for_company`` reads the version for
+# these and refuses to deliver when it cannot: an order marked PUSHED without
+# the field is never offered again. A new gated field on another entity adds it
+# here (pinned by ``test_every_entity_with_a_version_gated_field_reads_the_version``).
+CONTRACT_FIELD_ENTITIES: Tuple[str, ...] = (
+    ENTITY_SALES_ORDER, ENTITY_PURCHASE_ORDER, ENTITY_SHIPPING_ORDER,
+)
+
 # Gated entities that must NEVER be "delivered" through the logging-sink
 # fallback while their gate is shut: the fallback marks staged rows PUSHED
 # though nothing reached the consumer, and changed-only staging would then
@@ -583,6 +593,10 @@ PUSH_REFUSES_LOGGING_FALLBACK: Tuple[str, ...] = (
     # Plan 60 - a full list with no watermark, the item class reason.
     ENTITY_PAYMENT_TERM,
 )
+
+
+# ``SorentoSink.read_contract_detail`` stops retrying past this.
+CONTRACT_READ_RETRY_SECONDS = 30.0
 
 
 def sorento_supports_entity(
@@ -957,6 +971,10 @@ class SorentoSink:
         # line columns of the linked documents (``TransferedQty`` from 2.9);
         # ``None`` (never probed) sends the older shape - fail closed.
         self.advertised_contract_version: Optional[ContractVersion] = None
+        # SS-SO-CREATED-BY - True keeps the raw line notes
+        # (`further_description_rtf`) off the wire whatever the CRM accepts.
+        # Set by ``sink_for_company`` from ``settings.autocount_sink_line_notes``.
+        self.omit_line_notes = False
         # Plan 60 - set once `_customer_contract` has probed for the customer
         # `payment_terms_code` field gate, so a sink probes at most once.
         self._customer_contract_probed = False
@@ -1129,6 +1147,11 @@ class SorentoSink:
                 out.append(payload(advertised_contract=customer_contract))
             else:
                 out.append(payload())
+        if self.omit_line_notes:
+            # The key is dropped, never nulled: absent keeps the CRM's stored note.
+            for body in out:
+                for line in body.get("lines") or ():
+                    line.pop("further_description_rtf", None)
         return out
 
     # ── HTTP ────────────────────────────────────────────────────────────────
@@ -1562,6 +1585,25 @@ class SorentoSink:
             return SorentoContractInfo(version=version, entities=entities_list)
         except Exception:  # noqa: BLE001 - advisory only, must never propagate
             return None
+
+    def read_contract_detail(self) -> Optional["SorentoContractInfo"]:
+        """``fetch_contract_detail`` for a push that must not go out without
+        the answer: a failed read is retried like a chunk POST
+        (``autocount_sink_retry_attempts``, the same backoff) because the CRM's
+        proxy answers a bare 502 now and then. A read that was itself slow is
+        not repeated. ``None`` = still unreadable."""
+        from app.config import settings as _settings
+
+        started = time.monotonic()
+        attempts = max(1, int(_settings.autocount_sink_retry_attempts))
+        for attempt in range(1, attempts + 1):
+            info = self.fetch_contract_detail()
+            if info is not None:
+                return info
+            if attempt == attempts or time.monotonic() - started > CONTRACT_READ_RETRY_SECONDS:
+                break
+            time.sleep(min(2 ** (attempt - 1), 4))
+        return None
 
     def fetch_work_calendar(self) -> Tuple[Optional[Dict[str, Any]], Optional[Dict[str, Any]]]:
         """AUTOCOUNT-LOAD-STRATEGY - the CRM's office hours:
