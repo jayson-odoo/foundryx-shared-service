@@ -30,6 +30,7 @@ export function CleanUpCard({ canManage }: CleanUpCardProps) {
   const [enabled, setEnabled] = useState(false);
   const [days, setDays] = useState('');
   const [submitted, setSubmitted] = useState(false);
+  const daysRef = useRef<HTMLInputElement>(null);
   const toastIdRef = useRef<string | number | null>(null);
 
   useEffect(() => {
@@ -88,7 +89,10 @@ export function CleanUpCard({ canManage }: CleanUpCardProps) {
 
   const onSave = async () => {
     setSubmitted(true);
-    if (daysError) return;
+    if (daysError) {
+      daysRef.current?.focus();
+      return;
+    }
     try {
       await save(enabled, count);
       toast.success('Lead data setting saved.');
@@ -144,6 +148,7 @@ export function CleanUpCard({ canManage }: CleanUpCardProps) {
               <div className="flex flex-col gap-2">
                 <Label htmlFor="lead-clean-up-days">Days after the lead arrived</Label>
                 <Input
+                  ref={daysRef}
                   id="lead-clean-up-days"
                   inputMode="numeric"
                   className="w-32"
@@ -151,9 +156,14 @@ export function CleanUpCard({ canManage }: CleanUpCardProps) {
                   maxLength={4}
                   disabled={!canManage || saving}
                   aria-invalid={submitted && daysError ? true : undefined}
+                  aria-describedby={submitted && daysError ? 'lead-clean-up-days-error' : undefined}
                   onChange={(e) => setDays(e.target.value)}
                 />
-                {submitted && daysError && <p className="text-xs text-destructive">{daysError}</p>}
+                {submitted && daysError && (
+                  <p id="lead-clean-up-days-error" className="text-xs text-destructive">
+                    {daysError}
+                  </p>
+                )}
               </div>
             </div>
             {data.enabled && data.due > 0 && (

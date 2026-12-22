@@ -116,6 +116,9 @@ export default function LeadDetailPage({ params }: { params: Promise<{ id: strin
                   <CardContent>
                     <dl className="divide-y divide-border">
                       <Row label="Received" value={formatDmyDateTime(detail.lead.receivedAt)} />
+                      {detail.personalDataDeletedAt ? (
+                        <Row label="Personal data deleted" value={formatDmyDateTime(detail.personalDataDeletedAt)} />
+                      ) : null}
                       <Row label="Source" value={detail.lead.sourceName} />
                       <Row label="Channel" value={PLATFORM_LABELS[detail.lead.platform] ?? detail.lead.platform} />
                       <Row label="Form" value={detail.lead.formName ?? '-'} />
@@ -165,7 +168,7 @@ export default function LeadDetailPage({ params }: { params: Promise<{ id: strin
                       <div key={d.id} className="flex flex-col gap-2 rounded-lg border border-border p-3">
                         <div className="flex items-center justify-between gap-2">
                           <StatusBadge status={d.status} registry={DELIVERY_STATUS_REGISTRY} />
-                          {can('lead_capture.manage') ? (
+                          {can('lead_capture.manage') && !detail.personalDataDeletedAt ? (
                             <Button
                               type="button"
                               variant="outline"

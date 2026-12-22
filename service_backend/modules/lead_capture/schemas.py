@@ -453,3 +453,4 @@ class DeliveryAttemptItem(DeliveryItem):
 class StaffLeadDetail(ApiModel):
     lead: Dict[str, Any]
     deliveries: List[DeliveryAttemptItem]
+    personalDataDeletedAt: Optional[datetime] = None  # cleaned: it cannot be sent again

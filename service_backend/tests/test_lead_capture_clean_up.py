@@ -429,6 +429,14 @@ def test_a_cleaned_lead_read_again_is_not_stored_or_pushed_again(client, db, pos
     assert _is_clean(db.query(LcLead).one()) and len(posts) == 1
 
 
+def test_the_lead_page_is_told_the_data_is_gone(client, db):
+    _seed(db, n=1, days=91), _seed(db, n=2, days=89)
+    clean_up_service.run_due(db, now=NOW)
+    headers = _login(client)
+    told = [client.get(f"/lead-capture/leads/lead-{n}", headers=headers).json()["personalDataDeletedAt"] for n in (1, 2)]
+    assert told == ["2026-12-22T03:00:00Z", None]
+
+
 # ── B4: the pull ────────────────────────────────────────────────────────────
 
 def test_get_leads_leaves_cleaned_leads_out_and_pages_over_the_rest(client, db):

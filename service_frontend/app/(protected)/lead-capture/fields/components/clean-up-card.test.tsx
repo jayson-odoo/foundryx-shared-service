@@ -46,6 +46,7 @@ describe('CleanUpCard', () => {
     fireEvent.change(screen.getByLabelText('Days after the lead arrived'), { target: { value } });
     fireEvent.click(screen.getByRole('button', { name: 'Save setting' }));
     expect(await screen.findByText('Enter 30 to 3650 days.')).toBeInTheDocument();
+    expect(screen.getByLabelText('Days after the lead arrived')).toHaveFocus();
     expect(saveCleanUp).not.toHaveBeenCalled();
   });
 
