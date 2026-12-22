@@ -1,0 +1,1709 @@
+{
+  "nodes": [
+    {
+      "description": "Fires when a WhatsApp message arrives on a chosen channel (or any channel).",
+      "fields": [
+        {
+          "key": "channelId",
+          "label": "Channel",
+          "mergeable": false,
+          "options": null,
+          "required": false,
+          "showWhen": null,
+          "type": "omnichannelChannel"
+        },
+        {
+          "key": "channelType",
+          "label": "Channel type",
+          "mergeable": false,
+          "options": [
+            {
+              "label": "WhatsApp",
+              "value": "WHATSAPP"
+            },
+            {
+              "label": "Messenger",
+              "value": "FACEBOOK"
+            },
+            {
+              "label": "Instagram",
+              "value": "INSTAGRAM"
+            },
+            {
+              "label": "Web chat",
+              "value": "WEBCHAT"
+            }
+          ],
+          "required": false,
+          "showWhen": null,
+          "type": "omnichannelChannelType"
+        },
+        {
+          "key": "firstMessageOnly",
+          "label": "First message only",
+          "mergeable": false,
+          "options": null,
+          "required": false,
+          "showWhen": null,
+          "type": "boolean"
+        },
+        {
+          "key": "keywordContains",
+          "label": "Message contains",
+          "mergeable": false,
+          "options": null,
+          "required": false,
+          "showWhen": null,
+          "type": "text"
+        },
+        {
+          "key": "triggerOncePerContact",
+          "label": "Trigger once per contact",
+          "mergeable": false,
+          "options": null,
+          "required": false,
+          "showWhen": null,
+          "type": "boolean"
+        }
+      ],
+      "kind": "trigger",
+      "label": "Incoming omnichannel message",
+      "outputs": [
+        {
+          "key": "trigger.message.id",
+          "label": "Message \u00b7 id"
+        },
+        {
+          "key": "trigger.message.text",
+          "label": "Message \u00b7 text"
+        },
+        {
+          "key": "trigger.message.type",
+          "label": "Message \u00b7 type"
+        },
+        {
+          "key": "trigger.message.mediaUrl",
+          "label": "Message \u00b7 media URL"
+        },
+        {
+          "key": "trigger.contact.id",
+          "label": "Contact \u00b7 id"
+        },
+        {
+          "key": "trigger.contact.name",
+          "label": "Contact \u00b7 name"
+        },
+        {
+          "key": "trigger.contact.phone",
+          "label": "Contact \u00b7 phone"
+        },
+        {
+          "key": "trigger.channel.id",
+          "label": "Channel \u00b7 id"
+        },
+        {
+          "key": "trigger.channel.name",
+          "label": "Channel \u00b7 name"
+        },
+        {
+          "key": "trigger.channelType",
+          "label": "Channel \u00b7 type"
+        },
+        {
+          "key": "trigger.conversationId",
+          "label": "Conversation id"
+        }
+      ],
+      "type": "omnichannel.message_received"
+    },
+    {
+      "description": "Fires when a conversation moves to open (first contact or a reopen).",
+      "fields": [
+        {
+          "key": "workspaceId",
+          "label": "Workspace",
+          "mergeable": false,
+          "options": null,
+          "required": false,
+          "showWhen": null,
+          "type": "omnichannelWorkspace"
+        },
+        {
+          "key": "channelId",
+          "label": "Channel",
+          "mergeable": false,
+          "options": null,
+          "required": false,
+          "showWhen": null,
+          "type": "omnichannelChannel"
+        },
+        {
+          "key": "reopenOnly",
+          "label": "Only on reopen",
+          "mergeable": false,
+          "options": null,
+          "required": false,
+          "showWhen": null,
+          "type": "boolean"
+        },
+        {
+          "key": "triggerOncePerContact",
+          "label": "Trigger once per contact",
+          "mergeable": false,
+          "options": null,
+          "required": false,
+          "showWhen": null,
+          "type": "boolean"
+        }
+      ],
+      "kind": "trigger",
+      "label": "Conversation opened",
+      "outputs": [
+        {
+          "key": "trigger.contact.id",
+          "label": "Contact \u00b7 id"
+        },
+        {
+          "key": "trigger.contact.name",
+          "label": "Contact \u00b7 name"
+        },
+        {
+          "key": "trigger.contact.phone",
+          "label": "Contact \u00b7 phone"
+        },
+        {
+          "key": "trigger.conversationId",
+          "label": "Conversation id"
+        },
+        {
+          "key": "trigger.workspaceId",
+          "label": "Workspace id"
+        },
+        {
+          "key": "trigger.actor.name",
+          "label": "Actor name"
+        },
+        {
+          "key": "trigger.actor.email",
+          "label": "Actor email"
+        },
+        {
+          "key": "trigger.isReopen",
+          "label": "Is reopen"
+        },
+        {
+          "key": "trigger.channelId",
+          "label": "Channel id"
+        }
+      ],
+      "type": "omnichannel.conversation_opened"
+    },
+    {
+      "description": "Fires when a conversation is closed, optionally for one close reason.",
+      "fields": [
+        {
+          "key": "workspaceId",
+          "label": "Workspace",
+          "mergeable": false,
+          "options": null,
+          "required": false,
+          "showWhen": null,
+          "type": "omnichannelWorkspace"
+        },
+        {
+          "key": "closeReasonId",
+          "label": "Close reason",
+          "mergeable": false,
+          "options": null,
+          "required": false,
+          "showWhen": null,
+          "type": "omnichannelCloseReason"
+        },
+        {
+          "key": "triggerOncePerContact",
+          "label": "Trigger once per contact",
+          "mergeable": false,
+          "options": null,
+          "required": false,
+          "showWhen": null,
+          "type": "boolean"
+        }
+      ],
+      "kind": "trigger",
+      "label": "Conversation closed",
+      "outputs": [
+        {
+          "key": "trigger.contact.id",
+          "label": "Contact \u00b7 id"
+        },
+        {
+          "key": "trigger.contact.name",
+          "label": "Contact \u00b7 name"
+        },
+        {
+          "key": "trigger.contact.phone",
+          "label": "Contact \u00b7 phone"
+        },
+        {
+          "key": "trigger.conversationId",
+          "label": "Conversation id"
+        },
+        {
+          "key": "trigger.workspaceId",
+          "label": "Workspace id"
+        },
+        {
+          "key": "trigger.actor.name",
+          "label": "Actor name"
+        },
+        {
+          "key": "trigger.actor.email",
+          "label": "Actor email"
+        },
+        {
+          "key": "trigger.closeReasonId",
+          "label": "Close reason id"
+        },
+        {
+          "key": "trigger.closeReasonLabel",
+          "label": "Close reason"
+        },
+        {
+          "key": "trigger.note",
+          "label": "Note"
+        }
+      ],
+      "type": "omnichannel.conversation_closed"
+    },
+    {
+      "description": "Fires when a conversation is assigned, reassigned, or unassigned.",
+      "fields": [
+        {
+          "key": "workspaceId",
+          "label": "Workspace",
+          "mergeable": false,
+          "options": null,
+          "required": false,
+          "showWhen": null,
+          "type": "omnichannelWorkspace"
+        },
+        {
+          "key": "assigneeUserId",
+          "label": "Assignee",
+          "mergeable": false,
+          "options": [],
+          "required": false,
+          "showWhen": null,
+          "type": "omnichannelMember"
+        },
+        {
+          "key": "onUnassign",
+          "label": "Only on unassign",
+          "mergeable": false,
+          "options": null,
+          "required": false,
+          "showWhen": null,
+          "type": "boolean"
+        },
+        {
+          "key": "triggerOncePerContact",
+          "label": "Trigger once per contact",
+          "mergeable": false,
+          "options": null,
+          "required": false,
+          "showWhen": null,
+          "type": "boolean"
+        }
+      ],
+      "kind": "trigger",
+      "label": "Conversation assigned",
+      "outputs": [
+        {
+          "key": "trigger.contact.id",
+          "label": "Contact \u00b7 id"
+        },
+        {
+          "key": "trigger.contact.name",
+          "label": "Contact \u00b7 name"
+        },
+        {
+          "key": "trigger.contact.phone",
+          "label": "Contact \u00b7 phone"
+        },
+        {
+          "key": "trigger.conversationId",
+          "label": "Conversation id"
+        },
+        {
+          "key": "trigger.workspaceId",
+          "label": "Workspace id"
+        },
+        {
+          "key": "trigger.actor.name",
+          "label": "Actor name"
+        },
+        {
+          "key": "trigger.actor.email",
+          "label": "Actor email"
+        },
+        {
+          "key": "trigger.assigneeUserId",
+          "label": "Assignee id"
+        },
+        {
+          "key": "trigger.previousAssigneeUserId",
+          "label": "Previous assignee id"
+        },
+        {
+          "key": "trigger.assignedVia",
+          "label": "Assigned via"
+        }
+      ],
+      "type": "omnichannel.conversation_assigned"
+    },
+    {
+      "description": "Fires when a tag is added to a contact, optionally for one tag.",
+      "fields": [
+        {
+          "key": "workspaceId",
+          "label": "Workspace",
+          "mergeable": false,
+          "options": null,
+          "required": false,
+          "showWhen": null,
+          "type": "omnichannelWorkspace"
+        },
+        {
+          "key": "tagId",
+          "label": "Tag",
+          "mergeable": false,
+          "options": null,
+          "required": false,
+          "showWhen": null,
+          "type": "omnichannelTag"
+        },
+        {
+          "key": "triggerOncePerContact",
+          "label": "Trigger once per contact",
+          "mergeable": false,
+          "options": null,
+          "required": false,
+          "showWhen": null,
+          "type": "boolean"
+        }
+      ],
+      "kind": "trigger",
+      "label": "Contact tag added",
+      "outputs": [
+        {
+          "key": "trigger.contact.id",
+          "label": "Contact \u00b7 id"
+        },
+        {
+          "key": "trigger.contact.name",
+          "label": "Contact \u00b7 name"
+        },
+        {
+          "key": "trigger.contact.phone",
+          "label": "Contact \u00b7 phone"
+        },
+        {
+          "key": "trigger.conversationId",
+          "label": "Conversation id"
+        },
+        {
+          "key": "trigger.workspaceId",
+          "label": "Workspace id"
+        },
+        {
+          "key": "trigger.actor.name",
+          "label": "Actor name"
+        },
+        {
+          "key": "trigger.actor.email",
+          "label": "Actor email"
+        },
+        {
+          "key": "trigger.tagId",
+          "label": "Tag id"
+        },
+        {
+          "key": "trigger.tagName",
+          "label": "Tag name"
+        }
+      ],
+      "type": "omnichannel.contact_tag_added"
+    },
+    {
+      "description": "Fires when a tag is removed from a contact, optionally for one tag.",
+      "fields": [
+        {
+          "key": "workspaceId",
+          "label": "Workspace",
+          "mergeable": false,
+          "options": null,
+          "required": false,
+          "showWhen": null,
+          "type": "omnichannelWorkspace"
+        },
+        {
+          "key": "tagId",
+          "label": "Tag",
+          "mergeable": false,
+          "options": null,
+          "required": false,
+          "showWhen": null,
+          "type": "omnichannelTag"
+        },
+        {
+          "key": "triggerOncePerContact",
+          "label": "Trigger once per contact",
+          "mergeable": false,
+          "options": null,
+          "required": false,
+          "showWhen": null,
+          "type": "boolean"
+        }
+      ],
+      "kind": "trigger",
+      "label": "Contact tag removed",
+      "outputs": [
+        {
+          "key": "trigger.contact.id",
+          "label": "Contact \u00b7 id"
+        },
+        {
+          "key": "trigger.contact.name",
+          "label": "Contact \u00b7 name"
+        },
+        {
+          "key": "trigger.contact.phone",
+          "label": "Contact \u00b7 phone"
+        },
+        {
+          "key": "trigger.conversationId",
+          "label": "Conversation id"
+        },
+        {
+          "key": "trigger.workspaceId",
+          "label": "Workspace id"
+        },
+        {
+          "key": "trigger.actor.name",
+          "label": "Actor name"
+        },
+        {
+          "key": "trigger.actor.email",
+          "label": "Actor email"
+        },
+        {
+          "key": "trigger.tagId",
+          "label": "Tag id"
+        },
+        {
+          "key": "trigger.tagName",
+          "label": "Tag name"
+        }
+      ],
+      "type": "omnichannel.contact_tag_removed"
+    },
+    {
+      "description": "Fires when a registered custom field on a contact changes.",
+      "fields": [
+        {
+          "key": "workspaceId",
+          "label": "Workspace",
+          "mergeable": false,
+          "options": null,
+          "required": false,
+          "showWhen": null,
+          "type": "omnichannelWorkspace"
+        },
+        {
+          "key": "fieldKey",
+          "label": "Field",
+          "mergeable": false,
+          "options": null,
+          "required": true,
+          "showWhen": null,
+          "type": "omnichannelContactField"
+        },
+        {
+          "key": "newValue",
+          "label": "New value",
+          "mergeable": false,
+          "options": null,
+          "required": false,
+          "showWhen": null,
+          "type": "text"
+        },
+        {
+          "key": "triggerOncePerContact",
+          "label": "Trigger once per contact",
+          "mergeable": false,
+          "options": null,
+          "required": false,
+          "showWhen": null,
+          "type": "boolean"
+        }
+      ],
+      "kind": "trigger",
+      "label": "Contact field updated",
+      "outputs": [
+        {
+          "key": "trigger.contact.id",
+          "label": "Contact \u00b7 id"
+        },
+        {
+          "key": "trigger.contact.name",
+          "label": "Contact \u00b7 name"
+        },
+        {
+          "key": "trigger.contact.phone",
+          "label": "Contact \u00b7 phone"
+        },
+        {
+          "key": "trigger.conversationId",
+          "label": "Conversation id"
+        },
+        {
+          "key": "trigger.workspaceId",
+          "label": "Workspace id"
+        },
+        {
+          "key": "trigger.actor.name",
+          "label": "Actor name"
+        },
+        {
+          "key": "trigger.actor.email",
+          "label": "Actor email"
+        },
+        {
+          "key": "trigger.fieldKey",
+          "label": "Field key"
+        },
+        {
+          "key": "trigger.fromValue",
+          "label": "From value"
+        },
+        {
+          "key": "trigger.toValue",
+          "label": "To value"
+        }
+      ],
+      "type": "omnichannel.contact_field_changed"
+    },
+    {
+      "description": "Fires when a contact moves between lifecycle stages.",
+      "fields": [
+        {
+          "key": "workspaceId",
+          "label": "Workspace",
+          "mergeable": false,
+          "options": null,
+          "required": false,
+          "showWhen": null,
+          "type": "omnichannelWorkspace"
+        },
+        {
+          "key": "fromStageId",
+          "label": "From stage",
+          "mergeable": false,
+          "options": null,
+          "required": false,
+          "showWhen": null,
+          "type": "omnichannelLifecycleStage"
+        },
+        {
+          "key": "toStageId",
+          "label": "To stage",
+          "mergeable": false,
+          "options": null,
+          "required": false,
+          "showWhen": null,
+          "type": "omnichannelLifecycleStage"
+        },
+        {
+          "key": "triggerOncePerContact",
+          "label": "Trigger once per contact",
+          "mergeable": false,
+          "options": null,
+          "required": false,
+          "showWhen": null,
+          "type": "boolean"
+        }
+      ],
+      "kind": "trigger",
+      "label": "Lifecycle updated",
+      "outputs": [
+        {
+          "key": "trigger.contact.id",
+          "label": "Contact \u00b7 id"
+        },
+        {
+          "key": "trigger.contact.name",
+          "label": "Contact \u00b7 name"
+        },
+        {
+          "key": "trigger.contact.phone",
+          "label": "Contact \u00b7 phone"
+        },
+        {
+          "key": "trigger.conversationId",
+          "label": "Conversation id"
+        },
+        {
+          "key": "trigger.workspaceId",
+          "label": "Workspace id"
+        },
+        {
+          "key": "trigger.actor.name",
+          "label": "Actor name"
+        },
+        {
+          "key": "trigger.actor.email",
+          "label": "Actor email"
+        },
+        {
+          "key": "trigger.fromStatus",
+          "label": "From stage"
+        },
+        {
+          "key": "trigger.toStatus",
+          "label": "To stage"
+        },
+        {
+          "key": "trigger.toStageLabel",
+          "label": "To stage label"
+        }
+      ],
+      "type": "omnichannel.lifecycle_changed"
+    },
+    {
+      "description": "Fires when a broadcast finishes sending.",
+      "fields": [
+        {
+          "key": "workspaceId",
+          "label": "Workspace",
+          "mergeable": false,
+          "options": null,
+          "required": false,
+          "showWhen": null,
+          "type": "omnichannelWorkspace"
+        }
+      ],
+      "kind": "trigger",
+      "label": "Broadcast completed",
+      "outputs": [
+        {
+          "key": "trigger.broadcastId",
+          "label": "Broadcast id"
+        },
+        {
+          "key": "trigger.broadcastName",
+          "label": "Broadcast name"
+        },
+        {
+          "key": "trigger.sent",
+          "label": "Sent count"
+        },
+        {
+          "key": "trigger.failed",
+          "label": "Failed count"
+        }
+      ],
+      "type": "omnichannel.broadcast_completed"
+    },
+    {
+      "description": "Fires when an agent runs this workflow as a shortcut on a record.",
+      "fields": [
+        {
+          "key": "entityType",
+          "label": "Entity",
+          "mergeable": false,
+          "options": [
+            {
+              "label": "Contact",
+              "value": "omnichannel_contact"
+            }
+          ],
+          "required": true,
+          "showWhen": null,
+          "type": "entity"
+        }
+      ],
+      "kind": "trigger",
+      "label": "Shortcut",
+      "outputs": [
+        {
+          "key": "trigger.record.id",
+          "label": "Record \u00b7 id"
+        },
+        {
+          "key": "trigger.action",
+          "label": "Action"
+        },
+        {
+          "key": "trigger.actor.name",
+          "label": "Actor name"
+        },
+        {
+          "key": "trigger.actor.email",
+          "label": "Actor email"
+        }
+      ],
+      "type": "entity.shortcut"
+    },
+    {
+      "description": "Call an external HTTPS endpoint and capture the response.",
+      "fields": [
+        {
+          "key": "method",
+          "label": "Method",
+          "mergeable": false,
+          "options": [
+            {
+              "label": "GET",
+              "value": "GET"
+            },
+            {
+              "label": "POST",
+              "value": "POST"
+            },
+            {
+              "label": "PUT",
+              "value": "PUT"
+            },
+            {
+              "label": "PATCH",
+              "value": "PATCH"
+            },
+            {
+              "label": "DELETE",
+              "value": "DELETE"
+            }
+          ],
+          "required": true,
+          "showWhen": null,
+          "type": "select"
+        },
+        {
+          "key": "url",
+          "label": "URL",
+          "mergeable": true,
+          "options": null,
+          "required": true,
+          "showWhen": null,
+          "type": "text"
+        },
+        {
+          "key": "headers",
+          "label": "Headers",
+          "mergeable": false,
+          "options": null,
+          "required": false,
+          "showWhen": null,
+          "type": "keyValue"
+        },
+        {
+          "key": "bodyMode",
+          "label": "Body",
+          "mergeable": false,
+          "options": [
+            {
+              "label": "No body",
+              "value": "none"
+            },
+            {
+              "label": "JSON",
+              "value": "json"
+            },
+            {
+              "label": "Text",
+              "value": "text"
+            }
+          ],
+          "required": false,
+          "showWhen": null,
+          "type": "select"
+        },
+        {
+          "key": "body",
+          "label": "Body content",
+          "mergeable": true,
+          "options": null,
+          "required": false,
+          "showWhen": {
+            "field": "bodyMode",
+            "value": [
+              "json",
+              "text"
+            ]
+          },
+          "type": "textarea"
+        },
+        {
+          "key": "timeoutSeconds",
+          "label": "Timeout (seconds)",
+          "mergeable": false,
+          "options": [
+            {
+              "label": "5",
+              "value": "5"
+            },
+            {
+              "label": "10",
+              "value": "10"
+            },
+            {
+              "label": "20",
+              "value": "20"
+            },
+            {
+              "label": "30",
+              "value": "30"
+            }
+          ],
+          "required": false,
+          "showWhen": null,
+          "type": "select"
+        }
+      ],
+      "kind": "action",
+      "label": "HTTP request",
+      "outputs": [
+        {
+          "key": "statusCode",
+          "label": "Status code"
+        },
+        {
+          "key": "ok",
+          "label": "Ok"
+        },
+        {
+          "key": "body",
+          "label": "Body"
+        },
+        {
+          "key": "json",
+          "label": "JSON (dotted path)"
+        },
+        {
+          "key": "durationMs",
+          "label": "Duration (ms)"
+        }
+      ],
+      "type": "http.request"
+    },
+    {
+      "description": "Load a contact by id into the workflow context.",
+      "fields": [
+        {
+          "key": "contactId",
+          "label": "Contact",
+          "mergeable": true,
+          "options": null,
+          "required": true,
+          "showWhen": null,
+          "type": "text"
+        }
+      ],
+      "kind": "action",
+      "label": "Get Contact",
+      "outputs": [
+        {
+          "key": "id",
+          "label": "Contact id"
+        },
+        {
+          "key": "name",
+          "label": "Name"
+        },
+        {
+          "key": "phone",
+          "label": "Phone"
+        },
+        {
+          "key": "email",
+          "label": "Email"
+        },
+        {
+          "key": "workspaceId",
+          "label": "Workspace id"
+        },
+        {
+          "key": "statusId",
+          "label": "Status id"
+        },
+        {
+          "key": "status",
+          "label": "Status"
+        }
+      ],
+      "type": "omnichannel.get_contact"
+    },
+    {
+      "description": "Send a text or approved-template reply into a conversation.",
+      "fields": [
+        {
+          "key": "contactId",
+          "label": "Contact",
+          "mergeable": true,
+          "options": null,
+          "required": true,
+          "showWhen": null,
+          "type": "text"
+        },
+        {
+          "key": "mode",
+          "label": "Message type",
+          "mergeable": false,
+          "options": [
+            {
+              "label": "Text message",
+              "value": "text"
+            },
+            {
+              "label": "Approved template",
+              "value": "template"
+            }
+          ],
+          "required": false,
+          "showWhen": null,
+          "type": "select"
+        },
+        {
+          "key": "message",
+          "label": "Message",
+          "mergeable": true,
+          "options": null,
+          "required": true,
+          "showWhen": {
+            "field": "mode",
+            "value": "text"
+          },
+          "type": "textarea"
+        },
+        {
+          "key": "templateId",
+          "label": "Template",
+          "mergeable": false,
+          "options": null,
+          "required": true,
+          "showWhen": {
+            "field": "mode",
+            "value": "template"
+          },
+          "type": "whatsappTemplate"
+        },
+        {
+          "key": "templateVariables",
+          "label": "Template variables",
+          "mergeable": false,
+          "options": null,
+          "required": false,
+          "showWhen": {
+            "field": "mode",
+            "value": "template"
+          },
+          "type": "templateParams"
+        }
+      ],
+      "kind": "action",
+      "label": "Send Message",
+      "outputs": [
+        {
+          "key": "messageId",
+          "label": "Message id"
+        },
+        {
+          "key": "status",
+          "label": "Send status"
+        }
+      ],
+      "type": "omnichannel.send_message"
+    },
+    {
+      "description": "Add a tag to a contact.",
+      "fields": [
+        {
+          "key": "contactId",
+          "label": "Contact",
+          "mergeable": true,
+          "options": null,
+          "required": true,
+          "showWhen": null,
+          "type": "text"
+        },
+        {
+          "key": "workspaceId",
+          "label": "Workspace",
+          "mergeable": false,
+          "options": null,
+          "required": true,
+          "showWhen": null,
+          "type": "omnichannelWorkspace"
+        },
+        {
+          "key": "tagId",
+          "label": "Tag",
+          "mergeable": false,
+          "options": null,
+          "required": true,
+          "showWhen": null,
+          "type": "omnichannelTag"
+        }
+      ],
+      "kind": "action",
+      "label": "Add tag",
+      "outputs": [
+        {
+          "key": "tags",
+          "label": "Tags"
+        },
+        {
+          "key": "changed",
+          "label": "Changed"
+        }
+      ],
+      "type": "omnichannel.add_tag"
+    },
+    {
+      "description": "Remove a tag from a contact.",
+      "fields": [
+        {
+          "key": "contactId",
+          "label": "Contact",
+          "mergeable": true,
+          "options": null,
+          "required": true,
+          "showWhen": null,
+          "type": "text"
+        },
+        {
+          "key": "workspaceId",
+          "label": "Workspace",
+          "mergeable": false,
+          "options": null,
+          "required": true,
+          "showWhen": null,
+          "type": "omnichannelWorkspace"
+        },
+        {
+          "key": "tagId",
+          "label": "Tag",
+          "mergeable": false,
+          "options": null,
+          "required": true,
+          "showWhen": null,
+          "type": "omnichannelTag"
+        }
+      ],
+      "kind": "action",
+      "label": "Remove tag",
+      "outputs": [
+        {
+          "key": "tags",
+          "label": "Tags"
+        },
+        {
+          "key": "changed",
+          "label": "Changed"
+        }
+      ],
+      "type": "omnichannel.remove_tag"
+    },
+    {
+      "description": "Set or clear a registered custom field on a contact.",
+      "fields": [
+        {
+          "key": "contactId",
+          "label": "Contact",
+          "mergeable": true,
+          "options": null,
+          "required": true,
+          "showWhen": null,
+          "type": "text"
+        },
+        {
+          "key": "workspaceId",
+          "label": "Workspace",
+          "mergeable": false,
+          "options": null,
+          "required": true,
+          "showWhen": null,
+          "type": "omnichannelWorkspace"
+        },
+        {
+          "key": "fieldKey",
+          "label": "Field",
+          "mergeable": false,
+          "options": null,
+          "required": true,
+          "showWhen": null,
+          "type": "omnichannelContactField"
+        },
+        {
+          "key": "value",
+          "label": "Value",
+          "mergeable": true,
+          "options": null,
+          "required": false,
+          "showWhen": null,
+          "type": "text"
+        },
+        {
+          "key": "clear",
+          "label": "Clear the field",
+          "mergeable": false,
+          "options": null,
+          "required": false,
+          "showWhen": null,
+          "type": "boolean"
+        }
+      ],
+      "kind": "action",
+      "label": "Update contact field",
+      "outputs": [
+        {
+          "key": "fieldKey",
+          "label": "Field key"
+        },
+        {
+          "key": "value",
+          "label": "Value"
+        }
+      ],
+      "type": "omnichannel.update_field"
+    },
+    {
+      "description": "Move a contact to a lifecycle stage through its state machine.",
+      "fields": [
+        {
+          "key": "contactId",
+          "label": "Contact",
+          "mergeable": true,
+          "options": null,
+          "required": true,
+          "showWhen": null,
+          "type": "text"
+        },
+        {
+          "key": "workspaceId",
+          "label": "Workspace",
+          "mergeable": false,
+          "options": null,
+          "required": true,
+          "showWhen": null,
+          "type": "omnichannelWorkspace"
+        },
+        {
+          "key": "toStageId",
+          "label": "Move to stage",
+          "mergeable": false,
+          "options": null,
+          "required": true,
+          "showWhen": null,
+          "type": "omnichannelLifecycleStage"
+        }
+      ],
+      "kind": "action",
+      "label": "Update lifecycle",
+      "outputs": [
+        {
+          "key": "fromStageId",
+          "label": "From stage id"
+        },
+        {
+          "key": "toStageId",
+          "label": "To stage id"
+        },
+        {
+          "key": "stageLabel",
+          "label": "Stage label"
+        }
+      ],
+      "type": "omnichannel.update_lifecycle"
+    },
+    {
+      "description": "Reopen a closed or snoozed conversation.",
+      "fields": [
+        {
+          "key": "contactId",
+          "label": "Contact",
+          "mergeable": true,
+          "options": null,
+          "required": true,
+          "showWhen": null,
+          "type": "text"
+        }
+      ],
+      "kind": "action",
+      "label": "Open conversation",
+      "outputs": [
+        {
+          "key": "status",
+          "label": "Status"
+        },
+        {
+          "key": "changed",
+          "label": "Changed"
+        }
+      ],
+      "type": "omnichannel.open_conversation"
+    },
+    {
+      "description": "Close a conversation with a reason and an optional note.",
+      "fields": [
+        {
+          "key": "contactId",
+          "label": "Contact",
+          "mergeable": true,
+          "options": null,
+          "required": true,
+          "showWhen": null,
+          "type": "text"
+        },
+        {
+          "key": "workspaceId",
+          "label": "Workspace",
+          "mergeable": false,
+          "options": null,
+          "required": true,
+          "showWhen": null,
+          "type": "omnichannelWorkspace"
+        },
+        {
+          "key": "closeReasonId",
+          "label": "Close reason",
+          "mergeable": false,
+          "options": null,
+          "required": true,
+          "showWhen": null,
+          "type": "omnichannelCloseReason"
+        },
+        {
+          "key": "note",
+          "label": "Note",
+          "mergeable": true,
+          "options": null,
+          "required": false,
+          "showWhen": null,
+          "type": "textarea"
+        }
+      ],
+      "kind": "action",
+      "label": "Close conversation",
+      "outputs": [
+        {
+          "key": "status",
+          "label": "Status"
+        },
+        {
+          "key": "closeReasonId",
+          "label": "Close reason id"
+        }
+      ],
+      "type": "omnichannel.close_conversation"
+    },
+    {
+      "description": "Write an internal note on the conversation (not sent to the contact).",
+      "fields": [
+        {
+          "key": "contactId",
+          "label": "Contact",
+          "mergeable": true,
+          "options": null,
+          "required": true,
+          "showWhen": null,
+          "type": "text"
+        },
+        {
+          "key": "body",
+          "label": "Comment",
+          "mergeable": true,
+          "options": null,
+          "required": true,
+          "showWhen": null,
+          "type": "textarea"
+        }
+      ],
+      "kind": "action",
+      "label": "Add comment",
+      "outputs": [
+        {
+          "key": "messageId",
+          "label": "Message id"
+        }
+      ],
+      "type": "omnichannel.add_comment"
+    },
+    {
+      "description": "Send a message and wait for the contact to answer.",
+      "fields": [
+        {
+          "key": "contactId",
+          "label": "Contact",
+          "mergeable": true,
+          "options": null,
+          "required": true,
+          "showWhen": null,
+          "type": "text"
+        },
+        {
+          "key": "mode",
+          "label": "Message type",
+          "mergeable": false,
+          "options": [
+            {
+              "label": "Text message",
+              "value": "text"
+            },
+            {
+              "label": "Approved template",
+              "value": "template"
+            }
+          ],
+          "required": false,
+          "showWhen": null,
+          "type": "select"
+        },
+        {
+          "key": "message",
+          "label": "Message",
+          "mergeable": true,
+          "options": null,
+          "required": true,
+          "showWhen": {
+            "field": "mode",
+            "value": "text"
+          },
+          "type": "textarea"
+        },
+        {
+          "key": "templateId",
+          "label": "Template",
+          "mergeable": false,
+          "options": null,
+          "required": true,
+          "showWhen": {
+            "field": "mode",
+            "value": "template"
+          },
+          "type": "whatsappTemplate"
+        },
+        {
+          "key": "templateVariables",
+          "label": "Template variables",
+          "mergeable": false,
+          "options": null,
+          "required": false,
+          "showWhen": {
+            "field": "mode",
+            "value": "template"
+          },
+          "type": "templateParams"
+        },
+        {
+          "key": "answerType",
+          "label": "Answer type",
+          "mergeable": false,
+          "options": [
+            {
+              "label": "Text",
+              "value": "text"
+            },
+            {
+              "label": "Choice",
+              "value": "choice"
+            },
+            {
+              "label": "Number",
+              "value": "number"
+            },
+            {
+              "label": "Email",
+              "value": "email"
+            },
+            {
+              "label": "Phone",
+              "value": "phone"
+            }
+          ],
+          "required": true,
+          "showWhen": null,
+          "type": "select"
+        },
+        {
+          "key": "choices",
+          "label": "Choices",
+          "mergeable": false,
+          "options": null,
+          "required": true,
+          "showWhen": {
+            "field": "answerType",
+            "value": "choice"
+          },
+          "type": "choiceList"
+        },
+        {
+          "key": "retryLimit",
+          "label": "Retry limit",
+          "mergeable": false,
+          "options": [
+            {
+              "label": "0",
+              "value": "0"
+            },
+            {
+              "label": "1",
+              "value": "1"
+            },
+            {
+              "label": "2",
+              "value": "2"
+            },
+            {
+              "label": "3",
+              "value": "3"
+            }
+          ],
+          "required": false,
+          "showWhen": null,
+          "type": "select"
+        },
+        {
+          "key": "retryMessage",
+          "label": "Re-ask message",
+          "mergeable": true,
+          "options": null,
+          "required": false,
+          "showWhen": null,
+          "type": "textarea"
+        },
+        {
+          "key": "timeoutValue",
+          "label": "Timeout",
+          "mergeable": false,
+          "options": null,
+          "required": true,
+          "showWhen": null,
+          "type": "text"
+        },
+        {
+          "key": "timeoutUnit",
+          "label": "Timeout unit",
+          "mergeable": false,
+          "options": [
+            {
+              "label": "Minutes",
+              "value": "minutes"
+            },
+            {
+              "label": "Hours",
+              "value": "hours"
+            },
+            {
+              "label": "Days",
+              "value": "days"
+            }
+          ],
+          "required": true,
+          "showWhen": null,
+          "type": "select"
+        }
+      ],
+      "kind": "action",
+      "label": "Ask a question",
+      "outputs": [
+        {
+          "key": "answer",
+          "label": "Answer"
+        },
+        {
+          "key": "answerRaw",
+          "label": "Answer (raw message)"
+        },
+        {
+          "key": "answerKey",
+          "label": "Answer key"
+        },
+        {
+          "key": "timedOut",
+          "label": "Timed out"
+        },
+        {
+          "key": "reason",
+          "label": "Reason"
+        }
+      ],
+      "type": "omnichannel.ask_question"
+    },
+    {
+      "description": "Pause the run for a fixed duration before continuing.",
+      "fields": [
+        {
+          "key": "waitValue",
+          "label": "Duration",
+          "mergeable": false,
+          "options": null,
+          "required": true,
+          "showWhen": null,
+          "type": "text"
+        },
+        {
+          "key": "waitUnit",
+          "label": "Duration unit",
+          "mergeable": false,
+          "options": [
+            {
+              "label": "Minutes",
+              "value": "minutes"
+            },
+            {
+              "label": "Hours",
+              "value": "hours"
+            },
+            {
+              "label": "Days",
+              "value": "days"
+            }
+          ],
+          "required": true,
+          "showWhen": null,
+          "type": "select"
+        }
+      ],
+      "kind": "action",
+      "label": "Wait",
+      "outputs": [
+        {
+          "key": "resumedAt",
+          "label": "Resumed at"
+        }
+      ],
+      "type": "omnichannel.wait"
+    },
+    {
+      "description": "Branch the flow by whether a workspace is inside its business hours.",
+      "fields": [
+        {
+          "key": "workspaceId",
+          "label": "Workspace",
+          "mergeable": false,
+          "options": null,
+          "required": true,
+          "showWhen": null,
+          "type": "omnichannelWorkspace"
+        }
+      ],
+      "kind": "action",
+      "label": "Business hours",
+      "outputs": [
+        {
+          "key": "isOpen",
+          "label": "Is open"
+        },
+        {
+          "key": "checkedAt",
+          "label": "Checked at"
+        },
+        {
+          "key": "timezone",
+          "label": "Timezone"
+        }
+      ],
+      "type": "omnichannel.business_hours"
+    },
+    {
+      "conditionFormat": {
+        "combinator": [
+          "and",
+          "or"
+        ],
+        "configKey": "conditions",
+        "example": {
+          "combinator": "and",
+          "kind": "group",
+          "rules": [
+            {
+              "field": "trigger.message.text",
+              "kind": "condition",
+              "operator": "contains",
+              "value": "hello"
+            }
+          ]
+        },
+        "ports": [
+          "true",
+          "false"
+        ],
+        "rule": {
+          "field": "<merge path, e.g. trigger.message.text>",
+          "kind": "condition",
+          "operator": "<operator>",
+          "value": "<value>"
+        },
+        "type": "group"
+      },
+      "description": "Branch the flow. Matching runs take the true path.",
+      "fields": [],
+      "kind": "if",
+      "label": "Condition",
+      "outputs": [],
+      "type": "if"
+    }
+  ],
+  "options": {
+    "channels": [
+      {
+        "id": "9b0b8971-e21f-4ce7-81bb-16d6d96821d2",
+        "name": "Test WA"
+      }
+    ],
+    "closeReasons": [
+      {
+        "id": "c04fb76f-ff36-4663-9c9e-6e09a7771d8b",
+        "name": "General Inquiry"
+      },
+      {
+        "id": "488b48b2-3e07-459b-a6de-d891e3556082",
+        "name": "Others"
+      },
+      {
+        "id": "65351b67-dffd-4a8f-8b3e-443e858536a8",
+        "name": "Payment Issue"
+      },
+      {
+        "id": "5de917c2-29a7-4a55-a7df-ef2be7a24b40",
+        "name": "Sales Inquiry"
+      }
+    ],
+    "contactFields": [],
+    "contactTags": [],
+    "lifecycleStages": [
+      {
+        "id": "f744f4f4-4e5a-47f7-a231-a9520431ce70",
+        "name": "\ud83c\udd95 New Lead"
+      },
+      {
+        "id": "9e06d36b-7842-4478-be97-0471c08413b8",
+        "name": "\ud83d\udd25 Hot Lead"
+      },
+      {
+        "id": "5bb9b572-ca71-468f-b3f8-1fd592478812",
+        "name": "\ud83d\udcb5 Payment"
+      },
+      {
+        "id": "bc2c7e73-058b-4466-a8b7-8bfde65d9ae4",
+        "name": "\ud83e\udd29 Customer"
+      },
+      {
+        "id": "d1e91fe0-74e7-42a3-b333-f2b53ef68984",
+        "name": "\ud83e\uddca Cold Lead"
+      }
+    ],
+    "templates": []
+  },
+  "workspaceId": "4543a48f-780b-4063-a471-e343d9e6c676"
+}

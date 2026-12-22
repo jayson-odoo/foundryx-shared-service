@@ -550,6 +550,9 @@ class ContactRepository:
                 (ConversationMessage.contact_id == latest.c.contact_id)
                 & (ConversationMessage.created_at == latest.c.latest_at),
             )
+            # Same not-SYSTEM rule as the latest-time query: a note sharing
+            # the latest created_at must not reach the id tie-break below.
+            .filter(ConversationMessage.sender_type != "SYSTEM")
             .all()
         )
         # Tie-break: two messages can share an identical created_at (µs-coarse

@@ -21,6 +21,11 @@ describe('realJobsService', () => {
     );
   });
 
+  it('listJobs() sends the search box text to the server', async () => {
+    await realJobsService.listJobs({ search: ' 3D Planner ', page: 0, pageSize: 25 });
+    expect(apiFetch.mock.calls[0][0]).toBe('/jobs?search=3D+Planner&page=0&page_size=25');
+  });
+
   it('listJobs() defaults page 0 / size 25', async () => {
     await realJobsService.listJobs();
     expect(apiFetch.mock.calls[0][0]).toBe('/jobs?page=0&page_size=25');

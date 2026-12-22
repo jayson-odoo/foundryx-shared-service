@@ -1,0 +1,253 @@
+{
+ "_source": "EDS mock GET mep/symbols?discipline=P (lib/mep-symbols.ts STANDARD_MEP_SYMBOLS), recorded 2026-12-08 from the fork sorento/slice2",
+ "items": [
+  {
+   "id": "sym-wi",
+   "standard_key": "wi",
+   "is_standard": true,
+   "name": "Water inlet (cold)",
+   "discipline": "P",
+   "category": "Water inlet",
+   "ref_prefix": "WI",
+   "default_height_mm": 600,
+   "default_load_w": null,
+   "connectable": true,
+   "is_soil": false,
+   "back_side": "bottom",
+   "source_file": "TP_Plumbing_Symbols.dxf",
+   "primitives": [
+    {
+     "t": "c",
+     "cx": 50,
+     "cy": 50,
+     "r": 28
+    },
+    {
+     "t": "p",
+     "d": "M50 30 L50 66 M38 54 L50 66 L62 54"
+    }
+   ],
+   "box": null,
+   "created_at": "2026-11-06T00:00:00.000Z",
+   "updated_at": "2026-11-06T00:00:00.000Z"
+  },
+  {
+   "id": "sym-wo",
+   "standard_key": "wo",
+   "is_standard": true,
+   "name": "Water outlet / waste",
+   "discipline": "P",
+   "category": "Water outlet",
+   "ref_prefix": "WO",
+   "default_height_mm": 500,
+   "default_load_w": null,
+   "connectable": true,
+   "is_soil": false,
+   "back_side": "bottom",
+   "source_file": "TP_Plumbing_Symbols.dxf",
+   "primitives": [
+    {
+     "t": "c",
+     "cx": 50,
+     "cy": 50,
+     "r": 28
+    },
+    {
+     "t": "p",
+     "d": "M50 70 L50 34 M38 46 L50 34 L62 46"
+    }
+   ],
+   "box": null,
+   "created_at": "2026-11-06T00:00:00.000Z",
+   "updated_at": "2026-11-06T00:00:00.000Z"
+  },
+  {
+   "id": "sym-ft",
+   "standard_key": "ft",
+   "is_standard": true,
+   "name": "Floor trap",
+   "discipline": "P",
+   "category": "Floor trap",
+   "ref_prefix": "FT",
+   "default_height_mm": 0,
+   "default_load_w": null,
+   "connectable": true,
+   "is_soil": false,
+   "back_side": "bottom",
+   "source_file": "TP_Plumbing_Symbols.dxf",
+   "primitives": [
+    {
+     "t": "r",
+     "x": 24,
+     "y": 24,
+     "w": 52,
+     "h": 52
+    },
+    {
+     "t": "l",
+     "x1": 24,
+     "y1": 24,
+     "x2": 76,
+     "y2": 76
+    },
+    {
+     "t": "l",
+     "x1": 76,
+     "y1": 24,
+     "x2": 24,
+     "y2": 76
+    },
+    {
+     "t": "c",
+     "cx": 50,
+     "cy": 50,
+     "r": 10
+    }
+   ],
+   "box": null,
+   "created_at": "2026-11-06T00:00:00.000Z",
+   "updated_at": "2026-11-06T00:00:00.000Z"
+  },
+  {
+   "id": "sym-wc",
+   "standard_key": "wc",
+   "is_standard": true,
+   "name": "WC (water closet)",
+   "discipline": "P",
+   "category": "Sanitary ware",
+   "ref_prefix": "WC",
+   "default_height_mm": 0,
+   "default_load_w": null,
+   "connectable": true,
+   "is_soil": true,
+   "back_side": "top",
+   "source_file": "TP_Plumbing_Symbols.dxf",
+   "primitives": [
+    {
+     "t": "r",
+     "x": 30,
+     "y": 14,
+     "w": 40,
+     "h": 16
+    },
+    {
+     "t": "p",
+     "d": "M34 30 C34 82 66 82 66 30 Z"
+    }
+   ],
+   "box": null,
+   "created_at": "2026-11-06T00:00:00.000Z",
+   "updated_at": "2026-11-06T00:00:00.000Z"
+  },
+  {
+   "id": "sym-wb",
+   "standard_key": "wb",
+   "is_standard": true,
+   "name": "Wash basin",
+   "discipline": "P",
+   "category": "Sanitary ware",
+   "ref_prefix": "WB",
+   "default_height_mm": 800,
+   "default_load_w": null,
+   "connectable": true,
+   "is_soil": false,
+   "back_side": "top",
+   "source_file": "TP_Plumbing_Symbols.dxf",
+   "primitives": [
+    {
+     "t": "p",
+     "d": "M18 30 H82 V58 Q82 74 66 74 H34 Q18 74 18 58 Z"
+    },
+    {
+     "t": "c",
+     "cx": 50,
+     "cy": 54,
+     "r": 4
+    }
+   ],
+   "box": null,
+   "created_at": "2026-11-06T00:00:00.000Z",
+   "updated_at": "2026-11-06T00:00:00.000Z"
+  },
+  {
+   "id": "sym-ic",
+   "standard_key": "ic",
+   "is_standard": true,
+   "name": "Inspection chamber",
+   "discipline": "P",
+   "category": "Inspection chamber",
+   "ref_prefix": "IC",
+   "default_height_mm": 0,
+   "default_load_w": null,
+   "connectable": true,
+   "is_soil": false,
+   "back_side": "bottom",
+   "source_file": "TP_Plumbing_Symbols.dxf",
+   "primitives": [
+    {
+     "t": "r",
+     "x": 22,
+     "y": 22,
+     "w": 56,
+     "h": 56
+    },
+    {
+     "t": "r",
+     "x": 31,
+     "y": 31,
+     "w": 38,
+     "h": 38
+    },
+    {
+     "t": "t",
+     "x": 50,
+     "y": 56,
+     "text": "IC",
+     "s": 16
+    }
+   ],
+   "box": null,
+   "created_at": "2026-11-06T00:00:00.000Z",
+   "updated_at": "2026-11-06T00:00:00.000Z"
+  },
+  {
+   "id": "sym-vp",
+   "standard_key": "vp",
+   "is_standard": true,
+   "name": "Vent pipe / stack",
+   "discipline": "P",
+   "category": "Vent stack",
+   "ref_prefix": "VP",
+   "default_height_mm": 0,
+   "default_load_w": null,
+   "connectable": true,
+   "is_soil": false,
+   "back_side": "bottom",
+   "source_file": "TP_Plumbing_Symbols.dxf",
+   "primitives": [
+    {
+     "t": "c",
+     "cx": 50,
+     "cy": 50,
+     "r": 26
+    },
+    {
+     "t": "c",
+     "cx": 50,
+     "cy": 50,
+     "r": 16
+    },
+    {
+     "t": "t",
+     "x": 50,
+     "y": 55,
+     "text": "VP",
+     "s": 14
+    }
+   ],
+   "box": null,
+   "created_at": "2026-11-06T00:00:00.000Z",
+   "updated_at": "2026-11-06T00:00:00.000Z"
+  }
+ ]
+}

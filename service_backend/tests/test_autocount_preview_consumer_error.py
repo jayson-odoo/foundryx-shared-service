@@ -3,13 +3,13 @@
 Prod, 2026-09-06: the operator hit "Dry run failed" twice with no way to know
 whether Sorento answered a 504 (nginx proxy timeout) or a 422 (a payload it
 rejects). ``EtlService.preview_task`` catches ``SorentoSinkError`` and raises
-``PreviewUnavailable`` with a generic sentence; the router maps it to a 502
+``PreviewUnavailable`` with a generic sentence; the route answers it with 503
 carrying only that sentence.
 
 Contract: ``PreviewUnavailable.message`` = the generic sentence + one line
 ``Consumer said: HTTP <status> <first 300 chars of body, whitespace-collapsed>``
 (``Consumer unreachable: <ExceptionClass>: <str>`` for a transport fault); the
-status is exposed as ``status_code``; the 502 body's ``detail`` is that
+status is exposed as ``status_code``; the 503 body's ``detail`` is that
 message; the API key never appears in it.
 
 Rig, consumer and URL helpers are the ones ``test_autocount_etl_task_routes``
@@ -107,7 +107,7 @@ def test_the_consumer_body_is_capped_at_300_characters(session_factory, rig, con
     assert "x" * 301 not in exc.message
 
 
-# ── (3) the route carries it in the 502 detail ───────────────────────────────
+# ── (3) the route carries it in the 503 detail ───────────────────────────────
 
 
 def test_the_preview_route_502_detail_carries_the_consumer_line(client, rig, consumer):
@@ -264,7 +264,7 @@ def test_a_url_in_the_consumer_body_is_scrubbed_from_message_and_route_detail(
 
     # sprint-5/11 (AC-11-21/22/25) - the preview is a job now; the SAME
     # scrubbed line lands on the FAILED job's `error`, never a synchronous
-    # 502 detail.
+    # 503 detail.
     headers = _auth(client)
     response = client.post(_url(company_id, "/preview"), headers=headers)
     assert response.status_code == 202, response.text
@@ -359,7 +359,7 @@ def test_the_approve_gate_preview_carries_the_consumer_line(db, transports, sore
     assert "\r" not in exc.value.message
 
 
-def test_the_approve_gate_preview_route_502_detail_carries_http_504(
+def test_the_approve_gate_preview_route_503_detail_carries_http_504(
     client, db, transports, sorento_sink
 ):
     company = _api_company(db, transports)
@@ -369,7 +369,7 @@ def test_the_approve_gate_preview_route_502_detail_carries_http_504(
 
     response = client.post(f"/autocount/jobs/{job.id}/preview", headers=_pipeline_auth(client))
 
-    assert response.status_code == 502, response.text
+    assert response.status_code == 503, response.text
     detail = response.json()["detail"]
     assert "HTTP 504" in detail
     assert "Gateway Time-out" in detail

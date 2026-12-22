@@ -15,7 +15,7 @@ from datetime import date
 from typing import Any, Callable, Dict, List, Optional, Sequence, Tuple
 
 from fastapi import APIRouter, Depends, Request
-from fastapi.responses import JSONResponse
+from fastapi.responses import JSONResponse, Response
 from sqlalchemy.orm import Session
 
 from app.database import get_db
@@ -33,9 +33,12 @@ from ..write_back.call_log import (
     person_of,
     request_id_of,
 )
-from ..write_back.deps import get_operation_service, get_primitive_service
-from ..write_back.operations import MAX_BATCH_LINKS, OperationResult, OperationService
+from ..write_back import print_door, simulate
+from ..write_back.deps import get_operation_service, get_primitive_service, get_till_order_service
+from ..write_back.frame import with_retry_after
+from ..write_back.operations import MATCH_REF, MAX_BATCH_LINKS, OperationResult, OperationService
 from ..write_back.primitives import PrimitiveService
+from ..write_back.till_orders import TillOrderInvalid, TillOrderService
 from .pull_v1 import (
     WriteBody,
     _CallContext,
@@ -45,6 +48,7 @@ from .pull_v1 import (
     _internal_error_response,
     _location_code,
     _json_response,
+    NO_STORE_HEADERS,
     _merge_error_context,
     _optional_text,
     _parse_write_json,
@@ -129,11 +133,16 @@ def operation_answer(result: OperationResult, doc_key: Optional[int]) -> Dict[st
         "document": payloads.public_doc(result.document),
         "requestedAt": result.requested_at, "linkedAt": result.linked_at, "finishedAt": result.finished_at,
     }
-    if result.batch is not None and "lines" in result.batch:  # link_doc_batch (plan 69 D1): one result per line
+    if result.retry_after_seconds is not None:  # SS-WRITE-STUCK-FREE: a busy answer says when to ask again
+        answer["retryAfterSeconds"] = result.retry_after_seconds
+    if result.batch is not None and "moved" in result.batch:  # spo_move_row (plan 71)
+        answer.update(moved=result.batch.get("moved"), remainder=result.batch.get("remainder"))
+    elif result.batch is not None and "lines" in result.batch:  # link_doc_batch (plan 69 D1): one result per line
         answer.update(lines=result.batch.get("lines") or [], freeLines=result.batch.get("freeLines") or [])
     elif result.batch is not None:  # link_batch (plan 62 D5): the new PO row per SO row + the free row
         answer.update(links=result.batch.get("links") or [], skipped=result.batch.get("skipped") or [],
-                      freeLine=result.batch.get("freeLine"))
+                      freeLine=result.batch.get("freeLine"),
+                      spoLines=result.batch.get("spoLines") or [])  # plan 71 slice 2: SPO rows that followed
     return answer
 
 
@@ -146,6 +155,7 @@ def _respond(answer: Dict[str, Any]) -> Tuple[int, Dict[str, Any]]:
         answer, message=_camel_names(str(answer.get("message") or "")),
         warnings=[_camel_names(str(w)) for w in answer.get("warnings") or []],
     )
+    answer = with_retry_after(answer)  # SS-WRITE-STUCK-FREE: every busy refusal says when to ask again
     return _status_of(str(answer.get("outcome")), answer.get("errorCode")), answer
 
 
@@ -253,19 +263,27 @@ def _path_key(value: str, name: str) -> int:
 
 # ── the frame ────────────────────────────────────────────────────────────────
 
-Run = Callable[[WriteBody, AcPullApiKey, AcCompany, Optional[str]], Tuple[int, Dict[str, Any]]]
+Run = Callable[[WriteBody, AcPullApiKey, AcCompany, Optional[str]], Tuple[int, Any]]
+
+
+class _Attachment:
+    """A PDF answer: the one gateway answer that is not JSON (never cached, never stored)."""
+
+    def __init__(self, content: bytes, filename: str) -> None:
+        self.content, self.filename = content, filename
 
 
 def _frame(
     request: Request, db: Session, raw_body: bytes, action: str, run: Run, *,
     key_required: bool = False, with_body: bool = True, services: Sequence[Any] = (),
-) -> JSONResponse:
+) -> Response:
     """Auth, scope, idempotency header, body, company resolution (no service call
     on any failure), then ``run``; one audit row at the end. ``services`` learn the
     caller's request id for the AutoCount call log (``X-Request-ID``, else the
     ``Idempotency-Key``; plan 61 section 4.8)."""
     ctx = _CallContext()
     company_code: Optional[str] = None
+    simulated = False
     try:
         key_row = resolve_pull_key(request, db)
         ctx.key_row = key_row
@@ -284,16 +302,27 @@ def _frame(
             raise _bad("INVALID_REQUEST", "companyCode is required.")
         company = PullGatewayService(db).resolve_company(key_row, company_code)
         ctx.company_id = company.id
+        # SS-AUTOCOUNT-SIMULATE: the company's mode, resolved ONCE and pinned on every service of this request
+        simulated = simulate.is_simulated(db, company)
+        simulate.pin(services, company.id, simulated)
         status, answer = run(raw, key_row, company, idem)
         _finalize(db, ctx, action, status)
+        if isinstance(answer, _Attachment):
+            return Response(
+                content=answer.content, status_code=status, media_type="application/pdf",
+                headers={**NO_STORE_HEADERS, "Content-Disposition": f'attachment; filename="{answer.filename}"',
+                         "X-Content-Type-Options": "nosniff"})
+        if simulated:
+            return _json_response(status, simulate.mark(answer), {simulate.MARKER_HEADER: "true"})
         return _json_response(status, answer)
     except PullGatewayError as exc:
         _merge_error_context(ctx, exc)
         exc.with_context(company_code=company_code)
         _finalize_quietly(db, ctx, action, exc.status_code)
-        return exc.to_response()
+        return simulate.mark_response(exc.to_response()) if simulated else exc.to_response()
     except Exception:  # noqa: BLE001 - the last-resort net, as for every gateway route
-        return _internal_error_response(db, ctx, action, company_code=company_code)
+        failed = _internal_error_response(db, ctx, action, company_code=company_code)
+        return simulate.mark_response(failed) if simulated else failed
 
 
 # ── primitives ───────────────────────────────────────────────────────────────
@@ -310,7 +339,8 @@ def create_document(
         header, lines = _create_header(raw), _lines(raw, name)
         answer = ops.run_primitive(
             tenant_id=key.tenant_id, company_id=company.id, key_id=key.id, idempotency_key=idem or "",
-            name="create_doc", kind=name, doc_key=None, params=raw,
+            # matchRef is the till-order layer's own flag, never taken from a caller's body
+            name="create_doc", kind=name, doc_key=None, params={k: v for k, v in raw.items() if k != MATCH_REF},
             call=lambda: prims.create_doc(
                 tenant_id=key.tenant_id, company_id=company.id, kind=name, header=header, lines=lines,
                 key_id=key.id),
@@ -365,6 +395,33 @@ def read_document(
         })
 
     return _frame(request, db, b"", "write_read_doc", run, with_body=False, services=(prims,))
+
+
+@router.get("/documents/{kind}/{docKey}/pdf")
+def read_document_pdf(
+    kind: str, docKey: str, request: Request, db: Session = Depends(get_db),
+    prims: PrimitiveService = Depends(get_primitive_service),
+) -> Response:
+    """AutoCount's own print of one sales document (iv, cs, cn, dn) as ``application/pdf``, named
+    ``<DocNo>.pdf``. Same key, company scope and call log as the document read, but no write gate (a read of
+    the print door, which needs no write connection); it never writes and stores no PDF. ``?companyCode=`` required, ``?reportName=`` optional (else the company's default layout)."""
+
+    def run(raw: WriteBody, key: AcPullApiKey, company: AcCompany, idem: Optional[str]):
+        if kind not in print_door.PDF_KINDS:
+            raise PullGatewayError(404, "UNKNOWN_KIND", "Unknown document kind.")
+        doc_key = _path_key(docKey, "docKey")
+        try:
+            report = print_door.clean_report_name(request.query_params.get("reportName"))
+        except ValueError:
+            raise _bad("INVALID_REQUEST", "reportName is not a valid layout name.") from None
+        try:
+            printed = prims.print_pdf(
+                tenant_id=key.tenant_id, company_id=company.id, kind=kind, doc_key=doc_key, report_name=report)
+        except print_door.PrintDoorError as exc:
+            raise PullGatewayError(exc.status_code, exc.code, exc.message) from None
+        return 200, _Attachment(printed.content, f"{printed.doc_no or f'{kind}-{doc_key}'}.pdf")
+
+    return _frame(request, db, b"", "write_read_doc_pdf", run, with_body=False, services=(prims,))
 
 
 @router.patch("/documents/{kind}/{docKey}")
@@ -538,7 +595,7 @@ def link_po_row_batch(
                 "expected_last_modified": _optional_text(raw, "expectedLastModified"),
             }
         except PullGatewayError as exc:  # a request-shape error still carries the batch fields
-            exc.extra = {"links": [], "skipped": [], "freeLine": None}
+            exc.extra = {"links": [], "skipped": [], "freeLine": None, "spoLines": []}
             raise
         result = ops.run(
             tenant_id=key.tenant_id, company_id=company.id, key_id=key.id,
@@ -548,6 +605,7 @@ def link_po_row_batch(
         answer.setdefault("links", [])  # every outcome of this route carries these fields (contract section 4.1a)
         answer.setdefault("skipped", [])
         answer.setdefault("freeLine", None)
+        answer.setdefault("spoLines", [])
         return _respond(answer)
 
     return _frame(request, db, raw_body, "write_link_batch", run, key_required=True, services=(ops,))
@@ -608,8 +666,70 @@ _PO_KEYS = (("poDocKey", "doc_key"), ("poDtlKey", "dtl_key"), ("soDocKey", "so_d
 _SPO_KEYS = (("spoDocKey", "spo_doc_key"), ("spoDtlKey", "spo_dtl_key"),
              ("poDocKey", "po_doc_key"), ("poDtlKey", "po_dtl_key"))
 _operation_route("/po-links/relink", "relink_row", _PO_KEYS, "write_relink", "soDocDate", with_location=True)
+
+
+@router.post("/po-links/move")
+def move_po_row(
+    request: Request, db: Session = Depends(get_db),
+    raw_body: bytes = Depends(_read_request_body_bytes),
+    ops: OperationService = Depends(get_operation_service),
+) -> JSONResponse:
+    """PO-LINK-REMARK-SS: the remark-only Link PO. Move ``qty`` of one unlinked PO row to ``location``: the copy
+    carries every field of the row plus the sales order note; nothing is linked to the SO row. One operation, one
+    idempotency key."""
+
+    def run(raw: WriteBody, key: AcPullApiKey, company: AcCompany, idem: Optional[str]):
+        location = _location_code(raw, "location")
+        if location is None:
+            raise _bad("INVALID_REQUEST", "location is required.")
+        params: Dict[str, Any] = {
+            **{param: _int_field(raw, wire) for wire, param in _PO_KEYS},
+            "qty": _qty_field(raw), "location": location,
+            "doc_date": _optional_date(raw, "docDate"), "target_doc_date": _optional_date(raw, "soDocDate"),
+            "expected_last_modified": _optional_text(raw, "expectedLastModified"),
+        }
+        result = ops.run(
+            tenant_id=key.tenant_id, company_id=company.id, key_id=key.id,
+            idempotency_key=idem or "", op="po_move_row", params=params,
+        )
+        answer = operation_answer(result, params["doc_key"])
+        answer["detail"] = result.detail  # the new PO row as read back (DtlKey, Location, Qty)
+        return _respond(answer)
+
+    return _frame(request, db, raw_body, "write_po_move", run, key_required=True, services=(ops,))
+
+
 _operation_route("/spo-links", "spo_link_row", _SPO_KEYS, "write_spo_link", "poDocDate")
 _operation_route("/spo-links/relink", "spo_relink_row", _SPO_KEYS, "write_spo_relink", "poDocDate")
+
+
+@router.post("/spo-links/move")
+def move_spo_row(
+    request: Request, db: Session = Depends(get_db),
+    raw_body: bytes = Depends(_read_request_body_bytes),
+    ops: OperationService = Depends(get_operation_service),
+) -> JSONResponse:
+    """Plan 71: move ``qty`` of one SPO row onto another PO row (below the row's open qty = a split, the
+    rest stays on the old PO row). One operation, one idempotency key, ONE PUT on the SPO."""
+
+    def run(raw: WriteBody, key: AcPullApiKey, company: AcCompany, idem: Optional[str]):
+        params: Dict[str, Any] = {
+            "spo_doc_key": _int_field(raw, "spoDocKey"), "spo_dtl_key": _int_field(raw, "spoDtlKey"),
+            "po_doc_key": _int_field(raw, "toPoDocKey"), "po_dtl_key": _int_field(raw, "toPoDtlKey"),
+            "qty": _qty_field(raw),
+            "doc_date": _optional_date(raw, "docDate"), "target_doc_date": _optional_date(raw, "poDocDate"),
+            "expected_last_modified": _optional_text(raw, "expectedLastModified"),
+        }
+        result = ops.run(
+            tenant_id=key.tenant_id, company_id=company.id, key_id=key.id,
+            idempotency_key=idem or "", op="spo_move_row", params=params,
+        )
+        answer = operation_answer(result, params["spo_doc_key"])
+        answer.setdefault("moved", None)  # every outcome of this route carries both fields
+        answer.setdefault("remainder", None)
+        return _respond(answer)
+
+    return _frame(request, db, raw_body, "write_spo_move", run, key_required=True, services=(ops,))
 
 
 @router.get("/write-operations/{operationId}")
@@ -676,3 +796,77 @@ def get_write_capabilities(
         return 200, {"book": ops.write_book(company), "capabilities": ops.capabilities(company)}
 
     return _frame(request, db, b"", "write_capabilities", run, with_body=False)
+
+
+# ── till orders (SS-AUTOCOUNT-SO-WRITE) ─────────────────────────────────────
+# One AutoCount Sales Order per consumer order number (EcoHub till order), idempotent on that number
+# whatever API key sends it: a second create answers the SO already made, cancel of a cancelled or
+# never-made order is a no-op with a clear ``result``. Every write runs through the same
+# ``run_primitive`` + ``create_doc`` / ``cancel_doc`` as the routes above (db3 guard, write mode,
+# capability switches, call log); no Idempotency-Key header is needed, the order number is the key.
+
+_TILL_STATUS = {
+    "created": 200, "existing": 200, "recovered": 200, "cancelled": 200, "already_cancelled": 200,
+    "not_found": 200, "in_progress": 202, "unknown": 202, "not_cancellable": 409, "needs_attention": 502,
+}
+
+
+def _till_respond(answer: Dict[str, Any]) -> Tuple[int, Dict[str, Any]]:
+    answer = dict(
+        answer, message=_camel_names(_camel_message(str(answer.get("message") or ""))),
+        warnings=[_camel_names(str(w)) for w in answer.get("warnings") or []],
+    )
+    if answer["result"] == "failed":
+        return _status_of(str(answer.get("outcome")), answer.get("errorCode")), answer
+    return _TILL_STATUS.get(answer["result"], 502), answer
+
+
+def _till_call(fn: Callable[[], Dict[str, Any]]) -> Tuple[int, Dict[str, Any]]:
+    try:
+        return _till_respond(fn())
+    except TillOrderInvalid as exc:
+        raise _bad(exc.code, exc.message) from None
+
+
+@router.post("/till-orders")
+def create_till_order(
+    request: Request, db: Session = Depends(get_db),
+    raw_body: bytes = Depends(_read_request_body_bytes),
+    till: TillOrderService = Depends(get_till_order_service),
+) -> JSONResponse:
+    def run(raw: WriteBody, key: AcPullApiKey, company: AcCompany, idem: Optional[str]):
+        header, lines = _create_header(raw), _lines(raw, "SO")
+        if not lines:
+            raise _bad("INVALID_REQUEST", "lines must not be empty.")
+        return _till_call(lambda: till.create(
+            tenant_id=key.tenant_id, company_id=company.id, order_ref=raw.get("orderRef"),
+            params={"header": raw.get("header"), "lines": raw.get("lines")}, header=header, lines=lines,
+            key_id=key.id))
+
+    return _frame(request, db, raw_body, "write_till_order_create", run, services=(till.prims, till.ops))
+
+
+@router.post("/till-orders/{orderRef}/cancel")
+def cancel_till_order(
+    orderRef: str, request: Request, db: Session = Depends(get_db),
+    raw_body: bytes = Depends(_read_request_body_bytes),
+    till: TillOrderService = Depends(get_till_order_service),
+) -> JSONResponse:
+    def run(raw: WriteBody, key: AcPullApiKey, company: AcCompany, idem: Optional[str]):
+        return _till_call(lambda: till.cancel(
+            tenant_id=key.tenant_id, company_id=company.id, order_ref=orderRef,
+            reason=_optional_text(raw, "reason") or "", key_id=key.id))
+
+    return _frame(request, db, raw_body, "write_till_order_cancel", run, services=(till.prims, till.ops))
+
+
+@router.get("/till-orders/{orderRef}")
+def read_till_order(
+    orderRef: str, request: Request, db: Session = Depends(get_db),
+    till: TillOrderService = Depends(get_till_order_service),
+) -> JSONResponse:
+    """The ledger row only; never calls AutoCount."""
+    def run(raw: WriteBody, key: AcPullApiKey, company: AcCompany, idem: Optional[str]):
+        return 200, _till_call(lambda: till.read(key.tenant_id, company.id, orderRef))[1]
+
+    return _frame(request, db, b"", "write_till_order_read", run, with_body=False)

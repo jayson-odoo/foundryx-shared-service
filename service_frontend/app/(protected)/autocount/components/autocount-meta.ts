@@ -211,6 +211,12 @@ export const AC_SQL_DB_ENTITY_TYPES: string[] = [
   'credit_note',
   'debit_note',
   'ar_outstanding',
+  // SS-AR-KNOCKOFFS - the per-document knock-off record (contract 2.17).
+  'ar_knockoffs',
+  // SS-GL-JOURNALS - the per-month GL journal lines record (contract 2.19).
+  'gl_journal_lines',
+  // GL-ACCOUNTS-SS - one book's whole chart of accounts (contract 2.20).
+  'gl_accounts',
 ];
 
 /**
@@ -358,6 +364,9 @@ export const AC_TRANSFORMS: { value: string; label: string }[] = [
   // never target the field this feeds; the save-time 422 (AC-06-11) surfaces
   // as that row's own field error, same as every other rejected combination.
   { value: 'string_list', label: 'Comma-separated list' },
+  // SS-FURTHER-DESC-SEND - text exactly as stored (no trim): the raw line
+  // Further Description (RTF) on `further_description_rtf`.
+  { value: 'raw_text', label: 'Text as stored' },
 ];
 
 export function transformLabel(transform: string): string {
@@ -605,6 +614,52 @@ export const AC_CALL_OUTCOME_REGISTRY: StatusRegistry<CallOutcome> = {
   timeout: { label: 'Timed out', tone: 'warning' },
   connect_error: { label: 'Could not connect', tone: 'warning' },
   guard_refused: { label: 'Blocked by SS', tone: 'secondary' },
+  // AUTOCOUNT-PO-TIMEOUT-READBACK: the decision after a timed-out write (saved / sent again / check in AutoCount)
+  timeout_check: { label: 'Checked after time-out', tone: 'secondary' },
 };
 
-export const AC_CALL_OUTCOMES: CallOutcome[] = ['ok', 'http_error', 'timeout', 'connect_error', 'guard_refused'];
+export const AC_CALL_OUTCOMES: CallOutcome[] = [
+  'ok',
+  'http_error',
+  'timeout',
+  'connect_error',
+  'guard_refused',
+  'timeout_check',
+];
+
+/**
+ * SS-KNOCKOFFS-NULL-KEY 2b - how a run's consumer push went, from the run's
+ * own send counts (`requests` / `requestsFailed`, chunk POSTs). A partly
+ * failed push never reads as plain "Success"; every send failed reads "Not
+ * delivered". `null` = a clean push, no push, or unknown counts (keep the
+ * stored outcome's own badge). ONE function for the Runs list and the
+ * Activate tab banner; the stored outcome stays SUCCESS.
+ */
+export interface RunDeliveryLabel {
+  label: string;
+  tone: 'warning' | 'destructive';
+}
+
+export function runDeliveryLabel(
+  requests: number | null | undefined,
+  requestsFailed: number | null | undefined,
+): RunDeliveryLabel | null {
+  const total = requests ?? 0;
+  const failed = requestsFailed ?? 0;
+  if (total <= 0 || failed <= 0) return null;
+  if (failed >= total) return { label: 'Not delivered', tone: 'destructive' };
+  return { label: `Delivered with errors (${failed} of ${total} sends failed)`, tone: 'warning' };
+}
+
+/** The task-level last-run label (Activate banner AND the task header pill):
+ * a coded error (anchor / enqueue failure) keeps its own wording, since the
+ * send counts may then belong to an older run; otherwise the shared
+ * `runDeliveryLabel` of the last finished run. */
+export function taskLastRunDelivery(task: {
+  lastRunErrorCode?: string | null;
+  lastRunRequests?: number | null;
+  lastRunRequestsFailed?: number | null;
+}): RunDeliveryLabel | null {
+  if (task.lastRunErrorCode) return null;
+  return runDeliveryLabel(task.lastRunRequests, task.lastRunRequestsFailed);
+}

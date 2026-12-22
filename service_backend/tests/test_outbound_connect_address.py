@@ -414,6 +414,9 @@ def _drive_workflow_action(env, base):
 def _drive_autocount_probe(env, base):
     from modules.autocount.http_client import OpenProbeError, probe_open_connection
 
+    # The probe retries a failed connect on a 1 s / 4 s backoff; the outcome
+    # under test is the last failure, not the waiting.
+    env.monkeypatch.setattr("time.sleep", lambda seconds: None)
     try:
         probe_open_connection(base)
     except OpenProbeError as exc:

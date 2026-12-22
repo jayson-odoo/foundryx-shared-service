@@ -46,7 +46,13 @@ from ..canonical.documents import (
     LINKED_DOCUMENT_ENTITY_TYPES,
     LINKED_DOCUMENT_MODELS,
     BILLING_DOCUMENT_MODELS,
+    ENTITY_AR_KNOCKOFFS,
+    ENTITY_GL_ACCOUNTS,
+    ENTITY_GL_JOURNAL_LINES,
     ENTITY_AR_OUTSTANDING,
+    CanonicalArKnockoffs,
+    CanonicalGlAccounts,
+    CanonicalGlJournalLines,
     CanonicalArOutstanding,
     CanonicalPurchaseOrder,
     CanonicalSalesOrder,
@@ -112,7 +118,7 @@ from ..sinks_sorento import (
     describe_consumer_failure,
 )
 from ..sync import AUTOCOUNT_SYNC
-from .company_service import AutocountServiceError, CompanyService
+from .company_service import AutocountServiceError, CompanyService, ContractVersionUnreadable
 
 logger = logging.getLogger("foundryx.autocount")
 
@@ -148,6 +154,12 @@ CANONICAL_MODELS = {
     # Plan 32 - billing documents (2.6) + the AR snapshot (2.10).
     **BILLING_DOCUMENT_MODELS,
     ENTITY_AR_OUTSTANDING: CanonicalArOutstanding,
+    # SS-AR-KNOCKOFFS - the knock-off record (contract 2.17).
+    ENTITY_AR_KNOCKOFFS: CanonicalArKnockoffs,
+    # SS-GL-JOURNALS - the GL journal month record (contract 2.19).
+    ENTITY_GL_JOURNAL_LINES: CanonicalGlJournalLines,
+    # GL-ACCOUNTS-SS - one book's whole chart of accounts (contract 2.20).
+    ENTITY_GL_ACCOUNTS: CanonicalGlAccounts,
 }
 
 
@@ -664,6 +676,13 @@ class SyncService:
         try:
             company = self.companies.get(tenant_id, company_id)
             sink = self.companies.sink_for_company(tenant_id, company, entity_type)
+        except ContractVersionUnreadable as exc:
+            # SS-SO-CREATED-BY - only a run that had something to push failed.
+            if self.staged.list_pending_for_entity(
+                tenant_id, company_id, entity_type, job_type=AUTOCOUNT_SYNC
+            ):
+                summary["error"] = exc.message
+            return summary
         except AutocountServiceError as exc:
             summary["error"] = exc.message
             return summary

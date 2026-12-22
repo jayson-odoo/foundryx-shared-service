@@ -4,8 +4,7 @@
  * `{problems: string[]}` → FormPublishError; submit 422 carries
  * `{fieldErrors: {key: message}}` → FormSubmitError.
  */
-import { ApiError, apiFetch } from '@/lib/api-client';
-import { toCsv } from '@/lib/csv';
+import { ApiError, apiFetch, apiFetchText } from '@/lib/api-client';
 import { buildSubmitBody } from '@/lib/form-submit-body';
 import type { ListQuery } from '@/types/resource';
 import type {
@@ -41,16 +40,20 @@ function listParams(query: ListQuery): URLSearchParams {
   return p;
 }
 
+/** Server export routes take the list query minus paging, plus `columns`;
+ * they write every cell through the backend formula guard (FOSS-26). */
+function exportParams(query: ListQuery, columns: string[]): URLSearchParams {
+  const p = listParams(query);
+  p.delete('page');
+  p.delete('page_size');
+  p.set('columns', columns.join(','));
+  return p;
+}
+
 /** 422 details ride ApiError.detail (api-client) - translate the engine's
  * structured shapes into the service error classes the UI consumes. */
 function detailOf(error: unknown): unknown {
   return error instanceof ApiError ? error.detail : undefined;
-}
-
-function cellValue(value: unknown): string {
-  if (value == null) return '';
-  if (typeof value === 'object') return JSON.stringify(value);
-  return String(value);
 }
 
 export const realFormService: FormService = {
@@ -107,12 +110,8 @@ export const realFormService: FormService = {
     await apiFetch<void>(`/forms/${id}`, { method: 'DELETE' });
   },
 
-  async export(query, columns) {
-    const full = await this.list({ ...query, page: 0, pageSize: 10_000 });
-    const rows = full.data.map((r) =>
-      columns.map((c) => cellValue((r as unknown as Record<string, unknown>)[c])),
-    );
-    return toCsv(columns, rows);
+  export(query, columns) {
+    return apiFetchText(`/forms/export?${exportParams(query, columns).toString()}`);
   },
 
   versions(formId, page, pageSize) {
@@ -193,15 +192,9 @@ export const realFormService: FormService = {
     }
   },
 
-  async exportSubmissions(formId, query, columns) {
-    const result = await this.submissions(formId, { ...query, page: 0, pageSize: 10_000 });
-    const rows = result.data.map((s) =>
-      columns.map((c) => {
-        if (c.startsWith('answers.')) return cellValue(s.answers[c.slice('answers.'.length)]);
-        if (c === 'respondent') return s.userName ?? 'Anonymous';
-        return cellValue((s as unknown as Record<string, unknown>)[c]);
-      }),
+  exportSubmissions(formId, query, columns) {
+    return apiFetchText(
+      `/forms/${formId}/submissions/export?${exportParams(query, columns).toString()}`,
     );
-    return toCsv(columns, rows);
   },
 };

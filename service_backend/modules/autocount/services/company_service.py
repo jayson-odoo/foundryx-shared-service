@@ -25,6 +25,7 @@ from cryptography.fernet import InvalidToken
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
+from app.config import settings
 from app.models.connection import Connection
 from app.secrets import decrypt_secret
 
@@ -66,7 +67,11 @@ from ..doc_feed.constants import FEED_DELIVERY_ORDERS
 from ..canonical.documents import (
     BILLING_DOCUMENT_ENTITY_TYPES,
     BILLING_DO_LINKED_ENTITY_TYPES,
+    ENTITY_AR_KNOCKOFFS,
     ENTITY_AR_OUTSTANDING,
+    ENTITY_GL_ACCOUNTS,
+    ENTITY_GL_JOURNAL_LINES,
+    ENTITY_DEBIT_NOTE,
     ENTITY_INVOICE,
     LINKED_DOCUMENT_ENTITY_TYPES,
     is_document_entity,
@@ -121,10 +126,14 @@ from ..repositories import (
 from ..sinks import EntitySink, UnknownSinkImpl, sink_for
 from ..sinks_sorento import (
     BRAND_REQUIRED_CONTRACT_VERSION,
+    CONTRACT_FIELD_ENTITIES,
     CONTRACT_GATED_ENTITIES,
     DOC_FEED_CONTRACT_VERSION,
     doc_feed_contract_version,
     LINKED_DOCUMENTS_CONTRACT_VERSION,
+    AR_KNOCKOFFS_CONTRACT_VERSION,
+    GL_ACCOUNTS_CONTRACT_VERSION,
+    GL_JOURNAL_LINES_CONTRACT_VERSION,
     AR_OUTSTANDING_CONTRACT_VERSION,
     BILLING_DOCUMENTS_CONTRACT_VERSION,
     ITEM_CLASSES_CONTRACT_VERSION,
@@ -229,6 +238,13 @@ DOCUMENT_PREREQUISITES: Dict[str, Tuple[str, ...]] = {
     # warning); the AR snapshot needs the customer (unresolved = `failed`).
     **{entity_type: (ENTITY_CUSTOMER, "product") for entity_type in BILLING_DOCUMENT_ENTITY_TYPES},
     ENTITY_AR_OUTSTANDING: (ENTITY_CUSTOMER,),
+    # SS-AR-KNOCKOFFS - a knock-off names an invoice / debit note the CRM must
+    # already hold (an unknown ref is skipped by the CRM, never held).
+    ENTITY_AR_KNOCKOFFS: (ENTITY_INVOICE, ENTITY_DEBIT_NOTE),
+    # SS-GL-JOURNALS - a journal line names no master or document.
+    ENTITY_GL_JOURNAL_LINES: (),
+    # GL-ACCOUNTS-SS - the chart names no master or document.
+    ENTITY_GL_ACCOUNTS: (),
 }
 
 # AC-CANCEL-PULL - a Sorento push of a linked document with no doc-feed book.
@@ -332,6 +348,17 @@ class SinkTargetValidationError(AutocountServiceError):
             "The push target could not be saved. Fix the highlighted fields."
         )
         self.field_errors = field_errors
+
+
+CONTRACT_VERSION_UNREADABLE_MESSAGE = (
+    "Sorento did not answer its contract version, so nothing was pushed. "
+    "Every record is still waiting. Try again once Sorento answers."
+)
+
+
+class ContractVersionUnreadable(AutocountServiceError):
+    """The consumer's contract version could not be read for an entity in
+    ``CONTRACT_FIELD_ENTITIES`` (SS-SO-CREATED-BY)."""
 
 
 class EntityConfigNotFound(AutocountServiceError):
@@ -942,9 +969,9 @@ class CompanyService:
             # ``/external/contract`` (version >= its own required version
             # AND its own name in ``entities``), so the plain membership
             # check (``sorento_supports_entity(entity_type)``, no kwargs)
-            # can never open for it - it needs a LIVE contract read. Every
-            # other entity keeps the original zero-network early-out
-            # unchanged.
+            # can never open for it - it needs a LIVE contract read.
+            # ``CONTRACT_FIELD_ENTITIES`` read it too, below, for their
+            # gated fields. Every other entity makes no network call here.
             gated = entity_type in CONTRACT_GATED_ENTITIES
             if not gated and not sorento_supports_entity(entity_type):
                 # Sorento ingests masters only; a document entity (GRN, PO, …)
@@ -996,6 +1023,14 @@ class CompanyService:
                 # gated line columns too (consignment `TransferedQty` from
                 # 2.9), so the payload never needs a second probe.
                 sink.advertised_contract_version = contract.version if contract else None
+            elif entity_type in CONTRACT_FIELD_ENTITIES:
+                # SS-SO-CREATED-BY - unreadable is a failed run, never a push
+                # with `created_by` / `branch_code` silently missing.
+                contract = sink.read_contract_detail()
+                if contract is None:
+                    raise ContractVersionUnreadable(CONTRACT_VERSION_UNREADABLE_MESSAGE)
+                sink.advertised_contract_version = contract.version
+                sink.omit_line_notes = not settings.autocount_sink_line_notes
             if entity_type in LINKED_DOCUMENT_ENTITY_TYPES and not getattr(sink, "book", None):
                 raise AutocountServiceError(LINKED_DOCUMENT_NO_BOOK_MESSAGE)
             return sink
@@ -1142,6 +1177,12 @@ class CompanyService:
             for entity_type in BILLING_DOCUMENT_ENTITY_TYPES
         },
         ENTITY_AR_OUTSTANDING: AR_OUTSTANDING_CONTRACT_VERSION,
+        # SS-AR-KNOCKOFFS (2.17).
+        ENTITY_AR_KNOCKOFFS: AR_KNOCKOFFS_CONTRACT_VERSION,
+        # SS-GL-JOURNALS (2.19).
+        ENTITY_GL_JOURNAL_LINES: GL_JOURNAL_LINES_CONTRACT_VERSION,
+        # GL-ACCOUNTS-SS (2.20).
+        ENTITY_GL_ACCOUNTS: GL_ACCOUNTS_CONTRACT_VERSION,
         # Plan 37 - item classes (2.11).
         ENTITY_ITEM_CLASS: ITEM_CLASSES_CONTRACT_VERSION,
         # Plan 60 - payment terms (2.14).
@@ -2779,6 +2820,15 @@ class CompanyService:
         """
         config = self._require_entity(tenant_id, company_id, entity_type)
         company = self.get(tenant_id, company_id)
+        # The live pipeline's per-header line ceiling, per entity (the schema
+        # only caps at the largest one): never preview what a run rejects.
+        from ..sql_source.source import document_line_cap
+
+        line_cap = document_line_cap(entity_type)
+        if lines is not None and len(lines) > line_cap:
+            raise AutocountServiceError(
+                f"A document can carry at most {line_cap:,} lines; this one has {len(lines):,}."
+            )
 
         if draft_rows is None:
             rows = self.mapping_rows(tenant_id, company_id, entity_type)

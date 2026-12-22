@@ -29,6 +29,7 @@ from sqlalchemy import (
 from sqlalchemy.sql import func
 
 from app.database import Base
+from app.link_tokens import LinkToken
 from app.models.utc_datetime import UTCDateTime
 
 # DownloadJob.status
@@ -181,7 +182,12 @@ class FileShare(Base):
     tenant_id = Column(String, nullable=False, index=True)
     target_kind = Column(String, nullable=False)  # file | folder
     target_id = Column(String, nullable=False, index=True)
-    token = Column(String, nullable=False, unique=True, index=True)
+    # FOSS-27: hash for lookup, Fernet-sealed copy so the dialog can show the
+    # link again; ``token_legacy`` = links shared before the migration.
+    token_legacy = Column("token", String, nullable=True, unique=True, index=True)
+    token_hash = Column(String(64), nullable=True, unique=True, index=True)
+    token_enc = Column(Text, nullable=True)
+    token = LinkToken("token_hash", "token_legacy", enc_attr="token_enc")
     # restricted | workspace | public - the tier BEYOND the named people list.
     general_access = Column(
         String, nullable=False, default=SHARE_ACCESS_RESTRICTED

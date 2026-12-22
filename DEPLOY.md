@@ -86,7 +86,7 @@ would collide with frontend pages on a shared root - the prefix is what avoids i
 
 This platform **shares the host with the dreamz EMS stack** (the fork origin),
 so every identifier is namespaced away from it: containers `foundryx_ss_*`,
-volumes `foundryx_ss_pg`/`_redis`, network `foundryx_ss_network`, image
+volumes `foundryx_ss_pg`/`_redis`, networks `foundryx_ss_network` and `foundryx_ss_web`, image
 `foundryx-shared-service`, DB host port `5433` (`POSTGRES_PORT` var), Caddy
 fragment `/etc/caddy/foundryx-ss.caddy` (`CADDY_SITE_FILE` var), and the
 loopback port range below (dreamz owns 8000/8010/3001/3011).
@@ -99,6 +99,18 @@ loopback port range below (dreamz owns 8000/8010/3001/3011).
 | worker_workflow / worker_jobs / worker_jobs_docs / worker_omni / beat | - | - | Celery; recreated in place each deploy |
 | code_runner | - | - | sandboxed workflow Code action; own stdlib-only image, internal-only network, recreated each deploy |
 
+**Networks.** `foundryx_ss_network` (pinned subnet `172.21.0.0/16`, gateway
+`172.21.0.1`, relied on by host-side services: never change it) carries db,
+redis, the Celery workers, beat and the backend colors. `foundryx_ss_web` is a
+second bridge network carrying only the frontend colors, the designer `studio`
+and the backend colors. It is pinned to `10.250.21.0/24`: outside Docker's
+default pools and inside the default `TRUSTED_PROXIES`, so logins keep their
+real client IP. Its name sorts after `foundryx_ss_network`, so a backend keeps
+its default route there. It is not `internal`: the frontend still needs egress
+and its published port. The backend colors answer to the alias `backend` on
+`foundryx_ss_web`, so the frontend's `BACKEND_API_URL=http://backend:8001` is
+all it needs; the frontends cannot reach db or redis.
+
 **Frontend container.** `frontend_blue`/`frontend_green` run with all Linux
 capabilities dropped, `no-new-privileges`, and a read-only root filesystem, so
 `/app` and the rest of the image filesystem are read-only. `/tmp` (64 MB) and
@@ -106,6 +118,43 @@ capabilities dropped, `no-new-privileges`, and a read-only root filesystem, so
 are size-limited tmpfs mounts. Other writes to the image filesystem fail; add a
 mount in `docker-compose.yml` (`x-frontend-hardening`) if a new feature needs
 one.
+
+**Redis password.** Redis runs with `--requirepass` taken from `REDIS_PASSWORD`
+(GitHub secret, rendered into the server `.env` by CI; compose stops with "set
+in .env" if it is missing). Use `openssl rand -hex 32`: the deploy script's format
+check stops a missing value, one shorter than 32 characters or one with anything
+outside `[A-Za-z0-9_-]` first, before touching a container, because it is
+embedded in a URL; compose's own `:?` check is the backstop. Every client uses
+`REDIS_URL=redis://default:<REDIS_PASSWORD>@redis:6379/0`. Keep the
+two-argument `default:` form: it authenticates against Redis both before and
+after the password is applied. While no password is set the server refuses the
+one-argument `AUTH <password>` on the wire; whether a client library sends that
+form for `redis://:<password>@` depends on its version, so always use
+`default:`.
+
+Deploy order (`scripts/blue_green_deploy.sh`): infra up with `--no-recreate` for
+redis (a running redis is untouched), new color, cutover, workers and beat
+recreated with the new URL, old color removed, then `docker compose up -d redis`
+applies the password and the script requires an authenticated `PING` to return
+`PONG` and an unauthenticated one to be refused, otherwise the deploy fails.
+`.active_color` is written just before the Redis step, since the swap is done
+by then. Set the `REDIS_PASSWORD` secret before the first deploy of this
+change.
+
+### Rotating REDIS_PASSWORD
+
+The infra step never recreates a running Redis, so changing the secret alone
+leaves Redis on the old value, and the deploy stops early (before any color
+moves) with a `WRONGPASS` error. To rotate:
+
+1. Set the new value in the `REDIS_PASSWORD` GitHub secret (`openssl rand -hex 32`).
+2. On the server, add the new password to the live Redis next to the old one,
+   authenticating with the current value through the environment (never `-a`):
+   `REDISCLI_AUTH=<current> docker compose exec -T -e REDISCLI_AUTH redis redis-cli ACL SETUSER default ">NEW"`
+   (Redis accepts both until it restarts).
+3. Run the deploy. The clients move to the new URL, then the final
+   `docker compose up -d redis` recreates Redis with only the new password.
+4. Update the Mac Mini `REDIS_URL` to the new value.
 
 **Code runner** (`service_backend/code_runner/`, image tag `code-runner-<tag>`): the
 ONLY process that executes builder-authored Python (workflow `code.run`). It is
@@ -122,6 +171,7 @@ Two Celery apps share the backend image: `app.workflow_engine.worker` (tasks +
 **beat** schedule) and `modules.omnichannel.worker` (inbound WhatsApp). Exactly
 one `beat` runs. DB migrations + seed run **only** on the API container start
 (`start.sh` → `python -m scripts.bootstrap_db`); workers skip it (command override).
+The seed creates **no users** in production; on a fresh database create the first operator once with `docker compose exec <live backend_blue|backend_green> python -m scripts.create_platform_operator <email>` (prefer the hidden prompt: run `exec -it`; `PLATFORM_OPERATOR_PASSWORD` needs `exec -e` and stays in shell history. Refuses if an operator already exists).
 
 **`worker_jobs` (sprint-5/11 S1, AC-11-80..88) - the worker-starvation fix.**
 2026-09-20/21 incident: `worker_workflow` ran `-Q workflow` with no `-c`
@@ -289,6 +339,7 @@ Variable in GitHub and re-run the workflow - never SSH in to hand-edit `.env`.
        @connector_wellknown path /.well-known/oauth-authorization-server/be/* /.well-known/oauth-protected-resource/be/*
        handle @connector_wellknown { reverse_proxy 127.0.0.1:8001 { header_up Host {host} … } }
        handle_path /be/* { reverse_proxy 127.0.0.1:8001 { header_up Host {host} … } }
+       handle /studio/* { reverse_proxy 127.0.0.1:3300 { … } }   # only with STUDIO_IMAGE ("Designer studio")
        handle          { reverse_proxy 127.0.0.1:3001 { header_up Host {host} … } }
        encode gzip
        tls you@foundryx.my
@@ -316,9 +367,10 @@ Settings → Secrets and variables → Actions.
 **Secrets** (sensitive - masked in logs, used to render the server `.env`):
 - Pipeline: `DOCKER_USERNAME`, `DOCKER_PASSWORD`, `SSH_HOST`, `SSH_USER`,
   `SSH_PRIVATE_KEY`, `SSH_KNOWN_HOSTS`, `DEPLOY_PATH` (e.g. `/opt/foundryx-ems`).
-- App: `POSTGRES_PASSWORD`, `JWT_SECRET`, `FERNET_KEY`, `OMNICHANNEL_FERNET_KEY`,
+- App: `POSTGRES_PASSWORD`, `REDIS_PASSWORD`, `JWT_SECRET`, `FERNET_KEY`, `OMNICHANNEL_FERNET_KEY`,
   `NEXTAUTH_SECRET`, `META_APP_SECRET`, `META_WEBHOOK_VERIFY_TOKEN`,
-  `PLATFORM_SMTP_USERNAME`, `PLATFORM_SMTP_PASSWORD`.
+  `PLATFORM_SMTP_USERNAME`, `PLATFORM_SMTP_PASSWORD`, `PLANNER3D_WORKER_TOKEN_SHA256`
+  (sha256 hex of the planner3d Mac worker token; empty = no worker, in-process stub).
 - Optional email notify: `SMTP_SERVER`, `SMTP_PORT`, `SMTP_USERNAME`,
   `SMTP_PASSWORD`, `OWNER_EMAIL`.
 
@@ -356,7 +408,9 @@ baked into the frontend image; the script also writes it as `PUBLIC_BASE_URL`),
 the secret `OMNI_PARTNER_META_CONFIG_ID` adds the Facebook Page connect),
 `PLATFORM_SMTP_HOST`/`_PORT`/`_SECURITY`/`_FROM_EMAIL`/`_FROM_NAME`.
 `AUTOCOUNT_PROJECT_REGISTRATIONS_FEED_BOOKS` (default `db3`; comma list of books the AutoCount project-registration feed reads, e.g. `db1`; containers must be recreated to pick it up).
+`AUTOCOUNT_WRITE_TIMEOUT_RETRIES` (default `1`, 0 to 5; how many times an AutoCount write that timed out and reads back as not saved is sent again, 0 = read back only; containers must be recreated to pick it up).
 `AUTOCOUNT_PROJECT_REGISTRATION_ENABLED` (default `false`; `true` turns on the four AutoCount project-registration routes; containers must be recreated to pick it up).
+`AUTOCOUNT_OPEN_BILLS_BELOW_FLOOR` (default `true`, repository variable of the same name; `false` stops billing reconciles from reading bills dated before the task's start date that AR still lists open; containers must be recreated to pick it up).
 
 > Keys left unset render as empty in `.env` (fine for the optional Meta/SMTP
 > blocks - empty = dev-safe/console-log). The required ones (`${VAR:?...}` in
@@ -718,6 +772,59 @@ To change them: edit the host `.env`, then recreate the backend container (a
 restart does not reload env), and set the matching repository variable so the
 next deploy keeps the value.
 
+## Planner 3D Claude engine (SS-PLANNER3D-CLAUDE-WORKER)
+
+Claude 3D model jobs run inside Shared Service, no Mac needed:
+
+- `worker_planner3d` - Celery `-Q planner3d -c 1`; beat ticks `planner3d.claude_run`
+  every 30 s and it runs one queued `engine=claude` model job at a time.
+- `planner3d_runner` - image `planner3d-runner-<sha>` (`service_backend/planner3d_runner/Dockerfile`),
+  runs the Python script Claude wrote. Non-root, read-only, no capabilities, no environment,
+  only on the internal `foundryx_ss_p3runner` network (no internet, no db/redis). Not part of
+  the deploy health gate: if it is down, Claude jobs fail with "The 3D script runner is not
+  reachable" and nothing else is affected.
+- The Anthropic key is NOT an env var: it is the tenant's Anthropic connection
+  (Settings > Integrations, Fernet-encrypted), picked on Planner 3D > Settings together with
+  the per-job / monthly US$ caps. Claude is the only model engine: the GPU / TripoSR engine
+  is dropped (owner 2/12/2026); migration 0006 moves every tenant on it, and every queued GPU
+  model job, to Claude (those jobs then follow the Claude spend caps and need the tenant's
+  Anthropic connection). The Mac pull worker (`PLANNER3D_WORKER_TOKEN_SHA256`) still runs
+  render and convert jobs.
+- Kill switch without a deploy: `PLANNER3D_CLAUDE_ENABLED=false` (queued Claude jobs wait).
+
+## Designer studio (ECOHUB-DESIGNER-FORK, opt-in)
+
+The Sorento designer studio is a separate Next.js app (private fork
+`jayson-odoo/ecohub-designer-studio`, image on GHCR) served at
+`https://<APP_DOMAIN>/studio/`. It signs users in through the planner3d studio
+adapter (`/be/planner3d/studio`, `modules/planner3d/studio_adapter/`).
+
+It is OFF unless `STUDIO_IMAGE` is set. With it set, `scripts/blue_green_deploy.sh`:
+- adds `handle /studio/*` to the Caddy site block before the frontend catch-all
+  (`handle`, not `handle_path`: the app's basePath is `/studio`, the prefix must reach it);
+- after the swap, runs `docker compose --profile studio pull studio` and
+  `up -d --no-deps studio`. Not health-gated: a studio problem warns and never fails
+  the release (the image's own HEALTHCHECK still marks the container).
+
+Container: compose service `studio` (`foundryx_ss_studio`), profile `studio`,
+loopback port `127.0.0.1:${STUDIO_HOST_PORT:-3300}` -> 4620, volume
+`foundryx_ss_studio_data` (`/app/.data`), `mem_limit: 768m`, network
+`foundryx_ss_web` only (no db or redis).
+
+| Variable | Required | Meaning |
+|---|---|---|
+| `STUDIO_IMAGE` | to turn it on | Full image reference, e.g. `ghcr.io/jayson-odoo/ecohub-designer-studio:<tag>`. The host must be logged in to GHCR for this private image (`docker login ghcr.io`, a read-only package token). |
+| `STUDIO_AUTH_SECRET` | yes, with the studio | Signs the studio session cookie the launch route sets. At least 32 characters, its own value (not the SS `JWT_SECRET`). |
+| `STUDIO_EN_ORIGINS` | when the CRM frames it | The CRM origin(s) allowed to show the studio in a frame (`frame-ancestors`). Unset: only the same origin. |
+| `STUDIO_HOST_PORT` | no (3300) | Loopback port for Caddy. Must not clash with 8200/8210/3200/3210 or the dreamz stack's ports. |
+| `STUDIO_BACKEND_URL` | no | Defaults to `https://<APP_DOMAIN><BACKEND_PATH>/planner3d/studio` (the public adapter URL, so a colour swap never strands the studio). Never set it empty: an empty URL puts the studio on mock data. |
+
+Not done in this repo (needs the release owner): the new keys must also go into
+the `ENV_CONTENT` block of `.github/workflows/deploy.yml` and the GitHub
+environment, or the server `.env` loses them on the next deploy ("Config = GitHub,
+not the server"). The CRM side (the ticket call to `POST /be/api/v1/planner3d/studio/tickets`
+with its existing planner3d gateway key) is in the fork's `sorento/ADAPTER-CONTRACT.md`.
+
 ## Notes / gotchas
 
 - `NEXT_PUBLIC_*` are compile-time - changing the public API origin requires a
@@ -751,7 +858,7 @@ ssh -L 6379:127.0.0.1:6379 -L 5433:127.0.0.1:5433 user@host -N
 (`6379` = redis, loopback-published in `docker-compose.yml` for exactly this;
 `5433` = the `POSTGRES_PORT` mapping from "Topology" above - the Mini's stt
 worker still needs `DATABASE_URL` to write transcript rows.) With the tunnel up,
-point the Mini's `.env` at `REDIS_URL=redis://127.0.0.1:6379/0` and the tunneled
+point the Mini's `.env` at `REDIS_URL=redis://default:<REDIS_PASSWORD>@127.0.0.1:6379/0` (same secret as the server; keep the `default:` form; the file holding it should be `chmod 600`) and the tunneled
 Postgres port, then start each worker (both need the macOS fork-safety prefix -
 see `modules/meetings/worker.py`'s module docstring for why):
 

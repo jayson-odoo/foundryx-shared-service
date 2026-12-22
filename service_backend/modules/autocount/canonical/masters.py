@@ -39,7 +39,7 @@ from datetime import datetime
 from decimal import Decimal
 from typing import Any, ClassVar, Dict, List, Optional, Tuple
 
-from pydantic import Field, field_validator
+from pydantic import Field, field_serializer, field_validator
 
 from .base import CanonicalRecord
 
@@ -244,6 +244,12 @@ class CanonicalCustomer(CanonicalMaster):
     # decision 10 Nov). FIELD-GATED on the push:
     # see ``sink_payload`` below.
     payment_terms_code: Optional[str] = Field(None, max_length=100)
+    # SS-DEBTOR-AREA-REGION (partner of the CRM lane DEALER-COST-S1) -
+    # AutoCount Debtor ``AreaCode`` (Text, 12), sent VERBATIM (trimmed only)
+    # under the CRM's existing customer key ``region``. No translation and no
+    # area list here: the CRM maps an area to local / outstation. Blank ->
+    # omitted, never ``null``, so a blank never clears the CRM's value.
+    region: Optional[str] = None
 
     SINK_FIELDS: ClassVar[Tuple[str, ...]] = (
         "source_ref",
@@ -256,6 +262,7 @@ class CanonicalCustomer(CanonicalMaster):
         "sales_agent_code",
         "market_segment_code",
         "payment_terms_code",
+        "region",
         "is_active",
     )
 
@@ -477,6 +484,11 @@ class CanonicalWarehouse(CanonicalMaster):
     )
 
 
+# The CRM's upper bound for ``reorder_level`` / ``reorder_qty`` (a Postgres
+# ``integer``), sorento-crm #3183.
+REORDER_MAX = 2147483647
+
+
 class CanonicalProduct(CanonicalMaster):
     """AutoCount stock item → Sorento ``products`` (Appendix A6).
 
@@ -506,6 +518,15 @@ class CanonicalProduct(CanonicalMaster):
     item_class_code: Optional[str] = None
     list_price: Optional[Decimal] = Field(None, ge=0)
     cost_price: Optional[Decimal] = Field(None, ge=0)
+    # Item reorder level / reorder quantity (partner of sorento-crm #3183).
+    # The CRM contract: a number, 0 to REORDER_MAX, optional; a left-out key
+    # changes nothing, so a blank AutoCount cell stays None and is OMITTED by
+    # the master rule (never sent as 0); 0 is a value and is sent. Sent as a
+    # JSON NUMBER exactly as AutoCount holds it (the CRM rounds), see
+    # ``_reorder_as_json_number``. A negative or over-cap value fails that one
+    # item at mapping time, the same per-record outcome the CRM gives.
+    reorder_level: Optional[Decimal] = Field(None, ge=0, le=REORDER_MAX)
+    reorder_qty: Optional[Decimal] = Field(None, ge=0, le=REORDER_MAX)
     # sprint-5/08 (AC-08-16) - the open REST API's ``Discontinued`` flag.
     # Captured for staging/visibility like ``last_modified``; NOT a Sorento
     # field (absent from ``SINK_FIELDS`` - their ``products`` schema has no
@@ -525,8 +546,20 @@ class CanonicalProduct(CanonicalMaster):
         "item_class_code",
         "list_price",
         "cost_price",
+        "reorder_level",
+        "reorder_qty",
         "is_active",
     )
+
+    @field_serializer("reorder_level", "reorder_qty", when_used="json")
+    def _reorder_as_json_number(self, value: Optional[Decimal]) -> Any:
+        """A JSON number (``int`` when whole, else ``float``), never pydantic's
+        default Decimal string: the CRM contract types both keys as numbers.
+        ``comparable()`` goes through this too, so the staged canonical holds
+        the wire value."""
+        if value is None:
+            return None
+        return int(value) if value == value.to_integral_value() else float(value)
 
     def sink_payload(self) -> Dict[str, Any]:
         """The master rule (a ``None`` key is omitted), with ONE exception:
@@ -674,7 +707,15 @@ MASTER_ENTITIES: List[str] = [
 # debtor with nothing open is pushed with `total_outstanding: 0`, and one that
 # drops out of the extract entirely is counted `vanished`, never deleted.
 # (The literal, not the documents.py constant: this module must not import it.)
-NO_DELETION_ENTITY_TYPES = frozenset({ENTITY_BRANCH, "ar_outstanding"})
+# SS-AR-KNOCKOFFS - `ar_knockoffs` neither (contract 2.17 has no deletions
+# door): a document whose knock-offs are reversed is re-sent with a shorter list.
+# SS-GL-JOURNALS - `gl_journal_lines` neither (contract 2.19): a deleted
+# journal is a resend of its month without it.
+# GL-ACCOUNTS-SS - `gl_accounts` neither (contract 2.20): the CRM flags an
+# account missing from a later chart record.
+NO_DELETION_ENTITY_TYPES = frozenset({
+    ENTITY_BRANCH, "ar_outstanding", "ar_knockoffs", "gl_journal_lines", "gl_accounts",
+})
 
 # sprint-5/14 section 11 (round 3, S1) - the branch identity pair is LOCKED to
 # its vendor columns: the CRM derives its verdict `source_ref` from the BODY's

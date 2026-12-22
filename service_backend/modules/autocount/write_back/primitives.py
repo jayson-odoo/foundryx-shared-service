@@ -3,7 +3,7 @@
 One frame for every level-1 primitive over the kind table (QT | SO | PO | SPO):
 company -> db3-guarded write connection -> capability -> busy -> document date
 (AC-57-20) -> fresh GET -> stale -> pure builder + transfer guards -> commit the
-``in_flight`` action row -> ONE vendor call (never retried) -> GET back -> verify
+``in_flight`` action row -> ONE vendor call (after a timeout: read back, an unsaved write resent, count = autocount_write_timeout_retries) -> GET back -> verify
 -> finish -> stage + push (SO / PO / SPO; QT is answered only).
 
 AC-57-19: the action row records the exact call (method, path without host, body,
@@ -29,9 +29,10 @@ from sqlalchemy.exc import IntegrityError
 
 from modules.autocount.canonical.documents import ENTITY_PURCHASE_ORDER
 from modules.autocount.models import AcCompany, AcWriteAction
+from modules.autocount.provider import PROVIDER_KEY
 from modules.autocount.repositories import CompanyRepository
-from modules.autocount.write_back import capabilities, frame, guard, payloads
-from modules.autocount.write_back.line_notes import stored_fields_changed
+from modules.autocount.write_back import auth, capabilities, frame, guard, payloads, print_door, timeout_readback
+from modules.autocount.write_back.line_notes import attach_so_notes, stored_fields_changed
 from modules.autocount.write_back.client import WriteTransportError
 from modules.autocount.write_back.doc_kinds import DocKind, kind_of
 from modules.autocount.write_back.doc_mapping import ENTITY_BY_KIND
@@ -249,10 +250,12 @@ def _groups_of(call: "_Call") -> List[Tuple[int, Sequence[Dict[str, Any]]]]:
     return [(int(call.dtl_key or 0), call.lines or [])]
 
 
-def _unchanged(before: Doc, after: Doc) -> bool:
+def doc_unchanged(before: Doc, after: Doc) -> bool:
     """The document reads back exactly as before the PUT (its stamp and every row)."""
     return (before.get("LastModified") == after.get("LastModified")
             and _rows_as_read(before) == _rows_as_read(after))
+
+
 
 
 def _rows_as_read(doc: Doc) -> List[Doc]:
@@ -279,6 +282,7 @@ def _vendor_refusal(primitive: str, status: int, body: Any) -> Optional[str]:
 
 
 class PrimitiveService(WriteFrame):
+    print_transport: Optional[Any] = None  # tests: a stand-in print door's transport
     # ── public primitives ────────────────────────────────────────────────────
 
     def create_doc(
@@ -507,6 +511,8 @@ class PrimitiveService(WriteFrame):
 
     @staticmethod
     def _capable(call: _Call) -> bool:
+        if call.kind == "SPO" and call.primitive == BATCH_LINK:  # plan 71: the SPO move's own switch
+            return capabilities.capable("SPO", EDIT) and bool(capabilities.VENDOR_CAPABILITIES.get("spo_move"))
         if call.primitive in (REPLACE_LINE, BATCH_LINK, UNLINK_MERGE):
             return all(capabilities.capable(call.kind, p) for p in _REPLACE_NEEDS)
         return capabilities.capable(call.kind, call.primitive)
@@ -529,7 +535,8 @@ class PrimitiveService(WriteFrame):
         if base_url is None:
             return PrimitiveResult(None, frame.OUTCOME_REFUSED, refusal[0])  # type: ignore[index]
         try:
-            guard.assert_test_company(self.db, company.tenant_id, company.id, book=guard.book_of(base_url))
+            if not self.simulating(company):  # SS-AUTOCOUNT-SIMULATE: a simulated book is never a live book
+                guard.assert_test_company(self.db, company.tenant_id, company.id, book=guard.book_of(base_url))
         except guard.WriteConnectionError as exc:
             return PrimitiveResult(None, frame.OUTCOME_REFUSED, exc.code)
         found, code = self.find_date(company, kind_def.name, doc_key, doc_date)
@@ -548,9 +555,70 @@ class PrimitiveService(WriteFrame):
             payloads._check_kind_doc(kind_def, doc, cancelled_ok=True, write=False)
         except WriteRefusal as exc:
             return PrimitiveResult(None, frame.OUTCOME_REFUSED, exc.code)
+        if kind_def.name == "SO":
+            # SS-FURTHER-DESC-SEND: hapi's SO GET has no FurtherDescription; this read adds each row's stored
+            # text, raw, through the company's line-notes source (PO / SPO already get it from ``NotesReader``).
+            # One read-only SELECT on its own connection. No write body is ever built from it (the live suite's
+            # reads use only DtlKey, which the overlay never changes).
+            doc = attach_so_notes(doc, self._notes_extra)
         return PrimitiveResult(
             None, frame.OUTCOME_DONE, doc_key=doc.get("DocKey"), doc_no=doc.get("DocNo"), document=doc,
         )
+
+    def _print_connection(self, company: AcCompany) -> Any:
+        """The connection that carries the company's print door: its own source connection when that is an
+        AutoCount connection with a door set, else its write connection. Resolved WITH tenant_id, active only.
+        Not tied to writes: a book outside the write list can set its door on its source connection."""
+        if not company.is_active or self.simulating(company):
+            return None
+        for connection_id in (company.connection_id, company.write_connection_id):
+            conn = (self.connections.get_for_provider(company.tenant_id, connection_id, PROVIDER_KEY)
+                    if connection_id else None)
+            if conn is not None and conn.is_active and print_door.settings_of(conn.config_json) is not None:
+                return conn
+        return None
+
+    def print_settings(self, company: AcCompany) -> Optional[print_door.PrintDoorSettings]:
+        """The company's print door (None = switched off, also for a simulated company)."""
+        conn = self._print_connection(company)
+        return print_door.settings_of(conn.config_json) if conn is not None else None
+
+    def print_pdf(
+        self, *, tenant_id: str, company_id: str, kind: str, doc_key: int, report_name: Optional[str] = None,
+    ) -> print_door.PrintedPdf:
+        """AutoCount's own PDF of one IV / CS / CN / DN, for a company of this tenant whose connection sets a
+        print door. A read: no write connection, write-book list or test-company check applies (the pull key's
+        company scope and the guarded client with redirects off do); never writes, stores nothing. Raises
+        ``PrintDoorError``."""
+        doc_type = print_door.PDF_KINDS[kind]
+        company = CompanyRepository(self.db).get(tenant_id, company_id)
+        conn = self._print_connection(company) if company is not None else None
+        settings = print_door.settings_of(conn.config_json) if conn is not None else None
+        if settings is None:
+            raise print_door.PrintDoorError(print_door.PDF_NOT_SET_UP)
+        default_layout = settings.layout_for(doc_type)
+        if default_layout is None:
+            raise print_door.PrintDoorError(print_door.PDF_NOT_SET_UP)
+        layout = report_name or default_layout
+        book_url = str((conn.config_json or {}).get("baseUrl") or "")
+        try:
+            # the read headers: the API key only when the connection sends it on reads, and only to its own host
+            headers = auth.read_headers(conn) if print_door.same_host(settings.url, book_url) else {}
+        except auth.AuthConfigInvalid:
+            raise print_door.PrintDoorError(print_door.PDF_NOT_SET_UP) from None
+        log = self.new_call_log(company, kind=doc_type, doc_key=doc_key)
+        self.db.commit()  # no transaction open during the print
+        try:
+            return print_door.fetch_pdf(
+                settings, doc_type, doc_key, layout, headers=headers, log=log, book_url=book_url,
+                transport=self.print_transport, tenant_id=company.tenant_id)
+        except print_door.PrintDoorError as exc:
+            if exc.code == print_door.INVALID_REQUEST and report_name is None:
+                # the saved default layout is the one the door lacks: the setup is wrong, not the caller
+                raise print_door.PrintDoorError(print_door.PDF_NOT_SET_UP) from None
+            raise
+        finally:
+            self.db.rollback()
 
     def _new_row(self, call: _Call, company_id: str) -> AcWriteAction:
         return self.actions.add(
@@ -833,15 +901,30 @@ class PrimitiveService(WriteFrame):
         client = self._client_for(base_url)
         self._check_deadline(row)
         self._put_sent = True
-        try:  # never retried
+
+        def send() -> Any:
             if request.method == "POST":
-                response = client.post(request.path, request.body)
-            elif request.method == "DELETE":  # plan 61 cancel: query string, no body
-                response = client.delete_query(request.path, request.params or {})
-            else:
-                response = client.put(request.path, request.body)
+                return client.post(request.path, request.body)
+            if request.method == "DELETE":  # plan 61 cancel: query string, no body
+                return client.delete_query(request.path, request.params or {})
+            return client.put(request.path, request.body)
+
+        try:  # a timeout is read back; an unsaved write is resent up to autocount_write_timeout_retries times
+            settled = timeout_readback.send_settled(
+                client, request.method, request.path, send=send,
+                read=lambda: self._read_back(call, reader, None, request, before, read_date, row),
+                unchanged=lambda after: before is not None and doc_unchanged(before, after),
+                in_time=lambda: not self._expired(), before_read=self.db.commit,
+            )
         except WriteTransportError as exc:
             return self._wrap(self._finish(row, OUTCOME_PENDING, exc.code))
+        if settled.pending is not None:
+            doc_no = (before or {}).get("DocNo") or call.doc_no or (request.body or {}).get("DocNo")
+            message = timeout_readback.check_message(doc_no) if settled.retried else ""
+            return self._wrap(self._finish(row, OUTCOME_PENDING, settled.pending, message=message))
+        if settled.after is not None:
+            return self._settle_after_timeout(client, call, company, row, request, before, settled.after, extra)
+        response = settled.response
         row.response_status = response.status_code
         if response.ok:
             row.response_json = _safe_body(response.stored)
@@ -891,7 +974,7 @@ class PrimitiveService(WriteFrame):
         except DocReadError:
             return self._wrap(self._finish(row, OUTCOME_PENDING, VENDOR_TIMEOUT if timeout else VENDOR_REFUSED,
                                            message=message), vendor_class=vendor_class)
-        if before is not None and _unchanged(before, after):
+        if before is not None and doc_unchanged(before, after):
             row.after_json = payloads.public_doc(after)
             if timeout:  # nothing YET: the save may still commit; the operation checks again (never released here)
                 return self._wrap(self._finish(row, OUTCOME_VENDOR_ERROR, VENDOR_TIMEOUT, message=message),
@@ -900,6 +983,20 @@ class PrimitiveService(WriteFrame):
         logger.warning("autocount PUT answered a refusal but the document changed (action %s): judged landed",
                        row.id)
         return self._verified(call, company, row, request, before, after, extra)
+
+    def _settle_after_timeout(
+        self, client: Any, call: _Call, company: AcCompany, row: AcWriteAction, request: VendorRequest,
+        before: Optional[Doc], after: Doc, extra: Dict[str, Any],
+    ) -> PrimitiveResult:
+        """AUTOCOUNT-PO-TIMEOUT-READBACK: the document changed after a timed-out write. The normal verify decides:
+        saved (``done``) or partly saved (``mismatch``, "Check in AutoCount: <DocNo>", never retried)."""
+        result = self._verified(call, company, row, request, before, after, extra)
+        saved = result.outcome == OUTCOME_DONE
+        timeout_readback.note(client, request.method, request.path,
+                              timeout_readback.SAVED_AFTER_TIMEOUT if saved else timeout_readback.PARTLY_SAVED)
+        if not saved:
+            result.message = timeout_readback.check_message(after.get("DocNo"), result.message)
+        return result
 
     def _verified(
         self, call: _Call, company: AcCompany, row: AcWriteAction, request: VendorRequest,

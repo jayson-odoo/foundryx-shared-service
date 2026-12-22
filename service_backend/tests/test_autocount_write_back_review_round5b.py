@@ -13,6 +13,8 @@ from typing import Any, Dict, List
 from unittest import mock
 
 import pytest
+
+pytestmark = pytest.mark.usefixtures("no_timeout_resend")
 import sqlalchemy as sa
 
 from app.main import app  # noqa: F401

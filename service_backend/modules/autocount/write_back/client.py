@@ -1,8 +1,9 @@
 """The one class that writes to AutoCount (plan 55 section 6b, AC-55-01..05).
 
 POST / PUT / DELETE, JSON body, the allowlist guard re-run before every request,
-the house SSRF-guarded transport with redirects off, and never a retry (a
-``DtlKey 0`` row would be added twice). A path never carries a query string; the
+the house SSRF-guarded transport with redirects off, and no retry here: after a timeout
+``timeout_readback.send_settled`` reads the document and resends it (up to
+autocount_write_timeout_retries times) when it was not saved. A path never carries a query string; the
 one door that needs one (plan 61 cancel, ``DELETE /Cancel<Doc>bydocno?DocNo=``)
 goes through ``delete_query``, which lets httpx encode the parameters. Every
 request (and every request the guard refuses) is one ``ac_api_call_log`` row when
@@ -18,6 +19,8 @@ from typing import Any, Dict, Mapping, Optional, Tuple
 import contextlib
 
 import httpx
+
+from modules.autocount.http_source import server_gate
 
 from app.services.url_guard import UrlGuardError
 
@@ -76,14 +79,26 @@ class AutoCountWriteClient:
         transport: Optional[httpx.BaseTransport] = None,
         timeout: float = 90.0,
     ) -> None:
-        assert_write_allowed(base_url)
         self.base_url = base_url
+        self._guard()
         self._transport = transport
         self._timeout = timeout
         self._call_log: Optional[cl.CallLog] = None
         self._auth_headers: Dict[str, str] = {}
         self._secrets: Tuple[str, ...] = ()
         self._extra_headers: Dict[str, str] = {}
+
+    def _guard(self) -> None:
+        """The allowlist guard, run at construction and before every request (a simulated client,
+        ``simulate.SimulatedWriteClient``, overrides it: its base URL is never a real book)."""
+        assert_write_allowed(self.base_url)
+
+    def _dispatch(self, http: httpx.Client, request: httpx.Request) -> httpx.Response:
+        """Send one request through the server gate (``simulate.SimulatedWriteClient`` sends to its book)."""
+        return server_gate.send_as_person(
+            http, request, self.base_url, self._timeout,
+            tenant_id=self._call_log.context.tenant_id if self._call_log is not None else "",
+        )
 
     def set_user_agent(self, user_agent: str) -> None:
         """Send ``user_agent`` on every request (plan 71: the ESB client's own User-Agent)."""
@@ -126,7 +141,7 @@ class AutoCountWriteClient:
         started = self._call_log.started() if self._call_log else None
         sent_path = path if params is None else str(httpx.URL(path, params=dict(params)))
         try:
-            assert_write_allowed(self.base_url)
+            self._guard()
         except WriteNotAllowed as exc:  # refused before sending: logged, nothing sent
             self._log(method, sent_path, body, started, None, None, cl.GUARD_REFUSED, exc.code)
             raise
@@ -141,7 +156,7 @@ class AutoCountWriteClient:
                     request = http.build_request(method, url, json=body, headers={**self._extra_headers, **self._auth_headers},
                                                  timeout=self._timeout)
                 sent_path = cl.vendor_path(self.base_url, request.url.raw_path.decode("ascii"))
-                response = http.send(request)
+                response = self._dispatch(http, request)
         except httpx.TimeoutException:
             self._log(method, sent_path, body, started, None, None, cl.TIMEOUT, "WRITE_TIMEOUT")
             raise WriteTransportError("WRITE_TIMEOUT") from None
@@ -158,6 +173,12 @@ class AutoCountWriteClient:
             has_safe=bool(self._secrets),
             ok=response.is_success,
         )
+
+    def note_timeout_check(self, method: str, path: str, code: str) -> None:
+        """AUTOCOUNT-PO-TIMEOUT-READBACK: one ``timeout_check`` row naming what was decided after a timed-out write
+        (nothing is sent; no body is stored)."""
+        started = self._call_log.started() if self._call_log else None
+        self._log(method, path, None, started, None, None, cl.TIMEOUT_CHECK, code)
 
     def _log(self, method: str, path: str, body: Any, started: Any, status: Optional[int],
              text: Optional[str], outcome: str, code: Optional[str]) -> None:

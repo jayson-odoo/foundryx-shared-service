@@ -77,6 +77,7 @@ from .http_source.combine import (
 )
 from .http_source.envelope import ENVELOPE_LIST
 from .http_source.errors import HttpSourceError
+from .http_source.gentle import PAUSE_STOPPED_CODE
 from .mapping import (
     SCOPE_HEADER,
     UNQUALIFIED_REF_ENTITIES,
@@ -312,6 +313,10 @@ DIFF_IGNORED_FIELDS = frozenset(
         "source_system",
         "source_ref",
         "entity_type",
+        # EINVOICE-LINK-SS: which e-invoice columns the book has is not a
+        # change of the document (a book upgraded to e-invoice must not
+        # re-push every record); the e-invoice VALUES still diff.
+        "einvoice_keys",
     }
 )
 
@@ -348,6 +353,11 @@ def run_autocount_sync(db: Session, job: BackgroundJob) -> None:
     propagated), so nothing here can break a triggering request (AC-13-43).
     """
     service = JobService(db)
+    # Every pass of this handler starts from the first document (it keeps no
+    # per-job resume point), so its counters start from zero too: a
+    # redelivered task re-entering a RUNNING job must not add a second pass's
+    # counts on top of the first one's (the 3/2 on a Done row).
+    service.reset_progress(job)
     payload = dict(job.payload_json or {})
     tenant_id = job.tenant_id
     company_id = str(payload.get("companyId") or "")
@@ -460,6 +470,9 @@ def run_autocount_sync(db: Session, job: BackgroundJob) -> None:
             # page of the main path and every lookup (the pull-snapshot build
             # already passed one); the SQL and vendor factories swallow it.
             heartbeat=lambda *_args, **_kw: _heartbeat(service, job.id),
+            # SS-STOCK-PAGE-PAUSE-CONFIG - between the slices of a pause
+            # between pages: beat, and stop once the job was aborted or swept.
+            should_stop=lambda: _lease_status(service, job.id) is not None,
         )
     except Exception as exc:  # noqa: BLE001 - a setup fault, reported cleanly
         logger.exception("autocount sync setup failed for job %s", job.id)
@@ -679,6 +692,26 @@ def run_autocount_sync(db: Session, job: BackgroundJob) -> None:
         )
         return
     except HttpSourceError as exc:
+        if exc.code == PAUSE_STOPPED_CODE:
+            # SS-STOCK-PAGE-PAUSE-CONFIG - the run was stopped while it waited
+            # between pages; the watermark holds either way.
+            if _aborted(db, job.id):
+                # An operator abort: recorded as an abort, never a fault.
+                record_client_calls(
+                    db, source, tenant_id=tenant_id, trace_id=trace_id,
+                    external_ref=company.database_name,
+                )
+                _abort(db, service, run, started)
+                return
+            # Swept elsewhere (e.g. the orphan sweep failed the job): stop
+            # cleanly and write nothing - that verdict stands (same as the
+            # pre-push fence below).
+            db.rollback()
+            logger.warning(
+                "autocount sync stopped during a page pause: job %s is no longer running",
+                job.id,
+            )
+            return
         # SF-2 (sprint-5/08 review round 2) - the open-API source's own
         # failures (transport, HTTP status, shape, row cap, delete guard)
         # are a REPORTED fault, not a crash - the SAME WARNING/`error_code`
@@ -874,6 +907,13 @@ def run_autocount_sync(db: Session, job: BackgroundJob) -> None:
     )
     run.added_count = result.added_count
     run.updated_count = result.updated_count
+    # SS-STOCK-PAGE-PAUSE-CONFIG - pages walked + pause used (open REST only).
+    pages = getattr(source, "source_pages", None)
+    pause = getattr(source, "source_pause_seconds", None)
+    if isinstance(pages, int):
+        run.source_pages = pages
+    if isinstance(pause, (int, float)):
+        run.page_pause_ms = int(round(pause * 1000))
     service.set_total(job, len(result.records))
     db.commit()
 
@@ -2152,6 +2192,30 @@ def _run_paged_sql_db(
             stale = hashes_repo.stale_refs(
                 tenant_id, company_id, entity_type, before=pass_started_at
             )
+            #     !!  A DOCUMENT STILL IN AUTOCOUNT IS NEVER DELETED
+            #         (SS-OPEN-BELOW-FLOOR).  !!
+            # A bill dated below ``fromDate`` is read only while AR lists it
+            # open; once paid it goes stale here although AutoCount still has
+            # it. It stays out of the deletes and the delete guard's count,
+            # and keeps its tracking: the CRM still holds it, and a start date
+            # set too late by mistake never turns into a full re-push once
+            # corrected. Unable to check = no deletes this pass: the run fails
+            # before any intent.
+            if stale and getattr(source, "is_document", False):
+                try:
+                    kept = source.refs_at_source(stale)
+                except Exception as exc:  # noqa: BLE001 - every driver has its own class
+                    message = failure_text("Delete check failed", exc)
+                    logger.warning(
+                        "autocount delete check failed for job %s: %s", job.id, message
+                    )
+                    _record_error_activity(message)
+                    _fail(
+                        db, service, job, run, watermark_row, message, started,
+                        config=config,
+                    )
+                    return
+                stale = [ref for ref in stale if ref not in kept]
             stale_set = set(stale)  # R-S2 (review round 2) - built ONCE
             current_refs = [ref for ref in known if ref not in stale_set]
             threshold = max(DELETE_GUARD_RATIO * known_count, DELETE_GUARD_MIN_ABSOLUTE)
@@ -2512,7 +2576,10 @@ def _stage_deletes(
     evidence of deletion (``sql_source.source.SqlDbSource.fetch_changes``
     mirrors this reversal - it no longer excludes documents from computing
     ``delete_refs`` either). A document therefore now stages an ordinary
-    delete intent exactly like a master. Cancel-at-source (as opposed to a
+    delete intent exactly like a master. The one header that can leave the
+    extract while AutoCount still has it - a bill below the floor read only
+    while AR listed it open - is re-read by key before this is called
+    (``SqlDbSource.refs_at_source``) and never reaches ``delete_refs``. Cancel-at-source (as opposed to a
     header genuinely vanishing from the extract) still arrives as an
     ordinary STATUS UPDATE via the header's own ``status`` mapping - nothing
     about that path changes.
@@ -3077,12 +3144,24 @@ def _run_pull_snapshot(db: Session, job: BackgroundJob) -> None:
                 "autocount pull snapshot: beat_progress for job %s failed",
                 job.id, exc_info=True,
             )
+        _raise_if_abandoned()
+
+    def _raise_if_abandoned() -> None:
         current = snap_repo.get(tenant_id, snapshot_id)
         if current is None or current.status != PULL_SNAPSHOT_STATUS_BUILDING:
             raise _BuildAbandoned(
                 f"This build was abandoned before it finished (snapshot "
                 f"{snapshot_id} is no longer building)."
             )
+
+    def _pause_should_stop() -> bool:
+        """SS-STOCK-PAGE-PAUSE-CONFIG - between the slices of a pause between
+        pages: beat (liveness only - the page progress stays as the last page
+        stamped it) and raise ``_BuildAbandoned`` the instant the build is no
+        longer ``building``."""
+        _heartbeat(service, job.id)
+        _raise_if_abandoned()
+        return False
 
     try:
         source = source_factory(config.source_impl)(
@@ -3101,6 +3180,7 @@ def _run_pull_snapshot(db: Session, job: BackgroundJob) -> None:
             # (``**_extra``); ``HttpApiSource`` fires it after every page,
             # main path AND every lookup.
             heartbeat=_beat_and_check,
+            should_stop=_pause_should_stop,
         )
     except Exception as exc:  # noqa: BLE001 - a setup fault, reported cleanly
         logger.exception("autocount pull snapshot setup failed for job %s", job.id)
@@ -3374,12 +3454,13 @@ register_pull_snapshot_handler()
 def _docs_queue_entity_types() -> Tuple[str, ...]:
     """Document entities whose INCREMENTAL rides the docs queue: every
     document the CRM waits on (orders, linked, billing, GRN) - never the AR
-    outstanding snapshot (a whole-ledger read, not an edit stream)."""
-    from .canonical.documents import DOCUMENT_ENTITY_TYPES, ENTITY_AR_OUTSTANDING
+    outstanding snapshot or the knock-off record (whole-ledger reads, not an
+    edit stream)."""
+    from .canonical.documents import AR_SNAPSHOT_ENTITY_TYPES, DOCUMENT_ENTITY_TYPES
     from .canonical.grn import ENTITY_GOODS_RECEIVED_NOTE
 
     return tuple(
-        t for t in DOCUMENT_ENTITY_TYPES if t != ENTITY_AR_OUTSTANDING
+        t for t in DOCUMENT_ENTITY_TYPES if t not in AR_SNAPSHOT_ENTITY_TYPES
     ) + (ENTITY_GOODS_RECEIVED_NOTE,)
 
 

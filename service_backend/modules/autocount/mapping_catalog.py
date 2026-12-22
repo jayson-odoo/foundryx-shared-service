@@ -77,6 +77,9 @@ from .canonical.documents import (
     BILLING_DOCUMENT_MODELS,
     ENTITY_AR_OUTSTANDING,
     CanonicalArOutstanding,
+    ENTITY_AR_KNOCKOFFS,
+    ENTITY_GL_ACCOUNTS,
+    ENTITY_GL_JOURNAL_LINES,
     CanonicalBillingDocument,
     CanonicalBillingDocumentLine,
 )
@@ -150,9 +153,10 @@ _LINE_FALLBACK_FIELDS: Tuple[str, ...] = (
     "product_code", "product_name", "warehouse_code", "line_number",
 )
 
-# FULFIL-SO-REMARK - SO-line-only wire fields, offered only when the entity's
-# own line model declares them (read off the model, so PO/SPO never gain them).
-_LINE_REMARK_FIELDS: Tuple[str, ...] = ("line_remark", "section_heading")
+# FULFIL-SO-REMARK - line wire fields offered only when the entity's own line
+# model declares them (read off the model). SS-FURTHER-DESC-SEND adds
+# `further_description_rtf`, which SO and PO declare and SPO does not.
+_LINE_REMARK_FIELDS: Tuple[str, ...] = ("line_remark", "section_heading", "further_description_rtf")
 
 # sprint-5/06 (AC-06-10) - the two DIRECTLY-mapped linkage wire fields
 # (`from_so_numbers`, `from_po_number`; never minted). Offered ONLY when the
@@ -269,7 +273,9 @@ SORENTO_FIELDS: Dict[str, Tuple[SorentoFieldDef, ...]] = {
     # convention. The fallback code/name fields (addendum §1, AC-02-14) are
     # appended here too.
     ENTITY_SALES_ORDER: _accepted(
-        CanonicalSalesOrder.SINK_FIELDS + _SO_FALLBACK_FIELDS,
+        CanonicalSalesOrder.SINK_FIELDS + _SO_FALLBACK_FIELDS
+        + CanonicalSalesOrder.DELIVERY_BRANCH_FIELDS
+        + CanonicalSalesOrder.MODIFIED_BY_SOURCE_FIELDS,
         _REQUIRED_DOCUMENT_FIELDS[ENTITY_SALES_ORDER],
     ),
     ENTITY_PURCHASE_ORDER: _accepted(
@@ -325,17 +331,25 @@ del _entity_type, _model
 # (REF gotcha 1) - the CRM names it, the ESB does not invent a value. The link
 # INPUTS are mappable; the minted `from_line_ref` is not. SS-PACKAGE-LINES:
 # `line_type` is mappable, `parent_line_ref` is minted from the
-# `parent_dtl_key` input (a LINK_INPUT_FIELDS entry).
+# `parent_dtl_key` input (a LINK_INPUT_FIELDS entry). SS-ACCOUNT-NO:
+# `account_no` (the line's `AccNo`) is mappable, never required.
 _REQUIRED_BILLING_HEADER_FIELDS = frozenset({
     "doc_no", "doc_date", "status", "net_total", "tax_total", "total", "local_net_total",
 })
 _REQUIRED_BILLING_LINE_FIELDS = frozenset({"source_ref"})
 _BILLING_HEADER_TARGETS = tuple(
-    name for name in CanonicalBillingDocument.SINK_FIELDS
+    name for name in (
+        CanonicalBillingDocument.SINK_FIELDS + CanonicalBillingDocument.DELIVERY_BRANCH_FIELDS
+        + CanonicalBillingDocument.EINVOICE_FIELDS
+    )
     if name not in CanonicalBillingDocument.UNMAPPED_FIELDS
 )
 _BILLING_LINE_TARGETS = tuple(
-    name for name in CanonicalBillingDocumentLine.SINK_FIELDS + CanonicalBillingDocumentLine.PACKAGE_FIELDS
+    name for name in (
+        CanonicalBillingDocumentLine.SINK_FIELDS
+        + CanonicalBillingDocumentLine.PACKAGE_FIELDS
+        + CanonicalBillingDocumentLine.ACCOUNT_FIELDS
+    )
     if name not in ("from_line_ref", "parent_line_ref")
 ) + CanonicalBillingDocumentLine.LINK_INPUT_FIELDS
 
@@ -360,6 +374,42 @@ SORENTO_LINE_FIELDS[ENTITY_AR_OUTSTANDING] = _accepted_line(
     frozenset({"ar_doc_type", "ar_doc_key", "outstanding"}),
 )
 
+# SS-AR-KNOCKOFFS - the record's `source_ref` is minted from the `DocRef` key
+# and `as_of` is stamped at mapping time; `doc_no` is display only (never on
+# the wire). A line's `source_ref` is its paying document (`PAY|CN:{DocKey}`),
+# identity only.
+SORENTO_FIELDS[ENTITY_AR_KNOCKOFFS] = _accepted(
+    ("doc_no", "gross_total", "outstanding", "cancelled"),
+    frozenset({"gross_total", "outstanding", "cancelled"}),
+)
+SORENTO_LINE_FIELDS[ENTITY_AR_KNOCKOFFS] = _accepted_line(
+    ("source_ref", "kind", "doc_no", "doc_date", "amount"),
+    frozenset({"kind", "doc_no", "doc_date", "amount"}),
+)
+
+# SS-GL-JOURNALS - the record's `source_ref` is minted from the `Period` key
+# (`{db}:JE:{YYYY-MM}`); a line's `source_ref` is `{SourceKey}:{GLDtlKey}`,
+# scoped to `{db}:JE:` by the engine (contract 2.19).
+SORENTO_FIELDS[ENTITY_GL_JOURNAL_LINES] = _accepted(
+    ("period", "source_modified_at", "account_prefixes", "note_account_prefixes"),
+    frozenset({"period", "account_prefixes"}),
+)
+SORENTO_LINE_FIELDS[ENTITY_GL_JOURNAL_LINES] = _accepted_line(
+    ("source_ref", "journal_no", "trans_date", "account_no", "description", "amount", "source_type",
+     "debtor_code", "agent_code", "ko_amount", "ko_total"),
+    frozenset({"source_ref", "journal_no", "trans_date", "account_no", "amount"}),
+)
+
+# GL-ACCOUNTS-SS - the record's `source_ref` is minted from the `Book` key
+# (`{db}:GL`) and its change time is the read time: no header field to map.
+# A line's `source_ref` is the account number, scoped to `{db}:GL:` by the
+# engine; identity only, never on the wire (contract 2.20).
+SORENTO_FIELDS[ENTITY_GL_ACCOUNTS] = _accepted((), frozenset())
+SORENTO_LINE_FIELDS[ENTITY_GL_ACCOUNTS] = _accepted_line(
+    ("source_ref", "account_no", "name", "account_type", "parent_account_no"),
+    frozenset({"source_ref", "account_no", "name", "account_type"}),
+)
+
 
 # ── AutoCount source-field catalogs (AC-15-43) ────────────────────────────────
 # Masters are flat but nest the real DB row under ``Data[0]`` (masters.py), so
@@ -379,7 +429,7 @@ _MASTER_COMMON_SOURCES: Tuple[str, ...] = (
 
 AC_SOURCE_FIELDS: Dict[str, Tuple[str, ...]] = {
     ENTITY_SUPPLIER: _MASTER_COMMON_SOURCES,
-    ENTITY_CUSTOMER: _MASTER_COMMON_SOURCES + ("Mobile", "TIN", "SalesAgent", "DebtorType", "DisplayTerm"),
+    ENTITY_CUSTOMER: _MASTER_COMMON_SOURCES + ("Mobile", "TIN", "SalesAgent", "DebtorType", "DisplayTerm", "AreaCode"),
 }
 
 

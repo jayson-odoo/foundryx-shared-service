@@ -488,6 +488,71 @@ class GuardedTransport(httpx.HTTPTransport):
         self._backend.abort_connections()
 
 
+def dev_loopback_exempt(host: str) -> bool:
+    """``exempt_host`` for a tenant-set address that a developer points at a
+    local service (a CRM on ``localhost``): loopback only, development only."""
+    from app.config import settings
+
+    if settings.environment != "development":
+        return False
+    lowered = (host or "").strip().lower()
+    if lowered == "localhost":
+        return True
+    # An address literal only: a NAME starting with "127." resolves anywhere.
+    try:
+        return ipaddress.ip_address(lowered).is_loopback
+    except ValueError:
+        return False
+
+
+def public_addresses(host: str, port: int, *, subject: str) -> typing.List[str]:
+    """Where a non-HTTP connection (SMTP) to a tenant-set host may go: the
+    addresses ``host`` resolves to, connected to as returned so a second lookup
+    cannot swap in another address. Raises ``UrlGuardError`` when any of them
+    is blocked (the ``GuardedTransport`` rule) and ``OSError`` when the name
+    does not resolve. ``dev_loopback_exempt`` hosts are returned unchecked."""
+    if dev_loopback_exempt(host):
+        return [host]
+    literal = _literal_ip(host)
+    if literal is not None:
+        return _literal_addresses(host, literal, subject)
+    try:
+        infos = socket.getaddrinfo(host, port, type=socket.SOCK_STREAM)
+    except UnicodeError as exc:
+        raise OSError(str(exc)) from exc
+    try:
+        return _checked_addresses(host, infos, subject)
+    except httpcore.ConnectError as exc:
+        raise OSError(str(exc)) from exc
+
+
+def guarded_client(
+    url: str,
+    timeout: typing.Any,
+    *,
+    subject: str,
+    transport: typing.Optional[httpx.BaseTransport] = None,
+) -> httpx.Client:
+    """A client for one call to the tenant-set ``url``: every connection goes
+    only to an address that passes the block rule, and redirects are not
+    followed. ``transport`` (tests) is used as given.
+
+    Raises ``UrlGuardError`` before anything is sent when ``url`` is not
+    https: these calls carry a stored key, and an address saved before the
+    save-time check (or written straight to the database) must not send it
+    in clear. A development loopback CRM is the one exception."""
+    parts = urlparse(url or "")
+    if parts.scheme != "https" and not dev_loopback_exempt(parts.hostname or ""):
+        raise UrlGuardError(f"{subject} must use https://.")
+    return httpx.Client(
+        timeout=timeout,
+        transport=transport
+        if transport is not None
+        else GuardedTransport(subject=subject, exempt_host=dev_loopback_exempt),
+        follow_redirects=False,
+    )
+
+
 class GuardedAsyncTransport(httpx.AsyncHTTPTransport):
     """Async twin of ``GuardedTransport``."""
 

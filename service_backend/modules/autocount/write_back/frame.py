@@ -25,6 +25,8 @@ from modules.autocount.write_back.client import AutoCountWriteClient
 from modules.autocount.write_back import auth
 from modules.autocount.write_back import call_log as cl
 from modules.autocount.write_back import guard
+from modules.autocount.write_back import payloads
+from modules.autocount.write_back import simulate
 from modules.autocount.write_back.line_notes import NotesReader, SqlDocDb
 from modules.autocount.write_back.guard import WriteConnectionError, WriteNotAllowed, assert_write_allowed
 from modules.autocount.write_back.reader import AutoCountDocReader
@@ -54,6 +56,10 @@ BUSY_WINDOW_SECONDS = 600
 # Overall budget of one action (all vendor calls together); at most half the busy window.
 ACTION_DEADLINE_SECONDS = 270.0
 DEADLINE_EXCEEDED = "DEADLINE_EXCEEDED"
+# SS-WRITE-STUCK-FREE: every busy answer says when to ask again (``retryAfterSeconds``); an answer that knows its
+# holder sets its own (``operations.retry_after_seconds``), else this hint.
+BUSY_RETRY_CODES = ("OPERATION_IN_PROGRESS", "DOC_BUSY")
+BUSY_RETRY_AFTER_SECONDS = 15
 SO_LOCATION_AMBIGUOUS = "SO_LOCATION_AMBIGUOUS"
 
 INTERNAL_ERROR = "INTERNAL_ERROR"
@@ -138,6 +144,13 @@ def known_locations(reader: Any, codes: "Iterable[str]") -> Dict[str, str]:
     return {key: master[key] for key in wanted if key in master}
 
 
+def with_retry_after(answer: Doc) -> Doc:
+    """``answer`` with ``retryAfterSeconds`` when it is a busy refusal (``BUSY_RETRY_CODES``) without one."""
+    if answer.get("errorCode") in BUSY_RETRY_CODES and not answer.get("retryAfterSeconds"):
+        return dict(answer, retryAfterSeconds=BUSY_RETRY_AFTER_SECONDS)
+    return answer
+
+
 def _safe_body(body: Any) -> Doc:
     if isinstance(body, (dict, list)):
         return body  # type: ignore[return-value]
@@ -183,6 +196,10 @@ class WriteFrame:
         self._deadline = 0.0
         self._put_sent = False
         self._staged_memo: Optional[Dict[Any, Any]] = None  # C.d: see ``staged_memo``
+        # SS-AUTOCOUNT-SIMULATE: company id -> simulated?, resolved once per frame (or pinned by the gateway
+        # frame before any call) so one request never mixes simulated and real calls for a company
+        self._sim_pins: Dict[str, bool] = {}
+        self._sim_book: Optional[Any] = None  # the simulated book of the company last resolved, else None
 
     def use_trace(
         self, request_id: Optional[str], person: "Tuple[Optional[str], Optional[str]]" = (None, None)
@@ -212,13 +229,34 @@ class WriteFrame:
         return {"request_id": self.request_id, "acting_user_id": self.acting_user_id,
                 "acting_user_name": self.acting_user_name}
 
+    def simulating(self, company: AcCompany) -> bool:
+        """SS-AUTOCOUNT-SIMULATE: whether ``company`` runs simulated in this frame (pinned on first use)."""
+        if company.id not in self._sim_pins:
+            self._sim_pins[company.id] = simulate.is_simulated(self.db, company)
+        return self._sim_pins[company.id]
+
+    def _simulated_target(self, base_url: str) -> Optional[Any]:
+        """The simulated book behind ``base_url``, None for a real URL. The simulated URL with no book is
+        refused (never sent anywhere)."""
+        if base_url != simulate.SIM_BASE_URL:
+            return None
+        if self._sim_book is None:
+            raise WriteNotAllowed("")
+        return self._sim_book
+
     def _reader_for(self, base_url: str, log: Optional[cl.CallLog] = None) -> Any:
+        book = self._simulated_target(base_url)
+        if book is not None:  # simulated: the injected factories are never used, nothing leaves the process
+            return NotesReader(cl.attach_call_log(simulate.SimulatedDocReader(base_url, book), log or self._call_log), None)
         reader = auth.attach_headers(self._reader_factory(base_url), self._read_headers)
         reader = cl.attach_call_log(reader, log or self._call_log)
         # plan 73 D1: every PO / SPO read carries the values stored in the AutoCount DB (header + rows + FurtherDescription)
         return NotesReader(reader, self._notes_extra)
 
     def _client_for(self, base_url: str, log: Optional[cl.CallLog] = None) -> Any:
+        book = self._simulated_target(base_url)
+        if book is not None:
+            return cl.attach_call_log(simulate.SimulatedWriteClient(base_url, book), log or self._call_log)
         client = auth.attach_headers(self._client_factory(base_url), self._write_headers)
         return cl.attach_call_log(client, log or self._call_log)
 
@@ -287,6 +325,14 @@ class WriteFrame:
         """``(url, None)`` or ``(None, (code, message))``: the company's write
         connection URL resolved WITH tenant_id and the write guard applied."""
         self._refused_base_url = None
+        self._sim_book = None
+        if self.simulating(company):  # SS-AUTOCOUNT-SIMULATE: no connection, no key, no line-notes SQL read
+            self._notes_extra = None
+            self._write_headers, self._read_headers = {}, {}
+            if not company.is_active:
+                return None, (WRITE_DISABLED, "")
+            self._sim_book = simulate.SimulatedBook(self.db.get_bind(), company.tenant_id, company.id)
+            return simulate.SIM_BASE_URL, None
         self._notes_extra = self._line_notes_source(company)
         conn = self._write_connection(company)
         if conn is None:
@@ -296,7 +342,8 @@ class WriteFrame:
             assert_write_allowed(base_url)
         except WriteNotAllowed as exc:
             self._refused_base_url = base_url  # kept for the guard_refused call-log row only
-            return None, (exc.code, "")  # the code only: never the book name (AC-57-47)
+            # the code only, never the book name (AC-57-47); off production the plain reason (SS-AUTOCOUNT-SIMULATE)
+            return None, (exc.code, "" if simulate.is_production() else simulate.OFF_PROD_WRITE_REFUSED)
         try:  # the optional API key, read fresh on every action (no cache: rotation = next action)
             self._write_headers, self._read_headers = auth.write_headers(conn), auth.read_headers(conn)
         except auth.AuthConfigInvalid as exc:
@@ -325,6 +372,8 @@ class WriteFrame:
         """AC-57-47: the write-time test-company check, through the guard module's one
         function, before any request (a company can gain SQL data after its connection
         was set)."""
+        if self.simulating(company):  # a simulated book is never a live book
+            return
         try:
             guard.assert_test_company(self.db, company.tenant_id, company.id, book=self._company_book(company))
         except WriteConnectionError as exc:
@@ -391,6 +440,27 @@ class WriteFrame:
         locations = {r.location for r in newest}
         ambiguous = any(r.ambiguous for r in newest) or len(locations) > 1
         return str(newest[0].so_doc_no or ""), None if ambiguous else newest[0].location, ambiguous
+
+    def _so_link_note(self, company: AcCompany, so_dtl_key: int) -> Optional[str]:
+        """Lane SS-UNLINK-STRIP-SO-NOTE: the S/O note a link to SO row ``so_dtl_key`` writes, rebuilt with the link's
+        own builder (``payloads.so_link_note``) from the newest good staged copy of that SO (found through the same
+        ``ac_so_row_index`` as ``_so_row``). None when no staged copy holds the row, or equally new copies disagree:
+        the unlink then removes nothing (never a guessed note)."""
+        rows = SoRowIndexRepository(self.db).rows_for(company.tenant_id, company.id, so_dtl_key)
+        if not rows:
+            return None
+        floor = datetime.min.replace(tzinfo=timezone.utc)
+        newest_at = max(r.staged_at or floor for r in rows)
+        notes = set()
+        for ref in sorted({r.so_source_ref for r in rows if (r.staged_at or floor) == newest_at}):
+            staged = self.staged.newest(company.tenant_id, company.id, ENTITY_BY_KIND["SO"], ref, skip_failed=True)
+            raw = (staged.raw_json if staged else None) or {}
+            line = next((ln for ln in raw.get("_lines") or []
+                         if isinstance(ln, dict) and ln.get("DtlKey") == so_dtl_key), None)
+            if line is None:
+                return None
+            notes.add(payloads.so_link_note(raw, line))
+        return notes.pop() if len(notes) == 1 else None
 
     @contextlib.contextmanager
     def staged_memo(self) -> Iterator[None]:

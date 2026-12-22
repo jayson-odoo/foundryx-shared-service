@@ -1,0 +1,259 @@
+{
+  "id": "F19",
+  "call": "builder/turn",
+  "key": "sorento",
+  "setup": [],
+  "request": {
+    "method": "POST",
+    "path": "/api/v1/dashboards/builder/turn",
+    "body": {
+      "actor_ref": "u-owner-1",
+      "dashboard_id": null,
+      "draft": {
+        "version": 1,
+        "title": "New dashboard",
+        "period": "this_year",
+        "tiles": []
+      },
+      "message": "I want to see a table of salesman sales then the columns are months",
+      "turn_id": "9b1c7e2a-0000-4000-8000-000000000f19",
+      "images": [],
+      "catalogue": {
+        "version": 4,
+        "draws": [
+          "number",
+          "line",
+          "bar",
+          "table",
+          "pivot",
+          "pie",
+          "stacked_bar"
+        ],
+        "index": [
+          {
+            "entity": "billing_document",
+            "label": "Billing documents (invoices, cash sales, debit and credit notes)",
+            "module": "finance"
+          },
+          {
+            "entity": "customer",
+            "label": "Customers",
+            "module": "sales"
+          },
+          {
+            "entity": "support_ticket",
+            "label": "Support tickets",
+            "module": "support"
+          }
+        ],
+        "entities": [
+          {
+            "entity": "billing_document",
+            "label": "Billing documents (invoices, cash sales, debit and credit notes)",
+            "only_own_rows": false,
+            "totals_allowed": true,
+            "period_field": "doc_date",
+            "show": [
+              "number",
+              "line",
+              "bar",
+              "table",
+              "pivot",
+              "pie",
+              "stacked_bar"
+            ],
+            "fields": [
+              {
+                "field": "doc_date",
+                "label": "Document date",
+                "type": "date",
+                "note": "The date sales are counted by."
+              },
+              {
+                "field": "customer_name",
+                "label": "Customer",
+                "type": "text"
+              },
+              {
+                "field": "sales_amount",
+                "label": "Sales (RM)",
+                "type": "number",
+                "note": "THE sales figure."
+              },
+              {
+                "field": "agent",
+                "label": "Agent",
+                "type": "text",
+                "resolvable": true
+              }
+            ],
+            "relations": [
+              {
+                "name": "customer",
+                "entity": "customer",
+                "fields": [
+                  {
+                    "field": "name",
+                    "label": "Name",
+                    "type": "text"
+                  }
+                ]
+              }
+            ],
+            "default_note": "Cancelled documents excluded."
+          }
+        ],
+        "buckets": [
+          "day",
+          "week",
+          "month",
+          "quarter",
+          "year"
+        ],
+        "aggregates": [
+          "count",
+          "count_distinct",
+          "sum",
+          "avg",
+          "min",
+          "max"
+        ],
+        "limits": {
+          "tiles": 12,
+          "rows": 50,
+          "groups": 200
+        },
+        "names": [
+          {
+            "entity": "billing_document",
+            "field": "agent",
+            "text": "Agent",
+            "exact": null,
+            "matches": [],
+            "field_label": "Agent",
+            "value_count": 7,
+            "values": [
+              "Agent A",
+              "Agent B",
+              "Agent C",
+              "Agent D",
+              "Agent E"
+            ]
+          }
+        ],
+        "lookups_left": 0
+      },
+      "refusals": [],
+      "history": []
+    }
+  },
+  "stub_outputs": [
+    {
+      "reply": "Showing invoiced sales by salesman by month.",
+      "operations": [
+        {
+          "op": "add_tile",
+          "tile": {
+            "id": "t1",
+            "title": "Sales by salesman by month",
+            "show": "pivot",
+            "source": {
+              "kind": "query",
+              "spec": {
+                "entity": "billing_document",
+                "group_by": [
+                  "agent",
+                  {
+                    "field": "doc_date",
+                    "bucket": "month"
+                  }
+                ],
+                "aggregates": [
+                  {
+                    "fn": "sum",
+                    "field": "sales_amount"
+                  }
+                ]
+              }
+            }
+          }
+        }
+      ]
+    }
+  ],
+  "response": {
+    "status": 200,
+    "body": {
+      "draft": {
+        "version": 1,
+        "title": "New dashboard",
+        "period": "this_year",
+        "tiles": [
+          {
+            "id": "t1",
+            "title": "Sales by salesman by month",
+            "show": "pivot",
+            "source": {
+              "kind": "query",
+              "spec": {
+                "entity": "billing_document",
+                "group_by": [
+                  "agent",
+                  {
+                    "field": "doc_date",
+                    "bucket": "month"
+                  }
+                ],
+                "aggregates": [
+                  {
+                    "fn": "sum",
+                    "field": "sales_amount"
+                  }
+                ]
+              }
+            }
+          }
+        ]
+      },
+      "operations": [
+        {
+          "op": "add_tile",
+          "tile": {
+            "id": "t1",
+            "title": "Sales by salesman by month",
+            "show": "pivot",
+            "source": {
+              "kind": "query",
+              "spec": {
+                "entity": "billing_document",
+                "group_by": [
+                  "agent",
+                  {
+                    "field": "doc_date",
+                    "bucket": "month"
+                  }
+                ],
+                "aggregates": [
+                  {
+                    "fn": "sum",
+                    "field": "sales_amount"
+                  }
+                ]
+              }
+            }
+          }
+        }
+      ],
+      "changed_tile_ids": [
+        "t1"
+      ],
+      "reply": "Showing invoiced sales by salesman by month.",
+      "question": null,
+      "usage": {
+        "tokens_in": 2140,
+        "tokens_out": 310,
+        "model": "claude-sonnet-5-5"
+      }
+    }
+  }
+}

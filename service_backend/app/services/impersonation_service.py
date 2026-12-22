@@ -113,6 +113,12 @@ class ImpersonationService:
         row = self._active(real_user.id)
         if row is None:
             return None
+        if row.is_past_max_age():
+            # FOSS-27: past its maximum age the session is over (the request
+            # path ends it too); the banner must not say "impersonating".
+            row.ended_at = datetime.now(timezone.utc)
+            self.db.commit()
+            return None
         target = self.users.get_by_id(row.target_user_id, real_user.tenant_id)
         if target is None:
             return None

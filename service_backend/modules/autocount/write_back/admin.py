@@ -4,6 +4,8 @@
         --tenant-slug <slug> --company-id <uuid> --connection-id <uuid>
     python -m modules.autocount.write_back.admin set-line-notes-connection \\
         --tenant-slug <slug> --company-id <uuid> [--connection-id <uuid>]   (omit = clear)
+    python -m modules.autocount.write_back.admin set-write-mode \\
+        --tenant-slug <slug> --company-id <uuid> --mode simulate|real   (SS-AUTOCOUNT-SIMULATE)
     python -m modules.autocount.write_back.admin check-line-notes   (release guard: exit 1 only when a set line notes
         database fails its read-only probe; a company with none is printed NO_CONNECTION, exit 0)
 
@@ -31,6 +33,10 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     notes.add_argument("--tenant-slug", required=True)
     notes.add_argument("--company-id", required=True)
     notes.add_argument("--connection-id", default=None)
+    mode = sub.add_parser("set-write-mode")
+    mode.add_argument("--tenant-slug", required=True)
+    mode.add_argument("--company-id", required=True)
+    mode.add_argument("--mode", required=True, choices=("simulate", "real"))
     sub.add_parser("check-line-notes")
     args = parser.parse_args(argv)
 
@@ -50,7 +56,17 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
             print("error: unknown tenant")
             return 2
         try:
-            if args.command == "set-line-notes-connection":
+            if args.command == "set-write-mode":
+                from modules.autocount.write_back.simulate import (
+                    CompanyNotFoundForMode, WriteModeError, WriteModeService,
+                )
+
+                try:
+                    WriteModeService(db).set(tenant.id, args.company_id, args.mode, None)
+                except (WriteModeError, CompanyNotFoundForMode) as exc:
+                    print(f"error: {exc.code}")
+                    return 2
+            elif args.command == "set-line-notes-connection":
                 CompanyService(db).set_line_notes_connection(tenant.id, args.company_id, args.connection_id)
             else:
                 set_write_connection(

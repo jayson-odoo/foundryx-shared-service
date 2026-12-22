@@ -6,6 +6,7 @@ tenant scoping reflect the target. `get_real_user` ignores the header (used by t
 impersonation endpoints). `get_actor_user_id` always returns the real admin, so
 records are never attributed to the impersonated user (plan 03 §13).
 """
+from datetime import datetime, timezone
 from typing import Callable, Optional, Set
 
 from fastapi import Depends, HTTPException, Request, status
@@ -20,7 +21,7 @@ from app.database import get_db
 from app.models.tenant import DEFAULT_TENANT_ID, Tenant
 from app.models.user import User, UserStatus
 from app.repositories.user_repository import UserRepository
-from app.security import decode_access_token
+from app.security import decode_access_token, token_issued_before
 
 oauth2_scheme = OAuth2PasswordBearer(tokenUrl="/auth/login", auto_error=True)
 
@@ -109,6 +110,29 @@ async def read_body_after_token_check(request: Request, token: str = Depends(oau
     await read_request_body(request)
 
 
+def user_session_valid(user: Optional[User], payload: dict) -> bool:
+    """The ONE per-request liveness check for a staff user token.
+
+    Shared by every path that turns a staff JWT into a user (``_resolve_user``,
+    the omnichannel media route, the omnichannel WS staff branch) so they can
+    never drift: only an ACTIVE, untrashed user's token authenticates (a user later set
+    BLOCKED / INACTIVE is signed out on their next request), and only a token
+    issued after the user's last revocation stamp.
+    """
+    if user is None:
+        return False
+    if user.status != UserStatus.ACTIVE.value:
+        return False
+    # A trashed user keeps their status and revocation stamp, so check it here
+    # for every caller (the live socket loads the user without a trash filter).
+    if getattr(user, "is_trashed", False):
+        return False
+    # Revoked by a password set/reset, block or logout after this token was issued.
+    if token_issued_before(payload, user.tokens_valid_after):
+        return False
+    return True
+
+
 def _resolve_user(token: str, db: Session) -> User:
     """Decode the JWT and load the real user (tenant-scoped). No impersonation.
 
@@ -128,7 +152,7 @@ def _resolve_user(token: str, db: Session) -> User:
 
     tenant_id: str = payload.get("tenant_id") or DEFAULT_TENANT_ID
     user = UserRepository(db).get_by_id(user_id, tenant_id)
-    if user is None:
+    if not user_session_valid(user, payload):
         raise _credentials_exc()
 
     assert_tenant_signin_allowed(user)
@@ -175,9 +199,20 @@ def _maybe_apply_impersonation(request: Request, db: Session, real_user: User) -
     )
     if row is None:
         return real_user
+    if row.is_past_max_age():
+        # FOSS-27: a session past its maximum age ends here; this request and
+        # every later one run as the admin (no error, not signed out).
+        row.ended_at = datetime.now(timezone.utc)
+        db.commit()
+        return real_user
 
     target = UserRepository(db).get_by_id(target_id, real_user.tenant_id)
     if target is None or target.status != UserStatus.ACTIVE.value:
+        return real_user
+    # The start rules hold on every request, not only at start: a role edit
+    # after start must not let the session reach a permission the admin lacks.
+    target_keys = effective_permission_keys(target)
+    if IMPERSONATE_PERMISSION in target_keys or not target_keys <= effective_permission_keys(real_user):
         return real_user
 
     request.state.impersonation_session_id = row.id

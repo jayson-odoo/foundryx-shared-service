@@ -188,8 +188,10 @@ jobs:
     # The suite runs under pytest-xdist here (PR #77) on the 4-core hosted
     # runner. It grew to 23-26 min by Nov 2026 and runs were being cancelled
     # at the old 30 min cap (SS-CI-TIMEOUT); the slowest tests were fixed and
-    # 45 min leaves headroom. Check `--durations` before raising this again.
-    timeout-minutes: 45
+    # 45 min left headroom. By Dec 2026 the suite took ~44 min (17.5k tests)
+    # and a re-run was cancelled at 45 (SS-PYTEST-TIMEOUT), so the cap is 60.
+    # Check `--durations` before raising this again.
+    timeout-minutes: 60
     env:
       # Conftest builds its own in-memory SQLite DB per test and disables the
       # email dispatcher / startup orphan sweep, so nothing here ever opens a
@@ -250,6 +252,36 @@ jobs:
       - name: Lint
         working-directory: service_frontend
         run: npm run lint
+      # Module packages (documentation/engineering/module-packages.md): the
+      # generated client types must match the backend's app.openapi(). Lives in
+      # this job so the seven gate check names stay unchanged.
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: service_backend/requirements.txt
+      - name: Install backend dependencies (for app.openapi())
+        working-directory: service_backend
+        run: pip install -r requirements.txt
+      - name: Install workspace packages
+        run: npm ci
+      - name: Client types drift check
+        env:
+          DATABASE_URL: postgresql://x:x@localhost/x
+          JWT_SECRET: ci-dummy-secret
+          FERNET_KEY: ${{ env.CI_FERNET_KEY }}
+          OMNICHANNEL_FERNET_KEY: ${{ env.CI_FERNET_KEY }}
+          REDIS_URL: redis://localhost:6379/0
+          ENVIRONMENT: development
+        run: npm run check:types -w @foundryx/shared-service-client
+      - name: Package tests
+        run: npm test -w @foundryx/shared-service-client
+      # The workflow builder package is built from service_frontend's own source;
+      # its tests render the built output with no dashboard around it.
+      - name: Workflow builder package typecheck and built-output tests
+        run: |
+          npm run typecheck -w @foundryx/workflow-builder
+          npm test -w @foundryx/workflow-builder
       # CI-only knobs (vitest.config.mts stays untouched so local runs keep
       # their defaults): the hosted runner has 4 cores and vitest's default
       # worker count starves the RTL `waitFor` polls (a different
@@ -260,6 +292,30 @@ jobs:
       - name: Vitest
         working-directory: service_frontend
         run: npm test -- --run --minWorkers=2 --maxWorkers=2 --testTimeout=20000
+
+  test-planner-worker:
+    name: Test planner3d worker (pytest)
+    # Same skip_tests gate as the jobs above. The worker package is pure Python
+    # (numpy, pillow, trimesh, psutil); assimp-utils provides the `assimp`
+    # binary the FBX convert tests need, so they run here and are not skipped.
+    if: github.event_name != 'workflow_dispatch' || !inputs.skip_tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: planner3d_worker/requirements.txt
+      - name: Install assimp CLI (FBX export)
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y assimp-utils
+      - name: Install worker dependencies
+        run: pip install -r planner3d_worker/requirements.txt
+      - name: Run worker tests
+        run: python -m pytest -q planner3d_worker/tests
 
   # SS-DEPLOY-SKIP-TESTS: runs only on a skip_tests release, in place of the
   # six gates above. Passes only when this exact sha already has a green run
@@ -292,6 +348,7 @@ jobs:
         validate-frontend,
         test-backend,
         test-frontend,
+        test-planner-worker,
       ]
     # RELEASES ARE BATCHED (owner ruling 5 Nov 2026: "Don't deploy shared
     # service on every merge"). A push to main runs the CI jobs above only;
@@ -312,7 +369,8 @@ jobs:
       needs.validate-backend.result == 'success' &&
       needs.validate-frontend.result == 'success' &&
       needs.test-backend.result == 'success' &&
-      needs.test-frontend.result == 'success'))
+      needs.test-frontend.result == 'success' &&
+      needs.test-planner-worker.result == 'success'))
     # ONE prod deploy at a time. Two main pushes a minute apart used to run two
     # blue/green deploys at once (both read the same .active_color and brought
     # up the same standby colour). Queue, never cancel: cancelling a run
@@ -345,6 +403,19 @@ jobs:
             ${{ env.IMAGE_REPO }}:backend-${{ github.sha }}
           cache-from: type=gha,scope=backend
           cache-to: type=gha,mode=max,scope=backend
+
+      - name: Build and push planner3d runner
+        uses: docker/build-push-action@v5
+        with:
+          context: ./service_backend
+          file: ./service_backend/planner3d_runner/Dockerfile
+          platforms: linux/amd64
+          push: true
+          tags: |
+            ${{ env.IMAGE_REPO }}:planner3d-runner-${{ env.RELEASE_TAG }}
+            ${{ env.IMAGE_REPO }}:planner3d-runner-${{ github.sha }}
+          cache-from: type=gha,scope=planner3d-runner
+          cache-to: type=gha,mode=max,scope=planner3d-runner
 
       - name: Build and push frontend
         uses: docker/build-push-action@v5
@@ -409,14 +480,19 @@ jobs:
             POSTGRES_PASSWORD=${{ secrets.POSTGRES_PASSWORD }}
             POSTGRES_DB=${{ vars.POSTGRES_DB || 'foundryx_service' }}
             POSTGRES_PORT=${{ vars.POSTGRES_PORT || '5432' }}
+            REDIS_PASSWORD=${{ secrets.REDIS_PASSWORD }}
             JWT_SECRET=${{ secrets.JWT_SECRET }}
             JWT_ALGORITHM=${{ vars.JWT_ALGORITHM || 'HS256' }}
+            ENVIRONMENT=production
             AUTOCOUNT_WRITE_ALLOWED_BOOKS=${{ vars.AUTOCOUNT_WRITE_ALLOWED_BOOKS || 'db3' }}
             AUTOCOUNT_PROJECT_REGISTRATIONS_FEED_BOOKS=${{ vars.AUTOCOUNT_PROJECT_REGISTRATIONS_FEED_BOOKS || 'db3' }}
             AUTOCOUNT_PROJECT_REGISTRATION_ENABLED=${{ vars.AUTOCOUNT_PROJECT_REGISTRATION_ENABLED || 'false' }}
+            AUTOCOUNT_OPEN_BILLS_BELOW_FLOOR=${{ vars.AUTOCOUNT_OPEN_BILLS_BELOW_FLOOR || 'true' }}
+            AUTOCOUNT_WRITE_TIMEOUT_RETRIES=${{ vars.AUTOCOUNT_WRITE_TIMEOUT_RETRIES || '1' }}
             ACCESS_TOKEN_EXPIRE_MINUTES=${{ vars.ACCESS_TOKEN_EXPIRE_MINUTES || '1440' }}
             FERNET_KEY=${{ secrets.FERNET_KEY }}
             OMNICHANNEL_FERNET_KEY=${{ secrets.OMNICHANNEL_FERNET_KEY }}
+            PLANNER3D_WORKER_TOKEN_SHA256=${{ secrets.PLANNER3D_WORKER_TOKEN_SHA256 }}
             BACKEND_WORKERS=${{ vars.BACKEND_WORKERS || '4' }}
             OMNI_KEY_MAX_IN_FLIGHT=${{ vars.OMNI_KEY_MAX_IN_FLIGHT }}
             OMNI_KEY_MAX_PER_MINUTE=${{ vars.OMNI_KEY_MAX_PER_MINUTE }}
@@ -548,6 +624,7 @@ jobs:
         validate-frontend,
         test-backend,
         test-frontend,
+        test-planner-worker,
         build-and-deploy,
       ]
     if: always() && (github.event_name == 'push' || github.event_name == 'workflow_dispatch')

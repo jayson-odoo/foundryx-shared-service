@@ -19,7 +19,7 @@ uvicorn main:app --reload --port 8001
 - Runs on **8001** (port 8000 is taken by sorento_crm backend locally).
 
 ## Demo credentials
-`demo@example.com` / `demo1234`
+Dev only: set `SEED_DEMO_USERS=1` (plus optionally `SEED_DEMO_PASSWORD` / `SEED_PLATFORM_ADMIN_PASSWORD`) in `.env` before seeding. Without the passwords, random ones are printed once to the console. Production boots never create users. First operator on a fresh deployment: `python -m scripts.create_platform_operator <email>` (password from `PLATFORM_OPERATOR_PASSWORD` or a prompt).
 
 ## Endpoints
 | Method | Path | Notes |

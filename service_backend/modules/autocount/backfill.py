@@ -31,6 +31,8 @@ from typing import Any, Callable, Dict, List, Optional, Sequence, Tuple
 import sqlalchemy as sa
 
 from .canonical.documents import (
+    ENTITY_AR_KNOCKOFFS,
+    ENTITY_GL_JOURNAL_LINES,
     ENTITY_PURCHASE_ORDER,
     ENTITY_SALES_ORDER,
     ENTITY_SHIPPING_ORDER,
@@ -43,6 +45,7 @@ from .mapping import DOCUMENT_LINE_FIXED_FIELDS, SCOPE_HEADER, SCOPE_LINE
 from .models import (
     SOURCE_IMPL_AUTOCOUNT_HTTP,
     SOURCE_IMPL_AUTOCOUNT_READ,
+    STAGED,
     AcEntityConfig,
     AcFieldMapping,
 )
@@ -836,7 +839,11 @@ def backfill_shipping_order_container_number(
                 .values(source_config=fresh, result_columns=columns_list)
             )
             touched += 1
-        elif stored_query != new_text:
+        elif stored_query not in (
+            new_text,
+            # SS-SPO-CONTAINER-SHIPINFO: a later stock SPO text - current.
+            _SHIPINFO_SPO_HEADER_QUERY.replace("{database}", database_name),
+        ):
             # Not the OLD preset (customised, or a sibling company's own
             # substitution pasted in) AND not already the NEW preset
             # (already migrated - silent, not a repeat warning every
@@ -1029,6 +1036,10 @@ def backfill_sales_order_ref(bind: Any, *, schema: Optional[str] = AUTOCOUNT_SCH
             _TRANSFERABLE_SO_HEADER_QUERY.replace("{database}", database_name),
             # FULFIL-SO-REMARK: the FROZEN remark target is a later text too.
             _REMARK_SO_HEADER_QUERY.replace("{database}", database_name),
+            # DELIVERY-BRANCH-S5-SS: and so is the frozen branch target.
+            _BRANCH_HEADER_QUERIES[ENTITY_SALES_ORDER].replace("{database}", database_name),
+            # SS-SO-MODIFIED-BY: and the frozen modified-by target.
+            _MODIFIED_BY_SO_HEADER_QUERY.replace("{database}", database_name),
         }
 
         if stored_query in later_texts:
@@ -1200,8 +1211,13 @@ def backfill_sales_order_transferable(
         old_text = _REF_SO_HEADER_QUERY.replace("{database}", database_name)
         new_text = _TRANSFERABLE_SO_HEADER_QUERY.replace("{database}", database_name)
 
-        if stored_query == new_text or stored_query == _REMARK_SO_HEADER_QUERY.replace(
-            "{database}", database_name
+        if stored_query in (
+            new_text,
+            _REMARK_SO_HEADER_QUERY.replace("{database}", database_name),
+            # DELIVERY-BRANCH-S5-SS: a later frozen SO header text.
+            _BRANCH_HEADER_QUERIES[ENTITY_SALES_ORDER].replace("{database}", database_name),
+            # SS-SO-MODIFIED-BY: and the next one.
+            _MODIFIED_BY_SO_HEADER_QUERY.replace("{database}", database_name),
         ):
             # Already migrated (a previous pass, or a freshly-created task
             # already on the new preset, whose row `seed_company_defaults`
@@ -1448,7 +1464,17 @@ def backfill_so_remark_fields(
             stored = fresh.get(query_key)
             old_text = old_tpl.replace("{database}", database_name)
             new_text = new_tpl.replace("{database}", database_name)
-            if stored == new_text:
+            # DELIVERY-BRANCH-S5-SS: the frozen branch header text is a later
+            # stock text, never "customised" (its rows are already seeded).
+            # SS-SO-MODIFIED-BY: so is the frozen modified-by header text.
+            later = (
+                (
+                    _BRANCH_HEADER_QUERIES[ENTITY_SALES_ORDER].replace("{database}", database_name),
+                    _MODIFIED_BY_SO_HEADER_QUERY.replace("{database}", database_name),
+                )
+                if scope == SCOPE_HEADER else ()
+            )
+            if stored == new_text or stored in later:
                 state[scope] = "current"
                 continue
             if stored != old_text:
@@ -2073,7 +2099,13 @@ def backfill_document_line_linkage(bind: Any, *, schema: Optional[str] = AUTOCOU
                     line_replaced = True
                 elif key == "fingerprintQuery":
                     fingerprint_replaced = True
-            elif stored != new_text:
+            elif stored != new_text and not (
+                # SS-SPO-CONTAINER-SHIPINFO: the SPO header's later stock
+                # text (Ref falls back to ShipInfo) is current, not customised.
+                key == "query"
+                and entity_type == ENTITY_SHIPPING_ORDER
+                and stored == _SHIPINFO_SPO_HEADER_QUERY.replace("{database}", database_name)
+            ):
                 # Neither the OLD preset (customised, or a SIBLING
                 # company's own substitution pasted in) nor already the
                 # NEW preset (already migrated - silent, never a repeat
@@ -2620,6 +2652,54 @@ def backfill_customer_display_term(
             or (
                 source_impl == SOURCE_IMPL_AUTOCOUNT_HTTP
                 and source_config.get("path") == _DISPLAY_TERM_HTTP_PATH
+            )
+        ),
+        task_label="Customer",
+        known_good_label="the AutoCount Debtor API or the `/debtorbypage` preset",
+        skip_unmapped=True,
+    )
+
+
+# ── SS-DEBTOR-AREA-REGION (partner of the CRM lane DEALER-COST-S1) ──────────
+
+# FROZEN like the DebtorType pair above.
+_AREA_CODE_HTTP_PATH = "/debtorbypage"
+_AREA_CODE_SOURCE_COLUMN = "AreaCode"
+
+
+def backfill_customer_area_region(
+    bind: Any,
+    *,
+    schema: Optional[str] = AUTOCOUNT_SCHEMA,
+    tenant_id: Optional[str] = None,
+) -> int:
+    """Give every EXISTING ``customer`` task an ``AreaCode -> region`` header
+    row (``string``, not required, source-owned, next ``sort_order``) when no
+    ``region`` row exists in ANY state. The DebtorType rules exactly
+    (``backfill_customer_debtor_type``): ENABLED on the vendor
+    ``autocount_read`` Debtor API, an ``autocount_http`` task still on the
+    preset's ``/debtorbypage`` path, or any task whose cached
+    ``result_columns`` list ``AreaCode``; DISABLED with one WARNING otherwise.
+    A task with NO mapping rows is left to its empty-gated default/preset
+    seed, which already carries the row. Existing rows are never edited, so a
+    row an admin changed by hand stays exactly as it is.
+
+    Version-gated (module Alembic 0054 once, ``update_tenant`` only from below
+    0.26.0 and only for THAT tenant) so an operator's deliberate delete is
+    never reseeded.
+    """
+    return _backfill_source_owned_header_row(
+        bind,
+        schema=schema,
+        tenant_id=tenant_id,
+        entity_type=ENTITY_CUSTOMER,
+        source_column=_AREA_CODE_SOURCE_COLUMN,
+        canonical_field="region",
+        known_good=lambda source_impl, source_config: (
+            source_impl == SOURCE_IMPL_AUTOCOUNT_READ
+            or (
+                source_impl == SOURCE_IMPL_AUTOCOUNT_HTTP
+                and source_config.get("path") == _AREA_CODE_HTTP_PATH
             )
         ),
         task_label="Customer",
@@ -3518,10 +3598,497 @@ def backfill_billing_package_lines(
     resolved WITH the config's own ``tenant_id``. Never drops or rewrites a
     line's values: that is the CRM's rule. Does not commit.
     """
+    return _backfill_billing_line_columns(
+        bind, schema=schema, tenant_id=tenant_id,
+        before=_PRE_PACKAGE_BILLING_LINE_QUERIES, after=_PACKAGE_BILLING_LINE_QUERIES,
+        fields=_PACKAGE_LINE_FIELDS,
+        customised_warning=(
+            "Billing task %s (%s) has a lineQuery the package-lines backfill does "
+            "not recognise as the AutoCount preset - left untouched. Add "
+            "d.ParentDtlKey AS ParentDtlKey to it and map it to parent_dtl_key "
+            "so the CRM can tell a package parent line from its children."
+        ),
+    )
+
+
+def _backfill_billing_line_columns(
+    bind: Any, *, schema: Optional[str], tenant_id: Optional[str],
+    before: Dict[str, str], after: Dict[str, str],
+    fields: Tuple[Tuple[str, str, str], ...], customised_warning: str,
+    scope: str = SCOPE_LINE,
+    later: Optional[Dict[str, Tuple[str, ...]]] = None,
+) -> int:
+    """The shared body of every "stock query selects one more column" pass
+    (SS-PACKAGE-LINES, SS-ACCOUNT-NO on billing lines; DELIVERY-BRANCH-S5-SS
+    on SO + billing headers with ``scope=SCOPE_HEADER``, which reads the
+    header ``query`` / ``result_columns`` instead). Per task of an entity in
+    ``before``: a ``lineQuery`` byte-identical to the company's substitution
+    of ``before[entity]`` -> ``after[entity]``; each ``fields`` column joins
+    ``line_result_columns`` (NULL stays NULL) and gets an enabled line row
+    unless ANY row on its canonical field exists (the operator's, left
+    alone, enabled or not). Already new or blank -> skipped silently;
+    anything else is customised: untouched, no rows added (an enabled row on
+    an unselected column 422s the next Mapping-tab save), one WARNING
+    (``customised_warning % (config_id, entity_type)``). Returns the number
+    of changes; 0 on a schema that predates the columns this touches. Frozen
+    ``sa.table`` only, company resolved WITH the config's own ``tenant_id``.
+    Does not commit.
+    """
     needed = {
         "ac_entity_config": _CONSIGNMENT_BACKFILL_ENTITY_CONFIG_COLUMNS,
         "ac_company": _CONSIGNMENT_BACKFILL_COMPANY_COLUMNS,
         "ac_field_mapping": _CONSIGNMENT_BACKFILL_FIELD_MAPPING_COLUMNS,
+    }
+    for table, columns in needed.items():
+        have = existing_columns(bind, table, schema=schema)
+        if have is None or not columns <= have:
+            return 0
+
+    entity_config = sa.table(
+        "ac_entity_config",
+        sa.column("id", sa.String),
+        sa.column("tenant_id", sa.String),
+        sa.column("company_id", sa.String),
+        sa.column("entity_type", sa.String),
+        sa.column("source_config", sa.JSON(none_as_null=True)),
+        sa.column("result_columns", sa.JSON(none_as_null=True)),
+        sa.column("line_result_columns", sa.JSON(none_as_null=True)),
+        schema=schema,
+    )
+    query_key, columns_attr = (
+        ("query", "result_columns") if scope == SCOPE_HEADER else ("lineQuery", "line_result_columns")
+    )
+    company_table = sa.table(
+        "ac_company",
+        sa.column("id", sa.String),
+        sa.column("tenant_id", sa.String),
+        sa.column("database_name", sa.String),
+        schema=schema,
+    )
+    field_mapping = sa.table(
+        "ac_field_mapping",
+        sa.column("id", sa.String),
+        sa.column("tenant_id", sa.String),
+        sa.column("company_id", sa.String),
+        sa.column("entity_type", sa.String),
+        sa.column("scope", sa.String),
+        sa.column("source_path", sa.String),
+        sa.column("canonical_field", sa.String),
+        sa.column("transform", sa.String),
+        sa.column("formula", sa.Text),
+        sa.column("is_required", sa.Boolean),
+        sa.column("is_enabled", sa.Boolean),
+        sa.column("is_source_owned", sa.Boolean),
+        sa.column("sort_order", sa.Integer),
+        schema=schema,
+    )
+
+    connectable = bind.connection() if hasattr(bind, "get_bind") else bind
+    select_configs = sa.select(
+        entity_config.c.id, entity_config.c.tenant_id, entity_config.c.company_id,
+        entity_config.c.entity_type, entity_config.c.source_config,
+        entity_config.c[columns_attr],
+    ).where(entity_config.c.entity_type.in_(sorted(before)))
+    if tenant_id is not None:
+        select_configs = select_configs.where(entity_config.c.tenant_id == tenant_id)
+    configs = connectable.execute(select_configs).fetchall()
+
+    touched = 0
+    for config_id, config_tenant_id, company_id, entity_type, source_config, line_columns in configs:
+        company_row = connectable.execute(
+            sa.select(company_table.c.database_name).where(
+                company_table.c.id == company_id,
+                company_table.c.tenant_id == config_tenant_id,
+            )
+        ).first()
+        if company_row is None or not company_row[0]:
+            continue
+        database_name = company_row[0]
+        fresh = dict(source_config or {})
+        stored = fresh.get(query_key)
+        old = before[entity_type].replace("{database}", database_name)
+        new = after[entity_type].replace("{database}", database_name)
+        if stored != old:
+            # ``later``: a newer STOCK text of a later pass (already past this
+            # one) - current, never "customised".
+            later_texts = tuple(
+                text.replace("{database}", database_name)
+                for text in (later or {}).get(entity_type, ())
+            )
+            if stored and stored != new and stored not in later_texts:
+                logger.warning(customised_warning, config_id, entity_type)
+            continue
+        fresh[query_key] = new
+        line_list = None if line_columns is None else [str(c) for c in line_columns]
+        for source_path, canonical_field, transform in fields:
+            if line_list is not None and source_path not in line_list:
+                line_list.append(source_path)
+            # Any row on the target (uq_ac_field_mapping is on canonical_field):
+            # one pointed at another column is the operator's and stays.
+            has_row = connectable.execute(
+                sa.select(field_mapping.c.id).where(
+                    field_mapping.c.tenant_id == config_tenant_id,
+                    field_mapping.c.company_id == company_id,
+                    field_mapping.c.entity_type == entity_type,
+                    field_mapping.c.scope == scope,
+                    field_mapping.c.canonical_field == canonical_field,
+                )
+            ).first() is not None
+            if has_row:
+                continue
+            sort_order = connectable.execute(
+                sa.select(sa.func.count())
+                .select_from(field_mapping)
+                .where(
+                    field_mapping.c.tenant_id == config_tenant_id,
+                    field_mapping.c.company_id == company_id,
+                    field_mapping.c.entity_type == entity_type,
+                    field_mapping.c.scope == scope,
+                )
+            ).scalar() or 0
+            connectable.execute(
+                sa.insert(field_mapping).values(
+                    id=str(uuid.uuid4()),
+                    tenant_id=config_tenant_id,
+                    company_id=company_id,
+                    entity_type=entity_type,
+                    scope=scope,
+                    source_path=source_path,
+                    canonical_field=canonical_field,
+                    transform=transform,
+                    formula=None,
+                    is_required=False,
+                    is_enabled=True,
+                    is_source_owned=True,
+                    sort_order=sort_order,
+                )
+            )
+            touched += 1
+        connectable.execute(
+            sa.update(entity_config)
+            .where(entity_config.c.id == config_id)
+            .values(**{"source_config": fresh, columns_attr: line_list})
+        )
+        touched += 1
+    return touched
+
+
+# ── SS-ACCOUNT-NO - billing lines select the line's own posting account ──────
+#
+# The stored billing `lineQuery` texts as the presets wrote them BEFORE this
+# lane, FROZEN (never read off the live preset): invoice = the SS-PACKAGE-LINES
+# target, cash sale = the plan-32 text, credit / debit note verbatim below.
+# The pass rewrites each to also select `d.AccNo AS AccNo` right after
+# `SubTotal` (the target is frozen too, pinned equal to today's preset by
+# `test_the_frozen_texts_are_todays_preset`) and adds its `account_no` row.
+_PRE_ACCOUNT_NO_CN_LINE_QUERY = (
+    "SELECT d.DocKey AS DocKey, d.DtlKey AS DtlKey, d.Seq AS Seq, "
+    "i.AutoKey AS ItemAutoKey, d.ItemCode AS ItemCode, "
+    "d.Description AS Description, d.UOM AS UOM, d.Qty AS Qty, "
+    "d.UnitPrice AS UnitPrice, d.DiscountAmt AS DiscountAmt, "
+    "d.SubTotalExTax AS SubTotalExTax, d.TaxCode AS TaxCode, "
+    "d.TaxRate AS TaxRate, d.Tax AS Tax, d.SubTotal AS SubTotal, "
+    "d.FromDocType AS FromDocType, d.FromDocNo AS FromDocNo, "
+    "d.FromDocDtlKey AS FromDocDtlKey, ivl.DocKey AS LinkIVDocKey "
+    "FROM {database}.dbo.CNDTL AS d "
+    "LEFT JOIN {database}.dbo.Item AS i ON i.ItemCode = d.ItemCode "
+    "LEFT JOIN {database}.dbo.IVDTL AS ivl ON d.FromDocType = 'IV' AND ivl.DtlKey = d.FromDocDtlKey "
+    "WHERE d.DocKey = :doc_key AND (d.SubTotal <> 0 OR d.Qty IS NOT NULL)"
+)
+_PRE_ACCOUNT_NO_DN_LINE_QUERY = (
+    "SELECT d.DocKey AS DocKey, d.DtlKey AS DtlKey, d.Seq AS Seq, "
+    "i.AutoKey AS ItemAutoKey, d.ItemCode AS ItemCode, "
+    "d.Description AS Description, d.UOM AS UOM, d.Qty AS Qty, "
+    "d.UnitPrice AS UnitPrice, d.DiscountAmt AS DiscountAmt, "
+    "d.SubTotalExTax AS SubTotalExTax, d.TaxCode AS TaxCode, "
+    "d.TaxRate AS TaxRate, d.Tax AS Tax, d.SubTotal AS SubTotal "
+    "FROM {database}.dbo.DNDTL AS d "
+    "LEFT JOIN {database}.dbo.Item AS i ON i.ItemCode = d.ItemCode "
+    "WHERE d.DocKey = :doc_key AND (d.SubTotal <> 0 OR d.Qty IS NOT NULL)"
+)
+_PRE_ACCOUNT_NO_BILLING_LINE_QUERIES: Dict[str, str] = {
+    "invoice": _PACKAGE_BILLING_LINE_QUERIES["invoice"],
+    "cash_sale": _OLD_BILLING_DO_LINE_QUERIES["cash_sale"],
+    "credit_note": _PRE_ACCOUNT_NO_CN_LINE_QUERY,
+    "debit_note": _PRE_ACCOUNT_NO_DN_LINE_QUERY,
+}
+_ACCOUNT_NO_BILLING_LINE_QUERIES: Dict[str, str] = {
+    entity_type: re.sub(
+        r"d\.SubTotal AS SubTotal(?=[ ,])", "d.SubTotal AS SubTotal, d.AccNo AS AccNo", old, count=1,
+    )
+    for entity_type, old in _PRE_ACCOUNT_NO_BILLING_LINE_QUERIES.items()
+}
+# (source column, canonical field, transform), in preset order.
+_ACCOUNT_NO_LINE_FIELDS: Tuple[Tuple[str, str, str], ...] = (
+    ("AccNo", "account_no", "string"),
+)
+
+
+def backfill_billing_account_no(
+    bind: Any, *, schema: Optional[str] = AUTOCOUNT_SCHEMA, tenant_id: Optional[str] = None,
+) -> int:
+    """SS-ACCOUNT-NO - move every existing ``invoice`` / ``cash_sale`` /
+    ``credit_note`` / ``debit_note`` task onto the line query that selects
+    the line's own AutoCount posting account (``AccNo``), so the CRM can count
+    a line as sales by it (contract 2.18). Returns the number of changes.
+
+    A stored ``lineQuery`` is rewritten ONLY when byte-identical to the
+    company's substitution of the frozen pre-lane preset text; the column
+    joins ``line_result_columns`` and gets an enabled ``AccNo -> account_no``
+    row (unless any ``account_no`` row exists). A customised query is left
+    alone with one WARNING naming the task (crew lists those after deploy).
+    ``tenant_id`` (``update_tenant``) scopes the pass; ``None`` (the deploy
+    migration) covers every tenant. Does not commit.
+    """
+    return _backfill_billing_line_columns(
+        bind, schema=schema, tenant_id=tenant_id,
+        before=_PRE_ACCOUNT_NO_BILLING_LINE_QUERIES, after=_ACCOUNT_NO_BILLING_LINE_QUERIES,
+        fields=_ACCOUNT_NO_LINE_FIELDS,
+        customised_warning=(
+            "Billing task %s (%s) has a lineQuery the account-no backfill does not "
+            "recognise as the AutoCount preset - left untouched. Add "
+            "d.AccNo AS AccNo to it and map AccNo to account_no on the Mapping tab "
+            "so the CRM receives each line's posting account."
+        ),
+    )
+
+
+# ── DELIVERY-BRANCH-S5-SS - SO + billing headers select `BranchCode` ─────────
+#
+# The stored header `query` texts as the presets wrote them BEFORE this lane,
+# FROZEN (never read off the live preset): SO = the FULFIL-SO-REMARK target,
+# billing = the plan-32 header texts verbatim below. The pass rewrites each to
+# also select `h.BranchCode AS BranchCode` (SO right after `ShipInfo`, billing
+# right after `Description`; the target is frozen too, pinned equal to today's
+# preset by `test_the_frozen_texts_are_todays_preset`) and adds its
+# `branch_code` header row.
+_PRE_BRANCH_BILLING_SELECT = (
+    "SELECT h.DocKey AS DocKey, h.DocNo AS DocNo, h.DocDate AS DocDate, {doc_status}"
+    "c.AutoKey AS DebtorAutoKey, h.DebtorCode AS DebtorCode, h.DebtorName AS DebtorName, "
+    "h.SalesAgent AS SalesAgent, h.CurrencyCode AS CurrencyCode, "
+    "h.CurrencyRate AS CurrencyRate, h.TotalExTax AS TotalExTax, h.Tax AS Tax, "
+    "h.NetTotal AS NetTotal, h.LocalNetTotal - h.LocalTax AS LocalNetExTax, "
+    "h.Ref AS Ref, h.Description AS Description, {against}"
+    "h.Cancelled AS Cancelled, h.LastModified AS LastModified, "
+    "l.LineFpCount AS LineFpCount, l.LineFpQty AS LineFpQty, "
+    "l.LineFpSubTotal AS LineFpSubTotal, l.LineFpTax AS LineFpTax, "
+    "l.LineFpMaxDtlKey AS LineFpMaxDtlKey{fp_out} "
+    "FROM {{database}}.dbo.{header} AS h "
+    "LEFT JOIN {{database}}.dbo.Debtor AS c ON c.AccNo = h.DebtorCode "
+    "OUTER APPLY (SELECT COUNT(*) AS LineFpCount, SUM(d.Qty) AS LineFpQty, "
+    "SUM(d.SubTotal) AS LineFpSubTotal, SUM(d.Tax) AS LineFpTax, "
+    "MAX(d.DtlKey) AS LineFpMaxDtlKey{fp_in} "
+    "FROM {{database}}.dbo.{line} AS d "
+    "WHERE d.DocKey = h.DocKey AND (d.SubTotal <> 0 OR d.Qty IS NOT NULL)) AS l"
+)
+_PRE_BRANCH_FP_LINKED = (", l.LineFpLinked AS LineFpLinked", ", COUNT(d.FromDocDtlKey) AS LineFpLinked")
+_PRE_BRANCH_FP_TRANSFERED = (
+    ", l.LineFpTransfered AS LineFpTransfered", ", SUM(d.TransferedQty) AS LineFpTransfered",
+)
+
+
+def _pre_branch_billing_header(
+    header: str, line: str, *, doc_status: bool, against: bool, linked: bool, transfered: bool,
+) -> str:
+    parts = [p for p, on in ((_PRE_BRANCH_FP_LINKED, linked), (_PRE_BRANCH_FP_TRANSFERED, transfered)) if on]
+    return _PRE_BRANCH_BILLING_SELECT.format(
+        doc_status="h.DocStatus AS DocStatus, " if doc_status else "NULL AS DocStatus, ",
+        against="h.OurInvoiceNo AS OurInvoiceNo, " if against else "",
+        fp_out="".join(p[0] for p in parts), fp_in="".join(p[1] for p in parts),
+        header=header, line=line,
+    )
+
+
+_PRE_BRANCH_HEADER_QUERIES: Dict[str, str] = {
+    ENTITY_SALES_ORDER: _REMARK_SO_HEADER_QUERY,
+    "invoice": _pre_branch_billing_header(
+        "IV", "IVDTL", doc_status=True, against=False, linked=True, transfered=True,
+    ),
+    "cash_sale": _pre_branch_billing_header(
+        "CS", "CSDTL", doc_status=False, against=False, linked=True, transfered=True,
+    ),
+    "credit_note": _pre_branch_billing_header(
+        "CN", "CNDTL", doc_status=True, against=True, linked=True, transfered=False,
+    ),
+    "debit_note": _pre_branch_billing_header(
+        "DN", "DNDTL", doc_status=True, against=True, linked=False, transfered=False,
+    ),
+}
+_BRANCH_HEADER_ANCHORS: Dict[str, str] = {
+    ENTITY_SALES_ORDER: "h.ShipInfo AS ShipInfo, ",
+    "invoice": "h.Description AS Description, ",
+    "cash_sale": "h.Description AS Description, ",
+    "credit_note": "h.Description AS Description, ",
+    "debit_note": "h.Description AS Description, ",
+}
+_BRANCH_HEADER_QUERIES: Dict[str, str] = {
+    entity_type: old.replace(
+        _BRANCH_HEADER_ANCHORS[entity_type],
+        _BRANCH_HEADER_ANCHORS[entity_type] + "h.BranchCode AS BranchCode, ", 1,
+    )
+    for entity_type, old in _PRE_BRANCH_HEADER_QUERIES.items()
+}
+# (source column, canonical field, transform).
+_BRANCH_HEADER_FIELDS: Tuple[Tuple[str, str, str], ...] = (
+    ("BranchCode", "branch_code", "string"),
+)
+
+
+def backfill_header_branch_code(
+    bind: Any, *, schema: Optional[str] = AUTOCOUNT_SCHEMA, tenant_id: Optional[str] = None,
+) -> int:
+    """DELIVERY-BRANCH-S5-SS - move every existing ``sales_order`` /
+    ``invoice`` / ``cash_sale`` / ``credit_note`` / ``debit_note`` task onto
+    the header query that selects the document's own AutoCount ``BranchCode``
+    (contract 2.20, ``branch_code``). Returns the number of changes.
+
+    A stored header ``query`` is rewritten ONLY when byte-identical to the
+    company's substitution of the frozen pre-lane preset text; the column
+    joins ``result_columns`` (NULL stays NULL) and gets an enabled
+    ``BranchCode -> branch_code`` header row (unless any ``branch_code`` row
+    exists). A customised query (such as a hand-written SO query) is left
+    alone with one WARNING naming the task. ``tenant_id`` (``update_tenant``)
+    scopes the pass; ``None`` (the deploy migration) covers every tenant.
+    Does not commit.
+    """
+    return _backfill_billing_line_columns(
+        bind, schema=schema, tenant_id=tenant_id,
+        before=_PRE_BRANCH_HEADER_QUERIES, after=_BRANCH_HEADER_QUERIES,
+        fields=_BRANCH_HEADER_FIELDS, scope=SCOPE_HEADER,
+        # SS-SO-MODIFIED-BY: the next SO header text is current, not customised.
+        later={
+            ENTITY_SALES_ORDER: (_MODIFIED_BY_SO_HEADER_QUERY,),
+            # EINVOICE-LINK-SS: the next billing header text is current too.
+            **{entity_type: (text,) for entity_type, text in _EINVOICE_HEADER_QUERIES.items()},
+        },
+        customised_warning=(
+            "Task %s (%s) has a header query the branch-code backfill does not "
+            "recognise as the AutoCount preset - left untouched. Add "
+            "h.BranchCode AS BranchCode to it and map BranchCode to branch_code on "
+            "the Mapping tab so the CRM receives the document's branch."
+        ),
+    )
+
+
+# ── SS-SO-MODIFIED-BY - the SO header selects both AutoCount user ids ───────
+#
+# The stored SO header `query` as the preset wrote it BEFORE this lane, FROZEN
+# (the DELIVERY-BRANCH-S5-SS target), and the target: the same text also
+# selecting `LastModifiedUserID` + `CreatedUserID` right after `BranchCode`
+# (pinned equal to today's preset by `test_the_frozen_texts_are_todays_preset`).
+# Each gets its plain `string` header row; the record derives `modified_by`.
+_PRE_MODIFIED_BY_SO_HEADER_QUERY = _BRANCH_HEADER_QUERIES[ENTITY_SALES_ORDER]
+_MODIFIED_BY_SO_HEADER_QUERY = _PRE_MODIFIED_BY_SO_HEADER_QUERY.replace(
+    "h.BranchCode AS BranchCode, ",
+    "h.BranchCode AS BranchCode, "
+    "h.LastModifiedUserID AS LastModifiedUserID, h.CreatedUserID AS CreatedUserID, ",
+    1,
+)
+_MODIFIED_BY_SO_FIELDS: Tuple[Tuple[str, str, str], ...] = (
+    ("LastModifiedUserID", "last_modified_user_id", "string"),
+    ("CreatedUserID", "created_user_id", "string"),
+)
+
+
+def backfill_so_modified_by(
+    bind: Any, *, schema: Optional[str] = AUTOCOUNT_SCHEMA, tenant_id: Optional[str] = None,
+) -> int:
+    """SS-SO-MODIFIED-BY - move every existing ``sales_order`` task onto the
+    header query that also selects AutoCount ``LastModifiedUserID`` and
+    ``CreatedUserID`` (the users behind the derived ``modified_by``). Returns
+    the number of changes.
+
+    A stored header ``query`` is rewritten ONLY when byte-identical to the
+    company's substitution of the frozen pre-lane preset text; both columns
+    join ``result_columns`` (NULL stays NULL) and each gets an enabled header
+    row (unless any row on that target exists). A customised query is left
+    alone with one WARNING naming the task. ``tenant_id`` (``update_tenant``)
+    scopes the pass; ``None`` (the deploy migration) covers every tenant.
+    Does not commit.
+    """
+    return _backfill_billing_line_columns(
+        bind, schema=schema, tenant_id=tenant_id,
+        before={ENTITY_SALES_ORDER: _PRE_MODIFIED_BY_SO_HEADER_QUERY},
+        after={ENTITY_SALES_ORDER: _MODIFIED_BY_SO_HEADER_QUERY},
+        fields=_MODIFIED_BY_SO_FIELDS, scope=SCOPE_HEADER,
+        customised_warning=(
+            "Task %s (%s) has a header query the modified-by backfill does not "
+            "recognise as the AutoCount preset - left untouched. Add "
+            "h.LastModifiedUserID AS LastModifiedUserID, h.CreatedUserID AS CreatedUserID "
+            "to it and map them to last_modified_user_id / created_user_id on the "
+            "Mapping tab so the CRM learns who changed the order."
+        ),
+    )
+
+
+# ── SS-FURTHER-DESC-SEND - raw line `FurtherDescription` on SO + PO ──────────
+
+# The PO line preset text BEFORE this lane - FROZEN (never read off the live
+# preset, same rule as every text above). It is still the SPO preset's text.
+_PRE_FURTHER_DESC_PO_LINE_QUERY = (
+    "SELECT d.DtlKey AS DtlKey, i.AutoKey AS ItemAutoKey, "
+    "w.AutoKey AS LocationAutoKey, d.Qty AS Qty, "
+    "d.TransferedQty AS TransferedQty, d.UnitPrice AS UnitPrice, "
+    "d.DiscountAmt AS DiscountAmt, d.SubTotal AS SubTotal, d.UOM AS UOM, "
+    "d.DeliveryDate AS ExpectedDate, d.ItemCode AS ItemCode, "
+    "d.Description AS Description, d.Location AS Location, d.Seq AS Seq, "
+    "d.FromSODtlKey AS FromSODtlKey, so.DocKey AS FromSODocKey, "
+    "so.DocNo AS FromSODocNo, d.FromSODocList AS FromSODocList, "
+    "CASE WHEN d.FromDocType = 'PO' THEN d.FromDocDtlKey END AS FromPODtlKey, "
+    "sh.DocKey AS FromPODocKey, sh.DocNo AS FromPODocNo "
+    "FROM {database}.dbo.PODTL AS d "
+    "LEFT JOIN {database}.dbo.Item AS i ON i.ItemCode = d.ItemCode "
+    "LEFT JOIN {database}.dbo.Location AS w ON w.Location = d.Location "
+    "LEFT JOIN {database}.dbo.SODTL AS sd ON sd.DtlKey = d.FromSODtlKey "
+    "LEFT JOIN {database}.dbo.SO AS so ON so.DocKey = sd.DocKey "
+    "LEFT JOIN {database}.dbo.PODTL AS src ON src.DtlKey = d.FromDocDtlKey AND d.FromDocType = 'PO' "
+    "LEFT JOIN {database}.dbo.PO AS sh ON sh.DocKey = src.DocKey "
+    "WHERE d.DocKey = :doc_key AND d.ItemCode IS NOT NULL AND d.Qty IS NOT NULL"
+)
+# This lane's own target text - FROZEN; `test_frozen_po_target_equals_todays_
+# preset` (test_autocount_further_desc_send.py) forces a re-pin when it moves.
+_FURTHER_DESC_PO_LINE_QUERY = _PRE_FURTHER_DESC_PO_LINE_QUERY.replace(
+    "sh.DocKey AS FromPODocKey, sh.DocNo AS FromPODocNo ",
+    "sh.DocKey AS FromPODocKey, sh.DocNo AS FromPODocNo, "
+    "d.FurtherDescription AS FurtherDescription ", 1,
+)
+
+_FURTHER_DESC_ENTITY_CONFIG_COLUMNS = {
+    "id", "tenant_id", "company_id", "entity_type", "source_config", "line_result_columns",
+}
+
+
+def backfill_further_desc_fields(
+    bind: Any, *, schema: Optional[str] = AUTOCOUNT_SCHEMA, tenant_id: Optional[str] = None,
+) -> int:
+    """SS-FURTHER-DESC-SEND: a ``FurtherDescription -> further_description_rtf``
+    ``raw_text`` line row (the raw RTF, bytes unchanged) on every EXISTING
+    ``sales_order`` and ``purchase_order`` task. ``line_remark`` rows are never
+    touched. A row is created only when the task has no
+    ``further_description_rtf`` row in ANY state (an operator-deleted row is
+    never brought back: ``update_tenant`` runs this once, version-gated).
+
+    * SO: the line query already selects ``FurtherDescription`` since
+      FULFIL-SO-REMARK, so the row is ENABLED when the task's column list
+      carries it, an ENABLED ``FurtherDescription`` line row already exists, or
+      the query is today's preset text; else DISABLED with one WARNING.
+    * PO: a stored ``lineQuery`` byte-identical to the FROZEN previous preset
+      text (own company's ``database_name``) is rewritten to the new text and
+      ``FurtherDescription`` is appended to a non-empty ``line_result_columns``;
+      the row is ENABLED when the query was rewritten or the column list
+      already carries the column, DISABLED with one WARNING otherwise (a
+      hand-written query is left byte-untouched). A query already on the new
+      text seeds nothing.
+
+    SPO tasks are not touched. Returns rows changed; 0 on a schema predating
+    these tables. ``tenant_id`` scopes the pass (``update_tenant``); ``None``
+    (module Alembic) covers every tenant. Frozen ``sa.table`` only; never
+    commits.
+    """
+    needed = {
+        "ac_entity_config": _FURTHER_DESC_ENTITY_CONFIG_COLUMNS,
+        "ac_company": _SALES_ORDER_REF_COMPANY_COLUMNS,
+        "ac_field_mapping": _SALES_ORDER_REF_FIELD_MAPPING_COLUMNS,
     }
     for table, columns in needed.items():
         have = existing_columns(bind, table, schema=schema)
@@ -3562,19 +4129,712 @@ def backfill_billing_package_lines(
         sa.column("sort_order", sa.Integer),
         schema=schema,
     )
+    connectable = bind.connection() if hasattr(bind, "get_bind") else bind
+    touched = 0
+
+    def seed_row(cfg_tenant: str, company_id: str, entity_type: str, enabled: bool) -> bool:
+        scoped = (
+            field_mapping.c.tenant_id == cfg_tenant,
+            field_mapping.c.company_id == company_id,
+            field_mapping.c.entity_type == entity_type,
+            field_mapping.c.scope == SCOPE_LINE,
+        )
+        has_row = connectable.execute(
+            sa.select(field_mapping.c.id).where(
+                *scoped, field_mapping.c.canonical_field == "further_description_rtf",
+            )
+        ).first() is not None
+        if has_row:
+            return False
+        sort_order = connectable.execute(
+            sa.select(sa.func.coalesce(sa.func.max(field_mapping.c.sort_order), -1) + 1).where(*scoped)
+        ).scalar()
+        connectable.execute(
+            sa.insert(field_mapping).values(
+                id=str(uuid.uuid4()),
+                tenant_id=cfg_tenant,
+                company_id=company_id,
+                entity_type=entity_type,
+                scope=SCOPE_LINE,
+                source_path="FurtherDescription",
+                canonical_field="further_description_rtf",
+                transform="raw_text",
+                formula=None,
+                is_required=False,
+                is_enabled=enabled,
+                is_source_owned=True,
+                sort_order=sort_order,
+            )
+        )
+        return True
+
+    def database_of(config_id: str, cfg_tenant: str, company_id: str, label: str) -> Optional[str]:
+        row = connectable.execute(
+            sa.select(company_table.c.database_name).where(
+                company_table.c.id == company_id,
+                company_table.c.tenant_id == cfg_tenant,
+            )
+        ).first()
+        if row is None or not row[0]:
+            logger.warning(
+                "%s task %s's company could not be resolved under its own tenant - "
+                "the Further Description backfill skipped it.", label, config_id,
+            )
+            return None
+        return row[0]
+
+    def warn_disabled(label: str, config_id: str) -> None:
+        logger.warning(
+            "%s task %s has a line query the Further Description backfill does "
+            "not recognise as the AutoCount preset - left untouched. Add "
+            "`d.FurtherDescription AS FurtherDescription` to the line query and "
+            "enable the `FurtherDescription -> further_description_rtf` row on "
+            "the Mapping tab.", label, config_id,
+        )
+
+    # ── SO: the column is already selected (FULFIL-SO-REMARK) ──
+    so_stmt = sa.select(
+        entity_config.c.id, entity_config.c.tenant_id, entity_config.c.company_id,
+        entity_config.c.source_config, entity_config.c.line_result_columns,
+    ).where(entity_config.c.entity_type == ENTITY_SALES_ORDER)
+    if tenant_id is not None:
+        so_stmt = so_stmt.where(entity_config.c.tenant_id == tenant_id)
+    for config_id, cfg_tenant, company_id, source_config, line_columns in connectable.execute(so_stmt).fetchall():
+        database_name = database_of(config_id, cfg_tenant, company_id, "Sales-order")
+        if database_name is None:
+            continue
+        stored = (source_config or {}).get("lineQuery")
+        if not stored:
+            continue  # not a SQL task (the vendor API carries no Further Description)
+        selects_it = connectable.execute(
+            sa.select(field_mapping.c.id).where(
+                field_mapping.c.tenant_id == cfg_tenant,
+                field_mapping.c.company_id == company_id,
+                field_mapping.c.entity_type == ENTITY_SALES_ORDER,
+                field_mapping.c.scope == SCOPE_LINE,
+                field_mapping.c.source_path == "FurtherDescription",
+                field_mapping.c.is_enabled.is_(True),
+            )
+        ).first() is not None
+        enabled = (
+            selects_it
+            or "FurtherDescription" in list(line_columns or [])
+            or stored == _REMARK_SO_LINE_QUERY.replace("{database}", database_name)
+        )
+        if seed_row(cfg_tenant, company_id, ENTITY_SALES_ORDER, enabled):
+            touched += 1
+            if not enabled:
+                warn_disabled("Sales-order", config_id)
+
+    # ── PO: line query + row ──
+    stmt = sa.select(
+        entity_config.c.id, entity_config.c.tenant_id, entity_config.c.company_id,
+        entity_config.c.source_config, entity_config.c.line_result_columns,
+    ).where(entity_config.c.entity_type == ENTITY_PURCHASE_ORDER)
+    if tenant_id is not None:
+        stmt = stmt.where(entity_config.c.tenant_id == tenant_id)
+    for config_id, cfg_tenant, company_id, source_config, line_columns in connectable.execute(stmt).fetchall():
+        database_name = database_of(config_id, cfg_tenant, company_id, "Purchase-order")
+        if database_name is None:
+            continue
+        fresh = dict(source_config or {})
+        columns = list(line_columns or [])
+        stored = fresh.get("lineQuery")
+        if not stored:
+            continue  # not a SQL task (the vendor API carries no Further Description)
+        old_text = _PRE_FURTHER_DESC_PO_LINE_QUERY.replace("{database}", database_name)
+        new_text = _FURTHER_DESC_PO_LINE_QUERY.replace("{database}", database_name)
+        if stored == new_text:
+            continue  # already current: never reseed a row an operator deleted
+        replaced = stored == old_text
+        if replaced:
+            fresh["lineQuery"] = new_text
+            values: Dict[str, Any] = {"source_config": fresh}
+            # An EMPTY column list means "never previewed" - leave it empty.
+            if columns and "FurtherDescription" not in columns:
+                columns.append("FurtherDescription")
+                values["line_result_columns"] = columns
+            connectable.execute(
+                sa.update(entity_config).where(entity_config.c.id == config_id).values(**values)
+            )
+            touched += 1
+        enabled = replaced or "FurtherDescription" in columns
+        if seed_row(cfg_tenant, company_id, ENTITY_PURCHASE_ORDER, enabled):
+            touched += 1
+            if not enabled:
+                warn_disabled("Purchase-order", config_id)
+    return touched
+
+
+# ── Item reorder level / qty (partner of sorento-crm #3183) ─────────────────
+
+# FROZEN here (never read off the live preset): the unit lookup every product
+# task got from the sprint-5/10 seed, and the two remote columns plus the
+# names a stock task gets for them.
+_REORDER_ITEM_PATH = "/itembypage"
+_REORDER_UNIT_PATH = "/itemuombypage"
+_REORDER_UNIT_JOIN = (("ItemCode", "ItemCode"), ("BaseUOM", "UOM"))
+_REORDER_FIELDS = (
+    # (remote column, alias on a stock task, canonical field)
+    ("ReOLevel", "BaseUOMReorderLevel", "reorder_level"),
+    ("ReOQty", "BaseUOMReorderQty", "reorder_qty"),
+)
+
+
+def _reorder_norm(value: Any) -> str:
+    return str(value or "").strip().casefold()
+
+
+def _is_reorder_unit_lookup(spec: Any) -> bool:
+    """The product task's unit lookup: ``/itemuombypage`` joined on exactly
+    ``ItemCode = ItemCode`` and ``BaseUOM = UOM`` (the base unit row)."""
+    if not isinstance(spec, dict) or _reorder_norm(spec.get("path")) != _REORDER_UNIT_PATH:
+        return False
+    pairs = set()
+    for clause in spec.get("on") or []:
+        if not isinstance(clause, dict):
+            return False
+        pairs.add((_reorder_norm(clause.get("local")), _reorder_norm(clause.get("remote"))))
+    return pairs == {(_reorder_norm(a), _reorder_norm(b)) for a, b in _REORDER_UNIT_JOIN}
+
+
+def backfill_product_reorder(
+    bind: Any,
+    *,
+    schema: Optional[str] = AUTOCOUNT_SCHEMA,
+    tenant_id: Optional[str] = None,
+) -> int:
+    """Bring AutoCount's item reorder level / qty to every EXISTING product
+    task on the open REST API (``/itembypage``).
+
+    The values live on ``/itemuombypage`` (``ReOLevel``/``ReOQty``), so they
+    come through the task's EXISTING unit lookup (joined ``ItemCode`` +
+    ``BaseUOM = UOM``). Per task, tenant-scoped, company resolved under the
+    config's own tenant:
+
+    1. Each remote the lookup does not already read is appended as a field
+       under the stock alias. A field that already reads it (exact name, as
+       the lookup engine matches) under ANOTHER alias (an operator's own) is
+       reused, never doubled or renamed. A field whose remote differs only
+       in case or spaces is left alone with one WARNING (it never yields a
+       value at run time). A stock alias already taken by a different field
+       or by a source column is skipped with one WARNING.
+    2. A non-empty ``comparedFields`` gains the alias, so the reconcile row
+       comparison sees a reorder change. An empty list (= every column,
+       aliases included) is left empty.
+    3. A header mapping row ``alias -> reorder_level|reorder_qty``
+       (``decimal``, enabled, source-owned, next ``sort_order``) is added only
+       when NO row targets that field in any state; an operator's row is never
+       touched. A task with no header rows at all is left to its first-save
+       preset seed (BL-SS-300), which carries both rows.
+
+    A task with no such unit lookup (removed, or joined differently) is left
+    untouched with one WARNING naming the config id. SQL tasks and other
+    paths are skipped silently. Safe to run twice. Returns the number of
+    tasks changed; 0 on a schema predating these tables. Does not commit.
+    Module Alembic 0053 runs it once; ``update_tenant`` from below 0.25.0."""
+    needed = {
+        "ac_entity_config": _ITEM_TYPE_ENTITY_CONFIG_COLUMNS,
+        "ac_company": _ITEM_TYPE_COMPANY_COLUMNS,
+        "ac_field_mapping": _ITEM_TYPE_FIELD_MAPPING_COLUMNS,
+    }
+    for table, columns in needed.items():
+        have = existing_columns(bind, table, schema=schema)
+        if have is None or not columns <= have:
+            return 0
+
+    entity_config = sa.table(
+        "ac_entity_config",
+        sa.column("id", sa.String),
+        sa.column("tenant_id", sa.String),
+        sa.column("company_id", sa.String),
+        sa.column("entity_type", sa.String),
+        sa.column("source_impl", sa.String),
+        sa.column("source_config", sa.JSON(none_as_null=True)),
+        sa.column("result_columns", sa.JSON(none_as_null=True)),
+        schema=schema,
+    )
+    company_table = sa.table(
+        "ac_company",
+        sa.column("id", sa.String),
+        sa.column("tenant_id", sa.String),
+        schema=schema,
+    )
+    field_mapping = sa.table(
+        "ac_field_mapping",
+        sa.column("id", sa.String),
+        sa.column("tenant_id", sa.String),
+        sa.column("company_id", sa.String),
+        sa.column("entity_type", sa.String),
+        sa.column("scope", sa.String),
+        sa.column("source_path", sa.String),
+        sa.column("canonical_field", sa.String),
+        sa.column("transform", sa.String),
+        sa.column("formula", sa.Text),
+        sa.column("is_required", sa.Boolean),
+        sa.column("is_enabled", sa.Boolean),
+        sa.column("is_source_owned", sa.Boolean),
+        sa.column("sort_order", sa.Integer),
+        schema=schema,
+    )
+
+    connectable = bind.connection() if hasattr(bind, "get_bind") else bind
+
+    config_query = sa.select(
+        entity_config.c.id, entity_config.c.tenant_id, entity_config.c.company_id,
+        entity_config.c.source_impl, entity_config.c.source_config,
+        entity_config.c.result_columns,
+    ).where(entity_config.c.entity_type == ENTITY_PRODUCT)
+    if tenant_id is not None:
+        config_query = config_query.where(entity_config.c.tenant_id == tenant_id)
+    configs = connectable.execute(config_query).fetchall()
+
+    changed_tasks = 0
+    for config_id, cfg_tenant, company_id, source_impl, source_config, result_columns in configs:
+        source_config = source_config or {}
+        if source_impl != SOURCE_IMPL_AUTOCOUNT_HTTP or source_config.get("path") != _REORDER_ITEM_PATH:
+            continue
+        company_ok = connectable.execute(
+            sa.select(company_table.c.id).where(
+                company_table.c.id == company_id,
+                company_table.c.tenant_id == cfg_tenant,
+            )
+        ).first() is not None
+        if not company_ok:
+            logger.warning(
+                "Product task %s's company could not be resolved under its own "
+                "tenant - the reorder backfill skipped it.", config_id,
+            )
+            continue
+
+        def header_rows_where(*extra):
+            return sa.select(field_mapping.c.id).where(
+                field_mapping.c.tenant_id == cfg_tenant,
+                field_mapping.c.company_id == company_id,
+                field_mapping.c.entity_type == ENTITY_PRODUCT,
+                field_mapping.c.scope == SCOPE_HEADER,
+                *extra,
+            )
+
+        has_header_rows = connectable.execute(header_rows_where()).first() is not None
+        lookups = source_config.get("lookups") or []
+        if not isinstance(lookups, list):
+            lookups = []
+        unit_index = next(
+            (i for i, spec in enumerate(lookups) if _is_reorder_unit_lookup(spec)), None
+        )
+        if unit_index is None:
+            if not lookups and not has_header_rows:
+                # A newborn task: its first save seeds the preset lookup
+                # (fields included) and the preset rows together.
+                continue
+            logger.warning(
+                "Product task %s has no unit lookup on %s joined on ItemCode + "
+                "BaseUOM = UOM - the reorder backfill left it untouched. Add "
+                "ReOLevel and ReOQty to the task's unit lookup and map them to "
+                "reorder_level / reorder_qty on the Mapping tab.",
+                config_id, _REORDER_UNIT_PATH,
+            )
+            continue
+
+        new_lookups = [dict(spec) if isinstance(spec, dict) else spec for spec in lookups]
+        unit = new_lookups[unit_index]
+        unit_fields = [dict(f) for f in (unit.get("fields") or []) if isinstance(f, dict)]
+        taken = {str(f.get("as")) for spec in new_lookups if isinstance(spec, dict)
+                 for f in (spec.get("fields") or []) if isinstance(f, dict)}
+        taken |= {str(c) for c in (result_columns or [])}
+        compared = source_config.get("comparedFields")
+        # A non-list (hand-edited data) is left alone, never appended to.
+        new_compared = list(compared) if isinstance(compared, list) else None
+
+        task_changed = False
+        aliases: Dict[str, str] = {}
+        for remote, stock_alias, canonical_field in _REORDER_FIELDS:
+            # EXACT remote match: the lookup engine matches the remote column
+            # name exactly at run time, so a near spelling never yields a value.
+            existing = next(
+                (f for f in unit_fields
+                 if f.get("remote") == remote and isinstance(f.get("as"), str)),
+                None,
+            )
+            near = next(
+                (f for f in unit_fields
+                 if f.get("remote") != remote
+                 and _reorder_norm(f.get("remote")) == _reorder_norm(remote)),
+                None,
+            )
+            if existing is not None:
+                alias = existing["as"]
+            elif near is not None:
+                logger.warning(
+                    "Product task %s's unit lookup reads %r, which is not the "
+                    "AutoCount column %s - the reorder backfill left it alone. "
+                    "Pick %s as the remote column and map it to %s on the "
+                    "Mapping tab.",
+                    config_id, near.get("remote"), remote, remote, canonical_field,
+                )
+                continue
+            elif stock_alias in taken:
+                logger.warning(
+                    "Product task %s already uses the name %s for something else - "
+                    "the reorder backfill did not bring in %s. Add it to the unit "
+                    "lookup under a free name and map it to %s on the Mapping tab.",
+                    config_id, stock_alias, remote, canonical_field,
+                )
+                continue
+            else:
+                alias = stock_alias
+                unit_fields.append({"remote": remote, "as": alias})
+                taken.add(alias)
+                task_changed = True
+            aliases[canonical_field] = alias
+            if new_compared and alias not in new_compared:
+                new_compared.append(alias)
+                task_changed = True
+
+        if task_changed:
+            unit["fields"] = unit_fields
+            new_source = {**source_config, "lookups": new_lookups}
+            if new_compared is not None and "comparedFields" in source_config:
+                new_source["comparedFields"] = new_compared
+            connectable.execute(
+                sa.update(entity_config)
+                .where(entity_config.c.id == config_id, entity_config.c.tenant_id == cfg_tenant)
+                .values(source_config=new_source)
+            )
+
+        if has_header_rows:
+            for _remote, _stock, canonical_field in _REORDER_FIELDS:
+                alias = aliases.get(canonical_field)
+                if alias is None:
+                    continue
+                if connectable.execute(
+                    header_rows_where(field_mapping.c.canonical_field == canonical_field)
+                ).first() is not None:
+                    continue
+                sort_order = connectable.execute(
+                    sa.select(sa.func.coalesce(sa.func.max(field_mapping.c.sort_order), -1) + 1)
+                    .where(
+                        field_mapping.c.tenant_id == cfg_tenant,
+                        field_mapping.c.company_id == company_id,
+                        field_mapping.c.entity_type == ENTITY_PRODUCT,
+                        field_mapping.c.scope == SCOPE_HEADER,
+                    )
+                ).scalar()
+                connectable.execute(
+                    sa.insert(field_mapping).values(
+                        id=str(uuid.uuid4()),
+                        tenant_id=cfg_tenant,
+                        company_id=company_id,
+                        entity_type=ENTITY_PRODUCT,
+                        scope=SCOPE_HEADER,
+                        source_path=alias,
+                        canonical_field=canonical_field,
+                        transform="decimal",
+                        formula=None,
+                        is_required=False,
+                        is_enabled=True,
+                        is_source_owned=True,
+                        sort_order=sort_order,
+                    )
+                )
+                task_changed = True
+
+        if task_changed:
+            changed_tasks += 1
+    return changed_tasks
+
+
+# ── SS-GL-JOURNALS-FEED B - the sales / return accounts are a mapping row ───
+#
+# The stored GL queries as part A (module 0.29.0) wrote them, FROZEN (never
+# read off the live preset). The pass rewrites all three to the account-free
+# texts (pinned equal to today's preset by a test) and adds the
+# `account_prefixes` header row; the prefixes are filtered in Python.
+_PRE_GL_PREFIX_HEADER_QUERY = (
+    "SELECT m.Period AS Period, m.DocDate AS DocDate, COALESCE(j.JeCount, 0) AS JeCount, COALESCE(j.JeAmount, 0) AS JeAmount, j.JeModified AS JeModified, COALESCE(j.JeModified, CAST('2000-01-01' AS datetime)) AS LastModified FROM (SELECT CONVERT(char(7), g.TransDate, 120) AS Period, CAST(CONCAT(CONVERT(char(7), g.TransDate, 120), '-01') AS date) AS DocDate FROM {database}.dbo.GLDTL AS g WHERE (g.AccNo LIKE '500%' OR g.AccNo LIKE '510%') GROUP BY CONVERT(char(7), g.TransDate, 120)) AS m OUTER APPLY (SELECT COUNT(*) AS JeCount, SUM(COALESCE(g.HomeCR, 0) - COALESCE(g.HomeDR, 0)) AS JeAmount, MAX(h.LastModified) AS JeModified FROM {database}.dbo.GLDTL AS g LEFT JOIN {database}.dbo.JE AS h ON h.DocKey = g.SourceKey WHERE g.SourceType = 'JE' AND (g.AccNo LIKE '500%' OR g.AccNo LIKE '510%') AND g.TransDate >= m.DocDate AND g.TransDate < DATEADD(month, 1, m.DocDate)) AS j"
+)
+_PRE_GL_PREFIX_LINE_QUERY = (
+    "SELECT CONCAT(g.SourceKey, ':', g.GLDtlKey) AS LineRef, h.DocNo AS JournalNo, g.TransDate AS TransDate, g.AccNo AS AccNo, COALESCE(NULLIF(LTRIM(RTRIM(g.Description)), ''), h.Description) AS Description, COALESCE(g.HomeCR, 0) - COALESCE(g.HomeDR, 0) AS Amount FROM {database}.dbo.GLDTL AS g LEFT JOIN {database}.dbo.JE AS h ON h.DocKey = g.SourceKey WHERE g.SourceType = 'JE' AND (g.AccNo LIKE '500%' OR g.AccNo LIKE '510%') AND g.TransDate >= CAST(CONCAT(:doc_key, '-01') AS date) AND g.TransDate < DATEADD(month, 1, CAST(CONCAT(:doc_key, '-01') AS date)) ORDER BY g.TransDate, g.SourceKey, g.GLDtlKey"
+)
+_PRE_GL_PREFIX_FINGERPRINT_QUERY = (
+    "SELECT m.Period AS DocKey, COALESCE(j.JeCount, 0) AS FpJeCount, COALESCE(j.JeAmount, 0) AS FpJeAmount, j.JeModified AS FpJeModified FROM (SELECT CONVERT(char(7), g.TransDate, 120) AS Period, CAST(CONCAT(CONVERT(char(7), g.TransDate, 120), '-01') AS date) AS DocDate FROM {database}.dbo.GLDTL AS g WHERE (g.AccNo LIKE '500%' OR g.AccNo LIKE '510%') GROUP BY CONVERT(char(7), g.TransDate, 120)) AS m OUTER APPLY (SELECT COUNT(*) AS JeCount, SUM(COALESCE(g.HomeCR, 0) - COALESCE(g.HomeDR, 0)) AS JeAmount, MAX(h.LastModified) AS JeModified FROM {database}.dbo.GLDTL AS g LEFT JOIN {database}.dbo.JE AS h ON h.DocKey = g.SourceKey WHERE g.SourceType = 'JE' AND (g.AccNo LIKE '500%' OR g.AccNo LIKE '510%') AND g.TransDate >= m.DocDate AND g.TransDate < DATEADD(month, 1, m.DocDate)) AS j WHERE m.DocDate >= :from_date"
+)
+_GL_PREFIX_DEFAULT = '"500,510"'
+
+
+def backfill_gl_journal_account_prefixes(
+    bind: Any, *, schema: Optional[str] = AUTOCOUNT_SCHEMA, tenant_id: Optional[str] = None,
+) -> int:
+    """SS-GL-JOURNALS-FEED B - every ``gl_journal_lines`` task gets the enabled
+    ``account_prefixes`` header row (default ``"500,510"``, so the net figure
+    does not move) unless any such row exists. The three stored queries are
+    rewritten onto the account-free preset ONLY when all are byte-identical to
+    the company's substitution of the frozen part-A texts; a customised set is
+    left untouched (its own SQL still filters 500 / 510) with one WARNING
+    naming the task. Every not-yet-pushed staged ``gl_journal_lines`` row also
+    gets ``account_prefixes`` in its ``canonical_json`` (so it rehydrates).
+    ``tenant_id`` scopes the pass; ``None`` (the deploy migration) covers
+    every tenant. Returns the number of changes. Does not commit.
+    """
+    from .presets import DOCUMENT_PRESETS
+
+    preset = DOCUMENT_PRESETS[ENTITY_GL_JOURNAL_LINES]
+    keys = (
+        ("query", _PRE_GL_PREFIX_HEADER_QUERY, preset.header_query),
+        ("lineQuery", _PRE_GL_PREFIX_LINE_QUERY, preset.line_query),
+        ("fingerprintQuery", _PRE_GL_PREFIX_FINGERPRINT_QUERY, preset.fingerprint_query),
+    )
+    needed = {
+        "ac_entity_config": _CONSIGNMENT_BACKFILL_ENTITY_CONFIG_COLUMNS,
+        "ac_company": _CONSIGNMENT_BACKFILL_COMPANY_COLUMNS,
+        "ac_field_mapping": _CONSIGNMENT_BACKFILL_FIELD_MAPPING_COLUMNS,
+    }
+    for table, columns in needed.items():
+        have = existing_columns(bind, table, schema=schema)
+        if have is None or not columns <= have:
+            return 0
+
+    entity_config = sa.table(
+        "ac_entity_config",
+        sa.column("id", sa.String),
+        sa.column("tenant_id", sa.String),
+        sa.column("company_id", sa.String),
+        sa.column("entity_type", sa.String),
+        sa.column("source_config", sa.JSON(none_as_null=True)),
+        schema=schema,
+    )
+    company_table = sa.table(
+        "ac_company",
+        sa.column("id", sa.String),
+        sa.column("tenant_id", sa.String),
+        sa.column("database_name", sa.String),
+        schema=schema,
+    )
+    field_mapping = sa.table(
+        "ac_field_mapping",
+        sa.column("id", sa.String),
+        sa.column("tenant_id", sa.String),
+        sa.column("company_id", sa.String),
+        sa.column("entity_type", sa.String),
+        sa.column("scope", sa.String),
+        sa.column("source_path", sa.String),
+        sa.column("canonical_field", sa.String),
+        sa.column("transform", sa.String),
+        sa.column("formula", sa.Text),
+        sa.column("is_required", sa.Boolean),
+        sa.column("is_enabled", sa.Boolean),
+        sa.column("is_source_owned", sa.Boolean),
+        sa.column("sort_order", sa.Integer),
+        schema=schema,
+    )
 
     connectable = bind.connection() if hasattr(bind, "get_bind") else bind
     select_configs = sa.select(
         entity_config.c.id, entity_config.c.tenant_id, entity_config.c.company_id,
-        entity_config.c.entity_type, entity_config.c.source_config,
-        entity_config.c.line_result_columns,
-    ).where(entity_config.c.entity_type.in_(sorted(_PRE_PACKAGE_BILLING_LINE_QUERIES)))
+        entity_config.c.source_config,
+    ).where(entity_config.c.entity_type == ENTITY_GL_JOURNAL_LINES)
     if tenant_id is not None:
         select_configs = select_configs.where(entity_config.c.tenant_id == tenant_id)
-    configs = connectable.execute(select_configs).fetchall()
 
     touched = 0
-    for config_id, config_tenant_id, company_id, entity_type, source_config, line_columns in configs:
+    for config_id, config_tenant_id, company_id, source_config in connectable.execute(select_configs).fetchall():
+        company_row = connectable.execute(
+            sa.select(company_table.c.database_name).where(
+                company_table.c.id == company_id,
+                company_table.c.tenant_id == config_tenant_id,
+            )
+        ).first()
+        if company_row is None or not company_row[0]:
+            continue
+        database_name = company_row[0]
+        fresh = dict(source_config or {})
+        stored = [fresh.get(key) for key, _old, _new in keys]
+        olds = [old.replace("{database}", database_name) for _key, old, _new in keys]
+        news = [new.replace("{database}", database_name) for _key, _old, new in keys]
+        rewrite = stored == olds
+        if not rewrite and stored != news and any(stored):
+            logger.warning(
+                "GL journal task %s (%s) has queries the account-prefixes backfill does "
+                "not recognise as the AutoCount preset - queries left untouched, the "
+                "account_prefixes row (500,510) was added; remove the AccNo LIKE filter "
+                "from its queries to let the row decide.",
+                config_id, ENTITY_GL_JOURNAL_LINES,
+            )
+        if rewrite:
+            for (key, _old, _new), new in zip(keys, news):
+                fresh[key] = new
+        has_row = connectable.execute(
+            sa.select(field_mapping.c.id).where(
+                field_mapping.c.tenant_id == config_tenant_id,
+                field_mapping.c.company_id == company_id,
+                field_mapping.c.entity_type == ENTITY_GL_JOURNAL_LINES,
+                field_mapping.c.scope == SCOPE_HEADER,
+                field_mapping.c.canonical_field == "account_prefixes",
+            )
+        ).first() is not None
+        if not has_row:
+            sort_order = connectable.execute(
+                sa.select(sa.func.count()).select_from(field_mapping).where(
+                    field_mapping.c.tenant_id == config_tenant_id,
+                    field_mapping.c.company_id == company_id,
+                    field_mapping.c.entity_type == ENTITY_GL_JOURNAL_LINES,
+                    field_mapping.c.scope == SCOPE_HEADER,
+                )
+            ).scalar() or 0
+            connectable.execute(
+                sa.insert(field_mapping).values(
+                    id=str(uuid.uuid4()),
+                    tenant_id=config_tenant_id,
+                    company_id=company_id,
+                    entity_type=ENTITY_GL_JOURNAL_LINES,
+                    scope=SCOPE_HEADER,
+                    source_path="Period",
+                    canonical_field="account_prefixes",
+                    transform="string",
+                    formula=_GL_PREFIX_DEFAULT,
+                    is_required=True,
+                    is_enabled=True,
+                    is_source_owned=False,
+                    sort_order=sort_order,
+                )
+            )
+            touched += 1
+        if rewrite:
+            connectable.execute(
+                sa.update(entity_config).where(entity_config.c.id == config_id).values(source_config=fresh)
+            )
+            touched += 1
+
+    # Staged rows not yet pushed predate the field: without it they cannot rehydrate.
+    staged = sa.table(
+        "ac_staged_record",
+        sa.column("id", sa.String),
+        sa.column("tenant_id", sa.String),
+        sa.column("entity_type", sa.String),
+        sa.column("status", sa.String),
+        sa.column("canonical_json", sa.JSON(none_as_null=True)),
+        schema=schema,
+    )
+    have = existing_columns(bind, "ac_staged_record", schema=schema)
+    if have is not None and {"id", "tenant_id", "entity_type", "status", "canonical_json"} <= have:
+        select_staged = sa.select(staged.c.id, staged.c.canonical_json).where(
+            staged.c.entity_type == ENTITY_GL_JOURNAL_LINES,
+            staged.c.status == STAGED,
+            staged.c.canonical_json.is_not(None),
+        )
+        if tenant_id is not None:
+            select_staged = select_staged.where(staged.c.tenant_id == tenant_id)
+        for row_id, canonical in connectable.execute(select_staged).fetchall():
+            if not isinstance(canonical, dict) or "account_prefixes" in canonical:
+                continue
+            connectable.execute(
+                sa.update(staged).where(staged.c.id == row_id).values(
+                    canonical_json={**canonical, "account_prefixes": _GL_PREFIX_DEFAULT.strip('"')}
+                )
+            )
+            touched += 1
+    return touched
+
+
+# ── SS-GL-JOURNALS-FEED urgent fix - the GL line query survives a NULL :doc_key ──
+#
+# "Test line query" / saving the Source tab bind `:doc_key` NULL, and SQL Server
+# raises error 241 on `CAST(CONCAT(NULL, '-01') AS date)`. The month bounds are
+# now `TRY_CONVERT(date, ..., 23)` (NULL bounds, zero rows). The 0058-era stored
+# line text, FROZEN (never read off the live preset):
+_PRE_NULL_KEY_GL_LINE_QUERY = (
+    "SELECT CONCAT(g.SourceKey, ':', g.GLDtlKey) AS LineRef, h.DocNo AS JournalNo, g.TransDate AS TransDate, g.AccNo AS AccNo, COALESCE(NULLIF(LTRIM(RTRIM(g.Description)), ''), h.Description) AS Description, COALESCE(g.HomeCR, 0) - COALESCE(g.HomeDR, 0) AS Amount FROM {database}.dbo.GLDTL AS g LEFT JOIN {database}.dbo.JE AS h ON h.DocKey = g.SourceKey WHERE g.SourceType = 'JE' AND g.TransDate >= CAST(CONCAT(:doc_key, '-01') AS date) AND g.TransDate < DATEADD(month, 1, CAST(CONCAT(:doc_key, '-01') AS date)) ORDER BY g.TransDate, g.SourceKey, g.GLDtlKey"
+)
+
+
+def backfill_gl_journal_null_safe_line_query(
+    bind: Any, *, schema: Optional[str] = AUTOCOUNT_SCHEMA, tenant_id: Optional[str] = None,
+) -> int:
+    """Rewrite a ``gl_journal_lines`` task's ``lineQuery`` onto the current
+    NULL-safe preset text ONLY when byte-identical to the company's
+    substitution of the frozen 0058-era text. Already-new or blank is skipped
+    silently; anything else is customised: untouched, one WARNING naming the
+    task. ``tenant_id`` scopes the pass; ``None`` (the deploy migration) covers
+    every tenant. Returns the number of changes. Does not commit.
+    """
+    return _rewrite_stock_gl_line_query(
+        bind, schema=schema, tenant_id=tenant_id, frozen_old=_PRE_NULL_KEY_GL_LINE_QUERY,
+    )
+
+
+# ── SS-GL-JOURNALS-FEED prod fix 2 - no TRY_ functions in the GL line query ──
+#
+# `TRY_CONVERT` raised SQL Server error 195 on an AutoCount database below
+# compatibility level 110. The month bounds are now
+# `CASE WHEN :doc_key IS NULL THEN NULL ELSE CAST(CONCAT(:doc_key, '-01') AS date) END`.
+# The 0059-era stored line text, FROZEN (never read off the live preset):
+_TRY_CONVERT_GL_LINE_QUERY = (
+    "SELECT CONCAT(g.SourceKey, ':', g.GLDtlKey) AS LineRef, h.DocNo AS JournalNo, g.TransDate AS TransDate, g.AccNo AS AccNo, COALESCE(NULLIF(LTRIM(RTRIM(g.Description)), ''), h.Description) AS Description, COALESCE(g.HomeCR, 0) - COALESCE(g.HomeDR, 0) AS Amount FROM {database}.dbo.GLDTL AS g LEFT JOIN {database}.dbo.JE AS h ON h.DocKey = g.SourceKey WHERE g.SourceType = 'JE' AND g.TransDate >= TRY_CONVERT(date, CONCAT(:doc_key, '-01'), 23) AND g.TransDate < DATEADD(month, 1, TRY_CONVERT(date, CONCAT(:doc_key, '-01'), 23)) ORDER BY g.TransDate, g.SourceKey, g.GLDtlKey"
+)
+
+
+def backfill_gl_journal_case_key_line_query(
+    bind: Any, *, schema: Optional[str] = AUTOCOUNT_SCHEMA, tenant_id: Optional[str] = None,
+) -> int:
+    """Rewrite a ``gl_journal_lines`` task's ``lineQuery`` onto the CASE-guarded
+    preset text ONLY when byte-identical to the company's substitution of the
+    frozen 0059 TRY_CONVERT text. A hand-edited query is untouched with one
+    WARNING; already-new or blank is skipped silently. ``tenant_id`` scopes the
+    pass. Returns the number of changes. Does not commit.
+    """
+    return _rewrite_stock_gl_line_query(
+        bind, schema=schema, tenant_id=tenant_id, frozen_old=_TRY_CONVERT_GL_LINE_QUERY,
+    )
+
+
+_GL_NULL_KEY_HINT = (
+    "CASE WHEN :doc_key IS NULL THEN NULL ELSE CAST(CONCAT(:doc_key, '-01') AS date) END "
+    "for both month bounds"
+)
+
+
+def _rewrite_stock_gl_line_query(
+    bind: Any, *, schema: Optional[str], tenant_id: Optional[str], frozen_old: str,
+    entity_type: str = ENTITY_GL_JOURNAL_LINES, label: str = "GL journal",
+    hint: str = _GL_NULL_KEY_HINT,
+) -> int:
+    from .presets import DOCUMENT_PRESETS
+
+    new_text = DOCUMENT_PRESETS[entity_type].line_query
+    needed = {
+        "ac_entity_config": _CONSIGNMENT_BACKFILL_ENTITY_CONFIG_COLUMNS,
+        "ac_company": _CONSIGNMENT_BACKFILL_COMPANY_COLUMNS,
+    }
+    for table, columns in needed.items():
+        have = existing_columns(bind, table, schema=schema)
+        if have is None or not columns <= have:
+            return 0
+    entity_config = sa.table(
+        "ac_entity_config",
+        sa.column("id", sa.String),
+        sa.column("tenant_id", sa.String),
+        sa.column("company_id", sa.String),
+        sa.column("entity_type", sa.String),
+        sa.column("source_config", sa.JSON(none_as_null=True)),
+        schema=schema,
+    )
+    company_table = sa.table(
+        "ac_company",
+        sa.column("id", sa.String),
+        sa.column("tenant_id", sa.String),
+        sa.column("database_name", sa.String),
+        schema=schema,
+    )
+    connectable = bind.connection() if hasattr(bind, "get_bind") else bind
+    select_configs = sa.select(
+        entity_config.c.id, entity_config.c.tenant_id, entity_config.c.company_id,
+        entity_config.c.source_config,
+    ).where(entity_config.c.entity_type == entity_type)
+    if tenant_id is not None:
+        select_configs = select_configs.where(entity_config.c.tenant_id == tenant_id)
+    touched = 0
+    for config_id, config_tenant_id, company_id, source_config in connectable.execute(select_configs).fetchall():
         company_row = connectable.execute(
             sa.select(company_table.c.database_name).where(
                 company_table.c.id == company_id,
@@ -3586,68 +4846,562 @@ def backfill_billing_package_lines(
         database_name = company_row[0]
         fresh = dict(source_config or {})
         stored = fresh.get("lineQuery")
-        old = _PRE_PACKAGE_BILLING_LINE_QUERIES[entity_type].replace("{database}", database_name)
-        new = _PACKAGE_BILLING_LINE_QUERIES[entity_type].replace("{database}", database_name)
+        old = frozen_old.replace("{database}", database_name)
+        new = new_text.replace("{database}", database_name)
         if stored != old:
             if stored and stored != new:
                 logger.warning(
-                    "Billing task %s (%s) has a lineQuery the package-lines backfill does "
-                    "not recognise as the AutoCount preset - left untouched. Add "
-                    "d.ParentDtlKey AS ParentDtlKey to it and map it to parent_dtl_key "
-                    "so the CRM can tell a package parent line from its children.",
-                    config_id, entity_type,
+                    "%s task %s (%s) has a lineQuery the line-query backfill does not "
+                    "recognise as the AutoCount preset - left untouched. Use %s "
+                    "so Test line query and Save do not fail on a NULL key.",
+                    label, config_id, entity_type, hint,
                 )
             continue
         fresh["lineQuery"] = new
-        line_list = None if line_columns is None else [str(c) for c in line_columns]
-        for source_path, canonical_field, transform in _PACKAGE_LINE_FIELDS:
-            if line_list is not None and source_path not in line_list:
-                line_list.append(source_path)
-            # Any row on the target (uq_ac_field_mapping is on canonical_field):
-            # one pointed at another column is the operator's and stays.
-            has_row = connectable.execute(
-                sa.select(field_mapping.c.id).where(
-                    field_mapping.c.tenant_id == config_tenant_id,
-                    field_mapping.c.company_id == company_id,
-                    field_mapping.c.entity_type == entity_type,
-                    field_mapping.c.scope == SCOPE_LINE,
-                    field_mapping.c.canonical_field == canonical_field,
+        connectable.execute(
+            sa.update(entity_config).where(entity_config.c.id == config_id).values(source_config=fresh)
+        )
+        touched += 1
+    return touched
+
+
+# ── SS-KNOCKOFFS-NULL-KEY - the AR knock-off line query survives a NULL :doc_key ──
+#
+# "Test line query" / saving the Source tab bind `:doc_key` NULL; pymssql inlines
+# it, so `SUBSTRING(NULL, 4, 20)` raised SQL Server Msg 8116. The key is now
+# `CAST(:doc_key AS nvarchar(40))` inside LEFT and SUBSTRING and TRY_CAST became
+# CAST. The #397-era stored line text, FROZEN (never read off the live preset):
+_TRY_CAST_KO_LINE_QUERY = (
+    "SELECT o.KoRef AS KoRef, o.Kind AS Kind, o.PayingDocNo AS PayingDocNo, o.PayingDate AS PayingDate, SUM(o.Amount) AS Amount FROM (SELECT ko.KnockOffDocType AS KoType, ko.KnockOffDocKey AS KoDocKey, 'payment' AS Kind, CONCAT('PAY:', p.DocKey) AS KoRef, p.DocNo AS PayingDocNo, p.DocDate AS PayingDate, COALESCE(ko.Amount, 0) + COALESCE(ko.DiscountAmt, 0) AS Amount, COALESCE(p.LastModified, CAST('2000-01-01' AS datetime)) AS PayingModified FROM {database}.dbo.ARPaymentKnockOff AS ko JOIN {database}.dbo.ARPayment AS p ON p.DocKey = ko.DocKey WHERE ko.KnockOffDocType IN ('RI', 'RD') AND COALESCE(p.Cancelled, 'F') <> 'T' AND COALESCE(p.DocStatus, '') <> 'D' UNION ALL SELECT ko.KnockOffDocType, ko.KnockOffDocKey, 'credit_note', CONCAT('CN:', r.DocKey), r.DocNo, r.DocDate, COALESCE(ko.Amount, 0), COALESCE(r.LastModified, CAST('2000-01-01' AS datetime)) FROM {database}.dbo.ARCNKnockOff AS ko JOIN {database}.dbo.ARCN AS r ON r.DocKey = ko.DocKey WHERE ko.KnockOffDocType IN ('RI', 'RD') AND COALESCE(r.Cancelled, 'F') <> 'T' AND COALESCE(r.DocStatus, '') <> 'D') AS o JOIN (SELECT 'RI' AS KoType, i.DocKey AS ArDocKey FROM {database}.dbo.IV AS b JOIN {database}.dbo.ARInvoice AS i ON i.DocNo = b.DocNo AND i.DebtorCode = b.DebtorCode WHERE LEFT(:doc_key, 3) = 'IV:' AND b.DocKey = TRY_CAST(SUBSTRING(:doc_key, 4, 20) AS bigint) UNION ALL SELECT 'RD', n.DocKey FROM {database}.dbo.DN AS b JOIN {database}.dbo.ARDN AS n ON n.DocNo = b.DocNo AND n.DebtorCode = b.DebtorCode WHERE LEFT(:doc_key, 3) = 'DN:' AND b.DocKey = TRY_CAST(SUBSTRING(:doc_key, 4, 20) AS bigint)) AS t ON o.KoType = t.KoType AND o.KoDocKey = t.ArDocKey GROUP BY o.KoRef, o.Kind, o.PayingDocNo, o.PayingDate HAVING SUM(o.Amount) > 0 ORDER BY o.PayingDate, o.KoRef"
+)
+
+
+def backfill_ar_knockoffs_null_key_line_query(
+    bind: Any, *, schema: Optional[str] = AUTOCOUNT_SCHEMA, tenant_id: Optional[str] = None,
+) -> int:
+    """Rewrite an ``ar_knockoffs`` task's ``lineQuery`` onto the NULL-safe
+    preset text ONLY when byte-identical to the company's substitution of the
+    frozen #397 TRY_CAST text. A hand-edited query (e.g. the CAST workaround)
+    is untouched with one WARNING; already-new or blank is skipped silently.
+    ``tenant_id`` scopes the pass. Returns the number of changes. Does not
+    commit.
+    """
+    return _rewrite_stock_gl_line_query(
+        bind, schema=schema, tenant_id=tenant_id, frozen_old=_TRY_CAST_KO_LINE_QUERY,
+        entity_type=ENTITY_AR_KNOCKOFFS, label="AR knock-off",
+        hint="CAST(:doc_key AS nvarchar(40)) inside LEFT and SUBSTRING (and CAST, not TRY_CAST)",
+    )
+
+
+# ── SS-SPO-CONTAINER-SHIPINFO - SPO `Ref` falls back to `PO.ShipInfo` ────────
+#
+# The SPO header `query` as the preset wrote it BEFORE this lane - FROZEN, the
+# generic PO header text both presets shared (never read off the live preset).
+# The target swaps ONLY the `Ref` column for the ShipInfo fallback expression
+# (`presets._SPO_CONTAINER_REF`); it is frozen too and pinned equal to today's
+# SPO preset by `test_frozen_shipinfo_texts_are_todays_preset`. The column
+# keeps its name, so no mapping row and no `result_columns` change: only an
+# SPO whose container actually changes gets a new row hash and re-stages on
+# the next run.
+_PRE_SHIPINFO_SPO_HEADER_QUERY = (
+    "SELECT h.DocKey AS DocKey, h.DocNo AS DocNo, s.AutoKey AS CreditorAutoKey, "
+    "h.PurchaseAgent AS SalesAgent, h.DocDate AS DocDate, "
+    "CAST(l.FirstDeliveryDate AS date) AS ExpectedDate, h.Cancelled AS Cancelled, "
+    "h.CreditorCode AS CreditorCode, h.CreditorName AS CreditorName, "
+    "h.CurrencyCode AS CurrencyCode, h.LastModified AS LastModified, h.Ref AS Ref, "
+    "l.LineCount AS LineCount, l.QtySum AS QtySum, l.TransferedSum AS TransferedSum, "
+    "l.SubTotalSum AS SubTotalSum, l.MaxDtlKey AS MaxDtlKey, "
+    "l.LinkedSOCount AS LinkedSOCount, l.FromSOKeySum AS FromSOKeySum, "
+    "l.LinkedPOCount AS LinkedPOCount, l.FromPOKeySum AS FromPOKeySum "
+    "FROM {database}.dbo.PO AS h "
+    "LEFT JOIN {database}.dbo.Creditor AS s ON s.AccNo = h.CreditorCode "
+    "OUTER APPLY ("
+    "SELECT MIN(d.DeliveryDate) AS FirstDeliveryDate, COUNT(*) AS LineCount, "
+    "SUM(d.Qty) AS QtySum, SUM(d.TransferedQty) AS TransferedSum, "
+    "SUM(d.SubTotal) AS SubTotalSum, MAX(d.DtlKey) AS MaxDtlKey, "
+    "SUM(CASE WHEN d.FromSODtlKey IS NOT NULL THEN 1 ELSE 0 END) AS LinkedSOCount, "
+    "SUM(d.FromSODtlKey) AS FromSOKeySum, "
+    "SUM(CASE WHEN d.FromDocType = 'PO' AND d.FromDocDtlKey IS NOT NULL THEN 1 ELSE 0 END) AS LinkedPOCount, "
+    "SUM(CASE WHEN d.FromDocType = 'PO' THEN d.FromDocDtlKey END) AS FromPOKeySum "
+    "FROM {database}.dbo.PODTL AS d "
+    "WHERE d.DocKey = h.DocKey AND d.ItemCode IS NOT NULL AND d.Qty IS NOT NULL"
+    ") AS l"
+)
+_SHIPINFO_SPO_HEADER_QUERY = _PRE_SHIPINFO_SPO_HEADER_QUERY.replace(
+    "h.Ref AS Ref, ",
+    "CASE WHEN LTRIM(RTRIM(ISNULL(h.Ref, ''))) <> '' THEN h.Ref "
+    "WHEN PATINDEX('%[^A-Z0-9][A-Z][A-Z][A-Z][UJZ][0-9][0-9][0-9][0-9][0-9][0-9][0-9][^A-Z0-9]%', "
+    "' ' + h.ShipInfo + ' ') > 0 "
+    "THEN UPPER(SUBSTRING(' ' + h.ShipInfo + ' ', "
+    "PATINDEX('%[^A-Z0-9][A-Z][A-Z][A-Z][UJZ][0-9][0-9][0-9][0-9][0-9][0-9][0-9][^A-Z0-9]%', "
+    "' ' + h.ShipInfo + ' ') + 1, 11)) "
+    "ELSE h.Ref END AS Ref, ",
+    1,
+)
+
+
+def backfill_shipping_order_container_shipinfo(
+    bind: Any, *, schema: Optional[str] = AUTOCOUNT_SCHEMA, tenant_id: Optional[str] = None,
+) -> int:
+    """SS-SPO-CONTAINER-SHIPINFO - move every existing ``shipping_order`` task
+    onto the header query whose ``Ref`` column falls back to the container
+    number found in AutoCount ``PO.ShipInfo``. Returns the number of changes.
+
+    A stored header ``query`` is rewritten ONLY when byte-identical to the
+    company's substitution of the frozen pre-lane SPO text; ``result_columns``
+    and mapping rows are untouched (the column keeps its name). A customised
+    query is left alone with one WARNING naming the task; ``purchase_order``
+    tasks are never touched. ``tenant_id`` (``update_tenant``) scopes the
+    pass; ``None`` (module Alembic 0061) covers every tenant. Does not commit.
+    """
+    return _backfill_billing_line_columns(
+        bind, schema=schema, tenant_id=tenant_id,
+        before={ENTITY_SHIPPING_ORDER: _PRE_SHIPINFO_SPO_HEADER_QUERY},
+        after={ENTITY_SHIPPING_ORDER: _SHIPINFO_SPO_HEADER_QUERY},
+        fields=(), scope=SCOPE_HEADER,
+        customised_warning=(
+            "Task %s (%s) has a header query the SPO container backfill does not "
+            "recognise as the AutoCount preset - left untouched. To fill the "
+            "container from ShipInfo when Ref is blank, use the AutoCount SPO "
+            "preset's Ref column (it reads h.ShipInfo) in this query."
+        ),
+    )
+
+
+# ── EINVOICE-LINK-SS - billing headers read the e-invoice columns ────────────
+#
+# The stored billing header `query` texts as the presets wrote them BEFORE this
+# lane, FROZEN: the DELIVERY-BRANCH-S5-SS targets. The pass rewrites each to
+# also select the e-invoice columns through the null-safe `ei` apply (frozen
+# here too, pinned equal to today's preset by `test_the_frozen_texts_are_todays_
+# preset`) and adds one header row per column.
+_PRE_EINVOICE_HEADER_QUERIES: Dict[str, str] = {
+    entity_type: _BRANCH_HEADER_QUERIES[entity_type]
+    for entity_type in ("invoice", "cash_sale", "credit_note", "debit_note")
+}
+_EINVOICE_TABLES: Dict[str, str] = {
+    "invoice": "IV", "cash_sale": "CS", "credit_note": "CN", "debit_note": "DN",
+}
+# (column, canonical field, transform, SQL type of the NULL default) - frozen
+# copy of `presets.EINVOICE_HEADER_COLUMNS` at this lane.
+_EINVOICE_COLUMNS: Tuple[Tuple[str, str, str, str], ...] = (
+    ("EInvoiceValidationLink", "einvoice_link", "string", "nvarchar(500)"),
+    ("EInvoiceUuid", "einvoice_uuid", "string", "nvarchar(64)"),
+    ("EInvoiceStatus", "einvoice_status", "string", "nvarchar(20)"),
+    ("EInvoiceValidatedDateTime", "einvoice_validated_at", "datetime", "datetime"),
+)
+_EINVOICE_SELECT_ANCHOR = " FROM {database}.dbo."
+
+
+def _einvoice_header(old: str, table: str) -> str:
+    present = " + ".join(
+        f"CASE WHEN COL_LENGTH('{{database}}.dbo.{table}', '{c}') IS NULL "
+        f"THEN '' ELSE '{c},' END"
+        for c, _, _, _ in _EINVOICE_COLUMNS
+    )
+    select = ", ".join(f"ei.{c} AS {c}" for c, _, _, _ in _EINVOICE_COLUMNS)
+    defaults = ", ".join(f"CAST(NULL AS {t}) AS {c}" for c, _, _, t in _EINVOICE_COLUMNS)
+    picks = ", ".join(f"{c} AS {c}" for c, _, _, _ in _EINVOICE_COLUMNS)
+    outs = ", ".join(f"ex.{c} AS {c}" for c, _, _, _ in _EINVOICE_COLUMNS)
+    head, tail = old.split(_EINVOICE_SELECT_ANCHOR, 1)
+    return (
+        f"{head}, {select}, {present} AS EInvoiceColumns{_EINVOICE_SELECT_ANCHOR}{tail}"
+        f" OUTER APPLY (SELECT {outs} FROM (SELECT {defaults}) AS ed "
+        f"OUTER APPLY (SELECT {picks} FROM {{database}}.dbo.{table} AS e "
+        "WHERE e.DocKey = h.DocKey) AS ex) AS ei"
+    )
+
+
+_EINVOICE_HEADER_QUERIES: Dict[str, str] = {
+    entity_type: _einvoice_header(old, _EINVOICE_TABLES[entity_type])
+    for entity_type, old in _PRE_EINVOICE_HEADER_QUERIES.items()
+}
+# The rows the pass adds. The presence list `EInvoiceColumns` gets no row (the
+# engine reads it, it is never mapped); it shows in `result_columns` after the
+# task's next Preview.
+_EINVOICE_HEADER_FIELDS: Tuple[Tuple[str, str, str], ...] = tuple(
+    (column, field, transform) for column, field, transform, _ in _EINVOICE_COLUMNS
+)
+
+
+def backfill_billing_einvoice(
+    bind: Any, *, schema: Optional[str] = AUTOCOUNT_SCHEMA, tenant_id: Optional[str] = None,
+) -> int:
+    """EINVOICE-LINK-SS - move every existing ``invoice`` / ``cash_sale`` /
+    ``credit_note`` / ``debit_note`` task onto the header query that reads the
+    AutoCount e-invoice columns null-safe (a book without them reads null).
+    Returns the number of changes.
+
+    A stored header ``query`` is rewritten ONLY when byte-identical to the
+    company's substitution of the frozen pre-lane preset text; the columns join
+    ``result_columns`` (NULL stays NULL) and each gets an enabled header row
+    (unless any row on its field exists). A customised query is left alone with
+    one WARNING naming the task. ``tenant_id`` (``update_tenant``) scopes the
+    pass; ``None`` (the deploy migration) covers every tenant. Does not commit.
+    """
+    return _backfill_billing_line_columns(
+        bind, schema=schema, tenant_id=tenant_id,
+        before=_PRE_EINVOICE_HEADER_QUERIES, after=_EINVOICE_HEADER_QUERIES,
+        fields=_EINVOICE_HEADER_FIELDS, scope=SCOPE_HEADER,
+        customised_warning=(
+            "Task %s (%s) has a header query the e-invoice backfill does not "
+            "recognise as the AutoCount preset - left untouched. Pick the preset "
+            "query again (or add the e-invoice columns) and map them on the "
+            "Mapping tab so the CRM receives the document's e-invoice link."
+        ),
+    )
+
+
+# ── SS-GL-FEED-520 - the GL feed carries 520 from A/R credit / debit notes ──
+#
+# The stored GL texts a 0.32.0 task holds (0058 header + fingerprint, 0060
+# line), FROZEN (never read off the live preset). The pass rewrites them onto
+# the JE + RC + RD preset and adds the `note_account_prefixes` header row
+# (default 520) and the `source_type` line row (plan 82).
+_PRE_AR_NOTES_GL_HEADER_QUERY = (
+    "SELECT m.Period AS Period, m.DocDate AS DocDate, COALESCE(j.JeCount, 0) AS JeCount, COALESCE(j.JeAmount, 0) AS JeAmount, j.JeModified AS JeModified, COALESCE(j.JeModified, CAST('2000-01-01' AS datetime)) AS LastModified FROM (SELECT CONVERT(char(7), g.TransDate, 120) AS Period, CAST(CONCAT(CONVERT(char(7), g.TransDate, 120), '-01') AS date) AS DocDate FROM {database}.dbo.GLDTL AS g GROUP BY CONVERT(char(7), g.TransDate, 120)) AS m OUTER APPLY (SELECT COUNT(*) AS JeCount, SUM(COALESCE(g.HomeCR, 0) - COALESCE(g.HomeDR, 0)) AS JeAmount, MAX(h.LastModified) AS JeModified FROM {database}.dbo.GLDTL AS g LEFT JOIN {database}.dbo.JE AS h ON h.DocKey = g.SourceKey WHERE g.SourceType = 'JE' AND g.TransDate >= m.DocDate AND g.TransDate < DATEADD(month, 1, m.DocDate)) AS j"
+)
+_PRE_AR_NOTES_GL_LINE_QUERY = (
+    "SELECT CONCAT(g.SourceKey, ':', g.GLDtlKey) AS LineRef, h.DocNo AS JournalNo, g.TransDate AS TransDate, g.AccNo AS AccNo, COALESCE(NULLIF(LTRIM(RTRIM(g.Description)), ''), h.Description) AS Description, COALESCE(g.HomeCR, 0) - COALESCE(g.HomeDR, 0) AS Amount FROM {database}.dbo.GLDTL AS g LEFT JOIN {database}.dbo.JE AS h ON h.DocKey = g.SourceKey WHERE g.SourceType = 'JE' AND g.TransDate >= CASE WHEN :doc_key IS NULL THEN NULL ELSE CAST(CONCAT(:doc_key, '-01') AS date) END AND g.TransDate < DATEADD(month, 1, CASE WHEN :doc_key IS NULL THEN NULL ELSE CAST(CONCAT(:doc_key, '-01') AS date) END) ORDER BY g.TransDate, g.SourceKey, g.GLDtlKey"
+)
+_PRE_AR_NOTES_GL_FINGERPRINT_QUERY = (
+    "SELECT m.Period AS DocKey, COALESCE(j.JeCount, 0) AS FpJeCount, COALESCE(j.JeAmount, 0) AS FpJeAmount, j.JeModified AS FpJeModified FROM (SELECT CONVERT(char(7), g.TransDate, 120) AS Period, CAST(CONCAT(CONVERT(char(7), g.TransDate, 120), '-01') AS date) AS DocDate FROM {database}.dbo.GLDTL AS g GROUP BY CONVERT(char(7), g.TransDate, 120)) AS m OUTER APPLY (SELECT COUNT(*) AS JeCount, SUM(COALESCE(g.HomeCR, 0) - COALESCE(g.HomeDR, 0)) AS JeAmount, MAX(h.LastModified) AS JeModified FROM {database}.dbo.GLDTL AS g LEFT JOIN {database}.dbo.JE AS h ON h.DocKey = g.SourceKey WHERE g.SourceType = 'JE' AND g.TransDate >= m.DocDate AND g.TransDate < DATEADD(month, 1, m.DocDate)) AS j WHERE m.DocDate >= :from_date"
+)
+# (scope, source_path, canonical_field, formula, required) added when missing.
+_GL_JE_PREFIXES_520 = '"500,510,520"'
+_GL_AR_NOTES_ROWS: Tuple[Tuple[str, str, str, Optional[str], bool], ...] = (
+    (SCOPE_HEADER, "Period", "account_prefixes", _GL_JE_PREFIXES_520, True),
+    (SCOPE_HEADER, "Period", "note_account_prefixes", '"520"', False),
+    (SCOPE_LINE, "SourceType", "source_type", None, False),
+)
+
+
+def _gl_prefix_set(formula: Optional[str]) -> Tuple[str, ...]:
+    text = (formula or "").strip().strip('"')
+    return tuple(p.strip() for p in text.split(",") if p.strip())
+
+
+def backfill_gl_journal_ar_notes(
+    bind: Any, *, schema: Optional[str] = AUTOCOUNT_SCHEMA, tenant_id: Optional[str] = None,
+) -> int:
+    """SS-GL-FEED-520 - every ``gl_journal_lines`` task reads the A/R credit /
+    debit note GL rows too. Each stored query equal to the frozen 0.32.0 text
+    (or already the live preset) is moved onto the live preset; if ANY of the
+    three is neither, the task is customised: queries untouched, one WARNING
+    naming it. Every task gets the ``note_account_prefixes`` header row
+    (``"520"``) and the ``source_type`` line row unless one exists, and its
+    ``account_prefixes`` row moves from the stock ``"500,510"`` to
+    ``"500,510,520"`` (crew ruling s1); an operator-edited row is left alone
+    with one WARNING unless it already keeps 520.
+    ``tenant_id`` scopes the pass; ``None`` (the deploy migration) covers
+    every tenant. Returns the number of changes. Does not commit.
+    """
+    from .presets import DOCUMENT_PRESETS
+
+    preset = DOCUMENT_PRESETS[ENTITY_GL_JOURNAL_LINES]
+    keys = (
+        ("query", _PRE_AR_NOTES_GL_HEADER_QUERY, preset.header_query),
+        ("lineQuery", _PRE_AR_NOTES_GL_LINE_QUERY, preset.line_query),
+        ("fingerprintQuery", _PRE_AR_NOTES_GL_FINGERPRINT_QUERY, preset.fingerprint_query),
+    )
+    needed = {
+        "ac_entity_config": _CONSIGNMENT_BACKFILL_ENTITY_CONFIG_COLUMNS,
+        "ac_company": _CONSIGNMENT_BACKFILL_COMPANY_COLUMNS,
+        "ac_field_mapping": _CONSIGNMENT_BACKFILL_FIELD_MAPPING_COLUMNS,
+    }
+    for table, columns in needed.items():
+        have = existing_columns(bind, table, schema=schema)
+        if have is None or not columns <= have:
+            return 0
+
+    entity_config = sa.table(
+        "ac_entity_config",
+        sa.column("id", sa.String),
+        sa.column("tenant_id", sa.String),
+        sa.column("company_id", sa.String),
+        sa.column("entity_type", sa.String),
+        sa.column("source_config", sa.JSON(none_as_null=True)),
+        schema=schema,
+    )
+    company_table = sa.table(
+        "ac_company",
+        sa.column("id", sa.String),
+        sa.column("tenant_id", sa.String),
+        sa.column("database_name", sa.String),
+        schema=schema,
+    )
+    field_mapping = sa.table(
+        "ac_field_mapping",
+        sa.column("id", sa.String),
+        sa.column("tenant_id", sa.String),
+        sa.column("company_id", sa.String),
+        sa.column("entity_type", sa.String),
+        sa.column("scope", sa.String),
+        sa.column("source_path", sa.String),
+        sa.column("canonical_field", sa.String),
+        sa.column("transform", sa.String),
+        sa.column("formula", sa.Text),
+        sa.column("is_required", sa.Boolean),
+        sa.column("is_enabled", sa.Boolean),
+        sa.column("is_source_owned", sa.Boolean),
+        sa.column("sort_order", sa.Integer),
+        schema=schema,
+    )
+
+    connectable = bind.connection() if hasattr(bind, "get_bind") else bind
+    select_configs = sa.select(
+        entity_config.c.id, entity_config.c.tenant_id, entity_config.c.company_id,
+        entity_config.c.source_config,
+    ).where(entity_config.c.entity_type == ENTITY_GL_JOURNAL_LINES)
+    if tenant_id is not None:
+        select_configs = select_configs.where(entity_config.c.tenant_id == tenant_id)
+
+    touched = 0
+    for config_id, config_tenant_id, company_id, source_config in connectable.execute(select_configs).fetchall():
+        company_row = connectable.execute(
+            sa.select(company_table.c.database_name).where(
+                company_table.c.id == company_id,
+                company_table.c.tenant_id == config_tenant_id,
+            )
+        ).first()
+        if company_row is None or not company_row[0]:
+            continue
+        database_name = company_row[0]
+        fresh = dict(source_config or {})
+        stored = [fresh.get(key) for key, _old, _new in keys]
+        olds = [old.replace("{database}", database_name) for _key, old, _new in keys]
+        news = [new.replace("{database}", database_name) for _key, _old, new in keys]
+        stock = all(s in (o, n) for s, o, n in zip(stored, olds, news))
+        if stock and stored != news:
+            for (key, _old, _new), new in zip(keys, news):
+                fresh[key] = new
+            connectable.execute(
+                sa.update(entity_config).where(entity_config.c.id == config_id).values(source_config=fresh)
+            )
+            touched += 1
+        elif not stock and any(stored):
+            logger.warning(
+                "GL journal task %s (%s) has queries the A/R notes backfill does not "
+                "recognise as the AutoCount preset - queries left untouched, so A/R credit / "
+                "debit note lines (520 Discount Allowed) are not read. Select "
+                "g.SourceType AS SourceType in the line query (every month is refused "
+                "until it does) and add GLDTL rows with SourceType RC / RD to carry them.",
+                config_id, ENTITY_GL_JOURNAL_LINES,
+            )
+
+        for scope, source_path, field, formula, required in _GL_AR_NOTES_ROWS:
+            scoped = (
+                field_mapping.c.tenant_id == config_tenant_id,
+                field_mapping.c.company_id == company_id,
+                field_mapping.c.entity_type == ENTITY_GL_JOURNAL_LINES,
+                field_mapping.c.scope == scope,
+            )
+            existing = connectable.execute(
+                sa.select(field_mapping.c.id, field_mapping.c.formula).where(
+                    *scoped, field_mapping.c.canonical_field == field
                 )
-            ).first() is not None
-            if has_row:
+            ).fetchall()
+            if existing:
+                if field == "account_prefixes":
+                    for row_id, row_formula in existing:
+                        kept = _gl_prefix_set(row_formula)
+                        if kept == ("500", "510"):
+                            connectable.execute(
+                                sa.update(field_mapping).where(field_mapping.c.id == row_id)
+                                .values(formula=_GL_JE_PREFIXES_520)
+                            )
+                            touched += 1
+                        elif "520" not in kept:
+                            logger.warning(
+                                "GL journal task %s (%s) keeps journal accounts %s - left as set; "
+                                "AutoCount Net Sales also counts 520 Discount Allowed journals, add "
+                                "520 to the account_prefixes row to tally.",
+                                config_id, ENTITY_GL_JOURNAL_LINES, ",".join(kept) or "(none)",
+                            )
                 continue
             sort_order = connectable.execute(
-                sa.select(sa.func.count())
-                .select_from(field_mapping)
-                .where(
-                    field_mapping.c.tenant_id == config_tenant_id,
-                    field_mapping.c.company_id == company_id,
-                    field_mapping.c.entity_type == entity_type,
-                    field_mapping.c.scope == SCOPE_LINE,
-                )
+                sa.select(sa.func.count()).select_from(field_mapping).where(*scoped)
             ).scalar() or 0
             connectable.execute(
                 sa.insert(field_mapping).values(
                     id=str(uuid.uuid4()),
                     tenant_id=config_tenant_id,
                     company_id=company_id,
-                    entity_type=entity_type,
-                    scope=SCOPE_LINE,
+                    entity_type=ENTITY_GL_JOURNAL_LINES,
+                    scope=scope,
                     source_path=source_path,
-                    canonical_field=canonical_field,
-                    transform=transform,
-                    formula=None,
-                    is_required=False,
+                    canonical_field=field,
+                    transform="string",
+                    formula=formula,
+                    is_required=required,
                     is_enabled=True,
-                    is_source_owned=True,
+                    is_source_owned=False,
                     sort_order=sort_order,
                 )
             )
             touched += 1
-        connectable.execute(
-            sa.update(entity_config)
-            .where(entity_config.c.id == config_id)
-            .values(source_config=fresh, line_result_columns=line_list)
+    return touched
+
+
+# ── SALES-CN-AGENT-8DEC - the GL feed names the debtor and the salesperson ──
+#
+# The stored GL texts a 0.35.0 task holds (0063 / the SS-GL-FEED-520 preset),
+# FROZEN (never read off the live preset). The pass rewrites them onto the
+# debtor / agent preset (plan 83) and adds the four line rows the new columns
+# map to.
+_PRE_AGENT_GL_HEADER_QUERY = (
+    "SELECT m.Period AS Period, m.DocDate AS DocDate, COALESCE(j.JeCount, 0) AS JeCount, COALESCE(j.JeAmount, 0) AS JeAmount, j.JeModified AS JeModified, COALESCE(j.JeModified, CAST('2000-01-01' AS datetime)) AS LastModified FROM (SELECT CONVERT(char(7), g.TransDate, 120) AS Period, CAST(CONCAT(CONVERT(char(7), g.TransDate, 120), '-01') AS date) AS DocDate FROM {database}.dbo.GLDTL AS g GROUP BY CONVERT(char(7), g.TransDate, 120)) AS m OUTER APPLY (SELECT COUNT(*) AS JeCount, SUM(COALESCE(g.HomeCR, 0) - COALESCE(g.HomeDR, 0)) AS JeAmount, MAX(COALESCE(h.LastModified, c.LastModified, d.LastModified)) AS JeModified FROM {database}.dbo.GLDTL AS g LEFT JOIN {database}.dbo.JE AS h ON g.SourceType = 'JE' AND h.DocKey = g.SourceKey LEFT JOIN {database}.dbo.ARCN AS c ON g.SourceType = 'RC' AND c.DocKey = g.SourceKey LEFT JOIN {database}.dbo.ARDN AS d ON g.SourceType = 'RD' AND d.DocKey = g.SourceKey WHERE g.SourceType IN ('JE', 'RC', 'RD') AND g.TransDate >= m.DocDate AND g.TransDate < DATEADD(month, 1, m.DocDate)) AS j"
+)
+_PRE_AGENT_GL_LINE_QUERY = (
+    "SELECT CONCAT(g.SourceKey, ':', g.GLDtlKey) AS LineRef, COALESCE(h.DocNo, c.DocNo, d.DocNo) AS JournalNo, g.SourceType AS SourceType, g.TransDate AS TransDate, g.AccNo AS AccNo, COALESCE(NULLIF(LTRIM(RTRIM(g.Description)), ''), h.Description) AS Description, COALESCE(g.HomeCR, 0) - COALESCE(g.HomeDR, 0) AS Amount FROM {database}.dbo.GLDTL AS g LEFT JOIN {database}.dbo.JE AS h ON g.SourceType = 'JE' AND h.DocKey = g.SourceKey LEFT JOIN {database}.dbo.ARCN AS c ON g.SourceType = 'RC' AND c.DocKey = g.SourceKey LEFT JOIN {database}.dbo.ARDN AS d ON g.SourceType = 'RD' AND d.DocKey = g.SourceKey WHERE g.SourceType IN ('JE', 'RC', 'RD') AND g.TransDate >= CASE WHEN :doc_key IS NULL THEN NULL ELSE CAST(CONCAT(:doc_key, '-01') AS date) END AND g.TransDate < DATEADD(month, 1, CASE WHEN :doc_key IS NULL THEN NULL ELSE CAST(CONCAT(:doc_key, '-01') AS date) END) ORDER BY g.TransDate, g.SourceKey, g.GLDtlKey"
+)
+_PRE_AGENT_GL_FINGERPRINT_QUERY = (
+    "SELECT m.Period AS DocKey, COALESCE(j.JeCount, 0) AS FpJeCount, COALESCE(j.JeAmount, 0) AS FpJeAmount, j.JeModified AS FpJeModified FROM (SELECT CONVERT(char(7), g.TransDate, 120) AS Period, CAST(CONCAT(CONVERT(char(7), g.TransDate, 120), '-01') AS date) AS DocDate FROM {database}.dbo.GLDTL AS g GROUP BY CONVERT(char(7), g.TransDate, 120)) AS m OUTER APPLY (SELECT COUNT(*) AS JeCount, SUM(COALESCE(g.HomeCR, 0) - COALESCE(g.HomeDR, 0)) AS JeAmount, MAX(COALESCE(h.LastModified, c.LastModified, d.LastModified)) AS JeModified FROM {database}.dbo.GLDTL AS g LEFT JOIN {database}.dbo.JE AS h ON g.SourceType = 'JE' AND h.DocKey = g.SourceKey LEFT JOIN {database}.dbo.ARCN AS c ON g.SourceType = 'RC' AND c.DocKey = g.SourceKey LEFT JOIN {database}.dbo.ARDN AS d ON g.SourceType = 'RD' AND d.DocKey = g.SourceKey WHERE g.SourceType IN ('JE', 'RC', 'RD') AND g.TransDate >= m.DocDate AND g.TransDate < DATEADD(month, 1, m.DocDate)) AS j WHERE m.DocDate >= :from_date"
+)
+# (source_path, canonical_field, transform) added to the line scope when missing.
+_GL_AGENT_ROWS: Tuple[Tuple[str, str, str], ...] = (
+    ("DebtorCode", "debtor_code", "string"),
+    ("AgentCode", "agent_code", "string"),
+    ("KoAmount", "ko_amount", "decimal"),
+    ("KoTotal", "ko_total", "decimal"),
+)
+
+
+def backfill_gl_journal_agents(
+    bind: Any, *, schema: Optional[str] = AUTOCOUNT_SCHEMA, tenant_id: Optional[str] = None,
+) -> int:
+    """SALES-CN-AGENT-8DEC - every ``gl_journal_lines`` task also reads each
+    line's debtor and salesperson. Each stored query equal to the frozen 0.35.0
+    text (or already the live preset) is moved onto the live preset; if ANY of
+    the three is neither, the task is customised: queries untouched, one
+    WARNING naming it. Every task gets the ``debtor_code`` / ``agent_code`` /
+    ``ko_amount`` / ``ko_total`` line rows unless one exists for that field.
+    ``tenant_id`` scopes the pass; ``None`` (the deploy migration) covers every
+    tenant. Returns the number of changes. Does not commit.
+    """
+    from .presets import DOCUMENT_PRESETS
+
+    preset = DOCUMENT_PRESETS[ENTITY_GL_JOURNAL_LINES]
+    keys = (
+        ("query", _PRE_AGENT_GL_HEADER_QUERY, preset.header_query),
+        ("lineQuery", _PRE_AGENT_GL_LINE_QUERY, preset.line_query),
+        ("fingerprintQuery", _PRE_AGENT_GL_FINGERPRINT_QUERY, preset.fingerprint_query),
+    )
+    needed = {
+        "ac_entity_config": _CONSIGNMENT_BACKFILL_ENTITY_CONFIG_COLUMNS,
+        "ac_company": _CONSIGNMENT_BACKFILL_COMPANY_COLUMNS,
+        "ac_field_mapping": _CONSIGNMENT_BACKFILL_FIELD_MAPPING_COLUMNS,
+    }
+    for table, columns in needed.items():
+        have = existing_columns(bind, table, schema=schema)
+        if have is None or not columns <= have:
+            return 0
+
+    entity_config = sa.table(
+        "ac_entity_config",
+        sa.column("id", sa.String),
+        sa.column("tenant_id", sa.String),
+        sa.column("company_id", sa.String),
+        sa.column("entity_type", sa.String),
+        sa.column("source_config", sa.JSON(none_as_null=True)),
+        schema=schema,
+    )
+    company_table = sa.table(
+        "ac_company",
+        sa.column("id", sa.String),
+        sa.column("tenant_id", sa.String),
+        sa.column("database_name", sa.String),
+        schema=schema,
+    )
+    field_mapping = sa.table(
+        "ac_field_mapping",
+        sa.column("id", sa.String),
+        sa.column("tenant_id", sa.String),
+        sa.column("company_id", sa.String),
+        sa.column("entity_type", sa.String),
+        sa.column("scope", sa.String),
+        sa.column("source_path", sa.String),
+        sa.column("canonical_field", sa.String),
+        sa.column("transform", sa.String),
+        sa.column("formula", sa.Text),
+        sa.column("is_required", sa.Boolean),
+        sa.column("is_enabled", sa.Boolean),
+        sa.column("is_source_owned", sa.Boolean),
+        sa.column("sort_order", sa.Integer),
+        schema=schema,
+    )
+
+    connectable = bind.connection() if hasattr(bind, "get_bind") else bind
+    select_configs = sa.select(
+        entity_config.c.id, entity_config.c.tenant_id, entity_config.c.company_id,
+        entity_config.c.source_config,
+    ).where(entity_config.c.entity_type == ENTITY_GL_JOURNAL_LINES)
+    if tenant_id is not None:
+        select_configs = select_configs.where(entity_config.c.tenant_id == tenant_id)
+
+    touched = 0
+    for config_id, config_tenant_id, company_id, source_config in connectable.execute(select_configs).fetchall():
+        company_row = connectable.execute(
+            sa.select(company_table.c.database_name).where(
+                company_table.c.id == company_id,
+                company_table.c.tenant_id == config_tenant_id,
+            )
+        ).first()
+        if company_row is None or not company_row[0]:
+            continue
+        database_name = company_row[0]
+        fresh = dict(source_config or {})
+        stored = [fresh.get(key) for key, _old, _new in keys]
+        olds = [old.replace("{database}", database_name) for _key, old, _new in keys]
+        news = [new.replace("{database}", database_name) for _key, _old, new in keys]
+        stock = all(s in (o, n) for s, o, n in zip(stored, olds, news))
+        if stock and stored != news:
+            for (key, _old, _new), new in zip(keys, news):
+                fresh[key] = new
+            connectable.execute(
+                sa.update(entity_config).where(entity_config.c.id == config_id).values(source_config=fresh)
+            )
+            touched += 1
+        elif not stock and any(stored):
+            logger.warning(
+                "GL journal task %s (%s) has queries the debtor / agent backfill does not "
+                "recognise as the AutoCount preset - queries left untouched, so GL lines "
+                "carry no debtor or salesperson. Select DebtorCode, AgentCode, KoAmount and "
+                "KoTotal in the line query (see the AutoCount preset) to carry them.",
+                config_id, ENTITY_GL_JOURNAL_LINES,
+            )
+
+        scoped = (
+            field_mapping.c.tenant_id == config_tenant_id,
+            field_mapping.c.company_id == company_id,
+            field_mapping.c.entity_type == ENTITY_GL_JOURNAL_LINES,
+            field_mapping.c.scope == SCOPE_LINE,
         )
-        touched += 1
+        for source_path, field, transform in _GL_AGENT_ROWS:
+            existing = connectable.execute(
+                sa.select(field_mapping.c.id).where(*scoped, field_mapping.c.canonical_field == field)
+            ).first()
+            if existing is not None:
+                continue
+            sort_order = connectable.execute(
+                sa.select(sa.func.count()).select_from(field_mapping).where(*scoped)
+            ).scalar() or 0
+            connectable.execute(
+                sa.insert(field_mapping).values(
+                    id=str(uuid.uuid4()),
+                    tenant_id=config_tenant_id,
+                    company_id=company_id,
+                    entity_type=ENTITY_GL_JOURNAL_LINES,
+                    scope=SCOPE_LINE,
+                    source_path=source_path,
+                    canonical_field=field,
+                    transform=transform,
+                    formula=None,
+                    is_required=False,
+                    is_enabled=True,
+                    is_source_owned=False,
+                    sort_order=sort_order,
+                )
+            )
+            touched += 1
     return touched

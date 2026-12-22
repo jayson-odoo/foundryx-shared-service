@@ -53,7 +53,9 @@ document) then serialise two writes of the same ProjNo, keyless edits included (
   committed -> POST -> read back -> compare.
 - Edit: same, but the GET must find the ProjNo (`REGISTRATION_NOT_FOUND` otherwise) and the write is the
   whole-record PUT; `Idempotency-Key` optional.
-- Unclear (timeout, connection drop, bare 5xx, unreadable read-back): read the ProjNo; found = compared;
+- Timeout: read the ProjNo; found = compared (`done`); absent (create) or unchanged (edit) = sent again, up to
+  `autocount_write_timeout_retries` times (`ss-autocount-timeout-readback.md`); still unknown = `pending_verification`.
+- Other unclear answers (connection drop, bare 5xx, unreadable read-back): read the ProjNo; found = compared;
   else `pending_verification`. A same-key resend of a pending create reads first and never sends blind.
 - Reads: switch -> company -> guard -> GET (logged); not found is `found: false`, not an error.
 

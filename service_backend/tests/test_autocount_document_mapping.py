@@ -841,8 +841,9 @@ def test_shipping_order_entity():
     # AC-CANCEL-PULL: + the four linked documents (Cancel SO/PO,
     # Consignment, Consignment Return) - fifteen. Plan 32: + invoice /
     # cash_sale / credit_note / debit_note / ar_outstanding - twenty.
-    # Plan 37: `item_class` is HTTP-only too.
-    assert len(set(ENTITY_PROFILES) - {"goods_received_note", "stock_balance", "branch", "item_class", "payment_term"}) == 20
+    # Plan 37: `item_class` is HTTP-only too. SS-AR-KNOCKOFFS: + ar_knockoffs -
+    # twenty-one. SS-GL-JOURNALS: + gl_journal_lines - twenty-two.
+    assert len(set(ENTITY_PROFILES) - {"goods_received_note", "stock_balance", "branch", "item_class", "payment_term"}) == 23
 
 
 def test_filter_formula_skips_headers(session_factory):
@@ -3064,6 +3065,8 @@ def test_shipping_order_pushes_through_the_real_sync_path(session_factory, monke
 
         def handle(request: httpx.Request) -> httpx.Response:
             import json as _json
+            if request.url.path.endswith("/external/contract"):  # read before every document push
+                return httpx.Response(200, json={"version": "2.24", "entities": ["shipping_orders"]})
             requests.append(_json.loads(request.content or b"{}"))
             return httpx.Response(200, json=responses.pop(0))
 
@@ -3315,14 +3318,16 @@ _LINE_FILTER_PREDICATES = ("d.ItemCode IS NOT NULL", "d.Qty IS NOT NULL")
 from modules.autocount.presets import DOCUMENT_PRESETS as _DOCUMENT_PRESETS  # noqa: E402
 from modules.autocount.canonical.documents import (  # noqa: E402
     BILLING_DOCUMENT_ENTITY_TYPES as _BILLING,
-    ENTITY_AR_OUTSTANDING as _AR,
+    AR_SNAPSHOT_ENTITY_TYPES as _AR_SNAPSHOTS,
 )
 
 # Plan 32 - the billing documents keep charge lines with no ItemCode (their
 # own cut, pinned in `test_autocount_billing_feed.py`), and the AR snapshot's
 # lines are AR items, not item lines: neither carries the order-family filter.
+# SS-AR-KNOCKOFFS - the knock-off record's lines are paying documents, not
+# item lines (its own count/sum fingerprint, pinned in its own test file).
 _ORDER_FAMILY_PRESETS = sorted(
-    e for e in _DOCUMENT_PRESETS if e not in set(_BILLING) | {_AR}
+    e for e in _DOCUMENT_PRESETS if e not in set(_BILLING) | set(_AR_SNAPSHOTS)
 )
 
 

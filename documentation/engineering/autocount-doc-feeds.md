@@ -71,6 +71,36 @@ and nothing advanced. One copy per DocKey (greatest `LastModified`), pushed olde
 cursor advances **only on a fully successful live tick**; a dry run never advances it, never
 writes the ledger and never writes issue rows. A record with no integer DocKey is `skippedNoKey`, never sent.
 
+**Only changed documents are sent (SS-ACCOUNT-NO s10, s13).** The poll keeps a document back
+through the SAME filter as the re-check (`runner.needs_push_filter`, section 4): its
+`content_digest` equals the ledger's last delivered digest, or (re-check only) an open issue
+already holds this exact content. So an edit (header, line, cancel, re-open, a deleted line), a
+ledger row with no digest yet, no ledger row, or a push that never got a verdict (sink error) is
+sent; an unchanged document is not. s13 rules:
+- The poll (`resend_open_issues=True`) sends every document it read that has an open issue of
+  ANY kind (`retryable` or `failed`: needs review, number held by another document, database
+  error), because the CRM answers some temporary faults as final. Its delivery closes the row (not
+  counted as `resent`; a dry run counts it as sent too). The nightly re-check keeps contract
+  section 3: a `failed` document waits for a change. In both, an open issue is checked before the
+  ledger digest, so a document whose row holds an older copy than the one the ledger matches is
+  sent once (its delivery closes the row).
+- No digest holds back what the CRM did not really store. A vanished ledger row (the sweep
+  cancelled it in the CRM) is ignored by `push_state_for`, so the same content read again is sent.
+  An answer warning `history_live_kept` or `customer_unresolved` (`records.NOT_STORED_WARNINGS`)
+  saves `not_stored_marker(digest)`, never the digest: the same content goes again at most once
+  per `NOT_STORED_RESEND_HOURS` (20) from the poll or the re-check, until the CRM answers without
+  the warning (then the real digest is saved) or the document changes (sent at once). Bound: the
+  poll reads a document while its `LastModified` is inside `pollLookbackDays` (default yesterday
+  and today), the re-check while its `DocDate` is inside `recheckDays` (default 45), so one
+  not-stored document is sent about once a day for at most `recheckDays` + 1 days. A
+  `stale_ignored` answer with such a warning saves the marker the same way and stamps `pushed_at`;
+  any `stale_ignored` answer clears `vanished_at` (the CRM holds the document).
+
+The digest is over the record the sink posts (`RawVendorRecord` sends the vendor record verbatim;
+a registration's wire is a pure function of it). A dry run applies the same filter. Poll summary:
+`read` (documents read), `sent` (pushed, D9 re-sends included), `notChanged` (kept back), then
+the CRM verdict counts. Backfill never filters.
+
 ## 3. Verdicts, ledger, issues, D9 re-send
 
 Verdicts match by `source_ref` (`{book}:DO|GRN:{DocKey}`).
@@ -125,7 +155,7 @@ beyond `recheckDays`).
 
 A durable `ac_doc_feed_backfill` record: day by day, sequential, resumable, at most one OPEN
 (`running|stopping|stopped`) per feed (partial unique index; a lost Start race is a 409
-`BACKFILL_OPEN`). The day loop reads `bydocdate` per day and pushes it. Range floor `2019-01-01`
+`BACKFILL_OPEN`). The day loop reads `bydocdate` per day and pushes it. Range floor `2000-01-01` (every feed)
 (`BACKFILL_FROM_DEFAULT`, `doc_feed/constants.py`; a `fromDay` below it is a 422; moved from
 2023-01-01 by SLOW-MOVING-BACKFILL); `toDay` <= MYT today, and a run stops at its `toDay` (a
 gap-only range, e.g. floor to the day before the CRM's existing history, never re-pushes later
@@ -180,6 +210,28 @@ running job with no heartbeat for 15 minutes through core's orphan sweep; a pend
 segment is left alone. Stop on a row whose next segment is still queued aborts that job and stops
 at once. **Dry run first** (registrations): finished, non-discarded dry runs that together cover
 every day of the live range satisfy the gate (pieces count; one gap day refuses).
+
+**Auto-resume after a worker loss (SS-BACKFILL-AUTO-RESUME).** A deploy recreates the jobs worker
+with no grace, so the reading segment is killed and never re-run. A row stopped with a
+worker-loss code (`ORPHANED` from the orphan hook, `JOB_ENDED` from the reaper, `JOB_ORPHANED`
+from the runner fence; `BACKFILL_WORKER_LOSS_CODES`, `models.py`) is resumed by the doc-feed beat
+(`auto_resume_lost_backfills`, `doc_feed/scheduler.py`, run BEFORE the reaper so a row written off
+on one tick resumes on the next) through Resume's own path, from its saved `next_day`, for active
+tenants/modules only and only while Resume's feed rules hold (feed not Off; a live backfill needs
+Push). Cap: at most `BACKFILL_AUTO_RESUME_MAX` (5) automatic resumes in a row with no saved day
+between; the count lives in `summary_json["autoResume"]`, which the runner drops on every saved
+day, and a person's Resume clears it. At the cap the row stays `stopped` with `AUTO_RESUME_LIMIT`
+and a plain message. Each automatic resume (and the cap) writes one `ABORTED` backfill run row
+(`AUTO_RESUMED` / `AUTO_RESUME_LIMIT`) as the feed's history; the feed row's **Last run** skips
+those rows (`DocFeedRunRepository.latest_for_feed`, crew ruling b) and keeps the last poll or
+segment. A person's Stop is `USER_STOPPED` and is never auto-resumed: Stop writes it (also on a
+row its own reap just wrote off), and the orphan hook, the reaper (SQL `CASE` on `stopping`) and
+the runner fence keep it when a stopping row's job dies. `TIME_LIMIT`, `CRASHED`, sink, vendor
+and CRM stops stay stopped. Races: the beat claims a row with a guarded `AUTO_RESUMING` write
+(a claim left behind by a dead beat is taken over after 10 minutes), and Resume itself is one
+guarded `stopped -> running` write on the job id it judged (`start_resume`), so a person and the
+beat never both start a segment; a written-off worker never stops the run that resumed its row.
+Pinned by `tests/test_s14_doc_feed_backfill_auto_resume.py`.
 
 ## 6. Failure text
 
@@ -245,7 +297,7 @@ plan 10 Appendix A), built by the same `autocount_pull_snapshot` job, stored in 
 Facts a maintainer needs:
 
 - **Scope:** flat `fromDay` / `toDay` / `docNo` on the build body (MYT doc-date days, 31-day
-  cap, floor 2019-01-01 (`BACKFILL_FROM_DEFAULT`), `toDay` <= MYT today; `docNo` alone = the 31 days ending today, filter
+  cap, floor 2000-01-01 (`BACKFILL_FROM_DEFAULT`), `toDay` <= MYT today; `docNo` alone = the 31 days ending today, filter
   only, the vendor has no by-DocNo door). Stored in `metadata_json` from creation and echoed on
   every response for this entity.
 - **Source:** this feed's own `ac_doc_feed` row for `delivery_orders` (its connection and book)
@@ -273,8 +325,10 @@ auth) of a GRN snapshot also need `autocount.sync.read`
 (`pull_service.SNAPSHOT_ENTITY_READ_PERMISSION`). Without it, the list hides GRN snapshots and
 the header and rows read as an unknown id. Supplier and cost data never widens to
 `autocount.pull.read` alone, the same rule as the doc finder's GRN type. The gateway itself is
-key + company scoped, like DO, so `autocount.pull.manage` (who can issue a key) can still read
-GRN through it (accepted with option (a); a per-key entity allowlist is the fix if needed). Contract: section 8 of the plan 16 contract.
+key + company scoped, like DO, with no per-entity filter, so issuing a key
+(`POST /autocount/pull/keys`) also needs every permission in `SNAPSHOT_ENTITY_READ_PERMISSION`
+(today `autocount.sync.read`): a key never reads more than its issuer can
+(`routers/pull.py` `PULL_KEY_ISSUE_PERMISSIONS`; test `tests/test_s10_s4_pull_key_routes.py`). Contract: section 8 of the plan 16 contract.
 
 ## 12. Linked documents on the doc-feed wire (AC-CANCEL-PULL, CRM contract 2.8)
 
@@ -356,6 +410,11 @@ matching CRM change is a review finding.
 - **Entities and doors.** `invoice` (IV/IVDTL), `cash_sale` (CS/CSDTL), `credit_note` (CN/CNDTL) and
   `debit_note` (DN/DNDTL) all post to `ingest/billing_documents`. The entity name IS the CRM
   `document_type`. `ar_outstanding` posts to `ingest/ar_outstanding`. Neither body carries `book`.
+- **E-invoice keys (EINVOICE-LINK-SS, contract 2.21).** `einvoice_link`, `einvoice_uuid`,
+  `einvoice_status`, `einvoice_validated_at` on the header, sent only to a CRM advertising >= 2.21 and
+  only for the columns the book's header table has (absent = the CRM keeps, null = clears). Read
+  null-safe with an `EInvoiceColumns` presence list, so a book without e-invoice keeps syncing. The
+  link is a bearer link: never logged. Details: contract copy section 12.
 - **Gates.** `billing_documents` needs contract >= 2.6 and `billing_documents` advertised;
   `ar_outstanding` needs >= `ContractVersion(2, 10)` and `ar_outstanding` advertised. All five are in
   `PUSH_REFUSES_LOGGING_FALLBACK`.
@@ -417,6 +476,12 @@ matching CRM change is a review finding.
   not a safe key (M2601-1517). Module 0.22.0 / Alembic 0041 (`backfill_billing_package_lines`) moves stored
   invoice line queries onto the new text. Widening to another table or column = one config entry plus a
   backfill for stored queries; until then an operator can add it to one task's query on the Mapping tab.
+- **Posting account** (SS-ACCOUNT-NO). Every IV/CS/CN/DN line query selects the line's own
+  `d.AccNo AS AccNo` (mapped `AccNo -> account_no`, string, not required). `account_no` goes on the wire
+  only when the CRM advertises 2.18 (`advertises_account_no`). Not in the header fingerprint. Module
+  0.27.0 / Alembic 0055 (`backfill_billing_account_no`) moves stored line queries that are byte-identical
+  to the frozen pre-lane text; a customised query is left alone with one WARNING. The package-lines and
+  account-no passes share `_backfill_billing_line_columns`.
 - **Drafts and `DocStatus`** (REF check 6.2, scout 27 Oct). `D` = draft: every IV/CS/CN/DN preset carries
   `filterFormula` `DocStatus != "D"`. `E` (5 IV in 2025, one with an AR row) is kept pending the
   owner (BL-SS-311). `CS` has no `DocStatus` column: its header selects `NULL AS DocStatus`, which
@@ -446,3 +511,77 @@ matching CRM change is a review finding.
   note's link when its invoice lands later.
 - **Not in this lane** (owner, after 25 Oct): the S4 backfill. The SELECT grant (incl. `DODTL`), the REF
   section 6 checks and the draft `filterFormula` landed in plan 35 (`sprint-5/35-autocount-billing-preset-fix.md`).
+- **AR knock-offs (`ar_knockoffs`, contract 2.17, lane SS-AR-KNOCKOFFS).** Contract summary: plan 32
+  section 14a; CRM copy of record `CONTRACT-ar-knockoffs-feed.md`. One record per `ARInvoice` / `ARDN`
+  row matched one-to-one to its billing document (the AR match above, plus `CsHits = 0` for an invoice).
+  - The key is the string `DocRef` (`IV:{DocKey}` / `DN:{DocKey}` of the matched billing document), so
+    the record's `source_ref` equals the billing 2.6 ref. A document task has exactly one key column; the
+    line query re-parses `:doc_key` (`LEFT` + `TRY_CAST(SUBSTRING(...))`) to seek the billing `DocKey`.
+    Because the key is not named `DocKey` the fast fingerprint window does not apply; the full sweep runs
+    on its interval, like the AR snapshot. The fingerprint query still aliases the key `DocKey`.
+  - Lines are paying documents summed per (AR document, paying document): `payment` amount
+    `COALESCE(Amount, 0) + COALESCE(DiscountAmt, 0)`, `credit_note` amount `COALESCE(Amount, 0)`, date =
+    the paying document's `DocDate`, `HAVING SUM > 0`. Only `KnockOffDocType` `RI` / `RD`. Cancelled and
+    draft paying documents are cut.
+  - Crew ruling s4: the record also carries the AR row's own `Outstanding` and `Cancelled` (fully paid =
+    Outstanding 0; some documents settle outside the knock-off tables). A cancelled AR document is sent,
+    flagged. Both are in the fingerprint, so a contra settlement that bumps no `LastModified` still re-sends.
+    The fingerprint counts raw knock-off rows on purpose, not the grouped lines.
+  - `AR_SNAPSHOT_ENTITY_TYPES` (`ar_outstanding`, `ar_knockoffs`) is the one list every "not an edit
+    stream" check reads: hourly default cadence, no seconds cadence, not on the docs queue, not a fast
+    document. `ar_knockoffs` is in `NO_DELETION_ENTITY_TYPES` and `PUSH_REFUSES_LOGGING_FALLBACK`, and
+    `sweep_order_key` puts it after the credit and debit notes (2).
+  - `from_date` 2026-01-01 (the earliest open target window). The first run of the task is the one-off
+    history backfill through the regular paged run.
+- **GL journal lines (`gl_journal_lines`, contract 2.19, lane SS-GL-JOURNALS).** Contract summary: plan 32
+  section 14b; CRM copy of record `CONTRACT-gl-journal-lines-feed.md`. Fetch only: raw `GLDTL` `JE` lines on
+  the accounts named by the `account_prefixes` row (default 500 / 510), one record per month; the CRM decides what counts.
+  - The key is the string `Period` (`YYYY-MM`); `flat_source_ref` mints `{db}:JE:{YYYY-MM}` and refuses
+    anything that is not a month. The line query reads the month back from `:doc_key` as a seekable
+    `TransDate` window. The months come from every `GLDTL` posting (no source type or account filter), so an
+    emptied month still re-sends `lines: []`.
+  - 5000-line cap per month (`GL_JOURNAL_MAX_LINES`, lane SS-GL-JOURNALS-FEED, plan 80): over it the month is a
+    named mapping error on its own; `_read_lines` reads a GL month bounded (`fetchmany(5001)` then `close()`) and
+    returns before the run-failing per-document line cap. Resend runbook (four months, both books): plan 80
+    section 2.
+  - Account prefixes (lane SS-GL-JOURNALS-FEED B, plan 81, module 0.30.0 / Alembic 0058): the header row
+    `account_prefixes` (formula `"500,510"`, required, not on the wire) is comma-split and stripped, and the
+    record keeps only lines whose `account_no` starts with one; blank or missing is a named error, never
+    "send everything". The 5000 cap counts KEPT lines; a month over `GL_JOURNAL_MAX_RAW_LINES` (50000) raw
+    lines is refused by name (`_read_lines` bounds at 50001). Prefixes are never put into SQL.
+  - The line query's month bounds are `CASE WHEN :doc_key IS NULL THEN NULL ELSE CAST(CONCAT(:doc_key, '-01') AS date) END`,
+    so a NULL `:doc_key` (Test line query, Source-tab Save) returns no rows instead of SQL Server error 241. Never use
+    `TRY_CONVERT`, `TRY_CAST`, `TRY_PARSE`, `FORMAT` or `IIF` in an AutoCount query: they raise error 195 on a database below
+    compatibility level 110 (module 0.32.0 / Alembic 0060; 0059 shipped `TRY_CONVERT` and broke prod).
+  - A/R credit / debit notes (lane SS-GL-FEED-520, plan 82, module 0.35.0 / Alembic 0063): the queries read
+    `GLDTL` `SourceType` `JE`, `RC` (`ARCN`) and `RD` (`ARDN`), each header joined on its own source type
+    (`journal_no` = its `DocNo`; the watermark is the latest of the three headers' `LastModified`). The line
+    field `source_type` (not on the wire) picks the row: `RC` / `RD` lines keep only the `note_account_prefixes`
+    accounts (default `"520"`, Discount Allowed), never their 500 / 510 rows (the Sales CN / DN returns the CRM
+    already counts from the documents); every other line keeps `account_prefixes`. A note line with that row
+    blank or missing is a named error. Once the note row exists, a line with no `source_type` is a named error
+    (never read as JE). The JE default `account_prefixes` is `"500,510,520"` since 0.35.0 (AutoCount Net Sales
+    sums 500 + 510 + 520 incl. journals); 0063 widens a stock `"500,510"` row.
+  - Debtor and salesperson (lane SALES-CN-AGENT-8DEC, plan 83, module 0.37.0 / Alembic 0066, contract 2.21): the line
+    query returns one row per (GL line, salesperson) with `DebtorCode`, `AgentCode`, `KoAmount`, `KoTotal`. `RD` = the
+    note's own `SalesAgent`; `RC` = the salespeople of its `ARCNKnockOff` rows (`RI` -> `ARInvoice` -> `IV` / `CS`
+    `SalesAgent` by `ARInvoice.SourceType`, `RD` -> `ARDN.SalesAgent`), else the debtor's `SalesAgent`; `JE` none.
+    `CanonicalGlJournalLines` folds the rows of one line: two or more salespeople split the GL amount by knock-off
+    share, cent-exact with the remainder on the largest share, refs `{ref}:{n}`. Sent only to a CRM advertising >= 2.21
+    (below it the split folds back, wire unchanged). The fingerprint carries the month's `RC` knock-off count, sum and
+    key sum so a new knock-off re-sends the month.
+  - Line refs are NOT prefixed by the record ref: `EntityProfile.line_ref_marker` (`JE`) makes the mapped
+    `{SourceKey}:{GLDtlKey}` into `{db}:JE:{SourceKey}:{GLDtlKey}` (contract 2.19).
+  - In `AR_SNAPSHOT_ENTITY_TYPES` (hourly, no seconds cadence, not on the docs queue), `NO_DELETION_ENTITY_TYPES`
+    and `PUSH_REFUSES_LOGGING_FALLBACK`. No prerequisites and no sweep order (a journal names no other record).
+- **GL accounts (`gl_accounts`, contract 2.20, lane GL-ACCOUNTS-SS).** Contract summary: plan 32 section 14c;
+  plan 79; CRM copy of record `CONTRACT-gl-accounts-feed.md`. One record per book = the whole `GLMast` chart.
+  - The key `Book` is the constant `GL`; `flat_source_ref` mints `{db}:GL` and refuses any other key. The line
+    query binds `:doc_key` (`WHERE :doc_key = 'GL'`) because the SQL source requires the bind.
+  - GLMast has no `LastModified`: the watermark is the 2000-01-01 floor, and the header's `LineCount` +
+    `CHECKSUM_AGG(CHECKSUM(AccNo, ParentAccNo, Description, AccType))` move its row hash on any add / edit /
+    delete; the fingerprint sweep reads the same aggregates. `source_modified_at` = the read time (mapping).
+  - An account's line ref `{db}:GL:{AccNo}` (`line_ref_marker` `GL`) is staging identity only and is NOT on the
+    wire; a duplicate `account_no` after trim is a named mapping error.
+  - Same sets as the journal lines: `AR_SNAPSHOT_ENTITY_TYPES`, `NO_DELETION_ENTITY_TYPES`,
+    `PUSH_REFUSES_LOGGING_FALLBACK`; no prerequisites. The GL journal 500 / 510 filter does not read it (yet).

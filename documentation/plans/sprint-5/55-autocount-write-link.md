@@ -166,7 +166,7 @@ New package `service_backend/modules/autocount/write_back/`:
   Strict parse: https only, no query / fragment / params / encoded or dot segments; the last path
   segment must equal an allowlisted book exactly. Called on EVERY write request, not only at init.
 - `client.py`: `AutoCountWriteClient` (POST / PUT only, JSON body, reuses the SSRF guard and redirect
-  ban of `http_client.py:74-85`). Never retries a write (a `DtlKey 0` row would be added twice).
+  ban of `http_client.py:74-85`). Never retries a write blindly (a `DtlKey 0` row would be added twice): after a timeout `timeout_readback.send_settled` reads the document back and resends only a write that read back unchanged.
 - `reader.py`: one-document GET by DocKey through `<doc>bydocdate?DocDate=` (filter by DocKey, refuse
   0 or 2+ matches); `Details` -> `_lines` so the existing PO / SO mapping profiles read it
   (`mapping.py:1222`, `:1234`). SPO = header `ShippingPO "T"`.

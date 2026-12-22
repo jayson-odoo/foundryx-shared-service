@@ -44,12 +44,18 @@ class WriteConnectionError(Exception):
         super().__init__(code)
 
 
+def is_production() -> bool:
+    """The ONE production check of AutoCount writes (the guard and simulate mode): ``environment`` exactly
+    ``production``. Anything else is not production: db3 only, every company simulated by default."""
+    return settings.environment == _PRODUCTION
+
+
 def writable_books() -> frozenset[str]:
     """The books a write may name right now: the code ceiling AND the operator list AND,
     unless the environment is exactly ``production``, the test books. Read per call."""
     listed = frozenset(settings.autocount_write_allowed_books_list)
     books = WRITE_ALLOWED_BOOKS & listed
-    if settings.environment != _PRODUCTION:
+    if not is_production():
         books = books & TEST_BOOKS
     return books
 

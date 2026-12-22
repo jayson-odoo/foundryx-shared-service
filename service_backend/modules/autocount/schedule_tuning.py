@@ -28,7 +28,7 @@ from typing import Any, Dict, List, Optional
 from sqlalchemy.orm import Session
 
 from .canonical.documents import (
-    ENTITY_AR_OUTSTANDING,
+    AR_SNAPSHOT_ENTITY_TYPES,
     ENTITY_SALES_ORDER,
     is_document_entity,
 )
@@ -84,7 +84,7 @@ class TuningPlan:
 
 def _is_fast_document(entity_type: str) -> bool:
     return (
-        is_document_entity(entity_type) and entity_type != ENTITY_AR_OUTSTANDING
+        is_document_entity(entity_type) and entity_type not in AR_SNAPSHOT_ENTITY_TYPES
     ) or entity_type == ENTITY_GOODS_RECEIVED_NOTE
 
 

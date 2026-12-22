@@ -11,6 +11,7 @@ from sqlalchemy.orm import Session
 from app.database import get_db
 from app.dependencies import get_actor_user_id, require_permission
 from app.models.user import User
+from app.import_engine.sanitize import sanitize_row
 from ..schemas import (
     AssignMembersRequest,
     BusinessHoursResponse,
@@ -31,6 +32,7 @@ from ..services.business_hours import BusinessHoursService, BusinessHoursValidat
 from ..services.workspace_service import (
     DefaultWorkspaceProtected,
     WorkspaceExternalRefInUse,
+    WorkspaceMemberNotInTenant,
     WorkspaceNotFound,
     WorkspaceService,
 )
@@ -134,9 +136,9 @@ def export_workspaces(
     }
     buf = io.StringIO()
     writer = csv.writer(buf)
-    writer.writerow(body.columns)
+    writer.writerow(sanitize_row(body.columns))
     for w in items:
-        writer.writerow([col_value.get(c, lambda _w: "")(w) for c in body.columns])
+        writer.writerow(sanitize_row(col_value.get(c, lambda _w: "")(w) for c in body.columns))
     return buf.getvalue()
 
 
@@ -238,6 +240,8 @@ def assign_members(
         WorkspaceService(db).assign_members(ws_id, body.userIds, current_user.tenant_id)
     except WorkspaceNotFound:
         raise HTTPException(status.HTTP_404_NOT_FOUND, "Workspace not found.")
+    except WorkspaceMemberNotInTenant:
+        raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY, "User not found.")
     return Response(status_code=status.HTTP_204_NO_CONTENT)
 
 

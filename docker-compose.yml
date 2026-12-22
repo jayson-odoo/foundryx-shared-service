@@ -8,25 +8,38 @@
 # they are recreated in place each deploy. Only the API + frontend swap colors.
 #
 # Secrets (JWT_SECRET, FERNET_KEY, OMNICHANNEL_FERNET_KEY, POSTGRES_PASSWORD,
-# NEXTAUTH_SECRET, META_*, SMTP_*) come from a server-side .env file at the repo
-# root - see .env.example. No secret carries an inline default here.
+# REDIS_PASSWORD, NEXTAUTH_SECRET, META_*, SMTP_*) come from a server-side .env
+# file at the repo root - see .env.example. No secret carries an inline default.
 
 x-backend-env: &backend-env
   DATABASE_URL: postgresql://${POSTGRES_USER:-foundryx}:${POSTGRES_PASSWORD:?set in .env}@db:5432/${POSTGRES_DB:-foundryx_service}
   POSTGRES_ADMIN_URL: postgresql://${POSTGRES_USER:-foundryx}:${POSTGRES_PASSWORD:?set in .env}@db:5432/postgres
-  REDIS_URL: redis://redis:6379/0
+  # Two-argument form (`default:`) on purpose: it authenticates against a Redis
+  # with or without a password, so the same URL works before and after the redis
+  # container is recreated with its password (see scripts/blue_green_deploy.sh).
+  # REDIS_PASSWORD must be URL-safe (hex).
+  REDIS_URL: redis://default:${REDIS_PASSWORD:?set in .env}@redis:6379/0
   CELERY_TASK_ALWAYS_EAGER: "false"          # prod runs the real workers below
   JWT_SECRET: ${JWT_SECRET:?set in .env}
   JWT_ALGORITHM: ${JWT_ALGORITHM:-HS256}
   ACCESS_TOKEN_EXPIRE_MINUTES: ${ACCESS_TOKEN_EXPIRE_MINUTES:-1440}
   FERNET_KEY: ${FERNET_KEY:?set in .env}
   OMNICHANNEL_FERNET_KEY: ${OMNICHANNEL_FERNET_KEY:?set in .env}
+  PLANNER3D_WORKER_TOKEN_SHA256: ${PLANNER3D_WORKER_TOKEN_SHA256:-}   # sha256 hex of the planner3d Mac worker token; empty = no worker
+  # Claude 3D engine in Shared Service (SS-PLANNER3D-CLAUDE-WORKER). The key is NOT
+  # here: it is the tenant's Anthropic connection (Settings > Integrations, Fernet).
+  PLANNER3D_RUNNER_URL: ${PLANNER3D_RUNNER_URL:-http://planner3d_runner:8012}
+  PLANNER3D_CLAUDE_ENABLED: ${PLANNER3D_CLAUDE_ENABLED:-true}
   API_HOST: 0.0.0.0
   API_PORT: 8001
   WORKERS: ${BACKEND_WORKERS:-4}
   API_DB_LOCK_TIMEOUT_SECONDS: ${API_DB_LOCK_TIMEOUT_SECONDS:-10}
   API_DB_LONG_LOCK_TIMEOUT_SECONDS: ${API_DB_LONG_LOCK_TIMEOUT_SECONDS:-300}
-  ENVIRONMENT: production
+  # SS-AUTOCOUNT-SIMULATE: production stays the default so the prod host keeps running even if a deploy could not
+  # rewrite its .env (deploy.yml also writes ENVIRONMENT=production explicitly). Any NON-prod host started from this
+  # file (dev, crew copy, sandbox) MUST set ENVIRONMENT (e.g. staging): only then is every AutoCount company
+  # simulated by default and a real write limited to the test book.
+  ENVIRONMENT: ${ENVIRONMENT:-production}
   DEBUG: "false"
   # Behind Caddy (sets X-Forwarded-*). Real client IP for the auth throttle +
   # connector IP allowlist, correct scheme/host for generated links & cookies.
@@ -83,7 +96,10 @@ x-backend-env: &backend-env
   # RECREATED (`docker compose up -d`), a `restart` keeps the old environment.
   AUTOCOUNT_WRITE_ALLOWED_BOOKS: ${AUTOCOUNT_WRITE_ALLOWED_BOOKS:-db3}
   AUTOCOUNT_PROJECT_REGISTRATION_ENABLED: ${AUTOCOUNT_PROJECT_REGISTRATION_ENABLED:-false}
+  AUTOCOUNT_WRITE_TIMEOUT_RETRIES: ${AUTOCOUNT_WRITE_TIMEOUT_RETRIES:-1}
   AUTOCOUNT_PROJECT_REGISTRATIONS_FEED_BOOKS: ${AUTOCOUNT_PROJECT_REGISTRATIONS_FEED_BOOKS:-db3}
+  # SS-OPEN-BELOW-FLOOR - false = billing reconciles read the start-date floor only.
+  AUTOCOUNT_OPEN_BILLS_BELOW_FLOOR: ${AUTOCOUNT_OPEN_BILLS_BELOW_FLOOR:-true}
   AUTOCOUNT_SINK_BATCH_SIZE: ${AUTOCOUNT_SINK_BATCH_SIZE:-200}
   AUTOCOUNT_SINK_TIMEOUT_SECONDS: ${AUTOCOUNT_SINK_TIMEOUT_SECONDS:-300}
   # Ceiling 4; Sorento accepted 2 after measuring #710 (4 async ingest workers
@@ -91,6 +107,9 @@ x-backend-env: &backend-env
   # concurrency per tenant from that Sorento connection's own Push concurrency
   # field instead (feat/sink-concurrency-ui), not by editing this default.
   AUTOCOUNT_SINK_CONCURRENCY: ${AUTOCOUNT_SINK_CONCURRENCY:-1}
+  # SS-SO-CREATED-BY - true = bulk sales / purchase order pushes also carry the
+  # raw line notes (up to 2 MB a line). Confirm the CRM's request limit first.
+  AUTOCOUNT_SINK_LINE_NOTES: ${AUTOCOUNT_SINK_LINE_NOTES:-false}
   # SS-SO-FAST-QUEUE - the queue document incrementals are published on
   # (consumed by worker_jobs_docs). `-` not `:-` on purpose: an EMPTY value is
   # the rollback lever (documents ride `jobs` again), it must not be replaced
@@ -159,6 +178,11 @@ services:
       -c max_connections=200
       -c shared_buffers=512MB
       -c log_min_duration_statement=500
+      -c shared_preload_libraries=pg_stat_statements
+      -c pg_stat_statements.track=top
+    # SS-MEM-TRIM: pg_stat_statements so the owner can read the top queries
+    # (needs `CREATE EXTENSION IF NOT EXISTS pg_stat_statements` once).
+    mem_limit: 3g
     ports:
       - "127.0.0.1:${POSTGRES_PORT:-5432}:5432"
     volumes:
@@ -175,7 +199,10 @@ services:
   redis:
     image: redis:7-alpine
     container_name: foundryx_ss_redis
-    command: redis-server --appendonly yes
+    command: redis-server --appendonly yes --requirepass "${REDIS_PASSWORD:?set in .env}"
+    # SS-MEM-TRIM: 2.7x the 6 Dec reading; no maxmemory/eviction on purpose (a
+    # broker must never evict queued tasks).
+    mem_limit: 2g
     # Loopback-only, for the SSH-tunneled pilot stt/bots workers (Mac Mini) -
     # see DEPLOY.md; never expose publicly.
     ports:
@@ -196,6 +223,7 @@ services:
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set in .env}
       SCHEDULE: "@daily"
       BACKUP_KEEP_DAYS: 7
+    mem_limit: 512m
     volumes:
       - ./backups:/backups
     depends_on:
@@ -231,7 +259,12 @@ services:
       WORKER_DB_STATEMENT_TIMEOUT_SECONDS: ${WORKER_DB_STATEMENT_TIMEOUT_SECONDS:-0}
       WORKER_DB_LOCK_TIMEOUT_SECONDS: ${WORKER_DB_LOCK_TIMEOUT_SECONDS:-0}
       WORKER_DB_IDLE_IN_TRANSACTION_SESSION_TIMEOUT_SECONDS: ${WORKER_DB_IDLE_IN_TRANSACTION_SESSION_TIMEOUT_SECONDS:-0}
-    command: ["celery", "-A", "app.workflow_engine.worker", "worker", "-Q", "workflow", "--loglevel", "info"]
+    # SS-MEM-TRIM (owner 6 Dec, 2.67 GB): no -c meant one child per CPU, and no
+    # child was ever recycled. Two children carry the beat ticks (prefetch 1);
+    # each child is replaced after 200 tasks, or after a task that left it above
+    # ~400 MB (checked only when a task ENDS - never cuts one short).
+    command: ["celery", "-A", "app.workflow_engine.worker", "worker", "-Q", "workflow", "-c", "2", "--max-tasks-per-child", "200", "--max-memory-per-child", "400000", "--loglevel", "info"]
+    mem_limit: 4g
     healthcheck:
       disable: true
     networks:
@@ -258,7 +291,9 @@ services:
       WORKER_DB_STATEMENT_TIMEOUT_SECONDS: ${WORKER_DB_STATEMENT_TIMEOUT_SECONDS:-0}
       WORKER_DB_LOCK_TIMEOUT_SECONDS: ${WORKER_DB_LOCK_TIMEOUT_SECONDS:-0}
       WORKER_DB_IDLE_IN_TRANSACTION_SESSION_TIMEOUT_SECONDS: ${WORKER_DB_IDLE_IN_TRANSACTION_SESSION_TIMEOUT_SECONDS:-0}
-    command: ["celery", "-A", "app.workflow_engine.worker", "worker", "-Q", "jobs", "-c", "2", "--loglevel", "info"]
+    command: ["celery", "-A", "app.workflow_engine.worker", "worker", "-Q", "jobs", "-c", "2", "--max-tasks-per-child", "200", "--max-memory-per-child", "400000", "--loglevel", "info"]
+    # SS-MEM-TRIM: 1.5x+ the 6 Dec reading, with room for a build's peak.
+    mem_limit: 2g
     healthcheck:
       disable: true
     networks:
@@ -280,18 +315,74 @@ services:
       WORKER_DB_STATEMENT_TIMEOUT_SECONDS: ${WORKER_DB_STATEMENT_TIMEOUT_SECONDS:-0}
       WORKER_DB_LOCK_TIMEOUT_SECONDS: ${WORKER_DB_LOCK_TIMEOUT_SECONDS:-0}
       WORKER_DB_IDLE_IN_TRANSACTION_SESSION_TIMEOUT_SECONDS: ${WORKER_DB_IDLE_IN_TRANSACTION_SESSION_TIMEOUT_SECONDS:-0}
-    command: ["celery", "-A", "app.workflow_engine.worker", "worker", "-Q", "jobs_docs", "-c", "2", "--loglevel", "info"]
+    command: ["celery", "-A", "app.workflow_engine.worker", "worker", "-Q", "jobs_docs", "-c", "2", "--max-tasks-per-child", "200", "--max-memory-per-child", "400000", "--loglevel", "info"]
+    mem_limit: 2g
     healthcheck:
       disable: true
     networks:
       - foundryx_ss_network
+
+  # ---------------- Planner 3D Claude engine (SS-PLANNER3D-CLAUDE-WORKER) ----
+  # One Claude 3D model job at a time (10-50 min each), on its OWN queue so it
+  # never blocks `jobs` / `workflow`. Holds the usual backend env (it needs the
+  # DB and the Fernet key to read the tenant's Anthropic connection) and is the
+  # ONLY service on the runner network.
+  worker_planner3d:
+    <<: *backend-base
+    container_name: foundryx_ss_worker_planner3d
+    environment: *backend-env
+    command: ["celery", "-A", "app.workflow_engine.worker", "worker", "-Q", "planner3d", "-c", "1", "--max-tasks-per-child", "200", "--max-memory-per-child", "400000", "--loglevel", "info"]
+    # It parses + renders the GLB a script made: a bound keeps a hostile model from
+    # starving the host (an OOM only fails / requeues that one job).
+    mem_limit: 3g
+    healthcheck:
+      disable: true
+    networks:
+      - foundryx_ss_network
+      - foundryx_ss_p3runner
+
+  # Runs the Python a Claude model wrote (planner3d_runner/Dockerfile: only
+  # planner3d_engine + planner3d_runner + numpy/scipy/trimesh/manifold3d).
+  # Hardened by deployment: non-root, read-only rootfs, no capabilities, no
+  # privilege gain, memory/pids caps, ONLY the internal runner network (no
+  # internet, no db/redis) and NO environment: no database URL, no Redis, no
+  # Fernet key, no Anthropic key. Not part of the deploy health gate: if it is
+  # down, Claude jobs fail with "The 3D script runner is not reachable".
+  planner3d_runner:
+    image: ${IMAGE_REPO:-jayson1004/foundryx-shared-service}:planner3d-runner-${IMAGE_TAG:-latest}
+    build:
+      context: ./service_backend
+      dockerfile: planner3d_runner/Dockerfile
+    container_name: foundryx_ss_planner3d_runner
+    restart: unless-stopped
+    # tini as PID 1 reaps orphans (zombies must not eat pids_limit); the server
+    # also kills every leftover process of its uid before and after each job.
+    init: true
+    read_only: true
+    tmpfs:
+      - /tmp:size=512m,uid=10002,gid=10002,mode=0700
+    cap_drop: [ALL]
+    security_opt:
+      - no-new-privileges:true
+    mem_limit: 4g
+    pids_limit: 64
+    # SS-MEM-TRIM: the image's HEALTHCHECK starts a fresh Python every 30 s
+    # (~70 ms CPU each). Idle the server itself measures 0% CPU; that probe is
+    # what a one-shot `docker stats` caught at 16.75%. Not deploy-gated, so a
+    # slower probe loses nothing.
+    healthcheck:
+      interval: 2m
+    networks:
+      - foundryx_ss_p3runner
 
   # ---------------- (Code runner removed - workflow Code action not deployed) --
   worker_omni:
     <<: *backend-base
     container_name: foundryx_ss_worker_omni
     environment: *backend-env
-    command: ["celery", "-A", "modules.omnichannel.worker", "worker", "-Q", "omni", "--loglevel", "info"]
+    command: ["celery", "-A", "modules.omnichannel.worker", "worker", "-Q", "omni", "--max-tasks-per-child", "200", "--max-memory-per-child", "400000", "--loglevel", "info"]
+    # SS-MEM-TRIM: concurrency left as is (chat throughput); children recycle.
+    mem_limit: 1g
     healthcheck:
       disable: true
 
@@ -318,6 +409,7 @@ services:
     container_name: foundryx_ss_beat
     environment: *backend-env
     command: ["celery", "-A", "app.workflow_engine.worker", "beat", "--loglevel", "info"]
+    mem_limit: 512m
     healthcheck:
       disable: true
 
@@ -326,9 +418,18 @@ services:
     <<: *backend-base
     container_name: foundryx_ss_backend_blue
     profiles: ["blue"]
+    # SS-MEM-TRIM: 4 workers + master read 936 MB on 6 Dec; start.sh now
+    # recycles each worker after ~1000 requests.
+    # SS-WRITE-STUCK-FREE: 2g -> 4g. INC-LINK-SLOW-1215: the memory cgroup
+    # killed a worker (about 600 MB each) 3 times mid link at 2g; blue and
+    # green must match (the live `docker update` is reset by the next deploy).
+    mem_limit: 4g
     environment: *backend-env
     networks:
       foundryx_ss_network:
+        aliases:
+          - backend
+      foundryx_ss_web:
         aliases:
           - backend
     ports:
@@ -338,9 +439,18 @@ services:
     <<: *backend-base
     container_name: foundryx_ss_backend_green
     profiles: ["green"]
+    # SS-MEM-TRIM: 4 workers + master read 936 MB on 6 Dec; start.sh now
+    # recycles each worker after ~1000 requests.
+    # SS-WRITE-STUCK-FREE: 2g -> 4g. INC-LINK-SLOW-1215: the memory cgroup
+    # killed a worker (about 600 MB each) 3 times mid link at 2g; blue and
+    # green must match (the live `docker update` is reset by the next deploy).
+    mem_limit: 4g
     environment: *backend-env
     networks:
       foundryx_ss_network:
+        aliases:
+          - backend
+      foundryx_ss_web:
         aliases:
           - backend
     ports:
@@ -359,6 +469,7 @@ services:
         NEXT_PUBLIC_META_GRAPH_VERSION: ${NEXT_PUBLIC_META_GRAPH_VERSION:-v19.0}
     container_name: foundryx_ss_frontend_blue
     profiles: ["blue"]
+    mem_limit: 768m  # SS-MEM-TRIM: 149 MB on 6 Dec + the two tmpfs mounts count here
     <<: *frontend-hardening
     environment: &frontend-env
       NODE_ENV: production
@@ -373,7 +484,7 @@ services:
       NEXTAUTH_SECRET: ${NEXTAUTH_SECRET:?set in .env}
     restart: unless-stopped
     networks:
-      - foundryx_ss_network
+      - foundryx_ss_web
     ports:
       - "127.0.0.1:3200:3001"
 
@@ -389,21 +500,65 @@ services:
         NEXT_PUBLIC_META_GRAPH_VERSION: ${NEXT_PUBLIC_META_GRAPH_VERSION:-v19.0}
     container_name: foundryx_ss_frontend_green
     profiles: ["green"]
+    mem_limit: 768m  # SS-MEM-TRIM: 149 MB on 6 Dec + the two tmpfs mounts count here
     <<: *frontend-hardening
     environment: *frontend-env
     restart: unless-stopped
     networks:
-      - foundryx_ss_network
+      - foundryx_ss_web
     ports:
       - "127.0.0.1:3210:3001"
+
+  # ---------------- Sorento designer studio (ECOHUB-DESIGNER-FORK) -----------
+  # OPT-IN: off unless STUDIO_IMAGE is set in .env. Only then does
+  # scripts/blue_green_deploy.sh pull + start it (profile "studio") and route
+  # https://${APP_DOMAIN}/studio/* to it (Caddy `handle`, prefix kept: the app's
+  # basePath is /studio). Image: the private EDS Sorento fork
+  # (jayson-odoo/ecohub-designer-studio). Env list: DEPLOY.md "Designer studio".
+  # It reaches the planner3d studio adapter through the PUBLIC backend URL, so a
+  # blue/green colour swap never strands it.
+  studio:
+    image: ${STUDIO_IMAGE:-ghcr.io/jayson-odoo/ecohub-designer-studio:unset}
+    container_name: foundryx_ss_studio
+    restart: unless-stopped
+    profiles: ["studio"]
+    environment:
+      # Never empty: an empty URL would put the studio on its mock data.
+      STUDIO_BACKEND_URL: ${STUDIO_BACKEND_URL:-https://${APP_DOMAIN:-localhost}${BACKEND_PATH:-/be}/planner3d/studio}
+      # Signs the studio session cookie the launch route sets (>= 32 chars, its own value).
+      AUTH_SECRET: ${STUDIO_AUTH_SECRET:-}
+      # The CRM origin, so the CRM may show the studio in a frame.
+      STUDIO_EN_ORIGINS: ${STUDIO_EN_ORIGINS:-}
+      # No links back to EcoHub pages on the Sorento copy.
+      EN_URL: ""
+    cap_drop: [ALL]
+    security_opt:
+      - no-new-privileges:true
+    mem_limit: 768m
+    volumes:
+      # EDS keeps its local data here (routes the adapter does not serve).
+      - foundryx_ss_studio_data:/app/.data
+    # Like the frontend colors: off the db/redis network, it only needs the
+    # public backend URL.
+    networks:
+      - foundryx_ss_web
+    ports:
+      - "127.0.0.1:${STUDIO_HOST_PORT:-3300}:4620"
 
 volumes:
   foundryx_ss_pg:
     driver: local
   foundryx_ss_redis:
     driver: local
+  foundryx_ss_studio_data:
+    driver: local
 
 networks:
+  # Planner 3D runner network: internal (no route out), only worker_planner3d and
+  # planner3d_runner are on it.
+  foundryx_ss_p3runner:
+    driver: bridge
+    internal: true
   foundryx_ss_network:
     driver: bridge
     # PINNED so a `docker compose down` / network recreate yields the SAME
@@ -415,3 +570,17 @@ networks:
       config:
         - subnet: 172.21.0.0/16
           gateway: 172.21.0.1
+
+  # Frontend-to-backend only. The frontend colors join this network (not the
+  # db/redis one); the backend colors join both and answer to `backend` here.
+  # Not `internal`: the frontend still needs outbound access and published ports.
+  #
+  # The name must sort AFTER foundryx_ss_network: Docker orders a container's
+  # networks by name, and a dual-homed backend must keep its default route on
+  # foundryx_ss_network. The subnet is pinned outside Docker's default address
+  # pools, and logins keep their real client address.
+  foundryx_ss_web:
+    driver: bridge
+    ipam:
+      config:
+        - subnet: 10.250.21.0/24

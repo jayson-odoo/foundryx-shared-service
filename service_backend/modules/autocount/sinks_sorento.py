@@ -53,9 +53,16 @@ from app.db_errors import db_error_in, stored_error_text
 from .canonical.base import CanonicalRecord
 from .canonical.documents import (
     PACKAGE_LINES_MIN_CONTRACT,
+    FURTHER_DESC_RTF_MIN_CONTRACT,
+    ACCOUNT_NO_MIN_CONTRACT,
+    DELIVERY_BRANCH_MIN_CONTRACT,
+    EINVOICE_MIN_CONTRACT,
+    GL_JOURNAL_AGENT_MIN_CONTRACT,
+    CREATED_BY_MIN_CONTRACT,
     REPLACES_LINE_REF_MIN_CONTRACT,
     CanonicalBillingDocument,
     CanonicalDocument,
+    CanonicalGlJournalLines,
     CanonicalPurchaseOrder,
     CanonicalSalesOrder,
     CanonicalShippingOrder,
@@ -66,6 +73,9 @@ from .canonical.documents import (
     LINKED_DOCUMENT_ENTITY_TYPES,
     BILLING_DOCUMENT_ENTITY_TYPES,
     ENTITY_AR_OUTSTANDING,
+    ENTITY_AR_KNOCKOFFS,
+    ENTITY_GL_ACCOUNTS,
+    ENTITY_GL_JOURNAL_LINES,
 )
 from .canonical.masters import (
     ENTITY_BRAND,
@@ -166,6 +176,12 @@ _ENTITY_PATH: Dict[str, str] = {
     # its own (contract 2.10, no deletions door). Gated below.
     **{entity_type: "billing_documents" for entity_type in BILLING_DOCUMENT_ENTITY_TYPES},
     ENTITY_AR_OUTSTANDING: "ar_outstanding",
+    # SS-AR-KNOCKOFFS (contract 2.17) - its own door, no deletions door.
+    ENTITY_AR_KNOCKOFFS: "ar_knockoffs",
+    # SS-GL-JOURNALS (contract 2.19) - its own door, no deletions door.
+    ENTITY_GL_JOURNAL_LINES: "gl_journal_lines",
+    # GL-ACCOUNTS-SS (contract 2.20) - one record per book, no deletions door.
+    ENTITY_GL_ACCOUNTS: "gl_accounts",
 }
 
 # Outcomes Sorento may report per record. `created`/`updated` = delivered;
@@ -364,6 +380,19 @@ LINKED_DOCUMENTS_CONTRACT_VERSION = 2.8
 # ``ContractVersion``: the float literal ``2.10`` is 2.1 (BL-SS-289).
 BILLING_DOCUMENTS_CONTRACT_VERSION = ContractVersion(2, 6)
 AR_OUTSTANDING_CONTRACT_VERSION = ContractVersion(2, 10)
+# SS-AR-KNOCKOFFS - the knock-off door (sorento-crm
+# `CONTRACT-ar-knockoffs-feed.md`, contract 2.17, beside 2.10).
+AR_KNOCKOFFS_CONTRACT_VERSION = ContractVersion(2, 17)
+# SS-GL-JOURNALS - the GL journal lines door (sorento-crm
+# `CONTRACT-gl-journal-lines-feed.md`, contract 2.19).
+GL_JOURNAL_LINES_CONTRACT_VERSION = ContractVersion(2, 19)
+# SALES-CN-AGENT-8DEC - `debtor_code` / `agent_code` on a GL line (contract
+# 2.21); pinned equal to `documents.GL_JOURNAL_AGENT_MIN_CONTRACT`.
+GL_JOURNAL_AGENT_CONTRACT_VERSION = ContractVersion(*GL_JOURNAL_AGENT_MIN_CONTRACT)
+# GL-ACCOUNTS-SS - the chart of accounts door (sorento-crm
+# `CONTRACT-gl-accounts-feed.md`, contract 2.20; the entity-name gate keeps it
+# shut on a 2.20 CRM that does not advertise `gl_accounts`).
+GL_ACCOUNTS_CONTRACT_VERSION = ContractVersion(2, 20)
 
 # Plan 37 (CRM #1988) - the item classes door (contract 2.11). A
 # ``ContractVersion`` for the same two-digit-minor reason as 2.10 above.
@@ -381,9 +410,96 @@ REPLACES_LINE_REF_CONTRACT_VERSION = ContractVersion(*REPLACES_LINE_REF_MIN_CONT
 # 2.13); sent only when the CRM ADVERTISES at least this (``extra="forbid"``).
 PACKAGE_LINES_CONTRACT_VERSION = ContractVersion(*PACKAGE_LINES_MIN_CONTRACT)
 
+# SS-FURTHER-DESC-SEND (sorento-crm #2766) - `further_description_rtf` (raw
+# line Further Description) on SO and PO lines; sent only when the CRM
+# ADVERTISES at least this (line ingest is ``extra="forbid"``).
+FURTHER_DESC_RTF_CONTRACT_VERSION = ContractVersion(*FURTHER_DESC_RTF_MIN_CONTRACT)
+
+# SS-ACCOUNT-NO (CRM lane SALES-FIGURE-PARITY B) - `account_no` (the line's own
+# AutoCount posting account) on billing lines; sent only when the CRM
+# ADVERTISES at least this (billing ingest is ``extra="forbid"``).
+ACCOUNT_NO_CONTRACT_VERSION = ContractVersion(*ACCOUNT_NO_MIN_CONTRACT)
+
+# DELIVERY-BRANCH-S5-SS (CRM lane DELIVERY-BRANCH-S5-CRM) - `branch_code` on
+# SO + billing headers and `do_refs` on billing headers; sent only when the CRM
+# ADVERTISES at least this (SO and billing ingest are ``extra="forbid"``).
+DELIVERY_BRANCH_CONTRACT_VERSION = ContractVersion(*DELIVERY_BRANCH_MIN_CONTRACT)
+
+# EINVOICE-LINK-SS (CRM lane EINVOICE-LINK) - the e-invoice header fields on
+# billing records; sent only when the CRM ADVERTISES at least this (billing
+# ingest is ``extra="forbid"``).
+EINVOICE_CONTRACT_VERSION = ContractVersion(*EINVOICE_MIN_CONTRACT)
+
+# ASK-CS-AC-SS (CRM lane ASK-CS-AC-CRM) - `created_by` (AutoCount
+# `SO.CreatedUserID`) on SO headers; sent only when the CRM ADVERTISES at
+# least this.
+CREATED_BY_CONTRACT_VERSION = ContractVersion(*CREATED_BY_MIN_CONTRACT)
+
 # Plan 72 (sorento-crm #2676, contract 2.15) - the project registrations doc
 # feed: >= 2.15 AND `project_registrations` advertised.
 PROJECT_REGISTRATIONS_CONTRACT_VERSION = ContractVersion(2, 15)
+
+# SS-FURTHER-DESC-SEND - the raw line RTF (up to 2 MiB per line) makes a
+# record-count chunk unbounded in bytes. An ingest chunk closes early once its
+# documents' `further_description_rtf` reach this many UTF-8 bytes (a single
+# document over it goes alone). Records with no RTF chunk exactly as before.
+FURTHER_DESC_RTF_CHUNK_BYTES = 8 * 1024 * 1024
+
+
+def _rtf_bytes(record: Any) -> int:
+    total = 0
+    for line in getattr(record, "lines", None) or ():
+        text = getattr(line, "further_description_rtf", None)
+        if isinstance(text, str):
+            total += len(text.encode("utf-8"))
+    return total
+
+
+def chunk_by_rtf_bytes(
+    records: List[Any], batch_size: int, max_lines: Optional[int] = None,
+) -> List[List[Any]]:
+    """``records`` in order, in chunks of at most ``batch_size`` records whose
+    line RTF totals at most ``FURTHER_DESC_RTF_CHUNK_BYTES`` and, when
+    ``max_lines`` is set, whose ``lines`` total at most ``max_lines`` (a single
+    heavier record is a chunk of its own). Without any RTF or line cap this is
+    the plain ``batch_size`` slicing."""
+    chunks: List[List[Any]] = []
+    current: List[Any] = []
+    weight = 0
+    line_count = 0
+    for record in records:
+        size = _rtf_bytes(record)
+        lines = len(getattr(record, "lines", None) or ()) if max_lines is not None else 0
+        if current and (
+            len(current) >= batch_size
+            or weight + size > FURTHER_DESC_RTF_CHUNK_BYTES
+            or (max_lines is not None and line_count + lines > max_lines)
+        ):
+            chunks.append(current)
+            current, weight, line_count = [], 0, 0
+        current.append(record)
+        weight += size
+        line_count += lines
+    if current:
+        chunks.append(current)
+    return chunks
+
+
+# SS-KNOCKOFFS-NULL-KEY item 2a (first prod ar_outstanding push came back
+# HTTP 504): an ar_outstanding record is one DEBTOR carrying every open
+# document as `documents[]` (its lines), so `batch_size` debtors per POST can
+# be thousands of documents. A chunk also closes once its open documents
+# reach this many; a single debtor over it goes alone.
+AR_OUTSTANDING_CHUNK_DOCUMENTS = 1500
+
+_CHUNK_MAX_LINES: Dict[str, int] = {ENTITY_AR_OUTSTANDING: AR_OUTSTANDING_CHUNK_DOCUMENTS}
+
+
+def chunk_for_entity(entity_type: str, records: List[Any], batch_size: int) -> List[List[Any]]:
+    """The ingest chunks for ``entity_type``: ``chunk_by_rtf_bytes`` plus the
+    entity's per-POST line cap where it has one (only ar_outstanding)."""
+    return chunk_by_rtf_bytes(records, batch_size, _CHUNK_MAX_LINES.get(entity_type))
+
 
 # The contract each doc feed's mode gate and run-time CONTRACT_GATE need.
 DOC_FEED_CONTRACT_VERSIONS: Dict[str, float] = {
@@ -431,11 +547,27 @@ CONTRACT_GATED_ENTITIES: Dict[str, Tuple[float, str]] = {
         for entity_type in BILLING_DOCUMENT_ENTITY_TYPES
     },
     ENTITY_AR_OUTSTANDING: (AR_OUTSTANDING_CONTRACT_VERSION, "ar_outstanding"),
+    # SS-AR-KNOCKOFFS - the consumer must advertise `ar_knockoffs`.
+    ENTITY_AR_KNOCKOFFS: (AR_KNOCKOFFS_CONTRACT_VERSION, "ar_knockoffs"),
+    # SS-GL-JOURNALS - the consumer must advertise `gl_journal_lines`.
+    ENTITY_GL_JOURNAL_LINES: (GL_JOURNAL_LINES_CONTRACT_VERSION, "gl_journal_lines"),
+    # GL-ACCOUNTS-SS - the consumer must advertise `gl_accounts`.
+    ENTITY_GL_ACCOUNTS: (GL_ACCOUNTS_CONTRACT_VERSION, "gl_accounts"),
     # Plan 37 - the consumer must advertise `item_classes`.
     ENTITY_ITEM_CLASS: (ITEM_CLASSES_CONTRACT_VERSION, "item_classes"),
     # Plan 60 - the consumer must advertise `payment_terms`.
     ENTITY_PAYMENT_TERM: (PAYMENT_TERMS_CONTRACT_VERSION, "payment_terms"),
 }
+
+# SS-SO-CREATED-BY - entities whose DOOR is open to every CRM but whose payload
+# carries version-gated FIELDS (`created_by`, `branch_code`, the raw line notes,
+# `replaces_line_ref`). ``CompanyService.sink_for_company`` reads the version for
+# these and refuses to deliver when it cannot: an order marked PUSHED without
+# the field is never offered again. A new gated field on another entity adds it
+# here (pinned by ``test_every_entity_with_a_version_gated_field_reads_the_version``).
+CONTRACT_FIELD_ENTITIES: Tuple[str, ...] = (
+    ENTITY_SALES_ORDER, ENTITY_PURCHASE_ORDER, ENTITY_SHIPPING_ORDER,
+)
 
 # Gated entities that must NEVER be "delivered" through the logging-sink
 # fallback while their gate is shut: the fallback marks staged rows PUSHED
@@ -449,10 +581,22 @@ PUSH_REFUSES_LOGGING_FALLBACK: Tuple[str, ...] = (
     ENTITY_STOCK_BALANCE,
 ) + LINKED_DOCUMENT_ENTITY_TYPES + BILLING_DOCUMENT_ENTITY_TYPES + (
     ENTITY_AR_OUTSTANDING,
+    # SS-AR-KNOCKOFFS - a fallback "push" would mark the document delivered and
+    # its Paid on would never reach the CRM until a knock-off changed again.
+    ENTITY_AR_KNOCKOFFS,
+    # SS-GL-JOURNALS - a fallback "push" would mark the month delivered.
+    ENTITY_GL_JOURNAL_LINES,
+    # GL-ACCOUNTS-SS - a fallback "push" would mark the chart delivered and an
+    # unchanged chart would never be offered again after the CRM upgrades.
+    ENTITY_GL_ACCOUNTS,
     ENTITY_ITEM_CLASS,
     # Plan 60 - a full list with no watermark, the item class reason.
     ENTITY_PAYMENT_TERM,
 )
+
+
+# ``SorentoSink.read_contract_detail`` stops retrying past this.
+CONTRACT_READ_RETRY_SECONDS = 30.0
 
 
 def sorento_supports_entity(
@@ -669,6 +813,8 @@ class SorentoContractInfo:
 
     version: "ContractVersion"
     entities: List[str]
+    # False = the answer named no version and ``version`` is the 1.0 fallback.
+    version_stated: bool = True
 
 
 class SorentoSinkError(Exception):
@@ -827,6 +973,10 @@ class SorentoSink:
         # line columns of the linked documents (``TransferedQty`` from 2.9);
         # ``None`` (never probed) sends the older shape - fail closed.
         self.advertised_contract_version: Optional[ContractVersion] = None
+        # SS-SO-CREATED-BY - True keeps the raw line notes
+        # (`further_description_rtf`) off the wire whatever the CRM accepts.
+        # Set by ``sink_for_company`` from ``settings.autocount_sink_line_notes``.
+        self.omit_line_notes = False
         # Plan 60 - set once `_customer_contract` has probed for the customer
         # `payment_terms_code` field gate, so a sink probes at most once.
         self._customer_contract_probed = False
@@ -861,6 +1011,14 @@ class SorentoSink:
         # invalid stored value does not re-log on every chunked call a
         # single sync makes.
         self._concurrency_warned = False
+
+    def _client(self) -> httpx.Client:
+        """The client for every call to the tenant-typed base URL. Raises
+        ``OpenProbeError`` before the API key leaves the process when the URL
+        fails the egress guard (BL-SS-376)."""
+        from .http_client import guarded_client_for
+
+        return guarded_client_for(self._base_url, self._timeout, self._transport)
 
     # ── operator-facing text ────────────────────────────────────────────────
 
@@ -976,6 +1134,13 @@ class SorentoSink:
                     contract_version=self.contract_version,
                     advertised_contract=self.advertised_contract_version,
                 ))
+            elif isinstance(record, CanonicalGlJournalLines):
+                # SALES-CN-AGENT-8DEC - `debtor_code` / `agent_code` and the
+                # per-salesperson split ride the advertised contract (>= 2.21).
+                out.append(payload(
+                    contract_version=self.contract_version,
+                    advertised_contract=self.advertised_contract_version,
+                ))
             elif isinstance(record, CanonicalDocument):
                 out.append(payload(contract_version=self.contract_version))
             elif isinstance(record, CanonicalCustomer):
@@ -984,6 +1149,11 @@ class SorentoSink:
                 out.append(payload(advertised_contract=customer_contract))
             else:
                 out.append(payload())
+        if self.omit_line_notes:
+            # The key is dropped, never nulled: absent keeps the CRM's stored note.
+            for body in out:
+                for line in body.get("lines") or ():
+                    line.pop("further_description_rtf", None)
         return out
 
     # ── HTTP ────────────────────────────────────────────────────────────────
@@ -1013,6 +1183,10 @@ class SorentoSink:
         handled 429 - the whole batch is then unresolved and the caller must not
         mark anything delivered.
         """
+        from app.services.url_guard import UrlGuardError
+
+        from .http_client import OpenProbeError
+
         url = f"{self._base_url}/api/v1/external/{path}"
         params = {"dry_run": "true"} if dry_run else None
         body = self._body(payload)
@@ -1027,8 +1201,11 @@ class SorentoSink:
             # Plan 34 - never hold the caller's app-DB read transaction
             # across a Sorento POST (300 s timeout, 429 waits).
             release_read_transactions()
-            with httpx.Client(timeout=self._timeout, transport=self._transport) as client:
-                response = client.post(url, params=params, json=body, headers=headers)
+            try:
+                with self._client() as client:
+                    response = client.post(url, params=params, json=body, headers=headers)
+            except (OpenProbeError, UrlGuardError) as exc:
+                raise SorentoSinkError(f"The Sorento base URL is not allowed: {exc}") from exc
 
             if response.status_code == 200:
                 return response.json()
@@ -1089,6 +1266,7 @@ class SorentoSink:
         adoption rule locally (AC-14-21); two copies would drift and the wrong
         one would be holding the safety gate.
         """
+        records = list(records)
         projected = self._to_records(records)
         summary: Dict[str, int] = {
             "total": 0, "created": 0, "updated": 0, "failed": 0, "retryable": 0
@@ -1098,8 +1276,18 @@ class SorentoSink:
         # of an INITIAL LOAD (the activation gate, AC-22-18) is routinely larger
         # than one batch, and an over-size body is a 413 - which would make the
         # gate un-passable on precisely the companies that most need it.
-        for start in range(0, len(projected), self.batch_size):
-            body = self._post(projected[start : start + self.batch_size], dry_run=True)
+        # SS-KNOCKOFFS-NULL-KEY 2a: an entity with a per-POST line cap (only
+        # ar_outstanding) is sliced by the SAME chunks as ``write_batch``
+        # (``_to_records`` is one-to-one, order kept); every other entity
+        # keeps the plain ``batch_size`` slicing.
+        if self.entity_type in _CHUNK_MAX_LINES:
+            sizes = [len(chunk) for chunk in chunk_for_entity(self.entity_type, records, self.batch_size)]
+        else:
+            sizes = [self.batch_size] * ((len(projected) + self.batch_size - 1) // self.batch_size)
+        start = 0
+        for size in sizes:
+            body = self._post(projected[start : start + size], dry_run=True)
+            start += size
             if on_chunk is not None:
                 on_chunk()
             for key, value in (body.get("summary") or {}).items():
@@ -1376,7 +1564,7 @@ class SorentoSink:
         headers = {"X-API-Key": self._api_key}
         release_read_transactions()  # plan 34
         try:
-            with httpx.Client(timeout=self._timeout, transport=self._transport) as client:
+            with self._client() as client:
                 response = client.get(url, headers=headers)
             if response.status_code != 200:
                 return None
@@ -1384,7 +1572,8 @@ class SorentoSink:
             if not isinstance(body, dict):
                 return None
             raw_version = body.get("version")
-            if isinstance(raw_version, bool) or raw_version is None:
+            stated = not (isinstance(raw_version, bool) or raw_version is None)
+            if not stated:
                 version = ContractVersion(1, 0)
             else:
                 # BL-SS-289 - (major, minor) integers, never a float parse:
@@ -1396,9 +1585,73 @@ class SorentoSink:
                 version = parsed
             entities = body.get("entities")
             entities_list = [str(e) for e in entities] if isinstance(entities, list) else []
-            return SorentoContractInfo(version=version, entities=entities_list)
+            return SorentoContractInfo(
+                version=version, entities=entities_list, version_stated=stated,
+            )
         except Exception:  # noqa: BLE001 - advisory only, must never propagate
             return None
+
+    def read_contract_detail(self) -> Optional["SorentoContractInfo"]:
+        """``fetch_contract_detail`` for a push that must not go out without
+        the answer: a failed read is retried like a chunk POST
+        (``autocount_sink_retry_attempts``, the same backoff) because the CRM's
+        proxy answers a bare 502 now and then. A read that was itself slow is
+        not repeated. ``None`` = still unreadable, an answer that names no
+        version included."""
+        from app.config import settings as _settings
+
+        started = time.monotonic()
+        attempts = max(1, int(_settings.autocount_sink_retry_attempts))
+        for attempt in range(1, attempts + 1):
+            info = self.fetch_contract_detail()
+            if info is not None and info.version_stated:
+                return info
+            if attempt == attempts or time.monotonic() - started > CONTRACT_READ_RETRY_SECONDS:
+                break
+            time.sleep(min(2 ** (attempt - 1), 4))
+        return None
+
+    def fetch_work_calendar(self) -> Tuple[Optional[Dict[str, Any]], Optional[Dict[str, Any]]]:
+        """AUTOCOUNT-LOAD-STRATEGY - the CRM's office hours:
+        ``GET /api/v1/external/work-calendar`` and
+        ``GET /api/v1/external/work-calendar/is-working-day`` (holidays).
+        Returns ``(calendar, working_day)`` bodies; raises
+        ``SorentoWorkCalendarError`` with a plain reason on any failure."""
+        from app.services.url_guard import UrlGuardError
+
+        from .http_client import OpenProbeError
+
+        try:
+            client = self._client()
+        except OpenProbeError as exc:
+            raise SorentoWorkCalendarError("the Sorento base URL is not allowed") from exc
+        headers = {"X-API-Key": self._api_key}
+        release_read_transactions()  # plan 34
+        bodies: List[Optional[Dict[str, Any]]] = []
+        with client:
+            for path in ("/api/v1/external/work-calendar", "/api/v1/external/work-calendar/is-working-day"):
+                try:
+                    response = client.get(f"{self._base_url}{path}", headers=headers)
+                except UrlGuardError as exc:
+                    raise SorentoWorkCalendarError("the Sorento base URL is not allowed") from exc
+                except httpx.HTTPError as exc:
+                    raise SorentoWorkCalendarError("Sorento CRM could not be reached") from exc
+                if response.status_code in (401, 403):
+                    raise SorentoWorkCalendarError(
+                        "the Sorento API key has no access to the work calendar"
+                    )
+                if response.status_code != 200:
+                    raise SorentoWorkCalendarError(
+                        f"Sorento CRM answered HTTP {response.status_code}"
+                    )
+                try:
+                    body = response.json()
+                except ValueError as exc:
+                    raise SorentoWorkCalendarError("Sorento CRM did not answer JSON") from exc
+                if not isinstance(body, dict):
+                    raise SorentoWorkCalendarError("Sorento CRM answered an unexpected shape")
+                bodies.append(body)
+        return bodies[0], bodies[1]
 
     def fetch_contract(self) -> Optional[int]:
         """``GET /api/v1/external/contract`` -> the version Sorento advertises,
@@ -1413,7 +1666,7 @@ class SorentoSink:
         headers = {"X-API-Key": self._api_key}
         release_read_transactions()  # plan 34
         try:
-            with httpx.Client(timeout=self._timeout, transport=self._transport) as client:
+            with self._client() as client:
                 response = client.get(url, headers=headers)
             if response.status_code != 200:
                 return None
@@ -1611,10 +1864,7 @@ class SorentoSink:
         # a concurrent push can never deliver earlier chunks (unmarked) and
         # then stop on a later one. `_to_records` re-checks per chunk.
         self._refuse_contract_1_line_drop(record_list)
-        chunks = [
-            record_list[start : start + self.batch_size]
-            for start in range(0, len(record_list), self.batch_size)
-        ]
+        chunks = chunk_for_entity(self.entity_type, record_list, self.batch_size)
         if not chunks:
             return []
 
@@ -1955,6 +2205,10 @@ def describe_consumer_failure(
         detail = redact(detail)
     detail = _URL_RE.sub("[url]", detail)[:_CONSUMER_SNIPPET_MAX]
     return f"{prefix}{detail}".rstrip(), status, detail
+
+
+class SorentoWorkCalendarError(Exception):
+    """The CRM's work calendar could not be read; the message is plain."""
 
 
 def sorento_sink_from_connection(

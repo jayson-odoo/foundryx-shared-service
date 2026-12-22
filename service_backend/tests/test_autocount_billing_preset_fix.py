@@ -151,9 +151,16 @@ def test_the_restored_line_query_is_the_plan_32_text_byte_for_byte(entity_type):
         _PACKAGE_BILLING_LINE_QUERIES,
     )
 
-    # SS-PACKAGE-LINES later added `ParentDtlKey` to the IV text (only).
+    from modules.autocount.backfill import (
+        _ACCOUNT_NO_BILLING_LINE_QUERIES,
+        _PRE_ACCOUNT_NO_BILLING_LINE_QUERIES,
+    )
+
+    # SS-PACKAGE-LINES later added `ParentDtlKey` to the IV text (only);
+    # SS-ACCOUNT-NO then added `AccNo` to every billing text.
     expected = _PACKAGE_BILLING_LINE_QUERIES.get(entity_type, _OLD_BILLING_DO_LINE_QUERIES[entity_type])
-    assert DOCUMENT_PRESETS[entity_type].line_query == expected
+    assert _PRE_ACCOUNT_NO_BILLING_LINE_QUERIES[entity_type] == expected
+    assert DOCUMENT_PRESETS[entity_type].line_query == _ACCOUNT_NO_BILLING_LINE_QUERIES[entity_type]
 
 
 @pytest.mark.parametrize("entity_type", [ENTITY_CREDIT_NOTE, ENTITY_DEBIT_NOTE])

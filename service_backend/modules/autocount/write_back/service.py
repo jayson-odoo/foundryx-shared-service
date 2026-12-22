@@ -80,6 +80,8 @@ from modules.autocount.write_back.link_lock import SoRowBusy, link_locks, so_row
 from modules.autocount.write_back.payloads import WriteRefusal
 from modules.autocount.write_back.reader import AutoCountDocReader, DocReadError
 from modules.autocount.write_back.primitives import VENDOR_TIMEOUT, is_vendor_timeout, vendor_class_of, vendor_message
+from modules.autocount.write_back.primitives import doc_unchanged
+from modules.autocount.write_back import timeout_readback
 from modules.autocount.write_back.repository import OUTCOME_IN_FLIGHT, OperationRepository, PoSoLinkRepository
 
 if TYPE_CHECKING:  # operations imports this module
@@ -194,7 +196,7 @@ def _header_unchanged(before: Doc, after: Doc, body: Doc) -> bool:
     back unchanged, except the audit stamps, the vendor-computed totals and the
     vendor's Remark1 mirror (plan 65 D1, the one helper every PO verify uses)."""
     keys = {k for k in list(before) + list(body) if k != "Details"
-            and k not in (payloads.DB_UNREAD_MARKER, payloads.DB_LEGACY_MARKER)}
+            and k not in payloads.INTERNAL_MARKERS}
     for key in keys:
         if key.startswith(_HEADER_FREE_PREFIXES) or key in _HEADER_FREE_TOTALS:
             continue
@@ -313,11 +315,17 @@ def verify_relocate(
 
 
 
+ALREADY_LINKED_MESSAGE = "This sales order line is already linked to this purchase order line for this quantity."
+
+
 class WriteBackService(WriteFrame):
     #: True when the caller (an operation) already holds the SO row lock for this link
     so_lock_held: bool = False
     # plan 70: set by the operation that already checked ``location`` against the Location master (split_link)
     location_checked: bool = False
+    # SS-LINK-TRUST-AC: set by the split_link operation: a PO row AutoCount already shows linked to this SO line
+    # for this qty refuses ``ROW_ALREADY_LINKED`` (judged on the link's own fresh PO read, no extra GET)
+    refuse_standing_link: bool = False
     _lock_stack: ExitStack = ExitStack()
 
     # ── public flows ─────────────────────────────────────────────────────────
@@ -542,6 +550,7 @@ class WriteBackService(WriteFrame):
         company = CompanyRepository(self.db).get(tenant_id, company_id)
         if company is None:
             return WriteActionResult(None, OUTCOME_REFUSED, WRITE_DISABLED)
+        self._settle_dead_operations(tenant_id, company.id, plan)
         row = self._new_row(plan, tenant_id, company.id, key_id)
         self._deadline = time.monotonic() + ACTION_DEADLINE_SECONDS
         self._put_sent = False
@@ -596,6 +605,14 @@ class WriteBackService(WriteFrame):
             self._lock_stack.close()
             po_lock.close()
             self.db.rollback()
+
+    def _settle_dead_operations(self, tenant_id: str, company_id: str, plan: _Plan) -> None:
+        """SS-WRITE-STUCK-FREE: a dead never-applied run on the document is settled first (then it holds nothing
+        for ``_check_no_operation``); called before the action row exists, so a settle commit never stores it."""
+        from modules.autocount.write_back.operations import settle_never_applied_ops
+
+        settle_never_applied_ops(self.db, tenant_id=tenant_id, company_id=company_id, doc_type=plan.kind[0],
+                                 doc_key=plan.doc_key)
 
     def _check_no_operation(self, row: AcWriteAction, tenant_id: str, company_id: str, plan: _Plan) -> None:
         """An ``in_progress`` operation on the document (other than the one running this flow) holds it: its
@@ -749,6 +766,10 @@ class WriteBackService(WriteFrame):
             if plan.action == ACTION_UNLINK:
                 return payloads.build_unlink_row(doc, plan.dtl_key, spo_ref=spo_ref)
             assert so_doc is not None and plan.so_dtl_key is not None and plan.qty is not None
+            if self.refuse_standing_link and payloads.take_standing_link(
+                    payloads.standing_links(doc), plan.so_dtl_key, plan.qty):
+                # SS-LINK-TRUST-AC: AutoCount already shows a PO row linked to this SO line for this qty
+                raise WriteRefusal("ROW_ALREADY_LINKED", ALREADY_LINKED_MESSAGE)
             linked = self._so_linked_qty(company, doc, plan.so_dtl_key)
             so_row = next((r for r in so_doc.get("Details") or [] if r.get("DtlKey") == plan.so_dtl_key), None)
             return payloads.build_link(
@@ -803,10 +824,17 @@ class WriteBackService(WriteFrame):
         client = self._client_for(base_url)
         self._check_deadline(row)
         self._put_sent = True
-        try:
-            response = client.put(EDIT_PO_PATH, body)  # never retried
+        try:  # a timeout is read back; an unsaved write is resent up to autocount_write_timeout_retries times
+            settled = self._send_settled(client, body, plan, reader, before)
         except WriteTransportError as exc:
             return self._finish(row, OUTCOME_PENDING, exc.code)
+        if settled.pending is not None:
+            message = timeout_readback.check_message(before.get("DocNo")) if settled.retried else ""
+            return self._finish(row, OUTCOME_PENDING, settled.pending, message=message)
+        if settled.after is not None:  # the PO changed after a timeout: the normal verify decides
+            return self._verify_put(plan, company, client, row, reader, before, body, so_doc, settled.after,
+                                    timeout_client=client)
+        response = settled.response
         row.response_status = response.status_code
         # a failure keeps its status and the redacted text only (AC-57-47); a success as it came
         row.response_json = _safe_body(response.stored) if response.ok else {"text": vendor_message(response.stored, base_url)}
@@ -820,9 +848,57 @@ class WriteBackService(WriteFrame):
         after = self._read_back(plan, reader, before)
         if isinstance(after, WriteActionResult):
             return self._finish(row, OUTCOME_PENDING, after.error_code)
+        return self._verify_put(plan, company, client, row, reader, before, body, so_doc, after)
+
+    def _send_settled(
+        self, client: Any, body: Doc, plan: _Plan, reader: AutoCountDocReader, before: Doc,
+        unchanged_from: Optional[Doc] = None,
+    ) -> "timeout_readback.Settled":
+        """One edit PUT through ``timeout_readback.send_settled``: on a timeout the PO is read back (``_read_back``)
+        and compared with ``unchanged_from`` (default ``before``)."""
+        base = before if unchanged_from is None else unchanged_from
+
+        def read() -> Doc:
+            after = self._read_back(plan, reader, before)
+            if isinstance(after, WriteActionResult):
+                raise DocReadError(after.error_code or "READ_FAILED")
+            return after
+
+        return timeout_readback.send_settled(
+            client, "PUT", EDIT_PO_PATH, send=lambda: client.put(EDIT_PO_PATH, body), read=read,
+            unchanged=lambda after: doc_unchanged(base, after), in_time=lambda: not self._expired(),
+            before_read=self.db.commit,
+        )
+
+    @staticmethod
+    def _partly_after_timeout(client: Any, result: WriteActionResult, doc_no: Any) -> WriteActionResult:
+        """A PUT that timed out and then read back changed but NOT as sent: never retried, "Check in AutoCount"."""
+        timeout_readback.note(client, "PUT", EDIT_PO_PATH, timeout_readback.PARTLY_SAVED)
+        result.message = timeout_readback.check_message(doc_no, result.message)
+        return result
+
+    def _verify_put(
+        self,
+        plan: _Plan,
+        company: AcCompany,
+        client: Any,
+        row: AcWriteAction,
+        reader: AutoCountDocReader,
+        before: Doc,
+        body: Doc,
+        so_doc: Optional[Doc],
+        after: Doc,
+        *,
+        timeout_client: Any = None,
+    ) -> WriteActionResult:
+        """The PO as read back after the PUT, judged (moved out of ``_put_and_verify``). ``timeout_client`` = the PUT
+        timed out and this is the timeout read-back: THIS PUT's own verdict is its decision row (a split's restore
+        PUT that follows writes its own)."""
         row.after_json = payloads.public_doc(after)  # a read-back in hand is always verified, whatever the clock says
         changed = self._shipping_po_changed(row, before, after)
         if changed is not None:
+            if timeout_client is not None:
+                return self._partly_after_timeout(timeout_client, changed, after.get("DocNo"))
             return changed
         is_split = plan.action == ACTION_LINK and any(
             not r.get("DtlKey") for r in body.get("Details") or []
@@ -838,7 +914,12 @@ class WriteBackService(WriteFrame):
         else:
             ok = verify_readback(before, after, body, ignore_new_row_location=is_split)
         if not ok:
-            return self._finish(row, OUTCOME_MISMATCH, "READBACK_MISMATCH")
+            result = self._finish(row, OUTCOME_MISMATCH, "READBACK_MISMATCH")
+            if timeout_client is not None:
+                return self._partly_after_timeout(timeout_client, result, after.get("DocNo"))
+            return result
+        if timeout_client is not None:
+            timeout_readback.note(timeout_client, "PUT", EDIT_PO_PATH, timeout_readback.SAVED_AFTER_TIMEOUT)
         if plan.action == ACTION_LINK:  # the next guard sees PUT 1 before the SO row lock is released
             refresh_po_links_from_doc(self.db, company.tenant_id, company.id,
                                       f"{company.database_name}:{plan.doc_key}", after)
@@ -928,7 +1009,8 @@ class WriteBackService(WriteFrame):
     ) -> WriteActionResult:
         """Second write of a split link: put the vendor-placed new row back to what
         the split sent, at the SO row's location. AutoCount resets a new
-        SO-transferred row to HQ, price 0 and an empty date (B4). Never retried.
+        SO-transferred row to HQ, price 0 and an empty date (B4). After a timeout it is read back and,
+        unchanged, sent again up to autocount_write_timeout_retries times (AUTOCOUNT-PO-TIMEOUT-READBACK).
         Only the location not landing is ``done`` with ``LOCATION_NOT_MOVED`` (the
         link stands); a price / date not landing is ``mismatch``
         ``ROW_VALUES_NOT_KEPT``, never a quiet ``done`` on a zero-priced row. The values are
@@ -973,12 +1055,32 @@ class WriteBackService(WriteFrame):
         verified = False
         # The link is verified: past the deadline the restore is simply not attempted
         # (no vendor call after it).
+        settled_after: Optional[Doc] = None
+        unknown_after_retry = False
         try:
             if self._expired():
                 raise _SkipMove()
-            response = client.put(EDIT_PO_PATH, body2)  # never retried
+            # a timeout is read back against the PO after PUT 1; this PUT is resent when unchanged
+            settled = self._send_settled(client, body2, plan, reader, before, unchanged_from=after1)
+            if settled.pending is not None:
+                unknown_after_retry = settled.retried
+                raise WriteTransportError(settled.pending)
+            if settled.after is not None:
+                settled_after = settled.after
+                raise _SkipMove()
+            response = settled.response
         except _SkipMove:
-            pass
+            if settled_after is not None:  # the restore landed (in full or in part) after a timeout
+                row.response_json = [row.response_json[0], {"error": timeout_readback.WRITE_TIMEOUT}]
+                row.after_json = [payloads.public_doc(after1), payloads.public_doc(settled_after)]
+                changed = self._shipping_po_changed(row, after1, settled_after)
+                if changed is not None:
+                    self.db.commit()
+                    return self._partly_after_timeout(client, changed, settled_after.get("DocNo"))
+                final = settled_after
+                verified = True
+                if verify_relocate(after1, settled_after, new_key, restore.get("Location"), body2, values):
+                    code = None
         except WriteTransportError as exc:
             row.response_json = [row.response_json[0], {"error": exc.code}]
         else:
@@ -1001,6 +1103,22 @@ class WriteBackService(WriteFrame):
                     verified = True
                     if verify_relocate(after1, after2, new_key, restore.get("Location"), body2, values):
                         code = None
+        result = self._split_verdict(plan, company, row, before, final, new_key, code, verified, readable,
+                                     readable_values)
+        if settled_after is not None:  # the restore PUT timed out and read back changed: its decision row
+            if result.outcome == OUTCOME_DONE and result.error_code is None:
+                timeout_readback.note(client, "PUT", EDIT_PO_PATH, timeout_readback.SAVED_AFTER_TIMEOUT)
+            else:
+                self._partly_after_timeout(client, result, final.get("DocNo"))
+        elif unknown_after_retry:  # sent twice, both timed out, still as before: only a person can tell
+            result.message = timeout_readback.check_message(after1.get("DocNo"), result.message)
+        return result
+
+    def _split_verdict(
+        self, plan: _Plan, company: AcCompany, row: AcWriteAction, before: Doc, final: Doc, new_key: int,
+        code: Optional[str], verified: bool, readable: Doc, readable_values: Doc,
+    ) -> WriteActionResult:
+        """The split's answer once its restore PUT is settled (moved out of ``_finish_split`` unchanged)."""
         landed = next((r for r in final.get("Details") or [] if r.get("DtlKey") == new_key), {})
         if readable_values and (not verified or payloads.transfer_row_drift(readable_values, landed)):
             self.db.commit()

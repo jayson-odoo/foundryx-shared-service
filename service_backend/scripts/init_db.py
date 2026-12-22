@@ -14,7 +14,7 @@ def main() -> None:
     db = SessionLocal()
     try:
         seed_all(db)
-        print("seeded: tenant + roles + demo users")
+        print("seeded: tenant + roles (+ demo users when SEED_DEMO_USERS=1)")
     finally:
         db.close()
     # Module catalog + global installs + backfill (plan 08) - without this a

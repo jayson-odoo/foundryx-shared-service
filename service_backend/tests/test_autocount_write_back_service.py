@@ -19,6 +19,8 @@ from typing import Any, Dict, List, Optional
 import httpx
 import pytest
 
+pytestmark = pytest.mark.usefixtures("no_timeout_resend")
+
 from app.models import DEFAULT_TENANT_ID
 from app.models.connection import Connection
 from app.secrets import encrypt_secret

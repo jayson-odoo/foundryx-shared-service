@@ -2732,7 +2732,26 @@ class PublicValidateResponse(ApiModel):
     issues: List[PublicValidateIssue]
 
 
+class PublicHostConnectionRequest(BaseModel):
+    """PUT body. ``actions`` is validated by the service (shape and limits), so
+    a bad entry names itself in the 422 instead of failing a generic schema."""
+
+    model_config = ConfigDict(str_strip_whitespace=True)
+
+    url: str = Field(min_length=1, max_length=2000)
+    secret: Optional[str] = Field(default=None, max_length=200)
+    actions: List[Any]
+
+
+class PublicHostConnectionItem(ApiModel):
+    workspaceId: str
+    url: str
+    actions: List[Dict[str, Any]]
+    updatedAt: datetime
+
+
 class PublicCatalogResponse(ApiModel):
+    workspaceId: str
     nodes: List[Dict[str, Any]]
     options: Dict[str, List[Dict[str, Any]]]
 

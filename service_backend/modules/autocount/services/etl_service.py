@@ -47,7 +47,7 @@ from ..canonical.documents import (
     ORDER_DOCUMENT_ENTITY_TYPES,
     is_document_entity,
     BILLING_DOCUMENT_ENTITY_TYPES,
-    ENTITY_AR_OUTSTANDING,
+    AR_SNAPSHOT_ENTITY_TYPES,
 )
 from ..canonical.grn import ENTITY_GOODS_RECEIVED_NOTE
 from ..alerts import resolve_alert_settings, validate_alert_settings
@@ -67,6 +67,7 @@ from ..canonical.masters import (
     ENTITY_WAREHOUSE,
 )
 from ..models import (
+    AcSyncRun,
     DELIVERY_MODE_PULL,
     DELIVERY_MODE_PUSH,
     DELIVERY_MODES,
@@ -139,6 +140,8 @@ from ..http_source.combine import (
     combine_output_columns,
     validate_combine,
 )
+from ..http_source.gentle import clean_page_pause
+from .page_pause_hint import task_page_run_hint
 from ..http_source.client import (
     PREVIEW_REQUEST_TIMEOUT_CEILING_SECONDS,
     connection_sizing,
@@ -194,9 +197,9 @@ ETL_ENTITY_TYPES = (
     # Return: DB-source documents exactly like SO/PO/SPO (contract 2.8).
 ) + LINKED_DOCUMENT_ENTITY_TYPES + BILLING_DOCUMENT_ENTITY_TYPES + (
     # Plan 32 - billing documents (contract 2.6) + the AR snapshot (2.10),
-    # DB-source documents.
-    ENTITY_AR_OUTSTANDING,
-)
+    # DB-source documents. SS-AR-KNOCKOFFS - the knock-off record (2.17)
+    # rides with the AR snapshot.
+) + AR_SNAPSHOT_ENTITY_TYPES
 
 # sprint-5/10 (AC-10-11/15) - entities a task may be switched to ``pull``
 # for. ``stock_balance`` joins this set in S5b (a pull-only entity, gated by
@@ -466,6 +469,10 @@ class EtlTaskView:
     last_run_at: Optional[datetime] = None
     last_run_error: Optional[str] = None
     last_run_error_code: Optional[str] = None
+    # SS-KNOCKOFFS-NULL-KEY 2b - the last finished run's consumer sends / failed
+    # sends (``ac_sync_run.requests`` / ``requests_failed``); None = no run.
+    last_run_requests: Optional[int] = None
+    last_run_requests_failed: Optional[int] = None
     # ── schedule (plan 22 S3, AC-22-12/13) ───────────────────────────────────
     next_incremental_at: Optional[datetime] = None
     next_reconcile_at: Optional[datetime] = None
@@ -477,6 +484,9 @@ class EtlTaskView:
     # Review & Activate banner ("Consumer contract 2.2 - brands land when 2.3
     # is deployed") without the operator having to run Preview first.
     brand_contract_gate: Optional[Dict[str, Any]] = None
+    # AUTOCOUNT-LOAD-STRATEGY s6 - "About N pages per run -> about X min" under
+    # the task's own "Pause between pages", from THIS task's last good run.
+    page_run_hint: Optional[Dict[str, Any]] = None
     # sprint-5/10 (AC-10-10) - ``push`` (today's behaviour) or ``pull``.
     delivery_mode: str = DELIVERY_MODE_PUSH
     # sprint-5/10 (AC-10-69) - the GENERALISED replacement for
@@ -551,7 +561,7 @@ def default_source_config(entity_type: str, *, today: Optional[date] = None) -> 
         "filterFormula": None,
         "incrementalMinutes": (
             DEFAULT_DOCUMENT_INCREMENTAL_MINUTES
-            if document and entity_type != ENTITY_AR_OUTSTANDING
+            if document and entity_type not in AR_SNAPSHOT_ENTITY_TYPES
             else DEFAULT_INCREMENTAL_MINUTES
         ),
         "reconcileMode": RECONCILE_MODE_DAILY_AT,
@@ -661,7 +671,7 @@ def seconds_cadence_allowed(entity_type: str, *, has_watermark: bool) -> bool:
     return (
         has_watermark
         and is_document_entity(entity_type)
-        and entity_type != ENTITY_AR_OUTSTANDING
+        and entity_type not in AR_SNAPSHOT_ENTITY_TYPES
         and bool((settings.autocount_docs_queue or "").strip())
     )
 
@@ -1215,7 +1225,8 @@ class EtlService:
         try:
             result = run_http_preview(
                 base_url, path, transport=transport, timeout_seconds=timeout_seconds,
-                auth_headers=self._read_auth(conn),
+                auth_headers=self._read_auth(conn), tenant_id=conn.tenant_id,
+                retry_timeouts=False,
             )
         except HttpPreviewError as exc:
             raise EtlValidationError({exc.field: exc.message}) from exc
@@ -1329,6 +1340,7 @@ class EtlService:
                 transport=transport,
                 timeout_seconds=timeout_seconds,
                 auth_headers=self._read_auth(conn),
+                tenant_id=conn.tenant_id,
                 on_page=on_page,
             )
         except HttpPreviewError as exc:
@@ -1453,6 +1465,31 @@ class EtlService:
             )
         return company
 
+    def _last_run_sends(
+        self, tenant_id: Optional[str], company_id: str, entity_type: str,
+    ) -> Dict[str, Optional[int]]:
+        """The last FINISHED run's consumer sends / failed sends (one indexed
+        read on ``ix_ac_sync_run_finished``); a skipped tick (no outcome) or a
+        still-open run is not "the last run"."""
+        empty: Dict[str, Optional[int]] = {"last_run_requests": None, "last_run_requests_failed": None}
+        if tenant_id is None:
+            return empty
+        row = (
+            self.db.query(AcSyncRun.requests, AcSyncRun.requests_failed)
+            .filter(
+                AcSyncRun.tenant_id == tenant_id,
+                AcSyncRun.company_id == company_id,
+                AcSyncRun.entity_type == entity_type,
+                AcSyncRun.finished_at.isnot(None),
+                AcSyncRun.outcome.isnot(None),
+            )
+            .order_by(AcSyncRun.finished_at.desc())
+            .first()
+        )
+        if row is None:
+            return empty
+        return {"last_run_requests": row[0], "last_run_requests_failed": row[1]}
+
     def get_task(self, tenant_id: str, company_id: str, entity_type: str) -> EtlTaskView:
         self._require_task_entity(tenant_id, company_id, entity_type)
         config = self.configs.get(tenant_id, company_id, entity_type)
@@ -1518,6 +1555,10 @@ class EtlService:
             last_run_error_code=(
                 config.last_run_error_code if config is not None else None
             ),
+            **self._last_run_sends(
+                tenant_id or (config.tenant_id if config is not None else None),
+                company_id, entity_type,
+            ),
             next_incremental_at=(
                 config.next_incremental_at if config is not None else None
             ),
@@ -1543,6 +1584,11 @@ class EtlService:
             open_incident=(
                 TaskIncidentRepository(self.db).get_open(tenant_id, config.id)
                 if config is not None and tenant_id is not None
+                else None
+            ),
+            page_run_hint=(
+                task_page_run_hint(self.db, config)
+                if config is not None and source_impl == SOURCE_IMPL_AUTOCOUNT_HTTP
                 else None
             ),
         )
@@ -2173,6 +2219,16 @@ class EtlService:
         )
         for key, message in alert_errors.items():
             errors.setdefault(key, message)
+        # AUTOCOUNT-LOAD-STRATEGY s6 - the task's own "Pause between pages":
+        # blank = the connection's value; a save that does not send the key
+        # (an older client) keeps the stored one.
+        own_pause: Optional[float] = None
+        if "pagePauseSeconds" in raw:
+            own_pause, pause_error = clean_page_pause(raw.get("pagePauseSeconds"))
+            if pause_error:
+                errors.setdefault("pagePauseSeconds", pause_error)
+        elif config is not None and isinstance(config.source_config, dict):
+            own_pause, _ = clean_page_pause(config.source_config.get("pagePauseSeconds"))
         if errors:
             raise EtlValidationError(errors)
 
@@ -2242,6 +2298,9 @@ class EtlService:
 
         config.source_impl = SOURCE_IMPL_AUTOCOUNT_HTTP
         clean = _with_stored_quiet_hours(config.source_config, clean)
+        clean.pop("pagePauseSeconds", None)
+        if own_pause is not None:
+            clean["pagePauseSeconds"] = own_pause
         config.source_config = {**clean, **alert_keys}
         if demote and config.etl_status == ETL_STATUS_ACTIVE:
             config.etl_status = ETL_STATUS_DRAFT

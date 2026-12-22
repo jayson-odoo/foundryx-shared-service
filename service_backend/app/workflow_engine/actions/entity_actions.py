@@ -68,6 +68,14 @@ def entity_update(db: Session, tenant_id: str, config: Dict[str, Any], ctx: Dict
     if not pending:
         return {"recordId": getattr(record, "id", None)}
 
+    if entity.entity_type == "role" and "name" in pending:
+        from app.services.role_service import is_tenant_admin_role
+
+        # Same lock as the role form: the system Admin role's name is a code
+        # contract (App Store grants and the grant sweep find it by name).
+        if is_tenant_admin_role(record) and pending["name"] != record.name:
+            raise ActionError("The Admin role is managed by the system.")
+
     # B11 (plan-25 round-3 codex triage): an entity with its own validated
     # write path (type coercion, normalization, realtime/webhook fan-out)
     # routes through it INSTEAD OF the raw setattr loop below, so a workflow

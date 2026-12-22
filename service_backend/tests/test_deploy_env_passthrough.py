@@ -59,6 +59,14 @@ def test_every_rendered_setting_reaches_the_backend_containers(backend_env, rend
     )
 
 
+def test_write_timeout_retries_is_settable_in_production(backend_env, rendered_env):
+    """The retry count is a setting, not fixed in code (owner, 18 Dec): a GitHub variable must reach it."""
+    name = "AUTOCOUNT_WRITE_TIMEOUT_RETRIES"
+    default = Settings.model_fields[name.lower()].default
+    assert backend_env.get(name) == f"${{{name}:-{default}}}"
+    assert rendered_env.get(name) == f"${{{{ vars.{name} || '{default}' }}}}"
+
+
 @pytest.mark.parametrize("name", ADMIN_SWITCHES)
 def test_admin_switch_is_settable_from_a_github_variable(name, backend_env, rendered_env):
     field = name.lower()
@@ -75,3 +83,12 @@ def test_admin_switch_is_settable_from_a_github_variable(name, backend_env, rend
     assert f"`{name}`" in DEPLOY_DOC_PATH.read_text(), (
         f"DEPLOY.md variables list must mention {name}"
     )
+
+
+def test_planner3d_worker_token_hash_reaches_the_prod_backend(backend_env, rendered_env):
+    """Without it prod worker auth is always 401 (planner3d worker_auth)."""
+    name = "PLANNER3D_WORKER_TOKEN_SHA256"
+    assert name.lower() in Settings.model_fields
+    assert backend_env.get(name) == f"${{{name}:-}}"
+    assert rendered_env.get(name) == f"${{{{ secrets.{name} }}}}"
+    assert f"`{name}`" in DEPLOY_DOC_PATH.read_text()

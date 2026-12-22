@@ -11,6 +11,7 @@ from celery import Celery
 from celery.schedules import crontab
 from celery.exceptions import SoftTimeLimitExceeded
 
+from app.celery_results import CELERY_RESULT_SETTINGS
 from app.config import settings
 from app.lazy_registry import lazy_once
 from app.ops_liveness import KNOWN_QUEUES
@@ -61,6 +62,7 @@ celery_app.conf.update(
     # why). run_workflow / run_due / status.reevaluate / webhooks.retry_due all
     # publish here; worker runs with `-Q workflow`, beat inherits this default.
     task_default_queue="workflow",
+    **CELERY_RESULT_SETTINGS,
     # ── Worker starvation fix (sprint-5/11 S1, incident 2026-09-20/21) ──────
     # `jobs.run` (background_jobs, potentially a 20+ minute AutoCount build)
     # routes onto its OWN `jobs` queue - the dedicated `worker_jobs` compose
@@ -73,7 +75,10 @@ celery_app.conf.update(
     # queue ROUTING, not a second Celery app (D15/AC-11-80). An explicit
     # `apply_async(queue=...)` override (a `JobHandlerDef.queue` type like
     # `stt`/`bots`) still wins over this routing table.
-    task_routes={"jobs.run": {"queue": "jobs"}},
+    # `planner3d.claude_run` (a 10-50 minute Claude 3D model run) gets its own
+    # `planner3d` queue + `worker_planner3d` service (-c 1, SS-PLANNER3D-CLAUDE-WORKER)
+    # so it never blocks the `jobs` / `workflow` ticks.
+    task_routes={"jobs.run": {"queue": "jobs"}, "planner3d.claude_run": {"queue": "planner3d"}},
     # Never hold a second message hostage (AC-11-81): the default prefetch
     # of 4 is exactly what let one blocked child hold several beat messages
     # in its buffer during the incident ("received by MainProcess, never
@@ -108,6 +113,26 @@ celery_app.conf.beat_schedule = {
     # Lead Capture backfill (plan 64 AC-64-28) - re-reads every routing
     # source's forms for leads the webhook missed. Module-absence safe.
     "lead-capture-backfill-due": {"task": "lead_capture.backfill_due", "schedule": 900.0},
+    # Hub Connector availability webhooks (AC-18) - re-drives PENDING rows
+    # whose retry time passed (a lost self-reschedule). Module-absence safe.
+    "hub-connector-deliveries-due": {"task": "hub_connector.deliveries_due", "schedule": 60.0},
+    # Hub Connector CRM stock feed pull (AC-17) - ticks every minute; each
+    # tenant runs only when its own interval (DB, default 10 min) has passed.
+    # Module-absence safe.
+    "hub-connector-sync-due": {"task": "hub_connector.sync_due", "schedule": 60.0},
+    # Hub Connector Events E2 - sends hub winners to the CRM wins intake whose
+    # retry time has come (only on hubs whose "Send winners" switch is on).
+    # Module-absence safe.
+    "hub-connector-wins-due": {"task": "hub_connector.wins_due", "schedule": 60.0},
+    # Planner 3D (lane PLANNER-3D-S1, contract 5.4 + 3.2) - re-drives PENDING
+    # event deliveries whose retry time passed and removes uploads no job used
+    # once they expired. Module-absence safe.
+    "planner3d-deliveries-due": {"task": "planner3d.deliveries_due", "schedule": 60.0},
+    # Planner 3D Claude engine in Shared Service (SS-PLANNER3D-CLAUDE-WORKER) - every
+    # 30 s, run the next queued `engine=claude` model job on the `planner3d` queue. A
+    # tick that waited behind a running job expires (it would only find the queue the
+    # running job already empties). Module-absence safe.
+    "planner3d-claude-due": {"task": "planner3d.claude_run", "schedule": 30.0, "options": {"expires": 25}},
     # Resume workflow runs parked by an omnichannel Ask-a-question / Wait step
     # whose deadline passed (plan sprint-4/31 S4, D-A5-10/F8). Module-owned
     # work, defined + scheduled HERE (the sole beat host) and guarded exactly
@@ -157,6 +182,11 @@ celery_app.conf.beat_schedule = {
     # SAME `autocount_doc_feed_run` job Run now/Run sweep now use. Same 60s
     # tick as the ETL sweep above; does no extraction itself.
     "autocount-doc-feed-sweep": {"task": "autocount.doc_feed_sweep", "schedule": 60.0},
+    # AutoCount write operations (lane SS-WRITE-STUCK-FREE, incident INC-LINK-SLOW-1215) - settles every
+    # never-applied row operation a dead run left (in_progress past DEAD_CLAIM_SECONDS = 240 s, or parked pending_verification with no
+    # snapshot) as recovered / OPERATION_NOT_APPLIED, so it never holds a PO or a PO row. Idempotent; the claim
+    # path applies the same rule on the next press, this tick frees rows nobody presses again.
+    "autocount-settle-never-applied": {"task": "autocount.settle_never_applied", "schedule": 60.0},
     # Deferred actions (sprint-4/23, T5, AC-DLA-41) - commits every pending
     # row whose grace window has closed. Under eager dev (no beat process)
     # the frontend's lapse-time `GET current` performs the lazy commit
@@ -456,6 +486,200 @@ def lead_capture_deliveries_due() -> dict:
         db.close()
 
 
+@celery_app.task(name="hub_connector.deliver")
+def hub_connector_deliver(delivery_id: str) -> str:
+    """One hub delivery attempt; a retry reschedules itself (the due tick is
+    the backstop after a crash). Eager dev runs one attempt inline."""
+    import math
+    from datetime import datetime, timezone
+
+    from app.database import SessionLocal
+
+    try:
+        from modules.hub_connector.models import HcDelivery
+        from modules.hub_connector.services.delivery_service import dispatch
+    except ImportError:
+        return "skip"
+    db = SessionLocal()
+    try:
+        outcome = dispatch(db, delivery_id)
+        if outcome in ("retry", "waiting") and not settings.celery_task_always_eager:
+            row = db.query(HcDelivery).filter(HcDelivery.id == delivery_id).first()
+            if row is not None and row.next_at is not None:
+                # Round UP: the claim needs next_at <= now, an early wake skips.
+                delay = (row.next_at - datetime.now(timezone.utc)).total_seconds()
+                hub_connector_deliver.apply_async((delivery_id,), countdown=max(1, math.ceil(delay)))
+        return outcome
+    except Exception:  # noqa: BLE001
+        logger.exception("hub_connector delivery %s failed", delivery_id)
+        db.rollback()
+        return "error"
+    finally:
+        db.close()
+
+
+@celery_app.task(name="hub_connector.sync_due")
+def hub_connector_sync_due() -> dict:
+    from app.database import SessionLocal
+
+    try:
+        from modules.hub_connector.services.sync_service import run_due
+    except ImportError:
+        return {"tenants": 0}
+    db = SessionLocal()
+    try:
+        return {"tenants": run_due(db)}
+    except Exception:  # noqa: BLE001 - a bad tick never kills the beat loop
+        logger.exception("hub_connector sync_due failed")
+        db.rollback()
+        return {"tenants": 0}
+    finally:
+        db.close()
+
+
+@celery_app.task(name="hub_connector.deliveries_due")
+def hub_connector_deliveries_due() -> dict:
+    from app.database import SessionLocal
+
+    try:
+        from modules.hub_connector.services.delivery_service import run_due
+    except ImportError:
+        return {"redriven": 0}
+    db = SessionLocal()
+    try:
+        return {"redriven": run_due(db)}
+    except Exception:  # noqa: BLE001 - a bad tick never kills the beat loop
+        logger.exception("hub_connector deliveries_due failed")
+        db.rollback()
+        return {"redriven": 0}
+    finally:
+        db.close()
+
+
+@celery_app.task(name="hub_connector.wins_due")
+def hub_connector_wins_due() -> dict:
+    from app.database import SessionLocal
+
+    try:
+        from modules.hub_connector.services.events_service import send_due_wins
+    except ImportError:
+        return {"wins": 0}
+    db = SessionLocal()
+    try:
+        return {"wins": send_due_wins(db)}
+    except Exception:  # noqa: BLE001 - a bad tick never kills the beat loop
+        logger.exception("hub_connector wins_due failed")
+        db.rollback()
+        return {"wins": 0}
+    finally:
+        db.close()
+
+
+@celery_app.task(name="planner3d.deliver")
+def planner3d_deliver(delivery_id: str) -> str:
+    """One planner3d event delivery attempt; a retry reschedules itself (the due
+    tick is the backstop after a crash). Eager dev runs one attempt inline."""
+    from datetime import datetime, timezone
+
+    from app.database import SessionLocal
+
+    try:
+        from modules.planner3d.models import P3Delivery
+        from modules.planner3d.services.events_service import dispatch
+    except ImportError:
+        return "skip"
+    db = SessionLocal()
+    try:
+        outcome = dispatch(db, delivery_id)
+        if outcome == "retry" and not settings.celery_task_always_eager:
+            row = db.query(P3Delivery).filter(P3Delivery.id == delivery_id).first()
+            if row is not None and row.next_at is not None:
+                import math
+
+                # Rounded UP (+1 s): a task that fires before next_at is skipped by the claim.
+                delay = (row.next_at - datetime.now(timezone.utc)).total_seconds()
+                planner3d_deliver.apply_async((delivery_id,), countdown=max(1, math.ceil(delay) + 1))
+        return outcome
+    except Exception:  # noqa: BLE001
+        logger.exception("planner3d delivery %s failed", delivery_id)
+        db.rollback()
+        return "error"
+    finally:
+        db.close()
+
+
+@celery_app.task(name="planner3d.deliveries_due")
+def planner3d_deliveries_due() -> dict:
+    from app.database import SessionLocal
+
+    try:
+        from modules.planner3d.services import tasks_service
+        from modules.planner3d.services.events_service import run_due
+        from modules.planner3d.services.gateway_service import purge_unused_uploads
+    except ImportError:
+        return {"redriven": 0, "purged": 0}
+    db = SessionLocal()
+    out = {"redriven": 0, "purged": 0}
+    failed = False
+    try:
+        out["redriven"] = run_due(db)
+    except Exception:  # noqa: BLE001 - a bad tick never kills the beat loop
+        logger.exception("planner3d delivery tick failed")
+        db.rollback()
+        failed = True
+    try:
+        out["purged"] = purge_unused_uploads(db)
+    except Exception:  # noqa: BLE001
+        logger.exception("planner3d upload purge failed")
+        db.rollback()
+        failed = True
+    try:
+        tasks_service.stamp(db, tasks_service.JOB_DELIVERIES, tasks_service.FAILED if failed else None)
+    finally:
+        db.close()
+    return out
+
+
+@celery_app.task(name="planner3d.claude_run", soft_time_limit=3900, time_limit=4000)
+def planner3d_claude_run() -> dict:
+    """Run the next queued Claude 3D model job (at most one per tick, so one task stays
+    inside its time limit; the 30 s beat picks up the next). Failure-isolated; each run is
+    stamped for the 3D Planner Scheduled tasks list."""
+    from app.config import settings
+    from app.database import SessionLocal
+
+    if not getattr(settings, "planner3d_claude_enabled", True):
+        return {"jobId": None}
+    try:
+        from modules.planner3d.services import tasks_service
+    except ImportError:  # module not installed on this deploy
+        return {"jobId": None}
+    try:
+        from modules.planner3d.services.claude_worker import run_next
+    except ImportError:
+        # The module is here but the engine is not importable (e.g. planner3d_engine off
+        # the path): a broken deploy, never a silent no-op - log it and stamp the error.
+        logger.exception("planner3d claude worker cannot import the engine")
+        db = SessionLocal()
+        try:
+            tasks_service.stamp(db, tasks_service.JOB_CLAUDE, tasks_service.FAILED)
+        finally:
+            db.close()
+        return {"jobId": None}
+    db = SessionLocal()
+    try:
+        job_id = run_next(db)
+        tasks_service.stamp(db, tasks_service.JOB_CLAUDE)
+        return {"jobId": job_id}
+    except Exception:  # noqa: BLE001 - a bad tick never kills the beat loop
+        logger.exception("planner3d claude tick failed")
+        db.rollback()
+        tasks_service.stamp(db, tasks_service.JOB_CLAUDE, tasks_service.FAILED)
+        return {"jobId": None}
+    finally:
+        db.close()
+
+
 @celery_app.task(name="omnichannel.wait_sweep")
 def omnichannel_wait_sweep_task() -> dict:
     """Resume parked workflow runs whose wait deadline elapsed (plan 31 S4).
@@ -582,6 +806,24 @@ def autocount_doc_feed_sweep_task() -> dict:
         logger.exception("autocount doc-feed sweep tick failed")
         db.rollback()
         return {"fired": 0, "skipped": 0, "failed": 0}
+    finally:
+        db.close()
+
+
+@celery_app.task(name="autocount.settle_never_applied")
+def autocount_settle_never_applied_task() -> dict:
+    """SS-WRITE-STUCK-FREE: settle never-applied write operations of dead runs (every tenant). Failure-isolated
+    like every other tick on this beat; the count is logged by the sweep."""
+    from app.database import SessionLocal
+    from modules.autocount.write_back import operations
+
+    db = SessionLocal()
+    try:
+        return {"settled": operations.settle_never_applied_ops(db, system=True)}
+    except Exception:  # noqa: BLE001 - a bad tick never kills the beat loop
+        logger.exception("autocount settle-never-applied tick failed")
+        db.rollback()
+        return {"settled": 0}
     finally:
         db.close()
 

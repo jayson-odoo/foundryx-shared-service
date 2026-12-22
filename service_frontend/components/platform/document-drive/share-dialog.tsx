@@ -6,8 +6,9 @@
  *   - "People with access" - add named users, each with their own View/Edit role.
  *   - "General access" - Restricted | Anyone in the workspace | Anyone with the
  *     link, with a role; the Public option is hidden when the tenant ceiling is
- *     off, and Editor is disabled for Public when ceiling=view or the user lacks
- *     documents.manage (foolproof - can't configure a guaranteed rejection).
+ *     off. Editor is locked everywhere for a user without documents.manage
+ *     (edit lets the holder upload, which is manage work) and for Public when
+ *     ceiling=view (foolproof - can't configure a guaranteed rejection).
  *   - Advanced - expiry, password, and (public-edit) upload caps.
  * The copyable link never changes when access is edited (Google semantics).
  */
@@ -155,7 +156,12 @@ function Body({
     void setPeople(share.people.map((p) => (p.id === userId ? { ...p, capability } : p)));
 
   const generalEditDisabled =
-    share.generalAccess === 'public' && publicEditLocked;
+    !canManage || (share.generalAccess === 'public' && publicEditLocked);
+  const roleOptions = (locked: boolean) =>
+    ROLE_OPTIONS.map((o) => ({
+      ...o,
+      label: locked && o.value === 'edit' ? 'Editor (locked)' : o.label,
+    }));
 
   return (
     <div className="flex flex-col gap-4">
@@ -170,8 +176,8 @@ function Body({
         </p>
       </div>
 
-      {/* People with access */}
-      <div className="grid gap-2">
+      {/* People with access. `grid-cols-1` = minmax(0, 1fr): a long name truncates instead of widening the column past the dialog. */}
+      <div className="grid grid-cols-1 gap-2">
         <Label className="flex items-center gap-1.5">
           <Users className="size-4" /> People with access
         </Label>
@@ -183,15 +189,18 @@ function Body({
           ariaLabel="Add people"
         />
         {share.people.length > 0 && (
-          <ul className="grid gap-1.5">
+          <ul className="grid grid-cols-1 gap-1.5">
             {share.people.map((p) => (
               <li key={p.id} className="flex items-center gap-2 rounded-md border px-2.5 py-1.5" data-testid="share-person">
-                <span className="min-w-0 flex-1 truncate text-sm">{p.name || p.email || p.id}</span>
-                <div className="w-24 shrink-0">
+                <ClampedText className="min-w-0 flex-1 text-sm" lines={1} text={p.name || p.email || p.id} />
+                <div className={cn('shrink-0', !canManage && p.capability === 'edit' ? 'w-40' : 'w-24')}>
                   <SearchSelect
-                    options={ROLE_OPTIONS}
+                    options={roleOptions(!canManage)}
                     value={p.capability ?? 'view'}
-                    onChange={(v) => setPersonRole(p.id, v as ShareCapability)}
+                    onChange={(v) => {
+                      if (!canManage && v === 'edit') return;
+                      setPersonRole(p.id, v as ShareCapability);
+                    }}
                     ariaLabel="Person role"
                   />
                 </div>
@@ -210,27 +219,36 @@ function Body({
       </div>
 
       {/* General access */}
-      <div className="grid gap-2 border-t pt-3">
+      <div className="grid grid-cols-1 gap-2 border-t pt-3">
         <Label className="flex items-center gap-1.5">
           {share.generalAccess === 'public' ? <Globe className="size-4" /> : <Lock className="size-4" />}
           General access
         </Label>
         <div className="flex flex-wrap items-center gap-2">
-          <div className="min-w-0 flex-1">
+          {/* Full row on a phone so the chosen access reads in full; the role picker wraps below. */}
+          <div className="min-w-0 shrink grow basis-full sm:basis-0">
             <SearchSelect
               options={accessOptions}
               value={share.generalAccess}
-              onChange={(v) => patch({ generalAccess: v as ShareGeneralAccess })}
+              onChange={(v) => {
+                const next = v as ShareGeneralAccess;
+                // A stored Editor role the server would refuse as a new grant
+                // (no Manage documents, or a public link under a view-only
+                // ceiling) widens as Viewer instead.
+                const wouldGiveEdit =
+                  share.capability === 'edit' &&
+                  next !== 'restricted' &&
+                  ((!canManage && share.generalAccess === 'restricted') ||
+                    (next === 'public' && publicEditLocked));
+                void patch(wouldGiveEdit ? { generalAccess: next, capability: 'view' } : { generalAccess: next });
+              }}
               ariaLabel="General access"
             />
           </div>
           {share.generalAccess !== 'restricted' && (
-            <div className="w-28 shrink-0">
+            <div className={cn('shrink-0', generalEditDisabled && share.capability === 'edit' ? 'w-40' : 'w-28')}>
               <SearchSelect
-                options={ROLE_OPTIONS.map((o) => ({
-                  ...o,
-                  label: generalEditDisabled && o.value === 'edit' ? 'Editor (locked)' : o.label,
-                }))}
+                options={roleOptions(generalEditDisabled)}
                 value={share.capability}
                 onChange={(v) => {
                   if (generalEditDisabled && v === 'edit') return;
@@ -246,10 +264,11 @@ function Body({
             Public links are turned off for this workspace - enable them in Document settings.
           </p>
         )}
-        {share.generalAccess === 'public' && publicEditLocked && (
-          <p className="text-xs text-warning">
-            {ceiling === 'view' ? 'Public links are view-only here.' : 'Public edit requires the Manage documents permission.'}
-          </p>
+        {!canManage ? (
+          <p className="text-xs text-warning">Edit access requires the Manage documents permission.</p>
+        ) : (
+          share.generalAccess === 'public' &&
+          publicEditLocked && <p className="text-xs text-warning">Public links are view-only here.</p>
         )}
       </div>
 

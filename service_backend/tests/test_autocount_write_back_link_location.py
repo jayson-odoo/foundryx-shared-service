@@ -272,7 +272,7 @@ def test_route_relink_takes_location(client, h, gw, w_far):
 def test_route_doc_batch_takes_a_location_per_line(client, h, gw, w_far):
     r = client.post(f"{PREFIX}/po-links/doc-batch", headers=gw.hdr("r-5"), json={
         "companyCode": "SRT", "poDocKey": 7001, "links": [
-            {"poDtlKey": w_far.p_free, "soDocKey": 7002, "soDtlKey": w_far.so_a, "qty": 4, "location": DONOR}]})
+            {"poDtlKey": w_far.p_free, "soDocKey": 7002, "soDtlKey": w_far.so_b, "qty": 4, "location": DONOR}]})
     assert r.status_code == 200, r.text
     assert r.json()["lines"][0]["result"] == "linked"
     assert row(h, r.json()["lines"][0]["newPoDtlKey"])["Location"] == DONOR
@@ -281,7 +281,7 @@ def test_route_doc_batch_takes_a_location_per_line(client, h, gw, w_far):
 def test_route_batch_takes_a_location_per_link(client, h, gw, w_far):
     r = client.post(f"{PREFIX}/po-links/batch", headers=gw.hdr("r-6"), json={
         "companyCode": "SRT", "poDocKey": 7001, "poDtlKey": w_far.p_free, "links": [
-            {"soDocKey": 7002, "soDtlKey": w_far.so_a, "qty": 4, "location": DONOR}]})
+            {"soDocKey": 7002, "soDtlKey": w_far.so_b, "qty": 4, "location": DONOR}]})
     assert r.status_code == 200, r.text
     new = r.json()["links"][0]["poDtlKey"]
     assert row(h, new)["Location"] == DONOR

@@ -13,6 +13,8 @@ from typing import Any, Dict, List, Tuple
 
 import pytest
 
+pytestmark = pytest.mark.usefixtures("no_timeout_resend")
+
 from app.main import app  # noqa: F401
 from tests.test_autocount_write_back_gateway import _hdr
 from tests.test_autocount_write_back_gateway_qtso import PREFIX, Gw

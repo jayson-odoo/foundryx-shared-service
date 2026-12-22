@@ -93,6 +93,18 @@ from .canonical.documents import (
     ENTITY_AR_OUTSTANDING,
     CanonicalArOutstanding,
     CanonicalArOutstandingDocument,
+    AR_KNOCKOFF_REF_CODES,
+    ENTITY_AR_KNOCKOFFS,
+    CanonicalArKnockoffLine,
+    CanonicalArKnockoffs,
+    ENTITY_GL_ACCOUNTS,
+    ENTITY_GL_JOURNAL_LINES,
+    GL_ACCOUNTS_REF_CODE,
+    GL_JOURNAL_REF_CODE,
+    CanonicalGlAccount,
+    CanonicalGlAccounts,
+    CanonicalGlJournalLine,
+    CanonicalGlJournalLines,
     CanonicalBillingDocumentLine,
     billing_document_ref,
 )
@@ -138,6 +150,16 @@ def t_string(value: Any) -> Optional[str]:
     if _blank(value):
         return None
     return str(value).strip()
+
+
+# SS-FURTHER-DESC-SEND - the byte-for-byte text transform. AutoCount's line
+# `FurtherDescription` is RTF (embedded images included); `t_string`'s strip
+# would change the bytes the CRM renders, so this one only maps an empty /
+# whitespace-only cell to None and otherwise returns the stored text as-is.
+def t_raw_text(value: Any) -> Optional[str]:
+    if _blank(value):
+        return None
+    return value if isinstance(value, str) else str(value)
 
 
 def t_bool(value: Any) -> Optional[bool]:
@@ -355,6 +377,8 @@ TRANSFORMS = {
     "slash_datetime": slash_datetime,
     # sprint-5/06 (AC-06-01) - `FromSODocList`/comma-separated line targets.
     "string_list": t_string_list,
+    # SS-FURTHER-DESC-SEND - text kept exactly as stored (no strip).
+    "raw_text": t_raw_text,
 }
 
 
@@ -813,7 +837,45 @@ def flat_source_ref(
         if len(parts) != 1:
             raise IdentityError("an AR outstanding record is keyed on the debtor alone")
         return f"{company}:{AR_OUTSTANDING_REF_MARKER}:{parts[0]}"
+    if entity_type == ENTITY_AR_KNOCKOFFS:
+        # SS-AR-KNOCKOFFS - the key column carries `{IV|DN}:{DocKey}` of the
+        # one billing document the AR row matches; the record IS that
+        # document's 2.6 ref (CRM contract 2.17 section 2).
+        if len(parts) != 1:
+            raise IdentityError("an AR knock-off record is keyed on its document alone")
+        code, _, key = parts[0].partition(":")
+        code = code.strip().upper()
+        key = key.strip()
+        # ASCII digits only (security review: `isdigit` alone admits '²' and
+        # other scripts' digits), normalised so `IV:007` and `IV:7` are one ref.
+        if code not in AR_KNOCKOFF_REF_CODES or not (key.isascii() and key.isdigit()):
+            raise IdentityError(
+                f"'{parts[0]}' is not an invoice or debit note key "
+                f"({' or '.join(AR_KNOCKOFF_REF_CODES)} followed by ':' and the DocKey)"
+            )
+        return f"{company}:{code}:{int(key)}"
+    if entity_type == ENTITY_GL_JOURNAL_LINES:
+        # SS-GL-JOURNALS - the key column is the month read, `YYYY-MM`; the
+        # record is `{db}:JE:{YYYY-MM}` (CRM contract 2.19 section 2).
+        if len(parts) != 1:
+            raise IdentityError("a GL journal record is keyed on its month alone")
+        period = parts[0].strip()
+        if not _GL_PERIOD_RE.fullmatch(period):
+            raise IdentityError(f"'{parts[0]}' is not a month (YYYY-MM)")
+        return f"{company}:{GL_JOURNAL_REF_CODE}:{period}"
+    if entity_type == ENTITY_GL_ACCOUNTS:
+        # GL-ACCOUNTS-SS - one record per book, its key the constant `GL`;
+        # the record is `{db}:GL` (CRM contract 2.20).
+        if len(parts) != 1 or parts[0].strip() != GL_ACCOUNTS_REF_CODE:
+            raise IdentityError(
+                f"a chart of accounts record is keyed on '{GL_ACCOUNTS_REF_CODE}' alone"
+            )
+        return f"{company}:{GL_ACCOUNTS_REF_CODE}"
     return f"{company}:{KEY_PART_SEPARATOR.join(parts)}"
+
+
+# ASCII digits only (`\d` would admit other scripts' digits).
+_GL_PERIOD_RE = re.compile(r"[0-9]{4}-(0[1-9]|1[0-2])")
 
 
 # ── master reference minting (plan 22 S5, Appendix A6 item 3) ────────────────
@@ -937,6 +999,9 @@ LINE_FIELD_ALLOWED_TRANSFORMS: Dict[str, frozenset] = {
     # `int`/`decimal`/`ref_*` all saved onto a plain string field
     # (`canonical/documents.py`).
     "from_po_number": frozenset({"string"}),
+    # SS-FURTHER-DESC-SEND - the raw line Further Description: only the
+    # byte-for-byte transform (a stripped `string` would change the RTF).
+    "further_description_rtf": frozenset({"raw_text"}),
 }
 
 # A canonical LINE field whose declared shape is a LIST (only
@@ -1035,6 +1100,10 @@ class EntityProfile:
     # every non-document profile (a GRN line's ``source_ref`` stays the bare
     # DtlKey it always was - unchanged behaviour, S1 regression pin).
     line_ref_prefix: bool = False
+    # SS-GL-JOURNALS - the line-ref sibling of `line_ref_prefix` for a record
+    # whose lines carry their OWN company-scoped ref: the mapped line key
+    # becomes `{database}:{marker}:{line key}`. None = untouched.
+    line_ref_marker: Optional[str] = None
     # sprint-5/02 (AC-02-07) - which mapped LINE canonical field carries the
     # "fulfilled" quantity for this document's aggregates (`qty_delivered`
     # for a sales order, `qty_received` for a purchase/shipping order). None
@@ -1325,6 +1394,53 @@ AR_OUTSTANDING_PROFILE = EntityProfile(
     ar_document_refs=True,
 )
 
+# SS-AR-KNOCKOFFS - one knocked-off invoice / debit note per record, its
+# paying documents as the lines (`{record ref}:{PAY|CN}:{DocKey}`, identity
+# only - never on the wire).
+AR_KNOCKOFFS_PROFILE = EntityProfile(
+    entity_type=ENTITY_AR_KNOCKOFFS,
+    record_model=CanonicalArKnockoffs,
+    identity=doc_key_identity,
+    display_path="DocNo",
+    line_model=CanonicalArKnockoffLine,
+    detail_key=SQL_DOC_LINES_KEY,
+    identity_path="DocRef",
+    line_ref_prefix=True,
+    line_ordered_field="amount",
+)
+
+# SS-GL-JOURNALS - one company-month per record, its GL lines as the lines.
+# A line's ref is `{db}:JE:{SourceKey}:{GLDtlKey}` (contract 2.19), so it is
+# scoped by the database + `JE` marker, NOT prefixed by the month's own ref.
+GL_JOURNAL_LINES_PROFILE = EntityProfile(
+    entity_type=ENTITY_GL_JOURNAL_LINES,
+    record_model=CanonicalGlJournalLines,
+    identity=doc_key_identity,
+    display_path="Period",
+    line_model=CanonicalGlJournalLine,
+    detail_key=SQL_DOC_LINES_KEY,
+    identity_path="Period",
+    line_ref_prefix=False,
+    line_ref_marker=GL_JOURNAL_REF_CODE,
+    line_ordered_field="amount",
+)
+
+# GL-ACCOUNTS-SS - one book per record, its accounts as the lines. An
+# account's internal ref is `{db}:GL:{AccNo}` (never on the wire), scoped by
+# the database + `GL` marker like the journal lines.
+GL_ACCOUNTS_PROFILE = EntityProfile(
+    entity_type=ENTITY_GL_ACCOUNTS,
+    record_model=CanonicalGlAccounts,
+    identity=doc_key_identity,
+    display_path="Book",
+    line_model=CanonicalGlAccount,
+    detail_key=SQL_DOC_LINES_KEY,
+    identity_path="Book",
+    line_ref_prefix=False,
+    line_ref_marker=GL_ACCOUNTS_REF_CODE,
+    # No quantity on an account: the default (an unset field) counts zero.
+)
+
 ENTITY_PROFILES: Dict[str, EntityProfile] = {
     GRN_PROFILE.entity_type: GRN_PROFILE,
     SUPPLIER_PROFILE.entity_type: SUPPLIER_PROFILE,
@@ -1345,6 +1461,9 @@ ENTITY_PROFILES: Dict[str, EntityProfile] = {
     **LINKED_DOCUMENT_PROFILES,
     **BILLING_DOCUMENT_PROFILES,
     AR_OUTSTANDING_PROFILE.entity_type: AR_OUTSTANDING_PROFILE,
+    AR_KNOCKOFFS_PROFILE.entity_type: AR_KNOCKOFFS_PROFILE,
+    GL_JOURNAL_LINES_PROFILE.entity_type: GL_JOURNAL_LINES_PROFILE,
+    GL_ACCOUNTS_PROFILE.entity_type: GL_ACCOUNTS_PROFILE,
 }
 
 
@@ -1380,6 +1499,7 @@ def flat_profile(entity_type: str, key_columns: Sequence[str]) -> EntityProfile:
         detail_key=base.detail_key,
         identity_path=", ".join(columns) or base.identity_path,
         line_ref_prefix=base.line_ref_prefix,
+        line_ref_marker=base.line_ref_marker,
         line_fulfilled_field=base.line_fulfilled_field,
         line_ordered_field=base.line_ordered_field,
         raw_record_field=base.raw_record_field,
@@ -1526,6 +1646,55 @@ class MappingEngine:
             values["source_ref"] = f"{self.database_name}:{code}:{key}"
         return None
 
+    def _billing_do_refs(self, lines: Sequence[Any]) -> List[str]:
+        """DELIVERY-BRANCH-S5-SS (contract 2.20) - the distinct DO header refs
+        (``{book}:DO:{DocKey}``, the DO feed's own ``source_ref``) a billing
+        document's lines came from, in first-seen line order. Read off the
+        SAME exact ``DODTL`` key link ``_mint_plan32_line_refs`` mints the
+        line's ``from_line_ref`` from: a line with only a DO number (no line
+        key) names no DO here either. ``[]`` when none (or no book: such a
+        line already failed its document there)."""
+        refs: List[str] = []
+        if not self.link_book:
+            return refs
+        for line in lines:
+            kind = (t_string(getattr(line, "from_doc_type", None)) or "").upper()
+            doc_key = getattr(line, "link_do_doc_key", None)
+            if kind != BILLING_LINK_DO or doc_key is None:
+                continue
+            ref = f"{self.link_book}:{BILLING_LINK_DO}:{doc_key}"
+            if ref not in refs:
+                refs.append(ref)
+        return refs
+
+    def _einvoice_keys(self, raw: Dict[str, Any]) -> List[str]:
+        """EINVOICE-LINK-SS - the e-invoice fields this document really holds,
+        in ``EINVOICE_FIELDS`` order: an ENABLED header row targets it AND its
+        source column is in the row AND the book's header table has that
+        column. The preset query reads a missing column as NULL (so the book
+        keeps syncing) and lists the real ones in ``EInvoiceColumns``; a
+        query without that list (hand-written) is trusted for what it selects.
+        Only these keys reach the wire: absent keeps the CRM copy, null clears."""
+        from .canonical.documents import CanonicalBillingDocument
+        from .presets import EINVOICE_PRESENCE_COLUMN
+
+        listed = resolve_path(raw, EINVOICE_PRESENCE_COLUMN)
+        have = None if listed is _MISSING else {
+            part.strip() for part in str(listed or "").split(",") if part.strip()
+        }
+        keys: List[str] = []
+        for field in CanonicalBillingDocument.EINVOICE_FIELDS:
+            for row in self.header_rows:
+                if row.canonical_field != field:
+                    continue
+                if resolve_path(raw, row.source_path) is _MISSING:
+                    continue
+                if have is not None and row.source_path not in have:
+                    continue
+                keys.append(field)
+                break
+        return keys
+
     def _header_facts(self, raw: Dict[str, Any], lines: Sequence[Any]) -> Dict[str, Any]:
         """The NAMED-variable fact dict a header formula may reference
         (sprint-5/02, AC-02-07/09): the header's own raw record verbatim
@@ -1656,6 +1825,14 @@ class MappingEngine:
             # canonical line model's own validation names it if required.
             if self.profile.line_ref_prefix and doc_key and values.get("source_ref"):
                 values["source_ref"] = f"{doc_key}:{values['source_ref']}"
+            elif self.profile.line_ref_marker and values.get("source_ref"):
+                company = (self.database_name or "").strip()
+                if company:
+                    values["source_ref"] = (
+                        f"{company}:{self.profile.line_ref_marker}:{values['source_ref']}"
+                    )
+                else:
+                    values["source_ref"] = ""
             # SS-PACKAGE-LINES - a billing CHILD line names its parent by the
             # parent line's own composed ref. `parent_dtl_key` is only in
             # `values` when the line model declares it (billing lines); 0 or
@@ -1769,6 +1946,9 @@ class MappingEngine:
             header[self.profile.raw_record_field] = dict(raw)
         if self.profile.line_model is not None:
             header["lines"] = lines
+        if self.profile.billing_line_links:
+            header["do_refs"] = self._billing_do_refs(lines)
+            header["einvoice_keys"] = self._einvoice_keys(raw)
         try:
             record = self.profile.record_model(**header)
         except Exception as exc:  # noqa: BLE001 - a model reject is a field error
@@ -2101,6 +2281,10 @@ DEFAULT_CUSTOMER_MAPPING: Tuple[MappingRow, ...] = _MASTER_COMMON + (
     # above now applies to suppliers only; the push still strips it for an
     # older consumer (``CanonicalCustomer.sink_payload``).
     MappingRow("DisplayTerm", "payment_terms_code", "string", SCOPE_HEADER),
+    # SS-DEBTOR-AREA-REGION - Debtor ``AreaCode`` -> ``region``, verbatim;
+    # existing tasks get this row from ``backfill_customer_area_region``
+    # (module Alembic 0054). A source without the column just omits the key.
+    MappingRow("AreaCode", "region", "string", SCOPE_HEADER),
 )
 
 DEFAULT_MAPPINGS: Dict[str, Tuple[MappingRow, ...]] = {

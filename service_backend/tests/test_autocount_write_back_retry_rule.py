@@ -19,6 +19,8 @@ from typing import Any, List
 
 import pytest
 
+pytestmark = pytest.mark.usefixtures("no_timeout_resend")
+
 from app.main import app  # noqa: F401 - the gateway rig overrides dependencies on it
 from app.models import DEFAULT_TENANT_ID
 from modules.autocount.models import AcWriteOperation
@@ -122,7 +124,7 @@ def test_ac_62_20_gateway_unlink_route_resend_after_vendor_error_runs_fresh(clie
     h.vendor.invalid_items = {"ITEM-A"}
     body = {"companyCode": "SRT", "poDocKey": 7001, "poDtlKey": world.p_linked}
     r1 = client.post(f"{PREFIX}/po-links/unlink", headers=gw.hdr("k-gw-20"), json=body)
-    assert r1.status_code == 502 and r1.json()["outcome"] == "vendor_error", r1.text
+    assert r1.status_code == 503 and r1.json()["outcome"] == "vendor_error", r1.text
     h.vendor.invalid_items = set()
     r2 = client.post(f"{PREFIX}/po-links/unlink", headers=gw.hdr("k-gw-20"), json=body)
     assert r2.status_code == 200 and r2.json()["outcome"] == "done", r2.text

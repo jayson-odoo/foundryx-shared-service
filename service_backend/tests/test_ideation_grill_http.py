@@ -99,8 +99,8 @@ def _patch_complete(monkeypatch, fn):
 # ── AC-BI-24b / decision 1: error trace survives get_db teardown ──────────────
 
 
-def test_http_turn_provider_error_writes_error_trace_and_502(ideation_client, monkeypatch):
-    """A provider failure through the REAL request: the endpoint returns 502 and
+def test_http_turn_provider_error_writes_error_trace_and_503(ideation_client, monkeypatch):
+    """A provider failure through the REAL request: the endpoint returns 503 and
     the committed ``error`` trace survives ``get_db``'s exception-teardown rollback
     (decision 1 / AC-BI-24b). This is the path the service-level test can't reach -
     it uses a direct session with no ``get_db`` teardown."""
@@ -118,7 +118,7 @@ def test_http_turn_provider_error_writes_error_trace_and_502(ideation_client, mo
         headers=h,
         json={"message": "CS cannot export orders."},
     )
-    assert res.status_code == 502, res.text
+    assert res.status_code == 503, res.text
 
     # The error trace was committed inside the engine's except and is NOT rolled
     # back by the request teardown.

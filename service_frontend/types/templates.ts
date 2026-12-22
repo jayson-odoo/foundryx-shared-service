@@ -516,3 +516,10 @@ export interface EmailLogDetail extends EmailLogListItem {
   lastError: string | null;
   connectionId: string | null;
 }
+
+/** A rendered email preview: the merged subject, HTML and plain text. */
+export interface TemplatePreview {
+  subject: string;
+  html: string;
+  text: string;
+}

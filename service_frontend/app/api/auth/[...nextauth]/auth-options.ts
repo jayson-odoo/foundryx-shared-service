@@ -181,6 +181,23 @@ const authOptions: NextAuthOptions = {
       return session;
     },
   },
+  events: {
+    // Sign-out ends the backend session too (users.tokens_valid_after), so a
+    // copied token stops working. Best-effort: a backend hiccup must never
+    // block the local sign-out.
+    async signOut({ token }) {
+      const accessToken = token?.accessToken;
+      if (!accessToken) return;
+      try {
+        await fetch(`${API_URL}/auth/logout`, {
+          method: 'POST',
+          headers: { Authorization: `Bearer ${accessToken}` },
+        });
+      } catch {
+        // Local sign-out proceeds regardless.
+      }
+    },
+  },
   pages: {
     signIn: '/signin',
   },

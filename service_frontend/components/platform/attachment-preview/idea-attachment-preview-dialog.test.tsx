@@ -107,3 +107,24 @@ describe('preview title on a phone (crew pass r2)', () => {
   });
 });
 
+
+describe('preview Download handed to the caller (My downloads)', () => {
+  it('with onDownload, Download calls it with the attachment and saves nothing itself', async () => {
+    const onDownload = vi.fn();
+    const clicked = vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(() => {});
+    const att = { ...upload('photo-1.png'), kind: 'image' as IdeaAttachment['kind'] };
+    render(
+      <IdeaAttachmentPreviewDialog
+        attachment={att}
+        onClose={() => {}}
+        fetchContent={async () => served('image/png')}
+        onDownload={onDownload}
+      />,
+    );
+    const btn = await screen.findByRole('button', { name: /Download/ });
+    btn.click();
+    expect(onDownload).toHaveBeenCalledWith(att);
+    expect(clicked).not.toHaveBeenCalled();
+    clicked.mockRestore();
+  });
+});

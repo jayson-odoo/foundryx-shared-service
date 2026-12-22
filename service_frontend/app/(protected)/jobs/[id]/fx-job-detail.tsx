@@ -33,7 +33,7 @@ import {
 } from '@/components/fx/actions/page-actions-context';
 import { FxJobBar, FxJobChip } from '@/components/platform/jobs-drawer/fx-job-chip';
 import { fmtCount, jobItem } from '@/components/platform/jobs-drawer/fx-job-items';
-import { jobTypeLabel } from '@/components/platform/jobs-drawer';
+import { jobLabel, jobProgress } from '@/components/platform/jobs-drawer';
 import { useCan } from '@/hooks/use-can';
 import { useDatetime } from '@/hooks/use-datetime';
 import { useDeferredAction } from '@/hooks/use-deferred-action';
@@ -192,7 +192,7 @@ export function FxJobDetail({ params }: { params: Promise<{ id: string }> }) {
   );
   const mainId = job ? jobMainActionId(job) : null;
   const mainAction = usable.find((a) => a.id === mainId) ?? null;
-  const title = job ? jobTypeLabel(job.type) : '';
+  const title = job ? jobLabel(job) : '';
 
   const main = useMemo<FxMainActionSpec | null>(
     () =>
@@ -248,6 +248,7 @@ export function FxJobDetail({ params }: { params: Promise<{ id: string }> }) {
   const payload = job.payload ?? {};
   const logs: JobLogEntry[] = job.logs ?? [];
   const running = JOB_IN_FLIGHT.has(job.status);
+  const shown = jobProgress(job);
 
   return (
     <Container width="fluid">
@@ -272,18 +273,19 @@ export function FxJobDetail({ params }: { params: Promise<{ id: string }> }) {
           {job.progressTotal > 0 ? (
             <>
               <FxJobBar
-                pct={Math.min(100, Math.round((job.progressDone / job.progressTotal) * 100))}
-                label={`${fmtCount(job.progressDone)} of ${fmtCount(job.progressTotal)}`}
+                pct={shown.pct}
+                label={`${fmtCount(shown.done)} of ${fmtCount(shown.total)}`}
+                tone={shown.tone}
               />
               <p className="text-sm text-(--fx-ink) tabular-nums">
                 <span className="font-semibold">
-                  {fmtCount(job.progressDone)} of {fmtCount(job.progressTotal)}
+                  {fmtCount(shown.done)} of {fmtCount(shown.total)}
                 </span>{' '}
                 copied
-                {job.progressFailed > 0 && (
+                {shown.failed > 0 && (
                   <span className="font-semibold text-(--fx-warn-ink)">
                     {' · '}
-                    {fmtCount(job.progressFailed)} failed
+                    {fmtCount(shown.failed)} failed
                   </span>
                 )}
                 {running && <span className="text-(--fx-ink-3)"> · still running</span>}

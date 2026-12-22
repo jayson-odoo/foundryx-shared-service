@@ -14,6 +14,8 @@ from decimal import Decimal
 
 import pytest
 
+pytestmark = pytest.mark.usefixtures("no_timeout_resend")
+
 from app.models import DEFAULT_TENANT_ID
 from modules.autocount.models import (
     SOURCE_IMPL_SQL_DB,
@@ -249,6 +251,9 @@ def _po_links_body(world, qty, **extra):
 
 def test_ac_57_44_a_part_qty_is_a_split_even_when_autocount_holds_more_than_staged(client, gw, world):
     _set_row_qty(gw.h, world.p_free, 6)  # staged copy says 4
+    # SS-LINK-TRUST-AC: the World's hand-made link (p_linked: so_a, qty 4) would make this same link "already
+    # linked"; move it to the other SO line so this test keeps proving the part-qty split
+    next(x for x in gw.h.vendor.rows("PO", 7001) if x["DtlKey"] == world.p_linked)["FromSODtlKey"] = world.so_b
     r = client.post(f"{PREFIX}/po-links", headers=gw.hdr(), json=_po_links_body(world, 4))
     assert r.status_code == 200, r.text
     rows = gw.h.vendor.rows("PO", 7001)

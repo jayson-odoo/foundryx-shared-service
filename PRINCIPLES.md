@@ -13,15 +13,15 @@ The slim, always-true rules. `CLAUDE.md` is the slim index and `documentation/en
 4. **Backend second** - Service-Repository.
 5. **TDD** both layers (Vitest/RTL front, pytest/httpx back), tests precede impl.
 6. **Browser verification** (Playwright is retired - user ruling 2026-09-04, plan 23 D15) - `[E2E]` = one recorded `agent-browser` CLI run per user flow, REAL clicks from the sidebar (never URL shortcuts), 375px AND 1280px, against mock then live; produce a Test Execution Report.
-7. **Code review approves before merge.**
-8. **Branch** `sprint-<N>/<feature>`; merge to `main` only after review.
+7. **Merge at green.** The seven gate checks pass on the pull request, then it merges; no separate review approval is required for ordinary changes. Changes to money, migrations, sign-ins or AutoCount get an independent review before merge (the captain's Careful choice). A release is a deploy by workflow dispatch, see AGENTS.md "Five entries".
+8. **Branch** `sprint-<N>/<feature>`; merge to `main` when its checks are green.
 
 ## Definition of Done gate (a slice is NOT done until all pass)
 1. **Mock swapped to real** + verified showing real data. A phase-1 in-memory `*-service` is DEBT, not done. Tag mocks loudly + backlog them.
 2. **Backfill existing rows/tenants** - a new column/engine on an entity that already has rows/tenants needs a backfill migration, not just seed-if-absent.
 3. **No hardcoded lookup of a tenant-editable key** - keys code depends on must be locked from tenant editing (system rows).
 4. **New permission → grant sweep** for already-provisioned tenants (grants compute at provision/seed; else the feature silently 403s / hides).
-5. **Verify from the USER's perspective** - real clicks, real data, fresh `rm -rf .next && npm run build`, **375px AND 1280px**, ports **3001** (FE) / **8001** (Foundryx backend; kill any sorento squatting 8001). Tests green ≠ user-verifiable (conftest `create_all` hides broken Alembic migrations - keep revision ids ≤ 32 chars).
+5. **Verify from the USER's perspective** - real clicks, real data, on a test copy (AGENTS.md "Five entries": `scripts/test-copy.sh up <name>`, its own frontend and backend ports), **375px AND 1280px**. Tests green ≠ user-verifiable (conftest `create_all` hides broken Alembic migrations - keep revision ids ≤ 32 chars).
 
 ## Design mandates (user-issued; non-negotiable)
 - **Simplest thing that works (all repos, 2026-08-24)** - build the simplest solution that solves the problem end to end. No new abstraction, indirection, config knob, flag, service, cache or dependency unless the direct path is proven inadequate and you can name what proved it. Nothing for hypothetical futures. Push back on review findings that propose machinery; report rejections with the measurement.
@@ -53,9 +53,9 @@ DB query / raw SQL in a router · a React component calling axios/fetch directly
 - Per-module Alembic; modules register into the shared engines (status/rule/template/workflow/form/import/terminology) at install - don't fork an engine.
 
 ## Agents-team orchestration (the quality lever as the codebase grows)
-Audit-first (Explore → per-AC gap matrix) → coder(s) → tester → reviewer, loop on findings. **Every subagent brief MUST embed this file's Design mandates + DoD gate + hard-fail rules** - a subagent starts with zero project memory; the brief is its only guardrail. Sequential coders on a shared branch when files overlap (parallel same-tree edits race). Tester verifies from the user's perspective + writes an AC-id PASS/FAIL/DEFERRED report.
+Audit-first (per-AC gap matrix) → one builder builds, tests and checks its own screen on a test copy → Careful review after the commit (Infinitary's reviewer). **Every crewmate brief names AGENTS.md as its guardrail**; a crewmate starts with zero project memory. The builder writes its AC-keyed PASS/FAIL/DEFERRED report in its own report.
 
 ## Ops quick-reference
-- Backend port **8001** (8000 = sorento). Frontend port **3001** (3000 taken). Postgres everywhere (no SQLite). `FERNET_KEY` + `NEXT_PUBLIC_BACKEND_API_URL=http://localhost:8001` + `BACKEND_API_URL=http://localhost:8001` in local env.
-- After a frontend change: `rm -rf .next && npm run build` then restart 3001 (kill the stale `next-server` first). After new backend ROUTES: restart uvicorn (or rely on `--reload`). After a new migration: `alembic upgrade head` on the live DB.
+- Backend and frontend ports come from the test copy's slot (AGENTS.md "Five entries": backend 8100+slot, frontend 3100+slot). Postgres everywhere (no SQLite). `FERNET_KEY` is set in the environment of `scripts/test-copy.sh`.
+- After a frontend change: restart the test copy's frontend (`scripts/test-copy.sh down <name>` then `up <name>`). After backend code or new backend ROUTES: `down` then `up` (the copy's uvicorn runs without `--reload`). After a new migration: the test copy's bootstrap migrates its own clone, never the live DB.
 - When a page 404s / perms vanish / login shows "Not Found": check WHO owns the port (`lsof -p $(lsof -ti :PORT) | grep cwd`) - a sibling/sorento server may be squatting it.

@@ -24,6 +24,15 @@ export function useAutocountCompany(companyId: string): UseAutocountCompanyResul
   const reload = useCallback(() => setReloadKey((k) => k + 1), []);
 
   useEffect(() => {
+    // A blank id (a picker with nothing picked yet) asks for nothing: it would
+    // request `/autocount/companies/`, which the server answers with the
+    // company list (a 403 for a user without AutoCount Companies view).
+    if (!companyId) {
+      setDetail(null);
+      setNotFound(false);
+      setIsLoading(false);
+      return;
+    }
     let cancelled = false;
     setIsLoading(true);
     autocountService

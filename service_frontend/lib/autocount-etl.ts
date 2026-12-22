@@ -111,6 +111,12 @@ const DOCUMENT_ENTITY_TYPES = new Set([
   'credit_note',
   'debit_note',
   'ar_outstanding',
+  // SS-AR-KNOCKOFFS (2.17) - a record's lines are its paying documents.
+  'ar_knockoffs',
+  // SS-GL-JOURNALS (2.19) - a record's lines are its month's journal lines.
+  'gl_journal_lines',
+  // GL-ACCOUNTS-SS (2.20) - a record's lines are its book's accounts.
+  'gl_accounts',
 ]);
 
 /** True for header+lines document entities (SO/PO). Code constants, never a
@@ -588,6 +594,7 @@ export const DEFAULT_DOC_FEED_WINDOW: DocFeedWindow = {
   pollBasis: 'last_modified',
   pollLookbackDays: 1,
   recheckDays: 45,
+  pagePauseSeconds: null,
 };
 
 export const DOC_FEED_POLL_BASIS_OPTIONS: { label: string; value: DocFeedPollBasis }[] = [
@@ -608,6 +615,11 @@ export function docFeedWindowErrors(value: DocFeedWindow): Record<string, string
   if (lookback) errors.pollLookbackDays = lookback;
   const recheck = wholeDaysError(value.recheckDays, 1, 180);
   if (recheck) errors.recheckDays = recheck;
+  const pause = value.pagePauseSeconds;
+  if (pause !== null && pause !== undefined && !(Number.isFinite(pause) && pause >= 0 && pause <= 90)) {
+    errors.pagePauseSeconds =
+      'Pause between pages must be a number from 0 to 90 seconds (max 90 s: longer pauses make the stock run exceed its 2 h limit).';
+  }
   return errors;
 }
 
@@ -854,6 +866,10 @@ export const HTTP_PRESETS: Record<string, HttpPreset> = {
       { sourcePath: 'BaseUOM', transform: 'string', canonicalField: 'uom_code' },
       { sourcePath: 'IsActive', transform: 't_f_bool', canonicalField: 'is_active', required: true },
       { sourcePath: 'Discontinued', transform: 't_f_bool', canonicalField: 'is_discontinued' },
+      // Item reorder level / qty - mirrors `PRODUCT_HTTP_PRESET`: the unit
+      // lookup's `ReOLevel` / `ReOQty` aliases.
+      { sourcePath: 'BaseUOMReorderLevel', transform: 'decimal', canonicalField: 'reorder_level' },
+      { sourcePath: 'BaseUOMReorderQty', transform: 'decimal', canonicalField: 'reorder_qty' },
     ],
   },
   customer: {
@@ -870,6 +886,8 @@ export const HTTP_PRESETS: Record<string, HttpPreset> = {
       { sourcePath: 'DebtorType', transform: 'string', canonicalField: 'market_segment_code' },
       // SS-PAYMENT-TERMS - mirrors `CUSTOMER_HTTP_PRESET`'s `DisplayTerm -> payment_terms_code` row.
       { sourcePath: 'DisplayTerm', transform: 'string', canonicalField: 'payment_terms_code' },
+      // SS-DEBTOR-AREA-REGION - mirrors `CUSTOMER_HTTP_PRESET`'s `AreaCode -> region` row.
+      { sourcePath: 'AreaCode', transform: 'string', canonicalField: 'region' },
       { sourcePath: 'IsActive', transform: 't_f_bool', canonicalField: 'is_active', required: true },
     ],
   },

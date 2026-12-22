@@ -230,11 +230,24 @@ def update_tenant(db: Session, tenant_id: str, from_version: str) -> None:
         backfill_entity_config_defaults,
         backfill_etl_defaults,
         backfill_billing_do_link_queries,
+        backfill_billing_account_no,
+        backfill_header_branch_code,
+        backfill_billing_einvoice,
+        backfill_so_modified_by,
+        backfill_gl_journal_account_prefixes,
+        backfill_gl_journal_null_safe_line_query,
+        backfill_gl_journal_case_key_line_query,
+        backfill_gl_journal_ar_notes,
+        backfill_gl_journal_agents,
+        backfill_ar_knockoffs_null_key_line_query,
         backfill_billing_package_lines,
         backfill_billing_preset_fix,
         backfill_consignment_transferred_qty,
+        backfill_customer_area_region,
         backfill_customer_debtor_type,
         backfill_customer_display_term,
+        backfill_further_desc_fields,
+        backfill_product_reorder,
         backfill_customer_sales_agent,
         backfill_product_item_class,
         backfill_product_item_type,
@@ -242,6 +255,7 @@ def update_tenant(db: Session, tenant_id: str, from_version: str) -> None:
         backfill_sales_order_transferable,
         backfill_so_remark_fields,
         backfill_shipping_order_container_number,
+        backfill_shipping_order_container_shipinfo,
         backfill_sink_impl_defaults,
         default_schema,
     )
@@ -373,6 +387,103 @@ def update_tenant(db: Session, tenant_id: str, from_version: str) -> None:
     # runs the same repair once on deploy.
     if parse_version(from_version) < (0, 23, 0):
         backfill_customer_display_term(db, schema=schema, tenant_id=tenant_id)
+    # 0.23.0 -> 0.24.0 (SS-FURTHER-DESC-SEND, partner of sorento-crm #2766):
+    # every existing `sales_order` / `purchase_order` task gets a
+    # `FurtherDescription -> further_description_rtf` (`raw_text`) line row (PO
+    # query rewritten when it is the preset text). `line_remark` untouched.
+    # Module Alembic 0050 runs the same repair once on deploy.
+    if parse_version(from_version) < (0, 24, 0):
+        backfill_further_desc_fields(db, schema=schema, tenant_id=tenant_id)
+    # 0.24.0 -> 0.25.0 (item reorder level / qty, partner of sorento-crm
+    # #3183): every existing `/itembypage` product task's unit lookup brings
+    # in `ReOLevel` / `ReOQty`, mapped to `reorder_level` / `reorder_qty`.
+    # Module Alembic 0053 runs the same repair once on deploy.
+    if parse_version(from_version) < (0, 25, 0):
+        backfill_product_reorder(db, schema=schema, tenant_id=tenant_id)
+    # 0.25.0 -> 0.26.0 (SS-DEBTOR-AREA-REGION, partner of the CRM lane
+    # DEALER-COST-S1): every existing `customer` task gets an `AreaCode ->
+    # region` row (the DebtorType rules). Module Alembic 0054 runs the same
+    # repair once on deploy.
+    if parse_version(from_version) < (0, 26, 0):
+        backfill_customer_area_region(db, schema=schema, tenant_id=tenant_id)
+    # 0.26.0 -> 0.27.0 (SS-ACCOUNT-NO, partner of the CRM's SALES-FIGURE-PARITY
+    # B, contract 2.18): every existing invoice / cash sale / credit note /
+    # debit note task still on the preset line query also selects the line's
+    # `AccNo` and gets its `account_no` line row; a customised query is left
+    # alone with one WARNING. Runs AFTER the package-lines pass, whose output
+    # is this pass's invoice input. Module Alembic 0055 runs it on deploy.
+    if parse_version(from_version) < (0, 27, 0):
+        backfill_billing_account_no(db, schema=schema, tenant_id=tenant_id)
+    # 0.27.0 -> 0.28.0 (DELIVERY-BRANCH-S5-SS, partner of the CRM's
+    # DELIVERY-BRANCH-S5-CRM, contract 2.20): every existing sales order /
+    # invoice / cash sale / credit note / debit note task still on the preset
+    # header query also selects the document's `BranchCode` and gets its
+    # `branch_code` header row; a customised query is left alone with one
+    # WARNING. Module Alembic 0056 runs it on deploy.
+    if parse_version(from_version) < (0, 28, 0):
+        backfill_header_branch_code(db, schema=schema, tenant_id=tenant_id)
+    # 0.28.0 -> 0.29.0 (SS-SO-MODIFIED-BY, partner of the CRM's
+    # STOCK-DEBT-CHANGED-BY-CS): every existing sales order task still on the
+    # preset header query also selects `LastModifiedUserID` + `CreatedUserID`
+    # and gets their header rows (the record derives `modified_by`); a
+    # customised query is left alone with one WARNING. Module Alembic 0057
+    # runs it on deploy.
+    if parse_version(from_version) < (0, 29, 0):
+        backfill_so_modified_by(db, schema=schema, tenant_id=tenant_id)
+    # 0.29.0 -> 0.30.0 (SS-GL-JOURNALS-FEED B): every `gl_journal_lines` task
+    # still on the part-A queries loses the `AccNo LIKE` text and gets the
+    # `account_prefixes` header row (default "500,510", net unchanged); a
+    # customised query is left alone with one WARNING. Module Alembic 0058
+    # runs it on deploy.
+    if parse_version(from_version) < (0, 30, 0):
+        backfill_gl_journal_account_prefixes(db, schema=schema, tenant_id=tenant_id)
+    # 0.30.0 -> 0.31.0 (SS-GL-JOURNALS-FEED urgent fix): the stored GL line
+    # query's month bounds become `TRY_CONVERT` so a NULL :doc_key (Test line
+    # query, Source-tab Save) returns no rows instead of SQL Server error 241;
+    # a customised query is left alone with one WARNING. Module Alembic 0059
+    # runs it on deploy.
+    if parse_version(from_version) < (0, 31, 0):
+        backfill_gl_journal_null_safe_line_query(db, schema=schema, tenant_id=tenant_id)
+    # 0.31.0 -> 0.32.0 (SS-GL-JOURNALS-FEED prod fix 2): TRY_CONVERT raised SQL
+    # Server error 195 below compatibility level 110; the stored GL line query
+    # still on the 0059 text gets the `CASE WHEN :doc_key IS NULL` bounds. A
+    # hand-edited query is left alone with one WARNING. Module Alembic 0060.
+    if parse_version(from_version) < (0, 32, 0):
+        backfill_gl_journal_case_key_line_query(db, schema=schema, tenant_id=tenant_id)
+    # 0.32.0 -> 0.33.0 (SS-SPO-CONTAINER-SHIPINFO): a stock SPO header query
+    # moves onto the text whose `Ref` falls back to the container number in
+    # `PO.ShipInfo`; a hand-edited query is left alone with one WARNING. Runs
+    # after the line-linkage pass above (which may first bring an older SPO
+    # text up to the pre-lane one). Module Alembic 0061.
+    if parse_version(from_version) < (0, 33, 0):
+        backfill_shipping_order_container_shipinfo(db, schema=schema, tenant_id=tenant_id)
+    # 0.33.0 -> 0.34.0 (EINVOICE-LINK-SS, partner of the CRM's EINVOICE-LINK):
+    # every invoice / cash sale / credit note / debit note task still on the
+    # preset header query also reads the AutoCount e-invoice columns (null-safe
+    # on a book without them) and gets their header rows; a customised query
+    # is left alone with one WARNING. Module Alembic 0062 runs it on deploy.
+    if parse_version(from_version) < (0, 34, 0):
+        backfill_billing_einvoice(db, schema=schema, tenant_id=tenant_id)
+    # 0.34.0 -> 0.35.0 (SS-GL-FEED-520): the GL feed also reads the A/R credit /
+    # debit note GL rows (520 Discount Allowed); stock queries move onto the
+    # JE + RC + RD preset and every task gets the `note_account_prefixes` (520)
+    # and `source_type` rows. A hand-edited task keeps its queries with one
+    # WARNING. Module Alembic 0063.
+    if parse_version(from_version) < (0, 35, 0):
+        backfill_gl_journal_ar_notes(db, schema=schema, tenant_id=tenant_id)
+    # 0.35.0 -> 0.36.0 (SS-KNOCKOFFS-NULL-KEY): the stored AR knock-off line
+    # query still on the #397 text gets `CAST(:doc_key AS nvarchar(40))` inside
+    # LEFT / SUBSTRING (and CAST, not TRY_CAST) so Test line query and Save no
+    # longer raise SQL Server Msg 8116 on a NULL key. A hand-edited query is
+    # left alone with one WARNING. Module Alembic 0064.
+    if parse_version(from_version) < (0, 36, 0):
+        backfill_ar_knockoffs_null_key_line_query(db, schema=schema, tenant_id=tenant_id)
+    # 0.36.0 -> 0.37.0 (SALES-CN-AGENT-8DEC): every GL line carries its debtor
+    # and salesperson (contract 2.21); stock queries move onto the debtor /
+    # agent preset and every task gets the four line rows. A hand-edited task
+    # keeps its queries with one WARNING. Module Alembic 0066.
+    if parse_version(from_version) < (0, 37, 0):
+        backfill_gl_journal_agents(db, schema=schema, tenant_id=tenant_id)
 
     service = CompanyService(db)
     page = 0
@@ -440,6 +551,7 @@ def on_job_orphaned(
     # backfill record ``stopped`` and resumable (Q6 "crash-safe").
     if job_type in ("autocount_doc_feed_run", "autocount_doc_feed_backfill"):
         from .models import (
+            BACKFILL_USER_STOPPED_CODE,
             DOC_FEED_BACKFILL_RUNNING,
             DOC_FEED_BACKFILL_STOPPED,
             DOC_FEED_BACKFILL_STOPPING,
@@ -507,12 +619,15 @@ def on_job_orphaned(
         if backfill is not None and backfill.status in (
             DOC_FEED_BACKFILL_RUNNING, DOC_FEED_BACKFILL_STOPPING,
         ):
+            # SS-BACKFILL-AUTO-RESUME - a row a person was stopping stays a
+            # user Stop; a running one lost its worker (auto-resumed later).
+            user_stop = backfill.status == DOC_FEED_BACKFILL_STOPPING
             backfill.status = DOC_FEED_BACKFILL_STOPPED
             backfill.error = (
                 getattr(job, "error", None)
                 or "Interrupted: the worker stopped before this backfill finished."
             )
-            backfill.error_code = "ORPHANED"
+            backfill.error_code = BACKFILL_USER_STOPPED_CODE if user_stop else "ORPHANED"
         db.flush()
         return
     if job_type == PREVIEW_JOB_TYPE:

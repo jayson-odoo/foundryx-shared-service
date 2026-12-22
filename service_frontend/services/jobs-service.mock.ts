@@ -64,6 +64,14 @@ export const mockJobsService: JobsService = {
     let items = _jobs;
     if (query.type) items = items.filter((j) => j.type === query.type);
     if (query.status) items = items.filter((j) => j.status === (query.status as JobStatus));
+    const term = query.search?.trim().toLowerCase();
+    if (term) {
+      items = items.filter((j) =>
+        `${j.typeLabel ?? ''} ${j.type} ${j.type.replace(/_/g, ' ')} ${j.status.replace(/_/g, ' ')}`
+          .toLowerCase()
+          .includes(term),
+      );
+    }
     return delay<JobListResult>({ items: items.map((j) => ({ ...j })), total: items.length });
   },
   getJob(id) {

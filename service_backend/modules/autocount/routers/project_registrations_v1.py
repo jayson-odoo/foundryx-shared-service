@@ -43,6 +43,7 @@ from ..write_back.project_registration import (
     enabled,
 )
 from .pull_v1 import WriteBody, _read_request_body_bytes, _safe_echo
+from ..write_back.frame import with_retry_after
 from .write_v1 import _bad, _frame, _status_of
 
 router = APIRouter()
@@ -145,7 +146,8 @@ def _day(request: Request) -> date:
 
 
 def _respond(result: RegResult) -> tuple:
-    return _status_of(result.outcome, result.error_code), result.answer()
+    # SS-WRITE-STUCK-FREE: a busy refusal says when to ask again
+    return _status_of(result.outcome, result.error_code), with_retry_after(result.answer())
 
 
 def _switched_off() -> Optional[tuple]:

@@ -14,7 +14,8 @@ from typing import Any, Callable, Dict, List, Optional
 
 import httpx
 
-from .client import DEFAULT_TIMEOUT_SECONDS, HttpApiClient, HttpTransportError
+from . import server_gate
+from .client import DEFAULT_TIMEOUT_SECONDS, HttpApiClient, HttpTransportError, fetch_with_retry
 from .envelope import parse_page
 
 PREVIEW_PAGE_SIZE = 50
@@ -109,11 +110,15 @@ def run_http_preview(
     transport: Optional[httpx.Client] = None,
     timeout_seconds: float = DEFAULT_TIMEOUT_SECONDS,
     auth_headers: Optional[Dict[str, str]] = None,
+    tenant_id: Optional[str] = None,
     # sprint-5/11 review round 2 (item 5, AC-11-40) - the SAME progress
     # checkpoint shape ``HttpApiSource``'s own ``heartbeat`` uses, stamped
     # before the page-1 request and before each lookup's own request.
     # ``None`` (every caller before this) leaves the walk exactly as it was.
     on_page: Optional[Callable[[str, int, Optional[int]], None]] = None,
+    # The synchronous column probe sets this False so a timeout is answered
+    # once and named (AC-11-29), never retried past Cloudflare's cut.
+    retry_timeouts: bool = True,
 ) -> HttpPreviewResult:
     # Local import (AC-10-05) - ``http_source.lookups`` imports
     # ``validate_http_path`` FROM this module at ITS OWN top level, so a
@@ -129,13 +134,21 @@ def run_http_preview(
     # ``http_source.source.HttpApiSource`` builds a real run's client with
     # (``http_source.client.connection_sizing``).
     extra: Dict[str, Any] = {"auth_headers": auth_headers} if auth_headers else {}
-    client = HttpApiClient(base_url, transport=transport, timeout_seconds=timeout_seconds, **extra)
+    # AUTOCOUNT-LOAD-STRATEGY - a preview is a person waiting on a screen:
+    # it takes the server's next turn ahead of scheduled sync pages.
+    client = HttpApiClient(
+        base_url, transport=transport, timeout_seconds=timeout_seconds,
+        priority=server_gate.PRIORITY_USER, tenant_id=tenant_id, **extra,
+    )
     started = time.monotonic()
     try:
         if on_page is not None:
             on_page("source", 1, None)
         try:
-            response = client.get(path, {"page": 1, "pageSize": PREVIEW_PAGE_SIZE})
+            response = fetch_with_retry(
+                lambda: client.get(path, {"page": 1, "pageSize": PREVIEW_PAGE_SIZE}),
+                retry_timeouts=retry_timeouts,
+            )
         except HttpTransportError as exc:
             raise HttpPreviewError(exc.message, field="path") from exc
 
@@ -221,8 +234,11 @@ def run_http_preview(
             if on_page is not None:
                 on_page(f"lookup:{alias_name}", 1, None)
             try:
-                lookup_response = client.get(
-                    lookup_path, {"page": 1, "pageSize": PREVIEW_PAGE_SIZE}
+                lookup_response = fetch_with_retry(
+                    lambda: client.get(
+                        lookup_path, {"page": 1, "pageSize": PREVIEW_PAGE_SIZE}
+                    ),
+                    retry_timeouts=retry_timeouts,
                 )
             except HttpTransportError as exc:
                 raise HttpPreviewError(

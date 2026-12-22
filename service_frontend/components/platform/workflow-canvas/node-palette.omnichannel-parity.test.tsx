@@ -5,15 +5,15 @@
  * gated by the omnichannel module the same as the existing entries.
  */
 import { DndContext } from '@dnd-kit/core';
-import { fireEvent, render, screen, within } from '@testing-library/react';
+import { fireEvent, screen, within } from '@testing-library/react';
+import { renderWithAdapter } from '@/components/platform/workflow-canvas/test-adapter';
 import { describe, expect, it, vi } from 'vitest';
 import { NodePalette } from './node-palette';
 
-const isActiveMock = vi.fn();
+const render = (ui: React.ReactElement) =>
+  renderWithAdapter(ui, { isModuleActive: (name) => isActiveMock(name) });
 
-vi.mock('@/hooks/use-app-store', () => ({
-  useInstalledModules: () => ({ ready: true, isActive: isActiveMock }),
-}));
+const isActiveMock = vi.fn();
 
 // These tests probe section PLACEMENT and SEARCH matching, not the plan 31
 // S3 review B-4 registration gate (covered in node-palette.test.tsx) - render

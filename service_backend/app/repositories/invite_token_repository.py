@@ -35,7 +35,7 @@ class InviteTokenRepository:
         # set_password re-scopes the user lookup with row.tenant_id afterwards.
         row = (
             self.db.query(InviteToken)
-            .filter(InviteToken.token == token, InviteToken.used_at.is_(None))
+            .filter(InviteToken.token.matches(token), InviteToken.used_at.is_(None))
             .first()
         )
         if row is None:

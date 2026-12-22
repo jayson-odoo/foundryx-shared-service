@@ -11,6 +11,7 @@ import {
   UploadActivityDrawer,
   UploadManagerProvider,
 } from '@/components/platform/document-drive';
+import { DashboardBuilderAdapter } from '@/components/platform/workflow-canvas/dashboard-adapter';
 import { useSessionSync } from '@/hooks/use-session-sync';
 import { ImportActivityProvider } from '@/providers/import-activity-provider';
 import { JobsActivityProvider } from '@/providers/jobs-activity-provider';
@@ -48,7 +49,9 @@ export default function ProtectedLayout({
         <ImportActivityProvider>
           <JobsActivityProvider>
             <ImpersonationBanner />
-            <Demo1Layout>{children}</Demo1Layout>
+            <DashboardBuilderAdapter>
+              <Demo1Layout>{children}</Demo1Layout>
+            </DashboardBuilderAdapter>
             <UploadActivityDrawer />
             <MyDownloadsDrawer />
           </JobsActivityProvider>

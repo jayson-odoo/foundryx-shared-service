@@ -41,7 +41,22 @@ export function FxJobChip({
 }
 
 /** The thin progress bar under a running job, following the real count. */
-export function FxJobBar({ pct, label }: { pct: number; label: string }) {
+const BAR_TONE: Record<'run' | 'ok' | 'bad', string> = {
+  run: 'bg-(--fx-link)',
+  ok: 'bg-(--fx-ok-ink)',
+  bad: 'bg-destructive',
+};
+
+export function FxJobBar({
+  pct,
+  label,
+  tone = 'run',
+}: {
+  pct: number;
+  label: string;
+  /** `run` in flight, `ok` finished clean, `bad` finished with failed items. */
+  tone?: 'run' | 'ok' | 'bad';
+}) {
   return (
     <div
       role="progressbar"
@@ -52,7 +67,10 @@ export function FxJobBar({ pct, label }: { pct: number; label: string }) {
       className="h-1.5 w-full overflow-hidden rounded-(--fx-r-pill) bg-(--fx-line)"
     >
       <div
-        className="h-full rounded-(--fx-r-pill) bg-(--fx-link) transition-[width] duration-(--fx-t-hover) ease-(--fx-ease-out)"
+        className={cn(
+          'h-full rounded-(--fx-r-pill) transition-[width] duration-(--fx-t-hover) ease-(--fx-ease-out)',
+          BAR_TONE[tone],
+        )}
         style={{ width: `${pct}%` }}
       />
     </div>

@@ -24,12 +24,16 @@ export class ApiError extends Error {
   /** Machine code from `{"error": {"code"}}` or an object `detail.code`
    * (e.g. `ORIGIN_NOT_ALLOWED`, `SESSION_EXPIRED`); null when none. */
   code: string | null;
+  /** `details` of the `{"error": {code, message, details}}` envelope (e.g. the public
+   * planner's 422 `{fields}` / `{unavailableCodes}`); undefined when none. */
+  details: unknown;
   constructor(
     message: string,
     status: number,
     retryAfterSeconds: number | null = null,
     detail: unknown = undefined,
     code: string | null = null,
+    details: unknown = undefined,
   ) {
     super(message);
     this.name = 'ApiError';
@@ -37,6 +41,7 @@ export class ApiError extends Error {
     this.retryAfterSeconds = retryAfterSeconds;
     this.detail = detail;
     this.code = code;
+    this.details = details;
   }
 }
 
@@ -44,6 +49,7 @@ interface ErrorBody {
   message: string;
   detail: unknown;
   code: string | null;
+  details: unknown;
 }
 
 /** The ONE error-body reader for every fetch helper: FastAPI `detail`
@@ -52,6 +58,7 @@ async function readErrorBody(res: Response): Promise<ErrorBody> {
   let message = res.statusText || 'Request failed';
   let detail: unknown;
   let code: string | null = null;
+  let details: unknown;
   try {
     const data = await res.json();
     detail = data.detail;
@@ -66,10 +73,11 @@ async function readErrorBody(res: Response): Promise<ErrorBody> {
       message;
     const rawCode = data.error?.code ?? objDetail?.code;
     code = typeof rawCode === 'string' ? rawCode : null;
+    details = data.error?.details;
   } catch {
     // non-JSON error body (proxy HTML, network blip)
   }
-  return { message, detail, code };
+  return { message, detail, code, details };
 }
 
 /** Parse the (delta-seconds form of the) Retry-After header, if present. */
@@ -261,8 +269,8 @@ async function publicRequest(path: string, init: RequestInit): Promise<Response>
   }
   const res = await fetch(`${BASE_URL}${path}`, { ...init, headers });
   if (!res.ok) {
-    const { message, detail, code } = await readErrorBody(res);
-    throw new ApiError(message, res.status, retryAfterSecondsOf(res), detail, code);
+    const { message, detail, code, details } = await readErrorBody(res);
+    throw new ApiError(message, res.status, retryAfterSecondsOf(res), detail, code, details);
   }
   return res;
 }

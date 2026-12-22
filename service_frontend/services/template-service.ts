@@ -6,14 +6,11 @@ import type {
   TemplateDocument,
   TemplateInput,
   TemplateListItem,
+  TemplatePreview,
 } from '@/types/templates';
 import { realTemplateEngineService } from './template-service.real';
 
-export interface TemplatePreview {
-  subject: string;
-  html: string;
-  text: string;
-}
+export type { TemplatePreview };
 
 /**
  * Document (PDF) preview/render request - sprint-3/03 F2 D7. Renders the DRAFT

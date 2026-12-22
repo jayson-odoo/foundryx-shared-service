@@ -16,6 +16,8 @@ from typing import Any, List
 import httpx
 import pytest
 
+pytestmark = pytest.mark.usefixtures("no_timeout_resend")
+
 from modules.autocount import http_client
 from modules.autocount.write_back.client import AutoCountWriteClient
 from modules.autocount.write_back.reader import AutoCountDocReader

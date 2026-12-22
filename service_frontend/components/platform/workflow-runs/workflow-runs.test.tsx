@@ -1,4 +1,5 @@
-import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { fireEvent, screen, waitFor } from '@testing-library/react';
+import { renderWithAdapter } from '@/components/platform/workflow-canvas/test-adapter';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { WorkflowRuns } from './workflow-runs';
 
@@ -7,16 +8,11 @@ const { listRuns, getRun } = vi.hoisted(() => ({
   getRun: vi.fn(),
 }));
 
-vi.mock('@/services/workflow-service', () => ({
-  workflowService: {
-    listRuns,
-    getRun,
-  },
-}));
-
-vi.mock('@/hooks/use-datetime', () => ({
-  useDatetime: () => ({ formatDateTime: (value: string) => value }),
-}));
+const render = (ui: React.ReactElement) =>
+  renderWithAdapter(ui, {
+    workflows: { listRuns, getRun },
+    formatDateTime: (value) => value ?? '',
+  });
 
 vi.mock('./run-replay', () => ({
   RunReplay: () => null,
@@ -127,5 +123,16 @@ describe('WorkflowRuns correlation key', () => {
     });
     render(<WorkflowRuns workflowId="workflow-1" onDebugInEditor={vi.fn()} />);
     expect(await screen.findByText('conversation-42')).toBeInTheDocument();
+  });
+});
+
+describe('WorkflowRuns initialRunId', () => {
+  it('opens the run a host names instead of the newest, once', async () => {
+    const run = (id: string) => ({ id, status: 'success', triggeredBy: 'event', isTest: false, actorName: 'System', startedAt: '2026-08-30T00:00:00Z', finishedAt: '2026-08-30T00:00:01Z', durationMs: 1000, versionNumber: 1, correlationKey: null, error: null, createdAt: '2026-08-30T00:00:00Z' });
+    listRuns.mockResolvedValue({ data: [run('run-new'), run('run-old')], total: 2 });
+    getRun.mockResolvedValue(null);
+    render(<WorkflowRuns workflowId="workflow-1" initialRunId="run-old" onDebugInEditor={vi.fn()} />);
+    await waitFor(() => expect(getRun).toHaveBeenCalledWith('run-old'));
+    expect(getRun).not.toHaveBeenCalledWith('run-new');
   });
 });

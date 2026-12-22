@@ -13,6 +13,9 @@ export interface AttachmentThumbsProps {
   /** Fetch an uploaded file's bytes through the api-client (its serve route is
    * auth-gated, so a bare `src` would 401). */
   fetchContent?: (attachment: IdeaAttachment) => Promise<Blob>;
+  /** When set, the preview's Download hands the file to the caller (e.g. My
+   * downloads) instead of saving the previewed copy. */
+  onDownload?: (attachment: IdeaAttachment) => void;
   className?: string;
 }
 
@@ -53,7 +56,7 @@ function ImageThumb({ attachment, fetchContent }: { attachment: IdeaAttachment; 
  * its picture, anything else an icon + name). Click opens the shared preview
  * dialog. Used on every surface that shows attachments (board, staff comments).
  */
-export function AttachmentThumbs({ attachments, fetchContent, className }: AttachmentThumbsProps) {
+export function AttachmentThumbs({ attachments, fetchContent, onDownload, className }: AttachmentThumbsProps) {
   const [open, setOpen] = useState<IdeaAttachment | null>(null);
   if (attachments.length === 0) return null;
   return (
@@ -76,7 +79,12 @@ export function AttachmentThumbs({ attachments, fetchContent, className }: Attac
           </li>
         ))}
       </ul>
-      <IdeaAttachmentPreviewDialog attachment={open} onClose={() => setOpen(null)} fetchContent={fetchContent} />
+      <IdeaAttachmentPreviewDialog
+        attachment={open}
+        onClose={() => setOpen(null)}
+        fetchContent={fetchContent}
+        onDownload={onDownload}
+      />
     </>
   );
 }

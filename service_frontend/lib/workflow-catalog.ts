@@ -551,6 +551,42 @@ export const ACTION_CATALOG: ActionCatalogEntry[] = [
   },
   {
     kind: 'action',
+    type: 'hub_connector.customer_view',
+    label: 'Hub customer availability',
+    description: 'What one customer of a hub sees: in stock, incoming, and price when the hub shows it.',
+    icon: 'Database',
+    category: 'Actions',
+    module: 'hub_connector',
+    fields: [
+      { key: 'hubCode', label: 'Hub code', type: 'text', required: true, mergeable: true },
+      { key: 'customerCode', label: 'Customer code', type: 'text', required: true, mergeable: true },
+      { key: 'productCodes', label: 'Product codes', type: 'text', mergeable: true },
+      { key: 'offset', label: 'Start from', type: 'text', mergeable: true },
+    ],
+    outputs: [
+      { key: 'customerName', label: 'Customer name' },
+      { key: 'total', label: 'Total products' },
+      { key: 'inStockCount', label: 'In stock count' },
+      { key: 'summary', label: 'Reply text' },
+      { key: 'nextOffset', label: 'Next start' },
+    ],
+  },
+  {
+    kind: 'action',
+    type: 'hub_connector.sync_now',
+    label: 'Sync hub stock now',
+    description: 'Run the CRM stock feed sync now.',
+    icon: 'ArrowLeftRight',
+    category: 'Actions',
+    module: 'hub_connector',
+    fields: [],
+    outputs: [
+      { key: 'products', label: 'Products synced' },
+      { key: 'queued', label: 'Updates queued' },
+    ],
+  },
+  {
+    kind: 'action',
     type: 'omnichannel.send_message',
     label: 'Send Message',
     description: 'Send a text or approved-template reply into a conversation.',
@@ -1209,10 +1245,33 @@ export const IF_CATALOG: IfCatalogEntry[] = [
   },
 ];
 
-const CATALOG: NodeCatalogEntry[] = [...TRIGGER_CATALOG, ...ACTION_CATALOG, ...IF_CATALOG];
+const FIXED_CATALOG: NodeCatalogEntry[] = [...TRIGGER_CATALOG, ...ACTION_CATALOG, ...IF_CATALOG];
+
+/** The catalog the editor reads. The shared service's own pages keep the fixed
+ * list above; a host that installs the builder package replaces it once with
+ * the server's `GET /workflows/catalog`, so a node type added on the server
+ * reaches that host without a package release. One catalog per page: the
+ * server a page talks to is the only source of truth for its node types. */
+let activeCatalog: NodeCatalogEntry[] = FIXED_CATALOG;
+
+export function setNodeCatalog(entries: NodeCatalogEntry[] | null): void {
+  activeCatalog = entries ?? FIXED_CATALOG;
+}
+
+export function triggerCatalog(): TriggerCatalogEntry[] {
+  return activeCatalog.filter((e): e is TriggerCatalogEntry => e.kind === 'trigger');
+}
+
+export function actionCatalog(): ActionCatalogEntry[] {
+  return activeCatalog.filter((e): e is ActionCatalogEntry => e.kind === 'action');
+}
+
+export function ifCatalog(): IfCatalogEntry[] {
+  return activeCatalog.filter((e): e is IfCatalogEntry => e.kind === 'if');
+}
 
 export function catalogEntry(type: string): NodeCatalogEntry | undefined {
-  return CATALOG.find((e) => e.type === type);
+  return activeCatalog.find((e) => e.type === type);
 }
 
 /** True when the entry declares a `permission` (e.g. `workflows.code` on
@@ -1244,7 +1303,7 @@ export function deniedNodePermissions(flags: {
 }
 
 export function isTriggerType(type: string): boolean {
-  return TRIGGER_CATALOG.some((e) => e.type === type);
+  return activeCatalog.some((e) => e.kind === 'trigger' && e.type === type);
 }
 
 /** Whether `entry`'s type is backend-registered TODAY (plan 31 S3 review

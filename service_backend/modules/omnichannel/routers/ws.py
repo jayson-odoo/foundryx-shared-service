@@ -5,7 +5,8 @@ workers all reach the right sockets.
 Auth on connect: JWT via `?token=` (browsers can't set headers on WS), user
 must be ACTIVE in a sign-in-allowed tenant, hold `conversations.read`, and
 either be a member of the workspace or hold `workspaces.manage` (admins see
-every workspace without a membership row).
+every workspace without a membership row). The same check runs again about
+once a minute while the socket is open, and a failed check closes it (4403).
 
 Plan 34 (A7b) S3 adds a THIRD principal type: a visitor token
 (`typ="webchat"`, D-A7B-15). It is ALWAYS thread-scoped to its own contact
@@ -27,8 +28,8 @@ from jose import JWTError
 
 from app.config import settings
 from app.database import SessionLocal
-from app.dependencies import effective_permission_keys
-from app.models.user import User, UserStatus
+from app.dependencies import effective_permission_keys, user_session_valid
+from app.models.user import User
 from app.security import decode_access_token
 from ..models import Channel, Workspace, WorkspaceMember
 from ..services.realtime import channel_for
@@ -57,34 +58,32 @@ class WsPrincipal:
     scope_contact_id: Optional[str]
     visitor_channel: Optional[Any] = None
     visitor_channel_id: Optional[str] = None
+    staff: bool = False
 
 
 router = APIRouter()
 
-# Plan 34 review round 1 (S4) - how often a LIVE visitor socket re-runs the
-# full `_authorize` check. The visitor principal used to be resolved once at
-# the handshake and never again, so an admin's "sign out all visitors" (an
-# epoch bump), a channel deactivation, a channel trash or a tenant block left
-# every already-open panel receiving agent replies until the visitor happened
-# to close the tab. Only the VISITOR branch is re-verified: the staff and
-# embed principals keep their existing (short-lived-token) behaviour, which
-# this slice is not the place to change.
-VISITOR_REVERIFY_SECONDS = 60.0
+# How often a LIVE socket re-runs the full `_authorize` check. Every principal
+# is re-verified: a principal resolved only at the handshake kept receiving
+# frames after an admin signed visitors out, a staff user was blocked or
+# signed out or lost access to the workspace, or the tenant or module was
+# switched off, until the tab closed.
+REVERIFY_SECONDS = 60.0
 
 
-def set_visitor_reverify_seconds(seconds: float) -> None:
-    """Test seam - shrink the interval so a test can prove an epoch bump
+def set_reverify_seconds(seconds: float) -> None:
+    """Test seam - shrink the interval so a test can prove a revocation
     closes an ALREADY-OPEN socket without sleeping a minute."""
-    global VISITOR_REVERIFY_SECONDS
-    VISITOR_REVERIFY_SECONDS = seconds
+    global REVERIFY_SECONDS
+    REVERIFY_SECONDS = seconds
 
 
 # Review round 2 (N-new-2) - a socket that connects in the same burst as a
 # thousand others must not all re-verify (5+ queries plus an UPDATE/COMMIT)
-# in lockstep every `VISITOR_REVERIFY_SECONDS`. A pure function (rather than
+# in lockstep every `REVERIFY_SECONDS`. A pure function (rather than
 # inlining `random.uniform` in the loop) so it is unit-testable and so
 # "computed once per socket" is enforced by call-site discipline: it is
-# called exactly once, before `revalidate_visitor`'s `while True` starts.
+# called exactly once, before `revalidate`'s `while True` starts.
 def _jittered_interval(seconds: float) -> float:
     return seconds * random.uniform(0.8, 1.2)
 
@@ -114,7 +113,7 @@ def set_async_redis(client) -> None:
 
 
 def _authorize(
-    token: str, workspace_id: str, *, stamp_presence: bool = True
+    token: str, workspace_id: str, *, stamp_presence: bool = True, check_expiry: bool = True
 ) -> Optional[WsPrincipal]:
     """Resolve + authorize the WS caller synchronously. Returns `None` when
     the caller is not authorized (callers close the socket with 4403).
@@ -126,15 +125,23 @@ def _authorize(
     `stamp_presence` (review round 2, N-new-1) gates ONLY the visitor
     branch's `stamp_last_seen` side effect. The initial handshake and every
     real client-originated event (connect, message post) still stamp; the
-    periodic background re-verification (`revalidate_visitor`) passes
+    periodic background re-verification (`revalidate`) passes
     `stamp_presence=False` so a visitor who opens the panel and walks away
     stops reading as "Online now" forever - the marker is meant to decay to
     "Last seen ..." once nobody is actually there, and a timer that is not a
-    real presence signal must not keep refreshing it."""
+    real presence signal must not keep refreshing it.
+
+    `check_expiry=False` is the re-verification of an open staff socket: the
+    staff client takes a fresh token only when it reconnects, so an expired
+    token alone does not close it, while sign-out and blocking still do
+    (``tokens_valid_after``). Embed and visitor sockets end with their token,
+    as their REST calls do: secret rotation has no other way to reach an open
+    embed socket, and the embed widget renews its token before expiry and
+    reconnects with it after a 4403."""
     db = _session_factory()
     try:
         try:
-            payload = decode_access_token(token)
+            payload = decode_access_token(token, verify_exp=check_expiry)
         except JWTError:
             return None
         # ── Embed access token branch (plan 11H) ──────────────────────────────
@@ -247,8 +254,7 @@ def _authorize(
             return None
         user = db.query(User).filter(User.id == payload.get("sub")).first()
         if (
-            user is None
-            or user.status != UserStatus.ACTIVE.value
+            not user_session_valid(user, payload)
             or user.tenant is None
             or not user.tenant.signin_allowed
         ):
@@ -279,7 +285,7 @@ def _authorize(
         )
         if member is None and "workspaces.manage" not in keys:
             return None
-        return WsPrincipal(user.id, None)
+        return WsPrincipal(user.id, None, staff=True)
     finally:
         db.close()
 
@@ -362,15 +368,18 @@ async def conversation_socket(
         while True:
             await websocket.receive_text()
 
-    async def revalidate_visitor():
-        """S4 (review round 1) - re-run the FULL visitor authorization on a
-        timer for the life of the socket: token signature/expiry/`typ`,
-        tenant + channel binding, the channel's `widget_token_epoch`, the
-        channel being active and untrashed, the module being active for the
-        tenant, and the tenant's own `signin_allowed`. `_authorize` IS all of
-        those checks (never a second, drifting copy), so this returns exactly
-        when the connection has stopped being authorized and the caller
-        closes 4403.
+    async def revalidate():
+        """Re-run the FULL authorization on a
+        timer for the life of the socket. For a visitor: token signature/
+        expiry/`typ`, tenant + channel binding, the channel's
+        `widget_token_epoch`, the channel being active and untrashed, the
+        module being active for the tenant, and the tenant's own
+        `signin_allowed`. For staff: the user still active and not signed
+        out, the tenant, the module, `conversations.read` and workspace
+        membership. For embed: the tenant, the module and the workspace.
+        `_authorize` IS all of those checks (never a second, drifting copy),
+        so this returns exactly when the connection has stopped being
+        authorized and the caller closes 4403.
 
         Review round 2 (N-new-1): this call passes `stamp_presence=False` -
         a timer firing is not a person being present, so it must not refresh
@@ -381,27 +390,25 @@ async def conversation_socket(
         computed ONCE per socket (not per tick), so a burst of sockets that
         all connected in the same second do not all re-verify - and all hit
         the executor and the database - in lockstep every minute."""
-        interval = _jittered_interval(VISITOR_REVERIFY_SECONDS)
+        interval = _jittered_interval(REVERIFY_SECONDS)
+        check_expiry = not principal.staff
         while True:
             await asyncio.sleep(interval)
             authorized = await asyncio.to_thread(
-                _authorize, token, workspace_id, stamp_presence=False
+                _authorize, token, workspace_id, stamp_presence=False, check_expiry=check_expiry
             )
             if authorized is None:
                 return
 
     forward = asyncio.create_task(forward_events())
     watcher = asyncio.create_task(watch_disconnect())
-    tasks = {forward, watcher}
-    revalidator = None
-    if principal.visitor_channel is not None:
-        revalidator = asyncio.create_task(revalidate_visitor())
-        tasks.add(revalidator)
+    revalidator = asyncio.create_task(revalidate())
+    tasks = {forward, watcher, revalidator}
     try:
         done, pending = await asyncio.wait(tasks, return_when=asyncio.FIRST_COMPLETED)
         for task in pending:
             task.cancel()
-        if revalidator is not None and revalidator in done and not revalidator.cancelled():
+        if revalidator in done and not revalidator.cancelled():
             # Same close code the handshake refusal uses - the panel treats
             # 4403 as permanent (no reconnect storm) and falls back to the
             # poll, which re-checks the token on its own next call.
@@ -411,8 +418,7 @@ async def conversation_socket(
     finally:
         forward.cancel()
         watcher.cancel()
-        if revalidator is not None:
-            revalidator.cancel()
+        revalidator.cancel()
         try:
             await pubsub.unsubscribe(channel_for(workspace_id))
             await pubsub.aclose()

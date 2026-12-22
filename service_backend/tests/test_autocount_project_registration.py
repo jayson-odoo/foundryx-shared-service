@@ -348,6 +348,7 @@ def test_ac_71_16_unclear_create_that_landed_is_looked_up_and_done(client, rig):
 
 def test_ac_71_17_unclear_create_not_found_is_pending_then_resend_looks_up_first(client, rig, db):
     rig.vendor.next("POST", "NewProjectReg", "timeout")
+    rig.vendor.next("POST", "NewProjectReg", "timeout")  # the send and its one resend both time out
     r = client.post(PREFIX, json=create_body(), headers=rig.hdr())
     assert r.status_code == 202 and r.json()["outcome"] == "pending_verification", r.text
     assert code(r) == "WRITE_TIMEOUT"
@@ -357,6 +358,41 @@ def test_ac_71_17_unclear_create_not_found_is_pending_then_resend_looks_up_first
     resend = [(c["method"], c["leaf"]) for c in rig.vendor.calls[before:]]
     assert resend[0] == ("GET", "projectregbyprojno")  # looked up before any re-send
     assert resend.count(("POST", "newprojectreg")) == 1
+
+
+def test_unsaved_create_after_a_timeout_is_resent_and_done(client, rig):
+    # owner ruling 18 Dec: every AutoCount write, project registration included, is read back and resent
+    rig.vendor.next("POST", "NewProjectReg", "timeout")
+    r = client.post(PREFIX, json=create_body(), headers=rig.hdr())
+    assert r.status_code == 200 and r.json()["outcome"] == "done", r.text
+    assert len(rig.vendor.writes()) == 2
+
+
+def test_unsaved_create_with_the_retry_count_at_zero_stays_pending(client, rig, monkeypatch):
+    from app.config import settings
+
+    monkeypatch.setattr(settings, "autocount_write_timeout_retries", 0)
+    rig.vendor.next("POST", "NewProjectReg", "timeout")
+    r = client.post(PREFIX, json=create_body(), headers=rig.hdr())
+    assert r.status_code == 202 and r.json()["outcome"] == "pending_verification", r.text
+    assert len(rig.vendor.writes()) == 1
+
+
+def test_unsaved_edit_after_a_timeout_is_resent_and_done(client, rig):
+    rig.vendor.seed(PROJ)
+    rig.vendor.next("PUT", "EditProjectRegbyProjNo", "timeout")
+    r = client.patch(f"{PREFIX}/{PROJ}", json=edit_body(), headers=rig.hdr())
+    assert r.status_code == 200 and r.json()["outcome"] == "done", r.text
+    assert len(rig.vendor.writes()) == 2
+
+
+def test_a_refused_resend_after_a_timeout_answers_the_refusal(client, rig):
+    rig.vendor.next("POST", "NewProjectReg", "timeout")
+    rig.vendor.next("POST", "NewProjectReg", "refuse", text="Sales agent is not valid.")
+    r = client.post(PREFIX, json=create_body(), headers=rig.hdr())
+    assert r.status_code == 409 and r.json()["outcome"] == "refused" and code(r) == "VENDOR_REFUSED", r.text
+    assert r.json()["message"] == "Sales agent is not valid."
+    assert len(rig.vendor.writes()) == 2
 
 
 def test_ac_71_18_unclear_create_whose_readback_failed_is_found_on_resend_without_a_second_post(client, rig):
@@ -719,11 +755,12 @@ def test_ac_71_59_a_lower_case_projno_is_found_when_autocount_upper_cases_it(cli
 
 def test_ac_71_60_another_keys_pending_create_holds_the_projno(client, rig):
     rig.vendor.next("POST", "NewProjectReg", "timeout")
+    rig.vendor.next("POST", "NewProjectReg", "timeout")  # the send and its one resend both time out
     first = client.post(PREFIX, json=create_body(), headers=rig.hdr(idem="key-a"))
     assert first.status_code == 202, first.text
     second = client.post(PREFIX, json=create_body(), headers=rig.hdr(idem="key-b"))
     assert second.status_code == 409 and code(second) == "DOC_BUSY", second.text
-    assert len(rig.vendor.writes()) == 1  # never a second create while the first is unknown
+    assert len(rig.vendor.writes()) == 2  # the send and its resend; never a third while the first is unknown
 
 
 def test_ac_71_61_the_audit_row_survives_an_internal_error(client, rig, db, monkeypatch):
@@ -767,6 +804,7 @@ def test_ac_71_64_switch_off_wins_over_a_bad_body(client, rig_off):
 def test_ac_71_65_a_keyless_pending_edit_is_simply_sent_again(client, rig):
     rig.vendor.seed(PROJ)
     rig.vendor.next("PUT", "EditProjectRegbyProjNo", "timeout")
+    rig.vendor.next("PUT", "EditProjectRegbyProjNo", "timeout")  # the send and its one resend both time out
     first = client.patch(f"{PREFIX}/{PROJ}", json=edit_body(), headers=rig.hdr(idem=None))
     assert first.status_code == 202, first.text
     again = client.patch(f"{PREFIX}/{PROJ}", json=edit_body(), headers=rig.hdr(idem=None))
