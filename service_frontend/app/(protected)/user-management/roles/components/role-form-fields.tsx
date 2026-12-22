@@ -290,7 +290,14 @@ export function AssignedUsersTab({ roleId, creating, roleName }: AssignedUsersTa
 
   async function remove(userId: string) {
     if (!roleId) return;
-    await roleService.removeUser(roleId, userId);
+    try {
+      await roleService.removeUser(roleId, userId);
+    } catch (e) {
+      // A refused removal (409 last active Admin, 403 permission ceiling)
+      // leaves the user assigned and says why.
+      toast.error(e instanceof Error ? e.message : 'Could not remove that user.');
+      return;
+    }
     if (fx) {
       const gone = assigned.find((u) => u.id === userId);
       const rid = roleId;

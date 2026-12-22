@@ -122,6 +122,7 @@ export function useBulkActionRunner<T>({
     toastId: string | number;
     label: string;
     entityType: string;
+    nameOf: (id: string) => string;
   } | null>(null);
   const settleActive = () => {
     const active = activeRef.current;
@@ -141,8 +142,21 @@ export function useBulkActionRunner<T>({
       runtime.reload();
       if (active) onDeferredCommitted?.(active.ids);
     },
-    onFailed: (error) => {
-      settleActive();
+    onFailed: (error, detail) => {
+      const active = settleActive();
+      const failedIds = detail?.failedEntityIds ?? [];
+      const doneCount = detail ? detail.total - failedIds.length : 0;
+      if (active && detail && doneCount > 0) {
+        // Partly refused batch (X6): the rest went through, so say how many
+        // and which ones were refused, and show the list as it now is.
+        const names = failedIds.map((id) => active.nameOf(id)).join(', ');
+        toast.error(
+          `${deferredDoneMessage(active.label, active.entityType, doneCount)} Not done for ${names}: ${error || 'The action failed.'}`,
+        );
+        runtime.reload();
+        if (onDeferredCommitted) onDeferredCommitted(active.ids.filter((id) => !failedIds.includes(id)));
+        return;
+      }
       toast.error(error || 'The action failed.');
     },
     onCancelledElsewhere: () => {
@@ -171,7 +185,12 @@ export function useBulkActionRunner<T>({
           );
         untrackPendingEntities(entityIds.filter((id) => !parkedIds.includes(id)));
         const toastId = `pending-action-bulk-${Date.now()}`;
-        activeRef.current = { ids: parkedIds, toastId, label, entityType };
+        const fxName = action.deferred.fxName;
+        const nameOf = (id: string) => {
+          const i = entityIds.indexOf(id);
+          return (i >= 0 && fxName ? fxName([rows[i]]) : undefined) || '1 more';
+        };
+        activeRef.current = { ids: parkedIds, toastId, label, entityType, nameOf };
         deferredToast({
           id: toastId,
           verb: presentContinuous(label),

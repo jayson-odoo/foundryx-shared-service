@@ -19,6 +19,9 @@ crew test copy (its own frontend and backend ports), at 375px and 1280px.
 7. Lead Capture, Keys, New key. Pick Access "No keys or settings", create. Copy the key once.
 8. Feedback, Embed connections, new connection, pick a product from the list, create.
 9. Omnichannel, Settings, Media, change a cap, Save.
+10. As the seeded Admin (the only active Admin): Roles, Admin role, Assigned Users, unassign yourself.
+11. In `default`, a role "Role manager" holding roles read/update/delete and `users.read`, a user with it, and a role "Finance" held by a user who has more permissions than the role manager. Sign in as the role manager, open Finance, Edit, remove a permission, Save.
+12. As Manager (step 1): Users, tick the Admin and one weaker user, bulk Trash, let the countdown finish.
 
 ## Expected
 1. Each action refused with the message "You can only change users whose permissions you also have." on screen (toast; the form stays open). Nothing changes on the Admin.
@@ -30,5 +33,8 @@ crew test copy (its own frontend and backend ports), at 375px and 1280px.
 7. The key list shows Access "No keys or settings" for the new key; existing keys show "Full access". The full key is shown once only.
 8. Saves; only the tenant's own products are offered.
 9. Saves (the tenant default row; no workspace id is sent).
+10. Refused with "A tenant needs at least one active Admin." on screen (toast). You stay listed.
+11. Refused with "You can only change users whose permissions you also have." on screen (toast; the form stays open). The role is unchanged after reload.
+12. One toast: "User trashed. Not done for <Admin name>: You can only change users whose permissions you also have." The list reloads: the weaker user is gone, the Admin stays Active.
 
 The cross-tenant cases (another tenant's product, LLM connection, workspace, user ids) cannot be reached from the UI because pickers list only the tenant's own records; they are covered by `service_backend/tests/test_foss30_tenant_refs.py`.
