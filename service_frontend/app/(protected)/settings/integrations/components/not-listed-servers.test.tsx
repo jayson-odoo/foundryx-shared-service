@@ -65,6 +65,13 @@ describe('NotListedServers', () => {
     expect(screen.queryByRole('button', { name: /^Allow / })).not.toBeInTheDocument();
   });
 
+  it('starts with the server, the column a phone keeps in view beside Allow', async () => {
+    render(<NotListedServers onAllowed={vi.fn()} />);
+    await screen.findByText('Main books');
+    const titles = screen.getAllByRole('columnheader').map((h) => h.textContent?.trim()).filter(Boolean);
+    expect(titles[0]).toBe('Server');
+  });
+
   it('keeps the row when Allow fails', async () => {
     service.allow.mockRejectedValue(new Error('No.'));
     const onAllowed = vi.fn();
