@@ -16,7 +16,7 @@ const { service, can } = vi.hoisted(() => ({
 
 vi.mock('@/services/autocount-sql-host-service', () => ({ autocountSqlHostService: service }));
 vi.mock('@/hooks/use-can', () => ({ useCan: () => ({ can }) }));
-vi.mock('@/lib/toast', () => ({ toast: { success: vi.fn(), error: vi.fn() } }));
+vi.mock('@/lib/toast', () => ({ toast: { success: vi.fn(), error: vi.fn(), dismiss: vi.fn() } }));
 vi.mock('next/navigation', () => ({
   useRouter: vi.fn(),
   useSearchParams: vi.fn(),
