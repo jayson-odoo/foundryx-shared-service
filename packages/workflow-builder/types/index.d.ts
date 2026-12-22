@@ -1,4 +1,4 @@
-import type { ComponentType } from 'react';
+import type { ComponentType, ReactNode, Ref } from 'react';
 
 /** A workflow as the shared service's public routes return it. */
 export interface PackageWorkflow {
@@ -110,13 +110,65 @@ export interface WorkflowBuilderProps {
 }
 export interface WorkflowListProps extends WorkflowBuilderProps {
   onOpen: (workflowId: string | null) => void;
+  /** Hides the built-in heading and New workflow button. */
+  hideToolbar?: boolean;
+  /** Shown in place of the built-in "No workflows yet." line. */
+  emptyState?: ReactNode;
+}
+
+export interface WorkflowEditorState {
+  workflowId: string | null;
+  name: string;
+  /** Unsaved changes to the name or the definition. */
+  dirty: boolean;
+  /** The last validation answer; `null` before one, and again after any edit. */
+  valid: boolean | null;
+  published: boolean;
+  /** A save, validate, publish, unpublish or archive is in flight. */
+  saving: boolean;
+  /** The catalog and the workflow have loaded. */
+  ready: boolean;
+}
+
+export interface WorkflowEditorActions {
+  setName(name: string): void;
+  save(): Promise<void>;
+  validate(): Promise<void>;
+  publish(): Promise<void>;
+  unpublish(): Promise<void>;
+  archive(): Promise<void>;
+}
+
+export interface WorkflowEditorControls {
+  state: WorkflowEditorState | null;
+  actions: WorkflowEditorActions;
+  editorProps: {
+    onStateChange: (state: WorkflowEditorState) => void;
+    actionsRef: (actions: WorkflowEditorActions | null) => void;
+  };
 }
 export interface WorkflowEditorProps extends WorkflowBuilderProps {
   workflowId: string | null;
   onSaved?: (workflowId: string) => void;
   onBack?: () => void;
+  /** Hides the built-in header row; draw your own from `onStateChange` and `actionsRef`. */
+  hideToolbar?: boolean;
+  /** Hides the Editor and Runs switch. */
+  hideTabs?: boolean;
+  /** The view to open first; `runs` needs an existing workflow. */
+  initialView?: 'editor' | 'runs';
+  /** With `initialView="runs"`, the run to select instead of the newest. */
+  initialRunId?: string;
+  onStateChange?: (state: WorkflowEditorState) => void;
+  actionsRef?: Ref<WorkflowEditorActions>;
+  onPublished?: (workflow: PackageWorkflow) => void;
+  onUnpublished?: (workflow: PackageWorkflow) => void;
+  /** Called with the archived workflow's id, before `onBack`. */
+  onArchived?: (workflowId: string) => void;
 }
 
 export const WorkflowBuilder: ComponentType<WorkflowBuilderProps>;
 export const WorkflowList: ComponentType<WorkflowListProps>;
 export const WorkflowEditor: ComponentType<WorkflowEditorProps>;
+
+export function useWorkflowEditorControls(): WorkflowEditorControls;

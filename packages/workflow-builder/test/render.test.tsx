@@ -1,9 +1,9 @@
-import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { describe, expect, it, vi } from 'vitest';
-import { WorkflowBuilder, WorkflowEditor, createKeyAdapter } from '../dist/index.js';
+import { WorkflowBuilder, WorkflowEditor, WorkflowList, createKeyAdapter } from '../dist/index.js';
 import type { ServerCatalog } from '../dist/index.js';
 import catalog from './fixtures/catalog.json';
-import { BASE, REJECTED_NAME, WORKFLOW, serviceFetch } from './helpers';
+import { BASE, REJECTED_NAME, RUN, WORKFLOW, serviceFetch } from './helpers';
 
 const NEW_TYPE = {
   type: 'demo.zebra_stamp',
@@ -157,5 +157,78 @@ describe('built workflow builder against a captured catalog', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Runs' }));
     fireEvent.click(await screen.findByTestId('run-row-run_example_1'));
     expect(await screen.findByTestId('run-replay')).toBeInTheDocument();
+  });
+});
+
+describe('host options', () => {
+  it('hides the built-in toolbar and reports state and actions to the host', async () => {
+    const { fetch, calls } = serviceFetch();
+    const onStateChange = vi.fn();
+    const onPublished = vi.fn();
+    const actionsRef = { current: null as null | { publish(): Promise<void>; setName(n: string): void } };
+    render(
+      <WorkflowEditor
+        adapter={createKeyAdapter({ basePath: BASE, fetch })}
+        workflowId={WORKFLOW.id}
+        hideToolbar
+        onStateChange={onStateChange}
+        actionsRef={actionsRef as never}
+        onPublished={onPublished}
+      />,
+    );
+    await screen.findByTestId('node-palette');
+    expect(screen.queryByLabelText('Workflow name')).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Publish' })).not.toBeInTheDocument();
+    expect(onStateChange).toHaveBeenLastCalledWith(
+      expect.objectContaining({ workflowId: WORKFLOW.id, name: WORKFLOW.name, dirty: false, published: false, saving: false, ready: true }),
+    );
+
+    await act(async () => {
+      actionsRef.current!.setName('Renamed');
+    });
+    expect(onStateChange).toHaveBeenLastCalledWith(expect.objectContaining({ dirty: true, name: 'Renamed' }));
+    await act(async () => {
+      await actionsRef.current!.publish();
+    });
+    expect(calls.some((c) => c.url.endsWith('/publish'))).toBe(true);
+    expect(onPublished).toHaveBeenCalledWith(expect.objectContaining({ publishedVersionId: 'ver_1' }));
+    expect(onStateChange).toHaveBeenLastCalledWith(expect.objectContaining({ published: true, dirty: false }));
+  });
+
+  it('opens on the Runs view with the given run selected', async () => {
+    const { fetch, calls } = serviceFetch();
+    render(
+      <WorkflowEditor
+        adapter={createKeyAdapter({ basePath: BASE, fetch })}
+        workflowId={WORKFLOW.id}
+        hideToolbar
+        hideTabs
+        initialView="runs"
+        initialRunId={RUN.id}
+      />,
+    );
+    expect(await screen.findByTestId('run-replay')).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Editor' })).not.toBeInTheDocument();
+    expect(calls.some((c) => c.url === `${BASE}/workflows/runs/${RUN.id}`)).toBe(true);
+  });
+
+  it('shows the host empty state in the list and hides its toolbar', async () => {
+    const { fetch } = serviceFetch();
+    const base = fetch;
+    const empty = (async (i: RequestInfo | URL, init?: RequestInit) =>
+      String(i).split('?')[0] === `${BASE}/workflows` && (init?.method ?? 'GET') === 'GET'
+        ? new Response(JSON.stringify({ data: [], nextCursor: null }), { status: 200, headers: { 'Content-Type': 'application/json' } })
+        : base(i, init)) as typeof globalThis.fetch;
+    render(
+      <WorkflowList
+        adapter={createKeyAdapter({ basePath: BASE, fetch: empty })}
+        onOpen={() => {}}
+        hideToolbar
+        emptyState={<p>Start with a template</p>}
+      />,
+    );
+    expect(await screen.findByText('Start with a template')).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'New workflow' })).not.toBeInTheDocument();
+    expect(screen.queryByText('No workflows yet.')).not.toBeInTheDocument();
   });
 });

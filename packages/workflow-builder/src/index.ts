@@ -1,6 +1,12 @@
 export { WorkflowBuilder, type WorkflowBuilderProps } from './workflow-builder';
 export { WorkflowList, type WorkflowListProps } from './workflow-list';
-export { WorkflowEditor, type WorkflowEditorProps } from './workflow-editor';
+export {
+  WorkflowEditor,
+  type WorkflowEditorProps,
+  type WorkflowEditorState,
+  type WorkflowEditorActions,
+} from './workflow-editor';
+export { useWorkflowEditorControls, type WorkflowEditorControls } from './use-editor-controls';
 export { createKeyAdapter, type KeyAdapterOptions } from './key-adapter';
 export { mapCatalog } from './catalog';
 export type {

@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, type Ref } from 'react';
 import { WorkflowCanvas } from '@/components/platform/workflow-canvas';
 import { useBuilderAdapter } from '@/components/platform/workflow-canvas/builder-adapter';
 import { WorkflowRuns } from '@/components/platform/workflow-runs';
@@ -22,7 +22,47 @@ export interface WorkflowEditorProps {
   onSaved?: (workflowId: string) => void;
   /** Called after an archive, and from the back button. */
   onBack?: () => void;
+  /** Hides the built-in header row (back, name, status, action buttons). The
+   * host draws its own from `onStateChange` and `actionsRef`. */
+  hideToolbar?: boolean;
+  /** Hides the Editor and Runs switch. */
+  hideTabs?: boolean;
+  /** The view to open first; `runs` needs an existing workflow. */
+  initialView?: 'editor' | 'runs';
+  /** With `initialView="runs"`, the run to select instead of the newest. */
+  initialRunId?: string;
+  /** Called whenever the state a host header shows changes. */
+  onStateChange?: (state: WorkflowEditorState) => void;
+  /** Filled with the editor's actions once it has mounted. */
+  actionsRef?: Ref<WorkflowEditorActions>;
+  onPublished?: (workflow: PackageWorkflow) => void;
+  onUnpublished?: (workflow: PackageWorkflow) => void;
+  /** Called with the archived workflow's id, before `onBack`. */
+  onArchived?: (workflowId: string) => void;
   className?: string;
+}
+
+export interface WorkflowEditorState {
+  workflowId: string | null;
+  name: string;
+  /** Unsaved changes to the name or the definition. */
+  dirty: boolean;
+  /** The last validation answer; `null` before one, and again after any edit. */
+  valid: boolean | null;
+  published: boolean;
+  /** A save, validate, publish, unpublish or archive is in flight. */
+  saving: boolean;
+  /** The catalog and the workflow have loaded. */
+  ready: boolean;
+}
+
+export interface WorkflowEditorActions {
+  setName(name: string): void;
+  save(): Promise<void>;
+  validate(): Promise<void>;
+  publish(): Promise<void>;
+  unpublish(): Promise<void>;
+  archive(): Promise<void>;
 }
 
 const EMPTY: WorkflowDefinition = { schemaVersion: 1, nodes: [], edges: [] };
@@ -35,17 +75,31 @@ function errorText(e: unknown): string {
   return 'The request failed.';
 }
 
-function EditorBody({ workflowId, onSaved, onBack }: Omit<WorkflowEditorProps, 'adapter' | 'className'>) {
+function EditorBody({
+  workflowId,
+  onSaved,
+  onBack,
+  hideToolbar,
+  hideTabs,
+  initialView,
+  initialRunId,
+  onStateChange,
+  actionsRef,
+  onPublished,
+  onUnpublished,
+  onArchived,
+}: Omit<WorkflowEditorProps, 'adapter' | 'className'>) {
   const adapter = useBuilderAdapter() as unknown as WorkflowBuilderAdapter;
   const catalog = useServerCatalog();
   const [workflow, setWorkflow] = useState<PackageWorkflow | null>(null);
   const [name, setName] = useState('');
   const [doc, setDoc] = useState<WorkflowDefinition>(EMPTY);
   const [dirty, setDirty] = useState(false);
-  const [tab, setTab] = useState<'editor' | 'runs'>('editor');
+  const [tab, setTab] = useState<'editor' | 'runs'>(initialView === 'runs' && workflowId ? 'runs' : 'editor');
   const [message, setMessage] = useState<string | null>(null);
   const [issues, setIssues] = useState<DefinitionIssue[]>([]);
   const [busy, setBusy] = useState(false);
+  const [valid, setValid] = useState<boolean | null>(null);
   const [loaded, setLoaded] = useState(workflowId === null);
 
   const adopt = useCallback((w: PackageWorkflow) => {
@@ -53,6 +107,7 @@ function EditorBody({ workflowId, onSaved, onBack }: Omit<WorkflowEditorProps, '
     setName(w.name);
     setDoc(w.draftDefinition);
     setDirty(false);
+    setValid(null);
   }, []);
 
   useEffect(() => {
@@ -112,6 +167,7 @@ function EditorBody({ workflowId, onSaved, onBack }: Omit<WorkflowEditorProps, '
     run(async () => {
       const res = await adapter.workflows.validate(stamped(doc));
       setIssues(res.issues);
+      setValid(res.valid);
       setMessage(res.valid ? 'The workflow is valid.' : null);
     });
 
@@ -129,7 +185,9 @@ function EditorBody({ workflowId, onSaved, onBack }: Omit<WorkflowEditorProps, '
           // workflow instead of creating a second one.
           adopt(current);
         }
-        adopt(await adapter.workflows.publish(current.id));
+        const done = await adapter.workflows.publish(current.id);
+        adopt(done);
+        onPublished?.(done);
       } finally {
         // The host learns of a new workflow whatever the publish outcome,
         // after it settles so the editor shows a refusal before any follow.
@@ -139,18 +197,70 @@ function EditorBody({ workflowId, onSaved, onBack }: Omit<WorkflowEditorProps, '
 
   const unpublish = () =>
     run(async () => {
-      if (workflow) adopt(await adapter.workflows.unpublish(workflow.id));
+      if (!workflow) return;
+      const done = await adapter.workflows.unpublish(workflow.id);
+      adopt(done);
+      onUnpublished?.(done);
     });
 
   const archive = () =>
     run(async () => {
       if (!workflow) return;
       await adapter.workflows.archive(workflow.id);
+      onArchived?.(workflow.id);
       onBack?.();
     });
 
   const ready = catalog.status === 'ready' && loaded;
   const published = Boolean(workflow?.publishedVersionId);
+  const rename = useCallback((next: string) => {
+    setName(next);
+    setDirty(true);
+    setValid(null);
+  }, []);
+
+  const actionsLive = useRef<WorkflowEditorActions | null>(null);
+  actionsLive.current = { setName: rename, save, validate, publish, unpublish, archive };
+  // One stable object, so a host that keeps it in an effect dependency list
+  // is not re-run on every render.
+  const actions = useMemo<WorkflowEditorActions>(
+    () => ({
+      setName: (n) => actionsLive.current!.setName(n),
+      save: () => actionsLive.current!.save(),
+      validate: () => actionsLive.current!.validate(),
+      publish: () => actionsLive.current!.publish(),
+      unpublish: () => actionsLive.current!.unpublish(),
+      archive: () => actionsLive.current!.archive(),
+    }),
+    [],
+  );
+  useEffect(() => {
+    if (!actionsRef) return undefined;
+    const give = (v: WorkflowEditorActions | null) => {
+      if (typeof actionsRef === 'function') actionsRef(v);
+      else (actionsRef as { current: WorkflowEditorActions | null }).current = v;
+    };
+    give(actions);
+    return () => give(null);
+  }, [actions, actionsRef]);
+
+  const stateNow: WorkflowEditorState = {
+    workflowId: workflow?.id ?? null,
+    name,
+    dirty,
+    valid,
+    published,
+    saving: busy,
+    ready,
+  };
+  const lastState = useRef<WorkflowEditorState | null>(null);
+  useEffect(() => {
+    const prev = lastState.current;
+    if (prev && (Object.keys(stateNow) as Array<keyof WorkflowEditorState>).every((k) => prev[k] === stateNow[k])) return;
+    lastState.current = stateNow;
+    onStateChange?.(stateNow);
+  });
+
   const titleBadge = useMemo(
     () => (published ? <Badge variant="success">Published</Badge> : <Badge variant="secondary">Draft</Badge>),
     [published],
@@ -166,6 +276,7 @@ function EditorBody({ workflowId, onSaved, onBack }: Omit<WorkflowEditorProps, '
 
   return (
     <div className="flex flex-col gap-4" data-testid="workflow-editor">
+      {!hideToolbar && (
       <div className="flex flex-wrap items-center gap-2">
         {onBack && (
           <Button variant="outline" onClick={onBack}>
@@ -177,10 +288,7 @@ function EditorBody({ workflowId, onSaved, onBack }: Omit<WorkflowEditorProps, '
           className="max-w-sm"
           value={name}
           placeholder="Workflow name"
-          onChange={(e) => {
-            setName(e.target.value);
-            setDirty(true);
-          }}
+          onChange={(e) => rename(e.target.value)}
         />
         {titleBadge}
         <div className="ms-auto flex flex-wrap gap-2">
@@ -205,6 +313,7 @@ function EditorBody({ workflowId, onSaved, onBack }: Omit<WorkflowEditorProps, '
           )}
         </div>
       </div>
+      )}
 
       {message && (
         <Alert variant="info">
@@ -223,7 +332,7 @@ function EditorBody({ workflowId, onSaved, onBack }: Omit<WorkflowEditorProps, '
         </Alert>
       )}
 
-      {workflow && (
+      {workflow && !hideTabs && (
         <div className="flex gap-2" role="tablist">
           <Button variant={tab === 'editor' ? 'primary' : 'outline'} onClick={() => setTab('editor')}>
             Editor
@@ -237,13 +346,14 @@ function EditorBody({ workflowId, onSaved, onBack }: Omit<WorkflowEditorProps, '
       {!ready || !mapped ? (
         <Skeleton className="h-96 w-full" />
       ) : tab === 'runs' && workflow ? (
-        <WorkflowRuns workflowId={workflow.id} onDebugInEditor={() => setTab('editor')} />
+        <WorkflowRuns workflowId={workflow.id} initialRunId={initialRunId} onDebugInEditor={() => setTab('editor')} />
       ) : (
         <WorkflowCanvas
           doc={doc}
           onChange={(next) => {
             setDoc(stamped(next));
             setDirty(true);
+            setValid(null);
           }}
           editing
           templateOptions={mapped.templateOptions}

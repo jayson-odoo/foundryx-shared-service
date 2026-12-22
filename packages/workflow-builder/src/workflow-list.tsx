@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useState, type ReactNode } from 'react';
 import { useBuilderAdapter } from '@/components/platform/workflow-canvas/builder-adapter';
 import { Alert, AlertDescription } from '@/components/ui/alert';
 import { Badge } from '@/components/ui/badge';
@@ -11,10 +11,14 @@ export interface WorkflowListProps {
   adapter: WorkflowBuilderAdapter;
   /** Open a workflow, or `null` to start a new one. */
   onOpen: (workflowId: string | null) => void;
+  /** Hides the built-in heading and New workflow button. */
+  hideToolbar?: boolean;
+  /** Shown in place of the built-in "No workflows yet." line. */
+  emptyState?: ReactNode;
   className?: string;
 }
 
-function ListBody({ onOpen }: Pick<WorkflowListProps, 'onOpen'>) {
+function ListBody({ onOpen, hideToolbar, emptyState }: Pick<WorkflowListProps, 'onOpen' | 'hideToolbar' | 'emptyState'>) {
   const adapter = useBuilderAdapter() as unknown as WorkflowBuilderAdapter;
   const [rows, setRows] = useState<PackageWorkflow[]>([]);
   const [next, setNext] = useState<string | null>(null);
@@ -37,19 +41,20 @@ function ListBody({ onOpen }: Pick<WorkflowListProps, 'onOpen'>) {
 
   return (
     <div className="flex flex-col gap-4" data-testid="workflow-list">
-      <div className="flex items-center justify-between gap-2">
-        <h2 className="text-lg font-semibold">Workflows</h2>
-        <Button onClick={() => onOpen(null)}>New workflow</Button>
-      </div>
+      {!hideToolbar && (
+        <div className="flex items-center justify-between gap-2">
+          <h2 className="text-lg font-semibold">Workflows</h2>
+          <Button onClick={() => onOpen(null)}>New workflow</Button>
+        </div>
+      )}
       {state === 'loading' && <Skeleton className="h-16 w-full" />}
       {state === 'error' && (
         <Alert variant="destructive">
           <AlertDescription>The workflows could not be loaded.</AlertDescription>
         </Alert>
       )}
-      {state === 'ready' && rows.length === 0 && (
-        <p className="text-sm text-muted-foreground">No workflows yet.</p>
-      )}
+      {state === 'ready' && rows.length === 0 &&
+        (emptyState ?? <p className="text-sm text-muted-foreground">No workflows yet.</p>)}
       <ul className="flex flex-col gap-2">
         {rows.map((w) => (
           <li key={w.id}>
@@ -83,10 +88,10 @@ function ListBody({ onOpen }: Pick<WorkflowListProps, 'onOpen'>) {
   );
 }
 
-export function WorkflowList({ adapter, onOpen, className }: WorkflowListProps) {
+export function WorkflowList({ adapter, onOpen, className, hideToolbar, emptyState }: WorkflowListProps) {
   return (
     <BuilderRoot adapter={adapter} className={className}>
-      <ListBody onOpen={onOpen} />
+      <ListBody onOpen={onOpen} hideToolbar={hideToolbar} emptyState={emptyState} />
     </BuilderRoot>
   );
 }
