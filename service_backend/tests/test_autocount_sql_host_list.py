@@ -250,6 +250,40 @@ def test_bootstrap_adds_the_entry_once_and_never_edits_it(db):
     assert policy_of(host_list.policy_row(db).config_json).entries == (PRIVATE,)
 
 
+def _deploy(session_factory):
+    from modules.autocount import bootstrap
+
+    session = session_factory()
+    try:
+        bootstrap.install(session.get_bind(), session)
+    finally:
+        session.close()
+
+
+def test_a_deploy_shortens_the_shipped_name_and_nothing_else(db, session_factory):
+    assert host_list.TITLE == "AutoCount servers"
+    row = _entry(db, hosts=PRIVATE, refuse=ON)
+    row.name = "AutoCount servers inside our network"
+    planted = _entry(db, tenant_id=DEFAULT_TENANT_ID)
+    planted.name = row.name
+    db.commit()
+    for _ in range(2):
+        _deploy(session_factory)
+        db.expire_all()
+        assert row.name == "AutoCount servers"
+        assert row.config_json == {"hosts": PRIVATE, "refuse": ON}
+        assert planted.name == "AutoCount servers inside our network"
+
+
+def test_a_deploy_keeps_a_name_somebody_typed(db, session_factory):
+    row = _entry(db)
+    row.name = "AutoCount servers inside our network (HQ)"
+    db.commit()
+    _deploy(session_factory)
+    db.expire_all()
+    assert row.name == "AutoCount servers inside our network (HQ)"
+
+
 # -- the entry on Settings > Integrations ------------------------------------
 
 
