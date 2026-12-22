@@ -223,7 +223,7 @@ describe('ConfigurationTab - the designer image connection type has a plain name
     ['line under the provider', false],
   ])('%s', (_name, creating) => {
     render(<Tab creating={creating} />);
-    expect(screen.getByText('Image registry')).toBeInTheDocument();
+    expect(screen.getByText('App image')).toBeInTheDocument();
     expect(screen.queryByText('image_registry')).not.toBeInTheDocument();
   });
 });

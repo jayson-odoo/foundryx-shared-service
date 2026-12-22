@@ -41,13 +41,13 @@ describe('useConnectionsListConfig - the designer image connection type', () => 
     const column = config.columns.find((c) => c.id === 'type') as ColumnDef<Connection>;
     const cell = column.cell as (ctx: { row: { original: Partial<Connection> } }) => ReactNode;
     render(<>{cell({ row: { original: { type: 'image_registry' } } })}</>);
-    expect(screen.getByText('Image registry')).toBeInTheDocument();
-    expect(FX_TYPE_LABELS.image_registry).toBe('Image registry');
+    expect(screen.getByText('App image')).toBeInTheDocument();
+    expect(FX_TYPE_LABELS.image_registry).toBe('App image');
   });
 
   it('is a Type filter option where the workspace can connect it', async () => {
     expect(optionsOf(await configFor([SMTP, IMAGE]), 'type')).toContainEqual({
-      label: 'Image registry',
+      label: 'App image',
       value: 'image_registry',
     });
   });
