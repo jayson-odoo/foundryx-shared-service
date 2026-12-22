@@ -22,6 +22,13 @@ which is why it (not ``backup()``) drives this pattern. Isolation is
 unchanged: every test still gets a private, pristine, fully-seeded SQLite
 database - just built by copying bytes instead of executing SQL.
 """
+import os
+
+# FOSS-29: Settings defaults ENVIRONMENT to "production". The suite runs as a
+# development host, set explicitly here before app.config is first imported
+# (pydantic-settings reads the process environment ahead of any .env file).
+os.environ["ENVIRONMENT"] = "development"
+
 import re
 
 import pytest

@@ -11,7 +11,7 @@ from typing import Callable, Optional, Set
 
 from fastapi import Depends, HTTPException, Request, status
 from fastapi.security import OAuth2PasswordBearer
-from jose import JWTError
+from jwt import PyJWTError
 from python_multipart.exceptions import ParseError
 from sqlalchemy.orm import Session
 from starlette.formparsers import MultiPartException
@@ -100,7 +100,7 @@ async def read_body_after_token_check(request: Request, token: str = Depends(oau
     checks stay in ``get_current_user``, after the body."""
     try:
         payload = decode_access_token(token)
-    except JWTError:
+    except PyJWTError:
         raise _credentials_exc()
     # Same refusals as _resolve_user that need no database: token kind and subject.
     # Staff sign-in tokens carry no `typ` claim; any typed token (visitor, portal) is not one.
@@ -141,7 +141,7 @@ def _resolve_user(token: str, db: Session) -> User:
     """
     try:
         payload = decode_access_token(token)
-    except JWTError:
+    except PyJWTError:
         raise _credentials_exc()
 
     user_id: Optional[str] = payload.get("sub")

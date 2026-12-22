@@ -54,6 +54,18 @@ from modules.autocount.sql_provider import (
 PASSWORD = "S3cret!Pa55"
 
 
+@pytest.fixture(autouse=True)
+def _fake_hosts_on_the_operator_allowlist(monkeypatch):
+    """These tests pin URL composition and driver behaviour against fake or
+    local hosts; the FOSS-22 host guard has its own suite
+    (test_autocount_sql_host_guard.py). Allowlisted hosts connect by name."""
+    from app.config import settings
+
+    monkeypatch.setattr(
+        settings, "autocount_sql_allowed_hosts", "h, db.example.com, 127.0.0.1, localhost",
+    )
+
+
 def _sqlite_engine() -> sa.engine.Engine:
     """A throwaway in-process source DB with a seeded table."""
     engine = sa.create_engine(
