@@ -63,6 +63,9 @@ class IntegrationProvider(Protocol):
     # False (the default for every provider) = the three-argument call below.
     # Only a test that must READ the tenant's own rows should opt in.
     test_needs_context: bool
+    # True = host-wide, so only the platform tenant is offered it and may create
+    # it. Absent or False (the default) = every tenant.
+    platform_only: bool
 
     def fields(self) -> List[Dict[str, Any]]:
         """Config schema rows (key/label/type/required/secret/…) for the

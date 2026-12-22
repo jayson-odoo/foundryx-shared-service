@@ -518,7 +518,7 @@ services:
   # It reaches the planner3d studio adapter through the PUBLIC backend URL, so a
   # blue/green colour swap never strands it.
   studio:
-    image: jayson1004/ecohub-designer-studio:unset
+    image: ghcr.io/jayson-odoo/sorento-designer:unset
     container_name: foundryx_ss_studio
     restart: unless-stopped
     profiles: ["studio"]

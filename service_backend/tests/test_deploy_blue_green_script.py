@@ -24,6 +24,14 @@ FAKE_DOCKER = r"""#!/usr/bin/env bash
 echo "docker $*" >> "$FAKE_LOG"
 args="$*"
 case "$args" in
+  *"studio_adapter.image_registry"*)
+    [ -n "$FAKE_STUDIO_LOGIN" ] && echo "$FAKE_STUDIO_LOGIN"; exit 0 ;;
+  "--config "*" login ghcr.io "*)
+    [ "$(cat)" = "${FAKE_STUDIO_LOGIN#*:}" ] && echo "stub: registry token came on stdin" >> "$FAKE_LOG"
+    [ -d "$2" ] || echo "stub: no private docker config" >> "$FAKE_LOG"
+    echo "$FAKE_STUDIO_LOGIN" > "$2/config.json"
+    [ -z "$FAKE_LOGIN_REFUSED" ] || { echo "Error response from daemon: denied" >&2; exit 1; }
+    exit 0 ;;
   *"studio_adapter.session_secret"*)
     [ -n "$FAKE_STUDIO_SECRET" ] && echo "$FAKE_STUDIO_SECRET"; exit 0 ;;
   *"--profile studio up "*)
@@ -242,7 +250,9 @@ def test_bootstrap_attempts_fit_the_health_budget():
 
 # ── Sorento designer studio: hosted once its image is pinned in docker-compose.yml ──
 
-STUDIO_PIN = "example/private-studio:0123abc"
+STUDIO_PIN = "ghcr.io/example/private-studio:0123abc"
+STUDIO_TOKEN = "ghp_zztmadeup0000000000000000000000000000"
+STUDIO = {"FAKE_STUDIO_SECRET": "ab" * 32, "FAKE_STUDIO_LOGIN": f"zzt-robot:{STUDIO_TOKEN}"}
 
 
 def _studio_compose(image):
@@ -258,34 +268,62 @@ def test_without_a_pinned_image_no_studio_route_and_no_studio_container(tmp_path
 
 
 def test_a_pinned_image_adds_the_studio_route_and_starts_it_after_the_swap(tmp_path):
-    result, calls, _active = _run(tmp_path, compose=_studio_compose(STUDIO_PIN), FAKE_STUDIO_SECRET="ab" * 32)
+    result, calls, _active = _run(tmp_path, compose=_studio_compose(STUDIO_PIN), **STUDIO)
     assert result.returncode == 0, result.stdout + result.stderr
     site = (tmp_path / "site.caddy").read_text()
     # handle (not handle_path): the app's basePath is /studio, so the prefix must reach it.
     assert "\thandle /studio/* {\n\t\treverse_proxy 127.0.0.1:3300 {" in site
     assert site.index("handle /studio/*") < site.index("\thandle {\n")
     assert calls.index("sudo caddy reload") < calls.index("--profile studio up -d --no-deps studio")
-    assert "--profile studio pull studio" in calls
+    assert f" pull {STUDIO_PIN}\n" in calls
 
 
 def test_the_studio_gets_a_derived_cookie_secret_that_never_shows(tmp_path):
     secret = "ab" * 32
-    result, calls, _active = _run(tmp_path, compose=_studio_compose(STUDIO_PIN), FAKE_STUDIO_SECRET=secret)
+    result, calls, _active = _run(tmp_path, compose=_studio_compose(STUDIO_PIN), **STUDIO)
     assert result.returncode == 0, result.stdout + result.stderr
     assert "exec cid_backend_green python -m modules.planner3d.studio_adapter.session_secret" in calls
     assert "stub: studio override carries the derived secret" in calls
     assert secret not in calls and secret not in result.stdout + result.stderr
     # The image is pulled before the secret exists on disk, and the file goes even when the deploy is killed.
-    assert calls.index("--profile studio pull studio") < calls.index("studio_adapter.session_secret")
-    assert "trap 'rm -f \"$override\"' EXIT" in SCRIPT.read_text()
+    assert calls.index(f" pull {STUDIO_PIN}") < calls.index("studio_adapter.session_secret")
+    assert "trap 'rm -rf \"$work\"' EXIT" in SCRIPT.read_text()
     assert not [p for p in (tmp_path / "deploy").rglob("*") if p.is_file() and secret in p.read_text(errors="ignore")]
 
 
 def test_no_cookie_secret_means_a_warning_not_a_failed_release_or_an_open_studio(tmp_path):
-    result, calls, active = _run(tmp_path, compose=_studio_compose(STUDIO_PIN), FAKE_STUDIO_SECRET="")
+    result, calls, active = _run(tmp_path, compose=_studio_compose(STUDIO_PIN), **{**STUDIO, "FAKE_STUDIO_SECRET": ""})
     assert result.returncode == 0 and active == "green"
     assert "--profile studio up" not in calls
     assert "::warning::studio did not start" in result.stdout + result.stderr
+
+
+def test_the_image_is_pulled_as_the_robot_and_its_token_never_shows(tmp_path):
+    scratch = tmp_path / "scratch"
+    scratch.mkdir()
+    result, calls, _active = _run(tmp_path, compose=_studio_compose(STUDIO_PIN), **STUDIO, TMPDIR=str(scratch))
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert "exec cid_backend_green python -m modules.planner3d.studio_adapter.image_registry" in calls
+    assert "stub: registry token came on stdin" in calls and "stub: no private docker config" not in calls
+    login = next(line for line in calls.splitlines() if " login ghcr.io " in line)
+    pull = next(line for line in calls.splitlines() if line.endswith(f" pull {STUDIO_PIN}"))
+    config = login.split()[2]
+    assert login == f"docker --config {config} login ghcr.io -u zzt-robot --password-stdin"
+    assert pull == f"docker --config {config} pull {STUDIO_PIN}"
+    # Never the host's own docker sign-in, and nothing is left behind.
+    assert config.startswith(str(scratch)) and list(scratch.iterdir()) == []
+    assert STUDIO_TOKEN not in calls and STUDIO_TOKEN not in result.stdout + result.stderr
+
+
+@pytest.mark.parametrize("over", [{"FAKE_STUDIO_LOGIN": ""}, {"FAKE_STUDIO_LOGIN": "Traceback: boom"}, {"FAKE_LOGIN_REFUSED": "1"}])
+def test_no_sign_in_or_a_refused_one_keeps_the_running_studio_and_the_release(tmp_path, over):
+    scratch = tmp_path / "scratch"
+    scratch.mkdir()
+    result, calls, active = _run(tmp_path, compose=_studio_compose(STUDIO_PIN), **{**STUDIO, **over}, TMPDIR=str(scratch))
+    assert result.returncode == 0 and active == "green"
+    assert "::warning::studio did not start" in result.stdout + result.stderr
+    assert f"pull {STUDIO_PIN}" not in calls and "--profile studio up" not in calls and "rm -f studio" not in calls
+    assert list(scratch.iterdir()) == [] and STUDIO_TOKEN not in calls + result.stdout + result.stderr
 
 
 def test_compose_studio_service_is_loopback_only_and_takes_nothing_from_env():
@@ -294,6 +332,7 @@ def test_compose_studio_service_is_loopback_only_and_takes_nothing_from_env():
     assert svc["profiles"] == ["studio"] and "env_file" not in svc
     assert svc["ports"] == ["127.0.0.1:3300:4620"]
     # The image is pinned here, never in env, and never under a public repository.
+    assert svc["image"].startswith("ghcr.io/jayson-odoo/sorento-designer:")
     assert "$" not in svc["image"] and "foundryx-shared-service" not in svc["image"] and "jayden" not in svc["image"]
     assert "AUTH_SECRET" not in svc["environment"]  # blue_green_deploy.sh adds the derived one
     # Never empty: an empty URL would put the studio on its mock data.

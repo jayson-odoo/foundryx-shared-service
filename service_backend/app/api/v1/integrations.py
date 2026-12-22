@@ -50,7 +50,7 @@ def list_providers(
     user: User = Depends(require_permission("integrations.read")),
     db: Session = Depends(get_db),
 ) -> List[ProviderOut]:
-    return IntegrationService(db).providers()
+    return IntegrationService(db).providers(user.tenant_id)
 
 
 @router.get("/connections", response_model=ConnectionListResponse)
