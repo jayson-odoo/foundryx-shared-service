@@ -245,7 +245,7 @@ export function useLeadCaptureWizard(svc: WizardCalls): UseLeadCaptureWizard {
           copiedKey: false,
         }));
       }),
-    [run],
+    [svc, run],
   );
 
   const chooseChannel = useCallback(
@@ -295,7 +295,7 @@ export function useLeadCaptureWizard(svc: WizardCalls): UseLeadCaptureWizard {
       const pick = bound && accounts.some((a) => a.id === bound) ? bound : autoPage(accounts);
       setState((s) => ({ ...s, signedIn: true, googleAccounts: accounts, accountId: pick ?? s.accountId }));
     },
-    [context],
+    [svc, context],
   );
 
   const signIn = useCallback(
@@ -328,7 +328,7 @@ export function useLeadCaptureWizard(svc: WizardCalls): UseLeadCaptureWizard {
         const pick = bound && pages.some((p) => p.id === bound) ? bound : autoPage(pages);
         setState((s) => ({ ...s, signedIn: true, pages, pageId: pick ?? s.pageId }));
       }),
-    [context, run, signInGoogle, state.channel],
+    [svc, context, run, signInGoogle, state.channel],
   );
 
   const pickAccount = useCallback((accountId: string) => {
@@ -342,7 +342,7 @@ export function useLeadCaptureWizard(svc: WizardCalls): UseLeadCaptureWizard {
         const list = await svc.googleForms(t, state.accountId);
         setState((s) => ({ ...s, googleForms: list, formIds: list.length === 1 ? [list[0].id] : [] }));
       }),
-    [run, state.accountId],
+    [svc, run, state.accountId],
   );
 
   const pickPage = useCallback((pageId: string) => {
@@ -368,7 +368,7 @@ export function useLeadCaptureWizard(svc: WizardCalls): UseLeadCaptureWizard {
       }
       throw error;
     }
-  }, []);
+  }, [svc]);
 
   const connectPage = useCallback(
     () =>
@@ -379,7 +379,7 @@ export function useLeadCaptureWizard(svc: WizardCalls): UseLeadCaptureWizard {
         setState((s) => ({ ...s, sourceId: connected.id }));
         await loadForms(t, connected.id);
       }),
-    [loadForms, run, state.pageId],
+    [svc, loadForms, run, state.pageId],
   );
 
   const reloadForms = useCallback(
@@ -403,7 +403,7 @@ export function useLeadCaptureWizard(svc: WizardCalls): UseLeadCaptureWizard {
         setQuestions(list);
         setMapFormId(formId);
       }),
-    [run, state.sourceId],
+    [svc, run, state.sourceId],
   );
 
   const saveForms = useCallback(
@@ -422,7 +422,7 @@ export function useLeadCaptureWizard(svc: WizardCalls): UseLeadCaptureWizard {
         }
         setState((s) => ({ ...s, formsSaved: true }));
       }),
-    [forms, run, state.formIds, state.formsMode, state.sourceId],
+    [svc, forms, run, state.formIds, state.formsMode, state.sourceId],
   );
 
   const saveFieldMap = useCallback(
@@ -435,7 +435,7 @@ export function useLeadCaptureWizard(svc: WizardCalls): UseLeadCaptureWizard {
         setSource(await svc.saveFieldMap(t, state.sourceId, mapFormId, map));
         setState((s) => ({ ...s, fieldsSaved: true }));
       }),
-    [mapFormId, run, state.sourceId],
+    [svc, mapFormId, run, state.sourceId],
   );
 
   /** What a newly arrived test lead does: Facebook = Test passed; Google =
@@ -449,7 +449,7 @@ export function useLeadCaptureWizard(svc: WizardCalls): UseLeadCaptureWizard {
       setTestFormId(latest.formId);
     }
     setState((s) => ({ ...s, testPassed: true }));
-  }, [state.channel]);
+  }, [svc, state.channel]);
 
   /** Wait for a test lead NEWER than `baseline` (a reconnected source is
    * LIVE already, so its status proves nothing). */
@@ -476,7 +476,7 @@ export function useLeadCaptureWizard(svc: WizardCalls): UseLeadCaptureWizard {
       }
       poll(t, sourceId, baseline, left - 1);
     }, POLL_MS);
-  }, [arrive]);
+  }, [svc, arrive]);
 
   const waitForGoogleTest = useCallback(
     () =>
@@ -490,7 +490,7 @@ export function useLeadCaptureWizard(svc: WizardCalls): UseLeadCaptureWizard {
         setTestWaiting(true);
         poll(t, state.sourceId, baseline, GOOGLE_POLL_LIMIT);
       }),
-    [poll, run, state.sourceId],
+    [svc, poll, run, state.sourceId],
   );
 
   const connectGoogle = useCallback(
@@ -510,7 +510,7 @@ export function useLeadCaptureWizard(svc: WizardCalls): UseLeadCaptureWizard {
           poll(t, res.source.id, baseline, GOOGLE_POLL_LIMIT);
         }
       }),
-    [poll, run, state.accountId, state.formIds],
+    [svc, poll, run, state.accountId, state.formIds],
   );
 
   const continueWithoutFailed = useCallback(() => {
@@ -538,7 +538,7 @@ export function useLeadCaptureWizard(svc: WizardCalls): UseLeadCaptureWizard {
         setTestWaiting(true);
         poll(t, state.sourceId, baseline, POLL_LIMIT);
       }),
-    [arrive, poll, run, state.sourceId, testFormId],
+    [svc, arrive, poll, run, state.sourceId, testFormId],
   );
 
   const returnOrigin = context?.returnOrigin ?? null;
@@ -550,7 +550,7 @@ export function useLeadCaptureWizard(svc: WizardCalls): UseLeadCaptureWizard {
         setDone(summary);
         setPhase('done');
       }),
-    [run],
+    [svc, run],
   );
 
   const close = useCallback(() => {

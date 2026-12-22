@@ -4,6 +4,523 @@
  */
 
 export interface paths {
+    "/api/v1/lead-capture/channels": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List Channels */
+        get: operations["list_channels_api_v1_lead_capture_channels_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/lead-capture/connect-sessions": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Create Connect Session
+         * @description A single-use hosted wizard URL, 10 minutes (AC-64-06).
+         */
+        post: operations["create_connect_session_api_v1_lead_capture_connect_sessions_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/lead-capture/deliveries/{delivery_id}/redeliver": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Redeliver */
+        post: operations["redeliver_api_v1_lead_capture_deliveries__delivery_id__redeliver_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/lead-capture/facebook/login": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Facebook Login */
+        post: operations["facebook_login_api_v1_lead_capture_facebook_login_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/lead-capture/facebook/login-config": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Facebook Login Config */
+        get: operations["facebook_login_config_api_v1_lead_capture_facebook_login_config_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/lead-capture/facebook/logins/{login_id}/pages": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Facebook Login Pages */
+        get: operations["facebook_login_pages_api_v1_lead_capture_facebook_logins__login_id__pages_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/lead-capture/fields": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get Fields */
+        get: operations["get_fields_api_v1_lead_capture_fields_get"];
+        /** Put Fields */
+        put: operations["put_fields_api_v1_lead_capture_fields_put"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/lead-capture/google/login": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Google Login
+         * @description A product's own wizard (plan 68): exchange a Google code; the tokens
+         *     stay here, the product gets an opaque ``loginId`` (30 minutes).
+         */
+        post: operations["google_login_api_v1_lead_capture_google_login_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/lead-capture/google/login-config": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Google Login Config */
+        get: operations["google_login_config_api_v1_lead_capture_google_login_config_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/lead-capture/google/logins/{login_id}/accounts/{account_id}/forms": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Google Login Forms */
+        get: operations["google_login_forms_api_v1_lead_capture_google_logins__login_id__accounts__account_id__forms_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/lead-capture/keys": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List Keys */
+        get: operations["list_keys_api_v1_lead_capture_keys_get"];
+        put?: never;
+        /** Create Key */
+        post: operations["create_key_api_v1_lead_capture_keys_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/lead-capture/keys/{key_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /** Revoke Key */
+        delete: operations["revoke_key_api_v1_lead_capture_keys__key_id__delete"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/lead-capture/leads": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Pull Leads */
+        get: operations["pull_leads_api_v1_lead_capture_leads_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/lead-capture/settings": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get Settings */
+        get: operations["get_settings_api_v1_lead_capture_settings_get"];
+        /** Put Settings */
+        put: operations["put_settings_api_v1_lead_capture_settings_put"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/lead-capture/sources": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List Sources */
+        get: operations["list_sources_api_v1_lead_capture_sources_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/lead-capture/sources/facebook": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Connect Facebook
+         * @description Connect a Facebook Page, or reconnect it (same Page again = the same
+         *     source, AC-64-29). The product's own door to the ONE connect function.
+         */
+        post: operations["connect_facebook_api_v1_lead_capture_sources_facebook_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/lead-capture/sources/google": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Create Google Source
+         * @description A Google Ads lead form source (card 68a): the product shows the URL +
+         *     key to its customer to paste into the Google Ads lead form.
+         */
+        post: operations["create_google_source_api_v1_lead_capture_sources_google_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/lead-capture/sources/google/connect": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Google Connect
+         * @description Write our URL + the source key into each ticked lead form (the same
+         *     function as the hosted wizard). A refused form is named; the rest connect.
+         */
+        post: operations["google_connect_api_v1_lead_capture_sources_google_connect_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/lead-capture/sources/{source_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /** Disconnect Source */
+        delete: operations["disconnect_source_api_v1_lead_capture_sources__source_id__delete"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/lead-capture/sources/{source_id}/backfill": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Run Backfill */
+        post: operations["run_backfill_api_v1_lead_capture_sources__source_id__backfill_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/lead-capture/sources/{source_id}/field-map": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /** Put Field Map */
+        put: operations["put_field_map_api_v1_lead_capture_sources__source_id__field_map_put"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/lead-capture/sources/{source_id}/forms": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List Forms */
+        get: operations["list_forms_api_v1_lead_capture_sources__source_id__forms_get"];
+        /** Put Forms */
+        put: operations["put_forms_api_v1_lead_capture_sources__source_id__forms_put"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/lead-capture/sources/{source_id}/forms/{form_id}/questions": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Form Questions */
+        get: operations["form_questions_api_v1_lead_capture_sources__source_id__forms__form_id__questions_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/lead-capture/sources/{source_id}/history": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Source History */
+        get: operations["source_history_api_v1_lead_capture_sources__source_id__history_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/lead-capture/sources/{source_id}/rotate-key": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Rotate Source Key */
+        post: operations["rotate_source_key_api_v1_lead_capture_sources__source_id__rotate_key_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/lead-capture/sources/{source_id}/test-lead": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Send Test Lead */
+        post: operations["send_test_lead_api_v1_lead_capture_sources__source_id__test_lead_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/lead-capture/webhooks": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List Webhooks */
+        get: operations["list_webhooks_api_v1_lead_capture_webhooks_get"];
+        put?: never;
+        /** Create Webhook */
+        post: operations["create_webhook_api_v1_lead_capture_webhooks_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/lead-capture/webhooks/{endpoint_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /** Delete Webhook */
+        delete: operations["delete_webhook_api_v1_lead_capture_webhooks__endpoint_id__delete"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/lead-capture/webhooks/{endpoint_id}/test": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Test Webhook */
+        post: operations["test_webhook_api_v1_lead_capture_webhooks__endpoint_id__test_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/omnichannel/business-hours": {
         parameters: {
             query?: never;
@@ -200,10 +717,302 @@ export interface paths {
 export type webhooks = Record<string, never>;
 export interface components {
     schemas: {
+        /** BackfillAccepted */
+        BackfillAccepted: {
+            /** Sourceid */
+            sourceId: string;
+        };
+        /** Channel */
+        Channel: {
+            /** Key */
+            key: string;
+            /** Label */
+            label: string;
+            /** Setup */
+            setup: string;
+        };
+        /** ChannelList */
+        ChannelList: {
+            /** Data */
+            data: components["schemas"]["Channel"][];
+        };
+        /**
+         * ConnectFacebookRequest
+         * @description ``systemUserToken`` (script / server path) OR ``loginId`` (from
+         *     ``POST /facebook/login``, a product's own wizard): exactly one.
+         */
+        ConnectFacebookRequest: {
+            /**
+             * Formsmode
+             * @default all
+             */
+            formsMode: string;
+            /** Loginid */
+            loginId?: string | null;
+            /** Pageid */
+            pageId: string;
+            /** Systemusertoken */
+            systemUserToken?: string | null;
+        };
+        /** ConnectSessionCreate */
+        ConnectSessionCreate: {
+            /** Returnorigin */
+            returnOrigin?: string | null;
+            /** Sourceid */
+            sourceId?: string | null;
+        };
+        /** ConnectSessionCreated */
+        ConnectSessionCreated: {
+            /** Expiresat */
+            expiresAt: unknown;
+            /** Url */
+            url: unknown;
+        };
+        /** ConsumerField */
+        ConsumerField: {
+            /** Key */
+            key: string;
+            /**
+             * Label
+             * @default
+             */
+            label: string;
+            /**
+             * Type
+             * @default text
+             */
+            type: string;
+        };
+        /** ConsumerFieldList */
+        ConsumerFieldList: {
+            /** Data */
+            data: components["schemas"]["ConsumerField"][];
+            /**
+             * Isdefault
+             * @default false
+             */
+            isDefault: boolean;
+        };
+        /** FacebookLogin */
+        FacebookLogin: {
+            /** Expiresat */
+            expiresAt: unknown;
+            /** Loginid */
+            loginId: unknown;
+            /** Pages */
+            pages: unknown;
+        };
+        /** FacebookLoginRequest */
+        FacebookLoginRequest: {
+            /** Code */
+            code: string;
+            /** Redirecturi */
+            redirectUri?: string | null;
+        };
+        /** FacebookPage */
+        FacebookPage: {
+            /** Id */
+            id: string;
+            /** Name */
+            name: string;
+        };
+        /** FacebookPageList */
+        FacebookPageList: {
+            /** Data */
+            data: components["schemas"]["FacebookPage"][];
+        };
+        /** FieldMapUpdate */
+        FieldMapUpdate: {
+            /** Formid */
+            formId: string;
+            /** Map */
+            map: {
+                [key: string]: string | null;
+            };
+        };
+        /** FormItem */
+        FormItem: {
+            /** Createdat */
+            createdAt?: unknown;
+            /** Id */
+            id: unknown;
+            /** Name */
+            name?: unknown;
+            /** Status */
+            status?: unknown;
+        };
+        /** FormList */
+        FormList: {
+            /** Data */
+            data: components["schemas"]["FormItem"][];
+            /**
+             * Formids
+             * @default []
+             */
+            formIds: string[];
+            /** Formsmode */
+            formsMode: string;
+            /** Tosaccepted */
+            tosAccepted?: boolean | null;
+        };
+        /** FormQuestion */
+        FormQuestion: {
+            /** Key */
+            key: string;
+            /** Label */
+            label: string;
+            /**
+             * Options
+             * @default []
+             */
+            options: components["schemas"]["FormQuestionOption"][];
+            /** Type */
+            type: string;
+        };
+        /** FormQuestionList */
+        FormQuestionList: {
+            /** Data */
+            data: components["schemas"]["FormQuestion"][];
+            /** Formid */
+            formId: string;
+            /** Formname */
+            formName?: string | null;
+        };
+        /** FormQuestionOption */
+        FormQuestionOption: {
+            /** Key */
+            key: string;
+            /** Value */
+            value: string;
+        };
+        /** FormsUpdate */
+        FormsUpdate: {
+            /** Formids */
+            formIds?: string[];
+            /** Formsmode */
+            formsMode: string;
+        };
+        /** GatewayGoogleConnectRequest */
+        GatewayGoogleConnectRequest: {
+            /** Accountid */
+            accountId: string;
+            /** Formids */
+            formIds?: string[];
+            /** Loginid */
+            loginId: string;
+        };
+        /** GoogleConnectResult */
+        GoogleConnectResult: {
+            /** Forms */
+            forms: components["schemas"]["GoogleFormResult"][];
+            source: components["schemas"]["SourceItem"];
+        };
+        /** GoogleFormResult */
+        GoogleFormResult: {
+            /** Id */
+            id: string;
+            /** Message */
+            message?: string | null;
+            /** Name */
+            name: string;
+            /** Ok */
+            ok: boolean;
+        };
+        /** GoogleLeadForm */
+        GoogleLeadForm: {
+            /** Id */
+            id: string;
+            /** Name */
+            name: string;
+        };
+        /** GoogleLeadFormList */
+        GoogleLeadFormList: {
+            /** Data */
+            data: components["schemas"]["GoogleLeadForm"][];
+        };
+        /** GoogleLogin */
+        GoogleLogin: {
+            /** Accounts */
+            accounts: unknown;
+            /** Expiresat */
+            expiresAt?: unknown;
+            /** Loginid */
+            loginId: unknown;
+        };
+        /**
+         * GoogleLoginConfig
+         * @description Google sign-in for the hosted wizard (plan 68). ``simulated`` = no
+         *     Google client on this server: any code works.
+         */
+        GoogleLoginConfig: {
+            /** Available */
+            available: boolean;
+            /** Clientid */
+            clientId?: string | null;
+            /** Scopes */
+            scopes: string[];
+            /** Simulated */
+            simulated: boolean;
+        };
+        /** GoogleLoginRequest */
+        GoogleLoginRequest: {
+            /** Code */
+            code: string;
+            /** Redirecturi */
+            redirectUri?: string | null;
+        };
+        /**
+         * GuidedSourceCreated
+         * @description A new Google source (card 68a R1): the inbound URL + the Google key,
+         *     shown only in this answer (and again after a rotate).
+         */
+        GuidedSourceCreated: {
+            /** Key */
+            key: string;
+            source: components["schemas"]["SourceItem"];
+            /** Url */
+            url: string;
+        };
         /** HTTPValidationError */
         HTTPValidationError: {
             /** Detail */
             detail?: components["schemas"]["ValidationError"][];
+        };
+        /** KeyRotated */
+        KeyRotated: {
+            /** Key */
+            key: string;
+            /** Url */
+            url: string;
+        };
+        /** LeadPage */
+        LeadPage: {
+            /** Data */
+            data: {
+                [key: string]: unknown;
+            }[];
+            /**
+             * Hasmore
+             * @default false
+             */
+            hasMore: boolean;
+            /** Nextcursor */
+            nextCursor?: string | null;
+        };
+        /** LoginConfig */
+        LoginConfig: {
+            /** Appid */
+            appId?: string | null;
+            /** Available */
+            available: boolean;
+            /** Configid */
+            configId?: string | null;
+            /** Graphversion */
+            graphVersion: string;
+            /** Scopes */
+            scopes: string[];
+            /** Simulated */
+            simulated: boolean;
         };
         /** PublicBusinessHoursResponse */
         PublicBusinessHoursResponse: {
@@ -316,6 +1125,80 @@ export interface components {
             /** Nextcursor */
             nextCursor?: unknown;
         };
+        /** SettingsItem */
+        SettingsItem: {
+            /** Allowsharedpages */
+            allowSharedPages: unknown;
+            /** Updatedat */
+            updatedAt?: unknown;
+        };
+        /** SourceEventItem */
+        SourceEventItem: {
+            /** Action */
+            action: unknown;
+            actor: unknown;
+            /** Createdat */
+            createdAt: unknown;
+            /** From */
+            from?: unknown;
+            /** Id */
+            id: unknown;
+            /** Onbehalfof */
+            onBehalfOf?: unknown;
+            /** To */
+            to?: unknown;
+        };
+        /** SourceEventList */
+        SourceEventList: {
+            /** Data */
+            data: components["schemas"]["SourceEventItem"][];
+        };
+        /** SourceItem */
+        SourceItem: {
+            /** Backfilllasterror */
+            backfillLastError?: unknown;
+            /** Backfilllastrunat */
+            backfillLastRunAt?: unknown;
+            /** Createdat */
+            createdAt: unknown;
+            /** Fieldmap */
+            fieldMap?: unknown;
+            /** Formids */
+            formIds?: unknown;
+            /** Formsmode */
+            formsMode?: unknown;
+            /** Id */
+            id: unknown;
+            /** Lastleadat */
+            lastLeadAt?: unknown;
+            /** Name */
+            name: unknown;
+            /** Needsmapping */
+            needsMapping?: unknown;
+            /** Pageid */
+            pageId?: unknown;
+            /** Pagename */
+            pageName?: unknown;
+            /** Platform */
+            platform: unknown;
+            /** Status */
+            status: unknown;
+        };
+        /** SourceList */
+        SourceList: {
+            /** Data */
+            data: components["schemas"]["SourceItem"][];
+        };
+        /** TestLeadAccepted */
+        TestLeadAccepted: {
+            /** Formid */
+            formId: string;
+        };
+        /** TestLeadRequest */
+        TestLeadRequest: {
+            /** Formid */
+            formId: string;
+        };
         /** ValidationError */
         ValidationError: {
             /** Context */
@@ -329,6 +1212,126 @@ export interface components {
             /** Error Type */
             type: string;
         };
+        /** WebhookCreate */
+        WebhookCreate: {
+            /**
+             * Events
+             * @default [
+             *       "lead.created"
+             *     ]
+             */
+            events: string[];
+            /** Url */
+            url: string;
+        };
+        /** WebhookCreated */
+        WebhookCreated: {
+            /** Createdat */
+            createdAt: unknown;
+            /** Events */
+            events: unknown;
+            /** Id */
+            id: unknown;
+            /** Lastsuccessat */
+            lastSuccessAt?: unknown;
+            /** Secret */
+            secret: unknown;
+            /** Url */
+            url: unknown;
+        };
+        /** WebhookItem */
+        WebhookItem: {
+            /** Createdat */
+            createdAt: unknown;
+            /** Events */
+            events: unknown;
+            /** Id */
+            id: unknown;
+            /** Lastsuccessat */
+            lastSuccessAt?: unknown;
+            /** Url */
+            url: unknown;
+        };
+        /** WebhookList */
+        WebhookList: {
+            /** Data */
+            data: components["schemas"]["WebhookItem"][];
+        };
+        /** DeliveryItem */
+        modules__lead_capture__schemas__DeliveryItem: {
+            /** Attempt */
+            attempt: unknown;
+            /** Event */
+            event: unknown;
+            /** Id */
+            id: unknown;
+            /** Lasterror */
+            lastError?: unknown;
+            /** Laststatuscode */
+            lastStatusCode?: unknown;
+            /** Leadid */
+            leadId?: unknown;
+            /** Nextattemptat */
+            nextAttemptAt?: unknown;
+            /** Status */
+            status: unknown;
+        };
+        /** KeyCreate */
+        modules__lead_capture__schemas__KeyCreate: {
+            /** Allowedorigins */
+            allowedOrigins?: string[];
+            /**
+             * Name
+             * @default
+             */
+            name: string;
+        };
+        /** KeyCreated */
+        modules__lead_capture__schemas__KeyCreated: {
+            /** Allowedorigins */
+            allowedOrigins?: unknown;
+            /** Createdat */
+            createdAt: unknown;
+            /** Id */
+            id: unknown;
+            /** Key */
+            key: unknown;
+            /** Keymasked */
+            keyMasked: unknown;
+            /** Lastusedat */
+            lastUsedAt?: unknown;
+            /** Name */
+            name: unknown;
+            /** Revokedat */
+            revokedAt?: unknown;
+        };
+        /** KeyItem */
+        modules__lead_capture__schemas__KeyItem: {
+            /** Allowedorigins */
+            allowedOrigins?: unknown;
+            /** Createdat */
+            createdAt: unknown;
+            /** Id */
+            id: unknown;
+            /** Keymasked */
+            keyMasked: unknown;
+            /** Lastusedat */
+            lastUsedAt?: unknown;
+            /** Name */
+            name: unknown;
+            /** Revokedat */
+            revokedAt?: unknown;
+        };
+        /** KeyList */
+        modules__lead_capture__schemas__KeyList: {
+            /** Data */
+            data: components["schemas"]["modules__lead_capture__schemas__KeyItem"][];
+        };
+        /** SettingsUpdate */
+        modules__lead_capture__schemas__SettingsUpdate: {
+            /** Allowsharedpages */
+            allowSharedPages: boolean;
+        };
     };
     responses: never;
     parameters: never;
@@ -338,6 +1341,1139 @@ export interface components {
 }
 export type $defs = Record<string, never>;
 export interface operations {
+    list_channels_api_v1_lead_capture_channels_get: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ChannelList"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    create_connect_session_api_v1_lead_capture_connect_sessions_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ConnectSessionCreate"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ConnectSessionCreated"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    redeliver_api_v1_lead_capture_deliveries__delivery_id__redeliver_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                delivery_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["modules__lead_capture__schemas__DeliveryItem"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    facebook_login_api_v1_lead_capture_facebook_login_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["FacebookLoginRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["FacebookLogin"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    facebook_login_config_api_v1_lead_capture_facebook_login_config_get: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["LoginConfig"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    facebook_login_pages_api_v1_lead_capture_facebook_logins__login_id__pages_get: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                login_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["FacebookPageList"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_fields_api_v1_lead_capture_fields_get: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ConsumerFieldList"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    put_fields_api_v1_lead_capture_fields_put: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ConsumerField"][];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ConsumerFieldList"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    google_login_api_v1_lead_capture_google_login_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["GoogleLoginRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["GoogleLogin"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    google_login_config_api_v1_lead_capture_google_login_config_get: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["GoogleLoginConfig"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    google_login_forms_api_v1_lead_capture_google_logins__login_id__accounts__account_id__forms_get: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                login_id: string;
+                account_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["GoogleLeadFormList"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    list_keys_api_v1_lead_capture_keys_get: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["modules__lead_capture__schemas__KeyList"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    create_key_api_v1_lead_capture_keys_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["modules__lead_capture__schemas__KeyCreate"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["modules__lead_capture__schemas__KeyCreated"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    revoke_key_api_v1_lead_capture_keys__key_id__delete: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                key_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    pull_leads_api_v1_lead_capture_leads_get: {
+        parameters: {
+            query?: {
+                since?: string | null;
+                cursor?: string | null;
+                source?: string | null;
+                limit?: number;
+            };
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["LeadPage"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_settings_api_v1_lead_capture_settings_get: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SettingsItem"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    put_settings_api_v1_lead_capture_settings_put: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["modules__lead_capture__schemas__SettingsUpdate"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SettingsItem"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    list_sources_api_v1_lead_capture_sources_get: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SourceList"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    connect_facebook_api_v1_lead_capture_sources_facebook_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ConnectFacebookRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SourceItem"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    create_google_source_api_v1_lead_capture_sources_google_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["GuidedSourceCreated"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    google_connect_api_v1_lead_capture_sources_google_connect_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["GatewayGoogleConnectRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["GoogleConnectResult"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    disconnect_source_api_v1_lead_capture_sources__source_id__delete: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                source_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    run_backfill_api_v1_lead_capture_sources__source_id__backfill_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                source_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BackfillAccepted"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    put_field_map_api_v1_lead_capture_sources__source_id__field_map_put: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                source_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["FieldMapUpdate"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SourceItem"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    list_forms_api_v1_lead_capture_sources__source_id__forms_get: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                source_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["FormList"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    put_forms_api_v1_lead_capture_sources__source_id__forms_put: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                source_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["FormsUpdate"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SourceItem"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    form_questions_api_v1_lead_capture_sources__source_id__forms__form_id__questions_get: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                source_id: string;
+                form_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["FormQuestionList"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    source_history_api_v1_lead_capture_sources__source_id__history_get: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                source_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SourceEventList"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    rotate_source_key_api_v1_lead_capture_sources__source_id__rotate_key_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                source_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["KeyRotated"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    send_test_lead_api_v1_lead_capture_sources__source_id__test_lead_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                source_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["TestLeadRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TestLeadAccepted"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    list_webhooks_api_v1_lead_capture_webhooks_get: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WebhookList"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    create_webhook_api_v1_lead_capture_webhooks_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["WebhookCreate"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WebhookCreated"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    delete_webhook_api_v1_lead_capture_webhooks__endpoint_id__delete: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                endpoint_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    test_webhook_api_v1_lead_capture_webhooks__endpoint_id__test_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                endpoint_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["modules__lead_capture__schemas__DeliveryItem"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     get_business_hours_api_v1_omnichannel_business_hours_get: {
         parameters: {
             query?: never;

@@ -10,6 +10,13 @@ regenerate it, then describe what changed in the public routes.
 
 ## [Unreleased]
 
+## [0.2.0] - 2026-12-22
+
+Release tag: `foundryx-shared-service-client-v0.2.0`.
+
+### Added
+- Types of the lead capture routes (`/api/v1/lead-capture/*`), read by `@foundryx/lead-capture`.
+
 ### Changed
 - The catalog response type gained `workspaceId` (commit 2036b494, after tag `foundryx-shared-service-client-v0.1.0`; it shipped only inside `@foundryx/workflow-builder` 0.1.0, which bundles this client). The next release of this package carries it.
 

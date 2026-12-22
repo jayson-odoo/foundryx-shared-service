@@ -20,3 +20,15 @@ export function leadCaptureErrorMessage(err: unknown, fallback: string): string 
 export function isAnswer(err: unknown): err is Error & { status: number; code: string | null } {
   return err instanceof Error && typeof (err as ErrorShape).status === 'number';
 }
+
+/** What `createKeyAdapter` throws: the service's `{error: {code, message}}`. */
+export class LeadCaptureError extends Error {
+  constructor(
+    message: string,
+    readonly status: number,
+    readonly code: string | null,
+  ) {
+    super(message);
+    this.name = 'LeadCaptureError';
+  }
+}

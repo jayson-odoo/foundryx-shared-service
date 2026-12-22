@@ -24,7 +24,6 @@ export const DEFAULT_MESSAGES = {
   newKey: 'New key',
   mapFields: 'Map fields',
   disconnect: 'Disconnect',
-  disconnectFailed: 'Could not disconnect the source. Please try again.',
   connectChannel: 'Connect a channel',
   openSetupFailed: 'Could not open the setup. Try again.',
   actionFailed: 'That did not work. Try again.',

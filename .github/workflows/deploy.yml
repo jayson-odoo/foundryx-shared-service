@@ -170,6 +170,8 @@ jobs:
         uses: docker/build-push-action@v5
         with:
           context: ./service_frontend
+          build-contexts: |
+            packages=./packages
           platforms: linux/amd64
           push: false
           load: true
@@ -282,6 +284,13 @@ jobs:
         run: |
           npm run typecheck -w @foundryx/workflow-builder
           npm test -w @foundryx/workflow-builder
+      # The lead capture screens are the dashboard's own, kept in the package;
+      # its source tests run in the Vitest step below, with the dashboard.
+      - name: Lead capture package typecheck, lint and built-output tests
+        run: |
+          npm run typecheck -w @foundryx/lead-capture
+          npm run lint -w @foundryx/lead-capture
+          npm test -w @foundryx/lead-capture
       # CI-only knobs (vitest.config.mts stays untouched so local runs keep
       # their defaults): the hosted runner has 4 cores and vitest's default
       # worker count starves the RTL `waitFor` polls (a different
@@ -421,6 +430,8 @@ jobs:
         uses: docker/build-push-action@v5
         with:
           context: ./service_frontend
+          build-contexts: |
+            packages=./packages
           platforms: linux/amd64
           push: true
           build-args: |

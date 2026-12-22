@@ -79,6 +79,17 @@ const JOINED: ClientListSpec<SourceRow> = {
   },
 };
 
+/** One page of a list already held here. */
+export function pageSources(rows: SourceRow[], query: SourceQuery): { data: SourceRow[]; total: number } {
+  const kept = rows.filter(
+    (r) =>
+      (query.statuses.length === 0 || query.statuses.includes(r.status)) &&
+      (query.platforms.length === 0 || query.platforms.includes(r.platform)),
+  );
+  const { data, total } = applyClientQuery(kept, { ...query, sort: query.sort ?? undefined }, JOINED);
+  return { data, total };
+}
+
 /** One page. A host kind that fails to load is reported and left out; the
  * other rows still show. */
 export async function fetchSources(
@@ -102,5 +113,5 @@ export async function fetchSources(
       }
     }),
   ]);
-  return applyClientQuery([...own, ...hosts.flat()], query, JOINED);
+  return { ...pageSources([...own, ...hosts.flat()], toSourceQuery(query)), page: query.page };
 }

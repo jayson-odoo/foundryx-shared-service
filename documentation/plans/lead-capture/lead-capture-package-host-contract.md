@@ -1,6 +1,19 @@
-# `@foundryx/lead-capture` host contract (draft 1, for 0.1.0)
+# `@foundryx/lead-capture` host contract (draft 2, for 0.1.0)
 
 The types below are what a host compiles against. A name marked "PR 3" arrives in 0.2.0 with Google Forms; everything else is in 0.1.0. A later change to this contract is posted here first.
+
+## 0. What draft 2 changed
+
+- `LeadConnectWizard` is not exported: a host never mounts it.
+- `company` is optional; dates without a `language` are day/month/year (draft 1 said the browser's).
+- `LeadSourcesProps` gains `allowDisconnect` (off by default) and `sourceHref`. Disconnect is a ten second countdown with a Cancel, no confirm dialog.
+- With `hostKinds`, Create opens a small choice dialog, not a menu.
+- `LeadCaptureAdapter`: no `channels()` (the hosted page reads the channels itself, so `GET /channels` needs no forwarding); `createConnectSession` answers `{url}`; new optional `countsLeads`. Its members are plain functions.
+- `KeyAdapterOptions` gains `leadsUrl`, needed only by `LeadDelivery`.
+- `useLeadConnect` takes an optional third argument, the text shown when the setup could not be opened.
+- `messages` covers this package's words; the shared list's own (Filters, Columns, Rows per page) stay English.
+
+The published `types/index.d.ts` and the README are the contract of record; the sections below are as first posted.
 
 ## 1. How it is published, versioned and installed (same as `@foundryx/workflow-builder` today)
 

@@ -60,7 +60,7 @@ function Fields({ hideFieldList, initialSourceId }: Pick<LeadFieldsProps, 'hideF
           />
           )}
           <div className="flex flex-col gap-2">
-            <h2 className="text-base font-semibold">{words.formMaps}</h2>
+            <h2 className="text-base font-semibold text-foreground">{words.formMaps}</h2>
             <ResourceList key={nonce} config={config} hideHeader restoreFromCtx />
           </div>
         </div>

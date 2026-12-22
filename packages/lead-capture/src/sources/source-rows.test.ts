@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
-import type { ListQuery } from '@/types/resource';
+import type { FilterCondition, ListQuery } from '@/types/resource';
 import { fakeAdapter } from '../testing';
 import type { HostSourceKind, LeadSource } from '../types';
 import { fetchSources, toSourceQuery } from './source-rows';
@@ -27,7 +27,7 @@ const base: ListQuery = { page: 0, pageSize: 25 };
 
 describe('toSourceQuery', () => {
   it('flattens the filter to statuses and channels, and ignores OR groups rather than narrowing wrongly', () => {
-    const rule = { kind: 'condition', field: 'status', operator: 'in', value: ['LIVE'] } as const;
+    const rule: FilterCondition = { kind: 'condition', field: 'status', operator: 'in', value: ['LIVE'] };
     expect(toSourceQuery({ ...base, filter: { kind: 'group', combinator: 'and', rules: [rule] } }).statuses).toEqual(['LIVE']);
     expect(toSourceQuery({ ...base, filter: { kind: 'group', combinator: 'or', rules: [rule] } }).statuses).toEqual([]);
   });

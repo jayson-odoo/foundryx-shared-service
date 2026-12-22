@@ -42,7 +42,7 @@ export function LeadCaptureRoot(props: LeadCaptureRootProps) {
         timeZone={props.timeZone}
         className={props.className}
       >
-        {!hideHeader && heading ? <h1 className="mb-4 font-heading text-xl font-semibold">{heading}</h1> : null}
+        {!hideHeader && heading ? <h1 className="mb-4 font-heading text-xl font-semibold text-foreground">{heading}</h1> : null}
         {view ? (
           <Fragment key={company?.id}>{children}</Fragment>
         ) : (
