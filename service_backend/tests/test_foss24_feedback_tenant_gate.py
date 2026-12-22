@@ -145,3 +145,77 @@ def test_one_shared_gate_backs_every_public_feedback_entry():
         assert "get_api_workspace)" not in src
         assert "require_ideation_api_workspace" in src
     assert callable(tenant_gate.require_ideation_api_workspace)
+
+
+# ── Backfill: a tenant already using Feedback with no module row ─────────────
+# Before the gate, intake and embed never read the tenant's Feedback module
+# row, so a tenant could use them with no row at all (an embed connection set
+# up by script, say). Bootstrap gives such a tenant an ACTIVE row, so no call
+# that works today is refused after deploy.
+
+
+def _drop_module_row(factory):
+    from app.models.module import Module, TenantModule
+
+    db = factory()
+    try:
+        module_id = db.query(Module.id).filter(Module.name == "ideation").scalar()
+        db.query(TenantModule).filter(
+            TenantModule.tenant_id == DEFAULT_TENANT_ID, TenantModule.module_id == module_id
+        ).delete(synchronize_session=False)
+        db.commit()
+    finally:
+        db.close()
+
+
+def _module_rows(factory):
+    from app.models.module import Module, TenantModule
+
+    db = factory()
+    try:
+        module_id = db.query(Module.id).filter(Module.name == "ideation").scalar()
+        return [
+            row.status
+            for row in db.query(TenantModule).filter(
+                TenantModule.tenant_id == DEFAULT_TENANT_ID, TenantModule.module_id == module_id
+            )
+        ]
+    finally:
+        db.close()
+
+
+def _bootstrap_backfill(factory):
+    from app.module_loader import _backfill_tenant_modules
+
+    db = factory()
+    try:
+        _backfill_tenant_modules(db)
+        db.commit()
+    finally:
+        db.close()
+
+
+def test_bootstrap_gives_a_tenant_using_feedback_without_a_row_an_active_row(ideation_client):
+    _seed_connection(ideation_client._factory)
+    _drop_module_row(ideation_client._factory)
+    assert _session(ideation_client).status_code == 403
+
+    _bootstrap_backfill(ideation_client._factory)
+    _bootstrap_backfill(ideation_client._factory)  # idempotent: still one row
+
+    assert _module_rows(ideation_client._factory) == ["ACTIVE"]
+    res = _session(ideation_client)
+    assert res.status_code == 200, res.text
+
+
+def test_bootstrap_leaves_a_switched_off_feedback_off(ideation_client):
+    _seed_connection(ideation_client._factory)
+    _module_off(ideation_client._factory)
+    _bootstrap_backfill(ideation_client._factory)
+    assert _module_rows(ideation_client._factory) == ["INACTIVE"]
+
+
+def test_bootstrap_installs_nothing_for_a_tenant_that_never_used_feedback(ideation_client):
+    _drop_module_row(ideation_client._factory)
+    _bootstrap_backfill(ideation_client._factory)
+    assert _module_rows(ideation_client._factory) == []
