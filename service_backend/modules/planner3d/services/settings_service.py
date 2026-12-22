@@ -186,6 +186,13 @@ def _int_setting(db: Session, tenant_id: str, attr: str, default: int) -> int:
     return int(value) if isinstance(value, int) and value >= 0 else default
 
 
+def studio_daily_starts(db: Session, tenant_id: str) -> int:
+    """Designs the public designer page may start per UTC day for this tenant; no row = default."""
+    from ..models import DEFAULT_STUDIO_DAILY_STARTS
+
+    return _int_setting(db, tenant_id, "studio_daily_starts", DEFAULT_STUDIO_DAILY_STARTS)
+
+
 def public_renders_per_design(db: Session, tenant_id: str) -> int:
     """Renders one saved design may start from the public planner (PLANNER-3D-PUB-S5, contract 4)."""
     from ..models import DEFAULT_PUBLIC_RENDERS_PER_DESIGN

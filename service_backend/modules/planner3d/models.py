@@ -237,6 +237,7 @@ DEFAULT_MONTHLY_CAP_USD = 50.0
 # PLANNER-3D-PUB-S3 (contract 4, 7.3): Saves (so leads) one tenant's public planner accepts per
 # UTC day, all its companies together.
 DEFAULT_PUBLIC_DAILY_SAVES = 200
+DEFAULT_STUDIO_DAILY_STARTS = 200
 DEFAULT_PUBLIC_RENDERS_PER_DESIGN = 3
 DEFAULT_PUBLIC_DAILY_RENDERS = 20
 
@@ -274,6 +275,10 @@ class P3Settings(Planner3dBase):
     # them on; neither follows ``public_planner_enabled``.
     studio_staff_enabled = Column(Boolean, nullable=False, default=False, server_default="false")
     studio_public_enabled = Column(Boolean, nullable=False, default=False, server_default="false")
+    # Designs the public designer page may start per UTC day, all companies together (BL-SS-384).
+    studio_daily_starts = Column(
+        Integer, nullable=False, default=DEFAULT_STUDIO_DAILY_STARTS, server_default=str(DEFAULT_STUDIO_DAILY_STARTS)
+    )
     updated_by = Column(String, nullable=True)
     updated_at = Column(UTCDateTime(), default=_now, onupdate=_now, nullable=False)
 
@@ -425,6 +430,9 @@ class P3StudioDesign(Planner3dBase):
     version_count = Column(Integer, nullable=False, default=0)
     # The CRM quotation the last Send answered (``studio_adapter/quotations.py``); NULL = never sent.
     quotation_json = Column(_JSON, nullable=True)
+    # Made by a visitor of the public designer page; the salesperson code on that visitor's link.
+    guest = Column(Boolean, nullable=False, default=False, server_default="false")
+    planner_code = Column(String(64), nullable=True)
     created_by_ref = Column(String(100), nullable=False)
     created_at = Column(UTCDateTime(), default=_now, nullable=False)
     updated_at = Column(UTCDateTime(), default=_now, nullable=False)

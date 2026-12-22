@@ -1,6 +1,6 @@
 # 3D module contract (PLANNER-3D-S0)
 
-Status: contract v1.6, written 20/11/2026, updated 22/12/2026, against `main` at `9fe0099c`. No module
+Status: contract v1.7, written 20/11/2026, updated 22/12/2026, against `main` at `9fe0099c`. No module
 code exists yet. v0.2 applied the review of v0.1; v0.3 takes in the C1 lane's draft shape (section 7.2);
 v0.4 takes in the owner's ruling on the CRM key (one key for the whole Sorento CRM product) and C1's
 `company` parameter, so the planner path now names a CRM company (section 7.1); v0.5 closes open point
@@ -395,7 +395,10 @@ least as wide, door swings and windows kept clear, categories already in the roo
 - The catalogue is the company's CRM catalogue (C1); C1 down: `503`.
 
 **G3 `POST /planner3d/studio/v1/sorento/public/start`.** No bearer. Body `{"company": "<planner3d company code>",
-"source": "<optional text, up to 64 characters, not stored>"}`.
+"ref": "<optional salesperson code on the link>", "source": "<optional text, up to 64 characters, not stored>"}`.
+- `ref` (letters, numbers, `-`, `_`, up to 64) is kept on the design for the lead's owner; a bad one is dropped (v1.7).
+- At most `studioDailyStarts` starts per tenant per UTC day (default 200, `p3_settings.studio_daily_starts`), all its
+  companies together, checked after the `404`: `429 {"detail": "Too many designs were started today. Try again tomorrow."}`.
 - Every call counts in its own per-IP bucket, 5 per hour (`throttle_planner3d_studio_start_*`), keyed by the
   caller's address (X-Forwarded-For only from a trusted proxy, as on every SS throttle). Over it: `429`
   `{"detail": "Too many requests. Try again shortly."}` with `Retry-After`.
@@ -1216,6 +1219,7 @@ For lanes that started from an earlier version (C1, C3, C6 were sent v0.1):
 
 | Lane | Change |
 |---|---|
+| Designer studio | v1.7, 3.10: guest start takes the link's `ref` and has a daily cap per tenant. |
 | Designer studio | v1.6, 3.10: `sync-quotation` makes or updates the lead's CRM quotation; the CRM key needs `integration.planner.quotations`. |
 | Designer studio | v1.5, 3.9 and 3.10: two switches in 3D Planner settings, both off by default. "Designer for sales staff" off: ticket `409 designer_off`. "Public designer page" off: guest start `404`; guests no longer follow the public planner switch. |
 | Designer studio | v1.4, 3.10: `render-providers` serves one provider (unavailable with a reason); new `designs/{id}/suggest-layout`. |

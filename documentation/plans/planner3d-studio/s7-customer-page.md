@@ -30,6 +30,15 @@ Behind "Public designer page" (off by default). Today's public planner page stay
   tasks with last run, last error and Run now.
 - A daily cap on guest starts per workspace, like `public_daily_saves`.
 - A real column marks a guest design instead of the `guest:` prefix, with a backfill.
+- Limits per visitor. Today every guest call reaches SS from the studio server's own address (the studio calls SS over
+  the public URL and Caddy replaces `X-Forwarded-For`), so ALL visitors share one bucket of 5 starts an hour. Plan: the
+  studio sends the visitor's address signed with the cookie secret SS already derives (`session_secret.py`), and SS uses
+  it only when the signature is right; the bucket of the later calls is keyed on the guest, not the address, because the
+  base's own proxy file must stay unedited.
+
+## Built (branch `crew/designer-3d-s6-customer`, fork `crew/designer-3d-s6-contact`)
+- Guest column with backfill, daily start cap, salesperson code (migration 0014, contract v1.7); the link's `company` and
+  `ref` in the fork.
 
 ## Examples
 | The visitor | Sales sees |

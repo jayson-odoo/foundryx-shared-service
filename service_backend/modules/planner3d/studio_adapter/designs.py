@@ -108,7 +108,7 @@ def full(db: Session, user: StudioUser, row: P3StudioDesign) -> Dict[str, Any]:
             "versions": _versions(db, row)}
 
 
-def create(db: Session, user: StudioUser, body: Any) -> Dict[str, Any]:
+def create(db: Session, user: StudioUser, body: Any, *, planner_code: Optional[str] = None) -> Dict[str, Any]:
     b = body if isinstance(body, dict) else {}
     name = check_name(b.get("name"), required=False) or DEFAULT_NAME
     draft = check_draft(b["draft"]) if b.get("draft") is not None else empty_draft()
@@ -117,7 +117,7 @@ def create(db: Session, user: StudioUser, body: Any) -> Dict[str, Any]:
     row = P3StudioDesign(
         id=ID_PREFIX + secrets.token_hex(16), tenant_id=user.tenant_id, company_id=user.company_id, name=name,
         lead_ref=lead[:100] if isinstance(lead, str) and lead else None, draft_json=draft, draft_version=1,
-        version_count=0, created_by_ref=user.user_ref, created_at=now, updated_at=now,
+        version_count=0, guest=user.guest, planner_code=planner_code, created_by_ref=user.user_ref, created_at=now, updated_at=now,
     )
     db.add(row)
     db.commit()
@@ -131,7 +131,7 @@ def list_(db: Session, user: StudioUser, *, q: Optional[str], lead_id: Optional[
     elif unlinked:
         query = query.filter(P3StudioDesign.lead_ref.is_(None))
     # A public guest's design reaches the staff list once it is linked to a lead (G4), never before.
-    query = query.filter(P3StudioDesign.lead_ref.isnot(None) | ~P3StudioDesign.created_by_ref.startswith(GUEST_REF_PREFIX))
+    query = query.filter(P3StudioDesign.lead_ref.isnot(None) | P3StudioDesign.guest.is_(False))
     rows = query.order_by(P3StudioDesign.updated_at.desc()).limit(500).all()
     needle = (q or "").strip().lower()
     from .leads import names
