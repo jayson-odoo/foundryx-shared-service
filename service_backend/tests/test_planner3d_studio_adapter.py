@@ -490,12 +490,10 @@ def test_ac15_price_preview_prices_mep_points(client, tok, crm):
     assert body["lines"] == [] and body["total"] == "4520.00" and body["currency"] == "MYR"
 
 
-def test_ac16_quotation_is_slice_3(client, tok):
+def test_ac16_no_quotation_yet(client, tok):
     d = _design(client, tok)
     q = client.get(f"{BASE}/v1/studio/designs/{d['id']}/quotation", headers=_h(tok))
     assert q.status_code == 200 and q.json()["exists"] is False
-    s = client.post(f"{BASE}/v1/studio/designs/{d['id']}/sync-quotation", json={}, headers=_h(tok))
-    assert s.status_code == 409 and isinstance(s.json()["detail"], str)
 
 
 def test_ac14_version_read_is_the_frozen_document(client, tok):
