@@ -1,0 +1,170 @@
+"""DESIGNER-3D-FINISH S6: the contact step of the public designer page (crew s14; card s7-customer-page.md).
+A guest's name, phone and consent make one new CRM lead through the public planner's ``design.saved`` event; the guest
+learns nothing about the lead; a salesperson who opens the lead gets that design and the guest can then only look."""
+from __future__ import annotations
+
+import json
+
+import pytest
+
+from app.secrets import decrypt_secret
+from tests.conftest import DEFAULT_TENANT_ID
+from tests.planner3d_helpers import p3, worker_token  # noqa: F401
+from tests.test_planner3d_studio_adapter import BASE, CODE, _draft, _gateway_key, _h, _point, crm, tok, world  # noqa: F401
+from tests.test_planner3d_studio_guest import _row, _start, pub  # noqa: F401
+from modules.planner3d.models import P3Delivery
+from modules.planner3d.services import events_service
+
+PERSON = {"name": " Aina Tan ", "phone": "012-345 6789", "email": " aina@example.com ", "consent": True}
+THANKS = {"sent": True}
+
+
+@pytest.fixture
+def sent(pub, monkeypatch):  # noqa: F811
+    """The CRM listens; nothing leaves the machine."""
+    db = pub()
+    try:
+        events_service.create_receiver(db, DEFAULT_TENANT_ID, "https://crm.example.com/hook", ["design.saved"])
+    finally:
+        db.close()
+    monkeypatch.setattr(events_service, "enqueue", lambda ids: None)
+
+    def read():
+        db = pub()
+        try:
+            return [json.loads(decrypt_secret(d.body_encrypted)["body"])["data"] for d in db.query(P3Delivery).order_by(P3Delivery.created_at, P3Delivery.id).all()]
+        finally:
+            db.close()
+
+    return read
+
+
+@pytest.fixture
+def visitor(client, sent):
+    body = _start(client, ref="AB12").json()
+    return body["designId"], _h(body["access_token"])
+
+
+def _url(did, tail=""):
+    return f"{BASE}/v1/studio/designs/{did}{tail}"
+
+
+def _draw(client, visitor, *codes, version=1):
+    did, h = visitor
+    res = client.put(_url(did, "/draft"), json={"draft": _draft([_point(i, c) for i, c in enumerate(codes)])}, headers={**h, "If-Match": str(version)})
+    assert res.status_code == 200, res.text
+
+
+def _contact(client, visitor, **over):
+    did, h = visitor
+    return client.post(_url(did, "/contact"), json={**PERSON, **over}, headers=h)
+
+
+def _open_from_crm(client, sf, did, lead_id="L-77", **lead):
+    res = client.post("/api/v1/planner3d/studio/tickets", headers={"Authorization": f"Bearer {_gateway_key(sf)}"}, json={
+        "company": CODE, "user": {"id": "u-1", "name": "Seller", "role": "DESIGNER"},
+        "lead": {"id": lead_id, "code": "PL-77", "customer": "Aina Tan", "designId": did, **lead}})
+    assert res.status_code in (200, 201), res.text
+    return client.post(f"{BASE}/v1/sorento/launch", json={"ticket": res.json()["ticket"]}).json()
+
+
+def test_the_details_make_one_lead_event_with_the_drawn_products(client, pub, visitor, sent):
+    _draw(client, visitor, "SRTWC1", "SRTWC1", "SRTBF2")
+    res = _contact(client, visitor)
+    assert res.status_code == 200 and res.json() == THANKS
+    [event] = sent()
+    accepted = event["consent"].pop("acceptedAt")
+    assert accepted.endswith("Z")
+    assert event["consent"].pop("text").startswith("I agree to ") and event["consent"] == {"contact": True, "marketing": False}
+    assert event["person"] == {"name": "Aina Tan", "mobile": "012-345 6789", "email": "aina@example.com"}
+    assert {k: event[k] for k in ("designId", "revision", "company", "plannerCode", "lines")} == {
+        "designId": visitor[0], "revision": 1, "company": CODE, "plannerCode": "AB12",
+        "lines": [{"productCode": "SRTBF2", "quantity": 1, "zone": None}, {"productCode": "SRTWC1", "quantity": 2, "zone": None}]}
+    assert "leadId" not in event
+    row = _row(pub, visitor[0])
+    assert "Aina" not in row.person_encrypted and row.lead_ref is None
+
+
+def test_a_version_already_saved_for_this_drawing_is_used_again(client, visitor, sent):
+    _draw(client, visitor, "SRTWC1")
+    assert client.post(_url(visitor[0], "/versions"), json={}, headers=visitor[1]).status_code == 201
+    assert sent() == []  # no details yet: the CRM hears nothing
+    assert _contact(client, visitor).status_code == 200
+    assert [e["revision"] for e in sent()] == [1]
+
+
+@pytest.mark.parametrize("over,field", [({"name": "\u202e "}, "name"), ({"name": "x" * 201}, "name"), ({"phone": ""}, "phone"),
+                                        ({"phone": None}, "phone"), ({"phone": "call me"}, "phone"), ({"email": "nope"}, "email"),
+                                        ({"consent": False}, "consent"), ({"consent": "true"}, "consent")])
+def test_missing_or_bad_details_are_refused_beside_their_field_and_nothing_is_sent(client, pub, visitor, sent, over, field):
+    res = _contact(client, visitor, **over)
+    assert res.status_code == 422 and res.json()["detail"][0]["loc"] == ["body", field]
+    assert sent() == [] and _row(pub, visitor[0]).person_encrypted is None
+
+
+def test_email_is_optional(client, visitor, sent):
+    assert _contact(client, visitor, email="").json() == THANKS
+    assert sent()[0]["person"]["email"] is None
+
+
+def test_sending_the_details_again_changes_nothing_and_says_the_same(client, visitor, sent):
+    _contact(client, visitor)
+    assert _contact(client, visitor, name="Somebody Else", phone="0199999999").json() == THANKS
+    assert len(sent()) == 1
+
+
+def test_a_later_save_updates_the_same_lead(client, visitor, sent):
+    _draw(client, visitor, "SRTWC1")
+    _contact(client, visitor)
+    _draw(client, visitor, "SRTWC1", "SRTBF2", version=2)
+    client.post(_url(visitor[0], "/versions"), json={}, headers=visitor[1])
+    first, second = sent()
+    assert (first["revision"], second["revision"]) == (1, 2) and second["person"] == first["person"]
+    assert second["consent"] == first["consent"] and len(second["lines"]) == 2
+
+
+def test_open_designer_on_the_lead_opens_the_customers_design_and_the_guest_can_then_only_look(client, pub, visitor, sent):
+    did, h = visitor
+    _draw(client, visitor, "SRTWC1")
+    _contact(client, visitor)
+    opened = _open_from_crm(client, pub, did)
+    assert opened["designId"] == did and _row(pub, did).lead_ref == "L-77"
+    for res in (client.put(_url(did, "/draft"), json={"draft": _draft()}, headers={**h, "If-Match": "2"}),
+                client.post(_url(did, "/versions"), json={}, headers=h), client.patch(_url(did), json={"name": "Mine"}, headers=h)):
+        assert res.status_code == 409
+        assert res.json() == {"detail": "Sorento is working on this design now. You can still look at it."}
+    look = client.get(_url(did), headers=h)
+    assert look.status_code == 200 and look.json()["leadId"] is None and "Aina" not in look.text
+    staff = _h(opened["access_token"])
+    assert client.put(_url(did, "/draft"), json={"draft": _draft()}, headers={**staff, "If-Match": "2"}).status_code == 200
+    client.post(_url(did, "/versions"), json={}, headers=staff)
+    assert sent()[-1]["leadId"] == "L-77" and "person" not in sent()[-1]
+
+
+@pytest.mark.parametrize("case", ["no_details", "staff_design", "other_lead", "unknown"])
+def test_only_a_guest_design_with_details_and_no_lead_is_taken_over(client, pub, visitor, sent, tok, case):
+    did, h = visitor
+    if case == "staff_design":
+        did = client.post(f"{BASE}/v1/studio/designs", json={}, headers=_h(tok)).json()["id"]
+    if case == "other_lead":
+        _contact(client, visitor)
+        _open_from_crm(client, pub, did, lead_id="L-1")
+    opened = _open_from_crm(client, pub, "sdn_nope" if case == "unknown" else did, lead_id="L-2")
+    assert opened["designId"] != did
+    if case != "unknown":
+        assert _row(pub, did).lead_ref == ("L-1" if case == "other_lead" else None)
+
+
+def test_the_contact_step_is_for_the_guests_own_design_only(client, pub, visitor, sent, tok):
+    other = _start(client).json()
+    assert client.post(_url(other["designId"], "/contact"), json=PERSON, headers=visitor[1]).status_code == 403
+    assert client.post(_url(visitor[0], "/contact"), json=PERSON, headers=_h(tok)).status_code == 409
+    assert client.post(_url(visitor[0], "/contact"), json=PERSON).status_code == 401
+    assert sent() == []
+
+
+def test_a_guest_is_told_the_consent_sentence_that_is_stored(client, visitor, sent, tok):
+    text = client.get(f"{BASE}/v1/auth/me", headers=visitor[1]).json()["user"]["consentText"]
+    _contact(client, visitor)
+    assert sent()[0]["consent"]["text"] == text
+    assert "consentText" not in client.get(f"{BASE}/v1/auth/me", headers=_h(tok)).json()["user"]
