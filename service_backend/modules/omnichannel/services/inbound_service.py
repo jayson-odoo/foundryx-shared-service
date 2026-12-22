@@ -12,6 +12,7 @@ message stamps the identity's own re-engagement window via
 ``messaging_policy.stamp_inbound_window`` (D-A7-5).
 """
 import logging
+import uuid
 from datetime import datetime, timedelta, timezone
 from typing import Any, Dict, List, Optional, Tuple
 from uuid import uuid4
@@ -23,6 +24,7 @@ from app.integrations.meta.webhook_registry import dispatch_meta_changes
 from ..adapters import get_adapter
 from ..adapters.meta_graph import provider_error_text, sanitise_stored_pricing
 from ..models import Channel, Contact, ContactChannelIdentity, ConversationMessage
+from ..schemas import ContactReferralPayload, ReferralItem
 from ..phone import digits_only
 from ..repositories.contact_repository import ContactRepository
 from ..security import signed_media_url
@@ -117,6 +119,11 @@ class InboundService:
             elif event["kind"] == "reaction":
                 if self._handle_reaction(channel, event):
                     counters["reactions"] = counters.get("reactions", 0) + 1
+                else:
+                    counters["skipped"] += 1
+            elif event["kind"] == "referral":
+                if self._handle_referral(channel, event):
+                    counters["referrals"] = counters.get("referrals", 0) + 1
                 else:
                     counters["skipped"] += 1
             elif event["kind"] in ("template_status", "template_quality", "template_category"):
@@ -284,6 +291,7 @@ class InboundService:
                 if event.get("media_url")
                 else event.get("payload")
             ),
+            referral_json=event.get("referral") if isinstance(event.get("referral"), dict) else None,
             external_message_id=external_id,
             metadata_json=metadata,
             # Explicit (µs precision) - the DB server_default is second-granular
@@ -423,6 +431,38 @@ class InboundService:
                 "message": consumer_message_payload(item, row),
                 "contact": thread.model_dump(mode="json"),
             },
+        )
+        return True
+
+    # ── Inbound ad-click referral on an existing thread ──────────────────────
+    def _handle_referral(self, channel: Channel, event: Dict[str, Any]) -> bool:
+        """A ``messaging_referrals`` event: the contact tapped an ad while a
+        thread already exists. No message row and no new contact - an ad click
+        from someone with no thread yet is followed by their first message,
+        which carries the referral inline. Fans out ``contact.referral``."""
+        referral = event.get("referral")
+        sender = event.get("from")
+        if not isinstance(referral, dict) or not sender:
+            return False
+        identity = self.repo.find_identity(channel.id, sender)
+        contact = (
+            self.repo.get_by_id(identity.contact_id, channel.tenant_id) if identity is not None else None
+        )
+        if contact is None:
+            logger.info("referral for unknown contact on channel %s dropped", channel.id)
+            return False
+        from .webhook_delivery import enqueue_event
+
+        thread = self.conversations.thread_item(contact)
+        enqueue_event(
+            self.db,
+            channel,
+            "contact.referral",
+            f"{contact.id}:referral:{event.get('timestamp') or uuid.uuid4().hex}",
+            lambda: ContactReferralPayload(
+                contact=thread.model_dump(mode="json"),
+                referral=ReferralItem(**referral),
+            ).model_dump(mode="json"),
         )
         return True
 
