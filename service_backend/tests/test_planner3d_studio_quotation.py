@@ -137,6 +137,7 @@ def test_a_crm_refusal_reads_as_the_crm_said_it_and_nothing_is_remembered(client
 
 @pytest.mark.parametrize("status, body", [
     ("down", {}), (500, {"message": "secret trace"}), (401, {"message": "bad key"}), (200, ["not", "an", "answer"]), (200, {}),
+    (200, {**ANSWER, "itemCount": None}), (200, {**ANSWER, "itemCount": True}),  # never the design's own count instead
     (403, {"detail": {"code": "permission_denied", "message": "Permission required: integration.planner.quotations"}}),
     (403, {"code": "permission_denied", "message": "Permission required: integration.planner.quotations"}),
     (403, {"detail": {"code": "planner_company_unresolved", "message": "This key cannot read that company."}}),

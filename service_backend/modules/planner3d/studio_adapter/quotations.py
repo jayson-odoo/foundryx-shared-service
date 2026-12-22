@@ -92,7 +92,9 @@ def send(db: Session, user: StudioUser, design_id: str, body: Any) -> Dict[str, 
         message = refusal.get("message")
         if refusal.get("code") not in KEY_REFUSED and isinstance(message, str) and message.strip():
             raise P3Error(status, str(refusal.get("code") or "refused"), message.strip()[:500])
-    if status != 200 or not isinstance(answer, dict) or not all(isinstance(answer.get(k), str) for k in ANSWER_TEXT):
+    count = answer.get("itemCount") if isinstance(answer, dict) else None
+    # The figures shown are the CRM's own, so an answer without them is no answer.
+    if status != 200 or type(count) is not int or not all(isinstance(answer.get(k), str) for k in ANSWER_TEXT):
         raise _unavailable(design_id, f"status {status}")
 
     # The CRM never goes back to an older version, so what it quoted may be newer than what was sent.
@@ -109,13 +111,12 @@ def send(db: Session, user: StudioUser, design_id: str, body: Any) -> Dict[str, 
     }
     row.quotation_json = stored
     db.commit()
-    count = answer.get("itemCount")
     skipped = [c for c in answer.get("skippedProductCodes") or [] if isinstance(c, str)]
     return {
         "designId": design_id, "version": number, "engineVersion": "", "quotationId": stored["quotationId"],
         "quotationNumber": stored["quotationNumber"], "status": stored["status"], "created": answer.get("created") is True,
         "syncCount": stored["syncCount"], "syncedAt": stored["syncedAt"],
-        "itemCount": count if isinstance(count, int) else len(lines), "previewTotal": stored["total"],
+        "itemCount": count, "previewTotal": stored["total"],
         "quotationTotal": stored["total"], "excludedGroups": [], "notPriced": [], "differences": [],
         "quotationUrl": _page_url(answer.get("quotationUrl")), "skippedProductCodes": skipped,
         "warnings": [{"code": "not_in_catalogue", "message": f"{c} is not in the catalogue, so it has no line."} for c in skipped],
