@@ -64,6 +64,11 @@ class IntegrationProvider(Protocol):
     # Only a test that must READ the tenant's own rows should opt in.
     test_needs_context: bool
 
+    # Optional (absent = off): ``platform_only = True`` marks something of ours
+    # (our own app at a vendor). Only the platform tenant is offered it.
+    # ``copy_values()`` returns [{"label", "value"}] to copy into the vendor's
+    # console, shown on the connection's page.
+
     def fields(self) -> List[Dict[str, Any]]:
         """Config schema rows (key/label/type/required/secret/…) for the
         wizard. Every row is a plain dict (no typed schema class - the

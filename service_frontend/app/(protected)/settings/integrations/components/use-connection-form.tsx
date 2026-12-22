@@ -4,15 +4,17 @@ import { useCallback, useEffect, useMemo, useState } from 'react';
 import { useRouter } from 'next/navigation';
 import { zodResolver } from '@hookform/resolvers/zod';
 import { useForm, type UseFormReturn } from 'react-hook-form';
-import { CircleCheck, HardDriveDownload, Plug, PlugZap, Unplug } from 'lucide-react';
+import { CircleCheck, HardDriveDownload, History, Plug, PlugZap, Unplug } from 'lucide-react';
 import { toast } from '@/lib/toast';
 import { useFx } from '@/hooks/use-fx';
 import { useFxActor } from '@/components/fx/pages/w4-templates/use-fx-actor';
+import { RecordHistory } from '@/components/platform/record-history';
 import type { ResourceFormConfig } from '@/components/platform/resource-form';
 import type { ListQuery } from '@/types/resource';
 import { integrationService } from '@/services/integration-service';
 import type { Connection, IntegrationProvider } from '@/types/integration';
 import { ConfigurationTab, HealthCard } from './connection-form-fields';
+import { connectionHistoryRows } from './connection-history';
 import { useConnectionActions } from './use-connection-actions';
 import { connectionFormHref, connectionFormPath, integrationsListPath } from './paths';
 import {
@@ -170,6 +172,11 @@ export function useConnectionForm(
       })),
     [],
   );
+  const recordId = connection?.id;
+  const loadHistory = useCallback(
+    () => (recordId ? connectionHistoryRows(recordId) : Promise.resolve([])),
+    [recordId],
+  );
   const buildRecordHref = useCallback(
     (recordId: string, ctx: string, index: number) => connectionFormHref(recordId, { ctx, index }),
     [],
@@ -221,6 +228,24 @@ export function useConnectionForm(
             </>
           ),
         },
+        // The old look is frozen by its parity snapshots, so there only our own
+        // app's record, which it never had, shows its History.
+        ...(connection && (fx || connection.type === 'google_forms')
+          ? [
+              {
+                id: 'history',
+                label: 'History',
+                icon: History,
+                render: () => (
+                  <RecordHistory
+                    key={`${connection.id}:${connection.updatedAt}`}
+                    viewKey="integrations.connection.history"
+                    load={loadHistory}
+                  />
+                ),
+              },
+            ]
+          : []),
       ],
       actions,
       actionRows: connection ? [connection] : [],
@@ -274,6 +299,7 @@ export function useConnectionForm(
     router,
     fetchRecordAt,
     buildRecordHref,
+    loadHistory,
   ]);
 
   return { config, form, isLoading, notFound };
