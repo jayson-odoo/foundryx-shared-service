@@ -10,12 +10,14 @@ Caddy). Pins the sorento-crm safeguards adopted here:
 - `SKIP_MIGRATIONS=1` is announced.
 """
 import os
+import re
 import shutil
 import stat
 import subprocess
 from pathlib import Path
 
 import pytest
+import yaml
 
 REPO = Path(__file__).resolve().parents[2]
 SCRIPT = REPO / "scripts" / "blue_green_deploy.sh"
@@ -137,7 +139,7 @@ def _run(tmp_path, dotenv=None, compose=None, **env_over):
     # `sudo install` really copies (so a test can read the Caddy site file); nothing else runs.
     _exe(bin_dir / "sudo", '#!/bin/sh\necho "sudo $*" >> "$FAKE_LOG"\nif [ "$1" = install ]; then shift; exec install "$@"; fi\nexit 0\n')
     _exe(bin_dir / "sleep", "#!/bin/sh\nexit 0\n")
-    _exe(bin_dir / "timeout", '#!/bin/sh\n[ -z "$FAKE_TIMEOUT_LOG" ] || echo "timeout $*" >> "$FAKE_LOG"\nshift\nexec "$@"\n')
+    _exe(bin_dir / "timeout", '#!/bin/sh\n[ -z "$FAKE_TIMEOUT_LOG" ] || echo "timeout $*" >> "$FAKE_LOG"\n[ "$1" != -k ] || shift 2\nshift\nexec "$@"\n')
     env = {
         "PATH": f"{bin_dir}:{os.environ.get('PATH', '')}",
         "HOME": str(tmp_path),
@@ -328,6 +330,16 @@ def test_the_studio_comes_after_everything_the_release_needs_and_every_step_has_
     for step in ("image_registry", " login ghcr.io ", f" pull {STUDIO_PIN}", "session_secret", "--profile studio up "):
         assert any(step in line for line in limited), step
     assert _line_index(calls, " logout ghcr.io") > _line_index(calls, f" pull {STUDIO_PIN}")
+    # `timeout -k <grace> <limit> ...` (0 = no limit). A wait for the lock, the slowest release (~11 min) and the
+    # slowest studio together fit the CI step, or a stalled download turns a finished release red.
+    studio = [line.split() for line in limited if line.split()[1] == "-k"]
+    assert len(studio) == 6 and all(int(words[3]) > 0 for words in studio)
+    slowest = sum(int(words[2]) + int(words[3]) for words in studio)
+    lock_wait = int(re.search(r"DEPLOY_LOCK_TIMEOUT_SECONDS:-(\d+)", SCRIPT.read_text())[1])
+    assert slowest <= lock_wait  # so a CI retry gets the lock from a first attempt that is still at the studio
+    steps = [s for job in yaml.safe_load((REPO / ".github/workflows/deploy.yml").read_text())["jobs"].values() for s in job.get("steps", [])]
+    [step] = [s for s in steps if "scripts/blue_green_deploy.sh" in str(s.get("with", {}).get("command", "")) and "IMAGE_TAG" in s["with"]["command"]]
+    assert int(step["with"]["timeout_minutes"]) * 60 >= 11 * 60 + lock_wait + slowest
     assert list(scratch.iterdir()) == []
 
 

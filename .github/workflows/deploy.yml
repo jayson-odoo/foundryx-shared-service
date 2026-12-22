@@ -567,7 +567,7 @@ jobs:
           CADDY_SITE_FILE: ${{ vars.CADDY_SITE_FILE || '/etc/caddy/foundryx.caddy' }}
           CADDY_CONFIG: ${{ vars.CADDY_CONFIG || '/etc/caddy/Caddyfile' }}
         with:
-          timeout_minutes: 18
+          timeout_minutes: 21
           max_attempts: 2
           retry_wait_seconds: 15
           shell: bash
