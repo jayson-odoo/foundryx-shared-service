@@ -12,9 +12,15 @@ from app.models.user import User
 from app.security import decode_access_token
 
 from .conftest import ACTIVE_EMAIL, ACTIVE_PASSWORD, INACTIVE_EMAIL
+from .link_mail import token_from_mail, tokens_from_mails
 
 UNIFORM_MESSAGE = "If an account exists for this email, a reset link has been sent."
 STRONG_PASSWORD = "NewPass1!"
+
+
+def _mailed_reset(db, email: str = ACTIVE_EMAIL) -> str:
+    # FOSS-27: only the hash is stored; the link comes from the sent mail.
+    return token_from_mail(db, email, "auth.password_reset", "/change-password")
 
 
 def _reset_tokens(db, email: str):
@@ -116,7 +122,7 @@ def test_forgot_password_token_redeems_and_is_single_use(client, session_factory
     client.post("/auth/forgot-password", json={"email": ACTIVE_EMAIL})
     db = session_factory()
     try:
-        token = _reset_tokens(db, ACTIVE_EMAIL)[-1].token
+        token = _mailed_reset(db)
     finally:
         db.close()
 
@@ -148,7 +154,7 @@ def test_expired_reset_token_is_rejected(client, session_factory):
     try:
         row = _reset_tokens(db, ACTIVE_EMAIL)[-1]
         row.expires_at = row.expires_at - timedelta(days=365)
-        token = row.token
+        token = _mailed_reset(db)
         db.commit()
     finally:
         db.close()
@@ -167,7 +173,7 @@ def test_new_forgot_password_invalidates_prior_tokens(client, session_factory):
     try:
         tokens = _reset_tokens(db, ACTIVE_EMAIL)
         assert len(tokens) == 2
-        first, second = tokens[0].token, tokens[1].token
+        first, second = tokens_from_mails(db, ACTIVE_EMAIL, "auth.password_reset", "/change-password")
     finally:
         db.close()
 
@@ -200,7 +206,7 @@ def test_set_password_enforces_policy(client, session_factory):
     client.post("/auth/forgot-password", json={"email": ACTIVE_EMAIL})
     db = session_factory()
     try:
-        token = _reset_tokens(db, ACTIVE_EMAIL)[-1].token
+        token = _mailed_reset(db)
     finally:
         db.close()
 

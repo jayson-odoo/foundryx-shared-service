@@ -26,7 +26,52 @@ cd "$(dirname "$0")/.."   # repo root containing docker-compose.yml
 : "${APP_DOMAIN:?must be set (the single domain, e.g. icp-demo.foundryx.my)}"
 : "${TLS_EMAIL:?must be set (Caddy ACME email)}"
 BACKEND_PATH="${BACKEND_PATH:-/be}"   # path prefix the backend is served under
+# Sorento designer studio (ECOHUB-DESIGNER-FORK): OPT-IN. Only with STUDIO_IMAGE
+# set (env or .env) is it pulled, started after the swap and routed at /studio/*.
+STUDIO_ENABLED=0
+if [ -n "${STUDIO_IMAGE:-}" ] || grep -qE '^STUDIO_IMAGE=.+' .env 2>/dev/null; then STUDIO_ENABLED=1; fi
+STUDIO_HOST_PORT="${STUDIO_HOST_PORT:-$(sed -n 's/^STUDIO_HOST_PORT=//p' .env 2>/dev/null | tail -1)}"
+STUDIO_HOST_PORT="${STUDIO_HOST_PORT:-3300}"
 export IMAGE_TAG
+
+# REDIS_PASSWORD: ONE reader used by the pre-flight check below and by the Redis
+# authentication steps. Environment first (as compose resolves it), else the last
+# REDIS_PASSWORD= line of .env. It is only ever read as text, never evaluated, and
+# never printed. Prints nothing when unset.
+read_redis_password() {
+  local v="${REDIS_PASSWORD:-}"
+  if [ -z "$v" ] && [ -f .env ]; then
+    v=$(grep -E '^REDIS_PASSWORD=' .env | tail -n 1 | cut -d= -f2- | tr -d '\r' | sed -e 's/^"\(.*\)"$/\1/' -e "s/^'\(.*\)'\$/\1/" || true)
+  fi
+  printf '%s' "$v"
+}
+
+# Pre-flight, before the first docker compose call: the value is embedded in
+# REDIS_URL, so it must be present, at least 32 characters, and URL-safe
+# ([A-Za-z0-9_-]). The value is never echoed.
+REDIS_PW=$(read_redis_password)
+if [ -z "$REDIS_PW" ]; then
+  echo "::error::REDIS_PASSWORD is not set in the environment or .env - aborting before any container is touched" >&2
+  exit 1
+fi
+if [ "${#REDIS_PW}" -lt 32 ]; then
+  echo "::error::REDIS_PASSWORD is shorter than 32 characters - use: openssl rand -hex 32 (aborting before any container is touched)" >&2
+  exit 1
+fi
+if ! [[ "$REDIS_PW" =~ ^[A-Za-z0-9_-]+$ ]]; then
+  echo "::error::REDIS_PASSWORD contains characters outside [A-Za-z0-9_-] (it is embedded in a URL) - use: openssl rand -hex 32 (aborting before any container is touched)" >&2
+  exit 1
+fi
+REDIS_WAIT_TICKS="${REDIS_WAIT_TICKS:-15}"   # 15 * 2s = 30s for redis to load its AOF and answer
+
+# `docker compose exec ... redis-cli ping`, bounded by `timeout` when the host
+# has it. Authenticated ping, password via REDISCLI_AUTH (never a command-line
+# argument). Always exits 0; the caller inspects the reply.
+_exec_timeout=()
+if command -v timeout >/dev/null 2>&1; then _exec_timeout=(timeout 15); fi
+redis_ping() {
+  REDISCLI_AUTH="$REDIS_PW" ${_exec_timeout[@]+"${_exec_timeout[@]}"} docker compose exec -T -e REDISCLI_AUTH redis redis-cli ping </dev/null 2>&1 || true
+}
 
 # Caddy: the script rewrites CADDY_SITE_FILE (a self-contained fragment with both
 # site blocks pointing at the active color) then reloads CADDY_CONFIG. The main
@@ -126,7 +171,7 @@ abort_new_color() {
 # 1. Pull new images for the incoming color + the shared backend image (workers).
 echo "==> Pulling images"
 docker compose --profile "${NEW}" pull "backend_${NEW}" "frontend_${NEW}"
-docker compose pull worker_workflow worker_jobs worker_jobs_docs worker_omni beat
+docker compose pull worker_workflow worker_jobs worker_jobs_docs worker_omni worker_planner3d beat planner3d_runner
 
 # 1b. Ensure shared infra is up (db/redis/pgbackups are profile-less, NOT
 #     blue/green). The color is started with --no-deps below, so its depends_on
@@ -146,20 +191,47 @@ docker compose pull worker_workflow worker_jobs worker_jobs_docs worker_omni bea
 #     continue the normal blue/green flow. A brief full outage, only on the
 #     deploy that changes the network; later deploys never enter this branch.
 #     Any other failure still aborts here, before a color is touched.
+#
+#     Redis is started with --no-recreate: a running redis is left exactly as it
+#     is until the clients have moved to the password URL (steps 2-7); it is then
+#     recreated with its password in step 7b. db and pgbackups behave as before.
 echo "==> Ensuring infra (db/redis/pgbackups) is up"
 NETWORK_RECREATE_SIGNATURE='has active endpoints|is not connected to the network|needs to be recreated'
-if ! infra_out=$(docker compose up -d db redis pgbackups 2>&1); then
+if ! infra_out=$({ docker compose up -d db pgbackups && docker compose up -d --no-recreate redis; } 2>&1); then
   echo "$infra_out"
   if grep -qE "$NETWORK_RECREATE_SIGNATURE" <<<"$infra_out"; then
     echo "==> Network recreate pending: taking the whole stack down once (brief full outage)"
     docker compose --profile blue --profile green down --remove-orphans
-    docker compose up -d db redis pgbackups
+    docker compose up -d db pgbackups
+    docker compose up -d --no-recreate redis
   else
     echo "::error::infra up failed for a reason other than a pending network recreate - aborting before touching any color"
     exit 1
   fi
 else
   echo "$infra_out"
+fi
+
+# 1c. Rotation guard. The infra step never recreates a running redis, so if the
+#     REDIS_PASSWORD secret was changed, redis still holds the previous value and
+#     every client on the new URL would be refused. An authenticated ping that
+#     is answered WRONGPASS stops the deploy here, before any color moves (see
+#     DEPLOY.md "Rotating REDIS_PASSWORD"). An open server (no password yet)
+#     answers PONG and passes. Redis still starting is waited for; any other
+#     failure does not abort here, the later steps catch a dead redis.
+echo "==> Checking the redis password"
+chk_reply=""; chk_i=0
+while [ "$chk_i" -lt "$REDIS_WAIT_TICKS" ]; do
+  chk_reply=$(redis_ping)
+  if grep -qE 'PONG|WRONGPASS' <<<"$chk_reply"; then break; fi
+  sleep $TICK_SECONDS; chk_i=$((chk_i + 1))
+done
+if grep -q 'WRONGPASS' <<<"$chk_reply"; then
+  echo "::error::DEPLOY ABORTED (the running redis rejected REDIS_PASSWORD with WRONGPASS). No color was touched. Add the new password to the live redis first: see DEPLOY.md 'Rotating REDIS_PASSWORD' (ACL SETUSER default >NEW), then redeploy." >&2
+  exit 1
+fi
+if ! grep -q 'PONG' <<<"$chk_reply"; then
+  echo "::warning::redis did not answer within $((REDIS_WAIT_TICKS * TICK_SECONDS))s - the early password check could not run; continuing (later steps verify redis)" >&2
 fi
 
 # 2. Bring up the new color. The API container's start.sh runs
@@ -207,6 +279,12 @@ docker exec "$NEW_BACKEND_CID" python -m modules.autocount.write_back.admin chec
 
 # 4. Swap Caddy to the new color (rewrite fragment + graceful reload).
 echo "==> Swapping Caddy to ${NEW} (frontend:${NEW_FE_PORT} backend:${NEW_BE_PORT} under ${BACKEND_PATH})"
+# The studio keeps the /studio prefix (handle, not handle_path): its basePath is /studio.
+STUDIO_CADDY=""
+if [ "$STUDIO_ENABLED" = "1" ]; then
+  STUDIO_CADDY=$(printf '\t# Sorento designer studio (opt-in, STUDIO_IMAGE).\n\thandle /studio/* {\n\t\treverse_proxy 127.0.0.1:%s {\n\t\t\theader_up Host {host}\n\t\t}\n\t}\n_' "$STUDIO_HOST_PORT")
+  STUDIO_CADDY="${STUDIO_CADDY%_}"
+fi
 TMP_CADDY=$(mktemp)
 cat > "$TMP_CADDY" <<EOF
 # Managed by blue_green_deploy.sh - do not edit by hand. Active color: ${NEW}.
@@ -230,7 +308,7 @@ ${APP_DOMAIN} {
 			header_up Host {host}
 		}
 	}
-	# Everything else -> frontend (Next pages + /api/auth NextAuth).
+${STUDIO_CADDY}	# Everything else -> frontend (Next pages + /api/auth NextAuth).
 	handle {
 		reverse_proxy 127.0.0.1:${NEW_FE_PORT} {
 			header_up Host {host}
@@ -261,7 +339,15 @@ sleep "$DRAIN_SECONDS"
 #    runs the module schema drift guard at start and exits if a module schema
 #    is behind its code.
 echo "==> Recreating Celery workers + beat on new image"
-docker compose up -d --force-recreate --no-deps worker_workflow worker_jobs worker_jobs_docs worker_omni beat
+# The Planner 3D script runner first (no db/redis/env; NOT health-gated: a runner
+# problem only fails Claude 3D jobs with a plain message, never the release).
+docker compose up -d --force-recreate --no-deps planner3d_runner || echo "::warning::planner3d_runner did not start - Claude 3D jobs will fail until it does"
+# The designer studio (opt-in): NOT health-gated, a studio problem never fails the release.
+if [ "$STUDIO_ENABLED" = "1" ]; then
+  { docker compose --profile studio pull studio && docker compose --profile studio up -d --no-deps studio; } \
+    || echo "::warning::studio did not start - the designer studio at /studio is down until it does"
+fi
+docker compose up -d --force-recreate --no-deps worker_workflow worker_jobs worker_jobs_docs worker_omni worker_planner3d beat
 
 # 6b. Health-gate the celery containers (sorento-crm pattern: a positive
 #     startup line, not just "the process exists"). They have no HTTP
@@ -278,7 +364,7 @@ worker_gate_failed() {
   exit 1
 }
 echo "==> Verifying Celery containers"
-for svc in worker_workflow worker_jobs worker_jobs_docs worker_omni beat; do
+for svc in worker_workflow worker_jobs worker_jobs_docs worker_omni worker_planner3d beat; do
   cid=$(docker compose ps -q "$svc")
   if [ -z "$cid" ]; then echo "::error::DEPLOY FAILED AFTER SWAP (${svc} not found after recreate)" >&2; exit 1; fi
   i=0; ok=""; up_ticks=0
@@ -312,8 +398,51 @@ echo "==> Stopping ${OLD} color"
 docker compose stop "backend_${OLD}" "frontend_${OLD}" || true
 docker compose rm -f "backend_${OLD}" "frontend_${OLD}" || true
 
-# 8. Persist new active color + prune dangling images.
+# 7a. Persist the new active color NOW. The swap already happened (step 4) and
+#     the old color is gone, so ${NEW} is what is really serving. Writing it
+#     after the Redis check instead would leave a stale file on a failed check,
+#     and the next deploy would target the live color in place instead of
+#     swapping.
 echo "${NEW}" > .active_color
+
+# 7b. Apply the Redis password. Only now: every client already uses the
+#     `redis://default:<password>@` URL, which works with or without a password
+#     on the server, so recreating redis here cannot lock anyone out. Clients
+#     reconnect within seconds; the append-only file keeps queued tasks.
+echo "==> Recreating redis with its password"
+docker compose up -d redis
+
+# 7c. Prove it. Authenticated PING must return PONG and an unauthenticated one
+#     must be refused. The password travels in REDISCLI_AUTH (never on a command
+#     line, never echoed), read by the same helper as the pre-flight check.
+REDIS_PW=$(read_redis_password)
+if [ -z "$REDIS_PW" ]; then
+  echo "::error::REDIS_PASSWORD is not set in the environment or .env - cannot verify redis authentication" >&2
+  exit 1
+fi
+echo "==> Verifying redis authentication"
+auth_reply=""; i=0
+while [ "$i" -lt "$REDIS_WAIT_TICKS" ]; do
+  auth_reply=$(REDISCLI_AUTH="$REDIS_PW" ${_exec_timeout[@]+"${_exec_timeout[@]}"} docker compose exec -T -e REDISCLI_AUTH redis redis-cli ping </dev/null 2>&1 || true)
+  if grep -q 'PONG' <<<"$auth_reply"; then break; fi
+  sleep $TICK_SECONDS; i=$((i + 1))
+done
+if ! grep -q 'PONG' <<<"$auth_reply"; then
+  echo "::error::DEPLOY FAILED AFTER SWAP (redis did not answer an authenticated PING with PONG within $((REDIS_WAIT_TICKS * TICK_SECONDS))s). ${NEW} is serving; check redis logs and REDIS_PASSWORD." >&2
+  exit 1
+fi
+noauth_reply=$(${_exec_timeout[@]+"${_exec_timeout[@]}"} docker compose exec -T redis redis-cli ping </dev/null 2>&1 || true)
+if grep -q 'PONG' <<<"$noauth_reply"; then
+  echo "::error::DEPLOY FAILED AFTER SWAP (redis accepted an unauthenticated PING, so its password is not applied). ${NEW} is serving." >&2
+  exit 1
+fi
+if ! grep -q 'NOAUTH' <<<"$noauth_reply"; then
+  echo "::error::DEPLOY FAILED AFTER SWAP (the unauthenticated redis check could not run: no NOAUTH refusal was returned). ${NEW} is serving; check redis logs." >&2
+  exit 1
+fi
+echo "    redis authenticated PING ok, unauthenticated refused"
+
+# 8. Prune dangling images.
 docker image prune -f >/dev/null || true
 
 echo "==> Deploy complete. Active=${NEW}"

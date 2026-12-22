@@ -99,6 +99,12 @@ const FIELD_LABEL_OVERRIDES: Record<string, string> = {
   po_ref: 'PO ref',
   // Plan 32 - the AR snapshot entity (an acronym, never "Ar outstanding").
   ar_outstanding: 'AR outstanding',
+  // SS-AR-KNOCKOFFS - the knock-off record entity.
+  ar_knockoffs: 'AR knock-offs',
+  // SS-GL-JOURNALS - the GL journal month record (an acronym, never "Gl").
+  gl_journal_lines: 'GL journal lines',
+  // GL-ACCOUNTS-SS - the chart of accounts record (an acronym, never "Gl").
+  gl_accounts: 'GL accounts',
 };
 
 /** `supplier_name` / `supplierName` → `Supplier name`. */

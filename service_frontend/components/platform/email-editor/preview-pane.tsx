@@ -3,7 +3,7 @@
 import { useCallback, useEffect, useState } from 'react';
 import { Monitor, RefreshCw, Smartphone } from 'lucide-react';
 import { Button } from '@/components/ui/button';
-import type { TemplatePreview } from '@/services/template-service';
+import type { TemplatePreview } from '@/types/templates';
 import { useFx } from '@/hooks/use-fx';
 import { FxPreviewPane } from './fx-preview-pane';
 

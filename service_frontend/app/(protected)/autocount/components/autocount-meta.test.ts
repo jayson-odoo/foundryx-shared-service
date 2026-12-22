@@ -79,6 +79,12 @@ describe('AC_SQL_DB_ENTITY_TYPES (AC-01-17)', () => {
       'credit_note',
       'debit_note',
       'ar_outstanding',
+      // SS-AR-KNOCKOFFS - the knock-off record.
+      'ar_knockoffs',
+      // SS-GL-JOURNALS - the GL journal month record.
+      'gl_journal_lines',
+      // GL-ACCOUNTS-SS - the chart of accounts record.
+      'gl_accounts',
     ]);
     expect(AC_SQL_DB_ENTITY_TYPES).not.toContain('goods_received_note');
   });

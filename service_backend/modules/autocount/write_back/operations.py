@@ -35,9 +35,9 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from modules.autocount.alerts import _safe_subject, alert_recipients
-from modules.autocount.models import AcCompany, AcWriteAction, AcWriteOperation
+from modules.autocount.models import AcCompany, AcSpoPoLink, AcWriteAction, AcWriteOperation
 from modules.autocount.repositories import CompanyRepository
-from modules.autocount.write_back import call_log as cl, capabilities, frame, guard, payloads
+from modules.autocount.write_back import call_log as cl, capabilities, frame, guard, payloads, print_door, simulate
 from modules.autocount.write_back.guard import WriteConnectionError
 from modules.autocount.write_back.constants import EDIT_PO_PATH
 from modules.autocount.write_back.frame import (
@@ -72,7 +72,12 @@ from modules.autocount.write_back.primitives import (
     PrimitiveService,
 )
 from modules.autocount.write_back.reader import DocReadError
-from modules.autocount.write_back.repository import OUTCOME_IN_FLIGHT, OperationRepository, SpoPoLinkRepository
+from modules.autocount.write_back.repository import (
+    DEAD_CLAIM_SECONDS,
+    OUTCOME_IN_FLIGHT,
+    OperationRepository,
+    SpoPoLinkRepository,
+)
 from modules.autocount.write_back.service import WriteBackService, verify_split
 
 logger = logging.getLogger("foundryx.autocount")
@@ -91,6 +96,9 @@ VENDOR_ERROR = "vendor_error"
 IDEMPOTENCY_CONFLICT = "IDEMPOTENCY_CONFLICT"
 OPERATION_IN_PROGRESS = "OPERATION_IN_PROGRESS"
 IN_PROGRESS_MESSAGE = "This change is still being saved in AutoCount. Please check again in a moment."
+# SS-WRITE-STUCK-FREE: a busy answer's ``retryAfterSeconds`` = when the holding run is either finished or treated
+# as dead, never more than this (a live run usually answers well before; the CRM polls again then).
+RETRY_AFTER_MAX_SECONDS = 30
 # AUTOCOUNT-STRANDED-OPS-B: the single-document writes whose unknown outcome a same-key resend looks up
 LOOKUP_PRIMITIVES = ("edit_doc", "add_line", "delete_line", "cancel_doc")
 OWNED_ACTIONS = "actionsCarryOperation"  # snapshot_json marker: this row's actions carry its id
@@ -119,6 +127,13 @@ NOT_APPLIED = "OPERATION_NOT_APPLIED"
 SPLIT_LINK = "split_link"
 LINK_BATCH = "link_batch"  # plan 62: one PO row to N SO rows in one PUT
 LINK_DOC_BATCH = "link_doc_batch"  # plan 69: every linked row of ONE PO document, one PUT per chunk
+SPO_MOVE = "spo_move_row"  # plan 71: move / split one SPO row onto another PO row, ONE PUT on the SPO
+_COMPOSITE_OPS = (SPLIT_LINK, LINK_BATCH, LINK_DOC_BATCH, SPO_MOVE)  # the operations outside ``OPS``
+TARGET_RECEIVED = "TARGET_RECEIVED"  # plan 71: the target PO row is fully received
+SPO_NOT_FOLLOWED = "SPO_NOT_FOLLOWED"  # plan 71 slice 2: the PO link landed, an SPO row did not follow (resumable)
+# Plan 71 slice 2 (review round 2): the SPO row fields the follow PUT sends again (``payloads.LINE_KEYS`` less the
+# transfer markers every sent row carries); the PUT goes only while each still reads as planned.
+FOLLOW_KEPT_FIELDS = tuple(k for k in payloads.LINE_KEYS if k not in payloads.NORMAL_ROW_KEYS)
 # Plan 69 D2: new linked rows per link PUT (a chunk); a longer document batch is split, never refused.
 MAX_LINES_PER_PUT = 40
 SOME_LINES_NOT_LINKED = "SOME_LINES_NOT_LINKED"  # plan 69: a done document batch with skipped / failed lines
@@ -131,6 +146,8 @@ FOC_ON_ROW = "FOC_ON_ROW"  # plan 65 D2a: the line would take the whole of a row
 # unlink (the qty went the plan 66 / plan 62 way instead), never a refusal. The precise reason is logged.
 RETURN_SOURCE_NOT_OPEN = "RETURN_SOURCE_NOT_OPEN"
 RETURN_WARNINGS = frozenset({RETURN_SOURCE_NOT_OPEN})
+QTY_ABOVE_OPEN = "QTY_ABOVE_OPEN"  # PO-LINK-REMARK-SS: the quantity to move is above the PO row's open quantity
+QTY_ABOVE_OPEN_MESSAGE = "The quantity is more than what is still open on this purchase order line."
 # Plan 69 D2: no size refusal a real press can reach - only a body guard far above a PO's row count.
 MAX_BATCH_LINKS = 2000
 TEMPLATE_KEY = "autocount_write_needs_attention"
@@ -164,6 +181,7 @@ OPS: Dict[str, _OpDef] = {
     "spo_link_row": _OpDef("SPO", "PO", "link"),
     "spo_unlink_row": _OpDef("SPO", None, "unlink"),
     "spo_relink_row": _OpDef("SPO", "PO", "relink"),
+    "po_move_row": _OpDef("PO", "SO", "move"),  # PO-LINK-REMARK-SS: the remark-only link, nothing tied to the SO row
 }
 _PARAM_NAMES = {
     "PO": ("doc_key", "dtl_key", "so_doc_key", "so_dtl_key"),
@@ -182,6 +200,15 @@ def op_capable(defn: "_OpDef") -> bool:
         return False
     flag = _OP_FLAGS.get((defn.kind, defn.mode))
     return flag is None or bool(capabilities.VENDOR_CAPABILITIES.get(flag))
+
+
+def spo_move_capable() -> bool:
+    """Plan 71: the SPO move / split is ONE PUT on the SPO edit door; its own switch (``spo_move``), off
+    until a db3 probe proves it (F14: no SPO write was ever probed)."""
+    return capabilities.capable("SPO", "edit_doc") and bool(capabilities.VENDOR_CAPABILITIES.get("spo_move"))
+
+
+SPO_MOVE_MODE = "spo_move"  # the snapshot ``mode`` of a plan 71 move
 
 
 @dataclass
@@ -205,6 +232,8 @@ class OperationResult:
     finished_at: Optional[str] = None
     # plan 71: unlink merged back into its source row: {fromDtlKey, toDtlKey, qty, location} (else None)
     returned_to: Optional[Dict[str, Any]] = None
+    # SS-WRITE-STUCK-FREE: a busy answer (OPERATION_IN_PROGRESS) says when to ask again (else None)
+    retry_after_seconds: Optional[int] = None
 
 
 @dataclass
@@ -277,7 +306,7 @@ def _requested_locations(op: str, params: Dict[str, Any]) -> List[str]:
         found = (frame.clean_location(item.get("location")) for item in raw if isinstance(item, dict))
         return [code for code in found if code]
     defn = OPS.get(op)
-    if op == SPLIT_LINK or (defn is not None and defn.kind == "PO" and defn.mode in ("link", "relink")):
+    if op == SPLIT_LINK or (defn is not None and defn.kind == "PO" and defn.mode in ("link", "relink", "move")):
         code = frame.clean_location(params.get("location"))
         return [code] if code else []
     return []
@@ -355,6 +384,10 @@ class _LookupFailed(Exception):
     """The document could not be looked up (no write connection, a failed read)."""
 
 
+# The till-order layer sets this in the create params it builds (never read from a caller's body).
+MATCH_REF = "matchRef"
+
+
 def _create_info(kind: str, params: Dict[str, Any], started: datetime) -> Dict[str, Any]:
     """What a later lookup needs to find the document this create may have saved."""
     header = params.get("header") if isinstance(params.get("header"), dict) else {}
@@ -363,18 +396,65 @@ def _create_info(kind: str, params: Dict[str, Any], started: datetime) -> Dict[s
     for line in params.get("lines") if isinstance(params.get("lines"), list) else []:
         if isinstance(line, dict):
             lines.append([line.get("itemCode"), str(line.get("qty")), line.get("uom")])
-    return {
+    info = {
         "kind": kind, "docNo": None if number in ("", "<<New>>") else number,
         "party": header.get("debtorCode") or header.get("creditorCode"), "lines": lines,
         "start": started.isoformat(),
     }
+    if params.get(MATCH_REF) is True and str(header.get("ref") or "").strip():
+        # SS-AUTOCOUNT-SO-WRITE: a till-order create carries the consumer's order number in ``ref``; a
+        # look-up then also requires that exact Ref, so a same-party same-lines order is never adopted
+        info["ref"] = str(header["ref"]).strip()
+    return info
+
+
+NOT_APPLIED_MESSAGE = "Nothing was changed in AutoCount. Please try again."
+_NOT_APPLIED_STORED = {
+    "outcome": RECOVERED, "errorCode": NOT_APPLIED, "message": NOT_APPLIED_MESSAGE, "warnings": [],
+    "replacedLines": [], "document": None, "batch": None, "detail": None,
+}
+
+
+def settle_never_applied_ops(db: Session, *, system: bool = False, **scope: Any) -> int:
+    """SS-WRITE-STUCK-FREE, the one dead-run rule (``OperationRepository.settle_dead_never_applied``): every
+    never-applied row operation that is parked ``pending_verification`` or ``in_progress`` past
+    ``DEAD_CLAIM_SECONDS`` ends ``recovered`` / ``OPERATION_NOT_APPLIED``: its document lock and its PO row are
+    free, and the same-key look-up gets the key released (``_settle_existing``). ``scope`` narrows it (a claim
+    path: ``tenant_id`` + ``company_id`` + ``doc_type`` + ``doc_key``, or ``operation_id``); none = every tenant
+    (the beat sweep: only with ``system=True``, never from a request). Idempotent; commits only when it settled
+    something; logs the count."""
+    if not system and not (scope.get("tenant_id") and (scope.get("operation_id") or scope.get("company_id"))):
+        raise ValueError("settle_never_applied_ops: a request path settles inside its tenant + company only")
+    ids = OperationRepository(db).settle_dead_never_applied(
+        datetime.now(timezone.utc), NOT_APPLIED, dict(_NOT_APPLIED_STORED), **scope)
+    if ids:
+        db.commit()  # only when it changed something: a caller's pending work is never committed early
+        logger.warning("autocount write operations: settled %d never-applied (dead run, nothing written): %s",
+                       len(ids), ", ".join(ids[:20]))
+    elif not scope:
+        logger.info("autocount write operations: settled 0 never-applied")
+    return len(ids)
+
+
+def retry_after_seconds(ops: OperationRepository, row: AcWriteOperation) -> int:
+    """SS-WRITE-STUCK-FREE: seconds until the busy holder ``row`` is finished or treated as dead (never-applied:
+    ``DEAD_CLAIM_SECONDS``, else the busy window), capped at ``RETRY_AFTER_MAX_SECONDS``, at least 1."""
+    limit = DEAD_CLAIM_SECONDS if ops.is_never_applied(row) else BUSY_WINDOW_SECONDS
+    moved = row.updated_at or row.created_at
+    if moved is None:
+        return RETRY_AFTER_MAX_SECONDS
+    if moved.tzinfo is None:
+        moved = moved.replace(tzinfo=timezone.utc)
+    left = limit - (datetime.now(timezone.utc) - moved).total_seconds()
+    return int(max(1, min(left, RETRY_AFTER_MAX_SECONDS)))
 
 
 def sweep_stranded_operations(db: Session) -> int:
     """API-start crash sweep: every ``in_progress`` operation older than the busy window was left by a
     process that died (gunicorn timeout, OOM kill, deploy) -> ``pending_verification`` (its document is free
-    again). A never-applied row operation is then settled ``recovered`` by its next resend / resume
-    (BL-SS-368). Returns how many."""
+    again). A never-applied row operation is then settled ``recovered`` by its next resend / resume or by the
+    beat sweep ``autocount.settle_never_applied`` within a minute (BL-SS-368, SS-WRITE-STUCK-FREE). Returns how
+    many were flipped."""
     window = datetime.now(timezone.utc) - timedelta(seconds=BUSY_WINDOW_SECONDS)
     swept = OperationRepository(db).sweep_stale_in_progress(window)
     db.commit()
@@ -449,12 +529,18 @@ class OperationService:
         company = CompanyRepository(self.db).get(tenant_id, company_id)
         if company is None:
             return OperationResult(None, REFUSED, WRITE_DISABLED)
-        if op not in (SPLIT_LINK, LINK_BATCH, LINK_DOC_BATCH) and op not in OPS:
+        if op not in _COMPOSITE_OPS and op not in OPS:
             return OperationResult(None, REFUSED, UNKNOWN_OPERATION)
         request_hash = hashlib.sha256(
             json.dumps({"op": op, "params": params}, sort_keys=True, default=str).encode()
         ).hexdigest()
         existing = self.ops.by_key(tenant_id, company.id, key_id, idempotency_key)
+        if (existing is not None and existing.status in (IN_PROGRESS, PENDING) and existing.op == op
+                and existing.request_hash == request_hash):
+            # SS-WRITE-STUCK-FREE: a dead never-applied run is settled first (its key is then released below);
+            # another body on the key stays IDEMPOTENCY_CONFLICT (``_settle_existing``)
+            if settle_never_applied_ops(self.db, tenant_id=tenant_id, company_id=company.id, operation_id=existing.id):
+                self.db.refresh(existing)
         if existing is not None and existing.status == IN_PROGRESS:
             # a same-key resend of a crashed run (its worker killed before ``_guarded``'s finally): past the busy
             # window it is reconciled like any stale op, then settled below, never OPERATION_IN_PROGRESS for ever
@@ -470,7 +556,10 @@ class OperationService:
             spec = self._spec(op, params)
         except (KeyError, TypeError, ValueError):
             return OperationResult(None, REFUSED, INVALID_PARAMS)
-        kind = OPS[op].kind if op in OPS else "PO"
+        kind = OPS[op].kind if op in OPS else ("SPO" if op == SPO_MOVE else "PO")
+        # SS-WRITE-STUCK-FREE: a dead never-applied run on the document holds nothing (DEAD_CLAIM_SECONDS)
+        settle_never_applied_ops(self.db, tenant_id=tenant_id, company_id=company.id, doc_type=kind,
+                                 doc_key=spec.doc_key)
         window = datetime.now(timezone.utc) - timedelta(seconds=BUSY_WINDOW_SECONDS)
         if self.ops.expire_stale_in_progress(tenant_id, company.id, kind, spec.doc_key, window):
             self.db.commit()  # a crashed run no longer holds the document (AC-57-43)
@@ -493,6 +582,7 @@ class OperationService:
         self._timeout_origin = False
         self._pool_location = None  # set per run by ``_execute_unlocked`` (plan 66)
         self._return_to = None  # set per run by ``_execute_unlocked`` (plan 71)
+        self._take = None  # set per run by ``_execute_unlocked`` (PO-LINK-REMARK-SS: a po_move_row's quantity)
         self._link_location, self._locations = None, {}  # set per run by ``_check_locations`` (plan 70)
         self._row = row
         self._op_deadline = time.monotonic() + frame.ACTION_DEADLINE_SECONDS
@@ -503,6 +593,10 @@ class OperationService:
         if row is None:
             raise LookupError("operation not found")
         if row.doc_key is not None:
+            # SS-WRITE-STUCK-FREE: the dead-run rule first (a never-applied row is then answered as settled)
+            if settle_never_applied_ops(self.db, tenant_id=tenant_id, company_id=row.company_id,
+                                        doc_type=row.doc_type, doc_key=row.doc_key):
+                self.db.refresh(row)
             # plan 65 B2: a request that died mid-way never holds the document (or itself) for ever: the same
             # expiry as ``run`` (AC-57-43), updated_at kept; a young in_progress op is still respected
             window = datetime.now(timezone.utc) - timedelta(seconds=BUSY_WINDOW_SECONDS)
@@ -510,8 +604,8 @@ class OperationService:
                 self.db.commit()
                 self.db.refresh(row)
         if row.status == IN_PROGRESS:
-            return OperationResult(row.id, REFUSED, OPERATION_IN_PROGRESS, IN_PROGRESS_MESSAGE)
-        if row.op not in (SPLIT_LINK, LINK_BATCH, LINK_DOC_BATCH) and row.op not in OPS:
+            return self._in_progress(row)
+        if row.op not in _COMPOSITE_OPS and row.op not in OPS:
             return OperationResult(row.id, REFUSED, OPERATION_NOT_RESUMABLE)  # a document primitive (create): untouched
         if self._never_applied(row):
             return self._settle_not_applied(row)
@@ -526,7 +620,9 @@ class OperationService:
         # end; not won = DOC_BUSY with the row untouched (still resumable)
         locks = ExitStack()
         try:
-            locks.enter_context(link_locks(self.db, company.id, po_doc_keys=[row.doc_key] if row.doc_type == "PO" else []))
+            locks.enter_context(link_locks(
+                self.db, company.id, po_doc_keys=[row.doc_key] if row.doc_type == "PO" else [],
+                spo_doc_keys=[row.doc_key] if row.doc_type == "SPO" else []))
         except SoRowBusy:
             return OperationResult(row.id, REFUSED, DOC_BUSY)
         with locks:
@@ -537,7 +633,7 @@ class OperationService:
                 self.db.rollback()
                 return OperationResult(row.id, REFUSED, DOC_BUSY)
             if not claimed:  # a concurrent resume won the conditional update
-                return OperationResult(row.id, REFUSED, OPERATION_IN_PROGRESS, IN_PROGRESS_MESSAGE)
+                return self._in_progress(row)
             self.db.refresh(row)
             self._mail_allowed = was != NEEDS_ATTENTION  # a failed resume never mails again
             self._row = row
@@ -561,7 +657,7 @@ class OperationService:
         if row is None:
             raise LookupError("operation not found")
         if row.status == IN_PROGRESS:
-            return OperationResult(row.id, REFUSED, OPERATION_IN_PROGRESS, IN_PROGRESS_MESSAGE)
+            return self._in_progress(row)
         if row.status not in self._parked_statuses(row):
             return self._from_row(row)
         if not self._write_settled(row):
@@ -580,8 +676,7 @@ class OperationService:
         self.db.commit()
         self.db.refresh(row)
         if not closed:  # a resume or another close won the conditional update
-            return self._from_row(row) if row.status != IN_PROGRESS else OperationResult(
-                row.id, REFUSED, OPERATION_IN_PROGRESS, IN_PROGRESS_MESSAGE)
+            return self._from_row(row) if row.status != IN_PROGRESS else self._in_progress(row)
         logger.warning("autocount operation %s closed as superseded by an operator: nothing sent", row.id)
         return self._from_row(row)
 
@@ -602,6 +697,9 @@ class OperationService:
             return body()
         except _Done as done:
             if done.code == DOC_BUSY and restore is None:  # never stored under the key
+                if self.ops.settled_not_applied(row.tenant_id, row.id):  # settled meanwhile: that answer stands
+                    self.db.refresh(row)
+                    return self._from_row(row)
                 self.ops.delete(row)
                 self.db.commit()
                 return OperationResult(None, REFUSED, DOC_BUSY)
@@ -634,6 +732,12 @@ class OperationService:
             return _Spec(
                 int(params["doc_key"]), int(params["dtl_key"]), None, None,
                 params.get("doc_date"), params.get("expected_last_modified"), None,
+            )
+        if op == SPO_MOVE:
+            return _Spec(
+                int(params["spo_doc_key"]), int(params["spo_dtl_key"]),
+                int(params["po_doc_key"]), int(params["po_dtl_key"]),
+                params.get("doc_date"), params.get("expected_last_modified"), params.get("target_doc_date"),
             )
         if op == SPLIT_LINK:
             return _Spec(
@@ -696,24 +800,19 @@ class OperationService:
         operation commits its snapshot BEFORE its first AutoCount write (``_execute_unlocked``,
         ``_batch_locked``, ``_split_link``). Belt and braces: no step and no write action recorded."""
         return (row.status == PENDING and not row.snapshot_json and not row.steps_json
-                and (row.op in OPS or row.op in (SPLIT_LINK, LINK_BATCH, LINK_DOC_BATCH))
+                and (row.op in OPS or row.op in _COMPOSITE_OPS)
                 and not self.ops.has_actions(row.tenant_id, row.id))
 
     def _settle_not_applied(self, row: AcWriteOperation) -> OperationResult:
         """End a never-applied pending operation ``recovered`` / ``OPERATION_NOT_APPLIED`` (conditional, so
         a concurrent settle or resume wins once); the next same-key press then runs fresh."""
-        message = "Nothing was changed in AutoCount. Please try again."
-        result = OperationResult(row.id, RECOVERED, NOT_APPLIED, message, doc_key=row.doc_key)
-        stored = _json_safe({
-            "outcome": RECOVERED, "errorCode": NOT_APPLIED, "message": message, "warnings": [],
-            "replacedLines": [], "document": None, "batch": None, "detail": None,
-        })
+        result = OperationResult(row.id, RECOVERED, NOT_APPLIED, NOT_APPLIED_MESSAGE, doc_key=row.doc_key)
+        stored = _json_safe(dict(_NOT_APPLIED_STORED))
         settled = self.ops.settle_not_applied(row.tenant_id, row.company_id, row.id, NOT_APPLIED, stored)
         self.db.commit()
         self.db.refresh(row)
         if not settled:
-            return self._from_row(row) if row.status != IN_PROGRESS else OperationResult(
-                row.id, REFUSED, OPERATION_IN_PROGRESS, IN_PROGRESS_MESSAGE)
+            return self._from_row(row) if row.status != IN_PROGRESS else self._in_progress(row)
         logger.warning("autocount operation %s ended before its snapshot: settled as not applied", row.id)
         return result
 
@@ -721,8 +820,13 @@ class OperationService:
         if row.op != op or row.request_hash != request_hash:
             return OperationResult(None, REFUSED, IDEMPOTENCY_CONFLICT)
         if row.status == IN_PROGRESS:
-            return OperationResult(row.id, REFUSED, OPERATION_IN_PROGRESS, IN_PROGRESS_MESSAGE)
+            return self._in_progress(row)
         return self._from_row(row)
+
+    def _in_progress(self, row: AcWriteOperation) -> OperationResult:
+        """The busy answer for a running operation, with when to ask again (SS-WRITE-STUCK-FREE)."""
+        return OperationResult(row.id, REFUSED, OPERATION_IN_PROGRESS, IN_PROGRESS_MESSAGE,
+                               retry_after_seconds=retry_after_seconds(self.ops, row))
 
     @staticmethod
     def _from_row(row: AcWriteOperation) -> OperationResult:
@@ -741,6 +845,12 @@ class OperationService:
                 replaced: Optional[List[Tuple[int, int]]] = None,
                 document: Optional[Doc] = None, batch: Optional[Dict[str, Any]] = None,
                 detail: Optional[Doc] = None, returned_to: Optional[Dict[str, Any]] = None) -> OperationResult:
+        if self.ops.settled_not_applied(row.tenant_id, row.id):
+            # SS-WRITE-STUCK-FREE review: the dead-run rule settled this row while the run was still reading (it
+            # wrote nothing, or it would hold a snapshot): the settled answer stands, never overwritten
+            self.db.refresh(row)
+            logger.warning("autocount operation %s was settled as not applied while running: answer kept", row.id)
+            return self._from_row(row)
         if self._timeout_origin:
             status, code, message = self._timeout_verdict(row, status, code, message)
         result = OperationResult(
@@ -821,9 +931,13 @@ class OperationService:
         that follows must not interleave with another caller's on the same PO or the same SO row. A lock not
         won is ``DOC_BUSY`` (never stored under the key)."""
         po_keys = [spec.doc_key] if row.doc_type == "PO" else []
+        if row.doc_type == "SPO" and spec.target_doc_key:  # plan 71: the target PO row's room, guard to write
+            po_keys = [spec.target_doc_key]  # (every SPO op with a target, so a move and a relink serialise)
+        # plan 71 slice 2 (review round 2): the SPO document itself, which a PO batch's follow also writes
+        spo_keys = [spec.doc_key] if row.doc_type == "SPO" else []
         so_keys = [spec.target_dtl_key] if op in (SPLIT_LINK, "link_row", "relink_row") and spec.target_dtl_key else []
         try:
-            with link_locks(self.db, company.id, po_doc_keys=po_keys, so_dtl_keys=so_keys):
+            with link_locks(self.db, company.id, po_doc_keys=po_keys, so_dtl_keys=so_keys, spo_doc_keys=spo_keys):
                 return self._execute_unlocked(row, company, op, spec, params)
         except SoRowBusy:  # this lock, or a nested one (the batch's SO rows), was not won: nothing sent
             raise _Done(REFUSED, DOC_BUSY) from None
@@ -843,6 +957,8 @@ class OperationService:
             return self._batch_link(row, company, spec, params)
         if op == LINK_DOC_BATCH:
             return self._doc_batch_link(row, company, spec, params)
+        if op == SPO_MOVE:
+            return self._spo_move(row, company, spec, params)
         if op == SPLIT_LINK or (
             op == "link_row" and not params.get("whole_row") and self._is_part_of_row(company, base_url, spec, params)
         ):
@@ -852,6 +968,7 @@ class OperationService:
             raise _Done(REFUSED, VENDOR_UNSUPPORTED)
         self._pool_location = _pool_of(defn, params)
         self._return_to = _return_of(defn, params)
+        self._take = self._move_qty(params) if defn.mode == "move" else None
         self._check_not_busy(company, spec.doc_key, defn.kind)
         doc_date, doc = self._read(company, defn.kind, spec.doc_key, spec.doc_date,
                                    beside=self._target_beside(company, defn, spec))
@@ -908,6 +1025,8 @@ class OperationService:
         return row is not None and _dec(row.get("Qty")) != _dec(params["qty"])
 
     def _check_test_company(self, company: AcCompany, restore: Optional[str] = None) -> None:
+        if self.prims.simulating(company):  # SS-AUTOCOUNT-SIMULATE: a simulated book is never a live book
+            return
         try:
             guard.assert_test_company(
                 self.db, company.tenant_id, company.id, book=self.prims._company_book(company))
@@ -981,6 +1100,11 @@ class OperationService:
         if not defn.target or key is None:
             yield
             return
+        if self._base_url == simulate.SIM_BASE_URL:
+            # SS-FLAKY-AUTOCOUNT-SIM: a simulated book answers from the database (load, answer, save), so its
+            # read is not the network-only work this thread is for; the target is read in line as before.
+            yield
+            return
         found, _code = self.prims.find_date(company, defn.target, key, _as_date(spec.target_doc_date))
         if found is None:
             yield
@@ -1022,8 +1146,10 @@ class OperationService:
         if spo_ref:
             raise _Done(REFUSED, "ROW_ON_SPO", payloads.on_spo_message(spo_ref))
         linked = _link_of(defn.kind, row)
-        if defn.mode == "link" and linked:
+        if defn.mode in ("link", "move") and linked:
             raise _Done(REFUSED, "ROW_ALREADY_LINKED")
+        if defn.mode == "move":
+            return self._move_plan(company, defn, spec, doc, row)
         if defn.mode in ("unlink", "relink") and not linked:
             raise _Done(REFUSED, "ROW_NOT_LINKED")
         if defn.mode == "relink" and linked == spec.target_dtl_key:
@@ -1048,6 +1174,35 @@ class OperationService:
             merge_qty = str(_dec(next(r for r in doc.get("Details") or [] if r.get("DtlKey") == merge).get("Qty")))
         return {"mode": mode, "received": received, "target": target, "linkQty": link_qty, "merge": merge,
                 "mergeQty": merge_qty}
+
+    @staticmethod
+    def _move_qty(params: Dict[str, Any]) -> Decimal:
+        """PO-LINK-REMARK-SS: the quantity of a ``po_move_row`` under the house quantity rule."""
+        try:
+            return payloads.validate_qty(Decimal(str(params["qty"])))
+        except (KeyError, ArithmeticError, ValueError):
+            raise _Done(REFUSED, INVALID_PARAMS, "qty must be a number") from None
+        except WriteRefusal as exc:
+            raise _Done(REFUSED, exc.code, str(exc)) from None
+
+    def _move_plan(self, company: AcCompany, defn: _OpDef, spec: _Spec, doc: Doc, row: Doc) -> Dict[str, Any]:
+        """PO-LINK-REMARK-SS guards of ``po_move_row`` (the row exists, is not on an SPO and is not linked, checked
+        by ``_guards``): the row is received (``_receipt``), the quantity is within what is open, a whole row at its
+        place is no change, a whole row with FOC cannot move; the SO row is read for the note and its item only."""
+        take = self._take
+        assert take is not None
+        _mode, received = self._receipt(company, defn, doc, row)
+        qty = _dec(row.get("Qty"))
+        if take > qty - (received or Decimal(0)):
+            raise _Done(REFUSED, QTY_ABOVE_OPEN, QTY_ABOVE_OPEN_MESSAGE)
+        whole = take == qty
+        if whole and payloads.foc_on_row(row, take):
+            raise _Done(REFUSED, FOC_ON_ROW)
+        if whole and row.get("Location") == self._link_location:
+            raise _Done(REFUSED, "NO_CHANGE")
+        target = self._guard_target(company, defn, spec, doc, row, take)
+        return {"mode": "delete" if whole else "partial", "received": received, "target": target, "linkQty": take,
+                "merge": None, "mergeQty": None}
 
     def _merge_target(self, company: AcCompany, defn: _OpDef, doc: Doc, row: Doc) -> Optional[int]:
         """Plan 62 D7: the DtlKey of the FIRST free row (row order) the unlinked quantity can join:
@@ -1156,11 +1311,15 @@ class OperationService:
             raise _Done(REFUSED, "ROW_NOT_FOUND")
         if row.get("ItemCode") != trow.get("ItemCode"):
             raise _Done(REFUSED, "ITEM_MISMATCH")
+        if defn.mode == "move":  # PO-LINK-REMARK-SS: the SO row only gives the note; nothing is linked to it
+            return tdoc
         if row.get("UOM") != trow.get("UOM"):
             raise _Done(REFUSED, "UOM_MISMATCH")
         if defn.target == "SO":
             used = self.prims._so_linked_qty(company, int(spec.target_dtl_key or 0), fresh_po=doc)
         else:
+            if self._follow_target(company, int(spec.target_doc_key), trow):  # plan 71: an SPO row still to follow
+                raise _Done(REFUSED, ROW_NEEDS_ATTENTION)
             used = self._spo_linked_qty(company, doc, int(spec.target_dtl_key or 0), spec.dtl_key)
         if link_qty > payloads.so_outstanding(trow, used):
             raise _Done(REFUSED, "QTY_ABOVE_OUTSTANDING")
@@ -1190,7 +1349,7 @@ class OperationService:
         row = next(r for r in doc.get("Details") or [] if r.get("DtlKey") == spec.dtl_key)
         target = plan["target"]
         new_link = dict(_NO_LINK)
-        if target is not None:
+        if target is not None and defn.mode != "move":
             new_link = {"FromDocType": defn.target, "FromDocNo": target.get("DocNo"),
                         "FromDocDtlKey": spec.target_dtl_key}
         move_to = row.get("Location")  # unlink / SPO: the line stays where it was ...
@@ -1203,7 +1362,12 @@ class OperationService:
             # when the CRM names one (an Order Inquiry row's location, e.g. the donor of an order back)
             move_to = self._link_location or trow.get("Location") or move_to
             so_link = self._so_link_values(target, trow)
+        move: Doc = {}
+        if defn.mode == "move":  # PO-LINK-REMARK-SS: the copy's quantity and what the cut row keeps
+            take = self._take or Decimal(0)
+            move = {"moveTake": str(take), "moveCutTo": str(_dec(row.get("Qty")) - take)}
         return _json_safe({
+            **move,
             "soLink": so_link,
             "moveTo": move_to, "kind": defn.kind, "mode": plan["mode"], "docKey": spec.doc_key, "docNo": doc.get("DocNo"),
             "docDate": doc_date.isoformat(), "lastModified": doc.get("LastModified"),
@@ -1216,7 +1380,18 @@ class OperationService:
             # plan 71: the merge goes back into the source row: its key and before-image (the exact read-back)
             **({"returnTo": plan["merge"], "returnBefore": _without_note(_row_in(doc, plan["merge"]))}
                if self._return_to is not None and plan.get("merge") == self._return_to else {}),
+            **self._unlink_note(company, defn, plan, row),
         })
+
+    def _unlink_note(self, company: AcCompany, defn: _OpDef, plan: Dict[str, Any], row: Doc) -> Doc:
+        """Lane SS-UNLINK-STRIP-SO-NOTE (owner 26 Nov): a PO unlink that REPLACES the linked row (no merge target, no
+        receipt cut) keeps the S/O note text the link wrote, so the new free row is sent without it (and Resume
+        needs no second look-up). Empty for every other op / path, and when the note is unknown."""
+        if defn.kind != "PO" or defn.mode != "unlink" or plan.get("merge") or plan["mode"] == "partial":
+            return {}
+        key = _link_of("PO", row)
+        note = self.prims._so_link_note(company, int(key)) if key else None
+        return {"unlinkNote": note} if note else {}
 
     @staticmethod
     def _so_link_values(so: Doc, so_row: Doc) -> Doc:
@@ -1253,9 +1428,35 @@ class OperationService:
             # PO-LINK-STUCK-RECONCILE-B s11 (owner rule 16 Nov): the new tied row carries the SO line's date
             # (none when the SO line has none), never the PO row's; the same rule as the split and the batches.
             payloads.with_so_delivery_date(line, so_link.get("soDeliveryDate"))
+        if snap.get("moveTake") and link is snap["newLink"]:
+            self._move_copy(snap, line, qty)
         if qty is not None:
             line["Qty"] = float(qty)
         return line
+
+    @staticmethod
+    def _move_copy(snap: Doc, line: Doc, qty: Optional[Decimal]) -> None:
+        """PO-LINK-REMARK-SS: the copy a ``po_move_row`` adds: the whole source row (the caller's ``line`` copy of
+        it), unlinked, at the requested location, its Further Description the S/O note ALONE, the note the exact link
+        writes for the same SO line (PO-LINK-REMARK-FD-NOTE-ONLY, owner 9 Dec): never the source row's FD (often
+        pictures), on a part move and a whole-row replace alike; a part move's cut row keeps its own FD; its delivery date the SO line's (none when it has none), like the direct link
+        (``with_so_delivery_date``); a discount only when it is a percentage
+        and the row is split (the direct link's ``link_discount`` rule)."""
+        so_link = snap.get("soLink") or {}
+        payloads.with_so_delivery_date(line, so_link.get("soDeliveryDate"))
+        note = so_link.get("note")
+        if note:
+            line[payloads.FURTHER_DESC] = payloads.append_note(None, str(note))
+        if snap.get("moveTo"):
+            line["Location"] = snap["moveTo"]
+        if qty is not None and qty != _dec(snap["row"].get("Qty")) and "Discount" in line:
+            line["Discount"] = payloads.link_discount(line.get("Discount"))
+
+    @staticmethod
+    def _restore_link(snap: Doc) -> Optional[Doc]:
+        """The S/O values a row op's restore takes; a ``po_move_row`` links nothing, so its restore is the plain one
+        (the note stays in the snapshot for Resume only)."""
+        return None if snap.get("moveTake") else snap.get("soLink")
 
     def _call(self, row: AcWriteOperation, company: AcCompany, snap: Doc, name: str) -> Dict[str, Any]:
         return dict(
@@ -1276,15 +1477,23 @@ class OperationService:
             return self._merge_run(row, company, snap, old_key, int(snap["mergeInto"]))
         if not snap["mode"] == "partial":
             return self._replace_run(row, company, snap, old_key)
-        assert received is not None
+        if snap.get("moveTake"):  # PO-LINK-REMARK-SS: cut to what stays, add what moves
+            cut_to, added = Decimal(snap["moveCutTo"]), Decimal(snap["moveTake"])
+        else:
+            assert received is not None
+            cut_to, added = received, qty - received
         cut = self.prims.edit_doc(
             **self._call(row, company, snap, "cut"), header_changes={},
-            line_changes=[{"DtlKey": old_key, "Qty": received}],
+            line_changes=[{"DtlKey": old_key, "Qty": cut_to}],
         )
         self._step("cut", cut)
         self._abort_unless_done(cut)
         add = self.prims.add_line(
-            **self._call(row, company, snap, "add"), line=self._line_of(snap, snap["newLink"], qty - received),
+            **self._call(row, company, snap, "add"),
+            # a LINK keeps the cut row's Further Description and the new row carries only the S/O note (owner 25 Nov);
+            # unlink / relink / SPO ops add the remainder with the original's note as before
+            line={k: v for k, v in self._line_of(snap, snap["newLink"], added).items()
+                  if not (k == payloads.FURTHER_DESC and self._note_only_op(row))},
         )
         self._step("add", add)
         if add.error_code == VENDOR_TIMEOUT:  # the add may still be saving: unknown, never undone straight away
@@ -1296,7 +1505,7 @@ class OperationService:
         if add.outcome != OUTCOME_DONE or add.new_dtl_key is None:
             return self._recover(row, company, snap, add.error_code or INTERNAL_ERROR, True)
         new_key = int(add.new_dtl_key)
-        document, landed = self._link_move(row, company, snap, new_key, add.document, snap.get("soLink"))
+        document, landed = self._link_move(row, company, snap, new_key, add.document, self._restore_link(snap))
         self.prims._stage(company, snap["kind"], document, None)
         if not landed:
             return self._needs_attention(row, company, snap, RESTORE_NOT_LANDED, document=document)
@@ -1333,8 +1542,12 @@ class OperationService:
     def _replace_run(self, row: AcWriteOperation, company: AcCompany, snap: Doc, old_key: int) -> OperationResult:
         """Plan 61: ONE PUT [row "D", new row with the new link or none], then the move.
         AutoCount applies the PUT all or nothing (F8): a refusal changed nothing."""
+        line = self._line_of(snap, snap["newLink"])
+        if snap.get("unlinkNote") and payloads.FURTHER_DESC in line:
+            # the new free row of an unlink: the linked row's Further Description without the S/O note (owner 26 Nov)
+            line[payloads.FURTHER_DESC] = payloads.strip_note(line[payloads.FURTHER_DESC], snap["unlinkNote"])
         res = self.prims.replace_line(
-            **self._call(row, company, snap, "replace"), dtl_key=old_key, line=self._line_of(snap, snap["newLink"]),
+            **self._call(row, company, snap, "replace"), dtl_key=old_key, line=line,
         )
         self._step("replace", res)
         if res.outcome == OUTCOME_VENDOR_ERROR:
@@ -1345,7 +1558,7 @@ class OperationService:
             self._abort_unless_done(res)
             raise _Done(PENDING, res.error_code or INTERNAL_ERROR)
         new_key = int(res.new_dtl_key)
-        document, landed = self._link_move(row, company, snap, new_key, res.document, snap.get("soLink"))
+        document, landed = self._link_move(row, company, snap, new_key, res.document, self._restore_link(snap))
         self.prims._stage(company, snap["kind"], document, {new_key: old_key})
         if not landed:
             return self._needs_attention(row, company, snap, RESTORE_NOT_LANDED, replaced=[(old_key, new_key)],
@@ -1377,15 +1590,18 @@ class OperationService:
         raise _Done(PENDING, res.error_code, res.message)
 
     def _move(self, row: AcWriteOperation, company: AcCompany, snap: Doc, new_key: int,
-              document: Optional[Doc], location: Optional[str], *, deadline: bool = True) -> Doc:
+              document: Optional[Doc], location: Optional[str], *, deadline: bool = True,
+              reuse_read: bool = True) -> Doc:
         """Put the new row back where and as the old row was when the read-back differs:
         ``location`` and the old row's unit price and delivery date (AutoCount resets all
         three on a new SO-linked row, F5; the split link's rule, ``payloads.transfer_restore``).
         A row newly linked to an SO row goes through ``_link_move`` instead (plan 65 D2, R2).
         One edit PUT, never retried; a failed move is a warning, never a failure (the link
         stays): ``LOCATION_NOT_MOVED``, plus ``ROW_VALUES_NOT_KEPT`` when price / date did
-        not go back."""
-        return self._move_rows(row, company, snap, [(new_key, location, None)], document, deadline=deadline)
+        not go back. ``reuse_read`` False: the edit re-reads the document first (plan 71 slice 2: a batch's
+        follow writes an SPO the operation does not hold)."""
+        return self._move_rows(row, company, snap, [(new_key, location, None)], document, deadline=deadline,
+                               reuse_read=reuse_read)
 
     def _link_move(self, row: AcWriteOperation, company: AcCompany, snap: Doc, new_key: int,
                    document: Optional[Doc], so_link: Optional[Doc], *, deadline: bool = True) -> Tuple[Doc, bool]:
@@ -1393,6 +1609,16 @@ class OperationService:
         (``so_link``) is restored by the batch's rule and a restore that did not land is not landed (plan 65
         R2: the op is resumable, never done with warnings); any other new row keeps ``_move``'s warnings."""
         location = snap.get("moveTo") or snap["location"]
+        if so_link is None and snap.get("moveTake"):
+            # a po_move_row's COPY goes back with the SO line's delivery date (none when it has none); a recovered
+            # or resumed ORIGINAL row (``_move``) keeps its own
+            source = {k: v for k, v in snap["row"].items() if k != "DeliveryDate"}
+            so_day = (snap.get("soLink") or {}).get("soDeliveryDate")
+            if so_day:
+                source["DeliveryDate"] = f"{so_day}T00:00:00"
+            moved = self._move_rows(row, company, snap, [(new_key, location, None, source)], document,
+                                    deadline=deadline)
+            return moved, True
         if so_link is None:
             return self._move(row, company, snap, new_key, document, location, deadline=deadline), True
         document, failed = self._restore_rows(row, company, snap, [(new_key, location, so_link)], document,
@@ -1401,26 +1627,44 @@ class OperationService:
 
     def _move_rows(self, row: AcWriteOperation, company: AcCompany, snap: Doc,
                    moves: List[Tuple[int, Optional[str], Optional[Doc]]], document: Optional[Doc], *,
-                   deadline: bool = True) -> Doc:
+                   deadline: bool = True, reuse_read: bool = True) -> Doc:
         """``_move`` for N new rows (plan 62 D4): every row whose read-back drifted goes back in
         ONE edit PUT; a failed PUT is the same warnings, never a failure."""
-        document, failed = self._restore_rows(row, company, snap, moves, document, deadline=deadline)
+        document, failed = self._restore_rows(row, company, snap, moves, document, deadline=deadline,
+                                              reuse_read=reuse_read)
         if failed:
             self._move_warnings({k: None for k in failed})
         return document
 
+    @staticmethod
+    def _note_only_op(row: AcWriteOperation) -> bool:
+        """The owner's note-only rule (a split's new line carries only the S/O note) is the PO LINK's alone."""
+        return row.op == "link_row"
+
+    @staticmethod
+    def _note_source(original: Doc, inherits: bool) -> Doc:
+        """The row whose Further Description the restore appends the S/O note to: the original's (``inherits``, the
+        note PUT 1 sent) or none (a split's new row carries only the S/O note, owner 25 Nov)."""
+        if inherits:
+            return original
+        return {k: v for k, v in original.items() if k != payloads.FURTHER_DESC}
+
     def _restore_rows(self, row: AcWriteOperation, company: AcCompany, snap: Doc,
                       moves: List[Tuple[int, Optional[str], Optional[Doc]]], document: Optional[Doc], *,
-                      deadline: bool = True) -> Tuple[Doc, Optional[set]]:
+                      deadline: bool = True, reuse_read: bool = True) -> Tuple[Doc, Optional[set]]:
         """The restore PUT of ``_move_rows``: ``(document, None)`` when it landed (or nothing drifted),
         else ``(the last read, the fields that did not go back)``. Each move is ``(new row, location,
-        so_link)``; the values are ``payloads.transfer_restore`` (one rule)."""
+        so_link)``; the values are ``payloads.transfer_restore`` (one rule). ``reuse_read`` False: the edit
+        PUT is built on a fresh read, not on ``document`` (which still decides what drifted)."""
         document = document or {}
         changes_by_key: Dict[int, Dict[str, Any]] = {}
         for move in moves:
             new_key, location, so_link = move[0], move[1], move[2]
-            source = move[3] if len(move) > 3 else snap["row"]  # plan 69: a document batch's own row per move
+            source = move[3] if len(move) > 3 else self._note_source(
+                snap["row"], not (snap.get("mode") == "partial" and self._note_only_op(row)))
             landed = next((r for r in document.get("Details") or [] if r.get("DtlKey") == new_key), {})
+            # AutoCount reads a new SO-linked row back with an EMPTY note (live db3 25 Nov), so the restore value is
+            # never built from the read-back: it is the note PUT 1 sent (original + note, or the note alone).
             changes = payloads.transfer_row_drift(payloads.transfer_restore(source, location, so_link), landed)
             if changes:
                 changes_by_key[new_key] = changes
@@ -1434,7 +1678,7 @@ class OperationService:
         moved = self.prims.edit_doc(
             **self._call(row, company, snap, "move"), header_changes={},
             line_changes=[{"DtlKey": key, **changes} for key, changes in changes_by_key.items()],
-            fresh_doc=document, restore=True,
+            fresh_doc=document if reuse_read else None, restore=True,
         )
         self._step("move", moved)
         if moved.outcome == OUTCOME_DONE and moved.document:
@@ -1450,7 +1694,8 @@ class OperationService:
         """The add failed after step 1 landed: put the line back as it was."""
         old_key = int(snap["row"]["DtlKey"])
         if partial:
-            remainder = _dec(snap["row"].get("Qty")) - Decimal(snap["received"])
+            remainder = Decimal(snap["moveTake"]) if snap.get("moveTake") else (
+                _dec(snap["row"].get("Qty")) - Decimal(snap["received"]))
             if self._remove_strays(row, company, snap, remainder) is None:
                 return self._needs_attention(row, company, snap, failed_code)
             back = self.prims.edit_doc(
@@ -1555,6 +1800,8 @@ class OperationService:
             return self._resume_batch(row, company, snap, doc)
         if snap.get("mode") == "doc_batch":
             return self._resume_doc_batch(row, company, snap, doc)
+        if snap.get("mode") == SPO_MOVE_MODE:
+            return self._resume_spo_move(row, company, snap, doc)
         rows = doc.get("Details") or []
         old_key = int(snap["row"]["DtlKey"])
         original = next((r for r in rows if r.get("DtlKey") == old_key), None)
@@ -1568,7 +1815,10 @@ class OperationService:
         fresh = [r for r in rows if r.get("DtlKey") not in known]
         base = snap["row"]
         qty = _dec(base.get("Qty"))
-        want_qty = qty - Decimal(snap["received"]) if partial else qty
+        if snap.get("moveTake"):  # a move's received may be unknown (None): its added quantity is the take
+            want_qty = Decimal(snap["moveTake"])
+        else:
+            want_qty = qty - Decimal(snap["received"]) if partial else qty
 
         def matching(link: Doc, wanted: Decimal) -> Optional[Doc]:
             return next((r for r in fresh if r.get("ItemCode") == base.get("ItemCode")
@@ -1579,7 +1829,7 @@ class OperationService:
         if intended is not None:
             new_key = int(intended["DtlKey"])
             replaced = [] if partial else [(old_key, new_key)]
-            so_link = self._row_so_link(row, company, snap)
+            so_link = None if snap.get("moveTake") else self._row_so_link(row, company, snap)
             if so_link is False:  # an older snapshot whose SO cannot be read: no PUT
                 return self._needs_attention(row, company, snap, RESTORE_NOT_LANDED, replaced=replaced, document=doc)
             document, landed = self._link_move(row, company, snap, new_key, doc, so_link or None, deadline=False)
@@ -1700,7 +1950,8 @@ class OperationService:
         doc_date, doc = self._read(company, "PO", spec.doc_key, spec.doc_date)
         if spec.expected_last_modified and doc.get("LastModified") != spec.expected_last_modified:
             raise _Done(REFUSED, DOC_STALE)
-        old, free = self._link_row_checks(company, defn, spec, doc)
+        follow_on = spo_move_capable()  # read ONCE: the SPO check is this run's ``_spo_follow_plan`` or the old refusal
+        old, free = self._link_row_checks(company, defn, spec, doc, spo_follow=follow_on)
         # Owner rule (plan 62, 12 Nov): a bad line never fails the batch. Each line is checked on its own,
         # in request order; a failing line is skipped and named, the rest are linked.
         sources: Dict[int, Doc] = {}
@@ -1708,10 +1959,11 @@ class OperationService:
         applied: List[Dict[str, Any]] = []
         skipped: List[Dict[str, Any]] = []
         running = Decimal(0)
+        standing = payloads.standing_links(doc)  # SS-LINK-TRUST-AC: what AutoCount shows, never SS's history
         for link in links:
             code = link["skip"] or (
-                "ROW_ALREADY_LINKED" if self._tie_stands(company, spec.doc_key, doc, spec.dtl_key, link["so_dtl_key"],
-                                                         link["qty"]) else None
+                "ROW_ALREADY_LINKED" if payloads.take_standing_link(standing, link["so_dtl_key"], link["qty"])
+                else None
             ) or self._line_skip(company, doc, old, link, sources, free, running)
             if code:
                 skipped.append({"soDocKey": link["so_doc_key"], "soDtlKey": link["so_dtl_key"], "code": code})
@@ -1728,6 +1980,7 @@ class OperationService:
         if not applied:  # nothing to link: refused, nothing sent, the key is released
             return self._finish(row, REFUSED, ALL_LINKS_SKIPPED, message="every link was skipped",
                                 batch={"links": [], "skipped": skipped, "freeLine": None})
+        follows = self._spo_follow_plan(company, spec, old, applied, running) if follow_on else []
         snapshot = _json_safe({
             "kind": "PO", "mode": "batch", "docKey": spec.doc_key, "docNo": doc.get("DocNo"),
             "docDate": doc_date.isoformat(), "lastModified": doc.get("LastModified"),
@@ -1737,7 +1990,7 @@ class OperationService:
                        "soNo": link["so_no"], "location": link["location"],
                        "soDeliveryDate": link["so_link"]["soDeliveryDate"], "note": link["so_link"]["note"]}
                       for link in applied],
-            "skipped": skipped,
+            "skipped": skipped, "spoFollows": follows,
         })
         self._store_snapshot(row, snapshot)
         self._log_remark_overwrite(doc)
@@ -1764,15 +2017,18 @@ class OperationService:
         self.db.commit()  # the next guard sees these links before the lock is released
         return snapshot, res.document
 
-    def _link_row_checks(self, company: AcCompany, defn: _OpDef, spec: _Spec, doc: Doc) -> Tuple[Doc, Decimal]:
+    def _link_row_checks(self, company: AcCompany, defn: _OpDef, spec: _Spec, doc: Doc, *,
+                         spo_follow: bool = False) -> Tuple[Doc, Decimal]:
         """The PO row ``spec.dtl_key`` may be linked: ``(row, free qty)``, else ``_Done(REFUSED, code)``. One
-        rule for the one-row batch (plan 62) and every row of a document batch (plan 69)."""
+        rule for the one-row batch (plan 62) and every row of a document batch (plan 69). ``spo_follow``
+        (plan 71 slice 2, the one-row batch with the SPO move switch on): an SPO row on the PO row is judged
+        later by ``_spo_follow_plan`` instead of refused here."""
         try:
             old = payloads.check_row("PO", doc, spec.dtl_key)  # kind, cancelled, row exists
             payloads._refuse_other_transfer(old)
         except WriteRefusal as exc:
             raise _Done(REFUSED, exc.code, str(exc)) from None
-        spo_ref = self._spo_ref(company, spec.dtl_key)
+        spo_ref = None if spo_follow else self._spo_ref(company, spec.dtl_key)
         if spo_ref:
             raise _Done(REFUSED, "ROW_ON_SPO", payloads.on_spo_message(spo_ref))
         if _link_of("PO", old):
@@ -1872,8 +2128,9 @@ class OperationService:
         known = set(snap["knownKeys"])
         fresh = [r for r in document.get("Details") or [] if r.get("DtlKey") not in known]
         answer: List[Dict[str, Any]] = []
-        moves: List[Tuple[int, Optional[str], Optional[Doc]]] = []
-        for link in snap["links"]:
+        moves: List[Tuple[int, Optional[str], Optional[Doc], Doc]] = []
+        rest = _dec(snap["row"].get("Qty")) - sum((_dec(lk["qty"]) for lk in snap["links"]), Decimal(0))
+        for index, link in enumerate(snap["links"]):
             match = next((r for r in fresh if _link_of("PO", r) == int(link["soDtlKey"])
                           and _dec(r.get("Qty")) == _dec(link["qty"])), None)
             if match is None:  # cannot happen after a verified PUT; resume rejects it earlier
@@ -1882,16 +2139,207 @@ class OperationService:
             answer.append({"soDocKey": link["soDocKey"], "soDtlKey": link["soDtlKey"], "qty": link["qty"],
                            "poDtlKey": int(match["DtlKey"])})
             moves.append((int(match["DtlKey"]), link.get("location"),
-                          {"soDeliveryDate": link.get("soDeliveryDate"), "note": link.get("note")}))
+                          {"soDeliveryDate": link.get("soDeliveryDate"), "note": link.get("note")},
+                          self._note_source(snap["row"], payloads.inherits_original_note(rest, index))))
         document, failed = self._restore_rows(row, company, snap, moves, document, deadline=deadline)
         self.prims._stage(company, snap["kind"], document, None)
         old_key = int(snap["row"]["DtlKey"])
         kept = next((r for r in document.get("Details") or [] if r.get("DtlKey") == old_key), None)
         batch = {"links": answer, "skipped": list(snap.get("skipped") or []),
                  "freeLine": None if kept is None else {"poDtlKey": old_key, "qty": str(_dec(kept.get("Qty")))}}
+        if snap.get("spoFollows"):  # plan 71 slice 2: the SPO rows follow their new PO rows (one PUT per SPO row)
+            batch["spoLines"], followed = self._spo_follow_run(row, company, snap, answer, document,
+                                                                deadline=deadline)
+            if not followed:  # the PO link stands; the SPO row still sits on the kept PO row (Resume finishes it)
+                return self._needs_attention(row, company, snap, SPO_NOT_FOLLOWED, batch=batch, document=document)
         if failed:
             return self._needs_attention(row, company, snap, RESTORE_NOT_LANDED, batch=batch)
         return self._finish(row, DONE, None, document=document, batch=batch)
+
+    # ── SPO rows follow a PO split (plan 71 slice 2, crew ruling 20 Nov) ──────
+
+    def _spo_follow_plan(self, company: AcCompany, spec: _Spec, old: Doc, applied: List[Dict[str, Any]],
+                         taken: Decimal) -> List[Doc]:
+        """The SPO rows that follow this batch's new PO rows; ``[]`` when no SPO row sits on the PO row and no
+        move onto it is pending. One SPO row follows one link of the SAME quantity (the row ``/spo-links/move``
+        put there for it). Still ``ROW_ON_SPO`` (nothing sent, as before): no SPO row matches a link; the batch
+        takes the whole PO row (no kept row to hold on to until the follow); the kept row cannot hold the SPO
+        rows that stay (pending moves onto it counted, also before the index knows any row there); a follower
+        that is not movable as a whole (received, changed since the index). A follower whose SPO is busy is
+        ``DOC_BUSY``. An earlier link on this PO row with an SPO row still to follow holds the row:
+        ``ROW_NEEDS_ATTENTION``, its Resume comes first, so a second split can never take the SPO row the first
+        one planned."""
+        if self._unfinished_follows(company, spec.doc_key, spec.dtl_key):
+            raise _Done(REFUSED, ROW_NEEDS_ATTENTION)
+        index = SpoPoLinkRepository(self.db).rows_on_po_row(
+            company.tenant_id, company.id, str(company.database_name), spec.dtl_key)
+        pending = self.ops.pending_spo_move_qty(  # moves onto this PO row whose outcome is unknown: not indexed
+            company.tenant_id, company.id, spec.dtl_key, exclude_doc_key=None)
+        if not index and not pending:
+            return []
+        refusal = _Done(REFUSED, "ROW_ON_SPO", payloads.on_spo_message(
+            str(index[0].spo_doc_no or index[0].spo_source_ref) if index else None))
+        pool = list(index)
+        picked: List[Tuple[Dict[str, Any], AcSpoPoLink]] = []
+        for link in applied:
+            match = next((r for r in pool if r.spo_dtl_key and _dec(r.qty) == link["qty"]), None)
+            if match is not None:
+                pool.remove(match)
+                picked.append((link, match))
+        rest = _dec(old.get("Qty")) - taken
+        staying = sum((_dec(r.qty) for r in pool), Decimal(0)) + pending
+        if not picked or rest <= 0 or staying > rest:
+            raise refusal
+        follows: List[Doc] = []
+        docs: Dict[int, Tuple[date, Doc]] = {}
+        for link, found in picked:
+            try:
+                spo_key = int(str(found.spo_source_ref).rsplit(":", 1)[-1])
+            except ValueError:
+                raise refusal from None
+            if spo_key not in docs:
+                self._check_not_busy(company, spo_key, "SPO")
+                docs[spo_key] = self._read(company, "SPO", spo_key, None)
+            spo_date, spo = docs[spo_key]
+            line = _row_in(spo, int(found.spo_dtl_key))
+            if (spo.get("Cancelled") == "T" or line is None or _link_of("SPO", line) != spec.dtl_key
+                    or _dec(line.get("Qty")) != link["qty"] or line.get("ItemCode") != old.get("ItemCode")
+                    or line.get("UOM") != old.get("UOM") or self._spo_received(company, "SPO", spo, line) > 0):
+                raise refusal
+            follows.append({
+                "soDtlKey": link["so_dtl_key"], "kind": "SPO", "docKey": spo_key, "docNo": spo.get("DocNo"),
+                "docDate": spo_date.isoformat(), "row": line, "take": str(link["qty"]),
+                "knownKeys": [r.get("DtlKey") for r in spo.get("Details") or []],
+                "location": line.get("Location"), "fromPoDtlKey": spec.dtl_key,
+            })
+        return follows
+
+    def _spo_follow_run(self, row: AcWriteOperation, company: AcCompany, snap: Doc, answer: List[Dict[str, Any]],
+                        po_doc: Doc, *, deadline: bool = True) -> Tuple[List[Doc], bool]:
+        """Move each planned SPO row onto ITS link's new PO row: ``(the rows that followed, all followed)``.
+        ``po_doc`` is the PO as it reads now (the new rows' room). Each SPO row under its SPO's lock
+        (``_follow_one``). A row that did not follow still sits on the kept PO row. Safe to run again (Resume).
+        ``deadline``: a first run past the operation's time budget sends nothing more (not followed, Resume
+        finishes it), like every other step."""
+        moved: List[Doc] = []
+        ok = True
+        for index, follow in enumerate(snap["spoFollows"]):
+            new_po = next((int(a["poDtlKey"]) for a in answer if int(a["soDtlKey"]) == int(follow["soDtlKey"])), None)
+            line: Optional[Doc] = None
+            if new_po is not None:
+                fsnap = dict(follow, newLink={"FromDocType": "PO", "FromDocNo": snap.get("docNo"),
+                                              "FromDocDtlKey": new_po})
+                try:  # review round 2: the operation holds the PO; the SPO it writes is locked here
+                    with link_locks(self.db, company.id, spo_doc_keys=[int(follow["docKey"])]):
+                        line = self._follow_one(row, company, fsnap, index, po_doc, deadline=deadline)
+                except SoRowBusy:  # another SS write holds this SPO: not now, nothing sent
+                    line = None
+            if line is None:
+                ok = False
+                continue
+            moved.append(line)
+        return moved, ok
+
+    def _follow_one(self, row: AcWriteOperation, company: AcCompany, fsnap: Doc, index: int, po_doc: Doc, *,
+                    deadline: bool) -> Optional[Doc]:
+        """One planned SPO row onto its new PO row: its ``spoLines`` entry, or None when it did not follow. Read
+        the SPO fresh (another SS operation writing it = not now): the new row already there = landed (no PUT);
+        the old row as planned and sendable (``_follow_sendable``) = ONE PUT (old row ``"D"``, a new row of the
+        same qty tied to the new PO row, the move's own shape); anything else = nothing sent (a person looks).
+        The new row's location / price / date go back with an edit built on a FRESH read: the operation never
+        held this SPO before its lock."""
+        spo_key, old_key = int(fsnap["docKey"]), int(fsnap["row"]["DtlKey"])
+        try:
+            self._check_not_busy(company, spo_key, "SPO")
+            _d, spo = self._read(company, "SPO", spo_key, date.fromisoformat(fsnap["docDate"]))
+        except _Done:
+            return None
+        new, kept = self._spo_move_rows(fsnap, spo)
+        if new is None:
+            if not self._follow_sendable(company, fsnap, index, spo, kept, po_doc, deadline=deadline):
+                return None
+            res = self.prims.batch_link(
+                **self._call(row, company, fsnap, f"follow_spo{index}"), dtl_key=old_key,
+                lines=[self._line_of(fsnap, fsnap["newLink"], Decimal(fsnap["take"]))],
+                expected_last_modified=spo.get("LastModified"))
+            self._step(f"follow_spo{index}", res)
+            if res.outcome != OUTCOME_DONE or res.document is None:
+                return None
+            spo = res.document
+            new, kept = self._spo_move_rows(fsnap, spo)
+        if new is None or kept is not None:  # the whole row moves: no old row may stay
+            return None
+        new_key = int(new["DtlKey"])
+        spo = self._move(row, company, fsnap, new_key, spo, fsnap.get("location"), deadline=deadline,
+                         reuse_read=False)
+        self.prims._stage(company, "SPO", spo, {new_key: old_key})
+        return {"spoDocKey": spo_key, "fromSpoDtlKey": old_key, "spoDtlKey": new_key,
+                "fromPoDtlKey": int(fsnap["fromPoDtlKey"]), "toPoDtlKey": int(fsnap["newLink"]["FromDocDtlKey"]),
+                "qty": _qty_text(fsnap["take"])}
+
+    def _follow_sendable(self, company: AcCompany, fsnap: Doc, index: int, spo: Doc, kept: Optional[Doc],
+                         po_doc: Doc, *, deadline: bool) -> bool:
+        """The follow PUT may go (review round 2): the SPO row still reads as planned on every field the PUT
+        re-sends (a hand edit is never reverted) with nothing received; no earlier PUT of this follow may still
+        land (an unknown outcome waits ``LOOKUP_SETTLE_SECONDS``); the new PO row still has room for it (other SPO
+        rows and pending moves on it counted); the time budget is not spent."""
+        base = fsnap["row"]
+        if kept is None or not all(payloads.same_row_value(k, base.get(k), kept.get(k)) for k in FOLLOW_KEPT_FIELDS):
+            return False
+        if self._spo_received(company, "SPO", spo, kept) > 0 or self._follow_unsettled(index):
+            return False
+        new_po = int(fsnap["newLink"]["FromDocDtlKey"])
+        target = _row_in(po_doc, new_po)
+        used = self._spo_linked_qty(company, spo, new_po, int(base["DtlKey"])) + self.ops.pending_spo_move_qty(
+            company.tenant_id, company.id, new_po, exclude_doc_key=int(fsnap["docKey"]))
+        if target is None or Decimal(fsnap["take"]) > payloads.so_outstanding(target, used):
+            return False
+        return not (deadline and time.monotonic() > self._op_deadline)
+
+    def _follow_unsettled(self, index: int) -> bool:
+        """The last ``follow_spo<index>`` PUT has an unknown outcome (neither done nor refused, AutoCount's own
+        refusal included) and is younger than ``LOOKUP_SETTLE_SECONDS``: it may still land, so no second PUT yet
+        (the same settle rule as a same-key resend's look-up)."""
+        last = next((s for s in reversed(self._steps) if s.get("step") == f"follow_spo{index}"), None)
+        if last is None or last.get("outcome") in (OUTCOME_DONE, OUTCOME_REFUSED) or (
+                last.get("outcome") == OUTCOME_VENDOR_ERROR and last.get("code") == VENDOR_REFUSED):
+            return False
+        try:
+            at = datetime.fromisoformat(str(last.get("at")).replace("Z", "+00:00"))
+        except ValueError:
+            return True
+        return (datetime.now(timezone.utc) - at).total_seconds() < LOOKUP_SETTLE_SECONDS
+
+    def _unfinished_follows(self, company: AcCompany, po_doc_key: int,
+                            po_dtl_key: Optional[int] = None) -> List[Tuple[AcWriteOperation, List[Doc]]]:
+        """The unresolved link batches on the PO (``po_dtl_key``: on that row) with SPO rows still to follow,
+        each with those rows: planned in the snapshot, not in the stored answer's ``spoLines``. A batch whose SPO
+        rows all followed (``RESTORE_NOT_LANDED`` after the follow) holds nothing (review round 2)."""
+        found: List[Tuple[AcWriteOperation, List[Doc]]] = []
+        for op in self.ops.pending_po_row_links(company.tenant_id, company.id, po_doc_key, po_dtl_key,
+                                                exclude_id=self._row.id if self._row else None):
+            snap = op.snapshot_json if isinstance(op.snapshot_json, dict) else {}
+            batch = (op.result_json or {}).get("batch") if isinstance(op.result_json, dict) else None
+            moved = {int(s.get("fromSpoDtlKey") or 0) for s in (batch or {}).get("spoLines") or []}
+            waiting = [f for f in snap.get("spoFollows") or []
+                       if int((f.get("row") or {}).get("DtlKey") or 0) not in moved]
+            if waiting:
+                found.append((op, waiting))
+        return found
+
+    def _follow_target(self, company: AcCompany, po_doc_key: int, row: Doc) -> bool:
+        """``row`` is the new PO row an SPO row still has to follow onto (a row that batch's read did not know,
+        linked to the SO row of a link whose SPO row has not followed): that SPO row may still land on it, so no
+        other SPO row is linked, moved or relinked there until the batch is resumed (review round 2)."""
+        linked = int(row.get("FromSODtlKey") or 0)
+        if not linked:
+            return False
+        for op, waiting in self._unfinished_follows(company, po_doc_key):
+            snap = op.snapshot_json if isinstance(op.snapshot_json, dict) else {}
+            so_rows = {int(f.get("soDtlKey") or 0) for f in waiting}
+            if row.get("DtlKey") not in set(snap.get("knownKeys") or []) and linked in so_rows:
+                return True
+        return False
 
     def _resume_batch(self, row: AcWriteOperation, company: AcCompany, snap: Doc, doc: Doc) -> OperationResult:
         """A pending batch. Everything landed (every expected (FromSODtlKey, qty) new row is on the PO)
@@ -2088,7 +2536,7 @@ class OperationService:
         sources: Dict[int, Doc] = {}
         claimed: Dict[int, Decimal] = {}  # SO row -> qty earlier lines of THIS batch take (not in AutoCount yet)
         planned: List[Tuple[Doc, List[Doc]]] = []
-        repeats = self._doc_links_on_po(company, spec.doc_key, doc)
+        standing = payloads.standing_links(doc)  # SS-LINK-TRUST-AC: what AutoCount shows, never SS's history
         for po_dtl, row_links in by_row.items():
             self._check_deadline()  # the guard reads (SO docs, receipts) are bounded like the writes
             try:  # owner rule: a row that cannot be linked skips its own lines, never the batch
@@ -2103,11 +2551,10 @@ class OperationService:
             applied: List[Doc] = []
             for link in row_links:
                 self._check_deadline()
-                repeat = (po_dtl, link["so_dtl_key"])
-                code = link["skip"] or ("ALREADY_LINKED" if repeats.get(repeat) else None) or self._line_skip(
+                code = link["skip"] or (  # one standing PO row answers for one asked line only
+                    "ALREADY_LINKED" if payloads.take_standing_link(standing, link["so_dtl_key"], link["qty"])
+                    else None) or self._line_skip(
                     company, doc, old, link, sources, free, running, claimed.get(link["so_dtl_key"], Decimal(0)))
-                if code == "ALREADY_LINKED":
-                    repeats[repeat] -= 1  # one PO row on the SO row answers for one repeated line only
                 if code:
                     answers[link["index"]] = self._doc_line(link, "skipped", code)
                     continue
@@ -2117,6 +2564,9 @@ class OperationService:
                                 "soDtlKey": link["so_dtl_key"], "qty": str(link["qty"]), "soNo": link["so_no"],
                                 "location": link["location"], "soDeliveryDate": link["so_link"]["soDeliveryDate"],
                                 "note": link["so_link"]["note"]})
+            rest_total = _dec(old.get("Qty")) - sum((_dec(a["qty"]) for a in applied), Decimal(0))
+            for position, a in enumerate(applied):  # the first new line OVERALL of a fully taken row inherits its note
+                a["inheritNote"] = payloads.inherits_original_note(rest_total, position)
             if applied:
                 planned.append((old, applied))
         requested = [{"index": link["index"], "poDtlKey": link["po_dtl_key"], "soDocKey": link["so_doc_key"],
@@ -2214,55 +2664,6 @@ class OperationService:
             landed_any = True
         return self._doc_stop(row, company, snap, results, DONE, None, last)
 
-    def _doc_links_on_po(self, company: AcCompany, doc_key: int, doc: Doc) -> Dict[Tuple[int, int], int]:
-        """Plan 69 (security review): ``{(origin PO row, SO row): count}`` of links an earlier batch operation of
-        SS made on this PO whose new row still stands, linked to that SO row. A line asking for that same pair
-        again is the resend of a line that already landed (a caller re-sending the whole list after a partial
-        result): it is skipped ``ALREADY_LINKED``, never linked twice. Links nobody made through SS, or
-        another PO row's links to the same SO row, never count."""
-        found: Dict[Tuple[int, int], int] = {}
-        for origin, so_row, _row in self._ss_ties(company, doc_key, doc, ("link_batch", "link_doc_batch")):
-            found[(origin, so_row)] = found.get((origin, so_row), 0) + 1
-        return found
-
-    def _ss_ties(self, company: AcCompany, doc_key: int, doc: Optional[Doc],
-                 ops: Tuple[str, ...] = ("link_batch", "link_doc_batch", SPLIT_LINK)) -> List[Tuple[int, int, Doc]]:
-        """``[(origin PO row, SO row, the tied row as it stands)]``: the links an earlier SS link operation of
-        ``ops`` made on this PO whose new row still stands on ``doc``, linked to that SO row (plan 69's history
-        rule, shared by PO-LINK-STUCK-RECONCILE-B s2). Links nobody made through SS never count. ``doc`` None =
-        every link SS made, standing or not (the no-read pre-check)."""
-        standing = {int(r.get("DtlKey") or 0): r for r in (doc or {}).get("Details") or [] if isinstance(r, dict)}
-        out: List[Tuple[int, int, Doc]] = []
-        for op in self.ops.link_results_on_doc(company.tenant_id, company.id, doc_key, ops):
-            stored = op.result_json if isinstance(op.result_json, dict) else {}
-            batch = stored.get("batch")
-            made: List[Tuple[int, int, int]] = []
-            if isinstance(batch, dict):
-                for line in batch.get("lines") or []:  # a document batch: each line names its origin row
-                    if isinstance(line, dict) and line.get("result") == "linked":
-                        made.append((int(line.get("poDtlKey") or 0), int(line.get("soDtlKey") or 0),
-                                     int(line.get("newPoDtlKey") or 0)))
-                for link in batch.get("links") or []:  # a one-row batch: the origin is the operation's row
-                    if isinstance(link, dict):
-                        made.append((int(op.dtl_key or 0), int(link.get("soDtlKey") or 0),
-                                     int(link.get("poDtlKey") or 0)))
-            detail = stored.get("detail")
-            if op.op == SPLIT_LINK and isinstance(detail, dict):  # a split: the origin is the operation's row
-                made.append((int(op.dtl_key or 0), _link_of("PO", detail), int(detail.get("DtlKey") or 0)))
-            for origin, so_row, new_key in made:
-                now = standing.get(new_key) if doc is not None else {"Qty": None}
-                if so_row and now is not None and (doc is None or _link_of("PO", now) == so_row):
-                    out.append((origin, so_row, now))
-        return out
-
-    def _tie_stands(self, company: AcCompany, doc_key: int, doc: Doc, origin: int, so_dtl_key: int,
-                    qty: Decimal) -> bool:
-        """PO-LINK-STUCK-RECONCILE-B s2: SS already tied ``qty`` of PO row ``origin`` to SO row ``so_dtl_key`` and
-        that tied row still stands: the same link again is a Change whose unlink did not free it (or a resend),
-        never a second split (``ROW_ALREADY_LINKED``)."""
-        return any(o == origin and s == so_dtl_key and _dec(now.get("Qty")) == qty
-                   for o, s, now in self._ss_ties(company, doc_key, doc))
-
     @staticmethod
     def _doc_new_row(old: Doc, link: Doc) -> Doc:
         """One new linked row of a document batch PUT (the one-row batch's shape, ``_batch_locked``)."""
@@ -2272,6 +2673,7 @@ class OperationService:
             Location=link["location"], Qty=float(_dec(link["qty"])), FOCQty=0,
             Discount=payloads.link_discount(old.get("Discount")),
             **{payloads.LINK_NOTE_KEY: link.get("note")},
+            **({payloads.INHERIT_NOTE_KEY: bool(link["inheritNote"])} if "inheritNote" in link else {}),
         ), link.get("soDeliveryDate"))
 
     def _doc_chunk_landed(self, row: AcWriteOperation, company: AcCompany, snap: Doc, ci: int, document: Doc,
@@ -2286,8 +2688,13 @@ class OperationService:
                                   checking=ci)
         for part, link, new_row in matched:
             found.append((link, int(new_row["DtlKey"])))
+            links = list(part.get("links") or [])
+            rest = _dec(part["row"].get("Qty")) - sum((_dec(lk.get("qty")) for lk in links), Decimal(0))
+            index = next((i for i, lk in enumerate(links) if lk.get("index") == link.get("index")), 0)
+            inherit = bool(link["inheritNote"]) if "inheritNote" in link else payloads.inherits_original_note(rest, index)
             moves.append((int(new_row["DtlKey"]), link.get("location"),
-                          {"soDeliveryDate": link.get("soDeliveryDate"), "note": link.get("note")}, part["row"]))
+                          {"soDeliveryDate": link.get("soDeliveryDate"), "note": link.get("note")},
+                          self._note_source(part["row"], inherit)))
         document, failed = self._restore_rows(row, company, snap, moves, document, deadline=deadline)
         for link, new_key in found:
             results[str(link["index"])] = self._doc_line(link, "linked", new_key=new_key)
@@ -2422,19 +2829,16 @@ class OperationService:
             operation_id=row.id,
         )
         legacy.use_trace(self.prims.request_id, (self.prims.acting_user_id, self.prims.acting_user_name))
+        legacy._sim_pins.update(self.prims._sim_pins)  # SS-AUTOCOUNT-SIMULATE: same mode as this request, never re-read
         legacy.so_lock_held = True  # _execute holds the SO row lock around this call
         legacy.location_checked = True  # plan 70: ``_check_locations`` already checked it (one GET)
         qty = Decimal(str(params["qty"]))
         found, missing = self.prims.find_date(company, "PO", spec.doc_key, _as_date(spec.doc_date))
         if found is None and missing == frame.DOC_KIND_MISMATCH or found is None and missing:
             raise _Done(REFUSED, missing)
-        so_dtl = int(spec.target_dtl_key or 0)
-        if any(o == spec.dtl_key and so == so_dtl for o, so, _r in self._ss_ties(company, spec.doc_key, None)):
-            # s2: SS tied this PO row to this SO line before: one read decides whether that tie still stands
-            _d, doc = self._read(company, "PO", spec.doc_key, found)
-            if self._tie_stands(company, spec.doc_key, doc, spec.dtl_key, so_dtl, qty):
-                raise _Done(REFUSED, "ROW_ALREADY_LINKED", "This sales order line is already linked to this "
-                                                           "purchase order line for this quantity.")
+        # SS-LINK-TRUST-AC: "already linked" is judged on the link's own fresh PO read (``refuse_standing_link``:
+        # a PO row linked to this SO line for this qty, whoever made it), never on SS's past results; no extra GET
+        legacy.refuse_standing_link = True
         # the over-link guard of other callers counts this link while its outcome is unknown (pending_link_qty);
         # its write action carries the operation from its first commit (``OWNED_ACTIONS``: none = never sent)
         self._store_snapshot(row, {"mode": "split", "links": [{"soDtlKey": spec.target_dtl_key, "qty": str(qty)}],
@@ -2463,6 +2867,163 @@ class OperationService:
             PENDING if result.outcome in (OUTCOME_MISMATCH, VENDOR_ERROR) else result.outcome)
         return self._finish(row, status, result.error_code, message=result.message, document=result.document,
                             detail=result.detail)
+
+    # ── SPO move / split (plan 71): ONE PUT on the SPO ───────────────────────
+
+    def _spo_move(self, row: AcWriteOperation, company: AcCompany, spec: _Spec,
+                  params: Dict[str, Any]) -> OperationResult:
+        """Move ``take`` = min(qty, open qty) of one SPO row onto another PO row. ONE PUT on the SPO edit
+        door (``batch_link``): the row ``"D"`` when all of it moves, else kept with its rest on its own PO
+        row, plus one new row tied to the target PO row. AutoCount applies a PUT all or nothing (plan 61
+        F8), so no outcome leaves an SPO row without a PO row. No PO document is written."""
+        if not spo_move_capable():
+            raise _Done(REFUSED, VENDOR_UNSUPPORTED)
+        try:  # the house quantity rule (above 0, at most 1e9, at most 8 places), as every sibling
+            wanted = payloads.validate_qty(Decimal(str(params["qty"])))
+        except (KeyError, ArithmeticError, ValueError):
+            raise _Done(REFUSED, INVALID_PARAMS, "qty must be a number") from None
+        except WriteRefusal as exc:
+            raise _Done(REFUSED, exc.code, str(exc)) from None
+        defn = _OpDef("SPO", "PO", "relink")
+        self._check_not_busy(company, spec.doc_key, "SPO")
+        doc_date, doc = self._read(company, "SPO", spec.doc_key, spec.doc_date,
+                                   beside=self._target_beside(company, defn, spec))
+        if spec.expected_last_modified and doc.get("LastModified") != spec.expected_last_modified:
+            raise _Done(REFUSED, DOC_STALE)
+        with self.prims.staged_memo():
+            snapshot = self._spo_move_plan(company, defn, spec, doc, doc_date, wanted)
+        self._store_snapshot(row, snapshot)
+        self._check_deadline()  # the only stop point: before the one write
+        old_key = int(snapshot["row"]["DtlKey"])
+        line = self._line_of(snapshot, snapshot["newLink"], Decimal(snapshot["take"]))
+        res = self.prims.batch_link(  # the snapshot's LastModified: an SPO changed since is DOC_STALE, never sent
+            **self._call(row, company, snapshot, "move_spo"), dtl_key=old_key, lines=[line],
+            expected_last_modified=snapshot.get("lastModified"))
+        self._step("move_spo", res)
+        if res.outcome == OUTCOME_VENDOR_ERROR:
+            if res.error_code == VENDOR_REFUSED:  # AutoCount said no: nothing landed
+                raise _Done(VENDOR_ERROR, res.error_code, res.message)
+            raise _Done(PENDING, res.error_code, res.message)  # may have landed: resume reads AutoCount
+        if res.outcome == OUTCOME_MISMATCH:  # landed but reads back wrong: a person checks, never a guess
+            return self._needs_attention(row, company, snapshot, res.error_code or INTERNAL_ERROR,
+                                         document=res.document)
+        if res.outcome != OUTCOME_DONE or res.document is None:
+            self._abort_unless_done(res)
+            raise _Done(PENDING, res.error_code or INTERNAL_ERROR)
+        return self._spo_move_landed(row, company, snapshot, res.document, deadline=True)
+
+    def _spo_move_plan(self, company: AcCompany, defn: _OpDef, spec: _Spec, doc: Doc, doc_date: date,
+                       wanted: Decimal) -> Doc:
+        """Every refusal before any write (AC-71-04), then the snapshot the PUT and its Resume use."""
+        try:
+            line = payloads.check_row("SPO", doc, spec.dtl_key)  # kind, cancelled, row exists
+        except WriteRefusal as exc:
+            raise _Done(REFUSED, exc.code, str(exc)) from None
+        linked = _link_of("SPO", line)
+        if not linked:
+            raise _Done(REFUSED, "ROW_NOT_LINKED")
+        if linked == spec.target_dtl_key:
+            raise _Done(REFUSED, "NO_CHANGE")
+        received = self._spo_received(company, "SPO", doc, line)
+        qty = _dec(line.get("Qty"))
+        if received >= qty:
+            raise _Done(REFUSED, ROW_RECEIVED, received_message("SPO", line))
+        take = min(wanted, qty - received)
+        assert spec.target_doc_key is not None
+        _tdate, tdoc = self._read(company, "PO", spec.target_doc_key, spec.target_doc_date)
+        try:
+            payloads._check_doc(tdoc, False)  # a PO, not cancelled
+        except WriteRefusal as exc:
+            raise _Done(REFUSED, exc.code, str(exc)) from None
+        trow = next((r for r in tdoc.get("Details") or [] if r.get("DtlKey") == spec.target_dtl_key), None)
+        if trow is None:
+            raise _Done(REFUSED, "ROW_NOT_FOUND")
+        if line.get("ItemCode") != trow.get("ItemCode"):
+            raise _Done(REFUSED, "ITEM_MISMATCH")
+        if line.get("UOM") != trow.get("UOM"):
+            raise _Done(REFUSED, "UOM_MISMATCH")
+        if self._spo_received(company, "PO", tdoc, trow) >= _dec(trow.get("Qty")):
+            raise _Done(REFUSED, TARGET_RECEIVED, received_message("PO", trow))
+        if self._follow_target(company, int(spec.target_doc_key), trow):  # slice 2: an SPO row still to follow
+            raise _Done(REFUSED, ROW_NEEDS_ATTENTION)
+        used = self._spo_linked_qty(company, doc, int(spec.target_dtl_key or 0), spec.dtl_key)
+        used += self.ops.pending_spo_move_qty(  # moves on other SPOs whose outcome is still unknown
+            company.tenant_id, company.id, int(spec.target_dtl_key or 0), exclude_doc_key=spec.doc_key)
+        if take > payloads.so_outstanding(trow, used):
+            raise _Done(REFUSED, "QTY_ABOVE_OUTSTANDING")
+        return _json_safe({
+            "mode": SPO_MOVE_MODE, "kind": "SPO", "docKey": spec.doc_key, "docNo": doc.get("DocNo"),
+            "docDate": doc_date.isoformat(), "lastModified": doc.get("LastModified"),
+            "knownKeys": [r.get("DtlKey") for r in doc.get("Details") or []],
+            "row": line, "received": str(received), "take": str(take), "rest": str(qty - take),
+            "newLink": {"FromDocType": "PO", "FromDocNo": tdoc.get("DocNo"), "FromDocDtlKey": spec.target_dtl_key},
+            "oldLink": self._old_link(company, defn, line), "soLink": None,
+            "location": line.get("Location"), "moveTo": line.get("Location"),
+            "companyName": company.company_name or company.name,
+        })
+
+    def _spo_received(self, company: AcCompany, kind: str, doc: Doc, row: Doc) -> Decimal:
+        """Received qty of an SPO / PO row; unknown (the vendor hides it) = 0 with the
+        ``TRANSFER_STATE_UNKNOWN`` warning (AutoCount refuses a write over a real receipt)."""
+        if self._receipt_reader is not None:
+            received = self._receipt_reader(kind, doc, row)
+        else:
+            received = self.prims._row_received(company, kind, dict(row, DocKey=doc.get("DocKey")))
+        if received is None:
+            if TRANSFER_STATE_UNKNOWN not in self._warnings:
+                self._warnings.append(TRANSFER_STATE_UNKNOWN)
+            return Decimal(0)
+        return received
+
+    def _spo_move_rows(self, snap: Doc, doc: Doc) -> Tuple[Optional[Doc], Optional[Doc]]:
+        """``(the new row, the kept row)`` of a landed move as ``doc`` reads it, or ``(None, _)`` when the
+        intended new row is not there. The kept row is None on a whole move (or when it is gone)."""
+        base, link = snap["row"], snap["newLink"]
+        known = set(snap["knownKeys"])
+        new = next((r for r in doc.get("Details") or [] if r.get("DtlKey") not in known
+                    and r.get("ItemCode") == base.get("ItemCode") and r.get("UOM") == base.get("UOM")
+                    and _dec(r.get("Qty")) == Decimal(snap["take"])
+                    and _link_of("SPO", r) == int(link.get("FromDocDtlKey") or 0)), None)
+        kept = _row_in(doc, int(base["DtlKey"]))
+        return new, kept
+
+    def _spo_move_landed(self, row: AcWriteOperation, company: AcCompany, snap: Doc, doc: Doc, *,
+                         deadline: bool) -> OperationResult:
+        """The PUT is in AutoCount: check the shape (U13: the kept row still on its old PO row, a whole
+        move left no old row), put the new row's location / price / date back (warning only), stage."""
+        new, kept = self._spo_move_rows(snap, doc)
+        old_key = int(snap["row"]["DtlKey"])
+        rest = Decimal(snap["rest"])
+        old_po = int(snap["oldLink"].get("FromDocDtlKey") or 0)
+        whole = rest == 0
+        shape_ok = new is not None and (
+            kept is None if whole else
+            (kept is not None and _dec(kept.get("Qty")) == rest and _link_of("SPO", kept) == old_po))
+        if not shape_ok:
+            return self._needs_attention(row, company, snap, "ROW_MISMATCH", document=doc)
+        assert new is not None
+        new_key = int(new["DtlKey"])
+        document = self._move(row, company, snap, new_key, doc, snap["location"], deadline=deadline)
+        self.prims._stage(company, "SPO", document, {new_key: old_key} if whole else None)
+        moved = {"spoDtlKey": new_key, "fromPoDtlKey": old_po,
+                 "toPoDtlKey": int(snap["newLink"]["FromDocDtlKey"]), "qty": _qty_text(snap["take"])}
+        remainder = None if whole else {"spoDtlKey": old_key, "poDtlKey": old_po, "qty": _qty_text(rest)}
+        return self._finish(row, DONE, None, replaced=[(old_key, new_key)] if whole else [], document=document,
+                            batch={"moved": moved, "remainder": remainder}, detail=_row_in(document, new_key))
+
+    def _resume_spo_move(self, row: AcWriteOperation, company: AcCompany, snap: Doc, doc: Doc) -> OperationResult:
+        """A pending move, read fresh: the new row there = it landed (confirm it, no second PUT); the old
+        row exactly as it was and no new row = it never landed (``recovered`` / not applied, the next press
+        runs fresh); anything else needs a person (no PUT is sent)."""
+        new, kept = self._spo_move_rows(snap, doc)
+        if new is not None:
+            return self._spo_move_landed(row, company, snap, doc, deadline=False)
+        base = snap["row"]
+        untouched = (kept is not None and _dec(kept.get("Qty")) == _dec(base.get("Qty"))
+                     and _link_of("SPO", kept) == _link_of("SPO", base))
+        if untouched:
+            return self._finish(row, RECOVERED, NOT_APPLIED, document=doc)
+        return self._needs_attention(row, company, snap, "RESUMED", document=doc)
 
     def _resume_split(self, row: AcWriteOperation, company: AcCompany, was: str) -> OperationResult:
         """PO-LINK-STUCK-RECONCILE-B s2: a parked split link re-verified against AutoCount now; the link PUT is
@@ -2522,11 +3083,15 @@ class OperationService:
         so_link = self._so_reread(company, new_sent.get("FromDocNo"), None, so_dtl, {})
         if so_link is None:
             return self._split_stop(row, company, snap, RESTORE_NOT_LANDED, document=doc)
+        sent_source = {k: v for k, v in old.items() if k != payloads.FURTHER_DESC}
+        if payloads.FURTHER_DESC in new_sent:  # the note PUT 1 sent for this row (a split: the S/O note alone)
+            sent_source[payloads.FURTHER_DESC] = new_sent[payloads.FURTHER_DESC]
         readable = {k: v for k, v in payloads.transfer_row_drift(
-            payloads.transfer_restore(old, location, so_link), tied).items() if k not in payloads.UNREADABLE_ROW_KEYS}
+            payloads.transfer_restore(sent_source, location, so_link), tied).items()
+            if k not in payloads.UNREADABLE_ROW_KEYS}
         document: Doc = doc
         if readable:  # the ONE restore PUT of the split (never the link PUT again)
-            document, failed = self._restore_rows(row, company, snap, [(new_key, location, so_link)], doc,
+            document, failed = self._restore_rows(row, company, snap, [(new_key, location, so_link, sent_source)], doc,
                                                   deadline=False)
             if failed:
                 return self._split_stop(row, company, snap, RESTORE_NOT_LANDED, document=document)
@@ -2568,12 +3133,15 @@ class OperationService:
         (a refused book is never named, AC-57-47). Lets a consumer refuse an edit of
         a document keyed to another book (SS-WRITECAP-BOOK)."""
         base_url, _ = self.prims._resolve_write_base_url(company)
+        if base_url == simulate.SIM_BASE_URL:  # SS-AUTOCOUNT-SIMULATE: the simulated book, never a real one
+            return simulate.SIM_BOOK
         return None if base_url is None else guard.assert_write_allowed(base_url)
 
     def capabilities(self, company: AcCompany) -> List[Dict[str, Any]]:
         """Every primitive per kind and every operation, enabled or not and why
         (reads the flags now; no AutoCount call). No usable write connection =
-        every entry off with that reason."""
+        every write entry off with that reason; the pdf entries follow the print door's own
+        settings (source connection, else write connection), not the write gate."""
         base_url, refusal = self.prims._resolve_write_base_url(company)
         off = None if base_url is not None else (refusal[0] if refusal else WRITE_DISABLED)
         items: List[Dict[str, Any]] = []
@@ -2588,10 +3156,18 @@ class OperationService:
         entry(SPLIT_LINK, "PO", capabilities.capable("PO", "edit_doc") and capabilities.capable("PO", "add_line")
               and bool(capabilities.VENDOR_CAPABILITIES.get("link_new_row")))
         entry(LINK_BATCH, "PO", op_capable(OPS["link_row"]))
+        entry(SPO_MOVE, "SPO", spo_move_capable())
         for name, defn in OPS.items():
             entry(name, defn.kind, op_capable(defn))
         # plan 71: project registrations, behind their own admin switch (OFF by default)
         items.extend(ProjectRegistrationService(self.db).capabilities(off))
+        # the AutoCount print door is a read, not tied to the write connection: on per kind only when the
+        # company's connection sets the door and that kind's layout, whatever ``off`` says about writes
+        door = self.prims.print_settings(company)
+        for slug, doc_type in print_door.PDF_KINDS.items():
+            ready = print_door.enabled_for(door, doc_type)
+            items.append({"op": "pdf", "kind": slug, "enabled": ready,
+                          "reasonCode": None if ready else print_door.PDF_NOT_SET_UP})
         return items
 
     def run_primitive(
@@ -2615,8 +3191,9 @@ class OperationService:
             if row.op != label or row.request_hash != request_hash:
                 return primitive_answer(PrimitiveResult(None, OUTCOME_REFUSED, IDEMPOTENCY_CONFLICT), doc_key)
             if row.status == IN_PROGRESS or not row.result_json:
-                return primitive_answer(PrimitiveResult(
-                    None, OUTCOME_REFUSED, OPERATION_IN_PROGRESS, IN_PROGRESS_MESSAGE), doc_key)
+                return dict(primitive_answer(PrimitiveResult(
+                    None, OUTCOME_REFUSED, OPERATION_IN_PROGRESS, IN_PROGRESS_MESSAGE), doc_key),
+                    retryAfterSeconds=retry_after_seconds(self.ops, row))
             return dict(row.result_json)
 
         existing = self.ops.by_key(tenant_id, company_id, key_id, idempotency_key)
@@ -2638,6 +3215,9 @@ class OperationService:
             else:
                 return replay(existing)
         if doc_key is not None:  # a crashed run of ANY kind no longer holds the document (AC-57-43)
+            # SS-WRITE-STUCK-FREE: a dead never-applied row operation on it holds nothing either
+            settle_never_applied_ops(self.db, tenant_id=tenant_id, company_id=company_id, doc_type=kind,
+                                     doc_key=doc_key)
             window = datetime.now(timezone.utc) - timedelta(seconds=BUSY_WINDOW_SECONDS)
             if self.ops.expire_stale_in_progress(tenant_id, company_id, kind, doc_key, window):
                 self.db.commit()
@@ -2847,6 +3427,8 @@ class OperationService:
                 return False
             if info.get("party") and doc.get(party_field) != info["party"]:
                 return False
+            if info.get("ref") and str(doc.get("Ref") or "").strip() != info["ref"]:
+                return False
             if kind in ("PO", "SPO") and (kind == "SPO") != (doc.get("ShippingPO") == "T"):
                 return False
             return not wanted or shape(doc.get("Details") or []) == want_shape
@@ -2902,15 +3484,22 @@ class OperationService:
             "item": base.get("ItemCode"), "uom": base.get("UOM"), "qty": str(base.get("Qty")),
             "location": base.get("Location"), "link": text or "none", "op": row.op,
         }
-        if snap.get("mode") == "partial" and snap.get("received") is not None:
+        if snap.get("mode") == "partial" and snap.get("received") is not None and not snap.get("moveTake"):
             remainder = _dec(base.get("Qty")) - Decimal(snap["received"])
             event.update(
                 mode="partial", cutQty=str(Decimal(snap["received"])), remainderQty=str(remainder),
                 note=f"the line was cut to the received quantity {Decimal(snap['received'])} and its "
                      f"remainder {remainder} could not be added",
             )
-        if snap.get("mode") in ("batch", "doc_batch", "split") or snap.get("mergeInto"):  # could not be confirmed
+        if snap.get("mode") in ("batch", "doc_batch", "split") or snap.get("mergeInto") or snap.get("moveTake"):  # could not be confirmed
             event["mode"] = "check"
+        if snap.get("spoFollows"):  # plan 71 slice 2: the shipping PO lines this split carries (a person checks them)
+            event["spoLines"] = "; ".join(f"SPO {f.get('docNo')} row {(f.get('row') or {}).get('DtlKey')}"
+                                          for f in snap["spoFollows"])
+        if snap.get("mode") == SPO_MOVE_MODE:  # plan 71: the qty asked to move, and where to
+            new = snap.get("newLink") or {}
+            event.update(mode="check", qty=_qty_text(snap.get("take")),
+                         moveTo=f"PO {new.get('FromDocNo')} row {new.get('FromDocDtlKey')}")
         try:
             self._notifier(event)
         except Exception:  # noqa: BLE001 - a mail fault never changes the outcome
@@ -2928,6 +3517,10 @@ class OperationService:
         lead = "A line was deleted in AutoCount and could not be re-created. Re-key it:"
         if event.get("mode") == "check":
             lead = "A change to this line may or may not have reached AutoCount. Check the document there:"
+        if event.get("moveTo"):  # plan 71: an SPO move: where the quantity was going
+            rows.append(("Moving to", event["moveTo"]))
+        if event.get("spoLines"):  # plan 71 slice 2: the shipping PO lines that follow the split
+            rows.append(("Shipping PO lines", event["spoLines"]))
         if event.get("mode") == "partial":
             rows[4] = ("Remainder quantity", event["remainderQty"])
             rows.insert(5, ("Cut to (received)", event["cutQty"]))

@@ -1,0 +1,2174 @@
+{
+ "_source": "generated from service_frontend/lib/planner3d/suggest.ts (the reference); both suites must match",
+ "cases": [
+  {
+   "name": "empty default room",
+   "input": {
+    "design": {
+     "room": {
+      "widthMm": 2400,
+      "lengthMm": 1800,
+      "heightMm": 2600
+     },
+     "openings": [],
+     "items": []
+    },
+    "products": [
+     {
+      "code": "SMP-WC-01",
+      "categoryCode": "toilets",
+      "lengthMm": 680,
+      "widthMm": 380,
+      "heightMm": 780,
+      "frontSide": "width",
+      "mountingHeightMm": null
+     },
+     {
+      "code": "SMP-VAN-80",
+      "categoryCode": "basins",
+      "lengthMm": 800,
+      "widthMm": 460,
+      "heightMm": 850,
+      "frontSide": null,
+      "mountingHeightMm": null
+     },
+     {
+      "code": "SMP-VAN-60",
+      "categoryCode": "basins",
+      "lengthMm": 600,
+      "widthMm": 460,
+      "heightMm": 850,
+      "frontSide": null,
+      "mountingHeightMm": null
+     },
+     {
+      "code": "SMP-MIR-01",
+      "categoryCode": "mirrors",
+      "lengthMm": 600,
+      "widthMm": 140,
+      "heightMm": 700,
+      "frontSide": null,
+      "mountingHeightMm": 1150
+     },
+     {
+      "code": "SMP-SHW-01",
+      "categoryCode": "showers",
+      "lengthMm": 900,
+      "widthMm": 900,
+      "heightMm": 60,
+      "frontSide": null,
+      "mountingHeightMm": null
+     },
+     {
+      "code": "SMP-BTH-01",
+      "categoryCode": "bathtubs",
+      "lengthMm": 1700,
+      "widthMm": 750,
+      "heightMm": 580,
+      "frontSide": null,
+      "mountingHeightMm": null
+     },
+     {
+      "code": "SMP-TAL-01",
+      "categoryCode": "storage",
+      "lengthMm": 400,
+      "widthMm": 350,
+      "heightMm": 1800,
+      "frontSide": null,
+      "mountingHeightMm": null
+     }
+    ],
+    "categories": [
+     {
+      "code": "toilets",
+      "name": "toilets",
+      "displayOrder": 0
+     },
+     {
+      "code": "basins",
+      "name": "basins",
+      "displayOrder": 1
+     },
+     {
+      "code": "mirrors",
+      "name": "mirrors",
+      "displayOrder": 2
+     },
+     {
+      "code": "showers",
+      "name": "showers",
+      "displayOrder": 3
+     },
+     {
+      "code": "bathtubs",
+      "name": "bathtubs",
+      "displayOrder": 4
+     },
+     {
+      "code": "storage",
+      "name": "storage",
+      "displayOrder": 5
+     }
+    ]
+   },
+   "expected": {
+    "design": {
+     "room": {
+      "widthMm": 2400,
+      "lengthMm": 1800,
+      "heightMm": 2600
+     },
+     "openings": [],
+     "items": [
+      {
+       "id": "s1",
+       "code": "SMP-BTH-01",
+       "categoryCode": "bathtubs",
+       "alongMm": 1700,
+       "depthMm": 750,
+       "heightMm": 580,
+       "mountMm": 0,
+       "x": 850,
+       "z": 375,
+       "rotation": 0,
+       "wall": "north"
+      },
+      {
+       "id": "s2",
+       "code": "SMP-SHW-01",
+       "categoryCode": "showers",
+       "alongMm": 900,
+       "depthMm": 900,
+       "heightMm": 60,
+       "mountMm": 0,
+       "x": 450,
+       "z": 1200,
+       "rotation": 90,
+       "wall": "west"
+      },
+      {
+       "id": "s3",
+       "code": "SMP-VAN-80",
+       "categoryCode": "basins",
+       "alongMm": 800,
+       "depthMm": 460,
+       "heightMm": 850,
+       "mountMm": 0,
+       "x": 2170,
+       "z": 400,
+       "rotation": 270,
+       "wall": "east"
+      },
+      {
+       "id": "s4",
+       "code": "SMP-WC-01",
+       "categoryCode": "toilets",
+       "alongMm": 380,
+       "depthMm": 680,
+       "heightMm": 780,
+       "mountMm": 0,
+       "x": 2060,
+       "z": 990,
+       "rotation": 270,
+       "wall": "east"
+      },
+      {
+       "id": "s5",
+       "code": "SMP-TAL-01",
+       "categoryCode": "storage",
+       "alongMm": 400,
+       "depthMm": 350,
+       "heightMm": 1800,
+       "mountMm": 0,
+       "x": 2225,
+       "z": 1400,
+       "rotation": 270,
+       "wall": "east"
+      },
+      {
+       "id": "s6",
+       "code": "SMP-MIR-01",
+       "categoryCode": "mirrors",
+       "alongMm": 600,
+       "depthMm": 140,
+       "heightMm": 700,
+       "mountMm": 1150,
+       "x": 2330,
+       "z": 400,
+       "rotation": 270,
+       "wall": "east"
+      }
+     ]
+    },
+    "addedIds": [
+     "s1",
+     "s2",
+     "s3",
+     "s4",
+     "s5",
+     "s6"
+    ],
+    "leftOut": []
+   }
+  },
+  {
+   "name": "small room leaves big items out",
+   "input": {
+    "design": {
+     "room": {
+      "widthMm": 1200,
+      "lengthMm": 1500,
+      "heightMm": 2600
+     },
+     "openings": [],
+     "items": []
+    },
+    "products": [
+     {
+      "code": "SMP-WC-01",
+      "categoryCode": "toilets",
+      "lengthMm": 680,
+      "widthMm": 380,
+      "heightMm": 780,
+      "frontSide": "width",
+      "mountingHeightMm": null
+     },
+     {
+      "code": "SMP-VAN-80",
+      "categoryCode": "basins",
+      "lengthMm": 800,
+      "widthMm": 460,
+      "heightMm": 850,
+      "frontSide": null,
+      "mountingHeightMm": null
+     },
+     {
+      "code": "SMP-VAN-60",
+      "categoryCode": "basins",
+      "lengthMm": 600,
+      "widthMm": 460,
+      "heightMm": 850,
+      "frontSide": null,
+      "mountingHeightMm": null
+     },
+     {
+      "code": "SMP-MIR-01",
+      "categoryCode": "mirrors",
+      "lengthMm": 600,
+      "widthMm": 140,
+      "heightMm": 700,
+      "frontSide": null,
+      "mountingHeightMm": 1150
+     },
+     {
+      "code": "SMP-SHW-01",
+      "categoryCode": "showers",
+      "lengthMm": 900,
+      "widthMm": 900,
+      "heightMm": 60,
+      "frontSide": null,
+      "mountingHeightMm": null
+     },
+     {
+      "code": "SMP-BTH-01",
+      "categoryCode": "bathtubs",
+      "lengthMm": 1700,
+      "widthMm": 750,
+      "heightMm": 580,
+      "frontSide": null,
+      "mountingHeightMm": null
+     },
+     {
+      "code": "SMP-TAL-01",
+      "categoryCode": "storage",
+      "lengthMm": 400,
+      "widthMm": 350,
+      "heightMm": 1800,
+      "frontSide": null,
+      "mountingHeightMm": null
+     }
+    ],
+    "categories": [
+     {
+      "code": "toilets",
+      "name": "toilets",
+      "displayOrder": 0
+     },
+     {
+      "code": "basins",
+      "name": "basins",
+      "displayOrder": 1
+     },
+     {
+      "code": "mirrors",
+      "name": "mirrors",
+      "displayOrder": 2
+     },
+     {
+      "code": "showers",
+      "name": "showers",
+      "displayOrder": 3
+     },
+     {
+      "code": "bathtubs",
+      "name": "bathtubs",
+      "displayOrder": 4
+     },
+     {
+      "code": "storage",
+      "name": "storage",
+      "displayOrder": 5
+     }
+    ]
+   },
+   "expected": {
+    "design": {
+     "room": {
+      "widthMm": 1200,
+      "lengthMm": 1500,
+      "heightMm": 2600
+     },
+     "openings": [],
+     "items": [
+      {
+       "id": "s1",
+       "code": "SMP-SHW-01",
+       "categoryCode": "showers",
+       "alongMm": 900,
+       "depthMm": 900,
+       "heightMm": 60,
+       "mountMm": 0,
+       "x": 450,
+       "z": 450,
+       "rotation": 0,
+       "wall": "north"
+      },
+      {
+       "id": "s2",
+       "code": "SMP-VAN-80",
+       "categoryCode": "basins",
+       "alongMm": 800,
+       "depthMm": 460,
+       "heightMm": 850,
+       "mountMm": 0,
+       "x": 400,
+       "z": 1270,
+       "rotation": 180,
+       "wall": "south"
+      },
+      {
+       "id": "s3",
+       "code": "SMP-TAL-01",
+       "categoryCode": "storage",
+       "alongMm": 400,
+       "depthMm": 350,
+       "heightMm": 1800,
+       "mountMm": 0,
+       "x": 1025,
+       "z": 1100,
+       "rotation": 270,
+       "wall": "east"
+      },
+      {
+       "id": "s4",
+       "code": "SMP-MIR-01",
+       "categoryCode": "mirrors",
+       "alongMm": 600,
+       "depthMm": 140,
+       "heightMm": 700,
+       "mountMm": 1150,
+       "x": 400,
+       "z": 1430,
+       "rotation": 180,
+       "wall": "south"
+      }
+     ]
+    },
+    "addedIds": [
+     "s1",
+     "s2",
+     "s3",
+     "s4"
+    ],
+    "leftOut": [
+     "toilets",
+     "bathtubs"
+    ]
+   }
+  },
+  {
+   "name": "large room fits everything",
+   "input": {
+    "design": {
+     "room": {
+      "widthMm": 4000,
+      "lengthMm": 3000,
+      "heightMm": 2600
+     },
+     "openings": [],
+     "items": []
+    },
+    "products": [
+     {
+      "code": "SMP-WC-01",
+      "categoryCode": "toilets",
+      "lengthMm": 680,
+      "widthMm": 380,
+      "heightMm": 780,
+      "frontSide": "width",
+      "mountingHeightMm": null
+     },
+     {
+      "code": "SMP-VAN-80",
+      "categoryCode": "basins",
+      "lengthMm": 800,
+      "widthMm": 460,
+      "heightMm": 850,
+      "frontSide": null,
+      "mountingHeightMm": null
+     },
+     {
+      "code": "SMP-VAN-60",
+      "categoryCode": "basins",
+      "lengthMm": 600,
+      "widthMm": 460,
+      "heightMm": 850,
+      "frontSide": null,
+      "mountingHeightMm": null
+     },
+     {
+      "code": "SMP-MIR-01",
+      "categoryCode": "mirrors",
+      "lengthMm": 600,
+      "widthMm": 140,
+      "heightMm": 700,
+      "frontSide": null,
+      "mountingHeightMm": 1150
+     },
+     {
+      "code": "SMP-SHW-01",
+      "categoryCode": "showers",
+      "lengthMm": 900,
+      "widthMm": 900,
+      "heightMm": 60,
+      "frontSide": null,
+      "mountingHeightMm": null
+     },
+     {
+      "code": "SMP-BTH-01",
+      "categoryCode": "bathtubs",
+      "lengthMm": 1700,
+      "widthMm": 750,
+      "heightMm": 580,
+      "frontSide": null,
+      "mountingHeightMm": null
+     },
+     {
+      "code": "SMP-TAL-01",
+      "categoryCode": "storage",
+      "lengthMm": 400,
+      "widthMm": 350,
+      "heightMm": 1800,
+      "frontSide": null,
+      "mountingHeightMm": null
+     }
+    ],
+    "categories": [
+     {
+      "code": "toilets",
+      "name": "toilets",
+      "displayOrder": 0
+     },
+     {
+      "code": "basins",
+      "name": "basins",
+      "displayOrder": 1
+     },
+     {
+      "code": "mirrors",
+      "name": "mirrors",
+      "displayOrder": 2
+     },
+     {
+      "code": "showers",
+      "name": "showers",
+      "displayOrder": 3
+     },
+     {
+      "code": "bathtubs",
+      "name": "bathtubs",
+      "displayOrder": 4
+     },
+     {
+      "code": "storage",
+      "name": "storage",
+      "displayOrder": 5
+     }
+    ]
+   },
+   "expected": {
+    "design": {
+     "room": {
+      "widthMm": 4000,
+      "lengthMm": 3000,
+      "heightMm": 2600
+     },
+     "openings": [],
+     "items": [
+      {
+       "id": "s1",
+       "code": "SMP-BTH-01",
+       "categoryCode": "bathtubs",
+       "alongMm": 1700,
+       "depthMm": 750,
+       "heightMm": 580,
+       "mountMm": 0,
+       "x": 850,
+       "z": 375,
+       "rotation": 0,
+       "wall": "north"
+      },
+      {
+       "id": "s2",
+       "code": "SMP-SHW-01",
+       "categoryCode": "showers",
+       "alongMm": 900,
+       "depthMm": 900,
+       "heightMm": 60,
+       "mountMm": 0,
+       "x": 2150,
+       "z": 450,
+       "rotation": 0,
+       "wall": "north"
+      },
+      {
+       "id": "s3",
+       "code": "SMP-VAN-80",
+       "categoryCode": "basins",
+       "alongMm": 800,
+       "depthMm": 460,
+       "heightMm": 850,
+       "mountMm": 0,
+       "x": 3000,
+       "z": 230,
+       "rotation": 0,
+       "wall": "north"
+      },
+      {
+       "id": "s4",
+       "code": "SMP-WC-01",
+       "categoryCode": "toilets",
+       "alongMm": 380,
+       "depthMm": 680,
+       "heightMm": 780,
+       "mountMm": 0,
+       "x": 3590,
+       "z": 340,
+       "rotation": 0,
+       "wall": "north"
+      },
+      {
+       "id": "s5",
+       "code": "SMP-TAL-01",
+       "categoryCode": "storage",
+       "alongMm": 400,
+       "depthMm": 350,
+       "heightMm": 1800,
+       "mountMm": 0,
+       "x": 175,
+       "z": 950,
+       "rotation": 90,
+       "wall": "west"
+      },
+      {
+       "id": "s6",
+       "code": "SMP-MIR-01",
+       "categoryCode": "mirrors",
+       "alongMm": 600,
+       "depthMm": 140,
+       "heightMm": 700,
+       "mountMm": 1150,
+       "x": 3000,
+       "z": 70,
+       "rotation": 0,
+       "wall": "north"
+      }
+     ]
+    },
+    "addedIds": [
+     "s1",
+     "s2",
+     "s3",
+     "s4",
+     "s5",
+     "s6"
+    ],
+    "leftOut": []
+   }
+  },
+  {
+   "name": "door and window",
+   "input": {
+    "design": {
+     "room": {
+      "widthMm": 2400,
+      "lengthMm": 1800,
+      "heightMm": 2600
+     },
+     "openings": [
+      {
+       "kind": "door",
+       "wall": "south",
+       "widthMm": 800,
+       "centreMm": 1200
+      },
+      {
+       "kind": "window",
+       "wall": "north",
+       "widthMm": 600,
+       "centreMm": 1200
+      }
+     ],
+     "items": []
+    },
+    "products": [
+     {
+      "code": "SMP-WC-01",
+      "categoryCode": "toilets",
+      "lengthMm": 680,
+      "widthMm": 380,
+      "heightMm": 780,
+      "frontSide": "width",
+      "mountingHeightMm": null
+     },
+     {
+      "code": "SMP-VAN-80",
+      "categoryCode": "basins",
+      "lengthMm": 800,
+      "widthMm": 460,
+      "heightMm": 850,
+      "frontSide": null,
+      "mountingHeightMm": null
+     },
+     {
+      "code": "SMP-VAN-60",
+      "categoryCode": "basins",
+      "lengthMm": 600,
+      "widthMm": 460,
+      "heightMm": 850,
+      "frontSide": null,
+      "mountingHeightMm": null
+     },
+     {
+      "code": "SMP-MIR-01",
+      "categoryCode": "mirrors",
+      "lengthMm": 600,
+      "widthMm": 140,
+      "heightMm": 700,
+      "frontSide": null,
+      "mountingHeightMm": 1150
+     },
+     {
+      "code": "SMP-SHW-01",
+      "categoryCode": "showers",
+      "lengthMm": 900,
+      "widthMm": 900,
+      "heightMm": 60,
+      "frontSide": null,
+      "mountingHeightMm": null
+     },
+     {
+      "code": "SMP-BTH-01",
+      "categoryCode": "bathtubs",
+      "lengthMm": 1700,
+      "widthMm": 750,
+      "heightMm": 580,
+      "frontSide": null,
+      "mountingHeightMm": null
+     },
+     {
+      "code": "SMP-TAL-01",
+      "categoryCode": "storage",
+      "lengthMm": 400,
+      "widthMm": 350,
+      "heightMm": 1800,
+      "frontSide": null,
+      "mountingHeightMm": null
+     }
+    ],
+    "categories": [
+     {
+      "code": "toilets",
+      "name": "toilets",
+      "displayOrder": 0
+     },
+     {
+      "code": "basins",
+      "name": "basins",
+      "displayOrder": 1
+     },
+     {
+      "code": "mirrors",
+      "name": "mirrors",
+      "displayOrder": 2
+     },
+     {
+      "code": "showers",
+      "name": "showers",
+      "displayOrder": 3
+     },
+     {
+      "code": "bathtubs",
+      "name": "bathtubs",
+      "displayOrder": 4
+     },
+     {
+      "code": "storage",
+      "name": "storage",
+      "displayOrder": 5
+     }
+    ]
+   },
+   "expected": {
+    "design": {
+     "room": {
+      "widthMm": 2400,
+      "lengthMm": 1800,
+      "heightMm": 2600
+     },
+     "openings": [
+      {
+       "kind": "door",
+       "wall": "south",
+       "widthMm": 800,
+       "centreMm": 1200
+      },
+      {
+       "kind": "window",
+       "wall": "north",
+       "widthMm": 600,
+       "centreMm": 1200
+      }
+     ],
+     "items": [
+      {
+       "id": "s1",
+       "code": "SMP-BTH-01",
+       "categoryCode": "bathtubs",
+       "alongMm": 1700,
+       "depthMm": 750,
+       "heightMm": 580,
+       "mountMm": 0,
+       "x": 850,
+       "z": 375,
+       "rotation": 0,
+       "wall": "north"
+      },
+      {
+       "id": "s2",
+       "code": "SMP-VAN-80",
+       "categoryCode": "basins",
+       "alongMm": 800,
+       "depthMm": 460,
+       "heightMm": 850,
+       "mountMm": 0,
+       "x": 230,
+       "z": 1150,
+       "rotation": 90,
+       "wall": "west"
+      },
+      {
+       "id": "s3",
+       "code": "SMP-WC-01",
+       "categoryCode": "toilets",
+       "alongMm": 380,
+       "depthMm": 680,
+       "heightMm": 780,
+       "mountMm": 0,
+       "x": 1890,
+       "z": 340,
+       "rotation": 0,
+       "wall": "north"
+      },
+      {
+       "id": "s4",
+       "code": "SMP-TAL-01",
+       "categoryCode": "storage",
+       "alongMm": 400,
+       "depthMm": 350,
+       "heightMm": 1800,
+       "mountMm": 0,
+       "x": 2225,
+       "z": 900,
+       "rotation": 270,
+       "wall": "east"
+      },
+      {
+       "id": "s5",
+       "code": "SMP-MIR-01",
+       "categoryCode": "mirrors",
+       "alongMm": 600,
+       "depthMm": 140,
+       "heightMm": 700,
+       "mountMm": 1150,
+       "x": 70,
+       "z": 1150,
+       "rotation": 90,
+       "wall": "west"
+      }
+     ]
+    },
+    "addedIds": [
+     "s1",
+     "s2",
+     "s3",
+     "s4",
+     "s5"
+    ],
+    "leftOut": [
+     "showers"
+    ]
+   }
+  },
+  {
+   "name": "door on the west wall",
+   "input": {
+    "design": {
+     "room": {
+      "widthMm": 2000,
+      "lengthMm": 2600,
+      "heightMm": 2600
+     },
+     "openings": [
+      {
+       "kind": "door",
+       "wall": "west",
+       "widthMm": 800,
+       "centreMm": 500
+      }
+     ],
+     "items": []
+    },
+    "products": [
+     {
+      "code": "SMP-WC-01",
+      "categoryCode": "toilets",
+      "lengthMm": 680,
+      "widthMm": 380,
+      "heightMm": 780,
+      "frontSide": "width",
+      "mountingHeightMm": null
+     },
+     {
+      "code": "SMP-VAN-80",
+      "categoryCode": "basins",
+      "lengthMm": 800,
+      "widthMm": 460,
+      "heightMm": 850,
+      "frontSide": null,
+      "mountingHeightMm": null
+     },
+     {
+      "code": "SMP-VAN-60",
+      "categoryCode": "basins",
+      "lengthMm": 600,
+      "widthMm": 460,
+      "heightMm": 850,
+      "frontSide": null,
+      "mountingHeightMm": null
+     },
+     {
+      "code": "SMP-MIR-01",
+      "categoryCode": "mirrors",
+      "lengthMm": 600,
+      "widthMm": 140,
+      "heightMm": 700,
+      "frontSide": null,
+      "mountingHeightMm": 1150
+     },
+     {
+      "code": "SMP-SHW-01",
+      "categoryCode": "showers",
+      "lengthMm": 900,
+      "widthMm": 900,
+      "heightMm": 60,
+      "frontSide": null,
+      "mountingHeightMm": null
+     },
+     {
+      "code": "SMP-BTH-01",
+      "categoryCode": "bathtubs",
+      "lengthMm": 1700,
+      "widthMm": 750,
+      "heightMm": 580,
+      "frontSide": null,
+      "mountingHeightMm": null
+     },
+     {
+      "code": "SMP-TAL-01",
+      "categoryCode": "storage",
+      "lengthMm": 400,
+      "widthMm": 350,
+      "heightMm": 1800,
+      "frontSide": null,
+      "mountingHeightMm": null
+     }
+    ],
+    "categories": [
+     {
+      "code": "toilets",
+      "name": "toilets",
+      "displayOrder": 0
+     },
+     {
+      "code": "basins",
+      "name": "basins",
+      "displayOrder": 1
+     },
+     {
+      "code": "mirrors",
+      "name": "mirrors",
+      "displayOrder": 2
+     },
+     {
+      "code": "showers",
+      "name": "showers",
+      "displayOrder": 3
+     },
+     {
+      "code": "bathtubs",
+      "name": "bathtubs",
+      "displayOrder": 4
+     },
+     {
+      "code": "storage",
+      "name": "storage",
+      "displayOrder": 5
+     }
+    ]
+   },
+   "expected": {
+    "design": {
+     "room": {
+      "widthMm": 2000,
+      "lengthMm": 2600,
+      "heightMm": 2600
+     },
+     "openings": [
+      {
+       "kind": "door",
+       "wall": "west",
+       "widthMm": 800,
+       "centreMm": 500
+      }
+     ],
+     "items": [
+      {
+       "id": "s1",
+       "code": "SMP-BTH-01",
+       "categoryCode": "bathtubs",
+       "alongMm": 1700,
+       "depthMm": 750,
+       "heightMm": 580,
+       "mountMm": 0,
+       "x": 375,
+       "z": 1750,
+       "rotation": 90,
+       "wall": "west"
+      },
+      {
+       "id": "s2",
+       "code": "SMP-SHW-01",
+       "categoryCode": "showers",
+       "alongMm": 900,
+       "depthMm": 900,
+       "heightMm": 60,
+       "mountMm": 0,
+       "x": 1250,
+       "z": 450,
+       "rotation": 0,
+       "wall": "north"
+      },
+      {
+       "id": "s3",
+       "code": "SMP-VAN-80",
+       "categoryCode": "basins",
+       "alongMm": 800,
+       "depthMm": 460,
+       "heightMm": 850,
+       "mountMm": 0,
+       "x": 1770,
+       "z": 1300,
+       "rotation": 270,
+       "wall": "east"
+      },
+      {
+       "id": "s4",
+       "code": "SMP-WC-01",
+       "categoryCode": "toilets",
+       "alongMm": 380,
+       "depthMm": 680,
+       "heightMm": 780,
+       "mountMm": 0,
+       "x": 1660,
+       "z": 1890,
+       "rotation": 270,
+       "wall": "east"
+      },
+      {
+       "id": "s5",
+       "code": "SMP-TAL-01",
+       "categoryCode": "storage",
+       "alongMm": 400,
+       "depthMm": 350,
+       "heightMm": 1800,
+       "mountMm": 0,
+       "x": 1825,
+       "z": 2300,
+       "rotation": 270,
+       "wall": "east"
+      },
+      {
+       "id": "s6",
+       "code": "SMP-MIR-01",
+       "categoryCode": "mirrors",
+       "alongMm": 600,
+       "depthMm": 140,
+       "heightMm": 700,
+       "mountMm": 1150,
+       "x": 1930,
+       "z": 1300,
+       "rotation": 270,
+       "wall": "east"
+      }
+     ]
+    },
+    "addedIds": [
+     "s1",
+     "s2",
+     "s3",
+     "s4",
+     "s5",
+     "s6"
+    ],
+    "leftOut": []
+   }
+  },
+  {
+   "name": "existing toilet is kept and not added again",
+   "input": {
+    "design": {
+     "room": {
+      "widthMm": 2400,
+      "lengthMm": 1800,
+      "heightMm": 2600
+     },
+     "openings": [],
+     "items": [
+      {
+       "id": "own1",
+       "code": "SMP-WC-01",
+       "categoryCode": "toilets",
+       "alongMm": 380,
+       "depthMm": 680,
+       "heightMm": 780,
+       "mountMm": 0,
+       "x": 190,
+       "z": 340,
+       "rotation": 0,
+       "wall": "north"
+      }
+     ]
+    },
+    "products": [
+     {
+      "code": "SMP-WC-01",
+      "categoryCode": "toilets",
+      "lengthMm": 680,
+      "widthMm": 380,
+      "heightMm": 780,
+      "frontSide": "width",
+      "mountingHeightMm": null
+     },
+     {
+      "code": "SMP-VAN-80",
+      "categoryCode": "basins",
+      "lengthMm": 800,
+      "widthMm": 460,
+      "heightMm": 850,
+      "frontSide": null,
+      "mountingHeightMm": null
+     },
+     {
+      "code": "SMP-VAN-60",
+      "categoryCode": "basins",
+      "lengthMm": 600,
+      "widthMm": 460,
+      "heightMm": 850,
+      "frontSide": null,
+      "mountingHeightMm": null
+     },
+     {
+      "code": "SMP-MIR-01",
+      "categoryCode": "mirrors",
+      "lengthMm": 600,
+      "widthMm": 140,
+      "heightMm": 700,
+      "frontSide": null,
+      "mountingHeightMm": 1150
+     },
+     {
+      "code": "SMP-SHW-01",
+      "categoryCode": "showers",
+      "lengthMm": 900,
+      "widthMm": 900,
+      "heightMm": 60,
+      "frontSide": null,
+      "mountingHeightMm": null
+     },
+     {
+      "code": "SMP-BTH-01",
+      "categoryCode": "bathtubs",
+      "lengthMm": 1700,
+      "widthMm": 750,
+      "heightMm": 580,
+      "frontSide": null,
+      "mountingHeightMm": null
+     },
+     {
+      "code": "SMP-TAL-01",
+      "categoryCode": "storage",
+      "lengthMm": 400,
+      "widthMm": 350,
+      "heightMm": 1800,
+      "frontSide": null,
+      "mountingHeightMm": null
+     }
+    ],
+    "categories": [
+     {
+      "code": "toilets",
+      "name": "toilets",
+      "displayOrder": 0
+     },
+     {
+      "code": "basins",
+      "name": "basins",
+      "displayOrder": 1
+     },
+     {
+      "code": "mirrors",
+      "name": "mirrors",
+      "displayOrder": 2
+     },
+     {
+      "code": "showers",
+      "name": "showers",
+      "displayOrder": 3
+     },
+     {
+      "code": "bathtubs",
+      "name": "bathtubs",
+      "displayOrder": 4
+     },
+     {
+      "code": "storage",
+      "name": "storage",
+      "displayOrder": 5
+     }
+    ]
+   },
+   "expected": {
+    "design": {
+     "room": {
+      "widthMm": 2400,
+      "lengthMm": 1800,
+      "heightMm": 2600
+     },
+     "openings": [],
+     "items": [
+      {
+       "id": "own1",
+       "code": "SMP-WC-01",
+       "categoryCode": "toilets",
+       "alongMm": 380,
+       "depthMm": 680,
+       "heightMm": 780,
+       "mountMm": 0,
+       "x": 190,
+       "z": 340,
+       "rotation": 0,
+       "wall": "north"
+      },
+      {
+       "id": "s1",
+       "code": "SMP-BTH-01",
+       "categoryCode": "bathtubs",
+       "alongMm": 1700,
+       "depthMm": 750,
+       "heightMm": 580,
+       "mountMm": 0,
+       "x": 1250,
+       "z": 375,
+       "rotation": 0,
+       "wall": "north"
+      },
+      {
+       "id": "s2",
+       "code": "SMP-SHW-01",
+       "categoryCode": "showers",
+       "alongMm": 900,
+       "depthMm": 900,
+       "heightMm": 60,
+       "mountMm": 0,
+       "x": 450,
+       "z": 1200,
+       "rotation": 90,
+       "wall": "west"
+      },
+      {
+       "id": "s3",
+       "code": "SMP-VAN-80",
+       "categoryCode": "basins",
+       "alongMm": 800,
+       "depthMm": 460,
+       "heightMm": 850,
+       "mountMm": 0,
+       "x": 2170,
+       "z": 1150,
+       "rotation": 270,
+       "wall": "east"
+      },
+      {
+       "id": "s4",
+       "code": "SMP-TAL-01",
+       "categoryCode": "storage",
+       "alongMm": 400,
+       "depthMm": 350,
+       "heightMm": 1800,
+       "mountMm": 0,
+       "x": 1100,
+       "z": 1625,
+       "rotation": 180,
+       "wall": "south"
+      },
+      {
+       "id": "s5",
+       "code": "SMP-MIR-01",
+       "categoryCode": "mirrors",
+       "alongMm": 600,
+       "depthMm": 140,
+       "heightMm": 700,
+       "mountMm": 1150,
+       "x": 2330,
+       "z": 1150,
+       "rotation": 270,
+       "wall": "east"
+      }
+     ]
+    },
+    "addedIds": [
+     "s1",
+     "s2",
+     "s3",
+     "s4",
+     "s5"
+    ],
+    "leftOut": []
+   }
+  },
+  {
+   "name": "no categories: product order wins",
+   "input": {
+    "design": {
+     "room": {
+      "widthMm": 2400,
+      "lengthMm": 1800,
+      "heightMm": 2600
+     },
+     "openings": [],
+     "items": []
+    },
+    "products": [
+     {
+      "code": "SMP-WC-01",
+      "categoryCode": "toilets",
+      "lengthMm": 680,
+      "widthMm": 380,
+      "heightMm": 780,
+      "frontSide": "width",
+      "mountingHeightMm": null
+     },
+     {
+      "code": "SMP-VAN-80",
+      "categoryCode": "basins",
+      "lengthMm": 800,
+      "widthMm": 460,
+      "heightMm": 850,
+      "frontSide": null,
+      "mountingHeightMm": null
+     },
+     {
+      "code": "SMP-VAN-60",
+      "categoryCode": "basins",
+      "lengthMm": 600,
+      "widthMm": 460,
+      "heightMm": 850,
+      "frontSide": null,
+      "mountingHeightMm": null
+     },
+     {
+      "code": "SMP-MIR-01",
+      "categoryCode": "mirrors",
+      "lengthMm": 600,
+      "widthMm": 140,
+      "heightMm": 700,
+      "frontSide": null,
+      "mountingHeightMm": 1150
+     },
+     {
+      "code": "SMP-SHW-01",
+      "categoryCode": "showers",
+      "lengthMm": 900,
+      "widthMm": 900,
+      "heightMm": 60,
+      "frontSide": null,
+      "mountingHeightMm": null
+     },
+     {
+      "code": "SMP-BTH-01",
+      "categoryCode": "bathtubs",
+      "lengthMm": 1700,
+      "widthMm": 750,
+      "heightMm": 580,
+      "frontSide": null,
+      "mountingHeightMm": null
+     },
+     {
+      "code": "SMP-TAL-01",
+      "categoryCode": "storage",
+      "lengthMm": 400,
+      "widthMm": 350,
+      "heightMm": 1800,
+      "frontSide": null,
+      "mountingHeightMm": null
+     }
+    ],
+    "categories": []
+   },
+   "expected": {
+    "design": {
+     "room": {
+      "widthMm": 2400,
+      "lengthMm": 1800,
+      "heightMm": 2600
+     },
+     "openings": [],
+     "items": [
+      {
+       "id": "s1",
+       "code": "SMP-BTH-01",
+       "categoryCode": "bathtubs",
+       "alongMm": 1700,
+       "depthMm": 750,
+       "heightMm": 580,
+       "mountMm": 0,
+       "x": 850,
+       "z": 375,
+       "rotation": 0,
+       "wall": "north"
+      },
+      {
+       "id": "s2",
+       "code": "SMP-SHW-01",
+       "categoryCode": "showers",
+       "alongMm": 900,
+       "depthMm": 900,
+       "heightMm": 60,
+       "mountMm": 0,
+       "x": 450,
+       "z": 1200,
+       "rotation": 90,
+       "wall": "west"
+      },
+      {
+       "id": "s3",
+       "code": "SMP-VAN-80",
+       "categoryCode": "basins",
+       "alongMm": 800,
+       "depthMm": 460,
+       "heightMm": 850,
+       "mountMm": 0,
+       "x": 2170,
+       "z": 400,
+       "rotation": 270,
+       "wall": "east"
+      },
+      {
+       "id": "s4",
+       "code": "SMP-WC-01",
+       "categoryCode": "toilets",
+       "alongMm": 380,
+       "depthMm": 680,
+       "heightMm": 780,
+       "mountMm": 0,
+       "x": 2060,
+       "z": 990,
+       "rotation": 270,
+       "wall": "east"
+      },
+      {
+       "id": "s5",
+       "code": "SMP-TAL-01",
+       "categoryCode": "storage",
+       "alongMm": 400,
+       "depthMm": 350,
+       "heightMm": 1800,
+       "mountMm": 0,
+       "x": 2225,
+       "z": 1400,
+       "rotation": 270,
+       "wall": "east"
+      },
+      {
+       "id": "s6",
+       "code": "SMP-MIR-01",
+       "categoryCode": "mirrors",
+       "alongMm": 600,
+       "depthMm": 140,
+       "heightMm": 700,
+       "mountMm": 1150,
+       "x": 2330,
+       "z": 400,
+       "rotation": 270,
+       "wall": "east"
+      }
+     ]
+    },
+    "addedIds": [
+     "s1",
+     "s2",
+     "s3",
+     "s4",
+     "s5",
+     "s6"
+    ],
+    "leftOut": []
+   }
+  },
+  {
+   "name": "displayOrder reversed",
+   "input": {
+    "design": {
+     "room": {
+      "widthMm": 2400,
+      "lengthMm": 1800,
+      "heightMm": 2600
+     },
+     "openings": [],
+     "items": []
+    },
+    "products": [
+     {
+      "code": "SMP-WC-01",
+      "categoryCode": "toilets",
+      "lengthMm": 680,
+      "widthMm": 380,
+      "heightMm": 780,
+      "frontSide": "width",
+      "mountingHeightMm": null
+     },
+     {
+      "code": "SMP-VAN-80",
+      "categoryCode": "basins",
+      "lengthMm": 800,
+      "widthMm": 460,
+      "heightMm": 850,
+      "frontSide": null,
+      "mountingHeightMm": null
+     },
+     {
+      "code": "SMP-VAN-60",
+      "categoryCode": "basins",
+      "lengthMm": 600,
+      "widthMm": 460,
+      "heightMm": 850,
+      "frontSide": null,
+      "mountingHeightMm": null
+     },
+     {
+      "code": "SMP-MIR-01",
+      "categoryCode": "mirrors",
+      "lengthMm": 600,
+      "widthMm": 140,
+      "heightMm": 700,
+      "frontSide": null,
+      "mountingHeightMm": 1150
+     },
+     {
+      "code": "SMP-SHW-01",
+      "categoryCode": "showers",
+      "lengthMm": 900,
+      "widthMm": 900,
+      "heightMm": 60,
+      "frontSide": null,
+      "mountingHeightMm": null
+     },
+     {
+      "code": "SMP-BTH-01",
+      "categoryCode": "bathtubs",
+      "lengthMm": 1700,
+      "widthMm": 750,
+      "heightMm": 580,
+      "frontSide": null,
+      "mountingHeightMm": null
+     },
+     {
+      "code": "SMP-TAL-01",
+      "categoryCode": "storage",
+      "lengthMm": 400,
+      "widthMm": 350,
+      "heightMm": 1800,
+      "frontSide": null,
+      "mountingHeightMm": null
+     }
+    ],
+    "categories": [
+     {
+      "code": "toilets",
+      "name": "toilets",
+      "displayOrder": 10
+     },
+     {
+      "code": "basins",
+      "name": "basins",
+      "displayOrder": 9
+     },
+     {
+      "code": "mirrors",
+      "name": "mirrors",
+      "displayOrder": 8
+     },
+     {
+      "code": "showers",
+      "name": "showers",
+      "displayOrder": 7
+     },
+     {
+      "code": "bathtubs",
+      "name": "bathtubs",
+      "displayOrder": 6
+     },
+     {
+      "code": "storage",
+      "name": "storage",
+      "displayOrder": 5
+     }
+    ]
+   },
+   "expected": {
+    "design": {
+     "room": {
+      "widthMm": 2400,
+      "lengthMm": 1800,
+      "heightMm": 2600
+     },
+     "openings": [],
+     "items": [
+      {
+       "id": "s1",
+       "code": "SMP-BTH-01",
+       "categoryCode": "bathtubs",
+       "alongMm": 1700,
+       "depthMm": 750,
+       "heightMm": 580,
+       "mountMm": 0,
+       "x": 850,
+       "z": 375,
+       "rotation": 0,
+       "wall": "north"
+      },
+      {
+       "id": "s2",
+       "code": "SMP-SHW-01",
+       "categoryCode": "showers",
+       "alongMm": 900,
+       "depthMm": 900,
+       "heightMm": 60,
+       "mountMm": 0,
+       "x": 450,
+       "z": 1200,
+       "rotation": 90,
+       "wall": "west"
+      },
+      {
+       "id": "s3",
+       "code": "SMP-VAN-80",
+       "categoryCode": "basins",
+       "alongMm": 800,
+       "depthMm": 460,
+       "heightMm": 850,
+       "mountMm": 0,
+       "x": 2170,
+       "z": 400,
+       "rotation": 270,
+       "wall": "east"
+      },
+      {
+       "id": "s4",
+       "code": "SMP-WC-01",
+       "categoryCode": "toilets",
+       "alongMm": 380,
+       "depthMm": 680,
+       "heightMm": 780,
+       "mountMm": 0,
+       "x": 2060,
+       "z": 990,
+       "rotation": 270,
+       "wall": "east"
+      },
+      {
+       "id": "s5",
+       "code": "SMP-TAL-01",
+       "categoryCode": "storage",
+       "alongMm": 400,
+       "depthMm": 350,
+       "heightMm": 1800,
+       "mountMm": 0,
+       "x": 2225,
+       "z": 1400,
+       "rotation": 270,
+       "wall": "east"
+      },
+      {
+       "id": "s6",
+       "code": "SMP-MIR-01",
+       "categoryCode": "mirrors",
+       "alongMm": 600,
+       "depthMm": 140,
+       "heightMm": 700,
+       "mountMm": 1150,
+       "x": 2330,
+       "z": 400,
+       "rotation": 270,
+       "wall": "east"
+      }
+     ]
+    },
+    "addedIds": [
+     "s1",
+     "s2",
+     "s3",
+     "s4",
+     "s5",
+     "s6"
+    ],
+    "leftOut": []
+   }
+  },
+  {
+   "name": "unplaceable products are skipped",
+   "input": {
+    "design": {
+     "room": {
+      "widthMm": 2400,
+      "lengthMm": 1800,
+      "heightMm": 2600
+     },
+     "openings": [],
+     "items": []
+    },
+    "products": [
+     {
+      "code": "NOSIZE",
+      "categoryCode": "toilets",
+      "lengthMm": null,
+      "widthMm": 380,
+      "heightMm": 780,
+      "frontSide": null,
+      "mountingHeightMm": null
+     },
+     {
+      "code": "ZERO",
+      "categoryCode": "basins",
+      "lengthMm": 0,
+      "widthMm": 460,
+      "heightMm": 850,
+      "frontSide": null,
+      "mountingHeightMm": null
+     },
+     {
+      "code": "SMP-MIR-01",
+      "categoryCode": "mirrors",
+      "lengthMm": 600,
+      "widthMm": 140,
+      "heightMm": 700,
+      "frontSide": null,
+      "mountingHeightMm": 1150
+     },
+     {
+      "code": "SMP-SHW-01",
+      "categoryCode": "showers",
+      "lengthMm": 900,
+      "widthMm": 900,
+      "heightMm": 60,
+      "frontSide": null,
+      "mountingHeightMm": null
+     },
+     {
+      "code": "SMP-BTH-01",
+      "categoryCode": "bathtubs",
+      "lengthMm": 1700,
+      "widthMm": 750,
+      "heightMm": 580,
+      "frontSide": null,
+      "mountingHeightMm": null
+     },
+     {
+      "code": "SMP-TAL-01",
+      "categoryCode": "storage",
+      "lengthMm": 400,
+      "widthMm": 350,
+      "heightMm": 1800,
+      "frontSide": null,
+      "mountingHeightMm": null
+     }
+    ],
+    "categories": [
+     {
+      "code": "toilets",
+      "name": "toilets",
+      "displayOrder": 0
+     },
+     {
+      "code": "basins",
+      "name": "basins",
+      "displayOrder": 1
+     },
+     {
+      "code": "mirrors",
+      "name": "mirrors",
+      "displayOrder": 2
+     },
+     {
+      "code": "showers",
+      "name": "showers",
+      "displayOrder": 3
+     },
+     {
+      "code": "bathtubs",
+      "name": "bathtubs",
+      "displayOrder": 4
+     },
+     {
+      "code": "storage",
+      "name": "storage",
+      "displayOrder": 5
+     }
+    ]
+   },
+   "expected": {
+    "design": {
+     "room": {
+      "widthMm": 2400,
+      "lengthMm": 1800,
+      "heightMm": 2600
+     },
+     "openings": [],
+     "items": [
+      {
+       "id": "s1",
+       "code": "SMP-BTH-01",
+       "categoryCode": "bathtubs",
+       "alongMm": 1700,
+       "depthMm": 750,
+       "heightMm": 580,
+       "mountMm": 0,
+       "x": 850,
+       "z": 375,
+       "rotation": 0,
+       "wall": "north"
+      },
+      {
+       "id": "s2",
+       "code": "SMP-SHW-01",
+       "categoryCode": "showers",
+       "alongMm": 900,
+       "depthMm": 900,
+       "heightMm": 60,
+       "mountMm": 0,
+       "x": 450,
+       "z": 1200,
+       "rotation": 90,
+       "wall": "west"
+      },
+      {
+       "id": "s3",
+       "code": "SMP-TAL-01",
+       "categoryCode": "storage",
+       "alongMm": 400,
+       "depthMm": 350,
+       "heightMm": 1800,
+       "mountMm": 0,
+       "x": 1900,
+       "z": 175,
+       "rotation": 0,
+       "wall": "north"
+      },
+      {
+       "id": "s4",
+       "code": "SMP-MIR-01",
+       "categoryCode": "mirrors",
+       "alongMm": 600,
+       "depthMm": 140,
+       "heightMm": 700,
+       "mountMm": 1150,
+       "x": 70,
+       "z": 1200,
+       "rotation": 90,
+       "wall": "west"
+      }
+     ]
+    },
+    "addedIds": [
+     "s1",
+     "s2",
+     "s3",
+     "s4"
+    ],
+    "leftOut": []
+   }
+  },
+  {
+   "name": "nothing in the catalogue",
+   "input": {
+    "design": {
+     "room": {
+      "widthMm": 2400,
+      "lengthMm": 1800,
+      "heightMm": 2600
+     },
+     "openings": [],
+     "items": []
+    },
+    "products": [],
+    "categories": [
+     {
+      "code": "toilets",
+      "name": "toilets",
+      "displayOrder": 0
+     },
+     {
+      "code": "basins",
+      "name": "basins",
+      "displayOrder": 1
+     },
+     {
+      "code": "mirrors",
+      "name": "mirrors",
+      "displayOrder": 2
+     },
+     {
+      "code": "showers",
+      "name": "showers",
+      "displayOrder": 3
+     },
+     {
+      "code": "bathtubs",
+      "name": "bathtubs",
+      "displayOrder": 4
+     },
+     {
+      "code": "storage",
+      "name": "storage",
+      "displayOrder": 5
+     }
+    ]
+   },
+   "expected": {
+    "design": {
+     "room": {
+      "widthMm": 2400,
+      "lengthMm": 1800,
+      "heightMm": 2600
+     },
+     "openings": [],
+     "items": []
+    },
+    "addedIds": [],
+    "leftOut": []
+   }
+  },
+  {
+   "name": "mirror only, no host",
+   "input": {
+    "design": {
+     "room": {
+      "widthMm": 2400,
+      "lengthMm": 1800,
+      "heightMm": 2600
+     },
+     "openings": [],
+     "items": []
+    },
+    "products": [
+     {
+      "code": "SMP-MIR-01",
+      "categoryCode": "mirrors",
+      "lengthMm": 600,
+      "widthMm": 140,
+      "heightMm": 700,
+      "frontSide": null,
+      "mountingHeightMm": 1150
+     }
+    ],
+    "categories": [
+     {
+      "code": "toilets",
+      "name": "toilets",
+      "displayOrder": 0
+     },
+     {
+      "code": "basins",
+      "name": "basins",
+      "displayOrder": 1
+     },
+     {
+      "code": "mirrors",
+      "name": "mirrors",
+      "displayOrder": 2
+     },
+     {
+      "code": "showers",
+      "name": "showers",
+      "displayOrder": 3
+     },
+     {
+      "code": "bathtubs",
+      "name": "bathtubs",
+      "displayOrder": 4
+     },
+     {
+      "code": "storage",
+      "name": "storage",
+      "displayOrder": 5
+     }
+    ]
+   },
+   "expected": {
+    "design": {
+     "room": {
+      "widthMm": 2400,
+      "lengthMm": 1800,
+      "heightMm": 2600
+     },
+     "openings": [],
+     "items": [
+      {
+       "id": "s1",
+       "code": "SMP-MIR-01",
+       "categoryCode": "mirrors",
+       "alongMm": 600,
+       "depthMm": 140,
+       "heightMm": 700,
+       "mountMm": 1150,
+       "x": 300,
+       "z": 70,
+       "rotation": 0,
+       "wall": "north"
+      }
+     ]
+    },
+    "addedIds": [
+     "s1"
+    ],
+    "leftOut": []
+   }
+  },
+  {
+   "name": "narrow room",
+   "input": {
+    "design": {
+     "room": {
+      "widthMm": 1000,
+      "lengthMm": 3000,
+      "heightMm": 2600
+     },
+     "openings": [],
+     "items": []
+    },
+    "products": [
+     {
+      "code": "SMP-WC-01",
+      "categoryCode": "toilets",
+      "lengthMm": 680,
+      "widthMm": 380,
+      "heightMm": 780,
+      "frontSide": "width",
+      "mountingHeightMm": null
+     },
+     {
+      "code": "SMP-VAN-80",
+      "categoryCode": "basins",
+      "lengthMm": 800,
+      "widthMm": 460,
+      "heightMm": 850,
+      "frontSide": null,
+      "mountingHeightMm": null
+     },
+     {
+      "code": "SMP-VAN-60",
+      "categoryCode": "basins",
+      "lengthMm": 600,
+      "widthMm": 460,
+      "heightMm": 850,
+      "frontSide": null,
+      "mountingHeightMm": null
+     },
+     {
+      "code": "SMP-MIR-01",
+      "categoryCode": "mirrors",
+      "lengthMm": 600,
+      "widthMm": 140,
+      "heightMm": 700,
+      "frontSide": null,
+      "mountingHeightMm": 1150
+     },
+     {
+      "code": "SMP-SHW-01",
+      "categoryCode": "showers",
+      "lengthMm": 900,
+      "widthMm": 900,
+      "heightMm": 60,
+      "frontSide": null,
+      "mountingHeightMm": null
+     },
+     {
+      "code": "SMP-BTH-01",
+      "categoryCode": "bathtubs",
+      "lengthMm": 1700,
+      "widthMm": 750,
+      "heightMm": 580,
+      "frontSide": null,
+      "mountingHeightMm": null
+     },
+     {
+      "code": "SMP-TAL-01",
+      "categoryCode": "storage",
+      "lengthMm": 400,
+      "widthMm": 350,
+      "heightMm": 1800,
+      "frontSide": null,
+      "mountingHeightMm": null
+     }
+    ],
+    "categories": [
+     {
+      "code": "toilets",
+      "name": "toilets",
+      "displayOrder": 0
+     },
+     {
+      "code": "basins",
+      "name": "basins",
+      "displayOrder": 1
+     },
+     {
+      "code": "mirrors",
+      "name": "mirrors",
+      "displayOrder": 2
+     },
+     {
+      "code": "showers",
+      "name": "showers",
+      "displayOrder": 3
+     },
+     {
+      "code": "bathtubs",
+      "name": "bathtubs",
+      "displayOrder": 4
+     },
+     {
+      "code": "storage",
+      "name": "storage",
+      "displayOrder": 5
+     }
+    ]
+   },
+   "expected": {
+    "design": {
+     "room": {
+      "widthMm": 1000,
+      "lengthMm": 3000,
+      "heightMm": 2600
+     },
+     "openings": [],
+     "items": [
+      {
+       "id": "s1",
+       "code": "SMP-BTH-01",
+       "categoryCode": "bathtubs",
+       "alongMm": 1700,
+       "depthMm": 750,
+       "heightMm": 580,
+       "mountMm": 0,
+       "x": 375,
+       "z": 850,
+       "rotation": 90,
+       "wall": "west"
+      },
+      {
+       "id": "s2",
+       "code": "SMP-SHW-01",
+       "categoryCode": "showers",
+       "alongMm": 900,
+       "depthMm": 900,
+       "heightMm": 60,
+       "mountMm": 0,
+       "x": 450,
+       "z": 2150,
+       "rotation": 90,
+       "wall": "west"
+      },
+      {
+       "id": "s3",
+       "code": "SMP-WC-01",
+       "categoryCode": "toilets",
+       "alongMm": 380,
+       "depthMm": 680,
+       "heightMm": 780,
+       "mountMm": 0,
+       "x": 340,
+       "z": 2790,
+       "rotation": 90,
+       "wall": "west"
+      },
+      {
+       "id": "s4",
+       "code": "SMP-MIR-01",
+       "categoryCode": "mirrors",
+       "alongMm": 600,
+       "depthMm": 140,
+       "heightMm": 700,
+       "mountMm": 1150,
+       "x": 70,
+       "z": 2150,
+       "rotation": 90,
+       "wall": "west"
+      }
+     ]
+    },
+    "addedIds": [
+     "s1",
+     "s2",
+     "s3",
+     "s4"
+    ],
+    "leftOut": [
+     "basins",
+     "storage"
+    ]
+   }
+  }
+ ]
+}

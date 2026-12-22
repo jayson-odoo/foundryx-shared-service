@@ -35,6 +35,9 @@ from .canonical.documents import (
     ENTITY_SALES_ORDER,
     ENTITY_SHIPPING_ORDER,
     ENTITY_AR_OUTSTANDING,
+    ENTITY_AR_KNOCKOFFS,
+    ENTITY_GL_ACCOUNTS,
+    ENTITY_GL_JOURNAL_LINES,
     ENTITY_CASH_SALE,
     ENTITY_CREDIT_NOTE,
     ENTITY_DEBIT_NOTE,
@@ -110,6 +113,11 @@ class DocumentPreset:
     # rising with no `SO.LastModified` change - see `sql_source/source.py`'s
     # own sweep docstring for the full mechanism).
     fingerprint_query: str = ""
+    # SS-OPEN-BELOW-FLOOR - the keys (one column) of this entity's documents
+    # AutoCount's AR still lists open. A reconcile also reads a document dated
+    # before `from_date` when its key is here, header-only, so the AR
+    # outstanding push can point at it (`SqlDbSource`, "open below the floor").
+    open_query: str = ""
 
 
 # ``LineCount`` fingerprint mismatch guard (S2, review round 4) - a plain
@@ -189,6 +197,10 @@ _SO_HEADER_QUERY = (
     "h.SalesAgent AS SalesAgent, h.DocDate AS DocDate, "
     "h.UDF_DelDate AS RequestedDeliveryDate, h.Note AS Note, h.Ref AS Ref, "
     "h.Transferable AS Transferable, h.ShipInfo AS ShipInfo, "
+    # DELIVERY-BRANCH-S5-SS - the SO's own customer branch (contract 2.20).
+    "h.BranchCode AS BranchCode, "
+    # SS-SO-MODIFIED-BY - who last changed / created the SO (`modified_by`).
+    "h.LastModifiedUserID AS LastModifiedUserID, h.CreatedUserID AS CreatedUserID, "
     "h.Cancelled AS Cancelled, h.DebtorCode AS DebtorCode, "
     "h.DebtorName AS DebtorName, h.LastModified AS LastModified, "
     "l.LineCount AS LineCount, l.QtySum AS QtySum, l.TransferedSum AS TransferedSum, "
@@ -259,6 +271,11 @@ SO_PRESET = DocumentPreset(
         PresetField("Transferable", "transferable", "bool"),
         # FULFIL-SO-REMARK - the Shipping Info text (PR number pattern).
         PresetField("ShipInfo", "ship_info", "string"),
+        # DELIVERY-BRANCH-S5-SS - `SO.BranchCode` (contract 2.20).
+        PresetField("BranchCode", "branch_code", "string"),
+        # SS-SO-MODIFIED-BY - the two users behind the derived `modified_by`.
+        PresetField("LastModifiedUserID", "last_modified_user_id", "string"),
+        PresetField("CreatedUserID", "created_user_id", "string"),
         # SS-PO-REF - a per-company UDF the shared header query never selects
         # (SQL pack section 4b): `plan_rows` seeds it DISABLED unless the
         # task's own query returns a `UDFNote` column.
@@ -289,6 +306,9 @@ SO_PRESET = DocumentPreset(
         # the nearest earlier text-only line's Description of the same document.
         PresetField("FurtherDescription", "line_remark", "string"),
         PresetField("SectionHeading", "section_heading", "string"),
+        # SS-FURTHER-DESC-SEND - the same column, RAW (RTF bytes unchanged),
+        # for the CRM's rich rendering (contract 2.16).
+        PresetField("FurtherDescription", "further_description_rtf", "raw_text"),
     ),
     fingerprint_query=_SO_FINGERPRINT_QUERY,
 )
@@ -378,6 +398,15 @@ _PO_LINE_QUERY = (
     "WHERE d.DocKey = :doc_key AND d.ItemCode IS NOT NULL AND d.Qty IS NOT NULL"
 )
 
+# SS-FURTHER-DESC-SEND - the PO task's OWN line query: the shared PO/SPO text
+# plus the raw `FurtherDescription` (RTF; `further_description_rtf`, 2.16). SPO
+# keeps `_PO_LINE_QUERY` unchanged (out of this lane's scope).
+_PO_ONLY_LINE_QUERY = _PO_LINE_QUERY.replace(
+    "sh.DocKey AS FromPODocKey, sh.DocNo AS FromPODocNo ",
+    "sh.DocKey AS FromPODocKey, sh.DocNo AS FromPODocNo, "
+    "d.FurtherDescription AS FurtherDescription ", 1,
+)
+
 # feat/line-fingerprint-sweep - the PO/PODTL equivalent of `_SO_FINGERPRINT_
 # QUERY` above (see that constant's own comment for the mechanism), shared
 # by PO and SPO exactly like their header/line queries already are. Same
@@ -406,7 +435,7 @@ _PO_FILTER_FORMULA = 'not(startswith(upper(trim(DocNo)), "SPO-"))'
 PO_PRESET = DocumentPreset(
     label="AutoCount PO",
     header_query=_PO_HEADER_QUERY,
-    line_query=_PO_LINE_QUERY,
+    line_query=_PO_ONLY_LINE_QUERY,
     key_columns=("DocKey",),
     watermark_column="LastModified",
     doc_date_column="DocDate",
@@ -457,6 +486,9 @@ PO_PRESET = DocumentPreset(
         PresetField("FromPODocKey", "from_po_doc_key", "int"),
         PresetField("FromPODtlKey", "from_po_line_key", "int"),
         PresetField("FromPODocNo", "from_po_number", "string"),
+        # SS-FURTHER-DESC-SEND - the raw line Further Description (RTF, bytes
+        # unchanged), same field as the SO line's (contract 2.16).
+        PresetField("FurtherDescription", "further_description_rtf", "raw_text"),
     ),
     fingerprint_query=_PO_FINGERPRINT_QUERY,
 )
@@ -469,9 +501,35 @@ PO_PRESET = DocumentPreset(
 # PO's own).
 _SPO_FILTER_FORMULA = 'startswith(upper(trim(DocNo)), "SPO-")'
 
+# SS-SPO-CONTAINER-SHIPINFO - some SPOs carry no `PO.Ref` but hold the
+# container number in the header `PO.ShipInfo` (e.g. "CSNU7568570" or
+# "18.06.26 CSNU7568570"). The SPO header's `Ref` column is therefore: `h.Ref`
+# when not blank (byte-identical to before, so no other SPO's row hash moves),
+# else the first ISO 6346-shaped token in `h.ShipInfo` (3 letters + U/J/Z + 7
+# digits, not inside a longer code; padded with spaces so a token at either
+# end still has a boundary), uppercased, else `h.Ref`. Free text such as
+# "BY COURIER" never becomes a container. Same column name, so the existing
+# `Ref -> container_number` row, `result_columns` and the compared set stay
+# as they are: only an SPO whose container actually changes re-stages.
+# Built-ins only (PATINDEX/SUBSTRING/CASE) - nothing missing below
+# compatibility level 110 (the 0059 TRY_CONVERT lesson).
+_ISO6346_LIKE = (
+    "%[^A-Z0-9][A-Z][A-Z][A-Z][UJZ]"
+    "[0-9][0-9][0-9][0-9][0-9][0-9][0-9][^A-Z0-9]%"
+)
+_PADDED_SHIP_INFO = "' ' + h.ShipInfo + ' '"
+_SPO_CONTAINER_REF = (
+    "CASE WHEN LTRIM(RTRIM(ISNULL(h.Ref, ''))) <> '' THEN h.Ref "
+    f"WHEN PATINDEX('{_ISO6346_LIKE}', {_PADDED_SHIP_INFO}) > 0 "
+    f"THEN UPPER(SUBSTRING({_PADDED_SHIP_INFO}, "
+    f"PATINDEX('{_ISO6346_LIKE}', {_PADDED_SHIP_INFO}) + 1, 11)) "
+    "ELSE h.Ref END AS Ref, "
+)
+_SPO_HEADER_QUERY = _PO_HEADER_QUERY.replace("h.Ref AS Ref, ", _SPO_CONTAINER_REF, 1)
+
 SPO_PRESET = DocumentPreset(
     label="AutoCount SPO",
-    header_query=_PO_HEADER_QUERY,
+    header_query=_SPO_HEADER_QUERY,
     line_query=_PO_LINE_QUERY,
     key_columns=("DocKey",),
     watermark_column="LastModified",
@@ -840,15 +898,69 @@ def _billing_header_query(
         "h.CurrencyRate AS CurrencyRate, h.TotalExTax AS TotalExTax, h.Tax AS Tax, "
         "h.NetTotal AS NetTotal, h.LocalNetTotal - h.LocalTax AS LocalNetExTax, "
         "h.Ref AS Ref, h.Description AS Description, "
+        # DELIVERY-BRANCH-S5-SS - the document's own customer branch (2.20).
+        "h.BranchCode AS BranchCode, "
         + ("h.OurInvoiceNo AS OurInvoiceNo, " if against else "")
         + "h.Cancelled AS Cancelled, h.LastModified AS LastModified, "
-        f"{fingerprint_out} "
+        f"{fingerprint_out}, "
+        # EINVOICE-LINK-SS - the e-invoice columns, read null-safe (below).
+        f"{_einvoice_select(header_table)} "
         f"FROM {{database}}.dbo.{header_table} AS h "
         "LEFT JOIN {database}.dbo.Debtor AS c ON c.AccNo = h.DebtorCode "
         "OUTER APPLY (SELECT "
         f"{_billing_line_aggregates(transferred=transferred, from_doc=from_doc)} "
         f"FROM {{database}}.dbo.{line_table} AS d "
         f"WHERE d.DocKey = h.DocKey AND {_BILLING_LINE_CUT}) AS l"
+        f"{_einvoice_apply(header_table)}"
+    )
+
+
+# EINVOICE-LINK-SS - AutoCount's e-invoice (MyInvois) header columns on IV /
+# CS / CN / DN: (column, canonical field, transform, SQL type of the NULL
+# default). A book on an AutoCount version without e-invoice has none of them,
+# and a bare `h.EInvoiceUuid` would fail that book's whole query ("Invalid
+# column name"). So each column is read UNQUALIFIED inside a re-read of the
+# document's own header row (`e`); T-SQL resolves an unqualified name innermost
+# scope first, so it binds to `e`'s column when the book has it and otherwise
+# to the NULL default row `ed` one scope out (`ed` is nearer than `h`/`c`).
+# No dynamic SQL, no TRY_ functions (prod error 195).
+#
+# A NULL from the default row must not CLEAR the CRM's copy (absent key = keep,
+# null = clear), so the query also returns `EInvoiceColumns`: the e-invoice
+# columns the header table really has (`COL_LENGTH`, comma list). The engine
+# sends a key only for a column listed there (`MappingEngine._einvoice_keys`).
+# Widening = one entry here plus a stored-query backfill for existing tasks.
+EINVOICE_HEADER_COLUMNS: Tuple[Tuple[str, str, str, str], ...] = (
+    ("EInvoiceValidationLink", "einvoice_link", "string", "nvarchar(500)"),
+    ("EInvoiceUuid", "einvoice_uuid", "string", "nvarchar(64)"),
+    ("EInvoiceStatus", "einvoice_status", "string", "nvarchar(20)"),
+    ("EInvoiceValidatedDateTime", "einvoice_validated_at", "datetime", "datetime"),
+)
+EINVOICE_PRESENCE_COLUMN = "EInvoiceColumns"
+
+
+def _einvoice_select(header_table: str) -> str:
+    present = " + ".join(
+        f"CASE WHEN COL_LENGTH('{{database}}.dbo.{header_table}', '{column}') IS NULL "
+        f"THEN '' ELSE '{column},' END"
+        for column, _, _, _ in EINVOICE_HEADER_COLUMNS
+    )
+    return ", ".join(
+        f"ei.{column} AS {column}" for column, _, _, _ in EINVOICE_HEADER_COLUMNS
+    ) + f", {present} AS {EINVOICE_PRESENCE_COLUMN}"
+
+
+def _einvoice_apply(header_table: str) -> str:
+    defaults = ", ".join(
+        f"CAST(NULL AS {sql_type}) AS {column}"
+        for column, _, _, sql_type in EINVOICE_HEADER_COLUMNS
+    )
+    picks = ", ".join(f"{column} AS {column}" for column, _, _, _ in EINVOICE_HEADER_COLUMNS)
+    outs = ", ".join(f"ex.{column} AS {column}" for column, _, _, _ in EINVOICE_HEADER_COLUMNS)
+    return (
+        f" OUTER APPLY (SELECT {outs} FROM (SELECT {defaults}) AS ed "
+        f"OUTER APPLY (SELECT {picks} FROM {{database}}.dbo.{header_table} AS e "
+        "WHERE e.DocKey = h.DocKey) AS ex) AS ei"
     )
 
 
@@ -885,7 +997,11 @@ def _billing_line_query(
         "d.Description AS Description, d.UOM AS UOM, d.Qty AS Qty, "
         "d.UnitPrice AS UnitPrice, d.DiscountAmt AS DiscountAmt, "
         "d.SubTotalExTax AS SubTotalExTax, d.TaxCode AS TaxCode, "
-        "d.TaxRate AS TaxRate, d.Tax AS Tax, d.SubTotal AS SubTotal"
+        "d.TaxRate AS TaxRate, d.Tax AS Tax, d.SubTotal AS SubTotal, "
+        # SS-ACCOUNT-NO: the LINE's own posting account (never the item's,
+        # the debtor's or GL's). Confirmed on IVDTL/CSDTL/CNDTL/DNDTL in both
+        # live books (nvarchar(12), nullable).
+        "d.AccNo AS AccNo"
         + "".join(f", d.{column} AS {column}" for column in _BILLING_FROM_DOC_COLUMNS if from_doc)
         + "".join(f", d.{column} AS {column}" for column in BILLING_PACKAGE_COLUMNS.get(line_table, ()))
         + f"{link_columns} "
@@ -928,6 +1044,13 @@ _BILLING_HEADER_FIELDS: Tuple[PresetField, ...] = (
     PresetField("LocalNetExTax", "local_net_total", "decimal", required=True),
     PresetField("Ref", "ref", "string"),
     PresetField("Description", "description", "string"),
+    # DELIVERY-BRANCH-S5-SS - the header's `BranchCode` (contract 2.20).
+    PresetField("BranchCode", "branch_code", "string"),
+    # EINVOICE-LINK-SS - the e-invoice columns (`EINVOICE_HEADER_COLUMNS`).
+    *(
+        PresetField(column, field, transform)
+        for column, field, transform, _ in EINVOICE_HEADER_COLUMNS
+    ),
 )
 
 _BILLING_LINE_FIELDS: Tuple[PresetField, ...] = (
@@ -945,10 +1068,33 @@ _BILLING_LINE_FIELDS: Tuple[PresetField, ...] = (
     PresetField("TaxRate", "tax_rate", "decimal"),
     PresetField("Tax", "tax_amount", "decimal"),
     PresetField("SubTotal", "line_total", "decimal"),
+    PresetField("AccNo", "account_no", "string"),
     PresetField("FromDocType", "from_doc_type", "string"),
     PresetField("FromDocNo", "from_doc_no", "string"),
     PresetField("FromDocDtlKey", "from_doc_line_key", "int"),
 )
+
+
+# SS-OPEN-BELOW-FLOOR - (AR table, open-amount expression) per billing header
+# table: the SAME item rule as the AR outstanding sweep's `_AR_LINE_QUERY`
+# (not cancelled, amount <> 0, matched by `DocNo` + `DebtorCode`), so a
+# document read below the floor is one that sweep can list.
+_BILLING_AR_OPEN: Dict[str, Tuple[str, str]] = {
+    "IV": ("ARInvoice", "a.Outstanding"),
+    "CS": ("ARInvoice", "a.Outstanding"),
+    "DN": ("ARDN", "a.Outstanding"),
+    "CN": ("ARCN", "a.NetTotal - COALESCE(a.KnockOffAmt, 0)"),
+}
+
+
+def _billing_open_query(header_table: str) -> str:
+    ar_table, amount = _BILLING_AR_OPEN[header_table]
+    return (
+        f"SELECT h.DocKey AS DocKey FROM {{database}}.dbo.{header_table} AS h "
+        f"JOIN {{database}}.dbo.{ar_table} AS a "
+        "ON a.DocNo = h.DocNo AND a.DebtorCode = h.DebtorCode "
+        f"WHERE COALESCE(a.Cancelled, 'F') <> 'T' AND {amount} <> 0"
+    )
 
 
 def _billing_preset(
@@ -985,6 +1131,7 @@ def _billing_preset(
         fingerprint_query=_billing_fingerprint_query(
             header_table, line_table, transferred=transferred, from_doc=from_doc,
         ),
+        open_query=_billing_open_query(header_table),
     )
 
 
@@ -1142,6 +1289,398 @@ AR_OUTSTANDING_PRESET = DocumentPreset(
     fingerprint_query=_AR_FINGERPRINT_QUERY,
 )
 
+# ── SS-AR-KNOCKOFFS - knock-off feed (CRM contract 2.17, beside 2.10) ────────
+#
+# One record per knocked-off AR invoice / debit note (the bill the CRM's
+# `paid_on` is about), listing every payment and credit note knocked off onto
+# it with the PAYING document's own date (owner 5 Dec 19:08). Read-only.
+# Schema confirmed on the live book (crew, 5 Dec): `ARPaymentKnockOff` /
+# `ARCNKnockOff` carry `DocKey` (the paying doc) -> `KnockOffDocType` (`RI` =
+# ARInvoice, `RD` = ARDN) + `KnockOffDocKey`, `Amount` (nullable), and on
+# payments `DiscountAmt`; no `LastModified`; no duplicate (doc, type, key)
+# groups; a cancelled paying document keeps no knock-off rows (the cut stays,
+# defensively). An AR row maps to its billing document by `DocNo` +
+# `DebtorCode`, one-to-one both ways - the 2.10 helpers above, reused. An
+# ARInvoice row of a CASH SALE is not a bill (CRM contract: IV | DN only).
+# * The key `DocRef` is `IV:{DocKey}` / `DN:{DocKey}` of the billing document,
+#   so `flat_source_ref` mints its 2.6 ref and the line query can SEEK the
+#   billing table by parsing `:doc_key` (no whole-ledger pass per document).
+#   Not named `DocKey`, so the fingerprint fast window never applies (full
+#   sweep on its interval, like the AR outstanding snapshot).
+# * A payment's settlement discount settles the bill too: AutoCount's
+#   `Outstanding` = `NetTotal` - knocked-off `Amount` - `DiscountAmt`.
+# * A draft paying document (`DocStatus` `D`, the billing presets' rule)
+#   settles nothing.
+# * Watermark = the later of the AR row's and its paying documents'
+#   `LastModified` (a new or edited payment re-sends); the fingerprint sweep
+#   (count, sum, latest paying LastModified, total, outstanding, cancelled)
+#   catches a deleted payment, which moves no `LastModified` at all.
+# * Crew ruling s4 (live book: 63 invoices settle outside the knock-off
+#   tables): fully paid = AutoCount's own `Outstanding` 0, so every record
+#   carries `Outstanding` and `Cancelled`; a cancelled AR document is SENT,
+#   flagged, never cut.
+
+_KO_ITEMS = (
+    "SELECT ko.KnockOffDocType AS KoType, ko.KnockOffDocKey AS KoDocKey, "
+    "'payment' AS Kind, CONCAT('PAY:', p.DocKey) AS KoRef, p.DocNo AS PayingDocNo, "
+    "p.DocDate AS PayingDate, COALESCE(ko.Amount, 0) + COALESCE(ko.DiscountAmt, 0) AS Amount, "
+    f"COALESCE(p.LastModified, {_AR_NO_MODIFIED}) AS PayingModified "
+    "FROM {database}.dbo.ARPaymentKnockOff AS ko "
+    "JOIN {database}.dbo.ARPayment AS p ON p.DocKey = ko.DocKey "
+    "WHERE ko.KnockOffDocType IN ('RI', 'RD') AND COALESCE(p.Cancelled, 'F') <> 'T' "
+    "AND COALESCE(p.DocStatus, '') <> 'D' "
+    "UNION ALL SELECT ko.KnockOffDocType, ko.KnockOffDocKey, 'credit_note', "
+    "CONCAT('CN:', r.DocKey), r.DocNo, r.DocDate, COALESCE(ko.Amount, 0), "
+    f"COALESCE(r.LastModified, {_AR_NO_MODIFIED}) "
+    "FROM {database}.dbo.ARCNKnockOff AS ko "
+    "JOIN {database}.dbo.ARCN AS r ON r.DocKey = ko.DocKey "
+    "WHERE ko.KnockOffDocType IN ('RI', 'RD') AND COALESCE(r.Cancelled, 'F') <> 'T' "
+    "AND COALESCE(r.DocStatus, '') <> 'D'"
+)
+
+_KO_DOCUMENTS = (
+    "SELECT CONCAT('IV:', m.IvKey) AS DocRef, 'RI' AS KoType, i.DocKey AS ArDocKey, "
+    "i.DocNo AS DocNo, i.DocDate AS DocDate, i.NetTotal AS Total, "
+    "i.Outstanding AS Outstanding, COALESCE(i.Cancelled, 'F') AS Cancelled, "
+    f"COALESCE(i.LastModified, {_AR_NO_MODIFIED}) AS ArModified "
+    "FROM {database}.dbo.ARInvoice AS i "
+    f"CROSS APPLY (SELECT {_ar_match('IV', 'i', 'Iv')}, {_ar_match('CS', 'i', 'Cs')}, "
+    f"{_ar_side_hits('ARInvoice', 'i')}) AS m "
+    "WHERE m.IvHits = 1 AND m.CsHits = 0 AND m.ArHits = 1 "
+    "UNION ALL SELECT CONCAT('DN:', m.DnKey), 'RD', n.DocKey, n.DocNo, n.DocDate, n.NetTotal, "
+    "n.Outstanding, COALESCE(n.Cancelled, 'F'), "
+    f"COALESCE(n.LastModified, {_AR_NO_MODIFIED}) "
+    "FROM {database}.dbo.ARDN AS n "
+    f"CROSS APPLY (SELECT {_ar_match('DN', 'n', 'Dn')}, {_ar_side_hits('ARDN', 'n')}) AS m "
+    "WHERE m.DnHits = 1 AND m.ArHits = 1"
+)
+
+# The fingerprint deliberately counts and sums the RAW knock-off rows (review
+# should-fix 1), not the grouped lines: every change to a sent line moves a raw
+# row's count, sum or the latest LastModified, so the sweep never misses one;
+# at worst a zero-amount row re-stages an unchanged record.
+_KO_AGGREGATES = (
+    "SELECT COUNT(*) AS KoCount, SUM(o.Amount) AS KoAmount, MAX(o.PayingModified) AS KoModified "
+    f"FROM ({_KO_ITEMS}) AS o WHERE o.KoType = x.KoType AND o.KoDocKey = x.ArDocKey"
+)
+
+_KO_HEADER_QUERY = (
+    "SELECT x.DocRef AS DocRef, x.DocNo AS DocNo, x.DocDate AS DocDate, x.Total AS Total, "
+    "x.Outstanding AS Outstanding, x.Cancelled AS Cancelled, "
+    "COALESCE(k.KoCount, 0) AS KoCount, COALESCE(k.KoAmount, 0) AS KoAmount, "
+    "CASE WHEN k.KoModified > x.ArModified THEN k.KoModified ELSE x.ArModified END "
+    "AS LastModified "
+    f"FROM ({_KO_DOCUMENTS}) AS x OUTER APPLY ({_KO_AGGREGATES}) AS k"
+)
+
+# The header's ONE AR row, found from `:doc_key` (`IV:{DocKey}` / `DN:{DocKey}`)
+# by seeking the billing table's DocKey; the header already guaranteed the
+# DocNo + DebtorCode match is one-to-one.
+#
+# SS-KNOCKOFFS-NULL-KEY: "Test line query" and the Source-tab Save bind
+# `:doc_key` NULL, and pymssql inlines it, so a bare `SUBSTRING(:doc_key, ...)`
+# reached SQL Server as `SUBSTRING(NULL, ...)` -> Msg 8116 (a bind-time type
+# error a CASE guard cannot hide). `_KO_KEY` types the NULL first: LEFT and
+# SUBSTRING then return NULL, the WHERE is unknown, zero rows. A real
+# `IV:{DocKey}` / `DN:{DocKey}` key is unchanged. No TRY_ functions (error 195
+# below compatibility level 110): the CASE hands the CAST only a digit-only
+# tail (else NULL), so a hand-typed sample key such as `IV:abc` on Test line
+# query gives zero rows like the old TRY_CAST, never Msg 245.
+_KO_KEY = "CAST(:doc_key AS nvarchar(40))"
+_KO_KEY_TAIL = f"SUBSTRING({_KO_KEY}, 4, 20)"
+_KO_KEY_NUMBER = f"CAST(CASE WHEN {_KO_KEY_TAIL} NOT LIKE '%[^0-9]%' THEN {_KO_KEY_TAIL} END AS bigint)"
+_KO_LINE_TARGET = (
+    "SELECT 'RI' AS KoType, i.DocKey AS ArDocKey FROM {database}.dbo.IV AS b "
+    "JOIN {database}.dbo.ARInvoice AS i ON i.DocNo = b.DocNo AND i.DebtorCode = b.DebtorCode "
+    f"WHERE LEFT({_KO_KEY}, 3) = 'IV:' AND b.DocKey = {_KO_KEY_NUMBER} "
+    "UNION ALL SELECT 'RD', n.DocKey FROM {database}.dbo.DN AS b "
+    "JOIN {database}.dbo.ARDN AS n ON n.DocNo = b.DocNo AND n.DebtorCode = b.DebtorCode "
+    f"WHERE LEFT({_KO_KEY}, 3) = 'DN:' AND b.DocKey = {_KO_KEY_NUMBER}"
+)
+
+# One line per paying document (its rows summed). The CRM refuses a
+# non-positive amount, so such a group is never sent.
+_KO_LINE_QUERY = (
+    "SELECT o.KoRef AS KoRef, o.Kind AS Kind, o.PayingDocNo AS PayingDocNo, "
+    "o.PayingDate AS PayingDate, SUM(o.Amount) AS Amount "
+    f"FROM ({_KO_ITEMS}) AS o JOIN ({_KO_LINE_TARGET}) AS t "
+    "ON o.KoType = t.KoType AND o.KoDocKey = t.ArDocKey "
+    "GROUP BY o.KoRef, o.Kind, o.PayingDocNo, o.PayingDate "
+    "HAVING SUM(o.Amount) > 0 ORDER BY o.PayingDate, o.KoRef"
+)
+
+# First column aliased `DocKey` (`SqlDbSource.fetch_fingerprints` reads that
+# exact name); its value is the `DocRef` key.
+_KO_FINGERPRINT_QUERY = (
+    "SELECT x.DocRef AS DocKey, COALESCE(k.KoCount, 0) AS FpKoCount, "
+    "COALESCE(k.KoAmount, 0) AS FpKoAmount, k.KoModified AS FpKoModified, x.Total AS FpTotal, "
+    "x.Outstanding AS FpOutstanding, x.Cancelled AS FpCancelled "
+    f"FROM ({_KO_DOCUMENTS}) AS x OUTER APPLY ({_KO_AGGREGATES}) AS k "
+    "WHERE x.DocDate >= :from_date"
+)
+
+AR_KNOCKOFFS_PRESET = DocumentPreset(
+    label="AutoCount AR Knock-offs",
+    header_query=_KO_HEADER_QUERY,
+    line_query=_KO_LINE_QUERY,
+    key_columns=("DocRef",),
+    watermark_column="LastModified",
+    doc_date_column="DocDate",
+    # The earliest open target window (CRM contract 2.17 section 5: the 2026
+    # dealer schemes). The operator moves it on the task before the first run,
+    # which IS the one-off history backfill.
+    from_date="2026-01-01",
+    filter_formula=None,
+    header=(
+        PresetField("DocNo", "doc_no", "string"),
+        PresetField("Total", "gross_total", "decimal", required=True),
+        # Crew ruling s4 - AutoCount's own figure (fully paid = 0); a NULL is
+        # a named error, never read as paid.
+        PresetField("Outstanding", "outstanding", "decimal", required=True),
+        PresetField("Cancelled", "cancelled", "bool", required=True),
+    ),
+    line=(
+        PresetField("KoRef", "source_ref", "string"),
+        PresetField("Kind", "kind", "string", required=True),
+        PresetField("PayingDocNo", "doc_no", "string", required=True),
+        PresetField("PayingDate", "doc_date", "date", required=True),
+        PresetField("Amount", "amount", "decimal", required=True),
+    ),
+    fingerprint_query=_KO_FINGERPRINT_QUERY,
+)
+
+# ── SS-GL-JOURNALS - GL journal lines feed (CRM contract 2.19) ──────────────
+#
+# FETCH ONLY (owner 6 Dec): every `GLDTL` row with `SourceType` `JE`, one
+# record per month, pushed raw; the record keeps the lines on the sales and
+# return accounts named by the `account_prefixes` mapping row (default
+# 500,510,520; the CRM re-checks its own prefixes). No totals, no include / exclude rules here.
+# * Key `Period` (`YYYY-MM`) -> `{db}:JE:{YYYY-MM}`; the line query reads the
+#   month back from `:doc_key` as a seekable `TransDate` window.
+# * A record exists for EVERY month with any `GLDTL` posting (no source type
+#   or account filter), so a month whose journals were all deleted is re-sent
+#   with `lines: []` (the contract has no deletions door).
+# * Watermark = the month's latest `JE` / `ARCN` / `ARDN` `LastModified` (a
+#   new / edited journal or A/R note re-sends its month); the fingerprint
+#   sweep (count, sum, latest change) catches a deleted one, which moves no
+#   `LastModified`.
+# * A line ref is `{SourceKey}:{GLDtlKey}`, scoped to `{db}:JE:` by the
+#   mapping engine (`line_ref_marker`); `journal_no` is the JE's (or the A/R
+#   note's) `DocNo`. SS-GL-FEED-520: A/R credit / debit note rows (`RC` /
+#   `RD`) ride the same record, kept by `note_account_prefixes` (default 520).
+
+_GL_MONTH = "CONVERT(char(7), g.TransDate, 120)"
+
+# SS-GL-FEED-520 (plan 82): AutoCount posts 520 Discount Allowed only on
+# standalone A/R credit notes (`RC`, `SourceKey` = `ARCN.DocKey`; debit notes
+# `RD` / `ARDN`). The feed reads JE + RC + RD; each header is joined on its own
+# source type (a DocKey is only unique inside its own table). Which accounts a
+# note line keeps is the `note_account_prefixes` row (default 520), never its
+# 500 / 510 rows (the Sales CN / DN returns the CRM counts from the documents).
+_GL_SOURCE_TYPES = "g.SourceType IN ('JE', 'RC', 'RD')"
+_GL_SOURCES = (
+    "{database}.dbo.GLDTL AS g "
+    "LEFT JOIN {database}.dbo.JE AS h ON g.SourceType = 'JE' AND h.DocKey = g.SourceKey "
+    "LEFT JOIN {database}.dbo.ARCN AS c ON g.SourceType = 'RC' AND c.DocKey = g.SourceKey "
+    "LEFT JOIN {database}.dbo.ARDN AS d ON g.SourceType = 'RD' AND d.DocKey = g.SourceKey"
+)
+
+_GL_MONTHS = (
+    f"SELECT {_GL_MONTH} AS Period, CAST(CONCAT({_GL_MONTH}, '-01') AS date) AS DocDate "
+    f"FROM {{database}}.dbo.GLDTL AS g GROUP BY {_GL_MONTH}"
+)
+
+_GL_AGGREGATES = (
+    "SELECT COUNT(*) AS JeCount, SUM(COALESCE(g.HomeCR, 0) - COALESCE(g.HomeDR, 0)) AS JeAmount, "
+    "MAX(COALESCE(h.LastModified, c.LastModified, d.LastModified)) AS JeModified "
+    f"FROM {_GL_SOURCES} "
+    f"WHERE {_GL_SOURCE_TYPES} "
+    "AND g.TransDate >= m.DocDate AND g.TransDate < DATEADD(month, 1, m.DocDate)"
+)
+
+_GL_HEADER_QUERY = (
+    "SELECT m.Period AS Period, m.DocDate AS DocDate, COALESCE(j.JeCount, 0) AS JeCount, "
+    "COALESCE(j.JeAmount, 0) AS JeAmount, j.JeModified AS JeModified, "
+    f"COALESCE(j.JeModified, {_AR_NO_MODIFIED}) AS LastModified "
+    f"FROM ({_GL_MONTHS}) AS m OUTER APPLY ({_GL_AGGREGATES}) AS j"
+)
+
+# SALES-CN-AGENT-8DEC (plan 83, contract 2.21): who a line belongs to. An A/R
+# debit note line (`RD`) has the note's own `SalesAgent`. A credit note line
+# (`RC`) has the salesperson of what the note was knocked off against
+# (`ARCNKnockOff`: type `RI` -> `ARInvoice`, whose sales document (`IV` / `CS`
+# by `SourceType`) holds the `SalesAgent`; type `RD` -> `ARDN.SalesAgent`), one
+# row per salesperson with that salesperson's knock-off sum and the note's
+# total; a note with no knock-off takes the debtor's own `SalesAgent`. A blank
+# agent is NULL. A journal line carries neither debtor nor agent. The canonical
+# record folds the rows of one GL line (`CanonicalGlJournalLines`).
+_GL_AGENT_SHARES = (
+    "SELECT x.AgentCode AS AgentCode, SUM(x.Amount) AS KoAmount, "
+    "SUM(SUM(x.Amount)) OVER () AS KoTotal, COUNT(*) AS KoCount "
+    "FROM (SELECT k.Amount AS Amount, NULLIF(LTRIM(RTRIM(CASE k.KnockOffDocType "
+    "WHEN 'RD' THEN rd.SalesAgent "
+    "ELSE CASE ri.SourceType WHEN 'IV' THEN iv.SalesAgent WHEN 'CS' THEN cs.SalesAgent "
+    "ELSE ri.SalesAgent END END)), '') AS AgentCode "
+    "FROM {database}.dbo.ARCNKnockOff AS k "
+    "LEFT JOIN {database}.dbo.ARDN AS rd ON k.KnockOffDocType = 'RD' AND rd.DocKey = k.KnockOffDocKey "
+    "LEFT JOIN {database}.dbo.ARInvoice AS ri ON k.KnockOffDocType = 'RI' AND ri.DocKey = k.KnockOffDocKey "
+    "LEFT JOIN {database}.dbo.IV AS iv ON ri.SourceType = 'IV' AND iv.DocKey = ri.SourceKey "
+    "LEFT JOIN {database}.dbo.CS AS cs ON ri.SourceType = 'CS' AND cs.DocKey = ri.SourceKey "
+    "WHERE g.SourceType = 'RC' AND k.DocKey = g.SourceKey AND k.KnockOffDocType IN ('RI', 'RD')) AS x "
+    "GROUP BY x.AgentCode"
+)
+
+_GL_LINE_QUERY = (
+    "SELECT CONCAT(g.SourceKey, ':', g.GLDtlKey) AS LineRef, "
+    "COALESCE(h.DocNo, c.DocNo, d.DocNo) AS JournalNo, g.SourceType AS SourceType, "
+    "g.TransDate AS TransDate, g.AccNo AS AccNo, "
+    "COALESCE(NULLIF(LTRIM(RTRIM(g.Description)), ''), h.Description) AS Description, "
+    "COALESCE(g.HomeCR, 0) - COALESCE(g.HomeDR, 0) AS Amount, "
+    "NULLIF(LTRIM(RTRIM(COALESCE(c.DebtorCode, d.DebtorCode))), '') AS DebtorCode, "
+    "CASE g.SourceType WHEN 'RD' THEN NULLIF(LTRIM(RTRIM(d.SalesAgent)), '') "
+    "WHEN 'RC' THEN CASE WHEN s.KoCount IS NULL THEN NULLIF(LTRIM(RTRIM(db.SalesAgent)), '') "
+    "ELSE s.AgentCode END END AS AgentCode, "
+    "s.KoAmount AS KoAmount, s.KoTotal AS KoTotal "
+    f"FROM {_GL_SOURCES} "
+    "LEFT JOIN {database}.dbo.Debtor AS db ON g.SourceType = 'RC' AND db.AccNo = c.DebtorCode "
+    f"OUTER APPLY ({_GL_AGENT_SHARES}) AS s "
+    f"WHERE {_GL_SOURCE_TYPES} "
+    "AND g.TransDate >= CASE WHEN :doc_key IS NULL THEN NULL ELSE CAST(CONCAT(:doc_key, '-01') AS date) END "
+    "AND g.TransDate < DATEADD(month, 1, CASE WHEN :doc_key IS NULL THEN NULL ELSE CAST(CONCAT(:doc_key, '-01') AS date) END) "
+    "ORDER BY g.TransDate, g.SourceKey, g.GLDtlKey, s.AgentCode"
+)
+
+# First column aliased `DocKey` (`SqlDbSource.fetch_fingerprints` reads that
+# exact name); its value is the `Period` key.
+# SALES-CN-AGENT-8DEC (AC-16): a knock-off added to (or moved on) an OLD credit
+# note moves no GL line and no `LastModified`, yet changes who the note's lines
+# belong to; the month's credit note knock-offs (count, sum, key sum) join the
+# fingerprint so that month is re-sent.
+_GL_KO_AGGREGATES = (
+    "SELECT COUNT(*) AS KoCount, SUM(k.Amount) AS KoAmount, "
+    "SUM(CAST(k.KnockOffDocKey AS decimal(38, 0))) AS KoKeys "
+    "FROM {database}.dbo.ARCNKnockOff AS k "
+    "WHERE k.KnockOffDocType IN ('RI', 'RD') AND k.DocKey IN ("
+    "SELECT n.SourceKey FROM {database}.dbo.GLDTL AS n WHERE n.SourceType = 'RC' "
+    "AND n.TransDate >= m.DocDate AND n.TransDate < DATEADD(month, 1, m.DocDate))"
+)
+
+_GL_FINGERPRINT_QUERY = (
+    "SELECT m.Period AS DocKey, COALESCE(j.JeCount, 0) AS FpJeCount, "
+    "COALESCE(j.JeAmount, 0) AS FpJeAmount, j.JeModified AS FpJeModified, "
+    "COALESCE(ko.KoCount, 0) AS FpKoCount, COALESCE(ko.KoAmount, 0) AS FpKoAmount, "
+    "COALESCE(ko.KoKeys, 0) AS FpKoKeys "
+    f"FROM ({_GL_MONTHS}) AS m OUTER APPLY ({_GL_AGGREGATES}) AS j "
+    f"OUTER APPLY ({_GL_KO_AGGREGATES}) AS ko "
+    "WHERE m.DocDate >= :from_date"
+)
+
+GL_JOURNAL_LINES_PRESET = DocumentPreset(
+    label="AutoCount GL Journal Lines",
+    header_query=_GL_HEADER_QUERY,
+    line_query=_GL_LINE_QUERY,
+    key_columns=("Period",),
+    watermark_column="LastModified",
+    doc_date_column="DocDate",
+    # The contract's resend reaches back to Nov 2025; operator-editable.
+    from_date="2025-11-01",
+    filter_formula=None,
+    header=(
+        PresetField("Period", "period", "string", required=True),
+        PresetField("JeModified", "source_modified_at", "datetime"),
+        # SS-GL-JOURNALS-FEED B: which accounts the record keeps (comma-split
+        # prefixes, applied in Python; never part of the SQL).
+        # SS-GL-FEED-520 / crew ruling s1: 520 Discount Allowed counts (AutoCount Net Sales).
+        PresetField("Period", "account_prefixes", "string", formula='"500,510,520"', required=True),
+        # SS-GL-FEED-520: which accounts an A/R credit / debit note line keeps.
+        PresetField("Period", "note_account_prefixes", "string", formula='"520"'),
+    ),
+    line=(
+        PresetField("LineRef", "source_ref", "string", required=True),
+        PresetField("JournalNo", "journal_no", "string", required=True),
+        PresetField("TransDate", "trans_date", "date", required=True),
+        PresetField("AccNo", "account_no", "string", required=True),
+        PresetField("Description", "description", "string"),
+        PresetField("Amount", "amount", "decimal", required=True),
+        # SS-GL-FEED-520: JE / RC / RD, never on the wire (picks the prefix row).
+        PresetField("SourceType", "source_type", "string"),
+        # SALES-CN-AGENT-8DEC (contract 2.21): the line's debtor and salesperson
+        # (the last two are the split basis, internal).
+        PresetField("DebtorCode", "debtor_code", "string"),
+        PresetField("AgentCode", "agent_code", "string"),
+        PresetField("KoAmount", "ko_amount", "decimal"),
+        PresetField("KoTotal", "ko_total", "decimal"),
+    ),
+    fingerprint_query=_GL_FINGERPRINT_QUERY,
+)
+
+# ── GL-ACCOUNTS-SS - chart of accounts feed (CRM contract 2.20) ─────────────
+#
+# Read-only SELECT on `GLMast` (crew, 7 Dec, live books: AccNo nvarchar(12),
+# ParentAccNo, Description, Desc2, AccType nvarchar(2), SpecialAccType; NO
+# active flag, NO LastModified; the read-only login is DENIED on `AccType`, so
+# the type travels as its code). ONE record per book carrying the WHOLE chart
+# (~5900 accounts on the largest book).
+# * Key `Book` = the constant `GL` -> `{db}:GL`; the line query binds
+#   `:doc_key` (the engine requires it) and lists every account by `AccNo`.
+# * No change time on GLMast: the watermark is a constant floor, so after the
+#   first run the incremental pass never re-reads the header; a change is
+#   caught by the fingerprint sweep (`FpCount` + `FpChecksum`, every run once
+#   its interval passes) and the daily reconcile (the header's `LineCount` +
+#   `AccountChecksum` move its row hash). BINARY_CHECKSUM, not CHECKSUM: a
+#   case-only rename must count on a case-insensitive book collation. The
+#   record's `source_modified_at` is the read time (stamped at mapping).
+# * One account with a blank `AccType` fails the whole record (contract: the
+#   type is required); accepted, GLMast declares the column NOT NULL.
+# * A blank Description falls back to the account number (the CRM requires a
+#   name); a blank parent is NULL. The CRM's own marking is never read or sent.
+
+_GLA_SENT_COLUMNS = "a.AccNo, a.ParentAccNo, a.Description, a.AccType"
+
+_GLA_HEADER_QUERY = (
+    "SELECT 'GL' AS Book, CAST('2000-01-01' AS date) AS DocDate, COUNT(*) AS LineCount, "
+    f"CHECKSUM_AGG(BINARY_CHECKSUM({_GLA_SENT_COLUMNS})) AS AccountChecksum, "
+    f"{_AR_NO_MODIFIED} AS LastModified "
+    "FROM {database}.dbo.GLMast AS a"
+)
+
+_GLA_LINE_QUERY = (
+    "SELECT LTRIM(RTRIM(a.AccNo)) AS LineRef, a.AccNo AS AccNo, "
+    "COALESCE(NULLIF(LTRIM(RTRIM(a.Description)), ''), LTRIM(RTRIM(a.AccNo))) AS Name, "
+    "a.AccType AS AccType, NULLIF(LTRIM(RTRIM(a.ParentAccNo)), '') AS ParentAccNo "
+    "FROM {database}.dbo.GLMast AS a WHERE :doc_key = 'GL' "
+    "ORDER BY a.AccNo"
+)
+
+# First column aliased `DocKey` (`SqlDbSource.fetch_fingerprints` reads that
+# exact name); its value is the `Book` key.
+_GLA_FINGERPRINT_QUERY = (
+    "SELECT 'GL' AS DocKey, COUNT(*) AS FpCount, "
+    f"CHECKSUM_AGG(BINARY_CHECKSUM({_GLA_SENT_COLUMNS})) AS FpChecksum "
+    "FROM {database}.dbo.GLMast AS a"
+)
+
+GL_ACCOUNTS_PRESET = DocumentPreset(
+    label="AutoCount GL Accounts",
+    header_query=_GLA_HEADER_QUERY,
+    line_query=_GLA_LINE_QUERY,
+    key_columns=("Book",),
+    watermark_column="LastModified",
+    doc_date_column="DocDate",
+    # The constant DocDate clears this floor: the chart has no age.
+    from_date="2000-01-01",
+    filter_formula=None,
+    header=(),
+    line=(
+        PresetField("LineRef", "source_ref", "string", required=True),
+        PresetField("AccNo", "account_no", "string", required=True),
+        PresetField("Name", "name", "string", required=True),
+        PresetField("AccType", "account_type", "string", required=True),
+        PresetField("ParentAccNo", "parent_account_no", "string"),
+    ),
+    fingerprint_query=_GLA_FINGERPRINT_QUERY,
+)
+
 DOCUMENT_PRESETS: Dict[str, DocumentPreset] = {
     ENTITY_SALES_ORDER: SO_PRESET,
     ENTITY_PURCHASE_ORDER: PO_PRESET,
@@ -1155,6 +1694,9 @@ DOCUMENT_PRESETS: Dict[str, DocumentPreset] = {
     ENTITY_CREDIT_NOTE: CREDIT_NOTE_PRESET,
     ENTITY_DEBIT_NOTE: DEBIT_NOTE_PRESET,
     ENTITY_AR_OUTSTANDING: AR_OUTSTANDING_PRESET,
+    ENTITY_AR_KNOCKOFFS: AR_KNOCKOFFS_PRESET,
+    ENTITY_GL_JOURNAL_LINES: GL_JOURNAL_LINES_PRESET,
+    ENTITY_GL_ACCOUNTS: GL_ACCOUNTS_PRESET,
 }
 
 
@@ -1462,7 +2004,16 @@ PRODUCT_HTTP_PRESET = HttpPreset(
                 {"local": "ItemCode", "remote": "ItemCode"},
                 {"local": "BaseUOM", "remote": "UOM", "match": "casefold_trim"},
             ],
-            "fields": [{"remote": "Price", "as": "BaseUOMPrice"}],
+            # Item reorder level / qty (partner of sorento-crm #3183): the
+            # API carries ``ReOLevel``/``ReOQty`` on the UNIT row only (never
+            # on ``/itembypage``); the base unit row is the right one.
+            # Existing tasks get these two fields from
+            # ``backfill_product_reorder`` (module Alembic 0053).
+            "fields": [
+                {"remote": "Price", "as": "BaseUOMPrice"},
+                {"remote": "ReOLevel", "as": "BaseUOMReorderLevel"},
+                {"remote": "ReOQty", "as": "BaseUOMReorderQty"},
+            ],
         },
     ),
     rows=(
@@ -1525,6 +2076,12 @@ PRODUCT_HTTP_PRESET = HttpPreset(
             "BaseUOMPrice", "list_price", "string",
             formula="if(number(value) <= 0, 0, number(value))",
         ),
+        # The unit lookup's reorder aliases. ``decimal``: the API sends JSON
+        # numbers (a blank AutoCount cell arrives as 0 and is sent as 0); an
+        # item with no base unit row never gets the alias, so the key is left
+        # out and the CRM keeps its value.
+        PresetField("BaseUOMReorderLevel", "reorder_level", "decimal"),
+        PresetField("BaseUOMReorderQty", "reorder_qty", "decimal"),
     ),
 )
 
@@ -1551,6 +2108,10 @@ CUSTOMER_HTTP_PRESET = HttpPreset(
         # `backfill_customer_display_term` (module Alembic 0043). The push
         # strips it below 2.14 (`CanonicalCustomer.sink_payload`).
         PresetField("DisplayTerm", "payment_terms_code", "string"),
+        # SS-DEBTOR-AREA-REGION - every `/debtorbypage` row carries
+        # `AreaCode`; existing tasks get this row from
+        # `backfill_customer_area_region` (module Alembic 0054).
+        PresetField("AreaCode", "region", "string"),
         PresetField("IsActive", "is_active", "t_f_bool"),
     ),
 )
@@ -1901,6 +2462,12 @@ WRAPPER_SO = WrapperPreset(
         PresetField("Note", "internal_note", "string"),
         PresetField("Ref", "ref", "string"),
         PresetField("ShipInfo", "ship_info", "string"),
+        # DELIVERY-BRANCH-S5-SS - the API's SO header carries `BranchCode`
+        # (`write_back/payloads.SO_HEADER_KEYS`); contract 2.20.
+        PresetField("BranchCode", "branch_code", "string"),
+        # SS-SO-MODIFIED-BY - the API's SO header carries both user ids.
+        PresetField("LastModifiedUserID", "last_modified_user_id", "string"),
+        PresetField("CreatedUserID", "created_user_id", "string"),
         PresetField("Cancelled", "status", "string", formula=DEFAULT_STATUS_FORMULA, required=True),
         PresetField("DebtorCode", "customer_code", "string"),
         PresetField("DebtorName", "customer_name", "string"),

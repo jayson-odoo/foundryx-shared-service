@@ -57,7 +57,7 @@ AC_128_SET = {
     "omnichannel.remove_tag", "omnichannel.update_field", "omnichannel.update_lifecycle",
     "omnichannel.open_conversation", "omnichannel.close_conversation",
     "omnichannel.add_comment", "omnichannel.ask_question", "omnichannel.wait",
-    "omnichannel.business_hours", "http.request", "if",
+    "omnichannel.business_hours", "omnichannel.host_call", "http.request", "if",
 }
 
 
@@ -224,7 +224,7 @@ def test_ac_38_128_allow_list_is_exactly_the_set():
     from modules.omnichannel.services.key_workflows import KEY_WORKFLOW_NODE_TYPES
 
     assert set(KEY_WORKFLOW_NODE_TYPES) == AC_128_SET
-    assert len(set(KEY_WORKFLOW_NODE_TYPES)) == len(AC_128_SET) == 24
+    assert len(set(KEY_WORKFLOW_NODE_TYPES)) == len(AC_128_SET) == 25
     for banned in ("code.run", "ai_agent.run", "omnichannel.assign_conversation",
                    "manual", "schedule.cron"):
         assert banned not in KEY_WORKFLOW_NODE_TYPES
@@ -754,7 +754,8 @@ def test_ac_38_135_catalog_allowed_registered_workspace_options(client, session_
     r = client.get(f"{BASE}/workflows/catalog", headers=w["hdr1"])
     assert r.status_code == 200, r.text
     body = r.json()
-    assert set(body) == {"nodes", "options"}
+    assert set(body) == {"workspaceId", "nodes", "options"}
+    assert body["workspaceId"] == w["ws1"], "the key's own workspace, for the workspaceId fields a node needs"
 
     types = [n["type"] for n in body["nodes"]]
     assert len(types) == len(set(types))
@@ -782,7 +783,8 @@ def test_ac_38_135_catalog_allowed_registered_workspace_options(client, session_
 
     opts = body["options"]
     assert set(opts) == {"channels", "contactTags", "contactFields", "lifecycleStages",
-                         "closeReasons", "templates"}
+                         "closeReasons", "templates", "hostActions"}
+    assert opts["hostActions"] == [], "no host connected in this world"
     assert {c["id"] for c in opts["channels"]} == {w["ch1"]}
     assert {t["id"] for t in opts["contactTags"]} == {w["tag1"]}
     assert {f["key"] for f in opts["contactFields"]} == {w["field1"]}
@@ -800,9 +802,41 @@ def test_ac_38_135_catalog_allowed_registered_workspace_options(client, session_
     assert client.get(f"{BASE}/workflows/catalog", headers=hdr1b).json() == body
     other = client.get(f"{BASE}/workflows/catalog", headers=w["hdr2"]).json()
     assert {c["id"] for c in other["options"]["channels"]} == {w["ch2"]}
+    assert other["workspaceId"] == w["ws2"]
 
 
 # -- review round 1 guards ------------------------------------------------------
+def test_key_route_round_trip_of_a_package_shaped_definition(client, session_factory):
+    """Package contract (workflow-builder): the package stamps the catalog's
+    workspaceId on every node whose type has a workspace field (the
+    message_received trigger used here has none). A definition shaped that way
+    must save, reopen, validate and publish through the key routes with an
+    action that needs a workspace."""
+    w = _world(client, session_factory)
+    hdr = w["hdr1"]
+    cat = client.get(f"{BASE}/workflows/catalog", headers=hdr).json()
+    ws, tag = cat["workspaceId"], cat["options"]["contactTags"][0]["id"]
+    assert ws == w["ws1"] and tag == w["tag1"]
+
+    doc = _doc(_node("tag_1", "omnichannel.add_tag", {
+        "contactId": "{{ trigger.contact.id }}", "workspaceId": ws, "tagId": tag}))
+    made = _post(client, hdr, doc)
+    assert made.status_code == 201, made.text
+    wid = made.json()["id"]
+
+    reopened = client.get(f"{BASE}/workflows/{wid}", headers=hdr).json()
+    saved = next(n for n in reopened["draftDefinition"]["nodes"] if n["id"] == "tag_1")
+    assert saved["config"]["workspaceId"] == ws and saved["config"]["tagId"] == tag
+
+    checked = client.post(f"{BASE}/workflows/validate", json={"draftDefinition": reopened["draftDefinition"]},
+                          headers=hdr)
+    assert checked.status_code == 200 and checked.json() == {"valid": True, "issues": []}, checked.text
+
+    pub = client.post(f"{BASE}/workflows/{wid}/publish", headers=hdr)
+    assert pub.status_code == 200, pub.text
+    assert pub.json()["publishedVersionId"] and _versions(session_factory, wid) == 1
+
+
 def test_ac_38_133_publish_pins_a_staff_edited_draft(client, session_factory):
     """A staff edit can put another workspace's literal id into the draft of a key-owned
     workflow; publish must re-check pinning and refuse, publishing nothing."""

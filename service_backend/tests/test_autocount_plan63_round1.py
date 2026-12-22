@@ -458,7 +458,7 @@ def test_resume_refused_by_the_gate_leaves_one_guard_refused_row(client, db, h, 
     h.vendor.fail_next("PUT", "EditPurchaseOrderbydockey", 500, "recovery failed", after=1)
     r = client.post(f"{PREFIX}/po-links/unlink", headers=gw.hdr("rs-1"),
                     json={"companyCode": "SRT", "poDocKey": 7001, "poDtlKey": world.p_linked})
-    assert r.status_code == 502 and r.json()["outcome"] == "needs_attention", r.text  # precondition
+    assert r.status_code == 503 and r.json()["outcome"] == "needs_attention", r.text  # precondition
     op_id = r.json()["operationId"]
     assert [x for x in _logs(h) if x.outcome == "guard_refused"] == []
     _set(monkeypatch, env="development", books="db1,db3")

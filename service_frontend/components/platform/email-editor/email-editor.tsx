@@ -5,7 +5,7 @@ import { Eye, PencilRuler, Redo2, Undo2 } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { useFx } from '@/hooks/use-fx';
 import { MOCK_BRAND, type BrandRenderValues } from '@/lib/template-render';
-import type { TemplatePreview } from '@/services/template-service';
+import type { TemplatePreview } from '@/types/templates';
 import type { RuleFact } from '@/types/rules';
 import type { TemplateContextFact, TemplateDocument, TemplateListFact } from '@/types/templates';
 import { Canvas } from './canvas';

@@ -1,3 +1,4 @@
+import type { PageRunFieldHint } from '@/types/integration';
 /**
  * AutoCount ESB types (sprint-4/13, slice 1) - the wire contract of the
  * `autocount` module's routers (`modules/autocount/schemas.py`).
@@ -330,6 +331,10 @@ export interface AutocountSyncRun {
   queueWaitMs?: number | null;
   /** Why a `skipped` tick did not run (e.g. the previous run was still going). */
   skipReason: string | null;
+  /** Consumer sends (chunk POSTs) this run made / how many failed; null on a
+   * run with no push or recorded before the fields existed. */
+  requests?: number | null;
+  requestsFailed?: number | null;
 }
 
 /** Disposition of one staged record. */
@@ -906,6 +911,9 @@ export interface AutocountEtlSourceConfig {
    * crosses midnight. Reconcile + manual Run now are unaffected. Absent on a
    * task saved before the keys = no window. */
   quietHoursEnabled?: boolean;
+  /** AUTOCOUNT-LOAD-STRATEGY s6 - this task's own pause between pages;
+   * absent / null = the connection's "Pause between pages". */
+  pagePauseSeconds?: number | null;
   quietHoursStart?: string | null;
   quietHoursEnd?: string | null;
   /** IANA zone the window is read in (default `Asia/Kuala_Lumpur`). */
@@ -1248,6 +1256,13 @@ export interface AutocountEtlTask {
    */
   lastRunError: string | null;
   lastRunErrorCode: AutocountAnchorErrorCode | string | null;
+  /** SS-KNOCKOFFS-NULL-KEY 2b - the last finished run's consumer sends and
+   * failed sends (`runDeliveryLabel`); null when there is no such run. */
+  lastRunRequests?: number | null;
+  lastRunRequestsFailed?: number | null;
+  /** AUTOCOUNT-LOAD-STRATEGY s6 - pages / run time of this task's last good
+   * run, for the hint under its own "Pause between pages". */
+  pageRunHint?: PageRunFieldHint | null;
   /**
    * When the scheduler will next fire each cadence (plan 22 §2.6, slice S3).
    * Read-only, server-stamped (`EtlService.next_run_times`); null while the
@@ -1708,6 +1723,9 @@ export interface DocFeedBackfill {
   daysTotal: number;
   daysDone: number;
   error: string | null;
+  /** Why a stopped backfill stopped (e.g. `USER_STOPPED`, `ORPHANED`); the
+   * hook keeps polling while a worker-loss stop waits for its auto-resume. */
+  errorCode?: string | null;
 }
 
 /** A cadence - the Entities task schedule shape (`AutocountEtlSourceConfig`'s
@@ -1736,6 +1754,9 @@ export interface DocFeedWindow {
   pollBasis: DocFeedPollBasis;
   pollLookbackDays: number;
   recheckDays: number;
+  /** AUTOCOUNT-LOAD-STRATEGY s6 - the feed's own pause between two day
+   * reads; null = the connection's "Pause between pages". */
+  pagePauseSeconds?: number | null;
 }
 
 /** `GET /autocount/doc-feeds/{companyId}` - one row per feed. A never-
@@ -1821,6 +1842,10 @@ export interface DocFeedRunSummary {
   deactivated?: number;
   notFound?: number;
   candidates?: number;
+  /** SS-ACCOUNT-NO s10 - poll: documents read / sent / kept back as not changed. */
+  read?: number;
+  sent?: number;
+  notChanged?: number;
   /** DOC-FEED-WINDOW - re-check: documents read / documents re-pushed. */
   rechecked?: number;
   changed?: number;
@@ -1875,7 +1900,7 @@ export interface DocFeedIssue {
 }
 
 /** `POST /autocount/doc-feeds/{companyId}/{feed}/backfill` body - defaults
- * (2019-01-01 .. today) are resolved server-side; the dialog only sends what
+ * (2000-01-01 .. today) are resolved server-side; the dialog only sends what
  * the operator changed. */
 export interface DocFeedBackfillStartInput {
   dryRun: boolean;
@@ -1885,7 +1910,13 @@ export interface DocFeedBackfillStartInput {
 
 // ── AutoCount calls (plan 63) ────────────────────────────────────────────────
 
-export type CallOutcome = 'ok' | 'http_error' | 'timeout' | 'connect_error' | 'guard_refused';
+export type CallOutcome =
+  | 'ok'
+  | 'http_error'
+  | 'timeout'
+  | 'connect_error'
+  | 'guard_refused'
+  | 'timeout_check';
 
 /** `GET /autocount/calls` row (`ac_api_call_log`, no bodies). */
 export interface AutocountCall {

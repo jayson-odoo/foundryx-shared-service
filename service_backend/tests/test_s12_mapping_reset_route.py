@@ -286,7 +286,14 @@ def test_ac_12_32_no_new_autocount_migration_added():
     moving it to 44, plan 62 (`0045_autocount_po_so_link`, the PO over-link index) moves it to 45, and
     AC-DB1-READY (plan 63) ships `0046_autocount_call_person` (acting person columns), moving it to 46, and
     AUTOCOUNT-STRANDED-OPS C.d ships `0047_autocount_spo_po_link` + `0048_autocount_so_row_index` (the SPO / SO row indexes), moving it to 48, and
-    AC-LINE-NOTES-SETTING (plan 74) ships `0049_autocount_line_notes_conn` (ac_company.line_notes_connection_id), moving it to 49; a
+    AC-LINE-NOTES-SETTING (plan 74) ships `0049_autocount_line_notes_conn` (ac_company.line_notes_connection_id), moving it to 49, and
+    SS-STOCK-PAGE-PAUSE-CONFIG ships `0051_autocount_run_pages` (run pages + pause columns), moving it to 51, and
+    SS-AUTOCOUNT-SIMULATE ships `0052_autocount_write_mode` (the per-company write mode table), moving it to 52,
+    item reorder ships `0053_autocount_item_reorder`, moving it to 53, SS-DEBTOR-AREA-REGION ships
+    `0054_autocount_area_region` (customer AreaCode -> region row backfill), moving it to 54, and
+    SS-ACCOUNT-NO ships the data-only `0055_autocount_account_no` backfill, moving it to 55, and
+    DELIVERY-BRANCH-S5-SS ships the data-only `0056_autocount_branch_code` backfill, moving it to 56, and
+    SS-SO-MODIFIED-BY ships the data-only `0057_autocount_so_modified_by` backfill, moving it to 57; a
     reviewer/coder adding one beyond THAT for a schema-free slice still trips
     this guard rather than the drift going unnoticed."""
     versions_dir = (
@@ -298,9 +305,9 @@ def test_ac_12_32_no_new_autocount_migration_added():
         match = re.match(r"^(\d+)_", path.name)
         if match:
             highest = max(highest, int(match.group(1)))
-    assert highest <= 49, (
-        f"a new autocount migration (>0049) exists ({highest}) - AC-12-32 "
+    assert highest <= 66, (
+        f"a new autocount migration (>0066) exists ({highest}) - AC-12-32 "
         "says THIS plan ships no schema change (a later plan may legitimately "
         "move this ceiling again, as AC-CONSIGN-PULL just did from 29 to 30, and "
-        "SS-INTEGRATION-ALERT (plan 33) did from 30 to 31)"
+        "SS-INTEGRATION-ALERT (plan 33) did from 30 to 31, SS-FURTHER-DESC-SEND from 49 to 50, SS-STOCK-PAGE-PAUSE-CONFIG from 50 to 51, item reorder from 52 to 53, SS-DEBTOR-AREA-REGION from 53 to 54, SS-ACCOUNT-NO from 54 to 55, DELIVERY-BRANCH-S5-SS from 55 to 56, SS-SO-MODIFIED-BY from 56 to 57, SS-GL-JOURNALS-FEED B from 57 to 58, GL null-key fix from 58 to 59, GL CASE-key fix from 59 to 60, SS-SPO-CONTAINER-SHIPINFO from 60 to 61, EINVOICE-LINK-SS from 61 to 62, SS-GL-FEED-520 from 62 to 63, SS-KNOCKOFFS-NULL-KEY from 63 to 64, SS-AUTOCOUNT-SO-WRITE from 64 to 65, SALES-CN-AGENT-8DEC from 65 to 66)"
     )

@@ -178,3 +178,110 @@ rows seeded DISABLED, with one warning naming the config id. Manual operator ste
    whose row hash does not change is not sent again. Then press Repush on the task so every SO is
    re-sent once with the new fields (line columns never enter the row hash, so without a Repush an
    unchanged SO keeps its old line remarks in the CRM).
+
+## 7. Raw line Further Description on SO and PO (SS-FURTHER-DESC-SEND)
+
+`further_description_rtf` carries the line `FurtherDescription` exactly as stored in AutoCount (RTF,
+embedded images included; the `raw_text` transform never trims). It is on SO and PO lines (not
+SPO) and is sent only when the CRM advertises contract 2.16 or later (sorento-crm#2766). Below that
+version the key is left out. `line_remark` is unchanged. A value over 2 MiB (UTF-8) is not sent: the key
+is left out (so the CRM keeps its stored copy) and one warning names the line. It is never cut, because
+cut RTF is broken RTF. An ingest POST also closes early once its documents' RTF reaches 8 MiB.
+
+**Off on bulk pushes (SS-SO-CREATED-BY).** `AUTOCOUNT_SINK_LINE_NOTES` (default false) keeps the key off
+every sync, Repush and approval, whatever the CRM advertises, until the CRM's request size limit is
+confirmed. A single write-back document still carries it.
+
+- SO: the preset line query already selects `FurtherDescription`. The preset adds a second row
+  for it, `FurtherDescription -> further_description_rtf` (`raw_text`).
+- PO: the preset line query adds `d.FurtherDescription AS FurtherDescription`, plus the same row.
+- Module migration `0050_autocount_further_desc` (and `update_tenant` from a pre-0.24.0 version)
+  seeds that row on every existing SO and PO task. It is enabled when the task already reads the
+  column, or when its PO line query was the previous preset text (which is then rewritten).
+  Otherwise it is seeded DISABLED with one warning naming the config id. Manual step for such a
+  task: add `d.FurtherDescription AS FurtherDescription` to the line query, run the query test,
+  and enable the row.
+- Line columns are not part of the row hash, so existing documents are not re-sent by themselves.
+  The CRM re-pull reads each document through `GET /documents/{sales-orders|purchase-orders}/{docKey}`.
+  Each `Details[]` row carries the stored `FurtherDescription` unchanged, read through the company's
+  line-notes database connection. If no connection is set, or the read fails, the rows carry no
+  `FurtherDescription` key at all, never a guessed value. Repush on the task is the SS-side
+  alternative, only while `AUTOCOUNT_SINK_LINE_NOTES` is true.
+
+## 8. Customer area as `region` (SS-DEBTOR-AREA-REGION)
+
+The customer feed carries the AutoCount Debtor `AreaCode` (Text, 12) as `region`, a key the CRM's
+customer ingest already accepts (no contract gate: the CRM must accept `region` before the Shared
+Service sends it). The CRM lane DEALER-COST-S1 maps it to local / outstation; the
+Shared Service keeps no area list and does no translation.
+
+| Wire key | Source | Rule |
+|---|---|---|
+| `region` | Debtor `AreaCode` | Sent as AutoCount holds it, trimmed only (no case folding). Blank or absent: the key is left out, never `null`, so the CRM keeps the region it has (including one typed by hand in the CRM). |
+
+- The `/debtorbypage` preset and the vendor default customer mapping carry `AreaCode -> region`
+  (`string`). `AreaCode` is offered in the customer source list.
+- Module migration `0054_autocount_area_region` (and `update_tenant` from a pre-0.26.0 version)
+  adds the row to every existing customer task that has no `region` row in any state, by the
+  DebtorType rules (`backfill_customer_debtor_type`): enabled on the vendor Debtor API, on the
+  `/debtorbypage` preset path, or when the task's result columns list `AreaCode`; otherwise added
+  DISABLED with one warning naming the config id. Existing rows, including ones an admin changed
+  by hand, are never edited. A task with no mapping rows is left to its first-save seed.
+- Nothing is sent at deploy. An incremental run re-sends only the debtors AutoCount changed since
+  the watermark. The task's next RECONCILE run re-reads every debtor and re-sends, once, each one
+  with a non-blank area (the new key changes its payload hash), in ingest batches of
+  `AUTOCOUNT_SINK_BATCH_SIZE` (default 200) at the connection's sink concurrency. Debtors with a
+  blank area keep their hash and are not re-sent.
+
+## 8. Document branch on SO and billing, linked DOs on billing (DELIVERY-BRANCH-S5-SS)
+
+The SO header query selects `h.BranchCode AS BranchCode` (right after `ShipInfo`) and every IV/CS/CN/DN
+header query selects it right after `Description`; each maps `BranchCode -> branch_code` (string, not
+required). Every billing record also carries `do_refs`, minted by the engine (never a mapping target)
+from the lines' exact `DODTL` link: the distinct `{book}:DO:{DocKey}`. Both go on the wire only when
+the CRM advertises 2.20 (`advertises_delivery_branch`); the SO key also needs a v2 connection. Not in
+any fingerprint. Module 0.28.0 / Alembic 0056 (`backfill_header_branch_code`) rewrites a stored header
+query only when byte-identical to the frozen pre-lane text; the pass shares
+`_backfill_billing_line_columns` (with `scope=SCOPE_HEADER`).
+
+A task with a hand-written header query (production `AED_SORENTO` SO) is left untouched with one
+warning naming the config id. Manual operator step for such a task, after the CRM advertises 2.20:
+
+1. Header query: add `h.BranchCode AS BranchCode`.
+2. Run the query test so the column is recorded, then add the header row `BranchCode -> branch_code`
+   (string) on the Mapping tab.
+3. Press Repush on the task so every document is re-sent once with the branch.
+
+## 9. Who changed the sales order (SS-SO-MODIFIED-BY)
+
+The SO header query also selects `h.LastModifiedUserID AS LastModifiedUserID, h.CreatedUserID AS
+CreatedUserID` (right after `BranchCode`); each maps to `last_modified_user_id` / `created_user_id`
+(string, not required). The record derives `modified_by` = the last-modified user, else the creating
+user (cut to 100 chars), and sends only that key on a v2 connection, omitted when neither is known.
+Not contract-gated: the CRM adds no version for it and ignores unknown keys. The CRM Stock Debt "Changed by" then shows "<user id> (AutoCount)". Not in
+any fingerprint. Module 0.29.0 / Alembic 0057 (`backfill_so_modified_by`) rewrites a stored SO header
+query only when byte-identical to the frozen branch-code text.
+
+A hand-written SO header query (production `AED_SORENTO`) is left untouched with one warning. Manual
+operator step, after the CRM release with sorento #3314:
+
+1. Header query: add `h.LastModifiedUserID AS LastModifiedUserID, h.CreatedUserID AS CreatedUserID`.
+2. Run the query test so the columns are recorded, then add the header rows
+   `LastModifiedUserID -> last_modified_user_id` and `CreatedUserID -> created_user_id` (string).
+3. Press Repush on the task so every SO is re-sent once with `modified_by`.
+
+## 10. Who created the sales order (ASK-CS-AC-SS)
+
+The SO also sends `created_by` = the `created_user_id` row (AutoCount `SO.CreatedUserID`, already
+selected since section 9), trimmed with its case kept, blank -> `null`, cut to 100 chars. Unlike
+`modified_by` it does not move when someone else saves the SO; `modified_by` is unchanged.
+Contract-gated: sent only on a v2 connection to a CRM advertising >= 2.24 (`CREATED_BY_MIN_CONTRACT`);
+for such a CRM the key is always present (`null` when unknown), an older CRM never sees it. Each book
+sends its own AutoCount login (no merging across books). No new query, row or migration. After the CRM
+release that advertises 2.24, press Repush on each SO task so every SO is re-sent once with `created_by`.
+
+`CompanyService.sink_for_company` reads the CRM's version for every entity in `CONTRACT_FIELD_ENTITIES`
+(SO, PO, SPO: open door, version-gated fields). A version that cannot be read, or an answer that names
+none, holds the push: rows stay staged, the run shows the error, approve and preview answer 503. A new
+version-gated field on another entity adds that entity to the list; a test enforces it.
+

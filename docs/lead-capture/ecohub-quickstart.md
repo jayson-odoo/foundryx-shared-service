@@ -103,7 +103,7 @@ The system user token is used once and never stored or echoed.
 | 422 | `invalid_token` | Paste the system user token |
 | 400 | `token_invalid` / `meta_refused` | `message` (e.g. add the Page to the system user's assets) |
 | 409 | `PAGE_IN_USE` | This Facebook Page is already connected to another account |
-| 502 | `subscribe_failed` | Facebook could not be reached; try again |
+| 503 | `subscribe_failed` | Facebook could not be reached; try again |
 
 ## 3. Forms
 
@@ -135,7 +135,7 @@ or
 `200` answers the source. "All forms, including new ones" = `"all"` (default). "Only the forms I tick" = `"pick"`
 with at least one id; with none it answers `422 forms_required` (disable the Save button until one is ticked).
 Other errors: `422 invalid_form_id`, `422 invalid_forms_mode`, `404 source_not_found`. (The `GET` reads Facebook
-and can also answer `400 token_invalid` / `meta_refused` or `502 meta_unreachable`.)
+and can also answer `400 token_invalid` / `meta_refused` or `503 meta_unreachable`.)
 
 ## 4. Test lead
 

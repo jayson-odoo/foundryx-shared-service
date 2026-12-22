@@ -87,7 +87,19 @@ def _write_connection(db: Session, company: AcCompany) -> Any:
     return conn
 
 
+class CompanySimulated(PullDocsError):
+    """SS-AUTOCOUNT-SIMULATE: the company runs in simulate mode; the direct real-book paths (the db3 runner,
+    the document pull) never call AutoCount for it (no mixing of simulated and real calls)."""
+
+    def __init__(self) -> None:
+        super().__init__("COMPANY_SIMULATED")
+
+
 def write_base_url(db: Session, company: AcCompany) -> str:
+    from modules.autocount.write_back import simulate
+
+    if simulate.is_simulated(db, company):
+        raise CompanySimulated()
     conn = _write_connection(db, company)
     base_url = str((conn.config_json or {}).get("baseUrl") or "")
     assert_write_allowed(base_url)  # writable books only, read or write

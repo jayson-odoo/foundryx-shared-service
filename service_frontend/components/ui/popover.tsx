@@ -2,6 +2,7 @@
 
 import * as React from 'react';
 import { cn } from '@/lib/utils';
+import { usePortalContainer } from '@/components/ui/portal-container';
 import { Popover as PopoverPrimitive } from 'radix-ui';
 import { AnimatePresence, motion } from 'motion/react';
 import {
@@ -42,6 +43,7 @@ function PopoverContent({
   ...props
 }: React.ComponentProps<typeof PopoverPrimitive.Content>) {
   const open = React.useContext(PopoverOpenContext);
+  const portalContainer = usePortalContainer();
   const prefersReducedMotion = useReducedMotion();
   const variants = surfaceVariants(prefersReducedMotion);
   const transition = surfaceTransition(prefersReducedMotion, 'menu');
@@ -61,7 +63,7 @@ function PopoverContent({
   return (
     <AnimatePresence>
       {open && (
-        <PopoverPrimitive.Portal forceMount>
+        <PopoverPrimitive.Portal forceMount container={portalContainer}>
           <PopoverPrimitive.Content
             forceMount
             data-slot="popover-content"

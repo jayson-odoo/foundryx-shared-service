@@ -19,7 +19,6 @@ Two shapes deviate from the other providers, both forced by the vendor API:
 banned - the operator has to know whether to fix the URL, the AppId, or the
 credentials.
 """
-import time
 from typing import Any, Dict, List, Optional
 
 from app.integrations.base import TestResult
@@ -35,8 +34,9 @@ from .client import (
 from .http_client import (
     OpenProbeError,
     assert_autocount_base_url_deliverable,
-    probe_open_connection,
+    probe_open_connection_timed,
 )
+from .write_back import print_door
 from .write_back.guard import host_allowlisted
 from .write_back.auth import (
     DEFAULT_FORMAT,
@@ -45,6 +45,29 @@ from .write_back.auth import (
     AuthConfigInvalid,
     auth_headers,
     settings_problem,
+)
+from .http_source.gentle import (
+    ONE_AT_A_TIME_NO,
+    ONE_AT_A_TIME_YES,
+    SLOW_PAGE_FIELD_DEFAULT,
+    SLOW_PAGE_FIELD_MAX,
+    SLOW_PAGE_FIELD_MIN,
+    STOCK_PAGE_SIZE_FIELD_DEFAULT,
+    STOCK_PAGE_SIZE_FIELD_MAX,
+    STOCK_PAGE_SIZE_FIELD_MIN,
+    STOP_AFTER_FIELD_DEFAULT,
+    STOP_AFTER_FIELD_MAX,
+    STOP_AFTER_FIELD_MIN,
+    STOP_MINUTES_FIELD_DEFAULT,
+    STOP_MINUTES_FIELD_MAX,
+    STOP_MINUTES_FIELD_MIN,
+    LOOKUP_CACHE_FIELD_DEFAULT,
+    LOOKUP_CACHE_FIELD_MAX,
+    LOOKUP_CACHE_FIELD_MIN,
+    PAGE_PAUSE_FIELD_DEFAULT,
+    PAGE_PAUSE_FIELD_MAX,
+    PAGE_PAUSE_FIELD_MIN,
+    validate_gentle_config,
 )
 from .http_source.client import (
     MAX_CONCURRENT_PAGES_FIELD_DEFAULT,
@@ -202,6 +225,7 @@ class AutoCountProvider:
                 "required": False,
                 "default": PAGE_SIZE_FIELD_DEFAULT,
                 "defaultValue": str(PAGE_SIZE_FIELD_DEFAULT),
+                "effectiveValue": str(PAGE_SIZE_FIELD_DEFAULT),
                 "min": PAGE_SIZE_FIELD_MIN,
                 "max": PAGE_SIZE_FIELD_MAX,
                 "showWhen": {"field": "auth", "values": [AUTH_NONE]},
@@ -213,6 +237,7 @@ class AutoCountProvider:
                 "required": False,
                 "default": REQUEST_TIMEOUT_FIELD_DEFAULT,
                 "defaultValue": str(REQUEST_TIMEOUT_FIELD_DEFAULT),
+                "effectiveValue": f"{REQUEST_TIMEOUT_FIELD_DEFAULT:g}",
                 "max": REQUEST_TIMEOUT_FIELD_MAX,
                 "showWhen": {"field": "auth", "values": [AUTH_NONE]},
             },
@@ -226,8 +251,110 @@ class AutoCountProvider:
                 "required": False,
                 "default": MAX_CONCURRENT_PAGES_FIELD_DEFAULT,
                 "defaultValue": str(MAX_CONCURRENT_PAGES_FIELD_DEFAULT),
+                "effectiveValue": str(MAX_CONCURRENT_PAGES_FIELD_DEFAULT),
                 "min": MAX_CONCURRENT_PAGES_FIELD_MIN,
                 "max": MAX_CONCURRENT_PAGES_FIELD_MAX,
+                "showWhen": {"field": "auth", "values": [AUTH_NONE]},
+            },
+            # SS-STOCK-BAL-SOOTHE - keep the wrapper's load low and even
+            # (`http_source/gentle.py`). The pause is owner-set, 0-90 s,
+            # default 0 (SS-STOCK-PAGE-PAUSE-CONFIG, owner 27 Nov).
+            {
+                "key": "pagePauseSeconds",
+                "label": "Pause between pages (seconds)",
+                "type": "number",
+                "required": False,
+                "default": PAGE_PAUSE_FIELD_DEFAULT,
+                "defaultValue": f"{PAGE_PAUSE_FIELD_DEFAULT:g}",
+                "effectiveValue": f"{PAGE_PAUSE_FIELD_DEFAULT:g}",
+                "min": PAGE_PAUSE_FIELD_MIN,
+                "max": PAGE_PAUSE_FIELD_MAX,
+                "showWhen": {"field": "auth", "values": [AUTH_NONE]},
+            },
+            {
+                "key": "lookupCacheMinutes",
+                "label": "Reuse stock item lookups for (minutes)",
+                "type": "number",
+                "required": False,
+                "default": LOOKUP_CACHE_FIELD_DEFAULT,
+                "defaultValue": str(LOOKUP_CACHE_FIELD_DEFAULT),
+                "effectiveValue": str(LOOKUP_CACHE_FIELD_DEFAULT),
+                "min": LOOKUP_CACHE_FIELD_MIN,
+                "max": LOOKUP_CACHE_FIELD_MAX,
+                "showWhen": {"field": "auth", "values": [AUTH_NONE]},
+            },
+            # AUTOCOUNT-LOAD-STRATEGY (owner 27 Nov) - our sync must never be
+            # the reason AutoCount is slow (`http_source/server_gate.py`).
+            {
+                "key": "stockPageSize",
+                "label": "Stock balance page size",
+                "type": "number",
+                "required": False,
+                "default": STOCK_PAGE_SIZE_FIELD_DEFAULT,
+                "defaultValue": str(STOCK_PAGE_SIZE_FIELD_DEFAULT),
+                # A connection saved before these keys existed runs at the default:
+                # the read view and the Edit prefill show it (crew pass F1).
+                "effectiveValue": str(STOCK_PAGE_SIZE_FIELD_DEFAULT),
+                "min": STOCK_PAGE_SIZE_FIELD_MIN,
+                "max": STOCK_PAGE_SIZE_FIELD_MAX,
+                "showWhen": {"field": "auth", "values": [AUTH_NONE]},
+            },
+            {
+                "key": "oneRequestAtATime",
+                "label": "One request at a time per server",
+                "type": "select",
+                "required": False,
+                "default": ONE_AT_A_TIME_YES,
+                "defaultValue": ONE_AT_A_TIME_YES,
+                # A connection saved before these keys existed runs at the default:
+                # the read view and the Edit prefill show it (crew pass F1).
+                "effectiveValue": ONE_AT_A_TIME_YES,
+                "options": [
+                    {"value": ONE_AT_A_TIME_YES, "label": "Yes"},
+                    {"value": ONE_AT_A_TIME_NO, "label": "No"},
+                ],
+                "showWhen": {"field": "auth", "values": [AUTH_NONE]},
+            },
+            {
+                "key": "slowPageSeconds",
+                "label": "Slow page (seconds)",
+                "type": "number",
+                "required": False,
+                "default": SLOW_PAGE_FIELD_DEFAULT,
+                "defaultValue": f"{SLOW_PAGE_FIELD_DEFAULT:g}",
+                # A connection saved before these keys existed runs at the default:
+                # the read view and the Edit prefill show it (crew pass F1).
+                "effectiveValue": f"{SLOW_PAGE_FIELD_DEFAULT:g}",
+                "min": SLOW_PAGE_FIELD_MIN,
+                "max": SLOW_PAGE_FIELD_MAX,
+                "showWhen": {"field": "auth", "values": [AUTH_NONE]},
+            },
+            {
+                "key": "stopAfterFailures",
+                "label": "Stop after failed requests in a row",
+                "type": "number",
+                "required": False,
+                "default": STOP_AFTER_FIELD_DEFAULT,
+                "defaultValue": str(STOP_AFTER_FIELD_DEFAULT),
+                # A connection saved before these keys existed runs at the default:
+                # the read view and the Edit prefill show it (crew pass F1).
+                "effectiveValue": str(STOP_AFTER_FIELD_DEFAULT),
+                "min": STOP_AFTER_FIELD_MIN,
+                "max": STOP_AFTER_FIELD_MAX,
+                "showWhen": {"field": "auth", "values": [AUTH_NONE]},
+            },
+            {
+                "key": "stopMinutes",
+                "label": "Stop for (minutes)",
+                "type": "number",
+                "required": False,
+                "default": STOP_MINUTES_FIELD_DEFAULT,
+                "defaultValue": str(STOP_MINUTES_FIELD_DEFAULT),
+                # A connection saved before these keys existed runs at the default:
+                # the read view and the Edit prefill show it (crew pass F1).
+                "effectiveValue": str(STOP_MINUTES_FIELD_DEFAULT),
+                "min": STOP_MINUTES_FIELD_MIN,
+                "max": STOP_MINUTES_FIELD_MAX,
                 "showWhen": {"field": "auth", "values": [AUTH_NONE]},
             },
             # plan 63 - the optional AutoCount API key. Blank key = no auth
@@ -272,7 +399,46 @@ class AutoCountProvider:
                 ],
                 "showWhen": {"field": "auth", "values": [AUTH_NONE]},
             },
+            # The AutoCount print door (write_back/print_door.py): blank address = PDF switched off.
+            {
+                "key": "printDoorUrl",
+                "label": "AutoCount print door URL",
+                "type": "text",
+                "required": False,
+                "placeholder": "https://autocount.customer.com/api/print",
+            },
+            *(
+                {
+                    "key": f"printLayout{doc_type}",
+                    "label": f"Default print layout ({doc_type})",
+                    "type": "text",
+                    "required": False,
+                }
+                for doc_type in print_door.PDF_KINDS.values()
+            ),
         ]
+
+    def field_hints(self, db: Any, connection: Any) -> Dict[str, Dict[str, Any]]:
+        """SS-STOCK-PAGE-PAUSE-CONFIG - per-connection read-only hints under
+        a field (``IntegrationService.get``): the pause field's page/run-time
+        estimate from the last run, once one is known."""
+        from .services.page_pause_hint import page_run_hint
+
+        from .http_source.client import connection_sizing
+        from .http_source.gentle import server_policy
+
+        hints: Dict[str, Dict[str, Any]] = {}
+        config = connection.config_json or {}
+        # AUTOCOUNT-LOAD-STRATEGY s7 - the queue overrides the field.
+        if server_policy(config).one_at_a_time and connection_sizing(config).max_concurrent_pages > 1:
+            hints["maxConcurrentPages"] = {
+                "kind": "text", "text": "Runs at 1 while One request at a time per server is Yes.",
+            }
+        if db is not None:
+            hint = page_run_hint(db, connection)
+            if hint:
+                hints["pagePauseSeconds"] = hint
+        return hints
 
     def validate_config(self, config: Dict[str, Any]) -> Optional[str]:
         """S5 (sprint-5/08 review round 1) - the SAME scheme rule `test()`
@@ -343,6 +509,19 @@ class AutoCountProvider:
                     f"{MAX_CONCURRENT_PAGES_FIELD_MAX}."
                 )
 
+        gentle_problem = validate_gentle_config(config)
+        if gentle_problem:
+            return gentle_problem
+
+        door = str((config or {}).get("printDoorUrl") or "").strip()
+        if door and not door.lower().startswith("https://"):
+            return "The print door URL must start with https://."
+        for doc_type in print_door.PDF_KINDS.values():
+            try:
+                print_door.clean_report_name(str((config or {}).get(f"printLayout{doc_type}") or ""))
+            except ValueError:
+                return f"printLayout{doc_type} is not a valid layout name."
+
         auth_problem = settings_problem(config)
         if auth_problem:
             return auth_problem
@@ -402,9 +581,8 @@ class AutoCountProvider:
             # (never a canned "Reachable"), the ONE number that tells the
             # operator whether a legacy 30s or the new 90s ceiling is safe
             # for this wrapper's own real-world response time.
-            started = time.monotonic()
             try:
-                rows = probe_open_connection(
+                rows, elapsed_seconds = probe_open_connection_timed(
                     base_url, transport=transport,
                     headers=auth_headers(config, credentials, for_read=True),
                 )
@@ -412,7 +590,6 @@ class AutoCountProvider:
                 return TestResult(ok=False, message=AUTH_INVALID_MESSAGE)
             except OpenProbeError as exc:
                 return TestResult(ok=False, message=exc.message)
-            elapsed_seconds = time.monotonic() - started
             count = len(rows)
             noun = "location" if count == 1 else "locations"
             return TestResult(

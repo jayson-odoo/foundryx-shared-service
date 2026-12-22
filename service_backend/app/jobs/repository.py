@@ -2,6 +2,7 @@
 from datetime import datetime, timezone
 from typing import Collection, Iterable, List, Optional, Tuple
 
+from sqlalchemy import or_
 from sqlalchemy.orm import Session
 
 from app.models.background_job import (
@@ -43,8 +44,20 @@ class BackgroundJobRepository:
         page: int = 0,
         page_size: int = 25,
         types: Optional[Collection[str]] = None,
+        search_types: Optional[Collection[str]] = None,
+        search_statuses: Optional[Collection[str]] = None,
     ) -> Tuple[List[BackgroundJob], int]:
+        """``search_types``/``search_statuses`` (both given together) keep only
+        rows whose type OR status is in them - the server side of the list
+        search, so the total and paging follow it."""
         q = self.db.query(BackgroundJob).filter(BackgroundJob.tenant_id == tenant_id)
+        if search_types is not None or search_statuses is not None:
+            q = q.filter(
+                or_(
+                    BackgroundJob.type.in_(list(search_types or [])),
+                    BackgroundJob.status.in_(list(search_statuses or [])),
+                )
+            )
         if types is not None:
             q = q.filter(BackgroundJob.type.in_(list(types)))
         if job_type:

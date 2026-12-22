@@ -26,10 +26,11 @@ from datetime import datetime, timezone
 from typing import Any, Optional
 from urllib.parse import unquote_to_bytes, urlsplit
 
+from sqlalchemy import select
 from sqlalchemy.engine import Connection, Engine
 from sqlalchemy.orm import Session
 
-from modules.autocount.models import AcApiCallLog
+from modules.autocount.models import AcApiCallLog, AcWriteOperation
 
 logger = logging.getLogger("foundryx.autocount")
 
@@ -42,6 +43,9 @@ HTTP_ERROR = "http_error"
 TIMEOUT = "timeout"
 CONNECT_ERROR = "connect_error"
 GUARD_REFUSED = "guard_refused"
+# AUTOCOUNT-PO-TIMEOUT-READBACK: not a request - the decision after a timed-out write (``timeout_readback``),
+# its code in ``error_code``
+TIMEOUT_CHECK = "timeout_check"
 
 # The caller's optional correlation header (contract 57 section 8); else the Idempotency-Key.
 REQUEST_ID_HEADER = "X-Request-ID"
@@ -177,6 +181,17 @@ class CallLog:
         self.context = context
 
     def started(self) -> "tuple[datetime, float]":
+        """The call's start; for an operation's call also its heartbeat (SS-WRITE-STUCK-FREE), so the wait
+        for the server turn and the call itself count from a fresh ``updated_at``. Never raises."""
+        if self.context.operation_id:
+            try:
+                session = Session(bind=self._bind)
+                try:
+                    _heartbeat(session, self.context)
+                finally:
+                    session.close()
+            except Exception as exc:  # noqa: BLE001 - the heartbeat never breaks the call
+                logger.warning("autocount operation heartbeat failed (%s)", type(exc).__name__)
         return datetime.now(timezone.utc), time.monotonic()
 
     def record(
@@ -209,10 +224,34 @@ class CallLog:
             try:
                 session.add(row)
                 session.commit()
+                if ctx.operation_id:
+                    _heartbeat(session, ctx)
             finally:
                 session.close()
         except Exception as exc:  # noqa: BLE001 - the log never breaks the call
             logger.warning("autocount call log write failed (%s)", type(exc).__name__)
+
+
+def _heartbeat(session: Session, ctx: CallContext) -> None:
+    """SS-WRITE-STUCK-FREE: every AutoCount call of a live operation is its heartbeat (``updated_at``), so the
+    dead-run rule (``repository.DEAD_CLAIM_SECONDS`` without a move) only ever meets a run that stopped calling
+    AutoCount. Never blocks (a row another session holds is skipped: that holder is moving it anyway) and never
+    raises; only an ``in_progress`` row is touched."""
+    try:
+        held = (
+            select(AcWriteOperation.id)
+            .where(AcWriteOperation.tenant_id == ctx.tenant_id, AcWriteOperation.id == ctx.operation_id,
+                   AcWriteOperation.status == "in_progress")
+            .with_for_update(skip_locked=True)
+            .scalar_subquery()
+        )
+        session.query(AcWriteOperation).filter(
+            AcWriteOperation.id == held, AcWriteOperation.status == "in_progress",
+        ).update({"updated_at": datetime.now(timezone.utc)}, synchronize_session=False)
+        session.commit()
+    except Exception as exc:  # noqa: BLE001 - the heartbeat never breaks the call
+        session.rollback()
+        logger.warning("autocount operation heartbeat failed (%s)", type(exc).__name__)
 
 
 class BufferedCallLog:
@@ -227,7 +266,8 @@ class BufferedCallLog:
         self._held: "list[tuple[datetime, float, dict[str, Any]]]" = []
 
     def started(self) -> "tuple[datetime, float]":
-        return self._log.started()
+        # no start heartbeat from the side-read thread (no DB from it); the caller's own GET beside it beats
+        return datetime.now(timezone.utc), time.monotonic()
 
     def record(self, *, started: "tuple[datetime, float]", **fields: Any) -> None:
         at, t0 = started

@@ -5,12 +5,11 @@
  * the selected run's replay canvas + data on the RIGHT. "Debug in editor"
  * (inside the replay) hands the run off to the Editor tab.
  */
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { FlaskConical, LoaderCircleIcon } from 'lucide-react';
 import type { WorkflowRunDetail, WorkflowRunListItem } from '@/types/workflows';
 import { cn } from '@/lib/utils';
-import { useDatetime } from '@/hooks/use-datetime';
-import { workflowService } from '@/services/workflow-service';
+import { useBuilderAdapter } from '@/components/platform/workflow-canvas/builder-adapter';
 import { Button } from '@/components/ui/button';
 import { PRESSED_CLASS } from '@/components/ui/primitive-classes';
 import { Skeleton } from '@/components/ui/skeleton';
@@ -42,14 +41,17 @@ export interface WorkflowRunsProps {
   onDebugInEditor: (runId: string) => void;
   /** Bump to force a reload (e.g. after a manual run). */
   reloadToken?: number;
+  /** A run to open first instead of the newest one; read once, on mount. */
+  initialRunId?: string;
 }
 
 export function WorkflowRuns({
   workflowId,
   onDebugInEditor,
   reloadToken = 0,
+  initialRunId,
 }: WorkflowRunsProps) {
-  const { formatDateTime } = useDatetime();
+  const { formatDateTime, workflows: workflowService } = useBuilderAdapter();
   const [rows, setRows] = useState<WorkflowRunListItem[]>([]);
   const [total, setTotal] = useState(0);
   const [page, setPage] = useState(0);
@@ -57,6 +59,10 @@ export function WorkflowRuns({
   const [segment, setSegment] = useState('all');
   const [selectedRunId, setSelectedRunId] = useState<string | null>(null);
   const [runDetail, setRunDetail] = useState<WorkflowRunDetail | null>(null);
+
+  // A run named by the host is opened once; later reloads and filter changes
+  // go back to selecting the newest run.
+  const pendingRunId = useRef(initialRunId);
 
   const openRun = useCallback((runId: string) => {
     setSelectedRunId(runId);
@@ -74,7 +80,10 @@ export function WorkflowRuns({
         setRows(result.data);
         setTotal(result.total);
         setPage(0);
-        if (result.data.length) openRun(result.data[0].id);
+        const requested = pendingRunId.current;
+        pendingRunId.current = undefined;
+        if (requested) openRun(requested);
+        else if (result.data.length) openRun(result.data[0].id);
         else {
           setSelectedRunId(null);
           setRunDetail(null);

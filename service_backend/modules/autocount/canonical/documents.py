@@ -39,14 +39,18 @@ other canonical shape.
 """
 from __future__ import annotations
 
+import logging
+
 from datetime import date, datetime, timedelta, timezone
 from typing import Any, ClassVar, Dict, List, Optional, Tuple
 
-from decimal import Decimal
+from decimal import ROUND_HALF_UP, Decimal
 
 from pydantic import BaseModel, Field, field_validator, model_validator
 
 from .base import CanonicalLine, CanonicalRecord
+
+logger = logging.getLogger("foundryx.autocount")
 
 ENTITY_SALES_ORDER = "sales_order"
 ENTITY_PURCHASE_ORDER = "purchase_order"
@@ -111,9 +115,55 @@ BILLING_DOCUMENT_REF_CODES: Dict[str, str] = {
 # `{database}:debtor:{Debtor.AutoKey}` (contract 14.2).
 AR_OUTSTANDING_REF_MARKER = "debtor"
 
+# SS-AR-KNOCKOFFS (CRM contract 2.17, beside 2.10) - one record per
+# knocked-off AR invoice / debit note, keyed by the billing document's own
+# 2.6 ref, listing every payment and credit note knocked off onto it. Only an
+# invoice or a debit note is a bill (CRM contract section 2: `{db}:{IV|DN}`);
+# a cash sale's AR row is never sent.
+ENTITY_AR_KNOCKOFFS = "ar_knockoffs"
+AR_KNOCKOFF_REF_CODES: Tuple[str, ...] = ("IV", "DN")
+AR_KNOCKOFF_KINDS: Tuple[str, ...] = ("payment", "credit_note")
+
+# SS-GL-JOURNALS (CRM contract 2.19) - one record per company-month carrying
+# every GL line of that month with source type `JE` on the sales / return
+# accounts, raw (fetch only: the CRM decides what counts). Keyed
+# `{db}:JE:{YYYY-MM}`; a line `{db}:JE:{SourceKey}:{GLDtlKey}`.
+ENTITY_GL_JOURNAL_LINES = "gl_journal_lines"
+GL_JOURNAL_REF_CODE = "JE"
+# Contract 2.19 section 2: more lines than this refuses that record only, never split.
+GL_JOURNAL_MAX_LINES = 5000
+# Part B: the sales / return account prefixes are the `account_prefixes` mapping
+# row (comma-split, applied in Python); the cap above counts the KEPT lines, the
+# raw ceiling bounds what a month may read before filtering.
+# Crew ruling s1 (8 Dec, owner "just tally with AutoCount"): AutoCount Net Sales
+# is the GL sum of 500 + 510 + 520 incl. journals, so a hand journal on 520
+# Discount Allowed counts too (SS-GL-FEED-520, module 0.35.0).
+GL_JOURNAL_DEFAULT_ACCOUNT_PREFIXES = "500,510,520"
+# SS-GL-FEED-520 (plan 82): A/R credit / debit note GL rows (`GLDTL.SourceType`)
+# ride the same record; they keep only the `note_account_prefixes` accounts
+# (default 520 Discount Allowed), never their 500 / 510 rows (the Sales CN / DN
+# returns the CRM already counts from the documents). Any other source type
+# (JE, or none on a pre-0.33 row) keeps the `account_prefixes` accounts.
+GL_JOURNAL_DEFAULT_NOTE_ACCOUNT_PREFIXES = "520"
+GL_JOURNAL_NOTE_SOURCE_TYPES: Tuple[str, ...] = ("RC", "RD")
+GL_JOURNAL_MAX_RAW_LINES = 50000
+
+# GL-ACCOUNTS-SS (CRM contract 2.20) - ONE record per book carrying the WHOLE
+# chart of accounts (`GLMast`), keyed `{db}:GL`; each account's internal line
+# ref `{db}:GL:{AccNo}` is for staging only and never sent.
+ENTITY_GL_ACCOUNTS = "gl_accounts"
+GL_ACCOUNTS_REF_CODE = "GL"
+
+# The whole-ledger snapshots (the two AR records + the GL journal months +
+# the chart of accounts): sweeps on an hourly incremental + the daily
+# reconcile, never the seconds-cadence docs queue, no deletions door.
+AR_SNAPSHOT_ENTITY_TYPES: Tuple[str, ...] = (
+    ENTITY_AR_OUTSTANDING, ENTITY_AR_KNOCKOFFS, ENTITY_GL_JOURNAL_LINES, ENTITY_GL_ACCOUNTS,
+)
+
 DOCUMENT_ENTITY_TYPES: Tuple[str, ...] = (
     ORDER_DOCUMENT_ENTITY_TYPES + LINKED_DOCUMENT_ENTITY_TYPES
-    + BILLING_DOCUMENT_ENTITY_TYPES + (ENTITY_AR_OUTSTANDING,)
+    + BILLING_DOCUMENT_ENTITY_TYPES + AR_SNAPSHOT_ENTITY_TYPES
 )
 
 
@@ -195,6 +245,19 @@ class FromSoExternal(BaseModel):
     dtl_key: Optional[int] = None
 
 
+def advertises_at_least(advertised: Any, min_contract: Tuple[int, int]) -> bool:
+    """True when the advertised contract is known and >= ``min_contract``.
+    A ``ContractVersion`` compares as (major, minor); a bare float cannot carry
+    a two-digit minor (2.10 reads as 2.1), so it only counts by its major.
+    The one comparison every ``advertises_*`` gate below calls."""
+    if advertised is None:
+        return False
+    major, minor = getattr(advertised, "major", None), getattr(advertised, "minor", None)
+    if major is None or minor is None:
+        major, minor = int(advertised), 0
+    return (int(major), int(minor)) >= min_contract
+
+
 # Plan 57 S5: ``replaces_line_ref`` reaches Sorento only when the consumer's
 # ADVERTISED contract is at least this (major, minor); Sorento ingest uses
 # ``extra="forbid"``. ``sinks_sorento.REPLACES_LINE_REF_CONTRACT_VERSION`` is the
@@ -203,15 +266,8 @@ REPLACES_LINE_REF_MIN_CONTRACT: Tuple[int, int] = (2, 12)
 
 
 def advertises_replaces_line_ref(advertised: Any) -> bool:
-    """True when the advertised contract is known and >= 2.12. A
-    ``ContractVersion`` compares as (major, minor); a bare float cannot carry a
-    two-digit minor (2.10 reads as 2.1), so it only counts by its major."""
-    if advertised is None:
-        return False
-    major, minor = getattr(advertised, "major", None), getattr(advertised, "minor", None)
-    if major is None or minor is None:
-        major, minor = int(advertised), 0
-    return (int(major), int(minor)) >= REPLACES_LINE_REF_MIN_CONTRACT
+    """True when the advertised contract is known and >= 2.12."""
+    return advertises_at_least(advertised, REPLACES_LINE_REF_MIN_CONTRACT)
 
 
 # SS-PACKAGE-LINES: billing lines carry `line_type` + `parent_line_ref` only
@@ -222,14 +278,120 @@ PACKAGE_LINES_MIN_CONTRACT: Tuple[int, int] = (2, 13)
 
 
 def advertises_package_lines(advertised: Any) -> bool:
-    """True when the advertised contract is known and >= 2.13 (same
-    float-safe comparison as ``advertises_replaces_line_ref``)."""
-    if advertised is None:
-        return False
-    major, minor = getattr(advertised, "major", None), getattr(advertised, "minor", None)
-    if major is None or minor is None:
-        major, minor = int(advertised), 0
-    return (int(major), int(minor)) >= PACKAGE_LINES_MIN_CONTRACT
+    """True when the advertised contract is known and >= 2.13 (``advertises_at_least``)."""
+    return advertises_at_least(advertised, PACKAGE_LINES_MIN_CONTRACT)
+
+
+# SS-ACCOUNT-NO: billing lines carry ``account_no`` (the LINE's own AutoCount
+# posting account, ``IVDTL/CSDTL/CNDTL/DNDTL.AccNo``) only to a consumer
+# advertising at least this (the CRM's billing ingest is ``extra="forbid"``).
+# Once advertised, every line carries the key on every push (a push is the
+# whole document; a missing key would store null).
+# ``sinks_sorento.ACCOUNT_NO_CONTRACT_VERSION`` is the same number.
+ACCOUNT_NO_MIN_CONTRACT: Tuple[int, int] = (2, 18)
+
+
+def advertises_account_no(advertised: Any) -> bool:
+    """True when the advertised contract is known and >= 2.18 (``advertises_at_least``)."""
+    return advertises_at_least(advertised, ACCOUNT_NO_MIN_CONTRACT)
+
+
+# DELIVERY-BRANCH-S5-SS: the document's own AutoCount ``BranchCode`` as
+# ``branch_code`` (SO + IV/CS/CN/DN headers) and, on every billing record, the
+# delivery orders its lines came from as ``do_refs`` (the DO feed's own
+# ``{book}:DO:{DocKey}``) - sent only to a consumer advertising at least this
+# (the CRM's SO and billing ingest are ``extra="forbid"``). Below it the
+# payload is byte-identical to before. ``sinks_sorento.
+# DELIVERY_BRANCH_CONTRACT_VERSION`` is the same number.
+DELIVERY_BRANCH_MIN_CONTRACT: Tuple[int, int] = (2, 20)
+
+
+def advertises_delivery_branch(advertised: Any) -> bool:
+    """True when the advertised contract is known and >= 2.20 (``advertises_at_least``)."""
+    return advertises_at_least(advertised, DELIVERY_BRANCH_MIN_CONTRACT)
+
+
+# EINVOICE-LINK-SS: the AutoCount e-invoice (MyInvois) header fields on every
+# IV / CS / CN / DN record (``einvoice_link``, ``einvoice_uuid``,
+# ``einvoice_status``, ``einvoice_validated_at``) - sent only to a consumer
+# advertising at least this (the CRM's billing ingest is ``extra="forbid"``).
+# Below it the payload is byte-identical. ``sinks_sorento.
+# EINVOICE_CONTRACT_VERSION`` is the same number.
+EINVOICE_MIN_CONTRACT: Tuple[int, int] = (2, 21)
+
+
+def advertises_einvoice(advertised: Any) -> bool:
+    """True when the advertised contract is known and >= 2.21 (``advertises_at_least``)."""
+    return advertises_at_least(advertised, EINVOICE_MIN_CONTRACT)
+
+
+# SALES-CN-AGENT-8DEC: the GL journal line's own debtor and salesperson
+# (``debtor_code`` <= 64, ``agent_code`` <= 100) - sent only to a consumer
+# advertising at least this (the CRM's GL ingest is ``extra="forbid"``). Below
+# it the payload is byte-identical to before and an agent split folds back to
+# the one GL line. ``sinks_sorento.GL_JOURNAL_AGENT_CONTRACT_VERSION`` is the
+# same number.
+GL_JOURNAL_AGENT_MIN_CONTRACT: Tuple[int, int] = (2, 21)
+
+
+def advertises_gl_journal_agent(advertised: Any) -> bool:
+    """True when the advertised contract is known and >= 2.21 (``advertises_at_least``)."""
+    return advertises_at_least(advertised, GL_JOURNAL_AGENT_MIN_CONTRACT)
+
+
+# ASK-CS-AC-SS (CRM lane ASK-CS-AC-CRM): ``created_by`` (AutoCount
+# ``SO.CreatedUserID``) on the SO header; sent only when the CRM ADVERTISES at
+# least this, so an older CRM never sees the key.
+CREATED_BY_MIN_CONTRACT: Tuple[int, int] = (2, 24)
+
+
+def advertises_created_by(advertised: Any) -> bool:
+    """True when the advertised contract is known and >= 2.24 (``advertises_at_least``)."""
+    return advertises_at_least(advertised, CREATED_BY_MIN_CONTRACT)
+
+
+# SS-SO-MODIFIED-BY (partner of the CRM's STOCK-DEBT-CHANGED-BY-CS): the CRM's
+# ``CanonicalSalesOrder.modified_by`` is ``Optional[str]`` max 100 (a longer
+# value is a 422 there), so the SO's derived value is cut to this.
+MODIFIED_BY_MAX_LEN: int = 100
+
+
+# SS-FURTHER-DESC-SEND: ``further_description_rtf`` (the raw AutoCount line
+# ``FurtherDescription``, RTF) on SO and PO lines reaches Sorento only when the
+# consumer's ADVERTISED contract is at least this (line ingest is
+# ``extra="forbid"``). ``line_remark`` is unchanged by this lane.
+# ``sinks_sorento.FURTHER_DESC_RTF_CONTRACT_VERSION`` is the same number.
+FURTHER_DESC_RTF_MIN_CONTRACT: Tuple[int, int] = (2, 16)
+
+
+def advertises_further_desc_rtf(advertised: Any) -> bool:
+    """True when the advertised contract is known and >= 2.16 (``advertises_at_least``)."""
+    return advertises_at_least(advertised, FURTHER_DESC_RTF_MIN_CONTRACT)
+
+
+# SS-FURTHER-DESC-SEND: the cap on one line's raw Further Description (RTF with
+# embedded images; the largest seen on db3 is about 1.2 MB). Measured in UTF-8
+# bytes. A value over the cap is DROPPED, never cut (a cut RTF document is a
+# broken one), and the key is then OMITTED from the wire (never an explicit
+# null, which would clear the CRM's stored copy). Every drop is logged with its
+# line ref. The flag rides `extras` so it survives a staged-JSON round trip.
+FURTHER_DESC_RTF_OVER_CAP = "further_description_rtf_over_cap"
+FURTHER_DESC_RTF_MAX_BYTES = 2 * 1024 * 1024
+
+
+def capped_further_desc_rtf(value: Optional[str], source_ref: Any = None) -> Optional[str]:
+    """``value`` unchanged when it fits ``FURTHER_DESC_RTF_MAX_BYTES``, else None
+    (one WARNING naming the line, never the text)."""
+    if not isinstance(value, str):
+        return value
+    size = len(value.encode("utf-8"))
+    if size <= FURTHER_DESC_RTF_MAX_BYTES:
+        return value
+    logger.warning(
+        "autocount: line %s Further Description is %d bytes, over the %d byte cap - not sent",
+        source_ref or "<unknown line>", size, FURTHER_DESC_RTF_MAX_BYTES,
+    )
+    return None
 
 
 class CanonicalDocumentLine(CanonicalLine):
@@ -317,6 +479,18 @@ class CanonicalSalesOrderLine(CanonicalDocumentLine):
     # v2+ only like every fallback field.
     line_remark: Optional[str] = None
     section_heading: Optional[str] = None
+    # SS-FURTHER-DESC-SEND - the raw AutoCount `FurtherDescription` (RTF with
+    # embedded images, bytes unchanged: the `raw_text` transform never strips).
+    # On the wire only to a consumer advertising >= 2.16 (see `sink_payload`).
+    further_description_rtf: Optional[str] = None
+
+    @model_validator(mode="after")
+    def _cap_further_description_rtf(self) -> "CanonicalSalesOrderLine":
+        capped = capped_further_desc_rtf(self.further_description_rtf, self.source_ref)
+        if capped is None and self.further_description_rtf is not None:
+            self.extras[FURTHER_DESC_RTF_OVER_CAP] = True
+        self.further_description_rtf = capped
+        return self
 
     # Plan 57 S5: ``{db}:{DocKey}:{DtlKey}`` of the row this line replaced (delete + add
     # of an operation); input from the write flow, wire field gated by the advertised
@@ -329,9 +503,23 @@ class CanonicalSalesOrderLine(CanonicalDocumentLine):
         "required_date",
     )
     FALLBACK_FIELDS: ClassVar[Tuple[str, ...]] = (
-        CanonicalDocumentLine.FALLBACK_FIELDS + ("line_remark", "section_heading", "replaces_line_ref")
+        CanonicalDocumentLine.FALLBACK_FIELDS + (
+            "line_remark", "section_heading", "replaces_line_ref", "further_description_rtf",
+        )
     )
     OMIT_WHEN_EMPTY_FIELDS: ClassVar[Tuple[str, ...]] = ("replaces_line_ref",)
+
+    def sink_payload(
+        self, *, contract_version: int = 1, advertised_contract: Any = None
+    ) -> Dict[str, Any]:
+        payload = super().sink_payload(
+            contract_version=contract_version, advertised_contract=advertised_contract,
+        )
+        # SS-FURTHER-DESC-SEND contract gate. Past it, an empty note is an
+        # explicit null (AutoCount cleared it), like `line_remark`.
+        if not advertises_further_desc_rtf(advertised_contract) or self.extras.get(FURTHER_DESC_RTF_OVER_CAP):
+            payload.pop("further_description_rtf", None)
+        return payload
 
 
 class CanonicalPurchaseOrderLine(CanonicalDocumentLine):
@@ -343,6 +531,20 @@ class CanonicalPurchaseOrderLine(CanonicalDocumentLine):
     # split/stripped/blank-dropped by the ESB (never sent as a raw string -
     # Sorento's `order_link_service.claim_book_pairing` runs once per value).
     from_so_numbers: Optional[List[str]] = None
+    # SS-FURTHER-DESC-SEND - the raw AutoCount `FurtherDescription` (RTF,
+    # bytes unchanged), same name and meaning as the SO line's. A v2 fallback
+    # field, and on the wire only to a consumer advertising >= 2.16 (see
+    # ``sink_payload``). Push only: Link PO (PR #354) reads PODTL itself and
+    # never consults this field.
+    further_description_rtf: Optional[str] = None
+
+    @model_validator(mode="after")
+    def _cap_further_description_rtf(self) -> "CanonicalPurchaseOrderLine":
+        capped = capped_further_desc_rtf(self.further_description_rtf, self.source_ref)
+        if capped is None and self.further_description_rtf is not None:
+            self.extras[FURTHER_DESC_RTF_OVER_CAP] = True
+        self.further_description_rtf = capped
+        return self
 
     #     !!  LINE LINKAGE (sprint-5/06, AC-06-02) - INPUT then WIRE.  !!
     # Input fields feed engine minting (`mapping.py`, right beside the
@@ -380,6 +582,7 @@ class CanonicalPurchaseOrderLine(CanonicalDocumentLine):
         CanonicalDocumentLine.FALLBACK_FIELDS + (
             "from_so_numbers", "from_so_line_ref", "from_so_external",
             "from_po_line_ref", "from_po_number", "replaces_line_ref",
+            "further_description_rtf",
         )
     )
     # SS-PO-LINK-NULL: `from_so_line_ref` is deliberately NOT omit-when-empty
@@ -391,6 +594,17 @@ class CanonicalPurchaseOrderLine(CanonicalDocumentLine):
         "from_so_numbers", "from_so_external",
         "from_po_line_ref", "from_po_number", "replaces_line_ref",
     )
+
+    def sink_payload(
+        self, *, contract_version: int = 1, advertised_contract: Any = None
+    ) -> Dict[str, Any]:
+        payload = super().sink_payload(
+            contract_version=contract_version, advertised_contract=advertised_contract,
+        )
+        # SS-FURTHER-DESC-SEND contract gate (same rule as the SO line's).
+        if not advertises_further_desc_rtf(advertised_contract) or self.extras.get(FURTHER_DESC_RTF_OVER_CAP):
+            payload.pop("further_description_rtf", None)
+        return payload
 
 
 class CanonicalShippingOrderLine(CanonicalDocumentLine):
@@ -580,6 +794,17 @@ class CanonicalSalesOrder(CanonicalDocument):
     # Sorento's `CanonicalSalesOrder.po_ref`; never sent blank
     # (`OMIT_WHEN_EMPTY_FIELDS`).
     po_ref: Optional[str] = Field(None, max_length=255)
+    # DELIVERY-BRANCH-S5-SS (contract 2.20) - AutoCount `SO.BranchCode`, the
+    # customer branch the order is for, trimmed by the `string` transform;
+    # blank -> null, and a null IS sent (it clears the CRM copy). v2+ only and
+    # only to a CRM advertising >= 2.20 (`DELIVERY_BRANCH_FIELDS`).
+    branch_code: Optional[str] = Field(None, max_length=50)
+    # SS-SO-MODIFIED-BY - AutoCount `SO.LastModifiedUserID` / `SO.CreatedUserID`
+    # (`string` transform: trimmed, blank -> null). Never sent as-is: they
+    # feed the derived wire keys `modified_by` and (ASK-CS-AC-SS, >= 2.24)
+    # `created_by` (the properties of the same names).
+    last_modified_user_id: Optional[str] = None
+    created_user_id: Optional[str] = None
     lines: List[CanonicalSalesOrderLine] = Field(default_factory=list)
 
     SINK_FIELDS: ClassVar[Tuple[str, ...]] = (
@@ -592,6 +817,56 @@ class CanonicalSalesOrder(CanonicalDocument):
     )
     OMIT_WHEN_EMPTY_FIELDS: ClassVar[Tuple[str, ...]] = ("ref", "po_ref")
     OMIT_WHEN_NONE_FIELDS: ClassVar[Tuple[str, ...]] = ("transferable",)
+    # Sent only on a v2+ connection to a CRM advertising >= 2.20.
+    DELIVERY_BRANCH_FIELDS: ClassVar[Tuple[str, ...]] = ("branch_code",)
+    # SS-SO-MODIFIED-BY - the mapping targets behind `modified_by` (accepted by
+    # the Mapping tab, never on the wire themselves).
+    MODIFIED_BY_SOURCE_FIELDS: ClassVar[Tuple[str, ...]] = (
+        "last_modified_user_id", "created_user_id",
+    )
+
+    @property
+    def modified_by(self) -> Optional[str]:
+        """The AutoCount user who last changed the order: the last-modified
+        user, else the creating user, else ``None`` (blank counts as absent)."""
+        for value in (self.last_modified_user_id, self.created_user_id):
+            if value is not None and value.strip():
+                return value.strip()[:MODIFIED_BY_MAX_LEN]
+        return None
+
+    @property
+    def created_by(self) -> Optional[str]:
+        """The AutoCount user who created the order (``SO.CreatedUserID``),
+        trimmed with its case kept; blank counts as ``None``. Unlike
+        ``modified_by`` it never moves when someone else saves the SO."""
+        value = self.created_user_id
+        if value is None or not value.strip():
+            return None
+        return value.strip()[:MODIFIED_BY_MAX_LEN]
+
+    def sink_payload(
+        self, *, contract_version: int = 1, advertised_contract: Any = None
+    ) -> Dict[str, Any]:
+        payload = super().sink_payload(
+            contract_version=contract_version, advertised_contract=advertised_contract,
+        )
+        if contract_version >= 2 and advertises_delivery_branch(advertised_contract):
+            for key in self.DELIVERY_BRANCH_FIELDS:
+                payload[key] = getattr(self, key)
+        # NOT contract-gated: the CRM advertises no version for it and drops
+        # unknown keys (its canonical schemas are ``extra="ignore"``), so an
+        # older CRM simply ignores it. v2 only, like every other SO fallback
+        # key. Omitted when no user is known (absent = "no user" on the CRM,
+        # whose label then stays "Sync"), so an SO without user ids keeps
+        # today's payload byte-for-byte and never re-sends for this lane.
+        if contract_version >= 2 and self.modified_by is not None:
+            payload["modified_by"] = self.modified_by
+        # ASK-CS-AC-SS - contract-gated (>= 2.24): always present for such a
+        # CRM, ``None`` when the creator is unknown. Per book: each company's
+        # task maps its own SO header, so logins are never merged across books.
+        if contract_version >= 2 and advertises_created_by(advertised_contract):
+            payload["created_by"] = self.created_by
+        return payload
 
 
 class CanonicalPurchaseOrder(CanonicalDocument):
@@ -1040,6 +1315,10 @@ class CanonicalBillingDocumentLine(CanonicalDocumentLine):
     line_type: Optional[str] = Field(None, max_length=20)
     parent_line_ref: Optional[str] = Field(None, max_length=255)
     parent_dtl_key: Optional[int] = None
+    # SS-ACCOUNT-NO (contract 2.18) - the line's own AutoCount posting account
+    # (`AccNo`, e.g. "500-0000"), as AutoCount holds it, trimmed by the
+    # `string` transform; blank -> null. The CRM counts a line as sales by it.
+    account_no: Optional[str] = Field(None, max_length=20)
 
     SINK_FIELDS: ClassVar[Tuple[str, ...]] = (
         "source_ref", "line_number", "product_ref", "product_code", "description", "uom",
@@ -1049,6 +1328,8 @@ class CanonicalBillingDocumentLine(CanonicalDocumentLine):
     # Sent only to a CRM that advertises contract >= 2.13: its ingest is
     # `extra="forbid"`, so an older CRM would reject the whole document.
     PACKAGE_FIELDS: ClassVar[Tuple[str, ...]] = ("line_type", "parent_line_ref")
+    # Sent only to a CRM that advertises contract >= 2.18 (same reason).
+    ACCOUNT_FIELDS: ClassVar[Tuple[str, ...]] = ("account_no",)
     FALLBACK_FIELDS: ClassVar[Tuple[str, ...]] = ()
     LINK_INPUT_FIELDS: ClassVar[Tuple[str, ...]] = (
         "from_doc_line_key", "link_so_doc_key", "link_do_doc_key", "link_iv_doc_key",
@@ -1062,6 +1343,8 @@ class CanonicalBillingDocumentLine(CanonicalDocumentLine):
         keys = self.SINK_FIELDS
         if advertises_package_lines(advertised_contract):
             keys = keys + self.PACKAGE_FIELDS
+        if advertises_account_no(advertised_contract):
+            keys = keys + self.ACCOUNT_FIELDS
         return {key: _wire_number(data.get(key)) for key in keys}
 
 
@@ -1092,6 +1375,30 @@ class CanonicalBillingDocument(CanonicalDocument):
     against_source_ref: Optional[str] = Field(None, max_length=255)
     ref: Optional[str] = Field(None, max_length=255)
     description: Optional[str] = None
+    # DELIVERY-BRANCH-S5-SS (contract 2.20) - the document's own AutoCount
+    # `BranchCode` (IV/CS/CN/DN header), trimmed; blank -> null (sent, so the
+    # CRM clears its copy).
+    branch_code: Optional[str] = Field(None, max_length=50)
+    # DELIVERY-BRANCH-S5-SS (contract 2.20) - MINTED by the engine, never
+    # mapped: the distinct `{book}:DO:{DocKey}` (the DO feed's own
+    # `source_ref`) of every delivery order a line of this document came from,
+    # in first-seen line order, read off the exact `DODTL` key link the lines
+    # already resolve (`link_do_doc_key`). Never matched by DO number. `[]`
+    # when no line came from a DO (always for CN / DN).
+    do_refs: List[str] = Field(default_factory=list)
+    # EINVOICE-LINK-SS (contract 2.21) - the document's AutoCount e-invoice
+    # (MyInvois) header columns (`presets.EINVOICE_HEADER_COLUMNS`), trimmed;
+    # blank -> null. `einvoice_link` is a bearer link: never logged.
+    einvoice_link: Optional[str] = Field(None, max_length=500)
+    einvoice_uuid: Optional[str] = Field(None, max_length=64)
+    einvoice_status: Optional[str] = Field(None, max_length=20)
+    einvoice_validated_at: Optional[datetime] = None
+    # EINVOICE-LINK-SS - MINTED by the engine, never mapped or sent: which of
+    # `EINVOICE_FIELDS` the source really holds (an enabled mapping row on a
+    # column the book's header table has). Only these keys go on the wire: an
+    # absent key keeps the CRM's copy, a null clears it, so a book without
+    # the columns must send nothing rather than nulls.
+    einvoice_keys: List[str] = Field(default_factory=list)
     lines: List[CanonicalBillingDocumentLine] = Field(default_factory=list)
 
     SINK_FIELDS: ClassVar[Tuple[str, ...]] = (
@@ -1103,8 +1410,28 @@ class CanonicalBillingDocument(CanonicalDocument):
     # Never mapping targets: minted (`source_ref`), fixed per entity
     # (`document_type`), or always null (`against_source_ref`).
     UNMAPPED_FIELDS: ClassVar[Tuple[str, ...]] = (
-        "source_ref", "document_type", "against_source_ref",
+        "source_ref", "document_type", "against_source_ref", "do_refs", "einvoice_keys",
     )
+    # Sent only to a CRM advertising >= 2.20 (its ingest is `extra="forbid"`).
+    DELIVERY_BRANCH_FIELDS: ClassVar[Tuple[str, ...]] = ("branch_code", "do_refs")
+    # Sent only to a CRM advertising >= 2.21 (same reason).
+    EINVOICE_FIELDS: ClassVar[Tuple[str, ...]] = (
+        "einvoice_link", "einvoice_uuid", "einvoice_status", "einvoice_validated_at",
+    )
+
+    def comparable(self) -> Dict[str, Any]:
+        """The change-detection snapshot. An EMPTY ``do_refs`` is left out, so
+        a document pushed before contract 2.20 (whose stored canonical has no
+        ``do_refs`` key) does not read as changed just because the field now
+        exists; a document that really names a DO still diffs and re-stages.
+        A staged canonical without the key re-validates to ``[]``."""
+        data = super().comparable()
+        if not data.get("do_refs"):
+            data.pop("do_refs", None)
+        # EINVOICE-LINK-SS: `einvoice_keys` stays in (the push rebuilds the
+        # record from this snapshot); `sync.DIFF_IGNORED_FIELDS` keeps it from
+        # reading as a change.
+        return data
 
     @property
     def document_type(self) -> str:
@@ -1122,6 +1449,18 @@ class CanonicalBillingDocument(CanonicalDocument):
                 f"{', '.join(BILLING_DOCUMENT_STATUS_VALUES)}"
             )
         return normalized
+
+    @field_validator("einvoice_link", "einvoice_uuid", "einvoice_status", mode="before")
+    @classmethod
+    def _einvoice_over_long_is_null(cls, value: Any, info: Any) -> Any:
+        """EINVOICE-LINK-SS - an over-long e-invoice value is not a usable
+        link / id / status: null (the CRM clears a stale copy), never a
+        rejected document (it synced before the e-invoice keys existed), and
+        never an error message echoing the bearer link."""
+        limit = {"einvoice_link": 500, "einvoice_uuid": 64, "einvoice_status": 20}[info.field_name]
+        if isinstance(value, str) and len(value) > limit:
+            return None
+        return value
 
     @field_validator("against_doc_no", mode="before")
     @classmethod
@@ -1141,9 +1480,16 @@ class CanonicalBillingDocument(CanonicalDocument):
         data = self.model_dump(mode="python")
         data["document_type"] = self.document_type
         payload: Dict[str, Any] = {}
-        for key in self.SINK_FIELDS:
+        keys = self.SINK_FIELDS
+        if advertises_delivery_branch(advertised_contract):
+            keys = keys + self.DELIVERY_BRANCH_FIELDS
+        if advertises_einvoice(advertised_contract):
+            # Only the keys the source holds (absent = the CRM keeps its copy).
+            keys = keys + tuple(key for key in self.EINVOICE_FIELDS if key in self.einvoice_keys)
+        for key in keys:
             value = data.get(key)
-            if key == "source_modified_at":
+            if key in ("source_modified_at", "einvoice_validated_at"):
+                # AutoCount wall time (MYT, held labelled UTC) -> aware ISO.
                 value = _myt_wall_time(value)
             elif isinstance(value, date):
                 value = value.isoformat()
@@ -1238,4 +1584,431 @@ class CanonicalArOutstanding(CanonicalDocument):
             "as_of": self.as_of.astimezone(MYT).isoformat(),
             "total_outstanding": _wire_number(self.total_outstanding),
             "documents": [line.sink_payload() for line in self.lines],
+        }
+
+
+class CanonicalArKnockoffLine(CanonicalDocumentLine):
+    """One paying document knocked off onto the record's document (CRM
+    contract 2.17 ``knockoffs[]``): ``kind`` ``payment`` (``ARPaymentKnockOff``
+    + ``ARPayment``) or ``credit_note`` (``ARCNKnockOff`` + ``ARCN``), its own
+    ``doc_no`` and ``date`` (the PAYING document's ``DocDate``, owner 5 Dec
+    19:08) and the amount it settled, in the document's currency. The line's
+    ``source_ref`` (``{record ref}:{PAY|CN}:{DocKey}``) is identity only and
+    never reaches the wire."""
+
+    kind: Optional[str] = Field(None, max_length=20)
+    doc_no: Optional[str] = Field(None, max_length=100)
+    # The wire's `date` (named `doc_date` here: a field called `date` would
+    # shadow the type in the annotations).
+    doc_date: Optional[date] = None
+    amount: Optional[Decimal] = None
+
+    SINK_FIELDS: ClassVar[Tuple[str, ...]] = ("kind", "doc_no", "doc_date", "amount")
+    FALLBACK_FIELDS: ClassVar[Tuple[str, ...]] = ()
+
+    @field_validator("kind")
+    @classmethod
+    def _kind_in_the_fixed_vocabulary(cls, value: Optional[str]) -> Optional[str]:
+        if value is None:
+            return value
+        normalized = value.strip().lower()
+        if normalized not in AR_KNOCKOFF_KINDS:
+            raise ValueError(
+                f"'{value}' is not a knock-off kind - use one of {', '.join(AR_KNOCKOFF_KINDS)}"
+            )
+        return normalized
+
+    def sink_payload(self, *, contract_version: int = 1) -> Dict[str, Any]:
+        return {
+            "kind": self.kind,
+            "doc_no": self.doc_no,
+            "date": self.doc_date.isoformat() if self.doc_date else None,
+            "amount": _wire_number(self.amount),
+        }
+
+
+class CanonicalArKnockoffs(CanonicalDocument):
+    """One knocked-off AR invoice / debit note -> CRM ``ar_knockoffs``
+    (contract 2.17): the WHOLE knock-off list for that document, so a resend
+    without a reversed payment clears the CRM's ``paid_on``. ``gross_total``
+    is the AR row's ``NetTotal`` (tax included), the amount AutoCount knocks
+    off against. ``as_of`` is stamped at mapping time, exactly like 2.10.
+    Crew ruling s4: fully paid = AutoCount's own ``outstanding`` 0 (some
+    documents settle outside the knock-off tables), so the record carries it
+    and ``cancelled`` (a cancelled document is sent, flagged)."""
+
+    entity_type: str = ENTITY_AR_KNOCKOFFS
+
+    doc_no: Optional[str] = Field(None, max_length=100)
+    as_of: datetime = Field(default_factory=_now_utc)
+    gross_total: Optional[Decimal] = None
+    outstanding: Optional[Decimal] = None
+    cancelled: bool = False
+    lines: List[CanonicalArKnockoffLine] = Field(default_factory=list)
+
+    CONTRACT_1_STRIPS_LINES: ClassVar[bool] = False
+
+    SINK_FIELDS: ClassVar[Tuple[str, ...]] = (
+        "source_ref", "as_of", "gross_total", "outstanding", "cancelled",
+    )
+    UNMAPPED_FIELDS: ClassVar[Tuple[str, ...]] = ("source_ref", "as_of")
+
+    def sink_payload(self, *, contract_version: int = 1) -> Dict[str, Any]:
+        return {
+            "source_ref": self.source_ref,
+            "as_of": self.as_of.astimezone(MYT).isoformat(),
+            "gross_total": _wire_number(self.gross_total),
+            "outstanding": _wire_number(self.outstanding),
+            "cancelled": self.cancelled,
+            "knockoffs": [line.sink_payload() for line in self.lines],
+        }
+
+
+class CanonicalGlJournalLine(CanonicalDocumentLine):
+    """One AutoCount GL line (``GLDTL``) of a journal (``SourceType`` ``JE``)
+    -> CRM contract 2.19 ``lines[]``, raw. ``source_ref`` is composed by the
+    mapping engine as ``{db}:JE:{SourceKey}:{GLDtlKey}`` and IS on the wire;
+    ``amount`` is ``HomeCR - HomeDR`` (credit plus), sent to the cent."""
+
+    journal_no: Optional[str] = Field(None, max_length=100)
+    trans_date: Optional[date] = None
+    account_no: Optional[str] = Field(None, min_length=1, max_length=20)
+    description: Optional[str] = None
+    amount: Optional[Decimal] = None
+    # SS-GL-FEED-520: `GLDTL.SourceType` (JE / RC / RD); picks the prefix row,
+    # never on the wire. None reads as JE.
+    source_type: Optional[str] = None
+    # SALES-CN-AGENT-8DEC (contract 2.21): the line's debtor and salesperson.
+    # `ko_amount` / `ko_total` are this salesperson's knock-off sum and the
+    # note's knock-off total, internal: the record folds the rows of one GL
+    # line (one per salesperson) into `agent_parts`, never on the wire.
+    debtor_code: Optional[str] = None
+    agent_code: Optional[str] = None
+    ko_amount: Optional[Decimal] = None
+    ko_total: Optional[Decimal] = None
+    agent_parts: List[Tuple[Optional[str], Decimal]] = Field(default_factory=list)
+
+    SINK_FIELDS: ClassVar[Tuple[str, ...]] = (
+        "source_ref", "journal_no", "trans_date", "account_no", "description", "amount",
+    )
+    FALLBACK_FIELDS: ClassVar[Tuple[str, ...]] = ()
+
+    @field_validator("debtor_code", "agent_code", mode="before")
+    @classmethod
+    def _code_trimmed_blank_or_over_long_is_null(cls, value: Any, info: Any) -> Any:
+        """Blank is null; a code over the contract's cap (64 / 100) is null,
+        never a rejected month (the CRM would 422 the whole record)."""
+        if isinstance(value, str):
+            value = value.strip()
+            cap = 64 if info.field_name == "debtor_code" else 100
+            return value if value and len(value) <= cap else None
+        return value
+
+    @field_validator("source_type", mode="before")
+    @classmethod
+    def _source_type_upper(cls, value: Any) -> Any:
+        if isinstance(value, str):
+            return value.strip().upper() or None
+        return value
+
+    @field_validator("account_no", "journal_no", mode="before")
+    @classmethod
+    def _trimmed_blank_is_null(cls, value: Any) -> Any:
+        if isinstance(value, str):
+            return value.strip() or None
+        return value
+
+    @field_validator("description", mode="before")
+    @classmethod
+    def _description_cut_to_255(cls, value: Any) -> Any:
+        if isinstance(value, str):
+            value = value.strip()
+            return value[:255] or None
+        return value
+
+    def sink_payload(self, *, contract_version: int = 1, **_: Any) -> Dict[str, Any]:
+        amount = self.amount
+        if amount is not None:
+            amount = amount.quantize(Decimal("0.01"))
+        return {
+            "source_ref": self.source_ref,
+            "journal_no": self.journal_no,
+            "trans_date": self.trans_date.isoformat() if self.trans_date else None,
+            "account_no": self.account_no,
+            "description": self.description,
+            "amount": _wire_number(amount),
+        }
+
+    def wire_lines(self, *, advertised_contract: Any = None) -> List[Dict[str, Any]]:
+        """The wire line(s) of this GL line. Below 2.21 the one line, as it
+        always was (an agent split folds back to the full GL amount). From
+        2.21 it carries ``debtor_code`` / ``agent_code`` when held, and a line
+        knocked off against several salespeople goes out as one line per
+        salesperson, ref ``{ref}:{n}`` in agent order, amounts summing to the
+        GL line exactly."""
+        base = self.sink_payload()
+        if not advertises_gl_journal_agent(advertised_contract):
+            return [base]
+        if not self.agent_parts:
+            extra = {"debtor_code": self.debtor_code, "agent_code": self.agent_code}
+            return [{**base, **{k: v for k, v in extra.items() if v is not None}}]
+        out: List[Dict[str, Any]] = []
+        for n, (agent, part) in enumerate(self.agent_parts, start=1):
+            extra = {"debtor_code": self.debtor_code, "agent_code": agent}
+            out.append({
+                **base, "source_ref": f"{base['source_ref']}:{n}", "amount": _wire_number(part),
+                **{k: v for k, v in extra.items() if v is not None},
+            })
+        return out
+
+
+def _fold_agent_rows(rows: List["CanonicalGlJournalLine"]) -> "CanonicalGlJournalLine":
+    """The line query answers one row per (GL line, salesperson). One
+    salesperson keeps the line as is; several split the GL amount in
+    proportion to each one's knock-off sum, each part rounded to the cent and
+    the remainder put on the largest share so the parts sum to the GL line
+    exactly (SALES-CN-AGENT-8DEC, AC-14). Agents run in code order."""
+    first = rows[0]
+    shares: Dict[Optional[str], Decimal] = {}
+    for row in rows:
+        shares[row.agent_code] = shares.get(row.agent_code, Decimal(0)) + (row.ko_amount or Decimal(0))
+    if len(shares) == 1:
+        return first
+    amount = (first.amount or Decimal(0)).quantize(Decimal("0.01"))
+    total = first.ko_total if first.ko_total is not None else sum(shares.values(), Decimal(0))
+    if total <= 0:
+        raise ValueError(
+            f"line {first.source_ref} is split across {len(shares)} salespeople but the "
+            f"credit note's knock-off total is {total}; this month is refused"
+        )
+    agents = sorted(shares, key=lambda a: (a is None, a or ""))
+    parts = {a: (amount * shares[a] / total).quantize(Decimal("0.01"), ROUND_HALF_UP) for a in agents}
+    largest = max(agents, key=lambda a: (shares[a], -agents.index(a)))
+    parts[largest] += amount - sum(parts.values(), Decimal(0))
+    return first.model_copy(update={
+        "agent_code": None, "ko_amount": None, "ko_total": None,
+        "agent_parts": [(a, parts[a]) for a in agents],
+    })
+
+
+class CanonicalGlJournalLines(CanonicalDocument):
+    """One company-month of AutoCount GL journal lines -> CRM
+    ``gl_journal_lines`` (contract 2.19): the WHOLE month, so a deleted
+    journal is a resend without it and ``lines: []`` empties the month.
+    ``source_modified_at`` is the month's latest journal change; a month with
+    none sends the read time (contract section 2)."""
+
+    entity_type: str = ENTITY_GL_JOURNAL_LINES
+
+    period: Optional[str] = Field(None, pattern=r"^[0-9]{4}-(0[1-9]|1[0-2])$")
+    source_modified_at: Optional[datetime] = None
+    read_at: datetime = Field(default_factory=_now_utc)
+    account_prefixes: Optional[str] = None
+    note_account_prefixes: Optional[str] = None
+    lines: List[CanonicalGlJournalLine] = Field(default_factory=list)
+
+    CONTRACT_1_STRIPS_LINES: ClassVar[bool] = False
+
+    SINK_FIELDS: ClassVar[Tuple[str, ...]] = ("source_ref", "period", "source_modified_at")
+    UNMAPPED_FIELDS: ClassVar[Tuple[str, ...]] = (
+        "source_ref", "read_at", "account_prefixes", "note_account_prefixes",
+    )
+
+    @model_validator(mode="before")
+    @classmethod
+    def _one_line_per_gl_line(cls, data: Any) -> Any:
+        """SALES-CN-AGENT-8DEC: rows sharing a ref are one GL line seen once per
+        salesperson; fold them (``_fold_agent_rows``) before the unique-ref
+        check. A record with no repeated ref passes through untouched."""
+        if not isinstance(data, dict) or not data.get("lines"):
+            return data
+        if len(data["lines"]) > GL_JOURNAL_MAX_RAW_LINES:
+            # Counted on the raw rows, before the fold shrinks them.
+            raise ValueError(
+                f"the month {data.get('period')} has {len(data['lines'])} journal lines, over the "
+                f"{GL_JOURNAL_MAX_RAW_LINES} that can be read before the account "
+                f"prefixes filter them; this month is refused"
+            )
+        models = [
+            ln if isinstance(ln, CanonicalGlJournalLine) else CanonicalGlJournalLine.model_validate(ln)
+            for ln in data["lines"]
+        ]
+        groups: Dict[str, List[CanonicalGlJournalLine]] = {}
+        for ln in models:
+            groups.setdefault(ln.source_ref, []).append(ln)
+        if len(groups) == len(models):
+            return data
+        out: List[CanonicalGlJournalLine] = []
+        for rows in groups.values():
+            # Fold only a true agent split: the rows differ in the salesperson
+            # alone. Anything else stays, so the unique-ref check names it.
+            same = len({
+                (r.amount, r.account_no, r.trans_date, r.journal_no, r.source_type) for r in rows
+            }) == 1
+            out.extend([_fold_agent_rows(rows)] if same else rows)
+        return {**data, "lines": out}
+
+    @model_validator(mode="after")
+    def _keep_the_prefixed_accounts(self) -> "CanonicalGlJournalLines":
+        """Part B: keep only the lines on the `account_prefixes` accounts. A
+        blank / missing row is a named error (never send everything); the raw
+        ceiling is checked first. Runs before the period and cap checks."""
+        prefixes = [p.strip() for p in (self.account_prefixes or "").split(",") if p.strip()]
+        if not prefixes:
+            raise ValueError(
+                "the account_prefixes mapping row is blank or missing; set the "
+                "account prefixes to keep (for example 500,510)"
+            )
+        if len(self.lines) > GL_JOURNAL_MAX_RAW_LINES:
+            raise ValueError(
+                f"the month {self.period} has {len(self.lines)} journal lines, over the "
+                f"{GL_JOURNAL_MAX_RAW_LINES} that can be read before the account "
+                f"prefixes filter them; this month is refused"
+            )
+        pre = tuple(prefixes)
+        if self.note_account_prefixes is not None:
+            # Review R1: once the record reads A/R notes, a line with no source
+            # type could be a note's 500 / 510 row (a double count): refuse it.
+            untyped = next((ln for ln in self.lines if not ln.source_type), None)
+            if untyped is not None:
+                raise ValueError(
+                    f"line {untyped.source_ref} has no source_type; enable the source_type "
+                    f"line row and select g.SourceType AS SourceType in the line query"
+                )
+        notes = [ln for ln in self.lines if ln.source_type in GL_JOURNAL_NOTE_SOURCE_TYPES]
+        note_pre: Tuple[str, ...] = ()
+        if notes:
+            note_pre = tuple(
+                p.strip() for p in (self.note_account_prefixes or "").split(",") if p.strip()
+            )
+            if not note_pre:
+                raise ValueError(
+                    "the note_account_prefixes mapping row is blank or missing; set the "
+                    "accounts to keep from A/R credit / debit notes (for example 520)"
+                )
+        self.lines = [
+            ln for ln in self.lines
+            if (ln.account_no or "").startswith(
+                note_pre if ln.source_type in GL_JOURNAL_NOTE_SOURCE_TYPES else pre
+            )
+        ]
+        return self
+
+    @model_validator(mode="after")
+    def _every_line_inside_the_period(self) -> "CanonicalGlJournalLines":
+        """Contract 2.19: a line's ``trans_date`` must be inside ``period`` or
+        the CRM fails the record; named here (the query is editable)."""
+        if self.period:
+            for line in self.lines:
+                if line.trans_date and line.trans_date.strftime("%Y-%m") != self.period:
+                    raise ValueError(
+                        f"line {line.source_ref} is dated {line.trans_date.isoformat()}, "
+                        f"outside the period {self.period}"
+                    )
+        return self
+
+    @model_validator(mode="after")
+    def _within_the_line_cap(self) -> "CanonicalGlJournalLines":
+        """Contract 2.19 section 2: over the cap refuses this month only."""
+        # Worst case at 2.21: a split line goes out as one wire line per agent.
+        n = sum(max(1, len(ln.agent_parts)) for ln in self.lines)
+        if n > GL_JOURNAL_MAX_LINES:
+            raise ValueError(
+                f"the month {self.period} has {n} journal lines, over the "
+                f"{GL_JOURNAL_MAX_LINES} per record the CRM accepts; this month is "
+                f"refused (a month is never split)"
+            )
+        return self
+
+    def sink_payload(
+        self, *, contract_version: int = 1, advertised_contract: Any = None, **_: Any,
+    ) -> Dict[str, Any]:
+        modified = _myt_wall_time(self.source_modified_at)
+        if modified is None:
+            modified = self.read_at.astimezone(MYT).isoformat()
+        return {
+            "source_ref": self.source_ref,
+            "period": self.period,
+            "source_modified_at": modified,
+            "lines": [
+                wire for line in self.lines
+                for wire in line.wire_lines(advertised_contract=advertised_contract)
+            ],
+        }
+
+
+class CanonicalGlAccount(CanonicalDocumentLine):
+    """One AutoCount `GLMast` account -> CRM contract 2.20 ``accounts[]``.
+    ``source_ref`` (``{db}:GL:{AccNo}``) is internal only: the wire carries
+    exactly ``account_no``, ``name``, ``account_type``, ``parent_account_no``.
+    GLMast has no active flag (being listed = present in AutoCount) and the
+    ``AccType`` table is not readable, so the type travels as its code."""
+
+    account_no: Optional[str] = Field(None, min_length=1, max_length=20)
+    name: Optional[str] = Field(None, min_length=1)
+    account_type: Optional[str] = Field(None, min_length=1, max_length=20)
+    parent_account_no: Optional[str] = Field(None, max_length=20)
+
+    SINK_FIELDS: ClassVar[Tuple[str, ...]] = (
+        "account_no", "name", "account_type", "parent_account_no",
+    )
+    FALLBACK_FIELDS: ClassVar[Tuple[str, ...]] = ()
+
+    @field_validator("account_no", "account_type", "parent_account_no", mode="before")
+    @classmethod
+    def _trimmed_blank_is_null(cls, value: Any) -> Any:
+        if isinstance(value, str):
+            return value.strip() or None
+        return value
+
+    @field_validator("name", mode="before")
+    @classmethod
+    def _name_cut_to_255(cls, value: Any) -> Any:
+        if isinstance(value, str):
+            value = value.strip()
+            return value[:255] or None
+        return value
+
+    def sink_payload(self, *, contract_version: int = 1, **_: Any) -> Dict[str, Any]:
+        return {
+            "account_no": self.account_no,
+            "name": self.name,
+            "account_type": self.account_type,
+            "parent_account_no": self.parent_account_no,
+        }
+
+
+class CanonicalGlAccounts(CanonicalDocument):
+    """One book's whole AutoCount chart of accounts -> CRM ``gl_accounts``
+    (contract 2.20). The CRM upserts by (company, account_no) and flags an
+    account missing from a later record, so a deleted account is a resend
+    without it. GLMast has no change time: ``source_modified_at`` is the read
+    time. The CRM's own marking (which accounts count as sales) is never sent."""
+
+    entity_type: str = ENTITY_GL_ACCOUNTS
+
+    read_at: datetime = Field(default_factory=_now_utc)
+    lines: List[CanonicalGlAccount] = Field(default_factory=list)
+
+    CONTRACT_1_STRIPS_LINES: ClassVar[bool] = False
+
+    SINK_FIELDS: ClassVar[Tuple[str, ...]] = ("source_ref",)
+    UNMAPPED_FIELDS: ClassVar[Tuple[str, ...]] = ("source_ref", "read_at")
+
+    @model_validator(mode="after")
+    def _every_account_once(self) -> "CanonicalGlAccounts":
+        """Contract 2.20: ``account_no`` is unique within the record (after the
+        trim); named here, the query is operator-editable."""
+        seen = set()
+        for line in self.lines:
+            if line.account_no in seen:
+                raise ValueError(f"account {line.account_no} is listed more than once")
+            seen.add(line.account_no)
+        return self
+
+    def sink_payload(self, *, contract_version: int = 1, **_: Any) -> Dict[str, Any]:
+        return {
+            "source_ref": self.source_ref,
+            "source_modified_at": self.read_at.astimezone(MYT).isoformat(),
+            "accounts": [line.sink_payload() for line in self.lines],
         }

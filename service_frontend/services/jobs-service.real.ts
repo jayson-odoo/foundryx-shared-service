@@ -9,6 +9,7 @@ export const realJobsService: JobsService = {
     const p = new URLSearchParams();
     if (query.type) p.set('type', query.type);
     if (query.status) p.set('status', query.status);
+    if (query.search?.trim()) p.set('search', query.search.trim());
     p.set('page', String(query.page ?? 0));
     p.set('page_size', String(query.pageSize ?? 25));
     return apiFetch<JobListResult>(`/jobs?${p.toString()}`);

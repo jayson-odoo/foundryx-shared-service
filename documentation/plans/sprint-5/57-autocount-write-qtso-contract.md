@@ -7,6 +7,21 @@ and the size cap are unchanged and not repeated here. Names below are quoted fro
 
 ## Changes
 
+- 2026-12-19 (lane SS-PDF-DOOR): new read route `GET /documents/{kind}/{docKey}/pdf` (section 1b) and `pdf`
+  entries in write-capabilities (section 7). Additive: no existing route or answer changes. Switched off
+  until a company's AutoCount connection sets a print door; it needs no write connection. The door contract the vendor builds is
+  `documentation/plans/sprint-5/57-autocount-print-door-contract.md`.
+- 2026-12-10 (lane SS-AUTOCOUNT-SO-WRITE): new routes for till-order Sales Orders, idempotent on the
+  consumer order number whatever API key sends it (section 9): `POST /api/v1/autocount/till-orders`,
+  `POST /till-orders/{orderRef}/cancel`, `GET /till-orders/{orderRef}`. Additive: no existing route or
+  answer changes. Behaviour card `ss-autocount-so-write.md`.
+- 2026-12-08 (lane PO-LINK-REMARK-SS, amendment): `po-links/move` sets the copy's delivery date to the SO
+  line's, like the direct link (none when the SO line has none), not the source row's.
+- 2026-12-08 (lane PO-LINK-REMARK-SS): new operation `POST /api/v1/autocount/po-links/move` (section 3.4):
+  the remark-only Link PO. It copies the whole PO row (every field; delivery date = the SO line's, like the direct link) to a
+  location with the sales order note appended to Further Description and links nothing to the SO row. New
+  refusal `QTY_ABOVE_OPEN` (section 5). Additive: no existing route or answer changes. UDF columns are not
+  copied (follow-up item). Plan `ss-po-link-remark-move.md`.
 - 2026-11-24 (plan 73): every PO / SPO write (link, unlink, relink, move, batch link, edit, add line, delete
   line, restore) is read-modify-write from the AutoCount DB: header fields and every existing line field,
   including `FurtherDescription`, are sent back as stored. New refusal `AUTOCOUNT_DB_UNREAD` (`refused`, 409,
@@ -54,9 +69,11 @@ and the size cap are unchanged and not repeated here. Names below are quoted fro
 | `POST /api/v1/autocount/po-links` | operation | Plan 55 body. Part of a row: split link. Whole row: one replace PUT (row deleted, linked row added) + a move PUT restoring the old row's location, unit price and delivery date |
 | `POST /api/v1/autocount/po-links/unlink` | operation | Plan 55 body; one replace PUT (linked row deleted, normal row added) |
 | `POST /api/v1/autocount/po-links/relink` | operation | New: move a PO row's link to another SO row (one replace PUT + the same move PUT: location, unit price, delivery date) |
+| `POST /api/v1/autocount/po-links/move` | operation | PO-LINK-REMARK-SS: move `qty` of an unlinked PO row to `location`, the copy carrying every field of the row; its Further Description is the sales order note alone, the note the direct link writes for the same SO line (part move and whole row; a part move's cut row keeps its own); nothing is linked to the SO row |
 | `POST /api/v1/autocount/spo-links` | operation | New: link an SPO row to a PO row |
 | `POST /api/v1/autocount/spo-links/unlink` | operation | Plan 55 body; switched off (`VENDOR_UNSUPPORTED`): no SPO write is proven |
 | `POST /api/v1/autocount/spo-links/relink` | operation | New: move an SPO row's link to another PO row |
+| `POST /api/v1/autocount/spo-links/move` | operation | Plan 71: move `qty` of an SPO row onto another PO row; below the row's open qty = split (the rest stays on the old PO row). Switched off (`VENDOR_UNSUPPORTED`) until the db3 probe |
 | `GET /api/v1/autocount/write-operations/{operationId}?companyCode=` | read | One operation's state and answer |
 | `POST /api/v1/autocount/write-operations/{operationId}/resume` | operation | Resume a `needs_attention` or `pending_verification` operation |
 | `GET /api/v1/autocount/write-capabilities?companyCode=` | read | Which primitives and operations are available, and why not (section 7) |
@@ -83,13 +100,29 @@ and `actionId` null and `document` = AutoCount's fields as read (`DocKey`, `DocN
 `403 WRITE_DISABLED` / `WRITE_NOT_ALLOWED`, `409 DOC_DATE_REQUIRED`, `DOC_NOT_FOUND`, `DOC_AMBIGUOUS`,
 `DOC_KIND_MISMATCH`, `READ_FAILED`. A cancelled document is returned (`Cancelled "T"`), not refused.
 
+### 1b. Read a document as AutoCount's own PDF
+
+`GET /api/v1/autocount/documents/{kind}/{docKey}/pdf?companyCode=SRT[&reportName=<layout>]` for `{kind}` in
+`iv`, `cs`, `cn`, `dn` answers the print AutoCount itself draws, `200 application/pdf`,
+`Content-Disposition: attachment; filename="<DocNo>.pdf"`, `Cache-Control: no-store`. Same key,
+`write_back` scope, company resolution and call log as 1a, but no write gate: no write connection, write-book
+list or test-company check applies, because the door is a read (a book outside the write list gets its PDF too).
+It never writes and stores no PDF.
+`reportName` picks a layout (at most 100 characters); without it the company's default layout for the kind
+is used. The bytes come from the print door set on the company's AutoCount connection, its own source connection or else its write connection (door contract:
+`57-autocount-print-door-contract.md`) and must start with `%PDF-`, be at most 10 MB and arrive within 60
+seconds. Errors are the flat `{code, message}` body: `503 PDF_NOT_SET_UP` (no door address, no default
+layout for the kind, or a saved default layout the door does not have), `404 DOC_NOT_FOUND`, `422 INVALID_REQUEST` (an unknown `reportName` the caller sent, a `docKey` that is not an integer, a `reportName` over 100 characters), `503 UNREACHABLE`, `503 RENDER_TIMEOUT`, `503 NOT_A_PDF`, plus
+`404 UNKNOWN_KIND`. 1a's write refusals (`WRITE_DISABLED`, `WRITE_NOT_ALLOWED`, `WRITE_COMPANY_NOT_TEST`) never apply.
+
 ## 2. Idempotency
 
 Header `Idempotency-Key: <1..128 printable ASCII characters, space to tilde>`, scoped to the API key and
 company.
 
 - Required on every route above that writes and is new in plan 57 (the five `documents` routes,
-  `po-links/relink`, `spo-links`, `spo-links/relink`): absent = `422 IDEMPOTENCY_KEY_REQUIRED`.
+  `po-links/relink`, `spo-links`, `spo-links/relink`, plan 71 `spo-links/move`): absent = `422
+  IDEMPOTENCY_KEY_REQUIRED`.
 - Optional on `/po-links`, `/po-links/unlink`, `/spo-links/unlink` (absent = not idempotent, as in plan 55).
   Ignored on the two GET routes and on resume.
 - Blank, longer than 128 or containing a non-printable or non-ASCII character: `422
@@ -98,6 +131,10 @@ company.
   nothing is sent to AutoCount.
 - Same key, different route or body: `409 IDEMPOTENCY_CONFLICT`. Same key while that call still runs:
   `409 OPERATION_IN_PROGRESS`. Both are answer-shaped (section 4), `outcome: refused`.
+- Busy answers (`409 OPERATION_IN_PROGRESS`, `409 DOC_BUSY`) also carry `retryAfterSeconds` (an integer,
+  1 to 30): ask again after that many seconds (SS-WRITE-STUCK-FREE). A row operation whose run died before
+  it wrote anything stops holding the document after 4 minutes (it is settled `recovered` /
+  `OPERATION_NOT_APPLIED`; the same-key look-up then runs fresh), not 10.
 - On `/po-links` a stored key keeps its first operation (split or whole row), even if the row changed since.
 - Use a new key per user intent; reuse it only to retry the same intent after a timeout.
 
@@ -190,7 +227,7 @@ Header fields allowed: `ref`, `description`, `remark1`..`remark4`, `displayTerm`
 (each line needs an integer `dtlKey`): `qty`, `unitPrice`, `discount`, `location`, `description`,
 `deliveryDate`. Anything else (including `itemCode`, `uom`, `docNo`, `docDate`, party codes): `422
 FIELD_NOT_EDITABLE`, the name in `message`. `qty` not above zero (or over 8 decimal places): `422 QTY_INVALID`; negative `unitPrice`:
-`422 PRICE_INVALID`. Both are checked before AutoCount is read. A change AutoCount accepts but does not apply: `502`, `outcome: mismatch`,
+`422 PRICE_INVALID`. Both are checked before AutoCount is read. A change AutoCount accepts but does not apply: `503`, `outcome: mismatch`,
 `errorCode: FIELD_IGNORED`, `message` `ignored: <names>` and the same names in `warnings`; the names are camelCase
 (for example `ref`).
 AutoCount copies `remark1` into `remark2`..`remark4` on an edit. When the edit sets `remark1`, a `remark2`..`remark4`
@@ -230,6 +267,33 @@ All keys are integers (1..9223372036854775807).
   expectedLastModified? }` (`docDate` = the PO's date, `soDocDate` = the target sales order's date).
 - `spo-links` and `spo-links/relink`: `{ companyCode, spoDocKey, spoDtlKey, poDocKey, poDtlKey, docDate?,
   poDocDate?, expectedLastModified? }` (`docDate` = the SPO's date, `poDocDate` = the target PO's date).
+- `po-links/move` (PO-LINK-REMARK-SS): `{ companyCode, poDocKey, poDtlKey, soDocKey, soDtlKey, qty, location,
+  docDate?, soDocDate?, expectedLastModified? }`. The SO row is read for the note text and its item only;
+  nothing is linked to it and its quantity is not checked. `location` is required (an exact Location code,
+  else `422`); `qty` follows the house rule. take = `qty`, open = the row qty minus received. A whole row
+  (take = row qty, nothing received) is ONE replace PUT (the row `"D"` plus its copy) and `replacedLines` lists
+  the pair; otherwise the row is cut to qty minus take and the copy of the take is added (`replacedLines` empty).
+  The copy carries every field of the source row (description, unit, price, tax code, project, discount on
+  a split only when a percentage, delivery date = the SO line's, like the direct link, none when the SO line has none), no From link, the new `location`, and
+  Further Description = the source's + the sales order note. If AutoCount reads back a different location,
+  price or date, one move PUT sets them (warnings `LOCATION_NOT_MOVED` / `ROW_VALUES_NOT_KEPT`, never a
+  failure). The answer adds `detail` = the new PO row as read back (`DtlKey`, `Location`, `Qty`). Refusals
+  (nothing sent): `QTY_INVALID`, `ROW_NOT_FOUND`, `DOC_CANCELLED`, `ROW_ALREADY_LINKED`, `ROW_ON_SPO`,
+  `ROW_RECEIVED`, `QTY_ABOVE_OPEN`, `NO_CHANGE` (the whole row is already at `location`), `FOC_ON_ROW`,
+  `ITEM_MISMATCH`, plus the common ones. Resume / get work as for every operation. Plan:
+  `ss-po-link-remark-move.md`.
+- `spo-links/move` (plan 71): `{ companyCode, spoDocKey, spoDtlKey, toPoDocKey, toPoDtlKey, qty, docDate?,
+  poDocDate?, expectedLastModified? }`. take = min(`qty`, the row's open qty = qty minus received); `qty`
+  follows the house rule (above 0, at most 1e9, at most 8 decimal places, else `QTY_INVALID`). ONE PUT on the SPO: the row deleted when all of it moves, else kept with its
+  rest on its own PO row, plus one new row of the take tied to the target PO row; no PO document is
+  written. The answer adds `moved { spoDtlKey (the NEW row), fromPoDtlKey, toPoDtlKey, qty }` and
+  `remainder { spoDtlKey (the original row), poDtlKey, qty } | null` (both null unless `done`; a whole
+  move has `remainder: null`; on a partly received row the received part is the remainder). Refusals
+  (nothing sent): `ROW_NOT_LINKED`, `NO_CHANGE`, `ROW_RECEIVED`, `ITEM_MISMATCH`, `UOM_MISMATCH`,
+  `TARGET_RECEIVED`, `QTY_ABOVE_OUTSTANDING`, `ROW_NOT_FOUND`, `DOC_CANCELLED`, `QTY_INVALID`,
+  `ROW_NEEDS_ATTENTION` (the target is the new PO row a batch link's shipping purchase order row has not
+  followed onto yet, plan 71 slice 2; `spo-links` and `spo-links/relink` too), plus the common ones. Plan:
+  `71-autocount-spo-link-move.md`.
 
 The plan 55 routes `po-links`, `po-links/unlink` and `spo-links/unlink` also take optional `docDate`
 (the PO's or SPO's date; malformed = `422 INVALID_REQUEST`); `po-links` additionally takes `soDocDate`. A
@@ -284,13 +348,13 @@ Status mapping:
 | `refused` | `FIELD_REQUIRED`, `FIELD_NOT_EDITABLE`, `INVALID_PARAMS`, `DOCNO_REQUIRED`, `QTY_INVALID`, `PRICE_INVALID`, `DEBTOR_TERM_MISSING` | 422 |
 | `refused` | `WRITE_DISABLED`, `WRITE_NOT_ALLOWED` | 403 |
 | `refused` | any other code of section 5 | 409 |
-| `vendor_error`, `mismatch`, `recovered`, `needs_attention` | (section 5) | 502 |
+| `vendor_error`, `mismatch`, `recovered`, `needs_attention` | (section 5) | 503 |
 
 `recovered` = the intent failed, the original line is back under a new row number. `needs_attention` =
 the line is missing in AutoCount; an alert mail was sent; use resume. `GET /write-operations/{id}` always
 answers 200 with the stored answer, whatever its outcome. `POST .../resume`: a resume that ends `done` or
 `recovered` answers 200 (the line is safe again); every other resume outcome maps as in the table (still
-`needs_attention` = 502, a resume while the operation runs = `409 OPERATION_IN_PROGRESS`, an operation
+`needs_attention` = 503, a resume while the operation runs = `409 OPERATION_IN_PROGRESS`, an operation
 that is neither `needs_attention` nor `pending_verification` returns its stored answer unchanged). Resume
 takes `{ "companyCode": "SRT" }` and no other field; `Idempotency-Key` is not used. An unknown or other
 company's operation id is `404 UNKNOWN_OPERATION` (flat body).
@@ -321,7 +385,8 @@ connection for the company), `WRITE_NOT_ALLOWED` (the connection is not the test
 - Row and quantity: `ROW_NOT_FOUND`, `ROW_HAS_TRANSFERS` (also AutoCount refusing to delete a row
   transferred onward), `QTY_BELOW_TRANSFERRED`, `ROW_RECEIVED`,
   `ROW_ON_SPO`, `ROW_ALREADY_LINKED`, `ROW_NOT_LINKED`, `ROW_HAS_OTHER_TRANSFER`, `NO_CHANGE`,
-  `ITEM_MISMATCH`, `UOM_MISMATCH`, `QTY_ABOVE_OUTSTANDING`, `QTY_ABOVE_FREE`,
+  `ITEM_MISMATCH`, `UOM_MISMATCH`, `QTY_ABOVE_OUTSTANDING`, `QTY_ABOVE_FREE`, `QTY_ABOVE_OPEN` (PO-LINK-REMARK-SS:
+  `po-links/move` takes more than the row's open quantity),
   `ROW_ALREADY_AT_LOCATION`, `SO_LOCATION_AMBIGUOUS`.
 - Idempotency and operations: `IDEMPOTENCY_CONFLICT`, `OPERATION_IN_PROGRESS`, `UNKNOWN_OPERATION` (an
   operation name the service does not run; the 404 above is for an id), `OPERATION_NOT_APPLIED` (a resume found the line unchanged, nothing was written: `recovered` and
@@ -333,16 +398,16 @@ Other outcomes:
   landed), `ANSWER_UNPARSEABLE`, `READ_FAILED` (the read-back failed after a write), `DOC_AMBIGUOUS`,
   `INTERNAL_ERROR`, `DEADLINE_EXCEEDED` (an operation that ran past its overall deadline; for a
   primitive it stays a 409 refusal). For an operation, resume reads AutoCount and decides.
-- `vendor_error` (502): `VENDOR_REFUSED` (AutoCount refused the write, for example a replace PUT whose
+- `vendor_error` (503): `VENDOR_REFUSED` (AutoCount refused the write, for example a replace PUT whose
   new row it rejects, or a delete of a received line; nothing was applied; its text is in `message`),
   `VENDOR_ERROR` (a bare failure; no text is passed on; inside an operation it is `pending_verification`
   because the write may have landed).
-- `mismatch` (502; the write was accepted, the read-back differs): `FIELD_IGNORED`, `ROW_MISMATCH`,
+- `mismatch` (503; the write was accepted, the read-back differs): `FIELD_IGNORED`, `ROW_MISMATCH`,
   `LINK_MISMATCH`, `ROWS_DROPPED`, `ROWS_UNEXPECTED`, `LINE_NOT_DELETED`,
   `CANCEL_IGNORED`, `COLLATERAL_CHANGE`, `READBACK_MISMATCH` (plan 55 flows). Inside an operation a
   replace PUT that landed wrong is recovered from the snapshot (`recovered`, or `needs_attention` when the
   recovery fails too).
-- `needs_attention` (502): `errorCode` is the code of the step that failed before the line went missing.
+- `needs_attention` (503): `errorCode` is the code of the step that failed before the line went missing.
 For a part-row operation the alert mail names the cut quantity and the remainder quantity.
 
 Warnings (in `warnings`, on `done` or `recovered`; they do not fail the call): `LOCATION_NOT_MOVED` (the
@@ -374,7 +439,7 @@ Reads the switches now; no AutoCount call. Always `200`:
 
 `book` is the AutoCount book (database) SS writes to for this company: the `<book>` of the write
 connection's `/api/<book>` URL (`db3` in the test period; a live book later). It is `null` when there is
-no usable write connection (every entry then reads `WRITE_DISABLED` or `WRITE_NOT_ALLOWED`; a book off the
+no usable write connection (every write entry then reads `WRITE_DISABLED` or `WRITE_NOT_ALLOWED`; a book off the
 write allowlist is never named). A `DocKey` is only unique inside its book: a consumer that keys documents
 `{book}:{DocKey}` (e.g. `db1:12008`) must refuse an edit, add line, delete line or cancel when its book is
 not this `book` (or `book` is `null`), else the `DocKey` would address an unrelated document in the book
@@ -386,12 +451,17 @@ One entry per primitive (`create_doc`, `edit_doc`, `add_line`, `delete_line`, `c
 one `split_link` on `purchase-orders` and one per operation (`link_row`, `unlink_row`, `relink_row` on
 `purchase-orders`; `spo_link_row`, `spo_unlink_row`, `spo_relink_row` on `shipping-purchase-orders`).
 `reasonCode` is null when enabled, else `WRITE_DISABLED` or `WRITE_NOT_ALLOWED` (no usable write
-connection: every entry is off with that reason) or `VENDOR_UNSUPPORTED`. `split_link` (a part-row link on
+connection: every write entry is off with that reason; the pdf entries do not take it) or `VENDOR_UNSUPPORTED`. `split_link` (a part-row link on
 `po-links`) is enabled when purchase-order edit and add line and the vendor's link on a new row are on.
 The other operation entries are enabled only when delete line, add line and edit are all on for their kind
 (the replace PUT deletes and adds in one write), and for `link_row` / `relink_row` / `unlink_row` the
 vendor's whole-row link / unlink switch too: today the purchase-order operations read on and the
 shipping-purchase-order operations off.
+
+One `pdf` entry per `kind` in `iv`, `cs`, `cn`, `dn` (short codes, not the write kinds' URL slugs): enabled
+only when the company's connection sets the print door address AND a default layout for that kind.
+`reasonCode` is null when enabled, else `PDF_NOT_SET_UP`. The `pdf` entries never take the write-off reason
+(`WRITE_DISABLED` / `WRITE_NOT_ALLOWED`) that every other entry reads when there is no usable write connection.
 
 ## 8. Correlation and tracing
 
@@ -399,3 +469,41 @@ Per request the CRM may send `X-Request-ID` (section 2a) and the acting-user hea
 stores the request id on every AutoCount call it makes for the request and, since plan 63, on the write
 action rows too, together with the acting user id and name. Nothing is echoed back and nothing is
 required: a request with none of these headers behaves exactly as before.
+
+## 9. Till-order Sales Orders (lane SS-AUTOCOUNT-SO-WRITE)
+
+One AutoCount Sales Order per consumer order number (`orderRef`, e.g. an EcoHub till order number),
+whatever API key sends it. Same auth, scope, `companyCode`, error body and request-id / acting-user
+headers as the rest of this contract; no `Idempotency-Key` header is needed (the order number is the
+key). Every write runs through the same create / cancel as sections 3.1 / 3.3, so the write book, the
+write mode and the SO `create_doc` / `cancel_doc` capability apply unchanged.
+
+`orderRef`: 1 to 30 printable characters, no spaces, else `422 TILL_REF_INVALID`. It is written into the
+SO header `ref`; a body `header.ref` other than `orderRef` is `422 TILL_REF_CONFLICT`.
+
+- `POST /till-orders` body `{companyCode, orderRef, header, lines}`; `header` / `lines` = the SO create
+  fields of section 3.1, `lines` not empty.
+- `POST /till-orders/{orderRef}/cancel` body `{companyCode, reason}` (`reason` optional, kept by SS only,
+  never sent to AutoCount). Whole-SO cancel only.
+- `GET /till-orders/{orderRef}?companyCode=`: SS's record; never calls AutoCount.
+
+Answer (all three): `{orderRef, result, status, docKey, docNo, outcome, errorCode, operationId, message,
+payloadChanged, warnings}`. `outcome` / `errorCode` are section 4 / 5's, when AutoCount was called.
+
+| `result` | Meaning | HTTP |
+|---|---|---|
+| `created` | SO made now | 200 |
+| `existing` | SO already made (or made and cancelled) for this `orderRef`; nothing sent. `payloadChanged: true` when the body differs from the one that made it (the SO is never changed) | 200 |
+| `recovered` | an earlier attempt's outcome was unknown; the SO was found in AutoCount (same debtor, lines and `ref`) and recorded; nothing sent twice | 200 |
+| `in_progress` | a write for this `orderRef` is running; retry later | 202 |
+| `unknown` | AutoCount may have saved it; retry: the retry looks it up first and never writes blind | 202 |
+| `failed` | refused before anything was saved (`errorCode` says why); a retry with a corrected body runs fresh | section 5's status for `errorCode` |
+| `needs_attention` | the look-up found more than one candidate; a person decides | 503 |
+| `cancelled` | SO cancelled now | 200 |
+| `already_cancelled` | SO already cancelled (by SS or in AutoCount); nothing changed | 200 |
+| `not_found` | no SO was made for this `orderRef` (or it is gone from AutoCount); a cancel of an `unknown` create only looks AutoCount up and never creates one | 200 |
+| `not_cancellable` | SO already delivered or invoiced (transferred onward); nothing changed | 409 |
+
+`status` = SS's record: `pending`, `synced`, `failed`, `unknown`, `needs_attention`, `cancelled` (null when
+there is none). A retry after `unknown` resends the FIRST body it sent (a changed body then shows
+`payloadChanged: true`), so the look-up can settle it.

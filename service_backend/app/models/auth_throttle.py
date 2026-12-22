@@ -84,6 +84,28 @@ THROTTLE_SCOPE_CHANNEL_TOKEN = "channel_token"
 # pattern: per IP counts 401s only; per key counts every authenticated call.
 THROTTLE_SCOPE_LEAD_GATEWAY = "lead_gateway"
 THROTTLE_SCOPE_LEAD_GATEWAY_KEY = "lead_gateway_key"
+# Hub Connector hub read API: failed keys per IP, and the request budget per key.
+THROTTLE_SCOPE_HUB_API = "hub_api"
+THROTTLE_SCOPE_HUB_API_KEY = "hub_api_key"
+# Planner 3D gateway (lane PLANNER-3D-S1, contract 2.1 + 4) - same pattern as Lead
+# Capture: per IP counts 401s only; per key counts every authenticated call.
+THROTTLE_SCOPE_PLANNER3D_GATEWAY = "planner3d_gateway"
+THROTTLE_SCOPE_PLANNER3D_GATEWAY_KEY = "planner3d_gateway_key"
+# Public bathroom planner (PLANNER-3D-PUBLIC-S1, contract 7.3): no key, every request
+# counts per IP, its own bucket (never the login or gateway one).
+THROTTLE_SCOPE_PLANNER3D_PUBLIC = "planner3d_public"
+# Public planner Save (PLANNER-3D-PUB-S3, contract 7.3): at most 10 Saves per IP per hour.
+THROTTLE_SCOPE_PLANNER3D_SAVE = "planner3d_save"
+# Public planner render (PLANNER-3D-PUB-S5, contract 7.3): at most 5 renders per IP per hour.
+THROTTLE_SCOPE_PLANNER3D_RENDER = "planner3d_render"
+# Designer studio guest start (SS-STUDIO-ADAPTER-S4 G3, contract 3.10): every start counts per IP.
+THROTTLE_SCOPE_PLANNER3D_STUDIO_START = "planner3d_studio_start"
+# Every request a studio guest token makes, per IP (the public planner's reads are capped the same way).
+THROTTLE_SCOPE_PLANNER3D_STUDIO_GUEST = "planner3d_studio_guest"
+
+# Dashboards gateway (AI dashboard builder S1) - same pattern as Planner 3D.
+THROTTLE_SCOPE_DASHBOARDS_GATEWAY = "dashboards_gateway"
+THROTTLE_SCOPE_DASHBOARDS_GATEWAY_KEY = "dashboards_gateway_key"
 
 
 class AuthThrottle(Base):

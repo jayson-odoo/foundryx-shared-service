@@ -12,7 +12,7 @@ import { Loader2, Monitor, Smartphone } from 'lucide-react';
 import { cn } from '@/lib/utils';
 import { FxIconAction } from '@/components/fx/actions/icon-action';
 import { FxToggleGroup, FxToggleGroupItem } from '@/components/fx/fields/fx-toggle-group';
-import type { TemplatePreview } from '@/services/template-service';
+import type { TemplatePreview } from '@/types/templates';
 import { usePreviewRender, WIDTHS, type PreviewWidth } from './preview-pane';
 
 export interface FxPreviewPaneProps {

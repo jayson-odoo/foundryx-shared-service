@@ -153,9 +153,9 @@ Errors:
 - `422 invalid_form_id` (questions call): the form id is not digits only (e.g. `"*"`). Pick forms from the form
   list instead of typing ids; the field-map call itself only refuses an id with characters other than letters,
   digits, `_` and `-` (`422 invalid_field_map`).
-- Form list call: `400 token_invalid`, `400 meta_refused`, `502 meta_unreachable`, as for the questions call.
+- Form list call: `400 token_invalid`, `400 meta_refused`, `503 meta_unreachable`, as for the questions call.
 - Questions call: `400 token_invalid` (the Page must be reconnected), `400 meta_refused` (Meta's reason, e.g. the
-  Page has not given Leads Access), `502 meta_unreachable` (try again). Show the message with "Try again".
+  Page has not given Leads Access), `503 meta_unreachable` (try again). Show the message with "Try again".
 - `404 source_not_found`: the Page was disconnected. Reload the list.
 
 ## Not on these screens yet

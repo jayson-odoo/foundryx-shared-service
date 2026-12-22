@@ -104,14 +104,35 @@ def _shape(statement):
     return re.sub(r"IN \(\?(?:, ?\?)*\)", "IN (?)", statement)
 
 
+def _notes_before_the_messages(rig):
+    """The footprint's internal note is written in the same second as the messages
+    (``created_at`` is a second-precision server default on SQLite) and the inbox
+    preview can pick it on an id tie-break (``previews_for``): a page whose previews
+    are all notes skips the channel lookups, so the two measurements would take
+    different paths at random (main run 47453192775, 16 -> 18). Moving the notes a
+    minute earlier keeps every preview on a channel message in BOTH measurements; the
+    SQL expression keeps the stored text format the server default wrote."""
+    db = rig.sf()
+    try:
+        db.query(ConversationMessage).filter(ConversationMessage.sender_type == "SYSTEM").update(
+            {ConversationMessage.created_at: sa.func.datetime(ConversationMessage.created_at, "-60 seconds")},
+            synchronize_session=False,
+        )
+        db.commit()
+    finally:
+        db.close()
+
+
 def test_the_list_counts_with_the_same_number_of_statements_for_3_and_10_contacts(client, rig):
     cids = [rig.footprint(f"+6010000070{i}", f"p{i}")["cid"] for i in range(3)]
+    _notes_before_the_messages(rig)
     run = _measured_list_request(client, rig)
     first = run()
     assert all(first[c]["messageCount"] == 6 for c in cids)  # control: the fields exist and are filled
     n3 = [_shape(x) for x in _count_statements(rig.sf, run)]
     for i in range(3, 10):
         rig.footprint(f"+6010000070{i}", f"p{i}")
+    _notes_before_the_messages(rig)
     assert len(run()) == 10
     n10 = [_shape(x) for x in _count_statements(rig.sf, run)]
     more, fewer = Counter(n10) - Counter(n3), Counter(n3) - Counter(n10)

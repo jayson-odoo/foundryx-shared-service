@@ -14,6 +14,8 @@ from typing import Any, Dict, List
 
 import pytest
 
+pytestmark = pytest.mark.usefixtures("no_timeout_resend")
+
 from app.main import app  # noqa: F401
 from tests.test_autocount_write_back_gateway_qtso import Gw, code
 from tests.test_autocount_write_back_link_batch import OP, ROUTE, Rig, d_rows, linked_rows, new_rows, puts
@@ -139,7 +141,7 @@ def test_skip_a_vendor_refusal_of_put_1_stays_whole_lists_only_the_pre_check_ski
     links = [(7005, rig.s5[0], 1), (7005, rig.s5[1], 1), (7005, rig.s5[2], 2)]
     h.vendor.invalid_items = {"ITEM-A"}
     r = post(client, gw, rig, links, "sk-8")
-    assert r.status_code == 502 and r.json()["outcome"] == "vendor_error" and code(r) == "VENDOR_REFUSED", r.text
+    assert r.status_code == 503 and r.json()["outcome"] == "vendor_error" and code(r) == "VENDOR_REFUSED", r.text
     assert r.json()["links"] == [] and skipped_of(r) == {rig.s5[2]: "QTY_ABOVE_OUTSTANDING"}
     assert len(puts(h)) == 1
     h.vendor.invalid_items = set()

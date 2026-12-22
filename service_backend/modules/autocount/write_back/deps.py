@@ -10,6 +10,7 @@ from modules.autocount.write_back.operations import OperationService
 from modules.autocount.write_back.primitives import PrimitiveService
 from modules.autocount.write_back.project_registration import ProjectRegistrationService
 from modules.autocount.write_back.service import WriteBackService
+from modules.autocount.write_back.till_orders import TillOrderService
 
 
 def get_write_back_service(db: Session = Depends(get_db)) -> WriteBackService:
@@ -26,3 +27,12 @@ def get_operation_service(db: Session = Depends(get_db)) -> OperationService:
 
 def get_project_registration_service(db: Session = Depends(get_db)) -> ProjectRegistrationService:
     return ProjectRegistrationService(db)
+
+
+def get_till_order_service(
+    db: Session = Depends(get_db),
+    prims: PrimitiveService = Depends(get_primitive_service),
+    ops: OperationService = Depends(get_operation_service),
+) -> TillOrderService:
+    """SS-AUTOCOUNT-SO-WRITE: the till-order layer over the SAME request's gateway services."""
+    return TillOrderService(db, ops, prims)

@@ -24,6 +24,8 @@ from typing import Any, Dict, List
 import httpx
 import pytest
 
+pytestmark = pytest.mark.usefixtures("no_timeout_resend")
+
 from app.main import app  # noqa: F401 - the gateway rig overrides dependencies on it
 from modules.autocount.write_back.client import AutoCountWriteClient
 from modules.autocount.write_back.reader import AutoCountDocReader, DocReadError
@@ -701,7 +703,8 @@ def test_ac_61_40_capability_table_on_off():
 def test_ac_61_40_write_capabilities_report_follows_the_table(client, h, gw):
     r = client.get(f"{PREFIX}/write-capabilities?companyCode=SRT", headers=_hdr(gw.plain))
     assert r.status_code == 200, r.text
-    short = {**{v: k for k, v in SLUG.items()}, "project-registrations": "PROJREG"}  # plan 71
+    short = {**{v: k for k, v in SLUG.items()}, "project-registrations": "PROJREG",  # plan 71
+             **{k: k.upper() for k in ("iv", "cs", "cn", "dn")}}  # the pdf door entries
     caps = {(i["op"], short[i["kind"]]): i for i in r.json()["capabilities"]}
     for key in (("unlink_row", "PO"), ("link_row", "PO"), ("relink_row", "PO"),
                 ("delete_line", "QT"), ("delete_line", "SO"), ("delete_line", "PO"),

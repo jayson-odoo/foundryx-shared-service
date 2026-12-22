@@ -577,9 +577,10 @@ def test_a_db_behind_the_code_still_upgrades(monkeypatch):
 # ── review round 2: bootstrap refuses "foreign", skips only a clean rollback ──
 
 
-def test_every_module_revision_id_carries_the_sortable_numeric_prefix():
+def test_every_module_revision_id_carries_a_sortable_prefix():
     """The rollback-vs-foreign verdict orders revisions by their 00NN_ /
-    00NNa_ prefix; every module revision on disk must follow it."""
+    00NNa_ prefix or by a GMT+8 timestamp YYYYMMDD_HHMM_ (captain's ruling
+    for new revisions); every module revision on disk must follow one."""
     from app.module_loader import discover_manifests
     from app.module_platform.drift_guard import module_code_revisions, revision_order
 
@@ -589,6 +590,21 @@ def test_every_module_revision_id_carries_the_sortable_numeric_prefix():
             assert revision_order(rev) is not None, (manifest["module_name"], rev)
             checked += 1
     assert checked > 50
+
+
+def test_timestamp_revision_ids_order_after_every_numbered_id_and_by_time():
+    """Captain's ruling (22 Dec): new Alembic revisions are named by a GMT+8
+    timestamp. The rollback check must still place them after every numbered
+    id and in time order among themselves, or a newer timestamped migration
+    reads as foreign."""
+    from app.module_platform.drift_guard import revision_order
+
+    merge = "20261222_1258_omni_merge_heads"
+    later = "20261223_0900_omni_next"
+    assert revision_order(merge) == (202612221258, "")
+    assert revision_order(merge) > revision_order("0035_omni_msg_referral")
+    assert revision_order(merge) > revision_order("9999_x")
+    assert revision_order(later) > revision_order(merge)
 
 
 @pytest.mark.parametrize(

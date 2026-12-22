@@ -258,6 +258,89 @@ def test_a_malformed_calendar_address_is_refused(meetings_client):
     assert res.status_code == 422, res.text
 
 
+# ── a calendar address is the user's own (pen-test finding: a Meetings user ───
+# ── could name a colleague's address and have the sync mirror their calendar) ─
+
+
+def _colleague(meetings_client, email="colleague@example.com"):
+    session = meetings_client._factory()
+    try:
+        user = make_admin_user(session, DEFAULT_TENANT_ID, email)
+        session.commit()
+        return user.id
+    finally:
+        session.close()
+
+
+def test_a_colleagues_login_email_cannot_be_named_as_my_calendar(meetings_client):
+    _colleague(meetings_client)
+    headers = _auth(meetings_client)
+
+    res = meetings_client.put(
+        "/meetings/optin",
+        headers=headers,
+        json={"enabled": True, "calendarEmail": "Colleague@Example.com"},
+    )
+
+    assert res.status_code == 409, res.text
+    assert meetings_client.get("/meetings/optin", headers=headers).json()["calendarEmail"] is None
+    # The rule is "another user's", not "any user's": my own login email stays mine.
+    mine = meetings_client.put(
+        "/meetings/optin",
+        headers=headers,
+        json={"enabled": True, "calendarEmail": ACTIVE_EMAIL.upper()},
+    )
+    assert mine.status_code == 200, mine.text
+
+
+def test_a_calendar_a_colleague_already_named_cannot_be_named_again(meetings_client):
+    colleague_id = _colleague(meetings_client)
+    session = meetings_client._factory()
+    opt_in(session, DEFAULT_TENANT_ID, colleague_id, calendar_email="shared-personal@gmail.com")
+    session.commit()
+    session.close()
+
+    res = meetings_client.put(
+        "/meetings/optin",
+        headers=_auth(meetings_client),
+        json={"enabled": True, "calendarEmail": "shared-personal@gmail.com"},
+    )
+
+    assert res.status_code == 409, res.text
+
+
+def test_delegation_reads_the_login_email_even_when_an_address_is_set(db):
+    """Domain-wide delegation opens any mailbox in the domain, so under it a
+    typed address is never what gets read."""
+    from modules.meetings.services.calendar_sync import sync_tenant
+
+    user = _demo_user(db)
+    row = opt_in(db, DEFAULT_TENANT_ID, user.id)
+    row.calendar_email = "someone-else@example.com"
+    db.commit()
+    source = FakeCalendarSource({})
+    source.impersonates = True
+
+    sync_tenant(db, DEFAULT_TENANT_ID, source, now=utc(2026, 8, 25))
+
+    assert [c["user_email"] for c in source.calls] == [ACTIVE_EMAIL]
+
+
+def test_a_colleague_address_saved_before_the_rule_is_not_read(db):
+    from modules.meetings.services.calendar_sync import sync_tenant
+
+    make_admin_user(db, DEFAULT_TENANT_ID, "colleague@example.com")
+    user = _demo_user(db)
+    opt_in(db, DEFAULT_TENANT_ID, user.id, calendar_email="colleague@example.com")
+    db.commit()
+    source = FakeCalendarSource({})
+
+    result = sync_tenant(db, DEFAULT_TENANT_ID, source, now=utc(2026, 8, 25))
+
+    assert source.calls == []
+    assert result.errors == ["colleague@example.com: this calendar belongs to another user"]
+
+
 # ── the Test button, in both modes ───────────────────────────────────────────
 
 

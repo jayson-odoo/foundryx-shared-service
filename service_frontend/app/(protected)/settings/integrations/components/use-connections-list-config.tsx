@@ -65,6 +65,7 @@ export const FX_TYPE_LABELS: Record<string, string> = {
   meeting_bot: 'Meeting bot',
   migration: 'Migration',
   scm: 'Source control',
+  catalogue: 'Catalogue',
 };
 
 export interface UseConnectionsListConfigOptions {

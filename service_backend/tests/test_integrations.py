@@ -204,13 +204,23 @@ def test_autocount_baseurl_scheme_rejected_on_update_too(client):
     assert "http" in res.json()["detail"].lower()
 
 
-def test_smtp_provider_has_no_validate_config_hook_unaffected(client):
-    """Every provider without a `validate_config` (SMTP, still - S5 must
-    change behaviour for NO existing provider) keeps saving whatever
-    `required` already accepted."""
+def test_an_smtp_connection_with_a_public_host_saves(client):
     h = _demo_headers(client)
     created = _create(client, h)
     assert created["provider"] == "smtp"
+
+
+def test_an_smtp_connection_with_an_internal_host_is_refused(client):
+    """Pen-test finding: the SMTP Test connected to any host a tenant typed,
+    internal ones included, and echoed what answered."""
+    h = _demo_headers(client)
+    res = client.post(
+        "/integrations/connections",
+        json={**SMTP_PAYLOAD, "config": {**SMTP_PAYLOAD["config"], "host": "169.254.169.254"}},
+        headers=h,
+    )
+    assert res.status_code == 422, res.text
+    assert res.json()["detail"] == "The SMTP host cannot target a private or reserved IP."
 
 
 def test_unknown_provider_rejected(client):
@@ -386,7 +396,9 @@ def test_test_endpoint_marks_active_on_success(client, monkeypatch):
     created = _create(client, h)
     provider = get_provider("smtp")
     monkeypatch.setattr(
-        provider, "test", lambda config, credentials, target=None: TestResult(True, "Connection verified.")
+        provider,
+        "test",
+        lambda config, credentials, target=None, **context: TestResult(True, "Connection verified."),
     )
     res = client.post(f"/integrations/connections/{created['id']}/test", json={}, headers=h)
     assert res.status_code == 200, res.text
@@ -405,7 +417,9 @@ def test_test_endpoint_marks_error_on_failure(client, monkeypatch):
     monkeypatch.setattr(
         provider,
         "test",
-        lambda config, credentials, target=None: TestResult(False, "SMTP authentication failed (535)."),
+        lambda config, credentials, target=None, **context: TestResult(
+            False, "SMTP authentication failed (535)."
+        ),
     )
     res = client.post(
         f"/integrations/connections/{created['id']}/test",

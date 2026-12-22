@@ -16,9 +16,9 @@ import { useMemo, useState } from 'react';
 import { useDraggable } from '@dnd-kit/core';
 import { ChevronDown, Search, TriangleAlert, Zap } from 'lucide-react';
 import {
-  ACTION_CATALOG,
-  IF_CATALOG,
-  TRIGGER_CATALOG,
+  actionCatalog,
+  ifCatalog,
+  triggerCatalog,
   deniedNodePermissions,
   isNodeTypeRegistered,
   isPermissionDenied,
@@ -28,7 +28,7 @@ import { PRESSED_CLASS } from '@/components/ui/primitive-classes';
 import { Input } from '@/components/ui/input';
 import { ClampedText } from '@/components/platform/clamped-text';
 import { Skeleton } from '@/components/ui/skeleton';
-import { useInstalledModules } from '@/hooks/use-app-store';
+import { useBuilderAdapter } from './builder-adapter';
 import type { NodeCatalogEntry, WorkflowCatalogStatus } from '@/types/workflows';
 import { WORKFLOW_NODE_ICONS } from './workflow-icons';
 
@@ -130,7 +130,7 @@ export function NodePalette({
   const [query, setQuery] = useState('');
   // Sections collapsed by default - the catalog is long; expand on click/search.
   const [open, setOpen] = useState<Record<string, boolean>>({});
-  const { isActive } = useInstalledModules();
+  const { isModuleActive: isActive } = useBuilderAdapter();
   const denied = useMemo(
     () => deniedNodePermissions({ code: canCode, http: canHttp }),
     [canCode, canHttp],
@@ -142,16 +142,16 @@ export function NodePalette({
   const sections: PaletteSection[] = useMemo(() => {
     const registered = <T extends NodeCatalogEntry>(entries: T[]) =>
       entries.filter((e) => isNodeTypeRegistered(e, registeredNodeTypes));
-    const actions = registered(visibleEntries(ACTION_CATALOG, isActive));
+    const actions = registered(visibleEntries(actionCatalog(), isActive));
     return [
       {
         title: 'Triggers',
-        entries: registered(visibleEntries(TRIGGER_CATALOG, isActive)),
+        entries: registered(visibleEntries(triggerCatalog(), isActive)),
         itemsDisabled: hasTrigger,
       },
       {
         title: 'Logic',
-        entries: [...IF_CATALOG, ...actions.filter((e) => e.category === 'Logic')],
+        entries: [...ifCatalog(), ...actions.filter((e) => e.category === 'Logic')],
       },
       { title: 'Actions', entries: actions.filter((e) => e.category !== 'Logic') },
     ];

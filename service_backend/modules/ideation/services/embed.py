@@ -37,6 +37,7 @@ from sqlalchemy.orm import Session
 
 from app.config import settings
 from app.secrets import decrypt_secret, encrypt_secret
+from app.assertions import EXP_TOO_FAR_MESSAGE, assertion_failure_message, exp_too_far
 from app.security import create_access_token, decode_access_token
 
 from ..models import EmbedConnection
@@ -95,6 +96,10 @@ def _now() -> datetime:
 
 
 # ── admin / seed ──────────────────────────────────────────────────────────────
+class EmbedConnectionTaken(ValueError):
+    """The ``connection_id`` is registered to another tenant."""
+
+
 def upsert_connection(
     db: Session,
     *,
@@ -107,7 +112,8 @@ def upsert_connection(
 ) -> EmbedConnection:
     """Create or update an embed connection (admin/seed path, AC-E-5). The signing
     secret is Fernet-encrypted at rest and never returned in plaintext. Idempotent
-    by ``connection_id`` so a seed script / admin re-save is safe."""
+    by ``connection_id`` within one tenant so a seed script / admin re-save is
+    safe; raises ``EmbedConnectionTaken`` when another tenant holds the id."""
     if not connection_id or not tenant_id or not signing_secret:
         raise ValueError("connection_id, tenant_id and signing_secret are required")
     origins = [o for o in (allowed_origins or []) if isinstance(o, str) and o]
@@ -128,7 +134,10 @@ def upsert_connection(
         )
         db.add(row)
     else:
-        row.tenant_id = tenant_id
+        # The id is a public handle (host pages send it to /embed/session), so
+        # a re-save never moves a row to another tenant.
+        if row.tenant_id != tenant_id:
+            raise EmbedConnectionTaken(connection_id)
         row.signing_secret_ciphertext = ciphertext
         row.allowed_origins = origins
         row.product_id = product_id
@@ -273,16 +282,19 @@ def verify_and_mint(
 
     # Signature + audience + expiry, verified against THIS connection's secret.
     try:
+        # FOSS-27: ``exp`` is REQUIRED - a signed assertion without it would
+        # never expire.
         claims = jwt.decode(
             assertion,
             secret,
             algorithms=[settings.jwt_algorithm],
             audience=ASSERTION_AUDIENCE,
+            options={"require_exp": True},
         )
     except ExpiredSignatureError:
         raise IdeationEmbedError(401, "expired", "Assertion has expired.")
     except (JWTClaimsError, JWTError):
-        raise IdeationEmbedError(401, "invalid_assertion", "Assertion verification failed.")
+        raise IdeationEmbedError(401, "invalid_assertion", assertion_failure_message(assertion))
 
     if claims.get("iss") != ASSERTION_ISSUER:
         raise IdeationEmbedError(401, "invalid_assertion", "Unexpected assertion issuer.")
@@ -292,6 +304,8 @@ def verify_and_mint(
     iat = claims.get("iat")
     if isinstance(iat, (int, float)) and iat > int(_now().timestamp()) + IAT_SKEW_SECONDS:
         raise IdeationEmbedError(401, "invalid_assertion", "Assertion issued in the future.")
+    if exp_too_far(claims, _now().timestamp()):
+        raise IdeationEmbedError(401, "invalid_assertion", EXP_TOO_FAR_MESSAGE)
 
     expires_at = _now() + timedelta(minutes=EMBED_TOKEN_TTL_MINUTES)
     token = create_access_token(

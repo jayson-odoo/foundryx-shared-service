@@ -22,7 +22,9 @@ export type IntegrationType =
   // distinct type (D-A6-2, not reused `erp`/`consumer`) so a tenant can hold
   // it alongside every other connection type without tripping the
   // one-active-per-type index.
-  | 'migration';
+  | 'migration'
+  // PLANNER-3D-PUBLIC-S1: the public planner's product catalogue (CRM C1).
+  | 'catalogue';
 
 /** Connection health - UNVERIFIED until a test passes, ERROR on failures. */
 export type ConnectionStatus = 'ACTIVE' | 'UNVERIFIED' | 'ERROR';
@@ -88,6 +90,31 @@ export interface IntegrationProvider {
   testTarget: { label: string; placeholder: string } | null;
 }
 
+/**
+ * SS-STOCK-PAGE-PAUSE-CONFIG - the hint under AutoCount's "Pause between
+ * pages (seconds)": the connection's heaviest task's last successful run.
+ */
+export interface PageRunFieldHint {
+  kind: 'pageRun';
+  pages: number;
+  lastRunSeconds: number;
+  /** The pause between pages that last run used. */
+  lastPauseSeconds: number;
+  /** A run is stopped after this long (the worker's time limit). */
+  maxRunSeconds: number;
+}
+
+/**
+ * AUTOCOUNT-LOAD-STRATEGY - a fixed line under a field, e.g. the office hours
+ * a Sorento connection's work calendar gives.
+ */
+export interface TextFieldHint {
+  kind: 'text';
+  text: string;
+}
+
+export type FieldHint = PageRunFieldHint | TextFieldHint;
+
 /** A tenant's configured connection - credentials are NEVER returned. */
 export interface Connection {
   id: string;
@@ -105,6 +132,11 @@ export interface Connection {
   lastError: string | null;
   /** Outbox dispatcher throttle (plan 09 §5 - low-spec SMTP guard). */
   rateLimitPerMinute: number;
+  /**
+   * Read-only hints a provider computes for ONE connection, keyed by field
+   * key (single-connection read only; absent on list rows).
+   */
+  fieldHints?: Record<string, FieldHint>;
   createdAt: string; // ISO
   updatedAt: string; // ISO
 }

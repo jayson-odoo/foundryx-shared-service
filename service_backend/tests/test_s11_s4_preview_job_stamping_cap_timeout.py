@@ -624,6 +624,9 @@ def test_preview_columns_clamps_a_100s_connection_timeout_to_the_45s_ceiling(cli
         app.dependency_overrides.pop(get_http_transport, None)
 
     assert response.status_code == 200, response.text
+    # AC-11-29: the synchronous column probe must not retry a timeout past
+    # Cloudflare's cut.
+    assert captured.get("retry_timeouts") is False
     assert captured.get("timeout_seconds") == 45.0, (
         f"a 100s connection timeout must clamp to the 45s "
         f"PREVIEW_REQUEST_TIMEOUT_CEILING_SECONDS ceiling; captured: {captured!r}"

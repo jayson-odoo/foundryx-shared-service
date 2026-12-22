@@ -31,6 +31,11 @@ class Settings(BaseSettings):
     # The backend JWT exp is the real session boundary either way.
     remember_me_expire_minutes: int = 43200  # 30d
 
+    # Maximum age of an impersonation session (FOSS-27). Past it the session
+    # ends and requests run as the admin again (signed back to themselves,
+    # never signed out). Env IMPERSONATION_MAX_AGE_MINUTES.
+    impersonation_max_age_minutes: int = 60
+
     # ── Auth hardening (plan 10) ─────────────────────────────────────────────
     # Single-use token TTLs (per-tenant control = BL-039).
     reset_token_ttl_minutes: int = 60
@@ -145,6 +150,40 @@ class Settings(BaseSettings):
     throttle_lead_gateway_window_minutes: int = 15
     throttle_lead_gateway_key_max_requests: int = 600
     throttle_lead_gateway_key_window_minutes: int = 5
+    # Hub Connector hub read API: bad keys per IP, then requests per key.
+    throttle_hub_api_max_fails: int = 30
+    throttle_hub_api_window_minutes: int = 15
+    throttle_hub_api_key_max_requests: int = 300
+    throttle_hub_api_key_window_minutes: int = 5
+    # Planner 3D gateway (lane PLANNER-3D-S1, contract 2.1 + 4): failed keys per IP,
+    # and the per-key request budget (600 per 5 minutes, the lead-capture defaults).
+    throttle_planner3d_gateway_max_fails: int = 20
+    throttle_planner3d_gateway_window_minutes: int = 15
+    throttle_planner3d_gateway_key_max_requests: int = 600
+    throttle_planner3d_gateway_key_window_minutes: int = 5
+    # Public bathroom planner page (PLANNER-3D-PUBLIC-S1): every request counts per IP.
+    # One visit is about 3 calls; 120 per 5 minutes leaves room for retries and reloads.
+    # Public planner (PLANNER-3D-PUBLIC-S1): serve the neutral sample catalogue when a tenant
+    # has no catalogue connection. Honoured only with ENVIRONMENT=development.
+    planner3d_sample_catalogue: bool = False
+    throttle_planner3d_public_max_requests: int = 120
+    throttle_planner3d_public_window_minutes: int = 5
+    # Public planner Save (PLANNER-3D-PUB-S3, contract 7.3): every Save attempt counts.
+    throttle_planner3d_save_max_requests: int = 10
+    throttle_planner3d_save_window_minutes: int = 60
+    # Public planner render (PLANNER-3D-PUB-S5, contract 7.3): every render request counts.
+    throttle_planner3d_render_max_requests: int = 5
+    throttle_planner3d_render_window_minutes: int = 60
+    # Designer studio guest start (SS-STUDIO-ADAPTER-S4 G3): each start makes a design, 5 per IP per hour.
+    throttle_planner3d_studio_start_max_requests: int = 5
+    throttle_planner3d_studio_start_window_minutes: int = 60
+    # Every studio guest request (editor reads, draft saves, prices), per IP.
+    throttle_planner3d_studio_guest_max_requests: int = 300
+    throttle_planner3d_studio_guest_window_minutes: int = 5
+    throttle_dashboards_gateway_max_fails: int = 20
+    throttle_dashboards_gateway_window_minutes: int = 15
+    throttle_dashboards_gateway_key_max_requests: int = 600
+    throttle_dashboards_gateway_key_window_minutes: int = 5
     # Omnichannel replace-token attempts per channel (plan 42).
     throttle_channel_token_max: int = 10
     throttle_channel_token_window_minutes: int = 10
@@ -224,9 +263,21 @@ class Settings(BaseSettings):
     # Read per call (env AUTOCOUNT_PROJECT_REGISTRATION_ENABLED).
     autocount_project_registration_enabled: bool = False
 
+    # AutoCount write timeout read-back: how many times a write that timed out and reads back as not
+    # saved is sent again (0 = never resend, read back only). Read per call (env
+    # AUTOCOUNT_WRITE_TIMEOUT_RETRIES); AutoCount itself governs whether a repeat applies.
+    autocount_write_timeout_retries: int = 1
+
     # Environment
     environment: str = "development"
     debug: bool = False
+    # Demo/operator login accounts are created at boot ONLY when this explicit
+    # non-prod flag is set (default off) and never when environment is
+    # "production". Passwords come from the two env vars below; when blank a
+    # random one is generated and printed once to the dev console.
+    seed_demo_users: bool = False
+    seed_demo_password: str = ""
+    seed_platform_admin_password: str = ""
 
     # ── Integration core (plan 09) ──────────────────────────────────────────
     # Core Fernet key for encrypting connection credentials at rest
@@ -461,6 +512,20 @@ class Settings(BaseSettings):
     # verified the app for the Google Ads scope (plan 68 risk 1); ON without a
     # client id = simulated sign-in for dev / test copies.
     lead_capture_google_signin: bool = False
+    # Planner 3D Mac pull worker (render / convert jobs). SS keeps ONLY the sha256 hex of the
+    # worker token; unset = every worker call is 401. A job whose worker stops
+    # heart-beating for this many minutes is handed out again.
+    planner3d_worker_token_sha256: str = ""
+    planner3d_lease_minutes: int = 10
+    # S1 gateway (contract 4): jobs of one tenant that may wait as `queued`; one
+    # more submit answers 429 queue_full.
+    planner3d_max_queued_jobs: int = 20
+    # Claude engine inside Shared Service (SS-PLANNER3D-CLAUDE-WORKER): the
+    # `planner3d` Celery worker runs the loop and posts each model-written script
+    # to the separate, secret-free, no-internet planner3d_runner container. Off =
+    # the beat tick claims nothing (queued Claude jobs wait).
+    planner3d_claude_enabled: bool = True
+    planner3d_runner_url: str = "http://planner3d_runner:8012"
     # Fernet key for encrypting channel credentials at rest. A throwaway dev
     # key is generated per-process if unset (NEVER rely on that in prod - set
     # OMNICHANNEL_FERNET_KEY so encrypted credentials survive a restart).
@@ -682,6 +747,10 @@ class Settings(BaseSettings):
     # how many TIMES a transient fault is retried, never how long any one
     # attempt can take.
     autocount_sink_retry_attempts: int = 3
+    # SS-SO-CREATED-BY - send the raw line notes (`further_description_rtf`, up
+    # to 2 MB a line) on BULK sales / purchase order pushes to a CRM that
+    # accepts them. Off until the CRM's request limit is confirmed.
+    autocount_sink_line_notes: bool = False
     # feat/line-fingerprint-sweep + SS-RECONCILE-SKIP-FIX - the line check
     # (fingerprint query) on INCREMENTAL runs whose page pass finished (never
     # the initial load, never reconcile - a reconcile already re-hashes every
@@ -707,6 +776,11 @@ class Settings(BaseSettings):
     # while the 60-day line check - the expensive part of an SO incremental -
     # keeps its old once-a-minute rate. 0 = every run (the old behaviour).
     autocount_fingerprint_fast_min_interval_seconds: int = 60
+    # SS-OPEN-BELOW-FLOOR - a billing task's reconcile also reads documents
+    # dated before its `fromDate` that AutoCount's AR still lists open
+    # (header-only), so CRM debtor aging matches AutoCount. False = the floor
+    # alone, as before. Read per call (env AUTOCOUNT_OPEN_BILLS_BELOW_FLOOR).
+    autocount_open_bills_below_floor: bool = True
 
     @field_validator("api_db_lock_timeout_seconds")
     @classmethod
@@ -857,6 +931,13 @@ class Settings(BaseSettings):
                 f"autocount_sink_batch_size must be between 1 and {SORENTO_MAX_BATCH} "
                 f"(Sorento's per-request ingest ceiling)."
             )
+        return v
+
+    @field_validator("autocount_write_timeout_retries")
+    @classmethod
+    def _autocount_write_timeout_retries_bounds(cls, v: int) -> int:
+        if v < 0 or v > 5:
+            raise ValueError("autocount_write_timeout_retries must be between 0 and 5.")
         return v
 
     @field_validator("autocount_sink_retry_attempts")

@@ -200,3 +200,60 @@ describe('middleware: hosted Lead Capture wizard (plan 64 L-C)', () => {
     vi.unstubAllGlobals();
   });
 });
+
+describe('middleware: public bathroom planner (PLANNER-3D-PUBLIC-S1)', () => {
+  it('can never be framed and sends no referrer', async () => {
+    const fetchSpy = vi.fn();
+    vi.stubGlobal('fetch', fetchSpy);
+    const res = await middleware(new NextRequest('http://localhost:3001/p/acme/planner'));
+    expect(res.headers.get('Content-Security-Policy')).toBe("frame-ancestors 'none'");
+    expect(res.headers.get('X-Frame-Options')).toBe('DENY');
+    expect(res.headers.get('Referrer-Policy')).toBe('no-referrer');
+    expect(fetchSpy).not.toHaveBeenCalled();
+    vi.unstubAllGlobals();
+  });
+});
+
+// Pen-test finding (clickjacking): the sign-in page and the staff app could be
+// framed by any site. Only their own origin may frame them now; the surfaces
+// other sites frame on purpose keep their own policy.
+describe('middleware: sign-in and staff pages', () => {
+  it.each(['/', '/signin', '/user-management/users', '/omnichannel/inbox'])(
+    '%s may be framed only by its own origin',
+    async (path) => {
+      const res = await middleware(new NextRequest(`http://localhost:3001${path}`));
+      expect(res.headers.get('Content-Security-Policy')).toBe("frame-ancestors 'self'");
+      expect(res.headers.get('X-Frame-Options')).toBe('SAMEORIGIN');
+    },
+  );
+
+  it.each([
+    '/embed/feedback',
+    '/embed/feedback/item-1',
+    '/public/forms/contact',
+    '/public/documents/token-1',
+    '/portal/feedback',
+    '/wa-callback',
+  ])('%s, framed or opened by other sites on purpose, gets no frame policy', async (path) => {
+    const fetchSpy = vi.fn();
+    vi.stubGlobal('fetch', fetchSpy);
+    const res = await middleware(new NextRequest(`http://localhost:3001${path}`));
+    expect(res.headers.get('Content-Security-Policy')).toBeNull();
+    expect(res.headers.get('X-Frame-Options')).toBeNull();
+    expect(fetchSpy).not.toHaveBeenCalled();
+    vi.unstubAllGlobals();
+  });
+
+  // The catch-all matcher decides whether the middleware runs at all, so a
+  // staff page whose name only begins like an open segment must still reach it.
+  it('runs on every page outside the open segments, and on none inside them', async () => {
+    const { config } = await import('./middleware');
+    const catchAll = new RegExp(`^${config.matcher[config.matcher.length - 1]}$`);
+    for (const path of ['/', '/signin', '/publications', '/pages', '/wa-callbacks', '/portals']) {
+      expect(catchAll.test(path), path).toBe(true);
+    }
+    for (const path of ['/api/auth/session', '/_next/static/a.js', '/embed/feedback', '/public/forms/a', '/portal/feedback', '/p/abc', '/wa-callback', '/wa-callback/done']) {
+      expect(catchAll.test(path), path).toBe(false);
+    }
+  });
+});

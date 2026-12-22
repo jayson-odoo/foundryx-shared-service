@@ -584,6 +584,11 @@ class AcSyncRun(AutocountBase):
     # claimed it (job ``started_at - created_at``). NULL for skipped ticks,
     # API-path runs and rows written before the column existed.
     queue_wait_ms = Column(Integer, nullable=True)
+    # SS-STOCK-PAGE-PAUSE-CONFIG - an open-REST run's main-walk page count and
+    # the pause between pages it used (feed the connection's pause hint).
+    # NULL for every other run and rows written before the columns existed.
+    source_pages = Column(Integer, nullable=True)
+    page_pause_ms = Column(Integer, nullable=True)
 
 
 # ── integration failure alerts (plan 33) ─────────────────────────────────────
@@ -864,6 +869,17 @@ DOC_FEED_BACKFILL_DONE = "done"
 # a stopped backfill closed by Discard: `done` + this error code (never a
 # completed run - the run-once guard ignores it).
 BACKFILL_DISCARDED_CODE = "DISCARDED"
+# SS-BACKFILL-AUTO-RESUME - a person pressed Stop: never resumed by itself
+# (also kept when the stopping job then dies, so a deploy never undoes it).
+BACKFILL_USER_STOPPED_CODE = "USER_STOPPED"
+# The worker reading the backfill was lost (deploy / restart / crash of the
+# process, not an error in the backfill): the beat resumes these by itself.
+BACKFILL_WORKER_LOSS_CODES = ("ORPHANED", "JOB_ENDED", "JOB_ORPHANED")
+BACKFILL_AUTO_RESUMING_CODE = "AUTO_RESUMING"  # the beat's claim, transient
+BACKFILL_AUTO_RESUMED_CODE = "AUTO_RESUMED"  # run-row history entry
+BACKFILL_AUTO_RESUME_LIMIT_CODE = "AUTO_RESUME_LIMIT"
+# The run-row codes of the automatic-resume history entries.
+BACKFILL_AUTO_RESUME_RUN_CODES = (BACKFILL_AUTO_RESUMED_CODE, BACKFILL_AUTO_RESUME_LIMIT_CODE)
 DOC_FEED_BACKFILL_OPEN_STATUSES = (
     DOC_FEED_BACKFILL_RUNNING, DOC_FEED_BACKFILL_STOPPING, DOC_FEED_BACKFILL_STOPPED,
 )
@@ -1277,7 +1293,7 @@ class AcApiCallLog(AutocountBase):
     response_body = Column(Text, nullable=True)  # cut at 32 KB
     response_truncated = Column(Boolean, nullable=False, default=False)
     duration_ms = Column(Integer, nullable=False, default=0)
-    outcome = Column(String, nullable=False)  # ok | http_error | timeout | connect_error | guard_refused
+    outcome = Column(String, nullable=False)  # ok | http_error | timeout | connect_error | guard_refused | timeout_check
     error_code = Column(String, nullable=True)
     # plan 63: the person in the calling system who caused the write (NULL = unknown)
     acting_user_id = Column(String, nullable=True)
@@ -1303,3 +1319,70 @@ class AcPoSoLink(AutocountBase):
     po_dtl_key = Column(BigInteger, nullable=True)
     so_dtl_key = Column(BigInteger, nullable=False)
     qty = Column(Numeric(20, 8), nullable=False)
+
+
+class AcWriteMode(AutocountBase):
+    """SS-AUTOCOUNT-SIMULATE: a company's AutoCount write mode, set by an admin (never by env alone).
+
+    ``mode``: ``simulate`` = every write-back route answers from the in-memory fake vendor and
+    AutoCount is never called; ``real`` = the company's write connection. No row = the environment's
+    default (``write_back/simulate.py``: SIMULATE outside production, REAL in production).
+    ``state_json`` = the simulated book (``FakeAutoCountVendor.to_state``), so a simulated session
+    survives restarts."""
+
+    __tablename__ = "ac_write_mode"
+    __table_args__ = (
+        UniqueConstraint("tenant_id", "company_id", name="uq_ac_write_mode_company"),
+    )
+
+    id = Column(String, primary_key=True, default=_uuid)
+    tenant_id = Column(String, nullable=False, index=True)
+    company_id = Column(String, nullable=False, index=True)
+    mode = Column(String, nullable=True)  # simulate | real | NULL = the environment default
+    state_json = Column(_JSON, nullable=True)
+    updated_at = Column(UTCDateTime, nullable=True)
+    updated_by = Column(String, nullable=True)  # the admin user id who set the mode
+
+
+# ── till-order Sales Orders (SS-AUTOCOUNT-SO-WRITE) ───────────────────────────
+TILL_PENDING = "pending"  # an attempt is running or died mid-call (its outcome is looked up next time)
+TILL_SYNCED = "synced"  # AutoCount holds the SO; doc_key / doc_no set. Locked: never a second SO
+TILL_FAILED = "failed"  # refused, nothing saved; the next create runs fresh
+TILL_UNKNOWN = "unknown"  # may have landed; the next create looks it up before sending anything
+TILL_NEEDS_ATTENTION = "needs_attention"  # several look-alike SOs in AutoCount: a person decides
+TILL_CANCELLED = "cancelled"
+TILL_STATUSES = (TILL_PENDING, TILL_SYNCED, TILL_FAILED, TILL_UNKNOWN, TILL_NEEDS_ATTENTION, TILL_CANCELLED)
+
+
+class AcTillOrder(AutocountBase):
+    """One row per (tenant, company, consumer order number): the EW-keyed ledger over the write gateway.
+
+    The write itself runs through ``OperationService.run_primitive`` under ONE idempotency key per order
+    number (``write_back.till_orders``), so every guard, look-up and log of the gateway applies. This row
+    is what the gateway cannot hold: the order number -> SO mapping independent of the caller's API key,
+    the body last sent (a retry of an unknown outcome must resend it unchanged so it is looked up), and
+    the cancel. Cross-schema refs are plain columns (BL-030)."""
+
+    __tablename__ = "ac_till_order"
+    __table_args__ = (
+        UniqueConstraint("tenant_id", "company_id", "order_ref", name="uq_ac_till_order_ref"),
+    )
+
+    id = Column(String, primary_key=True, default=_uuid)
+    tenant_id = Column(String, nullable=False, index=True)
+    company_id = Column(String, nullable=False, index=True)
+    order_ref = Column(String, nullable=False)
+    status = Column(String, nullable=False, default=TILL_PENDING)
+    doc_key = Column(BigInteger, nullable=True)
+    doc_no = Column(String, nullable=True)
+    doc_date = Column(String, nullable=True)  # YYYY-MM-DD, what a later cancel needs to read the SO
+    sent_json = Column(_JSON, nullable=True)  # {params, header, lines} of the last create sent
+    payload_hash = Column(String, nullable=True)
+    create_operation_id = Column(String, nullable=True)
+    cancel_operation_id = Column(String, nullable=True)
+    error_code = Column(String, nullable=True)
+    message = Column(Text, nullable=True)
+    cancel_reason = Column(Text, nullable=True)
+    cancelled_at = Column(UTCDateTime(), nullable=True)
+    created_at = Column(UTCDateTime(), server_default=func.now(), nullable=False)
+    updated_at = Column(UTCDateTime(), server_default=func.now(), onupdate=func.now())

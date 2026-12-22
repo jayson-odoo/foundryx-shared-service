@@ -5,7 +5,8 @@
 Steps (Postgres):
   1. connect as admin (POSTGRES_ADMIN_URL) and ensure the app role + database
   2. run `alembic upgrade head`
-  3. seed the default tenant + roles + demo users
+  3. seed the default tenant + roles (demo users only on the non-prod
+     SEED_DEMO_USERS opt-in; first operator = scripts.create_platform_operator)
 
 Operators set POSTGRES_ADMIN_URL + DATABASE_URL in .env and run this once; the
 same command handles a blank server and a later upgrade. For SQLite the
@@ -28,9 +29,27 @@ APP_DB = "foundryx_service"
 def _admin_url() -> str:
     # Default to the local superuser on the maintenance DB.
     user = os.environ.get("USER", "postgres")
+    if os.environ.get("CREW_TEST_GUARD") == "1" and "POSTGRES_ADMIN_URL" not in os.environ:
+        from scripts.crew_test_guard import crew_url
+
+        return crew_url("postgres").rstrip("/") + "/postgres"
     return os.environ.get(
         "POSTGRES_ADMIN_URL", f"postgresql://{user}@localhost:5432/postgres"
     )
+
+
+def _guard_crew_test_services() -> None:
+    """CREW_TEST_GUARD=1 (set by scripts/test-copy.sh) limits this run to the crew's
+    Postgres and Redis. Opt-in: the same script bootstraps production."""
+    if os.environ.get("CREW_TEST_GUARD") != "1":
+        return
+    from scripts.crew_test_guard import CrewTestRefused, assert_crew_test_url
+
+    try:
+        for url in (_admin_url(), settings.database_url, settings.redis_url):
+            assert_crew_test_url(url)
+    except CrewTestRefused as exc:
+        raise SystemExit(f"bootstrap refused: {exc}") from exc
 
 
 def ensure_role_and_db() -> None:
@@ -103,6 +122,7 @@ def _name_bootstrap_sessions() -> None:
 def main() -> None:
     # First thing: bound how long any bootstrap statement will WAIT for a lock,
     # so a lock held by the still-live blue color can't hang the deploy (300s).
+    _guard_crew_test_services()
     _apply_bootstrap_lock_timeout()
     _name_bootstrap_sessions()
     if settings.database_url.startswith("postgresql"):

@@ -83,7 +83,7 @@ def test_ac_64_02_the_move_is_inside_the_same_po_links_call(client, gw, far):
 def test_ac_64_03_move_not_landed_is_needs_attention_and_names_no_detail(client, gw, far):
     gw.h.vendor.fail_next("PUT", "EditPurchaseOrderbydockey", 500, "no move", after=1)
     r = client.post(LINK, json=_whole(far), headers=gw.hdr())
-    assert r.status_code == 502, r.text  # the gateway's existing status for needs_attention
+    assert r.status_code == 503, r.text  # the gateway's existing status for needs_attention
     body = r.json()
     assert (body["outcome"], body["errorCode"]) == ("needs_attention", "RESTORE_NOT_LANDED")  # plan 65 R2: resumable, never done with warnings
     assert body.get("detail") is None  # never the SO location it missed

@@ -4,7 +4,8 @@
  * boolean flags render as a labelled checkbox (no bare `<Select>`), and
  * switching a controlling field clears its hidden dependents from config.
  */
-import { render, screen } from '@testing-library/react';
+import { screen } from '@testing-library/react';
+import { renderWithAdapter } from '@/components/platform/workflow-canvas/test-adapter';
 import userEvent from '@testing-library/user-event';
 import { describe, expect, it, vi } from 'vitest';
 import { NodeConfigDrawer } from './node-config-drawer';
@@ -49,7 +50,7 @@ const METADATA: WorkflowMetadata = {
 describe('NodeConfigDrawer - plan 31 workspace-scoped pickers (AC-WFP-03)', () => {
   it('the tag picker is disabled and empty until a workspace is chosen', async () => {
     const { doc, node } = docWith('omnichannel.add_tag');
-    render(
+    renderWithAdapter(
       <NodeConfigDrawer
         node={node}
         doc={doc}
@@ -68,7 +69,7 @@ describe('NodeConfigDrawer - plan 31 workspace-scoped pickers (AC-WFP-03)', () =
   it('choosing a workspace enables the tag picker scoped to that workspace only', async () => {
     const user = userEvent.setup();
     const { doc, node } = docWith('omnichannel.add_tag', { workspaceId: 'ws-1' });
-    render(
+    renderWithAdapter(
       <NodeConfigDrawer
         node={node}
         doc={doc}
@@ -92,7 +93,7 @@ describe('NodeConfigDrawer - plan 31 workspace-scoped pickers (AC-WFP-03)', () =
       workspaceId: 'ws-1',
       tagId: 'tag-1',
     });
-    render(
+    renderWithAdapter(
       <NodeConfigDrawer
         node={node}
         doc={doc}
@@ -124,7 +125,7 @@ describe('NodeConfigDrawer - plan 31 workspace-scoped pickers (AC-WFP-03)', () =
     // fails loudly if that filter is ever reintroduced.
     const user = userEvent.setup();
     const { doc, node } = docWith('omnichannel.close_conversation', { workspaceId: 'ws-1' });
-    render(
+    renderWithAdapter(
       <NodeConfigDrawer
         node={node}
         doc={doc}
@@ -143,7 +144,7 @@ describe('NodeConfigDrawer - plan 31 workspace-scoped pickers (AC-WFP-03)', () =
   it('the template picker only lists APPROVED templates, tenant-wide', async () => {
     const user = userEvent.setup();
     const { doc, node } = docWith('omnichannel.send_message', { mode: 'template' });
-    render(
+    renderWithAdapter(
       <NodeConfigDrawer
         node={node}
         doc={doc}
@@ -163,7 +164,7 @@ describe('NodeConfigDrawer - plan 31 workspace-scoped pickers (AC-WFP-03)', () =
 describe('NodeConfigDrawer - boolean flags render as a checkbox (AC-WFP-02)', () => {
   it('renders "Trigger once per contact" as a labelled checkbox, unchecked by default', () => {
     const { doc, node } = docWith('omnichannel.conversation_opened');
-    render(
+    renderWithAdapter(
       <NodeConfigDrawer
         node={node}
         doc={doc}
@@ -183,7 +184,7 @@ describe('NodeConfigDrawer - boolean flags render as a checkbox (AC-WFP-02)', ()
     const user = userEvent.setup();
     const onConfigChange = vi.fn();
     const { doc, node } = docWith('omnichannel.conversation_opened');
-    render(
+    renderWithAdapter(
       <NodeConfigDrawer
         node={node}
         doc={doc}
@@ -209,7 +210,7 @@ describe('NodeConfigDrawer - show_when clears hidden dependents (AC-WFP-04)', ()
       mode: 'user',
       userId: 'user-1',
     });
-    render(
+    renderWithAdapter(
       <NodeConfigDrawer
         node={node}
         doc={doc}
@@ -232,7 +233,7 @@ describe('NodeConfigDrawer - show_when clears hidden dependents (AC-WFP-04)', ()
 
   it('the ask_question choices editor only renders for the choice answer type', () => {
     const { doc: textDoc, node: textNode } = docWith('omnichannel.ask_question');
-    const { rerender } = render(
+    const { rerender } = renderWithAdapter(
       <NodeConfigDrawer
         node={textNode}
         doc={textDoc}
@@ -267,7 +268,7 @@ describe('NodeConfigDrawer - show_when clears hidden dependents (AC-WFP-04)', ()
 
   it('the HTTP request body field shows for BOTH json and text body modes', () => {
     const { doc: jsonDoc, node: jsonNode } = docWith('http.request', { bodyMode: 'json' });
-    const { rerender } = render(
+    const { rerender } = renderWithAdapter(
       <NodeConfigDrawer
         node={jsonNode}
         doc={jsonDoc}
@@ -297,7 +298,7 @@ describe('NodeConfigDrawer - show_when clears hidden dependents (AC-WFP-04)', ()
 
   it('renders the HTTP headers key/value editor', () => {
     const { doc, node } = docWith('http.request');
-    render(
+    renderWithAdapter(
       <NodeConfigDrawer
         node={node}
         doc={doc}
@@ -314,7 +315,7 @@ describe('NodeConfigDrawer - show_when clears hidden dependents (AC-WFP-04)', ()
   it('renders the workflowRef picker for workflow.trigger', async () => {
     const user = userEvent.setup();
     const { doc, node } = docWith('workflow.trigger');
-    render(
+    renderWithAdapter(
       <NodeConfigDrawer
         node={node}
         doc={doc}
@@ -339,7 +340,7 @@ describe('NodeConfigDrawer - show_when clears hidden dependents (AC-WFP-04)', ()
         { id: 'wf-self', name: 'This workflow' },
       ],
     };
-    render(
+    renderWithAdapter(
       <NodeConfigDrawer
         node={node}
         doc={doc}
@@ -367,7 +368,7 @@ describe('NodeConfigDrawer - absent controlling key defaults to the first option
     delete (node.config as Record<string, unknown>).mode;
     node.config = { ...node.config, contactId: '{{ trigger.contact.id }}', message: 'Hi there' };
     const doc: WorkflowDefinition = { schemaVersion: 2, nodes: [node], edges: [] };
-    render(
+    renderWithAdapter(
       <NodeConfigDrawer
         node={node}
         doc={doc}

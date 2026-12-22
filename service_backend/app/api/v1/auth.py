@@ -1,12 +1,12 @@
 """Authentication routes. Thin layer: validate input, delegate to AuthService,
 translate domain outcomes to HTTP. No DB queries or business rules here.
 """
-from fastapi import APIRouter, Depends, HTTPException, Request, status
+from fastapi import APIRouter, Depends, HTTPException, Request, Response, status
 from sqlalchemy.orm import Session
 
 from app.config import settings
 from app.database import get_db
-from app.dependencies import effective_permission_keys, get_current_user
+from app.dependencies import effective_permission_keys, get_current_user, get_real_user
 from app.models.user import User
 from app.schemas.auth import (
     ForgotPasswordRequest,
@@ -139,6 +139,13 @@ def signup(payload: SignupRequest, db: Session = Depends(get_db)) -> UserOut:
             detail="A user with this email already exists.",
         )
     return _to_user_out(user)
+
+
+@router.post("/logout", status_code=status.HTTP_204_NO_CONTENT)
+def logout(real_user: User = Depends(get_real_user), db: Session = Depends(get_db)) -> Response:
+    """End all of the signed-in user's sessions (the real user while impersonating)."""
+    UserService(db).logout(real_user)
+    return Response(status_code=status.HTTP_204_NO_CONTENT)
 
 
 @router.get("/me", response_model=UserOut)

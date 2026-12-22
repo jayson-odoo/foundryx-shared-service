@@ -82,6 +82,14 @@ purchase-order payload never carries it at any version. Same absent-vs-null rule
 field (section 11): omitted from the payload entirely when the AutoCount value is unset, never
 sent as an explicit `null` that would clear an already-stored container on Sorento's side.
 
+ShipInfo fallback (SS-SPO-CONTAINER-SHIPINFO, 2026-12-08, module 0.33.0 / Alembic 0061): some SPOs
+have no `PO.Ref` but hold the container in the header `PO.ShipInfo`. The SPO header query's `Ref`
+column is now `h.Ref` when not blank (unchanged), else the first ISO 6346-shaped token in
+`h.ShipInfo` (3 letters + U/J/Z + 7 digits, not inside a longer code), uppercased, else `h.Ref`.
+Free text such as "BY COURIER" never becomes a container. Same column name and mapping row, so only
+SPOs whose container changes get a new row hash and re-stage. Alembic 0061 rewrites only stock SPO
+header queries; a hand-edited one is left alone with one WARNING. The PO preset is unchanged.
+
 ## 4. SO↔PO line linkage (contract 2.2, frozen with the Sorento owner 2026-09-08)
 
 Sorento's `order_link_service` (via `claim_book_pairing` and the reservation ranking that
@@ -488,3 +496,22 @@ Per-entity ingest tests for the new fields, back-create paths, `shipping_orders`
   (raw `SODTL.FurtherDescription`, RTF stripped by the CRM) and `section_heading` (Description of
   the nearest earlier text-only line of the same document), both sent as-is (`null` clears).
   Backfill `backfill_so_remark_fields` + module Alembic 0032; manifest 0.17.0.
+- 2026-12-06 (DELIVERY-BRANCH-S5-SS, partner of the CRM's DELIVERY-BRANCH-S5-CRM): header
+  `CanonicalSalesOrder.branch_code: Optional[str]` (max 50), AutoCount `SO.BranchCode`, sent only on a
+  v2 connection AND when the CRM advertises contract >= 2.20 (`DELIVERY_BRANCH_FIELDS`; the CRM's SO
+  ingest is `extra="forbid"`). Blank goes out as `null` (clears). Billing headers gain the same key
+  plus the minted `do_refs` (`32-autocount-billing-feed-contract.md`). Backfill
+  `backfill_header_branch_code` + module Alembic 0056; manifest 0.28.0.
+- 2026-12-07 (SS-SO-MODIFIED-BY, partner of the CRM's STOCK-DEBT-CHANGED-BY-CS): header
+  `modified_by: Optional[str]` on the SO wire, DERIVED (never a mapping target) from two plain string
+  rows `LastModifiedUserID -> last_modified_user_id` and `CreatedUserID -> created_user_id`: the trimmed
+  last-modified user, else the creating user (cut to 100 chars, the CRM's max), omitted when neither
+  is known (absent = "no user"; the CRM label stays "Sync"). Sent on a v2 connection, NOT contract-
+  gated: the CRM (sorento #3314) adds no contract version and its schemas drop unknown keys
+  (`extra="ignore"`). The two source keys never go on the wire. Backfill `backfill_so_modified_by` + module Alembic 0057; manifest 0.29.0.
+- 2026-12-10 (ASK-CS-AC-SS, partner of the CRM lane ASK-CS-AC-CRM, contract 2.24): header
+  `created_by: Optional[str]` on the SO wire = `created_user_id` (AutoCount `SO.CreatedUserID`),
+  trimmed, case kept, blank -> null, cut to 100. Sent only on a v2 connection to a CRM advertising
+  >= 2.24 (`CREATED_BY_MIN_CONTRACT` / `sinks_sorento.CREATED_BY_CONTRACT_VERSION`); always present
+  for such a CRM (null when unknown). `modified_by` unchanged. No query, row or migration change (the
+  header query selects `CreatedUserID` since 0057); a Repush re-sends it for every SO.

@@ -37,6 +37,10 @@ class EmailOutbox(Base):
     subject = Column(String, nullable=False)
     html_body = Column(Text, nullable=False)
     text_body = Column(Text, nullable=False)
+    # FOSS-27: the bodies above never hold a link token (it is replaced by
+    # ``app.link_tokens.OUTBOX_TOKEN_PLACEHOLDER``). Until the mail is sent,
+    # the token is kept here sealed with Fernet; cleared once sent.
+    link_enc = Column(Text, nullable=True)
     # invite | password_reset | verification | test - audit/filtering.
     template_key = Column(String, nullable=False)
     status = Column(String, nullable=False, default=OUTBOX_PENDING, index=True)

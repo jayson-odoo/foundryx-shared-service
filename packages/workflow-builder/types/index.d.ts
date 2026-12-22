@@ -1,0 +1,174 @@
+import type { ComponentType, ReactNode, Ref } from 'react';
+
+/** A workflow as the shared service's public routes return it. */
+export interface PackageWorkflow {
+  id: string;
+  name: string;
+  description: string;
+  isActive: boolean;
+  publishedVersionId: string | null;
+  triggerType: string | null;
+  /** The workflow definition: `{ schemaVersion, nodes, edges }`. */
+  draftDefinition: WorkflowDefinition;
+  createdBy: string | null;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface WorkflowNode {
+  id: string;
+  kind: 'trigger' | 'action' | 'if';
+  type: string;
+  config: Record<string, unknown>;
+  position: { x: number; y: number };
+}
+
+export interface WorkflowEdge {
+  id: string;
+  source: string;
+  target: string;
+  sourcePort?: string;
+}
+
+export interface WorkflowDefinition {
+  schemaVersion: number;
+  nodes: WorkflowNode[];
+  edges: WorkflowEdge[];
+}
+
+export interface WorkflowPage {
+  data: PackageWorkflow[];
+  nextCursor: string | null;
+}
+
+export interface WorkflowSaveInput {
+  name?: string;
+  description?: string;
+  draftDefinition?: WorkflowDefinition;
+  expectedUpdatedAt?: string;
+}
+
+export interface DefinitionIssue {
+  code: string;
+  message: string;
+  nodeId: string | null;
+  field: string | null;
+}
+
+/** The server's `GET /workflows/catalog` answer, as sent. */
+export interface ServerCatalog {
+  /** The key's own workspace; every node that has a workspace names it. */
+  workspaceId: string;
+  nodes: Array<Record<string, unknown>>;
+  options: Record<string, Array<Record<string, unknown>>>;
+}
+
+/** The one object a host gives the builder. `createKeyAdapter` builds it for
+ * a host that forwards the shared service's public routes. */
+export interface WorkflowBuilderAdapter {
+  workflows: {
+    list(cursor?: string | null): Promise<WorkflowPage>;
+    get(id: string): Promise<PackageWorkflow>;
+    create(input: { name: string; description?: string; draftDefinition: WorkflowDefinition }): Promise<PackageWorkflow>;
+    update(id: string, input: WorkflowSaveInput): Promise<PackageWorkflow>;
+    archive(id: string): Promise<void>;
+    validate(draftDefinition: WorkflowDefinition): Promise<{ valid: boolean; issues: DefinitionIssue[] }>;
+    publish(id: string): Promise<PackageWorkflow>;
+    unpublish(id: string): Promise<PackageWorkflow>;
+    setActive(id: string, isActive: boolean): Promise<PackageWorkflow>;
+    listRuns(workflowId: string, query: { page: number; pageSize: number; segment?: string }): Promise<{ data: unknown[]; total: number; page: number }>;
+    getRun(runId: string): Promise<unknown | null>;
+  };
+  templates: {
+    getTemplate(id: string): Promise<unknown | null>;
+    listContexts(): Promise<unknown[]>;
+    preview(doc: unknown, contextKey: string, subject: string): Promise<{ subject: string; html: string; text: string }>;
+  };
+  isModuleActive(moduleKey: string): boolean;
+  formatDateTime(iso: string | null | undefined): string;
+  catalog(): Promise<ServerCatalog>;
+}
+
+export interface KeyAdapterOptions {
+  /** Where the host forwards the public routes, e.g. `/api/shared`. */
+  basePath: string;
+  /** Extra headers per call: the host's own session, never the workspace key. */
+  headers?: HeadersInit | (() => HeadersInit | Promise<HeadersInit>);
+  fetch?: typeof fetch;
+  /** IANA time zone for displayed times; the browser's when omitted. */
+  timeZone?: string;
+  /** Module keys the host has installed; omitted means all are active. */
+  activeModules?: readonly string[];
+}
+
+export function createKeyAdapter(options: KeyAdapterOptions): WorkflowBuilderAdapter;
+export function mapCatalog(server: ServerCatalog): { entries: unknown[]; metadata: unknown; templateOptions: unknown[] };
+
+export interface WorkflowBuilderProps {
+  adapter: WorkflowBuilderAdapter;
+  className?: string;
+}
+export interface WorkflowListProps extends WorkflowBuilderProps {
+  onOpen: (workflowId: string | null) => void;
+  /** Hides the built-in heading and New workflow button. */
+  hideToolbar?: boolean;
+  /** Shown in place of the built-in "No workflows yet." line. */
+  emptyState?: ReactNode;
+}
+
+export interface WorkflowEditorState {
+  workflowId: string | null;
+  name: string;
+  /** Unsaved changes to the name or the definition. */
+  dirty: boolean;
+  /** The last validation answer; `null` before one, and again after any edit. */
+  valid: boolean | null;
+  published: boolean;
+  /** A save, validate, publish, unpublish or archive is in flight. */
+  saving: boolean;
+  /** The catalog and the workflow have loaded. */
+  ready: boolean;
+}
+
+export interface WorkflowEditorActions {
+  setName(name: string): void;
+  save(): Promise<void>;
+  validate(): Promise<void>;
+  publish(): Promise<void>;
+  unpublish(): Promise<void>;
+  archive(): Promise<void>;
+}
+
+export interface WorkflowEditorControls {
+  state: WorkflowEditorState | null;
+  actions: WorkflowEditorActions;
+  editorProps: {
+    onStateChange: (state: WorkflowEditorState) => void;
+    actionsRef: (actions: WorkflowEditorActions | null) => void;
+  };
+}
+export interface WorkflowEditorProps extends WorkflowBuilderProps {
+  workflowId: string | null;
+  onSaved?: (workflowId: string) => void;
+  onBack?: () => void;
+  /** Hides the built-in header row; draw your own from `onStateChange` and `actionsRef`. */
+  hideToolbar?: boolean;
+  /** Hides the Editor and Runs switch. */
+  hideTabs?: boolean;
+  /** The view to open first; `runs` needs an existing workflow. */
+  initialView?: 'editor' | 'runs';
+  /** With `initialView="runs"`, the run to select instead of the newest. */
+  initialRunId?: string;
+  onStateChange?: (state: WorkflowEditorState) => void;
+  actionsRef?: Ref<WorkflowEditorActions>;
+  onPublished?: (workflow: PackageWorkflow) => void;
+  onUnpublished?: (workflow: PackageWorkflow) => void;
+  /** Called with the archived workflow's id, before `onBack`. */
+  onArchived?: (workflowId: string) => void;
+}
+
+export const WorkflowBuilder: ComponentType<WorkflowBuilderProps>;
+export const WorkflowList: ComponentType<WorkflowListProps>;
+export const WorkflowEditor: ComponentType<WorkflowEditorProps>;
+
+export function useWorkflowEditorControls(): WorkflowEditorControls;

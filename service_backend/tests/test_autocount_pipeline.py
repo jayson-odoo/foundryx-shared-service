@@ -2688,6 +2688,9 @@ def test_every_field_we_send_is_one_sorento_defines():
         # SS-DEBTOR-TYPE - already in the CRM customer contract (AutoCount
         # `Debtor.DebtorType`, `CanonicalCustomer.market_segment_code`).
         "market_segment_code",
+        # SS-DEBTOR-AREA-REGION - already accepted by the CRM customer ingest
+        # (AutoCount `Debtor.AreaCode`, `CanonicalCustomer.region`).
+        "region",
     }
     assert set(CanonicalSupplier.SINK_FIELDS) <= sorento_supplier
     assert set(CanonicalCustomer.SINK_FIELDS) <= sorento_customer

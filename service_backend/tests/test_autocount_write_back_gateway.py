@@ -193,8 +193,8 @@ def setup(db):
         ("refused", "DOC_UNKNOWN", 409),
         ("refused", "ITEM_MISMATCH", 409),
         ("refused", "QTY_ABOVE_OUTSTANDING", 409),
-        ("vendor_error", None, 502),
-        ("mismatch", None, 502),
+        ("vendor_error", None, 503),
+        ("mismatch", None, 503),
     ],
 )
 def test_ac_55_43_outcome_to_status(client, setup, outcome, code, status):
@@ -434,7 +434,8 @@ def test_ac_55_41_unknown_scope_is_422_and_no_key(client, db, scopes):
 
 def test_ac_55_41_write_back_scope_needs_companies_manage(client, db):
     c = _company(db)
-    _limited(db, {"autocount.pull.manage"}, "pullonly-s55@example.com")
+    # sync view is what any pull key issuer needs; companies manage is the one missing
+    _limited(db, {"autocount.pull.manage", "autocount.sync.read"}, "pullonly-s55@example.com")
     headers = _login(client, "pullonly-s55@example.com", "limited1234")
     before = db.query(AcPullApiKey).count()
     r = client.post(
@@ -442,6 +443,7 @@ def test_ac_55_41_write_back_scope_needs_companies_manage(client, db):
         json={"name": "k", "companyIds": [c.id], "scopes": ["write_back"]}, headers=headers,
     )
     assert r.status_code == 403, r.text
+    assert r.json()["detail"] == "Issuing a write_back key needs the companies manage permission."
     db.expire_all()
     assert db.query(AcPullApiKey).count() == before
     # the plain pull key is still allowed for that user
@@ -493,7 +495,7 @@ def test_ac_55_04_response_and_row_never_hold_the_key_or_hash(client, db, sessio
 
 def test_ac_55_04_refused_response_has_no_key_material(client, db, session_factory, setup):
     r, _fake = _e2e(client, db, session_factory, setup, put_mode="vendor_error")
-    assert r.status_code == 502
+    assert r.status_code == 503
     assert setup.plain not in r.text and setup.key.key_hash not in r.text
 
 

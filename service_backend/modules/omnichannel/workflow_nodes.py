@@ -11,6 +11,7 @@ from typing import Any, Dict, Optional
 
 from app.workflow_engine.registry import ActionDef, NodeField, NodeOutput, TriggerDef, register_action, register_trigger
 
+from .services.host_call import omnichannel_host_call
 from .services.workflow_actions import (
     omnichannel_add_comment,
     omnichannel_add_tag,
@@ -1061,6 +1062,25 @@ def register_omnichannel_workflow_nodes() -> None:
                 NodeOutput("assignedTeamId", "Assigned team id"),
                 NodeOutput("assigned", "Assigned"),
             ],
+        )
+    )
+    # Signed call to the host app that owns the workspace. `action` is one the
+    # host declared (checked at publish through the key route and again at run);
+    # each declared output is read by later steps as `result.<key>`.
+    register_action(
+        ActionDef(
+            key="omnichannel.host_call",
+            label="Call Host App",
+            description="Call an action the host app declares, with a signed request, and use its result in later steps.",
+            icon="PlugZap",
+            category="Actions",
+            module=MODULE_NAME,
+            executor=omnichannel_host_call,
+            fields=[
+                NodeField(key="action", label="Action", type="text", required=True),
+                NodeField(key="inputs", label="Inputs", type="keyValue"),
+            ],
+            outputs=[NodeOutput("ok", "Succeeded")],
         )
     )
     register_action(

@@ -20,11 +20,35 @@ import type { ListQuery } from '@/types/resource';
 import {
   AC_RUN_MODE_REGISTRY,
   AC_RUN_OUTCOME_REGISTRY,
+  runDeliveryLabel,
   acCompanyHref,
   acReviewHref,
   acTaskHref,
   entityLabel,
 } from '../../components/autocount-meta';
+
+/** A finished run's outcome badge. SS-KNOCKOFFS-NULL-KEY 2b - a SUCCESS run
+ * whose push had failed sends reads "Delivered with errors (N of M sends
+ * failed)" / "Not delivered", never plain "Success" (the stored outcome stays
+ * SUCCESS). */
+export function RunOutcomeBadge({ run }: { run: AutocountSyncRun }) {
+  const delivery =
+    run.outcome === 'SUCCESS' ? runDeliveryLabel(run.requests, run.requestsFailed) : null;
+  if (delivery) {
+    return (
+      <Badge variant={delivery.tone} appearance="light" size="sm" className="min-w-0 max-w-full">
+        <ClampedText text={delivery.label} lines={1} />
+      </Badge>
+    );
+  }
+  return (
+    <StatusBadge
+      status={run.outcome as AutocountRunOutcome}
+      registry={AC_RUN_OUTCOME_REGISTRY}
+      size="sm"
+    />
+  );
+}
 
 export interface RunsListOptions {
   /**
@@ -71,11 +95,7 @@ export function useAutocountRunsListConfig(
       <div className="flex min-w-0 flex-col items-start gap-1">
         <div className="flex flex-wrap items-start gap-1">
           {r.outcome ? (
-            <StatusBadge
-              status={r.outcome as AutocountRunOutcome}
-              registry={AC_RUN_OUTCOME_REGISTRY}
-              size="sm"
-            />
+            <RunOutcomeBadge run={r} />
           ) : r.finishedAt ? (
             // sprint-5/11 (AC-11-58) - a FINISHED row with no `outcome` is a
             // skip (the incident: undispatched-job recovery leaves the

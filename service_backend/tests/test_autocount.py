@@ -141,7 +141,13 @@ def test_provider_fields_have_no_appsecret_and_no_company(client):
     assert keys == [
         "auth", "baseUrl", "appId", "userId", "password",
         "pageSize", "requestTimeoutSeconds", "maxConcurrentPages",
+        "pagePauseSeconds", "lookupCacheMinutes",
+        # AUTOCOUNT-LOAD-STRATEGY
+        "stockPageSize", "oneRequestAtATime", "slowPageSeconds",
+        "stopAfterFailures", "stopMinutes",
         "apiKey", "apiKeyHeader", "apiKeyFormat", "apiKeyOnReads",
+        # SS-PDF-DOOR
+        "printDoorUrl", "printLayoutIV", "printLayoutCS", "printLayoutCN", "printLayoutDN",
     ]
 
     fields = {f["key"]: f for f in AutoCountProvider().fields()}
@@ -550,7 +556,7 @@ def test_sorento_test_rejects_missing_url_and_key():
     provider = SorentoProvider()
     assert provider.test({"baseUrl": ""}, {"apiKey": "k"}).ok is False
     non_http = provider.test({"baseUrl": "sorento.example.com"}, {"apiKey": "k"})
-    assert non_http.ok is False and "http://" in non_http.message
+    assert non_http.ok is False and "https://" in non_http.message
     no_key = provider.test({"baseUrl": "http://sorento.test"}, {"apiKey": ""})
     assert no_key.ok is False
 

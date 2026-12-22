@@ -42,10 +42,10 @@ from app.models import (
 from app.config import settings
 from app.seed import (
     PLATFORM_ADMIN_EMAIL,
-    PLATFORM_ADMIN_PASSWORD,
     seed_default_tenant,
     seed_permissions,
     seed_platform_admin,
+    seed_platform_operator,
     seed_platform_tenant,
     seed_statuses,
     seed_tenant_transitions,
@@ -85,7 +85,8 @@ ACTIVE_PASSWORD = "demo1234"
 INACTIVE_EMAIL = "inactive@example.com"
 INACTIVE_PASSWORD = "inactive1234"
 PLATFORM_EMAIL = PLATFORM_ADMIN_EMAIL
-PLATFORM_PASSWORD = PLATFORM_ADMIN_PASSWORD
+# Test-only credential for the in-memory DB (seeding itself has no literals).
+PLATFORM_PASSWORD = "platform1234"
 
 
 def _capture_sqlite_databases(engine, names):
@@ -175,6 +176,8 @@ def _session_factory_template():
     from modules.autocount.db import AUTOCOUNT_SCHEMA, AutocountBase
     from modules.connector.db import CONNECTOR_SCHEMA, ConnectorBase
     from modules.lead_capture.db import LEAD_CAPTURE_SCHEMA
+    from modules.hub_connector.db import HUB_CONNECTOR_SCHEMA
+    from modules.planner3d.db import PLANNER3D_SCHEMA
     from modules.meetings.db import MEETINGS_SCHEMA, MeetingsBase
     from modules.omnichannel.db import OMNI_SCHEMA, OmniBase
 
@@ -196,6 +199,9 @@ def _session_factory_template():
         MEETINGS_SCHEMA: "meetings",
         CONNECTOR_SCHEMA: "connector",
         LEAD_CAPTURE_SCHEMA: "connector",
+        HUB_CONNECTOR_SCHEMA: "connector",
+        PLANNER3D_SCHEMA: "connector",
+        "app_dashboards": "connector",
     }
     engine = create_engine(
         "sqlite://",
@@ -225,6 +231,7 @@ def _session_factory_template():
     seed_platform_tenant(db)
     seed_permissions(db)
     seed_platform_admin(db)
+    seed_platform_operator(db, password=PLATFORM_PASSWORD)
     # Template engine (plan 07): platform-tier system templates - the suite's
     # email flows render through the engine like production.
     from app.template_engine.seed_templates import seed_platform_templates
@@ -332,6 +339,8 @@ def _ideation_session_factory_template():
     from modules.autocount.db import AUTOCOUNT_SCHEMA, AutocountBase
     from modules.connector.db import CONNECTOR_SCHEMA, ConnectorBase
     from modules.lead_capture.db import LEAD_CAPTURE_SCHEMA
+    from modules.hub_connector.db import HUB_CONNECTOR_SCHEMA
+    from modules.planner3d.db import PLANNER3D_SCHEMA
     from modules.ideation.db import IDEATION_SCHEMA, IdeationBase
     from modules.meetings.db import MEETINGS_SCHEMA, MeetingsBase
     from modules.omnichannel.db import OMNI_SCHEMA, OmniBase
@@ -347,6 +356,9 @@ def _ideation_session_factory_template():
         MEETINGS_SCHEMA: "meetings",
         CONNECTOR_SCHEMA: "connector",
         LEAD_CAPTURE_SCHEMA: "connector",
+        HUB_CONNECTOR_SCHEMA: "connector",
+        PLANNER3D_SCHEMA: "connector",
+        "app_dashboards": "connector",
     }
     engine = create_engine(
         "sqlite://",
@@ -374,6 +386,7 @@ def _ideation_session_factory_template():
     seed_platform_tenant(db)
     seed_permissions(db)
     seed_platform_admin(db)
+    seed_platform_operator(db, password=PLATFORM_PASSWORD)
     from app.template_engine.seed_templates import seed_platform_templates
 
     seed_platform_templates(db)
@@ -469,6 +482,23 @@ def _release_fastapi_callable_caches():
 
 
 @pytest.fixture(autouse=True)
+def _record_dev_mail(monkeypatch):
+    """FOSS-27: stored mail keeps no link token, so record each dev-delivered
+    link for ``tests/link_mail.py`` (the way a user receives it)."""
+    from app.services.email_service import OutboxEmailService
+    from tests import link_mail
+
+    link_mail.DELIVERED.clear()
+    original = OutboxEmailService._dev_deliver
+
+    def _record(self, template_key, to_email, link):
+        link_mail.DELIVERED.append((to_email, template_key, link))
+        return original(self, template_key, to_email, link)
+
+    monkeypatch.setattr(OutboxEmailService, "_dev_deliver", _record)
+
+
+@pytest.fixture(autouse=True)
 def _isolate_reference_guards():
     """Snapshot/restore the process-global reference-guard registry per test.
 
@@ -504,7 +534,37 @@ def _reset_activity_volume_guard():
     yield
 
 
+@pytest.fixture(autouse=True)
+def _autocount_write_mode_default_real(request, monkeypatch):
+    """SS-AUTOCOUNT-SIMULATE: off production a company with no write-mode setting is SIMULATED. The write-back
+    suites predate that default and drive their own fake vendor through injected factories against a test-book
+    company, i.e. the explicit ``real`` setting an admin would give a db3 company. So suite-wide the no-setting
+    default reads ``real``; a test marked ``simulate_default`` keeps the true default (the simulate suite)."""
+    if request.node.get_closest_marker("simulate_default") is not None:
+        yield
+        return
+    from modules.autocount.write_back import simulate as _simulate
+
+    monkeypatch.setattr(_simulate, "default_mode", lambda: _simulate.REAL)
+    yield
+
+
 _HTTP_RETRY_TEST_FILE_RE = re.compile(r"^test_(autocount_http_|s10_|s11_)")
+
+
+@pytest.fixture(autouse=True)
+def _gentle_autocount_walks_in_tests(monkeypatch):
+    """SS-STOCK-BAL-SOOTHE - an open-REST walk may pause between pages (the
+    owner-set ``pagePauseSeconds``, default 0 since SS-STOCK-PAGE-PAUSE-CONFIG)
+    and stock lookups are cached per process. Suite-wide: no real pause, and
+    each test starts with an empty lookup cache. A test that pins the pause
+    monkeypatches ``sleep_between_pages`` itself."""
+    import modules.autocount.http_source.gentle as gentle
+
+    monkeypatch.setattr(gentle, "sleep_between_pages", lambda seconds, **_kw: True)
+    gentle.clear_lookup_cache()
+    yield
+    gentle.clear_lookup_cache()
 
 
 @pytest.fixture(autouse=True)
@@ -650,6 +710,8 @@ def _meetings_session_factory_template():
     from modules.autocount.db import AUTOCOUNT_SCHEMA, AutocountBase
     from modules.connector.db import CONNECTOR_SCHEMA, ConnectorBase
     from modules.lead_capture.db import LEAD_CAPTURE_SCHEMA
+    from modules.hub_connector.db import HUB_CONNECTOR_SCHEMA
+    from modules.planner3d.db import PLANNER3D_SCHEMA
     from modules.ideation.db import IDEATION_SCHEMA, IdeationBase
     from modules.meetings.db import MEETINGS_SCHEMA, MeetingsBase
     from modules.omnichannel.db import OMNI_SCHEMA, OmniBase
@@ -664,6 +726,9 @@ def _meetings_session_factory_template():
         MEETINGS_SCHEMA: "meetings",
         CONNECTOR_SCHEMA: "connector",
         LEAD_CAPTURE_SCHEMA: "connector",
+        HUB_CONNECTOR_SCHEMA: "connector",
+        PLANNER3D_SCHEMA: "connector",
+        "app_dashboards": "connector",
     }
     engine = create_engine(
         "sqlite://",
@@ -691,6 +756,7 @@ def _meetings_session_factory_template():
     seed_platform_tenant(db)
     seed_permissions(db)
     seed_platform_admin(db)
+    seed_platform_operator(db, password=PLATFORM_PASSWORD)
     from app.template_engine.seed_templates import seed_platform_templates
 
     seed_platform_templates(db)
@@ -761,6 +827,8 @@ def connector_session_factory():
     from modules.autocount.db import AUTOCOUNT_SCHEMA, AutocountBase
     from modules.connector.db import CONNECTOR_SCHEMA, ConnectorBase
     from modules.lead_capture.db import LEAD_CAPTURE_SCHEMA
+    from modules.hub_connector.db import HUB_CONNECTOR_SCHEMA
+    from modules.planner3d.db import PLANNER3D_SCHEMA
     from modules.ideation.db import IDEATION_SCHEMA, IdeationBase
     from modules.meetings.db import MEETINGS_SCHEMA, MeetingsBase
     from modules.omnichannel.db import OMNI_SCHEMA, OmniBase
@@ -777,6 +845,9 @@ def connector_session_factory():
             MEETINGS_SCHEMA: "meetings",
             CONNECTOR_SCHEMA: "connector",
             LEAD_CAPTURE_SCHEMA: "connector",
+            HUB_CONNECTOR_SCHEMA: "connector",
+            PLANNER3D_SCHEMA: "connector",
+            "app_dashboards": "connector",
         }
     )
     with engine.connect() as conn:
@@ -800,6 +871,7 @@ def connector_session_factory():
     seed_platform_tenant(db)
     seed_permissions(db)
     seed_platform_admin(db)
+    seed_platform_operator(db, password=PLATFORM_PASSWORD)
     from app.template_engine.seed_templates import seed_platform_templates
 
     seed_platform_templates(db)
@@ -906,6 +978,39 @@ def key_limit_redis(monkeypatch):
     _reset_key_limit_state(key_limits)
 
 
+@pytest.fixture(autouse=True)
+def autocount_server_gate_off():
+    """AUTOCOUNT-LOAD-STRATEGY: the one-request-per-server gate and safety
+    stop are off unless a test switches them on with its own fakeredis
+    (``tests/test_autocount_load_strategy.py``) - no test reaches a real Redis."""
+    try:
+        from modules.autocount.http_source import server_gate
+    except ImportError:
+        yield
+        return
+    server_gate.set_client(False)
+    yield
+    server_gate.set_client(False)
+
+
+@pytest.fixture(autouse=True)
+def autocount_office_hours_offline(monkeypatch):
+    """AUTOCOUNT-LOAD-STRATEGY: no test reads a real Sorento CRM work calendar;
+    the read answers "no calendar" (every hour is office hours) unless a test
+    puts the real reader back (``tests/test_autocount_office_hours.py``)."""
+    try:
+        from modules.autocount import office_hours
+    except ImportError:
+        yield
+        return
+    office_hours.clear_cache()
+    monkeypatch.setattr(
+        office_hours, "_fetch", lambda *a, **k: office_hours.CalendarRead(hours=None, error=None),
+    )
+    yield
+    office_hours.clear_cache()
+
+
 class _EchoDocDb:
     """Plan 73 test default: the AutoCount DB read echoes the document's own header and rows, every row's Further
     Description as the GET carries it (else empty). A test that cares patches ``WriteFrame._line_notes_source``."""
@@ -921,6 +1026,10 @@ class _EchoDocDb:
             rows[row.get("DtlKey")] = stored
         return {"header": header, "rows": rows}
 
+    def read_so_notes(self, doc):
+        """SS-FURTHER-DESC-SEND: a sales order's stored Further Description per row, echoed from the GET (else "")."""
+        return {row.get("DtlKey"): row.get("FurtherDescription", "") for row in doc.get("Details") or []} or None
+
 
 @pytest.fixture(autouse=True)
 def _default_line_notes_source(monkeypatch):
@@ -930,3 +1039,10 @@ def _default_line_notes_source(monkeypatch):
     from modules.autocount.write_back.frame import WriteFrame
 
     monkeypatch.setattr(WriteFrame, "_line_notes_source", lambda self, company: _EchoDocDb(), raising=False)
+
+
+@pytest.fixture
+def no_timeout_resend(monkeypatch):
+    """Pin AUTOCOUNT_WRITE_TIMEOUT_RETRIES to 0 for tests about the unknown-outcome path itself: one injected
+    timeout must leave the write pending, with no resend that a fake vendor would answer."""
+    monkeypatch.setattr(settings, "autocount_write_timeout_retries", 0)

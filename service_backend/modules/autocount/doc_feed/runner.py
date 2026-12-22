@@ -10,7 +10,7 @@ import logging
 import time
 from dataclasses import dataclass
 from datetime import date, datetime, timedelta, timezone
-from typing import Any, Dict, List, Optional
+from typing import Any, Callable, Dict, List, Optional
 
 from celery.exceptions import SoftTimeLimitExceeded
 from cryptography.fernet import InvalidToken
@@ -22,9 +22,11 @@ from app.models.integration_activity import ACTIVITY_ERROR, ACTIVITY_SUCCESS
 
 from ..activity import record_activity, record_client_calls, trace_id_for_job
 from ..http_source.book import derive_book
+from ..http_source import gentle
 from ..http_source.client import HttpApiClient, connection_sizing
 from ..http_source.source import DELETE_GUARD_MIN_ABSOLUTE, DELETE_GUARD_RATIO
 from ..models import (
+    BACKFILL_USER_STOPPED_CODE,
     DOC_FEED_BACKFILL_DONE,
     DOC_FEED_BACKFILL_RUNNING,
     DOC_FEED_BACKFILL_STOPPED,
@@ -70,7 +72,10 @@ from .constants import (
 )
 from .records import (
     RawVendorRecord,
+    NOT_STORED_RESEND_HOURS,
+    NOT_STORED_WARNINGS,
     content_digest,
+    not_stored_marker,
     dedupe_latest,
     doc_date,
     doc_key,
@@ -288,8 +293,17 @@ def resolve_vendor(db, feed_row: AcDocFeed, *, vendor_transport=None) -> Resolve
         str((conn.config_json or {}).get("baseUrl") or ""),
         transport=vendor_transport, timeout_seconds=sizing.request_timeout_seconds,
         auth_headers=read_auth,
+        # AUTOCOUNT-LOAD-STRATEGY - the same one-request-per-server turn and
+        # safety stop as every other read through this connection.
+        server_policy=gentle.server_policy(conn.config_json or {}),
+        tenant_id=tenant_id,
     )
-    vendor = DocFeedVendor(vendor_client)
+    # AUTOCOUNT-LOAD-STRATEGY s6 - the feed's own pause, when set, in place
+    # of the connection's.
+    vendor = DocFeedVendor(vendor_client, pacing=gentle.with_own_pause(
+        gentle.gentle_settings(conn.config_json or {}),
+        (feed_row.window_config or {}).get("pagePauseSeconds"),
+    ))
     if feed_row.feed in PROJNO_FEEDS:
         # Plan 72 (contract 2.15 section 1, UAC S0-1) - every registration
         # read is one `ac_api_call_log` row, as the #2648 reads are.
@@ -506,6 +520,11 @@ def _apply_document_verdict(
 
     if result.delivered:
         stale = outcome == "unchanged" and "stale_ignored" in warnings
+        # s13 FIX B - the CRM did not really store this content: save a
+        # marker that only throttles the re-send, never the real digest.
+        stored_digest = content_digest(raw)
+        if NOT_STORED_WARNINGS.intersection(warnings):
+            stored_digest = not_stored_marker(stored_digest)
         if stale:
             summary["staleIgnored"] = summary.get("staleIgnored", 0) + 1
             if not dry_run:
@@ -517,9 +536,13 @@ def _apply_document_verdict(
                 # DOC-FEED-WINDOW (review R1) - the CRM has SEEN this content
                 # (and kept its newer copy): record it, or every re-check
                 # would push it again.
+                # s13 review - the answer says the CRM holds the document, so a
+                # vanished row is live again; a not-stored marker also stamps
+                # this push, or its 20 h limit would count from an old push.
                 ledger_repo.set_digest(
                     feed_row.tenant_id, feed_row.company_id, feed_row.feed, book, key,
-                    content_digest=content_digest(raw),
+                    content_digest=stored_digest,
+                    pushed_at=now if stored_digest != content_digest(raw) else None,
                 )
         else:
             summary[outcome] = summary.get(outcome, 0) + 1
@@ -530,7 +553,7 @@ def _apply_document_verdict(
                 ledger_repo.upsert_delivered(
                     feed_row.tenant_id, feed_row.company_id, feed_row.feed, book, key,
                     doc_no=doc_no, doc_date=d_date, source_modified_at=modified_at,
-                    outcome=outcome, now=now, content_digest=content_digest(raw),
+                    outcome=outcome, now=now, content_digest=stored_digest,
                 )
         if not dry_run:
             issue_repo.delete(feed_row.tenant_id, feed_row.company_id, feed_row.feed, book, key)
@@ -627,6 +650,7 @@ def run_poll(
     day = start
     try:
         while day <= end:
+            resolved.vendor.pace(should_stop=lambda: _heartbeat(db, job_id) or False)
             all_records.extend(read_day(feed_row.feed, day))
             requests_count += 1
             _heartbeat(db, job_id)  # B2 - per vendor day
@@ -638,24 +662,47 @@ def run_poll(
             resolved.vendor_client.close()
         return _finish_failed(db, run, exc.code, str(exc))
 
-    deduped = dedupe_latest(all_records, feed_row.feed)
+    read = dedupe_latest(all_records, feed_row.feed)
+
+    # SS-ACCOUNT-NO s10 - the poll sends only what the re-check's own filter
+    # (`needs_push_filter`, ONE rule) says the CRM does not hold yet: a
+    # document whose content digest matches the ledger's last delivered
+    # digest, or an open issue already holding this exact content, is kept
+    # back. Before this every poll re-sent every document of its window.
+    read_by_key = {
+        doc_key(r, feed_row.feed): r for r in read if doc_key(r, feed_row.feed) is not None
+    }
+    # s13 FIX A - the poll also sends every document it read that has an
+    # open issue of ANY kind (the CRM answers some temporary faults as
+    # final); the nightly re-check keeps contract section 3.
+    needs_push = needs_push_filter(
+        db, feed_row, resolved.book, list(read_by_key.values()),
+        now=now, resend_open_issues=True,
+    )
+    deduped = [r for r in read if doc_key(r, feed_row.feed) is None or needs_push(r)]
+    not_changed = len(read) - len(deduped)
 
     # N3 (review round 1) - `resent` counts the retryable issue rows appended
     # here (D9: the stored record, not a refetch) so a run's own summary
     # says how many of this tick's pushes were a re-send, not a fresh read.
     resent_count = 0
-    if not dry_run:
-        read_keys = {doc_key(r, feed_row.feed) for r in deduped if doc_key(r, feed_row.feed) is not None}
-        for issue in DocFeedIssueRepository(db).list_retryable(
-            feed_row.tenant_id, feed_row.company_id, feed_row.feed, resolved.book
-        ):
-            if issue.doc_key not in read_keys and issue.record_json:
-                deduped.append(issue.record_json)
-                resent_count += 1
+    fresh_keys = {doc_key(r, feed_row.feed) for r in deduped if doc_key(r, feed_row.feed) is not None}
+    for issue in DocFeedIssueRepository(db).list_retryable(
+        feed_row.tenant_id, feed_row.company_id, feed_row.feed, resolved.book
+    ):
+        if issue.doc_key in fresh_keys:
+            # Read this tick: the filter already sends it (s13 FIX A, any
+            # open issue), so its delivery closes the row.
+            continue
+        if not dry_run and issue.record_json:
+            deduped.append(issue.record_json)
+            resent_count += 1
 
     ordered = push_order(deduped)
     summary = _new_summary()
     summary["resent"] = resent_count
+    summary["read"] = len(read)
+    summary["notChanged"] = not_changed
     failed_refs: List[Dict[str, Any]] = []
     to_send: List[RawVendorRecord] = []
     for record in ordered:
@@ -665,6 +712,7 @@ def run_poll(
             continue
         ref = source_ref(feed_row.feed, resolved.book, record)
         to_send.append(RawVendorRecord(source_ref=ref, entity_type=feed_row.feed, raw=record))
+    summary["sent"] = len(to_send)
 
     chunk_error: Optional[BaseException] = None
 
@@ -728,6 +776,56 @@ def _parse_deletion_doc_key(ref: str) -> Optional[int]:
         return None
 
 
+def needs_push_filter(
+    db, feed_row: AcDocFeed, book: str, records: List[Dict[str, Any]],
+    *, now: datetime, resend_open_issues: bool = False,
+) -> Callable[[Dict[str, Any]], bool]:
+    """The ONE rule for "does the CRM still need this document" (DOC-FEED-
+    WINDOW, shared by the poll and the re-check since SS-ACCOUNT-NO s10).
+
+    A document is kept back when the ledger's last DELIVERED digest equals
+    its content digest (sha256 of the whole record, header + ``Details``,
+    which is exactly the body the sink posts), or when an open issue already
+    holds this exact content (contract section 3: the re-check never re-sends
+    a ``failed`` document until it changes). Everything else is pushed: an
+    edit, a ledger row with no digest yet, no ledger row at all, a VANISHED
+    row (``push_state_for`` leaves it out), a push that never got a verdict.
+
+    s13: ``resend_open_issues`` (the poll) sends every document with an open
+    issue of ANY kind, because the CRM answers some temporary faults as
+    final. A not-stored answer (``NOT_STORED_WARNINGS``) left a marker, not a
+    digest: the same content goes again once ``NOT_STORED_RESEND_HOURS`` have
+    passed since that push."""
+    keys = [doc_key(r, feed_row.feed) for r in records]
+    keys = [k for k in keys if k is not None]
+    state = DocFeedLedgerRepository(db).push_state_for(
+        feed_row.tenant_id, feed_row.company_id, feed_row.feed, book, keys,
+    )
+    issue_records = DocFeedIssueRepository(db).records_for(
+        feed_row.tenant_id, feed_row.company_id, feed_row.feed, book, keys,
+    )
+    resend_after = now - timedelta(hours=NOT_STORED_RESEND_HOURS)
+
+    def needs_push(record: Dict[str, Any]) -> bool:
+        key = doc_key(record, feed_row.feed)
+        if key in issue_records:
+            if resend_open_issues:
+                return True
+            held = issue_records[key]
+            return not (held and content_digest(held) == content_digest(record))
+        digest = content_digest(record)
+        known, pushed_at = state.get(key, (None, None))
+        if known is None:
+            return True
+        if known == digest:
+            return False
+        if known == not_stored_marker(digest):
+            return pushed_at is None or pushed_at <= resend_after
+        return True
+
+    return needs_push
+
+
 def _recheck_push(
     db, feed_row: AcDocFeed, resolved: _Resolved, fetched: List[Dict[str, Any]],
     ledger_repo: DocFeedLedgerRepository, *, dry_run: bool, run: AcDocFeedRun,
@@ -741,24 +839,7 @@ def _recheck_push(
     summary["skippedNoKey"] += sum(1 for r in fetched if doc_key(r, feed_row.feed) is None)
     deduped = dedupe_latest(fetched, feed_row.feed)
     summary["rechecked"] = len(deduped)
-    keys = [doc_key(r, feed_row.feed) for r in deduped]
-    known = ledger_repo.digests_for(
-        feed_row.tenant_id, feed_row.company_id, feed_row.feed, resolved.book, keys,
-    )
-    # Review R2 - an open issue already holding THIS content is not re-sent:
-    # `failed` is never re-sent until the document changes (§3), and a
-    # `retryable` one is the poll's D9 re-send to make.
-    issue_records = DocFeedIssueRepository(db).records_for(
-        feed_row.tenant_id, feed_row.company_id, feed_row.feed, resolved.book, keys,
-    )
-
-    def needs_push(record: Dict[str, Any]) -> bool:
-        digest = content_digest(record)
-        if known.get(doc_key(record, feed_row.feed)) == digest:
-            return False
-        held = issue_records.get(doc_key(record, feed_row.feed))
-        return not (held and content_digest(held) == digest)
-
+    needs_push = needs_push_filter(db, feed_row, resolved.book, deduped, now=now)
     changed = [r for r in deduped if needs_push(r)]
     summary["changed"] = len(changed)
     if not changed:
@@ -816,6 +897,7 @@ def run_sweep(
     day = window_from
     try:
         while day <= today:
+            resolved.vendor.pace(should_stop=lambda: _heartbeat(db, job_id) or False)
             for r in resolved.vendor.day_by_doc_date(feed_row.feed, day):
                 fetched.append(r)
                 key = doc_key(r, feed_row.feed)
@@ -1047,6 +1129,14 @@ def run_backfill(
             }
             break
 
+        if not resolved.vendor.pace(
+            should_stop=lambda: _heartbeat(db, job_id) or _job_is_dead(db, job_id)
+        ):
+            stop_reason = {
+                "code": "JOB_ORPHANED",
+                "message": "The worker running this backfill is no longer live.",
+            }
+            break
         try:
             rows = resolved.vendor.day_by_doc_date(feed_row.feed, day)
             requests_count += 1
@@ -1203,9 +1293,23 @@ def run_backfill(
         # S2 - discard any uncommitted work of the day this failed on before
         # even touching `backfill_row` (mirrors `_finish_failed`).
         db.rollback()
+        if backfill_row.job_id != job_id:
+            # SS-BACKFILL-AUTO-RESUME - this worker was written off and the
+            # backfill was resumed under a newer job meanwhile: never stop
+            # (or overwrite) the run that now owns the row.
+            return backfill_row
+        code = stop_reason["code"]
+        if code == "JOB_ORPHANED" and (
+            backfill_row.status == DOC_FEED_BACKFILL_STOPPING
+            or backfill_row.error_code == BACKFILL_USER_STOPPED_CODE
+        ):
+            # SS-BACKFILL-AUTO-RESUME - a person pressed Stop before this
+            # worker was written off: it stays a user Stop (never resumed by
+            # the beat).
+            code = BACKFILL_USER_STOPPED_CODE
         backfill_row.status = DOC_FEED_BACKFILL_STOPPED
         backfill_row.error = stop_reason["message"][:4000]
-        backfill_row.error_code = stop_reason["code"]
+        backfill_row.error_code = code
         db.commit()
         _new_run_for_backfill(
             db, backfill_row, feed_row, now, outcome=RUN_FAILED,

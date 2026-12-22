@@ -38,6 +38,7 @@ from ..services import (
     PushFailed,
     SyncService,
 )
+from ..services.company_service import ContractVersionUnreadable
 
 router = APIRouter()
 
@@ -49,7 +50,7 @@ def _raise(exc: AutocountServiceError) -> None:
         # ContractGateRefused (AC-CANCEL-PULL): the batch is back in review,
         # rows still STAGED - a state conflict with the consumer, not bad input.
         raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=exc.message)
-    if isinstance(exc, (PushFailed, PreviewFailed)):
+    if isinstance(exc, (PushFailed, PreviewFailed, ContractVersionUnreadable)):
         # An UPSTREAM fault, not bad client input - 422 would tell the operator
         # they sent something wrong when in fact the consumer broke. A push is
         # back in review and re-approvable; a preview failure just means the

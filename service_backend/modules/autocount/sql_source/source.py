@@ -51,12 +51,14 @@ from app.database import release_read_transactions
 from app.secrets import decrypt_secret
 
 from ..canonical.documents import (
+    ENTITY_GL_ACCOUNTS,
     LINKED_DOCUMENT_ENTITY_TYPES,
     vendor_json_value,
     LINE_QUERY_DOC_KEY_PARAM,
     SQL_DOC_LINES_KEY,
     is_document_entity,
 )
+from ..canonical.documents import ENTITY_GL_JOURNAL_LINES, GL_JOURNAL_MAX_RAW_LINES
 from ..client import CallRecord
 from ..formula import FormulaError, evaluate_row_filter
 from ..mapping import IdentityError, flat_source_ref
@@ -66,7 +68,7 @@ from ..models import (
     SOURCE_IMPL_SQL_DB,
     AcRowHash,  # noqa: F401 - documents what ``persist_hashes`` writes
 )
-from ..presets import LINE_COUNT_FINGERPRINT_COLUMN
+from ..presets import DOCUMENT_PRESETS, LINE_COUNT_FINGERPRINT_COLUMN
 from ..repositories import ConnectionRepository, RowHashRepository
 from ..sources import (
     FetchResult,
@@ -141,6 +143,22 @@ MAX_EXTRACT_ROWS = 200_000
 # single read can return, so a fixed count-of-documents ceiling on top of it
 # would only ever fire below a pass that paging already keeps safe.
 MAX_DOCUMENT_LINES_PER_HEADER = 5000
+
+# GL-ACCOUNTS-SS - a record whose lines are a whole master list carries its
+# own, higher ceiling: the `gl_accounts` record is ONE book's whole chart of
+# accounts (~5,900 rows on the largest live book), capped at the CRM's own
+# contract-2.20 limit. Every other document keeps the default above.
+DOCUMENT_LINE_CAP_OVERRIDES: Dict[str, int] = {ENTITY_GL_ACCOUNTS: 20000}
+# The largest cap any entity has - the Simulate payload's schema ceiling; the
+# per-entity cap is re-checked by the service (`document_line_cap`).
+LARGEST_DOCUMENT_LINE_CAP = max(
+    [MAX_DOCUMENT_LINES_PER_HEADER, *DOCUMENT_LINE_CAP_OVERRIDES.values()]
+)
+
+
+def document_line_cap(entity_type: Optional[str]) -> int:
+    """One header's line ceiling for this entity (read at call time)."""
+    return DOCUMENT_LINE_CAP_OVERRIDES.get(entity_type or "", MAX_DOCUMENT_LINES_PER_HEADER)
 
 # ── fingerprint sweep (feat/line-fingerprint-sweep) ──────────────────────────
 # The changed-key IN-list a sweep's keyed header re-fetch binds, chunked the
@@ -293,8 +311,24 @@ def build_incremental_wrap(query: str, quoted_column: str, mark: Any) -> str:
     )
 
 
+def _document_floor(
+    quoted_date_column: str, open_scope: Optional[Tuple[str, str]]
+) -> str:
+    """The ``fromDate`` floor. With ``open_scope`` (quoted key column, open
+    query) a document dated below the floor also passes while the open query
+    lists its key (SS-OPEN-BELOW-FLOOR); the OR is parenthesised as one group
+    so a seek predicate ANDed after it can never split it."""
+    floor = f"t.{quoted_date_column} >= :from_date"
+    if open_scope is None:
+        return floor
+    quoted_key, open_query = open_scope
+    inner = _strip_trailing_order_by(open_query).replace(":", r"\:")
+    return f"({floor} OR t.{quoted_key} IN ({inner}))"
+
+
 def build_document_header_wrap(
-    query: str, quoted_watermark: str, quoted_date_column: str, mark: Any
+    query: str, quoted_watermark: str, quoted_date_column: str, mark: Any,
+    open_scope: Optional[Tuple[str, str]] = None,
 ) -> str:
     """A document header task's statement shape (plan 22 S5) - the SAME
     derived-table wrap as ``build_incremental_wrap``, plus an ALWAYS-ON
@@ -309,7 +343,7 @@ def build_document_header_wrap(
     here.
     """
     inner = _strip_trailing_order_by(query).replace(":", r"\:")
-    date_predicate = f"t.{quoted_date_column} >= :from_date"
+    date_predicate = _document_floor(quoted_date_column, open_scope)
     if mark is None:
         return (
             f"SELECT * FROM ({inner}) AS t WHERE {date_predicate} "
@@ -403,6 +437,7 @@ def build_paged_wrap(
     page_size: int,
     quoted_key: Optional[Union[str, Sequence[str]]] = None,
     last_key: Any = None,
+    open_scope: Optional[Tuple[str, str]] = None,
 ) -> str:
     """The PAGED statement shape (plan sprint-5/03 S1, AC-03-07; composite
     seek ordering, review round 3 R2-B1) - the SAME derived-table wrap as
@@ -465,7 +500,7 @@ def build_paged_wrap(
 
     predicates: List[str] = []
     if quoted_date_column is not None:
-        predicates.append(f"t.{quoted_date_column} >= :from_date")
+        predicates.append(_document_floor(quoted_date_column, open_scope))
     if seek_predicate is not None:
         needs_grouping = quoted_date_column is not None and bool(quoted_keys)
         predicates.append(f"({seek_predicate})" if needs_grouping else seek_predicate)
@@ -749,6 +784,7 @@ class SqlDbSource:
         # watermark path is unaffected either way).
         self.fingerprint_query: Optional[str] = None
         self._fingerprint_query_exec: Optional[str] = None
+        self.open_query: Optional[str] = None
         self._last_skipped_by_filter = 0
         # The headers `filterFormula` dropped this run (B4, sprint-5/02
         # review round) - `fetch_changes` needs these to keep a filtered-out
@@ -854,6 +890,18 @@ class SqlDbSource:
                 self._fingerprint_query_exec = escape_incidental_binds(
                     fingerprint_query, "from_date"
                 )
+
+            # SS-OPEN-BELOW-FLOOR - the entity preset's open query (the
+            # billing presets carry one), for this company's own database.
+            # Not stored on the task: it is what the AR outstanding sweep
+            # lists, never an operator choice.
+            preset = DOCUMENT_PRESETS.get(entity_type)
+            database_name = str(getattr(ctx.company, "database_name", "") or "")
+            if preset is not None and preset.open_query and database_name:
+                self.open_query = normalize_statement(
+                    preset.open_query.replace("{database}", database_name)
+                )
+                assert_select_only(self.open_query)
 
         # A STORED connection id, re-resolved tenant- AND provider-scoped on
         # every run (AC-22-29) - never a bare get-by-id.
@@ -962,6 +1010,45 @@ class SqlDbSource:
             quoted.append(self._engine.dialect.identifier_preparer.quote(column))
         return quoted
 
+    def _open_scope(self) -> Optional[Tuple[str, str]]:
+        """SS-OPEN-BELOW-FLOOR - ``(quoted key, open query)`` on a RECONCILE
+        of a document task whose preset names an open query, else ``None``.
+
+        Reconcile only: paying a bill moves no header ``LastModified``, so an
+        incremental read could never see a document enter or leave this
+        scope, and the hot incremental statement stays exactly as it was. The
+        reconcile's stale-ref check (``refs_at_source``) is what keeps a bill
+        that leaves it from reading as deleted."""
+        from app.config import settings as _settings  # read at CALL time
+
+        if (
+            not self.open_query
+            or self.mode != RUN_MODE_RECONCILE
+            or not getattr(_settings, "autocount_open_bills_below_floor", True)
+        ):
+            return None
+        return self._quoted_keys()[0], self.open_query
+
+    def _below_floor(self, header: Dict[str, Any]) -> bool:
+        """A document dated before ``fromDate`` is in scope only because AR
+        still lists it open (``_open_scope``). It is sent header-only, so
+        sales history before the floor never gains a partial set of lines."""
+        if self.from_date is None or not self.doc_date_column:
+            return False
+        value = header.get(self.doc_date_column)
+        if isinstance(value, datetime):
+            day: Optional[date] = value.date()
+        elif isinstance(value, date):
+            day = value
+        elif isinstance(value, str):
+            try:
+                day = date.fromisoformat(value.strip()[:10])
+            except ValueError:
+                day = None
+        else:
+            day = None
+        return day is not None and day < self.from_date
+
     def _statement(self, mark: Any) -> Tuple[Any, Optional[Dict[str, Any]]]:
         """``(executable, params)`` for this run.
 
@@ -984,7 +1071,9 @@ class SqlDbSource:
         if self.is_document:
             wm_column = self._quoted_watermark()
             date_column = self._quoted_doc_date_column()
-            sql = build_document_header_wrap(self.query, wm_column, date_column, mark)
+            sql = build_document_header_wrap(
+                self.query, wm_column, date_column, mark, open_scope=self._open_scope()
+            )
             params = {"from_date": self.from_date}
             if mark is not None:
                 params["mark"] = mark
@@ -1093,7 +1182,11 @@ class SqlDbSource:
         # inside the window stays inside it forever, so its disappearance from
         # a later extract IS genuine evidence of deletion, not a window
         # artifact. `sync._stage_deletes` mirrors this reversal (no more
-        # document special-case there either).
+        # document special-case there either). One exception: a bill dated
+        # below the floor is read only while AR lists it open, so it can
+        # leave a reconcile's extract while AutoCount still has it;
+        # `refs_at_source` re-reads every missing ref by key, unfloored, and
+        # only a ref AutoCount no longer returns is a delete.
         #     !!  A FILTERED-OUT HEADER IS NEVER A DELETE CANDIDATE (B4,
         #         AC-02-11).  !!
         # `_read` already dropped these rows before they ever reached
@@ -1132,6 +1225,8 @@ class SqlDbSource:
             delete_refs = sorted(
                 ref for ref in known if ref not in current_refs and ref not in filtered_refs
             )
+            kept = self.refs_at_source(delete_refs)
+            delete_refs = [ref for ref in delete_refs if ref not in kept]
             threshold = max(DELETE_GUARD_RATIO * len(known), DELETE_GUARD_MIN_ABSOLUTE)
             if len(delete_refs) > threshold:
                 raise SqlDeleteGuardExceeded(
@@ -1235,6 +1330,7 @@ class SqlDbSource:
             self.query, wm_column, date_column, cursor.mark,
             dialect=dialect, page_size=page_size,
             quoted_key=key_columns, last_key=cursor.last_key,
+            open_scope=self._open_scope() if self.is_document else None,
         )
         #     !!  BIND ``page_size + 1`` - PEEK ONE ROW AHEAD, ONE STATEMENT
         #         PER PAGE.  !!
@@ -1631,6 +1727,45 @@ class SqlDbSource:
             out[ref] = (key_value, document_fingerprint(values))
         return out
 
+    def refs_at_source(self, refs: Sequence[str]) -> set:
+        """SS-OPEN-BELOW-FLOOR - the subset of ``refs`` the header query still
+        returns when read by key with NO ``fromDate`` floor and no filter.
+
+        A reconcile's stale ref is a delete only when AutoCount no longer has
+        the document. A bill dated below the floor that was read only because
+        AR listed it open leaves the reconcile's scope once paid, yet it is
+        still in AutoCount: it must never reach the CRM as a deletion (the AR
+        push already set its outstanding to 0). Documents only; a ref minted
+        under another scope is never re-read (and so stays a delete)."""
+        if not refs or not self.is_document:
+            return set()
+        prefix = f"{self._identity_scope()}:"
+        keys = [ref[len(prefix):] for ref in refs if ref.startswith(prefix)]
+        if not keys:
+            return set()
+        wanted = set(refs)
+        quoted_key = self._quoted_keys()[0]
+        found: set = set()
+        with open_readonly(
+            self._engine, timeout_s=self.timeout_s, secrets=self._secrets
+        ) as conn:
+            for start in range(0, len(keys), FINGERPRINT_KEY_CHUNK):
+                chunk = keys[start : start + FINGERPRINT_KEY_CHUNK]
+                sql, params = build_keyed_header_wrap(self.query, quoted_key, chunk)
+                try:
+                    rows = conn.execute(sa.text(sql), params).fetchall()
+                except Exception as exc:  # noqa: BLE001 - every driver has its own class
+                    from .runtime import sanitize_error
+
+                    raise SqlQueryError(
+                        sanitize_error(exc, secrets=self._secrets)
+                    ) from exc
+                for row in rows:
+                    ref = self.source_ref(dict(row._mapping))
+                    if ref in wanted:
+                        found.add(ref)
+        return found
+
     def fetch_by_keys(self, key_values: Sequence[Any]) -> "PageResult":
         """A SEPARATE, keyed header re-fetch (feat/line-fingerprint-sweep)
         for the DocKeys the fingerprint sweep found changed - called AFTER
@@ -1859,6 +1994,9 @@ class SqlDbSource:
                 # way (``MAX_EXTRACT_ROWS``, still enforced above).
                 key_column = self.key_columns[0]
                 for header in rows:
+                    if self._below_floor(header):
+                        header[SQL_DOC_LINES_KEY] = []
+                        continue
                     doc_key_value = header.get(key_column)
                     header[SQL_DOC_LINES_KEY] = self._read_lines(conn, doc_key_value)
         return rows
@@ -1877,6 +2015,16 @@ class SqlDbSource:
             result = conn.execute(
                 sa.text(self._line_query_exec), {"doc_key": doc_key_value}
             )
+            if getattr(self, "entity_type", None) == ENTITY_GL_JOURNAL_LINES:
+                # SS-GL-JOURNALS-FEED (contract 2.19) - a GL month is read
+                # bounded (cap + 1) and returned before the run-failing
+                # per-document cap below: the canonical refuses that one
+                # month by name and the rest of the run continues. The
+                # unread rows are discarded so the next line query on this
+                # connection is not refused as busy.
+                fetched = result.fetchmany(GL_JOURNAL_MAX_RAW_LINES + 1)
+                result.close()
+                return [dict(row._mapping) for row in fetched]
             rows = [dict(row._mapping) for row in result.fetchall()]
         except Exception as exc:  # noqa: BLE001 - every driver has its own class
             from .runtime import sanitize_error
@@ -1889,10 +2037,11 @@ class SqlDbSource:
         # ``WHERE`` clause that is too loose, or missing entirely) is caught
         # here rather than silently attaching thousands of unrelated rows to
         # one document. Same fail-safe contract: nothing is staged or pushed.
-        if len(rows) > MAX_DOCUMENT_LINES_PER_HEADER:
+        cap = document_line_cap(getattr(self, "entity_type", None))
+        if len(rows) > cap:
             raise SqlDocumentCapExceeded(
                 f"Document '{doc_key_value}' has {len(rows):,} line rows - over "
-                f"the safety cap ({MAX_DOCUMENT_LINES_PER_HEADER:,}). Nothing was "
+                f"the safety cap ({cap:,}). Nothing was "
                 f"staged or pushed. Check the line query's WHERE clause."
             )
         return rows
@@ -1943,6 +2092,16 @@ class SqlDbSource:
         # connection opened, and the thread-pool branch queries from OTHER
         # threads: end this thread's read transaction here, before the lines.
         release_read_transactions()
+
+        with_lines: List[Dict[str, Any]] = []
+        for header in changed_headers:
+            if self._below_floor(header):
+                header[SQL_DOC_LINES_KEY] = []
+            else:
+                with_lines.append(header)
+        changed_headers = with_lines
+        if not changed_headers:
+            return
 
         workers = int(getattr(_settings, "autocount_line_fetch_workers", 4) or 4)
         if workers <= 1 or isinstance(
@@ -2007,7 +2166,8 @@ class SqlDbSource:
         it - and only it - a safe, unambiguous signal of a genuinely broken
         join.
         """
-        if LINE_COUNT_FINGERPRINT_COLUMN not in header:
+        if LINE_COUNT_FINGERPRINT_COLUMN not in header or self._below_floor(header):
+            # Below the floor a document is sent header-only on purpose.
             return None
         raw_value = header.get(LINE_COUNT_FINGERPRINT_COLUMN)
         if raw_value is None:

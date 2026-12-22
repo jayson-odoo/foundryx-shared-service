@@ -15,6 +15,8 @@ from types import SimpleNamespace
 from typing import Any, List
 
 import pytest
+
+pytestmark = pytest.mark.usefixtures("no_timeout_resend")
 from sqlalchemy.exc import OperationalError
 
 from app.main import app  # noqa: F401

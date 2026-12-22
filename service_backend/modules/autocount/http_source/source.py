@@ -39,10 +39,22 @@ import httpx
 
 from app.database import release_read_transactions
 
-from ..canonical.masters import ENTITY_BRANCH, NO_DELETION_ENTITY_TYPES
+from ..canonical.masters import ENTITY_BRANCH, ENTITY_STOCK_BALANCE, NO_DELETION_ENTITY_TYPES
 from ..client import parse_last_modified
+from ..http_client import (
+    CLOUDFLARE_TIMEOUT_STATUS,
+    MAX_TIMEOUT_ATTEMPTS_PER_PAGE,
+    RETRYABLE_CLIENT_STATUSES,
+    TIMEOUT_RETRY_BACKOFF_SECONDS,
+    TRANSPORT_RETRY_BACKOFFS_SECONDS,
+)
 from ..mapping import IdentityError, flat_source_ref
-from ..models import RUN_MODE_MANUAL, RUN_MODE_RECONCILE, SOURCE_IMPL_AUTOCOUNT_HTTP
+from ..models import (
+    RUN_MODE_INCREMENTAL,
+    RUN_MODE_MANUAL,
+    RUN_MODE_RECONCILE,
+    SOURCE_IMPL_AUTOCOUNT_HTTP,
+)
 from ..repositories import ConnectionRepository, RowHashRepository
 from ..provider import PROVIDER_KEY, is_open_connection
 from ..write_back.auth import AuthConfigInvalid, read_headers as auth_read_headers
@@ -67,6 +79,7 @@ from .client import (
 from .combine import apply_combine, combine_output_columns
 from .envelope import ENVELOPE_LIST, ENVELOPE_PAGED, EnvelopePage, parse_page
 from .errors import HttpSourceError
+from . import gentle
 from .lookups import AliasCollisionError, build_index, effective_result_columns, merge_onto_rows
 from .preview import validate_http_path
 
@@ -77,25 +90,16 @@ logger = logging.getLogger("foundryx.autocount")
 # imported from ``.client`` since sprint-5/10 confirm-3 S1 - see
 # ``connection_sizing``'s own docstring) and restarts the walk from page 1,
 # at most MAX_PAGE_HALVINGS times per walk before the existing failure rule
-# applies unchanged. A connect error or another 5xx (never a timeout, never
-# a 4xx) gets its own, separate ladder - up to
+# applies unchanged. A connect error or another 5xx (never a timeout, only the
+# 400 of the 4xx) gets its own, separate ladder - up to
 # ``len(TRANSPORT_RETRY_BACKOFFS_SECONDS)`` retries with a longer backoff
 # and NO halving.
 MAX_PAGE_HALVINGS = 2
-MAX_TIMEOUT_ATTEMPTS_PER_PAGE = 2
-TIMEOUT_RETRY_BACKOFF_SECONDS = 1.0
-TRANSPORT_RETRY_BACKOFFS_SECONDS: Tuple[float, ...] = (1.0, 4.0)
-# Cloudflare answers a 524 (a gateway-level timeout) as an ordinary HTTP
-# response, not a transport exception - AC-10-75 is explicit this must be
-# treated as a TIMEOUT, never as "just another 5xx to give up on".
-CLOUDFLARE_TIMEOUT_STATUS = 524
-# SS-SO-FAST-QUEUE (owner probe 1-8 Nov) - the open REST wrapper answers a
-# bare 400 INTERMITTENTLY on a page it served fine a minute earlier (~70 of
-# 410 Mocha product runs, scattered over pages 1-14, while the same config
-# succeeded 245 times). A 400 therefore rides the SAME bounded transport
-# ladder as a 5xx (1 s, 4 s, never halving); a persistent one still fails.
-# Every other 4xx (401/403/404/422/...) stays a genuine fault, never retried.
-RETRYABLE_CLIENT_STATUSES = (400,)
+# ``HttpSourceError.code`` of a page not sent because the server's safety
+# stop is on (AUTOCOUNT-LOAD-STRATEGY, ``server_gate``).
+SERVER_STOPPED_CODE = "server_stopped"
+# ... and of a page that got no turn on its server in time.
+SERVER_BUSY_CODE = "server_busy"
 # How much of AutoCount's answer a failed-page error carries (what the
 # wrapper said is the only clue to WHY a page failed).
 ERROR_BODY_SNIPPET_CHARS = 160
@@ -207,6 +211,11 @@ class HttpApiSource:
         # before each ``_walk_endpoint`` call, read back here); ``totalPages``
         # is ``None`` for a bare-array endpoint (never guessed).
         heartbeat: Optional[Callable[[str, int, Optional[int]], None]] = None,
+        # SS-STOCK-PAGE-PAUSE-CONFIG - asked between the slices of a pause
+        # between pages (``gentle.sleep_between_pages``): beats the job and
+        # returns ``True`` once the run was stopped, so a 10-minute pause is
+        # never sat out by an aborted run. ``None`` = never stopped (preview).
+        should_stop: Optional[Callable[[], bool]] = None,
         **_extra: Any,
     ) -> None:
         self.entity_type = entity_type
@@ -214,6 +223,7 @@ class HttpApiSource:
         self.persist_hashes = persist_hashes
         self.row_limit = row_limit
         self._on_page = heartbeat
+        self._should_stop = should_stop
         # sprint-5/11 S5 - which endpoint ``_walk_path`` is CURRENTLY
         # walking, set by ``_walk``/``_apply_lookups`` immediately before
         # each ``_walk_endpoint`` call, read back by ``_walk_path`` itself
@@ -231,6 +241,9 @@ class HttpApiSource:
         # read back by ``sync._run_pull_snapshot`` onto the snapshot's own
         # ``metadata_json.sourcePageSize``.
         self.source_page_size: Optional[int] = None
+        self.source_pages: Optional[int] = None
+        self.source_pause_seconds: Optional[float] = None
+        self._source_max_page = 0
         # Set by ``_walk_endpoint`` on EVERY successful walk it completes
         # (main path AND every lookup) - purely internal bookkeeping;
         # ``_walk`` alone promotes it onto the public attribute above,
@@ -349,6 +362,20 @@ class HttpApiSource:
         # ceiling (1..8, default 1 = byte-identical to today); read ONCE here
         # exactly like ``self._page_size``, never re-read mid-walk.
         self._page_concurrency = sizing.max_concurrent_pages
+        # AUTOCOUNT-LOAD-STRATEGY s7 - with "One request at a time per
+        # server" on (the default), only one request is ever in flight, so
+        # the walk runs one page at a time (and the pause between pages
+        # applies) whatever "Max concurrent pages" says.
+        if gentle.server_policy(conn_config).one_at_a_time:
+            self._page_concurrency = 1
+        # SS-STOCK-BAL-SOOTHE - pause between pages + stock lookup cache.
+        # AUTOCOUNT-LOAD-STRATEGY s6 - the task's own pause, when set, in
+        # place of the connection's (owner: "control per entity").
+        self._gentle = gentle.with_own_pause(
+            gentle.gentle_settings(conn_config), config.get("pagePauseSeconds")
+        )
+        self._connection_id = connection_id
+        self._base_url = base_url
         try:
             read_auth = auth_read_headers(conn)
         except AuthConfigInvalid:
@@ -357,7 +384,16 @@ class HttpApiSource:
             ) from None
         self._client = HttpApiClient(
             base_url, transport=transport, timeout_seconds=sizing.request_timeout_seconds,
-            auth_headers=read_auth,
+            auth_headers=read_auth, server_policy=gentle.server_policy(conn_config),
+            tenant_id=ctx.tenant_id,
+        )
+        # AUTOCOUNT-LOAD-STRATEGY (owner 27 Nov) - the stock balance walk asks
+        # for the vendor's 3000 rows a page; its lookups and every other
+        # entity keep the connection's own page size.
+        self._main_page_size = (
+            self._gentle.stock_page_size
+            if self.entity_type == ENTITY_STOCK_BALANCE
+            else self._page_size
         )
         # sprint-5/14 section 11 (D25) - the identity qualifier: the company's
         # database name for every entity but `branch`, which is qualified by
@@ -398,12 +434,22 @@ class HttpApiSource:
         counter are SEPARATE: a 5xx followed by ONE timeout must not halve
         (only a SECOND consecutive timeout does), so a page that failed once
         for an unrelated reason is never one timeout away from a halve."""
+        if self._current_stage == "source":
+            # SS-STOCK-PAGE-PAUSE-CONFIG - the main walk's page count (a
+            # halving restart only shrinks pages, so the max is the final walk).
+            self._source_max_page = max(self._source_max_page, page)
         timeout_attempts = 0
         transport_attempts = 0
         while True:
             try:
                 response = self._client.get(path, {"page": page, "pageSize": page_size})
             except HttpTransportError as exc:
+                if exc.stopped_until is not None:
+                    # AUTOCOUNT-LOAD-STRATEGY - the server's safety stop is on:
+                    # fail once, plainly; never retry against it.
+                    raise HttpSourceError(exc.message, code=SERVER_STOPPED_CODE, page=page) from exc
+                if exc.busy:
+                    raise HttpSourceError(exc.message, code=SERVER_BUSY_CODE, page=page) from exc
                 if exc.is_timeout:
                     timeout_attempts += 1
                     if timeout_attempts >= MAX_TIMEOUT_ATTEMPTS_PER_PAGE:
@@ -546,12 +592,44 @@ class HttpApiSource:
         # ROWS`, 200,000) hammering the endpoint the entire way there.
         previous_reported_page: Optional[int] = None
         page = 1
+        # AUTOCOUNT-LOAD-STRATEGY - the pause starts at the owner's floor and
+        # lengthens while AutoCount answers slowly (``gentle.AdaptivePause``).
+        pacer = gentle.AdaptivePause(
+            floor_seconds=self._gentle.page_pause_seconds,
+            slow_seconds=self._gentle.slow_page_seconds,
+        )
         while True:
             if page == 1 and prefetched is not None:
                 response, parsed = prefetched
             else:
+                pause = pacer.seconds
+                if (
+                    page > 1
+                    and self._current_stage == "source"
+                    and pause > 0
+                ):
+                    # SS-STOCK-BAL-SOOTHE - a trickle, never a burst; the
+                    # owner sets the length (SS-STOCK-PAGE-PAUSE-CONFIG).
+                    if not gentle.sleep_between_pages(
+                        pause, should_stop=self._should_stop
+                    ):
+                        raise HttpSourceError(
+                            "This run was stopped during the pause between pages.",
+                            code=gentle.PAUSE_STOPPED_CODE,
+                            page=page,
+                        )
                 response = self._fetch_page(path, page, page_size)
                 parsed = self._parse_envelope(response, page=page, path=path)
+            if self._current_stage == "source":
+                before = pacer.seconds
+                after = pacer.after_page(self._client.last_latency_seconds)
+                if after > before:
+                    self._client.record_note(
+                        f"AutoCount answered page {page} slowly "
+                        f"({self._client.last_latency_seconds or 0:.0f} s); "
+                        f"pausing {after:g} s before the next page.",
+                        ok=True,
+                    )
 
             if established_kind is None:
                 established_kind = parsed.kind
@@ -880,7 +958,7 @@ class HttpApiSource:
         constant - the main path AND every lookup share the same starting
         size and the same halving budget mechanics, since both route
         through this one method."""
-        page_size = self._page_size
+        page_size = self._main_page_size if path == self.path and self._current_stage == "source" else self._page_size
         halvings = 0
         while True:
             try:
@@ -913,6 +991,7 @@ class HttpApiSource:
         # constructor default, set explicitly here for symmetry with
         # ``_apply_lookups``' own per-lookup assignment below.
         self._current_stage = "source"
+        self._source_max_page = 0
         result = self._walk_endpoint(self.path)
         # review round 2 (item 2, AC-10-32/A7) - captured HERE, immediately
         # after the MAIN walk and before any lookup's own ``_walk_endpoint``
@@ -923,6 +1002,12 @@ class HttpApiSource:
         # sprint-5/11 S6 (AC-11-11) - the SAME promotion, for the effective
         # concurrency the main walk actually used.
         self.source_concurrency = self._last_walk_concurrency
+        # SS-STOCK-PAGE-PAUSE-CONFIG - the main walk's page count and the
+        # pause it used between pages (the concurrent walk never pauses).
+        self.source_pages = self._source_max_page or None
+        self.source_pause_seconds = (
+            self._gentle.page_pause_seconds if self.source_concurrency == 1 else 0.0
+        )
         return result
 
     # ── lookups (AC-10-01/02/03, R9) ──────────────────────────────────────
@@ -964,7 +1049,7 @@ class HttpApiSource:
                 # sprint-5/11 S5 - THIS lookup's own stage name, read back by
                 # ``_walk_path``'s heartbeat call for the duration of its walk.
                 self._current_stage = f"lookup:{alias_name}"
-                lookup_rows, lookup_total, lookup_kind = self._walk_endpoint(path)
+                lookup_rows, lookup_total, lookup_kind = self._walk_lookup(path, alias_name)
             except HttpSourceError as exc:
                 raise HttpSourceError(
                     f"The '{alias_name}' lookup endpoint '{path}' failed: {exc.message}",
@@ -1018,6 +1103,46 @@ class HttpApiSource:
                     f"unset for them.",
                     ok=False,
                 )
+
+    def _lookup_cache_applies(self) -> bool:
+        """BL-SS-353 - only stock lookups are cached; every other entity
+        always reads them fresh."""
+        return (
+            self.entity_type == ENTITY_STOCK_BALANCE
+            and self._gentle.lookup_cache_minutes > 0
+        )
+
+    def _walk_lookup(
+        self, path: str, alias_name: str
+    ) -> Tuple[List[Dict[str, Any]], Optional[int], Optional[str]]:
+        """``_walk_endpoint`` for a lookup, through the 1 h cache when it
+        applies. Only a SCHEDULED run reuses a cached walk; a manual or
+        reconcile run reads fresh and refreshes the cache. Only a VERIFIED
+        walk is cached, so a reused lookup is always a complete one."""
+        if not self._lookup_cache_applies():
+            return self._walk_endpoint(path)
+        key = gentle.lookup_cache_key(
+            self._ctx.tenant_id, self._connection_id, self._base_url, path
+        )
+        hit = (
+            gentle.get_cached_lookup(key, ttl_minutes=self._gentle.lookup_cache_minutes)
+            if self.mode == RUN_MODE_INCREMENTAL
+            else None
+        )
+        if hit is not None:
+            age_minutes = max(int((gentle._monotonic() - hit.stored_at) // 60), 0)
+            age = "just now" if age_minutes < 1 else f"{age_minutes} min ago"
+            self._client.record_note(
+                f"Reused the '{alias_name}' lookup ({len(hit.rows)} row(s)) read {age}.",
+                ok=True,
+            )
+            return hit.rows, hit.reported_total, hit.envelope_kind
+        rows, total, kind = self._walk_endpoint(path)
+        if kind == ENVELOPE_LIST or (total is not None and len(rows) == total):
+            gentle.store_cached_lookup(
+                key, rows, total, kind, ttl_minutes=self._gentle.lookup_cache_minutes
+            )
+        return rows, total, kind
 
     # ── de-dup / distinctOf ───────────────────────────────────────────────
 

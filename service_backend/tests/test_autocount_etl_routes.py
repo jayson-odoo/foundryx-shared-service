@@ -10,7 +10,7 @@ The five endpoints the phase-1 frontend contract pins
     PUT  /autocount/companies/{id}/entities/{entityType}/etl-task
 
 Every route: happy path + permission 403 + cross-tenant 404 (AC-22-29), the
-guard's 422-before-source (AC-22-03), sanitised 400/502 (AC-22-30) and the
+guard's 422-before-source (AC-22-03), sanitised 400/503 (AC-22-30) and the
 task-config validation matrix (AC-22-11).
 
 No network: each SQL connection row is bound to an in-process SQLite engine
@@ -294,7 +294,7 @@ def test_schema_404s_for_another_tenants_or_a_non_sql_connection(client, session
     assert client.get("/autocount/sql/connections/nope/schema", headers=headers).status_code == 404
 
 
-def test_schema_connect_failure_is_a_sanitised_502(client, session_factory):
+def test_schema_connect_failure_is_a_sanitised_503(client, session_factory):
     db = session_factory()
     # A real (never-connected) engine to a closed port: refused immediately.
     dead = sa.create_engine(
@@ -304,7 +304,7 @@ def test_schema_connect_failure_is_a_sanitised_502(client, session_factory):
     conn = _sql_connection(db, engine=dead)
     db.close()
     response = client.get(f"/autocount/sql/connections/{conn.id}/schema", headers=_auth(client))
-    assert response.status_code == 502, response.text
+    assert response.status_code == 503, response.text
     detail = response.json()["detail"]
     assert PASSWORD not in detail
     assert "://" not in detail
@@ -437,6 +437,10 @@ def test_get_etl_task_returns_draft_defaults_for_a_configured_entity(client, ses
         "lastRunAt": None,
         "lastRunError": None,
         "lastRunErrorCode": None,
+        # SS-KNOCKOFFS-NULL-KEY 2b - no finished run yet.
+        "lastRunRequests": None,
+        "lastRunRequestsFailed": None,
+        "pageRunHint": None,  # AUTOCOUNT-LOAD-STRATEGY s6: no run yet
         # Schedule (plan 22 S3) - NULL until the task is activated.
         "nextIncrementalAt": None,
         "nextReconcileAt": None,

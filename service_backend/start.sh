@@ -79,6 +79,9 @@ API_PORT="${API_PORT:-8001}"
 
 # FORWARDED_ALLOW_IPS: never "*" - uvicorn then trusts the LEFTMOST (client-
 # forgeable) X-Forwarded-For hop (issue #118). Prod sets it in docker-compose.yml.
+# SS-MEM-TRIM: recycle each web worker after ~1000 requests (+ jitter so the
+# workers never restart together). Python workers only grow (fragmentation,
+# module-level caches); a recycle returns that memory to the host. 0 = off.
 echo "Starting FastAPI (gunicorn/UvicornWorker) on ${API_HOST}:${API_PORT}..."
 exec python -m gunicorn app.main:app \
   --workers "${WORKERS:-4}" \
@@ -87,6 +90,8 @@ exec python -m gunicorn app.main:app \
   --forwarded-allow-ips "${FORWARDED_ALLOW_IPS:-127.0.0.1}" \
   --timeout 120 \
   --keep-alive 5 \
+  --max-requests "${GUNICORN_MAX_REQUESTS:-1000}" \
+  --max-requests-jitter "${GUNICORN_MAX_REQUESTS_JITTER:-100}" \
   --access-logfile - \
   --error-logfile - \
   --log-level info

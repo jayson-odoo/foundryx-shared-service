@@ -16,8 +16,9 @@ Access resolution (``_effective_capability``):
 Security invariants (never the client): the ceiling is clamped at every public
 serve; stored ``user_id``/``file_links`` ids are validated to the share's tenant
 at save and tenant-scoped at resolve; public writes ride their own throttle
-bucket + honeypot + sniff floor + quota + per-link caps + ``share:{token}`` audit.
+bucket + honeypot + sniff floor + quota + per-link caps + ``share:{share_id}`` audit (FOSS-27: never the token itself).
 """
+import logging
 import secrets
 from datetime import datetime, timezone
 from typing import Dict, List, Optional, Tuple
@@ -25,6 +26,7 @@ from typing import Dict, List, Optional, Tuple
 from sqlalchemy.orm import Session
 
 from app.config import settings
+from app.link_tokens import LinkTokenUnreadable
 from app.models.document import (
     SHARE_ACCESS_LEVELS,
     SHARE_ACCESS_PUBLIC,
@@ -60,6 +62,8 @@ from app.schemas.document import (
     ShareUserOut,
 )
 from app.security import hash_password, verify_password
+
+logger = logging.getLogger("foundryx.shares")
 
 MB = 1024 * 1024
 # The honeypot field name the public upload form renders off-screen (D6).
@@ -211,7 +215,12 @@ class ShareService:
     # ---- ensure / update / list / revoke ----
 
     def ensure(
-        self, tenant_id: str, actor: User, target_kind: str, target_id: str
+        self,
+        tenant_id: str,
+        actor: User,
+        target_kind: str,
+        target_id: str,
+        can_manage: bool = False,
     ) -> ShareOut:
         """Get-or-create the ONE stable share for a target (opening the dialog).
         Created Restricted/View by default - like Google, the link exists
@@ -230,6 +239,10 @@ class ShareService:
             share = existing[0]
             if share.is_disabled:  # re-enable on re-open (Google re-creates the link)
                 share.is_disabled = False
+                if not can_manage:
+                    # Revoke ended the edit grants; only a manager may hand
+                    # them out again.
+                    self._drop_edit_grants(share)
                 self.db.commit()
             return self._share_out(share)
 
@@ -254,6 +267,11 @@ class ShareService:
         if share is None:
             raise ShareNotFound()
         fields = req.model_fields_set
+        if share.is_disabled and not can_manage and req.isDisabled is False:
+            # A revoked share's edit grants no longer stand: re-enabling it
+            # without Manage documents brings it back view-only. A change that
+            # leaves it revoked keeps them for a manager to bring back.
+            self._drop_edit_grants(share)
 
         new_access = req.generalAccess if req.generalAccess is not None else share.general_access
         new_cap = req.capability if req.capability is not None else share.general_capability
@@ -261,6 +279,26 @@ class ShareService:
             raise ShareInvalid("Invalid access level.")
         if new_cap not in SHARE_CAPABILITIES:
             raise ShareInvalid("Invalid capability.")
+
+        # Edit lets the holder upload over the target's files, which is
+        # `documents.manage` work: only a manager may hand it out, to anyone.
+        # An edit grant that already stood may stay.
+        if not can_manage:
+            had_general_edit = (
+                share.general_access in (SHARE_ACCESS_WORKSPACE, SHARE_ACCESS_PUBLIC)
+                and share.general_capability == SHARE_CAP_EDIT
+            )
+            gives_general_edit = (
+                new_access in (SHARE_ACCESS_WORKSPACE, SHARE_ACCESS_PUBLIC)
+                and new_cap == SHARE_CAP_EDIT
+            )
+            previous_people = self._people_caps(share)
+            gives_person_edit = any(
+                p.capability == SHARE_CAP_EDIT and previous_people.get(p.userId) != SHARE_CAP_EDIT
+                for p in (req.people or [])
+            )
+            if (gives_general_edit and not had_general_edit) or gives_person_edit:
+                raise ShareForbidden("Edit access requires the Manage documents permission.")
 
         # Public-access ceiling + manage gates (server-side, never trust client).
         if new_access == SHARE_ACCESS_PUBLIC:
@@ -371,9 +409,16 @@ class ShareService:
             name = self._target_name(s)
             if name is None:  # target gone
                 continue
+            try:
+                token = s.token
+            except LinkTokenUnreadable:
+                # FOSS-27: one link sealed under an older key cannot take the
+                # whole list down; that item is left out until it is re-shared.
+                logger.warning("share %s: link unreadable, left out of shared-with-me", s.id)
+                continue
             out.append(
                 SharedWithMeItem(
-                    token=s.token,
+                    token=token,
                     target_kind=s.target_kind,
                     target_id=s.target_id,
                     name=name,
@@ -401,6 +446,14 @@ class ShareService:
         return [ShareUserOut(id=u.id, name=u.name, email=u.email) for u in rows]
 
     # ---- access resolution ----
+
+    def _drop_edit_grants(self, share: FileShare) -> None:
+        """Turn every edit grant on ``share`` (general and named) into view."""
+        if share.general_capability == SHARE_CAP_EDIT:
+            share.general_capability = SHARE_CAP_VIEW
+        for su in self.repo.share_users(share.id):
+            if su.capability == SHARE_CAP_EDIT:
+                su.capability = SHARE_CAP_VIEW
 
     def _people_caps(self, share: FileShare) -> Dict[str, str]:
         return {su.user_id: su.capability for su in self.repo.share_users(share.id)}
@@ -667,7 +720,7 @@ class ShareService:
             None,
             "replace",
             user,
-            actor_id=None if user else f"share:{token}",
+            actor_id=None if user else f"share:{share.id}",
         )
         share.uploads_count += 1
         share.uploads_bytes += len(content)

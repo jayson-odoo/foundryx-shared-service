@@ -15,7 +15,8 @@ from __future__ import annotations
 import http.cookiejar
 import os
 import threading
-from typing import Any, List, Optional, Tuple
+import time
+from typing import Any, Dict, List, Optional, Tuple
 from urllib.parse import urlsplit
 
 import httpx
@@ -24,9 +25,25 @@ from app.config import settings
 from app.database import release_read_transactions
 from app.services.url_guard import GuardedTransport, UrlGuardError, assert_deliverable
 
-# 10s per AC-08-02 - a probe, not an extraction; a slow/hung wrapper must
-# fail fast rather than hold up the Test button or the create form.
+# 10s per AC-08-02 - a probe, not an extraction; each attempt gives up after
+# 10s. A wrapper that keeps failing holds the Test button for at most three
+# attempts plus the backoffs below (about 35s).
 OPEN_PROBE_TIMEOUT_SECONDS = 10.0
+
+# The open REST wrapper answers a bare 400 intermittently on a request it
+# served fine a minute earlier (~70 of 410 product runs, owner probe 1-8 Nov),
+# and drops connections / 5xx now and then. The page walk, the document feeds,
+# the task preview and this probe retry these on the same short ladder; every
+# other 4xx stays a genuine fault, never retried. The write-back reader stays
+# single-shot by its recorded decision (write_back/reader.py).
+RETRYABLE_CLIENT_STATUSES = (400,)
+TRANSPORT_RETRY_BACKOFFS_SECONDS: Tuple[float, ...] = (1.0, 4.0)
+# A timeout gets exactly one retry after a short backoff (AC-10-75).
+MAX_TIMEOUT_ATTEMPTS_PER_PAGE = 2
+TIMEOUT_RETRY_BACKOFF_SECONDS = 1.0
+# Cloudflare answers a 524 (a gateway-level timeout) as an ordinary HTTP
+# response, not a transport exception - AC-10-75: treat it as a TIMEOUT.
+CLOUDFLARE_TIMEOUT_STATUS = 524
 
 
 class OpenProbeError(Exception):
@@ -74,12 +91,17 @@ def _dev_local_exempt(host: str) -> bool:
     return settings.environment == "development" and _is_dev_local_host(host)
 
 
-def autocount_guarded_client(timeout: float, *, limits: Optional[httpx.Limits] = None) -> httpx.Client:
+def autocount_guarded_client(
+    timeout: Any, *, limits: Optional[httpx.Limits] = None, verify: bool = True
+) -> httpx.Client:
     """A fresh client for an AutoCount base URL: redirects are not followed and
     the connection goes only to an address that passed the guard, with the same
-    development carve-out for local hosts as the pre-flight."""
+    development carve-out for local hosts as the pre-flight. ``verify`` is the
+    connection's own TLS policy (``verifyTls``)."""
     return httpx.Client(
-        transport=GuardedTransport(subject="baseUrl", exempt_host=_dev_local_exempt, limits=limits),
+        transport=GuardedTransport(
+            subject="baseUrl", exempt_host=_dev_local_exempt, limits=limits, verify=verify
+        ),
         timeout=timeout,
         follow_redirects=False,
     )
@@ -167,12 +189,76 @@ def assert_autocount_base_url_deliverable(base_url: str) -> None:
         raise OpenProbeError(str(exc)) from exc
 
 
+def _get_with_retry(
+    client: httpx.Client, url: str, base_url: str, headers: Optional[Dict[str, str]],
+) -> Tuple[httpx.Response, float]:
+    """One probe GET; a transient fault (timeout, transport error, 400, 5xx)
+    is retried on ``TRANSPORT_RETRY_BACKOFFS_SECONDS`` before it is reported,
+    so one hiccup of the wrapper never fails the Test button or onboarding.
+    Returns the answering response and that attempt's own latency (AC-10-85
+    sizes the connection timeout from it, never from failed attempts)."""
+    attempt = 0
+    while True:
+        failure: Optional[OpenProbeError] = None
+        started = time.monotonic()
+        try:
+            response = client.get(
+                url,
+                headers={"Accept": "application/json", **(headers or {})},
+                timeout=OPEN_PROBE_TIMEOUT_SECONDS,
+            )
+        except UrlGuardError as exc:
+            raise OpenProbeError(str(exc)) from exc
+        except httpx.TimeoutException as exc:
+            failure = OpenProbeError(
+                f"Could not reach {base_url} - the request timed out (reachability)."
+            )
+            failure.__cause__ = exc
+        except httpx.HTTPError as exc:
+            failure = OpenProbeError(
+                f"Could not reach {base_url} ({type(exc).__name__}) - check "
+                f"the base URL (reachability)."
+            )
+            failure.__cause__ = exc
+        else:
+            elapsed = time.monotonic() - started
+            if response.status_code < 500 and response.status_code not in RETRYABLE_CLIENT_STATUSES:
+                return response, elapsed
+        if attempt >= len(TRANSPORT_RETRY_BACKOFFS_SECONDS):
+            if failure is not None:
+                raise failure
+            return response, elapsed
+        time.sleep(TRANSPORT_RETRY_BACKOFFS_SECONDS[attempt])
+        attempt += 1
+
+
+def guarded_client_for(
+    base_url: str, timeout: Any, transport: Optional[httpx.BaseTransport] = None
+) -> httpx.Client:
+    """The client for one call to a tenant-typed base URL (AutoCount or Sorento).
+    Raises ``OpenProbeError`` before anything is sent when the URL fails the
+    egress guard; the transport re-checks the address at connect time and
+    redirects are never followed. ``transport`` (tests) is used as given."""
+    if transport is not None:
+        return httpx.Client(timeout=timeout, transport=transport, follow_redirects=False)
+    assert_autocount_base_url_deliverable(base_url)
+    return autocount_guarded_client(timeout)
+
+
 def probe_open_connection(
     base_url: str, *, transport: Optional[httpx.Client] = None,
     headers: Optional[Dict[str, str]] = None,
 ) -> List[Any]:
-    """``GET {base_url}/location`` -> the parsed JSON array, or raise
-    ``OpenProbeError``.
+    """``probe_open_connection_timed`` without the latency."""
+    return probe_open_connection_timed(base_url, transport=transport, headers=headers)[0]
+
+
+def probe_open_connection_timed(
+    base_url: str, *, transport: Optional[httpx.Client] = None,
+    headers: Optional[Dict[str, str]] = None,
+) -> Tuple[List[Any], float]:
+    """``GET {base_url}/location`` -> (the parsed JSON array, the answering
+    attempt's latency in seconds), or raise ``OpenProbeError``.
 
     ``transport``, when given, is a FULL ``httpx.Client`` (house convention -
     see ``client_from_connection``) used AS-IS, never wrapped again. A
@@ -190,25 +276,7 @@ def probe_open_connection(
     owns_client = transport is None
     release_read_transactions()  # plan 34 - no app-DB read txn across the probe
     try:
-        try:
-            response = client.get(
-                url,
-                headers={"Accept": "application/json", **(headers or {})},
-                timeout=OPEN_PROBE_TIMEOUT_SECONDS,
-            )
-        except UrlGuardError as exc:
-            raise OpenProbeError(str(exc)) from exc
-        except httpx.TimeoutException as exc:
-            raise OpenProbeError(
-                f"Could not reach {base_url} - the request timed out "
-                f"(reachability)."
-            ) from exc
-        except httpx.HTTPError as exc:
-            raise OpenProbeError(
-                f"Could not reach {base_url} ({type(exc).__name__}) - check "
-                f"the base URL (reachability)."
-            ) from exc
-
+        response, elapsed = _get_with_retry(client, url, base_url, headers)
         if not (200 <= response.status_code < 300):
             raise OpenProbeError(
                 f"AutoCount answered HTTP {response.status_code} at "
@@ -221,7 +289,7 @@ def probe_open_connection(
                 "AutoCount's response was not JSON."
             ) from exc
         if isinstance(body, list):
-            return body
+            return body, elapsed
         # A dict carrying a paged envelope (``{Data: [...]}``) is ALSO
         # evidence of a genuine AutoCount open-API response - `/location`
         # itself always answers a bare array in production, but the probe's
@@ -229,7 +297,7 @@ def probe_open_connection(
         # not "is THIS specific endpoint's shape a bare array". Anything
         # else (not JSON-array-shaped, no ``Data`` list) is rejected.
         if isinstance(body, dict) and isinstance(body.get("Data"), list):
-            return body["Data"]
+            return body["Data"], elapsed
         raise OpenProbeError(
             "AutoCount's response was not a JSON array."
         )

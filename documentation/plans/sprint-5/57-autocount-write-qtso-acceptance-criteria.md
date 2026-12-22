@@ -16,7 +16,7 @@ force unless a row here replaces one.
 | AC-57-02 | [BE] Delete-line, delete-document and cancel requests aimed at any book other than `db3` (db1, db2, look-alikes) are refused before any network call (failing transport) |
 | AC-57-03 | [BE] Capability flags are read at call time; a primitive or operation whose flag is off is refused `VENDOR_UNSUPPORTED` before any HTTP request. Shipped state (db3 probes 4 Nov): `delete_line` and `delete_doc` off for every kind [AQ23]; `cancel_doc` off for every kind (header `Cancelled "T"` answered 200 and changed nothing on both edit doors) [AQ2]; `create_doc`, `edit_doc`, `add_line` on for QT, SO, PO; SPO `create_doc` and `add_line` off (plan 55: refused or rows dropped) |
 | AC-57-04 | [BE] Delete-document exists as a primitive only: no gateway route and no operation can reach it (route table test + operation step table test); cancel is the only way a document ends |
-| AC-57-05 | [BE] Nothing retries a write by itself; a timeout leaves the action `pending_verification` |
+| AC-57-05 | [BE] A write is not retried on a vendor answer; after a timeout it is read back and resent up to `autocount_write_timeout_retries` times, and an unknown outcome stays `pending_verification` |
 
 ## B. Primitives (PO, SPO, SO, QT)
 

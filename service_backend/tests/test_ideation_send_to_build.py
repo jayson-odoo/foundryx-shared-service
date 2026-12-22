@@ -860,13 +860,13 @@ def test_ac_stb_12_other_tenants_br_404_and_no_github_call(
 
 
 @pytest.mark.parametrize("gh_status", [401, 403])
-def test_ac_stb_12_github_rejects_token_is_502_and_leaves_nothing_behind(
+def test_ac_stb_12_github_rejects_token_is_503_and_leaves_nothing_behind(
     ideation_client, monkeypatch, gh_status
 ):
     s = sendable_setup(ideation_client)
     gh = _install(monkeypatch, FakeGitHub(issue_status=gh_status))
     res = _send(ideation_client, s["h"], s["br_id"])
-    assert res.status_code == 502, res.text
+    assert res.status_code == 503, res.text
     assert "GitHub rejected the token" in res.text
     assert "ghp_test" not in res.text
     assert br_status_key(ideation_client, s["h"], s["br_id"]) == "draft"
@@ -883,17 +883,17 @@ def test_ac_stb_12_github_404_names_the_repo(ideation_client, monkeypatch):
     s = sendable_setup(ideation_client)
     _install(monkeypatch, FakeGitHub(issue_status=404))
     res = _send(ideation_client, s["h"], s["br_id"])
-    assert res.status_code == 502, res.text
+    assert res.status_code == 503, res.text
     assert REPO in res.text
     assert br_status_key(ideation_client, s["h"], s["br_id"]) == "draft"
     assert _build_rows(ideation_client._factory, s["br_id"]) == []
 
 
-def test_ac_stb_12_github_unreachable_is_502(ideation_client, monkeypatch):
+def test_ac_stb_12_github_unreachable_is_503(ideation_client, monkeypatch):
     s = sendable_setup(ideation_client)
     _install(monkeypatch, FakeGitHub(connect_error=True))
     res = _send(ideation_client, s["h"], s["br_id"])
-    assert res.status_code == 502, res.text
+    assert res.status_code == 503, res.text
     assert "ghp_test" not in res.text
     assert br_status_key(ideation_client, s["h"], s["br_id"]) == "draft"
     assert _build_rows(ideation_client._factory, s["br_id"]) == []
@@ -959,7 +959,7 @@ def test_ac_stb_22_outage_never_leaves_sent_status_without_an_issue(
     s = sendable_setup(ideation_client)
     _install(monkeypatch, FakeGitHub(issue_status=500))
     res = _send(ideation_client, s["h"], s["br_id"])
-    assert res.status_code == 502, res.text
+    assert res.status_code == 503, res.text
     assert br_status_key(ideation_client, s["h"], s["br_id"]) != "sent_to_build"
     assert [r[1] for r in _build_rows(ideation_client._factory, s["br_id"])] in ([], [None])
 
@@ -971,26 +971,26 @@ def _states(client, br_id):
     return [r[0] for r in _build_rows(client._factory, br_id)]
 
 
-def test_r3_ac_stb_11_issue_create_timeout_keeps_creating_row_and_is_502(
+def test_r3_ac_stb_11_issue_create_timeout_keeps_creating_row_and_is_503(
     ideation_client, monkeypatch
 ):
     s = sendable_setup(ideation_client)
     gh = _install(monkeypatch, FakeGitHub(issue_timeout=True))
     res = _send(ideation_client, s["h"], s["br_id"])
-    assert res.status_code == 502, res.text
+    assert res.status_code == 503, res.text
     assert len(gh.issue_posts) == 1  # the create WAS attempted (timeout is ambiguous)
     assert _states(ideation_client, s["br_id"]) == ["creating"]
     assert br_status_key(ideation_client, s["h"], s["br_id"]) == "draft"
 
 
 @pytest.mark.parametrize("gh_status", [500, 502, 503])
-def test_r3_ac_stb_11_issue_create_5xx_keeps_creating_row_and_is_502(
+def test_r3_ac_stb_11_issue_create_5xx_keeps_creating_row_and_is_503(
     ideation_client, monkeypatch, gh_status
 ):
     s = sendable_setup(ideation_client)
     _install(monkeypatch, FakeGitHub(issue_status=gh_status))
     res = _send(ideation_client, s["h"], s["br_id"])
-    assert res.status_code == 502, res.text
+    assert res.status_code == 503, res.text
     assert _states(ideation_client, s["br_id"]) == ["creating"]
 
 
@@ -1001,7 +1001,7 @@ def test_r3_ac_stb_12_definitive_issue_create_refusal_deletes_the_row(
     s = sendable_setup(ideation_client)
     _install(monkeypatch, FakeGitHub(issue_status=gh_status))
     res = _send(ideation_client, s["h"], s["br_id"])
-    assert res.status_code == 502, res.text
+    assert res.status_code == 503, res.text
     assert _states(ideation_client, s["br_id"]) == []
 
 
@@ -1018,7 +1018,7 @@ def test_r3_ac_stb_12_label_step_failure_deletes_the_row(ideation_client, monkey
     s = sendable_setup(ideation_client)
     gh = _install(monkeypatch, FakeGitHub(**knobs))
     res = _send(ideation_client, s["h"], s["br_id"])
-    assert res.status_code == 502, res.text
+    assert res.status_code == 503, res.text
     assert gh.issue_posts == []  # never reached the create
     assert _states(ideation_client, s["br_id"]) == []
     assert br_status_key(ideation_client, s["h"], s["br_id"]) == "draft"
@@ -1167,7 +1167,7 @@ def test_s2_1_ac_stb_12_recovering_row_is_never_dropped(ideation_client, monkeyp
     insert_creating_row(ideation_client._factory, s["br_id"], age_seconds=300)
     _install(monkeypatch, FakeGitHub(**knobs))
     res = _send(ideation_client, s["h"], s["br_id"])
-    assert res.status_code == 502, res.text
+    assert res.status_code == 503, res.text
     assert _states(ideation_client, s["br_id"]) == ["recovering"]
     assert br_status_key(ideation_client, s["h"], s["br_id"]) == "draft"
 

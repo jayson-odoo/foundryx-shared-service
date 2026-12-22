@@ -513,6 +513,9 @@ def test_sql_line_fetch_releases_the_read_transaction_before_the_line_queries(db
     class _Probe:
         _engine = type("E", (), {"pool": object()})()
 
+        def _below_floor(self, header):  # every header gets its lines read
+            return False
+
         def _read_lines(self, conn, key):  # sequential branch
             seen.append(db.in_transaction())
             return []

@@ -452,7 +452,8 @@ def test_first_clean_save_seeds_http_preset_product(db):
     # Save swept away.
     # ITEM-TYPE-SS - and 9 again: the `ItemType -> item_type_code` row.
     # ITEM-CLASS - 10: the `ItemClass -> item_class_code` row.
-    assert len(rows) == 10, [r.canonical_field for r in rows]
+    # Item reorder (sorento-crm #3183) - 12: `reorder_level` / `reorder_qty`.
+    assert len(rows) == 12, [r.canonical_field for r in rows]
     by_source = {r.source_path: r for r in rows}
     assert by_source["IsActive"].transform == "t_f_bool"
     assert "Discontinued" not in by_source

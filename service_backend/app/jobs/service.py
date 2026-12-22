@@ -105,12 +105,28 @@ class JobService:
         page: int = 0,
         page_size: int = 25,
         types: Optional[Collection[str]] = None,
+        search: Optional[str] = None,
     ):
         """``types`` limits the page to those job types; an empty collection is
-        an empty page, None is no type limit (internal callers)."""
+        an empty page, None is no type limit (internal callers).
+
+        ``search`` matches what the Jobs screen shows - the type's label and
+        the status label - and runs in the query, so total and paging follow
+        it. A term matching nothing is an empty page."""
+        search_types = search_statuses = None
+        term = (search or "").strip()
+        if term:
+            from app.jobs.registry import list_job_handlers, search_matches
+
+            candidates = (
+                set(types) if types is not None else {d.type for d in list_job_handlers()}
+            )
+            search_types, search_statuses = search_matches(term, candidates)
+            if not search_types and not search_statuses:
+                return [], 0
         return self.repo.list(
             tenant_id, job_type=job_type, status=status, page=page, page_size=page_size,
-            types=types,
+            types=types, search_types=search_types, search_statuses=search_statuses,
         )
 
     def get(
@@ -127,6 +143,16 @@ class JobService:
         return claimed
 
     # ── progress + resume helpers ────────────────────────────────────────────
+
+    def reset_progress(self, job: BackgroundJob) -> None:
+        """Zero the counters at the start of a pass that redoes the work from
+        its first item. ``run_job`` re-enters a RUNNING job (a redelivered
+        task), and a handler that restarts from the top while the counters
+        keep adding would report more done than total (3/2)."""
+        job.progress_total = 0
+        job.progress_done = 0
+        job.progress_failed = 0
+        self.db.commit()
 
     def set_total(self, job: BackgroundJob, total: int) -> None:
         job.progress_total = total

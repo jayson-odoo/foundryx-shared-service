@@ -1511,7 +1511,9 @@ class _BatchRun:
                                 self._link("SO2", 0, 1), self._link("SO2", 1, 1)], "b03", "batch of 5")
 
     def b04(self, case: CaseResult) -> None:
-        case.expected = "three link_row calls, each its own split (PUT 1 + restore PUT)"
+        # SS-LINK-TRUST-AC: qty 2, not B03's qty 1: B03 already shows these SO lines for qty 1 on the PO, and
+        # the split calls (the first two) would be refused already linked by the AutoCount-only rule
+        case.expected = "three link_row calls of qty 2, each done (the last takes the rest of row D)"
         if self.po is None or "SO1" not in self.so:
             case.status, case.observed = SKIPPED, "B00 did not pass"
             return
@@ -1523,7 +1525,7 @@ class _BatchRun:
                 outs.append(self._run_op("link_row", f"b04-{i}", {
                     "doc_key": int(self.po.doc_key or 0), "dtl_key": self.keys["D"],  # type: ignore[union-attr]
                     "so_doc_key": int(self.so[name].doc_key or 0), "so_dtl_key": self._so_row(name, idx),
-                    "qty": 1, "doc_date": self.today}))
+                    "qty": 2, "doc_date": self.today}))
             return outs
 
         outs = self._timed(case, "today: 3 calls", 3, go)
@@ -1557,7 +1559,7 @@ class _BatchRun:
             case.status, case.observed = SKIPPED, "B00 did not pass"
             return
         bad = [self._link("SO2", 1, 100)]
-        good = [self._link("SO2", 1, 1)]
+        good = [self._link("SO2", 1, 3)]  # SS-LINK-TRUST-AC: qty 1 / 2 of SO2 row 1 already show (B03, B04)
         base = {"doc_key": int(self.po.doc_key or 0), "dtl_key": self.keys["E"], "doc_date": self.today}
         first = self._timed(case, "retry: refused batch", 1, lambda: self._run_op("link_batch", "b06", dict(base, links=bad)))
         puts_first = self.timings[-1]["puts"]
@@ -1605,7 +1607,8 @@ class _BatchRun:
         so3 = self._so_row("SO3", 0)
         linked3 = sum((_num(r.get("Qty")) for r in self._rows(doc) if r.get("FromSODtlKey") == so3), Decimal(0))
         bad_qty = Decimal(5) - linked3 + 1
-        links = [self._link("SO2", 0, 1), self._link("SO2", 1, 1), self._link("SO3", 0, bad_qty)]
+        # SS-LINK-TRUST-AC: quantities no earlier case linked on these SO lines (else already linked, skipped)
+        links = [self._link("SO2", 0, 2), self._link("SO1", 2, 2), self._link("SO3", 0, bad_qty)]
         params = {"doc_key": int(self.po.doc_key or 0), "dtl_key": self.keys["A"], "links": links, "doc_date": self.today}
         res = self._timed(case, "mixed batch (2 good, 1 skipped)", 3, lambda: self._run_op("link_batch", "b11", params))
         puts = self.timings[-1]["puts"]
@@ -1640,7 +1643,9 @@ class _BatchRun:
         posts = self._posts_since(since)
         found = second.get("outcome") == "done" and second.get("docNo")
         landed = fault == "after"
-        ok = (first.get("outcome") == "pending_verification" and second.get("outcome") == "done" and bool(found)
+        # AUTOCOUNT-PO-TIMEOUT-READBACK: a numbered create that landed is found by the timeout read-back itself
+        first_expected = "done" if landed and number else "pending_verification"
+        ok = (first.get("outcome") == first_expected and second.get("outcome") == "done" and bool(found)
               and third.get("docNo") == second.get("docNo") and posts == 1)
         if landed:
             try:  # the document the resend named is the one AutoCount saved
@@ -1662,8 +1667,8 @@ class _BatchRun:
         self._create_case(case, "b09", "before", None, 4)
 
     def b10(self, case: CaseResult) -> None:
-        case.expected = ("numbered body: the POST lands, then times out; the resend finds the document by DocNo, "
-                         "answers done, 0 second POST")
+        case.expected = ("numbered body: the POST lands, then times out; the timeout read-back finds it by DocNo "
+                         "(done), the resend answers done, 0 second POST")
         self._create_case(case, "b10", "after", f"{_doc_prefix(self.tag)}-QTN", 5)
 
 
@@ -2114,7 +2119,8 @@ class _BulkRun(_RestoreRun):
         so_doc = int(self.so["SO"].doc_key or 0)
         # the real-world case: two PO rows to the same SO row with the SAME qty (alike new rows: plan 69 puts
         # them in separate chunks, so each new row gets its own source row's values)
-        links = [{"po_dtl_key": self.keys[name], "so_doc_key": so_doc, "so_dtl_key": self.so_row_key, "qty": 1}
+        # SS-LINK-TRUST-AC: qty 2, not F01's qty 1: F01's raw link of this SO row for 1 already shows on the PO
+        links = [{"po_dtl_key": self.keys[name], "so_doc_key": so_doc, "so_dtl_key": self.so_row_key, "qty": 2}
                  for name in ("B", "C")]
         params = {"doc_key": int(self.po.doc_key or 0), "links": links, "doc_date": self.today}
         res = self._timed(case, "document batch: 2 rows to 1 SO row", 2,

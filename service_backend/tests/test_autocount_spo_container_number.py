@@ -132,9 +132,11 @@ def test_po_header_query_selects_ref_and_no_udf_column():
         "the generic query must not select a per-company UDF column - "
         "that routing is the backlog follow-up"
     )
-    # Both document presets keep sharing the one generic PO header query.
-    assert SPO_PRESET.header_query == _PO_HEADER_QUERY
     assert PO_PRESET.header_query == _PO_HEADER_QUERY
+    # SS-SPO-CONTAINER-SHIPINFO: the SPO header is the generic PO text with
+    # only its Ref column swapped for the ShipInfo fallback expression.
+    assert "ShipInfo" in SPO_PRESET.header_query
+    assert SPO_PRESET.header_query.endswith(_PO_HEADER_QUERY.partition("h.Ref AS Ref, ")[2])
 
 
 def test_spo_preset_header_maps_ref_to_container_number_not_required():
@@ -574,7 +576,9 @@ def test_update_tenant_runs_the_container_number_backfill(db):
     assert len(rows) == 1 and rows[0].canonical_field == "container_number"
     assert rows[0].is_enabled is True
     after = db.get(AcEntityConfig, config_id)
-    assert after.source_config["query"] == _PO_HEADER_QUERY.replace("{database}", "AED_UPD")
+    # From 0.6.0 the later SPO passes run too: the end state is today's SPO
+    # preset text (SS-SPO-CONTAINER-SHIPINFO moves it past _PO_HEADER_QUERY).
+    assert after.source_config["query"] == SPO_PRESET.header_query.replace("{database}", "AED_UPD")
     assert "Ref" in (after.result_columns or [])
 
 

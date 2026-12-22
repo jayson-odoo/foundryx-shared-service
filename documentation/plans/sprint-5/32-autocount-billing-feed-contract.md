@@ -1,4 +1,4 @@
-# 32 - Contract copy: billing documents (2.6) + ar_outstanding (2.10)
+# 32 - Contract copy: billing documents (2.6) + ar_outstanding (2.10) + ar_knockoffs (2.17) + gl_accounts (2.20)
 
 Copied 20 Oct 2026 from the CRM repo (`documentation/plans/autocount/PLAN-autocount-cross-repo-contract.md`
 sections 12 and 14, and `documentation/plans/finance/REF-autocount-billing-schema.md`) so the review sits
@@ -107,6 +107,72 @@ keys and advertising 2.13, (2) deploy this shared-service change, (3) the first 
 every billing document once (its canonical gained keys) and pushes them with the keys. If the shared service
 was deployed first, run **Re-push** on each company's Invoices task after the CRM advertises 2.13.
 
+**Posting account (contract 2.18, SS-ACCOUNT-NO, partner of the CRM's SALES-FIGURE-PARITY B).** The CRM counts
+a billing line as sales by its AutoCount posting account (500*, 510*). One additive line key on every IV / CS /
+CN / DN line, sent ONLY when the CRM advertises contract >= 2.18 (the ingest refuses unknown keys). Once 2.18 is
+advertised every line carries the key on every push (a push is the whole document; a missing key stores null):
+
+| key | type | meaning |
+|---|---|---|
+| `account_no` | string or null, max 20 | The LINE's own `AccNo` (`IVDTL/CSDTL/CNDTL/DNDTL.AccNo`), trimmed, as AutoCount holds it (e.g. `500-0000`). Blank = null. Never the item's, the debtor's or GL's account. |
+
+Stored task queries move to the new text through module 0.27.0 / Alembic 0055 (`backfill_billing_account_no`):
+only a `lineQuery` byte-identical to the frozen pre-lane preset is rewritten; a customised one is left alone with
+one WARNING naming the task. The header fingerprint does not read `AccNo` (an account edit is expected to bump
+`LastModified`; unverified, to be checked on the live book). Past documents reach the CRM with the key only
+through **Re-push all** on each company's Invoice / Credit Note / Debit Note task after both sides are deployed.
+
+**Branch and linked DOs (contract 2.20, DELIVERY-BRANCH-S5-SS, partner of the CRM's DELIVERY-BRANCH-S5-CRM).**
+The CRM searches deliveries by branch and limits a dealer to some of a customer's branches, and it links an
+invoice to the delivery orders it billed. Two additive HEADER keys on every IV / CS / CN / DN record, sent ONLY
+when the CRM advertises contract >= 2.20 (the ingest refuses unknown keys). Below 2.20 the payload is unchanged.
+Once 2.20 is advertised every record carries both keys on every push:
+
+| key | type | meaning |
+|---|---|---|
+| `branch_code` | string or null, max 50 | The document's own `BranchCode` (`IV/CS/CN/DN.BranchCode`), trimmed, as AutoCount holds it. Blank = null (null clears the CRM copy). The customer is `customer_code` (`AccNo`), so (`customer_code`, `branch_code`) names the `branch` master row. |
+| `do_refs` | list of strings, may be empty | The distinct DO header refs `{book}:DO:{DocKey}` (exactly the DO feed's own `source_ref`) of every delivery order a line of this document came from, in first-seen line order. Read off the exact `DODTL` key link the lines already carry (`from_line_ref` = `{do_ref}:{DtlKey}`); a line with only a DO number (`FromDocDtlKey` NULL, 2025-26) adds nothing: never matched by number. Always `[]` on CN / DN. |
+
+The SO header carries the same `branch_code` (`SO.BranchCode`) on a v2 connection when the CRM advertises 2.20
+(see `documentation/engineering/autocount-mapping.md` section 8). Stored task header queries move to the new text
+through module 0.28.0 / Alembic 0056 (`backfill_header_branch_code`): only a header `query` byte-identical to the
+frozen pre-lane preset is rewritten (and gets its `BranchCode -> branch_code` row); a customised one is left alone
+with one WARNING naming the task. The rewritten header changes every document's raw-row hash, so each document is
+re-staged once. Deploy order: CRM advertising 2.20 first, then this change; otherwise press **Re-push all** on each
+company's Sales Order / Invoice / Cash Sale / Credit Note / Debit Note task after the CRM advertises 2.20.
+
+**E-invoice (contract 2.21, EINVOICE-LINK-SS, partner of the CRM's EINVOICE-LINK, sorento-crm #3334).** The
+CRM shows the MyInvois e-invoice link on a billing document. Four additive HEADER keys on IV / CS / CN / DN
+records, sent ONLY when the CRM advertises contract >= 2.21 (the ingest refuses unknown keys). Below 2.21 the
+payload is unchanged. CRM spec of record: `documentation/plans/finance/SS-PATCH-einvoice-link-07dec.md`.
+
+| key | type | source | meaning |
+|---|---|---|---|
+| `einvoice_link` | string or null, max 500 | `EInvoiceValidationLink` | The MyInvois validation (share) link, trimmed. A bearer link: never logged. The CRM stores it only when it is https on `myinvois.hasil.gov.my` or `preprod.myinvois.hasil.gov.my`. |
+| `einvoice_uuid` | string or null, max 64 | `EInvoiceUuid` | The MyInvois document UUID, trimmed. |
+| `einvoice_status` | string or null, max 20 | `EInvoiceStatus` | AutoCount's e-invoice status, as text. |
+| `einvoice_validated_at` | ISO datetime or null | `EInvoiceValidatedDateTime` | AutoCount wall time sent with `+08:00`, the same convention as `source_modified_at`. |
+
+**Absent vs null.** A key is sent only when the source holds its column: absent = the CRM keeps its stored value,
+null = the CRM clears it. So a blank column goes out as null, and a book (or a header table) without the column
+sends no key at all. The header query reads each column null-safe (unqualified inside an `OUTER APPLY` re-read
+of the document's own header row, falling back to a NULL default row one scope out), so a book on an AutoCount
+version without e-invoice keeps syncing; `EInvoiceColumns` (`COL_LENGTH`, comma list) names the columns the
+table really has, and the engine sends keys only for those (`einvoice_keys`, minted, never sent). This covers
+"CS / CN / DN only where the live table has the columns" per book, with no per-entity preset. A key is held only when
+an enabled header row reads a SOURCE column the row returns (a formula-only row on an e-invoice field sends
+nothing). An over-long value (link > 500, UUID > 64, status > 20) goes out as null; the document is never refused
+for it, and the link is never echoed into an error.
+
+Stored task header queries move to the new text through module 0.34.0 / Alembic 0062
+(`backfill_billing_einvoice`): only a header `query` byte-identical to the frozen pre-lane preset is rewritten
+(plus one header row per column); a customised one is left alone with one WARNING naming the task. The rewritten
+header changes each document's raw-row hash, so each is re-read once; only a document holding e-invoice values
+diffs and is pushed. Deploy order: CRM advertising 2.21 first, then this change; otherwise press **Re-push all**
+on each company's Invoice / Cash Sale / Credit Note / Debit Note task after the CRM advertises 2.21. The
+`billing_documents` door itself stays at 2.6: the e-invoice keys are gated per field, so an older CRM keeps
+receiving billing documents.
+
 ## 14. ar_outstanding (contract 2.10) and the billing pull
 
 | Call | Slug | Body |
@@ -149,6 +215,173 @@ Line source refs: `FromDocType='SO'` -> `{db}:{SO.DocKey}:{SODTL.DtlKey}`; `'DO'
 `DebtorCode`; per-debtor fingerprint `SUM(Outstanding), COUNT(open), MAX(LastModified)`; hourly plus a daily
 full pass. AR row -> billing ref by `SourceType` / `SourceKey` if those columns exist, else `DocNo` +
 `DebtorCode` (to confirm on access).
+
+**14.4 Open bills below the start date (SS-OPEN-BELOW-FLOOR).** A billing task's start date (`fromDate`) stays
+the floor for every read except one: a reconcile also reads an IV, CS, DN or CN dated before it whose AR item
+is open (the 14.3 match, `DocNo` + `DebtorCode`, not cancelled, non-zero), so a 2.10 push can list it. Such a
+document is pushed header-only (`lines: []`), so sales history before the start date gains no lines. Once
+paid it leaves that scope but stays in AutoCount, so it is never sent to `/deletions`; the next 2.10 push
+already sets its outstanding to 0. A debtor's AR snapshot is not re-pushed when only the CRM side changed:
+after the first reconcile lands these documents, run Re-push all on the AR Outstanding task once. Off switch:
+env `AUTOCOUNT_OPEN_BILLS_BELOW_FLOOR=false`.
+
+## 14a. ar_knockoffs (contract 2.17), beside 2.10
+
+Lane SS-AR-KNOCKOFFS (plan `ss-ar-knockoffs.md`). The CRM copy of record is sorento-crm
+`documentation/plans/sales/CONTRACT-ar-knockoffs-feed.md` (PR #3259); if this summary and it differ, the CRM wins.
+
+| Call | Slug | Body |
+| --- | --- | --- |
+| `POST /api/v1/external/ingest/ar_knockoffs` (`?dry_run=true` optional) | `finance.billing_documents.edit` | `{"companyCode": "ABC", "records": [...]}` |
+
+No read door and no deletions door. `GET /api/v1/external/contract` answers `"version": "2.17"` and lists
+`ar_knockoffs` in `entities`; the shared service pushes only when BOTH hold (`ContractVersion(2, 17)` plus the
+advertised entity). An older CRM gets nothing: the logging fallback is refused, rows stay STAGED with
+`CONTRACT_GATE`.
+
+```json
+{
+  "source_ref": "ABC_DB:IV:88213",
+  "as_of": "2026-10-26T09:00:00+08:00",
+  "gross_total": 2000.00,
+  "outstanding": 0.00,
+  "cancelled": false,
+  "knockoffs": [
+    {"kind": "payment", "doc_no": "OR-0001", "date": "2026-03-10", "amount": 1200.00},
+    {"kind": "credit_note", "doc_no": "CN-0001", "date": "2026-04-15", "amount": 800.00}
+  ]
+}
+```
+
+- One record per `ARInvoice` / `ARDN` row that matches exactly one billing document by `DocNo` + `DebtorCode`
+  (one-to-one both ways, the 2.10 rule; an `ARInvoice` that also matches a cash sale is left out). Its
+  `source_ref` is that billing document's own 2.6 ref `{db}:{IV|DN}:{DocKey}`. Cash sales never carry
+  knock-offs.
+- `outstanding` = the AR document's own `Outstanding` (AutoCount's figure, never derived from the list) and
+  `cancelled` = its `Cancelled = 'T'` (crew ruling s4, 5 Dec: fully paid = Outstanding 0, because some
+  documents settle outside the knock-off tables; 63 of 50910 on the live book). A cancelled AR document is sent,
+  flagged, not left out. A NULL `Outstanding` is a named mapping error, never read as paid. Agreed with the CRM
+  lane: CRM contract 2.17 revision 2 (sorento-crm #3259) carries both names as sent here.
+- `gross_total` = the AR document's `NetTotal`. Revision 2: the CRM no longer reads it (unknown keys are dropped);
+  it is still sent for the staging view and the fingerprint. `as_of` = read time in MYT, stamped at mapping time. Money is a
+  JSON number; every key is sent every time; `knockoffs: []` when nothing is knocked off.
+- `knockoffs[]`: one row per paying document. `payment` = `ARPaymentKnockOff` + `ARPayment`, amount
+  `Amount + DiscountAmt` (a settlement discount settles the invoice too); `credit_note` = `ARCNKnockOff` +
+  `ARCN`, amount `Amount`. `date` = the PAYING document's own `DocDate`. Rows of one paying document onto one
+  AR document are summed; a non-positive sum is dropped. Only `KnockOffDocType` `RI` (ARInvoice) and `RD`
+  (ARDN) attach. Cancelled (`Cancelled='T'`) and draft (`DocStatus='D'`) paying documents are left out.
+- The CRM derives `paid_on` (revision 2): NULL when `cancelled` or `outstanding` > 0; else the latest
+  knock-off date, or with no knock-offs the first `as_of` date it was told Outstanding was 0. The shared service
+  never computes it.
+
+**14a.1 What the shared service adds.** One SQL preset (`AR_KNOCKOFFS_PRESET`, read-only SELECTs over the
+`sql_db` path, never a write), `key_columns=("DocRef",)` where `DocRef` is `IV:{DocKey}` / `DN:{DocKey}` of
+the matched billing document, watermark `LastModified` = the later of the AR document's and its paying
+documents' `LastModified`, `doc_date_column="DocDate"`, `from_date` 2026-01-01 (the earliest open target
+window; the first run of the task is the one-off history backfill). Fingerprint sweep `COUNT`, `SUM(amount)` (raw
+knock-off rows), `MAX(paying LastModified)`, `NetTotal`, `Outstanding`, `Cancelled` per document, so a reversed payment re-sends the shorter list. Pushed
+after every billing document (`sweep_order_key` 2), hourly incremental plus the daily reconcile, never on the
+seconds-cadence docs queue. Re-sends are safe (same refs, `as_of` stale guard on the CRM).
+
+## 14b. gl_journal_lines (contract 2.19)
+
+Lane SS-GL-JOURNALS (plan `76-autocount-gl-journal-lines-feed.md`). The CRM copy of record is sorento-crm
+`documentation/plans/sales/CONTRACT-gl-journal-lines-feed.md` (lane SALES-JOURNALS-TALLY); if this summary and it
+differ, the CRM wins. FETCH ONLY (owner 6 Dec): the shared service sends the raw journal lines; totals and
+what counts as sales are the CRM's.
+
+| Call | Slug | Body |
+| --- | --- | --- |
+| `POST /api/v1/external/ingest/gl_journal_lines` (`?dry_run=true` optional) | `finance.billing_documents.edit` | `{"companyCode": "ABC", "records": [...]}` |
+
+No read door and no deletions door. Pushed only when the CRM advertises `"version": "2.19"` or later AND lists
+`gl_journal_lines` (`ContractVersion(2, 19)` plus the advertised entity); otherwise rows stay STAGED with
+`CONTRACT_GATE`, never the logging fallback.
+
+```json
+{
+  "source_ref": "ABC_DB:JE:2026-11",
+  "period": "2026-11",
+  "source_modified_at": "2026-12-04T17:25:00+08:00",
+  "lines": [
+    {"source_ref": "ABC_DB:JE:9001:1", "journal_no": "JV-00001", "trans_date": "2026-11-30",
+     "account_no": "500-0000", "description": "Revenue recognition", "amount": -1000.00}
+  ]
+}
+```
+
+- One record per company-month: every `GLDTL` row with `SourceType = 'JE'` on an account starting `500` or
+  `510`, `TransDate` inside the month. A record exists for every month with any posting on those accounts, so a
+  month whose journals were all deleted is re-sent with `lines: []`. Accepted risk: a month whose only postings
+  on those accounts were journals, all deleted, is not re-sent (invoices post there every month). A line dated
+  outside its `period` is a named mapping error here, never pushed.
+- At most 5000 lines per record (lane SS-GL-JOURNALS-FEED, plan 80): a month with more is a named mapping error
+  on that month only, never split, never pushed; the other months still go. The GL line read is bounded (5001
+  rows), so the generic per-document line cap never fails the whole run for this feed.
+- Line `source_ref` = `{db}:JE:{GLDTL.SourceKey}:{GLDTL.GLDtlKey}`; `journal_no` = the `JE` header's `DocNo`
+  (`JE.DocKey = GLDTL.SourceKey`); `description` = the line's `Description`, else the journal's, cut to 255;
+  `account_no` trimmed; `amount` = `HomeCR - HomeDR` to the cent (credit plus).
+- `source_modified_at` = the month's latest `JE.LastModified` in MYT (`+08:00`, as 2.6); a month with no
+  journal sends the read time.
+
+**14b.1 What the shared service adds.** One SQL preset (`GL_JOURNAL_LINES_PRESET`, read-only), key `Period`
+(`YYYY-MM`), watermark `LastModified` = the month's latest journal change (floor 2000-01-01), `doc_date_column`
+= the month's first day, `from_date` 2025-11-01 (the contract's resend reaches back to Nov 2025). Fingerprint
+sweep `COUNT`, `SUM(HomeCR - HomeDR)`, `MAX(JE.LastModified)` per month, so a deleted journal re-sends its month.
+Hourly incremental plus the daily reconcile, never on the seconds-cadence docs queue (it is in
+`AR_SNAPSHOT_ENTITY_TYPES`). The account prefixes are the `account_prefixes` header mapping row (default `"500,510"`, editable on the
+Mapping tab, applied in Python; the queries carry no account text); the CRM re-checks its own
+`sales_account_prefixes`.
+
+**14b.2 A/R credit / debit notes (lane SS-GL-FEED-520, plan 82).** The record also carries the `GLDTL` rows with
+`SourceType` `RC` (A/R credit note, `ARCN.DocKey = GLDTL.SourceKey`) and `RD` (A/R debit note, `ARDN`), kept only
+on the `note_account_prefixes` accounts (default `"520"` Discount Allowed; never their 500 / 510 rows, which are the
+Sales CN / DN returns already sent as documents). Same line shape: `source_ref` `{db}:JE:{SourceKey}:{GLDtlKey}`,
+`journal_no` = the note's `DocNo`. The CRM tells a Discount Allowed line by its account (520). The month's
+`source_modified_at` is the latest `JE` / `ARCN` / `ARDN` `LastModified`. The JE default `account_prefixes` is
+`"500,510,520"` (AutoCount Net Sales sums 500 + 510 + 520 incl. journals).
+
+**14b.3 Debtor and salesperson (lane SALES-CN-AGENT-8DEC, plan 83, contract 2.21).** From a CRM advertising 2.21 a line
+may carry `debtor_code` (<= 64) and `agent_code` (<= 100); a journal line carries neither. An A/R credit note line
+knocked off against two or more salespeople goes out as one line per salesperson (ref `{ref}:{n}`, amounts summing to
+the GL line exactly). Below 2.21 the lines are unchanged.
+
+## 14c. gl_accounts (contract 2.20)
+
+Lane GL-ACCOUNTS-SS (plan `79-autocount-gl-accounts.md`). The CRM copy of record is sorento-crm
+`documentation/plans/sales/CONTRACT-gl-accounts-feed.md` (lane GL-ACCOUNTS-CRM); if this summary and it differ,
+the CRM wins.
+
+| Call | Slug | Body |
+| --- | --- | --- |
+| `POST /api/v1/external/ingest/gl_accounts` (`?dry_run=true` optional) | `finance.billing_documents.edit` | `{"companyCode": "ABC", "records": [...]}` |
+
+No read door and no deletions door. Pushed only when the CRM advertises `"version": "2.20"` or later AND lists
+`gl_accounts` (`ContractVersion(2, 20)` plus the advertised entity); otherwise the record stays STAGED with
+`CONTRACT_GATE` and lands on the first run after the CRM advertises it.
+
+```json
+{
+  "source_ref": "ABC_DB:GL",
+  "source_modified_at": "2026-12-07T10:00:00+08:00",
+  "accounts": [
+    {"account_no": "500-0000", "name": "SALES", "account_type": "SL", "parent_account_no": null},
+    {"account_no": "152-0010", "name": "MERGER DEFICIT", "account_type": "RE", "parent_account_no": "152-0000"}
+  ]
+}
+```
+
+- One record per book = every `GLMast` row (5,000+ accounts on a large book; the CRM accepts up to 20,000).
+- `account_no` = `AccNo` trimmed, unique in the record; `name` = `Description` trimmed, cut to 255, the account
+  number when blank; `account_type` = the `AccType` code (the `AccType` table is not readable, display only);
+  `parent_account_no` = `ParentAccNo` trimmed, blank = `null`. GLMast has no active flag.
+- The CRM upserts by (company, `account_no`) and flags an account missing from a later record; the marking of
+  which accounts count as sales is CRM-owned and never sent.
+- `source_modified_at` = the read time in MYT (GLMast has no change time); the record is re-sent only when the
+  chart changes (count + checksum), plus the daily reconcile.
+
+**Step 2 (2.21, not built):** the CRM exposes the accounts it marks (Sales / Sales adjustment / Return) and the
+GL journal preset reads them instead of the 500 / 510 prefixes; built only after the CRM page is live.
 
 ## REF (schema reference, summary of what the presets rely on)
 

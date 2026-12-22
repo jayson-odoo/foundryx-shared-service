@@ -57,7 +57,7 @@ Every gateway error has one shape:
 | 409 | `source_exists` | Wizard: the Page is already one of your sources; reconnect it with a session for that `sourceId` |
 | 409 | `channel_unavailable` | Facebook login while Facebook is not set up on this server (`GET /channels` lists none) |
 | 422 | `invalid_code` | Facebook login: `code` is empty or too long |
-| 502 | `subscribe_failed` | Connect: Meta could not be reached, or refused the Page's lead subscription; try again |
+| 503 | `subscribe_failed` | Connect: Meta could not be reached, or refused the Page's lead subscription; try again |
 | 404 | `delivery_not_found` | Delivery id not found for this tenant |
 | 404 | `key_not_found` | Key id not found for this tenant |
 | 400 | `token_invalid` | Meta no longer accepts the source's Page token (or it has none): reconnect the Page |
@@ -80,7 +80,7 @@ Every gateway error has one shape:
 | 429 | `rate_limited` | Throttled; see `Retry-After` |
 | 429 | `test_lead_cooldown` | A test lead was asked for the same source and form less than 60 seconds ago, or 10 forms of the source already had one in the last hour; see `Retry-After` |
 | 429 | `backfill_cooldown` | `POST /sources/{id}/backfill` less than 60 seconds after the last run, or while a run is still going; see `Retry-After` |
-| 502 | `meta_unreachable` | Meta could not be reached for a form, form-list or test-lead call; try again |
+| 503 | `meta_unreachable` | Meta could not be reached for a form, form-list or test-lead call; try again |
 
 ## 3. Routes
 
@@ -163,7 +163,7 @@ Every gateway error has one shape:
   access and is never stored or echoed. Errors: `422 invalid_page_id` / `invalid_token` / `invalid_forms_mode`,
   `400 token_invalid` / `meta_refused` (Meta refused the Page: add it to the system user's assets),
   `409 PAGE_IN_USE` (the Page is used by another product and sharing is not allowed on both sides),
-  `502 subscribe_failed` (Meta could not be reached or refused the lead subscription; try again).
+  `503 subscribe_failed` (Meta could not be reached or refused the lead subscription; try again).
 - Reconnect = connect the same Page again (the connect script, the wizard, or `POST /sources/facebook`). It keeps the source `id`, its field
   map, its forms choice and its leads, and only replaces the stored Page access:
   - a `WAITING_FOR_TEST` or `LIVE` source keeps its status;
@@ -295,7 +295,7 @@ token, so your mapping screen can show real labels and your CRM can keep its own
   as given (`FULL_NAME`, `EMAIL`, `PHONE`, `CUSTOM`, ...). `options` is empty for a free-text question; for a
   multiple-choice question each option has Meta's option `key` and its display text `value`.
 - The source must belong to your key's tenant (`404 source_not_found` otherwise). Meta refusing the read answers
-  `400 token_invalid` or `400 meta_refused`; Meta not reachable answers `502 meta_unreachable`.
+  `400 token_invalid` or `400 meta_refused`; Meta not reachable answers `503 meta_unreachable`.
 
 ### Test lead
 
@@ -310,7 +310,7 @@ token, so your mapping screen can show real labels and your CRM can keep its own
   it afterwards the call answers `409 test_lead_exists`: delete it in Meta's Lead Ads Testing Tool and retry.
 - A source that is not receiving leads (not `WAITING_FOR_TEST` or `LIVE`) answers `409 source_not_connected`.
 - Other errors as for form questions (`404 source_not_found`, `400 token_invalid`, `400 meta_refused`,
-  `502 meta_unreachable`, `422 invalid_form_id`).
+  `503 meta_unreachable`, `422 invalid_form_id`).
 
 ### Settings
 
