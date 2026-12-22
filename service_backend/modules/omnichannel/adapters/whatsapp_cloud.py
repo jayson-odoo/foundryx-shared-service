@@ -15,6 +15,7 @@ import httpx
 
 from app.config import settings
 from .base import CodeExchangeError, ConnectionStatus, SendError, UnexpectedSendError
+from .referral import normalise_whatsapp_referral
 # Shared Meta Graph plumbing (plan 32 / A7a, D-A7-1/D-A7-9): GraphCall/
 # GraphRecorder/_meta_error_detail/MetaGraphMixin moved OUT to meta_graph.py
 # verbatim; re-imported here so every existing import site of these names off
@@ -1046,6 +1047,7 @@ class WhatsAppCloudAdapter(MetaGraphMixin):
                             "voice": voice,
                             "reply_to_external_id": (m.get("context") or {}).get("id"),
                             "timestamp": m.get("timestamp"),
+                            "referral": normalise_whatsapp_referral(m.get("referral")),
                         }
                     )
                 for s in value.get("statuses") or []:

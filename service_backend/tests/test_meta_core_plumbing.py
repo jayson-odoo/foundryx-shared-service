@@ -26,6 +26,7 @@ APP_ID = "app-123"
 MESSENGER_FIELDS = [
     "messages",
     "messaging_postbacks",
+    "messaging_referrals",
     "message_reads",
     "message_deliveries",
     "message_reactions",
