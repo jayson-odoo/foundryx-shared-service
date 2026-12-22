@@ -19,7 +19,8 @@ Release tag: `foundryx-lead-capture-v0.2.0`.
 - `ConnectInput.channel` and `ConnectInput.stopAfter`: `useLeadConnect` can open on one channel's sign-in and end once the Page, account or form is chosen.
 - `LeadSource.accountEmail` and `LeadSource.problem` (both optional).
 - `LeadCaptureAdapter.importExisting` (optional; `createKeyAdapter` has it): "Import earlier answers" on a live Google Form.
-- Messages `importExisting`, `importStarted` and `questionRemoved`.
+- `LeadCaptureAdapter.channels` (optional; `createKeyAdapter` reads `GET /channels`): while Google Forms is switched off its sources say so and offer no action the service refuses.
+- Messages `importExisting`, `importStarted`, `questionRemoved` and `readingOff`.
 
 ## [0.1.0] - 2026-12-22
 

@@ -9,7 +9,11 @@ import type { HostSource, HostSourceKind, LeadCaptureAdapter, LeadSource, Source
 import { PLATFORM_LABELS } from './source-status';
 
 /** One row: a source of the shared service, or one of the host's own. */
-export type SourceRow = LeadSource & { host?: { kind: HostSourceKind; id: string } };
+export type SourceRow = LeadSource & {
+  host?: { kind: HostSourceKind; id: string };
+  /** Its channel is switched off, so nothing is read and nothing can be asked. */
+  channelOff?: boolean;
+};
 
 /** `<kind>:<id>`: a host id can never collide with a service id. */
 function hostRow(kind: HostSourceKind, source: HostSource): SourceRow {
@@ -90,6 +94,16 @@ export function pageSources(rows: SourceRow[], query: SourceQuery): { data: Sour
   return { data, total };
 }
 
+/** Marks the Google Forms rows while that channel is off. Read with every
+ * page, so a switch shows on the next load; not known = shown as on. */
+async function markOff(adapter: LeadCaptureAdapter, rows: SourceRow[]): Promise<SourceRow[]> {
+  const isForm = (r: SourceRow) => r.platform === 'google_forms' && !r.host;
+  if (!adapter.channels || !rows.some(isForm)) return rows;
+  const on = await adapter.channels().catch(() => null);
+  if (!on || on.includes('google_forms')) return rows;
+  return rows.map((r) => (isForm(r) ? { ...r, channelOff: true } : r));
+}
+
 /** One page. A host kind that fails to load is reported and left out; the
  * other rows still show. */
 export async function fetchSources(
@@ -100,7 +114,7 @@ export async function fetchSources(
 ): Promise<ListResult<SourceRow>> {
   if (hostKinds.length === 0) {
     const res = await adapter.listSources(toSourceQuery(query));
-    return { data: res.data, total: res.total, page: query.page };
+    return { data: await markOff(adapter, res.data), total: res.total, page: query.page };
   }
   const [own, ...hosts] = await Promise.all([
     adapter.allSources(),
@@ -113,5 +127,6 @@ export async function fetchSources(
       }
     }),
   ]);
-  return { ...pageSources([...own, ...hosts.flat()], toSourceQuery(query)), page: query.page };
+  const { data, total } = pageSources([...own, ...hosts.flat()], toSourceQuery(query));
+  return { data: await markOff(adapter, data), total, page: query.page };
 }

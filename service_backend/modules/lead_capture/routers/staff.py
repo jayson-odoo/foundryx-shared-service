@@ -99,6 +99,12 @@ def list_sources(user: User = Depends(_VIEW), db: Session = Depends(get_db)) -> 
     return schemas.SourceList(data=[read_service.source_item(r) for r in rows])
 
 
+@router.get("/channels", response_model=schemas.ChannelList)
+def list_channels(user: User = Depends(_VIEW), db: Session = Depends(get_db)) -> schemas.ChannelList:
+    """The channels that are on now, as the gateway lists them."""
+    return schemas.ChannelList(data=[schemas.Channel(**c) for c in connect_session_service.channels(db)])
+
+
 @router.get("/settings", response_model=schemas.SettingsItem)
 def get_settings(user: User = Depends(_VIEW), db: Session = Depends(get_db)) -> schemas.SettingsItem:
     return read_service.settings_item(db, user.tenant_id)

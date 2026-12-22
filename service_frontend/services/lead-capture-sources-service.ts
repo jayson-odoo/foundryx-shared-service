@@ -80,6 +80,8 @@ export interface LeadCaptureSourcesService {
   wizardUrl(returnOrigin: string, input?: ConnectInput): Promise<string>;
   /** Google Forms: every answer sent before the form was connected. */
   importExisting(sourceId: string): Promise<void>;
+  /** The keys of the channels that are on now. */
+  channels(): Promise<string[]>;
 }
 
 export const leadCaptureSourcesService: LeadCaptureSourcesService = {
@@ -111,6 +113,8 @@ export const leadCaptureSourcesService: LeadCaptureSourcesService = {
   importExisting: async (sourceId) => {
     await apiFetch(`${BASE}/sources/${encodeURIComponent(sourceId)}/import-existing`, { method: 'POST' });
   },
+  channels: async () =>
+    (await apiFetch<{ data: { key: string }[] }>(`${BASE}/channels`)).data.map((c) => c.key),
   async wizardUrl(returnOrigin, { sourceId, ...rest } = {}) {
     const res = await apiFetch<{ url: string }>(`${BASE}/connect-sessions`, {
       method: 'POST',

@@ -16,6 +16,7 @@ export const staffLeadCaptureAdapter: LeadCaptureAdapter = {
     url: await leadCaptureSourcesService.wizardUrl(returnOrigin, input),
   }),
   importExisting: (sourceId) => leadCaptureSourcesService.importExisting(sourceId),
+  channels: () => leadCaptureSourcesService.channels(),
   listForms: (sourceId) => leadCaptureService.listForms(sourceId),
   formQuestions: (sourceId, formId) => leadCaptureService.formQuestions(sourceId, formId),
   saveFieldMap: (sourceId, formId, map) => leadCaptureService.saveFieldMap(sourceId, formId, map),

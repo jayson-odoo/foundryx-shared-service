@@ -48,6 +48,12 @@ export const DISCONNECT_ACTION = 'lead_capture_sources.disconnect';
 const SIGN_IN_AGAIN = new Set(['facebook', 'google_forms']);
 const ROUTING = new Set(['WAITING_FOR_TEST', 'LIVE']);
 
+/** One badge per row: what a person must know wins over "Live". */
+function shownStatus(r: SourceRow) {
+  if (r.channelOff && ROUTING.has(r.status)) return 'READING_OFF';
+  return r.problem ? 'QUESTION_REMOVED' : r.status;
+}
+
 export interface SourcesListOptions
   extends Pick<LeadSourcesProps, 'onOpenSource' | 'sourceHref' | 'onMapFields' | 'allowDisconnect'> {
   hostKinds: HostSourceKind[];
@@ -96,7 +102,7 @@ export function useSourcesListConfig({
         icon: RefreshCw,
         surfaces: { row: true },
         permission: 'lead_capture.manage',
-        isVisible: (rows) => rows.every((r) => SIGN_IN_AGAIN.has(r.platform) && !ROUTING.has(r.status)),
+        isVisible: (rows) => rows.every((r) => SIGN_IN_AGAIN.has(r.platform) && !ROUTING.has(r.status) && !r.channelOff),
         run: (rows) => openWizard(rows[0].id),
       },
       {
@@ -121,6 +127,7 @@ export function useSourcesListConfig({
               // The setup page has no fields step for a Google Form.
               (r.platform === 'facebook' || (r.platform === 'google_forms' && onMapFields !== undefined)) &&
               ROUTING.has(r.status) &&
+              !r.channelOff &&
               r.needsMapping.length > 0,
           ),
         run: (rows) => (onMapFields ?? openWizard)(rows[0].id),
@@ -133,7 +140,8 @@ export function useSourcesListConfig({
               icon: History,
               surfaces: { row: true },
               permission: 'lead_capture.manage',
-              isVisible: (rows: SourceRow[]) => rows.every((r) => r.platform === 'google_forms' && r.status === 'LIVE'),
+              isVisible: (rows: SourceRow[]) =>
+                rows.every((r) => r.platform === 'google_forms' && r.status === 'LIVE' && !r.channelOff),
               run: async (rows: SourceRow[]) => {
                 try {
                   await adapter.importExisting!(rows[0].id);
@@ -162,7 +170,11 @@ export function useSourcesListConfig({
         : []),
       ...hostActions(hostKinds, words.actionFailed),
     ];
-    const statuses = sourceStatuses(words);
+    const shown = {
+      ...sourceStatuses(words),
+      READING_OFF: { label: words.readingOff, tone: 'warning' as const },
+      QUESTION_REMOVED: { label: words.questionRemoved, tone: 'destructive' as const },
+    };
 
     const leads7d: ColumnDef<SourceRow> = {
       id: 'leads7d',
@@ -217,12 +229,7 @@ export function useSourcesListConfig({
         meta: { headerTitle: words.status },
         header: ({ column }) => <DataGridColumnHeader title={words.status} column={column} />,
         cell: ({ row }) => (
-          <div className="flex flex-col items-start gap-1">
-            <StatusBadge status={row.original.status} registry={statuses} />
-            {row.original.problem ? (
-              <span className="text-xs text-destructive">{words.questionRemoved}</span>
-            ) : null}
-          </div>
+          <StatusBadge status={shownStatus(row.original)} registry={shown} />
         ),
         // "Waiting for test" must fit at 1280 px without being cut (crew pass 3208a91e).
         size: 190,

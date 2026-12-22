@@ -72,6 +72,10 @@ export interface LeadCaptureAdapter {
   /** Google Forms: bring in every answer sent before the form was connected.
    * The menu item shows only when this is given. */
   importExisting?(sourceId: string): Promise<void>;
+  /** The keys of the channels that are on now (`GET /channels`). A Google Form
+   * whose channel is off shows so and offers nothing the service refuses.
+   * Without it every channel counts as on. */
+  channels?(): Promise<string[]>;
   /** Only for `LeadDelivery`. */
   receivers?: LeadReceiverCalls;
 }

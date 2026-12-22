@@ -9,6 +9,7 @@ Tests: `service_backend/tests/test_lead_capture_google_forms.py` (GF),
 | # | Criterion | Proof |
 |---|---|---|
 | 1 | Google Forms is offered only while the platform's own connection is saved and switched on; with none, every channel, body and code is as before | GF, GC |
+| 1a | While it is switched off, a connected source says so and offers no action the server refuses | `packages/lead-capture/test/render.test.tsx`, GF |
 | 2 | The page opens on the channel the host asked for and, with `stopAfter: "forms"`, ends once the form is chosen | GF, WZ |
 | 3 | The person signs in, chooses one form in Google's picker, and the source is live at once | GF, WZ, PK |
 | 4 | The app can read only the form chosen: scopes are `openid email drive.file`, and earlier grants are left out | GF, WZ, `google-oauth.test.ts` |

@@ -27,6 +27,8 @@ Create the adapter once (module level or `useMemo`): a new adapter object reads 
 | `GET /sources` | view | Sources, Fields |
 | `DELETE /sources/{id}` | manage | Sources, with `allowDisconnect` |
 | `POST /connect-sessions` | manage | Sources |
+| `GET /channels` | view | Sources, with a Google Form |
+| `POST /sources/{id}/import-existing` | manage | Sources, with a Google Form |
 | `GET /sources/{id}/forms` | view | Fields |
 | `GET /sources/{id}/forms/{formId}/questions` | view | Fields |
 | `PUT /sources/{id}/field-map` | manage | Fields |

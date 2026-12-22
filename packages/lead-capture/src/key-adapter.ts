@@ -44,6 +44,7 @@ export function createKeyAdapter({ leadsUrl, ...options }: KeyAdapterOptions): L
     importExisting: async (id) => {
       await call('POST', source(id, '/import-existing'));
     },
+    channels: async () => (await call<{ data: { key: string }[] }>('GET', '/channels')).data.map((c) => c.key),
     listForms: (id) => call<LeadFormList>('GET', source(id, '/forms')),
     formQuestions: (id, formId) =>
       call<LeadFormQuestions>('GET', source(id, `/forms/${encodeURIComponent(formId)}/questions`)),

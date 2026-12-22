@@ -252,6 +252,15 @@ def test_the_channel_appears_with_the_switch(client, lc, practice):  # noqa: F81
     }
 
 
+def test_the_staff_list_reads_the_same_channels(client, lc, practice):  # noqa: F811
+    staff = _login(client)
+    keys = lambda: [c["key"] for c in client.get("/lead-capture/channels", headers=staff).json()["data"]]  # noqa: E731
+    assert keys() == ["facebook", "google", "google_forms"]
+    _save_app(lc, "off")
+    assert keys() == ["facebook", "google"]
+    assert client.get("/lead-capture/channels").status_code == 401
+
+
 # ── connect sessions (A3) ───────────────────────────────────────────────────
 
 @pytest.mark.parametrize(
