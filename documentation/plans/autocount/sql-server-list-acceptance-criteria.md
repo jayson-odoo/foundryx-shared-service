@@ -10,7 +10,7 @@ database, reports first, and refuses only once a person turns that on. Names her
 | AC-3 | [BE] | Given a connection in use that is not on the list, when the switch is turned on (or, while on, its server is taken off the list), then the save is refused, names the connection and changes nothing. |
 | AC-4 | [BE] | Given two running workers, when the list or the switch changes, then the next connection in each follows it, with no restart. |
 | AC-5 | [BE] | Given a tenant admin, when they call any route of the entry, then they get 403 or 404 and it is never listed or offered. A row planted in a tenant is never read. |
-| AC-6 | [BE] | Given the list cannot be read, then a private address is refused (never let through); a public one still connects. |
+| AC-6 | [BE] | Given the list cannot be read and this process has read none before, then a private address is refused (never let through); a public one still connects. |
 | AC-7 | [BE] | Every test of #452 passes. Those that set the environment name now set the list; those that expect a refusal turn the switch on. |
 | AC-8 | [BE] | Given a sign-in, invite, reset, embed or shared link made by the old token library, when it is opened after the change, then it works. |
 | AC-9 | [BE] | Given a body over 1 MiB without a sign-in, then it is refused before it is read, except on the named upload routes; signed-in uploads keep their limits. |
@@ -20,4 +20,5 @@ database, reports first, and refuses only once a person turns that on. Names her
 | AC-13 | [BE][FE] | History on the entry says who changed it, when and which field, never a server. |
 | AC-14 | [FE] | The entry works at 1280 and 375 px. |
 | AC-16 | [BE] | Given the switch on, when a host text holds anything but one server name or address (with an optional instance), then it is refused at save, test and connect. |
+| AC-17 | [BE] | Given a process that has read the list, when a later read fails, then the list and switch read last still count: off stays off, on stays on. The next read that works wins. |
 | AC-15 | [BE] | The entry cannot be disconnected while the switch is on. |
