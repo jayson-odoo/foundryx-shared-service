@@ -4,6 +4,7 @@
  * call is the signed-in company's own data (the backend scopes by the JWT).
  */
 import type {
+  LeadCleanUp,
   LeadEvent,
   LeadField,
   LeadFieldList,
@@ -34,6 +35,9 @@ export interface LeadCaptureService {
   getFields(): Promise<LeadFieldList>;
   /** Replace the product's field list; `[]` = back to the defaults. */
   saveFields(fields: LeadField[]): Promise<LeadFieldList>;
+
+  getCleanUp(): Promise<LeadCleanUp>;
+  saveCleanUp(enabled: boolean, days: number): Promise<LeadCleanUp>;
 
   listSources(): Promise<LeadSourceItem[]>;
   /** The Page's Instant Forms, read from Meta. */

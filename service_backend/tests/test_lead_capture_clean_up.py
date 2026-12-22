@@ -1,7 +1,8 @@
 """Lead clean-up (documentation/plans/lead-capture/lead-clean-up-acceptance-criteria.md).
 
-Captured personal data goes 90 days after the lead arrived; the row stays, so a
-lead read again is not stored twice. Fake data only.
+Off until a company turns it on. Then the personal data of a delivered lead goes
+after the company's number of days; the row stays, so a lead read again is not
+stored twice. A lead that was not delivered waits for a person. Fake data only.
 """
 from __future__ import annotations
 
@@ -11,6 +12,7 @@ from datetime import datetime, timedelta, timezone
 
 import pytest
 
+from app.deferred_actions.registry import deferred_action_for
 from app.models import DEFAULT_TENANT_ID
 from app.secrets import decrypt_secret, encrypt_secret
 from modules.lead_capture.models import (
@@ -19,6 +21,7 @@ from modules.lead_capture.models import (
     DELIVERY_SUCCESS,
     LcDelivery,
     LcLead,
+    LcSettings,
     LcSource,
 )
 from modules.lead_capture.services import clean_up_service, delivery_service
@@ -38,14 +41,27 @@ NOW = datetime(2026, 12, 22, 3, 0, tzinfo=timezone.utc)
 SECRETS = ("google.test@example.com", "+60120000001", "Test User")
 
 
+def _turn_on(db, tenant: str = DEFAULT_TENANT_ID, days: int = 90) -> None:
+    clean_up_service.save_setting(db, tenant, enabled=True, days=days, user_id="user-1")
+
+
 @pytest.fixture
-def db(lc):
+def off(lc):
+    """A database where no company touched the setting."""
     session = lc()
     yield session
     session.close()
 
 
-def _seed(db, *, n: int, days: float, tenant: str = DEFAULT_TENANT_ID, platform: str = "facebook", **lead) -> LcLead:
+@pytest.fixture
+def db(off):
+    _turn_on(off)
+    return off
+
+
+def _seed(
+    db, *, n: int, days: float, tenant: str = DEFAULT_TENANT_ID, platform: str = "facebook", push=DELIVERY_SUCCESS, **lead
+) -> LcLead:
     source = db.query(LcSource).filter(LcSource.id == f"src-{tenant}-{platform}").first()
     if source is None:
         source = LcSource(id=f"src-{tenant}-{platform}", tenant_id=tenant, platform=platform, status="LIVE")
@@ -69,6 +85,8 @@ def _seed(db, *, n: int, days: float, tenant: str = DEFAULT_TENANT_ID, platform:
     )
     db.add(row)
     db.commit()
+    if push:
+        _delivery(db, row, push)
     return row
 
 
@@ -113,7 +131,30 @@ def test_a_lead_is_cleaned_at_91_days_and_kept_at_89(db):
     assert young.purged_at is None and decrypt_secret(young.fields_encrypted)["fields"]["name"] == "Test User"
 
 
-def test_every_platform_tenant_and_kind_of_lead_has_the_same_90_days(db):
+def test_nothing_is_cleaned_until_a_company_turns_it_on(off):
+    lead = _seed(off, n=1, days=4000)
+    assert clean_up_service.run_due(off, now=NOW) == (0, 0, False, 0)
+    # A settings row made for another reason leaves it off.
+    off.add(LcSettings(tenant_id=DEFAULT_TENANT_ID, allow_shared_pages=True))
+    off.commit()
+    assert clean_up_service.run_due(off, now=NOW).leads == 0
+    assert clean_up_service.count_due(off, now=NOW) == (0, 0, 0)
+    off.refresh(lead)
+    assert lead.email and lead.purged_at is None
+
+
+def test_each_company_has_its_own_switch_and_days(db):
+    _turn_on(db, TENANT_B, days=30)
+    mine, theirs = _seed(db, n=1, days=60), _seed(db, n=2, days=60, tenant=TENANT_B)
+    third = _seed(db, n=3, days=4000, tenant="tenant-that-never-asked")
+    assert clean_up_service.run_due(db, now=NOW).leads == 1
+    for row in (mine, theirs, third):
+        db.refresh(row)
+    assert _is_clean(theirs) and not _is_clean(mine) and not _is_clean(third)
+
+
+def test_every_platform_tenant_and_kind_of_lead_follows_the_same_rule(db):
+    _turn_on(db, TENANT_B)
     rows = [
         _seed(db, n=1, days=91),
         _seed(db, n=2, days=91, platform="google", is_test=True),
@@ -138,22 +179,117 @@ def test_only_the_named_columns_change(db):
     assert {c: getattr(lead, c) for c in columns} == before
 
 
-def test_deliveries_are_emptied_and_a_pending_one_fails_unsent(db, posts):
+def test_deliveries_are_emptied(db):
     lead, young = _seed(db, n=1, days=91), _seed(db, n=2, days=89)
-    pending, done = _delivery(db, lead, DELIVERY_PENDING), _delivery(db, lead, DELIVERY_SUCCESS)
-    kept = _delivery(db, young, DELIVERY_PENDING)
-    result = clean_up_service.run_due(db, now=NOW)
-    assert result.deliveries == 2
+    done, kept = (db.query(LcDelivery.id).filter(LcDelivery.lead_id == x.id).scalar() for x in (lead, young))
+    assert clean_up_service.run_due(db, now=NOW).deliveries == 1
     db.expire_all()
     rows = {r.id: r for r in db.query(LcDelivery).all()}
-    assert decrypt_secret(rows[pending].body_encrypted) == decrypt_secret(rows[done].body_encrypted) == {}
-    assert rows[pending].status == DELIVERY_FAILED and rows[pending].next_at is None and rows[pending].last_error
+    assert decrypt_secret(rows[done].body_encrypted) == {}
     assert rows[done].status == DELIVERY_SUCCESS and rows[done].last_error is None
-    assert rows[kept].status == DELIVERY_PENDING and "Test User" in decrypt_secret(rows[kept].body_encrypted)["body"]
-    assert delivery_service.dispatch(db, pending) == "skip" and posts == []
+    assert "Test User" in decrypt_secret(rows[kept].body_encrypted)["body"]
     with pytest.raises(delivery_service.DeliveryError) as exc:
         delivery_service.redeliver(db, lead.tenant_id, done)
     assert (exc.value.status_code, exc.value.code) == (409, "lead_purged")
+
+
+# ── Not delivered: kept until a person deletes them ─────────────────────────
+
+
+def _undelivered(db) -> dict:
+    """One old lead per way of not being delivered."""
+    rows = {
+        "never pushed": _seed(db, n=1, days=400, push=None),
+        "waiting": _seed(db, n=2, days=400, push=DELIVERY_PENDING),
+        "failed": _seed(db, n=3, days=400, push=DELIVERY_FAILED),
+        "one receiver missed it": _seed(db, n=4, days=400),
+    }
+    _delivery(db, rows["one receiver missed it"], DELIVERY_FAILED)
+    return rows
+
+
+def test_an_undelivered_lead_is_never_cleaned_by_the_daily_run(db):
+    rows = _undelivered(db)
+    sent = _seed(db, n=9, days=400)
+    assert clean_up_service.run_due(db, now=NOW).leads == 1
+    assert clean_up_service.count_due(db, now=NOW).undelivered == 4
+    for why, row in rows.items():
+        db.refresh(row)
+        assert row.purged_at is None and row.email and row.fields_encrypted, why
+    db.refresh(sent)
+    assert _is_clean(sent)
+
+
+def test_a_person_deletes_only_the_undelivered_leads_the_warning_named(db, posts):
+    _turn_on(db, TENANT_B)
+    warned = _undelivered(db)
+    waiting = db.query(LcDelivery.id).filter(LcDelivery.lead_id == warned["waiting"].id).scalar()
+    sent, theirs = _seed(db, n=9, days=400), _seed(db, n=10, days=400, tenant=TENANT_B, push=None)
+    shown = clean_up_service.setting_item(db, DEFAULT_TENANT_ID, now=NOW)
+    assert (shown.due, shown.undelivered) == (1, 4)
+    late = _seed(db, n=11, days=89.5, push=None)  # comes due after the warning
+    seen = shown.receivedBefore.isoformat()
+    later = NOW + timedelta(days=1)
+    assert clean_up_service.clean_undelivered(db, DEFAULT_TENANT_ID, seen, now=later) == 4
+    db.expire_all()
+    assert all(_is_clean(row) for row in warned.values())
+    assert not any(_is_clean(row) for row in (sent, theirs, late))
+    row = db.get(LcDelivery, waiting)
+    assert row.status == DELIVERY_FAILED and row.next_at is None and row.last_error
+    assert decrypt_secret(row.body_encrypted) == {}
+    assert delivery_service.dispatch(db, waiting) == "skip" and posts == []
+
+
+def test_deleting_undelivered_leads_is_refused_once_it_is_switched_off(db):
+    lead = _seed(db, n=1, days=400, push=None)
+    seen = clean_up_service.setting_item(db, DEFAULT_TENANT_ID, now=NOW).receivedBefore.isoformat()
+    clean_up_service.save_setting(db, DEFAULT_TENANT_ID, enabled=False, days=90, user_id="user-1")
+    execute = deferred_action_for("lead_capture_clean_up.delete_undelivered").execute
+    with pytest.raises(ValueError, match="switched off"):
+        execute(db, DEFAULT_TENANT_ID, "undelivered", {"receivedBefore": seen}, "user-1")
+    _turn_on(db)
+    for bad in ({}, {"receivedBefore": "soon"}, {"receivedBefore": "2026-12-22T00:00:00"}):
+        with pytest.raises(ValueError, match="Reload the page"):
+            execute(db, DEFAULT_TENANT_ID, "undelivered", bad, "user-1")
+    db.refresh(lead)
+    assert lead.purged_at is None and lead.email
+
+
+def test_more_days_set_after_the_warning_are_respected(db):
+    lead = _seed(db, n=1, days=100, push=None)
+    seen = clean_up_service.setting_item(db, DEFAULT_TENANT_ID, now=NOW).receivedBefore.isoformat()
+    _turn_on(db, days=200)
+    assert clean_up_service.clean_undelivered(db, DEFAULT_TENANT_ID, seen, now=NOW) == 0
+    db.refresh(lead)
+    assert lead.email
+
+
+# ── The setting over HTTP ───────────────────────────────────────────────────
+
+URL = "/lead-capture/clean-up"
+
+
+def test_the_setting_is_off_by_default_saved_per_company_and_bounded(client, off):
+    headers = _login(client)
+    first = client.get(URL, headers=headers).json()
+    assert first == {"enabled": False, "days": 90, "due": 0, "undelivered": 0, "receivedBefore": None}
+    _seed(off, n=1, days=4000), _seed(off, n=2, days=4000, push=None)
+    saved = client.put(URL, headers=headers, json={"enabled": True, "days": 120}).json()
+    assert (saved["enabled"], saved["days"], saved["due"], saved["undelivered"]) == (True, 120, 1, 1)
+    assert client.get(URL, headers=headers).json()["days"] == 120
+    assert off.query(LcSettings.tenant_id).all() == [(DEFAULT_TENANT_ID,)]
+    for days in (29, 3651, "x", None):
+        assert client.put(URL, headers=headers, json={"enabled": True, "days": days}).status_code == 422
+
+
+def test_the_setting_needs_a_signed_in_person_with_the_right(client, off):
+    key = {"Authorization": f"Bearer {_key(client, _login(client))}"}
+    body = {"enabled": True, "days": 90}
+    assert client.put(URL, json=body).status_code == 401
+    assert client.put(URL, headers=key, json=body).status_code == 401
+    assert client.put("/api/v1/lead-capture/clean-up", headers=key, json=body).status_code in (404, 405)
+    assert deferred_action_for("lead_capture_clean_up.delete_undelivered").permission == "lead_capture.manage"
+    assert off.query(LcSettings).count() == 0
 
 
 def _age_all(db, days: int) -> None:
@@ -205,6 +341,7 @@ def _questions(client, headers, source_id: str) -> dict:
 
 def test_a_google_ads_form_keeps_its_questions_but_no_answers(client, db, posts):
     headers = _login(client)
+    _register(client, _key(client, headers))
     made = _create(client, headers)
     budget = [{"column_name": "What is your budget?", "string_value": "Under 10k"}]
     _post(client, made["url"], _google_body(made["key"], extra_columns=budget))
@@ -239,6 +376,55 @@ def test_the_newest_cleaned_lead_gives_the_kept_questions(db, monkeypatch):
     assert db.query(LcSource).one().config_json["formQuestions"]["77"] == [{"key": "NEW", "label": "New"}]
 
 
+def test_kept_questions_leave_the_source_settings_alone(db):
+    raw = {"user_column_data": [{"column_id": "A", "column_name": "A?", "string_value": "x"}]}
+    _seed(db, n=1, days=91, platform="google", raw=raw)
+    source = db.query(LcSource).one()
+    source.config_json = {"formsMode": "all", "formQuestions": {"88": [{"key": "Z", "label": "Z?"}]}}
+    db.commit()
+    clean_up_service.run_due(db, now=NOW)
+    db.expire_all()
+    assert db.query(LcSource).one().config_json == {
+        "formsMode": "all",
+        "formQuestions": {"88": [{"key": "Z", "label": "Z?"}], "77": [{"key": "A", "label": "A?"}]},
+    }
+
+
+def test_the_newest_lead_of_one_batch_gives_the_kept_questions(db):
+    for n, days, col in ((1, 95, "NEW"), (2, 120, "OLD")):
+        raw = {"user_column_data": [{"column_id": col, "column_name": col.title(), "string_value": "x"}]}
+        _seed(db, n=n, days=days, platform="google", raw=raw)
+    assert clean_up_service.run_due(db, now=NOW).leads == 2
+    db.expire_all()
+    assert db.query(LcSource).one().config_json["formQuestions"]["77"] == [{"key": "NEW", "label": "New"}]
+
+
+@pytest.mark.parametrize("columns", [5, True, 1.5, "text", {"a": 1}, [None, 3, {"column_id": 7}]])
+def test_a_malformed_google_lead_is_still_cleaned(db, columns):
+    lead = _seed(db, n=1, days=91, platform="google", raw={"user_column_data": columns})
+    assert clean_up_service.run_due(db, now=NOW) == (1, 1, False, 0)
+    db.refresh(lead)
+    assert _is_clean(lead)
+
+
+def test_one_company_failing_does_not_stop_the_others(db, monkeypatch, caplog):
+    _turn_on(db, "a-company-that-fails")
+    mine = _seed(db, n=1, days=91)
+    broken = _seed(db, n=2, days=91, tenant="a-company-that-fails")
+    real = clean_up_service.clean_batch
+
+    def batch(session, tenant_id, *a, **k):
+        if tenant_id == broken.tenant_id:
+            raise RuntimeError("google.test@example.com")
+        return real(session, tenant_id, *a, **k)
+
+    monkeypatch.setattr(clean_up_service, "clean_batch", batch)
+    result = clean_up_service.run_due(db, now=NOW)
+    assert (result.leads, result.failed) == (1, 1)
+    db.refresh(mine)
+    assert _is_clean(mine) and "google.test" not in caplog.text
+
+
 def test_an_unreadable_google_lead_is_still_cleaned(db):
     lead = _seed(db, n=1, days=91, platform="google")
     lead.raw_encrypted = "not-a-token"
@@ -263,7 +449,7 @@ def test_batches_until_none_is_due_and_twice_is_the_same_as_once(db, monkeypatch
 
 
 def test_batch_size_is_the_contract_number():
-    assert clean_up_service.BATCH_SIZE == 1000 and clean_up_service.KEEP_DAYS == 90
+    assert clean_up_service.BATCH_SIZE == 1000 and clean_up_service.DEFAULT_DAYS == 90
 
 
 def test_a_run_out_of_time_says_there_is_more(db, monkeypatch):
@@ -276,43 +462,39 @@ def test_a_run_out_of_time_says_there_is_more(db, monkeypatch):
 
 def test_a_batch_that_fails_changes_nothing(db, monkeypatch):
     lead = _seed(db, n=1, days=91)
-    _delivery(db, lead, DELIVERY_PENDING)
 
     def boom(*_a, **_k):
         raise RuntimeError("stop")
 
     monkeypatch.setattr(clean_up_service, "_empty_deliveries", boom)
-    with pytest.raises(RuntimeError):
-        clean_up_service.run_due(db, now=NOW)
-    db.rollback()
+    result = clean_up_service.run_due(db, now=NOW)
+    assert (result.leads, result.failed) == (0, 1)  # said, never "nothing due"
     db.refresh(lead)
     assert lead.purged_at is None and lead.email
 
 
 def test_counting_changes_nothing(db):
     lead = _seed(db, n=1, days=91)
-    _delivery(db, lead, DELIVERY_SUCCESS)
-    _seed(db, n=2, days=89)
-    assert clean_up_service.count_due(db, now=NOW) == (1, 1)
+    _seed(db, n=2, days=89), _seed(db, n=3, days=91, push=None)
+    assert clean_up_service.count_due(db, now=NOW) == (1, 1, 1)
     db.refresh(lead)
     assert lead.purged_at is None and lead.email
 
 
-def test_the_count_script_prints_the_two_numbers(db, capsys):
+def test_the_count_script_prints_the_numbers(db, capsys):
     from scripts import lead_clean_up_count
 
     _seed(db, n=1, days=400)
     lead_clean_up_count.main()
-    assert capsys.readouterr().out.splitlines() == ["Leads due: 1", "Deliveries due: 0"]
+    assert capsys.readouterr().out.splitlines() == ["Leads due: 1", "Deliveries due: 1", "Undelivered, kept: 0"]
 
 
 def test_the_log_holds_counts_only(db, caplog):
     caplog.set_level(logging.DEBUG)
     lead = _seed(db, n=1, days=91, platform="google")
-    _delivery(db, lead, DELIVERY_PENDING)
     clean_up_service.run_due(db, now=NOW)
     ours = [r.getMessage() for r in caplog.records if r.name == clean_up_service.logger.name]
-    assert ours == ["lead clean-up: 1 leads and 1 deliveries cleaned"]
+    assert ours == ["lead clean-up: 1 leads and 1 deliveries cleaned, 0 companies failed"]
     for secret in (*SECRETS, lead.id, lead.platform_lead_id):
         assert secret not in caplog.text
 
@@ -326,7 +508,7 @@ def test_it_runs_once_a_day_on_the_scheduler(db, monkeypatch):
     assert entry["task"] == "lead_capture.clean_up_due"
     assert isinstance(entry["schedule"], crontab) and len(entry["schedule"].hour) == 1 and len(entry["schedule"].minute) == 1
     _seed(db, n=1, days=400)
-    assert worker.lead_capture_clean_up_due() == {"leads": 1, "deliveries": 0}
+    assert worker.lead_capture_clean_up_due() == {"leads": 1, "deliveries": 1, "failed": 0}
     # Out of time with leads left: queues itself again instead of waiting a day.
     queued = []
     monkeypatch.setattr(worker.settings, "celery_task_always_eager", False)

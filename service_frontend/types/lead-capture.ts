@@ -99,6 +99,22 @@ export interface LeadFormList {
   data: LeadFormItem[];
 }
 
+/** The company's rule for deleting old lead data (`GET /clean-up`). */
+export interface LeadCleanUp {
+  enabled: boolean;
+  days: number;
+  /** Delivered leads the next daily run deletes. */
+  due: number;
+  /** Leads just as old that were not delivered: kept until a person deletes them. */
+  undelivered: number;
+  /** The newest arrival time the counts cover; sent back with the delete. */
+  receivedBefore: string | null;
+}
+
+/** Keep in step with `CLEAN_UP_MIN_DAYS` / `CLEAN_UP_MAX_DAYS` in the backend schemas. */
+export const LEAD_CLEAN_UP_MIN_DAYS = 30;
+export const LEAD_CLEAN_UP_MAX_DAYS = 3650;
+
 /** The "*" form id: one map for every form of a Page. */
 export const ALL_FORMS = '*';
 

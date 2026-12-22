@@ -10,6 +10,9 @@ from pydantic import BaseModel, ConfigDict, Field
 
 from app.schemas.base import ApiModel
 
+CLEAN_UP_MIN_DAYS = 30
+CLEAN_UP_MAX_DAYS = 3650
+
 
 class ConnectFacebookRequest(BaseModel):
     """``systemUserToken`` (script / server path) OR ``loginId`` (from
@@ -116,6 +119,23 @@ class SettingsItem(ApiModel):
 
 class SettingsUpdate(BaseModel):
     allowSharedPages: bool
+
+
+class CleanUpItem(ApiModel):
+    """The lead clean-up's setting and what it means today. ``due`` = delivered
+    leads the next run deletes; ``undelivered`` = leads just as old that are
+    kept until a person deletes them, received at or before ``receivedBefore``."""
+
+    enabled: bool
+    days: int
+    due: int
+    undelivered: int
+    receivedBefore: Optional[datetime] = None
+
+
+class CleanUpUpdate(BaseModel):
+    enabled: bool
+    days: int = Field(ge=CLEAN_UP_MIN_DAYS, le=CLEAN_UP_MAX_DAYS)
 
 
 class KeyCreate(BaseModel):

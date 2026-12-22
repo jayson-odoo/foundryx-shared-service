@@ -4,6 +4,7 @@ import { useCallback, useEffect, useState } from 'react';
 import { ApiError } from '@/lib/api-client';
 import { leadCaptureService } from '@/services/lead-capture-service';
 import type {
+  LeadCleanUp,
   LeadEvent,
   LeadField,
   LeadFieldList,
@@ -119,6 +120,15 @@ export function useLeadFields(): LoadState<LeadFieldList> & {
 } {
   const state = useLoad(leadCaptureService.getFields, 'Could not load the lead fields.');
   const { busy, run } = useBusy(leadCaptureService.saveFields);
+  return { ...state, saving: busy, save: run };
+}
+
+export function useLeadCleanUp(): LoadState<LeadCleanUp> & {
+  saving: boolean;
+  save: (enabled: boolean, days: number) => Promise<LeadCleanUp>;
+} {
+  const state = useLoad(leadCaptureService.getCleanUp, 'Could not load the lead data setting.');
+  const { busy, run } = useBusy(leadCaptureService.saveCleanUp);
   return { ...state, saving: busy, save: run };
 }
 

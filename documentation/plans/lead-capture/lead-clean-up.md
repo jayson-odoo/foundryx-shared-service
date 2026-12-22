@@ -2,13 +2,14 @@
 
 Fulfils `lead-clean-up-acceptance-criteria.md`.
 
-- `services/clean_up_service.py`: `count_due` (dry run), `clean_batch` (one transaction, set-based, `FOR UPDATE SKIP LOCKED`), `run_due` (batches until none is due or the time budget is used).
+- `lc_settings.clean_up_enabled` (off) and `clean_up_days` (90). Staff only: `GET` / `PUT /lead-capture/clean-up`. No gateway route: deleting is a person's decision.
+- `services/clean_up_service.py`: `run_due` goes company by company, batch by batch, and reads the setting again before every batch, so switching off stops a run. `clean_batch` is one set-based transaction (`FOR UPDATE SKIP LOCKED`).
+- Delivered = at least one push arrived and none is waiting or failed.
+- Undelivered leads: counted for the warning on the Fields page. Deleting them is the grace-window action `lead_capture_clean_up.delete_undelivered`, which carries the newest arrival time the warning covered.
 - Order inside a batch: pick due leads, keep the Google Ads questions of their forms on the source (`config_json.formQuestions`), empty the leads, empty their deliveries, commit. A crash leaves the whole batch as it was.
-- `lc_delivery.body_encrypted` is not nullable, so it gets an encrypted empty object.
-- Beat entry `lead-capture-clean-up` on the `workflow` queue, once a day. A run that uses up its time budget queues itself again, so it never holds the queue for long.
-- `read_service.pull_leads` leaves out cleaned rows. The staff list keeps showing the row (time, source, delivery state) without personal data, as it already handles `purged_at`.
-- Index: `ix_lc_lead_clean_up_due` on `received_at` where `purged_at IS NULL`. No backfill: nothing has set `purged_at` before.
+- Beat entry `lead-capture-clean-up` on the `workflow` queue, once a day. A run that uses up its time budget queues itself again.
+- Index: `ix_lc_lead_tenant_kept` on `(tenant_id, received_at, id)` where `purged_at IS NULL`.
 
-Reuse ladder: function in an existing module, because retention is a rule on this module's own tables; the scheduler, encryption and question reader are the existing ones.
+Reuse ladder: function in an existing module, because retention is a rule on this module's own tables; the scheduler, encryption, settings table, grace-window actions and question reader are the existing ones.
 
-Transition: staff and consumers see no change until a lead is 90 days old. From then its answers are gone from the staff list and it leaves `GET /leads`.
+Transition: nothing changes for anyone until a company turns it on.

@@ -9,6 +9,7 @@ import { useCan } from '@/hooks/use-can';
 import { useLeadFields, useLeadSources } from '@/hooks/use-lead-capture';
 import type { FormMapRow } from '@/lib/lead-field-map';
 import { AddFormDialog } from './components/add-form-dialog';
+import { CleanUpCard } from './components/clean-up-card';
 import { LeadFieldsCard } from './components/lead-fields-card';
 import { MapFieldsDialog, type MapTarget } from './components/map-fields-dialog';
 import { useFormMapList } from './components/use-form-map-list';
@@ -57,6 +58,7 @@ export default function LeadCaptureFieldsPage() {
             <h2 className="text-base font-semibold">Form maps</h2>
             <ResourceList key={nonce} config={config} hideHeader restoreFromCtx />
           </div>
+          <CleanUpCard canManage={canManage} />
         </div>
       </Container>
 

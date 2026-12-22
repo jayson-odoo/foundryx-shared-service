@@ -14,6 +14,7 @@ from app.models.user import User
 from .. import schemas
 from ..services import (
     backfill_service,
+    clean_up_service,
     connect_service,
     connect_session_service,
     staff_list_service,
@@ -112,6 +113,22 @@ def put_settings(
 ) -> schemas.SettingsItem:
     connect_service.set_allow_shared_pages(db, user.tenant_id, body.allowSharedPages, actor_id)
     return read_service.settings_item(db, user.tenant_id)
+
+
+@router.get("/clean-up", response_model=schemas.CleanUpItem)
+def get_clean_up(user: User = Depends(_VIEW), db: Session = Depends(get_db)) -> schemas.CleanUpItem:
+    return clean_up_service.setting_item(db, user.tenant_id)
+
+
+@router.put("/clean-up", response_model=schemas.CleanUpItem)
+def put_clean_up(
+    body: schemas.CleanUpUpdate,
+    user: User = Depends(_MANAGE),
+    actor_id: str = Depends(get_actor_user_id),
+    db: Session = Depends(get_db),
+) -> schemas.CleanUpItem:
+    clean_up_service.save_setting(db, user.tenant_id, enabled=body.enabled, days=body.days, user_id=actor_id)
+    return clean_up_service.setting_item(db, user.tenant_id)
 
 
 @router.post("/keys", response_model=schemas.KeyCreated, status_code=201)

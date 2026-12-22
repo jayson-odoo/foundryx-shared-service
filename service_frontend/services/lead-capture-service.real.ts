@@ -4,6 +4,7 @@
  */
 import { ApiError, apiFetch } from '@/lib/api-client';
 import type {
+  LeadCleanUp,
   LeadFieldList,
   LeadFormList,
   LeadFormQuestions,
@@ -60,6 +61,16 @@ export const realLeadCaptureService: LeadCaptureService = {
     return apiFetch<LeadFieldList>(`${BASE}/fields`, {
       method: 'PUT',
       body: JSON.stringify(fields),
+    });
+  },
+
+  getCleanUp() {
+    return apiFetch<LeadCleanUp>(`${BASE}/clean-up`);
+  },
+  saveCleanUp(enabled, days) {
+    return apiFetch<LeadCleanUp>(`${BASE}/clean-up`, {
+      method: 'PUT',
+      body: JSON.stringify({ enabled, days }),
     });
   },
 

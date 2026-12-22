@@ -135,6 +135,9 @@ class LcSettings(LeadCaptureBase):
 
     tenant_id = Column(String, primary_key=True)
     allow_shared_pages = Column(Boolean, nullable=False, default=False)
+    # Lead clean-up (clean_up_service): off until a person turns it on.
+    clean_up_enabled = Column(Boolean, nullable=False, default=False, server_default=text("false"))
+    clean_up_days = Column(Integer, nullable=False, default=90, server_default=text("90"))
     updated_by = Column(String, nullable=True)
     updated_at = Column(
         UTCDateTime(), server_default=func.now(), onupdate=func.now(), nullable=False
@@ -150,9 +153,10 @@ class LcLead(LeadCaptureBase):
         Index("ix_lc_lead_tenant_received", "tenant_id", "received_at", "id"),
         Index("ix_lc_lead_tenant_phone", "tenant_id", "phone_e164"),
         Index("ix_lc_lead_tenant_email", "tenant_id", "email"),
-        # The clean-up's due query (migration 0007).
+        # The clean-up's due query (migration 20261223_0320).
         Index(
-            "ix_lc_lead_clean_up_due",
+            "ix_lc_lead_tenant_kept",
+            "tenant_id",
             "received_at",
             "id",
             postgresql_where=text("purged_at IS NULL"),

@@ -11,11 +11,12 @@ def main() -> None:
 
     db = SessionLocal()
     try:
-        leads, deliveries = count_due(db)
+        count = count_due(db)
     finally:
         db.close()
-    print(f"Leads due: {leads}")
-    print(f"Deliveries due: {deliveries}")
+    print(f"Leads due: {count.leads}")
+    print(f"Deliveries due: {count.deliveries}")
+    print(f"Undelivered, kept: {count.undelivered}")
 
 
 if __name__ == "__main__":

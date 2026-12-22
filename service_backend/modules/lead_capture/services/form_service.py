@@ -126,9 +126,11 @@ def google_lead_questions(raw_encrypted: Optional[str]) -> List[Dict[str, str]]:
         columns = (decrypt_secret(raw_encrypted).get("raw") or {}).get("user_column_data")
     except Exception:  # noqa: BLE001 - undecryptable
         return []
+    if not isinstance(columns, list):  # the receiver stores whatever a valid key sends
+        return []
     labels = {
         str(c.get("column_id") or c.get("column_name")): str(c.get("column_name") or c.get("column_id"))
-        for c in columns or []
+        for c in columns
         if isinstance(c, dict)
     }
     keys = dict.fromkeys(ans["key"] for ans in answers_from_google(columns))
