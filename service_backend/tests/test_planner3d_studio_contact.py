@@ -281,13 +281,30 @@ def test_opening_the_lead_again_does_not_move_what_the_visitor_sees(client, pub,
     assert _codes(client.get(_url(did), headers=h).json()) == ["SRTWC1"]
 
 
-def test_a_design_a_salesperson_links_in_the_studio_is_handed_over_the_same_way(client, pub, visitor, sent, tok):
-    """No details sent, but linked by hand: the visitor sees the same frozen design, and the lead stays."""
+@pytest.mark.parametrize("details", [False, True])
+def test_staff_cannot_reach_a_visitors_design_before_the_lead_opens_it(client, pub, visitor, sent, tok, details):
+    """Else staff work could reach the visitor, or be frozen into what they keep seeing."""
     did, h = visitor
     _draw(client, visitor, "SRTWC1")
-    staff = _h(tok)
-    assert client.patch(_url(did), json={"leadId": "L-9", "name": "Internal"}, headers=staff).status_code == 200
-    _staff_works(client, staff, did, version=2)
-    seen = client.get(_url(did), headers=h).json()
-    assert _codes(seen) == ["SRTWC1"] and seen["name"] == "Untitled design"
-    assert client.patch(_url(did), json={"leadId": None}, headers=staff).status_code == 409
+    if details:
+        _contact(client, visitor)
+    before, staff = client.get(_url(did), headers=h).json(), _h(tok)
+    for res in (client.get(_url(did), headers=staff), client.patch(_url(did), json={"name": "Internal"}, headers=staff),
+                client.patch(_url(did), json={"leadId": "L-9"}, headers=staff),
+                client.put(_url(did, "/draft"), json={"draft": _draft()}, headers={**staff, "If-Match": "2"}),
+                client.post(_url(did, "/versions"), json={}, headers=staff), client.get(_url(did, "/versions/1"), headers=staff)):
+        assert res.status_code == 404
+    assert client.get(_url(did), headers=h).json() == before
+    if details:
+        assert _open_from_crm(client, pub, did)["designId"] == did
+
+
+def test_a_visitors_view_without_its_kept_copy_shows_nothing_of_the_staffs(client, pub, visitor, sent):
+    did, h = visitor
+    db = pub()
+    try:
+        db.get(P3StudioDesign, did).lead_ref = "L-1"
+        db.commit()
+    finally:
+        db.close()
+    assert client.get(_url(did), headers=h).status_code == 404
