@@ -100,6 +100,31 @@ def test_products_missing_from_the_catalogue_are_named(client, crm, lead_design)
     assert _sync(client, h, did).json()["warnings"] == [{"code": "not_in_catalogue", "message": "OLD-1 is not in the catalogue, so it has no line."}]
 
 
+def test_the_codes_left_out_come_back_as_codes_too(client, crm, lead_design):
+    h, did = lead_design
+    _version(client, h, did)
+    assert _sync(client, h, did).json()["skippedProductCodes"] == []
+    crm["body"]["skippedProductCodes"] = ["OLD-1", 7, "OLD-2"]
+    assert _sync(client, h, did).json()["skippedProductCodes"] == ["OLD-1", "OLD-2"]
+
+
+def test_the_crm_page_of_the_quotation_is_passed_on(client, crm, lead_design):
+    h, did = lead_design
+    _version(client, h, did)
+    crm["body"]["quotationUrl"] = "https://crm.example.test/sales/quotations/q1"
+    assert _sync(client, h, did).json()["quotationUrl"] == "https://crm.example.test/sales/quotations/q1"
+
+
+@pytest.mark.parametrize("url", [None, "", "javascript:alert(1)", "/sales/quotations/q1", "https://", "https://[bad", 5])
+def test_a_quotation_without_a_usable_page_is_sent_without_a_link(client, crm, lead_design, url):
+    """An older CRM sends no address, and one with no web address set sends null: the number still shows."""
+    h, did = lead_design
+    _version(client, h, did)
+    crm["body"]["quotationUrl"] = url
+    res = _sync(client, h, did)
+    assert (res.status_code, res.json()["quotationNumber"], res.json()["quotationUrl"]) == (200, "Q-101", None)
+
+
 def test_a_crm_refusal_reads_as_the_crm_said_it_and_nothing_is_remembered(client, crm, lead_design):
     h, did = lead_design
     _version(client, h, did)

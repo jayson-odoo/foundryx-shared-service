@@ -8,7 +8,8 @@ from __future__ import annotations
 
 import logging
 from datetime import datetime, timezone
-from typing import Any, Dict
+from typing import Any, Dict, Optional
+from urllib.parse import urlsplit
 
 from sqlalchemy.orm import Session
 
@@ -48,6 +49,17 @@ def _version(db: Session, row: P3StudioDesign, wanted: Any) -> P3StudioDesignVer
     if version is None:
         raise P3Error(422, "no_version", "Save a version of this design first.")
     return version
+
+
+def _page_url(value: Any) -> Optional[str]:
+    """The quotation's page in the CRM, or None: the studio makes it a link, so only a full web address passes."""
+    if not isinstance(value, str):
+        return None
+    try:
+        parts = urlsplit(value)
+    except ValueError:
+        return None
+    return value if parts.scheme in ("https", "http") and parts.netloc else None
 
 
 def _refusal(body: Any) -> Dict[str, Any]:
@@ -105,6 +117,7 @@ def send(db: Session, user: StudioUser, design_id: str, body: Any) -> Dict[str, 
         "syncCount": stored["syncCount"], "syncedAt": stored["syncedAt"],
         "itemCount": count if isinstance(count, int) else len(lines), "previewTotal": stored["total"],
         "quotationTotal": stored["total"], "excludedGroups": [], "notPriced": [], "differences": [],
+        "quotationUrl": _page_url(answer.get("quotationUrl")), "skippedProductCodes": skipped,
         "warnings": [{"code": "not_in_catalogue", "message": f"{c} is not in the catalogue, so it has no line."} for c in skipped],
     }
 

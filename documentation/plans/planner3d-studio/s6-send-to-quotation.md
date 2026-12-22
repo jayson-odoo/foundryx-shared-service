@@ -20,4 +20,5 @@ a hand-changed or sent quotation is left alone and named; an untouched draft is 
 ## Left
 1. CRM tests on the crew servers (`crew node run`, priority 2); CRM migration check.
 2. Reviewer and security review; pull requests.
-3. Fork: show the number as a link and name skipped products. Needs a mock ask to crew first.
+3. Fork: the number as a link and the left-out products (crew ruling s8: one line in the message place, no mock needed);
+   branch `crew/designer-3d-s4-message`.

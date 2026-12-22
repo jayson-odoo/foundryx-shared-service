@@ -416,7 +416,9 @@ default the latest saved version. SS posts that version to the CRM, `POST /api/v
 tenant's `planner_catalogue` connection: `{company, leadId, userId, designId, revision, lines}` (`lines` as in
 `design.saved`, `userId` = the CRM user of the launch ticket). The key needs `integration.planner.quotations` ticked on
 its own role. The CRM checks the person's rights and makes the quotation, or updates one nobody worked on.
-- `200` with `quotationNumber`, `created`, `itemCount`, `quotationTotal`; a product not in the catalogue is a `warnings` row.
+- `200` with `quotationNumber`, `created`, `itemCount`, `quotationTotal` (the CRM's own figures), `quotationUrl` (the
+  quotation's page in the CRM, `null` when the CRM sends no full web address) and `skippedProductCodes` (products not in
+  the catalogue, so with no line; each is a `warnings` row too).
   `version` is the one the CRM quoted: an older version sent after a newer one keeps the newer lines and names the newer version.
 - `403`, `404`, `409`, `422`: the CRM's own sentence, e.g. the quotation was changed by hand or already sent.
 - `422` no saved version or no product; `409` no lead; a guest always gets `409`.
