@@ -804,7 +804,7 @@ def test_the_sign_in_is_gone_once_the_form_is_connected(client, crm, google, lc)
     assert _sessions(lc) == [None]
     assert client.post(f"{WIZ}/finish", headers=wiz).status_code == 200
     with lc() as db:
-        source_service.disconnect(db, DEFAULT_TENANT_ID, made["id"], source_service.Actor.user(None))
+        source_service.disconnect(db, DEFAULT_TENANT_ID, made["id"], actor=source_service.Actor.user(None))
     for call in (
         client.post(f"{WIZ}/google-forms/picker", headers=wiz),
         client.post(f"{WIZ}/google-forms/connect", json={"formId": FORM}, headers=wiz),

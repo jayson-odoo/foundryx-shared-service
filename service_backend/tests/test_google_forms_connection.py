@@ -19,7 +19,8 @@ from app.secrets import decrypt_secret
 from modules.lead_capture import google_forms_app
 from modules.lead_capture.google_forms_app import GoogleFormsApp, GoogleFormsProvider
 from modules.lead_capture.google_oauth import TOKEN_URL
-from tests.test_integrations import _demo_headers, _platform_headers
+from tests.test_impersonation import _make_user
+from tests.test_integrations import SMTP_PAYLOAD, _demo_headers, _platform_headers
 from tests.test_lead_capture_lc import _gw, _key_with_origins, _wizard
 from tests.test_lead_capture_prototype import _fake_realtime, _login, lc, posts  # noqa: F401 - fixtures
 
@@ -253,14 +254,18 @@ def test_the_test_button_with_a_character_google_never_uses():
     assert not result.ok and result.message.startswith("The Picker API key has a character")
 
 
-def test_history_names_the_real_person_behind_an_impersonation(client, ops, saved, lc):  # noqa: F811
-    from app.dependencies import get_actor_user_id
-    from app.main import app
-
-    routes = {
-        (r.path, m): {d.call for d in r.dependant.dependencies}
-        for r in app.routes if getattr(r, "path", "").startswith(URL) for m in r.methods
-    }
-    one = URL + "/{connection_id}"
-    for route in ((URL, "POST"), (one, "PATCH"), (one, "DELETE"), (one + "/activate", "POST")):
-        assert get_actor_user_id in routes[route], route
+def test_history_names_the_real_person_behind_an_impersonation(client, lc):  # noqa: F811
+    admin = _demo_headers(client)
+    me = client.get("/auth/me", headers=admin).json()["id"]
+    target = _make_user(lc, "colleague@example.com", "pw12345678", perm_keys=["integrations.read", "integrations.manage"])
+    assert client.post("/impersonation/start", headers=admin, json={"targetUserId": target}).status_code == 200
+    as_target = {**admin, "X-Impersonate-User-Id": target}
+    made = client.post(URL, json=SMTP_PAYLOAD, headers=as_target)
+    assert made.status_code == 201, made.text
+    url = f"{URL}/{made.json()['id']}"
+    assert client.patch(url, json={"name": "Renamed"}, headers=as_target).status_code == 200
+    assert client.delete(url, headers=as_target).status_code == 204
+    with lc() as db:
+        assert [(e.action, e.actor_user_id) for e in db.query(ConnectionEvent).order_by(ConnectionEvent.created_at)] == [
+            ("connected", me), ("changed", me), ("disconnected", me),
+        ]
