@@ -6,7 +6,7 @@
  */
 import { apiFetch } from '@/lib/api-client';
 import type { FilterGroup, FilterRule, ListQuery, ListResult } from '@/types/resource';
-import type { SourceQuery } from '@foundryx/lead-capture/types';
+import type { ConnectInput, SourceQuery } from '@foundryx/lead-capture/types';
 import type { LeadDelivery, StaffLead, StaffLeadDetail, StaffSource } from '@foundryx/lead-capture/types/lead-capture-sources';
 
 const BASE = '/lead-capture';
@@ -77,7 +77,9 @@ export interface LeadCaptureSourcesService {
   redeliver(deliveryId: string): Promise<LeadDelivery>;
   disconnect(sourceId: string): Promise<void>;
   /** A single-use hosted wizard URL for this user (Connect / Reconnect / Map fields). */
-  wizardUrl(returnOrigin: string, sourceId?: string): Promise<string>;
+  wizardUrl(returnOrigin: string, input?: ConnectInput): Promise<string>;
+  /** Google Forms: every answer sent before the form was connected. */
+  importExisting(sourceId: string): Promise<void>;
 }
 
 export const leadCaptureSourcesService: LeadCaptureSourcesService = {
@@ -106,10 +108,13 @@ export const leadCaptureSourcesService: LeadCaptureSourcesService = {
   disconnect: async (sourceId) => {
     await apiFetch(`${BASE}/sources/${encodeURIComponent(sourceId)}`, { method: 'DELETE' });
   },
-  async wizardUrl(returnOrigin, sourceId) {
+  importExisting: async (sourceId) => {
+    await apiFetch(`${BASE}/sources/${encodeURIComponent(sourceId)}/import-existing`, { method: 'POST' });
+  },
+  async wizardUrl(returnOrigin, { sourceId, ...rest } = {}) {
     const res = await apiFetch<{ url: string }>(`${BASE}/connect-sessions`, {
       method: 'POST',
-      body: JSON.stringify({ returnOrigin, sourceId: sourceId ?? null }),
+      body: JSON.stringify({ ...rest, returnOrigin, sourceId: sourceId ?? null }),
     });
     return res.url;
   },

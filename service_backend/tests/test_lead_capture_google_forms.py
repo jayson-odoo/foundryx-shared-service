@@ -181,7 +181,7 @@ def _sign_in(client, wiz):
 
 def _connect(client, key, form=FORM, **session) -> dict:
     wiz = _wizard(client, key, channel="google_forms", stopAfter="forms", **session)
-    assert _sign_in(client, wiz).status_code == 200
+    assert _sign_in(client, wiz).status_code == 204
     res = client.post(f"{WIZ}/google-forms/connect", json={"formId": form}, headers=wiz)
     assert res.status_code == 200, res.text
     return res.json()
@@ -284,7 +284,12 @@ def test_staff_can_open_the_page_on_a_channel(client, lc, practice):  # noqa: F8
 # ── sign in and connect (A3, A4, A12) ───────────────────────────────────────
 
 def test_sign_in_gives_the_page_a_short_token_and_keeps_the_rest(client, crm, google, lc):  # noqa: F811
-    res = _sign_in(client, _wizard(client, crm))
+    wiz = _wizard(client, crm)
+    early = client.post(f"{WIZ}/google-forms/picker", headers=wiz)
+    assert (early.status_code, early.json()["error"]["code"]) == (409, "LOGIN_REQUIRED")
+    signed = _sign_in(client, wiz)
+    assert signed.status_code == 204 and not signed.content
+    res = client.post(f"{WIZ}/google-forms/picker", headers=wiz)
     assert res.json() == {
         "accessToken": ACCESS, "forms": [], "pickerApiKey": "picker-browser-key", "projectNumber": "123456789012",
     }
@@ -749,9 +754,10 @@ def test_no_token_or_answer_in_any_log_line_or_answer(client, crm, google, lc, p
 
 def test_simulated_end_to_end(client, crm, practice, lc, posts):  # noqa: F811
     wiz = _wizard(client, crm, channel="google_forms")
-    login = _sign_in(client, wiz).json()
-    assert login["accessToken"] is None and len(login["forms"]) == 2
-    form = login["forms"][0]["id"]
+    _sign_in(client, wiz)
+    picker = client.post(f"{WIZ}/google-forms/picker", headers=wiz).json()
+    assert picker["accessToken"] is None and picker["pickerApiKey"] is None and len(picker["forms"]) == 2
+    form = picker["forms"][0]["id"]
     source = client.post(f"{WIZ}/google-forms/connect", json={"formId": form}, headers=wiz).json()
     done = client.post(f"{WIZ}/finish", headers=wiz).json()
     assert done["signedInAs"] == "signed-in@example.com"

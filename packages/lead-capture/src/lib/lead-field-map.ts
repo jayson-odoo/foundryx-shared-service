@@ -22,6 +22,7 @@ const STANDARD_KEYS: Record<string, LeadFieldType> = {
   last_name: 'name',
   email: 'email',
   phone_number: 'phone',
+  respondent_email: 'email', // Google Forms
 };
 
 /** Per-row error for the field list, or none (mirrors `field_service.set_fields`). */

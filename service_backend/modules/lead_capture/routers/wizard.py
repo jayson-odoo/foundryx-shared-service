@@ -192,19 +192,27 @@ def google_connect(
     )
 
 
-@router.post("/wizard/google-forms/login", response_model=schemas.GoogleFormsLogin)
+@router.post("/wizard/google-forms/login", status_code=204)
 def google_forms_login(
     body: schemas.GoogleLoginRequest,
-    response: Response,
     principal: WizardPrincipal = Depends(get_wizard),
     db: Session = Depends(get_db),
-) -> schemas.GoogleFormsLogin:
+) -> None:
     try:
-        out = google_forms_service.wizard_login(db, principal, body.code, body.redirectUri)
+        google_forms_service.wizard_login(db, principal, body.code, body.redirectUri)
     except sessions.SessionError as exc:
         raise _api(exc)
+
+
+@router.post("/wizard/google-forms/picker", response_model=schemas.GoogleFormsPicker)
+def google_forms_picker(
+    response: Response, principal: WizardPrincipal = Depends(get_wizard), db: Session = Depends(get_db)
+) -> schemas.GoogleFormsPicker:
     response.headers["Cache-Control"] = "no-store"  # the picker's access token
-    return schemas.GoogleFormsLogin(**out)
+    try:
+        return schemas.GoogleFormsPicker(**google_forms_service.picker(db, principal))
+    except sessions.SessionError as exc:
+        raise _api(exc)
 
 
 @router.post("/wizard/google-forms/connect", response_model=schemas.SourceItem)

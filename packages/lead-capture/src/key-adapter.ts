@@ -39,8 +39,11 @@ export function createKeyAdapter({ leadsUrl, ...options }: KeyAdapterOptions): L
     allSources,
     listSources: async (query) => pageSources(await allSources(), query),
     disconnect: (id) => call<void>('DELETE', source(id)),
-    createConnectSession: ({ returnOrigin, sourceId }) =>
-      call<{ url: string }>('POST', '/connect-sessions', { returnOrigin, sourceId: sourceId ?? null }),
+    createConnectSession: ({ sourceId, ...rest }) =>
+      call<{ url: string }>('POST', '/connect-sessions', { ...rest, sourceId: sourceId ?? null }),
+    importExisting: async (id) => {
+      await call('POST', source(id, '/import-existing'));
+    },
     listForms: (id) => call<LeadFormList>('GET', source(id, '/forms')),
     formQuestions: (id, formId) =>
       call<LeadFormQuestions>('GET', source(id, `/forms/${encodeURIComponent(formId)}/questions`)),

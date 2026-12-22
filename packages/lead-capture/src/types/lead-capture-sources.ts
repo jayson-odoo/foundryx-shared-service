@@ -29,9 +29,11 @@ export interface StaffLead {
   deliveryStatus: DeliveryStatus | null;
 }
 
-/** One Instant Form answer as the platform sent it. */
+/** One form answer as the platform sent it. */
 export interface LeadAnswer {
   key: string;
+  /** The question's words, when the platform's key is not readable. */
+  label?: string;
   values: string[];
 }
 

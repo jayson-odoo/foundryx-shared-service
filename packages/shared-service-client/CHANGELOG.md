@@ -10,6 +10,14 @@ regenerate it, then describe what changed in the public routes.
 
 ## [Unreleased]
 
+## [0.3.0] - 2026-12-22
+
+Release tag: `foundryx-shared-service-client-v0.3.0`.
+
+### Added
+- `POST /api/v1/lead-capture/sources/{source_id}/import-existing`.
+- A lead source's `accountEmail` and `problem`; a lead answer's `label`; `channel` and `stopAfter` on `POST /api/v1/lead-capture/connect-sessions`.
+
 ## [0.2.0] - 2026-12-22
 
 Release tag: `foundryx-shared-service-client-v0.2.0`.

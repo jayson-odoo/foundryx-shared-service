@@ -15,6 +15,12 @@ describe('Google sign-in dialog (plan 68)', () => {
     expect(url.searchParams.get('redirect_uri')).toBe('https://host/wa-callback');
     expect(url.searchParams.get('state')).toBe('st4te');
     expect(url.searchParams.get('scope')).toBe(opts.scopes.join(' '));
+    expect(url.searchParams.get('include_granted_scopes')).toBe('true');
+  });
+
+  it('can leave out what the person granted before', () => {
+    const url = new URL(googleDialogUrl({ ...opts, onlyTheseScopes: true }, 'https://host/wa-callback', 's'));
+    expect(url.searchParams.get('include_granted_scopes')).toBe('false');
   });
 
   it('takes only the code relayed with its own state, from its own origin', async () => {

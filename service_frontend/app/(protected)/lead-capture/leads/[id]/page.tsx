@@ -133,7 +133,7 @@ export default function LeadDetailPage({ params }: { params: Promise<{ id: strin
                     <dl className="divide-y divide-border">
                       {detail.lead.answers.length === 0 ? <Row label="Answers" value="-" /> : null}
                       {detail.lead.answers.map((a, i) => (
-                        <Row key={`${a.key}-${i}`} label={humanize(a.key)} value={a.values?.join(', ') || '-'} />
+                        <Row key={`${a.key}-${i}`} label={a.label ?? humanize(a.key)} value={a.values?.join(', ') || '-'} />
                       ))}
                     </dl>
                   </CardContent>

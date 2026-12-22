@@ -12,9 +12,10 @@ export const staffLeadCaptureAdapter: LeadCaptureAdapter = {
   listSources: (query) => leadCaptureSourcesService.listSources(query),
   allSources: () => leadCaptureService.listSources(),
   disconnect: (sourceId) => leadCaptureSourcesService.disconnect(sourceId),
-  createConnectSession: async ({ returnOrigin, sourceId }) => ({
-    url: await leadCaptureSourcesService.wizardUrl(returnOrigin, sourceId),
+  createConnectSession: async ({ returnOrigin, ...input }) => ({
+    url: await leadCaptureSourcesService.wizardUrl(returnOrigin, input),
   }),
+  importExisting: (sourceId) => leadCaptureSourcesService.importExisting(sourceId),
   listForms: (sourceId) => leadCaptureService.listForms(sourceId),
   formQuestions: (sourceId, formId) => leadCaptureService.formQuestions(sourceId, formId),
   saveFieldMap: (sourceId, formId, map) => leadCaptureService.saveFieldMap(sourceId, formId, map),

@@ -379,6 +379,12 @@ export const mockIntegrationService: IntegrationService = {
     return delay({ ...connections.find((c) => c.id === id)! });
   },
 
+  async history(id: string) {
+    const c = connections.find((x) => x.id === id);
+    if (!c) throw new Error('Connection not found.');
+    return delay([{ id: `${id}:1`, at: c.createdAt, who: null, action: 'connected' as const, fields: [] }]);
+  },
+
   async test(id: string, target?: string) {
     const c = connections.find((x) => x.id === id);
     if (!c) throw new Error('Connection not found.');

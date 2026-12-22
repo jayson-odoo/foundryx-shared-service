@@ -6,6 +6,7 @@
 import { apiFetch, apiFetchText } from '@/lib/api-client';
 import type {
   Connection,
+  ConnectionHistoryItem,
   ConnectionInput,
   IntegrationProvider,
   TestConnectionResult,
@@ -74,5 +75,8 @@ export const realIntegrationService: IntegrationService = {
     return apiFetch<Connection>(`/integrations/connections/${id}/activate`, {
       method: 'POST',
     });
+  },
+  history(id) {
+    return apiFetch<ConnectionHistoryItem[]>(`/integrations/connections/${id}/history`);
   },
 };

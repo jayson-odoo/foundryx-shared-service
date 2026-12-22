@@ -66,7 +66,15 @@ const PROVIDER: IntegrationProvider = {
   ],
 };
 
-function Wrapper({ editing, defaultAuth = 'basic' }: { editing: boolean; defaultAuth?: string }) {
+function Wrapper({
+  editing,
+  defaultAuth = 'basic',
+  provider = PROVIDER,
+}: {
+  editing: boolean;
+  defaultAuth?: string;
+  provider?: IntegrationProvider;
+}) {
   const form = useForm<ConnectionFormValues>({
     defaultValues: { ...defaultsForProvider(PROVIDER), config: { auth: defaultAuth, baseUrl: '', appId: '' } },
   });
@@ -77,7 +85,7 @@ function Wrapper({ editing, defaultAuth = 'basic' }: { editing: boolean; default
         editing={editing}
         creating
         providers={[PROVIDER]}
-        provider={PROVIDER}
+        provider={provider}
         onProviderChange={vi.fn()}
         connection={null}
       />
@@ -178,5 +186,20 @@ describe('ConfigurationTab - field hint (SS-STOCK-PAGE-PAUSE-CONFIG)', () => {
       <PauseWrapper editing connection={{ ...PAUSE_CONNECTION, fieldHints: {} }} />,
     );
     expect(container.querySelector('[data-field-hint]')).toBeNull();
+  });
+});
+
+describe('ConfigurationTab - copyValues', () => {
+  const ORIGIN = 'https://app.example.com';
+
+  it.each([true, false])('shows the addresses to copy (editing: %s)', (editing) => {
+    render(<Wrapper editing={editing} provider={{ ...PROVIDER, copyValues: [{ label: 'Origin', value: ORIGIN }] }} />);
+    expect(screen.getByLabelText('Origin')).toHaveValue(ORIGIN);
+    expect(screen.getByRole('button', { name: 'Copy Origin' })).toBeInTheDocument();
+  });
+
+  it('shows none for a provider that has none', () => {
+    render(<Wrapper editing />);
+    expect(screen.queryByRole('button', { name: /^Copy / })).not.toBeInTheDocument();
   });
 });

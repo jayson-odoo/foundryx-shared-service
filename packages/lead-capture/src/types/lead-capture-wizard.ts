@@ -12,6 +12,11 @@ export interface WizardFormNotice {
   unmappedCount: number;
 }
 
+export interface SourceProblem {
+  code: string;
+  questionKeys: string[];
+}
+
 export interface WizardSource {
   id: string;
   platform: string;
@@ -25,6 +30,10 @@ export interface WizardSource {
   fieldMap: Record<string, Record<string, string>>;
   lastLeadAt: string | null;
   createdAt: string;
+  /** Who signed in at the platform, when it says so. */
+  accountEmail?: string | null;
+  /** Set while a mapped question is no longer on the form. */
+  problem?: SourceProblem | null;
 }
 
 export interface WizardSessionGrant {
@@ -57,6 +66,15 @@ export interface WizardGoogleLoginConfig {
   scopes: string[];
 }
 
+/** What Google's picker needs, asked for each time it opens. Practice mode:
+ * only `forms`, to choose from here. */
+export interface WizardGoogleFormsPicker {
+  accessToken: string | null;
+  pickerApiKey: string | null;
+  projectNumber: string | null;
+  forms: WizardPage[];
+}
+
 export interface WizardGoogleFormResult {
   id: string;
   name: string;
@@ -74,6 +92,11 @@ export interface WizardContext {
   channels: WizardChannel[];
   login: WizardLoginConfig;
   googleLogin: WizardGoogleLoginConfig;
+  googleFormsLogin?: WizardGoogleLoginConfig;
+  /** The channel the opener asked for. */
+  channel?: string | null;
+  /** `forms`: the page ends once the Page, account or form is chosen. */
+  stopAfter?: string | null;
   returnOrigin: string | null;
   source: WizardSource | null;
 }

@@ -19,7 +19,7 @@ import { CHANNEL_CAPABILITIES, CHANNEL_TYPES } from '@/lib/channel-capabilities'
 import { cn } from '@/lib/utils';
 import type { Channel, ChannelType } from '@/types/omnichannel';
 import { OriginsEditor } from '@/app/(protected)/omnichannel/settings/embed/origins-editor';
-import { CopyField } from '@/app/(protected)/omnichannel/settings/embed/copy-field';
+import { CopyField } from '@/components/platform/copy-field';
 import { MockEmbeddedSignupDialog } from './mock-embedded-signup-dialog';
 import { FxChannelConnectWizard } from './fx-channel-connect-wizard';
 import { useChannelConnectWizard } from './use-channel-connect-wizard';

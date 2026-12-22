@@ -607,7 +607,7 @@ The hosted page calls `/public/lead-capture/*` with its scoped token; you never 
 `POST /wizard/google/source` (`201 {"source", "url", "key"}`; again in the same session = same source, new key),
 `POST /wizard/google/login`, `GET /wizard/google/accounts`, `GET /wizard/google/accounts/{accountId}/forms`,
 `POST /wizard/google/connect {"accountId", "formIds"}` (section 8b),
-`POST /wizard/google-forms/login`, `POST /wizard/google-forms/connect {"formId"}` (section 9),
+`POST /wizard/google-forms/login`, `POST /wizard/google-forms/picker`, `POST /wizard/google-forms/connect {"formId"}` (section 9),
 `GET /wizard/sources/{id}`, `GET|PUT /wizard/sources/{id}/forms`, `GET /wizard/fields`,
 `GET /wizard/sources/{id}/forms/{formId}/questions`, `PUT /wizard/sources/{id}/field-map`,
 `POST /wizard/sources/{id}/test-lead`, `GET /wizard/sources/{id}/test-lead` (newest test lead: the Test step passes on a NEW one), `POST /wizard/finish`.

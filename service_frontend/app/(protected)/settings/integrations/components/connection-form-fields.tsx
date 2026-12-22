@@ -22,6 +22,7 @@ import {
 } from '@/components/ui/select';
 import { FormRow } from '@/components/platform/resource-form';
 import { ClampedText } from '@/components/platform/clamped-text';
+import { CopyField } from '@/components/platform/copy-field';
 import { SearchSelect, type SearchSelectGroup } from '@/components/platform/search-select';
 import { SecretInput } from '@/components/platform/secret-input';
 import { StatusBadge } from '@/components/platform/status-badge';
@@ -52,6 +53,7 @@ const TYPE_LABELS: Record<string, string> = {
   calendar: 'Calendar',
   meeting_bot: 'Meeting bot',
   catalogue: 'Catalogue',
+  google_forms: 'Google Forms',
 };
 
 export interface ConfigurationTabProps {
@@ -299,6 +301,13 @@ export function ConfigurationTab({
 
         {provider && (
           <>
+            {(provider.copyValues ?? []).map((c) => (
+              <FormRow key={c.label} label={c.label}>
+                <div className="max-w-sm">
+                  <CopyField value={c.value} ariaLabel={c.label} />
+                </div>
+              </FormRow>
+            ))}
             {basic.map((f) => (
               <ProviderFieldRow
                 key={f.key}

@@ -345,8 +345,8 @@ class PickableForm(BaseModel):
     name: str
 
 
-class GoogleFormsLogin(BaseModel):
-    """What Google's picker needs, and only once the sign-in is done.
+class GoogleFormsPicker(BaseModel):
+    """What Google's picker needs, asked for each time it opens.
     ``accessToken`` dies within the hour; the refresh token never leaves the
     server. ``pickerApiKey`` is a browser key limited to our own web address.
     Simulated: only ``forms``."""
@@ -357,7 +357,7 @@ class GoogleFormsLogin(BaseModel):
     forms: List[PickableForm] = []
 
     def __repr__(self) -> str:  # the token never reaches a repr / log line
-        return "GoogleFormsLogin(accessToken=***)"
+        return "GoogleFormsPicker(accessToken=***)"
 
     __str__ = __repr__
 

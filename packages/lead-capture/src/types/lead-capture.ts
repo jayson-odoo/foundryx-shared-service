@@ -4,7 +4,7 @@
  * Everything is the signed-in company's own data (one product = one company).
  */
 
-import type { LeadSourceStatus } from './lead-capture-wizard';
+import type { LeadSourceStatus, SourceProblem } from './lead-capture-wizard';
 
 /** A gateway key as listed (never the plaintext). */
 export interface LeadKeyItem {
@@ -58,7 +58,7 @@ export interface LeadFormNotice {
   unmappedCount: number;
 }
 
-/** A connected lead source (a Facebook Page today). */
+/** A connected lead source. */
 export interface LeadSourceItem {
   id: string;
   platform: string;
@@ -72,6 +72,8 @@ export interface LeadSourceItem {
   fieldMap: Record<string, Record<string, string>>;
   lastLeadAt: string | null;
   createdAt: string;
+  accountEmail?: string | null;
+  problem?: SourceProblem | null;
 }
 
 export interface LeadFormQuestion {

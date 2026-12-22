@@ -66,6 +66,7 @@ export const FX_TYPE_LABELS: Record<string, string> = {
   migration: 'Migration',
   scm: 'Source control',
   catalogue: 'Catalogue',
+  google_forms: 'Google Forms',
 };
 
 export interface UseConnectionsListConfigOptions {
@@ -157,7 +158,7 @@ export function useConnectionsListConfig({
         header: ({ column }) => <DataGridColumnHeader title="Type" column={column} />,
         cell: ({ row }) => (
           <span className="text-sm text-foreground">
-            {TYPE_LABELS[row.original.type] ?? row.original.type}
+            {FX_TYPE_LABELS[row.original.type] ?? row.original.type}
           </span>
         ),
         size: 110,

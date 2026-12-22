@@ -88,12 +88,8 @@ def _app(db: Session) -> GoogleFormsApp:
     return app
 
 
-def wizard_login(
-    db: Session, principal: WizardPrincipal, code: str, redirect_uri: Optional[str]
-) -> Dict[str, Any]:
-    """Exchange ``code`` and keep the sign-in (Fernet) on the session. Returns
-    what Google's picker needs: the short-lived access token (never the
-    refresh token), the picker's key and the project number."""
+def wizard_login(db: Session, principal: WizardPrincipal, code: str, redirect_uri: Optional[str]) -> None:
+    """Exchange ``code`` and keep the sign-in (Fernet) on the session."""
     app = _app(db)
     code = (code or "").strip()
     if not code or len(code) > 2048:
@@ -124,23 +120,35 @@ def wizard_login(
     )
     row.google_forms_expires_at = _now() + min(LOGIN_TTL, timedelta(seconds=creds["expiresIn"]))
     db.commit()
-    return {
-        "accessToken": None if dev else creds["accessToken"],
-        "pickerApiKey": app.picker_api_key or None,
-        "projectNumber": app.project_number,
-        "forms": [dict(f) for f in google_forms.DEV_FORMS] if dev else [],
-    }
 
 
-def _login(principal: WizardPrincipal) -> Dict[str, Any]:
+def _login(principal: WizardPrincipal, app: GoogleFormsApp) -> Dict[str, Any]:
     row = principal.session
     expires = backfill_service._aware(row.google_forms_expires_at)
     if not row.google_forms_encrypted or expires is None or expires <= _now():
         raise SessionError(409, "LOGIN_REQUIRED", SIGN_IN_AGAIN)
     try:
-        return decrypt_secret(row.google_forms_encrypted)
+        login = decrypt_secret(row.google_forms_encrypted)
     except Exception:  # noqa: BLE001 - undecryptable: sign in again
         raise SessionError(409, "LOGIN_REQUIRED", SIGN_IN_AGAIN) from None
+    if bool(login.get("dev")) != app.simulated:
+        raise SessionError(409, "LOGIN_REQUIRED", SIGN_IN_AGAIN)
+    return login
+
+
+def picker(db: Session, principal: WizardPrincipal) -> Dict[str, Any]:
+    """What Google's picker needs, read each time it opens so the page holds
+    it only then: the short-lived access token (never the refresh token), the
+    picker's key and the project number. Practice: the sample forms."""
+    app = _app(db)
+    login = _login(principal, app)
+    if app.simulated:
+        return {"forms": [dict(f) for f in google_forms.DEV_FORMS]}
+    return {
+        "accessToken": login["accessToken"],
+        "pickerApiKey": app.picker_api_key,
+        "projectNumber": app.project_number,
+    }
 
 
 # ── connect ─────────────────────────────────────────────────────────────────
@@ -165,7 +173,7 @@ def connect(db: Session, principal: WizardPrincipal, form_id: str) -> LcSource:
     id, field map and leads). The form is read once first: what Google refuses
     now would only fail later, with nobody watching."""
     app = _app(db)
-    login = _login(principal)
+    login = _login(principal, app)
     clean = google_forms.valid_form_id(form_id)
     if clean is None:
         raise SessionError(422, "invalid_form_id", "Choose a Google Form.")
@@ -177,9 +185,7 @@ def connect(db: Session, principal: WizardPrincipal, form_id: str) -> LcSource:
         if bound.account_ref != clean:
             raise SessionError(409, "wrong_form", "Choose the form this source was connected with.")
     api = GoogleFormsClient(app)
-    dev = bool(login.get("dev"))
-    if dev != app.simulated:
-        raise SessionError(409, "LOGIN_REQUIRED", SIGN_IN_AGAIN)
+    dev = app.simulated
     try:
         form = api.form(login["accessToken"], clean, dev=dev)
         api.check_answers(login["accessToken"], clean, dev=dev)

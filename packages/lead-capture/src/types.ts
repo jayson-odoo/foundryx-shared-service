@@ -16,6 +16,8 @@ import type {
 /** `leads7d`: leads of the last 7 days, when the host can count them. */
 export type LeadSource = LeadSourceItem & { leads7d?: number };
 
+export type LeadChannel = 'facebook' | 'google' | 'google_forms';
+
 /** One page of the Sources list. `page` starts at 0. */
 export interface SourceQuery {
   page: number;
@@ -29,6 +31,11 @@ export interface SourceQuery {
 export interface ConnectInput {
   /** Reconnect this source, or map its fields. */
   sourceId?: string;
+  /** Opens on this channel's sign-in; the person chooses when omitted. */
+  channel?: LeadChannel;
+  /** `forms`: ends once the Page, account or form is chosen, for a host that
+   * maps the fields itself. */
+  stopAfter?: 'forms';
 }
 
 export interface ConnectResult {
@@ -62,6 +69,9 @@ export interface LeadCaptureAdapter {
   saveFields(fields: LeadField[]): Promise<LeadFieldList>;
   /** True when sources carry `leads7d`; the column shows only then. */
   countsLeads?: boolean;
+  /** Google Forms: bring in every answer sent before the form was connected.
+   * The menu item shows only when this is given. */
+  importExisting?(sourceId: string): Promise<void>;
   /** Only for `LeadDelivery`. */
   receivers?: LeadReceiverCalls;
 }

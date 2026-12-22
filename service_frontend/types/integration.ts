@@ -24,7 +24,9 @@ export type IntegrationType =
   // one-active-per-type index.
   | 'migration'
   // PLANNER-3D-PUBLIC-S1: the public planner's product catalogue (CRM C1).
-  | 'catalogue';
+  | 'catalogue'
+  // Our own Google app for Google Forms (platform workspace only).
+  | 'google_forms';
 
 /** Connection health - UNVERIFIED until a test passes, ERROR on failures. */
 export type ConnectionStatus = 'ACTIVE' | 'UNVERIFIED' | 'ERROR';
@@ -88,6 +90,18 @@ export interface IntegrationProvider {
   /** Present = the provider offers an optional targeted test (SMTP: send a
    *  real email to an address). Null = connection check only. */
   testTarget: { label: string; placeholder: string } | null;
+  /** Addresses to paste into the vendor's own console; none when absent. */
+  copyValues?: Array<{ label: string; value: string }>;
+}
+
+/** One change to a connection: who, when, and the changed fields by NAME. */
+export interface ConnectionHistoryItem {
+  id: string;
+  at: string; // ISO
+  who: string | null;
+  action: 'connected' | 'changed' | 'set_active' | 'disconnected';
+  /** Field labels; a value is never sent. */
+  fields: string[];
 }
 
 /**
