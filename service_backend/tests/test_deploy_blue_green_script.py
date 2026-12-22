@@ -137,6 +137,7 @@ def _run(tmp_path, dotenv=None, compose=None, **env_over):
     # `sudo install` really copies (so a test can read the Caddy site file); nothing else runs.
     _exe(bin_dir / "sudo", '#!/bin/sh\necho "sudo $*" >> "$FAKE_LOG"\nif [ "$1" = install ]; then shift; exec install "$@"; fi\nexit 0\n')
     _exe(bin_dir / "sleep", "#!/bin/sh\nexit 0\n")
+    _exe(bin_dir / "timeout", '#!/bin/sh\n[ -z "$FAKE_TIMEOUT_LOG" ] || echo "timeout $*" >> "$FAKE_LOG"\nshift\nexec "$@"\n')
     env = {
         "PATH": f"{bin_dir}:{os.environ.get('PATH', '')}",
         "HOME": str(tmp_path),
@@ -287,7 +288,7 @@ def test_the_studio_gets_a_derived_cookie_secret_that_never_shows(tmp_path):
     assert secret not in calls and secret not in result.stdout + result.stderr
     # The image is pulled before the secret exists on disk, and the file goes even when the deploy is killed.
     assert calls.index(f" pull {STUDIO_PIN}") < calls.index("studio_adapter.session_secret")
-    assert "trap 'rm -rf \"$work\"' EXIT" in SCRIPT.read_text()
+    assert "trap cleanup EXIT" in SCRIPT.read_text()
     assert not [p for p in (tmp_path / "deploy").rglob("*") if p.is_file() and secret in p.read_text(errors="ignore")]
 
 
@@ -305,14 +306,29 @@ def test_the_image_is_pulled_as_the_robot_and_its_token_never_shows(tmp_path):
     assert result.returncode == 0, result.stdout + result.stderr
     assert "exec cid_backend_green python -m modules.planner3d.studio_adapter.image_registry" in calls
     assert "stub: registry token came on stdin" in calls and "stub: no private docker config" not in calls
-    login = next(line for line in calls.splitlines() if " login ghcr.io " in line)
-    pull = next(line for line in calls.splitlines() if line.endswith(f" pull {STUDIO_PIN}"))
+    login = next(line for line in calls.splitlines() if line.startswith("docker ") and " login ghcr.io " in line)
+    pull = next(line for line in calls.splitlines() if line.startswith("docker ") and line.endswith(f" pull {STUDIO_PIN}"))
     config = login.split()[2]
     assert login == f"docker --config {config} login ghcr.io -u zzt-robot --password-stdin"
     assert pull == f"docker --config {config} pull {STUDIO_PIN}"
     # Never the host's own docker sign-in, and nothing is left behind.
     assert config.startswith(str(scratch)) and list(scratch.iterdir()) == []
     assert STUDIO_TOKEN not in calls and STUDIO_TOKEN not in result.stdout + result.stderr
+
+
+def test_the_studio_comes_after_everything_the_release_needs_and_every_step_has_a_time_limit(tmp_path):
+    """A registry that never answers must not hold the workers, the active color or the deploy lock."""
+    scratch = tmp_path / "scratch"
+    (scratch / "foundryx-studio.killed").mkdir(parents=True)  # left by a deploy killed the hard way
+    result, calls, _active = _run(tmp_path, compose=_studio_compose(STUDIO_PIN), **STUDIO, TMPDIR=str(scratch), FAKE_TIMEOUT_LOG="1")
+    assert result.returncode == 0, result.stdout + result.stderr
+    first = _line_index(calls, "studio_adapter.image_registry")
+    assert _line_index(calls, "--no-deps worker_workflow") < _line_index(calls, "stub: unauthenticated ping", last=True) < first
+    limited = [line for line in calls.splitlines() if line.startswith("timeout ")]
+    for step in ("image_registry", " login ghcr.io ", f" pull {STUDIO_PIN}", "session_secret", "--profile studio up "):
+        assert any(step in line for line in limited), step
+    assert _line_index(calls, " logout ghcr.io") > _line_index(calls, f" pull {STUDIO_PIN}")
+    assert list(scratch.iterdir()) == []
 
 
 @pytest.mark.parametrize("over", [{"FAKE_STUDIO_LOGIN": ""}, {"FAKE_STUDIO_LOGIN": "Traceback: boom"}, {"FAKE_LOGIN_REFUSED": "1"}])

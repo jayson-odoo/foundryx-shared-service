@@ -808,7 +808,7 @@ classic token with `read:packages` only, and press Test connection. The token is
 encrypted and never shown again. With a pinned tag, `scripts/blue_green_deploy.sh`:
 - adds `handle /studio/*` to the Caddy site block before the frontend catch-all
   (`handle`, not `handle_path`: the app's basePath is `/studio`, the prefix must reach it);
-- after the swap, reads the robot's sign-in from the new backend and pulls the image under a
+- as the last step of the release, reads the robot's sign-in from the new backend and pulls the image under a
   throwaway docker config. No sign-in, or a refused one: a warning, the release goes on and a
   running studio stays as it is;
 - derives the studio's cookie secret from `JWT_SECRET` in the new backend

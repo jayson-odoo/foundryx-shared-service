@@ -16,7 +16,9 @@ Goal: a salesperson can open the designer from a retail lead in production, and 
   account (token with `read:packages` only) saved on the operator's Settings > Integrations as "Designer image":
   encrypted, write only, with a Test button that reads this image. No other workspace is offered it or can make it.
   The token reaches docker on a pipe, under a throwaway docker config; it never shows in the log, on a command line or
-  in a file left behind. No sign-in or a refused one = a warning; the release goes on and the running studio stays.
+  in a file left behind. No sign-in, a refused one or a registry that does not answer
+  = a warning; the studio is the last step, with a time limit on each part, so the release is already complete and the
+  running studio stays.
 - AC-6 No `STUDIO_IMAGE`, `STUDIO_AUTH_SECRET`, `STUDIO_EN_ORIGINS` or `STUDIO_HOST_PORT` anywhere.
 
 Who loses access: nobody. The studio was never hosted, so no open session exists; both switches are new.
