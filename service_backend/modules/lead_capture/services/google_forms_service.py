@@ -221,7 +221,7 @@ def connect(db: Session, principal: WizardPrincipal, form_id: str) -> LcSource:
     now = _now()
     source = _own_source(db, principal.tenant_id, clean)
     if source is not None:
-        db.refresh(source)  # its state may have changed while Google answered
+        source = source_service.locked_source(db, source.id)  # it may have changed while Google answered
     before = source.status if source is not None else None
     if source is None:
         source = LcSource(
@@ -296,14 +296,14 @@ def form_questions(db: Session, source: LcSource, form_id: str) -> Dict[str, Any
     app = google_forms_app.load(db)
     if app is None:
         raise SourceError(409, "channel_unavailable", "Google Forms is not available right now.")
-    api = GoogleFormsClient(app)
+    api, used = GoogleFormsClient(app), source.credentials_encrypted
     try:
         access = _access(source, api)
         form = api.form(access.token, form_id, dev=access.dev)
     except GoogleError as exc:
         if exc.code == "unreachable":
             raise SourceError(502, "google_unreachable", "Google could not be reached. Try again.") from None
-        source_service.mark_needs_reconnect(db, source.id)
+        source_service.mark_needs_reconnect(db, source.id, credentials=used)
         raise SourceError(400, "token_invalid" if exc.code == "token_invalid" else "google_refused", exc.message) from None
     return {"formId": form_id, "formName": form.title, "data": form.questions}
 
@@ -475,6 +475,7 @@ def read_source(db: Session, source_id: str) -> int:
     started = _now()
     if not backfill_service._claim(db, source_id, started):
         return 0  # a run is already in flight
+    used = _stored_sign_in(db, source_id)
     try:
         access, form, labels = _open_form(db, api, source_id)
         read = _read_answers(db, api, access, source_id, form, labels, old=False)
@@ -482,7 +483,7 @@ def read_source(db: Session, source_id: str) -> int:
         backfill_service._finish(db, source_id, error=None)
         return 0
     except GoogleError as exc:
-        backfill_service._finish(db, source_id, error=_refused(db, source_id, exc))
+        backfill_service._finish(db, source_id, error=_refused(db, source_id, exc, used))
         return 0
     except Exception:
         db.rollback()
@@ -494,12 +495,20 @@ def read_source(db: Session, source_id: str) -> int:
     return read.leads
 
 
-def _refused(db: Session, source_id: str, exc: GoogleError) -> str:
-    """Act on Google's refusal; returns the plain words for the source."""
+def _stored_sign_in(db: Session, source_id: str) -> Optional[str]:
+    """The encrypted sign-in a run starts with, to tell it from a newer one."""
+    return db.query(LcSource.credentials_encrypted).filter(LcSource.id == source_id).scalar()
+
+
+def _refused(db: Session, source_id: str, exc: GoogleError, used: Optional[str]) -> Optional[str]:
+    """Act on Google's refusal; returns the plain words for the source, or
+    None when it was reconnected since: the refusal is about the old sign-in."""
     db.rollback()
     logger.info("google forms read of source %s refused (%s)", source_id, exc.code)
     if exc.code in ("token_invalid", "refused"):
-        source_service.mark_needs_reconnect(db, source_id)
+        if _stored_sign_in(db, source_id) != used:
+            return None
+        source_service.mark_needs_reconnect(db, source_id, credentials=used)
     return RECONNECT if exc.code == "token_invalid" else exc.message
 
 
@@ -569,6 +578,7 @@ def import_existing(db: Session, source_id: str) -> int:
     db.commit()
     if claimed != 1:
         return 0
+    used = _stored_sign_in(db, source_id)
     try:
         access, form, labels = _open_form(db, api, source_id)
         read = _read_answers(db, api, access, source_id, form, labels, old=True)
@@ -576,7 +586,7 @@ def import_existing(db: Session, source_id: str) -> int:
         _end_import(db, source_id, done=False)
         return 0
     except GoogleError as exc:
-        _end_import(db, source_id, done=False, error=_refused(db, source_id, exc))
+        _end_import(db, source_id, done=False, error=_refused(db, source_id, exc, used))
         return 0
     except Exception:
         _end_import(db, source_id, done=False)

@@ -29,6 +29,7 @@ FILE_SCOPE = "https://www.googleapis.com/auth/drive.file"
 LOGIN_SCOPES = ("openid", "email", FILE_SCOPE)
 PAGE_SIZE = 500
 UNTITLED = "Untitled question"
+_SURROGATE_RE = re.compile("[\ud800-\udfff]")
 _FORM_ID_RE = re.compile(r"^[A-Za-z0-9_-]{1,64}$")
 _TIME_RE = re.compile(r"^(\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d)(\.\d+)?(Z|[+-]\d\d:\d\d)$")
 _CHOICE_TYPES = {"RADIO": "radio", "CHECKBOX": "checkbox", "DROP_DOWN": "dropdown"}
@@ -161,6 +162,18 @@ def read_form(body: Dict[str, Any]) -> FormRead:
     )
 
 
+def storable(value: Any) -> Any:
+    """Google's JSON with half characters (a lone surrogate, which no database
+    or answer can carry) shown as the replacement character."""
+    if isinstance(value, str):
+        return _SURROGATE_RE.sub("\ufffd", value)
+    if isinstance(value, list):
+        return [storable(v) for v in value]
+    if isinstance(value, dict):
+        return {storable(k): storable(v) for k, v in value.items()}
+    return value
+
+
 def answers_from_response(response: Dict[str, Any], labels: Dict[str, str]) -> List[Dict[str, Any]]:
     """One ``FormResponse`` -> ``[{"key", "label", "values"}]`` in the order of
     ``labels`` (question id -> its words); a file upload gives file names only.
@@ -215,7 +228,7 @@ class GoogleFormsClient(GoogleOAuthClient):
         if res.status_code != 200:
             logger.info("google forms read refused (status %s)", res.status_code)
             raise _refusal(res)
-        return json_object(res)
+        return storable(json_object(res))
 
     def form(self, access_token: str, form_id: str, *, dev: bool) -> FormRead:
         if dev:

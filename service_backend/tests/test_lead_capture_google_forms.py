@@ -924,12 +924,58 @@ def test_one_answer_the_database_refuses_does_not_stop_the_rest(client, crm, goo
     assert refused in logged and ANSWER not in logged
 
 
-def test_an_answer_with_a_broken_character_does_not_stop_the_rest(google, lc, source):  # noqa: F811
+def test_an_answer_with_a_broken_character_arrives_and_can_be_read(client, crm, google, lc, source):  # noqa: F811
     google.responses = _three()
+    google.responses[0]["respondentEmail"] = "a\ud800@example.com"
+    google.responses[1]["answers"][Q_NAME]["textAnswers"] = {"answers": [{"value": "Half \ud83d one"}]}
+    assert _run(lc, source) == 3
+    page = client.get(f"{GW}/leads", headers=_gw(crm))
+    assert page.status_code == 200 and "Half \ufffd one" in page.text
+
+
+def test_an_answer_that_cannot_be_encoded_does_not_stop_the_rest(google, lc, source, monkeypatch):  # noqa: F811
+    google.responses = _three()
+    monkeypatch.setattr(google_forms, "storable", lambda value: value)
     google.responses[1]["respondentEmail"] = "a\ud800@example.com"
     before = _row(lc, source).cursor_at
     assert _run(lc, source) == 2
     assert _row(lc, source).cursor_at > before
+
+
+@pytest.mark.parametrize("run", ["read_source", "import_existing"])
+def test_a_run_with_the_old_sign_in_never_undoes_a_reconnect(client, crm, google, lc, posts, source, monkeypatch, run):  # noqa: F811
+    """The refusal of the old sign-in comes after the reconnect."""
+    with lc() as db:
+        db.query(LcSource).filter(LcSource.id == source).update({"import_requested_at": datetime.now(timezone.utc)})
+        db.commit()
+    posts.clear()
+
+    refresh = google_forms.GoogleFormsClient.refresh
+
+    def reconnected_meanwhile(self, *_a, **_k):
+        monkeypatch.setattr(google_forms.GoogleFormsClient, "refresh", refresh)
+        _connect(client, crm)
+        raise google_oauth.GoogleError("token_invalid", "over")
+
+    monkeypatch.setattr(google_forms.GoogleFormsClient, "refresh", reconnected_meanwhile)
+    with lc() as db:
+        assert getattr(google_forms_service, run)(db, source) == 0
+    row = _row(lc, source)
+    assert row.status == "LIVE" and not row.backfill_last_error and "needs_reconnect" not in _changes(posts)
+
+
+def test_the_mark_itself_checks_the_sign_in(lc, source):  # noqa: F811
+    with lc() as db:
+        assert not source_service.mark_needs_reconnect(db, source, credentials="an older sign-in")
+        assert db.get(LcSource, source).status == "LIVE"
+
+
+def test_a_source_saved_without_a_client_id_counts_as_todays(google, lc, source):  # noqa: F811
+    with lc() as db:
+        db.get(LcSource, source).credentials_encrypted = encrypt_secret({"googleRefreshToken": REFRESH, "dev": False})
+        db.commit()
+    google.token_answer = (400, {"error": "unauthorized_client"})
+    assert _run(lc, source) == 0 and _row(lc, source).status == "LIVE"
 
 
 def test_a_token_is_not_in_a_repr():

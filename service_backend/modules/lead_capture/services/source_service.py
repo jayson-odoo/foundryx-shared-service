@@ -396,10 +396,11 @@ def handle_meta_error(db: Session, source: LcSource, exc: MetaLeadError, *, dead
     return mark_needs_reconnect(db, source.id)
 
 
-def mark_needs_reconnect(db: Session, source_id: str) -> bool:
+def mark_needs_reconnect(db: Session, source_id: str, *, credentials: Optional[str] = None) -> bool:
     """Routing -> NEEDS_RECONNECT, once. The guarded UPDATE is the gate: only
     the caller whose update matched records History, queues the event and
-    sends the email."""
+    sends the email. ``credentials``: only while the source still holds this
+    encrypted sign-in, so a refusal never undoes a newer one."""
     db.rollback()
     source = db.get(LcSource, source_id)
     if source is None or source.status not in SOURCE_ROUTING_STATES:
@@ -407,7 +408,11 @@ def mark_needs_reconnect(db: Session, source_id: str) -> bool:
     before = source.status
     moved = (
         db.query(LcSource)
-        .filter(LcSource.id == source_id, LcSource.status == before)
+        .filter(
+            LcSource.id == source_id,
+            LcSource.status == before,
+            *([LcSource.credentials_encrypted == credentials] if credentials else []),
+        )
         .update({"status": SOURCE_NEEDS_RECONNECT}, synchronize_session=False)
     )
     if moved != 1:
