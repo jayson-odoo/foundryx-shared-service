@@ -31,6 +31,10 @@ class SqlHostRefused(SqlSourceError):
     """The host guard refused the server (FOSS-22). Never carries the host."""
 
 
+class SqlHostMalformed(SqlHostRefused):
+    """The typed host is not one server name or address."""
+
+
 class SqlHostNotFound(SqlSourceError):
     """The server name does not resolve right now."""
 

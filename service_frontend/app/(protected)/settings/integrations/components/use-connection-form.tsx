@@ -1,6 +1,6 @@
 'use client';
 
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useRouter } from 'next/navigation';
 import { zodResolver } from '@hookform/resolvers/zod';
 import { useForm, type UseFormReturn } from 'react-hook-form';
@@ -69,6 +69,9 @@ export function useConnectionForm(
     defaultValues: BLANK,
   });
 
+  // The server the "Not on the list" tab just added.
+  const justAllowed = useRef<string | null>(null);
+
   // The picked provider drives the dynamic field schema.
   const providerKey = form.watch('provider');
   const provider = useMemo(
@@ -121,7 +124,22 @@ export function useConnectionForm(
     if (!connection) return;
     const p = providers.find((x) => x.provider === connection.provider);
     if (!p) return;
-    form.reset(valuesForConnection(p, connection));
+    const allowed = justAllowed.current;
+    justAllowed.current = null;
+    const next = valuesForConnection(p, connection);
+    if (allowed === null) {
+      form.reset(next);
+      return;
+    }
+    // Allow was pressed in the middle of an edit: keep what was typed.
+    const keep = (['name', 'config.hosts', 'config.refuse'] as const)
+      .filter((field) => form.getFieldState(field).isDirty)
+      .map((field) => ({ field, typed: form.getValues(field) }));
+    form.reset(next);
+    for (const { field, typed } of keep) {
+      const value = field === 'config.hosts' ? `${typed.trimEnd()}\n${allowed}`.trim() : typed;
+      form.setValue(field, value, { shouldDirty: true });
+    }
   }, [connection, providers, form]);
 
   const onProviderChange = (key: string) => {
@@ -187,8 +205,17 @@ export function useConnectionForm(
     integrationService
       .get(recordId)
       .then(setConnection)
-      .catch(() => {});
+      .catch(() => {
+        justAllowed.current = null;
+      });
   }, [recordId]);
+  const onServerAllowed = useCallback(
+    (server: string) => {
+      justAllowed.current = server;
+      reloadConnection();
+    },
+    [reloadConnection],
+  );
   const buildRecordHref = useCallback(
     (recordId: string, ctx: string, index: number) => connectionFormHref(recordId, { ctx, index }),
     [],
@@ -246,7 +273,7 @@ export function useConnectionForm(
                 id: 'not-listed',
                 label: 'Not on the list',
                 icon: ListX,
-                render: () => <NotListedServers onAllowed={reloadConnection} />,
+                render: () => <NotListedServers key={connection.updatedAt} onAllowed={onServerAllowed} />,
               },
             ]
           : []),
@@ -317,6 +344,7 @@ export function useConnectionForm(
     buildRecordHref,
     loadHistory,
     reloadConnection,
+    onServerAllowed,
   ]);
 
   return { config, form, isLoading, notFound };

@@ -29,8 +29,7 @@ export function createMockAutocountSqlHostService(
   let rows = [...seed];
   return {
     notListed: async () => [...rows],
-    allow: async (connectionId) => {
-      const server = rows.find((r) => r.connectionId === connectionId)?.server;
+    allow: async (_connectionId, server) => {
       rows = rows.filter((r) => r.server !== server);
     },
   };

@@ -18,12 +18,13 @@ from app.schemas.integration import ConnectionUpdateRequest
 from app.services.integration_service import IntegrationService
 
 from ..repositories.sql_host_repository import SqlHostRepository
-from ..sql_source.errors import SqlHostNotFound, SqlHostRefused
+from ..sql_source.errors import SqlHostMalformed, SqlHostNotFound, SqlHostRefused
 from ..sql_source.host_guard import check_sql_host, host_and_port, list_entry
-from ..sql_source.host_list import HOSTS, HostPolicy, SHIPPED, policy_of, policy_row, seed_policy_row
+from ..sql_source.host_list import HOSTS, HostPolicy, SHIPPED, policy_of, policy_row, seed_policy_row, valid_entry
 
 INTERNAL = "internal"
 NOT_FOUND = "not_found"
+NOT_A_SERVER = "not_a_server"
 _NAMES_IN_MESSAGE = 10
 _LOOKUPS = 16
 
@@ -35,7 +36,7 @@ class NotListedView:
     workspace: str
     companies: Tuple[str, ...]
     server: str
-    reason: str  # internal | not_found
+    reason: str  # internal | not_found | not_a_server
 
     @property
     def in_use(self) -> bool:
@@ -53,6 +54,8 @@ def _reason(host: str, port: int, policy: HostPolicy) -> Optional[str]:
     name that does not resolve now counts: where it points is not known."""
     try:
         check_sql_host(host, port, resolve_strict=True, policy=replace(policy, refuse=True, readable=True))
+    except SqlHostMalformed:
+        return NOT_A_SERVER
     except SqlHostRefused:
         return INTERNAL
     except SqlHostNotFound:
@@ -113,13 +116,19 @@ class SqlHostService:
             return None
         return "Not saved. These connections in use are not on the list: " + named(blocked)
 
-    def allow(self, connection_id: str, *, actor_id: Optional[str]) -> None:
+    def allow(self, connection_id: str, server: str, *, actor_id: Optional[str]) -> None:
         """Put the saved server of one connection on the list. The server comes
-        from the connection, never from the caller."""
+        from the connection; ``server`` is what the operator saw, and a tenant
+        may have changed the connection since."""
         conn = self.repo.connection(connection_id)
         target = host_and_port(conn.config_json or {}) if conn is not None else None
         if target is None:
             raise HTTPException(status.HTTP_404_NOT_FOUND, "Connection not found.")
+        entry = list_entry(*target)
+        if entry != server:
+            raise HTTPException(
+                status.HTTP_409_CONFLICT, "The server of this connection was changed. Check the new one before you allow it."
+            )
         seed_policy_row(self.db)
         row = policy_row(self.db)
         self.db.refresh(row, with_for_update=True)  # two operators pressing Allow both land
@@ -128,9 +137,18 @@ class SqlHostService:
             raise HTTPException(
                 status.HTTP_409_CONFLICT, "The list holds something that cannot be read. Open Configuration and save it."
             )
-        if _reason(target[0], target[1], policy) is None:
+        reason = _reason(target[0], target[1], policy)
+        if reason is None:
             return
-        hosts = "\n".join((*policy.entries, list_entry(*target)))
+        if reason == NOT_FOUND:
+            raise HTTPException(
+                status.HTTP_409_CONFLICT, "This server name was not found, so it is not known where it points."
+            )
+        if reason == NOT_A_SERVER or not valid_entry(entry):
+            raise HTTPException(
+                status.HTTP_409_CONFLICT, "This is not one server name or address. Correct the connection first."
+            )
+        hosts = "\n".join((*policy.entries, entry))
         IntegrationService(self.db).update(
             PLATFORM_TENANT_ID, row.id, ConnectionUpdateRequest(config={HOSTS: hosts}), actor_id=actor_id
         )

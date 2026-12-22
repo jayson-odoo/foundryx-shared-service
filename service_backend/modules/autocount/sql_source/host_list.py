@@ -39,7 +39,7 @@ REFUSE = "refuse"
 ON, OFF = "on", "off"
 MAX_ENTRIES = 500
 
-_NAME = re.compile(r"[a-z0-9_]([a-z0-9._-]{0,251}[a-z0-9_])?")
+SERVER_NAME = re.compile(r"[a-z0-9_]([a-z0-9._-]{0,251}[a-z0-9_])?")
 
 
 @dataclass(frozen=True)
@@ -81,7 +81,7 @@ def parse_entry(raw: str) -> Tuple[str, Optional[int], bool]:
     return host, int(port_text), True
 
 
-def _valid_entry(raw: str) -> bool:
+def valid_entry(raw: str) -> bool:
     host, port, ok = parse_entry(raw)
     if not ok or (port is not None and not 1 <= port <= 65535):
         return False
@@ -90,7 +90,7 @@ def _valid_entry(raw: str) -> bool:
             return ipaddress.ip_address(host).version == 6
         except ValueError:
             return False
-    return _NAME.fullmatch(host) is not None
+    return SERVER_NAME.fullmatch(host) is not None
 
 
 def policy_of(config: Any) -> HostPolicy:
@@ -201,7 +201,7 @@ class SqlHostListProvider:
         if len(split_entries(hosts)) > MAX_ENTRIES:
             return f"The list can hold {MAX_ENTRIES} servers."
         for number, line in enumerate(hosts.splitlines(), start=1):
-            if line.strip() and not _valid_entry(line):
+            if line.strip() and not valid_entry(line):
                 return f"Line {number} is not a server or server:port."
         return None
 

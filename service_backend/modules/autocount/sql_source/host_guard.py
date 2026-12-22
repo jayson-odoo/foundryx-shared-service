@@ -30,20 +30,24 @@ from __future__ import annotations
 
 import ipaddress
 import logging
+import re
 import socket
 from typing import Any, Dict, List, Optional, Set, Tuple
 
+from app.database import release_read_transactions
 from app.services.url_guard import _is_blocked_ip, call_within
 
-from .errors import SqlHostNotFound, SqlHostRefused, SqlSourceError
-from .host_list import HostPolicy, load_policy, parse_entry
+from .errors import SqlHostMalformed, SqlHostNotFound, SqlHostRefused, SqlSourceError
+from .host_list import SERVER_NAME, HostPolicy, load_policy, parse_entry
 
 logger = logging.getLogger("foundryx.autocount")
 
 INTERNAL_HOST = "The database host points at a private or internal address."
 UNREACHABLE = "The database server could not be reached. Check the host and port."
+MALFORMED_HOST = "The database host must be one server name or address."
 LIST_UNREADABLE = "The list of allowed servers could not be read, so this server is refused. Try again."
 RESOLVE_TIMEOUT_SECONDS = 5.0
+_INSTANCE = re.compile(r"\\[A-Za-z0-9_$#-]+")
 
 
 def split_instance(host: str) -> Tuple[str, str]:
@@ -97,6 +101,16 @@ def _literal(name: str) -> Optional[ipaddress._BaseAddress]:
         return None
 
 
+def _require_one_server(host: str) -> None:
+    """A driver may read more than one server, or an address scope, out of a
+    host text (libpq takes a comma separated list), so only a plain name or
+    address, with an optional instance, is judged and handed over."""
+    name, instance = split_instance(host.strip())
+    bare = _bare(name)
+    if "%" in bare or not (SERVER_NAME.fullmatch(bare) or _literal(bare)) or (instance and not _INSTANCE.fullmatch(instance)):
+        raise SqlHostMalformed(MALFORMED_HOST)
+
+
 def _resolve(name: str, port: int) -> List[str]:
     """The addresses ``name`` resolves to, in resolver order, de-duplicated.
     Raises ``OSError`` when it does not resolve."""
@@ -142,13 +156,14 @@ def _strict_address(name: str, port: int, *, resolve_strict: bool) -> Optional[s
 _looked_at: Set[Tuple[str, str, int]] = set()
 
 
-def _mark(ref: str, name: str, port: int) -> None:
+def _mark(ref: str, host: str, name: str, port: int) -> None:
     """One log line for a connection that refusing would stop. Looked up once
     per connection and process, so it adds no wait to the next ones."""
     if not ref or (ref, name, port) in _looked_at:
         return
     _looked_at.add((ref, name, port))
     try:
+        _require_one_server(host)
         _strict_address(name, port, resolve_strict=False)
     except SqlHostRefused:
         logger.warning(
@@ -163,16 +178,18 @@ def check_sql_host(
     to connect by name: a server on the list, a name not resolved at save, or
     any server while refusing is off.
 
-    With refusing on it raises ``SqlHostRefused`` when the host is, or resolves
-    to, a blocked address, and ``SqlHostNotFound`` when ``resolve_strict`` and
+    With refusing on it raises ``SqlHostRefused`` when the host is not one plain
+    server, or is, or resolves to, a blocked address, and ``SqlHostNotFound`` when ``resolve_strict`` and
     the name does not resolve. ``policy`` defaults to the saved one."""
     name = _bare(split_instance(host)[0])
     if policy is None:
         policy = load_policy()
+    if policy.refuse:
+        _require_one_server(host)
     if _allowed(name, port, policy):
         return None
     if not policy.refuse:
-        _mark(ref, name, port)
+        _mark(ref, host, name, port)
         return None
     try:
         return _strict_address(name, port, resolve_strict=resolve_strict)
@@ -189,8 +206,11 @@ def connect_target(host: str, port: int, db_type: str, *, ref: str = "") -> Tupl
     then does no lookup of its own). The other drivers get the checked address
     in place of the name (instance suffix kept). A server on the list, or any
     server while refusing is off, connects by name."""
+    # A connection follows, so the caller's read ends here already: reading the
+    # list needs a pool slot of its own, and a full pool would read as "refuse".
+    release_read_transactions()
     address = check_sql_host(host, port, resolve_strict=True, ref=ref)
-    if address is None or address == _bare(split_instance(host)[0]):
+    if address is None or address == _bare(host):
         return host, {}
     if db_type == "postgresql":
         return host, {"hostaddr": address}

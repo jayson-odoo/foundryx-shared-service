@@ -57,10 +57,12 @@ describe('NotListedServers', () => {
     expect(screen.getByText('Main books')).toBeInTheDocument();
     expect(screen.getByText('10.20.30.40:1433')).toBeInTheDocument();
     await userEvent.click(screen.getByRole('button', { name: 'Allow 10.20.30.40:1433' }));
-    expect(service.allow).toHaveBeenCalledWith('conn-1');
+    expect(service.allow).toHaveBeenCalledWith('conn-1', '10.20.30.40:1433');
     await waitFor(() => expect(screen.queryByText('Main books')).not.toBeInTheDocument());
-    expect(onAllowed).toHaveBeenCalledTimes(1);
+    expect(onAllowed).toHaveBeenCalledWith('10.20.30.40:1433');
     expect(screen.getByText('Old books')).toBeInTheDocument();
+    // Its name was not found: where it points is not known, so no Allow.
+    expect(screen.queryByRole('button', { name: /^Allow / })).not.toBeInTheDocument();
   });
 
   it('keeps the row when Allow fails', async () => {

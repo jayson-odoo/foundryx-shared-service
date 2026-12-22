@@ -8,8 +8,10 @@ import { realAutocountSqlHostService } from './autocount-sql-host-service.real';
 
 export interface AutocountSqlHostService {
   notListed(): Promise<NotListedServer[]>;
-  /** Puts the connection's saved server on the list. */
-  allow(connectionId: string): Promise<void>;
+  /** Puts the connection's saved server on the list; refused when it is no
+   *  longer the `server` that was shown. */
+  allow(connectionId: string, server: string): Promise<void>;
 }
 
-export const autocountSqlHostService: AutocountSqlHostService = realAutocountSqlHostService;
+export const autocountSqlHostService: AutocountSqlHostService =
+  realAutocountSqlHostService;

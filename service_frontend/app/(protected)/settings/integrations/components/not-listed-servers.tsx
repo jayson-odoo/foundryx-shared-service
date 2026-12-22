@@ -1,30 +1,54 @@
 'use client';
 
 import { useMemo } from 'react';
-import { LoaderCircleIcon } from 'lucide-react';
 import type { ColumnDef } from '@tanstack/react-table';
+import { LoaderCircleIcon } from 'lucide-react';
+import type { NotListedServer } from '@/types/autocount-sql-host';
+import type { FilterFieldDef, ListQuery, ListResult } from '@/types/resource';
+import { matchesFilterGroup } from '@/lib/client-filter';
+import { toCsv } from '@/lib/csv';
+import { useCan } from '@/hooks/use-can';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent } from '@/components/ui/card';
 import { DataGridColumnHeader } from '@/components/ui/data-grid-column-header';
 import { ClampedText } from '@/components/platform/clamped-text';
-import { ResourceList, type ResourceListConfig } from '@/components/platform/resource-list';
-import { useCan } from '@/hooks/use-can';
-import { matchesFilterGroup } from '@/lib/client-filter';
-import { toCsv } from '@/lib/csv';
-import type { FilterFieldDef, ListQuery, ListResult } from '@/types/resource';
-import type { NotListedServer } from '@/types/autocount-sql-host';
+import {
+  ResourceList,
+  type ResourceListConfig,
+} from '@/components/platform/resource-list';
 import { useNotListedServers } from './use-not-listed-servers';
 
 const REASONS: Record<NotListedServer['reason'], string> = {
   internal: 'Inside our network',
   not_found: 'Name not found',
+  not_a_server: 'Not a server name',
 };
 
-const COLUMNS: { id: string; title: string; size: number; text: (r: NotListedServer) => string }[] = [
-  { id: 'company', title: 'Company', size: 200, text: (r) => r.companies.join(', ') || '-' },
-  { id: 'connection', title: 'Connection', size: 190, text: (r) => r.connectionName },
+const COLUMNS: {
+  id: string;
+  title: string;
+  size: number;
+  text: (r: NotListedServer) => string;
+}[] = [
+  {
+    id: 'company',
+    title: 'Company',
+    size: 200,
+    text: (r) => r.companies.join(', ') || '-',
+  },
+  {
+    id: 'connection',
+    title: 'Connection',
+    size: 190,
+    text: (r) => r.connectionName,
+  },
   { id: 'server', title: 'Server', size: 210, text: (r) => r.server },
-  { id: 'inUse', title: 'In use', size: 90, text: (r) => (r.inUse ? 'Yes' : 'No') },
+  {
+    id: 'inUse',
+    title: 'In use',
+    size: 90,
+    text: (r) => (r.inUse ? 'Yes' : 'No'),
+  },
   { id: 'reason', title: 'Why', size: 160, text: (r) => REASONS[r.reason] },
   { id: 'workspace', title: 'Workspace', size: 170, text: (r) => r.workspace },
 ];
@@ -49,23 +73,43 @@ const FILTERS: FilterFieldDef[] = [
   },
 ];
 
-const textOf = (row: NotListedServer, id: string) => COLUMNS.find((c) => c.id === id)?.text(row) ?? '';
+const textOf = (row: NotListedServer, id: string) =>
+  COLUMNS.find((c) => c.id === id)?.text(row) ?? '';
 
 /** One page of the (small, fully loaded) rows; the ones in use come first. */
-export function notListedPage(rows: NotListedServer[], query: ListQuery): ListResult<NotListedServer> {
+export function notListedPage(
+  rows: NotListedServer[],
+  query: ListQuery,
+): ListResult<NotListedServer> {
   const words = query.search?.toLowerCase();
   const data = rows
-    .filter((r) => !words || COLUMNS.some((c) => c.text(r).toLowerCase().includes(words)))
+    .filter(
+      (r) =>
+        !words || COLUMNS.some((c) => c.text(r).toLowerCase().includes(words)),
+    )
     .filter((r) => matchesFilterGroup(r, query.filter, textOf));
   const sort = query.sort ?? { id: 'inUse', desc: true };
-  data.sort((a, b) => (sort.desc ? -1 : 1) * textOf(a, sort.id).localeCompare(textOf(b, sort.id)));
+  data.sort(
+    (a, b) =>
+      (sort.desc ? -1 : 1) *
+      textOf(a, sort.id).localeCompare(textOf(b, sort.id)),
+  );
   const start = query.page * query.pageSize;
-  return { data: data.slice(start, start + query.pageSize), total: data.length, page: query.page };
+  return {
+    data: data.slice(start, start + query.pageSize),
+    total: data.length,
+    page: query.page,
+  };
 }
 
 /** The saved connections that "Refuse servers that are not on the list" would stop. */
-export function NotListedServers({ onAllowed }: { onAllowed: () => void }) {
-  const { rows, error, allowing, allow, reload } = useNotListedServers(onAllowed);
+export function NotListedServers({
+  onAllowed,
+}: {
+  onAllowed: (server: string) => void;
+}) {
+  const { rows, error, allowing, allow, reload } =
+    useNotListedServers(onAllowed);
   const { can } = useCan();
   const canManage = can('integrations.manage');
 
@@ -75,7 +119,9 @@ export function NotListedServers({ onAllowed }: { onAllowed: () => void }) {
       id: c.id,
       accessorFn: c.text,
       meta: { headerTitle: c.title },
-      header: ({ column }) => <DataGridColumnHeader title={c.title} column={column} />,
+      header: ({ column }) => (
+        <DataGridColumnHeader title={c.title} column={column} />
+      ),
       cell: ({ row }) => <ClampedText text={c.text(row.original)} lines={1} />,
       size: c.size,
     }));
@@ -84,21 +130,27 @@ export function NotListedServers({ onAllowed }: { onAllowed: () => void }) {
         id: 'actions',
         meta: { reorderable: false },
         header: () => null,
-        cell: ({ row }) => (
-          <div className="flex justify-end" onClick={(e) => e.stopPropagation()}>
-            <Button
-              type="button"
-              size="sm"
-              variant="outline"
-              disabled={allowing !== null}
-              aria-label={`Allow ${row.original.server}`}
-              onClick={() => void allow(row.original)}
+        cell: ({ row }) =>
+          row.original.reason !== 'internal' ? null : (
+            <div
+              className="flex justify-end"
+              onClick={(e) => e.stopPropagation()}
             >
-              {allowing === row.original.connectionId && <LoaderCircleIcon className="size-3.5 animate-spin" />}
-              Allow
-            </Button>
-          </div>
-        ),
+              <Button
+                type="button"
+                size="sm"
+                variant="outline"
+                disabled={allowing !== null}
+                aria-label={`Allow ${row.original.server}`}
+                onClick={() => void allow(row.original)}
+              >
+                {allowing === row.original.connectionId && (
+                  <LoaderCircleIcon className="size-3.5 animate-spin" />
+                )}
+                Allow
+              </Button>
+            </div>
+          ),
         size: 100,
         enableSorting: false,
         enableHiding: false,
@@ -113,8 +165,14 @@ export function NotListedServers({ onAllowed }: { onAllowed: () => void }) {
       fetcher: async (query) => notListedPage(data, query),
       exporter: async (query, cols, ids) => {
         const picked = COLUMNS.filter((c) => cols.includes(c.id));
-        const all = notListedPage(data, { ...query, page: 0, pageSize: 100_000 }).data;
-        const chosen = ids?.length ? all.filter((r) => ids.includes(r.connectionId)) : all;
+        const all = notListedPage(data, {
+          ...query,
+          page: 0,
+          pageSize: 100_000,
+        }).data;
+        const chosen = ids?.length
+          ? all.filter((r) => ids.includes(r.connectionId))
+          : all;
         return toCsv(
           picked.map((c) => c.title),
           chosen.map((r) => picked.map((c) => c.text(r))),
@@ -134,7 +192,10 @@ export function NotListedServers({ onAllowed }: { onAllowed: () => void }) {
   if (error) {
     return (
       <Card>
-        <CardContent className="flex items-center gap-2 py-6 text-sm text-destructive" role="alert">
+        <CardContent
+          className="flex items-center gap-2 py-6 text-sm text-destructive"
+          role="alert"
+        >
           <span>{error}</span>
           <Button mode="link" size="sm" onClick={reload}>
             Try again

@@ -7,7 +7,8 @@ export interface NotListedServer {
   companies: string[];
   /** As it would stand on the list, e.g. `sql.example.test:1433`. */
   server: string;
-  /** `not_found` = the name does not resolve right now. */
-  reason: 'internal' | 'not_found';
+  /** `not_found` = the name does not resolve right now; `not_a_server` = not one
+   *  plain name or address. Only `internal` can be allowed. */
+  reason: 'internal' | 'not_found' | 'not_a_server';
   inUse: boolean;
 }

@@ -19,6 +19,7 @@ from modules.autocount.models import AcCompany, AcEntityConfig
 from modules.autocount.sql_provider import SqlDatabaseProvider
 from modules.autocount.sql_source import host_guard, host_list
 from modules.autocount.sql_source.errors import SqlConnectError, SqlHostNotFound, SqlHostRefused, SqlSourceError
+from modules.autocount.sql_source.host_guard import connect_target
 from modules.autocount.sql_source.host_list import OFF, ON, RELAY_HOST, SHIPPED, UNREADABLE, load_policy, policy_of
 from modules.autocount.sql_source.runtime import SqlSourceRuntime, build_url
 from tests.test_autocount_sql_host_guard import REFUSED, _config, _resolver
@@ -67,6 +68,10 @@ def _sql_connection(db, host=PRIVATE, *, name="Main books", used_by="Example Tra
         db.add(AcCompany(tenant_id=DEFAULT_TENANT_ID, connection_id=conn.id, database_name=name, name=used_by))
     db.commit()
     return conn
+
+
+def _allow(client, headers, connection_id, server=f"{PRIVATE}:1433"):
+    return client.post(f"/autocount/sql-hosts/not-listed/{connection_id}/allow", json={"server": server}, headers=headers)
 
 
 # -- the switch --------------------------------------------------------------
@@ -234,7 +239,7 @@ def test_a_tenant_admin_never_sees_or_changes_the_entry(client, db, dns):
         client.post(f"{ENTRY}/{row.id}/test", json={}, headers=h),
         client.delete(f"{ENTRY}/{row.id}", headers=h),
         client.get("/autocount/sql-hosts/not-listed", headers=h),
-        client.post(f"/autocount/sql-hosts/not-listed/{conn.id}/allow", headers=h),
+        _allow(client, h, conn.id),
     ]
     assert [r.status_code for r in calls] == [404, 404, 404, 404, 404, 403, 403]
     created = client.post(ENTRY, json={"provider": host_list.SQL_HOSTS_PROVIDER_KEY, "name": "x", "credentials": {}, **body}, headers=h)
@@ -268,8 +273,8 @@ def test_the_not_listed_rows_and_allow(client, db, dns):
     assert main["inUse"] is True and main["reason"] == "internal" and main["workspace"]
     assert by_name["Old books"]["inUse"] is False and by_name["Old books"]["reason"] == "not_found"
 
-    assert client.post(f"/autocount/sql-hosts/not-listed/{used.id}/allow", headers=h).status_code == 204
-    assert client.post(f"/autocount/sql-hosts/not-listed/{used.id}/allow", headers=h).status_code == 204
+    assert _allow(client, h, used.id).status_code == 204
+    assert _allow(client, h, used.id).status_code == 204
     db.refresh(row)
     assert row.config_json == {"hosts": f"{RELAY_HOST}\n{PRIVATE}:1433", "refuse": OFF}
     rows = client.get("/autocount/sql-hosts/not-listed", headers=h).json()
@@ -283,7 +288,7 @@ def test_allow_takes_only_an_accounting_database_connection(client, db, dns):
     row = _entry(db)
     h = _platform_headers(client)
     for wrong in (row.id, "missing"):
-        assert client.post(f"/autocount/sql-hosts/not-listed/{wrong}/allow", headers=h).status_code == 404
+        assert _allow(client, h, wrong).status_code == 404
 
 
 def test_the_switch_cannot_go_on_while_a_connection_in_use_is_not_listed(client, db, dns):
@@ -296,7 +301,7 @@ def test_the_switch_cannot_go_on_while_a_connection_in_use_is_not_listed(client,
     assert policy_of(row.config_json).refuse is False
     assert client.get(f"{ENTRY}/{row.id}/history", headers=h).json() == []
 
-    client.post(f"/autocount/sql-hosts/not-listed/{conn.id}/allow", headers=h)
+    _allow(client, h, conn.id)
     assert client.patch(f"{ENTRY}/{row.id}", json={"config": {"refuse": ON}}, headers=h).status_code == 200
     # While it is on, taking that server off again is refused the same way.
     res = client.patch(f"{ENTRY}/{row.id}", json={"config": {"hosts": RELAY_HOST}}, headers=h)
@@ -348,7 +353,7 @@ def test_check_connections_names_what_is_not_listed(client, db, dns):
     h = _platform_headers(client)
     body = client.post(f"{ENTRY}/{row.id}/test", json={}, headers=h).json()
     assert body["ok"] is False and "Main books" in body["message"] and PRIVATE not in body["message"]
-    client.post(f"/autocount/sql-hosts/not-listed/{conn.id}/allow", headers=h)
+    _allow(client, h, conn.id)
     assert client.post(f"{ENTRY}/{row.id}/test", json={}, headers=h).json()["ok"] is True
 
 
@@ -390,3 +395,78 @@ def test_a_refused_or_missing_server_is_in_no_message_or_log(db, dns, caplog, re
             except SqlSourceError as exc:
                 assert SECRET_NAME not in str(exc) and PRIVATE not in str(exc)
     assert SECRET_NAME not in caplog.text and PRIVATE not in caplog.text
+
+
+def test_a_rename_with_the_list_in_one_save_keeps_the_name(client, db, dns):
+    row = _entry(db)
+    body = {"name": "Our servers", "config": {"hosts": f"{RELAY_HOST}\nsql.example.test", "refuse": OFF}}
+    res = client.patch(f"{ENTRY}/{row.id}", json=body, headers=_platform_headers(client))
+    assert res.status_code == 200 and res.json()["name"] == "Our servers"
+    db.refresh(row)
+    assert row.name == "Our servers"
+
+
+# One text that a driver reads as two servers, or an address with a scope.
+TWO_SERVERS = [
+    "93.184.215.14\\,10.20.30.40",
+    f"{RELAY_HOST}\\,10.20.30.40",
+    "93.184.215.14\\x,10.20.30.40",
+    "93.184.215.14,10.20.30.40",
+    "2606:4700::1%x,10.20.30.40",
+    "good.example.test\n10.20.30.40",
+    "good.example.test\u202810.20.30.40",
+]
+
+
+@pytest.mark.parametrize("db_type", ["postgresql", "mssql", "mysql"])
+@pytest.mark.parametrize("host", TWO_SERVERS)
+def test_a_host_that_is_not_one_server_is_refused_and_never_listed(client, db, dns, host, db_type):
+    from modules.autocount.sql_source.host_guard import MALFORMED_HOST, save_error
+
+    row = _entry(db, refuse=ON)
+    with pytest.raises(SqlHostRefused):
+        connect_target(host, 5432, db_type)
+    assert save_error(host, 5432) == MALFORMED_HOST
+
+    _entry(db)
+    conn = _sql_connection(db, host)
+    h = _platform_headers(client)
+    [shown] = client.get("/autocount/sql-hosts/not-listed", headers=h).json()
+    assert shown["reason"] == "not_a_server"
+    assert _allow(client, h, conn.id, shown["server"]).status_code == 409
+    row = host_list.policy_row(db)
+    db.refresh(row)
+    assert policy_of(row.config_json) == SHIPPED
+    assert client.patch(f"{ENTRY}/{row.id}", json={"config": {"refuse": ON}}, headers=h).status_code == 409
+
+
+def test_an_instance_name_still_connects_to_the_checked_address(db, dns):
+    _entry(db, refuse=ON)
+    assert connect_target("93.184.215.14\\BOOKS_1", 1433, "mssql") == ("93.184.215.14\\BOOKS_1", {})
+    assert connect_target("93.184.215.14\\BOOKS_1", 5432, "postgresql")[1] == {"hostaddr": "93.184.215.14"}
+
+
+def test_allow_takes_only_the_server_the_operator_saw(client, db, dns):
+    row, conn = _entry(db), _sql_connection(db)
+    conn.config_json = {**conn.config_json, "host": "10.20.30.99"}
+    db.commit()
+    assert _allow(client, _platform_headers(client), conn.id).status_code == 409
+    db.refresh(row)
+    assert policy_of(row.config_json) == SHIPPED
+
+
+def test_a_name_that_is_not_found_cannot_be_allowed(client, db, dns):
+    _entry(db)
+    conn = _sql_connection(db, "gone.example.test")
+    assert _allow(client, _platform_headers(client), conn.id, "gone.example.test:1433").status_code == 409
+
+
+def test_the_callers_read_ends_before_the_list_is_read(db, monkeypatch):
+    """The list needs a pool slot of its own: a full pool must not read as refuse."""
+    from modules.autocount.sql_source import host_guard
+
+    order = []
+    monkeypatch.setattr(host_guard, "release_read_transactions", lambda: order.append("released"))
+    monkeypatch.setattr(host_guard, "load_policy", lambda: order.append("read") or SHIPPED)
+    connect_target(PRIVATE, 1433, "mssql")
+    assert order == ["released", "read"]

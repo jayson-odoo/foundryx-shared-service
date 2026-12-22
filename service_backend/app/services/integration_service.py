@@ -428,6 +428,10 @@ class IntegrationService:
         self._guard_not_migrating(tenant_id, connection_id)
         changes: dict = {}
         provider = get_provider(connection.provider)
+        if hasattr(provider, "check_change"):
+            # Two saves at once must not each check, then drop, the other. Before
+            # any assignment: the refresh would put the stored value back.
+            self.db.refresh(connection, with_for_update=True)
         touched: List[str] = []  # names only: a value never reaches the history
         if req.name is not None and connection.name != req.name:
             changes["name"] = {"from": connection.name, "to": req.name}
@@ -437,9 +441,6 @@ class IntegrationService:
             # MERGE, don't replace - config is a partial PATCH field (its
             # sibling `credentials` merges too); wholesale replace would let a
             # partial body silently wipe omitted keys.
-            if hasattr(provider, "check_change"):
-                # Two saves at once must not each check, then drop, the other.
-                self.db.refresh(connection, with_for_update=True)
             before = connection.config_json or {}
             merged_config = {**before, **req.config}
             if provider is not None:

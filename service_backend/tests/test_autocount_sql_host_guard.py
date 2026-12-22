@@ -73,7 +73,7 @@ INTERNAL_LITERALS = [
     "169.254.169.254",
     "10.1.2.3",
     "192.168.0.10",
-    "172.21.0.1",
+    "172.16.5.4",
     "100.64.0.1",
     "0.0.0.0",
     "::1",
@@ -184,22 +184,22 @@ def test_connect_refuses_a_name_that_does_not_resolve(dns):
 
 def test_the_production_relay_host_passes_through_the_operator_allowlist(dns):
     """docker-compose.yml maps host.docker.internal to the compose gateway
-    (172.21.0.1, private), where the Sorento SQL relay listens
+    (172.16.5.4, private), where the Sorento SQL relay listens
     (documentation/ops/sorento-sql-relay.md). It stays reachable by NAME."""
-    dns["host.docker.internal"] = ["172.21.0.1"]
+    dns["host.docker.internal"] = ["172.16.5.4"]
     assert _validate(_config("host.docker.internal")) is None
     url = build_url(_config("host.docker.internal", port="14330"), CREDS)
     assert url.host == "host.docker.internal"
 
 
 def test_the_allowlist_matches_the_name_only_not_its_address(dns):
-    dns["host.docker.internal"] = ["172.21.0.1"]
-    assert _validate(_config("172.21.0.1")) == REFUSED
+    dns["host.docker.internal"] = ["172.16.5.4"]
+    assert _validate(_config("172.16.5.4")) == REFUSED
 
 
 def test_an_allowlist_entry_with_a_port_allows_only_that_port(monkeypatch, dns):
     set_policy(monkeypatch, "host.docker.internal:14330")
-    dns["host.docker.internal"] = ["172.21.0.1"]
+    dns["host.docker.internal"] = ["172.16.5.4"]
     assert build_url(_config("host.docker.internal", port="14330"), CREDS).host == "host.docker.internal"
     with pytest.raises(SqlSourceError):
         build_url(_config("host.docker.internal", port="5432"), CREDS)
@@ -227,7 +227,7 @@ def test_a_malformed_or_other_port_allowlist_entry_does_not_match(monkeypatch, d
 
 def test_an_empty_allowlist_refuses_the_relay_name(monkeypatch, dns):
     set_policy(monkeypatch)
-    dns["host.docker.internal"] = ["172.21.0.1"]
+    dns["host.docker.internal"] = ["172.16.5.4"]
     assert _validate(_config("host.docker.internal")) == REFUSED
 
 

@@ -15,7 +15,7 @@ export interface NotListedServersState {
   reload: () => void;
 }
 
-export function useNotListedServers(onAllowed: () => void): NotListedServersState {
+export function useNotListedServers(onAllowed: (server: string) => void): NotListedServersState {
   const [rows, setRows] = useState<NotListedServer[] | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [allowing, setAllowing] = useState<string | null>(null);
@@ -42,12 +42,13 @@ export function useNotListedServers(onAllowed: () => void): NotListedServersStat
     async (row: NotListedServer) => {
       setAllowing(row.connectionId);
       try {
-        await autocountSqlHostService.allow(row.connectionId);
+        await autocountSqlHostService.allow(row.connectionId, row.server);
         toast.success(`${row.server} is on the list.`);
-        onAllowed();
+        onAllowed(row.server);
         reload();
       } catch (e) {
         toast.error(e instanceof Error ? e.message : 'Could not allow this server.');
+        reload();
       } finally {
         setAllowing(null);
       }
