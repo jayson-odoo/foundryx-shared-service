@@ -330,6 +330,17 @@ def uninstall_tenant(db: Session, tenant_id: str) -> None:
 
 
 def tenant_has_data(db: Session, tenant_id: str) -> bool:
-    """Backfill detection (loader) for pre-App-Store installs. Ideation is a
-    net-new module - no legacy data ever existed - so no tenant backfills."""
-    return False
+    """Backfill detection (loader): a tenant that already uses Feedback (an
+    embed connection or a captured idea) but has no module row gets an ACTIVE
+    row at bootstrap. Intake and embed did not read the module row before the
+    FOSS-24 gate, so such a tenant could use them with no row; without this
+    backfill the gate would refuse calls that worked. A tenant with a row
+    (ACTIVE or INACTIVE) is never touched by the loader; uninstall wipes the
+    tenant's Feedback rows, so an uninstalled tenant is not reinstalled. The
+    grill agent that ``install_tenant`` seeds does not count as use."""
+    from .models import EmbedConnection, Idea
+
+    return (
+        db.query(EmbedConnection.connection_id).filter(EmbedConnection.tenant_id == tenant_id).first() is not None
+        or db.query(Idea.id).filter(Idea.tenant_id == tenant_id).first() is not None
+    )
