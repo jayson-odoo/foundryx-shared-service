@@ -269,3 +269,19 @@ def test_history_names_the_real_person_behind_an_impersonation(client, lc):  # n
         assert [(e.action, e.actor_user_id) for e in db.query(ConnectionEvent).order_by(ConnectionEvent.created_at)] == [
             ("connected", me), ("changed", me), ("disconnected", me),
         ]
+
+
+def test_it_can_be_switched_off_from_practice_and_off_keeps_the_keys(client, ops, lc):  # noqa: F811
+    """The page asks for the keys only when they are used: On."""
+    fields = [p for p in client.get("/integrations/providers", headers=ops).json() if p["provider"] == "google_forms"][0]["fields"]
+    assert all(f["showWhen"] == {"field": "switch", "values": ["on"]} for f in fields if f["key"] != "switch")
+    made = client.post(URL, json={**BODY, "config": {"switch": "practice"}, "credentials": {}}, headers=ops).json()
+    url = f"{URL}/{made['id']}"
+    assert client.patch(url, json={"config": {"switch": "off"}}, headers=ops).status_code == 200
+    assert client.patch(url, json={"config": {"switch": "on"}}, headers=ops).status_code == 422  # no Client ID yet
+    on = {"config": BODY["config"], "credentials": BODY["credentials"]}
+    for body in (on, {"config": {"switch": "off"}}, {"config": {"switch": "on"}}):
+        assert client.patch(url, json=body, headers=ops).status_code == 200
+    with lc() as db:
+        app = google_forms_app.load(db)
+        assert (app.client_id, app.client_secret, app.picker_api_key) == (CLIENT_ID, SECRET, KEY)

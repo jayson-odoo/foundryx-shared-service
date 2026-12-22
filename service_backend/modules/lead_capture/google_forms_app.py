@@ -112,7 +112,7 @@ class GoogleFormsProvider:
         switch = [{"value": SWITCH_ON, "label": "On"}, {"value": SWITCH_OFF, "label": "Off"}]
         if practice_allowed():
             switch.append({"value": SWITCH_PRACTICE, "label": "Practice (sample forms)"})
-        real = {"field": "switch", "values": [SWITCH_ON, SWITCH_OFF]}
+        real = {"field": "switch", "values": [SWITCH_ON]}  # hidden otherwise; the stored keys stay
         return [
             {
                 "key": "switch", "label": "Offer Google Forms", "type": "select", "required": True,
@@ -132,6 +132,8 @@ class GoogleFormsProvider:
             return None if practice_allowed() else "Practice is not available on this server."
         if switch not in (SWITCH_ON, SWITCH_OFF):
             return "Choose On or Off."
+        if switch == SWITCH_OFF:
+            return None
         if not _CLIENT_ID_RE.fullmatch(str(config.get("clientId") or "").strip()):
             return "The Client ID must look like 1234567890-abc.apps.googleusercontent.com."
         return None

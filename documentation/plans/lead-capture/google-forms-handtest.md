@@ -7,13 +7,13 @@ crew test copy
 
 ## Steps
 1. As the platform operator open Settings, Integrations. Press Connect integration, choose Google Forms.
-2. Set Offer Google Forms to Practice and save. Run Test connection from the menu.
+2. Set Offer Google Forms to Practice and press Create integration. Run Test connection from the menu.
 3. Open the History tab.
 4. As the company admin open Settings, Integrations and look for Google Forms.
 5. Open Lead Capture, Sources. Press Create, choose Google Forms, press Continue with Google.
 6. Pick a sample form, press Connect form, then Done.
 7. In the new source's menu press Import earlier answers. After a minute open Lead Capture, Leads.
-8. As the operator set the switch to Off and save. As the admin press Create in Sources again.
+8. As the operator press Edit, set the switch to Off and press Save integration. As the admin press Create in Sources again.
 9. Repeat steps 1, 5 and 6 at phone width.
 10. [mac-only] With the real Google app: set the switch to On, fill in the Client ID, Client secret and Picker API key, save, run Test connection.
 11. [mac-only] Connect a real form with one old answer, send a new answer, wait five minutes.
@@ -25,7 +25,7 @@ crew test copy
 - Step 3: one row with your name and "Connected"; no key anywhere.
 - Step 4: Google Forms is not in the company's list, nor offered to connect.
 - Step 6: a summary names the form; the source is Live in the list without a test lead.
-- Step 7: the sample answers are in Leads, on the Google Forms channel.
+- Step 7: two sample leads are in Leads, on the Google Forms channel. Name, Email and Phone show "-": no field map was made for this form.
 - Step 8: Google Forms is no longer offered. Facebook and Google Ads are as before.
 - Step 10: Test connection says it worked, or names the field that is wrong.
 - Step 11: only the new answer arrives as a lead.
