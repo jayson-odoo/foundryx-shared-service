@@ -160,11 +160,12 @@ def pull_leads(
     limit: int = 50,
 ) -> schemas.LeadPage:
     """Leads in (received_at, id) order. ``cursor`` (from the previous page)
-    wins over ``since``. Each item has the webhook ``data`` shape."""
+    wins over ``since``. Each item has the webhook ``data`` shape. A cleaned
+    lead is left out."""
     limit = max(1, min(int(limit or 50), MAX_PAGE))
     q = db.query(LcLead, LcSource).join(
         LcSource, and_(LcSource.id == LcLead.source_id, LcSource.tenant_id == tenant_id)
-    ).filter(LcLead.tenant_id == tenant_id)
+    ).filter(LcLead.tenant_id == tenant_id, LcLead.purged_at.is_(None))
     q = q.filter(LcLead.received_at <= datetime.now(timezone.utc) - timedelta(seconds=PULL_SETTLE_SECONDS))
     if source_id:
         q = q.filter(LcLead.source_id == source_id)

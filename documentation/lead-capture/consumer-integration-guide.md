@@ -493,6 +493,12 @@ the cursor you sent; an empty first `since` page has `nextCursor: null`, so call
 appears in the pull about 5 seconds after it is stored (so a cursor never passes a lead that is still being saved);
 the webhook is sent at once.
 
+**A lead's personal data is kept for 90 days.** Once a day, every lead received 90 days ago or more loses its answers,
+email, phone and stored push bodies for good, on every platform and whatever its delivery state. From then it is left out of
+`GET /leads`, its redelivery answers `409 lead_purged`, and a push still waiting is marked `FAILED`. Its id stays
+known here, so the same lead read again from the platform is never sent to you as a new one. Store what you need when
+the lead arrives.
+
 ## 7. Connect a source: the hosted wizard, or your own
 
 Two ways, same functions behind both (owner, 17 Nov 2026: the Shared Service provides the API and the middleware;
@@ -600,7 +606,7 @@ https://developers.google.com/google-ads/webhook/docs/implementation).
    Your customer pastes the new key into Google Ads. History shows `key_rotated`.
 6. The Fields step for a Google form: `GET /sources/{id}/forms/{formId}/questions` lists the columns of the newest
    lead Google sent for that form, with Google's labels (`[]` until the first lead). The `formId` comes from the
-   lead (`GET /leads` or the push).
+   lead (`GET /leads` or the push). The questions stay after the form's leads pass their 90 days (section 6).
 
 A Google lead's `pageId` is `null`; `formId` is Google's form id; `attribution` holds `formId`, `campaignId`,
 `adgroupId`, `creativeId` and `gclid` (each `null` when Google sends none). Google re-sending the same `lead_id`
