@@ -625,6 +625,10 @@ class ConversationMessage(OmniBase):
     # Structured payload for non-text types (interactive/location/contacts/
     # reaction definitions - slices 2/3). JSON(none_as_null) per the house rule.
     payload_json = Column(JSON(none_as_null=True), nullable=True)
+    # Normalised Meta ad-click referral of an inbound first message
+    # (`adapters/referral.py`; Lead Capture plan 64 D10 / L6). NULL on every
+    # other row; never backfilled - Meta sent nothing on past messages.
+    referral_json = Column(JSON(none_as_null=True), nullable=True)
     external_message_id = Column(String, nullable=True, index=True)
     delivery_status = Column(String, nullable=True)  # QUEUED | SENT | DELIVERED | READ | FAILED
     error_code = Column(String, nullable=True)
@@ -987,6 +991,48 @@ class WorkflowOwner(OmniBase):
     workspace_id = Column(String, ForeignKey("workspaces.id"), nullable=False, index=True)
     created_by = Column(String, nullable=False)
     created_at = Column(UTCDateTime(), server_default=func.now(), nullable=False)
+
+
+class HostConnection(OmniBase):
+    """The host app a workspace's workflows may call (the signed host step).
+
+    One row per workspace. ``url`` is the single https endpoint every signed
+    call is POSTed to; ``secret_encrypted`` is the Fernet-encrypted per-workspace
+    signing secret (never returned by any route); ``actions_json`` is the list
+    of typed actions the host declares (key, label, typed inputs and outputs).
+    """
+
+    __tablename__ = "host_connections"
+
+    id = Column(String, primary_key=True, default=_uuid)
+    tenant_id = Column(String, nullable=False, index=True)
+    workspace_id = Column(String, ForeignKey("workspaces.id"), nullable=False, unique=True)
+    url = Column(String, nullable=False)
+    secret_encrypted = Column(Text, nullable=False)
+    actions_json = Column(JSON(none_as_null=True), nullable=False, default=list)
+    created_at = Column(UTCDateTime(), server_default=func.now(), nullable=False)
+    updated_at = Column(
+        UTCDateTime(), server_default=func.now(), onupdate=func.now(), nullable=False
+    )
+
+
+class WorkspaceWorkflowSettings(OmniBase):
+    """Run retention of the workflows one workspace owns, set through its API key.
+
+    One row per workspace, so one organisation's value never deletes another
+    organisation's runs when a tenant holds several workspaces. No row means the
+    tenant-wide window applies. ``tenant_id`` is stored beside the workspace so
+    the nightly prune can group scopes without a join.
+    """
+
+    __tablename__ = "workspace_workflow_settings"
+
+    workspace_id = Column(String, ForeignKey("workspaces.id"), primary_key=True)
+    tenant_id = Column(String, nullable=False, index=True)
+    run_retention_days = Column(Integer, nullable=False)
+    updated_at = Column(
+        UTCDateTime(), server_default=func.now(), onupdate=func.now(), nullable=False
+    )
 
 
 class WebhookDelivery(OmniBase):

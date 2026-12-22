@@ -147,6 +147,7 @@ class DocStager:
         self, company: AcCompany, doc: Doc, kind: str, row: AcStagedRecord,
         replaced: Optional[Dict[int, int]] = None,
     ) -> bool:
+        from modules.autocount.services.company_service import ContractVersionUnreadable
         from modules.autocount.sync import compute_diff
 
         entity_type = ENTITY_BY_KIND[kind]
@@ -169,7 +170,13 @@ class DocStager:
         row.canonical_json = canonical
         row_id, tenant_id, company_id = row.id, company.tenant_id, company.id
         self.db.commit()  # no transaction open while the sink is called
-        sink = self._sink_factory(tenant_id, company, entity_type)
+        try:
+            sink = self._sink_factory(tenant_id, company, entity_type)
+        except ContractVersionUnreadable:
+            # Stays STAGED for the entity's next auto-push or a document pull; the
+            # write still answers.
+            logger.warning("autocount write-back push held: consumer contract version unreadable")
+            return False
         request_id = f"write-back:{row_id}"
         self.db.commit()
         if not self._deliver(sink, record, request_id):
@@ -183,16 +190,22 @@ class DocStager:
     @staticmethod
     def _deliver(sink: Any, record: Any, request_id: str) -> bool:
         """Push ONE record. A real ``SorentoSink`` has only ``write_batch``: its consumer's
-        advertised contract is probed first, once per push (unknown, unparseable or
-        unreachable = None, so ``replaces_line_ref`` is omitted), then the record goes
+        advertised contract comes from ``sink_for_company`` (which refuses when it cannot
+        be read) and is probed here only for a sink built without it, then the record goes
         out as a batch of one. A sink with ``write`` (the logging sink, fakes) is called
         as before. A non-ok result or any exception is not pushed (the row stays STAGED,
         the caller's write still answers)."""
         try:
             if hasattr(sink, "write_batch"):
-                probe = getattr(sink, "fetch_contract_detail", None)
-                info = probe() if callable(probe) else None
-                sink.advertised_contract_version = getattr(info, "version", None)
+                # `sink_for_company` already read the version for these
+                # entities; a second, failing read must not blank it.
+                if getattr(sink, "advertised_contract_version", None) is None:
+                    probe = getattr(sink, "fetch_contract_detail", None)
+                    info = probe() if callable(probe) else None
+                    sink.advertised_contract_version = getattr(info, "version", None)
+                # One document at a time has always carried its notes; the
+                # `autocount_sink_line_notes` switch is for the bulk pushes.
+                sink.omit_line_notes = False
                 results = sink.write_batch([record], request_id=request_id)
                 return bool(results) and all(getattr(r, "ok", True) is not False for r in results)
             result = sink.write(record, request_id=request_id)

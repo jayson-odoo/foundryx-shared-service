@@ -27,6 +27,8 @@ export interface OriginsEditorProps {
    * Mutually exclusive with `onSave` - passing both is a caller error.
    */
   onChange?: (origins: string[]) => void;
+  /** The text typed but not added yet, so a parent's own submit can wait. */
+  onDraftChange?: (draft: string) => void;
   /** Hide the "No origins added yet." empty caption + the card chrome
    *  (title/description) - for embedding inside another card/step that
    *  already has its own heading (the connect wizard). */
@@ -61,7 +63,14 @@ export function OriginsEditor(props: OriginsEditorProps) {
   return <OriginsEditorLegacy {...props} />;
 }
 
-function OriginsEditorLegacy({ origins, onSave, onChange, bare, readOnly }: OriginsEditorProps) {
+function OriginsEditorLegacy({
+  origins,
+  onSave,
+  onChange,
+  onDraftChange,
+  bare,
+  readOnly,
+}: OriginsEditorProps) {
   const [list, setList] = useState<string[]>(origins);
   const [draft, setDraft] = useState('');
   const [error, setError] = useState<string | null>(null);
@@ -87,6 +96,7 @@ function OriginsEditorLegacy({ origins, onSave, onChange, bare, readOnly }: Orig
     }
     commit([...list, check.value]);
     setDraft('');
+    onDraftChange?.('');
     setError(null);
   };
 
@@ -133,6 +143,7 @@ function OriginsEditorLegacy({ origins, onSave, onChange, bare, readOnly }: Orig
             aria-label="New allowed origin"
             onChange={(e) => {
               setDraft(e.target.value);
+              onDraftChange?.(e.target.value);
               if (error) setError(null);
             }}
             onKeyDown={(e) => {
@@ -142,7 +153,11 @@ function OriginsEditorLegacy({ origins, onSave, onChange, bare, readOnly }: Orig
               }
             }}
           />
-          {error && <p className="text-xs text-destructive">{error}</p>}
+          {error && (
+            <p role="alert" className="text-xs text-destructive">
+              {error}
+            </p>
+          )}
         </div>
         <Button type="button" variant="outline" onClick={add} disabled={!draft.trim()}>
           <Plus /> Add

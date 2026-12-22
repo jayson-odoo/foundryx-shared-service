@@ -57,7 +57,7 @@ AC_128_SET = {
     "omnichannel.remove_tag", "omnichannel.update_field", "omnichannel.update_lifecycle",
     "omnichannel.open_conversation", "omnichannel.close_conversation",
     "omnichannel.add_comment", "omnichannel.ask_question", "omnichannel.wait",
-    "omnichannel.business_hours", "http.request", "if",
+    "omnichannel.business_hours", "omnichannel.host_call", "http.request", "if",
 }
 
 
@@ -224,7 +224,7 @@ def test_ac_38_128_allow_list_is_exactly_the_set():
     from modules.omnichannel.services.key_workflows import KEY_WORKFLOW_NODE_TYPES
 
     assert set(KEY_WORKFLOW_NODE_TYPES) == AC_128_SET
-    assert len(set(KEY_WORKFLOW_NODE_TYPES)) == len(AC_128_SET) == 24
+    assert len(set(KEY_WORKFLOW_NODE_TYPES)) == len(AC_128_SET) == 25
     for banned in ("code.run", "ai_agent.run", "omnichannel.assign_conversation",
                    "manual", "schedule.cron"):
         assert banned not in KEY_WORKFLOW_NODE_TYPES
@@ -783,7 +783,8 @@ def test_ac_38_135_catalog_allowed_registered_workspace_options(client, session_
 
     opts = body["options"]
     assert set(opts) == {"channels", "contactTags", "contactFields", "lifecycleStages",
-                         "closeReasons", "templates"}
+                         "closeReasons", "templates", "hostActions"}
+    assert opts["hostActions"] == [], "no host connected in this world"
     assert {c["id"] for c in opts["channels"]} == {w["ch1"]}
     assert {t["id"] for t in opts["contactTags"]} == {w["tag1"]}
     assert {f["key"] for f in opts["contactFields"]} == {w["field1"]}

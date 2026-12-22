@@ -750,6 +750,10 @@ class Settings(BaseSettings):
     # how many TIMES a transient fault is retried, never how long any one
     # attempt can take.
     autocount_sink_retry_attempts: int = 3
+    # SS-SO-CREATED-BY - send the raw line notes (`further_description_rtf`, up
+    # to 2 MB a line) on BULK sales / purchase order pushes to a CRM that
+    # accepts them. Off until the CRM's request limit is confirmed.
+    autocount_sink_line_notes: bool = False
     # feat/line-fingerprint-sweep + SS-RECONCILE-SKIP-FIX - the line check
     # (fingerprint query) on INCREMENTAL runs whose page pass finished (never
     # the initial load, never reconcile - a reconcile already re-hashes every

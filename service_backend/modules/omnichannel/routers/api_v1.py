@@ -39,10 +39,14 @@ from ..schemas import (
     BusinessHoursUpdate,
     PublicBusinessHoursResponse,
     PublicCatalogResponse,
+    PublicHostConnectionItem,
+    PublicHostConnectionRequest,
     PublicValidateRequest,
     PublicWorkflowActiveRequest,
     PublicWorkflowRunDetail,
     PublicWorkflowRunListResponse,
+    PublicWorkflowSettings,
+    PublicWorkflowSettingsUpdate,
     PublicWorkflowRunRequest,
     PublicWorkflowVersionListResponse,
     PublicWorkflowRunItem,
@@ -67,7 +71,7 @@ from ..schemas import (
     WebhookEndpointUpdateRequest,
     WebhookSecretResponse,
 )
-from ..services import payload_version
+from ..services import host_connection_service, payload_version
 from ..services.business_hours import BusinessHoursService
 from ..services.key_workflows import KeyWorkflowService, put_business_hours
 from ..services.media_pipeline import META_CEILINGS
@@ -910,6 +914,55 @@ async def create_workflow(
     )
 
 
+@router.get("/host-connection", response_model=PublicHostConnectionItem)
+def get_host_connection(
+    api_ws: ApiWorkspace = Depends(get_api_workspace),
+    db: Session = Depends(get_db),
+) -> PublicHostConnectionItem:
+    row = host_connection_service.get_connection(db, api_ws.tenant_id, api_ws.workspace_id)
+    if row is None:
+        raise ApiError(404, "not_found", "No host app is connected.")
+    return _host_connection_item(row)
+
+
+@router.put("/host-connection", response_model=PublicHostConnectionItem)
+async def put_host_connection(
+    request: Request,
+    api_ws: ApiWorkspace = Depends(get_api_workspace),
+    db: Session = Depends(get_db),
+) -> PublicHostConnectionItem:
+    payload = _validated(PublicHostConnectionRequest, await _read_workflow_body(request))
+    row = await run_in_threadpool(
+        host_connection_service.upsert_connection,
+        db,
+        api_ws.tenant_id,
+        api_ws.workspace_id,
+        url=payload.url,
+        secret=payload.secret,
+        actions=payload.actions,
+    )
+    return _host_connection_item(row)
+
+
+@router.delete("/host-connection", status_code=status.HTTP_204_NO_CONTENT)
+def delete_host_connection(
+    api_ws: ApiWorkspace = Depends(get_api_workspace),
+    db: Session = Depends(get_db),
+) -> Response:
+    if not host_connection_service.delete_connection(db, api_ws.tenant_id, api_ws.workspace_id):
+        raise ApiError(404, "not_found", "No host app is connected.")
+    return Response(status_code=status.HTTP_204_NO_CONTENT)
+
+
+def _host_connection_item(row) -> PublicHostConnectionItem:
+    return PublicHostConnectionItem(
+        workspaceId=row.workspace_id,
+        url=row.url,
+        actions=list(row.actions_json or []),
+        updatedAt=row.updated_at,
+    )
+
+
 @router.get("/workflows/catalog", response_model=PublicCatalogResponse)
 def workflow_catalog(
     api_ws: ApiWorkspace = Depends(get_api_workspace),
@@ -930,6 +983,52 @@ async def validate_workflow(
         api_ws.tenant_id,
         api_ws.workspace_id,
         payload.draftDefinition,
+    )
+
+
+@router.get("/workflows/runs", response_model=PublicWorkflowRunListResponse)
+def list_all_workflow_runs(
+    limit: int = Query(default=50, ge=1, le=100),
+    cursor: Optional[str] = Query(default=None),
+    workflow_id: Optional[str] = Query(default=None, max_length=64),
+    run_status: Optional[str] = Query(default=None, alias="status", max_length=32),
+    from_: Optional[datetime] = Query(default=None, alias="from"),
+    to: Optional[datetime] = Query(default=None),
+    api_ws: ApiWorkspace = Depends(get_api_workspace),
+    db: Session = Depends(get_db),
+) -> PublicWorkflowRunListResponse:
+    return KeyWorkflowService(db).list_all_runs(
+        api_ws.tenant_id,
+        api_ws.workspace_id,
+        limit=limit,
+        cursor=cursor,
+        workflow_id=workflow_id,
+        status=run_status,
+        created_from=from_,
+        created_to=to,
+    )
+
+
+@router.get("/workflows/settings", response_model=PublicWorkflowSettings)
+def get_workflow_settings(
+    api_ws: ApiWorkspace = Depends(get_api_workspace),
+    db: Session = Depends(get_db),
+) -> PublicWorkflowSettings:
+    return KeyWorkflowService(db).get_settings(api_ws.tenant_id, api_ws.workspace_id)
+
+
+@router.put("/workflows/settings", response_model=PublicWorkflowSettings)
+async def put_workflow_settings(
+    request: Request,
+    api_ws: ApiWorkspace = Depends(get_api_workspace),
+    db: Session = Depends(get_db),
+) -> PublicWorkflowSettings:
+    payload = _validated(PublicWorkflowSettingsUpdate, await _read_workflow_body(request))
+    return await run_in_threadpool(
+        KeyWorkflowService(db).put_settings,
+        api_ws.tenant_id,
+        api_ws.workspace_id,
+        payload.runRetentionDays,
     )
 
 
