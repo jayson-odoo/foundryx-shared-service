@@ -775,11 +775,11 @@ def test_a_node_tree_that_reuses_a_node_is_refused():
 
 # ── scheduled tasks (standing rule: last run, last error, Run now) ──────────
 
-def test_scheduled_tasks_list_both_ticks(client, staff, p3):
+def test_scheduled_tasks_list_every_tick(client, staff, p3):
     res = client.get("/planner3d/scheduled-tasks", headers=staff)
     assert res.status_code == 200, res.text
     rows = {t["key"]: t for t in res.json()["data"]}
-    assert set(rows) == {"claude-models", "deliveries"}
+    assert set(rows) == {"claude-models", "deliveries", "guest-designs"}
     assert rows["claude-models"]["schedule"] == "Every 30 seconds"
     assert rows["claude-models"]["lastRunAt"] is None and rows["claude-models"]["lastError"] is None
 

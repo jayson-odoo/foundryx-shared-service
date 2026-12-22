@@ -12,7 +12,7 @@ from tests.conftest import DEFAULT_TENANT_ID
 from tests.planner3d_helpers import p3, worker_token  # noqa: F401
 from tests.test_planner3d_studio_adapter import BASE, CODE, _draft, _gateway_key, _h, _point, crm, tok, world  # noqa: F401
 from tests.test_planner3d_studio_guest import _row, _start, pub  # noqa: F401
-from modules.planner3d.models import P3Delivery
+from modules.planner3d.models import P3Delivery, P3Receiver, P3StudioDesign
 from modules.planner3d.services import events_service
 
 PERSON = {"name": " Aina Tan ", "phone": "012-345 6789", "email": " aina@example.com ", "consent": True}
@@ -168,3 +168,61 @@ def test_a_guest_is_told_the_consent_sentence_that_is_stored(client, visitor, se
     _contact(client, visitor)
     assert sent()[0]["consent"]["text"] == text
     assert "consentText" not in client.get(f"{BASE}/v1/auth/me", headers=_h(tok)).json()["user"]
+
+
+# ── after the security review ───────────────────────────────────────────────
+
+@pytest.mark.parametrize("lead", [None, "", "L-2"])
+def test_the_lead_of_a_customers_design_cannot_be_changed_in_the_studio(client, pub, visitor, sent, lead):
+    """The CRM lead belongs to this visitor: unlinking it would give the design back to the visitor."""
+    did, h = visitor
+    _contact(client, visitor)
+    staff = _h(_open_from_crm(client, pub, did)["access_token"])
+    res = client.patch(_url(did), json={"name": "Bath", "leadId": lead}, headers=staff)
+    assert res.status_code == 409 and res.json() == {"detail": "This design belongs to the customer's lead. The lead cannot be changed."}
+    row = _row(pub, did)
+    assert row.lead_ref == "L-77" and row.name != "Bath"
+    assert client.post(_url(did, "/versions"), json={}, headers=h).status_code == 409
+
+
+def test_a_salesperson_still_renames_a_customers_design_and_moves_their_own(client, pub, visitor, sent, tok):
+    did, _ = visitor
+    _contact(client, visitor)
+    staff = _h(_open_from_crm(client, pub, did)["access_token"])
+    for body in ({"name": "Bath"}, {"name": "Bath 2", "leadId": "L-77"}):
+        res = client.patch(_url(did), json=body, headers=staff)
+        assert res.status_code == 200 and res.json()["name"] == body["name"] and res.json()["leadId"] == "L-77"
+    own = client.post(f"{BASE}/v1/studio/designs", json={"leadId": "L-1"}, headers=_h(tok)).json()["id"]
+    assert client.patch(_url(own), json={"leadId": None}, headers=_h(tok)).json()["leadId"] is None
+
+
+def test_details_nobody_can_receive_are_not_thanked_for_and_can_be_sent_again(client, pub, visitor, sent):
+    db = pub()
+    try:
+        db.query(P3Receiver).update({"active": False})
+        db.commit()
+    finally:
+        db.close()
+    res = _contact(client, visitor)
+    assert res.status_code == 503 and res.json() == {"detail": "Your details were not sent. Please try again later."}
+    row = _row(pub, visitor[0])
+    assert row.person_encrypted is None and row.consent_json is None and row.version_count == 0
+    db = pub()
+    try:
+        db.query(P3Receiver).update({"active": True})
+        db.commit()
+    finally:
+        db.close()
+    assert _contact(client, visitor).json() == THANKS and len(sent()) == 1
+
+
+def test_a_save_still_works_when_the_stored_details_cannot_be_read(client, pub, visitor, sent):
+    _contact(client, visitor)
+    db = pub()
+    try:
+        db.get(P3StudioDesign, visitor[0]).person_encrypted = "written with another key"
+        db.commit()
+    finally:
+        db.close()
+    assert client.post(_url(visitor[0], "/versions"), json={}, headers=visitor[1]).status_code == 201
+    assert len(sent()) == 1
