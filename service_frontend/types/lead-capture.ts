@@ -107,8 +107,8 @@ export interface LeadCleanUp {
   due: number;
   /** Leads just as old that were not delivered: kept until a person deletes them. */
   undelivered: number;
-  /** The newest arrival time the counts cover; sent back with the delete. */
-  receivedBefore: string | null;
+  /** When the counts were made; sent back with the delete, which covers only those leads. */
+  countedAt: string | null;
 }
 
 /** Keep in step with `CLEAN_UP_MIN_DAYS` / `CLEAN_UP_MAX_DAYS` in the backend schemas. */

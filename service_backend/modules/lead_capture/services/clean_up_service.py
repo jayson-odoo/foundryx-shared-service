@@ -13,16 +13,16 @@ from __future__ import annotations
 import logging
 import time
 from datetime import datetime, timedelta, timezone
-from typing import Dict, List, NamedTuple, Optional, Tuple
+from typing import List, NamedTuple, Optional, Tuple
 
-from sqlalchemy import and_, case, not_
+from celery.exceptions import SoftTimeLimitExceeded
+from sqlalchemy import and_, not_, or_, select
 from sqlalchemy.orm import Query, Session
 
 from app.secrets import encrypt_secret
 
 from .. import schemas
 from ..models import (
-    DELIVERY_FAILED,
     DELIVERY_PENDING,
     DELIVERY_SUCCESS,
     PLATFORM_GOOGLE,
@@ -30,7 +30,7 @@ from ..models import (
     LcLead,
     LcSettings,
 )
-from . import form_service, source_service
+from . import form_service, leadgen_service, source_service
 
 logger = logging.getLogger(__name__)
 
@@ -38,7 +38,8 @@ DEFAULT_DAYS = 90
 BATCH_SIZE = 1000
 # Below the worker's 300 s soft limit; the task queues itself again when more is due.
 RUN_BUDGET_SECONDS = 200
-CLEANED = "This lead's personal data was deleted."
+# Below the 60 s after which a countdown action still running is taken for dead.
+PERSON_BUDGET_SECONDS = 40
 
 
 class CleanUpError(Exception):
@@ -50,6 +51,12 @@ class CleanUpResult(NamedTuple):
     deliveries: int
     more: bool  # stopped by the time budget with leads still due
     failed: int  # companies whose clean-up stopped on an error
+
+
+class Batch(NamedTuple):
+    picked: int  # fewer than BATCH_SIZE = none left
+    leads: int
+    deliveries: int
 
 
 class CleanUpCount(NamedTuple):
@@ -85,13 +92,14 @@ def setting_item(db: Session, tenant_id: str, *, now: Optional[datetime] = None)
     days = row.clean_up_days if row else DEFAULT_DAYS
     if row is None or not row.clean_up_enabled:
         return schemas.CleanUpItem(enabled=False, days=days, due=0, undelivered=0)
-    before = (now or datetime.now(timezone.utc)) - timedelta(days=days)
+    now = now or datetime.now(timezone.utc)
+    before = now - timedelta(days=days)
     return schemas.CleanUpItem(
         enabled=True,
         days=days,
         due=_old(db.query(LcLead.id), tenant_id, before).filter(_delivered()).count(),
-        undelivered=_old(db.query(LcLead.id), tenant_id, before).filter(not_(_delivered())).count(),
-        receivedBefore=before,
+        undelivered=_old(db.query(LcLead.id), tenant_id, before).filter(_undelivered()).count(),
+        countedAt=now,
     )
 
 
@@ -102,15 +110,29 @@ def _old(query: Query, tenant_id: str, before: datetime) -> Query:
     return query.filter(LcLead.tenant_id == tenant_id, LcLead.purged_at.is_(None), LcLead.received_at <= before)
 
 
+def _has_delivery(*conditions):
+    return (
+        select(LcDelivery.id).where(LcDelivery.lead_id == LcLead.id, *conditions).correlate(LcLead).exists()
+    )
+
+
 def _delivered():
     """At least one push arrived and none is waiting or failed. A lead read
     only through ``GET /leads`` leaves no record of it, so it counts as not
     delivered."""
-    pushes = LcDelivery.lead_id == LcLead.id
-    arrived = LcDelivery.status == DELIVERY_SUCCESS
-    any_arrived = LcDelivery.__table__.select().where(and_(pushes, arrived)).correlate(LcLead.__table__).exists()
-    any_missing = LcDelivery.__table__.select().where(and_(pushes, not_(arrived))).correlate(LcLead.__table__).exists()
-    return and_(any_arrived, not_(any_missing))
+    return and_(
+        _has_delivery(LcDelivery.status == DELIVERY_SUCCESS), not_(_has_delivery(LcDelivery.status != DELIVERY_SUCCESS))
+    )
+
+
+def _undelivered():
+    """Not delivered and nobody is still trying: a lead with a push waiting is
+    neither cleaned nor offered for deletion until that push is settled."""
+    return and_(not_(_delivered()), not_(_has_delivery(LcDelivery.status == DELIVERY_PENDING)))
+
+
+def _changed_since(moment: datetime):
+    return _has_delivery(or_(LcDelivery.created_at > moment, LcDelivery.changed_at > moment))
 
 
 def count_due(db: Session, *, now: Optional[datetime] = None) -> CleanUpCount:
@@ -125,7 +147,7 @@ def count_due(db: Session, *, now: Optional[datetime] = None) -> CleanUpCount:
         deliveries += _old(pushes, tenant_id, before).filter(
             LcLead.id.in_(_old(db.query(LcLead.id), tenant_id, before).filter(_delivered()))
         ).count()
-        undelivered += _old(db.query(LcLead.id), tenant_id, before).filter(not_(_delivered())).count()
+        undelivered += _old(db.query(LcLead.id), tenant_id, before).filter(_undelivered()).count()
     return CleanUpCount(leads, deliveries, undelivered)
 
 
@@ -136,7 +158,8 @@ def _tenants(db: Session) -> List[Tuple[str, int]]:
         .order_by(LcSettings.tenant_id)
         .all()
     )
-    return [(tenant_id, days) for tenant_id, days in rows]
+    # Lead Capture deactivated, or the company suspended: its data is kept.
+    return [(tenant_id, days) for tenant_id, days in rows if leadgen_service._active(db, tenant_id)]
 
 
 # -- cleaning ------------------------------------------------------------------
@@ -144,29 +167,30 @@ def _tenants(db: Session) -> List[Tuple[str, int]]:
 
 def _keep_google_questions(db: Session, rows: List) -> None:
     """A Google Ads form's questions are read from its newest lead: keep their
-    keys and labels (never an answer) on the source before the lead is emptied.
-    ``rows`` are oldest first, as are the batches, so the newest lead wins."""
-    newest: Dict[Tuple[str, str], str] = {
-        (row.source_id, row.form_id): row.id for row in rows if row.platform == PLATFORM_GOOGLE and row.form_id
+    keys and labels (never an answer) on the source, with that lead's arrival
+    time, before the lead is emptied. An older lead cleaned later never
+    replaces a newer lead's list."""
+    newest = {
+        (row.source_id, row.form_id): row
+        for row in sorted(rows, key=lambda r: (r.received_at, r.id))
+        if row.platform == PLATFORM_GOOGLE and row.form_id
     }
     if not newest:
         return
-    raws = dict(db.query(LcLead.id, LcLead.raw_encrypted).filter(LcLead.id.in_(list(newest.values()))).all())
-    by_source: Dict[str, Dict[str, List[Dict[str, str]]]] = {}
-    for (source_id, form_id), lead_id in newest.items():
-        questions = form_service.google_lead_questions(raws.get(lead_id))
-        if questions:
-            by_source.setdefault(source_id, {})[form_id] = questions
-    for source_id in sorted(by_source):
+    ids = [row.id for row in newest.values()]
+    raws = dict(db.query(LcLead.id, LcLead.raw_encrypted).filter(LcLead.id.in_(ids)).all())
+    for source_id in sorted({source_id for source_id, _ in newest}):
         source = source_service.locked_source(db, source_id)
         if source is None:
             continue
-        config = dict(source.config_json or {})
-        config[form_service.FORM_QUESTIONS_KEY] = {
-            **(config.get(form_service.FORM_QUESTIONS_KEY) or {}),
-            **by_source[source_id],
-        }
-        source.config_json = config  # fresh dict: in-place JSON edits are not tracked
+        kept = dict((source.config_json or {}).get(form_service.FORM_QUESTIONS_KEY) or {})
+        for (row_source, form_id), row in newest.items():
+            questions = form_service.google_lead_questions(raws.get(row.id)) if row_source == source_id else []
+            _, kept_at = form_service.kept_questions(source, form_id)
+            if questions and (kept_at is None or row.received_at >= kept_at):
+                kept[form_id] = {"at": row.received_at.isoformat(), "questions": questions}
+        if kept:  # fresh dict: in-place JSON edits are not tracked
+            source.config_json = {**(source.config_json or {}), form_service.FORM_QUESTIONS_KEY: kept}
     db.flush()
 
 
@@ -178,66 +202,71 @@ def _empty_leads(db: Session, lead_ids: List[str], now: datetime) -> None:
 
 
 def _empty_deliveries(db: Session, lead_ids: List[str]) -> int:
-    pending = LcDelivery.status == DELIVERY_PENDING
     return (
         db.query(LcDelivery)
         .filter(LcDelivery.lead_id.in_(lead_ids))
-        .update(
-            {
-                "body_encrypted": encrypt_secret({}),  # the column is not nullable
-                "status": case((pending, DELIVERY_FAILED), else_=LcDelivery.status),
-                "last_error": case((pending, CLEANED), else_=LcDelivery.last_error),
-                "next_at": None,
-            },
-            synchronize_session=False,
-        )
+        .update({"body_encrypted": encrypt_secret({})}, synchronize_session=False)  # the column is not nullable
     )
 
 
-def clean_batch(
-    db: Session, tenant_id: str, before: datetime, now: datetime, *, delivered: bool = True
-) -> Tuple[int, int]:
-    """Clean one company's oldest leads received at or before ``before``, at
-    most ``BATCH_SIZE``, in one transaction."""
-    rows = (
-        _old(db.query(LcLead.id, LcLead.source_id, LcLead.form_id, LcLead.platform), tenant_id, before)
-        .filter(_delivered() if delivered else not_(_delivered()))
+def clean_batch(db: Session, tenant_id: str, before: datetime, now: datetime, which) -> Batch:
+    """Clean one company's oldest leads received at or before ``before`` that
+    match ``which``, at most ``BATCH_SIZE``, in one transaction."""
+    picked = [
+        lead_id
+        for (lead_id,) in _old(db.query(LcLead.id), tenant_id, before)
+        .filter(which)
         .order_by(LcLead.received_at.asc(), LcLead.id.asc())
         .limit(BATCH_SIZE)
         .with_for_update(skip_locked=True)
         .all()
+    ]
+    # Asked again now the leads are locked: a redelivery (it takes the same
+    # lock) may have been saved after the query above began.
+    rows = (
+        db.query(LcLead.id, LcLead.source_id, LcLead.form_id, LcLead.platform, LcLead.received_at)
+        .filter(LcLead.id.in_(picked), which)
+        .all()
+        if picked
+        else []
     )
-    if not rows:
-        db.rollback()
-        return 0, 0
     lead_ids = [row.id for row in rows]
-    _keep_google_questions(db, rows)
-    _empty_leads(db, lead_ids, now)
-    deliveries = _empty_deliveries(db, lead_ids)
+    deliveries = 0
+    if lead_ids:
+        _keep_google_questions(db, rows)
+        _empty_leads(db, lead_ids, now)
+        deliveries = _empty_deliveries(db, lead_ids)
     db.commit()
-    return len(lead_ids), deliveries
+    return Batch(len(picked), len(lead_ids), deliveries)
 
 
-def clean_undelivered(db: Session, tenant_id: str, received_before: str, *, now: Optional[datetime] = None) -> int:
-    """Delete the undelivered leads a person was warned about: those received
-    at or before the moment their warning named, never a lead that came due
-    after it. Refused when the clean-up was turned off meanwhile."""
+def clean_undelivered(
+    db: Session, tenant_id: str, counted_at: str, days_shown: int, *, now: Optional[datetime] = None
+) -> int:
+    """Delete the undelivered leads a person was warned about at ``counted_at``,
+    when the setting was ``days_shown``. A lead that came due, or whose
+    deliveries changed, after that warning is kept: it needs a new one.
+    Refused when the clean-up was turned off meanwhile."""
     now = now or datetime.now(timezone.utc)
     try:
-        warned = datetime.fromisoformat(received_before.replace("Z", "+00:00"))
+        warned = datetime.fromisoformat(counted_at.replace("Z", "+00:00"))
     except ValueError:
         warned = None
-    if warned is None or warned.tzinfo is None:
+    if warned is None or warned.tzinfo is None or warned > now or days_shown < schemas.CLEAN_UP_MIN_DAYS:
         raise CleanUpError("Reload the page and try again.")
+    deadline = time.monotonic() + PERSON_BUDGET_SECONDS
     total = 0
     while True:
         days = _days(db, tenant_id)
         if days is None:
             raise CleanUpError("Deleting old lead data is switched off.")
-        leads, _ = clean_batch(db, tenant_id, min(warned, now - timedelta(days=days)), now, delivered=False)
-        total += leads
-        if leads < BATCH_SIZE:
+        before = warned - timedelta(days=max(days, days_shown))
+        batch = clean_batch(db, tenant_id, before, now, and_(_undelivered(), not_(_changed_since(warned))))
+        total += batch.leads
+        if batch.picked < BATCH_SIZE:
             break
+        if time.monotonic() >= deadline:
+            raise CleanUpError(f"Deleted {total} so far. Press Delete again for the rest.")
     logger.info("lead clean-up: %s undelivered leads cleaned by a person", total)
     return total
 
@@ -255,12 +284,14 @@ def run_due(db: Session, *, now: Optional[datetime] = None) -> CleanUpResult:
                 days = _days(db, tenant_id)
                 if days is None:
                     break
-                batch_leads, batch_deliveries = clean_batch(db, tenant_id, now - timedelta(days=days), now)
-                leads += batch_leads
-                deliveries += batch_deliveries
-                more = batch_leads > 0 and time.monotonic() >= deadline
-                if batch_leads < BATCH_SIZE:
+                batch = clean_batch(db, tenant_id, now - timedelta(days=days), now, _delivered())
+                leads += batch.leads
+                deliveries += batch.deliveries
+                more = batch.leads > 0 and time.monotonic() >= deadline
+                if batch.picked < BATCH_SIZE:
                     break
+        except SoftTimeLimitExceeded:
+            raise
         except Exception as exc:  # noqa: BLE001 - type only: a database error's text can hold row values
             db.rollback()
             failed += 1

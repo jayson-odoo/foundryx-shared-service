@@ -17,8 +17,8 @@ vi.mock('@/hooks/use-deferred-action', () => ({
 }));
 vi.mock('sonner', () => ({ toast: { success: vi.fn(), error: vi.fn(), custom: vi.fn(), dismiss: vi.fn() } }));
 
-const OFF: LeadCleanUp = { enabled: false, days: 90, due: 0, undelivered: 0, receivedBefore: null };
-const ON: LeadCleanUp = { enabled: true, days: 90, due: 3, undelivered: 1, receivedBefore: '2026-09-23T03:00:00Z' };
+const OFF: LeadCleanUp = { enabled: false, days: 90, due: 0, undelivered: 0, countedAt: null };
+const ON: LeadCleanUp = { enabled: true, days: 90, due: 3, undelivered: 1, countedAt: '2026-12-22T03:00:00Z' };
 
 beforeEach(() => {
   vi.clearAllMocks();
@@ -53,13 +53,13 @@ describe('CleanUpCard', () => {
     getCleanUp.mockResolvedValue(ON);
     render(<CleanUpCard canManage />);
     expect(await screen.findByText('3 leads will be deleted in the next daily run.')).toBeInTheDocument();
-    expect(screen.getByText('1 lead not delivered, still kept')).toBeInTheDocument();
+    expect(screen.getByText('1 undelivered lead kept')).toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: 'Delete' }));
     await waitFor(() =>
       expect(start).toHaveBeenCalledWith(
         'lead_capture_clean_up.delete_undelivered',
         { entityType: 'lead_capture_clean_up', entityId: 'undelivered' },
-        { receivedBefore: '2026-09-23T03:00:00Z' },
+        { countedAt: '2026-12-22T03:00:00Z', days: 90 },
       ),
     );
   });

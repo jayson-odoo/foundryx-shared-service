@@ -62,7 +62,7 @@ export function CleanUpCard({ canManage }: CleanUpCardProps) {
       const { commitAt, windowSeconds } = await removal.start(
         'lead_capture_clean_up.delete_undelivered',
         { entityType: 'lead_capture_clean_up', entityId: 'undelivered' },
-        { receivedBefore: data.receivedBefore },
+        { countedAt: data.countedAt, days: data.days },
       );
       toastIdRef.current = deferredToast({
         id: 'pending-action-lead-capture-clean-up',
@@ -164,13 +164,13 @@ export function CleanUpCard({ canManage }: CleanUpCardProps) {
                 <AlertIcon>
                   <TriangleAlert />
                 </AlertIcon>
-                <AlertTitle>{leads(data.undelivered)} not delivered, still kept</AlertTitle>
+                <AlertTitle>{`${data.undelivered} undelivered ${data.undelivered === 1 ? 'lead' : 'leads'} kept`}</AlertTitle>
                 {canManage && (
                   <AlertToolbar>
                     <Button
                       variant="outline"
                       size="sm"
-                      disabled={removal.state.status === 'pending'}
+                      disabled={removal.state.status === 'pending' || removal.state.status === 'committing'}
                       onClick={() => void startRemoval()}
                     >
                       Delete

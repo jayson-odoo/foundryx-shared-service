@@ -20,7 +20,7 @@ crew test copy
 ## Expected
 - Step 1: the switch is off and the days show 90.
 - Step 2: "Enter 30 to 3650 days." beside the field, nothing saved.
-- Step 3: "1 lead will be deleted in the next daily run." and the warning "1 lead not delivered, still kept".
+- Step 3: "1 lead will be deleted in the next daily run." and the warning "1 undelivered lead kept".
 - Step 5: no name, email, phone or answers; Redeliver shows "This lead's personal data was deleted; it cannot be resent."
 - Step 6: both show every answer as before.
 - Step 7: the warning stays and the lead keeps its answers.

@@ -20,7 +20,7 @@ import logging
 import re
 import secrets
 from datetime import datetime, timezone
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, List, Optional, Tuple
 
 from sqlalchemy.orm import Session
 
@@ -36,7 +36,7 @@ logger = logging.getLogger(__name__)
 _FORM_ID_RE = re.compile(r"^[0-9]{1,32}$")
 _LEAD_ID_RE = re.compile(r"^[0-9]{1,32}$")
 SEND_ATTEMPTS = 2
-# config_json key: {formId: [{"key", "label"}]} kept by the lead clean-up.
+# config_json key: {formId: {"at", "questions": [{"key", "label"}]}} kept by the lead clean-up.
 FORM_QUESTIONS_KEY = "formQuestions"
 # L-A gap (a): one test-lead request per source + form per minute. Each call
 # costs 3-8 Graph calls (list, delete, re-read, create); the minute also
@@ -137,10 +137,17 @@ def google_lead_questions(raw_encrypted: Optional[str]) -> List[Dict[str, str]]:
     return [{"key": key, "label": labels.get(key, key)} for key in keys]
 
 
+def kept_questions(source: LcSource, form_id: str) -> Tuple[List[Dict[str, str]], Optional[datetime]]:
+    """The questions the lead clean-up kept for a form, and when the lead they
+    came from arrived. ``([], None)`` = none kept."""
+    kept = ((source.config_json or {}).get(FORM_QUESTIONS_KEY) or {}).get(form_id)
+    return (kept["questions"], datetime.fromisoformat(kept["at"])) if kept else ([], None)
+
+
 def _google_questions(db: Session, source: LcSource, form_id: str) -> Dict[str, Any]:
     """Google has no form read on the guided path (card 68a R7): the questions
-    are the columns of the newest lead Google sent for this form. Once every
-    lead of the form is cleaned, the list the clean-up kept on the source.
+    are the columns of the newest lead Google sent for this form, or, when that
+    lead was cleaned, the list the clean-up kept on the source.
     No lead yet = an empty list."""
     lead = (
         db.query(LcLead)
@@ -153,10 +160,9 @@ def _google_questions(db: Session, source: LcSource, form_id: str) -> Dict[str, 
         .order_by(LcLead.received_at.desc(), LcLead.id.desc())
         .first()
     )
-    if lead is not None:
+    questions, kept_at = kept_questions(source, form_id)
+    if lead is not None and (kept_at is None or lead.received_at >= kept_at):
         questions = google_lead_questions(lead.raw_encrypted)
-    else:
-        questions = ((source.config_json or {}).get(FORM_QUESTIONS_KEY) or {}).get(form_id) or []
     return {
         "formId": form_id,
         "formName": lead.form_name if lead else None,
