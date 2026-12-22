@@ -436,6 +436,8 @@ class P3StudioDesign(Planner3dBase):
     # The visitor's details once sent (Fernet) and their consent; NULL = not sent. Never logged, never in a studio answer.
     person_encrypted = Column(Text, nullable=True)
     consent_json = Column(_JSON, nullable=True)
+    # A guest design linked to its lead: ``{version, name, draftVersion}`` the visitor keeps seeing (``designs.hand_over``).
+    handover_json = Column(_JSON, nullable=True)
     created_by_ref = Column(String(100), nullable=False)
     created_at = Column(UTCDateTime(), default=_now, nullable=False)
     updated_at = Column(UTCDateTime(), default=_now, nullable=False)

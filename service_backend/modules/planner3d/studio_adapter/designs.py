@@ -12,11 +12,11 @@ from datetime import datetime, timezone
 from typing import Any, Dict, List, Optional
 
 from cryptography.fernet import InvalidToken
-from sqlalchemy.orm import Session
+from sqlalchemy.orm import Query, Session
 
 from ..models import P3StudioDesign, P3StudioDesignVersion
 from ..services.errors import P3Error
-from .auth import StudioUser
+from .auth import GUEST_NAME, StudioUser
 
 logger = logging.getLogger(__name__)
 
@@ -93,14 +93,19 @@ def get_row(db: Session, user: StudioUser, design_id: str, *, lock: bool = False
     return _get(db, user, design_id, lock=lock)
 
 
-def _versions(db: Session, row: P3StudioDesign) -> List[Dict[str, Any]]:
-    rows = (
-        db.query(P3StudioDesignVersion)
-        .filter(P3StudioDesignVersion.design_id == row.id, P3StudioDesignVersion.tenant_id == row.tenant_id)
-        .order_by(P3StudioDesignVersion.version)
-        .all()
-    )
-    return [version_out(v) for v in rows]
+def saved_versions(db: Session, row: P3StudioDesign) -> Query:
+    return db.query(P3StudioDesignVersion).filter(
+        P3StudioDesignVersion.design_id == row.id, P3StudioDesignVersion.tenant_id == row.tenant_id)
+
+
+def hand_over(db: Session, row: P3StudioDesign, lead_ref: str) -> None:
+    """Link a guest's locked design to its lead. What the guest sees stops here (crew s16): the drawing as it is now, kept as
+    a version, and its name. Does not commit."""
+    newest = saved_versions(db, row).order_by(P3StudioDesignVersion.version.desc()).first()
+    if newest is None or newest.draft_json != row.draft_json:
+        newest = add_version(db, GUEST_NAME, row, None)
+    row.handover_json = {"version": newest.version, "name": row.name, "draftVersion": row.draft_version}
+    row.lead_ref = lead_ref
 
 
 def version_out(v: P3StudioDesignVersion) -> Dict[str, Any]:
@@ -116,11 +121,23 @@ def summary(row: P3StudioDesign, lead_name: Optional[str] = None) -> Dict[str, A
 def full(db: Session, user: StudioUser, row: P3StudioDesign) -> Dict[str, Any]:
     from .leads import names
 
+    if user.guest and row.handover_json:
+        return _as_handed_over(db, user, row)
     lead_ref = None if user.guest else row.lead_ref  # a guest never sees the CRM lead (G5)
     lead_name = names(db, row.company_id, [lead_ref]).get(lead_ref) if lead_ref else None
     return {"id": row.id, "name": row.name, "orgId": user.company_code, "leadId": lead_ref, "leadName": lead_name,
             "draft": row.draft_json, "draftVersion": row.draft_version, "updatedAt": _iso(row.updated_at),
-            "versions": _versions(db, row)}
+            "versions": [version_out(v) for v in saved_versions(db, row).order_by(P3StudioDesignVersion.version)]}
+
+
+def _as_handed_over(db: Session, user: StudioUser, row: P3StudioDesign) -> Dict[str, Any]:
+    """The guest's answer once a salesperson works on the design: nothing of the staff's work, names or labels."""
+    kept = row.handover_json
+    versions = saved_versions(db, row).filter(P3StudioDesignVersion.version <= kept["version"]).order_by(P3StudioDesignVersion.version).all()
+    last = versions[-1]
+    return {"id": row.id, "name": kept["name"], "orgId": user.company_code, "leadId": None, "leadName": None,
+            "draft": last.draft_json, "draftVersion": kept["draftVersion"], "updatedAt": _iso(last.created_at),
+            "versions": [version_out(v) for v in versions]}
 
 
 def create(db: Session, user: StudioUser, body: Any, *, planner_code: Optional[str] = None) -> Dict[str, Any]:
@@ -162,10 +179,13 @@ def rename(db: Session, user: StudioUser, design_id: str, body: Any) -> Dict[str
     if "leadId" in b and not user.guest:  # a guest renames only; leads are linked by the CRM (G4)
         lead = b["leadId"]
         lead_ref = lead[:100] if isinstance(lead, str) and lead else None
-        if row.person_encrypted and lead_ref != row.lead_ref:  # only ``contact.take_over`` links a customer's own design
-            db.rollback()
-            raise P3Error(409, "lead_fixed", LEAD_FIXED)
-        row.lead_ref = lead_ref
+        if lead_ref != row.lead_ref:
+            if row.person_encrypted or (row.guest and row.lead_ref):  # details sent: only ``contact.take_over`` links it
+                db.rollback()
+                raise P3Error(409, "lead_fixed", LEAD_FIXED)
+            if row.guest:
+                hand_over(db, row, lead_ref)
+            row.lead_ref = lead_ref
     if name:
         row.name = name
     row.updated_at = _now()
@@ -192,10 +212,9 @@ def version_document(db: Session, user: StudioUser, design_id: str, number: str)
     """The frozen document of one saved version, as EDS reads it (the bare design file)."""
     row = _get(db, user, design_id)
     n = int(number) if number.isdigit() else 0
-    version = next((v for v in db.query(P3StudioDesignVersion).filter(
-        P3StudioDesignVersion.design_id == row.id, P3StudioDesignVersion.tenant_id == row.tenant_id,
-        P3StudioDesignVersion.version == n,
-    ).limit(1)), None) if n > 0 else None
+    if user.guest and row.handover_json and n > row.handover_json["version"]:
+        n = 0  # a version saved by staff
+    version = saved_versions(db, row).filter(P3StudioDesignVersion.version == n).first() if n > 0 else None
     if version is None:
         raise P3Error(404, "not_found", "Version not found.")
     return version.draft_json
@@ -206,7 +225,7 @@ def save_version(db: Session, user: StudioUser, design_id: str, body: Any) -> Di
     row = _get_to_change(db, user, design_id)
     if user.guest and row.version_count >= GUEST_MAX_VERSIONS:
         raise P3Error(409, "version_limit", f"This design already has {GUEST_MAX_VERSIONS} versions.")
-    version = add_version(db, user, row, b.get("label"))
+    version = add_version(db, user.name, row, b.get("label"))
     deliveries = _lead_event(db, user, row, version.version, version.created_at)
     db.commit()
     if deliveries:
@@ -216,13 +235,13 @@ def save_version(db: Session, user: StudioUser, design_id: str, body: Any) -> Di
     return version_out(version)
 
 
-def add_version(db: Session, user: StudioUser, row: P3StudioDesign, label: Any) -> P3StudioDesignVersion:
+def add_version(db: Session, author: str, row: P3StudioDesign, label: Any) -> P3StudioDesignVersion:
     """A frozen copy of the locked ``row``'s draft. Does not commit."""
     number = row.version_count + 1
     label = check_name(label, required=False) or f"Version {number}"
     version = P3StudioDesignVersion(
         tenant_id=row.tenant_id, design_id=row.id, version=number, label=label, draft_json=row.draft_json,
-        created_by_name=user.name, created_at=_now(),
+        created_by_name=author, created_at=_now(),
     )
     row.version_count = number
     row.updated_at = version.created_at

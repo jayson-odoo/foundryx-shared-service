@@ -4,6 +4,8 @@
   a guest design. Backfill: rows with the prefix become true.
 - ``p3_studio_design.planner_code`` (nullable): the salesperson code on the public link. No design has one yet.
 - ``p3_studio_design.person_encrypted`` and ``consent_json`` (nullable): the visitor's details, once sent.
+- ``p3_studio_design.handover_json`` (nullable): what the visitor keeps seeing once a salesperson works on the design. No
+  backfill: the public page was never switched on, so no guest design has a lead yet.
 - ``p3_settings.studio_daily_starts`` (NOT NULL, default 200): existing rows get the default.
 
 Idempotent (``IF NOT EXISTS``; the backfill only turns rows on).
@@ -33,6 +35,7 @@ def upgrade() -> None:
     bind.execute(text(f'ALTER TABLE "{s}".p3_studio_design ADD COLUMN IF NOT EXISTS planner_code VARCHAR(64)'))
     bind.execute(text(f'ALTER TABLE "{s}".p3_studio_design ADD COLUMN IF NOT EXISTS person_encrypted TEXT'))
     bind.execute(text(f'ALTER TABLE "{s}".p3_studio_design ADD COLUMN IF NOT EXISTS consent_json JSON'))
+    bind.execute(text(f'ALTER TABLE "{s}".p3_studio_design ADD COLUMN IF NOT EXISTS handover_json JSON'))
     bind.execute(text(f'ALTER TABLE "{s}".p3_settings ADD COLUMN IF NOT EXISTS studio_daily_starts INTEGER NOT NULL DEFAULT 200'))
     bind.execute(text(f"UPDATE \"{s}\".p3_studio_design SET guest = true WHERE NOT guest AND created_by_ref LIKE 'guest:%'"))
 
@@ -44,6 +47,6 @@ def downgrade() -> None:
 
     bind = op.get_bind()
     bind.execute(text(f'ALTER TABLE "{s}".p3_settings DROP COLUMN IF EXISTS studio_daily_starts'))
-    for column in ("consent_json", "person_encrypted", "planner_code"):
+    for column in ("handover_json", "consent_json", "person_encrypted", "planner_code"):
         bind.execute(text(f'ALTER TABLE "{s}".p3_studio_design DROP COLUMN IF EXISTS {column}'))
     bind.execute(text(f'ALTER TABLE "{s}".p3_studio_design DROP COLUMN IF EXISTS guest'))

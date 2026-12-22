@@ -55,15 +55,10 @@ def _person(b: Dict[str, Any]) -> Dict[str, Optional[str]]:
 def _version(db: Session, user: StudioUser, row: P3StudioDesign) -> P3StudioDesignVersion:
     """The saved version that holds the drawing as it is now; a new one when there is none (at the guest's version
     limit, the newest)."""
-    newest = (
-        db.query(P3StudioDesignVersion)
-        .filter(P3StudioDesignVersion.design_id == row.id, P3StudioDesignVersion.tenant_id == row.tenant_id)
-        .order_by(P3StudioDesignVersion.version.desc())
-        .first()
-    )
+    newest = designs.saved_versions(db, row).order_by(P3StudioDesignVersion.version.desc()).first()
     if newest is not None and (newest.draft_json == row.draft_json or row.version_count >= designs.GUEST_MAX_VERSIONS):
         return newest
-    return designs.add_version(db, user, row, None)
+    return designs.add_version(db, user.name, row, None)
 
 
 def send(db: Session, user: StudioUser, design_id: str, body: Any) -> Dict[str, Any]:
@@ -116,7 +111,7 @@ def take_over(db: Session, tenant_id: str, company_id: str, lead_id: str, design
         .first()
     )
     if row is not None:
-        row.lead_ref = lead_id
+        designs.hand_over(db, row, lead_id)
     return row
 
 
