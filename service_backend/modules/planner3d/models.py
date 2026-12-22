@@ -423,6 +423,8 @@ class P3StudioDesign(Planner3dBase):
     draft_json = Column(_JSON, nullable=False)
     draft_version = Column(Integer, nullable=False, default=1)
     version_count = Column(Integer, nullable=False, default=0)
+    # The CRM quotation the last Send answered (``studio_adapter/quotations.py``); NULL = never sent.
+    quotation_json = Column(_JSON, nullable=True)
     created_by_ref = Column(String(100), nullable=False)
     created_at = Column(UTCDateTime(), default=_now, nullable=False)
     updated_at = Column(UTCDateTime(), default=_now, nullable=False)

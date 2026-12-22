@@ -18,7 +18,7 @@ from app.database import get_db
 from app.services.throttle import Throttled, ThrottleService, client_ip
 
 from ..services.errors import P3Error
-from ..studio_adapter import auth, designs, guest, leads, pricing, products, renders, suggest_layout, symbols
+from ..studio_adapter import auth, designs, guest, leads, pricing, products, quotations, renders, suggest_layout, symbols
 
 router = APIRouter()
 
@@ -285,21 +285,13 @@ async def suggest_layout_route(design_id: str, request: Request, db: Session = D
 
 @router.get("/v1/studio/designs/{design_id}/quotation")
 async def quotation(design_id: str, request: Request, db: Session = Depends(get_db)):
-    def work(u: auth.StudioUser):
-        row = designs.get_row(db, u, design_id)
-        return {"designId": row.id, "exists": False, "editable": False, "engineVersion": "", "quotationId": "",
-                "quotationNumber": "", "status": "", "syncCount": 0, "syncedAt": "", "total": "0.00", "version": 0}
-
-    return await _run(_signed_in(db, request, work, design_id))
+    return await _run(_signed_in(db, request, lambda u: quotations.link(db, u, design_id), design_id))
 
 
 @router.post("/v1/studio/designs/{design_id}/sync-quotation")
 async def sync_quotation(design_id: str, request: Request, db: Session = Depends(get_db)):
-    def work(u: auth.StudioUser):
-        designs.get_row(db, u, design_id)
-        raise P3Error(409, "not_available", "Sending a quotation to the CRM is not available yet.")
-
-    return await _run(_signed_in(db, request, work, design_id))
+    body = await _body(request)
+    return await _run(_signed_in(db, request, lambda u: quotations.send(db, u, design_id, body), design_id))
 
 
 # ── reads EDS needs in a shape, never the catch-all's bare [] ──────────────
@@ -316,7 +308,7 @@ def _not_found(u: auth.StudioUser):
 
 @router.get("/v1/studio/designs/{design_id}/quotation/parity-report")
 async def parity_report(design_id: str, request: Request, db: Session = Depends(get_db)):
-    # 404 = "never synced" for EDS (lib/design-quotation-sync.ts): quotation sync is slice 3.
+    # 404 = "never synced" for EDS (lib/design-quotation-sync.ts): no parity report is offered.
     return await _run(_signed_in(db, request, _not_found, design_id))
 
 

@@ -25,7 +25,7 @@ import threading
 import time
 from contextlib import contextmanager
 from pathlib import Path
-from typing import Any, Dict, Iterator, List, Optional
+from typing import Any, Dict, Iterator, List, Optional, Tuple
 
 import httpx
 from sqlalchemy.orm import Session
@@ -41,6 +41,7 @@ PROVIDER_KEY = "planner_catalogue"
 CONNECTION_TYPE = "catalogue"
 PRODUCTS_PATH = "/api/v1/external/planner/products"
 CATEGORIES_PATH = "/api/v1/external/planner/categories"
+QUOTATIONS_PATH = "/api/v1/external/planner/quotations"
 # ONE wall-clock budget for everything a public request asks of the CRM (all pages
 # together), not a per-read timeout: a CRM that trickles bytes is cut off at the budget.
 TIMEOUT_SECONDS = 8.0
@@ -97,6 +98,15 @@ class _CrmSource(_Source):
         self.deadline = time.monotonic() + TIMEOUT_SECONDS
 
     def _get(self, path: str, params: Dict[str, Any]) -> Dict[str, Any]:
+        status, body = self._call("GET", path, params=params)
+        if status != 200:
+            raise CatalogueUnavailable(f"status {status}")
+        if not isinstance(body, dict) or not isinstance(body.get("data"), list):
+            raise CatalogueUnavailable("unexpected shape")
+        return body
+
+    def _call(self, method: str, path: str, **sent: Any) -> Tuple[int, Any]:
+        """One guarded CRM call: the status and the JSON body (None on a refusal that is not JSON)."""
         url = f"{self.base_url}{path}"
         try:
             assert_deliverable(url, subject="Catalogue base URL")
@@ -119,10 +129,9 @@ class _CrmSource(_Source):
                 stopper.start()
             with httpx.Client(transport=transport, timeout=remaining, follow_redirects=False) as client:
                 with client.stream(
-                    "GET", url, params=params, headers={"X-API-Key": self.api_key, "Accept": "application/json"}
+                    method, url, headers={"X-API-Key": self.api_key, "Accept": "application/json"}, **sent
                 ) as resp:
-                    if resp.status_code != 200:
-                        raise CatalogueUnavailable(f"status {resp.status_code}")
+                    status = resp.status_code
                     chunks: List[bytes] = []
                     size = 0
                     for chunk in resp.iter_bytes():
@@ -140,10 +149,10 @@ class _CrmSource(_Source):
         try:
             body = json.loads(b"".join(chunks), parse_constant=_no_constants)
         except ValueError:
+            if status != 200:
+                return status, None
             raise CatalogueUnavailable("not json") from None
-        if not isinstance(body, dict) or not isinstance(body.get("data"), list):
-            raise CatalogueUnavailable("unexpected shape")
-        return body
+        return status, body
 
     def products_page(self, company: str, offset: int) -> Dict[str, Any]:
         return self._get(PRODUCTS_PATH, {"company": company, "limit": PAGE_SIZE, "offset": offset})
@@ -333,6 +342,16 @@ def products(db: Session, tenant_id: str, company: str) -> Dict[str, Any]:
     with _tenant_slot(tenant_id):
         rows = placeable_rows(source, company)
     return {"data": rows, "total": len(rows), "limit": len(rows), "offset": 0}
+
+
+def send_quotation(db: Session, tenant_id: str, payload: Dict[str, Any]) -> Tuple[int, Any]:
+    """The studio's Send to lead quotation, over the same connection, guard, budget and per-tenant cap as the
+    catalogue reads. The CRM's status and body; a CRM that cannot be asked is ``CatalogueUnavailable``."""
+    source = _source(db, tenant_id)
+    if not isinstance(source, _CrmSource):
+        raise CatalogueUnavailable("sample catalogue")
+    with _tenant_slot(tenant_id):
+        return source._call("POST", QUOTATIONS_PATH, json=payload)
 
 
 def crm_source(base_url: str, api_key: str) -> _Source:

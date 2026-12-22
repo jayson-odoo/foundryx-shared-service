@@ -74,8 +74,8 @@ def _get(db: Session, user: StudioUser, design_id: str, *, lock: bool = False) -
     return row
 
 
-def get_row(db: Session, user: StudioUser, design_id: str) -> P3StudioDesign:
-    return _get(db, user, design_id)
+def get_row(db: Session, user: StudioUser, design_id: str, *, lock: bool = False) -> P3StudioDesign:
+    return _get(db, user, design_id, lock=lock)
 
 
 def _versions(db: Session, row: P3StudioDesign) -> List[Dict[str, Any]]:
