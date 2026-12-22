@@ -526,8 +526,14 @@ waited for a lock on the same table.
    product of their own tenant. Those connections stop working once PR 451
    (FOSS-30) is live, so a non-zero count is the list to fix before or right
    after that deploy (`python -m modules.ideation.release_check` reruns it).
-   It reads only, prints numbers only (the logs are public) and never stops
-   the deploy.
+   A second line, `FEEDBACK_WILL_BE_ADDED tenants=<n> with_grill_agent=<n>`
+   (or `unknown`), counts the tenants the Feedback module backfill of PR 450
+   (FOSS-24) will mark installed: not the platform tenant, no Feedback
+   module row of any status, and an embed connection, an idea or a live
+   workspace API key; `with_grill_agent` is those that still have their own
+   `ideation-grill` agent. It counts only and never runs the backfill.
+   Both lines read only, print numbers only (the logs are public) and never
+   stop the deploy.
 6. Only after the new API colour is healthy are the Celery workers + beat
    recreated on the new image, and each is health-gated: a worker must log
    Celery's `celery@<host> ready.` line within 90s (`WORKER_WAIT_TICKS=45`);
