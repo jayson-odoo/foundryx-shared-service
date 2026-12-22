@@ -102,6 +102,29 @@ describe('NotListedServers', () => {
     expect(text.className).not.toMatch(/truncate|line-clamp/);
   });
 
+  it('on a phone leaves room between server and Allow, with the company under the server', async () => {
+    const width = async (phone: boolean) => {
+      const media = vi.spyOn(window, 'matchMedia').mockImplementation(
+        (query) =>
+          ({ matches: phone && query === '(max-width: 639px)', addEventListener: vi.fn(), removeEventListener: vi.fn() }) as unknown as MediaQueryList,
+      );
+      const { unmount } = render(<NotListedServers onAllowed={vi.fn()} />);
+      const cell = (await screen.findByText(MOCK_NOT_LISTED[0].server)).closest('td')!;
+      const heads = screen.getAllByRole('columnheader');
+      const px = (el: HTMLElement) => parseInt(el.style.width, 10);
+      const held = px(heads[0]) + px(heads[heads.length - 1]);
+      const company = within(cell).queryByText('Example Trading HQ');
+      unmount();
+      media.mockRestore();
+      return { held, company };
+    };
+    const phone = await width(true);
+    expect(phone.company).not.toBeNull();
+    // A 375 px screen gives the table 341 px.
+    expect(341 - phone.held).toBeGreaterThanOrEqual(90);
+    expect((await width(false)).company).toBeNull();
+  });
+
   it('keeps the row when Allow fails', async () => {
     service.allow.mockRejectedValue(new Error('No.'));
     const onAllowed = vi.fn();
