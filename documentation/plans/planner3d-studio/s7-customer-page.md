@@ -1,0 +1,43 @@
+# Studio slice 7: the customer page (DESIGNER-3D-FINISH S6)
+
+A customer opens a public link, designs a bathroom, and leaves a name and phone. Sales gets a lead with that design.
+Behind "Public designer page" (off by default). Today's public planner page stays as it is.
+
+## What exists (read 22 Dec)
+- Studio: guest start, one design per guest, 24 h token, contact form (`sorento/simple/contact-form.tsx`), no consent tick.
+- SS: `POST /v1/studio/designs/{id}/contact` does not exist (404).
+- CRM: the `design.saved` event with a person makes one lead per design, links the one active customer whose phone,
+  else email, matches, stores the consent and finds the owner from the salesperson code
+  (`planner_event_service.py` `_design_saved`). It needs a mobile number and a consent.
+
+## Rules (recommended)
+1. The contact step sends the SAME event as today's public planner. No new CRM route.
+2. One guest design = one new lead. A matching phone links the customer; it never opens or changes an existing lead: a
+   visitor who types someone else's phone must not reach that person's lead.
+3. Name, phone and the consent tick are required, email is optional, as on today's planner. The sentence comes from SS
+   (`consent_sentence`), and SS stores the text and the time.
+4. The answer to the guest is always the same thank-you. No lead number, customer or "already known".
+5. A second send of the details on the same design changes nothing and gives the same thank-you.
+6. A guest who saves again updates the lead's lines, until a salesperson opens the design. After that the guest can look
+   but not change it.
+7. "Open designer" on that lead opens the customer's design. The CRM ticket carries the lead's design id; SS links it only
+   when it is a guest design of the same company, with details sent and no lead yet.
+8. A guest never makes a quotation. The salesperson presses Send (slice 6).
+9. The link carries the company and, if wanted, the salesperson code: `/studio/sorento/public?company=<code>&ref=<code>`.
+
+## Before the switch goes on (BL-SS-384)
+- A daily scheduled task removes guest designs with no details sent, 30 days after the last change; listed on Scheduled
+  tasks with last run, last error and Run now.
+- A daily cap on guest starts per workspace, like `public_daily_saves`.
+- A real column marks a guest design instead of the `guest:` prefix, with a backfill.
+
+## Examples
+| The visitor | Sales sees |
+|---|---|
+| new phone, 3 products | a new lead with 3 lines, no customer linked |
+| phone of one existing customer | a new lead linked to that customer; their other leads unchanged |
+| no consent tick | nothing; the form asks for the tick |
+| sends details, adds a product, saves | the same lead, 4 lines |
+| never sends details | nothing; the design is removed after 30 days |
+
+Reuse ladder: rung 2, existing module (guest session, `design.saved` event, CRM lead intake).
