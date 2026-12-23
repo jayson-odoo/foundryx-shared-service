@@ -115,6 +115,10 @@ class SqlDocDb:
         self._connection = connection
         self._runtime = runtime
 
+    @property
+    def config(self) -> Dict[str, Any]:
+        return self._connection.config_json or {}
+
     def probe(self) -> bool:
         """The release guard: both tables answer a one row read-only SELECT through this connection. Raises on any
         failure (the caller reports a code, never the driver text)."""

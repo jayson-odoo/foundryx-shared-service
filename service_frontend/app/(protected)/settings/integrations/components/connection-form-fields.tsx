@@ -22,6 +22,7 @@ import {
 } from '@/components/ui/select';
 import { FormRow } from '@/components/platform/resource-form';
 import { ClampedText } from '@/components/platform/clamped-text';
+import { Textarea } from '@/components/ui/textarea';
 import { SearchSelect, type SearchSelectGroup } from '@/components/platform/search-select';
 import { SecretInput } from '@/components/platform/secret-input';
 import { StatusBadge } from '@/components/platform/status-badge';
@@ -53,6 +54,7 @@ const TYPE_LABELS: Record<string, string> = {
   meeting_bot: 'Meeting bot',
   catalogue: 'Catalogue',
   image_registry: 'App image',
+  autocount_servers: 'AutoCount',
 };
 
 export interface ConfigurationTabProps {
@@ -132,6 +134,8 @@ function ProviderFieldRow({
           )
         ) : f.type === 'select' ? (
           (f.options?.find((o) => o.value === value)?.label ?? (value || '-'))
+        ) : f.type === 'textarea' && value ? (
+          <span className="whitespace-pre-line [overflow-wrap:anywhere]">{value}</span>
         ) : (
           value || '-'
         )}
@@ -177,6 +181,8 @@ function ProviderFieldRow({
                     ))}
                   </SelectContent>
                 </Select>
+              ) : f.type === 'textarea' ? (
+                <Textarea rows={6} placeholder={f.placeholder} {...field} value={field.value ?? ''} />
               ) : (
                 <Input
                   type={f.type === 'number' ? 'number' : 'text'}
