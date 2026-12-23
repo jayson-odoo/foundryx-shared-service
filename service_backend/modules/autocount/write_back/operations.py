@@ -3456,7 +3456,10 @@ class OperationService:
         reader = self.prims._reader_for(base_url, self.prims.new_call_log(
             company, kind=kind, key_id=key_id, operation_id=operation_id))
         start_at = datetime.fromisoformat(info["start"])
-        end_at = datetime.fromisoformat(info["end"]) if info.get("end") else datetime.now(timezone.utc)
+        # a run that died stored no end: its save cannot land later than the settle time, so a later document is
+        # never taken for ours
+        end_at = datetime.fromisoformat(info["end"]) if info.get("end") else min(
+            datetime.now(timezone.utc), start_at + timedelta(seconds=LOOKUP_SETTLE_SECONDS))
         owned_keys, owned_numbers = self.ops.created_documents(
             company.tenant_id, company.id, operation_id or "",
             start_at - timedelta(seconds=LOOKUP_WINDOW_SECONDS), end_at + timedelta(seconds=LOOKUP_WINDOW_SECONDS))

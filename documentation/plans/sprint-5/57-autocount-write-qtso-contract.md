@@ -407,7 +407,8 @@ Other outcomes:
   still land); the waiting answer never carries `VENDOR_REFUSED` or `VENDOR_ERROR` but `WRITE_TIMEOUT`. Any
   other refusal with a stated reason runs again at once.
   A create still marked as running 10 minutes after its start (its worker died) is looked up the same way:
-  found = `done`, not found = sent once more, AutoCount unreadable = `pending_verification`.
+  found = `done`, several = `needs_attention`, not found = sent once more, AutoCount unreadable =
+  `pending_verification`.
 - `vendor_error` (503): `VENDOR_REFUSED` (AutoCount refused the write, for example a replace PUT whose
   new row it rejects, or a delete of a received line; nothing was applied; its text is in `message`),
   `VENDOR_ERROR` (a bare failure; no text is passed on; inside an operation it is `pending_verification`

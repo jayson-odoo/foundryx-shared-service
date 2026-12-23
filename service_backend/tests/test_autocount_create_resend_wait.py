@@ -511,6 +511,19 @@ def test_a_create_whose_worker_died_is_sent_once_when_nothing_is_there(door, db)
     assert len(door.posts()) == 2 and len(door.docs()) == 1
 
 
+@pytest.mark.parametrize("name", ["quotation", "sales_order", "purchase_order"])
+def test_a_create_whose_worker_died_never_takes_a_document_made_hours_later(client, h, gw, db, name):
+    """Same customer, same lines, but made long after that save could have landed: somebody else's."""
+    d = Door(client, h, gw, *DOORS[name])
+    _dies(d, db, 3 * 3600)
+    d.land_late()  # stamped now, three hours after the dead create
+    theirs = d.docs()[0]["DocNo"]
+    r = d.press()
+    assert r.status_code == 200 and r.json()["outcome"] == "done", r.text
+    assert r.json()["docNo"] != theirs
+    assert len(d.posts()) == 2 and len(d.docs()) == 2
+
+
 def test_a_create_that_is_still_running_is_left_alone(door, db):
     _dies(door, db, ops_mod.BUSY_WINDOW_SECONDS - 30)
     r = door.press()
