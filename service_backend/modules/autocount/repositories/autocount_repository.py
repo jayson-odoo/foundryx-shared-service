@@ -432,6 +432,16 @@ class WatermarkRepository:
             self.db.flush()
         return row
 
+    def lock(self, row: AcWatermark) -> AcWatermark:
+        """Read ``row`` fresh and lock it until the caller's commit. A write
+        that builds on the stored ``cursor_json`` comes after this and in the
+        same transaction, so a run, a re-push or a new target lands either
+        before it or after it, never under it (SS-REPUSH-ALL). Not to be called
+        with a changed ``cursor_json`` pending: the flush would write it."""
+        self.db.flush()  # the refresh would drop other fields not written yet
+        self.db.refresh(row, with_for_update=True)
+        return row
+
 
 class FieldMappingRepository:
     def __init__(self, db: Session):
@@ -1282,6 +1292,26 @@ class RowHashRepository:
         self.db.flush()
         return updated
 
+    def invalidate_refs(
+        self,
+        tenant_id: str,
+        company_id: str,
+        entity_type: str,
+        source_refs: Sequence[str],
+        *,
+        stamp: str,
+    ) -> None:
+        """``invalidate_all`` for the refs given only. Does not commit."""
+        refs = list(source_refs)
+        for start in range(0, len(refs), _IN_CHUNK):
+            self.db.query(AcRowHash).filter(
+                AcRowHash.tenant_id == tenant_id,
+                AcRowHash.company_id == company_id,
+                AcRowHash.entity_type == entity_type,
+                AcRowHash.source_ref.in_(refs[start : start + _IN_CHUNK]),
+            ).update({"row_hash": stamp}, synchronize_session=False)
+        self.db.flush()
+
 
 class DocFingerprintRepository:
     """``ac_doc_fingerprint`` - the line-fingerprint sweep's own state
@@ -1446,6 +1476,26 @@ class SyncRunRepository:
             .order_by(AcSyncRun.finished_at.desc())
             .limit(1)
             .scalar()
+        )
+
+    def count_failed_since(
+        self, tenant_id: str, company_id: str, entity_type: str, *,
+        mode: str, since: datetime,
+    ) -> int:
+        """How many of the task's runs of this mode failed since ``since``."""
+        from ..models import RUN_FAILED
+
+        return (
+            self.db.query(AcSyncRun.id)
+            .filter(
+                AcSyncRun.tenant_id == tenant_id,
+                AcSyncRun.company_id == company_id,
+                AcSyncRun.entity_type == entity_type,
+                AcSyncRun.mode == mode,
+                AcSyncRun.outcome == RUN_FAILED,
+                AcSyncRun.finished_at >= since,
+            )
+            .count()
         )
 
     def get_for_job(

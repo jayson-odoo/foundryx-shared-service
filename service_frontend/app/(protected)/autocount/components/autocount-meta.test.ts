@@ -195,6 +195,7 @@ describe('sendStatusLine (SS-REPUSH-ALL)', () => {
     ['reading', task({ repush: repush('reading') }), 'Re-push: reading sales orders, 9,000 waiting to be sent'],
     ['reading, none yet', task({ repush: repush('reading'), waitingToSend: 0 }), 'Re-push: reading sales orders'],
     ['sending', task({ repush: repush('sending'), waitingToSend: 165000 }), 'Re-push: 165,000 waiting to be sent'],
+    ['the last one is sent, its time not written', task({ repush: repush('sending'), waitingToSend: 0 }), 'Re-push: finishing'],
     ['paused', task({ repush: repush('sending'), etlStatus: 'paused' }), 'Paused, 9,000 waiting to be sent'],
     ['paused before reading', task({ repush: repush('reading'), etlStatus: 'paused', waitingToSend: 0 }), 'Re-push: paused'],
     ['off hours', task({ repush: repush('sending'), sendResumesAt: '2026-12-23T23:00:00Z' }), '9,000 waiting, goes on at AT<2026-12-23T23:00:00Z>'],

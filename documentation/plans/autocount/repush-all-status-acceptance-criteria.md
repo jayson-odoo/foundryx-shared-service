@@ -8,6 +8,7 @@ Lane kind: fix. No migration, no new screen, no change of pace.
 |---|---|---|
 | reading | the full read that belongs to this re-push has not completed | "Re-push: reading orders, 9,000 waiting to be sent" |
 | sending | read complete, N > 0 waiting | "Re-push: 165,000 waiting to be sent" |
+| sending, N = 0 | the last answer is in, the time not written yet | "Re-push: finishing" |
 | done | read complete, N = 0; time written once | "Re-push finished <date>, all sent" and, if any, "12 refused" |
 
 Paused: "Paused, 12,000 waiting to be sent". Off hours: "12,000 waiting, goes on at 07:00".
@@ -25,7 +26,11 @@ Paused: "Paused, 12,000 waiting to be sent". Off hours: "12,000 waiting, goes on
 - **SRA-09 [BE]** A task without a change column and an API task show the same states; so does a changed push target.
 - **SRA-10 [BE]** The count and the state are part of the task answer and have its permission.
 - **SRA-14 [BE]** Given a worker dies while an API task stores what it read, or a run declared dead comes back after a new press, then every order is still sent again and "done" never comes before that.
-- **SRA-15 [BE]** Given the full read of a re-push fails or is replaced, then the page gives the error and one of the next ordinary runs reads again, never two full reads in a row and none earlier than the schedule.
+- **SRA-15 [BE]** Given the full read of a re-push fails or is replaced, then the page gives the error and one of the next ordinary runs reads again, never two full reads in a row, none earlier than the schedule, and none after two failed within the hour.
+- **SRA-16 [BE]** Given the delete guard throws a read away, or a page cannot be read or filtered, when the cause is gone, then every order of the re-push still goes.
+- **SRA-17 [BE]** Given Pause is pressed while a run reads, then what the run stored keeps waiting, is counted, and goes after Resume.
+- **SRA-18 [BE]** Given a press or a new target arrives at any moment of a run, then the run overwrites neither the new record nor the marks that make every order go again.
+- **SRA-19 [BE]** Given an SQL task gets a new target, then an "all sent" about the old one is gone.
 - **SRA-11 [FE]** The line shows on every tab while a re-push is on or something waits, reads itself again about every 30 seconds, and never says "finished" or "all sent" while one waits.
 - **SRA-12 [FE]** The finished line stays on Review & Activate; "N refused" opens the Runs tab.
 - **SRA-13 [FE]** 1280 and 375 px: every state fits, no sideways scroll.

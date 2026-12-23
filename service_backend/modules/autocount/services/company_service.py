@@ -868,6 +868,7 @@ class CompanyService:
             )
         mark = self.watermarks.get(tenant_id, company_id, entity_type)
         if mark is not None:
+            self.watermarks.lock(mark)
             # Clear the delta position and the failure bookkeeping - the next run
             # starts clean. cursor_json (a mid-window resume point) goes too.
             mark.last_modified_at = None
@@ -1563,7 +1564,13 @@ class CompanyService:
             stamp = f"repush:{now.isoformat()}"
             hashes_repo = RowHashRepository(self.db)
             for task in self.configs.list_for_company(tenant_id, company_id):
-                if task.source_impl == SOURCE_IMPL_AUTOCOUNT_HTTP:
+                if task.source_impl == SOURCE_IMPL_SQL_DB:
+                    # Nothing is sent again here, so an "all sent" about the
+                    # old target has to go.
+                    mark = self.watermarks.get(tenant_id, company_id, task.entity_type)
+                    if mark is not None:
+                        mark.cursor_json = repush_progress.forget(mark.cursor_json)
+                elif task.source_impl == SOURCE_IMPL_AUTOCOUNT_HTTP:
                     # A push task that has run sends everything again, so its
                     # page says so - and an earlier "all sent", which was about
                     # the old target, goes.

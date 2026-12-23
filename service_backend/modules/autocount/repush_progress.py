@@ -8,7 +8,7 @@ The states are decided HERE and nowhere else:
 
 * **reading** - the full read that belongs to this re-push has not completed;
 * **sending** - that read is complete and records still wait;
-* **done**    - that read is complete and nothing waits. ``doneAt`` is written
+* **done**    - that read is complete and nothing waited. ``doneAt`` is written
   once, by the run that sent the last one, and stays until the next re-push:
   a later change does not turn it back.
 
@@ -58,6 +58,14 @@ def start(cursor: Any, *, now: datetime) -> Dict[str, Any]:
     return kept
 
 
+def forget(cursor: Any) -> Any:
+    """The cursor without a re-push record: what it says is about a target the
+    task no longer has."""
+    if _record(cursor) is None:
+        return cursor
+    return {key: value for key, value in cursor.items() if key != REPUSH_KEY}
+
+
 def carry(previous: Any, rewritten: Optional[Dict[str, Any]]) -> Optional[Dict[str, Any]]:
     """``rewritten`` (a cursor built from nothing) with the re-push record of
     the cursor it replaces."""
@@ -105,7 +113,7 @@ def mark_done(cursor: Any, *, refused: int, now: datetime) -> Any:
     return {**cursor, REPUSH_KEY: {**record, "doneAt": now.isoformat(), "refused": int(refused)}}
 
 
-def state_of(cursor: Any, *, waiting: int) -> Optional[Dict[str, Any]]:
+def state_of(cursor: Any) -> Optional[Dict[str, Any]]:
     """The one answer to "how far is the re-push"; ``None`` when there is none."""
     record = _record(cursor)
     if record is None:
@@ -115,9 +123,10 @@ def state_of(cursor: Any, *, waiting: int) -> Optional[Dict[str, Any]]:
     elif not record.get("readAt"):
         state = REPUSH_READING
     else:
-        # Nothing waits but the run that sent the last one has not written the
-        # time yet: it is done, the time follows.
-        state = REPUSH_SENDING if waiting > 0 else REPUSH_DONE
+        # Also when nothing waits but the time is not written (the worker died
+        # after the last answer): the next run writes it. "Done" before that
+        # would turn back with the next change.
+        state = REPUSH_SENDING
     return {
         "state": state,
         "started_at": _parse(record["startedAt"]),

@@ -34,6 +34,10 @@ Goal: our sync is never the reason AutoCount is slow.
 - `readAt` is set by a finished full read that began after the press, `doneAt` once by the run that sent the last record. A run says which press it saw by value (`token`), never by comparing clocks.
 - An open API read saves its row hashes AFTER its records are staged (`FetchResult.hashes`). Saved before, a run killed in between leaves records that look delivered and are never sent.
 - Before a run writes its place in the read (or those hashes) it checks that the re-push is still the one it began under (`sync._same_repush`): a run declared dead may still be reading when Re-push is pressed again.
-- A re-push whose full read was lost (failed, killed, replaced by "Run now") is read again by an ordinary tick (`scheduler._sweep_one`), never twice in a row.
+- A re-push whose full read was lost (failed, killed, replaced by "Run now") is read again by an ordinary tick (`scheduler._sweep_one`), never twice in a row and not after two failed within the hour (`FULL_READ_TRIES`).
+- Every write that builds on the stored `cursor_json` comes after `WatermarkRepository.lock` in the same transaction; a page's hashes and its position are one commit, with no call log or job log in between (those commit). `test_a_run_writes_its_position_only_while_it_holds_the_row` checks it.
+- A hash says "stored", so whoever deletes stored rows gives the hash back: the delete guard drops new refs and stamps known ones (`invalidate_refs`). A filter or line-cap error keeps the pages before it, as any other read error does.
+- A run of an active task that is paused meanwhile ends `done`, never `needs_review`: rows behind a review are not counted and never go by themselves.
+- `done` needs its written time; until then the state is `sending`, also at 0.
 - Refused records do not wait and are not sent again by themselves; `refused` is counted once, at the end. Pace, portion and request size are not touched by any of this.
 - The page reads the task again every 30 s while something waits (`use-autocount-etl.ts`).

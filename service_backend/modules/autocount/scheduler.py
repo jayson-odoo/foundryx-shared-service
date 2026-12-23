@@ -59,6 +59,10 @@ from .canonical.masters import ENTITY_STOCK_BALANCE
 
 logger = logging.getLogger("foundryx.autocount")
 
+# How often a re-push's lost full read is tried again between the daily ones.
+FULL_READ_TRIES = 2
+FULL_READ_RETRY_WINDOW = timedelta(hours=1)
+
 # The run-history ``skip_reason`` of a reconcile deferred by the overlap guard
 # (SS-RECONCILE-SKIP-FIX) - also the prefix the one-row-per-slot dedupe reads.
 RECONCILE_DEFERRED_REASON = (
@@ -372,8 +376,9 @@ def _sweep_one(db: Session, config: AcEntityConfig, *, now: datetime) -> str:
     #     !!  A RE-PUSH WHOSE FULL READ WAS LOST READS AGAIN (SS-REPUSH-ALL).  !!
     # The read failed, its worker was killed before the first page, or "Run
     # now" replaced it: this ordinary tick takes it over instead of leaving it
-    # to the next daily one. Never twice in a row, so a full read that keeps
-    # failing does not hold back new changes. No tick comes earlier for it.
+    # to the next daily one. Never twice in a row, and not when two failed
+    # within the hour, so a full read that keeps failing neither holds back new
+    # changes nor loads AutoCount all day. No tick comes earlier for it.
     if (
         mode == RUN_MODE_INCREMENTAL
         and not pass_open
@@ -382,6 +387,10 @@ def _sweep_one(db: Session, config: AcEntityConfig, *, now: datetime) -> str:
         and SyncRunRepository(db).last_mode(
             config.tenant_id, config.company_id, config.entity_type
         ) != RUN_MODE_RECONCILE
+        and SyncRunRepository(db).count_failed_since(
+            config.tenant_id, config.company_id, config.entity_type,
+            mode=RUN_MODE_RECONCILE, since=now - FULL_READ_RETRY_WINDOW,
+        ) < FULL_READ_TRIES
     ):
         mode = RUN_MODE_RECONCILE
 

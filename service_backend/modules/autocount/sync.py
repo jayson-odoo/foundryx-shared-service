@@ -92,6 +92,7 @@ from .models import (
     DELIVERY_MODE_PULL,
     DOC_FEED_DOCUMENT_KEYS,
     ETL_STATUS_ACTIVE,
+    ETL_STATUS_PAUSED,
     PULL_SNAPSHOT_STATUS_BUILDING,
     RUN_ABORTED,
     RUN_FAILED,
@@ -429,6 +430,7 @@ def run_autocount_sync(db: Session, job: BackgroundJob) -> None:
     # Taken before anything is read: only a full read that began after a
     # re-push can complete it.
     repush_token = repush_progress.token(watermark_row.cursor_json)
+    no_review = _has_no_review(config)
 
     service.log(job, f"Syncing {entity_type} for company {company.database_name}.")
 
@@ -1036,12 +1038,13 @@ def run_autocount_sync(db: Session, job: BackgroundJob) -> None:
     # Every record of this read is staged, so its hash may say "seen" now. Not
     # when everything was marked for sending again meanwhile (a new target, a
     # re-push after this run was declared dead): the hash would hide that.
-    if result.hashes and _same_repush(db, watermark_row, repush_token):
+    # The row stays locked from here to the commit before the push, so the
+    # hashes, the position and "read" are one step.
+    if _same_repush(db, watermark_row, repush_token) and result.hashes:
         RowHashRepository(db).upsert_many(
             tenant_id, company_id, entity_type, result.hashes,
             seen_at=result.window_to or datetime.now(timezone.utc),
         )
-    db.commit()
 
     # ── watermark: advance ONLY on a clean batch ─────────────────────────────
     #
@@ -1204,7 +1207,7 @@ def run_autocount_sync(db: Session, job: BackgroundJob) -> None:
         "staged": staged_count,
         "failed": failed_count,
         "watermarkAdvancedTo": advanced_to.isoformat() if advanced_to else None,
-        "awaitingApproval": staged_count > 0,
+        "awaitingApproval": staged_count > 0 and not no_review,
         #     !!  A COUNT WITHOUT ITS DENOMINATOR IS NOT A RESULT (AC-14-26).  !!
         # "2 records" alone cannot be told apart from "nothing changed" and
         # "the window excluded 170 of 172 records" - and the second one looks
@@ -1246,7 +1249,7 @@ def run_autocount_sync(db: Session, job: BackgroundJob) -> None:
             f" Pushed {pushed_count} record(s) automatically (the task is active)."
             if push_summary is not None
             else (
-                " Awaiting approval - nothing has been pushed."
+                (PAUSED_NOTE if no_review else APPROVAL_NOTE)
                 if staged_count
                 else " Nothing to review."
             )
@@ -1254,8 +1257,9 @@ def run_autocount_sync(db: Session, job: BackgroundJob) -> None:
     )
     # needs_review with zero staged rows would strand a job nobody can act on
     # (and which the pruner will never clean up), so an empty batch closes. An
-    # auto-pushing task has no review gate at all, so its job always closes.
-    holds_for_review = staged_count > 0 and push_summary is None
+    # auto-pushing task has no review gate at all, so its job always closes -
+    # also when it was paused meanwhile: its rows wait for the resume.
+    holds_for_review = staged_count > 0 and push_summary is None and not no_review
     service.finish(
         job,
         status=JOB_NEEDS_REVIEW if holds_for_review else JOB_DONE,
@@ -1520,6 +1524,7 @@ def _run_fingerprint_sweep(
     tenant_id: str,
     company_id: str,
     entity_type: str,
+    repush_token: Optional[str],
 ) -> Tuple[int, int, int, int, Optional[str]]:
     """The line-fingerprint sweep (feat/line-fingerprint-sweep) - INCREMENTAL
     runs only, called once per run AFTER the watermark-paged pass above has
@@ -1644,6 +1649,11 @@ def _run_fingerprint_sweep(
             )
             failed_ref_set = set(failed_refs)
             added, updated = page.added, page.updated
+            if not _same_repush(db, watermark_row, repush_token):
+                # Re-push was pressed meanwhile: a hash written now would hide
+                # these documents from its read. The next check looks again.
+                db.commit()
+                return staged, failed, added, updated, None
             #     !!  ``ac_row_hash`` STAYS THE PLAIN HEADER HASH - NEVER
             #         MIXED WITH THE LINE FINGERPRINT (review round 2).  !!
             # A plain `row_hash(header, compared_columns)` is BY DESIGN
@@ -1735,9 +1745,10 @@ def _fast_window_first_key(
         first_key = int(first_key)
     elif first_key is not None and not isinstance(first_key, (int, str)):
         first_key = str(first_key)
+    WatermarkRepository(db).lock(watermark_row)
     # A NEW dict (in-place JSON mutation is not tracked).
     watermark_row.cursor_json = {
-        **cursor,
+        **(watermark_row.cursor_json or {}),
         FINGERPRINT_WINDOW_KEY: {"start": window_start.isoformat(), "firstKey": first_key},
     }
     db.commit()
@@ -1806,6 +1817,9 @@ def _run_paged_sql_db(
     # - loading the ENTIRE population just to answer that, on every tick,
     # success or not, is exactly the cost this refactor removes.
     new_this_run: set[str] = set()
+    # And the known ones whose hash it refreshed.
+    refreshed_this_run: set[str] = set()
+    no_review = _has_no_review(config)
 
     def _record_error_activity(message: str) -> None:
         # F7 (review round 2) - the paged branch used to write NO activity
@@ -1819,12 +1833,6 @@ def _run_paged_sql_db(
             error_message=message,
         )
 
-    def _clear_pass() -> None:
-        # JSON columns need a FRESH dict on every write (SQLAlchemy misses
-        # in-place mutation) - never just `del cursor["pass"]` on the ORM's
-        # own live dict.
-        watermark_row.cursor_json = {**(watermark_row.cursor_json or {}), "pass": None}
-
     def _discard_this_runs_staging() -> None:
         """A guard trip is fail-SAFE, not fail-partial: the OLD, unpaged
         guard fired BEFORE any staging or hash write happened at all (it ran
@@ -1833,16 +1841,27 @@ def _run_paged_sql_db(
         stages/commits page by page, so an EARLIER page's genuine adds/
         updates may already sit in ``ac_staged_record``/``ac_row_hash`` by
         the time a LATER page (or the post-loop ratio check) trips the
-        guard - this wipes every staged row THIS job wrote, and drops the
-        hash of every ref THIS RUN introduced for the first time (a
-        pre-existing ref's hash, legitimately refreshed by an earlier page,
-        is left as the newest read rather than reverted - a smaller
-        imperfection than leaving a PHANTOM new row behind), before
-        ``_fail`` records the failure.
+        guard - this wipes every staged row THIS job wrote, drops the hash
+        of every ref THIS RUN introduced for the first time (never leaving a
+        PHANTOM new row behind) and stamps the hash of every known ref it
+        refreshed, so the next full read stores that record again: its
+        staged copy is gone, and a hash that says "seen" would hide it
+        (SS-REPUSH-ALL). The pass closes, so that read starts at the
+        beginning. All before ``_fail`` records the failure.
         """
+        WatermarkRepository(db).lock(watermark_row)
+        # JSON columns need a FRESH dict on every write (SQLAlchemy misses
+        # in-place mutation).
+        watermark_row.cursor_json = {**(watermark_row.cursor_json or {}), "pass": None}
+        db.flush()  # before the hashes, as a press writes them
         staged_repo.discard_for_job(tenant_id, company_id, job.id)
         if new_this_run:
             hashes_repo.delete_many(tenant_id, company_id, entity_type, list(new_this_run))
+        if refreshed_this_run:
+            hashes_repo.invalidate_refs(
+                tenant_id, company_id, entity_type, list(refreshed_this_run),
+                stamp=f"discarded:{datetime.now(timezone.utc).isoformat()}",
+            )
         run.staged_count = 0
         run.failed_count = 0
         run.added_count = 0
@@ -1880,6 +1899,7 @@ def _run_paged_sql_db(
             "adds-only pass.",
             company_id, entity_type, stored_key_columns, current_key_columns,
         )
+        WatermarkRepository(db).lock(watermark_row)
         hashes_repo.clear_all(tenant_id, company_id, entity_type)
         watermark_row.cursor_json = repush_progress.carry(watermark_row.cursor_json, {
             CURSOR_COLUMN: source.watermark_column,
@@ -1951,7 +1971,6 @@ def _run_paged_sql_db(
                 logger.warning(
                     "autocount delete guard tripped for job %s: %s", job.id, exc.message
                 )
-                _clear_pass()
                 _discard_this_runs_staging()
                 record_client_calls(
                     db, source, tenant_id=tenant_id, trace_id=trace_id,
@@ -1967,7 +1986,8 @@ def _run_paged_sql_db(
                 logger.warning(
                     "autocount document cap tripped for job %s: %s", job.id, exc.message
                 )
-                _discard_this_runs_staging()
+                # Nothing of this page is stored. The pages before it stay, as
+                # after any other read error: the position is past them.
                 record_client_calls(
                     db, source, tenant_id=tenant_id, trace_id=trace_id,
                     external_ref=company.database_name,
@@ -1982,7 +2002,8 @@ def _run_paged_sql_db(
                 logger.warning(
                     "autocount filter formula failed for job %s: %s", job.id, exc.message
                 )
-                _discard_this_runs_staging()
+                # Nothing of this page is stored. The pages before it stay, as
+                # after any other read error: the position is past them.
                 record_client_calls(
                     db, source, tenant_id=tenant_id, trace_id=trace_id,
                     external_ref=company.database_name,
@@ -2026,41 +2047,6 @@ def _run_paged_sql_db(
                 tenant_id=tenant_id, company_id=company_id, entity_type=entity_type,
                 ref_fn=source.source_ref, check_abort=False,
             )
-            failed_ref_set = set(failed_refs)
-            now = datetime.now(timezone.utc)
-            # A row's hash is written only when it CHANGED and did not fail
-            # to map (D1: a failed row keeps NO hash, so the next full pass
-            # retries it fresh); an unchanged row's stamp is merely TOUCHED
-            # (AC-03-15) - `upsert_many` never runs for it.
-            changed_hashes = {
-                ref: value
-                for ref, value in page.hashes.items()
-                if ref not in page.unchanged_refs and ref not in failed_ref_set
-            }
-            if changed_hashes:
-                inserted_refs = hashes_repo.upsert_many(
-                    tenant_id, company_id, entity_type, changed_hashes, seen_at=now
-                )
-                new_this_run.update(inserted_refs)
-            if page.unchanged_refs:
-                hashes_repo.touch_seen(
-                    tenant_id, company_id, entity_type, page.unchanged_refs, seen_at=now
-                )
-            if failed_refs:
-                hashes_repo.delete_many(tenant_id, company_id, entity_type, failed_refs)
-            # R-S1 (review round 2) - a stale parked delete intent is
-            # cancelled the MOMENT its ref reappears in ANY page of ANY
-            # mode's run, not only once a full reconcile pass completes.
-            # This was previously the ONLY cancellation path (the post-loop
-            # reconcile-completion block below) - an INCREMENTAL run never
-            # ran it at all, so a ref that reappeared between two reconciles
-            # left its stale intent parked, ready to fire against a document
-            # that had already come back.
-            if page.hashes:
-                staged_repo.discard_stale_deletes(
-                    tenant_id, company_id, entity_type, list(page.hashes)
-                )
-
             record_client_calls(
                 db, source, tenant_id=tenant_id, trace_id=trace_id,
                 external_ref=company.database_name,
@@ -2089,22 +2075,54 @@ def _run_paged_sql_db(
                     top_mark, top_last_key, pass_mark, pass_last_key
                 )
 
-            service.log(
-                job,
-                f"Page {pages_done}: scanned {page.rows_scanned}, changed "
-                f"{page.added + page.updated} ({page.added} new, {page.updated} "
-                f"updated), {len(page.unchanged_refs)} unchanged, skipped, "
-                f"{failed} failed.",
-            )
-
             if not _same_repush(db, watermark_row, repush_token):
                 # Re-push was pressed after this read began and closed it.
                 # Writing the page's position would open it again, past the
-                # records that have to go once more.
+                # records that have to go once more; its hashes would hide them.
+                db.commit()
                 lease_lost = _lease_status(service, job.id) is not None
                 truncated = True
                 page = None
                 break
+
+            # From the check above to the commit below the row is locked: the
+            # page's hashes and its position are one step, and no commit (the
+            # call log, the job log) may come in between.
+            failed_ref_set = set(failed_refs)
+            now = datetime.now(timezone.utc)
+            # A row's hash is written only when it CHANGED and did not fail
+            # to map (D1: a failed row keeps NO hash, so the next full pass
+            # retries it fresh); an unchanged row's stamp is merely TOUCHED
+            # (AC-03-15) - `upsert_many` never runs for it.
+            changed_hashes = {
+                ref: value
+                for ref, value in page.hashes.items()
+                if ref not in page.unchanged_refs and ref not in failed_ref_set
+            }
+            if changed_hashes:
+                inserted_refs = hashes_repo.upsert_many(
+                    tenant_id, company_id, entity_type, changed_hashes, seen_at=now
+                )
+                new_this_run.update(inserted_refs)
+                refreshed_this_run.update(changed_hashes.keys() - new_this_run)
+            if page.unchanged_refs:
+                hashes_repo.touch_seen(
+                    tenant_id, company_id, entity_type, page.unchanged_refs, seen_at=now
+                )
+            if failed_refs:
+                hashes_repo.delete_many(tenant_id, company_id, entity_type, failed_refs)
+            # R-S1 (review round 2) - a stale parked delete intent is
+            # cancelled the MOMENT its ref reappears in ANY page of ANY
+            # mode's run, not only once a full reconcile pass completes.
+            # This was previously the ONLY cancellation path (the post-loop
+            # reconcile-completion block below) - an INCREMENTAL run never
+            # ran it at all, so a ref that reappeared between two reconciles
+            # left its stale intent parked, ready to fire against a document
+            # that had already come back.
+            if page.hashes:
+                staged_repo.discard_stale_deletes(
+                    tenant_id, company_id, entity_type, list(page.hashes)
+                )
 
             watermark_row.cursor_json = repush_progress.carry(watermark_row.cursor_json, {
                 # LEGACY keys, kept verbatim (coordinator fix-round): live
@@ -2155,6 +2173,13 @@ def _run_paged_sql_db(
             run.staged_count = total_staged
             run.failed_count = total_failed
             db.commit()
+            service.log(
+                job,
+                f"Page {pages_done}: scanned {page.rows_scanned}, changed "
+                f"{page.added + page.updated} ({page.added} new, {page.updated} "
+                f"updated), {len(page.unchanged_refs)} unchanged, skipped, "
+                f"{failed} failed.",
+            )
 
             # The post-page beat and fence, AFTER this page's commit so an
             # in-flight page is always delivered exactly once (the abort
@@ -2224,7 +2249,6 @@ def _run_paged_sql_db(
                 logger.warning(
                     "autocount delete guard tripped for job %s: %s", job.id, message
                 )
-                _clear_pass()
                 _discard_this_runs_staging()
                 _record_error_activity(message)
                 _fail(
@@ -2278,7 +2302,6 @@ def _run_paged_sql_db(
                 logger.warning(
                     "autocount delete guard tripped for job %s: %s", job.id, message
                 )
-                _clear_pass()
                 _discard_this_runs_staging()
                 _record_error_activity(message)
                 _fail(
@@ -2309,6 +2332,7 @@ def _run_paged_sql_db(
             top_mark, top_last_key = _advance_mark_and_key(
                 top_mark, top_last_key, pass_mark, pass_last_key
             )
+            WatermarkRepository(db).lock(watermark_row)
             watermark_row.cursor_json = {
                 **(watermark_row.cursor_json or {}),
                 CURSOR_COLUMN: source.watermark_column,
@@ -2339,6 +2363,7 @@ def _run_paged_sql_db(
         ) = _run_fingerprint_sweep(
             db, service, job, source, engine, watermark_row,
             tenant_id=tenant_id, company_id=company_id, entity_type=entity_type,
+            repush_token=repush_token,
         )
         total_staged += sweep_staged
         total_failed += sweep_failed
@@ -2373,6 +2398,7 @@ def _run_paged_sql_db(
     decoded_max = decode_mark(top_mark) if top_mark is not None else None
     if isinstance(decoded_max, datetime):
         watermark_row.last_modified_at = decoded_max.astimezone(timezone.utc)
+    WatermarkRepository(db).lock(watermark_row)
     watermark_row.cursor_json = {
         **(watermark_row.cursor_json or {}),
         CURSOR_COLUMN: source.watermark_column,
@@ -2560,7 +2586,7 @@ def _run_paged_sql_db(
         + (
             f" Pushed {pushed_count} record(s) automatically (the task is active)."
             if push_summary is not None
-            else " Awaiting approval - nothing has been pushed."
+            else (PAUSED_NOTE if no_review else APPROVAL_NOTE)
         )
         + (
             f" Budget reached after page {pages_done}; continues on the next tick."
@@ -2572,7 +2598,10 @@ def _run_paged_sql_db(
     # change-only staging (D2) means a steady-state reconcile's OWN
     # ``total_staged`` (upserts) is routinely 0 while it still parks a
     # delete intent, so that count alone would wrongly close the job.
-    holds_for_review = (total_staged + delete_staged) > 0 and push_summary is None
+    # A task paused meanwhile has no review gate either (as on the plain path).
+    holds_for_review = (
+        (total_staged + delete_staged) > 0 and push_summary is None and not no_review
+    )
     service.finish(
         job,
         status=JOB_NEEDS_REVIEW if holds_for_review else JOB_DONE,
@@ -2781,11 +2810,24 @@ def extract_is_complete(result: FetchResult) -> bool:
     )
 
 
+PAUSED_NOTE = " Not pushed: the task was stopped meanwhile. They go once it is active again."
+APPROVAL_NOTE = " Awaiting approval - nothing has been pushed."
+
+
+def _has_no_review(config) -> bool:
+    """Whether what a run of this task stores goes out without an approval.
+    Asked when the run BEGINS: a pause meanwhile must not park its rows behind
+    an approval nobody gives (SS-REPUSH-ALL)."""
+    return (
+        config.source_impl in (SOURCE_IMPL_SQL_DB, SOURCE_IMPL_AUTOCOUNT_HTTP)
+        and config.etl_status in (ETL_STATUS_ACTIVE, ETL_STATUS_PAUSED)
+    )
+
+
 def _same_repush(db: Session, watermark_row, run_token: Optional[str]) -> bool:
-    """Whether the stored re-push is still the one this run began under. Reads
-    the row fresh and locks it until the caller's commit, so a press lands
-    either before this check or after the write that follows it."""
-    db.refresh(watermark_row, with_for_update=True)
+    """Whether the stored re-push is still the one this run began under. Leaves
+    the row locked (``WatermarkRepository.lock``)."""
+    WatermarkRepository(db).lock(watermark_row)
     return repush_progress.token(watermark_row.cursor_json) == run_token
 
 
@@ -2794,6 +2836,7 @@ def _finish_repush(
 ) -> None:
     """Write the re-push's done time when its read is complete and nothing
     waits any more. Counts only while a re-push is sending; the caller commits."""
+    WatermarkRepository(db).lock(watermark_row)
     cursor = watermark_row.cursor_json
     if not repush_progress.is_sending(cursor):
         return

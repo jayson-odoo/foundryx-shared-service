@@ -522,6 +522,8 @@ export function sendStatusLine(
   const parts = [
     ...(task.repush?.state === 'reading' ? [`reading ${entityLabelMany(task.entityType)}`] : []),
     ...(waiting > 0 ? [`${count} waiting to be sent`] : []),
+    // The last answer is in; the next run writes the time, then it is done.
+    ...(task.repush?.state === 'sending' && waiting === 0 ? ['finishing'] : []),
   ];
   return `${on ? 'Re-push: ' : ''}${parts.join(', ')}`;
 }

@@ -1536,7 +1536,7 @@ class EtlService:
         )
         watermark = WatermarkRepository(self.db).get(config.tenant_id, company_id, entity_type)
         repush = repush_progress.state_of(
-            watermark.cursor_json if watermark is not None else None, waiting=waiting
+            watermark.cursor_json if watermark is not None else None
         )
         if config.etl_status == ETL_STATUS_DRAFT:
             repush = None  # nothing runs for a draft
@@ -2774,7 +2774,8 @@ class EtlService:
                     # merely narrower population does not change what the
                     # SAME column/key means. Fresh dict (SQLAlchemy misses
                     # in-place JSON mutation).
-                    updates = {**watermark_row.cursor_json, "pass": None}
+                    WatermarkRepository(self.db).lock(watermark_row)
+                    updates = {**(watermark_row.cursor_json or {}), "pass": None}
                     if key_or_watermark_changed:
                         updates[CURSOR_MARK] = None
                         updates["lastKey"] = None

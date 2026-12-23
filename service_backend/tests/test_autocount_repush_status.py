@@ -41,6 +41,7 @@ from modules.autocount.routers.companies import _task_response
 from modules.autocount.scheduler import sweep_etl_tasks
 from modules.autocount.services.company_service import CompanyService
 from modules.autocount.services.etl_service import EtlService
+from modules.autocount.sinks import LoggingSink
 from modules.autocount.sql_source.runtime import RUNTIME
 from modules.autocount.sync import AUTOCOUNT_SYNC
 
@@ -948,3 +949,309 @@ def test_a_draft_task_shows_no_repush(world):
     world.config.etl_status = "draft"
     world.db.commit()
     assert world.status()["repush"] is None
+
+
+# ── nothing may hide an order that still has to go ───────────────────────────
+
+
+def _pause(db, company_id: str, entity_type: str) -> None:
+    EtlService(db).pause_task(DEFAULT_TENANT_ID, company_id, entity_type)
+
+
+def _numbers(count: int) -> Counter:
+    return Counter({f"SO-{n:06d}": 1 for n in range(count)})
+
+
+def test_a_read_the_delete_guard_throws_away_is_sent_after_the_next_one(world):
+    """The guard drops what the run stored; those orders must not count as seen."""
+    orders = [world.order(n) for n in range(120)]
+    world.add(*orders)
+    world.press()
+    world.tick()
+    assert world.state() == ("done", 0)
+    world.press()
+    before = len(world.crm.sent)
+    with world.book.begin() as conn:
+        conn.exec_driver_sql("DELETE FROM so WHERE doc_key >= 'D000060'")
+    assert world.tick().outcome == "FAILED"
+    assert world.state() == ("reading", 0)
+    with world.book.begin() as conn:
+        conn.exec_driver_sql("DELETE FROM so")
+        conn.exec_driver_sql("DELETE FROM so_line")
+    world.add(*orders)
+    for _ in range(2):
+        world.tick()
+    assert world.state() == ("done", 0)
+    assert Counter(world.crm.sent[before:]) == _numbers(120)
+
+
+def test_a_filter_error_on_a_later_page_loses_no_order(world, monkeypatch):
+    from modules.autocount.sql_source.errors import SqlFilterFormulaError
+    from modules.autocount.sql_source.source import SqlDbSource
+
+    monkeypatch.setattr(settings, "autocount_page_size", 3)
+    world.add(*(world.order(n) for n in range(6)))
+    world.press()
+    world.tick()
+    world.press()
+    before, read, failed = len(world.crm.sent), SqlDbSource.fetch_page, []
+
+    def fail_once(self, cursor):
+        if cursor.pages_done == 1 and not failed:
+            failed.append(True)
+            raise SqlFilterFormulaError("made-up filter error")
+        return read(self, cursor)
+
+    monkeypatch.setattr(SqlDbSource, "fetch_page", fail_once)
+    assert world.tick().outcome == "FAILED"
+    assert world.state() == ("reading", 3)
+    world.tick()
+    assert world.state() == ("done", 0)
+    assert Counter(world.crm.sent[before:]) == _numbers(6)
+
+
+def test_a_full_read_that_keeps_failing_is_tried_twice_an_hour_at_most(world):
+    world.add(*(world.order(n) for n in range(3)))
+    world.press()
+    _source_down(world, True)
+
+    def tick_now() -> str:
+        # Eight ticks within minutes, not at the task's 15 minutes each.
+        world.config.next_incremental_at = datetime.now(timezone.utc)
+        world.db.commit()
+        return world.tick().mode
+
+    modes = [tick_now() for _ in range(8)]
+    assert modes.count("reconcile") == 2, modes
+    world.db.query(AcSyncRun).update(
+        {"finished_at": datetime.now(timezone.utc) - timedelta(minutes=61)}
+    )
+    world.db.commit()
+    _source_down(world, False)
+    assert "reconcile" in [tick_now(), tick_now()]
+    assert world.state() == ("done", 0)
+
+
+def test_f_paused_while_a_run_reads_keeps_its_orders_waiting(world, monkeypatch):
+    from modules.autocount.sql_source.source import SqlDbSource
+
+    world.add(*(world.order(n) for n in range(5)))
+    world.press()
+    read = SqlDbSource.fetch_page
+
+    def pause_then_read(self, cursor):
+        _pause(world.db, world.company.id, ENTITY_SALES_ORDER)
+        return read(self, cursor)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(SqlDbSource, "fetch_page", pause_then_read)
+        world.tick()
+    assert world.crm.sent == [] and world.state() == ("sending", 5)
+    assert world.db.query(BackgroundJob).filter(
+        BackgroundJob.type == AUTOCOUNT_SYNC
+    ).one().status == "done", "an active task has no approval step to wait at"
+    EtlService(world.db).resume_task(DEFAULT_TENANT_ID, world.company.id, ENTITY_SALES_ORDER)
+    world.tick()
+    assert world.state() == ("done", 0) and Counter(world.crm.sent) == _numbers(5)
+
+
+def test_f_an_api_task_paused_while_it_reads_keeps_its_records_waiting(http_rig):  # noqa: F811
+    task = ApiTask(*http_rig, 4)
+    task.press()
+    paused: List[bool] = []
+
+    def pause_then_answer(request: httpx.Request) -> httpx.Response:
+        if not paused:
+            paused.append(True)
+            _pause(task.db, task.company.id, ENTITY_PRODUCT)
+        return task.answer(request)
+
+    task.run(pause_then_answer)
+    assert not task.pushed() and task.state() == ("sending", 4)
+    EtlService(task.db).resume_task(DEFAULT_TENANT_ID, task.company.id, ENTITY_PRODUCT)
+    task.run()
+    assert task.state() == ("done", 0) and len(task.pushed()) == 4
+
+
+def _press_after_staging(world, monkeypatch, *, call: int = 1) -> List[int]:
+    """The ``call``-th time a run has stored its orders and not yet written
+    down that it saw them: the run is declared dead, another one sends what it
+    stored, and the owner presses. Holds how many had gone by then."""
+    import modules.autocount.sync as sync_module
+
+    stage, calls, gone = sync_module._stage_documents, [], []
+
+    def staged_then_pressed(*args, **kwargs):
+        result = stage(*args, **kwargs)
+        calls.append(True)
+        if len(calls) == call:
+            world.db.query(BackgroundJob).update({"status": JOB_FAILED})
+            world.db.commit()
+            world.run()
+            world.press()
+            gone.append(len(world.crm.sent))
+        return result
+
+    monkeypatch.setattr(sync_module, "_stage_documents", staged_then_pressed)
+    return gone
+
+
+def test_e_a_dead_run_never_marks_its_stored_orders_as_seen_after_a_press(world, monkeypatch):
+    world.add(*(world.order(n) for n in range(5)))
+    world.press()
+    gone = _press_after_staging(world, monkeypatch)
+    world.tick()
+    for _ in range(2):
+        world.tick()
+    assert world.state() == ("done", 0)
+    assert Counter(world.crm.sent[gone[0]:]) == _numbers(5)
+
+
+def test_e_the_line_check_of_a_dead_run_marks_nothing_as_seen_after_a_press(world, monkeypatch):
+    world.add(*(world.order(n) for n in range(3)))
+    monkeypatch.setattr(settings, "autocount_fingerprint_sweep_minutes", 0)
+    world.config.source_config = {
+        **world.config.source_config,
+        "fingerprintQuery": "SELECT doc_key AS DocKey, SUM(qty) AS q FROM so_line "
+                                "WHERE :from_date IS NOT NULL GROUP BY doc_key",
+    }
+    world.db.commit()
+    world.run()
+    world.run()
+    with world.book.begin() as conn:
+        conn.exec_driver_sql("UPDATE so_line SET qty = '9' WHERE doc_key = 'D000001'")
+    # The page stores first, then the line check.
+    gone = _press_after_staging(world, monkeypatch, call=2)
+    world.run()
+    assert gone, "the line check stored the changed order"
+    world.tick()
+    assert world.state() == ("done", 0)
+    assert Counter(world.crm.sent[gone[0]:]) == _numbers(3)
+
+
+@pytest.mark.parametrize("moment", ["the read completes", "the last one is sent"])
+def test_a_target_switched_just_then_is_never_overwritten(http_rig, monkeypatch, moment):  # noqa: F811
+    """Another request changes the target between a run's look at the record
+    and its write."""
+    from sqlalchemy.orm import Session
+
+    from modules.autocount import repush_progress
+
+    task = ApiTask(*http_rig, 4)
+    company_id, bind = task.company.id, task.db.get_bind()
+    task.company.sink_impl = "sorento"
+    task.db.commit()
+    task.press()
+    switched: List[bool] = []
+
+    def switch() -> None:
+        if not switched:
+            switched.append(True)
+            with Session(bind=bind, autoflush=False) as other:
+                CompanyService(other).set_sink_target(
+                    DEFAULT_TENANT_ID, company_id, sink_impl="logging"
+                )
+
+    refresh = Session.refresh
+
+    def switched_before_the_lock(self, instance, *args, **kwargs):
+        # The lock makes the other request go first or wait: it goes first.
+        if kwargs.get("with_for_update") and isinstance(instance, AcWatermark):
+            locks.append(True)
+            if len(locks) == (1 if moment == "the read completes" else 2):
+                switch()
+        return refresh(self, instance, *args, **kwargs)
+
+    locks: List[bool] = []
+    monkeypatch.setattr(Session, "refresh", switched_before_the_lock)
+    monkeypatch.setattr(
+        CompanyService, "sink_for_company", lambda self, *a, **k: LoggingSink()
+    )
+    task.run()
+    assert switched and task.state()[0] == "reading"
+    task.run()
+    assert task.state() == ("done", 0)
+    assert repush_progress.token(
+        task.db.query(AcWatermark).filter(
+            AcWatermark.company_id == company_id, AcWatermark.entity_type == ENTITY_PRODUCT,
+        ).one().cursor_json
+    )
+
+
+def test_done_never_shows_before_its_time_is_written(world, monkeypatch):
+    """The worker died after the last answer, before it wrote the time."""
+    import modules.autocount.sync as sync_module
+
+    world.add(*(world.order(n) for n in range(3)))
+    world.press()
+
+    def die(*_args, **_kwargs):
+        raise WorkerKilled
+
+    with monkeypatch.context() as patch:
+        patch.setattr(sync_module, "_finish_repush", die)
+        with pytest.raises(WorkerKilled):
+            world.tick()
+    world.db.rollback()
+    world.db.query(BackgroundJob).update({"status": JOB_FAILED})
+    world.db.commit()
+    assert world.state() == ("sending", 0)
+    world.run()
+    body = world.status()["repush"]
+    assert body["state"] == "done" and body["finishedAt"]
+
+
+def test_all_sent_goes_when_an_sql_task_gets_a_new_target(world):
+    world.add(world.order(1))
+    world.press()
+    world.tick()
+    assert world.state() == ("done", 0)
+    CompanyService(world.db).set_sink_target(
+        DEFAULT_TENANT_ID, world.company.id, sink_impl="logging"
+    )
+    assert world.status()["repush"] is None
+
+
+@pytest.mark.parametrize("path", ["paged", "api"])
+def test_a_run_writes_its_position_only_while_it_holds_the_row(
+    world, http_rig, monkeypatch, path,  # noqa: F811
+):
+    """SQLite ignores row locks, so this checks the rule itself: from the
+    locked read of the row to the commit, and no write of the cursor outside."""
+    from sqlalchemy.orm import Session
+
+    held: List[bool] = []
+    writes: List[bool] = []
+    refresh, commit = Session.refresh, Session.commit
+
+    def locked(self, instance, *args, **kwargs):
+        refresh(self, instance, *args, **kwargs)
+        if kwargs.get("with_for_update") and isinstance(instance, AcWatermark):
+            held[:] = [True]
+
+    def released(self):
+        commit(self)
+        held.clear()
+
+    def written(_target, value, _old, _initiator):
+        writes.append(bool(held))
+        return value
+
+    if path == "paged":
+        monkeypatch.setattr(settings, "autocount_page_size", 2)
+        world.add(*(world.order(n) for n in range(4)))
+        world.press()
+        run, state = world.tick, world.state
+    else:
+        task = ApiTask(*http_rig, 4)
+        task.press()
+        run, state = task.run, task.state
+    monkeypatch.setattr(Session, "refresh", locked)
+    monkeypatch.setattr(Session, "commit", released)
+    sa.event.listen(AcWatermark.cursor_json, "set", written, retval=True)
+    try:
+        run()
+    finally:
+        sa.event.remove(AcWatermark.cursor_json, "set", written)
+    assert state() == ("done", 0)
+    assert writes and all(writes), writes
