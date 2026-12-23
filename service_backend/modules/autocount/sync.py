@@ -989,6 +989,15 @@ def run_autocount_sync(db: Session, job: BackgroundJob) -> None:
     # vendor GRN API) - the exact "not applicable" signal ``_stage_
     # documents`` treats as "stage everything", byte-identical to before
     # this plan for those sources.
+    # A run declared dead during its read stores nothing over what a later
+    # re-push has stored since: its rows are the older ones.
+    superseded = not _same_repush(db, watermark_row, repush_token)
+    db.commit()
+    if superseded and _lease_status(service, job.id) is not None:
+        logger.warning(
+            "autocount sync stopped after its read: job %s is no longer running", job.id
+        )
+        return
     staged_count, failed_count, _failed_refs, unchanged_skipped = _stage_documents(
         db,
         service,
@@ -2043,6 +2052,17 @@ def _run_paged_sql_db(
                 )
                 return
 
+            superseded = not _same_repush(db, watermark_row, repush_token)
+            db.commit()
+            if superseded:
+                # As at the page write below, and before anything is stored: a
+                # run declared dead must not put its older rows over the newer
+                # ones of the re-push.
+                lease_lost = _lease_status(service, job.id) is not None
+                truncated = True
+                page = None
+                break
+
             # R-S7 (review round 2) - the RUNNING total is visible BEFORE
             # this page stages anything, exactly like the legacy branch
             # calls ``set_total`` before its own staging starts, rather than
@@ -2938,6 +2958,7 @@ def _fail(
     error_code: Optional[str] = None,
 ) -> None:
     """Run failed: watermark HOLDS, failures counted, job marked failed."""
+    WatermarkRepository(db).lock(watermark_row)  # before the task's own row
     run.outcome = RUN_FAILED
     run.error = message[:4000]
     run.truncated = truncated

@@ -81,6 +81,7 @@ from ..models import (
     SOURCE_IMPL_SQL_DB,
     SYNC_MODE_SCHEDULED_REVIEW,
     AcEntityConfig,
+    AcWatermark,
 )
 from ..repositories import (
     ConnectionRepository,
@@ -2704,6 +2705,7 @@ class EtlService:
                 for key in POPULATION_DEFINING_KEYS
             )
             if narrowed:
+                self._lock_watermark(tenant_id, company_id, entity_type)
                 RowHashRepository(self.db).clear_all(tenant_id, company_id, entity_type)
         #     !!  A keyColumns CHANGE IS AN IDENTITY CHANGE, EVERY ENTITY -
         #         NOT JUST A DOCUMENT'S NARROWED POPULATION (S2, review
@@ -2724,6 +2726,7 @@ class EtlService:
             and previous_source_config.get("keyColumns") != clean.get("keyColumns")
         )
         if key_columns_changed:
+            self._lock_watermark(tenant_id, company_id, entity_type)
             RowHashRepository(self.db).clear_all(tenant_id, company_id, entity_type)
         #     !!  A MID-PASS WATERMARK-COLUMN OR POPULATION EDIT MUST CLEAR
         #         ANY OPEN PAGED PASS (F4, review round 2) - EVERY ENTITY,
@@ -3550,6 +3553,15 @@ class EtlService:
         self.db.refresh(config)
         return self._task_view(company_id, entity_type, config, tenant_id=tenant_id)
 
+    def _lock_watermark(
+        self, tenant_id: str, company_id: str, entity_type: str
+    ) -> Optional[AcWatermark]:
+        """The task's watermark row, locked (None = it never ran). Taken before
+        the hashes, the order in which a run locks the two."""
+        watermarks = WatermarkRepository(self.db)
+        row = watermarks.get(tenant_id, company_id, entity_type)
+        return watermarks.lock(row) if row is not None else None
+
     def _restart_repush(
         self, tenant_id: str, company_id: str, entity_type: str, *, now: datetime
     ) -> bool:
@@ -3557,11 +3569,10 @@ class EtlService:
         draft: the source or its keys changed, and a run of the draft may have
         parked what it read behind an approval, with a hash that says "seen".
         False when there is none. The caller commits."""
-        watermarks = WatermarkRepository(self.db)
-        watermark = watermarks.get(tenant_id, company_id, entity_type)
+        watermark = self._lock_watermark(tenant_id, company_id, entity_type)
         if watermark is None:
             return False
-        cursor = watermarks.lock(watermark).cursor_json
+        cursor = watermark.cursor_json
         if not (repush_progress.is_reading(cursor) or repush_progress.is_sending(cursor)):
             return False
         watermark.cursor_json = repush_progress.start(cursor, now=now)
@@ -3662,6 +3673,11 @@ class EtlService:
                 # pull period zeroed: a later re-flip must re-seed fresh
                 # from the snapshots current AT THAT TIME, never diff
                 # against hashes this now-ending push period made stale.
+                # A re-push ends with the push period: its records are gone
+                # from the page, and a later push period is not that re-push.
+                mark = self._lock_watermark(tenant_id, company_id, entity_type)
+                if mark is not None:
+                    mark.cursor_json = repush_progress.forget(mark.cursor_json)
                 RowHashRepository(self.db).clear_all(tenant_id, company_id, entity_type)
         elif config.etl_status == ETL_STATUS_ACTIVE:
             # Re-arm from the SAVED source_config through the existing

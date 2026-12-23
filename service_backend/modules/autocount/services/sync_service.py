@@ -931,7 +931,9 @@ class SyncService:
                 )
             if chunk_quarantined:
                 self.staged.mark(chunk_quarantined, status=STAGED_FAILED)
-            if chunk_pushed or chunk_quarantined:
+            if chunk_pushed or chunk_quarantined or still_ours is not None:
+                # Also when nothing was marked: it ends the lock that the
+                # question above took, before the next request goes out.
                 # COMMIT per chunk - not the caller's final commit - so a
                 # LATER chunk's fault (or a lost lease) can never undo THIS
                 # chunk's already-delivered rows. ``_commit_chunk`` (S3)
@@ -1096,7 +1098,7 @@ class SyncService:
                 RowHashRepository(self.db).delete_many(
                     tenant_id, company_id, entity_type, [row.source_ref for row in handled]
                 )
-            if handled or failed:
+            if handled or failed or still_ours is not None:
                 # ONE commit per chunk - the marks AND the row-hash drop
                 # together (S7, review round 3): two separate commits meant
                 # a failure in the SECOND one double-accounted the failure

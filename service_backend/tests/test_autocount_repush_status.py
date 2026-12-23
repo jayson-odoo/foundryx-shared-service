@@ -1220,18 +1220,19 @@ def test_a_run_writes_its_position_only_while_it_holds_the_row(
     locked read of the row to the commit, and no write of the cursor outside."""
     from sqlalchemy.orm import Session
 
-    held: List[bool] = []
+    held: List[Any] = []
     writes: List[bool] = []
     refresh, commit = Session.refresh, Session.commit
 
     def locked(self, instance, *args, **kwargs):
         refresh(self, instance, *args, **kwargs)
         if kwargs.get("with_for_update") and isinstance(instance, AcWatermark):
-            held[:] = [True]
+            held[:] = [self]
 
     def released(self):
         commit(self)
-        held.clear()
+        if held == [self]:  # the heartbeat commits a session of its own
+            held.clear()
 
     def written(_target, value, _old, _initiator):
         writes.append(bool(held))
@@ -1380,3 +1381,119 @@ def test_a_finished_repush_is_not_started_over_by_an_activation(world):
     _activate(world.db, world.company.id, ENTITY_SALES_ORDER)
     world.tick()
     assert world.state() == ("done", 0) and Counter(world.crm.sent) == _numbers(3)
+
+
+# ── the row lock is short, and older content never replaces newer ────────────
+
+
+@pytest.mark.parametrize("op", ["upsert", "delete"])
+def test_an_answer_that_marks_nothing_leaves_the_row_unlocked(world, monkeypatch, op):
+    """"Later" for a whole request: the next one must not go out with the row
+    locked, or a new target and a press would wait for the CRM. (SQLite ignores
+    the lock, so the rule itself is checked: a commit after every answer.)"""
+    from modules.autocount.services import sync_service
+
+    held: List[bool] = []
+    commit = world.db.commit
+
+    def released() -> None:
+        commit()
+        held.clear()
+
+    def still_ours() -> bool:
+        held[:] = [True]
+        return True
+
+    class Sink:
+        def write_batch(self, records, request_id, on_chunk):
+            assert not held
+            on_chunk(records, [
+                sync_service.WriteResult(ok=False, sink="test", outcome="retryable", message="later")
+                for _ in records
+            ], None)
+            assert not held
+
+        def delete_batch(self, refs, on_chunk):
+            assert not held
+            on_chunk(refs, [], None)
+            assert not held
+
+    world.add(world.order(1))
+    world.config.etl_status = "paused"
+    world.db.commit()
+    world.run()
+    row = world.db.query(AcStagedRecord).one()
+    row.op = op
+    world.db.commit()
+    monkeypatch.setattr(world.db, "commit", released)
+    push = sync_service.SyncService(world.db)
+    summary: Dict[str, Any] = {}
+    common = {"sink": Sink(), "job_id": "gone", "summary": summary, "still_ours": still_ours}
+    if op == "upsert":
+        push._auto_push_upserts([row], **common)
+    else:
+        push._auto_push_deletes(
+            [row], tenant_id=DEFAULT_TENANT_ID, company_id=world.company.id,
+            entity_type=ENTITY_SALES_ORDER, **common,
+        )
+    assert summary["requests"] == 1 and not summary.get("requestsFailed"), summary
+    assert row.status == STAGED
+
+
+def test_e_a_dead_run_that_wakes_after_its_read_never_stores_older_content(world, monkeypatch):
+    from modules.autocount.sql_source.source import SqlDbSource
+
+    _portion_of(monkeypatch, 2)
+    world.add(*(world.order(n) for n in range(6)))
+    read, once = SqlDbSource.fetch_page, []
+
+    def slow_read(self, cursor):
+        page = read(self, cursor)
+        if not once:
+            once.append(True)
+            _dead_then_pressed(world)
+        return page
+
+    monkeypatch.setattr(SqlDbSource, "fetch_page", slow_read)
+    world.run()
+    for _ in range(4):
+        if world.state()[0] == "done":
+            break
+        world.run()
+    assert world.state() == ("done", 0)
+    sent = {r["so_number"]: r["created_by"] for records in world.crm.requests for r in records}
+    assert sent == {f"SO-{n:06d}": "NEW" for n in range(6)}
+
+
+def test_e_a_dead_api_run_that_wakes_after_its_read_stores_nothing(http_rig):  # noqa: F811
+    task = ApiTask(*http_rig, 4)
+    task.press()
+    woke: List[bool] = []
+
+    def slow_answer(request: httpx.Request) -> httpx.Response:
+        if not woke:
+            woke.append(True)
+            task.db.query(BackgroundJob).update({"status": JOB_FAILED})
+            task.db.commit()
+            task.press()
+        return task.answer(request)
+
+    task.run(slow_answer)
+    assert woke and task.state() == ("reading", 0)
+    assert task.db.query(AcStagedRecord).filter(
+        AcStagedRecord.company_id == task.company.id
+    ).count() == 0
+
+
+def test_a_switch_to_pull_ends_the_repush(http_rig):  # noqa: F811
+    task = ApiTask(*http_rig, 2)
+    task.company.sorento_company_code = "X"
+    task.db.commit()
+    task.press()
+    EtlService(task.db).set_delivery_mode(
+        DEFAULT_TENANT_ID, task.company.id, ENTITY_PRODUCT, "pull"
+    )
+    cursor = task.db.query(AcWatermark).filter(
+        AcWatermark.company_id == task.company.id, AcWatermark.entity_type == ENTITY_PRODUCT,
+    ).one().cursor_json
+    assert repush_progress.token(cursor) is None
