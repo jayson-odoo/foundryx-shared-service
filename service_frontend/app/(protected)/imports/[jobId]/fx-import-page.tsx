@@ -325,9 +325,14 @@ export function FxImportPage({ params }: { params: Promise<{ jobId: string }> })
     return (
       <Container width="fluid">
         {error ? (
-          <p role="alert" className="py-16 text-center text-sm text-destructive">
-            {error}
-          </p>
+          <div className="flex flex-col items-center gap-4 py-16">
+            <p role="alert" className="text-center text-sm text-destructive">
+              {error}
+            </p>
+            <Button variant="outline" onClick={() => router.push(from)}>
+              Back
+            </Button>
+          </div>
         ) : (
           <Skeleton className="h-72 w-full" />
         )}
