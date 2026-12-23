@@ -23,9 +23,11 @@ import logging
 import math
 import threading
 import time
+from concurrent.futures import Future
+from concurrent.futures import TimeoutError as FutureTimeout
 from contextlib import contextmanager
 from pathlib import Path
-from typing import Any, Dict, Iterator, List, Optional
+from typing import Any, Callable, Dict, Hashable, Iterator, List, Optional
 
 import httpx
 from sqlalchemy.orm import Session
@@ -47,6 +49,9 @@ TIMEOUT_SECONDS = 8.0
 # At most this many CRM reads at once per tenant (per backend process); one more answers
 # 503 at once, so a slow CRM cannot hold the shared worker threads.
 MAX_CONCURRENT_PER_TENANT = 4
+# At most this many requests per tenant, over all its companies, wait for a read another request
+# has started (``_shared_read``); one more answers 503 at once, for the same reason.
+MAX_WAITING_PER_TENANT = 12
 PAGE_SIZE = 200
 MAX_PAGES = 3
 MAX_RESPONSE_BYTES = 8 * 1024 * 1024
@@ -75,6 +80,47 @@ def _tenant_slot(tenant_id: str) -> Iterator[None]:
         slot.release()
 
 
+_reads_lock = threading.Lock()
+_reads: Dict[Hashable, Future] = {}
+_waiting: Dict[str, int] = {}
+
+
+def _shared_read(tenant_id: str, key: Hashable, read: Callable[[], List[Dict[str, Any]]]) -> List[Dict[str, Any]]:
+    """``read()``, or the answer of the tenant's equal read already under way in this process:
+    opening the designer asks for the same list many times at once. Nothing is kept after the read
+    has ended, so the next request asks the CRM again. A failure is everyone's failure."""
+    key = (tenant_id, key)
+    mine: Future = Future()
+    with _reads_lock:
+        shared = _reads.setdefault(key, mine)
+        if shared is not mine:
+            if _waiting.get(tenant_id, 0) >= MAX_WAITING_PER_TENANT:
+                raise CatalogueUnavailable("busy")
+            _waiting[tenant_id] = _waiting.get(tenant_id, 0) + 1
+    if shared is not mine:
+        try:
+            release_read_transactions()
+            rows = shared.result(TIMEOUT_SECONDS)
+        except FutureTimeout:
+            raise CatalogueUnavailable("over budget") from None
+        finally:
+            with _reads_lock:
+                _waiting[tenant_id] -= 1
+                if not _waiting[tenant_id]:
+                    del _waiting[tenant_id]
+        if rows is None:
+            raise CatalogueUnavailable("shared read failed")
+        return [dict(row) for row in rows]
+    rows = None
+    try:
+        rows = read()
+    finally:
+        with _reads_lock:
+            del _reads[key]
+        mine.set_result(rows)  # None = it failed; the reader itself raises the cause
+    return [dict(row) for row in rows]
+
+
 def _no_constants(name: str) -> Any:
     """``NaN`` / ``Infinity`` in the CRM's JSON read as ``null``: that row is dropped, not the list."""
     return None
@@ -83,6 +129,9 @@ def _no_constants(name: str) -> Any:
 # ── source ──────────────────────────────────────────────────────────────────
 
 class _Source:
+    # What tells two sources apart: equal identity = the same CRM, asked with the same key.
+    identity: Hashable = "sample"
+
     def products_page(self, company: str, offset: int) -> Dict[str, Any]:
         raise NotImplementedError
 
@@ -94,6 +143,7 @@ class _CrmSource(_Source):
     def __init__(self, base_url: str, api_key: str) -> None:
         self.base_url = base_url.rstrip("/")
         self.api_key = api_key
+        self.identity = (self.base_url, api_key)
         self.deadline = time.monotonic() + TIMEOUT_SECONDS
 
     def _get(self, path: str, params: Dict[str, Any]) -> Dict[str, Any]:
@@ -330,8 +380,12 @@ def public_product(row: Any, *, allow_relative: bool = False) -> Optional[Dict[s
 
 def products(db: Session, tenant_id: str, company: str) -> Dict[str, Any]:
     source = _source(db, tenant_id)
-    with _tenant_slot(tenant_id):
-        rows = placeable_rows(source, company)
+
+    def read() -> List[Dict[str, Any]]:
+        with _tenant_slot(tenant_id):
+            return placeable_rows(source, company)
+
+    rows = _shared_read(tenant_id, (company, source.identity), read)
     return {"data": rows, "total": len(rows), "limit": len(rows), "offset": 0}
 
 
