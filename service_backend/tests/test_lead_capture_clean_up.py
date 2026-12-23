@@ -510,6 +510,15 @@ def test_batches_until_none_is_due_and_twice_is_the_same_as_once(db, monkeypatch
         assert lead.purged_at == NOW
 
 
+def test_switching_off_stops_a_run_at_the_next_batch(db, monkeypatch):
+    monkeypatch.setattr(clean_up_service, "BATCH_SIZE", 1)
+    _seed(db, n=1, days=400), _seed(db, n=2, days=400)
+    answers = iter([90, None])
+    monkeypatch.setattr(clean_up_service, "_days", lambda *_: next(answers))
+    assert clean_up_service.run_due(db, now=NOW).leads == 1
+    assert db.query(LcLead).filter(LcLead.purged_at.is_(None)).count() == 1
+
+
 def test_batch_size_is_the_contract_number():
     assert clean_up_service.BATCH_SIZE == 1000 and clean_up_service.DEFAULT_DAYS == 90
 

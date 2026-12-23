@@ -15,7 +15,7 @@ crew test copy
 6. Open the second 91-day lead and the 89-day lead.
 7. Go back to Fields and look at Old lead data.
 8. Turn the switch off and save.
-9. Prepare three fresh leads as in the setup and repeat steps 1 to 8 at phone width.
+9. On a fresh test copy, repeat the setup and steps 1 to 8 at phone width.
 
 ## Expected
 - Step 1: the switch is off and the days show 90.
@@ -24,4 +24,4 @@ crew test copy
 - Step 5: no name, email, phone or answers; "Personal data deleted" shows the date and time, and there is no Redeliver button.
 - Step 6: both show every answer as before.
 - Step 7: "1 undelivered lead kept.", no line about leads to be deleted, and no Delete button.
-- Step 8: "Lead data setting saved."; both lines go, and the switch is still off after a reload.
+- Step 8: "Lead data setting saved."; the line about the kept lead goes, and the switch is still off after a reload.

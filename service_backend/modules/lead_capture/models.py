@@ -11,7 +11,6 @@ stored as a sha256 hash only.
 
 from __future__ import annotations
 import uuid
-from datetime import datetime, timezone
 
 from sqlalchemy import (
     Boolean,
