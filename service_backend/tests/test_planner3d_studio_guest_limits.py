@@ -8,6 +8,9 @@ from datetime import datetime, timedelta, timezone
 
 import pytest
 
+from app.config import settings
+from app.models.auth_throttle import THROTTLE_SCOPE_PLANNER3D_STUDIO_START, AuthThrottle
+from app.services.throttle import DbThrottleStore
 from tests.conftest import DEFAULT_TENANT_ID
 from tests.planner3d_helpers import TENANT_B, p3, worker_token  # noqa: F401
 from tests.test_planner3d_studio_adapter import BASE, _h, crm, tok, world  # noqa: F401
@@ -80,6 +83,21 @@ def test_the_cap_counts_only_today_only_guests_and_only_this_workspace(client, p
     _cap(pub, 1)
     assert _start(client).status_code == 200
     assert _start(client).status_code == 429
+
+
+def test_a_start_is_counted_and_refused_in_one_step(client, pub, monkeypatch):
+    """Starts sent at the same moment: each one sees the count the others already took."""
+    monkeypatch.setattr(settings, "throttle_planner3d_studio_start_max_requests", 2)
+    db = pub()
+    try:
+        store = DbThrottleStore(db)
+        took = [store.take(THROTTLE_SCOPE_PLANNER3D_STUDIO_START, "a") for _ in range(4)]
+        assert took[:2] == [None, None]
+        assert all(wait > 0 for wait in took[2:])
+        assert store.take(THROTTLE_SCOPE_PLANNER3D_STUDIO_START, "b") is None
+        assert db.query(AuthThrottle).filter(AuthThrottle.key == "a").one().fail_count == 2
+    finally:
+        db.close()
 
 
 def test_a_closed_page_is_the_same_404_when_the_cap_is_reached(client, pub):

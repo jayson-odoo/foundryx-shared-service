@@ -107,12 +107,10 @@ async def public_start(request: Request, db: Session = Depends(get_db)):
     ip = visitor.address(request)
 
     def work():
-        throttle = ThrottleService(db)
         try:
-            throttle.enforce_planner3d_studio_start(ip=ip)
+            ThrottleService(db).take_planner3d_studio_start(ip=ip)
         except Throttled as exc:
             return _too_many(exc)
-        throttle.record_planner3d_studio_start(ip=ip)
         return guest.start(db, body)
 
     return await _run(work)
