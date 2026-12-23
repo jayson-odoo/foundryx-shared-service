@@ -7,7 +7,8 @@
     python -m modules.autocount.write_back.admin set-write-mode \\
         --tenant-slug <slug> --company-id <uuid> --mode simulate|real   (SS-AUTOCOUNT-SIMULATE)
     python -m modules.autocount.write_back.admin check-line-notes   (release guard: exit 1 only when a set line notes
-        database fails its read-only probe; a company with none is printed NO_CONNECTION, exit 0)
+        database fails its read-only probe; a company with none is printed NO_CONNECTION, exit 0). The words:
+        documentation/ops/sorento-sql-relay.md)
 
 Prints a result code only, never a URL.
 """
@@ -15,10 +16,11 @@ Prints a result code only, never a URL.
 from __future__ import annotations
 
 import argparse
+import logging
 from typing import Optional, Sequence
 
 from modules.autocount.services.company_service import AutocountServiceError, CompanyService
-from modules.autocount.write_back.line_notes_check import READ_FAILED, check_line_notes
+from modules.autocount.write_back.line_notes_check import PASSED, check_line_notes
 from modules.autocount.write_back.service import WriteConnectionError, set_write_connection
 
 
@@ -44,11 +46,19 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     from app.models.tenant import Tenant
 
     if args.command == "check-line-notes":
-        with SessionLocal() as db:
-            results = check_line_notes(db)
+        # The release log is public and the server log is not: driver errors carry the host, so nothing is logged here.
+        logging.disable(logging.CRITICAL)
+        try:
+            with SessionLocal() as db:
+                results = check_line_notes(db)
+        except Exception as exc:  # noqa: BLE001 - a traceback would print the driver text
+            print(f"error: {type(exc).__name__}")
+            return 1
+        finally:
+            logging.disable(logging.NOTSET)
         for company_id, code in results:
             print(f"{company_id} {code}")
-        return 1 if any(code == READ_FAILED for _id, code in results) else 0  # NO_CONNECTION is a warning only
+        return 0 if all(code in PASSED for _id, code in results) else 1
 
     with SessionLocal() as db:
         tenant = db.query(Tenant).filter(Tenant.slug == args.tenant_slug).first()

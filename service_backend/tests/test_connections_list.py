@@ -142,6 +142,7 @@ def test_list_requires_read_permission(client):
 @pytest.mark.parametrize("key, words", [
     ("email", "Email"), ("storage", "Storage"), ("llm", "LLM"), ("erp", "ERP"), ("payment", "Payment"),
     ("scm", "Source control"), ("meeting_bot", "Meeting bot"), ("image_registry", "App image"),
+    ("google_forms", "Google Forms"), ("autocount_servers", "AutoCount"),
     ("some_new_type", "Some new type"),
 ])
 def test_a_connection_type_reads_as_plain_words(key, words):

@@ -10,6 +10,7 @@ from typing import Dict, List, Optional, Tuple
 
 from cryptography.fernet import InvalidToken
 from fastapi import HTTPException, status
+from sqlalchemy import and_
 from sqlalchemy.orm import Session
 
 from app.integrations import all_providers, get_provider
@@ -21,10 +22,19 @@ from app.models.connection import (
     EXEMPT_FROM_ONE_PER_TYPE,
     Connection,
 )
+from app.models.connection_event import (
+    CONNECTION_CHANGED,
+    CONNECTION_CONNECTED,
+    CONNECTION_DISCONNECTED,
+    CONNECTION_SET_ACTIVE,
+    ConnectionEvent,
+)
 from app.models.tenant import PLATFORM_TENANT_ID
+from app.models.user import User
 from app.repositories.connection_repository import ConnectionRepository
 from app.schemas.integration import (
     ConnectionCreateRequest,
+    ConnectionHistoryItem,
     ConnectionOut,
     ConnectionUpdateRequest,
     ProviderOut,
@@ -37,6 +47,8 @@ from app.workflow_engine.entity_events import emit_entity_event
 from app.import_engine.sanitize import sanitize_row
 
 logger = logging.getLogger("foundryx.integrations")
+
+HISTORY_LIMIT = 500
 
 # Whitelisted filterable columns (never arbitrary attributes - the translator
 # contract). Wire names are camelCase like every Resource entity.
@@ -52,7 +64,10 @@ _CONNECTION_FILTER_COLUMNS = {
 
 # The types whose name is not just the key in words; the same names as the list's Type column
 # (service_frontend use-connections-list-config.tsx).
-_TYPE_LABELS = {"llm": "LLM", "erp": "ERP", "scm": "Source control", "image_registry": "App image"}
+_TYPE_LABELS = {
+    "llm": "LLM", "erp": "ERP", "scm": "Source control", "image_registry": "App image",
+    "google_forms": "Google Forms", "autocount_servers": "AutoCount",
+}
 
 
 def type_label(key: str) -> str:
@@ -112,11 +127,37 @@ def _validate_provider_config(
         raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY, error)
 
 
-def _offered(provider: IntegrationProvider, tenant_id: str) -> bool:
+def _refuse_unsafe_change(db: Session, provider: Optional[IntegrationProvider], before: Dict, after: Dict) -> None:
+    """A provider's optional ``check_change``: a 409 with its reason when the
+    new config would break something that works today."""
+    check = getattr(provider, "check_change", None)
+    reason = check(db, before, after) if check is not None else None
+    if reason:
+        raise HTTPException(status.HTTP_409_CONFLICT, reason)
+
+
+def _offered_to(provider: IntegrationProvider, tenant_id: str) -> bool:
+    """A ``platform_only`` provider holds something of ours (our own app at a
+    vendor): only the platform tenant is offered it."""
     return tenant_id == PLATFORM_TENANT_ID or not getattr(provider, "platform_only", False)
 
 
+def _refuse_secret_in_config(provider: IntegrationProvider, config: Dict) -> None:
+    """``config`` is shown again; a secret belongs in ``credentials``."""
+    for f in provider.fields():
+        if f.get("secret") and f["key"] in config:
+            raise HTTPException(
+                status.HTTP_422_UNPROCESSABLE_ENTITY, f'{f["label"]} is a secret: send it in credentials.'
+            )
+
+
+def _changed_fields(provider: Optional[IntegrationProvider], keys: List[str]) -> List[str]:
+    labels = {f["key"]: f["label"] for f in provider.fields()} if provider is not None else {}
+    return [labels.get(key, key) for key in keys]
+
+
 def _provider_out(p: IntegrationProvider) -> ProviderOut:
+    copy_values = getattr(p, "copy_values", None)
     return ProviderOut(
         provider=p.provider,
         type=p.type,
@@ -126,6 +167,7 @@ def _provider_out(p: IntegrationProvider) -> ProviderOut:
         fields=p.fields(),
         testLabel=p.test_label,
         testTarget=p.test_target,
+        copyValues=copy_values() if copy_values else [],
     )
 
 
@@ -154,7 +196,7 @@ class IntegrationService:
 
     # ── catalog ──────────────────────────────────────────────────────────
     def providers(self, tenant_id: str) -> List[ProviderOut]:
-        return [_provider_out(p) for p in all_providers() if _offered(p, tenant_id)]
+        return [_provider_out(p) for p in all_providers() if _offered_to(p, tenant_id)]
 
     # ── connections (Resource-list contract, plan 06 D6) ─────────────────
     def list(
@@ -288,9 +330,44 @@ class IntegrationService:
             writer.writerow(sanitize_row(cell(row, c) for c in columns))
         return buffer.getvalue()
 
-    def create(self, tenant_id: str, req: ConnectionCreateRequest) -> ConnectionOut:
+    # ── history ──────────────────────────────────────────────────────────
+    def _record(
+        self, connection: Connection, action: str, actor_id: Optional[str], fields: Optional[List[str]] = None
+    ) -> None:
+        """In the caller's transaction: a change and its author land together."""
+        self.db.add(
+            ConnectionEvent(
+                tenant_id=connection.tenant_id,
+                connection_id=connection.id,
+                action=action,
+                fields_json=fields or None,
+                actor_user_id=actor_id,
+                created_at=_now(),
+            )
+        )
+
+    def history(self, tenant_id: str, connection_id: str) -> List[ConnectionHistoryItem]:
+        connection = self._get_or_404(tenant_id, connection_id)
+        rows = (
+            self.db.query(ConnectionEvent, User.name, User.email)
+            .outerjoin(User, and_(User.id == ConnectionEvent.actor_user_id, User.tenant_id == ConnectionEvent.tenant_id))
+            .filter(ConnectionEvent.tenant_id == tenant_id, ConnectionEvent.connection_id == connection.id)
+            .order_by(ConnectionEvent.created_at.desc(), ConnectionEvent.id.desc())
+            .limit(HISTORY_LIMIT)
+            .all()
+        )
+        return [
+            ConnectionHistoryItem(
+                id=event.id, at=event.created_at, who=name or email, action=event.action, fields=event.fields_json or []
+            )
+            for event, name, email in rows
+        ]
+
+    def create(
+        self, tenant_id: str, req: ConnectionCreateRequest, *, actor_id: Optional[str] = None
+    ) -> ConnectionOut:
         provider = get_provider(req.provider)
-        if provider is None or not _offered(provider, tenant_id):
+        if provider is None or not _offered_to(provider, tenant_id):
             raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY, f'Unknown provider "{req.provider}".')
         # ONE connection per TYPE per tenant (plan 06 D7) - resolution must
         # stay deterministic (which bucket does StorageService write to?).
@@ -326,7 +403,9 @@ class IntegrationService:
                     f'{article} {label} connection ("{existing.name}") already exists '
                     "for this workspace - disconnect it first.",
                 )
+        _refuse_secret_in_config(provider, req.config)
         _validate_provider_config(provider, dict(req.config), tenant_id)
+        _refuse_unsafe_change(self.db, provider, {}, dict(req.config))
         connection = Connection(
             tenant_id=tenant_id,
             provider=provider.provider,
@@ -339,6 +418,7 @@ class IntegrationService:
         )
         self.repo.create(connection)
         self.db.flush()
+        self._record(connection, CONNECTION_CONNECTED, actor_id)
         emit_entity_event(self.db, "connection", "created", connection, tenant_id=tenant_id)
         self.db.commit()
         self.db.refresh(connection)
@@ -356,34 +436,54 @@ class IntegrationService:
                 "cannot be changed until it finishes.",
             )
 
-    def update(self, tenant_id: str, connection_id: str, req: ConnectionUpdateRequest) -> ConnectionOut:
+    def update(
+        self, tenant_id: str, connection_id: str, req: ConnectionUpdateRequest, *, actor_id: Optional[str] = None
+    ) -> ConnectionOut:
         connection = self._get_or_404(tenant_id, connection_id)
         self._guard_not_migrating(tenant_id, connection_id)
         changes: dict = {}
+        provider = get_provider(connection.provider)
+        if hasattr(provider, "check_change"):
+            # Two saves at once must not each check, then drop, the other. Before
+            # any assignment: the refresh would put the stored value back.
+            self.db.refresh(connection, with_for_update=True)
+        touched: List[str] = []  # names only: a value never reaches the history
         if req.name is not None and connection.name != req.name:
             changes["name"] = {"from": connection.name, "to": req.name}
             connection.name = req.name
+            touched.append("Name")
         if req.config is not None:
             # MERGE, don't replace - config is a partial PATCH field (its
             # sibling `credentials` merges too); wholesale replace would let a
             # partial body silently wipe omitted keys.
-            merged_config = {**(connection.config_json or {}), **req.config}
-            provider = get_provider(connection.provider)
+            before = connection.config_json or {}
+            merged_config = {**before, **req.config}
             if provider is not None:
+                _refuse_secret_in_config(provider, req.config)
                 _validate_provider_config(provider, merged_config, tenant_id)
+                _refuse_unsafe_change(self.db, provider, before, merged_config)
             connection.config_json = merged_config
+            touched += _changed_fields(
+                provider, [k for k, v in req.config.items() if str(before.get(k) or "") != str(v or "")]
+            )
         if req.rateLimitPerMinute is not None:
+            if req.rateLimitPerMinute != connection.rate_limit_per_minute:
+                touched.append("Rate limit")
             connection.rate_limit_per_minute = req.rateLimitPerMinute
         # Write-only secrets: omitted/empty keys keep the stored values.
         if req.credentials:
             # Undecryptable stored blob (key rotated) → start fresh from the
             # incoming values rather than 500ing.
             stored = _decrypt_or_none(connection.credentials_json) or {}
-            stored.update({k: v for k, v in req.credentials.items() if v})
+            given = {k: v for k, v in req.credentials.items() if v}
+            touched += _changed_fields(provider, [k for k, v in given.items() if stored.get(k) != v])
+            stored.update(given)
             connection.credentials_json = encrypt_secret(stored)
         # Config changes invalidate the last verification.
         connection.status = CONNECTION_STATUS_UNVERIFIED
         connection.last_error = None
+        if touched:
+            self._record(connection, CONNECTION_CHANGED, actor_id, touched)
         emit_entity_event(self.db, "connection", "updated", connection, tenant_id=tenant_id, changes=changes or None)
         self.db.commit()
         self.db.refresh(connection)
@@ -393,7 +493,7 @@ class IntegrationService:
         out.fieldHints = self._field_hints(connection)
         return out
 
-    def set_active(self, tenant_id: str, connection_id: str) -> ConnectionOut:
+    def set_active(self, tenant_id: str, connection_id: str, *, actor_id: Optional[str] = None) -> ConnectionOut:
         """Make a STORAGE connection the tenant's single active write-target
         (sprint-4/12). New uploads land here; resolve-by-type serves it. The
         partial-unique index permits only one active row per (tenant, type), so
@@ -424,14 +524,20 @@ class IntegrationService:
             row.is_active = False
         self.db.flush()
         connection.is_active = True
+        self._record(connection, CONNECTION_SET_ACTIVE, actor_id)
         self.db.flush()
         self.db.commit()
         self.db.refresh(connection)
         return _connection_out(connection)
 
-    def delete(self, tenant_id: str, connection_id: str) -> None:
+    def delete(self, tenant_id: str, connection_id: str, *, actor_id: Optional[str] = None) -> None:
         connection = self._get_or_404(tenant_id, connection_id)
         self._guard_not_migrating(tenant_id, connection_id)
+        check = getattr(get_provider(connection.provider), "check_disconnect", None)
+        reason = check(connection.config_json or {}) if check is not None else None
+        if reason:
+            raise HTTPException(status.HTTP_409_CONFLICT, reason)
+        self._record(connection, CONNECTION_DISCONNECTED, actor_id)
         emit_entity_event(self.db, "connection", "deleted", connection, tenant_id=tenant_id)
         self.repo.delete(connection)
         self.db.commit()

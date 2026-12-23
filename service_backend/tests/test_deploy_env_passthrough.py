@@ -92,3 +92,12 @@ def test_planner3d_worker_token_hash_reaches_the_prod_backend(backend_env, rende
     assert backend_env.get(name) == f"${{{name}:-}}"
     assert rendered_env.get(name) == f"${{{{ secrets.{name} }}}}"
     assert f"`{name}`" in DEPLOY_DOC_PATH.read_text()
+
+
+def test_the_sql_server_list_is_not_an_environment_variable(backend_env, rendered_env):
+    """The list lives in the database (Settings > Integrations of the platform),
+    so allowing a server never needs a deploy."""
+    name = "AUTOCOUNT_SQL_ALLOWED_HOSTS"
+    assert name not in backend_env and name not in rendered_env
+    assert name.lower() not in Settings.model_fields
+    assert name not in DEPLOY_DOC_PATH.read_text()

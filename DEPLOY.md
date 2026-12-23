@@ -851,6 +851,19 @@ the tag back to `:unset`, deploy, then `docker rm -f foundryx_ss_studio` on the 
 - A failed migration (core OR module) exits the new API container → the
   script aborts with a named error and the **old color keeps serving**. See
   "Deploy-time migrations" below. `SKIP_MIGRATIONS=1` is the only bypass.
+- `ENVIRONMENT` defaults to `production` when unset (FOSS-29), in the app as in
+  compose; `deploy.yml` writes `ENVIRONMENT=production`, crew test copies write
+  `staging`. Any non-prod host (a dev box, the Mac Mini pilot host's `.env`, a
+  sandbox) sets it explicitly, or it runs with no development relaxation.
+  `/docs`, `/redoc` and `/openapi.json` answer only on `development`, `test` and
+  `staging`.
+- Requests with no bearer token this server signed are capped at 1 MiB, with
+  named allowances for the upload routes (`app/gateway_body_cap.py`, FOSS-20).
+  An over-cap call answers 413 `body_too_large`.
+- The private servers an AutoCount SQL source may use are listed on Settings >
+  Integrations of the platform workspace, "AutoCount servers inside our network"
+  (`documentation/ops/sorento-sql-relay.md`). It ships with refusing off, needs
+  no deploy or restart, and has no environment variable.
 - The email-outbox dispatcher is a lifespan thread inside each gunicorn worker;
   it claims under a DB lease, so multiple workers are safe.
 - Meetings transcription (`meetings.transcribe`, sprint-5 prod-enablement) now
