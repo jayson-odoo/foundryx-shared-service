@@ -1659,6 +1659,10 @@ def _run_fingerprint_sweep(
         if changed_refs:
             key_values = [fingerprints[ref][0] for ref in changed_refs]
             page = source.fetch_by_keys(key_values)
+            superseded = not _same_repush(db, watermark_row, repush_token)
+            db.commit()
+            if superseded:  # as below, and no older copy over a newer one
+                return 0, 0, 0, 0, None
             staged, failed, failed_refs, _unchanged_skipped = _stage_documents(
                 db, service, job, page.records, engine=engine,
                 tenant_id=tenant_id, company_id=company_id, entity_type=entity_type,
@@ -2058,7 +2062,9 @@ def _run_paged_sql_db(
                 # As at the page write below, and before anything is stored: a
                 # run declared dead must not put its older rows over the newer
                 # ones of the re-push.
-                lease_lost = _lease_status(service, job.id) is not None
+                lost = _lease_status(service, job.id)
+                aborted_flag = lost == JOB_ABORTED
+                lease_lost = lost is not None and not aborted_flag
                 truncated = True
                 page = None
                 break
@@ -2108,7 +2114,9 @@ def _run_paged_sql_db(
                 # Writing the page's position would open it again, past the
                 # records that have to go once more; its hashes would hide them.
                 db.commit()
-                lease_lost = _lease_status(service, job.id) is not None
+                lost = _lease_status(service, job.id)
+                aborted_flag = lost == JOB_ABORTED
+                lease_lost = lost is not None and not aborted_flag
                 truncated = True
                 page = None
                 break
@@ -2860,9 +2868,17 @@ def _has_no_review(config) -> bool:
 
 def _same_repush(db: Session, watermark_row, run_token: Optional[str]) -> bool:
     """Whether the stored re-push is still the one this run began under. Leaves
-    the row locked (``WatermarkRepository.lock``)."""
+    the row locked (``WatermarkRepository.lock``). Never for a task switched to
+    pull meanwhile: that switch cleared the hashes, and nothing is pushed."""
     WatermarkRepository(db).lock(watermark_row)
-    return repush_progress.token(watermark_row.cursor_json) == run_token
+    if repush_progress.token(watermark_row.cursor_json) != run_token:
+        return False
+    mode = db.query(AcEntityConfig.delivery_mode).filter(
+        AcEntityConfig.tenant_id == watermark_row.tenant_id,
+        AcEntityConfig.company_id == watermark_row.company_id,
+        AcEntityConfig.entity_type == watermark_row.entity_type,
+    ).scalar()
+    return mode != DELIVERY_MODE_PULL
 
 
 def _finish_repush(

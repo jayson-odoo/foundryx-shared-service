@@ -40,7 +40,7 @@ Goal: our sync is never the reason AutoCount is slow.
 - A run of an active task that is paused meanwhile ends `done`, never `needs_review`: rows behind a review are not counted and never go by themselves.
 - The push asks the same question (`auto_push(still_ours=...)`) before its first request and, under the lock, before it marks an answer. Lock order everywhere: watermark row, then hashes, staged rows or the task's config row. Every answer ends with a commit, also one that marks nothing, so the lock is never held while a request is in the air.
 - After its read and before it stores anything a run asks once more: a run that was declared dead must not put its older rows over newer ones.
-- A switch to pull ends the re-push (`repush_progress.forget`).
+- A switch to pull ends the re-push (`repush_progress.forget`). A run still going then stops: `_same_repush` is also False for a pull task, so it neither puts the cleared hashes back nor pushes.
 - A run that began as a draft completes no re-push; `EtlService._restart_repush` starts an unfinished one over at activation.
 - `done` needs its written time; until then the state is `sending`, also at 0.
 - Refused records do not wait and are not sent again by themselves; `refused` is counted once, at the end. Pace, portion and request size are not touched by any of this.

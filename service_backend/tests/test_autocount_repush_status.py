@@ -1497,3 +1497,45 @@ def test_a_switch_to_pull_ends_the_repush(http_rig):  # noqa: F811
         AcWatermark.company_id == task.company.id, AcWatermark.entity_type == ENTITY_PRODUCT,
     ).one().cursor_json
     assert repush_progress.token(cursor) is None
+
+
+@pytest.mark.parametrize("pressed", [False, True])
+def test_a_switch_to_pull_during_an_api_run_leaves_no_hash_behind(
+    http_rig, monkeypatch, pressed,  # noqa: F811
+):
+    """The switch clears the hashes; a run that is still storing must not put
+    them back, or a later push period would skip what matches them."""
+    import modules.autocount.sync as sync_module
+    from modules.autocount.models import AcRowHash
+
+    task = ApiTask(*http_rig, 4)
+    task.company.sorento_company_code = "X"
+    task.db.commit()
+    if pressed:
+        task.press()
+    stage = sync_module._stage_documents
+
+    def staged_then_switched(*args, **kwargs):
+        result = stage(*args, **kwargs)
+        EtlService(task.db).set_delivery_mode(
+            DEFAULT_TENANT_ID, task.company.id, ENTITY_PRODUCT, "pull"
+        )
+        return result
+
+    monkeypatch.setattr(sync_module, "_stage_documents", staged_then_switched)
+    task.run()
+    assert not task.pushed()
+    assert task.db.query(AcRowHash).filter(AcRowHash.company_id == task.company.id).count() == 0
+
+
+def test_a_save_right_after_the_press_does_not_leave_the_repush_until_tomorrow(world):
+    world.with_real_dates()
+    world.add(*(world.order(n) for n in range(3)))
+    world.press()
+    EtlService(world.db).update_task(
+        DEFAULT_TENANT_ID, world.company.id, ENTITY_SALES_ORDER,
+        {**world.config.source_config, "incrementalMinutes": 5},
+    )
+    assert world.config.etl_status == "active"
+    assert world.tick().mode == "reconcile"
+    assert world.state() == ("done", 0) and Counter(world.crm.sent) == _numbers(3)
