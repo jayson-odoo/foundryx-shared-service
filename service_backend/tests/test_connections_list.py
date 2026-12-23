@@ -3,6 +3,8 @@ GET /integrations/connections grows page/sort/filter/search + /at + /export,
 matching every other Resource entity (users is the reference)."""
 import json
 
+import pytest
+
 from tests.conftest import ACTIVE_EMAIL, ACTIVE_PASSWORD
 
 
@@ -135,3 +137,15 @@ def test_export_respects_ids(client):
 
 def test_list_requires_read_permission(client):
     assert client.get("/integrations/connections").status_code == 401
+
+
+@pytest.mark.parametrize("key, words", [
+    ("email", "Email"), ("storage", "Storage"), ("llm", "LLM"), ("erp", "ERP"), ("payment", "Payment"),
+    ("scm", "Source control"), ("meeting_bot", "Meeting bot"), ("image_registry", "App image"),
+    ("some_new_type", "Some new type"),
+])
+def test_a_connection_type_reads_as_plain_words(key, words):
+    """The same words as the Type column (use-connections-list-config.tsx); a type nobody named yet has no raw key either."""
+    from app.services.integration_service import type_label
+
+    assert type_label(key) == words
