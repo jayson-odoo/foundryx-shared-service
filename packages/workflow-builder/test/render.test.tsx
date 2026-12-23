@@ -179,8 +179,11 @@ describe('host options', () => {
     await screen.findByTestId('node-palette');
     expect(screen.queryByLabelText('Workflow name')).not.toBeInTheDocument();
     expect(screen.queryByRole('button', { name: 'Publish' })).not.toBeInTheDocument();
-    expect(onStateChange).toHaveBeenLastCalledWith(
-      expect.objectContaining({ workflowId: WORKFLOW.id, name: WORKFLOW.name, dirty: false, published: false, saving: false, ready: true }),
+    // The state is reported just after the palette is drawn.
+    await waitFor(() =>
+      expect(onStateChange).toHaveBeenLastCalledWith(
+        expect.objectContaining({ workflowId: WORKFLOW.id, name: WORKFLOW.name, dirty: false, published: false, saving: false, ready: true }),
+      ),
     );
 
     await act(async () => {
