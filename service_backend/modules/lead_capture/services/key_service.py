@@ -20,6 +20,20 @@ KEY_SCHEME = "fxl_live_"
 PREFIX_LEN = 8
 
 
+SCOPE_MANAGE = "manage"
+SCOPE_LEADS = "leads"
+# Wider scope = higher rank; a key may only mint a key of its own rank or lower.
+SCOPE_RANK = {SCOPE_LEADS: 1, SCOPE_MANAGE: 2}
+
+
+def scope_of(row: LcApiKey) -> str:
+    return row.scope or SCOPE_MANAGE
+
+
+class ScopeTooWide(Exception):
+    """A key asked to mint a key wider than its own scope."""
+
+
 class KeyNotFound(Exception):
     pass
 
@@ -41,7 +55,20 @@ def masked(row: LcApiKey) -> str:
     return f"{KEY_SCHEME}****{row.key_last4}"
 
 
-def issue(db: Session, tenant_id: str, *, name: str, created_by: Optional[str]) -> Tuple[LcApiKey, str]:
+def issue(
+    db: Session,
+    tenant_id: str,
+    *,
+    name: str,
+    created_by: Optional[str],
+    scope: str = SCOPE_MANAGE,
+    caller_scope: Optional[str] = None,
+) -> Tuple[LcApiKey, str]:
+    """``caller_scope`` = the minting key's scope (gateway door); staff pass None."""
+    if scope not in SCOPE_RANK:
+        raise ValueError(scope)
+    if caller_scope is not None and SCOPE_RANK[scope] > SCOPE_RANK[caller_scope]:
+        raise ScopeTooWide()
     full_key = KEY_SCHEME + secrets.token_urlsafe(32)
     row = LcApiKey(
         tenant_id=tenant_id,
@@ -50,6 +77,7 @@ def issue(db: Session, tenant_id: str, *, name: str, created_by: Optional[str]) 
         key_hash=_hash(full_key),
         key_last4=full_key[-4:],
         created_by=created_by,
+        scope=scope,
     )
     db.add(row)
     db.commit()

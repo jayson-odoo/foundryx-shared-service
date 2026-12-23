@@ -9,7 +9,7 @@ from typing import Dict, Optional
 
 from sqlalchemy.orm import Session
 
-from ..models import OmnichannelSettings
+from ..models import OmnichannelSettings, Workspace
 from .media_pipeline import ACCEPTED_MIMES, META_CEILINGS
 
 # Column suffix per media kind (image/video/audio/voice map - voice shares audio).
@@ -26,6 +26,20 @@ _COL_FOR_KIND = {
 class MediaSettingsService:
     def __init__(self, db: Session):
         self.db = db
+
+    def workspace_in_tenant(self, tenant_id: str, workspace_id: Optional[str]) -> bool:
+        """FOSS-30: a ``workspaceId`` is resolved WITH the caller's tenant before
+        it is read or written; ``None`` is the tenant default row. Read-time
+        lookups (``_resolve_row``) already filter on the row's own tenant, so a
+        foreign id can never pick another tenant's caps."""
+        if workspace_id is None:
+            return True
+        return (
+            self.db.query(Workspace.id)
+            .filter(Workspace.tenant_id == tenant_id, Workspace.id == workspace_id)
+            .first()
+            is not None
+        )
 
     def _row(self, tenant_id: str, workspace_id: Optional[str]) -> Optional[OmnichannelSettings]:
         return (

@@ -10,7 +10,6 @@ import { Button } from '@/components/ui/button';
 import { Card, CardContent } from '@/components/ui/card';
 import { FormControl, FormField, FormItem, FormMessage } from '@/components/ui/form';
 import { Input } from '@/components/ui/input';
-import { Switch } from '@/components/ui/switch';
 import { Textarea } from '@/components/ui/textarea';
 import { FormRow } from '@/components/platform/resource-form';
 import { MultiSelect } from '@/components/platform/multi-select';
@@ -85,23 +84,9 @@ export function SettingsTab({ form, editing, role, creating }: SettingsTabProps)
           )}
         </FormRow>
 
+        {/* Read-only: the server sets the system flag (FOSS-25); a client change is refused. */}
         <FormRow label="System role">
-          {editing ? (
-            <FormField
-              control={form.control}
-              name="isSystem"
-              render={({ field }) => (
-                <div className="flex items-center gap-3">
-                  <Switch checked={field.value} onCheckedChange={field.onChange} />
-                  <span className="text-sm text-muted-foreground">
-                    {field.value
-                      ? 'Protected from deletion. Turn off to allow this role to be deleted.'
-                      : 'Not protected - this role can be deleted.'}
-                  </span>
-                </div>
-              )}
-            />
-          ) : role?.isSystem ? (
+          {role?.isSystem ? (
             <Badge variant="secondary" appearance="light" size="sm">
               System role
             </Badge>
@@ -305,7 +290,14 @@ export function AssignedUsersTab({ roleId, creating, roleName }: AssignedUsersTa
 
   async function remove(userId: string) {
     if (!roleId) return;
-    await roleService.removeUser(roleId, userId);
+    try {
+      await roleService.removeUser(roleId, userId);
+    } catch (e) {
+      // A refused removal (409 last active Admin, 403 permission ceiling)
+      // leaves the user assigned and says why.
+      toast.error(e instanceof Error ? e.message : 'Could not remove that user.');
+      return;
+    }
     if (fx) {
       const gone = assigned.find((u) => u.id === userId);
       const rid = roleId;

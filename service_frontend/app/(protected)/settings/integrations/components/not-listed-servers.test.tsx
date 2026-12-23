@@ -1,4 +1,4 @@
-import { render, screen, waitFor } from '@testing-library/react';
+import { render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { useRouter, useSearchParams } from 'next/navigation';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
@@ -76,6 +76,59 @@ describe('NotListedServers', () => {
     await screen.findByText('Main books');
     const titles = screen.getAllByRole('columnheader').map((h) => h.textContent?.trim()).filter(Boolean);
     expect(titles[0]).toBe('Server');
+  });
+
+  it('keeps the server fixed on the left at every width, and nobody can hide, move or unpin it', async () => {
+    render(<NotListedServers onAllowed={vi.fn()} />);
+    const cell = (await screen.findByText(MOCK_NOT_LISTED[0].server)).closest('td')!;
+    const head = screen.getAllByRole('columnheader').find((h) => h.textContent?.includes('Server'))!;
+    for (const el of [cell, head]) {
+      expect(el).toHaveClass('sticky!', 'start-0!');
+      // An inline position would win over the class.
+      expect(el.style.position).toBe('');
+    }
+    expect(within(head).queryByLabelText('Drag to reorder')).not.toBeInTheDocument();
+    await userEvent.click(within(head).getByRole('button', { name: /Server/ }));
+    expect(screen.queryByText('Pin to left')).not.toBeInTheDocument();
+    await userEvent.keyboard('{Escape}');
+    await userEvent.click(screen.getByRole('button', { name: /Columns/ }));
+    expect(await screen.findByRole('menuitemcheckbox', { name: 'Company' })).toBeInTheDocument();
+    expect(screen.queryByRole('menuitemcheckbox', { name: 'Server' })).not.toBeInTheDocument();
+    // Only one column is held in place on a phone, so no other covers it.
+    expect(cell.parentElement!.querySelectorAll('[class*="max-sm:sticky"]')).toHaveLength(1);
+    expect(cell.className).toContain('max-sm:sticky');
+  });
+
+  it('shows the whole server text, on a second line when it is long', async () => {
+    const server = '[fd00:1111:2222:3333:4444:5555:6666:7777]:1433';
+    service.notListed.mockResolvedValue([{ ...MOCK_NOT_LISTED[0], server }]);
+    render(<NotListedServers onAllowed={vi.fn()} />);
+    const text = await screen.findByText(server);
+    expect(text).toHaveClass('whitespace-normal', 'break-all');
+    expect(text.className).not.toMatch(/truncate|line-clamp/);
+  });
+
+  it('on a phone leaves room between server and Allow, with the company under the server', async () => {
+    const width = async (phone: boolean) => {
+      const media = vi.spyOn(window, 'matchMedia').mockImplementation(
+        (query) =>
+          ({ matches: phone && query === '(max-width: 639px)', addEventListener: vi.fn(), removeEventListener: vi.fn() }) as unknown as MediaQueryList,
+      );
+      const { unmount } = render(<NotListedServers onAllowed={vi.fn()} />);
+      const cell = (await screen.findByText(MOCK_NOT_LISTED[0].server)).closest('td')!;
+      const heads = screen.getAllByRole('columnheader');
+      const px = (el: HTMLElement) => parseInt(el.style.width, 10);
+      const held = px(heads[0]) + px(heads[heads.length - 1]);
+      const company = within(cell).queryByText('Example Trading HQ');
+      unmount();
+      media.mockRestore();
+      return { held, company };
+    };
+    const phone = await width(true);
+    expect(phone.company).not.toBeNull();
+    // A 375 px screen gives the table 341 px.
+    expect(341 - phone.held).toBeGreaterThanOrEqual(90);
+    expect((await width(false)).company).toBeNull();
   });
 
   it('keeps the row when Allow fails', async () => {

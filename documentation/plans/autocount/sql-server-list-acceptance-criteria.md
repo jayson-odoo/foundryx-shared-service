@@ -18,7 +18,7 @@ database, reports first, and refuses only once a person turns that on. Names her
 | AC-11 | [BE] | The release check prints a company id and one of OK, NO_CONNECTION, HOST_REFUSED, HOST_NOT_FOUND, CONNECT, QUERY, READ_FAILED. Every failing word still fails the release. |
 | AC-12 | [BE][FE] | The entry lists each saved connection that would be refused: company, connection, server, in use or not. Allow puts that server on the list; the row goes away. Allow is refused when the server changed since it was shown, and is not offered for a name that is not found or a text that is not one server. |
 | AC-13 | [BE][FE] | History on the entry says who changed it, when and which field, never a server. |
-| AC-14 | [FE] | The entry works at 1280 and 375 px. At 375 px the server stays in view beside Allow at any scroll position. |
+| AC-14 | [FE] | The entry works at 1280 and 375 px. The whole server text stays in view beside Allow at every width and scroll position, on more lines when it is long; the Server column cannot be hidden, moved, resized or unpinned. On a phone the company is also under the server, and the other columns can be read by scrolling inside the table. |
 | AC-16 | [BE] | Given the switch on, when a host text holds anything but one server name or address (with an optional instance), then it is refused at save, test and connect. |
 | AC-17 | [BE] | Given a process that has read the list, when a later read fails, then the list and switch read last still count: off stays off, on stays on. The next read that works wins. |
 | AC-18 | [BE][FE] | The entry is called "AutoCount servers" and is not cut in the phone heading. A deploy renames an entry that still has the first shipped name; a name somebody typed stays. |

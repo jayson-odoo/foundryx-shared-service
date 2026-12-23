@@ -34,4 +34,5 @@ crew test copy
 - Step 9: rows with your name and "Changed ...", no server in them.
 - Step 10: refused, the switch must be off first.
 - Step 11: the switch is off at once and the company admin can save `10.20.30.41`.
-- Step 12: in the "Not on the list" tab the server stays in full view beside Allow, also when the list is scrolled sideways. Nothing is cut off and the page does not scroll sideways.
+- Steps 2 and 12: the whole server text stays in view beside Allow, also when the list is scrolled sideways. A long one takes a second line.
+- Step 12: the company is a small line under the server, and scrolling inside the table shows Connection and In use between the server and Allow. Nothing is cut off and the page does not scroll sideways.
