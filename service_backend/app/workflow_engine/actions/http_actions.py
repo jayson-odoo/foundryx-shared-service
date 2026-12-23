@@ -259,12 +259,14 @@ def perform_request(
     default_content_type: str,
     timeout: int,
     started: float,
+    fail_on_status: bool = True,
 ) -> Dict[str, Any]:
     """Send an already-built request through the guarded transport and read the
     capped response. ``started`` is the monotonic start of the whole node: the
     deadline covers everything since then. Shared by ``http.request`` and the
     signed host call, which builds its body itself and must not have it
-    merge-rendered a second time."""
+    merge-rendered a second time. ``fail_on_status=False`` returns a non-2xx
+    reply (``ok`` false, ``body``) so the caller can read the host's own message."""
     if default_content_type and not any(k.lower() == "content-type" for k in headers):
         headers["Content-Type"] = default_content_type
 
@@ -404,7 +406,7 @@ def perform_request(
         size_text = f"{MAX_RESPONSE_BYTES // 1024} KB+" if truncated else f"{total} bytes"
         output["body"] = f"[{content_type or 'binary'}, {size_text}]"
 
-    if not ok:
+    if not ok and fail_on_status:
         # AC-WFP-60: a non-2xx response fails the node (with the status code
         # in the message) - the run FAILS and downstream nodes skip.
         raise ActionError(f"Request returned status {status_code}.")
