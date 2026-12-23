@@ -44,6 +44,22 @@ def test_only_the_operator_sees_and_makes_it(client):
     assert _create(client, operator).status_code == 201
 
 
+def test_the_operator_never_reads_the_raw_type_name(client):
+    """Crew s28, rules W2 / W4: a second one is refused, and the list is exported, in plain words."""
+    headers = _platform_headers(client)
+    assert _create(client, headers).status_code == 201
+    second = _create(client, headers, name="Another")
+    assert second.status_code == 409
+    assert second.json()["detail"] == (
+        'An App image connection ("Designer image") already exists for this workspace - disconnect it first.'
+    )
+    csv = client.get("/integrations/connections/export?columns=name,provider,type,status", headers=headers)
+    assert csv.status_code == 200
+    row = next(line for line in csv.text.splitlines() if line.startswith("Designer image,"))
+    assert row.split(",")[2] == "App image"
+    assert "image_registry" not in second.text + csv.text
+
+
 def test_the_token_is_never_answered_back(client):
     headers = _platform_headers(client)
     made = _create(client, headers)

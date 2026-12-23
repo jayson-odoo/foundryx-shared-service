@@ -58,8 +58,11 @@ function getPinningStyles<TData>(column: Column<TData>): CSSProperties {
  * marks it `reorderable: false` (the existing convention EVERY fixed/action
  * column in the app already sets) OR `utility: true`. Returns -1 (never
  * matches a real column index) if every leaf column is structural.
+ * A column whose meta says `primary: true` is it, whatever else is set.
  */
 function firstDataColumnIndex<TData>(leafColumns: Column<TData>[]): number {
+  const primary = leafColumns.findIndex((column) => column.columnDef.meta?.primary === true);
+  if (primary >= 0) return primary;
   return leafColumns.findIndex((column) => {
     if (column.id === 'select' || column.id === '__drag') return false;
     const meta = column.columnDef.meta;
