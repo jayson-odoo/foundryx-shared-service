@@ -1,0 +1,27 @@
+# Hand test: Re-push all shows what still waits
+
+## URL
+crew test copy
+
+## Setup
+A company with an active Sales Orders task that has more orders than one run sends, pointed at a test CRM.
+
+## Steps
+1. Open AutoCount, Companies, the company, Sales Orders.
+2. Open the Review & Activate tab.
+3. Press Re-push all and let the countdown end.
+4. Wait for the first run to end.
+5. Open the Source tab.
+6. Open the form menu and press Pause.
+7. Press Resume.
+8. Wait until nothing waits any more.
+9. Open the Review & Activate tab.
+
+## Expected
+- After step 4: one line, "Re-push: reading orders, N waiting to be sent" or "Re-push: N waiting to be sent".
+- After step 5: the same line is on this tab too.
+- After step 6: "Paused, N waiting to be sent", and N does not go down.
+- After step 7: N goes down with each run, with no reload of the page.
+- After step 8: the line is gone from the other tabs.
+- After step 9: "Re-push finished <date and time>, all sent" beside the button. "N refused" only if the CRM refused some.
+- At no time do "finished" or "all sent" show while a number still waits.
