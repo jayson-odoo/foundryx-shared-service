@@ -9,7 +9,7 @@ The builder draws every colour from CSS variables. A host restyles it by pointin
 ### How it works
 
 - Every rule of `styles.css` sits below the `.fx-wfb` root the builder renders; the host page is never restyled.
-- Dropdowns and dialogs render in a second `.fx-wfb` element the builder adds to the page body, so a host ancestor with a transform or `container-type` cannot shift them. A `dark` class or `data-fx*` switch the host sets on a wrapper around the builder is copied onto it; a host rule that styles `.fx-wfb` only inside its own wrapper does not reach it, so set variables on `.fx-wfb` itself.
+- Dropdowns, dialogs and tooltips render in a second `.fx-wfb` element the builder adds to the page body, so a host ancestor with a transform or `container-type` cannot shift them. A `dark` class or `data-fx*` switch the host sets on a wrapper around the builder is copied onto it; a host rule that styles `.fx-wfb` only inside its own wrapper does not reach it, so set variables on `.fx-wfb` itself.
 - Every default variable is declared at zero specificity (`:where(...)`). Any host rule on `.fx-wfb` wins, whatever order the stylesheets load in.
 - Set variables on `.fx-wfb` (light), `.dark .fx-wfb` or `.fx-wfb.dark` (dark). A variable the host leaves alone keeps its default.
 

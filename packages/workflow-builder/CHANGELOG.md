@@ -24,7 +24,7 @@ Release tag: `foundryx-workflow-builder-v0.4.0`.
 - Adding a condition no longer fails when the host mounts no tooltip provider.
 
 ### Changed
-- Dropdowns and dialogs render in a `.fx-wfb` element on the page body, so a host ancestor that is a containing block (a transform, or `container-type` in Safari) no longer shifts them away from their field. The builder copies a `dark` class and `data-fx*` switches from its host wrapper onto that element; a host rule that styles `.fx-wfb` only inside its own wrapper does not reach it.
+- Dropdowns, dialogs and tooltips render in a `.fx-wfb` element on the page body, so a host ancestor that is a containing block (a transform, or `container-type` in Safari) no longer shifts them away from their field (the Runs tab's All runs list and a condition's hints included). The builder copies a `dark` class and `data-fx*` switches from its host wrapper onto that element; a host rule that styles `.fx-wfb` only inside its own wrapper does not reach it.
 
 ## [0.3.0] - 2026-12-22
 

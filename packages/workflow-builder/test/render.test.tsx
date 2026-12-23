@@ -152,6 +152,41 @@ describe('built workflow builder against a captured catalog', () => {
     expect(layer).toHaveAttribute('data-fx', 'on');
   });
 
+  // Workflow builder feedback of 24 Dec 2026: on the Runs tab inside EcoHub's
+  // page area, the All runs list opened away from its picker.
+  it("opens the Runs tab's All runs list in the layer on the page body", async () => {
+    const { fetch } = serviceFetch(SERVED);
+    render(
+      <div data-testid="host-page" style={{ containerType: 'inline-size' }}>
+        <WorkflowEditor adapter={createKeyAdapter({ basePath: BASE, fetch })} workflowId={WORKFLOW.id} initialView="runs" />
+      </div>,
+    );
+    fireEvent.click(await screen.findByRole('combobox', { name: 'Filter runs by status' }));
+    const list = await screen.findByRole('listbox');
+    expect(within(list).getByText('Waiting')).toBeInTheDocument();
+    expect(list.closest('[data-wfb-layer]')?.parentElement).toBe(document.body);
+    expect(screen.getByTestId('host-page').contains(list)).toBe(false);
+  });
+
+  // Same feedback: the tooltips the builder draws moved with the host's page
+  // area the same way its dropdowns did.
+  it('shows tooltips in the layer on the page body, outside the host page area', async () => {
+    const stored = withCondition();
+    const { fetch } = serviceFetch(SERVED, stored);
+    render(
+      <div data-testid="host-page" style={{ containerType: 'inline-size' }}>
+        <WorkflowEditor adapter={createKeyAdapter({ basePath: BASE, fetch })} workflowId={WORKFLOW.id} />
+      </div>,
+    );
+    fireEvent.click(await screen.findByTestId('workflow-node-n2'));
+    fireEvent.click(await screen.findByRole('button', { name: /add condition/i }));
+    fireEvent.focus(await screen.findByRole('button', { name: 'Compare to field' }));
+    const tip = await screen.findByRole('tooltip');
+    expect(tip).toHaveTextContent(/Compare with another field/);
+    expect(tip.closest('[data-wfb-layer]')?.parentElement).toBe(document.body);
+    expect(screen.getByTestId('host-page').contains(tip)).toBe(false);
+  });
+
   it("lists the host's own contact fields on Update contact field", async () => {
     const stored = withNodes({
       id: 'n2',
