@@ -3,13 +3,15 @@ import {
   render as rtlRender,
   screen,
   waitFor,
+  within,
 } from '@testing-library/react';
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type {
   AutocountCompanyDetail,
   AutocountEtlTask,
   AutocountRepush,
 } from '@/types/autocount';
+import { TooltipProvider } from '@/components/ui/tooltip';
 import { toast } from '@/lib/toast';
 import { SettingsProvider } from '@/providers/settings-provider';
 import { TaskEditorView } from './task-editor-view';
@@ -23,7 +25,11 @@ stubAuthFetch();
  */
 
 function render(ui: React.ReactElement) {
-  return rtlRender(<SettingsProvider>{ui}</SettingsProvider>);
+  return rtlRender(
+    <SettingsProvider>
+      <TooltipProvider>{ui}</TooltipProvider>
+    </SettingsProvider>,
+  );
 }
 
 vi.mock('@/lib/toast', () => ({
@@ -356,4 +362,76 @@ describe('TaskEditorView send status', () => {
     fireEvent.click(await screen.findByText('Run now'));
     await waitFor(() => expect(toast.success).toHaveBeenCalledWith(words));
   });
+});
+
+/** Owner banner rule W7: one row by default, longer text behind an expand control. */
+describe('TaskEditorView banners take one row', () => {
+  const INCIDENT = {
+    openedAt: '2026-08-30T12:00:00Z',
+    firstFailureAt: '2026-08-30T11:40:00Z',
+    failedRuns: 14,
+    lastError: 'AutoCount answered HTTP 502 on page 3.',
+    reason: 'consecutive' as const,
+  };
+
+  /** jsdom has no layout: make every text wider than its box, or not. */
+  function layout(cut: boolean) {
+    vi.spyOn(HTMLElement.prototype, 'scrollWidth', 'get').mockReturnValue(cut ? 500 : 100);
+    vi.spyOn(HTMLElement.prototype, 'clientWidth', 'get').mockReturnValue(100);
+  }
+
+  afterEach(() => vi.restoreAllMocks());
+
+  function show() {
+    taskBox.current = configuredTask({
+      ...RAN, waitingToSend: 165000, repush: repush({ state: 'reading' }),
+      sendError: 'The CRM answered HTTP 503.', openIncident: INCIDENT,
+    });
+    render(<TaskEditorView companyId="c1" entityType="customer" initialTab="query" />);
+    return [screen.getByTestId('task-incident-banner'), screen.getByTestId('task-send-status')];
+  }
+
+  it('collapses each banner by itself and expands it to the full text', () => {
+    layout(true);
+    const [incident, sending] = show();
+    for (const [el, other] of [[incident, sending], [sending, incident]]) {
+      const more = within(el).getByRole('button', { name: 'Show more' });
+      expect(more).toHaveAttribute('aria-expanded', 'false');
+      expect(el.querySelector('.truncate')).not.toBeNull();
+      fireEvent.click(more);
+      expect(el.querySelector('.truncate')).toBeNull();
+      expect(within(other).getByRole('button', { name: 'Show more' })).toBeInTheDocument();
+      fireEvent.click(within(el).getByRole('button', { name: 'Show less' }));
+      expect(el.querySelector('.truncate')).not.toBeNull();
+    }
+  });
+
+  it('never cuts the number that waits', () => {
+    layout(true);
+    const [, sending] = show();
+    const number = within(sending).getByText('165,000 waiting');
+    expect(number.closest('.truncate')).toBeNull();
+    expect(number).toHaveClass('shrink-0');
+    // A cut part drops the spaces at its ends, so the kept part carries them.
+    expect(number.textContent).toBe(' 165,000 waiting ');
+    expect(sending).toHaveTextContent(
+      'Re-push: reading customers, 165,000 waiting to be sent. The CRM answered HTTP 503.',
+    );
+  });
+
+  it('has no control when the text fits', () => {
+    layout(false);
+    for (const el of show()) {
+      expect(within(el).queryByRole('button', { name: /Show/ })).toBeNull();
+    }
+  });
+});
+
+it('the refused link can be tapped on a phone', () => {
+  taskBox.current = configuredTask({
+    ...RAN, waitingToSend: 0,
+    repush: repush({ state: 'done', finishedAt: '2026-12-23T06:20:00Z', refused: 12 }),
+  });
+  render(<TaskEditorView companyId="c1" entityType="customer" initialTab="activate" />);
+  expect(screen.getByRole('button', { name: '12 refused' }).className).toContain('min-h-11');
 });

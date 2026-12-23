@@ -63,6 +63,7 @@ import type {
   AutocountOpenIncident,
 } from '@/types/autocount';
 import { ClampedText } from '@/components/platform/clamped-text';
+import { OneLineAlert } from '@/components/platform/one-line-alert';
 import {
   AC_COMPANIES_MANAGE,
   AC_COMPANIES_PATH,
@@ -122,19 +123,20 @@ function IncidentBanner({
       : `${incident.failedRuns} failed ${incident.failedRuns === 1 ? 'run' : 'runs'}`;
   const error = incident.lastError ? ` Last error: ${incident.lastError}` : '';
   return (
-    <Alert variant="destructive" appearance="light" data-testid="task-incident-banner">
-      <AlertIcon>
-        <TriangleAlert />
-      </AlertIcon>
-      <AlertTitle className="flex flex-wrap items-center justify-between gap-2">
-        <span>{`Failing since ${since} - ${count}.${error}`}</span>
-        {onViewRuns && (
-          <Button type="button" variant="outline" size="sm" onClick={onViewRuns}>
+    <OneLineAlert
+      variant="destructive"
+      appearance="light"
+      data-testid="task-incident-banner"
+      icon={<TriangleAlert />}
+      text={`Failing since ${since} - ${count}.${error}`}
+      action={
+        onViewRuns && (
+          <Button type="button" variant="outline" size="sm" className="shrink-0" onClick={onViewRuns}>
             View runs
           </Button>
-        )}
-      </AlertTitle>
-    </Alert>
+        )
+      }
+    />
   );
 }
 
@@ -148,16 +150,14 @@ function SendStatusBanner({ task }: { task: AutocountEtlTask }) {
   );
   if (!line) return null;
   return (
-    <Alert
+    <OneLineAlert
       variant={task.sendError ? 'warning' : 'info'}
       appearance="light"
       data-testid="task-send-status"
-    >
-      <AlertIcon>{task.sendError ? <TriangleAlert /> : <Send />}</AlertIcon>
-      <AlertTitle className="min-w-0">
-        <ClampedText text={task.sendError ? `${line}. ${task.sendError}` : line} lines={2} />
-      </AlertTitle>
-    </Alert>
+      icon={task.sendError ? <TriangleAlert /> : <Send />}
+      text={task.sendError ? `${line}. ${task.sendError}` : line}
+      keep={`${(task.waitingToSend ?? 0).toLocaleString('en-US')} waiting`}
+    />
   );
 }
 

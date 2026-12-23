@@ -11,7 +11,7 @@ A company with an active Sales Orders task that has more orders than one run sen
 2. Open the Review & Activate tab.
 3. Press Re-push all and let the countdown end.
 4. Wait for the first run to end.
-5. Open the Source tab.
+5. Open the Source tab. On a phone, tap the arrow on the line.
 6. Open the form menu and press Pause.
 7. Press Resume.
 8. Wait until nothing waits any more.
@@ -19,7 +19,7 @@ A company with an active Sales Orders task that has more orders than one run sen
 
 ## Expected
 - After step 4: one line, "Re-push: reading sales orders, N waiting to be sent" or "Re-push: N waiting to be sent".
-- After step 5: the same line is on this tab too.
+- After step 5: the same line is on this tab too, one row high, with the waiting number readable. The arrow opens the full text and closes it again.
 - After step 6: "Paused, N waiting to be sent", and N does not go down.
 - After step 7: N goes down with each run, with no reload of the page.
 - After step 8: the line is gone from the other tabs.

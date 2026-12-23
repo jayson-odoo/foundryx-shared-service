@@ -14,6 +14,7 @@ import {
 import { Alert, AlertDescription, AlertIcon, AlertTitle } from '@/components/ui/alert';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
+import { COARSE_HIT_TARGET_CLASS } from '@/components/ui/primitive-classes';
 import { Card, CardContent, CardHeader, CardHeading, CardTitle } from '@/components/ui/card';
 import { DeferredCountdown } from '@/components/platform/resource-actions/deferred-action-button';
 import { JobProgress } from '@/components/platform/autocount/job-progress';
@@ -541,7 +542,13 @@ export function ActivateTab({
             </Badge>
             {repushDone.refused > 0 &&
               (onViewRuns ? (
-                <Button type="button" variant="outline" size="sm" onClick={onViewRuns}>
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  className={COARSE_HIT_TARGET_CLASS}
+                  onClick={onViewRuns}
+                >
                   {`${repushDone.refused.toLocaleString('en-US')} refused`}
                 </Button>
               ) : (
