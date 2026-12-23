@@ -1,6 +1,6 @@
 # 3D module contract (PLANNER-3D-S0)
 
-Status: contract v1.4, written 20/11/2026, updated 12/12/2026, against `main` at `9fe0099c`. No module
+Status: contract v1.5, written 20/11/2026, updated 22/12/2026, against `main` at `9fe0099c`. No module
 code exists yet. v0.2 applied the review of v0.1; v0.3 takes in the C1 lane's draft shape (section 7.2);
 v0.4 takes in the owner's ruling on the CRM key (one key for the whole Sorento CRM product) and C1's
 `company` parameter, so the planner path now names a CRM company (section 7.1); v0.5 closes open point
@@ -327,6 +327,8 @@ Request (key = the tenant's gateway key, 2.1):
 ```
 
 - `company`: a company code of the key's tenant (8), active, else 404 `not_found`.
+- The tenant's "Designer for sales staff" switch (3D Planner settings, off by default) must be on, else 409
+  `designer_off`. Turning it off also ends open studio sessions (`403`).
 - `user.role`: `DESIGNER` or `ORG_ADMIN`; `id` and `name` required (whitespace trimmed); else 422 `invalid_request`.
 
 Answer 201: `{"ticket": "<43 url-safe characters>", "expiresAt": "<UTC, 60 s ahead>"}`. The ticket works once, within
@@ -397,9 +399,9 @@ least as wide, door swings and windows kept clear, categories already in the roo
 - Every call counts in its own per-IP bucket, 5 per hour (`throttle_planner3d_studio_start_*`), keyed by the
   caller's address (X-Forwarded-For only from a trusted proxy, as on every SS throttle). Over it: `429`
   `{"detail": "Too many requests. Try again shortly."}` with `Retry-After`.
-- The company goes through the public planner's gate (7.1): unknown code, inactive company, planner3d off or the
-  tenant's public planner switch off (the default) all answer the same `404 {"detail": "This page is not
-  available."}`. A missing or non-text `company`, or a bad `source`: `422`.
+- Unknown code, inactive company, planner3d off or the tenant's "Public designer page" switch off (3D Planner
+  settings, off by default; NOT the public planner switch of 7.1) all answer the same `404 {"detail": "This page
+  is not available."}`. A missing or non-text `company`, or a bad `source`: `422`.
 - Answer `200 {"access_token": "<studio token>", "expires_at": "<UTC, 24 h on>", "designId": "sdn_..."}`. Each start
   makes ONE new empty design (`Untitled design`, no lead) and a guest token for it: role `DESIGNER`, name `Guest`,
   scoped to that design only. `GET /v1/auth/me` answers `"guest": true` for it (`false` for a CRM user).
@@ -407,7 +409,7 @@ least as wide, door swings and windows kept clear, categories already in the roo
 - Deploy: both guest buckets key on the caller's address (`client_ip`). When guest calls reach SS through the EDS
   server's proxy, that proxy must append the browser's address to `X-Forwarded-For`, and its outbound address
   must be in `trusted_proxies` with `trust_proxy_headers` on; otherwise every guest shares the proxy's one bucket.
-  Set this before any tenant turns the public planner on with the studio guest live.
+  Set this before any tenant turns "Public designer page" on.
 
 **G5 guest scope.** A guest token reaches, on ITS design only: get, rename, draft save, versions (save and read),
 price preview, suggest-layout, quotation, sync-quotation (the same `409 not_available` as a CRM user until the
@@ -1201,6 +1203,7 @@ For lanes that started from an earlier version (C1, C3, C6 were sent v0.1):
 
 | Lane | Change |
 |---|---|
+| Designer studio | v1.5, 3.9 and 3.10: two switches in 3D Planner settings, both off by default. "Designer for sales staff" off: ticket `409 designer_off`. "Public designer page" off: guest start `404`; guests no longer follow the public planner switch. |
 | Designer studio | v1.4, 3.10: `render-providers` serves one provider (unavailable with a reason); new `designs/{id}/suggest-layout`. |
 | CRM "Open designer" | v1.3, 3.9: new gateway route `POST /studio/tickets` (one-time designer studio launch ticket). Nothing else changes. |
 | C3 | v0.2, 5.4: create the lead on the first `design.saved` seen for a `designId`, whatever its `revision`; apply an event only when its `revision` is higher than the stored one; full rule list for late and early events. |

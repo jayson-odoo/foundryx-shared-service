@@ -53,6 +53,7 @@ const TYPE_LABELS: Record<string, string> = {
   calendar: 'Calendar',
   meeting_bot: 'Meeting bot',
   catalogue: 'Catalogue',
+  image_registry: 'App image',
   autocount_servers: 'AutoCount',
 };
 
