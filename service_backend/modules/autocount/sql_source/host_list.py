@@ -6,9 +6,11 @@ Settings > Integrations and no deploy or restart is needed: ``load_policy``
 reads the row again before every connection, in every process.
 
 - No row yet: the relay name only, refusing is off (what ships).
-- The row cannot be read: what this process read last still counts, on or off,
-  with no time limit. A change saved after that read is not seen until a read
-  works again, so an older "off" can outlive a newly saved "on".
+- The row cannot be read: what this process read last still counts. A
+  remembered "off" counts for 10 minutes after that read (``OFF_REMEMBERED_S``),
+  then servers not on the remembered list are refused. A remembered "on" has no
+  limit. A change saved after that read is not seen until a read works again, so
+  for up to those 10 minutes an older "off" can outlive a newly saved "on".
 - Nothing read yet, or the row holds something this code does not know: the
   relay name only, refusing is ON.
 
@@ -21,7 +23,8 @@ import itertools
 import logging
 import re
 import threading
-from dataclasses import dataclass
+import time
+from dataclasses import dataclass, replace
 from typing import Any, Callable, Dict, List, Optional, Tuple
 
 from sqlalchemy.orm import Session
@@ -120,11 +123,22 @@ def policy_row(db: Session) -> Optional[Connection]:
 
 
 _session_factory: Optional[Callable[[], Session]] = None
+# How long a remembered "off" is trusted when the list cannot be read.
+OFF_REMEMBERED_S = 600
+_clock = time.monotonic
+
+
+@dataclass(frozen=True)
+class _Read:
+    policy: HostPolicy
+    # Threads read side by side: the read that STARTED last is the one kept.
+    order: int
+    started_at: float
+
+
 # What this process read last, whatever it was; None = nothing yet.
-_last_read: Optional[HostPolicy] = None
-# Threads read side by side: the read that STARTED last is the one kept.
+_last_read: Optional[_Read] = None
 _read_order = itertools.count(1)
-_last_read_started = 0
 _last_read_lock = threading.Lock()
 
 
@@ -136,12 +150,22 @@ def set_session_factory(factory: Optional[Callable[[], Session]]) -> None:
     _last_read = None
 
 
+def _remembered() -> Tuple[HostPolicy, str]:
+    """The policy when the list cannot be read, and what the log says of it."""
+    last = _last_read
+    if last is None:
+        return UNREADABLE, "refusing internal servers"
+    if last.policy.refuse or _clock() - last.started_at < OFF_REMEMBERED_S:
+        return last.policy, "using the list read last"
+    return replace(last.policy, refuse=True, readable=False), "the list read last is too old, refusing servers not on it"
+
+
 def load_policy() -> HostPolicy:
-    """The policy as saved right now, or as last read when reading fails. Its own
+    """The policy as saved right now, or as remembered when reading fails. Its own
     short session: the caller may be a worker thread, or hold a transaction that
     began before the last save."""
-    global _last_read, _last_read_started
-    started = next(_read_order)
+    global _last_read
+    order, started_at = next(_read_order), _clock()
     try:
         factory = _session_factory
         if factory is None:
@@ -152,16 +176,13 @@ def load_policy() -> HostPolicy:
             policy = SHIPPED if row is None else policy_of(row.config_json)
         finally:
             db.close()
-    except Exception as exc:  # noqa: BLE001 - the list read last, else refuse
-        last = _last_read
-        logger.error(
-            "autocount server list could not be read (%s): %s", type(exc).__name__,
-            "refusing internal servers" if last is None else "using the list read last",
-        )
-        return UNREADABLE if last is None else last
+    except Exception as exc:  # noqa: BLE001 - what is remembered, else refuse
+        policy, said = _remembered()
+        logger.error("autocount server list could not be read (%s): %s", type(exc).__name__, said)
+        return policy
     with _last_read_lock:
-        if started > _last_read_started:
-            _last_read, _last_read_started = policy, started
+        if _last_read is None or order > _last_read.order:
+            _last_read = _Read(policy, order, started_at)
     return policy
 
 
