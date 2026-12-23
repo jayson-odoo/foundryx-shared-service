@@ -75,6 +75,8 @@ const SERVER_COLUMN: Partial<ColumnDef<NotListedServer>> = {
 const PHONE = '(max-width: 639px)';
 const PHONE_SERVER_SIZE = 180;
 const PHONE_ALLOW_SIZE = 70;
+// Fits between the two, so a wrapped name is read without scrolling per line.
+const PHONE_CONNECTION_SIZE = 112;
 
 const FILTERS: FilterFieldDef[] = [
   ...['company', 'connection', 'server', 'workspace'].map((field) => ({
@@ -151,6 +153,12 @@ export function NotListedServers({
       // A phone cannot hover for the full name, so a long one wraps.
       ...(phone &&
         c.id === 'connection' && {
+          size: PHONE_CONNECTION_SIZE,
+          meta: {
+            headerTitle: c.title,
+            headerClassName: 'max-sm:px-2',
+            cellClassName: 'max-sm:px-2',
+          },
           cell: ({ row }) => (
             <p className="whitespace-normal break-words">{c.text(row.original)}</p>
           ),

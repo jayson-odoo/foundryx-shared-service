@@ -149,6 +149,11 @@ describe('NotListedServers', () => {
     const text = await screen.findByText(connectionName);
     expect(text).toHaveClass('whitespace-normal', 'break-words');
     expect(text.className).not.toMatch(/truncate|line-clamp/);
+    // Narrow enough for the room between Server and Allow, padding aside.
+    const heads = screen.getAllByRole('columnheader');
+    const px = (el: HTMLElement) => parseInt(el.style.width, 10);
+    const connection = heads.find((h) => h.textContent?.includes('Connection'))!;
+    expect(px(connection) - 16).toBeLessThanOrEqual(375 - 34 - px(heads[0]) - px(heads[heads.length - 1]) + 8);
     media.mockRestore();
   });
 
