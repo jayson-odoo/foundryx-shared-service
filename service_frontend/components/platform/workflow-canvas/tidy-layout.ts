@@ -57,7 +57,9 @@ export function tidyLayout(
     outs.set(edge.source, [...(outs.get(edge.source) ?? []), edge]);
     hasParent.add(edge.target);
   }
-  for (const list of outs.values()) list.sort((a, b) => portIndex(a) - portIndex(b));
+  Array.from(outs.values()).forEach((list) =>
+    list.sort((a, b) => portIndex(a) - portIndex(b)),
+  );
 
   // Depth-first walk in port order: the first visit claims a node as a tree
   // child, and a line to a node still on the walk's path is a loop back.
@@ -94,7 +96,8 @@ export function tidyLayout(
     if (known !== undefined) return known;
     let r = 0;
     for (const n of nodes) {
-      if ((forward.get(n.id) ?? []).includes(id)) r = Math.max(r, rankOf(n.id) + 1);
+      if ((forward.get(n.id) ?? []).includes(id))
+        r = Math.max(r, rankOf(n.id) + 1);
     }
     rank.set(id, r);
     return r;
@@ -105,7 +108,9 @@ export function tidyLayout(
   const spanOf = (id: string): number => {
     const kids = children.get(id) ?? [];
     const own = byId.get(id)!.width;
-    const total = kids.reduce((sum, k) => sum + spanOf(k), 0) + gapX * Math.max(0, kids.length - 1);
+    const total =
+      kids.reduce((sum, k) => sum + spanOf(k), 0) +
+      gapX * Math.max(0, kids.length - 1);
     const width = Math.max(own, total);
     span.set(id, width);
     return width;
@@ -119,7 +124,8 @@ export function tidyLayout(
       centerX.set(id, left + width / 2);
       return;
     }
-    const total = kids.reduce((sum, k) => sum + span.get(k)!, 0) + gapX * (kids.length - 1);
+    const total =
+      kids.reduce((sum, k) => sum + span.get(k)!, 0) + gapX * (kids.length - 1);
     let cursor = left + (width - total) / 2;
     for (const k of kids) {
       place(k, cursor);
@@ -150,7 +156,10 @@ export function tidyLayout(
 
   const positions: Record<string, { x: number; y: number }> = {};
   for (const n of nodes) {
-    positions[n.id] = { x: centerX.get(n.id)! - n.width / 2, y: rowTop[rank.get(n.id)!] };
+    positions[n.id] = {
+      x: centerX.get(n.id)! - n.width / 2,
+      y: rowTop[rank.get(n.id)!],
+    };
   }
   return positions;
 }

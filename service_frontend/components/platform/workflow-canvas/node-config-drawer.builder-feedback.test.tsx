@@ -7,16 +7,16 @@ import { useState } from 'react';
 import { screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { describe, expect, it, vi } from 'vitest';
-import { renderWithAdapter } from '@/components/platform/workflow-canvas/test-adapter';
-import { TooltipProvider } from '@/components/ui/tooltip';
-import type { HostContactField } from './builder-adapter';
-import { NodeConfigDrawer } from './node-config-drawer';
 import type {
   WorkflowDefinition,
   WorkflowMetadata,
   WorkflowNode,
   WorkflowNodeConfig,
 } from '@/types/workflows';
+import { TooltipProvider } from '@/components/ui/tooltip';
+import { renderWithAdapter } from '@/components/platform/workflow-canvas/test-adapter';
+import type { HostContactField } from './builder-adapter';
+import { NodeConfigDrawer } from './node-config-drawer';
 
 const WORKSPACE = 'ws-sales';
 const METADATA: WorkflowMetadata = {
@@ -26,7 +26,9 @@ const METADATA: WorkflowMetadata = {
       id: WORKSPACE,
       name: 'Sales',
       contactTags: [],
-      contactFields: [{ key: 'ss_only', label: 'Workspace field', type: 'text' as never }],
+      contactFields: [
+        { key: 'ss_only', label: 'Workspace field', type: 'text' as never },
+      ],
       lifecycleStages: [],
       closeReasons: [],
       members: [],
@@ -58,13 +60,21 @@ const updateField: WorkflowNode = {
 };
 
 /** The drawer over a doc it edits, as the canvas holds it. */
-function Editable({ start, nodeId }: { start: WorkflowDefinition; nodeId: string }) {
+function Editable({
+  start,
+  nodeId,
+}: {
+  start: WorkflowDefinition;
+  nodeId: string;
+}) {
   const [doc, setDoc] = useState(start);
   const node = doc.nodes.find((n) => n.id === nodeId) ?? null;
   const onConfigChange = (id: string, patch: WorkflowNodeConfig) =>
     setDoc((d) => ({
       ...d,
-      nodes: d.nodes.map((n) => (n.id === id ? { ...n, config: { ...n.config, ...patch } } : n)),
+      nodes: d.nodes.map((n) =>
+        n.id === id ? { ...n, config: { ...n.config, ...patch } } : n,
+      ),
     }));
   // The app shell provides the tooltip context the rule builder's buttons use.
   return (
@@ -83,7 +93,8 @@ function Editable({ start, nodeId }: { start: WorkflowDefinition; nodeId: string
   );
 }
 
-const config = () => JSON.parse(screen.getByTestId('config').textContent ?? '{}');
+const config = () =>
+  JSON.parse(screen.getByTestId('config').textContent ?? '{}');
 
 describe('NodeConfigDrawer - builder feedback', () => {
   it("lists the trigger's own fields in a condition, beside the acting user", async () => {
@@ -113,7 +124,11 @@ describe('NodeConfigDrawer - builder feedback', () => {
 
   it('keeps the spaces typed into a node name', async () => {
     const user = userEvent.setup();
-    const doc: WorkflowDefinition = { schemaVersion: 2, nodes: [opened, condition], edges: [] };
+    const doc: WorkflowDefinition = {
+      schemaVersion: 2,
+      nodes: [opened, condition],
+      edges: [],
+    };
     renderWithAdapter(<Editable start={doc} nodeId="if1" />);
 
     const name = screen.getByLabelText('Node name');
@@ -129,10 +144,22 @@ describe('NodeConfigDrawer - builder feedback', () => {
     const hostFields: HostContactField[] = [
       { key: 'ecohub:contact:full_name', label: 'Full name', group: 'Contact' },
       { key: 'ecohub:lead:budget_amount', label: 'Budget', group: 'Lead' },
-      { key: 'ecohub:custom:41', label: 'Preferred colour', group: 'Custom fields' },
+      {
+        key: 'ecohub:custom:41',
+        label: 'Preferred colour',
+        group: 'Custom fields',
+      },
     ];
-    const onAddField = vi.fn(async (label: string) => ({ key: 'ecohub:custom:42', label, group: 'Custom fields' }));
-    const doc: WorkflowDefinition = { schemaVersion: 2, nodes: [opened, updateField], edges: [] };
+    const onAddField = vi.fn(async (label: string) => ({
+      key: 'ecohub:custom:42',
+      label,
+      group: 'Custom fields',
+    }));
+    const doc: WorkflowDefinition = {
+      schemaVersion: 2,
+      nodes: [opened, updateField],
+      edges: [],
+    };
     renderWithAdapter(<Editable start={doc} nodeId="upd" />, {
       contactFields: { list: async () => hostFields, onAddField },
     });
@@ -149,8 +176,13 @@ describe('NodeConfigDrawer - builder feedback', () => {
     expect(config().fieldKey).toBe('ecohub:lead:budget_amount');
 
     await user.click(screen.getByLabelText('Field'));
-    await user.type(screen.getByPlaceholderText('Search fields…'), 'Move-in date');
-    await user.click(await screen.findByText('New custom field "Move-in date"'));
+    await user.type(
+      screen.getByPlaceholderText('Search fields…'),
+      'Move-in date',
+    );
+    await user.click(
+      await screen.findByText('New custom field "Move-in date"'),
+    );
 
     expect(onAddField).toHaveBeenCalledWith('Move-in date');
     await waitFor(() => expect(config().fieldKey).toBe('ecohub:custom:42'));
@@ -159,10 +191,16 @@ describe('NodeConfigDrawer - builder feedback', () => {
 
   it("keeps the workspace's own fields when the host lists none", async () => {
     const user = userEvent.setup();
-    const doc: WorkflowDefinition = { schemaVersion: 2, nodes: [opened, updateField], edges: [] };
+    const doc: WorkflowDefinition = {
+      schemaVersion: 2,
+      nodes: [opened, updateField],
+      edges: [],
+    };
     renderWithAdapter(<Editable start={doc} nodeId="upd" />);
 
     await user.click(screen.getByLabelText('Field'));
-    expect(within(await screen.findByRole('listbox')).getByText('Workspace field')).toBeInTheDocument();
+    expect(
+      within(await screen.findByRole('listbox')).getByText('Workspace field'),
+    ).toBeInTheDocument();
   });
 });

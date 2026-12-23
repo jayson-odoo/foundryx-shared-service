@@ -67,7 +67,12 @@ describe('tidyLayout', () => {
   });
 
   it('places every node of a looping graph and never stacks two on one spot', () => {
-    const nodes = [card('opened'), card('ask', ['answer', 'timeout']), card('retry'), card('done')];
+    const nodes = [
+      card('opened'),
+      card('ask', ['answer', 'timeout']),
+      card('retry'),
+      card('done'),
+    ];
     const edges: TidyEdge[] = [
       { source: 'opened', target: 'ask' },
       { source: 'ask', target: 'done', sourcePort: 'answer' },
