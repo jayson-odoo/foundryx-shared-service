@@ -857,7 +857,7 @@ with its existing planner3d gateway key) is in the fork's `sorento/ADAPTER-CONTR
   named allowances for the upload routes (`app/gateway_body_cap.py`, FOSS-20).
   An over-cap call answers 413 `body_too_large`.
 - The private servers an AutoCount SQL source may use are listed on Settings >
-  Integrations of the platform workspace, "AutoCount servers inside our network"
+  Integrations of the platform workspace, "AutoCount servers"
   (`documentation/ops/sorento-sql-relay.md`). It ships with refusing off, needs
   no deploy or restart, and has no environment variable.
 - The email-outbox dispatcher is a lifespan thread inside each gunicorn worker;

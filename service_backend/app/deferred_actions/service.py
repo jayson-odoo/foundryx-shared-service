@@ -11,6 +11,7 @@ import logging
 from datetime import datetime, timedelta, timezone
 from typing import Optional
 
+from fastapi import HTTPException
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
@@ -450,7 +451,11 @@ class PendingActionService:
                 row.requested_by_id or "",
             )
         except Exception as exc:  # noqa: BLE001 - never propagate a handler failure
-            logger.exception("Deferred action %s failed to commit", row_id)
+            if isinstance(exc, HTTPException) and exc.status_code < 500:
+                # The handler said no, as it should: the person reads why.
+                logger.info("Deferred action %s was refused (%s)", row_id, exc.status_code)
+            else:
+                logger.exception("Deferred action %s failed to commit", row_id)
             db.rollback()
             fresh = db.get(PendingAction, row_id)
             if fresh is None:
