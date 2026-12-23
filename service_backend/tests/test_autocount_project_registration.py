@@ -101,7 +101,7 @@ class FakeProjRegVendor:
         if inj and inj["mode"] == "refuse":
             return httpx.Response(400, json={"Message": "An error has occurred.",
                                              "ExceptionMessage": inj.get("text", "Sales agent is not valid."),
-                                             "ExceptionType": "AutoCount.AppException"})
+                                             "ExceptionType": inj.get("type", "AutoCount.AppException")})
         response = self._route(request.method, leaf, call)
         if inj and inj["mode"] == "apply_then_timeout":
             raise httpx.ReadTimeout("injected after apply")

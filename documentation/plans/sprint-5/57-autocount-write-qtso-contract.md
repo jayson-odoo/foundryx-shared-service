@@ -400,9 +400,12 @@ Other outcomes:
   primitive it stays a 409 refusal). For an operation, resume reads AutoCount and decides.
   A create sent again with the same key looks AutoCount up first. Not found within 7 minutes of the first
   send (420 s, the same wait as an edit) = still `pending_verification` with "AutoCount is still being
-  checked. Press again in a few minutes.", the key is kept and nothing is sent; not found after that = the
-  create is sent once more. This holds for a time-out, a connect error, a bare `VENDOR_ERROR` and AutoCount's
-  own "Timeout expired"; a refusal with a stated reason runs again at once.
+  checked. Press again in a few minutes.", the key is kept and nothing is sent (whatever the body); not
+  found after that = the create is sent once more. A call that itself ran longer than that waits until 60
+  seconds after it ended. This holds for a time-out, a connect error, a bare `VENDOR_ERROR`, AutoCount's own
+  "Timeout expired", and a refusal that answered a retry after a time-out in the same call (the first send may
+  still land); the waiting answer never carries `VENDOR_REFUSED` or `VENDOR_ERROR` but `WRITE_TIMEOUT`. Any
+  other refusal with a stated reason runs again at once.
 - `vendor_error` (503): `VENDOR_REFUSED` (AutoCount refused the write, for example a replace PUT whose
   new row it rejects, or a delete of a received line; nothing was applied; its text is in `message`),
   `VENDOR_ERROR` (a bare failure; no text is passed on; inside an operation it is `pending_verification`

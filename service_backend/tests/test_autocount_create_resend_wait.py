@@ -346,6 +346,74 @@ def test_registration_press_that_sends_nothing_does_not_hold_the_number_longer(c
     assert db.query(AcWriteOperation).one().updated_at == held_since
 
 
+# ---- a send that is not over although the last answer says so ------------------------------------
+
+def test_a_refused_retry_does_not_end_the_wait_of_the_send_before_it(client, h, gw, db):
+    """The first send timed out, its retry in the same call was refused: the first may still land."""
+    d = Door(client, h, gw, *DOORS["purchase_order"])
+    numbered = dict(create_body("PO")["header"], docNo="PO-WAIT-1")
+    h.vendor.timeout_next("POST", d.noun)
+    h.vendor.refuse_json_next("POST", d.noun, "Record is locked by another user.")
+    first = d.press(header=numbered).json()
+    assert len(d.posts()) == 2 and first["errorCode"] == "VENDOR_REFUSED"  # the reason is still told
+    r = d.press(header=numbered)
+    assert r.status_code == 202 and r.json()["message"] == WAIT, r.text
+    assert r.json()["errorCode"] == "WRITE_TIMEOUT"
+    assert len(d.posts()) == 2
+    age_creates(db)
+    assert d.press(header=numbered).json()["outcome"] == "done"
+    assert len(d.posts()) == 3 and len(d.docs()) == 1
+
+
+def test_registration_refused_retry_does_not_end_the_wait_of_the_send_before_it(client, reg, db):
+    reg.vendor.next("POST", "NewProjectReg", "timeout")
+    reg.vendor.next("POST", "NewProjectReg", "refuse", text="Record is locked by another user.")
+    first = _reg_press(client, reg)
+    assert first.json()["outcome"] == "refused" and len(reg.vendor.writes()) == 2, first.text
+    r = _reg_press(client, reg)
+    assert r.status_code == 202 and r.json()["message"] == WAIT, r.text
+    assert len(reg.vendor.writes()) == 2
+    age_creates(db)
+    assert _reg_press(client, reg).json()["outcome"] == "done"
+    assert len(reg.vendor.writes()) == 3
+
+
+def test_registration_autocounts_own_timeout_text_may_still_land_so_it_waits(client, reg):
+    reg.vendor.next("POST", "NewProjectReg", "refuse", text="Timeout expired.", type="System.Data.SqlClient.SqlException")
+    first = _reg_press(client, reg)
+    assert first.status_code == 202 and first.json()["errorCode"] == "WRITE_TIMEOUT", first.text
+    assert _reg_press(client, reg).json()["message"] == WAIT
+    assert len(reg.vendor.writes()) == 1
+
+
+def test_registration_refused_with_a_reason_does_not_wait(client, reg):
+    reg.vendor.next("POST", "NewProjectReg", "refuse")
+    assert _reg_press(client, reg).json()["outcome"] == "refused"
+    assert _reg_press(client, reg).json()["outcome"] == "done"
+    assert len(reg.vendor.writes()) == 2
+
+
+def test_a_call_that_ran_long_still_waits_after_its_last_send(client, h, gw, db):
+    """Queued and sent again, one call can last longer than the wait: its last send gets time to land too."""
+    d = Door(client, h, gw, *DOORS["sales_order"])
+    h.vendor.timeout_next("POST", d.noun)
+    d.press()
+    age_creates(db, SETTLE + 5, ended=5)
+    assert d.press().json()["message"] == WAIT
+    age_creates(db, SETTLE + 5, ended=61)
+    assert d.press().json()["outcome"] == "done"
+    assert len(d.posts()) == 2
+
+
+def test_registration_call_that_ran_long_still_waits_after_its_last_send(client, reg, db, monkeypatch):
+    monkeypatch.setattr("app.config.settings.autocount_write_timeout_retries", 0)
+    _reg_timed_out(client, reg)
+    age_creates(db, SETTLE + 5, ended=5)
+    assert _reg_press(client, reg).json()["message"] == WAIT
+    age_creates(db, SETTLE + 5, ended=61)
+    assert _reg_press(client, reg).json()["outcome"] == "done"
+
+
 # ---- (g) nothing private in the answer or the log ------------------------------------------------
 
 def test_the_wait_names_no_customer_key_or_host(client, h, gw, caplog):

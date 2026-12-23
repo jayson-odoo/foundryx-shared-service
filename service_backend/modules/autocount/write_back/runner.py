@@ -1665,7 +1665,7 @@ class _BatchRun:
         op = self.ops.ops.by_key(self.tenant_id, self.company.id, None, idempotency_key)
         if op is not None:
             start = datetime.now(timezone.utc) - timedelta(seconds=LOOKUP_SETTLE_SECONDS + 1)
-            op.snapshot_json = dict(op.snapshot_json or {}, start=start.isoformat())
+            op.snapshot_json = dict(op.snapshot_json or {}, start=start.isoformat(), end=start.isoformat())
             self.db.commit()
 
     def b08(self, case: CaseResult) -> None:

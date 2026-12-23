@@ -57,7 +57,7 @@ from modules.autocount.write_back.frame import (
     WriteFrame,
     _Stop,
 )
-from modules.autocount.write_back.primitives import is_business_refusal, vendor_message
+from modules.autocount.write_back.primitives import is_business_refusal, is_vendor_timeout, vendor_class_of, vendor_message
 from modules.autocount.write_back.reader import READ_FAILED, DocReadError
 from modules.autocount.write_back.repository import OUTCOME_IN_FLIGHT, OperationRepository
 
@@ -85,6 +85,7 @@ OPERATION_IN_PROGRESS = "OPERATION_IN_PROGRESS"
 IN_PROGRESS = "in_progress"
 SENT_WHEN_ABSENT = "sentWhenAbsent"  # operation snapshot: its create went out while the ProjNo was absent
 FIRST_SENT = "start"  # operation snapshot: when its create was last sent (the wait before a re-send counts from it)
+SEND_ENDED = "end"  # operation snapshot: when the call that sent it ended
 IN_PROGRESS_MESSAGE = "This change is still being saved in AutoCount. Please check again in a moment."
 
 Record = Dict[str, Any]
@@ -212,6 +213,7 @@ class ProjectRegistrationService(WriteFrame):
         self.ops = OperationRepository(db)
         self._lock: Optional[int] = None  # ``lock_key`` of the ProjNo being written
         self._may_still_land = False  # the pending create being resent is too young to trust "not there"
+        self._earlier_send_open = False  # a retry was refused, the send before it timed out and may still land
         self.sent_when_absent = False  # the create was sent while AutoCount held no such ProjNo
 
     # ── public ───────────────────────────────────────────────────────────────
@@ -443,6 +445,7 @@ class ProjectRegistrationService(WriteFrame):
             response = settled.response
             row.response_status, row.response_json = response.status_code, _json_safe(response.stored)
             if not response.ok:
+                self._earlier_send_open = settled.retried and before is None
                 return self._after_refusal(row, reader, body, before, proj_no, response, base_url)
             return self._after_send(row, reader, body, before, proj_no, READ_FAILED, sent_ok=True)
         except _Stop as stop:
@@ -494,7 +497,8 @@ class ProjectRegistrationService(WriteFrame):
         """A non-2xx answer: the read decides, never the answer text (plan 69 Q1). The record found where
         there was none (create) or changed (edit) = it landed: compared as a 2xx. Else nothing applied:
         AutoCount's reason = ``refused VENDOR_REFUSED`` (key released); a bare 5xx = ``pending``; a bare 4xx
-        = ``vendor_error``. An unreadable record = ``pending_verification``."""
+        = ``vendor_error``; a create refused with AutoCount's own SQL timeout text = ``pending``. An
+        unreadable record = ``pending_verification``."""
         business = is_business_refusal(response.status_code, response.body)
         message = vendor_message(response.stored, base_url) if business else ""  # API key masked
         try:
@@ -503,6 +507,9 @@ class ProjectRegistrationService(WriteFrame):
             return _of(self._finish(row, OUTCOME_PENDING, exc.code, message=message), proj_no)
         if after is not None and (before is None or after != before):
             return self._done(row, body, after, proj_no)
+        if business and before is None and is_vendor_timeout(message, vendor_class_of(response.body)):
+            # a create AutoCount's own SQL command timed out on may still land (the same rule as a document)
+            return _of(self._finish(row, OUTCOME_PENDING, timeout_readback.WRITE_TIMEOUT, message=message), proj_no)
         if business:
             return _of(self._finish(row, OUTCOME_REFUSED, VENDOR_REFUSED, message=message), proj_no)
         if response.status_code >= 500:
@@ -559,7 +566,8 @@ class ProjectRegistrationService(WriteFrame):
             if name == "create_doc" and existing.status == OUTCOME_PENDING:
                 stored_start = (existing.snapshot_json or {}).get(FIRST_SENT)
                 self._may_still_land = create_may_still_land(
-                    datetime.fromisoformat(stored_start) if stored_start else existing.created_at)
+                    datetime.fromisoformat(stored_start) if stored_start else existing.created_at,
+                    (existing.snapshot_json or {}).get(SEND_ENDED))
                 look_up = "ours" if (existing.snapshot_json or {}).get(SENT_WHEN_ABSENT) else "unknown"
                 pending = {"error_code": existing.error_code, "result_json": existing.result_json,
                            "updated_at": existing.updated_at}
@@ -602,6 +610,11 @@ class ProjectRegistrationService(WriteFrame):
                 stored.result_json = _json_safe(result.answer())
                 if self.sent_when_absent or look_up == "ours":  # what a same-key resend needs to know
                     stored.snapshot_json = dict(stored.snapshot_json or {}, **{SENT_WHEN_ABSENT: True})
+                if self.sent_when_absent:
+                    stored.snapshot_json = dict(stored.snapshot_json or {},
+                                                **{SEND_ENDED: datetime.now(timezone.utc).isoformat()})
+                    if self._earlier_send_open and stored.status != OUTCOME_DONE:
+                        stored.status = OUTCOME_PENDING  # the caller gets the reason; the next press looks first
                 if look_up and not self.sent_when_absent and result.error_code != REGISTRATION_EXISTS:
                     _keep_pending(stored, pending)
             self.db.commit()

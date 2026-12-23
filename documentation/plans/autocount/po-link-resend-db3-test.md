@@ -31,10 +31,12 @@ Run it twice: **A** links the whole row, **B** links a part of the row. The bodi
    test item, quantity 1 each. They only make the save slow.
 3. Read both by number. Keep the purchase order as `before.json`. Note the number of rows, the key of the
    10-piece row, and the sales order's row key.
-4. Build ONE link body and keep it as `link.json`, in the shape `payloads.build_link_doc` makes:
-   - header: as read, through the edit door the Shared Service uses for a purchase order
-   - **A**: the 10-piece row marked `"D"`, plus one new row with `DtlKey` 0, quantity 10 and
-     `FromDocType` `SO`, `FromDocNo`, `FromDocDtlKey` of the sales order row
+4. Build ONE link body and keep it as `link.json`. Do not write it by hand: call `payloads.build_link_doc` on
+   `before.json`, because AutoCount can answer 200 to a row with too few fields and drop it. Send it to the
+   path that function returns. Check that the body holds:
+   - the header as the Shared Service sends it
+   - **A**: the full 10-piece row marked `FullTransferOption` `"D"`, plus one full new row with `DtlKey` 0,
+     quantity 10 and `FromDocType` `SO`, `FromDocNo`, `FromDocDtlKey` of the sales order row
    - **B**: the 10-piece row with quantity 6, plus one new row with `DtlKey` 0, quantity 4 and the same three fields
    - the plain rows are not listed, as the Shared Service does not list them
 
@@ -60,7 +62,7 @@ save is possible this way.
 
 | Check | One link (good) | Added twice (bad) |
 |---|---|---|
-| Rows on the purchase order tied to the sales order row | 1 | 2 |
+| Rows on the purchase order tied to the sales order row (`FromSODtlKey` = its row key) | 1 | 2 |
 | **A**: total quantity of the test item, without the plain rows | 10 | 20 |
 | **B**: the same total | 10 (6 + 4) | 14 (6 + 4 + 4) |
 | Number of rows compared with `before.json` | A: same, B: one more | A: one more, B: two more |

@@ -123,6 +123,7 @@ class PrimitiveResult:
     new_dtl_key: Optional[int] = None
     document: Optional[Doc] = None
     vendor_class: Optional[str] = None  # the vendor's exception class name (no message, no stack), on a vendor_error
+    earlier_send_open: bool = False  # refused, but a send before it in this call timed out and may still land
 
 
 def vendor_class_of(body: Any) -> Optional[str]:
@@ -933,7 +934,8 @@ class PrimitiveService(WriteFrame):
             if refusal is not None:  # AutoCount said why; nothing changed (F7, F10, F11)
                 message = vendor_message(response.stored, base_url)
                 row.response_json = {"message": message}
-                return self._wrap(self._finish(row, OUTCOME_REFUSED, refusal, message=message))
+                return self._wrap(self._finish(row, OUTCOME_REFUSED, refusal, message=message),
+                                  earlier_send_open=settled.retried)
             if is_business_refusal(response.status_code, response.body):
                 message = vendor_message(response.stored, base_url)
                 row.response_json = {"message": message}  # the same safe text, never the stack
@@ -944,7 +946,7 @@ class PrimitiveService(WriteFrame):
                     if looked is not None:
                         return looked
                 return self._wrap(self._finish(row, OUTCOME_VENDOR_ERROR, VENDOR_REFUSED, message=message),
-                                  vendor_class=vendor_class)
+                                  vendor_class=vendor_class, earlier_send_open=settled.retried)
             # a bare failure (an IIS page, a stack): the status and redacted text only (AC-57-47)
             text = vendor_message(response.stored, base_url)
             row.response_json = {"text": text}
