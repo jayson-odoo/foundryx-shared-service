@@ -13,6 +13,7 @@ from tests.test_planner3d_studio_adapter import (  # noqa: F401
     BASE, CODE, USER, _design, _draft, _gateway_key, _h, _point, _studio_switches, _ticket, world,
 )
 
+from modules.planner3d.models import P3StudioDesign
 from modules.planner3d.services import catalogue_service
 
 LEAD = {"id": "7a1f0c1e-0000-4000-8000-000000000001", "code": "RL-1", "customer": "Tan Residence"}
@@ -168,10 +169,44 @@ def test_nothing_to_send_is_said_before_the_crm_is_asked(client, crm, lead_desig
 
 
 def test_a_guest_never_reaches_the_crm(client, crm, world):
+    """Even on a design that is linked to a lead: that alone would let Send through."""
     _studio_switches(world, public=True)
     out = client.post(f"{BASE}/v1/sorento/public/start", json={"company": CODE}).json()
+    with world() as db:
+        db.query(P3StudioDesign).filter(P3StudioDesign.id == out["designId"]).update({"lead_ref": LEAD["id"]})
+        db.commit()
     res = _sync(client, _h(out["access_token"]), out["designId"])
-    assert res.status_code == 409 and crm["calls"] == []
+    assert (res.status_code, res.json()["detail"]) == (409, "Sending a quotation is not available to guests.")
+    assert crm["calls"] == []
+
+
+def test_a_design_moved_to_another_lead_forgets_the_first_leads_quotation(client, crm, lead_design):
+    h, did = lead_design
+    _version(client, h, did)
+    _sync(client, h, did)
+    page = f"{BASE}/v1/studio/designs/{did}"
+    client.patch(page, json={"name": "Renamed", "leadId": LEAD["id"]}, headers=h)
+    assert client.get(f"{page}/quotation", headers=h).json()["exists"] is True  # the same lead keeps it
+    res = client.patch(page, json={"leadId": "7a1f0c1e-0000-4000-8000-000000000002"}, headers=h)
+    assert res.status_code == 200, res.text
+    assert client.get(f"{page}/quotation", headers=h).json()["exists"] is False
+
+
+def test_a_design_that_is_another_leads_says_so_in_plain_words(client, crm, lead_design):
+    h, did = lead_design
+    _version(client, h, did)
+    crm["status"], crm["body"] = 422, {"message": "data.designId already belongs to another lead.", "code": "planner_design_taken"}
+    res = _sync(client, h, did)
+    assert (res.status_code, res.json()["detail"]) == (422, "This design already belongs to another lead in the CRM.")
+
+
+@pytest.mark.parametrize("number", [0, -1, 2, 2**31, 10**30])
+def test_a_version_the_design_does_not_have_never_reaches_the_database(client, crm, lead_design, number):
+    """Postgres refuses a number over its integer size with an error; SQLite, used here, hides that."""
+    h, did = lead_design
+    _version(client, h, did)
+    res = _sync(client, h, did, version=number)
+    assert (res.status_code, crm["calls"]) == (422, [])
 
 
 def test_the_staff_switch_off_stops_send(client, crm, world, lead_design):
