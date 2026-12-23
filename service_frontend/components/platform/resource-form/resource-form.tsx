@@ -196,6 +196,7 @@ export function ResourceForm<T>({ config }: ResourceFormProps<T>) {
         : undefined,
     onCommitted: () => {
       if (recordId) untrackPendingEntities([recordId]);
+      toast.dismiss(RECORD_ERROR_TOAST.id);
       toast.success(deferredDoneMessage(deferredLabelRef.current || 'Delete', deferredEntityTypeRef.current, 1));
       router.push(backHref ?? config.backHref);
     },

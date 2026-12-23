@@ -6,18 +6,21 @@ Settings > Integrations and no deploy or restart is needed: ``load_policy``
 reads the row again before every connection, in every process.
 
 - No row yet: the relay name only, refusing is off (what ships).
-- The row cannot be read: what this process read last still counts, so a saved
-  "off" stays off and a saved "on" stays on through a database hiccup.
+- The row cannot be read: what this process read last still counts, on or off,
+  with no time limit. A change saved after that read is not seen until a read
+  works again, so an older "off" can outlive a newly saved "on".
 - Nothing read yet, or the row holds something this code does not know: the
-  relay name only, refusing is ON. An error never turns refusing off.
+  relay name only, refusing is ON.
 
 A row in any other tenant is never read.
 """
 from __future__ import annotations
 
 import ipaddress
+import itertools
 import logging
 import re
+import threading
 from dataclasses import dataclass
 from typing import Any, Callable, Dict, List, Optional, Tuple
 
@@ -119,6 +122,10 @@ def policy_row(db: Session) -> Optional[Connection]:
 _session_factory: Optional[Callable[[], Session]] = None
 # What this process read last, whatever it was; None = nothing yet.
 _last_read: Optional[HostPolicy] = None
+# Threads read side by side: the read that STARTED last is the one kept.
+_read_order = itertools.count(1)
+_last_read_started = 0
+_last_read_lock = threading.Lock()
 
 
 def set_session_factory(factory: Optional[Callable[[], Session]]) -> None:
@@ -133,7 +140,8 @@ def load_policy() -> HostPolicy:
     """The policy as saved right now, or as last read when reading fails. Its own
     short session: the caller may be a worker thread, or hold a transaction that
     began before the last save."""
-    global _last_read
+    global _last_read, _last_read_started
+    started = next(_read_order)
     try:
         factory = _session_factory
         if factory is None:
@@ -144,14 +152,16 @@ def load_policy() -> HostPolicy:
             policy = SHIPPED if row is None else policy_of(row.config_json)
         finally:
             db.close()
-    except Exception as exc:  # noqa: BLE001 - an error never turns refusing off
+    except Exception as exc:  # noqa: BLE001 - the list read last, else refuse
         last = _last_read
         logger.error(
             "autocount server list could not be read (%s): %s", type(exc).__name__,
             "refusing internal servers" if last is None else "using the list read last",
         )
         return UNREADABLE if last is None else last
-    _last_read = policy
+    with _last_read_lock:
+        if started > _last_read_started:
+            _last_read, _last_read_started = policy, started
     return policy
 
 
