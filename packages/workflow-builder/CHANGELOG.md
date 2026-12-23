@@ -9,6 +9,23 @@ A pull request that changes an exported type file (`types/index.d.ts`, `src/type
 
 ## [Unreleased]
 
+## [0.4.0] - 2026-12-24
+
+Release tag: `foundryx-workflow-builder-v0.4.0`.
+
+### Added
+- Adapter option `contactFields` (`list()` and an optional `onAddField(label)`), with the `HostContactField` and `HostContactFields` types: Update contact field then lists the host's own fields, grouped by `group`, and offers New custom field for a name the list lacks.
+- Wait offers Seconds as a duration unit (read from the server catalog, so it shows once the server has it).
+
+### Fixed
+- A condition's field picker lists what the trigger sends (contact, conversation, channel and the like), not only the acting user's name and email.
+- Node names keep the spaces typed into them.
+- Tidy keeps a condition's True branch on the left and False on the right, so its lines no longer cross.
+- Adding a condition no longer fails when the host mounts no tooltip provider.
+
+### Changed
+- Dropdowns and dialogs render in a `.fx-wfb` element on the page body, so a host ancestor that is a containing block (a transform, or `container-type` in Safari) no longer shifts them away from their field. The builder copies a `dark` class and `data-fx*` switches from its host wrapper onto that element; a host rule that styles `.fx-wfb` only inside its own wrapper does not reach it.
+
 ## [0.3.0] - 2026-12-22
 
 Release tag: `foundryx-workflow-builder-v0.3.0`.
