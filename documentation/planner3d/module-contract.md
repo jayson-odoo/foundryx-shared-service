@@ -423,7 +423,7 @@ its own role. The CRM checks the person's rights and makes the quotation, or upd
 - `403`, `404`, `409`, `422`: the CRM's own sentence, e.g. the quotation was changed by hand or already sent.
 - `422` no saved version or no product; `409` no lead; a guest always gets `409`.
 - `503` the CRM is down, or the key or its right is wrong.
-`GET .../designs/{id}/quotation` answers what the last Send returned.
+`GET .../designs/{id}/quotation` answers what the last Send returned. Moving the design to another lead clears it.
 
 **G5 guest scope.** A guest token reaches, on ITS design only: get, rename, draft save, versions (save and read),
 price preview, suggest-layout, quotation, sync-quotation (always `409 not_available`), parity report and MEP versions. It also reads the catalogue the editor needs (products, product
