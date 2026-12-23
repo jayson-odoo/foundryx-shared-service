@@ -4,7 +4,7 @@ Additive only. The switch is off for every company, so nothing is cleaned until
 someone turns it on. Idempotent; Postgres-only.
 
 Revision ID: 20261223_0320_lc_clean_up
-Revises: 0006_lc_google_login
+Revises: 0007_lc_api_key_scope
 Create Date: 2026-12-23
 """
 
@@ -12,7 +12,7 @@ from __future__ import annotations
 from alembic import op
 
 revision = "20261223_0320_lc_clean_up"
-down_revision = "0006_lc_google_login"
+down_revision = "0007_lc_api_key_scope"
 branch_labels = None
 depends_on = None
 

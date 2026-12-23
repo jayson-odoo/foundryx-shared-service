@@ -2,7 +2,7 @@
 crew test copy
 
 ## Setup
-1. Sign in as an admin of a company with Lead Capture installed and at least three stored leads.
+1. Sign in as an admin of a company with Lead Capture installed, a connected receiver and at least three stored leads. A cloud pass runs the [mac-only] lines itself, in its own database.
 2. [mac-only] In the test copy's database, set `received_at` of two leads to 91 days ago and of a third to 89 days ago.
 3. [mac-only] Set every delivery of the first 91-day lead and of the 89-day lead to `SUCCESS`, and one delivery of the second 91-day lead to `FAILED`.
 
