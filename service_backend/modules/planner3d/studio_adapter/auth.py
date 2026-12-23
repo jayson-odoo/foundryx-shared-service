@@ -16,7 +16,8 @@ from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 from typing import Any, Dict, Optional, Tuple
 
-from jose import JWTError, jwt
+import jwt
+from jwt import PyJWTError
 from sqlalchemy.orm import Session
 
 from app.config import settings
@@ -188,8 +189,8 @@ def resolve(db: Session, authorization: Optional[str], guest_scope: Any = None) 
     if token is None:
         raise P3Error(401, "unauthorized", "Sign in again from the CRM.")
     try:
-        claims = jwt.decode(token, _key(), algorithms=[_ALG], audience=AUDIENCE, options={"verify_exp": False})
-    except JWTError:
+        claims = jwt.decode(token, _key(), algorithms=[_ALG], audience=AUDIENCE, options={"verify_exp": False, "verify_iat": False})
+    except PyJWTError:
         raise P3Error(401, "unauthorized", "Sign in again from the CRM.") from None
     exp = claims.get("exp")
     if not isinstance(exp, (int, float)) or exp <= _now().timestamp():

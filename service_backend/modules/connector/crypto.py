@@ -19,7 +19,8 @@ import uuid
 from typing import Optional
 from urllib.parse import parse_qsl, quote
 
-from jose import JWTError, jwt
+import jwt
+from jwt import PyJWTError
 
 # RFC 7636 4.1: 43-128 chars of the unreserved set.
 _VERIFIER_RE = re.compile(r"^[A-Za-z0-9\-._~]{43,128}$")
@@ -152,11 +153,11 @@ def verify_assertion(token: str, secret: str, *, issuer: str, connection_id: str
             algorithms=["HS256"],
             options={"verify_exp": False, "verify_iat": False, "verify_nbf": False,
                      "verify_aud": False, "verify_iss": False, "verify_sub": False,
-                     "verify_jti": False, "verify_at_hash": False},
+                     "verify_jti": False},
         )
     except AssertionInvalid:
         raise
-    except (JWTError, ValueError, TypeError) as exc:
+    except (PyJWTError, ValueError, TypeError) as exc:
         raise AssertionInvalid() from exc
 
     current = int(now if now is not None else time.time())

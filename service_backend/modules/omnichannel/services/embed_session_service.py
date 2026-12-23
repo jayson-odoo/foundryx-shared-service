@@ -16,8 +16,8 @@ from datetime import datetime, timezone
 from typing import Any, Dict, List, Optional
 
 from cryptography.fernet import InvalidToken
-from jose import jwt
-from jose.exceptions import ExpiredSignatureError, JWTClaimsError, JWTError
+import jwt
+from jwt import ExpiredSignatureError, PyJWTError
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
@@ -121,7 +121,7 @@ class EmbedSessionService:
         # 1) Header must declare HS256 (the only algorithm we verify against).
         try:
             header = jwt.get_unverified_header(assertion)
-        except JWTError:
+        except PyJWTError:
             raise EmbedError(401, "invalid_assertion", "Malformed assertion.")
         if header.get("alg") != "HS256":
             raise EmbedError(401, "invalid_assertion", "Unsupported assertion algorithm.")
@@ -129,8 +129,12 @@ class EmbedSessionService:
         # 2) Resolve the connection by the UNVERIFIED iss (the connection id), then
         #    verify the signature with its decrypted embedSecret.
         try:
-            unverified = jwt.get_unverified_claims(assertion)
-        except JWTError:
+            # Unverified read of ``iss`` only, to find the connection whose
+            # secret then verifies the signature below.
+            unverified = jwt.decode(
+                assertion, algorithms=["HS256"], options={"verify_signature": False}
+            )
+        except PyJWTError:
             raise EmbedError(401, "invalid_assertion", "Malformed assertion.")
         iss = unverified.get("iss")
         if not iss:
@@ -157,11 +161,12 @@ class EmbedSessionService:
                 embed_secret,
                 algorithms=["HS256"],
                 audience=EMBED_AUDIENCE,
-                options={"require_exp": True},
+                # A future ``iat`` is judged in step 4 with IAT_SKEW_SECONDS; ``exp`` is required (FOSS-27).
+                options={"verify_iat": False, "require": ["exp"]},
             )
         except ExpiredSignatureError:
             raise EmbedError(401, "expired", "Assertion has expired.")
-        except (JWTClaimsError, JWTError):
+        except PyJWTError:
             raise EmbedError(401, "invalid_assertion", assertion_failure_message(assertion))
 
         # A tenant that may not sign in (suspended or archived) gets no new session; checked once the assertion is verified and before it is consumed.
@@ -170,8 +175,8 @@ class EmbedSessionService:
         if not tenant_signin_allowed(self.db, conn.tenant_id):
             raise EmbedError(403, "tenant_suspended", "This tenant is suspended.")
 
-        # 4) iat skew - reject a token minted "in the future" (jose validates exp
-        #    but not a future iat).
+        # 4) iat skew - reject a token minted "in the future" (the library's own
+        #    future-iat check is off so the skew applies).
         iat = claims.get("iat")
         if isinstance(iat, (int, float)) and iat > int(_now().timestamp()) + IAT_SKEW_SECONDS:
             raise EmbedError(401, "invalid_assertion", "Assertion issued in the future.")

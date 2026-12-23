@@ -327,7 +327,7 @@ def _execute_preview_unguarded(
             names = list(result.keys())
             raw_rows = result.fetchmany(int(limit) + 1)
         except Exception as exc:  # noqa: BLE001 - every driver has its own class
-            raise SqlQueryError(sanitize_error(exc, secrets=secrets)) from exc
+            raise SqlQueryError(sanitize_error(exc, secrets=secrets)) from None
     fetched: List[Dict[str, Any]] = [dict(row._mapping) for row in raw_rows]
     truncated = len(fetched) > int(limit)
     kept = fetched[: int(limit)]

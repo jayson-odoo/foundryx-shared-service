@@ -103,6 +103,7 @@ def register_engine_entities() -> None:
     from .provider import AutoCountProvider
     from .sorento_provider import SorentoProvider
     from .sql_provider import SqlDatabaseProvider
+    from .sql_source.host_list import SqlHostListProvider
     from .sync import register_autocount_sync_handler, register_pull_snapshot_handler
     from .http_source.source import register_http_source
 
@@ -114,6 +115,8 @@ def register_engine_entities() -> None:
     # The direct-DB read-only source (plan 22, AC-22-01) - a second ``erp``
     # provider, configured from the same surface.
     register_provider(SqlDatabaseProvider())
+    # Platform operators only: the servers inside our network it may read.
+    register_provider(SqlHostListProvider())
     register_autocount_sync_handler()
     # sprint-5/10 (§2.4) - the human-invoked pull build job. Same reasoning
     # as ``register_autocount_sync_handler`` above: the API process needs
@@ -185,6 +188,16 @@ def install(engine: Engine, db: Session) -> None:
         logging.getLogger("foundryx.autocount").exception(
             "autocount line-check refill failed at bootstrap; the scheduler retries per task"
         )
+    # The platform's server list entry, refusing off. Best-effort too: without
+    # the row the same policy applies (``host_list.SHIPPED``).
+    from .sql_source.host_list import seed_policy_row
+
+    try:
+        seed_policy_row(db)
+        db.commit()
+    except Exception:  # noqa: BLE001 - never block a deploy on the entry
+        db.rollback()
+        logging.getLogger("foundryx.autocount").exception("autocount server list entry was not added at bootstrap")
 
 
 def install_tenant(db: Session, tenant_id: str) -> None:
