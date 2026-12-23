@@ -16,13 +16,13 @@ primary key - scoping by ``(tenant_id, id)`` is the same guarantee.
 """
 from __future__ import annotations
 
-from datetime import datetime
-from typing import Dict, List, Optional, Sequence, Tuple
+from datetime import datetime, timedelta
+from typing import Any, Dict, List, Optional, Sequence, Tuple
 
 from modules.autocount.canonical.documents import ENTITY_PURCHASE_ORDER, ENTITY_SALES_ORDER, ENTITY_SHIPPING_ORDER
 
 from sqlalchemy import Text, and_, cast, exists, func, not_, nulls_first, nulls_last, or_, select, update
-from sqlalchemy.orm import Session
+from sqlalchemy.orm import Session, aliased
 
 from app.models.background_job import (
     JOB_NEEDS_REVIEW,
@@ -696,6 +696,29 @@ class StagedRecordRepository:
         source stamp (never fetched with a watermark column) from jumping
         ahead of one that has a real, recent change.
         """
+        return (
+            self.db.query(AcStagedRecord)
+            .filter(
+                *self._pending_for_entity(
+                    tenant_id, company_id, entity_type, job_type=job_type
+                )
+            )
+            .order_by(
+                nulls_first(AcStagedRecord.last_offered_at.asc()),
+                nulls_last(AcStagedRecord.source_last_modified.desc()),
+                AcStagedRecord.created_at.asc(),
+                AcStagedRecord.id.asc(),
+            )
+            .limit(limit)
+            .all()
+        )
+
+    def _pending_for_entity(
+        self, tenant_id: str, company_id: str, entity_type: str, *, job_type: str
+    ) -> List[Any]:
+        """What "waits to be sent" MEANS - the ONE filter the push reads its
+        portion with and the task page counts with, so the number on screen is
+        always the rows the next pushes take."""
         parked = (
             self.db.query(BackgroundJob.id)
             .filter(
@@ -710,23 +733,61 @@ class StagedRecordRepository:
             )
             .subquery()
         )
-        return (
-            self.db.query(AcStagedRecord)
+        return [
+            AcStagedRecord.tenant_id == tenant_id,
+            AcStagedRecord.company_id == company_id,
+            AcStagedRecord.entity_type == entity_type,
+            AcStagedRecord.status == STAGED,
+            AcStagedRecord.job_id.notin_(select(parked.c.id)),
+        ]
+
+    def count_pending_for_entity(
+        self, tenant_id: str, company_id: str, entity_type: str, *, job_type: str
+    ) -> int:
+        """How many rows ``list_pending_for_entity`` would hand out in all."""
+        return int(
+            self.db.query(func.count(AcStagedRecord.id))
+            .filter(
+                *self._pending_for_entity(
+                    tenant_id, company_id, entity_type, job_type=job_type
+                )
+            )
+            .scalar()
+            or 0
+        )
+
+    def count_refused_since(
+        self, tenant_id: str, company_id: str, entity_type: str, *, since: datetime
+    ) -> int:
+        """Records refused by the consumer, or not mappable, since ``since`` -
+        each record once, and not one that was sent later on. Read once per
+        re-push (by the run that finishes it), never on a page load."""
+        # ``created_at`` is the database's own stamp and may hold whole seconds;
+        # a second early costs nothing (that record was read again since).
+        since = since - timedelta(seconds=1)
+        sent = aliased(AcStagedRecord)
+        return int(
+            self.db.query(func.count(func.distinct(AcStagedRecord.source_ref)))
             .filter(
                 AcStagedRecord.tenant_id == tenant_id,
                 AcStagedRecord.company_id == company_id,
                 AcStagedRecord.entity_type == entity_type,
-                AcStagedRecord.status == STAGED,
-                AcStagedRecord.job_id.notin_(select(parked.c.id)),
+                AcStagedRecord.status == STAGED_FAILED,
+                or_(
+                    AcStagedRecord.created_at >= since,
+                    AcStagedRecord.last_offered_at >= since,
+                ),
+                ~exists().where(
+                    sent.tenant_id == AcStagedRecord.tenant_id,
+                    sent.company_id == AcStagedRecord.company_id,
+                    sent.entity_type == AcStagedRecord.entity_type,
+                    sent.source_ref == AcStagedRecord.source_ref,
+                    sent.status == STAGED_PUSHED,
+                    sent.created_at > AcStagedRecord.created_at,
+                ),
             )
-            .order_by(
-                nulls_first(AcStagedRecord.last_offered_at.asc()),
-                nulls_last(AcStagedRecord.source_last_modified.desc()),
-                AcStagedRecord.created_at.asc(),
-                AcStagedRecord.id.asc(),
-            )
-            .limit(limit)
-            .all()
+            .scalar()
+            or 0
         )
 
     def mark_offered(self, rows: Sequence[AcStagedRecord], *, now: datetime) -> None:

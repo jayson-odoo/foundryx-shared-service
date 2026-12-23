@@ -46,6 +46,7 @@ from app.models.background_job import (
     BackgroundJob,
 )
 
+from . import repush_progress
 from .activity import (
     ACTIVITY_ERROR,
     ACTIVITY_SUCCESS,
@@ -425,6 +426,9 @@ def run_autocount_sync(db: Session, job: BackgroundJob) -> None:
     )
     watermark_row.last_attempt_at = datetime.now(timezone.utc)
     db.commit()
+    # Taken before anything is read: only a full read that began after a
+    # re-push can complete it.
+    repush_token = repush_progress.token(watermark_row.cursor_json)
 
     service.log(job, f"Syncing {entity_type} for company {company.database_name}.")
 
@@ -1041,7 +1045,9 @@ def run_autocount_sync(db: Session, job: BackgroundJob) -> None:
         # value, which need not be a datetime). Same rule as the timestamp: it
         # advances only on a clean batch.
         if result.cursor is not None:
-            watermark_row.cursor_json = result.cursor
+            watermark_row.cursor_json = repush_progress.carry(
+                watermark_row.cursor_json, result.cursor
+            )
         # S13 (review round 2, fix/job-lease-orphan-sweep): the HEALTH fields
         # (`consecutive_failures`, `last_error`, `last_success_at`) are stamped
         # AFTER the push (if any) is known to have finished without a lost
@@ -1057,6 +1063,15 @@ def run_autocount_sync(db: Session, job: BackgroundJob) -> None:
         ) + 1
         watermark_row.last_error = (
             f"{failed_count} document(s) failed to map; watermark held."
+        )
+    from .services.etl_service import EtlService
+
+    full_read = mode == RUN_MODE_RECONCILE or not EtlService._schedule_source_config(
+        config
+    ).get("watermarkColumn")
+    if full_read and extract_complete:
+        watermark_row.cursor_json = repush_progress.mark_read(
+            watermark_row.cursor_json, repush_token, now=datetime.now(timezone.utc)
         )
 
     # ── auto-push (plan 22 §2.6, AC-22-20) ───────────────────────────────────
@@ -1143,6 +1158,10 @@ def run_autocount_sync(db: Session, job: BackgroundJob) -> None:
         config.last_run_error = None
         config.last_run_error_code = None
     config.last_run_at = datetime.now(timezone.utc)
+    _finish_repush(
+        db, watermark_row,
+        tenant_id=tenant_id, company_id=company_id, entity_type=entity_type,
+    )
 
     # S13: the push (if any) is known to have finished without a lost lease
     # by this point (the leaseLost branch above already returned) - it is
@@ -1845,13 +1864,13 @@ def _run_paged_sql_db(
             company_id, entity_type, stored_key_columns, current_key_columns,
         )
         hashes_repo.clear_all(tenant_id, company_id, entity_type)
-        watermark_row.cursor_json = {
+        watermark_row.cursor_json = repush_progress.carry(watermark_row.cursor_json, {
             CURSOR_COLUMN: source.watermark_column,
             CURSOR_KEY_COLUMNS: current_key_columns,
             CURSOR_MARK: None,
             "lastKey": None,
             "pass": None,
-        }
+        })
         # The public "watermark at" surface (`last_modified_at`) is stamped
         # from `top_mark` (see the tail of this function) - a fresh pass
         # starting from `mark=None` must not leave the OLD scheme's stamp
@@ -1867,6 +1886,10 @@ def _run_paged_sql_db(
         key_columns=source.key_columns,
     )
     pass_started_at = cursor.pass_started_at or datetime.now(timezone.utc)
+    # Safe to take per run although a pass spans several: a re-push closes the
+    # open pass and is refused while a run is going, so every page of the pass
+    # that completes was read after it.
+    repush_token = repush_progress.token(watermark_row.cursor_json)
     deadline = time.monotonic() + float(settings.autocount_run_time_budget_seconds)
 
     # The public, monotonic top-level position (F3, review round 2) - read
@@ -2057,7 +2080,7 @@ def _run_paged_sql_db(
                 f"{failed} failed.",
             )
 
-            watermark_row.cursor_json = {
+            watermark_row.cursor_json = repush_progress.carry(watermark_row.cursor_json, {
                 # LEGACY keys, kept verbatim (coordinator fix-round): live
                 # rows on the real company already carry
                 # ``sqlWatermarkColumn``/``sqlWatermark`` - renaming them
@@ -2099,7 +2122,7 @@ def _run_paged_sql_db(
                 FINGERPRINT_WINDOW_KEY: (watermark_row.cursor_json or {}).get(
                     FINGERPRINT_WINDOW_KEY
                 ),
-            }
+            })
             run.rows_scanned = total_rows_scanned
             run.added_count = total_added
             run.updated_count = total_updated
@@ -2331,6 +2354,10 @@ def _run_paged_sql_db(
         CURSOR_MARK: top_mark,
         "lastKey": top_last_key,
     }
+    if mode == RUN_MODE_RECONCILE and page is not None and page.complete:
+        watermark_row.cursor_json = repush_progress.mark_read(
+            watermark_row.cursor_json, repush_token, now=datetime.now(timezone.utc)
+        )
     # S13 (review round 2, fix/job-lease-orphan-sweep): the HEALTH fields
     # (`consecutive_failures`, `last_error`, `last_success_at`) are stamped
     # AFTER the push (if any) is known to have finished without a lost lease
@@ -2402,6 +2429,10 @@ def _run_paged_sql_db(
         config.last_run_error = None
         config.last_run_error_code = None
     config.last_run_at = datetime.now(timezone.utc)
+    _finish_repush(
+        db, watermark_row,
+        tenant_id=tenant_id, company_id=company_id, entity_type=entity_type,
+    )
 
     # S13: the push (if any) is known to have finished without a lost lease
     # by this point (the leaseLost branch above already returned) - it is
@@ -2721,6 +2752,30 @@ def extract_is_complete(result: FetchResult) -> bool:
         reported_total=result.reported_total,
         rows_scanned=rows_scanned,
         lookup_verification=result.lookup_verification,
+    )
+
+
+def _finish_repush(
+    db: Session, watermark_row, *, tenant_id: str, company_id: str, entity_type: str
+) -> None:
+    """Write the re-push's done time when its read is complete and nothing
+    waits any more. Counts only while a re-push is sending; the caller commits."""
+    cursor = watermark_row.cursor_json
+    if not repush_progress.is_sending(cursor):
+        return
+    staged = StagedRecordRepository(db)
+    if staged.count_pending_for_entity(
+        tenant_id, company_id, entity_type, job_type=AUTOCOUNT_SYNC
+    ):
+        return
+    now = datetime.now(timezone.utc)
+    watermark_row.cursor_json = repush_progress.mark_done(
+        cursor,
+        refused=staged.count_refused_since(
+            tenant_id, company_id, entity_type,
+            since=repush_progress.started_at(cursor) or now,
+        ),
+        now=now,
     )
 
 
