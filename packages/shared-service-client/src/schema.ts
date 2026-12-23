@@ -1327,6 +1327,8 @@ export interface components {
              * @default
              */
             name: string;
+            /** Scope */
+            scope?: ("manage" | "leads") | null;
         };
         /** KeyCreated */
         modules__lead_capture__schemas__KeyCreated: {
@@ -1346,6 +1348,8 @@ export interface components {
             name: unknown;
             /** Revokedat */
             revokedAt?: unknown;
+            /** Scope */
+            scope?: unknown;
         };
         /** KeyItem */
         modules__lead_capture__schemas__KeyItem: {
@@ -1363,6 +1367,8 @@ export interface components {
             name: unknown;
             /** Revokedat */
             revokedAt?: unknown;
+            /** Scope */
+            scope?: unknown;
         };
         /** KeyList */
         modules__lead_capture__schemas__KeyList: {

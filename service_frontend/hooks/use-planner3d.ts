@@ -214,7 +214,9 @@ export function usePlanner3dSettings(): UsePlanner3dSettings {
 /** 3D Planner scheduled tasks (Claude 3D models, webhook retries) for the shared Scheduled tasks dialog. */
 export const PLANNER3D_TASK_SOURCE: ScheduledTaskSource = {
   viewKey: 'planner3d.scheduled-tasks',
-  managePermission: 'planner3d.settings.manage',
+  // FOSS-28: both ticks are platform-wide, so Run now is a platform operator
+  // right (a platform key, never held by a tenant user): tenants see the list only.
+  managePermission: 'tenants.manage_modules',
   list: () => planner3dService.listScheduledTasks(),
   run: (key) => planner3dService.runScheduledTask(key),
   errorMessage: planner3dErrorMessage,

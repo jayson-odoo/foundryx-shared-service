@@ -16,6 +16,7 @@ Release tag: `foundryx-shared-service-client-v0.2.0`.
 
 ### Added
 - Types of the lead capture routes (`/api/v1/lead-capture/*`), read by `@foundryx/lead-capture`.
+- `scope` (`manage` or `leads`) on the lead capture gateway key routes.
 - Routes under `/api/v1/omnichannel` for a workspace's workflow runs: `GET /workflows/runs` lists every run of the workflows it owns, newest first, and `GET` and `PUT /workflows/settings` read and set its run retention (`runRetentionDays`).
 
 ### Changed

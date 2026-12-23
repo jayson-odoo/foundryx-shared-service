@@ -14,9 +14,11 @@ import {
 } from '@/components/ui/dialog';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
+import { ToggleGroup, ToggleGroupItem } from '@/components/ui/toggle-group';
 import { OneTimeSecret } from '@/components/platform/one-time-secret';
 import { useCreateLeadKey } from '@/hooks/use-create-lead-key';
 import { leadCaptureErrorMessage } from '@foundryx/lead-capture/lib/errors';
+import type { LeadKeyScope } from '@foundryx/lead-capture/types/lead-capture';
 
 export interface CreateKeyDialogProps {
   open: boolean;
@@ -28,11 +30,13 @@ export interface CreateKeyDialogProps {
 export function CreateKeyDialog({ open, onOpenChange, onCreated }: CreateKeyDialogProps) {
   const { creating, create } = useCreateLeadKey();
   const [name, setName] = useState('');
+  const [scope, setScope] = useState<LeadKeyScope>('manage');
   const [fullKey, setFullKey] = useState<string | null>(null);
 
   useEffect(() => {
     if (!open) {
       setName('');
+      setScope('manage');
       setFullKey(null);
     }
   }, [open]);
@@ -41,7 +45,7 @@ export function CreateKeyDialog({ open, onOpenChange, onCreated }: CreateKeyDial
     const trimmed = name.trim();
     if (!trimmed || creating) return;
     try {
-      const created = await create(trimmed);
+      const created = await create(trimmed, scope);
       setFullKey(created.key);
       onCreated();
     } catch (err) {
@@ -83,6 +87,21 @@ export function CreateKeyDialog({ open, onOpenChange, onCreated }: CreateKeyDial
                   }
                 }}
               />
+              <Label id="lead-key-scope" className="mt-2">
+                Access
+              </Label>
+              <ToggleGroup
+                type="single"
+                value={scope}
+                onValueChange={(v) => {
+                  if (v === 'manage' || v === 'leads') setScope(v);
+                }}
+                aria-labelledby="lead-key-scope"
+                className="justify-start"
+              >
+                <ToggleGroupItem value="manage">Full access</ToggleGroupItem>
+                <ToggleGroupItem value="leads">No keys or settings</ToggleGroupItem>
+              </ToggleGroup>
             </DialogBody>
             <DialogFooter>
               <Button variant="outline" onClick={() => onOpenChange(false)} disabled={creating}>
