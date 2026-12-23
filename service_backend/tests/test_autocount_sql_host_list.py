@@ -204,6 +204,27 @@ def test_the_newest_read_is_the_one_kept_and_a_later_read_wins(db, dns, monkeypa
     assert load_policy().refuse is False
 
 
+def test_a_slow_older_read_does_not_replace_a_newer_one(db, dns, monkeypatch):
+    """Two threads: one reads "off", then the other reads the saved "on" and
+    finishes first."""
+    _entry(db, refuse=OFF)
+    read = host_list.policy_row
+    overtaken = []
+
+    def slow(session):
+        row = read(session)
+        if not overtaken:
+            overtaken.append(True)
+            _entry(db, refuse=ON)
+            assert load_policy().refuse is True
+        return row
+
+    monkeypatch.setattr(host_list, "policy_row", slow)
+    load_policy()
+    _database_down(monkeypatch)
+    assert load_policy().refuse is True
+
+
 def test_a_saved_value_this_code_does_not_know_is_not_replaced_by_an_older_off(db, dns, monkeypatch):
     row = _entry(db, refuse=OFF)
     load_policy()
