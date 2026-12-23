@@ -114,39 +114,45 @@ export function useRoleForm(roleId: string | undefined, initialEditing: boolean)
     const onSave = async (): Promise<boolean> => {
       let ok = false;
       await form.handleSubmit(async (values) => {
-        const payload = {
-          name: values.name,
-          description: values.description.trim() ? values.description.trim() : null,
-          permissionKeys: values.permissionKeys,
-          isSystem: values.isSystem,
-        };
-        if (creating) {
-          const created = await roleService.create(payload);
-          if (fx) {
-            toast.fxDone({
-              what: `Role ${created.name} created`,
-              howMany: permissionsCount(created.permissionKeys ?? payload.permissionKeys),
-              byWhom: 'you',
-            });
+        try {
+          const payload = {
+            name: values.name,
+            description: values.description.trim() ? values.description.trim() : null,
+            permissionKeys: values.permissionKeys,
+            isSystem: values.isSystem,
+          };
+          if (creating) {
+            const created = await roleService.create(payload);
+            if (fx) {
+              toast.fxDone({
+                what: `Role ${created.name} created`,
+                howMany: permissionsCount(created.permissionKeys ?? payload.permissionKeys),
+                byWhom: 'you',
+              });
+            } else {
+              toast.success('Role created.');
+            }
+            router.push(roleFormPath(created.id));
           } else {
-            toast.success('Role created.');
+            const updated = await roleService.update(roleId, payload);
+            setRole(updated);
+            form.reset(toFormValues(updated));
+            if (fx) {
+              toast.fxDone({
+                what: `Role ${updated.name} saved`,
+                howMany: permissionsCount(updated.permissionKeys ?? payload.permissionKeys),
+                byWhom: 'you',
+              });
+            } else {
+              toast.success('Role updated.');
+            }
           }
-          router.push(roleFormPath(created.id));
-        } else {
-          const updated = await roleService.update(roleId, payload);
-          setRole(updated);
-          form.reset(toFormValues(updated));
-          if (fx) {
-            toast.fxDone({
-              what: `Role ${updated.name} saved`,
-              howMany: permissionsCount(updated.permissionKeys ?? payload.permissionKeys),
-              byWhom: 'you',
-            });
-          } else {
-            toast.success('Role updated.');
-          }
+          ok = true;
+        } catch (err: unknown) {
+          // A refused save (403 permission ceiling, 409, 422) keeps the form
+          // open with its answers and shows the reason.
+          toast.error(err instanceof Error && err.message ? err.message : 'Could not save the role.');
         }
-        ok = true;
       })();
       return ok;
     };

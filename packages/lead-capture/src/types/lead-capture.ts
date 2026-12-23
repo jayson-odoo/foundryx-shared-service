@@ -6,11 +6,15 @@
 
 import type { LeadSourceStatus, SourceProblem } from './lead-capture-wizard';
 
+/** What a gateway key may do: every route (`manage`), or every route except keys and settings (`leads`). */
+export type LeadKeyScope = 'manage' | 'leads';
+
 /** A gateway key as listed (never the plaintext). */
 export interface LeadKeyItem {
   id: string;
   name: string;
   keyMasked: string;
+  scope: LeadKeyScope;
   createdAt: string;
   lastUsedAt: string | null;
   revokedAt: string | null;
