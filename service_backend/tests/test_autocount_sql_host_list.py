@@ -21,7 +21,7 @@ from modules.autocount.sql_source import host_guard, host_list
 from modules.autocount.sql_source.errors import SqlConnectError, SqlHostNotFound, SqlHostRefused, SqlSourceError
 from modules.autocount.sql_source.host_guard import connect_target
 from modules.autocount.sql_source.host_list import OFF, ON, RELAY_HOST, SHIPPED, UNREADABLE, load_policy, policy_of
-from modules.autocount.sql_source.runtime import SqlSourceRuntime, build_url
+from modules.autocount.sql_source.runtime import SqlSourceRuntime, build_url, open_readonly
 from tests.test_autocount_sql_host_guard import REFUSED, _config, _resolver
 from tests.test_integrations import _demo_headers, _platform_headers
 
@@ -236,6 +236,59 @@ def test_a_remembered_on_has_no_time_limit(db, dns, monkeypatch):
     with pytest.raises(SqlHostRefused) as err:
         build_url(_config(PRIVATE), CREDS)
     assert err.value.message == REFUSED
+
+
+def _held_engine(monkeypatch, host):
+    """An engine a run holds, and the hosts its driver is told to dial."""
+    engine = SqlSourceRuntime().engine_for("conn-7", _config(host), CREDS)
+    dialled = []
+
+    def dial(*args, **kwargs):
+        dialled.append(kwargs)
+        raise RuntimeError("no server here")
+
+    monkeypatch.setattr(engine.dialect, "connect", dial)
+    return engine, dialled
+
+
+def _open(engine):
+    with open_readonly(engine):
+        pass
+
+
+def test_a_run_in_progress_checks_the_list_again_for_each_new_connection(db, dns, monkeypatch):
+    _entry(db, refuse=OFF)
+    engine, dialled = _held_engine(monkeypatch, PRIVATE)
+    with pytest.raises(SqlConnectError):
+        _open(engine)
+    assert len(dialled) == 1  # off: the driver dials
+    _entry(db, refuse=ON)
+    with pytest.raises(SqlHostRefused) as err:
+        _open(engine)
+    assert err.value.message == REFUSED
+    assert len(dialled) == 1
+
+
+def test_a_run_in_progress_is_held_to_the_ten_minutes_too(db, dns, monkeypatch):
+    now = [1000.0]
+    monkeypatch.setattr(host_list, "_clock", lambda: now[0])
+    _entry(db, refuse=OFF)
+    engine, dialled = _held_engine(monkeypatch, PRIVATE)
+    _database_down(monkeypatch)
+    now[0] += 600
+    with pytest.raises(SqlHostRefused) as err:
+        _open(engine)
+    assert err.value.message == host_guard.LIST_UNREADABLE
+    assert dialled == []
+
+
+def test_a_run_in_progress_dials_the_checked_address_once_refusing_is_on(db, dns, monkeypatch):
+    _entry(db, refuse=OFF)
+    engine, dialled = _held_engine(monkeypatch, "db.example.test")
+    _entry(db, refuse=ON)
+    with pytest.raises(SqlConnectError):
+        _open(engine)
+    assert "93.184.215.14" in str(dialled) and "db.example.test" not in str(dialled)
 
 
 def test_a_slow_older_read_does_not_replace_a_newer_one(db, dns, monkeypatch):
