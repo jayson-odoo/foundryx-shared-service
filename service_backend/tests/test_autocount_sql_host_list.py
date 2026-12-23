@@ -204,6 +204,40 @@ def test_the_newest_read_is_the_one_kept_and_a_later_read_wins(db, dns, monkeypa
     assert load_policy().refuse is False
 
 
+def test_a_remembered_off_counts_for_ten_minutes_then_refuses(db, dns, monkeypatch):
+    now = [1000.0]
+    monkeypatch.setattr(host_list, "_clock", lambda: now[0], raising=False)
+    working = host_list._session_factory
+    _entry(db, hosts=f"{RELAY_HOST}\n{NAME}", refuse=OFF)
+    load_policy()
+    _database_down(monkeypatch)
+    now[0] += 599
+    assert build_url(_config(PRIVATE), CREDS).host == PRIVATE
+    now[0] += 1  # a failed read in between does not start the time again
+    with pytest.raises(SqlHostRefused) as err:
+        build_url(_config(PRIVATE), CREDS)
+    assert err.value.message == host_guard.LIST_UNREADABLE
+    # Servers on the remembered list, and outside our network, still connect.
+    assert build_url(_config(NAME), CREDS).host == NAME
+    assert build_url(_config("db.example.test"), CREDS).host == "93.184.215.14"
+    # A read that works brings the saved "off" back.
+    monkeypatch.setattr(host_list, "_session_factory", working)
+    assert build_url(_config(PRIVATE), CREDS).host == PRIVATE
+
+
+def test_a_remembered_on_has_no_time_limit(db, dns, monkeypatch):
+    now = [1000.0]
+    monkeypatch.setattr(host_list, "_clock", lambda: now[0], raising=False)
+    _entry(db, hosts=f"{RELAY_HOST}\n{NAME}", refuse=ON)
+    load_policy()
+    _database_down(monkeypatch)
+    now[0] += 7 * 24 * 3600
+    assert build_url(_config(NAME), CREDS).host == NAME
+    with pytest.raises(SqlHostRefused) as err:
+        build_url(_config(PRIVATE), CREDS)
+    assert err.value.message == REFUSED
+
+
 def test_a_slow_older_read_does_not_replace_a_newer_one(db, dns, monkeypatch):
     """Two threads: one reads "off", then the other reads the saved "on" and
     finishes first."""
