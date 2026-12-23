@@ -951,7 +951,7 @@ class PrimitiveService(WriteFrame):
             text = vendor_message(response.stored, base_url)
             row.response_json = {"text": text}
             return self._wrap(self._finish(row, OUTCOME_VENDOR_ERROR, VENDOR_ERROR, message=text),
-                              vendor_class=vendor_class_of(response.body))
+                              vendor_class=vendor_class_of(response.body), earlier_send_open=settled.retried)
         self.db.commit()
         self._check_deadline(row)
         try:

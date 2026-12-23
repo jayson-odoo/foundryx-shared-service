@@ -340,6 +340,7 @@ def test_registration_press_that_sends_nothing_does_not_hold_the_number_longer(c
     _reg_timed_out(client, reg)
     op = db.query(AcWriteOperation).one()
     held_since = op.updated_at = datetime.now(timezone.utc) - timedelta(seconds=300)
+    op.snapshot_json = dict(op.snapshot_json, end=held_since.isoformat())
     db.commit()
     assert _reg_press(client, reg).json()["message"] == WAIT
     db.expire_all()
@@ -363,6 +364,37 @@ def test_a_refused_retry_does_not_end_the_wait_of_the_send_before_it(client, h, 
     age_creates(db)
     assert d.press(header=numbered).json()["outcome"] == "done"
     assert len(d.posts()) == 3 and len(d.docs()) == 1
+
+
+def test_till_order_refused_retry_stays_unknown_for_cancel_and_a_corrected_body(client, h, gw, monkeypatch):
+    """A numbered till order: sent, timed out, sent again and refused before saving. The first may still land."""
+    from modules.autocount.write_back import primitives as prims_mod
+
+    monkeypatch.setattr(prims_mod, "vendor_class_of", lambda body: "ViolateCreditLimitNotAllowToSaveException")
+    d = Door(client, h, gw, *DOORS["till_order"])
+    order = till_body()
+    order["header"]["docNo"] = "SO-WAIT-1"
+
+    def press(b):
+        return client.post(TILL_URL, json=b, headers=gw.hdr(idem="")).json()
+
+    def cancel():
+        return client.post(f"{TILL_URL}/{EW}/cancel", json={"companyCode": "SRT", "reason": "x"},
+                           headers=gw.hdr(idem="")).json()
+
+    h.vendor.timeout_next("POST", d.noun)
+    h.vendor.refuse_json_next("POST", d.noun, "Credit limit exceeded.")
+    assert press(order)["result"] == "unknown" and len(d.posts()) == 2
+    assert cancel()["result"] == "unknown"
+    corrected = till_body()
+    corrected["header"]["docNo"] = "SO-WAIT-1"
+    corrected["lines"][0]["qty"] = 1
+    assert press(corrected)["result"] == "unknown"
+    assert len(d.posts()) == 2
+    d.land_late()
+    assert press(corrected)["result"] == "recovered"
+    assert cancel()["result"] == "cancelled"
+    assert len(d.posts()) == 2 and len(d.docs()) == 1
 
 
 def test_registration_refused_retry_does_not_end_the_wait_of_the_send_before_it(client, reg, db):
@@ -412,6 +444,30 @@ def test_registration_call_that_ran_long_still_waits_after_its_last_send(client,
     assert _reg_press(client, reg).json()["message"] == WAIT
     age_creates(db, SETTLE + 5, ended=61)
     assert _reg_press(client, reg).json()["outcome"] == "done"
+
+
+def test_registration_press_that_read_an_older_state_does_not_send_again(
+        client, reg, db, session_factory, monkeypatch):
+    """The wait is over for two presses at once: the slower one finds the other's new send, not its own old view."""
+    from modules.autocount.write_back.repository import OperationRepository
+
+    monkeypatch.setattr("app.config.settings.autocount_write_timeout_retries", 0)
+    _reg_timed_out(client, reg)
+    age_creates(db)
+    real, state = OperationRepository.claim_pending, {"nested": False}
+
+    def claim(self, *args, **kwargs):
+        if not state["nested"]:
+            state["nested"] = True
+            _reg_timed_out(client, reg)  # the other press runs from start to end here
+        return real(self, *args, **kwargs)
+
+    monkeypatch.setattr(OperationRepository, "claim_pending", claim)
+    assert _reg_press(client, reg).json()["message"] == WAIT
+    db.expire_all()
+    op = db.query(AcWriteOperation).one()
+    assert op.updated_at >= datetime.fromisoformat(op.snapshot_json["end"])
+    assert len(reg.vendor.writes()) == 2
 
 
 # ---- (g) nothing private in the answer or the log ------------------------------------------------

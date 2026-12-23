@@ -564,11 +564,7 @@ class ProjectRegistrationService(WriteFrame):
             # refused / vendor error / pending edit: release the key and run again. A pending create keeps its
             # row (and the time it was sent) and looks its ProjNo up first, so it is never sent twice
             if name == "create_doc" and existing.status == OUTCOME_PENDING:
-                stored_start = (existing.snapshot_json or {}).get(FIRST_SENT)
-                self._may_still_land = create_may_still_land(
-                    datetime.fromisoformat(stored_start) if stored_start else existing.created_at,
-                    (existing.snapshot_json or {}).get(SEND_ENDED))
-                look_up = "ours" if (existing.snapshot_json or {}).get(SENT_WHEN_ABSENT) else "unknown"
+                look_up = "unknown"  # until the row is ours (below)
                 pending = {"error_code": existing.error_code, "result_json": existing.result_json,
                            "updated_at": existing.updated_at}
             else:
@@ -596,6 +592,16 @@ class ProjectRegistrationService(WriteFrame):
             if not look_up and self.ops.by_key(tenant_id, company_id, key_id, idempotency_key) is not None:
                 return RegResult(OUTCOME_REFUSED, OPERATION_IN_PROGRESS, IN_PROGRESS_MESSAGE, proj_no=proj_no)
             return RegResult(OUTCOME_REFUSED, DOC_BUSY, IN_PROGRESS_MESSAGE, proj_no=proj_no)
+        if look_up:  # read again now that it is ours: another press may have sent it since the first read
+            self.db.refresh(existing)
+            snapshot = existing.snapshot_json or {}
+            stored_start = snapshot.get(FIRST_SENT)
+            self._may_still_land = create_may_still_land(
+                datetime.fromisoformat(stored_start) if stored_start else existing.created_at, snapshot.get(SEND_ENDED))
+            look_up = "ours" if snapshot.get(SENT_WHEN_ABSENT) else "unknown"
+            pending.update(error_code=existing.error_code, result_json=existing.result_json)
+            if snapshot.get(SEND_ENDED):  # the ProjNo is held from the last send, whoever made it
+                pending["updated_at"] = max(pending["updated_at"], datetime.fromisoformat(snapshot[SEND_ENDED]))
         result = RegResult(OUTCOME_PENDING, INTERNAL_ERROR, proj_no=proj_no)
         try:
             result = run(company, op_id, look_up)

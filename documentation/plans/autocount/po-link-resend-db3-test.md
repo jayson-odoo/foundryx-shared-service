@@ -32,7 +32,9 @@ Run it twice: **A** links the whole row, **B** links a part of the row. The bodi
 3. Read both by number. Keep the purchase order as `before.json`. Note the number of rows, the key of the
    10-piece row, and the sales order's row key.
 4. Build ONE link body and keep it as `link.json`. Do not write it by hand: call `payloads.build_link_doc` on
-   `before.json`, because AutoCount can answer 200 to a row with too few fields and drop it. Send it to the
+   `before.json` with `"_dbLegacy": true` added to it (without it the function refuses rows that were read
+   without their notes; the mark is never sent). A hand-written row is no good: AutoCount can answer 200 to a row
+   with too few fields and drop it. Send it to the
    path that function returns. Check that the body holds:
    - the header as the Shared Service sends it
    - **A**: the full 10-piece row marked `FullTransferOption` `"D"`, plus one full new row with `DtlKey` 0,
