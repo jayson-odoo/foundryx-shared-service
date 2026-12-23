@@ -185,6 +185,58 @@ class WorkflowOwnerRepository:
         page = rows[:limit]
         return page, (page[-1].created_at, page[-1].id)
 
+    def list_owned_runs(
+        self,
+        tenant_id: str,
+        workspace_id: str,
+        *,
+        limit: int,
+        cursor: Optional[Tuple[datetime, str]] = None,
+        workflow_id: Optional[str] = None,
+        status: Optional[str] = None,
+        created_from: Optional[datetime] = None,
+        created_to: Optional[datetime] = None,
+    ) -> Tuple[List[WorkflowRun], Optional[Tuple[datetime, str]]]:
+        """Every run of every workflow this workspace owns (archived ones
+        included: their history stays readable until retention removes it),
+        newest first. ``created_from`` is inclusive, ``created_to`` exclusive."""
+        q = (
+            self.db.query(WorkflowRun)
+            .join(
+                WorkflowOwner,
+                and_(
+                    WorkflowOwner.workflow_id == WorkflowRun.workflow_id,
+                    WorkflowOwner.tenant_id == WorkflowRun.tenant_id,
+                ),
+            )
+            .filter(
+                WorkflowRun.tenant_id == tenant_id,
+                WorkflowOwner.tenant_id == tenant_id,
+                WorkflowOwner.workspace_id == workspace_id,
+            )
+        )
+        if workflow_id is not None:
+            q = q.filter(WorkflowRun.workflow_id == workflow_id)
+        if status is not None:
+            q = q.filter(WorkflowRun.status == status)
+        if created_from is not None:
+            q = q.filter(WorkflowRun.created_at >= created_from)
+        if created_to is not None:
+            q = q.filter(WorkflowRun.created_at < created_to)
+        if cursor is not None:
+            at, rid = cursor
+            q = q.filter(
+                or_(
+                    WorkflowRun.created_at < at,
+                    and_(WorkflowRun.created_at == at, WorkflowRun.id < rid),
+                )
+            )
+        rows = q.order_by(WorkflowRun.created_at.desc(), WorkflowRun.id.desc()).limit(limit + 1).all()
+        if len(rows) <= limit:
+            return rows, None
+        page = rows[:limit]
+        return page, (page[-1].created_at, page[-1].id)
+
     def get_owned_run(self, tenant_id: str, workspace_id: str, run_id: str) -> Optional[WorkflowRun]:
         """A run, only when its workflow is owned by this workspace and live."""
         return (

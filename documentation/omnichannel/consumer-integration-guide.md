@@ -10,6 +10,8 @@
 >
 > | Date | Change |
 > |----|----|
+> | **2026-12-22** | **Ad referral, version 3** (sections 3b, 6e, 7, 9.1). When a customer starts or resumes a chat from a Meta Click to WhatsApp, Click to Messenger or Click to Instagram ad, Foundryx now keeps the ad's identifiers. At payload version 3 (`X-Fx-Api-Version: 3`, or an endpoint with `payloadVersion: 3`) `MessageItem` gains `referral` (null when the message did not come from an ad), and a new `contact.referral` event reports an ad click on an existing thread that carried no message. Versions 1 and 2 are unchanged byte for byte, and an endpoint below version 3 is never sent `contact.referral`. Past messages have no referral: Meta did not send it to us before. |
+> | **2026-12-22** | **All runs and run retention under the API key** (section 6c). New `GET /workflows/runs` (every run of every workflow your workspace owns, newest first, filters `workflow_id`, `status`, `from`, `to`) and `GET` / `PUT /workflows/settings` (`runRetentionDays`, 1 to 3650, default 30). Additive and not breaking: no existing route, field or code changes. |
 > | **2026-12-21** | **Embed assertion `exp` is enforced** (section 12.2). An embed assertion must carry `exp`, at most 15 minutes ahead (60 s clock-skew allowance); otherwise `POST /embed/session` answers `401 invalid_assertion` with "Assertion must carry an exp claim." or "Assertion exp must be at most 15 minutes ahead." The guide already documented `exp = iat + 900`, so an assertion minted as documented is unaffected. |
 > | **2026-11-24** | **Partner API: Page list hardening** (section 6e, "Connecting a Facebook Page"). On the Foundryx Page list, a Page id that was not offered now counts toward the per-address throttle, and the third such id ends the session `FAILED` with the new `errorCode` `page_select_attempts_exceeded` (the browser returns to your `returnUrl` with `status=failed`). The Foundryx page only sends Page ids from its own list, so this happens only to a tampered request. Additive: no route or field changes. |
 > | **2026-11-24** | **Partner API: hosted Facebook Page connect** (section 6e, "Connecting a Facebook Page (Messenger and Instagram)"). `POST /partner/workspaces/{workspaceId}/connect-sessions` accepts `"channelType": "FACEBOOK"`: the user signs in with Facebook, picks one Page on the Foundryx page, and `complete` creates a `FACEBOOK` (Messenger) channel for the Page and an `INSTAGRAM` channel for its linked Instagram professional account. New `errorCode` values `no_page_found`, `page_not_found`, `page_in_use`. The public `/connect/wa-callback` answer gains `pagePicker` for this flow, and a new public `POST /api/v1/omnichannel/connect/page-select` (used only by the Foundryx page) with code `invalid_page` (422). Off until the deployment configures it. Additive: WhatsApp sessions, every existing field and code are unchanged. |
@@ -177,7 +179,7 @@ Every webhook body and every response shape has a **payload version**. **The def
 
 * **Responses, per request:** send `X-Fx-Api-Version: 2` on any `/api/v1/omnichannel/*` call. No header, or `1`, is version 1.
 * **Webhooks, per endpoint:** register or update the endpoint with `"payloadVersion": 2` (§7). Every delivery to that endpoint uses version 2; an endpoint without it gets version 1. Two endpoints on different versions each receive their own body for the same event, each signed over its own bytes (same event `id` and `occurredAt`).
-* An unknown version (a value that is not a supported integer, such as `3`, `0`, `abc`) answers `422 invalid_request` and nothing is done; it never falls back silently.
+* An unknown version (a value that is not a supported integer, such as `4`, `0`, `abc`) answers `422 invalid_request` and nothing is done; it never falls back silently.
 * `?format=rio` shapes (§6b) are the same at every version.
 
 | Version | Adds |
@@ -187,6 +189,8 @@ Every webhook body and every response shape has a **payload version**. **The def
 | 2 | `headerFormat`, `headerVariableCount`, `buttonVariableCount` on each `GET /templates` item (§5). |
 | 2 | `connectionState` on each `GET /channels` item and on the `channel.updated` event's `channel` (§5a, §7). |
 | 2 | `sender` on `MessageItem` (§9.1, also `data.message` in `message.inbound` / `message.outbound`). |
+| 3 | `referral` on `MessageItem` (§9.1, also `data.message` in `message.inbound`): the Meta ad the message came from, or null. |
+| 3 | The `contact.referral` event (§7): sent only to endpoints on version 3. |
 | 2 | Window state on `ThreadItem` (§9.1, also the `contact` in webhooks): `windowOpen`, `allowedSendTypes`, `windowReason`, `windows[]`. `window` on the message history (§6). `details` on the window refusals (§10). |
 
 ## 4. Sending messages
@@ -806,6 +810,7 @@ Newest first, paged like the list. `{ "data": [ { "id", "versionNumber", "publis
 ### Runs
 
 * `GET /api/v1/omnichannel/workflows/{id}/runs?limit=&cursor=` - newest first, paged like the list: `{ "data": [ run ], "nextCursor" }`.
+* `GET /api/v1/omnichannel/workflows/runs?limit=&cursor=&workflow_id=&status=&from=&to=` - every run of every workflow your workspace owns (archived workflows included), newest first, paged the same way (`limit` 1 to 100, default 50). `workflow_id` narrows to one owned workflow (another workspace's id answers `404 not_found`). `status` is `pending`, `running`, `waiting`, `success`, `failed` or `cancelled`. `from` (inclusive) and `to` (exclusive) are ISO-8601 timestamps on the run's creation time; a value with no offset is read as UTC, and `from` must be earlier than `to`. A bad filter or cursor answers `422 invalid_request`.
 * `GET /api/v1/omnichannel/workflows/runs/{runId}` - one run with its nodes. A run of a workflow your workspace does not own answers `404 not_found`.
 
 ```json
@@ -829,6 +834,10 @@ Newest first, paged like the list. `{ "data": [ { "id", "versionNumber", "publis
 A run item has `id`, `workflowId`, `status`, `triggeredBy`, `actorId` (`apikey:<keyId>` when started through a key, else `null`), `error`, `startedAt` and `finishedAt` (`null` until set). `status` is one of `pending`, `running`, `waiting`, `success`, `failed`, `cancelled`; a node `status` is `pending`, `running`, `success`, `failed` or `skipped`. A node's `input` is `{ "config", "resolved" }`: the node's saved config, and `resolved`, the merge-token fields as rendered for this run (absent when there are none). Fields that carry secrets are masked in `config`: the `value` of each `http.request` header row reads `"***"` and its `key` stays. Trigger nodes have `input` `null`.
 
 A run that is refused before any node executes has status `failed`, no node results, and an `error` that starts with a code: `node_not_allowed: …` (a node type outside the list below) or `record_not_in_workspace: …` (the contact, or the event the run started from, is outside the workflow's workspace). A node that touches a record outside the workspace at run fails with an `error` starting `record_not_in_workspace`.
+
+### Run retention - `GET` / `PUT /api/v1/omnichannel/workflows/settings`
+
+`GET` answers `{ "runRetentionDays": 30, "isDefault": true }`. `PUT` with `{ "runRetentionDays": 14 }` keeps the runs of the workflows your workspace owns for that many days (a whole number from 1 to 3650; anything else is `422 invalid_request`) and answers `{ "runRetentionDays": 14, "isDefault": false }`. The value is your workspace's own: it never changes another workspace's runs, even in the same account. Runs older than the value are deleted by a nightly job, and a lower value deletes older runs at the next run of that job. A run that is waiting is never deleted. Until you set a value, `isDefault` is `true` and the account's window (30 days unless changed) applies.
 
 ### Run a workflow for one contact - `POST /api/v1/omnichannel/workflows/{id}/runs`
 
@@ -1080,7 +1089,7 @@ The same routes as WhatsApp, with `"channelType": "FACEBOOK"` on create. One ses
 `complete` (only when `AUTHORIZED`, same retry and idempotency rules as WhatsApp):
 
 * Creates, in the session's workspace, a `FACEBOOK` channel named after the Page and, when the Page has a linked Instagram professional account, an `INSTAGRAM` channel named after the Instagram username.
-* Subscribes the Page to the Foundryx Meta app's messaging webhook fields (`messages`, `messaging_postbacks`, `message_reads`, `message_deliveries`, `message_reactions`), adding them to the Page's existing subscription. A subscription failure does not fail the connect.
+* Subscribes the Page to the Foundryx Meta app's messaging webhook fields (`messages`, `messaging_postbacks`, `message_reads`, `message_deliveries`, `message_reactions`, `messaging_referrals`), adding them to the Page's existing subscription. A subscription failure does not fail the connect.
 * A Page or Instagram account can belong to one live channel on Foundryx. One already connected (in any workspace) is skipped and the other is still created.
 * `COMPLETED` with `channelIds` when at least one channel was created. Otherwise `FAILED` with `errorCode`: `page_in_use` (the Page and its Instagram account are both already connected), `page_not_found` (the chosen Page can no longer be reached with the user's grant) or `code_exchange_failed`.
 * Each new channel fires `channel.updated` and appears in `GET /partner/workspaces/{workspaceId}/channels` and the workspace key's `GET /channels` with `channelType` `FACEBOOK` or `INSTAGRAM`, `displayPhoneNumber: null` and `verifiedName: null`.
@@ -1112,6 +1121,7 @@ Foundryx POSTs a **signed JSON envelope** to each callback URL you registered fo
 | `message.status` | A message you sent changes state (SENT/DELIVERED/READ/FAILED). `SENT` fires when Meta accepts the send and `FAILED` fires on a synchronous send failure, as well as on the later delivery receipts |
 | `message.reaction` | A reaction is added/removed on a message |
 | `contact.erased` | A contact was erased with `DELETE /contacts/{identifier}`. **Opt-in** (§6a). `data` is `{ "contactId", "erasedAt" }` and nothing else |
+| `contact.referral` | A contact tapped a Meta ad and opened an existing thread without sending a message (Messenger or Instagram `referral`). **Opt-in, version 3 only**: an endpoint on version 1 or 2 never receives it. `data` is `{ "contact": { ThreadItem }, "referral": { … } }`, the referral shaped as in §9.1 |
 | `contact.updated` | A thread is assigned (to a user and/or a **team**) / status / priority changes, or its fields / tags / lifecycle stage change |
 | `channel.updated` | A channel of your workspace was connected, paused or resumed, disconnected or restored, or its token stopped or started working again (the `ERROR` status). **Opt-in**: you receive nothing new unless you subscribe to it. `data` is `{ "channel": … }`, the same object as one `GET /channels` item (§5a), including disconnected channels; register the endpoint with `payloadVersion: 2` to also get `connectionState` |
 
@@ -1287,7 +1297,7 @@ curl -X POST https://YOUR-FOUNDRYX-HOST/api/v1/omnichannel/webhooks \
 
 Each endpoint reads `status` (`ACTIVE`, `DISABLED` or `AUTO_DISABLED`), `consecutiveFailures` (the current run of failed events) and `disabledReason` (why it is not `ACTIVE`, `null` otherwise).
 
-**Payload version (§3b).** `POST` and `PATCH` accept an optional `payloadVersion` (a JSON integer, `1` or `2`) that chooses the body shape of this endpoint's deliveries. Left out on `POST`, the endpoint gets version 1; left out or `null` on `PATCH`, it stays as it is. Any other value answers `422 invalid_request` and nothing changes. Endpoints registered before 2026-11-18 stay on version 1. The endpoint item shows `payloadVersion` only when you call with `X-Fx-Api-Version: 2`; a version 1 endpoint then reads `1`.
+**Payload version (§3b).** `POST` and `PATCH` accept an optional `payloadVersion` (a JSON integer, `1`, `2` or `3`) that chooses the body shape of this endpoint's deliveries. Left out on `POST`, the endpoint gets version 1; left out or `null` on `PATCH`, it stays as it is. Any other value answers `422 invalid_request` and nothing changes. Endpoints registered before 2026-11-18 stay on version 1. The endpoint item shows `payloadVersion` only when you call with `X-Fx-Api-Version: 2`; a version 1 endpoint then reads `1`.
 
 > **`signingSecret` is shown once.** Store it before you close the response - there is no endpoint that returns it again, only `/rotate`, which invalidates the old one immediately. Deploy the new secret **before** rotating or you will reject your own deliveries.
 
@@ -1410,6 +1420,17 @@ The default message shape: `GET /contacts/{identifier}/messages` (inside `data[]
     "type": "API",              // CUSTOMER | AGENT | SYSTEM | API | WORKFLOW | BROADCAST
     "externalId": "ecohub:user-42", "displayName": "Aisyah Lim", "avatarUrl": null,  // API: your `sender` (§4 "Who wrote it"), else null
     "userId": null              // AGENT: the staff user id (an inbox agent); embed agents show only displayName/avatarUrl
+  },
+  // Payload version 3 only (§3b) - absent at versions 1 and 2:
+  "referral": {                 // the Meta ad this message came from; null for any other message. Every key but `platform` is null when Meta did not send it
+    "platform": "whatsapp",     // whatsapp | messenger | instagram
+    "sourceType": "ad",         // ad | post
+    "adId": "120330000000000000", "postId": null,  // adId is the ad id (WhatsApp: Meta's source_id of an ad); postId when the click came from a post
+    "ctwaClid": "AfXy…",        // WhatsApp click id, for Meta's Conversions API; null for a Status ad
+    "ref": null, "source": null, "type": null,  // Messenger / Instagram referral fields
+    "sourceUrl": "https://fb.me/…", "headline": "…", "body": "…", "adTitle": null,
+    "mediaType": "image",       // image | video
+    "imageUrl": null, "videoUrl": null, "photoUrl": null, "thumbnailUrl": null
   }
 }
 ```
@@ -2042,6 +2063,8 @@ Filter by **source**, **status**, **time**, or **workspace**; search by request 
 | PUT | `/api/v1/omnichannel/workflows/{id}/active` | Turn on or off (`{isActive}`) | workflow |
 | GET | `/api/v1/omnichannel/workflows/{id}/versions` | Published versions (paged) | `{data[], nextCursor}` |
 | GET | `/api/v1/omnichannel/workflows/{id}/runs` | Runs of a workflow (paged) | `{data[], nextCursor}` |
+| GET | `/api/v1/omnichannel/workflows/runs` | Every run of every owned workflow (paged, filters `workflow_id`, `status`, `from`, `to`) | `{data[], nextCursor}` |
+| GET \| PUT | `/api/v1/omnichannel/workflows/settings` | Run retention days for the workspace (`{runRetentionDays}`, 1 to 3650) | `{runRetentionDays, isDefault}` |
 | GET | `/api/v1/omnichannel/workflows/runs/{runId}` | One run with its nodes | run + `nodes[]` |
 | POST | `/api/v1/omnichannel/workflows/{id}/runs` | Run the published workflow for one contact (`{contact, inputs?}`) | `202` run |
 | GET | `/api/v1/omnichannel/business-hours` | The workspace's hours and their `source` | `{workspaceId, timezone, windows, source}` |
