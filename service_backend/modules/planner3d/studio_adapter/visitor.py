@@ -2,7 +2,8 @@
 
 The studio server calls SS, so the caller's address is the studio's own and every visitor would share one start limit.
 The studio therefore sends ``X-Studio-Visitor: <ip>;<unix time>;<hmac>``, signed with the cookie secret both sides hold
-(``session_secret``). A header that is missing, old or not signed right is ignored: the caller's own address counts.
+(``session_secret``). A start whose header is missing, old or not signed right did not come through the studio: all of
+those share one count (``UNSIGNED``), whatever address they come from.
 """
 from __future__ import annotations
 
@@ -13,12 +14,11 @@ import time
 
 from fastapi import Request
 
-from app.services.throttle import client_ip
-
 from . import session_secret
 
 HEADER = "x-studio-visitor"
 TOLERANCE_SECONDS = 300
+UNSIGNED = "unsigned"
 
 
 def sign(secret: str, ip: str, at: int) -> str:
@@ -36,8 +36,8 @@ def address(request: Request) -> str:
             try:
                 found = ipaddress.ip_address(ip)
             except ValueError:
-                return client_ip(request)
+                return UNSIGNED
             found = getattr(found, "ipv4_mapped", None) or found
             # One home or phone gets a whole IPv6 /64: any address in it is the same visitor.
             return str(found if found.version == 4 else ipaddress.ip_network((found, 64), strict=False))
-    return client_ip(request)
+    return UNSIGNED

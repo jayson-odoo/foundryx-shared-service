@@ -401,7 +401,7 @@ least as wide, door swings and windows kept clear, categories already in the roo
   companies together, checked after the `404`: `429 {"detail": "Too many designs were started today. Try again tomorrow."}`.
 - Every call counts in the visitor's own bucket, 5 per hour (`throttle_planner3d_studio_start_*`). The studio names the
   visitor in `X-Studio-Visitor: <ip>;<unix seconds>;<hex HMAC-SHA256 of "studio-visitor|<ip>|<unix seconds>">`, keyed with
-  its cookie secret, valid 5 minutes either way. Missing, old or not signed right: the caller's address counts. Over it: `429`
+  its cookie secret, valid 5 minutes either way. Starts with a missing, old or wrongly signed header share one bucket. Over it: `429`
   `{"detail": "Too many requests. Try again shortly."}` with `Retry-After`.
 - Unknown code, inactive company, planner3d off or the tenant's "Public designer page" switch off (3D Planner
   settings, off by default; NOT the public planner switch of 7.1) all answer the same `404 {"detail": "This page
@@ -454,7 +454,7 @@ empty lists (templates, option lists, factory settings, material packages, floor
 list, design create, leads, a single floor plan, any other studio path) and every other design: `403 {"detail":
 "Not available as a guest."}`. Cost is never sent (the same as for a CRM user). A guest's rename changes the
 name only (`leadId` is ignored), and its design answers `leadId` / `leadName` as `null` even once it has
-a lead. A guest keeps at most 20 versions per design: the 21st `POST .../versions` answers `409
+a lead. A guest's draft is at most 256 KB (`422` beside `draft`; a CRM user's 2 MB). A guest keeps at most 20 versions per design: the 21st `POST .../versions` answers `409
 {"detail": "This design already has 20 versions."}`. Every guest request counts in that guest's own bucket, 300 per
 5 minutes (`throttle_planner3d_studio_guest_*`); over it: `429` with `Retry-After`. Every studio body over
 4 MB answers `413 {"detail": "Request body is too large."}`. The token stops working after

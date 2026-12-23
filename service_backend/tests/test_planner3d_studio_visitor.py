@@ -5,6 +5,7 @@ from __future__ import annotations
 import time
 
 import pytest
+from fastapi import Request
 
 from app.config import settings
 from tests.planner3d_helpers import p3, worker_token  # noqa: F401
@@ -46,7 +47,7 @@ def test_one_ipv6_home_network_is_one_visitor(client, pub, monkeypatch):
 
 
 @pytest.mark.parametrize("case", ["wrong_secret", "changed_ip", "old", "future", "junk", "not_an_ip"])
-def test_an_address_that_is_not_signed_right_counts_as_the_callers_own(client, pub, monkeypatch, case):
+def test_a_start_that_is_not_signed_right_counts_with_every_other_unsigned_start(client, pub, monkeypatch, case):
     monkeypatch.setattr(settings, "throttle_planner3d_studio_start_max_requests", 1)
     now, secret = int(time.time()), session_secret.derive()
     header = {
@@ -59,6 +60,12 @@ def test_an_address_that_is_not_signed_right_counts_as_the_callers_own(client, p
     }[case]
     assert _start(client) == 200
     assert _start(client, header) == 429
+
+
+def test_unsigned_starts_from_different_addresses_share_one_count():
+    """The studio always signs, so an unsigned start is not a visitor of the page: its address gives it no count of its own."""
+    ask = lambda ip: visitor.address(Request({"type": "http", "headers": [], "client": (ip, 1)}))  # noqa: E731
+    assert ask("198.51.100.7") == ask("198.51.100.8") == visitor.UNSIGNED
 
 
 def test_one_busy_guest_does_not_use_up_another_guests_calls(client, pub, crm, monkeypatch):

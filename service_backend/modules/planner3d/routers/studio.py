@@ -102,7 +102,7 @@ async def launch(request: Request, db: Session = Depends(get_db)):
 @router.post("/v1/sorento/public/start")
 async def public_start(request: Request, db: Session = Depends(get_db)):
     """G3: a public guest's first call. No bearer; every start counts in the visitor's own bucket
-    (``visitor.address``: the address the studio signed, else ``client_ip``)."""
+    (``visitor.address``: the address the studio signed; unsigned starts share one)."""
     body = await _body(request)
     ip = visitor.address(request)
 

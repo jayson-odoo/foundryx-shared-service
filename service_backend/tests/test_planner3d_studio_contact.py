@@ -94,7 +94,7 @@ def test_a_version_already_saved_for_this_drawing_is_used_again(client, visitor,
 
 
 @pytest.mark.parametrize("over,field", [({"name": "\u202e "}, "name"), ({"name": "x" * 201}, "name"), ({"phone": ""}, "phone"),
-                                        ({"phone": None}, "phone"), ({"phone": "call me"}, "phone"), ({"email": "nope"}, "email"),
+                                        ({"phone": None}, "phone"), ({"phone": "call me"}, "phone"), ({"email": "nope"}, "email"), ({"email": "a@example." + "c" * 300}, "email"),
                                         ({"consent": False}, "consent"), ({"consent": "true"}, "consent")])
 def test_missing_or_bad_details_are_refused_beside_their_field_and_nothing_is_sent(client, pub, visitor, sent, over, field):
     res = _contact(client, visitor, **over)

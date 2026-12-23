@@ -21,10 +21,12 @@ from .auth import GUEST_NAME, StudioUser
 logger = logging.getLogger(__name__)
 
 DRAFT_MAX_BYTES = 2 * 1024 * 1024
+# A visitor of the public page draws one bathroom; real designs are under 10 KB.
+GUEST_DRAFT_MAX_BYTES = 256 * 1024
 NAME_MAX = 120
 ID_PREFIX = "sdn_"
 DEFAULT_NAME = "Untitled design"
-# A public guest (G3) keeps at most this many versions of its one design (each copies up to 2 MB).
+# A public guest (G3) keeps at most this many versions of its one design (each copies the draft).
 GUEST_MAX_VERSIONS = 20
 GUEST_REF_PREFIX = "guest:"
 LEAD_FIXED = "This design belongs to the customer's lead. The lead cannot be changed."
@@ -53,11 +55,11 @@ def empty_draft() -> Dict[str, Any]:
     return {"schemaVersion": 1, "engineVersion": "sorento-studio", "levels": [level], "outdoorAreas": []}
 
 
-def check_draft(draft: Any) -> Dict[str, Any]:
+def check_draft(draft: Any, *, guest: bool = False) -> Dict[str, Any]:
     if not isinstance(draft, dict) or not isinstance(draft.get("levels"), list):
         raise invalid("draft", "The design document is not readable.")
-    if len(json.dumps(draft, separators=(",", ":"))) > DRAFT_MAX_BYTES:
-        raise invalid("draft", "The design is over the 2 MB limit.")
+    if len(json.dumps(draft, separators=(",", ":"))) > (GUEST_DRAFT_MAX_BYTES if guest else DRAFT_MAX_BYTES):
+        raise invalid("draft", f"The design is over the {'256 KB' if guest else '2 MB'} limit.")
     return draft
 
 
@@ -198,7 +200,7 @@ def rename(db: Session, user: StudioUser, design_id: str, body: Any) -> Dict[str
 def save_draft(db: Session, user: StudioUser, design_id: str, body: Any, if_match: Optional[str]) -> Dict[str, Any]:
     b = body if isinstance(body, dict) else {}
     row = _get_to_change(db, user, design_id)
-    draft = check_draft(b.get("draft"))
+    draft = check_draft(b.get("draft"), guest=user.guest)
     if (if_match or "").strip().strip('"') != str(row.draft_version):
         db.rollback()
         msg = "Someone else saved this design. Reload it to see the newest copy."

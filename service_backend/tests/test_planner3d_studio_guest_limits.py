@@ -3,6 +3,7 @@ marked by a column, a workspace has a daily cap on starts, and the link's salesp
 Card: documentation/plans/planner3d-studio/s7-customer-page.md."""
 from __future__ import annotations
 
+import json
 from datetime import datetime, timedelta, timezone
 
 import pytest
@@ -12,6 +13,7 @@ from tests.planner3d_helpers import TENANT_B, p3, worker_token  # noqa: F401
 from tests.test_planner3d_studio_adapter import BASE, _h, crm, tok, world  # noqa: F401
 from tests.test_planner3d_studio_guest import _row, _start, guest, pub  # noqa: F401
 from modules.planner3d.models import P3Settings, P3StudioDesign
+from modules.planner3d.studio_adapter import designs
 
 
 def _edit(sf, model, **values):
@@ -90,3 +92,21 @@ def test_the_links_salesperson_code_is_kept_and_a_bad_one_is_dropped(client, pub
     res = _start(client, ref=ref)
     assert res.status_code == 200, res.text
     assert _row(pub, res.json()["designId"]).planner_code == kept
+
+
+def _draft_of(size):
+    draft = {"levels": [], "note": ""}
+    draft["note"] = "x" * (size - len(json.dumps(draft, separators=(",", ":"))))
+    return draft
+
+
+def test_a_guests_design_is_kept_small_and_a_staff_design_keeps_its_own_limit(client, pub, guest, tok):
+    save = lambda design, token, size: client.put(  # noqa: E731
+        f"{BASE}/v1/studio/designs/{design}/draft", json={"draft": _draft_of(size)}, headers={**_h(token), "If-Match": "1"})
+    limit = designs.GUEST_DRAFT_MAX_BYTES
+    refused = save(guest["designId"], guest["access_token"], limit + 1)
+    assert refused.status_code == 422
+    assert "256 KB" in refused.text
+    assert save(guest["designId"], guest["access_token"], limit).status_code == 200
+    staff = client.post(f"{BASE}/v1/studio/designs", json={"name": "Staff"}, headers=_h(tok)).json()["id"]
+    assert save(staff, tok, limit + 1).status_code == 200
