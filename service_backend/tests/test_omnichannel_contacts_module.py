@@ -771,8 +771,8 @@ def test_new_permissions_granted_to_existing_tenant_admin_on_update(client, sess
     # 0.10.0 and review round 2 (N-new-4, no schema change) to 0.10.1 - this
     # test pins "the CURRENT manifest version", not a fixed string (updated
     # the same way every prior bump updated it).
-    assert module.version == "0.10.1"
-    assert new_state.installed_version == "0.10.1"
+    assert module.version == "0.10.2"
+    assert new_state.installed_version == "0.10.2"
     db2.close()
 
     h = _auth(client)

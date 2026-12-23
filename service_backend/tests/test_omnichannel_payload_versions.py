@@ -72,7 +72,7 @@ def _assert_invalid_request(res):
 
 # ── the seam ─────────────────────────────────────────────────────────────────
 def test_versions_and_registry():
-    assert (pv.V1, pv.V2, pv.LATEST) == (1, 2, 2)
+    assert (pv.V1, pv.V2, pv.V3, pv.LATEST) == (1, 2, 3, 3)
     assert pv.GATED_KEYS["WebhookEndpointItem"] == {"payloadVersion": pv.V2}
     assert pv.visible("WebhookEndpointItem", "payloadVersion", pv.V2)
     assert not pv.visible("WebhookEndpointItem", "payloadVersion", pv.V1)
@@ -150,7 +150,7 @@ def test_header_2_adds_only_v2_keys_and_keeps_rio_and_webhooks_identical(client,
     assert '"connectionState":"CONNECTED"' in out["api.channels.list"]
 
 
-@pytest.mark.parametrize("value", ["3", "0", "-1", "abc", "v2", "1.0", "2 2", " ", "99999"])
+@pytest.mark.parametrize("value", ["4", "0", "-1", "abc", "v2", "1.0", "2 2", " ", "99999"])
 def test_unknown_header_value_is_a_typed_422_everywhere(client, session_factory, value):
     hdr, _ = _key(client, session_factory)
     bad = {**hdr, HEADER: value}
@@ -202,7 +202,7 @@ def test_create_with_payload_version_2_keeps_the_v1_response(client, session_fac
     assert _stored_version(session_factory, res.json()["endpoint"]["id"]) == 2
 
 
-@pytest.mark.parametrize("value", [0, -1, 3, 99, "2", True, 2.5, [2], {"v": 2}])
+@pytest.mark.parametrize("value", [0, -1, 4, 99, "2", True, 2.5, [2], {"v": 2}])
 def test_bad_payload_version_on_create_is_a_typed_422(client, session_factory, value):
     hdr, _ = _key(client, session_factory)
     _assert_invalid_request(_create(client, hdr, payloadVersion=value))

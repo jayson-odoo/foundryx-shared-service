@@ -11,6 +11,7 @@ import type {
   LeadFormQuestion,
   LeadFormQuestions,
   LeadKeyCreated,
+  LeadKeyScope,
   LeadReceiverCreated,
   LeadReceiverItem,
   LeadSourceItem,
@@ -49,7 +50,10 @@ function useBusy<A extends unknown[], R>(fn: (...args: A) => Promise<R>) {
   return { busy, run };
 }
 
-export function useCreateLeadKey(): { creating: boolean; create: (name: string) => Promise<LeadKeyCreated> } {
+export function useCreateLeadKey(): {
+  creating: boolean;
+  create: (name: string, scope: LeadKeyScope) => Promise<LeadKeyCreated>;
+} {
   const { busy, run } = useBusy(leadCaptureService.createKey);
   return { creating: busy, create: run };
 }
