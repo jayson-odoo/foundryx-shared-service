@@ -75,8 +75,6 @@ const SERVER_COLUMN: Partial<ColumnDef<NotListedServer>> = {
 const PHONE = '(max-width: 639px)';
 const PHONE_SERVER_SIZE = 180;
 const PHONE_ALLOW_SIZE = 70;
-// A phone cannot hover for the full name, so a long one gets its full width.
-const PHONE_CONNECTION_SIZE = 300;
 
 const FILTERS: FilterFieldDef[] = [
   ...['company', 'connection', 'server', 'workspace'].map((field) => ({
@@ -149,7 +147,14 @@ export function NotListedServers({
         <DataGridColumnHeader title={c.title} column={column} />
       ),
       cell: ({ row }) => <ClampedText text={c.text(row.original)} lines={1} />,
-      size: phone && c.id === 'connection' ? PHONE_CONNECTION_SIZE : c.size,
+      size: c.size,
+      // A phone cannot hover for the full name, so a long one wraps.
+      ...(phone &&
+        c.id === 'connection' && {
+          cell: ({ row }) => (
+            <p className="whitespace-normal break-words">{c.text(row.original)}</p>
+          ),
+        }),
       ...(c.id === 'server' && {
         ...SERVER_COLUMN,
         size: phone ? PHONE_SERVER_SIZE : c.size,
