@@ -89,7 +89,14 @@ describe('NotListedServers', () => {
     }
     expect(within(head).queryByLabelText('Drag to reorder')).not.toBeInTheDocument();
     await userEvent.click(within(head).getByRole('button', { name: /Server/ }));
+    expect(await screen.findByText('Asc')).toBeInTheDocument();
     expect(screen.queryByText('Pin to left')).not.toBeInTheDocument();
+    expect(screen.queryByText('Move to Right')).not.toBeInTheDocument();
+    await userEvent.keyboard('{Escape}');
+    // Nor can the next column take its place.
+    await userEvent.click(screen.getByRole('button', { name: 'Company' }));
+    expect(await screen.findByRole('menuitem', { name: 'Move to Left' })).toHaveAttribute('aria-disabled', 'true');
+    expect(screen.getByRole('menuitem', { name: 'Move to Right' })).not.toHaveAttribute('aria-disabled');
     await userEvent.keyboard('{Escape}');
     await userEvent.click(screen.getByRole('button', { name: /Columns/ }));
     expect(await screen.findByRole('menuitemcheckbox', { name: 'Company' })).toBeInTheDocument();
@@ -129,6 +136,20 @@ describe('NotListedServers', () => {
     // A 375 px screen gives the table 341 px.
     expect(341 - phone.held).toBeGreaterThanOrEqual(90);
     expect((await width(false)).company).toBeNull();
+  });
+
+  it('shows the whole connection name on a phone, on more lines when it is long', async () => {
+    const connectionName = 'Example Trading northern region warehouse books 2026';
+    service.notListed.mockResolvedValue([{ ...MOCK_NOT_LISTED[0], connectionName }]);
+    const media = vi.spyOn(window, 'matchMedia').mockImplementation(
+      (query) =>
+        ({ matches: query === '(max-width: 639px)', addEventListener: vi.fn(), removeEventListener: vi.fn() }) as unknown as MediaQueryList,
+    );
+    render(<NotListedServers onAllowed={vi.fn()} />);
+    const text = await screen.findByText(connectionName);
+    expect(text).toHaveClass('whitespace-normal', 'break-words');
+    expect(text.className).not.toMatch(/truncate|line-clamp/);
+    media.mockRestore();
   });
 
   it('keeps the row when Allow fails', async () => {
