@@ -6,7 +6,8 @@ from datetime import datetime, timedelta, timezone
 
 import pytest
 
-from tests.planner3d_helpers import TENANT_B, p3, staff, worker_token  # noqa: F401
+from tests.conftest import PLATFORM_EMAIL, PLATFORM_PASSWORD
+from tests.planner3d_helpers import TENANT_B, login, p3, staff, worker_token  # noqa: F401
 from tests.test_planner3d_studio_adapter import BASE, _h, crm, tok, world  # noqa: F401
 from tests.test_planner3d_studio_guest import _row, _start, guest, pub  # noqa: F401
 from modules.planner3d.models import P3StudioDesign, P3StudioDesignVersion
@@ -100,8 +101,20 @@ def test_the_dry_run_prints_the_count_and_removes_nothing(pub, old, capsys, monk
     assert _row(pub, old) is not None
 
 
-def test_run_now_removes_them_and_shows_the_run(client, pub, old, staff):
-    res = client.post("/planner3d/scheduled-tasks/guest-designs/run", headers=staff)
+RUN_NOW = "/platform/planner3d/scheduled-tasks/guest-designs/run"
+
+
+@pytest.fixture()
+def operator(client):
+    """The clean-up works every tenant's designs, so only the platform operator starts it."""
+    return login(client, PLATFORM_EMAIL, PLATFORM_PASSWORD, slug="platform")
+
+
+def test_run_now_removes_them_and_shows_the_run(client, pub, old, staff, operator):
+    assert client.post(RUN_NOW, headers=staff).status_code == 403
+    assert client.post("/planner3d/scheduled-tasks/guest-designs/run", headers=staff).status_code in (404, 405)
+    assert _row(pub, old) is not None
+    res = client.post(RUN_NOW, headers=operator)
     assert res.status_code == 200, res.text
     task = {t["key"]: t for t in res.json()["data"]}["guest-designs"]
     assert task["name"] == "Clean-up of old public designs" and task["schedule"] == "Every day at 03:00"
@@ -109,12 +122,12 @@ def test_run_now_removes_them_and_shows_the_run(client, pub, old, staff):
     assert _row(pub, old) is None
 
 
-def test_a_failed_run_shows_a_plain_last_error(client, pub, old, staff, monkeypatch):
+def test_a_failed_run_shows_a_plain_last_error(client, pub, old, staff, operator, monkeypatch):
     def boom(db, **kw):
         raise RuntimeError("internal detail")
 
     monkeypatch.setattr(guest_cleanup, "remove", boom)
-    client.post("/planner3d/scheduled-tasks/guest-designs/run", headers=staff)
+    assert client.post(RUN_NOW, headers=operator).status_code == 200
     task = {t["key"]: t for t in client.get("/planner3d/scheduled-tasks", headers=staff).json()["data"]}["guest-designs"]
     assert task["lastRunAt"] and task["lastError"] == "The task stopped with an error. It runs again on its next turn."
 

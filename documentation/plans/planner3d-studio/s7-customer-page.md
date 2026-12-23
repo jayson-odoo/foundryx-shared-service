@@ -27,7 +27,7 @@ Behind "Public designer page" (off by default). Today's public planner page stay
 
 ## Before the switch goes on (BL-SS-384)
 - Built (crew s15): a daily scheduled task removes guest designs with no details sent, 30 days after the last change; listed on Scheduled
-  tasks with last run, last error and Run now. A design with details sent, or linked to a lead, is never touched. Tests
+  tasks with last run, last error and Run now (platform operator only). A design with details sent, or linked to a lead, is never touched. Tests
   for both sides, and a dry run that prints only the count.
 - A daily cap on guest starts per workspace: "Public designs per day" in 3D Planner settings, 200 by default.
 - A real column marks a guest design instead of the `guest:` prefix, with a backfill.
