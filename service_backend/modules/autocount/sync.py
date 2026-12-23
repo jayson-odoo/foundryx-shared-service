@@ -1089,7 +1089,9 @@ def run_autocount_sync(db: Session, job: BackgroundJob) -> None:
     full_read = mode == RUN_MODE_RECONCILE or not EtlService._schedule_source_config(
         config
     ).get("watermarkColumn")
-    if full_read and extract_complete:
+    # A run that began as a draft parks its records behind an approval, so its
+    # read completes no re-push; activating the task starts that one over.
+    if full_read and extract_complete and no_review:
         watermark_row.cursor_json = repush_progress.mark_read(
             watermark_row.cursor_json, repush_token, now=datetime.now(timezone.utc)
         )
@@ -1134,7 +1136,8 @@ def run_autocount_sync(db: Session, job: BackgroundJob) -> None:
             )
             return
         push_summary = SyncService(db).auto_push(
-            tenant_id, company_id, entity_type, job_id=job.id
+            tenant_id, company_id, entity_type, job_id=job.id,
+            still_ours=lambda: _same_repush(db, watermark_row, repush_token),
         )
         if push_summary.get("leaseLost"):
             db.rollback()
@@ -1142,6 +1145,9 @@ def run_autocount_sync(db: Session, job: BackgroundJob) -> None:
                 "autocount sync stopped mid-push: job %s is no longer running", job.id
             )
             return
+        # Before the task's own row is written: a press locks the two in this
+        # order as well.
+        WatermarkRepository(db).lock(watermark_row)
         pushed_count = int(push_summary.get("pushed") or 0)
         run.pushed_count = pushed_count
         # A delivery failure surfaces ON THE TASK (AC-22-19) - never silently.
@@ -1175,13 +1181,15 @@ def run_autocount_sync(db: Session, job: BackgroundJob) -> None:
         if push_summary.get("error"):
             run.error = push_summary["error"]
     else:
+        WatermarkRepository(db).lock(watermark_row)
         config.last_run_error = None
         config.last_run_error_code = None
     config.last_run_at = datetime.now(timezone.utc)
-    _finish_repush(
-        db, watermark_row,
-        tenant_id=tenant_id, company_id=company_id, entity_type=entity_type,
-    )
+    if no_review:
+        _finish_repush(
+            db, watermark_row,
+            tenant_id=tenant_id, company_id=company_id, entity_type=entity_type,
+        )
 
     # S13: the push (if any) is known to have finished without a lost lease
     # by this point (the leaseLost branch above already returned) - it is
@@ -2406,7 +2414,7 @@ def _run_paged_sql_db(
         CURSOR_MARK: top_mark,
         "lastKey": top_last_key,
     }
-    if mode == RUN_MODE_RECONCILE and page is not None and page.complete:
+    if mode == RUN_MODE_RECONCILE and page is not None and page.complete and no_review:
         watermark_row.cursor_json = repush_progress.mark_read(
             watermark_row.cursor_json, repush_token, now=datetime.now(timezone.utc)
         )
@@ -2448,7 +2456,8 @@ def _run_paged_sql_db(
         from .services.sync_service import SyncService
 
         push_summary = SyncService(db).auto_push(
-            tenant_id, company_id, entity_type, job_id=job.id
+            tenant_id, company_id, entity_type, job_id=job.id,
+            still_ours=lambda: _same_repush(db, watermark_row, repush_token),
         )
         if push_summary.get("leaseLost"):
             # A push-chunk heartbeat found the job no longer RUNNING (swept
@@ -2460,6 +2469,9 @@ def _run_paged_sql_db(
                 "nothing further written", job.id,
             )
             return
+        # Before the task's own row is written: a press locks the two in this
+        # order as well.
+        WatermarkRepository(db).lock(watermark_row)
         pushed_count = int(push_summary.get("pushed") or 0)
         run.pushed_count = pushed_count
         config.last_run_error = push_summary.get("error")
@@ -2478,13 +2490,15 @@ def _run_paged_sql_db(
         run.requests_failed = int(push_summary.get("requestsFailed") or 0)
         run.first_failure = push_summary.get("firstFailure")
     else:
+        WatermarkRepository(db).lock(watermark_row)
         config.last_run_error = None
         config.last_run_error_code = None
     config.last_run_at = datetime.now(timezone.utc)
-    _finish_repush(
-        db, watermark_row,
-        tenant_id=tenant_id, company_id=company_id, entity_type=entity_type,
-    )
+    if no_review:
+        _finish_repush(
+            db, watermark_row,
+            tenant_id=tenant_id, company_id=company_id, entity_type=entity_type,
+        )
 
     # S13: the push (if any) is known to have finished without a lost lease
     # by this point (the leaseLost branch above already returned) - it is

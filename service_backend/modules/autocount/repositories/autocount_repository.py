@@ -437,8 +437,10 @@ class WatermarkRepository:
         that builds on the stored ``cursor_json`` comes after this and in the
         same transaction, so a run, a re-push or a new target lands either
         before it or after it, never under it (SS-REPUSH-ALL). Not to be called
-        with a changed ``cursor_json`` pending: the flush would write it."""
-        self.db.flush()  # the refresh would drop other fields not written yet
+        with a changed ``cursor_json`` pending: the flush would write it. This
+        row is locked before the task's own config row, everywhere."""
+        if self.db.is_modified(row):
+            self.db.flush()  # the refresh would drop other fields not written yet
         self.db.refresh(row, with_for_update=True)
         return row
 

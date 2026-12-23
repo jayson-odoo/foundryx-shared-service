@@ -31,6 +31,8 @@ Paused: "Paused, 12,000 waiting to be sent". Off hours: "12,000 waiting, goes on
 - **SRA-17 [BE]** Given Pause is pressed while a run reads, then what the run stored keeps waiting, is counted, and goes after Resume.
 - **SRA-18 [BE]** Given a press or a new target arrives at any moment of a run, then the run overwrites neither the new record nor the marks that make every order go again.
 - **SRA-19 [BE]** Given an SQL task gets a new target, then an "all sent" about the old one is gone.
+- **SRA-20 [BE]** Given a run declared dead is still sending when Re-push is pressed, then it marks no order as sent and sends no further request, and every order goes again with its newest content.
+- **SRA-21 [BE]** Given a task becomes a draft while its re-push is not finished, then a run of the draft never completes it, and activating the task starts it over. A finished one stays finished.
 - **SRA-11 [FE]** The line shows on every tab while a re-push is on or something waits, reads itself again about every 30 seconds, and never says "finished" or "all sent" while one waits.
 - **SRA-12 [FE]** The finished line stays on Review & Activate; "N refused" opens the Runs tab.
 - **SRA-13 [FE]** 1280 and 375 px: every state fits, no sideways scroll.

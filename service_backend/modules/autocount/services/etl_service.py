@@ -3515,6 +3515,7 @@ class EtlService:
                 raise EtlStateError(
                     _stock_push_gate_message(entity_type, stock_gate, "be activated in push mode")
                 )
+        was_draft = config.etl_status == ETL_STATUS_DRAFT
         now = datetime.now(timezone.utc)
         config.etl_status = ETL_STATUS_ACTIVE
         config.activated_at = now
@@ -3543,9 +3544,32 @@ class EtlService:
             config.next_incremental_at = defer_past_quiet_hours(
                 config.source_config or {}, now
             )
+            if was_draft and self._restart_repush(tenant_id, company_id, entity_type, now=now):
+                config.next_reconcile_at = now
         self.db.commit()
         self.db.refresh(config)
         return self._task_view(company_id, entity_type, config, tenant_id=tenant_id)
+
+    def _restart_repush(
+        self, tenant_id: str, company_id: str, entity_type: str, *, now: datetime
+    ) -> bool:
+        """Start an UNFINISHED re-push over when its task comes back from
+        draft: the source or its keys changed, and a run of the draft may have
+        parked what it read behind an approval, with a hash that says "seen".
+        False when there is none. The caller commits."""
+        watermarks = WatermarkRepository(self.db)
+        watermark = watermarks.get(tenant_id, company_id, entity_type)
+        if watermark is None:
+            return False
+        cursor = watermarks.lock(watermark).cursor_json
+        if not (repush_progress.is_reading(cursor) or repush_progress.is_sending(cursor)):
+            return False
+        watermark.cursor_json = repush_progress.start(cursor, now=now)
+        self.db.flush()
+        RowHashRepository(self.db).invalidate_all(
+            tenant_id, company_id, entity_type, stamp=f"repush:{now.isoformat()}"
+        )
+        return True
 
     def set_delivery_mode(
         self, tenant_id: str, company_id: str, entity_type: str, delivery_mode: str

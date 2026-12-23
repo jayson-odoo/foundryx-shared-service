@@ -1255,3 +1255,128 @@ def test_a_run_writes_its_position_only_while_it_holds_the_row(
         sa.event.remove(AcWatermark.cursor_json, "set", written)
     assert state() == ("done", 0)
     assert writes and all(writes), writes
+
+
+# ── a run declared dead while it is SENDING, and a draft in between ──────────
+
+
+def _dead_then_pressed(world) -> None:
+    """In another session, as in production: the running job is declared dead,
+    every order changes, the owner presses, and a new run reads and sends."""
+    from sqlalchemy.orm import Session
+
+    company_id = world.company.id
+    with Session(bind=world.db.get_bind(), autoflush=False) as other:
+        other.query(BackgroundJob).update({"status": JOB_FAILED})
+        other.commit()
+        with world.book.begin() as conn:
+            conn.exec_driver_sql("UPDATE so SET created_user = 'NEW'")
+        EtlService(other).repush_task(DEFAULT_TENANT_ID, company_id, ENTITY_SALES_ORDER)
+        JobService(other).create_and_enqueue(
+            type=AUTOCOUNT_SYNC, tenant_id=DEFAULT_TENANT_ID,
+            payload={
+                "companyId": company_id, "entityType": ENTITY_SALES_ORDER, "mode": "reconcile",
+            },
+        )
+
+
+@pytest.mark.parametrize("frozen", ["with a request in the air", "before its first request"])
+def test_e_a_dead_run_that_still_sends_never_marks_an_order_of_a_later_press(
+    world, monkeypatch, frozen,
+):
+    from modules.autocount.services.sync_service import SyncService
+
+    _portion_of(monkeypatch, 2)
+    world.add(*(world.order(n) for n in range(6)))
+    if frozen == "with a request in the air":
+        def pressed(_count: int) -> None:
+            world.crm.on_request = None
+            _dead_then_pressed(world)
+
+        world.crm.on_request = pressed
+    else:
+        send, once = SyncService._auto_push_upserts, []
+
+        def frozen_send(self, pending, **kwargs):
+            if not once:
+                once.append(True)
+                _dead_then_pressed(world)
+            return send(self, pending, **kwargs)
+
+        monkeypatch.setattr(SyncService, "_auto_push_upserts", frozen_send)
+    world.run()
+    for _ in range(4):
+        if world.state()[0] == "done":
+            break
+        world.run()
+    assert world.state() == ("done", 0)
+    last = {r["so_number"]: r["created_by"] for sent in world.crm.requests for r in sent}
+    assert last == {f"SO-{n:06d}": "NEW" for n in range(6)}
+    after = world.crm.requests[1:] if frozen.startswith("with") else world.crm.requests
+    assert Counter(r["so_number"] for sent in after for r in sent) == _numbers(6)
+
+
+def test_e_a_dead_run_never_marks_a_delete_after_a_press(world, monkeypatch):
+    from modules.autocount.services.sync_service import SyncService
+
+    calls: List[str] = []
+
+    class Sink:
+        def delete_batch(self, refs, on_chunk):
+            calls.append("sent")
+            on_chunk(refs, [{"source_ref": r, "outcome": "deleted"} for r in refs], None)
+
+    row = AcStagedRecord(
+        tenant_id=DEFAULT_TENANT_ID, company_id=world.company.id,
+        entity_type=ENTITY_SALES_ORDER, job_id="gone", source_ref="x", op="delete", status=STAGED,
+    )
+    world.db.add(row)
+    world.db.commit()
+
+    def push(*answers: bool) -> str:
+        left = list(answers)
+        SyncService(world.db)._auto_push_deletes(
+            [row], sink=Sink(), tenant_id=DEFAULT_TENANT_ID, company_id=world.company.id,
+            entity_type=ENTITY_SALES_ORDER, job_id="gone", summary={},
+            still_ours=lambda: left.pop(0),
+        )
+        world.db.expire_all()
+        return row.status
+
+    assert push(False) == STAGED and calls == []
+    assert push(True, False) == STAGED and calls == ["sent"]
+    assert push(True, True) == "PUSHED"
+
+
+def _activate(db, company_id: str, entity_type: str) -> None:
+    config = EntityConfigRepository(db).get(DEFAULT_TENANT_ID, company_id, entity_type)
+    config.last_preview_at = datetime.now(timezone.utc)
+    config.last_preview_failed_count = 0
+    db.commit()
+    EtlService(db).activate_task(DEFAULT_TENANT_ID, company_id, entity_type)
+
+
+def test_a_draft_that_reads_a_queued_repush_never_makes_it_done(world):
+    """Pressed, then a save makes the task a draft before the worker begins:
+    what that run stores waits behind an approval."""
+    world.add(*(world.order(n) for n in range(4)))
+    world.press()
+    world.config.etl_status = "draft"
+    world.db.commit()
+    world.run("reconcile")
+    assert world.crm.sent == []
+    _activate(world.db, world.company.id, ENTITY_SALES_ORDER)
+    assert world.state()[0] == "reading"
+    assert world.tick().mode == "reconcile"
+    assert world.state() == ("done", 0) and Counter(world.crm.sent) == _numbers(4)
+
+
+def test_a_finished_repush_is_not_started_over_by_an_activation(world):
+    world.add(*(world.order(n) for n in range(3)))
+    world.press()
+    world.tick()
+    world.config.etl_status = "draft"
+    world.db.commit()
+    _activate(world.db, world.company.id, ENTITY_SALES_ORDER)
+    world.tick()
+    assert world.state() == ("done", 0) and Counter(world.crm.sent) == _numbers(3)

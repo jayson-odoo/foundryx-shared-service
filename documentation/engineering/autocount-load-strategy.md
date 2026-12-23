@@ -38,6 +38,8 @@ Goal: our sync is never the reason AutoCount is slow.
 - Every write that builds on the stored `cursor_json` comes after `WatermarkRepository.lock` in the same transaction; a page's hashes and its position are one commit, with no call log or job log in between (those commit). `test_a_run_writes_its_position_only_while_it_holds_the_row` checks it.
 - A hash says "stored", so whoever deletes stored rows gives the hash back: the delete guard drops new refs and stamps known ones (`invalidate_refs`). A filter or line-cap error keeps the pages before it, as any other read error does.
 - A run of an active task that is paused meanwhile ends `done`, never `needs_review`: rows behind a review are not counted and never go by themselves.
+- The push asks the same question (`auto_push(still_ours=...)`) before its first request and, under the lock, before it marks an answer. Lock order everywhere: watermark row, then hashes, staged rows or the task's config row.
+- A run that began as a draft completes no re-push; `EtlService._restart_repush` starts an unfinished one over at activation.
 - `done` needs its written time; until then the state is `sending`, also at 0.
 - Refused records do not wait and are not sent again by themselves; `refused` is counted once, at the end. Pace, portion and request size are not touched by any of this.
 - The page reads the task again every 30 s while something waits (`use-autocount-etl.ts`).

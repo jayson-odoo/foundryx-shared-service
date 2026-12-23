@@ -232,6 +232,11 @@ class JobLeaseLost(RuntimeError):
         )
 
 
+class _PushSuperseded(RuntimeError):
+    """A re-push, or a new target, was recorded after this run began: what it
+    still holds goes again, so it neither sends nor marks any more of it."""
+
+
 class _ChunkCommitFailed(RuntimeError):
     """A chunk's own per-chunk COMMIT raised (S3, review round 2 - e.g. a
     real NOT NULL violation flushed with the marks). Already rolled back
@@ -624,7 +629,8 @@ class SyncService:
     # ── auto-push (plan 22 §2.6, AC-22-20) ───────────────────────────────────
 
     def auto_push(
-        self, tenant_id: str, company_id: str, entity_type: str, *, job_id: str
+        self, tenant_id: str, company_id: str, entity_type: str, *, job_id: str,
+        still_ours: Optional[Callable[[], bool]] = None,
     ) -> Dict[str, Any]:
         """Deliver an ACTIVE DB task's staged records with NO review gate.
 
@@ -644,6 +650,11 @@ class SyncService:
           genuinely fetched and staged its data correctly.
         * **It reuses the SAME per-record delivery path as the review gate** -
           the sink's own verdicts, never inferred from an HTTP status.
+
+        ``still_ours`` (SS-REPUSH-ALL) answers, with the re-push record locked
+        until the next commit, whether that record is still the one this run
+        began under. A run declared dead may still be sending when Re-push is
+        pressed: an order of the new re-push must not be marked sent by it.
 
         The review-gated ``approve`` path is untouched: it still claims the job,
         still pushes per batch, and the API path still stops at ``needs_review``.
@@ -705,6 +716,9 @@ class SyncService:
             summary["errorCode"] = "CONTRACT_GATE"
             return summary
 
+        if still_ours is not None and not still_ours():
+            self.db.commit()
+            return summary
         pending = self.staged.list_pending_for_entity(
             tenant_id, company_id, entity_type, job_type=AUTOCOUNT_SYNC
         )
@@ -727,7 +741,7 @@ class SyncService:
         upserts = [row for row in pending if row.op != STAGED_OP_DELETE]
         deletes = [row for row in pending if row.op == STAGED_OP_DELETE]
 
-        if upserts and not self._auto_push_upserts(upserts, sink=sink, job_id=job_id, summary=summary):
+        if upserts and not self._auto_push_upserts(upserts, sink=sink, job_id=job_id, summary=summary, still_ours=still_ours):
             return summary
         if deletes and not self._auto_push_deletes(
             deletes,
@@ -737,6 +751,7 @@ class SyncService:
             entity_type=entity_type,
             job_id=job_id,
             summary=summary,
+            still_ours=still_ours,
         ):
             return summary
 
@@ -783,6 +798,18 @@ class SyncService:
             self._account_failure(summary, exc, sink=sink)
             raise _ChunkCommitFailed(stored_error_text(exc, "Chunk commit failed")) from exc
 
+    def _stop_if_superseded(
+        self, still_ours: Optional[Callable[[], bool]], beat: Callable[[], None]
+    ) -> None:
+        """Before marks are written: leaves the re-push record locked until
+        their commit, or stops the push (as a lost lease when the job is also
+        dead, which is the usual case)."""
+        if still_ours is None or still_ours():
+            return
+        self.db.commit()
+        beat()
+        raise _PushSuperseded
+
     def _chunk_beat(self, job_id: str) -> Callable[[], None]:
         """The per-chunk heartbeat for a push (fix/job-lease-orphan-sweep).
         Called AFTER a chunk's own outcome is already durable (marked +
@@ -826,6 +853,7 @@ class SyncService:
         sink: EntitySink,
         job_id: str,
         summary: Dict[str, Any],
+        still_ours: Optional[Callable[[], bool]] = None,
     ) -> bool:
         """The upsert half of ``auto_push``. Marks + COMMITS per CHUNK as the
         sink resolves each one (fix/push-marks-per-chunk, prod finding
@@ -867,6 +895,7 @@ class SyncService:
                 beat()
                 return
             summary["requests"] = int(summary.get("requests") or 0) + 1
+            self._stop_if_superseded(still_ours, beat)
             chunk_pushed: List[AcStagedRecord] = []
             chunk_quarantined: List[AcStagedRecord] = []
             for record, result in zip(chunk_records, chunk_results or []):
@@ -936,6 +965,8 @@ class SyncService:
             # needs a rollback to protect anything: every already-applied
             # chunk stands, and the still-open session carries no partial
             # write of its own past that point.
+            self._stop_if_superseded(still_ours, beat)
+            self.db.commit()  # no lock is held while a request is in the air
             if records and hasattr(sink, "write_batch"):
                 kwargs: Dict[str, Any] = {}
                 if "on_chunk" in inspect.signature(sink.write_batch).parameters:
@@ -959,6 +990,8 @@ class SyncService:
             # caller bails without overwriting the terminal status.
             summary["leaseLost"] = True
             summary["error"] = str(exc)
+            return False
+        except _PushSuperseded:
             return False
         except _ChunkCommitFailed:
             # Already rolled back and accounted inside apply_chunk
@@ -996,6 +1029,7 @@ class SyncService:
         entity_type: str,
         job_id: str,
         summary: Dict[str, Any],
+        still_ours: Optional[Callable[[], bool]] = None,
     ) -> bool:
         """The delete half of ``auto_push`` (plan 22 S3, AC-22-21). Routes
         ``op='delete'`` staged rows to the sink's ``delete_batch`` (both
@@ -1039,6 +1073,7 @@ class SyncService:
                 beat()
                 return
             summary["requests"] = int(summary.get("requests") or 0) + 1
+            self._stop_if_superseded(still_ours, beat)
             by_verdict = {str(r.get("source_ref") or ""): r for r in (chunk_records or [])}
             handled: List[AcStagedRecord] = []
             failed: List[AcStagedRecord] = []
@@ -1124,6 +1159,8 @@ class SyncService:
             key_fields = tuple(str(c) for c in key_fields if str(c).strip())
             pairs = pairs_from_refs(refs, key_fields=key_fields) or None
         try:
+            self._stop_if_superseded(still_ours, beat)
+            self.db.commit()  # no lock is held while a request is in the air
             if entity_type in LINKED_DOCUMENT_ENTITY_TYPES and hasattr(sink, "delete_doc_keys"):
                 # AC-CANCEL-PULL - the doc-feed deletions door (CRM #1623):
                 # `{doc_date_from, doc_date_to, doc_keys}`, never `source_refs`.
@@ -1150,6 +1187,8 @@ class SyncService:
         except JobLeaseLost as exc:
             summary["leaseLost"] = True
             summary["error"] = str(exc)
+            return False
+        except _PushSuperseded:
             return False
         except _ChunkCommitFailed:
             # Already rolled back and accounted inside apply_chunk
