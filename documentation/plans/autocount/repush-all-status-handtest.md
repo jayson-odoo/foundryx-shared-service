@@ -18,7 +18,7 @@ A company with an active Sales Orders task that has more orders than one run sen
 9. Open the Review & Activate tab.
 
 ## Expected
-- After step 4: one line, "Re-push: reading orders, N waiting to be sent" or "Re-push: N waiting to be sent".
+- After step 4: one line, "Re-push: reading sales orders, N waiting to be sent" or "Re-push: N waiting to be sent".
 - After step 5: the same line is on this tab too.
 - After step 6: "Paused, N waiting to be sent", and N does not go down.
 - After step 7: N goes down with each run, with no reload of the page.

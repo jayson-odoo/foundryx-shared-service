@@ -27,3 +27,10 @@ Goal: our sync is never the reason AutoCount is slow.
 
 ## Settings (AutoCount open-REST connection, `provider.py`)
 `stockPageSize`, `oneRequestAtATime` (yes/no), `slowPageSeconds`, `stopAfterFailures`, `stopMinutes` - config_json keys with defaults when absent (no backfill).
+
+## What still waits, and a "Re-push all" (`repush_progress.py`)
+- `StagedRecordRepository.count_pending_for_entity` counts with the filter of `list_pending_for_entity` (`_pending_for_entity`), so the number on the task page is always what the next runs send. Change the filter there, never in one of the two.
+- `ac_watermark.cursor_json["repush"]` = `{startedAt, readAt, doneAt, refused}`, beside `pass`. `repush_progress.state_of` is the one place that decides reading / sending / done. A place that writes `cursor_json` as a whole goes through `repush_progress.carry`, or the record is lost.
+- `readAt` is set by a finished full read that began after the press, `doneAt` once by the run that sent the last record. A run says which press it saw by value (`token`), never by comparing clocks.
+- Refused records do not wait and are not sent again by themselves; `refused` is counted once, at the end. Pace, portion and request size are not touched by any of this.
+- The page reads the task again every 30 s while something waits (`use-autocount-etl.ts`).
