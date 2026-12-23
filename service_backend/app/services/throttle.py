@@ -46,6 +46,7 @@ from app.models.auth_throttle import (
     THROTTLE_SCOPE_IP,
     THROTTLE_SCOPE_LEAD_GATEWAY,
     THROTTLE_SCOPE_LEAD_GATEWAY_KEY,
+    THROTTLE_SCOPE_LEAD_KEY_ADMIN,
     THROTTLE_SCOPE_DASHBOARDS_GATEWAY,
     THROTTLE_SCOPE_DASHBOARDS_GATEWAY_KEY,
     THROTTLE_SCOPE_HUB_API,
@@ -211,6 +212,12 @@ def _scope_policy(scope: str) -> tuple[int, timedelta, Optional[timedelta]]:
         return (
             settings.throttle_lead_gateway_key_max_requests,
             timedelta(minutes=settings.throttle_lead_gateway_key_window_minutes),
+            None,
+        )
+    if scope == THROTTLE_SCOPE_LEAD_KEY_ADMIN:
+        return (
+            settings.throttle_lead_key_admin_max,
+            timedelta(minutes=settings.throttle_lead_key_admin_window_minutes),
             None,
         )
     if scope == THROTTLE_SCOPE_DASHBOARDS_GATEWAY:
@@ -622,6 +629,13 @@ class ThrottleService:
 
     def record_lead_gateway_key_request(self, *, key_id: str) -> None:
         self.store.record_failure(THROTTLE_SCOPE_LEAD_GATEWAY_KEY, key_id)
+
+    def enforce_lead_key_admin(self, *, tenant_id: str) -> None:
+        """FOSS-28: check THEN count one gateway key create / revoke."""
+        retry = self.store.check(THROTTLE_SCOPE_LEAD_KEY_ADMIN, tenant_id)
+        if retry is not None:
+            raise Throttled(retry)
+        self.store.record_failure(THROTTLE_SCOPE_LEAD_KEY_ADMIN, tenant_id)
 
     # ---- Planner 3D gateway (own buckets, lane PLANNER-3D-S1) ----
 
