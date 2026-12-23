@@ -23,6 +23,7 @@ _MANAGE = require_permission("planner3d.jobs.manage")
 _KEYS = require_permission("planner3d.keys.manage")
 _HOOKS = require_permission("planner3d.webhooks.manage")
 _SETTINGS = require_permission("planner3d.settings.manage")
+# Platform key that may start the platform-wide ticks (same key as the operator routes).
 
 # SS-PLANNER3D-JOBS-LIST: the admin Jobs list + read-only detail, own tenant only.
 router.include_router(admin_jobs.build(_READ, lambda user: user.tenant_id), prefix="/job-list")
@@ -266,11 +267,6 @@ def scheduled_tasks(user: User = Depends(_READ), db: Session = Depends(get_db)) 
     return _tasks(db)
 
 
-@router.post("/scheduled-tasks/{job}/run", response_model=schemas.ScheduledTaskList)
-def run_scheduled_task(job: str, user: User = Depends(_SETTINGS), db: Session = Depends(get_db)) -> schemas.ScheduledTaskList:
-    try:
-        tasks_service.run_now(job)
-    except P3Error as exc:
-        raise _http(exc)
-    db.expire_all()
-    return _tasks(db)
+# FOSS-28: Run now is not here. Both ticks are platform-wide (they work every
+# tenant's queue), so only the platform operator starts them
+# (``POST /platform/planner3d/scheduled-tasks/{job}/run``).

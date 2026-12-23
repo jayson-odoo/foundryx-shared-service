@@ -199,9 +199,9 @@ describe('Model engine', () => {
 });
 
 describe('3D Planner scheduled tasks source', () => {
-  it('lists and runs through the planner3d service with the settings permission', async () => {
+  it('Run now needs the platform key: tenants see the list only (FOSS-28)', async () => {
     const { PLANNER3D_TASK_SOURCE } = await import('@/hooks/use-planner3d');
-    expect(PLANNER3D_TASK_SOURCE.managePermission).toBe('planner3d.settings.manage');
+    expect(PLANNER3D_TASK_SOURCE.managePermission).toBe('tenants.manage_modules');
     expect(PLANNER3D_TASK_SOURCE.viewKey).toBe('planner3d.scheduled-tasks');
   });
 });
