@@ -10,6 +10,9 @@ regenerate it, then describe what changed in the public routes.
 
 ## [Unreleased]
 
+### Added
+- Routes under `/api/v1/omnichannel` for a workspace's workflow runs: `GET /workflows/runs` lists every run of the workflows it owns, newest first, and `GET` and `PUT /workflows/settings` read and set its run retention (`runRetentionDays`).
+
 ### Changed
 - The catalog response type gained `workspaceId` (commit 2036b494, after tag `foundryx-shared-service-client-v0.1.0`; it shipped only inside `@foundryx/workflow-builder` 0.1.0, which bundles this client). The next release of this package carries it.
 

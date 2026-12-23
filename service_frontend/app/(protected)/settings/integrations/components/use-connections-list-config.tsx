@@ -32,6 +32,7 @@ const TYPE_LABELS: Record<string, string> = {
   storage: 'Storage',
   llm: 'LLM',
   erp: 'ERP',
+  image_registry: 'App image',
 };
 
 const STATIC_FILTER_FIELDS: FilterFieldDef[] = [
@@ -102,7 +103,12 @@ export function useConnectionsListConfig({
         type: 'enum',
         options: providers.map((p) => ({ label: p.title, value: p.provider })),
       },
-      ...STATIC_FILTER_FIELDS.slice(1),
+      ...STATIC_FILTER_FIELDS.slice(1).map((f) =>
+        // Only the operator workspace can connect an image registry.
+        f.field === 'type' && !providers.some((p) => p.type === 'image_registry')
+          ? { ...f, options: f.options?.filter((o) => o.value !== 'image_registry') }
+          : f,
+      ),
     ],
     [providers],
   );
