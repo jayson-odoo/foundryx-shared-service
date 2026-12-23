@@ -1,6 +1,6 @@
 'use client';
 
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import Link from 'next/link';
 import {
   CalendarClock,
@@ -10,6 +10,7 @@ import {
   LoaderCircleIcon,
   Pause,
   Play,
+  Send,
   SlidersHorizontal,
   TriangleAlert,
 } from 'lucide-react';
@@ -47,11 +48,13 @@ import {
   type AutocountAlertDraft,
   HTTP_PRESETS,
   isDocumentEntity,
+  isSending,
   mappingSourceColumns,
   mappingSourceColumnsForTask,
   mergeTaskEcho,
   validateAlertDraft,
 } from '@/lib/autocount-etl';
+import { dateKey } from '@/lib/datetime';
 import { autocountService } from '@/services/autocount-service';
 import type {
   AutocountEtlSourceConfig,
@@ -69,6 +72,7 @@ import {
   acCompanyHref,
   entityLabel,
   isHttpOnlyEntity,
+  sendStatusLine,
   taskLastRunDelivery,
   type AcTaskTab,
 } from '../../../../../components/autocount-meta';
@@ -134,6 +138,29 @@ function IncidentBanner({
   );
 }
 
+/** SS-REPUSH-ALL - one line under the header while records wait to be sent. */
+function SendStatusBanner({ task }: { task: AutocountEtlTask }) {
+  const { formatTime, formatDateTime, timeZone } = useDatetime();
+  const line = sendStatusLine(task, (iso) =>
+    dateKey(iso, { timeZone }) === dateKey(new Date(), { timeZone })
+      ? formatTime(iso)
+      : formatDateTime(iso),
+  );
+  if (!line) return null;
+  return (
+    <Alert
+      variant={task.sendError ? 'warning' : 'info'}
+      appearance="light"
+      data-testid="task-send-status"
+    >
+      <AlertIcon>{task.sendError ? <TriangleAlert /> : <Send />}</AlertIcon>
+      <AlertTitle className="min-w-0">
+        <ClampedText text={task.sendError ? `${line}. ${task.sendError}` : line} lines={2} />
+      </AlertTitle>
+    </Alert>
+  );
+}
+
 /**
  * The Database-mode task editor (plan 22 §3): ONE surface, five tabs - Query ·
  * Mapping · Schedule · Review & Activate · Runs. Read-only by default, editable
@@ -170,7 +197,16 @@ export function TaskEditorView({ companyId, entityType, initialTab = 'query' }: 
   const { presets } = useAutocountMappingPresets(companyId, entityType);
   const { fetchLines } = useLineFetcher();
   const etlPreview = useEtlTaskPreview(companyId, entityType, apply, task?.previewJobId);
-  const lifecycle = useEtlTaskLifecycle(companyId, entityType, apply);
+  // The task a lifecycle call just answered with, for the "Run now" toast.
+  const lastEcho = useRef<AutocountEtlTask | null>(null);
+  const applyEcho = useCallback(
+    (echo: AutocountEtlTask) => {
+      lastEcho.current = echo;
+      apply(echo);
+    },
+    [apply],
+  );
+  const lifecycle = useEtlTaskLifecycle(companyId, entityType, applyEcho);
   const runsConfig = useAutocountRunsListConfig(companyId, { variant: 'task', entityType });
   const [runsKey, setRunsKey] = useState(0);
   const columnsProbe = usePreviewColumnsMap();
@@ -741,7 +777,16 @@ export function TaskEditorView({ companyId, entityType, initialTab = 'query' }: 
         run: async () => {
           const runId = await lifecycle.runNow();
           if (runId) {
-            done('Run finished.', { what: `${label} run finished`, forWhom: companyName });
+            const waiting = lastEcho.current?.waitingToSend ?? 0;
+            const count = waiting.toLocaleString('en-US');
+            if (waiting > 0) {
+              done(`Run done, ${count} waiting to be sent.`, {
+                what: `${label} run done, ${count} waiting to be sent`,
+                forWhom: companyName,
+              });
+            } else {
+              done('Run finished.', { what: `${label} run finished`, forWhom: companyName });
+            }
             onRan();
           }
         },
@@ -818,13 +863,21 @@ export function TaskEditorView({ companyId, entityType, initialTab = 'query' }: 
           )}
         </span>
       ),
-      banner: ({ setActiveTab }) =>
-        task.openIncident ? (
+      banner: ({ setActiveTab }) => {
+        const incident = task.openIncident ? (
           <IncidentBanner
             incident={task.openIncident}
             onViewRuns={can(AC_SYNC_READ) ? () => setActiveTab('runs') : null}
           />
-        ) : null,
+        ) : null;
+        if (!isSending(task)) return incident;
+        return (
+          <div className="flex flex-col gap-2">
+            {incident}
+            <SendStatusBanner task={task} />
+          </div>
+        );
+      },
       tabs: [
         {
           id: 'query',
@@ -952,7 +1005,7 @@ export function TaskEditorView({ companyId, entityType, initialTab = 'query' }: 
           label: 'Review & Activate',
           icon: CircleCheck,
           disabled: !querySaved,
-          render: () => (
+          render: ({ setActiveTab }) => (
             <div className="flex flex-col gap-4 py-2">
               {revertedBySourceChange && (
                 <Alert variant="warning" appearance="light" data-testid="task-source-reverted">
@@ -972,6 +1025,7 @@ export function TaskEditorView({ companyId, entityType, initialTab = 'query' }: 
                 preview={etlPreview}
                 lifecycle={lifecycle}
                 onRan={onRan}
+                onViewRuns={can(AC_SYNC_READ) ? () => setActiveTab?.('runs') : null}
                 entities={detail?.entities ?? []}
                 reloadTask={reload}
               />

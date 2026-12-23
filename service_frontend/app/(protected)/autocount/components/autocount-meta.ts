@@ -4,6 +4,7 @@ import { PRESETS, TRANSFORM_PRESET } from '@/lib/autocount-formula';
 import type {
   AutocountDeliveryMode,
   AutocountEtlStatus,
+  AutocountEtlTask,
   AutocountJobStatus,
   AutocountPullSnapshotStatus,
   AutocountRunMode,
@@ -486,6 +487,43 @@ export function applyPreset(key: string): { transform: string; formula: string |
  */
 export function entityLabel(entityType: string): string {
   return humanizeFieldKey(entityType);
+}
+
+/** "sales orders", "categories": the entity label for more than one of them. */
+export function entityLabelMany(entityType: string): string {
+  const label = entityLabel(entityType);
+  // An acronym keeps its capitals ("AR knock-offs").
+  const one = /^[A-Z]{2}/.test(label) ? label : label.charAt(0).toLowerCase() + label.slice(1);
+  if (one.endsWith('s')) return one;
+  if (/[^aeiou]y$/.test(one)) return `${one.slice(0, -1)}ies`;
+  return /(ch|sh|x)$/.test(one) ? `${one}es` : `${one}s`;
+}
+
+/** What the task page says while a re-push is on or something waits after a
+ * run; null = nothing to say. The states come from the server
+ * (`task.repush.state`), this only words them. */
+export function sendStatusLine(
+  task: Pick<
+    AutocountEtlTask,
+    'entityType' | 'etlStatus' | 'lastRunAt' | 'waitingToSend' | 'repush' | 'sendResumesAt'
+  >,
+  formatResume: (iso: string) => string,
+): string | null {
+  const waiting = task.waitingToSend ?? 0;
+  const on = task.repush != null && task.repush.state !== 'done';
+  if (!on && (waiting === 0 || !task.lastRunAt)) return null;
+  const count = waiting.toLocaleString('en-US');
+  if (task.etlStatus === 'paused') {
+    return waiting > 0 ? `Paused, ${count} waiting to be sent` : 'Re-push: paused';
+  }
+  if (task.sendResumesAt && waiting > 0) {
+    return `${count} waiting, goes on at ${formatResume(task.sendResumesAt)}`;
+  }
+  const parts = [
+    ...(task.repush?.state === 'reading' ? [`reading ${entityLabelMany(task.entityType)}`] : []),
+    ...(waiting > 0 ? [`${count} waiting to be sent`] : []),
+  ];
+  return `${on ? 'Re-push: ' : ''}${parts.join(', ')}`;
 }
 
 export function syncModeLabel(mode: string): string {

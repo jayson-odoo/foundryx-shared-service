@@ -1211,6 +1211,15 @@ export interface HttpPreviewInput {
  * per-(company, entity) DB extraction task, anchored on `ac_entity_config`
  * (decision Q13 - no free-form task entity).
  */
+/** How far a "Re-push all" is; decided by the server alone. */
+export interface AutocountRepush {
+  state: 'reading' | 'sending' | 'done';
+  startedAt: string | null; // ISO Z
+  finishedAt: string | null; // ISO Z
+  /** Refused by the consumer, or not mappable; these do not wait. */
+  refused: number;
+}
+
 export interface AutocountEtlTask {
   companyId: string;
   entityType: string;
@@ -1260,6 +1269,14 @@ export interface AutocountEtlTask {
    * failed sends (`runDeliveryLabel`); null when there is no such run. */
   lastRunRequests?: number | null;
   lastRunRequestsFailed?: number | null;
+  /** SS-REPUSH-ALL - records still waiting to be sent, all of them. */
+  waitingToSend?: number;
+  /** The last "Re-push all"; null when none was ever pressed. */
+  repush?: AutocountRepush | null;
+  /** When sending goes on, set only while it is held back (off hours). */
+  sendResumesAt?: string | null; // ISO Z
+  /** The last run's error, set only when it sent none although some wait. */
+  sendError?: string | null;
   /** AUTOCOUNT-LOAD-STRATEGY s6 - pages / run time of this task's last good
    * run, for the hint under its own "Pause between pages". */
   pageRunHint?: PageRunFieldHint | null;

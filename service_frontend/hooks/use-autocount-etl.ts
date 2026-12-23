@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { ApiError } from '@/lib/api-client';
-import { readFieldErrors, readTaskError } from '@/lib/autocount-etl';
+import { isSending, readFieldErrors, readTaskError } from '@/lib/autocount-etl';
 import {
   defaultPreviewJobPollDelay,
   pollPreviewJob,
@@ -64,6 +64,27 @@ export interface UseAutocountEtlTaskResult {
   reload: () => void;
 }
 
+/** How often the page reads the task again while something waits. */
+const SEND_REFRESH_MS = 30_000;
+
+/** The part of a task that only runs change, never the editor. */
+function runFieldsOf(task: AutocountEtlTask): Partial<AutocountEtlTask> {
+  return {
+    waitingToSend: task.waitingToSend,
+    repush: task.repush,
+    sendResumesAt: task.sendResumesAt,
+    sendError: task.sendError,
+    lastRunAt: task.lastRunAt,
+    lastRunError: task.lastRunError,
+    lastRunErrorCode: task.lastRunErrorCode,
+    lastRunRequests: task.lastRunRequests,
+    lastRunRequestsFailed: task.lastRunRequestsFailed,
+    nextIncrementalAt: task.nextIncrementalAt,
+    nextReconcileAt: task.nextReconcileAt,
+    openIncident: task.openIncident,
+  };
+}
+
 export function useAutocountEtlTask(
   companyId: string,
   entityType: string,
@@ -99,6 +120,36 @@ export function useAutocountEtlTask(
       cancelled = true;
     };
   }, [companyId, entityType, reloadKey]);
+
+  // While something waits (or a re-push reads) the page follows it by itself.
+  // Quiet: no loading state, and only what a run changes is taken over, so an
+  // open edit is never touched. An answer that a save or an action overtook is
+  // dropped.
+  const taskRef = useRef(task);
+  useEffect(() => {
+    taskRef.current = task;
+  }, [task]);
+  const following = task !== null && isSending(task);
+  useEffect(() => {
+    if (!following) return;
+    let cancelled = false;
+    const timer = setInterval(() => {
+      const asked = taskRef.current;
+      autocountService
+        .getEtlTask(companyId, entityType)
+        .then((loaded) => {
+          if (cancelled || taskRef.current !== asked) return;
+          setTask((shown) => (shown ? { ...shown, ...runFieldsOf(loaded) } : shown));
+        })
+        .catch(() => {
+          // The next turn asks again; the last known number stays.
+        });
+    }, SEND_REFRESH_MS);
+    return () => {
+      cancelled = true;
+      clearInterval(timer);
+    };
+  }, [companyId, entityType, following]);
 
   const save = useCallback(
     async (
