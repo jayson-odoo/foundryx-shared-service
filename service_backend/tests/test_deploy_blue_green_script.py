@@ -332,9 +332,15 @@ def test_the_studio_comes_after_everything_the_release_needs_and_every_step_has_
     assert _line_index(calls, " logout ghcr.io") > _line_index(calls, f" pull {STUDIO_PIN}")
     # `timeout -k <grace> <limit> ...` (0 = no limit). A wait for the ssh port and the lock, the slowest release and the
     # slowest studio together fit the CI step, or a stalled download turns a finished release red.
-    studio = [line.split() for line in limited if line.split()[1] == "-k"]
-    assert len(studio) == 6 and all(int(words[3]) > 0 for words in studio)
-    slowest = sum(int(words[2]) + int(words[3]) for words in studio)
+    steps_with_limit = [line.split() for line in limited if line.split()[1] == "-k"]
+    counts = [words for words in steps_with_limit if "modules.ideation.release_check" in words]  # before the swap
+    studio = [words for words in steps_with_limit if words not in counts]
+    assert len(counts) == 1 and len(studio) == 6 and all(int(words[3]) > 0 for words in steps_with_limit)
+
+    def longest(steps):
+        return sum(int(words[2]) + int(words[3]) for words in steps)
+
+    slowest = longest(studio)
     text = SCRIPT.read_text()
 
     def default(name):
@@ -344,7 +350,7 @@ def test_the_studio_comes_after_everything_the_release_needs_and_every_step_has_
         return len(re.search(rf"^for svc in ({first} [^;]+); do", text, re.M)[1].split())
 
     lock_wait, tick = default("DEPLOY_LOCK_TIMEOUT_SECONDS"), int(re.search(r"^TICK_SECONDS=(\d+)", text, re.M)[1])
-    release = default("DRAIN_SECONDS") + tick * (
+    release = longest(counts) + default("DRAIN_SECONDS") + tick * (
         waited_for("backend") * default("HEALTH_WAIT_TICKS") + waited_for("worker_workflow") * default("WORKER_WAIT_TICKS"))
     assert slowest <= lock_wait  # so a CI retry gets the lock from a first attempt that is still at the studio
     steps = [s for job in yaml.safe_load((REPO / ".github/workflows/deploy.yml").read_text())["jobs"].values() for s in job.get("steps", [])]
