@@ -187,6 +187,7 @@ def rename(db: Session, user: StudioUser, design_id: str, body: Any) -> Dict[str
                 db.rollback()
                 raise P3Error(409, "lead_fixed", LEAD_FIXED)
             row.lead_ref = lead_ref
+            row.quotation_json = None  # it was the other lead's quotation
     if name:
         row.name = name
     row.updated_at = _now()

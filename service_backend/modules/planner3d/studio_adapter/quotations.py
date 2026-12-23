@@ -26,6 +26,8 @@ logger = logging.getLogger(__name__)
 UNAVAILABLE = "The quotation could not be sent to the CRM. Try again in a minute."
 # The key's own set-up (its right, its company), never the person's fault.
 KEY_REFUSED = ("permission_denied", "planner_company_unresolved")
+# Worded by the CRM for a developer: said here for the salesperson.
+PLAIN_REFUSAL = {"planner_design_taken": "This design already belongs to another lead in the CRM."}
 ANSWER_TEXT = ("quotationId", "quotationNumber", "status", "total")
 
 
@@ -40,7 +42,8 @@ def _unavailable(design_id: str, reason: str) -> P3Error:
 
 def _version(db: Session, row: P3StudioDesign, wanted: Any) -> P3StudioDesignVersion:
     number = wanted if isinstance(wanted, int) and not isinstance(wanted, bool) else row.version_count
-    version = (
+    # Compared here first: a number past the database's integer size is an error there, not "no such version".
+    version = None if not 1 <= number <= row.version_count else (
         db.query(P3StudioDesignVersion)
         .filter(P3StudioDesignVersion.tenant_id == row.tenant_id, P3StudioDesignVersion.design_id == row.id,
                 P3StudioDesignVersion.version == number)
@@ -91,7 +94,8 @@ def send(db: Session, user: StudioUser, design_id: str, body: Any) -> Dict[str, 
         refusal = _refusal(answer)
         message = refusal.get("message")
         if refusal.get("code") not in KEY_REFUSED and isinstance(message, str) and message.strip():
-            raise P3Error(status, str(refusal.get("code") or "refused"), message.strip()[:500])
+            code = str(refusal.get("code") or "refused")
+            raise P3Error(status, code, PLAIN_REFUSAL.get(code, message.strip()[:500]))
     count = answer.get("itemCount") if isinstance(answer, dict) else None
     # The figures shown are the CRM's own, so an answer without them is no answer.
     if status != 200 or type(count) is not int or not all(isinstance(answer.get(k), str) for k in ANSWER_TEXT):

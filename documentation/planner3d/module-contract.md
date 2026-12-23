@@ -432,7 +432,7 @@ its own role. The CRM checks the person's rights and makes the quotation, or upd
 - `403`, `404`, `409`, `422`: the CRM's own sentence, e.g. the quotation was changed by hand or already sent.
 - `422` no saved version or no product; `409` no lead; a guest always gets `409`.
 - `503` the CRM is down, or the key or its right is wrong.
-`GET .../designs/{id}/quotation` answers what the last Send returned.
+`GET .../designs/{id}/quotation` answers what the last Send returned. Moving the design to another lead clears it.
 
 **G4 contact step, `POST /planner3d/studio/v1/studio/designs/{id}/contact`** (v1.7). Guests only (a CRM user: `409`). Body
 `{"name", "phone", "email"?, "consent": true}`. Answer, always the same: `200 {"sent": true}`; nothing about a lead or a known
