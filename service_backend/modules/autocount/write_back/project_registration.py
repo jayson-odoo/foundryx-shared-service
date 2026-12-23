@@ -408,7 +408,7 @@ class ProjectRegistrationService(WriteFrame):
             window = datetime.now(timezone.utc) - timedelta(seconds=frame.BUSY_WINDOW_SECONDS)
             self.actions.expire_stale_in_flight(company.tenant_id, company.id, self._lock, window)
             row.outcome = OUTCOME_IN_FLIGHT
-            operation = self.db.get(AcWriteOperation, op_id) if before is None else None
+            operation = self.ops.get(company.tenant_id, company.id, op_id) if before is None and op_id else None
             if operation is not None:  # with the in_flight row, before the call: a run that dies still waits
                 operation.snapshot_json = dict(operation.snapshot_json or {},
                                                **{FIRST_SENT: datetime.now(timezone.utc).isoformat()})
@@ -541,7 +541,7 @@ class ProjectRegistrationService(WriteFrame):
         label = f"{name}:{KIND}"
         request_hash = _hash(label, params)
         look_up: Optional[str] = None
-        sent_at = datetime.now(timezone.utc)
+        pending: Dict[str, Any] = {}  # what a pending create being resent held before this press
         existing = self.ops.by_key(tenant_id, company_id, key_id, idempotency_key)
         if existing is not None:
             if existing.op != label or existing.request_hash != request_hash:
@@ -554,33 +554,40 @@ class ProjectRegistrationService(WriteFrame):
                 self.db.refresh(existing)
             if existing.status == OUTCOME_DONE and existing.result_json:
                 return _stored(existing.result_json)
-            # refused / vendor error / pending: release the key and run again (a pending create
-            # looks its ProjNo up first, so it is never sent twice)
+            # refused / vendor error / pending edit: release the key and run again. A pending create keeps its
+            # row (and the time it was sent) and looks its ProjNo up first, so it is never sent twice
             if name == "create_doc" and existing.status == OUTCOME_PENDING:
                 stored_start = (existing.snapshot_json or {}).get(FIRST_SENT)
-                sent_at = datetime.fromisoformat(stored_start) if stored_start else existing.created_at
-                self._may_still_land = create_may_still_land(sent_at)
+                self._may_still_land = create_may_still_land(
+                    datetime.fromisoformat(stored_start) if stored_start else existing.created_at)
                 look_up = "ours" if (existing.snapshot_json or {}).get(SENT_WHEN_ABSENT) else "unknown"
-            self.ops.delete(existing)
-            self.db.commit()
+                pending = {"error_code": existing.error_code, "result_json": existing.result_json,
+                           "updated_at": existing.updated_at}
+            else:
+                self.ops.delete(existing)
+                self.db.commit()
         lock = lock_key(proj_no)
         window = datetime.now(timezone.utc) - timedelta(seconds=frame.BUSY_WINDOW_SECONDS)
         if self.ops.expire_stale_in_progress(tenant_id, company_id, KIND, lock, window):
             self.db.commit()  # a crashed run no longer holds the ProjNo
-        row = AcWriteOperation(
-            tenant_id=tenant_id, company_id=company_id, key_id=key_id, idempotency_key=idempotency_key,
-            request_hash=request_hash, op=label, doc_type=KIND, doc_key=lock, status=IN_PROGRESS,
-            snapshot_json={"projNo": proj_no, FIRST_SENT: sent_at.isoformat()},
-        )
         try:  # the partial unique index allows one in_progress operation per ProjNo
-            self.ops.add(row)
+            if look_up:
+                op_id = existing.id
+                if not self.ops.claim_pending(tenant_id, company_id, op_id):
+                    self.db.rollback()
+                    return RegResult(OUTCOME_REFUSED, OPERATION_IN_PROGRESS, IN_PROGRESS_MESSAGE, proj_no=proj_no)
+            else:
+                op_id = self.ops.add(AcWriteOperation(
+                    tenant_id=tenant_id, company_id=company_id, key_id=key_id, idempotency_key=idempotency_key,
+                    request_hash=request_hash, op=label, doc_type=KIND, doc_key=lock, status=IN_PROGRESS,
+                    snapshot_json={"projNo": proj_no, FIRST_SENT: datetime.now(timezone.utc).isoformat()},
+                )).id
             self.db.commit()
         except IntegrityError:
             self.db.rollback()
-            if self.ops.by_key(tenant_id, company_id, key_id, idempotency_key) is not None:
+            if not look_up and self.ops.by_key(tenant_id, company_id, key_id, idempotency_key) is not None:
                 return RegResult(OUTCOME_REFUSED, OPERATION_IN_PROGRESS, IN_PROGRESS_MESSAGE, proj_no=proj_no)
             return RegResult(OUTCOME_REFUSED, DOC_BUSY, IN_PROGRESS_MESSAGE, proj_no=proj_no)
-        op_id = row.id
         result = RegResult(OUTCOME_PENDING, INTERNAL_ERROR, proj_no=proj_no)
         try:
             result = run(company, op_id, look_up)
@@ -595,8 +602,21 @@ class ProjectRegistrationService(WriteFrame):
                 stored.result_json = _json_safe(result.answer())
                 if self.sent_when_absent or look_up == "ours":  # what a same-key resend needs to know
                     stored.snapshot_json = dict(stored.snapshot_json or {}, **{SENT_WHEN_ABSENT: True})
+                if look_up and not self.sent_when_absent and result.error_code != REGISTRATION_EXISTS:
+                    _keep_pending(stored, pending)
             self.db.commit()
         return result
+
+
+def _keep_pending(stored: AcWriteOperation, pending: Dict[str, Any]) -> None:
+    """A press that sent nothing settles nothing about the earlier send: unless it found the record, the
+    create stays pending as it was, and holds its ProjNo no longer than its own send does."""
+    if stored.status == OUTCOME_DONE:
+        return
+    if stored.status != OUTCOME_PENDING:
+        stored.status = OUTCOME_PENDING
+        stored.error_code, stored.result_json = pending["error_code"], pending["result_json"]
+    stored.updated_at = pending["updated_at"]
 
 
 def _not_found(proj_no: str) -> str:

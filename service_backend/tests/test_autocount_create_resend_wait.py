@@ -301,6 +301,51 @@ def test_registration_send_time_is_stored_before_the_post_so_a_dead_run_still_wa
     assert len(stored) == 1 and ops_mod.create_may_still_land(stored[0])
 
 
+def test_registration_wait_survives_a_press_refused_before_anything_was_sent(client, reg, db, monkeypatch):
+    monkeypatch.setattr("app.config.settings.autocount_write_timeout_retries", 0)
+    _reg_timed_out(client, reg)
+    company, connection = reg.h.company, reg.h.company.write_connection_id
+    company.write_connection_id = None
+    db.commit()
+    assert _reg_press(client, reg).json()["errorCode"] == "WRITE_DISABLED"
+    company.write_connection_id = connection
+    db.commit()
+    assert _reg_press(client, reg).json()["message"] == WAIT
+    assert len(reg.vendor.writes()) == 1
+    age_creates(db)
+    assert _reg_press(client, reg).json()["outcome"] == "done"
+    assert len(reg.vendor.writes()) == 2
+
+
+def test_registration_wait_survives_another_key_holding_the_same_number(client, reg, db, monkeypatch):
+    monkeypatch.setattr("app.config.settings.autocount_write_timeout_retries", 0)
+    _reg_timed_out(client, reg)
+    mine = db.query(AcWriteOperation).one()
+    other = AcWriteOperation(
+        tenant_id=mine.tenant_id, company_id=mine.company_id, key_id="other-key", idempotency_key="other",
+        request_hash="x", op=mine.op.replace("create_doc", "edit_doc"), doc_type=mine.doc_type,
+        doc_key=mine.doc_key, status="in_progress", snapshot_json={})
+    db.add(other)
+    db.commit()
+    assert _reg_press(client, reg).json()["errorCode"] == "DOC_BUSY"
+    db.expire_all()
+    other.status = "refused"
+    db.commit()
+    assert _reg_press(client, reg).json()["message"] == WAIT
+    assert len(reg.vendor.writes()) == 1
+
+
+def test_registration_press_that_sends_nothing_does_not_hold_the_number_longer(client, reg, db, monkeypatch):
+    monkeypatch.setattr("app.config.settings.autocount_write_timeout_retries", 0)
+    _reg_timed_out(client, reg)
+    op = db.query(AcWriteOperation).one()
+    held_since = op.updated_at = datetime.now(timezone.utc) - timedelta(seconds=300)
+    db.commit()
+    assert _reg_press(client, reg).json()["message"] == WAIT
+    db.expire_all()
+    assert db.query(AcWriteOperation).one().updated_at == held_since
+
+
 # ---- (g) nothing private in the answer or the log ------------------------------------------------
 
 def test_the_wait_names_no_customer_key_or_host(client, h, gw, caplog):
