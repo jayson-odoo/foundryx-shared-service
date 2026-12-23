@@ -1,6 +1,7 @@
 'use client';
 
 import { useCallback, useEffect, useState } from 'react';
+import { RECORD_ERROR_TOAST } from '@/lib/record-error-toast';
 import { toast } from '@/lib/toast';
 import { autocountSqlHostService } from '@/services/autocount-sql-host-service';
 import type { NotListedServer } from '@/types/autocount-sql-host';
@@ -43,11 +44,12 @@ export function useNotListedServers(onAllowed: (server: string) => void): NotLis
       setAllowing(row.connectionId);
       try {
         await autocountSqlHostService.allow(row.connectionId, row.server);
+        toast.dismiss(RECORD_ERROR_TOAST.id);
         toast.success(`${row.server} is on the list.`);
         onAllowed(row.server);
         reload();
       } catch (e) {
-        toast.error(e instanceof Error ? e.message : 'Could not allow this server.');
+        toast.error(e instanceof Error ? e.message : 'Could not allow this server.', RECORD_ERROR_TOAST);
         reload();
       } finally {
         setAllowing(null);
