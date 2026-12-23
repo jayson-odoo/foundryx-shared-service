@@ -398,6 +398,11 @@ Other outcomes:
   landed), `ANSWER_UNPARSEABLE`, `READ_FAILED` (the read-back failed after a write), `DOC_AMBIGUOUS`,
   `INTERNAL_ERROR`, `DEADLINE_EXCEEDED` (an operation that ran past its overall deadline; for a
   primitive it stays a 409 refusal). For an operation, resume reads AutoCount and decides.
+  A create sent again with the same key looks AutoCount up first. Not found within 7 minutes of the first
+  send (420 s, the same wait as an edit) = still `pending_verification` with "AutoCount is still being
+  checked. Press again in a few minutes.", the key is kept and nothing is sent; not found after that = the
+  create is sent once more. This holds for a time-out, a connect error, a bare `VENDOR_ERROR` and AutoCount's
+  own "Timeout expired"; a refusal with a stated reason runs again at once.
 - `vendor_error` (503): `VENDOR_REFUSED` (AutoCount refused the write, for example a replace PUT whose
   new row it rejects, or a delete of a received line; nothing was applied; its text is in `message`),
   `VENDOR_ERROR` (a bare failure; no text is passed on; inside an operation it is `pending_verification`
@@ -496,7 +501,7 @@ payloadChanged, warnings}`. `outcome` / `errorCode` are section 4 / 5's, when Au
 | `existing` | SO already made (or made and cancelled) for this `orderRef`; nothing sent. `payloadChanged: true` when the body differs from the one that made it (the SO is never changed) | 200 |
 | `recovered` | an earlier attempt's outcome was unknown; the SO was found in AutoCount (same debtor, lines and `ref`) and recorded; nothing sent twice | 200 |
 | `in_progress` | a write for this `orderRef` is running; retry later | 202 |
-| `unknown` | AutoCount may have saved it; retry: the retry looks it up first and never writes blind | 202 |
+| `unknown` | AutoCount may have saved it; retry: the retry looks it up first and never writes blind. Not found within 7 minutes of the first send = `unknown` again, nothing sent; after that the retry sends it once more | 202 |
 | `failed` | refused before anything was saved (`errorCode` says why); a retry with a corrected body runs fresh | section 5's status for `errorCode` |
 | `needs_attention` | the look-up found more than one candidate; a person decides | 503 |
 | `cancelled` | SO cancelled now | 200 |

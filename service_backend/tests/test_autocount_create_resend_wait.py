@@ -279,6 +279,28 @@ def test_registration_sent_again_and_timed_out_again_waits_from_the_new_send(cli
     assert len(reg.vendor.writes()) == 2
 
 
+def test_registration_send_time_is_stored_before_the_post_so_a_dead_run_still_waits(
+        client, reg, db, session_factory, monkeypatch):
+    from modules.autocount.write_back import timeout_readback
+
+    monkeypatch.setattr("app.config.settings.autocount_write_timeout_retries", 0)
+    _reg_timed_out(client, reg)
+    age_creates(db)
+    stored, real = [], timeout_readback.send_settled
+
+    def spy(*args, **kwargs):  # what another process would read if this one died during the post
+        other = session_factory()
+        try:
+            stored.append(datetime.fromisoformat(other.query(AcWriteOperation).one().snapshot_json["start"]))
+        finally:
+            other.close()
+        return real(*args, **kwargs)
+
+    monkeypatch.setattr(timeout_readback, "send_settled", spy)
+    _reg_press(client, reg)
+    assert len(stored) == 1 and ops_mod.create_may_still_land(stored[0])
+
+
 # ---- (g) nothing private in the answer or the log ------------------------------------------------
 
 def test_the_wait_names_no_customer_key_or_host(client, h, gw, caplog):

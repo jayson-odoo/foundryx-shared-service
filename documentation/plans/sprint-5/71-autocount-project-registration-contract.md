@@ -123,7 +123,9 @@ only `done` locks it (a same-key resend returns the stored answer). A `pending_v
 never sent blind: a same-key resend first reads the ProjNo. Found, when the earlier create was sent while
 AutoCount held no such ProjNo = it is that create's: `done` (differences as `FIELD_CHANGED`). Found, when
 it is not known whether the earlier create was sent (its run died) = `done` with the same fields, else
-`REGISTRATION_EXISTS`. Absent = sent again. A pending edit is simply sent again (a whole-record PUT is
+`REGISTRATION_EXISTS`. Absent within 7 minutes (420 s) of the last send = `pending_verification`
+`REGISTRATION_NOT_FOUND` with "AutoCount is still being checked. Press again in a few minutes.", nothing
+sent; absent after that = sent again. A pending edit is simply sent again (a whole-record PUT is
 safe to repeat) and judged by its read-back. While one write of a ProjNo is `pending_verification` (inside
 the 10-minute busy window), a create of the same ProjNo under another key is `409 DOC_BUSY`: never a
 second create while the first is unknown (a pending create holds the ProjNo for creates until its

@@ -20,7 +20,8 @@ Rules (owner, 11 Nov / 21 Nov):
 - an unclear create (timeout, connection drop, unreadable read-back) answers ``pending_verification``;
   a same-key resend looks the ProjNo up BEFORE any re-send: found = checked and ``done``, absent =
   still ``pending_verification`` while the first save may land, then sent again (found with other
-  fields = ``REGISTRATION_EXISTS``, for a person to link). A refusal (AutoCount's own reason) releases the key; only a confirmed success locks it.
+  fields = ``REGISTRATION_EXISTS``, for a person to link). A refusal (AutoCount's own reason) releases
+  the key; only a confirmed success locks it.
 """
 
 from __future__ import annotations
@@ -83,7 +84,7 @@ OPERATION_IN_PROGRESS = "OPERATION_IN_PROGRESS"
 
 IN_PROGRESS = "in_progress"
 SENT_WHEN_ABSENT = "sentWhenAbsent"  # operation snapshot: its create went out while the ProjNo was absent
-FIRST_SENT = "start"  # operation snapshot: when its create was first sent (the wait before a re-send counts from it)
+FIRST_SENT = "start"  # operation snapshot: when its create was last sent (the wait before a re-send counts from it)
 IN_PROGRESS_MESSAGE = "This change is still being saved in AutoCount. Please check again in a moment."
 
 Record = Dict[str, Any]
@@ -407,6 +408,10 @@ class ProjectRegistrationService(WriteFrame):
             window = datetime.now(timezone.utc) - timedelta(seconds=frame.BUSY_WINDOW_SECONDS)
             self.actions.expire_stale_in_flight(company.tenant_id, company.id, self._lock, window)
             row.outcome = OUTCOME_IN_FLIGHT
+            operation = self.db.get(AcWriteOperation, op_id) if before is None else None
+            if operation is not None:  # with the in_flight row, before the call: a run that dies still waits
+                operation.snapshot_json = dict(operation.snapshot_json or {},
+                                               **{FIRST_SENT: datetime.now(timezone.utc).isoformat()})
             try:
                 self.db.commit()  # in_flight + the exact body committed before the call
             except IntegrityError:  # another write of this ProjNo is in flight (one per ProjNo)
@@ -536,7 +541,7 @@ class ProjectRegistrationService(WriteFrame):
         label = f"{name}:{KIND}"
         request_hash = _hash(label, params)
         look_up: Optional[str] = None
-        first_sent = datetime.now(timezone.utc)
+        sent_at = datetime.now(timezone.utc)
         existing = self.ops.by_key(tenant_id, company_id, key_id, idempotency_key)
         if existing is not None:
             if existing.op != label or existing.request_hash != request_hash:
@@ -553,8 +558,8 @@ class ProjectRegistrationService(WriteFrame):
             # looks its ProjNo up first, so it is never sent twice)
             if name == "create_doc" and existing.status == OUTCOME_PENDING:
                 stored_start = (existing.snapshot_json or {}).get(FIRST_SENT)
-                first_sent = datetime.fromisoformat(stored_start) if stored_start else existing.created_at
-                self._may_still_land = create_may_still_land(first_sent)
+                sent_at = datetime.fromisoformat(stored_start) if stored_start else existing.created_at
+                self._may_still_land = create_may_still_land(sent_at)
                 look_up = "ours" if (existing.snapshot_json or {}).get(SENT_WHEN_ABSENT) else "unknown"
             self.ops.delete(existing)
             self.db.commit()
@@ -565,7 +570,7 @@ class ProjectRegistrationService(WriteFrame):
         row = AcWriteOperation(
             tenant_id=tenant_id, company_id=company_id, key_id=key_id, idempotency_key=idempotency_key,
             request_hash=request_hash, op=label, doc_type=KIND, doc_key=lock, status=IN_PROGRESS,
-            snapshot_json={"projNo": proj_no, FIRST_SENT: first_sent.isoformat()},
+            snapshot_json={"projNo": proj_no, FIRST_SENT: sent_at.isoformat()},
         )
         try:  # the partial unique index allows one in_progress operation per ProjNo
             self.ops.add(row)
@@ -576,7 +581,6 @@ class ProjectRegistrationService(WriteFrame):
                 return RegResult(OUTCOME_REFUSED, OPERATION_IN_PROGRESS, IN_PROGRESS_MESSAGE, proj_no=proj_no)
             return RegResult(OUTCOME_REFUSED, DOC_BUSY, IN_PROGRESS_MESSAGE, proj_no=proj_no)
         op_id = row.id
-        run_start = datetime.now(timezone.utc)
         result = RegResult(OUTCOME_PENDING, INTERNAL_ERROR, proj_no=proj_no)
         try:
             result = run(company, op_id, look_up)
@@ -591,8 +595,6 @@ class ProjectRegistrationService(WriteFrame):
                 stored.result_json = _json_safe(result.answer())
                 if self.sent_when_absent or look_up == "ours":  # what a same-key resend needs to know
                     stored.snapshot_json = dict(stored.snapshot_json or {}, **{SENT_WHEN_ABSENT: True})
-                if self.sent_when_absent:  # sent in this run: the next wait counts from here
-                    stored.snapshot_json = dict(stored.snapshot_json, **{FIRST_SENT: run_start.isoformat()})
             self.db.commit()
         return result
 
