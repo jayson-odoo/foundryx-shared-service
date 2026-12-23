@@ -308,7 +308,7 @@ export function ConfigurationTab({
             {(provider.copyValues ?? []).map((c) => (
               <FormRow key={c.label} label={c.label}>
                 <div className="max-w-sm">
-                  <CopyField value={c.value} ariaLabel={c.label} />
+                  <CopyField value={c.value} ariaLabel={c.label} wrap />
                 </div>
               </FormRow>
             ))}

@@ -194,7 +194,8 @@ describe('ConfigurationTab - copyValues', () => {
 
   it.each([true, false])('shows the addresses to copy (editing: %s)', (editing) => {
     render(<Wrapper editing={editing} provider={{ ...PROVIDER, copyValues: [{ label: 'Origin', value: ORIGIN }] }} />);
-    expect(screen.getByLabelText('Origin')).toHaveValue(ORIGIN);
+    // Text that wraps, not a one-line box that cuts a long address on a phone.
+    expect(screen.getByRole('textbox', { name: 'Origin' })).toHaveTextContent(ORIGIN);
     expect(screen.getByRole('button', { name: 'Copy Origin' })).toBeInTheDocument();
   });
 
