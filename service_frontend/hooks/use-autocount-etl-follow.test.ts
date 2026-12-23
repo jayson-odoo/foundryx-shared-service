@@ -70,4 +70,23 @@ describe('useAutocountEtlTask while something waits', () => {
     await act(async () => answer(task({ waitingToSend: 5 })));
     expect(result.current.task?.waitingToSend).toBe(3);
   });
+
+  it('follows a pause and a resume made on another screen, never a save made there', async () => {
+    getEtlTask.mockResolvedValueOnce(task({ etlStatus: 'paused', waitingToSend: 9 }));
+    const { result } = renderHook(() => useAutocountEtlTask('c1', 'customer'));
+    await settle();
+    getEtlTask.mockResolvedValueOnce(task({ etlStatus: 'active', waitingToSend: 7 }));
+    await settle(30_000);
+    expect(result.current.task).toMatchObject({ etlStatus: 'active', waitingToSend: 7 });
+
+    getEtlTask.mockResolvedValueOnce(task({ etlStatus: 'paused', waitingToSend: 7 }));
+    await settle(30_000);
+    expect(result.current.task?.etlStatus).toBe('paused');
+
+    // A draft is a save made elsewhere: this page still shows the old source,
+    // so it must not offer to activate it.
+    getEtlTask.mockResolvedValueOnce(task({ etlStatus: 'draft', waitingToSend: 7 }));
+    await settle(30_000);
+    expect(result.current.task?.etlStatus).toBe('paused');
+  });
 });
