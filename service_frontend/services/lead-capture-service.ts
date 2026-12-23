@@ -11,6 +11,7 @@ import type {
   LeadFormList,
   LeadFormQuestions,
   LeadKeyCreated,
+  LeadKeyScope,
   LeadKeyItem,
   LeadReceiverCreated,
   LeadReceiverItem,
@@ -22,7 +23,7 @@ import { realLeadCaptureService } from './lead-capture-service.real';
 export interface LeadCaptureService {
   listKeys(): Promise<LeadKeyItem[]>;
   /** Returns the full key ONCE. */
-  createKey(name: string): Promise<LeadKeyCreated>;
+  createKey(name: string, scope: LeadKeyScope): Promise<LeadKeyCreated>;
 
   listReceivers(): Promise<LeadReceiverItem[]>;
   /** Returns the signing secret ONCE. */

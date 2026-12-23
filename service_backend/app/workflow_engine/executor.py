@@ -733,6 +733,7 @@ def debug_execute(
     target_node_id: str,
     scratch: Dict[str, Dict[str, Any]],
     stale_node_ids: List[str],
+    caller_id: Optional[str] = None,
 ) -> List[Dict[str, Any]]:
     """Staleness-aware partial re-run (D16, branch-aware since plan 10 D6).
 
@@ -753,6 +754,9 @@ def debug_execute(
     # Nodes that genuinely produced an output last run (skipped/failed = none).
     produced = {rn.node_id for rn in run.nodes if rn.output_json is not None}
     ctx = _ctx_from_payload(run.trigger_payload_json or {})
+    # FOSS-25: a debug pass re-runs with the debugger's edits, so guarded
+    # actions act for the debugger, never for the run's original author.
+    ctx["_workflow.callerId"] = caller_id or ""
     correlation_key = run.correlation_key or resolve_correlation_key(doc, ctx)
     if correlation_key is not None:
         ctx["_workflow.correlationKey"] = correlation_key

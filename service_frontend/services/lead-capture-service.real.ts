@@ -23,10 +23,10 @@ export const realLeadCaptureService: LeadCaptureService = {
     const res = await apiFetch<{ data: LeadKeyItem[] }>(`${BASE}/keys`);
     return res.data;
   },
-  createKey(name) {
+  createKey(name, scope) {
     return apiFetch<LeadKeyCreated>(`${BASE}/keys`, {
       method: 'POST',
-      body: JSON.stringify({ name }),
+      body: JSON.stringify({ name, scope }),
     });
   },
 

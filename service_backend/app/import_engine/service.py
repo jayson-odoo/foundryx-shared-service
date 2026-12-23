@@ -801,6 +801,18 @@ class ImportService:
     def get_job(self, tenant_id: str, job_id: str) -> ImportJob:
         return self._require_job(tenant_id, job_id)
 
+    def get_job_for(
+        self, tenant_id: str, job_id: str, user_id: str, *, read_all: bool = False, write: bool = False
+    ) -> ImportJob:
+        """FOSS-28: a job is its owner's. ``imports.read_all`` (``read_all``)
+        widens READS to the tenant's jobs, never writes (mapping / commit).
+        Anyone else gets the same 404 as a missing job (no enumeration)."""
+        job = self._require_job(tenant_id, job_id)
+        owner = job.actor_user_id is not None and job.actor_user_id == user_id
+        if owner or (read_all and not write):
+            return job
+        raise HTTPException(404, "Import job not found.")
+
     def list_jobs(self, tenant_id, **kw):
         return self.repo.list(tenant_id, **kw)
 
