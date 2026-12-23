@@ -3374,7 +3374,19 @@ class OperationService:
         stored failure or pending outcome looks the document up first: found -> done (locked),
         several -> needs attention (locked), none -> released. None while the first save may still land
         (``create_may_still_land``) -> ``pending_verification``, the key and its first attempt kept: a post now
-        could make a second document."""
+        could make a second document. A stale ``in_progress`` create (its worker died) is unknown, not running: it
+        is flipped to ``pending_verification`` first, as ``_look_up_primitive`` does."""
+        if existing.status == IN_PROGRESS:
+            window = datetime.now(timezone.utc) - timedelta(seconds=BUSY_WINDOW_SECONDS)
+            if not self.ops.expire_stale_operation(tenant_id, company_id, existing.id, window):
+                return replay(existing)  # a live run: in progress
+            self.db.commit()
+            self.db.refresh(existing)
+        if existing.status == OUTCOME_PENDING and not existing.result_json:
+            # that run stored no answer, which a replay would read as still in progress
+            existing.error_code = existing.error_code or INTERNAL_ERROR
+            existing.result_json = _json_safe(primitive_answer(
+                PrimitiveResult(None, OUTCOME_PENDING, existing.error_code, LOOKUP_FAILED_MESSAGE)))
         info = existing.snapshot_json or {}
         earlier_open = bool(info.get(EARLIER_SEND_OPEN))  # the refusal answered a retry, not the send before it
         if not earlier_open and (existing.status == OUTCOME_REFUSED or (

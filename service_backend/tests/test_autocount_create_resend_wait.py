@@ -16,8 +16,10 @@ import pytest
 from app.main import app  # noqa: F401
 from app.models import DEFAULT_TENANT_ID
 from modules.autocount.models import AcWriteOperation
+from modules.autocount.routers.write_v1 import get_till_order_service
 from modules.autocount.write_back import operations as ops_mod
 from modules.autocount.write_back.primitives import PrimitiveResult
+from modules.autocount.write_back.till_orders import TillOrderService
 from tests.autocount_create_age import age_creates
 from tests.test_autocount_project_registration import PREFIX as REG_URL
 from tests.test_autocount_project_registration import PROJ, Rig, switch_on  # noqa: F401
@@ -468,6 +470,64 @@ def test_registration_press_that_read_an_older_state_does_not_send_again(
     op = db.query(AcWriteOperation).one()
     assert op.updated_at >= datetime.fromisoformat(op.snapshot_json["end"])
     assert len(reg.vendor.writes()) == 2
+
+
+# ---- the worker died during the create -----------------------------------------------------------
+
+def _dies(d, db, age):
+    """The create was sent and its worker died before it stored an answer, ``age`` seconds ago."""
+    # one session for the whole till request, as in production (the rig gives the ledger its own)
+    app.dependency_overrides[get_till_order_service] = lambda: TillOrderService(db, d.h.ops(), d.h.service())
+    d.h.vendor.timeout_next("POST", d.noun)
+    d.press()
+    db.expire_all()
+    op = db.query(AcWriteOperation).one()
+    at = datetime.now(timezone.utc) - timedelta(seconds=age)
+    info = dict(op.snapshot_json, start=at.isoformat())
+    for later in ("end", "vendorClass", ops_mod.EARLIER_SEND_OPEN):  # written only when the call ends
+        info.pop(later)
+    op.status, op.error_code, op.result_json, op.snapshot_json = "in_progress", None, None, info
+    op.created_at = op.updated_at = at
+    db.commit()
+
+
+DEAD = ops_mod.BUSY_WINDOW_SECONDS + 5
+
+
+def test_a_create_whose_worker_died_is_found_when_it_landed(door, db):
+    _dies(door, db, DEAD)
+    door.land_late()
+    r = door.press()
+    assert r.status_code == 200 and r.json()["outcome"] == "done", r.text
+    assert r.json()["docNo"] == door.docs()[0]["DocNo"]
+    assert len(door.posts()) == 1 and len(door.docs()) == 1
+
+
+def test_a_create_whose_worker_died_is_sent_once_when_nothing_is_there(door, db):
+    _dies(door, db, DEAD)
+    r = door.press()
+    assert r.status_code == 200 and r.json()["outcome"] == "done", r.text
+    door.press()
+    assert len(door.posts()) == 2 and len(door.docs()) == 1
+
+
+def test_a_create_that_is_still_running_is_left_alone(door, db):
+    _dies(door, db, ops_mod.BUSY_WINDOW_SECONDS - 30)
+    r = door.press()
+    assert r.json()["errorCode"] == "OPERATION_IN_PROGRESS", r.text
+    assert len(door.posts()) == 1
+    db.expire_all()
+    assert db.query(AcWriteOperation).one().status == "in_progress"
+
+
+def test_a_create_whose_worker_died_is_unknown_while_autocount_cannot_be_read(client, h, gw, db):
+    """No answer was ever stored: "still running" would be wrong now."""
+    d = Door(client, h, gw, *DOORS["quotation"])
+    _dies(d, db, DEAD)
+    h.vendor.fail_reads_next("quotationbyLastModified", 5)
+    r = d.press()
+    assert r.status_code == 202 and r.json()["outcome"] == "pending_verification", r.text
+    assert len(d.posts()) == 1
 
 
 # ---- (g) nothing private in the answer or the log ------------------------------------------------
