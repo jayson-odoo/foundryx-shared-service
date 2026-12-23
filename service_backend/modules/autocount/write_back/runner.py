@@ -48,7 +48,7 @@ from modules.autocount.write_back import guard
 from modules.autocount.write_back.guard import WriteNotAllowed
 from modules.autocount.write_back import payloads
 from modules.autocount.write_back.payloads import header_of, so_header_of
-from modules.autocount.write_back.operations import OperationResult, OperationService, _Done
+from modules.autocount.write_back.operations import LOOKUP_SETTLE_SECONDS, OperationResult, OperationService, _Done
 from modules.autocount.write_back.primitives import PrimitiveResult, PrimitiveService, vendor_message
 from modules.autocount.write_back.pull_docs import (
     MODE_DOC_DATE,
@@ -1637,6 +1637,10 @@ class _BatchRun:
         start = len(self.tap.writes)
         self.fault = fault
         first = send()
+        waited = True
+        if fault == "before":  # SS-CREATE-WAIT-BEFORE-RESEND: nothing found yet = wait, never a post
+            waited = send().get("outcome") == "pending_verification" and self._posts_since(since) == 0
+            self._age_create(f"{self.tag}-{key}")
         second = send()
         third = send()  # the key is settled now: a further resend changes nothing
         self._record(case, start)
@@ -1645,7 +1649,7 @@ class _BatchRun:
         landed = fault == "after"
         # AUTOCOUNT-PO-TIMEOUT-READBACK: a numbered create that landed is found by the timeout read-back itself
         first_expected = "done" if landed and number else "pending_verification"
-        ok = (first.get("outcome") == first_expected and second.get("outcome") == "done" and bool(found)
+        ok = (waited and first.get("outcome") == first_expected and second.get("outcome") == "done" and bool(found)
               and third.get("docNo") == second.get("docNo") and posts == 1)
         if landed:
             try:  # the document the resend named is the one AutoCount saved
@@ -1656,14 +1660,22 @@ class _BatchRun:
                          f"{second.get('docNo') or ''}; {posts} POST in ac_api_call_log").strip()
         case.status = PASS if ok else FAIL
 
+    def _age_create(self, idempotency_key: str) -> None:
+        """Move one stored create of this run past the wait, instead of sleeping for minutes."""
+        op = self.ops.ops.by_key(self.tenant_id, self.company.id, None, idempotency_key)
+        if op is not None:
+            start = datetime.now(timezone.utc) - timedelta(seconds=LOOKUP_SETTLE_SECONDS + 1)
+            op.snapshot_json = dict(op.snapshot_json or {}, start=start.isoformat())
+            self.db.commit()
+
     def b08(self, case: CaseResult) -> None:
         case.expected = ("the POST lands, then times out; the resend of the SAME key looks the document up "
                          "(<<New>> body: day list, debtor, time window, lines), answers done with its DocNo, 0 second POST")
         self._create_case(case, "b08", "after", None, 3)
 
     def b09(self, case: CaseResult) -> None:
-        case.expected = ("the call times out before anything is sent; the resend finds no document, releases the "
-                         "key and POSTs once: 1 POST in total")
+        case.expected = ("the call times out before anything is sent; a resend at once waits (0 POST); past the wait it "
+                         "finds no document, releases the key and POSTs once: 1 POST in total")
         self._create_case(case, "b09", "before", None, 4)
 
     def b10(self, case: CaseResult) -> None:

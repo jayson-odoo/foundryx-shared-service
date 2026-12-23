@@ -22,6 +22,7 @@ from app.main import app
 from modules.autocount.models import AcApiCallLog, AcWriteAction, AcWriteOperation
 from modules.autocount.write_back.client import AutoCountWriteClient
 from modules.autocount.write_back.reader import AutoCountDocReader
+from tests.autocount_create_age import age_creates
 from tests.test_autocount_write_back_gateway import _hdr, _key
 from tests.test_autocount_write_back_primitives import DB3, Harness
 from tests.write_back_host_pin import pin_test_write_host  # noqa: F401
@@ -352,6 +353,7 @@ def test_ac_71_17_unclear_create_not_found_is_pending_then_resend_looks_up_first
     r = client.post(PREFIX, json=create_body(), headers=rig.hdr())
     assert r.status_code == 202 and r.json()["outcome"] == "pending_verification", r.text
     assert code(r) == "WRITE_TIMEOUT"
+    age_creates(db)  # AutoCount had time to finish the first save
     before = len(rig.vendor.calls)
     again = client.post(PREFIX, json=create_body(), headers=rig.hdr())
     assert again.status_code == 200 and again.json()["outcome"] == "done", again.text
@@ -583,10 +585,11 @@ def test_ac_71_45b_a_crashed_create_found_with_other_fields_is_refused_exists(cl
     assert rig.vendor.writes() == []
 
 
-def test_ac_71_46_a_bare_5xx_on_create_is_checked_not_assumed(client, rig):
+def test_ac_71_46_a_bare_5xx_on_create_is_checked_not_assumed(client, rig, db):
     rig.vendor.next("POST", "NewProjectReg", "fail", status=503, text="")
     r = client.post(PREFIX, json=create_body(), headers=rig.hdr())
     assert r.status_code == 202 and r.json()["outcome"] == "pending_verification", r.text
+    age_creates(db)
     again = client.post(PREFIX, json=create_body(), headers=rig.hdr())
     assert again.status_code == 200 and again.json()["outcome"] == "done", again.text
 

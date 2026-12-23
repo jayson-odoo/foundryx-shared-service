@@ -70,6 +70,7 @@ from modules.autocount.write_back.primitives import (
     VENDOR_TIMEOUT_MESSAGE,
     PrimitiveResult,
     PrimitiveService,
+    is_vendor_timeout,
 )
 from modules.autocount.write_back.reader import DocReadError
 from modules.autocount.write_back.repository import (
@@ -108,6 +109,7 @@ OWNED_ACTIONS = "actionsCarryOperation"  # snapshot_json marker: this row's acti
 # crash sweep flipped is always settled.
 VENDOR_WRITE_TIMEOUT_SECONDS = 90  # = AutoCountWriteClient's default timeout
 LOOKUP_SETTLE_SECONDS = int(frame.ACTION_DEADLINE_SECONDS) + VENDOR_WRITE_TIMEOUT_SECONDS + 60
+CREATE_SETTLING_MESSAGE = "AutoCount is still being checked. Press again in a few minutes."
 LEGACY_MATCH_SLACK_SECONDS = 5  # app clock vs database clock, for rows written before actions carried them
 NOT_CHECKABLE_MESSAGE = ("This change could not be checked automatically. Check the document in AutoCount "
                          "before changing it again.")
@@ -386,6 +388,12 @@ class _LookupFailed(Exception):
 
 # The till-order layer sets this in the create params it builds (never read from a caller's body).
 MATCH_REF = "matchRef"
+
+
+def create_may_still_land(first_sent: datetime) -> bool:
+    """SS-CREATE-WAIT-BEFORE-RESEND: a create of unknown outcome first sent at ``first_sent`` may still be saving
+    in AutoCount, so "not there" proves nothing yet (the wait an edit keeps, ``LOOKUP_SETTLE_SECONDS``)."""
+    return (datetime.now(timezone.utc) - first_sent).total_seconds() < LOOKUP_SETTLE_SECONDS
 
 
 def _create_info(kind: str, params: Dict[str, Any], started: datetime) -> Dict[str, Any]:
@@ -3355,7 +3363,9 @@ class OperationService:
         """The answer for a resent create, or None when the key was released and the create must run.
         A stored refusal and a refusal AutoCount raised before saving release at once; any other
         stored failure or pending outcome looks the document up first: found -> done (locked),
-        several -> needs attention (locked), none -> released."""
+        several -> needs attention (locked), none -> released. None while the first save may still land
+        (``create_may_still_land``) -> ``pending_verification``, the key and its first attempt kept: a post now
+        could make a second document."""
         info = existing.snapshot_json or {}
         if existing.status == OUTCOME_REFUSED or (
             existing.status == OUTCOME_VENDOR_ERROR and info.get("vendorClass") in PRE_SAVE_REFUSALS
@@ -3380,6 +3390,9 @@ class OperationService:
         except _LookupFailed:
             return replay(existing)  # cannot prove nothing was saved: the stored answer stands
         if found is None:
+            if not self._create_answered(existing) and create_may_still_land(datetime.fromisoformat(info["start"])):
+                logger.info("autocount create %s waits: nothing found yet and the first save may still land", existing.id)
+                return self._unconfirmed(existing, replay, CREATE_SETTLING_MESSAGE)
             self._release_key(existing)
             return None
         existing.status, existing.error_code = OUTCOME_DONE, None
@@ -3388,6 +3401,14 @@ class OperationService:
             doc_key=found.get("DocKey"), doc_no=found.get("DocNo")), None))
         self.db.commit()
         return replay(existing)
+
+    @staticmethod
+    def _create_answered(existing: AcWriteOperation) -> bool:
+        """AutoCount refused the create with a reason: its save is over, nothing can land later. Its own SQL
+        timeout text is no such answer, nor is a bare failure page."""
+        return (existing.status == OUTCOME_VENDOR_ERROR and existing.error_code == VENDOR_REFUSED
+                and not is_vendor_timeout(str((existing.result_json or {}).get("message") or ""),
+                                          (existing.snapshot_json or {}).get("vendorClass")))
 
     def find_created_doc(self, company: AcCompany, kind: str, info: Dict[str, Any], *,
                          key_id: Optional[str] = None, operation_id: Optional[str] = None) -> Optional[Dict[str, Any]]:
