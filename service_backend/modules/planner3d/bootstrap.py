@@ -34,10 +34,13 @@ def register_engine_entities() -> None:
 
     from .catalogue_provider import PlannerCatalogueProvider
     from .deferred_actions import register_planner3d_deferred_actions
+    from .studio_adapter.image_registry import StudioImageRegistryProvider
 
     register_planner3d_deferred_actions()
     # The public planner's catalogue connection (PLANNER-3D-PUBLIC-S1).
     register_provider(PlannerCatalogueProvider())
+    # The designer image's registry sign-in: the operator's workspace only.
+    register_provider(StudioImageRegistryProvider())
 
 
 def create_schema_and_tables(engine: Engine) -> None:

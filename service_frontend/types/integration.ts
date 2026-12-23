@@ -25,6 +25,8 @@ export type IntegrationType =
   | 'migration'
   // PLANNER-3D-PUBLIC-S1: the public planner's product catalogue (CRM C1).
   | 'catalogue'
+  // DESIGNER-3D-FINISH: the designer image's registry sign-in (operator workspace only).
+  | 'image_registry'
   // Our own Google app for Google Forms (platform workspace only).
   | 'google_forms'
   // The servers inside our network an AutoCount source may use (platform
