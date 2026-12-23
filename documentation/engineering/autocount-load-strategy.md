@@ -32,5 +32,8 @@ Goal: our sync is never the reason AutoCount is slow.
 - `StagedRecordRepository.count_pending_for_entity` counts with the filter of `list_pending_for_entity` (`_pending_for_entity`), so the number on the task page is always what the next runs send. Change the filter there, never in one of the two.
 - `ac_watermark.cursor_json["repush"]` = `{startedAt, readAt, doneAt, refused}`, beside `pass`. `repush_progress.state_of` is the one place that decides reading / sending / done. A place that writes `cursor_json` as a whole goes through `repush_progress.carry`, or the record is lost.
 - `readAt` is set by a finished full read that began after the press, `doneAt` once by the run that sent the last record. A run says which press it saw by value (`token`), never by comparing clocks.
+- An open API read saves its row hashes AFTER its records are staged (`FetchResult.hashes`). Saved before, a run killed in between leaves records that look delivered and are never sent.
+- Before a run writes its place in the read (or those hashes) it checks that the re-push is still the one it began under (`sync._same_repush`): a run declared dead may still be reading when Re-push is pressed again.
+- A re-push whose full read was lost (failed, killed, replaced by "Run now") is read again by an ordinary tick (`scheduler._sweep_one`), never twice in a row.
 - Refused records do not wait and are not sent again by themselves; `refused` is counted once, at the end. Pace, portion and request size are not touched by any of this.
 - The page reads the task again every 30 s while something waits (`use-autocount-etl.ts`).

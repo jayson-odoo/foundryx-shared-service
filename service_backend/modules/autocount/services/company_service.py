@@ -1564,15 +1564,16 @@ class CompanyService:
             hashes_repo = RowHashRepository(self.db)
             for task in self.configs.list_for_company(tenant_id, company_id):
                 if task.source_impl == SOURCE_IMPL_AUTOCOUNT_HTTP:
-                    hashes_repo.invalidate_all(
-                        tenant_id, company_id, task.entity_type, stamp=stamp
-                    )
                     # A push task that has run sends everything again, so its
                     # page says so - and an earlier "all sent", which was about
                     # the old target, goes.
                     mark = self.watermarks.get(tenant_id, company_id, task.entity_type)
                     if mark is not None and task.delivery_mode != DELIVERY_MODE_PULL:
                         mark.cursor_json = repush_progress.start(mark.cursor_json, now=now)
+                        self.db.flush()  # before the hashes, as a run locks them
+                    hashes_repo.invalidate_all(
+                        tenant_id, company_id, task.entity_type, stamp=stamp
+                    )
         self.db.commit()
         self.db.refresh(company)
         return company

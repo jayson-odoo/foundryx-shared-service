@@ -24,6 +24,8 @@ Paused: "Paused, 12,000 waiting to be sent". Off hours: "12,000 waiting, goes on
 - **SRA-08 [BE]** Given a finished re-push, when new changes arrive, then it stays finished with the same time.
 - **SRA-09 [BE]** A task without a change column and an API task show the same states; so does a changed push target.
 - **SRA-10 [BE]** The count and the state are part of the task answer and have its permission.
+- **SRA-14 [BE]** Given a worker dies while an API task stores what it read, or a run declared dead comes back after a new press, then every order is still sent again and "done" never comes before that.
+- **SRA-15 [BE]** Given the full read of a re-push fails or is replaced, then the page gives the error and one of the next ordinary runs reads again, never two full reads in a row and none earlier than the schedule.
 - **SRA-11 [FE]** The line shows on every tab while a re-push is on or something waits, reads itself again about every 30 seconds, and never says "finished" or "all sent" while one waits.
 - **SRA-12 [FE]** The finished line stays on Review & Activate; "N refused" opens the Runs tab.
 - **SRA-13 [FE]** 1280 and 375 px: every state fits, no sideways scroll.

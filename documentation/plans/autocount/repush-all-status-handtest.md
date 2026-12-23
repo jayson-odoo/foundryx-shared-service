@@ -7,7 +7,7 @@ crew test copy
 A company with an active Sales Orders task that has more orders than one run sends, pointed at a test CRM.
 
 ## Steps
-1. Open AutoCount, Companies, the company, Sales Orders.
+1. Open AutoCount, Companies, the company, the Entities tab. In the row menu of Sales Orders choose Configure source.
 2. Open the Review & Activate tab.
 3. Press Re-push all and let the countdown end.
 4. Wait for the first run to end.
@@ -18,9 +18,10 @@ A company with an active Sales Orders task that has more orders than one run sen
 9. Open the Review & Activate tab.
 
 ## Expected
+- Right after step 3: "Re-push: reading sales orders", without a number until something waits.
 - After step 4: one line, "Re-push: reading sales orders, N waiting to be sent" or "Re-push: N waiting to be sent".
 - After step 5: the same line is on this tab too, one row high, with the waiting number readable. The arrow opens the full text and closes it again.
-- After step 6: "Paused, N waiting to be sent", and N does not go down.
+- After step 6: "Paused, N waiting to be sent", and N does not go down. If a run was already going when Pause was pressed, it still sends its portion (at most 5,000) and N drops once.
 - After step 7: N goes down with each run, with no reload of the page.
 - After step 8: the line is gone from the other tabs.
 - After step 9: "Re-push finished <date and time>, all sent" beside the button. "N refused" only if the CRM refused some.

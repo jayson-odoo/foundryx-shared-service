@@ -280,6 +280,32 @@ describe('TaskEditorView send status', () => {
     },
   );
 
+  it('is not an alert: a screen reader does not read out each new number', () => {
+    taskBox.current = configuredTask({ ...RAN, waitingToSend: 3, repush: repush() });
+    render(<TaskEditorView companyId="c1" entityType="customer" initialTab="query" />);
+    expect(screen.getByRole('note')).toBe(screen.getByTestId('task-send-status'));
+    expect(screen.queryByRole('alert')).toBeNull();
+  });
+
+  it('leaves no empty box while something waits before the first run', () => {
+    taskBox.current = configuredTask({ lastRunAt: null, waitingToSend: 3 });
+    render(<TaskEditorView companyId="c1" entityType="customer" initialTab="query" />);
+    expect(screen.queryByTestId('task-banners')).toBeNull();
+  });
+
+  it('gives the error of a re-push whose read failed', () => {
+    taskBox.current = configuredTask({
+      ...RAN,
+      waitingToSend: 0,
+      repush: repush({ state: 'reading' }),
+      sendError: 'Fetch failed.',
+    });
+    render(<TaskEditorView companyId="c1" entityType="customer" initialTab="query" />);
+    expect(screen.getByTestId('task-send-status')).toHaveTextContent(
+      'Re-push: reading customers. Fetch failed.',
+    );
+  });
+
   it('adds the error of a run that sent none', () => {
     taskBox.current = configuredTask({
       ...RAN,

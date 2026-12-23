@@ -477,6 +477,13 @@ def run_autocount_sync(db: Session, job: BackgroundJob) -> None:
             # SS-STOCK-PAGE-PAUSE-CONFIG - between the slices of a pause
             # between pages: beat, and stop once the job was aborted or swept.
             should_stop=lambda: _lease_status(service, job.id) is not None,
+            # An open API read hands its row hashes over; they are saved below,
+            # once its records are staged.
+            **(
+                {"persist_hashes": False}
+                if config.source_impl == SOURCE_IMPL_AUTOCOUNT_HTTP
+                else {}
+            ),
         )
     except Exception as exc:  # noqa: BLE001 - a setup fault, reported cleanly
         logger.exception("autocount sync setup failed for job %s", job.id)
@@ -1025,6 +1032,16 @@ def run_autocount_sync(db: Session, job: BackgroundJob) -> None:
     if _aborted(db, job.id):
         _abort(db, service, run, started)
         return
+
+    # Every record of this read is staged, so its hash may say "seen" now. Not
+    # when everything was marked for sending again meanwhile (a new target, a
+    # re-push after this run was declared dead): the hash would hide that.
+    if result.hashes and _same_repush(db, watermark_row, repush_token):
+        RowHashRepository(db).upsert_many(
+            tenant_id, company_id, entity_type, result.hashes,
+            seen_at=result.window_to or datetime.now(timezone.utc),
+        )
+    db.commit()
 
     # ── watermark: advance ONLY on a clean batch ─────────────────────────────
     #
@@ -1887,8 +1904,8 @@ def _run_paged_sql_db(
     )
     pass_started_at = cursor.pass_started_at or datetime.now(timezone.utc)
     # Safe to take per run although a pass spans several: a re-push closes the
-    # open pass and is refused while a run is going, so every page of the pass
-    # that completes was read after it.
+    # open pass, and a run that was going meanwhile (declared dead, but still
+    # reading) stops at its next page write below.
     repush_token = repush_progress.token(watermark_row.cursor_json)
     deadline = time.monotonic() + float(settings.autocount_run_time_budget_seconds)
 
@@ -2079,6 +2096,15 @@ def _run_paged_sql_db(
                 f"updated), {len(page.unchanged_refs)} unchanged, skipped, "
                 f"{failed} failed.",
             )
+
+            if not _same_repush(db, watermark_row, repush_token):
+                # Re-push was pressed after this read began and closed it.
+                # Writing the page's position would open it again, past the
+                # records that have to go once more.
+                lease_lost = _lease_status(service, job.id) is not None
+                truncated = True
+                page = None
+                break
 
             watermark_row.cursor_json = repush_progress.carry(watermark_row.cursor_json, {
                 # LEGACY keys, kept verbatim (coordinator fix-round): live
@@ -2753,6 +2779,14 @@ def extract_is_complete(result: FetchResult) -> bool:
         rows_scanned=rows_scanned,
         lookup_verification=result.lookup_verification,
     )
+
+
+def _same_repush(db: Session, watermark_row, run_token: Optional[str]) -> bool:
+    """Whether the stored re-push is still the one this run began under. Reads
+    the row fresh and locks it until the caller's commit, so a press lands
+    either before this check or after the write that follows it."""
+    db.refresh(watermark_row, with_for_update=True)
+    return repush_progress.token(watermark_row.cursor_json) == run_token
 
 
 def _finish_repush(

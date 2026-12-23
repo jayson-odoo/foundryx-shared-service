@@ -1275,7 +1275,8 @@ export interface AutocountEtlTask {
   repush?: AutocountRepush | null;
   /** When sending goes on, set only while it is held back (off hours). */
   sendResumesAt?: string | null; // ISO Z
-  /** The last run's error, set only when it sent none although some wait. */
+  /** The last run's error, set only when it sent none although some wait, or
+   * when the read of a re-push failed. */
   sendError?: string | null;
   /** AUTOCOUNT-LOAD-STRATEGY s6 - pages / run time of this task's last good
    * run, for the hint under its own "Pause between pages". */

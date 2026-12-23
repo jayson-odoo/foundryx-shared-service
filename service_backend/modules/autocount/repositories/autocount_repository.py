@@ -1429,6 +1429,25 @@ class SyncRunRepository:
             .first()
         )
 
+    def last_mode(
+        self, tenant_id: str, company_id: str, entity_type: str
+    ) -> Optional[str]:
+        """The mode of the task's latest finished run, whatever its outcome
+        (never a skipped tick)."""
+        return (
+            self.db.query(AcSyncRun.mode)
+            .filter(
+                AcSyncRun.tenant_id == tenant_id,
+                AcSyncRun.company_id == company_id,
+                AcSyncRun.entity_type == entity_type,
+                AcSyncRun.mode != RUN_MODE_SKIPPED,
+                AcSyncRun.finished_at.isnot(None),
+            )
+            .order_by(AcSyncRun.finished_at.desc())
+            .limit(1)
+            .scalar()
+        )
+
     def get_for_job(
         self, tenant_id: str, company_id: str, job_id: str
     ) -> Optional[AcSyncRun]:

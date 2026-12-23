@@ -48,7 +48,6 @@ import {
   type AutocountAlertDraft,
   HTTP_PRESETS,
   isDocumentEntity,
-  isSending,
   mappingSourceColumns,
   mappingSourceColumnsForTask,
   mergeTaskEcho,
@@ -154,6 +153,8 @@ function SendStatusBanner({ task }: { task: AutocountEtlTask }) {
       variant={task.sendError ? 'warning' : 'info'}
       appearance="light"
       data-testid="task-send-status"
+      // Its number changes by itself: not read out each time, unlike an alert.
+      role="note"
       icon={task.sendError ? <TriangleAlert /> : <Send />}
       text={task.sendError ? `${line}. ${task.sendError}` : line}
       keep={`${(task.waitingToSend ?? 0).toLocaleString('en-US')} waiting`}
@@ -870,9 +871,9 @@ export function TaskEditorView({ companyId, entityType, initialTab = 'query' }: 
             onViewRuns={can(AC_SYNC_READ) ? () => setActiveTab('runs') : null}
           />
         ) : null;
-        if (!isSending(task)) return incident;
+        if (sendStatusLine(task, (iso) => iso) === null) return incident;
         return (
-          <div className="flex flex-col gap-2">
+          <div className="flex flex-col gap-2" data-testid="task-banners">
             {incident}
             <SendStatusBanner task={task} />
           </div>

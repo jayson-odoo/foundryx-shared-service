@@ -727,3 +727,224 @@ def test_k_the_number_is_only_for_who_may_read_the_task(world, client):
     answer = client.get(path, headers=_auth(client, "noread@example.com", "limited1234"))
     assert answer.status_code == 403
     assert "waitingToSend" not in answer.text
+
+
+# ── review round: a stop at the wrong moment, and the guards behind "done" ───
+
+
+class ApiTask:
+    """The open API product task, active, with a made-up book of items."""
+
+    def __init__(self, db, company, count: int) -> None:
+        from tests.test_s13_http_stage_changed_only import _bare_array, _item
+
+        self.db, self.company = db, company
+        config = EntityConfigRepository(db).get(DEFAULT_TENANT_ID, company.id, ENTITY_PRODUCT)
+        config.etl_status = "active"
+        db.commit()
+        self.rows = [_item(f"P{n}") for n in range(count)]
+        self.answer: Callable[[httpx.Request], httpx.Response] = _bare_array(self.rows)
+
+    def press(self) -> None:
+        EtlService(self.db).repush_task(DEFAULT_TENANT_ID, self.company.id, ENTITY_PRODUCT)
+
+    def run(self, answer=None) -> None:
+        from tests.test_s13_http_stage_changed_only import _run as run_http
+
+        run_http(self.db, self.company.id, answer or self.answer)
+
+    def reconfigure(self, **changes) -> None:
+        self.db.expire_all()
+        config = EntityConfigRepository(self.db).get(
+            DEFAULT_TENANT_ID, self.company.id, ENTITY_PRODUCT
+        )
+        config.source_config = {**config.source_config, **changes}
+        self.db.commit()
+
+    def state(self):
+        body = _task_status(self.db, self.company.id, ENTITY_PRODUCT)
+        return (body["repush"] or {}).get("state"), body["waitingToSend"]
+
+    def pushed(self) -> Counter:
+        self.db.expire_all()
+        return Counter(
+            ref.rsplit(":", 1)[-1] for (ref,) in self.db.query(AcStagedRecord.source_ref).filter(
+                AcStagedRecord.company_id == self.company.id, AcStagedRecord.status == "PUSHED",
+            )
+        )
+
+
+def _kill_the_third_mapping(monkeypatch) -> None:
+    from modules.autocount.mapping import MappingEngine
+
+    mapped, original = [], MappingEngine.map_document
+
+    def die_on_the_third(self, raw):
+        mapped.append(raw)
+        if len(mapped) == 3:
+            raise WorkerKilled
+        return original(self, raw)
+
+    monkeypatch.setattr(MappingEngine, "map_document", die_on_the_third)
+
+
+def test_c_an_api_task_killed_while_it_stores_sends_every_record_again(
+    http_rig, monkeypatch  # noqa: F811
+):
+    task = ApiTask(*http_rig, 6)
+    task.run()
+    assert task.pushed() == {f"P{n}": 1 for n in range(6)}
+
+    task.press()
+    with monkeypatch.context() as patched:
+        _kill_the_third_mapping(patched)
+        with pytest.raises(WorkerKilled):
+            task.run()
+    task.db.rollback()
+    task.db.query(BackgroundJob).filter(BackgroundJob.status != "done").update(
+        {"status": JOB_FAILED}
+    )
+    task.db.commit()
+    assert task.state() == ("reading", 2)
+
+    task.run()
+    assert task.pushed() == {f"P{n}": 2 for n in range(6)}, "none may be left out"
+    assert task.state() == ("done", 0)
+
+
+def test_an_api_read_that_began_before_a_target_switch_never_completes_it(http_rig):  # noqa: F811
+    task = ApiTask(*http_rig, 4)
+    task.company.sink_impl = "sorento"
+    task.db.commit()
+
+    def switched_meanwhile(request: httpx.Request) -> httpx.Response:
+        CompanyService(task.db).set_sink_target(
+            DEFAULT_TENANT_ID, task.company.id, sink_impl="logging", sink_connection_id=None,
+        )
+        return task.answer(request)
+
+    task.run(switched_meanwhile)
+    assert task.state()[0] == "reading", "this read began before the switch"
+    before = task.pushed()
+    task.run()
+    assert task.state() == ("done", 0)
+    assert task.pushed() - before == {f"P{n}": 1 for n in range(4)}
+
+
+def test_a_read_that_cannot_prove_it_is_complete_is_not_done(http_rig):  # noqa: F811
+    task = ApiTask(*http_rig, 3)
+
+    def one_short(request: httpx.Request) -> httpx.Response:
+        page = int(request.url.params.get("page", request.url.params.get("Page", "1")))
+        return httpx.Response(200, json={
+            "TotalCount": 4, "Page": page, "PageSize": 50, "TotalPages": 1,
+            "Data": task.rows if page == 1 else [],
+        })
+
+    task.press()
+    task.run(one_short)
+    assert task.pushed() == {f"P{n}": 1 for n in range(3)}
+    assert task.state() == ("reading", 0), "a record is missing from this read"
+    task.run()
+    assert task.state() == ("done", 0)
+
+
+def test_the_record_survives_an_api_task_with_a_change_column(http_rig, monkeypatch):  # noqa: F811
+    _portion_of(monkeypatch, 2)
+    task = ApiTask(*http_rig, 3)
+    task.reconfigure(watermarkField="LastModified")
+    task.press()
+    task.run()
+    assert task.state()[0] == "reading", "a run from the change column on is not the full read"
+    cursor = task.db.query(AcWatermark).filter(
+        AcWatermark.company_id == task.company.id, AcWatermark.entity_type == ENTITY_PRODUCT,
+    ).one().cursor_json
+    assert len(cursor) > 1, "the run wrote its own position too"
+
+
+@pytest.mark.parametrize("page_size", [2, 50])
+def test_e_a_run_declared_dead_never_undoes_a_later_press(world, monkeypatch, page_size):
+    """The sweep declares a silent run dead, the owner presses again, and then
+    the run comes back from its read."""
+    from modules.autocount.sql_source.source import SqlDbSource
+
+    monkeypatch.setattr(settings, "autocount_page_size", page_size)
+    world.add(*(world.order(n) for n in range(7)))
+    world.press()
+    read, pressed = SqlDbSource.fetch_page, []
+
+    def slow_read(self, cursor):
+        page = read(self, cursor)
+        if not pressed and (page_size == 50 or cursor.pages_done == 1):
+            pressed.append(True)
+            world.db.query(BackgroundJob).update({"status": JOB_FAILED})
+            world.db.commit()
+            world.press()
+        return page
+
+    monkeypatch.setattr(SqlDbSource, "fetch_page", slow_read)
+    world.tick()
+    assert pressed and world.state()[0] == "reading"
+    assert not world.cursor().get("pass"), "the closed read stays closed"
+    before = len(world.crm.sent)
+    world.tick()
+    assert world.state() == ("done", 0)
+    assert Counter(world.crm.sent[before:]) == {f"SO-{n:06d}": 1 for n in range(7)}
+
+
+def _source_down(world, down: bool) -> None:
+    with world.book.begin() as conn:
+        conn.exec_driver_sql(
+            "ALTER TABLE so RENAME TO so_away" if down else "ALTER TABLE so_away RENAME TO so"
+        )
+
+
+def test_a_first_read_that_fails_gives_its_error_and_is_tried_again(world):
+    world.add(*(world.order(n) for n in range(3)))
+    world.press()
+    assert world.status()["sendError"] is None
+    _source_down(world, True)
+    assert world.tick().outcome == "FAILED"
+    body = world.status()
+    assert body["repush"]["state"] == "reading"
+    assert body["sendError"] and body["sendError"] == body["lastRunError"]
+    _source_down(world, False)
+
+    # At the task's own pace: a normal run in between, so a full read that
+    # keeps failing never holds back new changes.
+    modes = [world.tick().mode, world.tick().mode]
+    assert modes == ["incremental", "reconcile"]
+    assert world.state() == ("done", 0) and len(set(world.crm.sent)) == 3
+    assert world.status()["sendError"] is None
+    assert world.tick().mode == "incremental", "nothing is read in full after that"
+
+
+def test_an_error_from_before_the_press_is_not_the_answer_to_it(world):
+    world.add(world.order(1))
+    _source_down(world, True)
+    assert world.run("manual").outcome == "FAILED"
+    _source_down(world, False)
+    world.press()
+    body = world.status()
+    assert body["lastRunError"] and body["sendError"] is None
+
+
+def test_run_now_during_an_open_read_does_not_leave_the_repush_until_tomorrow(world, monkeypatch):
+    monkeypatch.setattr(settings, "autocount_page_size", 2)
+    monkeypatch.setattr(settings, "autocount_run_time_budget_seconds", 0)
+    world.add(*(world.order(n) for n in range(4)))
+    world.press()
+    assert world.tick().truncated is True
+    monkeypatch.setattr(settings, "autocount_run_time_budget_seconds", 600)
+    world.run("manual")
+    assert world.state()[0] == "reading"
+    assert world.tick().mode == "reconcile"
+    assert world.state() == ("done", 0)
+
+
+def test_a_draft_task_shows_no_repush(world):
+    world.add(world.order(1))
+    world.press()
+    world.config.etl_status = "draft"
+    world.db.commit()
+    assert world.status()["repush"] is None

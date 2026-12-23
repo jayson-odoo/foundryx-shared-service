@@ -483,7 +483,8 @@ class EtlTaskView:
     repush: Optional[Dict[str, Any]] = None
     # When sending goes on, set only while it is held back (off hours).
     send_resumes_at: Optional[datetime] = None
-    # The last run's own error, set only when it sent none although some wait.
+    # The last run's own error, set only when it sent none although some wait,
+    # or when the read of a re-push failed.
     send_error: Optional[str] = None
     # ── schedule (plan 22 S3, AC-22-12/13) ───────────────────────────────────
     next_incremental_at: Optional[datetime] = None
@@ -1537,7 +1538,17 @@ class EtlService:
         repush = repush_progress.state_of(
             watermark.cursor_json if watermark is not None else None, waiting=waiting
         )
+        if config.etl_status == ETL_STATUS_DRAFT:
+            repush = None  # nothing runs for a draft
         active = config.etl_status == ETL_STATUS_ACTIVE
+        # A read that failed after the press; an older error is not about it.
+        read_failed = (
+            repush is not None
+            and repush["state"] == repush_progress.REPUSH_READING
+            and config.last_run_at is not None
+            and repush["started_at"] is not None
+            and config.last_run_at >= repush["started_at"]
+        )
         return {
             "waiting_to_send": waiting,
             "repush": repush,
@@ -1545,7 +1556,9 @@ class EtlService:
                 self._held_back_until(config, now) if active and waiting else None
             ),
             "send_error": (
-                config.last_run_error if active and waiting and last_run_sent == 0 else None
+                config.last_run_error
+                if active and (waiting or read_failed) and last_run_sent == 0
+                else None
             ),
         }
 
@@ -3891,15 +3904,17 @@ class EtlService:
         # hash.
         now = datetime.now(timezone.utc)
         stamp = f"repush:{now.isoformat()}"
-        cleared = RowHashRepository(self.db).invalidate_all(
-            tenant_id, company_id, entity_type, stamp=stamp
-        )
         # Record the start, and CLOSE an open full read: it already passed
-        # records this re-push has to send again.
+        # records this re-push has to send again. Before the hashes, the same
+        # order in which a run locks the two.
         watermark = WatermarkRepository(self.db).get_or_create(
             tenant_id, company_id, entity_type
         )
         watermark.cursor_json = repush_progress.start(watermark.cursor_json, now=now)
+        self.db.flush()
+        cleared = RowHashRepository(self.db).invalidate_all(
+            tenant_id, company_id, entity_type, stamp=stamp
+        )
         if config.etl_status == ETL_STATUS_ACTIVE:
             # The very next scheduler sweep claims a `reconcile` (existing
             # claim path, no new mode) - the incremental schedule is

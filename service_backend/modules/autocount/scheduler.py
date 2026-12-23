@@ -54,7 +54,7 @@ from .models import (
 from .repositories import SyncJobRepository, SyncRunRepository, WatermarkRepository
 from .services.etl_service import EtlService, in_quiet_hours, quiet_hours_end
 from .bootstrap import MODULE_NAME as AUTOCOUNT_MODULE_NAME
-from . import office_hours
+from . import office_hours, repush_progress
 from .canonical.masters import ENTITY_STOCK_BALANCE
 
 logger = logging.getLogger("foundryx.autocount")
@@ -287,9 +287,11 @@ def _sweep_one(db: Session, config: AcEntityConfig, *, now: datetime) -> str:
     watermark = WatermarkRepository(db).get(
         config.tenant_id, config.company_id, config.entity_type
     )
+    pass_open = False
     if watermark is not None and isinstance(watermark.cursor_json, dict):
         pass_state = watermark.cursor_json.get("pass")
         if isinstance(pass_state, dict) and not pass_state.get("complete", False):
+            pass_open = True
             open_kind = pass_state.get("kind")
             #     !!  A SCHEDULER TICK NEVER RECORDS mode='manual' (NIT,
             #         review round 3).  !!
@@ -366,6 +368,22 @@ def _sweep_one(db: Session, config: AcEntityConfig, *, now: datetime) -> str:
             )
             db.commit()
         return "quiet"
+
+    #     !!  A RE-PUSH WHOSE FULL READ WAS LOST READS AGAIN (SS-REPUSH-ALL).  !!
+    # The read failed, its worker was killed before the first page, or "Run
+    # now" replaced it: this ordinary tick takes it over instead of leaving it
+    # to the next daily one. Never twice in a row, so a full read that keeps
+    # failing does not hold back new changes. No tick comes earlier for it.
+    if (
+        mode == RUN_MODE_INCREMENTAL
+        and not pass_open
+        and watermark is not None
+        and repush_progress.is_reading(watermark.cursor_json)
+        and SyncRunRepository(db).last_mode(
+            config.tenant_id, config.company_id, config.entity_type
+        ) != RUN_MODE_RECONCILE
+    ):
+        mode = RUN_MODE_RECONCILE
 
     next_incremental, next_reconcile = EtlService.next_run_times(
         source_config, now=now
