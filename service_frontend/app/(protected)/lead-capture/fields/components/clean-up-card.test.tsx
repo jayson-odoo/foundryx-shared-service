@@ -11,20 +11,15 @@ vi.mock('@/services/lead-capture-service', () => ({
     saveCleanUp: (...a: unknown[]) => saveCleanUp(...a),
   },
 }));
-const start = vi.fn();
-vi.mock('@/hooks/use-deferred-action', () => ({
-  useDeferredAction: () => ({ state: { status: 'idle' }, dimEntityIds: [], start, cancel: vi.fn(), reset: vi.fn() }),
-}));
 vi.mock('sonner', () => ({ toast: { success: vi.fn(), error: vi.fn(), custom: vi.fn(), dismiss: vi.fn() } }));
 
-const OFF: LeadCleanUp = { enabled: false, days: 90, due: 0, undelivered: 0, countedAt: null };
-const ON: LeadCleanUp = { enabled: true, days: 90, due: 3, undelivered: 1, countedAt: '2026-12-22T03:00:00Z' };
+const OFF: LeadCleanUp = { enabled: false, days: 90, due: 0, undelivered: 0 };
+const ON: LeadCleanUp = { enabled: true, days: 90, due: 3, undelivered: 1 };
 
 beforeEach(() => {
   vi.clearAllMocks();
   getCleanUp.mockResolvedValue(OFF);
   saveCleanUp.mockResolvedValue(OFF);
-  start.mockResolvedValue({ commitAt: '2026-12-22T03:00:10Z', windowSeconds: 10, failedCount: 0, parkedEntityIds: [] });
 });
 
 describe('CleanUpCard', () => {
@@ -50,19 +45,12 @@ describe('CleanUpCard', () => {
     expect(saveCleanUp).not.toHaveBeenCalled();
   });
 
-  it('warns about undelivered leads and deletes only what the warning covered', async () => {
+  it('says how many undelivered leads are kept and offers no way to delete them', async () => {
     getCleanUp.mockResolvedValue(ON);
     render(<CleanUpCard canManage />);
     expect(await screen.findByText('3 leads will be deleted in the next daily run.')).toBeInTheDocument();
-    expect(screen.getByText('1 undelivered lead kept')).toBeInTheDocument();
-    fireEvent.click(screen.getByRole('button', { name: 'Delete' }));
-    await waitFor(() =>
-      expect(start).toHaveBeenCalledWith(
-        'lead_capture_clean_up.delete_undelivered',
-        { entityType: 'lead_capture_clean_up', entityId: 'undelivered' },
-        { countedAt: '2026-12-22T03:00:00Z', days: 90 },
-      ),
-    );
+    expect(screen.getByText('1 undelivered lead kept.')).toBeInTheDocument();
+    expect(screen.getAllByRole('button').map((b) => b.textContent)).toEqual(['Save setting']);
   });
 
   it('shows someone without the right the setting but no way to change it', async () => {

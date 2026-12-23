@@ -10,18 +10,18 @@ crew test copy
 1. Open Lead Capture, Fields, and look at Old lead data.
 2. Turn the switch on, type 20, press Save setting.
 3. Type 90, press Save setting.
-4. [mac-only] Run the task `lead_capture.clean_up_due` once.
+4. [mac-only] Run the task `lead_capture.clean_up_due` once. Steps 5 to 7 need this.
 5. Open Lead Capture, Leads, then the first 91-day lead, and look at its delivery.
 6. Open the second 91-day lead and the 89-day lead.
-7. Go back to Fields, press Delete in the warning, then Cancel.
-8. Press Delete again and wait ten seconds.
-9. Turn the switch off and save. Repeat steps 1 to 3 at phone width.
+7. Go back to Fields and look at Old lead data.
+8. Turn the switch off and save.
+9. Prepare three fresh leads as in the setup and repeat steps 1 to 8 at phone width.
 
 ## Expected
 - Step 1: the switch is off and the days show 90.
 - Step 2: "Enter 30 to 3650 days." beside the field with the cursor in it, nothing saved.
-- Step 3: "1 lead will be deleted in the next daily run." and the warning "1 undelivered lead kept".
+- Step 3: "1 lead will be deleted in the next daily run." and "1 undelivered lead kept."
 - Step 5: no name, email, phone or answers; "Personal data deleted" shows the date and time, and there is no Redeliver button.
 - Step 6: both show every answer as before.
-- Step 7: the warning stays and the lead keeps its answers.
-- Step 8: "Undelivered leads deleted." and the warning goes.
+- Step 7: "1 undelivered lead kept.", no line about leads to be deleted, and no Delete button.
+- Step 8: "Lead data setting saved."; both lines go, and the switch is still off after a reload.

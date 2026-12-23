@@ -234,9 +234,6 @@ class LcDelivery(LeadCaptureBase):
     last_code = Column(Integer, nullable=True)
     last_error = Column(String(500), nullable=True)
     last_attempt_at = Column(UTCDateTime(), nullable=True)
-    # When the row last changed (null = not since migration 20261223_0320). The
-    # clean-up keeps a lead whose deliveries changed after a person's warning.
-    changed_at = Column(UTCDateTime(), nullable=True, onupdate=lambda: datetime.now(timezone.utc))
     created_at = _created()
 
 

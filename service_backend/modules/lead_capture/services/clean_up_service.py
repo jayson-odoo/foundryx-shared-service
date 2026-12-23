@@ -1,10 +1,10 @@
 """Lead clean-up: a company may have the personal data of its old leads deleted.
 
 Off until a person turns it on, with the company's own number of days
-(``lc_settings``). The daily run deletes only leads that were DELIVERED; a lead
-that was not is kept until a person, shown how many there are, deletes them
-(``clean_undelivered``). A lead's row stays with its ids, so a lead read from
-the platform again is still a repeat (``uq_lc_lead_source_platform_id``).
+(``lc_settings``). Only DELIVERED leads go. A lead that was not delivered is
+never deleted, by the run or by a person: ``clean_batch``, the only place that
+empties a lead, takes no others. A lead's row stays with its ids, so a lead
+read from the platform again is still a repeat (``uq_lc_lead_source_platform_id``).
 
 Logs hold counts only.
 """
@@ -16,14 +16,13 @@ from datetime import datetime, timedelta, timezone
 from typing import List, NamedTuple, Optional, Tuple
 
 from celery.exceptions import SoftTimeLimitExceeded
-from sqlalchemy import and_, not_, or_, select
+from sqlalchemy import and_, not_, select
 from sqlalchemy.orm import Query, Session
 
 from app.secrets import encrypt_secret
 
 from .. import schemas
 from ..models import (
-    DELIVERY_PENDING,
     DELIVERY_SUCCESS,
     PLATFORM_GOOGLE,
     LcDelivery,
@@ -38,15 +37,6 @@ DEFAULT_DAYS = 90
 BATCH_SIZE = 1000
 # Below the worker's 300 s soft limit; the task queues itself again when more is due.
 RUN_BUDGET_SECONDS = 200
-# Below the 60 s after which a countdown action still running is taken for dead.
-PERSON_BUDGET_SECONDS = 40
-# A delivery is stamped just before it is saved, maybe on another server: one
-# changed this shortly before a count is neither counted nor deleted.
-SETTLE = timedelta(minutes=1)
-
-
-class CleanUpError(Exception):
-    """Refused; the text is shown to the person."""
 
 
 class CleanUpResult(NamedTuple):
@@ -65,7 +55,7 @@ class Batch(NamedTuple):
 class CleanUpCount(NamedTuple):
     leads: int  # delivered: the next run deletes them
     deliveries: int
-    undelivered: int  # kept until a person deletes them
+    undelivered: int  # just as old, never deleted
 
 
 # -- the setting ---------------------------------------------------------------
@@ -95,14 +85,12 @@ def setting_item(db: Session, tenant_id: str, *, now: Optional[datetime] = None)
     days = row.clean_up_days if row else DEFAULT_DAYS
     if row is None or not row.clean_up_enabled:
         return schemas.CleanUpItem(enabled=False, days=days, due=0, undelivered=0)
-    now = now or datetime.now(timezone.utc)
-    before = now - timedelta(days=days)
+    before = (now or datetime.now(timezone.utc)) - timedelta(days=days)
     return schemas.CleanUpItem(
         enabled=True,
         days=days,
         due=_old(db.query(LcLead.id), tenant_id, before).filter(_delivered()).count(),
-        undelivered=_old(db.query(LcLead.id), tenant_id, before).filter(_undelivered(now)).count(),
-        countedAt=now,
+        undelivered=_old(db.query(LcLead.id), tenant_id, before).filter(not_(_delivered())).count(),
     )
 
 
@@ -128,25 +116,6 @@ def _delivered():
     )
 
 
-def _undelivered(counted_at: datetime):
-    """Not delivered as counted at ``counted_at``. A lead with a push waiting,
-    or whose deliveries changed after the count or shortly before it, is
-    neither counted nor deleted: the next count shows it."""
-    moment = counted_at - SETTLE
-    return and_(
-        not_(_delivered()),
-        not_(
-            _has_delivery(
-                or_(
-                    LcDelivery.status == DELIVERY_PENDING,
-                    LcDelivery.created_at > moment,
-                    LcDelivery.changed_at > moment,
-                )
-            )
-        ),
-    )
-
-
 def count_due(db: Session, *, now: Optional[datetime] = None) -> CleanUpCount:
     """What the next run would clean and what it keeps back, over every company
     that turned the clean-up on. Changes nothing."""
@@ -159,7 +128,7 @@ def count_due(db: Session, *, now: Optional[datetime] = None) -> CleanUpCount:
         deliveries += _old(pushes, tenant_id, before).filter(
             LcLead.id.in_(_old(db.query(LcLead.id), tenant_id, before).filter(_delivered()))
         ).count()
-        undelivered += _old(db.query(LcLead.id), tenant_id, before).filter(_undelivered(now)).count()
+        undelivered += _old(db.query(LcLead.id), tenant_id, before).filter(not_(_delivered())).count()
     return CleanUpCount(leads, deliveries, undelivered)
 
 
@@ -221,13 +190,13 @@ def _empty_deliveries(db: Session, lead_ids: List[str]) -> int:
     )
 
 
-def clean_batch(db: Session, tenant_id: str, before: datetime, now: datetime, which) -> Batch:
-    """Clean one company's oldest leads received at or before ``before`` that
-    match ``which``, at most ``BATCH_SIZE``, in one transaction."""
+def clean_batch(db: Session, tenant_id: str, before: datetime, now: datetime) -> Batch:
+    """Clean one company's oldest delivered leads received at or before
+    ``before``, at most ``BATCH_SIZE``, in one transaction."""
     picked = [
         lead_id
         for (lead_id,) in _old(db.query(LcLead.id), tenant_id, before)
-        .filter(which)
+        .filter(_delivered())
         .order_by(LcLead.received_at.asc(), LcLead.id.asc())
         .limit(BATCH_SIZE)
         .with_for_update(skip_locked=True)
@@ -237,7 +206,7 @@ def clean_batch(db: Session, tenant_id: str, before: datetime, now: datetime, wh
     # lock) may have been saved after the query above began.
     rows = (
         db.query(LcLead.id, LcLead.source_id, LcLead.form_id, LcLead.platform, LcLead.received_at)
-        .filter(LcLead.id.in_(picked), which)
+        .filter(LcLead.id.in_(picked), _delivered())
         .all()
         if picked
         else []
@@ -250,41 +219,6 @@ def clean_batch(db: Session, tenant_id: str, before: datetime, now: datetime, wh
         deliveries = _empty_deliveries(db, lead_ids)
     db.commit()
     return Batch(len(picked), len(lead_ids), deliveries)
-
-
-def clean_undelivered(
-    db: Session, tenant_id: str, counted_at: str, days_shown: int, *, now: Optional[datetime] = None
-) -> int:
-    """Delete the undelivered leads a person was warned about at ``counted_at``,
-    when the setting was ``days_shown``. A lead that came due, or whose
-    deliveries changed, after that warning is kept: it needs a new one.
-    Refused when the clean-up was turned off meanwhile."""
-    now = now or datetime.now(timezone.utc)
-    try:
-        warned = datetime.fromisoformat(counted_at.replace("Z", "+00:00"))
-    except ValueError:
-        warned = None
-    if warned is None or warned.tzinfo is None or warned > now or days_shown < schemas.CLEAN_UP_MIN_DAYS:
-        raise CleanUpError("Reload the page and try again.")
-    deadline = time.monotonic() + PERSON_BUDGET_SECONDS
-    which = _undelivered(warned)
-    total = 0
-    while True:
-        days = _days(db, tenant_id)
-        if days is None:
-            so_far = f" Deleted {total} before that." if total else ""
-            raise CleanUpError(f"Deleting old lead data is switched off.{so_far}")
-        before = warned - timedelta(days=max(days, days_shown))
-        batch = clean_batch(db, tenant_id, before, now, which)
-        total += batch.leads
-        if batch.picked < BATCH_SIZE:
-            break
-        if time.monotonic() >= deadline:
-            if _old(db.query(LcLead.id), tenant_id, before).filter(which).first() is None:
-                break
-            raise CleanUpError(f"Deleted {total} so far. Press Delete again for the rest.")
-    logger.info("lead clean-up: %s undelivered leads cleaned by a person", total)
-    return total
 
 
 def run_due(db: Session, *, now: Optional[datetime] = None) -> CleanUpResult:
@@ -300,7 +234,7 @@ def run_due(db: Session, *, now: Optional[datetime] = None) -> CleanUpResult:
                 days = _days(db, tenant_id)
                 if days is None:
                     break
-                batch = clean_batch(db, tenant_id, now - timedelta(days=days), now, _delivered())
+                batch = clean_batch(db, tenant_id, now - timedelta(days=days), now)
                 leads += batch.leads
                 deliveries += batch.deliveries
                 more = batch.leads > 0 and time.monotonic() >= deadline

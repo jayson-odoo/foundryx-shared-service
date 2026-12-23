@@ -2,7 +2,7 @@
 
 Off until a company turns it on. Then the personal data of a delivered lead goes
 after the company's number of days; the row stays, so a lead read again is not
-stored twice. A lead that was not delivered waits for a person. Fake data only.
+stored twice. A lead that was not delivered is never deleted. Fake data only.
 """
 from __future__ import annotations
 
@@ -12,7 +12,7 @@ from datetime import datetime, timedelta, timezone
 
 import pytest
 
-from app.deferred_actions.registry import deferred_action_for
+from app.deferred_actions.registry import list_deferred_actions
 from app.models import DEFAULT_TENANT_ID
 from app.secrets import decrypt_secret, encrypt_secret
 from app.services.app_store_service import AppStoreService
@@ -204,17 +204,20 @@ def test_deliveries_are_emptied(db):
     assert (exc.value.status_code, exc.value.code) == (409, "lead_purged")
 
 
-# ── Not delivered: kept until a person deletes them ─────────────────────────
+# ── Not delivered: never deleted ─────────────────────────
 
 
 def _undelivered(db) -> dict:
     """One old lead per way of not being delivered."""
     rows = {
+        "push waiting": _seed(db, n=5, days=400, push=DELIVERY_PENDING),
         "never pushed": _seed(db, n=1, days=400, push=None),
         "failed": _seed(db, n=3, days=400, push=DELIVERY_FAILED),
         "one receiver missed it": _seed(db, n=4, days=400),
+        "still on its way to one receiver": _seed(db, n=6, days=400),
     }
     _delivery(db, rows["one receiver missed it"], DELIVERY_FAILED)
+    _delivery(db, rows["still on its way to one receiver"], DELIVERY_PENDING)
     return rows
 
 
@@ -222,7 +225,7 @@ def test_an_undelivered_lead_is_never_cleaned_by_the_daily_run(db):
     rows = _undelivered(db)
     sent = _seed(db, n=9, days=400)
     assert clean_up_service.run_due(db, now=NOW).leads == 1
-    assert clean_up_service.count_due(db, now=NOW).undelivered == 3
+    assert clean_up_service.count_due(db, now=NOW).undelivered == 5
     for why, row in rows.items():
         db.refresh(row)
         assert row.purged_at is None and row.email and row.fields_encrypted, why
@@ -230,73 +233,27 @@ def test_an_undelivered_lead_is_never_cleaned_by_the_daily_run(db):
     assert _is_clean(sent)
 
 
-def _delete(db, seen: dict, now: datetime = NOW, tenant: str = DEFAULT_TENANT_ID) -> int:
-    return clean_up_service.clean_undelivered(db, tenant, seen["countedAt"], seen["days"], now=now)
-
-
-def _warn(db) -> dict:
-    """What the page shows and sends back with the delete."""
-    return clean_up_service.setting_item(db, DEFAULT_TENANT_ID, now=NOW).model_dump(mode="json")
-
-
-def _change(db, lead: LcLead, status: str, at: datetime) -> None:
-    db.query(LcDelivery).filter(LcDelivery.lead_id == lead.id).update({"status": status, "changed_at": at})
-    db.commit()
-
-
-def test_a_person_deletes_only_the_undelivered_leads_the_warning_named(db):
-    _install(db, TENANT_B)
-    _turn_on(db, TENANT_B)
-    warned = _undelivered(db)
-    sent, theirs = _seed(db, n=9, days=400), _seed(db, n=10, days=400, tenant=TENANT_B, push=None)
-    late = _seed(db, n=11, days=89.5, push=None)  # comes due after the warning
-    seen = _warn(db)
-    assert (seen["due"], seen["undelivered"]) == (1, 3)
-    assert _delete(db, seen, NOW + timedelta(days=1)) == 3
-    db.expire_all()
-    assert all(_is_clean(row) for row in warned.values())
-    assert not any(_is_clean(row) for row in (sent, theirs, late))
-
-
-@pytest.mark.parametrize("status", [DELIVERY_PENDING, DELIVERY_FAILED])
-def test_a_lead_that_stopped_being_delivered_after_the_warning_is_kept(db, status):
-    warned, resent = _seed(db, n=1, days=400, push=None), _seed(db, n=2, days=400)
-    seen = _warn(db)
-    assert (seen["due"], seen["undelivered"]) == (1, 1)
-    _change(db, resent, status, NOW + timedelta(seconds=5))
-    assert _delete(db, seen, NOW + timedelta(seconds=10)) == 1
-    db.refresh(warned), db.refresh(resent)
-    assert _is_clean(warned) and not _is_clean(resent)
-
-
-def test_a_push_queued_after_the_warning_keeps_the_lead(db):
-    lead = _seed(db, n=1, days=400, push=None)
-    seen = _warn(db)
-    _delivery(db, lead, DELIVERY_FAILED)
-    db.query(LcDelivery).update({"created_at": NOW + timedelta(seconds=5), "changed_at": None})
-    db.commit()
-    assert _delete(db, seen, NOW + timedelta(seconds=10)) == 0
-
-
-def test_a_lead_with_a_push_waiting_is_neither_cleaned_nor_offered(db):
-    lead = _seed(db, n=1, days=400, push=DELIVERY_PENDING)
-    seen = _warn(db)
-    assert (seen["due"], seen["undelivered"]) == (0, 0)
-    assert _delete(db, seen) == 0 and clean_up_service.run_due(db, now=NOW).leads == 0
-    assert db.query(LcDelivery).one().status == DELIVERY_PENDING
-    db.refresh(lead)
-    assert lead.email
-
-
-def test_every_change_to_a_delivery_leaves_its_time(client, db, posts):
-    """Redeliver and the push itself, through the real code."""
-    lead = _seed(db, n=1, days=400)
-    row = db.query(LcDelivery).one()
-    assert row.changed_at is None
-    before = datetime.now(timezone.utc)
-    delivery_service.redeliver(db, DEFAULT_TENANT_ID, row.id)
-    db.refresh(row)
-    assert row.changed_at >= before and lead.purged_at is None
+def test_no_person_can_delete_an_undelivered_lead(client, db):
+    """The owner's rule: no button, no action, whatever the caller sends."""
+    rows = _undelivered(db)
+    headers = _login(client)
+    seen = client.get("/lead-capture/clean-up", headers=headers).json()
+    assert seen["undelivered"] == 5
+    asked = client.post(
+        "/api/v1/pending-actions",
+        headers=headers,
+        json={
+            "actionKey": "lead_capture_clean_up.delete_undelivered",
+            "entityType": "lead_capture_clean_up",
+            "entityId": "undelivered",
+            "payload": {"countedAt": "2026-12-22T03:00:00Z", "days": 90},
+        },
+    )
+    assert asked.status_code in (400, 404, 422), asked.text
+    assert not [a.key for a in list_deferred_actions() if "clean_up" in a.key]
+    for why, row in rows.items():
+        db.refresh(row)
+        assert row.purged_at is None and row.email and row.fields_encrypted, why
 
 
 def test_a_push_queued_while_the_run_works_keeps_the_lead(db):
@@ -327,50 +284,6 @@ def test_a_push_queued_while_the_run_works_keeps_the_lead(db):
     assert lead.email and db.query(LcDelivery).one().status == DELIVERY_PENDING
 
 
-def test_deleting_undelivered_leads_is_refused_once_it_is_switched_off(db):
-    lead = _seed(db, n=1, days=400, push=None)
-    seen = {"countedAt": "2026-01-22T03:00:00Z", "days": 90}
-    clean_up_service.save_setting(db, DEFAULT_TENANT_ID, enabled=False, days=90, user_id="user-1")
-    execute = deferred_action_for("lead_capture_clean_up.delete_undelivered").execute
-    with pytest.raises(ValueError, match="switched off"):
-        execute(db, DEFAULT_TENANT_ID, "undelivered", seen, "user-1")
-    _turn_on(db)
-    for bad in (
-        {},
-        {**seen, "countedAt": "soon"},
-        {**seen, "countedAt": "2026-01-22T00:00:00"},
-        {**seen, "countedAt": "2099-01-01T00:00:00Z"},  # no page can have shown that yet
-        {**seen, "days": 0},
-        {**seen, "days": "90"},
-        {"countedAt": seen["countedAt"]},
-    ):
-        with pytest.raises(ValueError, match="Reload the page"):
-            execute(db, DEFAULT_TENANT_ID, "undelivered", bad, "user-1")
-    db.refresh(lead)
-    assert lead.purged_at is None and lead.email
-
-
-def test_days_changed_after_the_warning_never_delete_more(db):
-    lead = _seed(db, n=1, days=100, push=None)
-    seen = _warn(db)
-    assert seen["undelivered"] == 1
-    _turn_on(db, days=200)
-    assert _delete(db, seen) == 0
-    younger = _seed(db, n=2, days=60, push=None)  # not in the count at 90 days
-    _turn_on(db, days=30)
-    assert _delete(db, seen) == 1
-    db.refresh(lead), db.refresh(younger)
-    assert _is_clean(lead) and not _is_clean(younger)
-
-
-def test_a_delete_out_of_time_says_what_is_left(db, monkeypatch):
-    monkeypatch.setattr(clean_up_service, "BATCH_SIZE", 1)
-    monkeypatch.setattr(clean_up_service, "PERSON_BUDGET_SECONDS", 0)
-    _seed(db, n=1, days=400, push=None), _seed(db, n=2, days=400, push=None)
-    with pytest.raises(clean_up_service.CleanUpError, match="Deleted 1 so far"):
-        _delete(db, _warn(db))
-
-
 def test_a_company_without_lead_capture_keeps_its_data(db):
     from app.models.module import MODULE_STATUS_INACTIVE, Module, TenantModule
 
@@ -391,7 +304,7 @@ URL = "/lead-capture/clean-up"
 def test_the_setting_is_off_by_default_saved_per_company_and_bounded(client, off):
     headers = _login(client)
     first = client.get(URL, headers=headers).json()
-    assert first == {"enabled": False, "days": 90, "due": 0, "undelivered": 0, "countedAt": None}
+    assert first == {"enabled": False, "days": 90, "due": 0, "undelivered": 0}
     _seed(off, n=1, days=4000), _seed(off, n=2, days=4000, push=None)
     saved = client.put(URL, headers=headers, json={"enabled": True, "days": 120}).json()
     assert (saved["enabled"], saved["days"], saved["due"], saved["undelivered"]) == (True, 120, 1, 1)
@@ -407,7 +320,6 @@ def test_the_setting_needs_a_signed_in_person_with_the_right(client, off):
     assert client.put(URL, json=body).status_code == 401
     assert client.put(URL, headers=key, json=body).status_code == 401
     assert client.put("/api/v1/lead-capture/clean-up", headers=key, json=body).status_code in (404, 405)
-    assert deferred_action_for("lead_capture_clean_up.delete_undelivered").permission == "lead_capture.manage"
     assert off.query(LcSettings).count() == 0
 
 
@@ -535,14 +447,16 @@ def test_an_older_lead_never_replaces_a_newer_leads_questions(client, db):
         raw = {"user_column_data": [{"column_id": col, "column_name": col.title(), "string_value": "x"}]}
         return _seed(db, n=n, days=days, platform="google", raw=raw, **kw)
 
-    lead(1, 95, "NEW"), lead(2, 300, "OLD", push=None)
+    lead(1, 95, "NEW")
+    older = lead(2, 300, "OLD", push=None)
     source_id = db.query(LcSource.id).scalar()
     ask = f"/lead-capture/sources/{source_id}/forms/77/questions"
     headers = _login(client)
     assert clean_up_service.run_due(db, now=NOW).leads == 1
     # The older, undelivered lead is still here: the form keeps the newer list.
     assert [q["key"] for q in client.get(ask, headers=headers).json()["data"]] == ["NEW"]
-    assert _delete(db, _warn(db)) == 1
+    _delivery(db, older, DELIVERY_SUCCESS)  # resent and arrived: now it goes too
+    assert clean_up_service.run_due(db, now=NOW).leads == 1
     assert [q["key"] for q in client.get(ask, headers=headers).json()["data"]] == ["NEW"]
 
 
@@ -598,44 +512,6 @@ def test_batches_until_none_is_due_and_twice_is_the_same_as_once(db, monkeypatch
 
 def test_batch_size_is_the_contract_number():
     assert clean_up_service.BATCH_SIZE == 1000 and clean_up_service.DEFAULT_DAYS == 90
-
-
-def test_a_push_settled_just_before_the_count_is_neither_counted_nor_deleted(db):
-    """Stamped before the count, but it may be saved only after it."""
-    lead = _seed(db, n=1, days=400, push=DELIVERY_FAILED)
-    _change(db, lead, DELIVERY_FAILED, NOW - timedelta(seconds=30))
-    seen = _warn(db)
-    assert seen["undelivered"] == 0 and clean_up_service.count_due(db, now=NOW).undelivered == 0
-    assert _delete(db, seen) == 0
-    later = NOW + timedelta(minutes=2)
-    seen = clean_up_service.setting_item(db, DEFAULT_TENANT_ID, now=later).model_dump(mode="json")
-    assert seen["undelivered"] == 1 and _delete(db, seen, later) == 1
-
-
-def test_a_delete_that_deletes_nothing_says_so(db):
-    execute = deferred_action_for("lead_capture_clean_up.delete_undelivered").execute
-    lead = _seed(db, n=1, days=400, push=DELIVERY_PENDING)
-    seen = {"countedAt": "2026-01-22T03:00:00Z", "days": 90}
-    with pytest.raises(ValueError, match="Nothing was deleted"):
-        execute(db, DEFAULT_TENANT_ID, "undelivered", seen, "user-1")
-    db.refresh(lead)
-    assert lead.email
-
-
-def test_a_delete_done_on_the_last_batch_is_done(db, monkeypatch):
-    monkeypatch.setattr(clean_up_service, "BATCH_SIZE", 1)
-    monkeypatch.setattr(clean_up_service, "PERSON_BUDGET_SECONDS", 0)
-    _seed(db, n=1, days=400, push=None)
-    assert _delete(db, _warn(db)) == 1
-
-
-def test_a_delete_switched_off_partway_says_how_many_went(db, monkeypatch):
-    monkeypatch.setattr(clean_up_service, "BATCH_SIZE", 1)
-    _seed(db, n=1, days=400, push=None), _seed(db, n=2, days=400, push=None)
-    seen, answers = _warn(db), iter([90, None])
-    monkeypatch.setattr(clean_up_service, "_days", lambda *_: next(answers))
-    with pytest.raises(clean_up_service.CleanUpError, match="switched off. Deleted 1 before that"):
-        _delete(db, seen)
 
 
 def test_redeliver_locks_the_lead_before_it_looks(db, monkeypatch):

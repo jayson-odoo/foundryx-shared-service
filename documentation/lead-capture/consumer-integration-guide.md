@@ -496,7 +496,7 @@ the webhook is sent at once.
 **Old lead data can be deleted, if the company turns that on.** It is off by default. A signed-in admin sets it, with the
 number of days (30 to 3650), under Lead Capture, Fields; no gateway route changes it. Once a day, each delivered lead
 older than that loses its answers, email, phone and stored push bodies for good. Delivered means at least one push
-arrived and none is waiting or failed. Any other lead is kept until an admin deletes it, **and that includes a lead you
+arrived and none is waiting or failed. Any other lead is never deleted by this, **and that includes a lead you
 only read through `GET /leads`**, because nothing records that read. A cleaned lead is left out of `GET /leads` and its
 redelivery answers `409 lead_purged`. Its id stays known here, so the same lead read again from the platform is never
 sent to you as a new one. Store what you need when the lead arrives.

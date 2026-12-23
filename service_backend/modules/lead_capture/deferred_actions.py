@@ -71,33 +71,6 @@ def _fields_reset(db: Session, tenant_id: str, entity_id: str, payload: dict, ac
     field_service.set_fields(db, tenant_id, [])
 
 
-# One clean-up setting per company, like the field list.
-CLEAN_UP_ENTITY_ID = "undelivered"
-
-
-def _undelivered_exist(db: Session, tenant_id: str, entity_id: str) -> bool:
-    from .services import clean_up_service
-
-    return entity_id == CLEAN_UP_ENTITY_ID and clean_up_service.setting_item(db, tenant_id).undelivered > 0
-
-
-def _undelivered_delete(db: Session, tenant_id: str, entity_id: str, payload: dict, actor_user_id: str) -> None:
-    from .services import clean_up_service
-
-    try:
-        days = (payload or {}).get("days")
-        deleted = clean_up_service.clean_undelivered(
-            db, tenant_id, str((payload or {}).get("countedAt") or ""), days if type(days) is int else 0
-        )
-        if not deleted:
-            raise clean_up_service.CleanUpError("Nothing was deleted: these leads changed meanwhile.")
-    except clean_up_service.CleanUpError as exc:
-        raise ValueError(str(exc)) from None
-    except Exception:  # noqa: BLE001 - a database error's text can hold row values
-        db.rollback()
-        raise ValueError("Could not delete the leads. Please try again.") from None
-
-
 KEY_REVOKE = DeferredActionDef(
     key="lead_capture_keys.revoke",
     module=MODULE_NAME,
@@ -134,19 +107,6 @@ FIELDS_RESET = DeferredActionDef(
 )
 
 
-UNDELIVERED_DELETE = DeferredActionDef(
-    key="lead_capture_clean_up.delete_undelivered",
-    module=MODULE_NAME,
-    entity_type="lead_capture_clean_up",
-    permission=MANAGE,
-    window="destructive",
-    label="Delete undelivered leads",
-    execute=_undelivered_delete,
-    exists=_undelivered_exist,
-    gone_message="There are no undelivered leads left to delete.",
-)
-
-
 def register_lead_capture_deferred_actions() -> None:
-    for action_def in (KEY_REVOKE, RECEIVER_REMOVE, FIELDS_RESET, UNDELIVERED_DELETE):
+    for action_def in (KEY_REVOKE, RECEIVER_REMOVE, FIELDS_RESET):
         register_deferred_action(action_def)

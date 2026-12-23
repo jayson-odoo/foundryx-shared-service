@@ -1,7 +1,7 @@
 'use client';
 
 import { useEffect, useRef, useState } from 'react';
-import { AlertCircle, Loader2, TriangleAlert } from 'lucide-react';
+import { AlertCircle, Loader2 } from 'lucide-react';
 import { toast } from '@/lib/toast';
 import { Alert, AlertIcon, AlertTitle, AlertToolbar } from '@/components/ui/alert';
 import { Button } from '@/components/ui/button';
@@ -9,8 +9,6 @@ import { Card, CardContent, CardHeader, CardHeading, CardTitle, CardToolbar } fr
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { Switch } from '@/components/ui/switch';
-import { deferredToast, dismissDeferredToast } from '@/components/platform/resource-actions/deferred-toast';
-import { useDeferredAction } from '@/hooks/use-deferred-action';
 import { leadCaptureErrorMessage, useLeadCleanUp } from '@/hooks/use-lead-capture';
 import { LEAD_CLEAN_UP_MAX_DAYS, LEAD_CLEAN_UP_MIN_DAYS } from '@/types/lead-capture';
 
@@ -22,8 +20,7 @@ const leads = (n: number) => `${n} ${n === 1 ? 'lead' : 'leads'}`;
 
 /**
  * The company's own rule for deleting old lead data: off until someone turns
- * it on. Leads that were never delivered are kept, with a warning, until a
- * person deletes them (`lead_capture_clean_up.delete_undelivered`).
+ * it on. Leads that were never delivered are counted here and never deleted.
  */
 export function CleanUpCard({ canManage }: CleanUpCardProps) {
   const { data, loading, error, reload, saving, save } = useLeadCleanUp();
@@ -31,54 +28,12 @@ export function CleanUpCard({ canManage }: CleanUpCardProps) {
   const [days, setDays] = useState('');
   const [submitted, setSubmitted] = useState(false);
   const daysRef = useRef<HTMLInputElement>(null);
-  const toastIdRef = useRef<string | number | null>(null);
 
   useEffect(() => {
     if (!data) return;
     setEnabled(data.enabled);
     setDays(String(data.days));
   }, [data]);
-
-  const settle = () => {
-    if (toastIdRef.current !== null) dismissDeferredToast(toastIdRef.current);
-    toastIdRef.current = null;
-  };
-  const removal = useDeferredAction({
-    onCommitted: () => {
-      settle();
-      toast.success('Undelivered leads deleted.');
-      reload();
-    },
-    onFailed: (message) => {
-      settle();
-      toast.error(message || 'Could not delete the leads.');
-      reload();
-    },
-    onCancelledElsewhere: settle,
-  });
-
-  const startRemoval = async () => {
-    if (!data) return;
-    try {
-      const { commitAt, windowSeconds } = await removal.start(
-        'lead_capture_clean_up.delete_undelivered',
-        { entityType: 'lead_capture_clean_up', entityId: 'undelivered' },
-        { countedAt: data.countedAt, days: data.days },
-      );
-      toastIdRef.current = deferredToast({
-        id: 'pending-action-lead-capture-clean-up',
-        verb: 'Deleting undelivered leads',
-        commitAt,
-        windowSeconds,
-        onCancel: () => {
-          void removal.cancel();
-          settle();
-        },
-      });
-    } catch (err) {
-      toast.error(leadCaptureErrorMessage(err, 'Could not delete the leads.'));
-    }
-  };
 
   const count = Number(days);
   const daysError =
@@ -170,24 +125,7 @@ export function CleanUpCard({ canManage }: CleanUpCardProps) {
               <p className="text-sm">{leads(data.due)} will be deleted in the next daily run.</p>
             )}
             {data.enabled && data.undelivered > 0 && (
-              <Alert variant="warning" appearance="light">
-                <AlertIcon>
-                  <TriangleAlert />
-                </AlertIcon>
-                <AlertTitle>{`${data.undelivered} undelivered ${data.undelivered === 1 ? 'lead' : 'leads'} kept`}</AlertTitle>
-                {canManage && (
-                  <AlertToolbar>
-                    <Button
-                      variant="outline"
-                      size="sm"
-                      disabled={removal.state.status === 'pending' || removal.state.status === 'committing'}
-                      onClick={() => void startRemoval()}
-                    >
-                      Delete
-                    </Button>
-                  </AlertToolbar>
-                )}
-              </Alert>
+              <p className="text-sm">{`${data.undelivered} undelivered ${data.undelivered === 1 ? 'lead' : 'leads'} kept.`}</p>
             )}
           </>
         )}

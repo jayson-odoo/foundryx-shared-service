@@ -124,14 +124,12 @@ class SettingsUpdate(BaseModel):
 class CleanUpItem(ApiModel):
     """The lead clean-up's setting and what it means today. ``due`` = delivered
     leads the next run deletes; ``undelivered`` = leads just as old that are
-    kept until a person deletes them. ``countedAt`` and ``days`` go back with
-    that delete, so it covers only what the person saw."""
+    not delivered and never deleted."""
 
     enabled: bool
     days: int
     due: int
     undelivered: int
-    countedAt: Optional[datetime] = None
 
 
 class CleanUpUpdate(BaseModel):
