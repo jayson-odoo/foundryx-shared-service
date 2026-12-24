@@ -7,7 +7,7 @@ from __future__ import annotations
 from datetime import datetime, timedelta, timezone
 from typing import List, Optional, Sequence, Tuple
 
-from sqlalchemy import func, or_, update
+from sqlalchemy import and_, func, or_, update
 from sqlalchemy.orm import Session
 
 from ..models import (
@@ -20,6 +20,7 @@ from ..models import (
     STATUS_FAILED,
     STATUS_QUEUED,
     STATUS_RUNNING,
+    STATUS_SUCCEEDED,
 )
 
 MAX_ATTEMPTS = 3
@@ -123,6 +124,47 @@ def restamp_queued_models(db: Session, tenant_id: str, engine: str) -> List[str]
     return ids if res.rowcount == len(ids) else [
         i for (i,) in db.query(P3Job.id).filter(P3Job.id.in_(ids), P3Job.engine == engine).all()
     ]
+
+
+# ── queue place (MODEL-QUEUE-SS) ────────────────────────────────────────────
+
+def count_queued(db: Session, tenant_id: str) -> int:
+    return db.query(P3Job).filter(P3Job.tenant_id == tenant_id, P3Job.status == STATUS_QUEUED).count()
+
+
+def queue_position(db: Session, kind: str, engine: Optional[str], job: Optional[P3Job] = None) -> int:
+    """The place in line (1 = next) of ``job``, or of a job submitted now. The line is
+    the one ``claim_oldest`` serves: every tenant's queued model jobs of one engine, or
+    every tenant's render / convert jobs. Only this number leaves the function."""
+    q = db.query(P3Job.id).filter(P3Job.status == STATUS_QUEUED)
+    if kind == KIND_MODEL:
+        q = q.filter(P3Job.kind == KIND_MODEL, P3Job.engine == engine)
+    else:
+        q = q.filter(P3Job.kind != KIND_MODEL)
+    if job is not None:
+        q = q.filter(or_(
+            P3Job.created_at < job.created_at,
+            and_(P3Job.created_at == job.created_at, P3Job.id < job.id),
+        ))
+    return q.count() + 1
+
+
+def recent_model_seconds(db: Session, tenant_id: str, limit: int = 20) -> List[float]:
+    """Run times of the tenant's newest succeeded model jobs."""
+    rows = (
+        db.query(P3Job.started_at, P3Job.finished_at)
+        .filter(
+            P3Job.tenant_id == tenant_id,
+            P3Job.kind == KIND_MODEL,
+            P3Job.status == STATUS_SUCCEEDED,
+            P3Job.started_at.isnot(None),
+            P3Job.finished_at.isnot(None),
+        )
+        .order_by(P3Job.created_at.desc())
+        .limit(limit)
+        .all()
+    )
+    return [(end - start).total_seconds() for start, end in rows]
 
 
 # ── claim + lease ───────────────────────────────────────────────────────────

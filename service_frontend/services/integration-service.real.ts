@@ -6,6 +6,7 @@
 import { apiFetch, apiFetchText } from '@/lib/api-client';
 import type {
   Connection,
+  ConnectionHistoryItem,
   ConnectionInput,
   IntegrationProvider,
   TestConnectionResult,
@@ -43,10 +44,11 @@ export const realIntegrationService: IntegrationService = {
   getAt(query, index) {
     return apiFetch(`/integrations/connections/at?${queryParams(query, index).toString()}`);
   },
-  exportCsv(query, columns, ids) {
+  exportCsv(query, columns, ids, timeZone) {
     const p = queryParams(query);
     p.set('columns', columns.join(','));
     if (ids?.length) p.set('ids', ids.join(','));
+    if (timeZone) p.set('timezone', timeZone);
     return apiFetchText(`/integrations/connections/export?${p.toString()}`);
   },
   create(input: ConnectionInput) {
@@ -74,5 +76,8 @@ export const realIntegrationService: IntegrationService = {
     return apiFetch<Connection>(`/integrations/connections/${id}/activate`, {
       method: 'POST',
     });
+  },
+  history(id) {
+    return apiFetch<ConnectionHistoryItem[]>(`/integrations/connections/${id}/history`);
   },
 };

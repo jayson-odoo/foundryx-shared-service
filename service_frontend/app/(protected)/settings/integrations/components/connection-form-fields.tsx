@@ -1,6 +1,6 @@
 'use client';
 
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { useWatch, type UseFormReturn } from 'react-hook-form';
 import { ChevronDown, LoaderCircleIcon, Send } from 'lucide-react';
 import { toast } from '@/lib/toast';
@@ -22,6 +22,7 @@ import {
 } from '@/components/ui/select';
 import { FormRow } from '@/components/platform/resource-form';
 import { ClampedText } from '@/components/platform/clamped-text';
+import { Textarea } from '@/components/ui/textarea';
 import { SearchSelect, type SearchSelectGroup } from '@/components/platform/search-select';
 import { SecretInput } from '@/components/platform/secret-input';
 import { StatusBadge } from '@/components/platform/status-badge';
@@ -30,6 +31,7 @@ import { useDatetime } from '@/hooks/use-datetime';
 import { useFx } from '@/hooks/use-fx';
 import type { Connection, IntegrationProvider, ProviderField } from '@/types/integration';
 import { CONNECTION_STATUS_REGISTRY } from './connection-status';
+import { connectionTypeLabel } from './connection-types';
 import { fieldHintText } from './field-hint';
 import { FxSavedSecretField, fxSavedSecretWord } from './fx-saved-secret-field';
 import {
@@ -44,15 +46,10 @@ import {
   storedOrEffective,
 } from './connection-schema';
 
-const TYPE_LABELS: Record<string, string> = {
-  email: 'Email',
-  storage: 'Storage',
-  llm: 'LLM',
-  erp: 'ERP',
-  calendar: 'Calendar',
-  meeting_bot: 'Meeting bot',
-  catalogue: 'Catalogue',
-};
+/** The field a refused save is about; a new object for every refusal. */
+export interface RefusedField {
+  name: 'provider' | 'name' | `config.${string}` | `credentials.${string}`;
+}
 
 export interface ConfigurationTabProps {
   form: UseFormReturn<ConnectionFormValues>;
@@ -64,6 +61,7 @@ export interface ConfigurationTabProps {
   provider: IntegrationProvider | null;
   onProviderChange: (provider: string) => void;
   connection: Connection | null;
+  refusedField?: RefusedField | null;
 }
 
 /** Provider picker groups, sectioned by integration type. */
@@ -73,7 +71,7 @@ function providerGroups(providers: IntegrationProvider[]): SearchSelectGroup[] {
     byType.set(p.type, [...(byType.get(p.type) ?? []), p]);
   }
   return Array.from(byType.entries()).map(([type, list]) => ({
-    label: TYPE_LABELS[type] ?? type,
+    label: connectionTypeLabel(type),
     options: list.map((p: IntegrationProvider) => ({ label: p.title, value: p.provider })),
   }));
 }
@@ -131,6 +129,8 @@ function ProviderFieldRow({
           )
         ) : f.type === 'select' ? (
           (f.options?.find((o) => o.value === value)?.label ?? (value || '-'))
+        ) : f.type === 'textarea' && value ? (
+          <span className="whitespace-pre-line [overflow-wrap:anywhere]">{value}</span>
         ) : (
           value || '-'
         )}
@@ -176,6 +176,8 @@ function ProviderFieldRow({
                     ))}
                   </SelectContent>
                 </Select>
+              ) : f.type === 'textarea' ? (
+                <Textarea rows={6} placeholder={f.placeholder} {...field} value={field.value ?? ''} />
               ) : (
                 <Input
                   type={f.type === 'number' ? 'number' : 'text'}
@@ -202,8 +204,25 @@ export function ConfigurationTab({
   provider,
   onProviderChange,
   connection,
+  refusedField = null,
 }: ConfigurationTabProps) {
   const [showAdvanced, setShowAdvanced] = useState(false);
+  const cardRef = useRef<HTMLDivElement>(null);
+  const takenTo = useRef<RefusedField | null>(null);
+
+  // A refused save takes the person to the field, inside Advanced too.
+  useEffect(() => {
+    if (!refusedField || takenTo.current === refusedField) return;
+    const { name } = refusedField;
+    if (!showAdvanced && provider?.fields.some((f) => f.advanced && fieldName(f) === name)) {
+      setShowAdvanced(true);
+      return;
+    }
+    takenTo.current = refusedField;
+    cardRef.current
+      ?.querySelector<HTMLElement>('[data-invalid="true"] :is(input, textarea, button)')
+      ?.focus();
+  }, [refusedField, showAdvanced, provider]);
 
   // Registry-driven dependent defaults (`ProviderField.defaultsFrom`): when a
   // driver select changes, reset its dependants that still hold a stock
@@ -244,7 +263,7 @@ export function ConfigurationTab({
     : advanced.some((f) => !f.secret && (connection?.config[f.key] ?? '') !== '');
 
   return (
-    <Card>
+    <Card ref={cardRef}>
       <CardContent className="py-1">
         <FormRow label="Provider" required={creating}>
           {creating ? (
@@ -270,7 +289,7 @@ export function ConfigurationTab({
             <div className="flex flex-col">
               <span>{provider?.title ?? connection?.provider}</span>
               <span className="text-xs text-muted-foreground">
-                {TYPE_LABELS[connection?.type ?? ''] ?? connection?.type}
+                {connection && connectionTypeLabel(connection.type)}
               </span>
             </div>
           )}

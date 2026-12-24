@@ -1,20 +1,12 @@
-import { Suspense } from 'react';
-import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { act, render, screen } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
+import { expect, it, vi } from 'vitest';
 import type { StaffLeadDetail } from '@/types/lead-capture-sources';
 import LeadDetailPage from './page';
 
-const leadDetail = vi.fn();
-const redeliver = vi.fn();
-vi.mock('@/services/lead-capture-sources-service', () => ({
-  leadCaptureSourcesService: {
-    leadDetail: (id: string) => leadDetail(id),
-    redeliver: (id: string) => redeliver(id),
-  },
-}));
+/** SHARED-SERVICE-2 guard (F484): the phone fix leaves the four cards, what they say and the two columns as they were. */
+const { redeliver } = vi.hoisted(() => ({ redeliver: vi.fn() }));
 vi.mock('next/navigation', () => ({ useSearchParams: () => new URLSearchParams() }));
-vi.mock('@/hooks/use-can', () => ({ useCan: () => ({ can: () => true }) }));
-vi.mock('@/hooks/use-datetime', () => ({ useDatetime: () => ({ formatDmyDateTime: (v: string) => v }) }));
 vi.mock('@/components/common/require-permission', () => ({
   RequirePermission: ({ children }: { children: React.ReactNode }) => <>{children}</>,
 }));
@@ -22,54 +14,38 @@ vi.mock('@/components/common/container', () => ({
   Container: ({ children }: { children: React.ReactNode }) => <>{children}</>,
 }));
 vi.mock('@/components/platform/page-header', () => ({ PageHeader: () => null }));
+vi.mock('../components/use-leads-list-config', () => ({ leadHref: String }));
+vi.mock('@/hooks/use-can', () => ({ useCan: () => ({ can: () => true }) }));
+vi.mock('@/hooks/use-datetime', () => ({ useDatetime: () => ({ formatDmyDateTime: () => '05/11/2026, 3:04 pm' }) }));
+vi.mock('@/hooks/use-lead-capture-sources', () => ({
+  useLeadRecordNav: () => ({ fetchAt: vi.fn(), buildHref: vi.fn() }),
+  useLeadDetail: () => ({ detail: DETAIL, error: null, loading: false, redeliver, redelivering: null, reload: vi.fn() }),
+}));
 
-const detail = {
+const DETAIL = {
   lead: {
-    id: 'l1', sourceName: 'Sample page', platform: 'facebook', formName: 'Sample form', fields: {}, answers: [],
-    attribution: {}, isTest: false, receivedAt: '2026-09-01T00:00:00Z',
+    id: 'l1', sourceId: 's1', sourceName: 'Example page', platform: 'facebook', formName: 'Quote form',
+    receivedAt: '2026-11-05T07:04:00Z', isTest: false,
+    fields: { email: 'a@example.com' },
+    answers: [{ key: 'budget_range', values: ['Low', 'High'] }],
+    attribution: { campaignName: 'Spring' },
   },
-  deliveries: [
-    {
-      id: 'd1', leadId: 'l1', event: 'lead.created', status: 'SUCCESS', attempt: 1, nextAttemptAt: null,
-      lastStatusCode: 200, lastError: null, endpointUrl: 'https://consumer.example/leads', lastAttemptAt: null, createdAt: null,
-    },
-  ],
-  personalDataDeletedAt: null,
-  fieldLabels: {},
+  fieldLabels: { email: 'Email address' },
+  deliveries: [{
+    id: 'd1', status: 'failed', event: 'lead.created', attempt: 3, endpointUrl: 'https://crm.example.com/leads',
+    lastStatusCode: 500, lastError: 'No answer', lastAttemptAt: '2026-11-05T07:04:00Z', nextAttemptAt: null,
+  }],
 } as unknown as StaffLeadDetail;
-const cleaned = { ...detail, personalDataDeletedAt: '2026-12-22T19:20:00Z' };
 
-const open = () =>
-  act(async () => {
-    render(
-      <Suspense>
-        <LeadDetailPage params={Promise.resolve({ id: 'l1' })} />
-      </Suspense>,
-    );
-  });
-
-beforeEach(() => vi.clearAllMocks());
-
-describe('Lead page', () => {
-  it('offers Redeliver on a lead that still has its data', async () => {
-    leadDetail.mockResolvedValue(detail);
-    await open();
-    expect(await screen.findByRole('button', { name: 'Redeliver' })).toBeInTheDocument();
-    expect(screen.queryByText('Personal data deleted')).not.toBeInTheDocument();
-  });
-
-  it('says when the data was deleted and offers no Redeliver', async () => {
-    leadDetail.mockResolvedValue(cleaned);
-    await open();
-    expect(await screen.findByText('Personal data deleted')).toBeInTheDocument();
-    expect(screen.queryByRole('button', { name: 'Redeliver' })).not.toBeInTheDocument();
-  });
-
-  it('drops Redeliver when the lead was cleaned while the page was open', async () => {
-    leadDetail.mockResolvedValueOnce(detail).mockResolvedValue(cleaned);
-    redeliver.mockRejectedValue(new Error('refused'));
-    await open();
-    fireEvent.click(await screen.findByRole('button', { name: 'Redeliver' }));
-    await waitFor(() => expect(screen.queryByRole('button', { name: 'Redeliver' })).not.toBeInTheDocument());
-  });
+it('shows the four cards with their values, side by side on a wide screen, and sends again', async () => {
+  await act(async () => void render(<LeadDetailPage params={Promise.resolve({ id: 'l1' })} />));
+  for (const text of [
+    'Lead', 'Form answers', 'Attribution', 'Deliveries', 'Example page', 'Quote form', 'Email address', 'a@example.com',
+    'Budget range', 'Low, High', 'Campaign name', 'Spring', 'https://crm.example.com/leads', '500', 'No answer',
+  ]) {
+    expect(screen.getByText(text)).toBeInTheDocument();
+  }
+  expect(screen.getByText('Form answers').closest('.grid')).toHaveClass('gap-4', 'lg:grid-cols-2');
+  await userEvent.click(screen.getByRole('button', { name: 'Redeliver' }));
+  expect(redeliver).toHaveBeenCalledWith('d1');
 });

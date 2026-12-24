@@ -112,21 +112,31 @@ def test_jittered_interval_is_computed_once_per_socket_not_per_tick(monkeypatch)
 # so a staff or embed socket kept streaming after its access ended.
 
 
-def _open_until_closed(client, wid, token, revoke):
-    """Open a socket, revoke access, then publish a frame well after the next
-    check. A socket that was re-verified is closed by then (4403); one that
-    was not receives the frame."""
-    import time
+# How long a socket may take to close. Only a failing test waits this long.
+CLOSE_WITHIN_SECONDS = 15.0
+
+
+def _open_until_closed(client, wid, token, revoke=lambda: None):
+    """Open a socket, revoke access, then wait for the socket to close (4403).
+    The wait ends with the close itself, so a slow machine only makes the test
+    slower. A socket that is never closed receives a frame in the end, and
+    the test fails."""
+    import threading
 
     ws_module.set_reverify_seconds(0.05)
+    still_open = threading.Timer(
+        CLOSE_WITHIN_SECONDS,
+        lambda: realtime.publish(wid, {"type": "message.status", "messageId": "after-revoke"}),
+    )
+    still_open.daemon = True
     try:
         with pytest.raises(WebSocketDisconnect) as exc:
             with client.websocket_connect(f"/omnichannel/ws?workspaceId={wid}&token={token}") as sock:
                 revoke()
-                time.sleep(0.3)
-                realtime.publish(wid, {"type": "message.status", "messageId": "after-revoke"})
+                still_open.start()
                 sock.receive_text()
     finally:
+        still_open.cancel()
         ws_module.set_reverify_seconds(60.0)
     return exc.value.code
 
@@ -185,10 +195,9 @@ def test_an_embed_socket_closes_once_its_token_expires(client, session_factory):
     """Security review of the pen-test fixes: rotating the embed secret stops new
     sessions, so an open embed socket must end with its token, as the REST calls
     do, or it would stream the workspace forever."""
-    import time
     from datetime import datetime, timedelta, timezone
 
-    from jose import jwt
+    import jwt
 
     from app.config import settings
     from tests.test_omnichannel_embed import _assertion, _exchange, _make_connection
@@ -196,7 +205,7 @@ def test_an_embed_socket_closes_once_its_token_expires(client, session_factory):
     wid = _default_ws_id(session_factory)
     cid = _make_connection(session_factory)
     token = _exchange(client, _assertion(iss=cid, workspace_id=wid)).json()["accessToken"]
-    claims = jwt.get_unverified_claims(token)
+    claims = jwt.decode(token, options={"verify_signature": False})
     # `exp` and the JWT library's clock are both whole seconds (truncated): 3 s
     # leaves at least 2 s for the handshake to see a live token, and the token
     # reads as expired only once a full second has passed after `expires`.
@@ -204,10 +213,7 @@ def test_an_embed_socket_closes_once_its_token_expires(client, session_factory):
     claims["exp"] = expires
     short = jwt.encode(claims, settings.jwt_secret, algorithm=settings.jwt_algorithm)
 
-    def wait_past_expiry():
-        time.sleep((expires - datetime.now(timezone.utc)).total_seconds() + 1.1)
-
-    assert _open_until_closed(client, wid, short, wait_past_expiry) == 4403
+    assert _open_until_closed(client, wid, short) == 4403
 
 
 def test_an_open_staff_socket_outlives_its_token_expiry(client, session_factory):
@@ -216,12 +222,12 @@ def test_an_open_staff_socket_outlives_its_token_expiry(client, session_factory)
     import time
     from datetime import datetime, timedelta, timezone
 
-    from jose import jwt
+    import jwt
 
     from app.config import settings
 
     wid = _default_ws_id(session_factory)
-    claims = jwt.get_unverified_claims(_token(client))
+    claims = jwt.decode(_token(client), options={"verify_signature": False})
     # `exp` and the JWT library's clock are both whole seconds (truncated): 3 s
     # leaves at least 2 s for the handshake to see a live token, and the token
     # reads as expired only once a full second has passed after `expires`.

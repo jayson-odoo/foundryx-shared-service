@@ -23,6 +23,10 @@ exports[`connection record (switch off) > renders edit mode with write-only secr
     },
   ],
   [
+    "toast.dismiss",
+    "record-error",
+  ],
+  [
     "toast.success",
     "Connection saved.",
   ],
@@ -79,6 +83,10 @@ exports[`new connection (switch off) > renders the provider-picked form and crea
       "name": "SMTP mail server",
       "provider": "smtp",
     },
+  ],
+  [
+    "toast.dismiss",
+    "record-error",
   ],
   [
     "toast.success",

@@ -35,6 +35,8 @@ const BASE: Planner3dSettings = {
   stubRendersOnPublicPage: false,
   workerConfigured: false,
   plannerCode: null,
+  studioStaffEnabled: false,
+  studioPublicEnabled: false,
 };
 
 beforeEach(() => {
@@ -77,6 +79,27 @@ describe('Planner3dSettingsForm', () => {
     expect(updateSettings).not.toHaveBeenCalled();
   });
 
+  it.each([
+    ['Renders per day', '20', 'Enter a whole number from 0 to 10,000.'],
+    ['Renders per design', '3', 'Enter a whole number from 0 to 100.'],
+    ['Spend cap per job (US$)', '2.00', 'Enter an amount.'],
+    ['Monthly spend cap (US$)', '50.00', 'Enter an amount.'],
+  ])('%s: the saved value typed back clears the error, and only that one (F958)', async (_, saved, message) => {
+    render(<Planner3dSettingsForm />);
+    const field = await screen.findByDisplayValue(saved);
+    const other = screen.getByDisplayValue(saved === '50.00' ? '2.00' : '50.00');
+    fireEvent.change(field, { target: { value: '' } });
+    fireEvent.change(other, { target: { value: '0' } });
+    const save = screen.getByRole('button', { name: 'Save settings' });
+    fireEvent.click(save);
+    expect(await screen.findByText(message)).toBeTruthy();
+    fireEvent.change(field, { target: { value: saved } });
+    expect(screen.queryByText(message)).toBeNull();
+    expect(field).toHaveAttribute('aria-invalid', 'false');
+    expect(screen.getByText('Enter an amount above 0.')).toBeTruthy();
+    expect(save).toBeEnabled();
+  });
+
   it('saves the caps as numbers', async () => {
     render(<Planner3dSettingsForm />);
     const monthly = await screen.findByDisplayValue('50.00');
@@ -114,6 +137,31 @@ describe('Planner3dSettingsForm', () => {
       }),
     );
     expect((screen.getByDisplayValue('80') as HTMLInputElement).value).toBe('80');
+  });
+
+  it.each([
+    ['Designer for sales staff', 'studioStaffEnabled'],
+    ['Public designer page', 'studioPublicEnabled'],
+  ])('shows the %s switch OFF and saves only it, at once', async (name, field) => {
+    render(<Planner3dSettingsForm />);
+    const monthly = await screen.findByDisplayValue('50.00');
+    fireEvent.change(monthly, { target: { value: '80' } });
+    const toggle = screen.getByRole('switch', { name });
+    expect(toggle.getAttribute('aria-checked')).toBe('false');
+    fireEvent.click(toggle);
+    await waitFor(() =>
+      expect(updateSettings).toHaveBeenCalledWith({
+        modelEngine: 'claude',
+        anthropicConnectionId: 'c1',
+        jobCapUsd: 2,
+        monthlyCapUsd: 50,
+        publicPlannerEnabled: false,
+        [field]: true,
+      }),
+    );
+    await waitFor(() =>
+      expect(screen.getByRole('switch', { name }).getAttribute('aria-checked')).toBe('true'),
+    );
   });
 
   it('shows the render limits and saves them as whole numbers (PLANNER-3D-PUB-S5)', async () => {
