@@ -116,7 +116,7 @@ function lifecycle(over: Partial<UseEtlTaskLifecycleResult> = {}): UseEtlTaskLif
     activate: vi.fn().mockResolvedValue(true),
     pause: vi.fn().mockResolvedValue(true),
     resume: vi.fn().mockResolvedValue(true),
-    runNow: vi.fn().mockResolvedValue('run-1'),
+    runNow: vi.fn().mockResolvedValue({ runId: 'run-1', jobId: 'job-1', status: 'done' }),
     clearError: vi.fn(),
     ...over,
   };
