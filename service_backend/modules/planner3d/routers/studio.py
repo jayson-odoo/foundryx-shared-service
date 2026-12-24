@@ -109,7 +109,7 @@ async def public_start(request: Request, db: Session = Depends(get_db)):
 
     def work():
         try:
-            ThrottleService(db).take_planner3d_studio_start(ip=ip)
+            ThrottleService(db).take_planner3d_studio_start(ip=ip, limit=guest.hourly_limit(db, body))
         except Throttled as exc:
             return _too_many(exc)
         return guest.start(db, body)

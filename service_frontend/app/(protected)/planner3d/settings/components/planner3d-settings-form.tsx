@@ -55,6 +55,7 @@ interface Draft {
   rendersPerDesign: string;
   dailyRenders: string;
   studioDailyStarts: string;
+  studioHourlyStarts: string;
   plannerCode: string;
 }
 
@@ -67,15 +68,16 @@ function draftOf(s: Planner3dSettings): Draft {
     rendersPerDesign: String(s.publicRendersPerDesign),
     dailyRenders: String(s.publicDailyRenders),
     studioDailyStarts: String(s.studioDailyStarts),
+    studioHourlyStarts: String(s.studioHourlyStarts),
     plannerCode: s.plannerCode ?? '',
   };
 }
 
-/** A whole number from 0 to `max`, checked on Save only (typing is never fought). */
-function countError(raw: string, max: number): string | null {
+/** A whole number from `min` to `max`, checked on Save only (typing is never fought). */
+function countError(raw: string, max: number, min = 0): string | null {
   const text = raw.trim();
-  if (!/^\d+$/.test(text) || Number(text) > max)
-    return `Enter a whole number from 0 to ${max.toLocaleString('en')}.`;
+  if (!/^\d+$/.test(text) || Number(text) > max || Number(text) < min)
+    return `Enter a whole number from ${min} to ${max.toLocaleString('en')}.`;
   return null;
 }
 
@@ -90,6 +92,7 @@ export function Planner3dSettingsForm() {
     rendersPerDesign?: string;
     dailyRenders?: string;
     studioDailyStarts?: string;
+    studioHourlyStarts?: string;
     plannerCode?: string;
   }>({});
 
@@ -244,6 +247,8 @@ export function Planner3dSettingsForm() {
       dailyRenders: countError(draft.dailyRenders, 10000) ?? undefined,
       studioDailyStarts:
         countError(draft.studioDailyStarts, 10000) ?? undefined,
+      studioHourlyStarts:
+        countError(draft.studioHourlyStarts, 1000, 1) ?? undefined,
     };
     setErrors(next);
     if (
@@ -252,7 +257,8 @@ export function Planner3dSettingsForm() {
       next.connection ||
       next.rendersPerDesign ||
       next.dailyRenders ||
-      next.studioDailyStarts
+      next.studioDailyStarts ||
+      next.studioHourlyStarts
     )
       return;
     try {
@@ -265,6 +271,7 @@ export function Planner3dSettingsForm() {
         publicRendersPerDesign: Number(draft.rendersPerDesign.trim()),
         publicDailyRenders: Number(draft.dailyRenders.trim()),
         studioDailyStarts: Number(draft.studioDailyStarts.trim()),
+        studioHourlyStarts: Number(draft.studioHourlyStarts.trim()),
         ...(codeDirty ? { plannerCode: draft.plannerCode.trim() } : {}),
       });
       setDraft(draftOf(result));
@@ -412,6 +419,11 @@ export function Planner3dSettingsForm() {
               'studioDailyStarts',
               'p3-studio-daily-starts',
               'Public designs per day',
+            ],
+            [
+              'studioHourlyStarts',
+              'p3-studio-hourly-starts',
+              'Public designs per hour, per connection',
             ],
           ] as const
         ).map(([field, id, label]) => (

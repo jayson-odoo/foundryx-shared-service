@@ -305,6 +305,7 @@ class SettingsOut(BaseModel):
     studioStaffEnabled: bool = False
     studioPublicEnabled: bool = False
     studioDailyStarts: int = 200
+    studioHourlyStarts: int = 30
 
 
 class SettingsUpdate(BaseModel):
@@ -324,6 +325,7 @@ class SettingsUpdate(BaseModel):
     studioStaffEnabled: Optional[bool] = None
     studioPublicEnabled: Optional[bool] = None
     studioDailyStarts: Optional[int] = Field(default=None, ge=0, le=10000)
+    studioHourlyStarts: Optional[int] = Field(default=None, ge=1, le=1000)
 
 
 class ScheduledTask(ApiModel):

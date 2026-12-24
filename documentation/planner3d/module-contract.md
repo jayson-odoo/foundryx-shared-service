@@ -1,6 +1,6 @@
 # 3D module contract (PLANNER-3D-S0)
 
-Status: contract v1.8, written 20/11/2026, updated 24/12/2026, against `main` at `9fe0099c`. No module
+Status: contract v1.9, written 20/11/2026, updated 25/12/2026, against `main` at `9fe0099c`. No module
 code exists yet. v0.2 applied the review of v0.1; v0.3 takes in the C1 lane's draft shape (section 7.2);
 v0.4 takes in the owner's ruling on the CRM key (one key for the whole Sorento CRM product) and C1's
 `company` parameter, so the planner path now names a CRM company (section 7.1); v0.5 closes open point
@@ -399,7 +399,8 @@ least as wide, door swings and windows kept clear, categories already in the roo
 - `ref` (letters, numbers, `-`, `_`, up to 64) is kept on the design for the lead's owner; a bad one is dropped (v1.7).
 - At most `studioDailyStarts` starts per tenant per UTC day (default 200, `p3_settings.studio_daily_starts`), all its
   companies together, checked after the `404`: `429 {"detail": "Too many designs were started today. Try again tomorrow."}`.
-- Every call counts in the visitor's own bucket, 5 per hour (`throttle_planner3d_studio_start_*`). The studio names the
+- Every call counts in the visitor's own bucket: `studioHourlyStarts` per hour (default 30, 1 to 1000, 3D Planner settings, v1.9), or 5 while
+  the code is unknown or its page closed. The studio names the
   visitor in `X-Studio-Visitor: <ip>;<unix seconds>;<hex HMAC-SHA256 of "studio-visitor|<ip>|<unix seconds>">`, keyed with
   its cookie secret, valid 5 minutes either way. Starts with a missing, old or wrongly signed header share one bucket. Over it: `429`
   `{"detail": "Too many requests. Try again shortly."}` with `Retry-After`.
@@ -1243,6 +1244,7 @@ For lanes that started from an earlier version (C1, C3, C6 were sent v0.1):
 
 | Lane | Change |
 |---|---|
+| Designer studio | v1.9, 3.10: `studioHourlyStarts`, the starts per hour and connection, is a setting (30 by default, was a fixed 5). |
 | Designer studio | v1.8, 3.10: `public/resume` gives a returning visitor the same design for 30 days after the last visit. |
 | Designer studio | v1.7, 3.10: guest start takes the link's `ref`, has a daily cap per tenant and counts per signed visitor (`X-Studio-Visitor`); later guest calls count per guest; `designs/{id}/contact` makes a CRM lead; ticket `lead.designId`. |
 | Designer studio | v1.6, 3.10: `sync-quotation` makes or updates the lead's CRM quotation; the CRM key needs `integration.planner.quotations`. |

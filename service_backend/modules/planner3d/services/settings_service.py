@@ -150,6 +150,7 @@ def present(db: Session, tenant_id: str) -> schemas.SettingsOut:
         studioStaffEnabled=studio_staff_enabled(db, tenant_id),
         studioPublicEnabled=studio_public_enabled(db, tenant_id),
         studioDailyStarts=studio_daily_starts(db, tenant_id),
+        studioHourlyStarts=studio_hourly_starts(db, tenant_id),
     )
 
 
@@ -193,6 +194,13 @@ def studio_daily_starts(db: Session, tenant_id: str, *, lock: bool = False) -> i
     from ..models import DEFAULT_STUDIO_DAILY_STARTS
 
     return _int_setting(db, tenant_id, "studio_daily_starts", DEFAULT_STUDIO_DAILY_STARTS, lock=lock)
+
+
+def studio_hourly_starts(db: Session, tenant_id: str) -> int:
+    """Designs one connection may start per hour on the public designer page; no row = default. The daily number stays the cap."""
+    from ..models import DEFAULT_STUDIO_HOURLY_STARTS
+
+    return _int_setting(db, tenant_id, "studio_hourly_starts", DEFAULT_STUDIO_HOURLY_STARTS)
 
 
 def public_renders_per_design(db: Session, tenant_id: str) -> int:
@@ -262,6 +270,8 @@ def update(db: Session, tenant_id: str, user_id: Optional[str], body: schemas.Se
         row.studio_public_enabled = bool(body.studioPublicEnabled)
     if body.studioDailyStarts is not None:
         row.studio_daily_starts = int(body.studioDailyStarts)
+    if body.studioHourlyStarts is not None:
+        row.studio_hourly_starts = int(body.studioHourlyStarts)
     row.updated_by = user_id
     # a queued model job follows the saved engine (same transaction). With Claude the only
     # engine this also repairs any job still stamped with the dropped GPU engine.

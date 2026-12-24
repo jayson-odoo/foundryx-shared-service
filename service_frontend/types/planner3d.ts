@@ -140,6 +140,8 @@ export interface Planner3dSettings {
   studioPublicEnabled: boolean;
   /** Designs the public designer page may start per UTC day. */
   studioDailyStarts: number;
+  /** The same per hour and connection. */
+  studioHourlyStarts: number;
 }
 
 export interface Planner3dSettingsUpdate {
@@ -158,6 +160,7 @@ export interface Planner3dSettingsUpdate {
   studioStaffEnabled?: boolean;
   studioPublicEnabled?: boolean;
   studioDailyStarts?: number;
+  studioHourlyStarts?: number;
 }
 
 export const PLANNER3D_ENGINE_LABELS: Record<Planner3dEngine, string> = {

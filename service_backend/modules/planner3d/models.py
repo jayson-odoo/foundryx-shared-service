@@ -238,6 +238,7 @@ DEFAULT_MONTHLY_CAP_USD = 50.0
 # UTC day, all its companies together.
 DEFAULT_PUBLIC_DAILY_SAVES = 200
 DEFAULT_STUDIO_DAILY_STARTS = 200
+DEFAULT_STUDIO_HOURLY_STARTS = 30
 DEFAULT_PUBLIC_RENDERS_PER_DESIGN = 3
 DEFAULT_PUBLIC_DAILY_RENDERS = 20
 
@@ -278,6 +279,10 @@ class P3Settings(Planner3dBase):
     # Designs the public designer page may start per UTC day, all companies together (BL-SS-384).
     studio_daily_starts = Column(
         Integer, nullable=False, default=DEFAULT_STUDIO_DAILY_STARTS, server_default=str(DEFAULT_STUDIO_DAILY_STARTS)
+    )
+    # The same per hour and connection: a showroom's devices share one (crew s49).
+    studio_hourly_starts = Column(
+        Integer, nullable=False, default=DEFAULT_STUDIO_HOURLY_STARTS, server_default=str(DEFAULT_STUDIO_HOURLY_STARTS)
     )
     updated_by = Column(String, nullable=True)
     updated_at = Column(UTCDateTime(), default=_now, onupdate=_now, nullable=False)

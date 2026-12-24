@@ -301,8 +301,9 @@ class ThrottleStore(Protocol):
 
     def record_failure(self, scope: str, key: str) -> None: ...
 
-    def take(self, scope: str, key: str) -> Optional[int]:
-        """Check and record in one step: None = allowed and counted; int = refused, not counted."""
+    def take(self, scope: str, key: str, *, limit: Optional[int] = None) -> Optional[int]:
+        """Check and record in one step: None = allowed and counted; int = refused, not counted. ``limit`` (at least 1)
+        replaces the scope's own number of requests."""
         ...
 
     def reset(self, scope: str, key: str) -> None: ...
@@ -323,7 +324,7 @@ class DbThrottleStore:
     def check(self, scope: str, key: str) -> Optional[int]:
         return self._retry_after(self._get(scope, key), _now())
 
-    def take(self, scope: str, key: str) -> Optional[int]:
+    def take(self, scope: str, key: str, *, limit: Optional[int] = None) -> Optional[int]:
         """``check`` then ``record_failure`` lets requests of the same moment all pass before the first is counted;
         here the row stays locked from the check to the count."""
         now = _now()
@@ -336,7 +337,7 @@ class DbThrottleStore:
             except IntegrityError:
                 self.db.rollback()  # another request made the row first: count on that one
                 row = self._get(scope, key, for_update=True)
-        retry = self._retry_after(row, now)
+        retry = self._retry_after(row, now, limit)
         if retry is not None or row is None:
             self.db.rollback()  # gives the row back
             return retry
@@ -344,7 +345,7 @@ class DbThrottleStore:
         return None
 
     @staticmethod
-    def _retry_after(row: Optional[AuthThrottle], now: datetime) -> Optional[int]:
+    def _retry_after(row: Optional[AuthThrottle], now: datetime, limit: Optional[int] = None) -> Optional[int]:
         if row is None:
             return None
         if row.locked_until is not None and row.locked_until > now:
@@ -353,7 +354,7 @@ class DbThrottleStore:
         window_end = row.window_start + window
         if window_end <= now:
             return None  # stale window - counters no longer apply
-        if row.fail_count >= max_fails:
+        if row.fail_count >= (max_fails if limit is None else limit):
             return math.ceil((window_end - now).total_seconds())
         return None
 
@@ -708,8 +709,8 @@ class ThrottleService:
     def record_planner3d_save(self, *, ip: str) -> None:
         self.store.record_failure(THROTTLE_SCOPE_PLANNER3D_SAVE, ip)
 
-    def take_planner3d_studio_start(self, *, ip: str) -> None:
-        retry = self.store.take(THROTTLE_SCOPE_PLANNER3D_STUDIO_START, ip)
+    def take_planner3d_studio_start(self, *, ip: str, limit: Optional[int] = None) -> None:
+        retry = self.store.take(THROTTLE_SCOPE_PLANNER3D_STUDIO_START, ip, limit=limit)
         if retry is not None:
             raise Throttled(retry)
 

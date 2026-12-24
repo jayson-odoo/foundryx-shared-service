@@ -11,7 +11,7 @@ from __future__ import annotations
 
 import secrets
 from datetime import datetime, timezone
-from typing import Any, Dict
+from typing import Any, Dict, Optional
 
 from sqlalchemy import func
 from sqlalchemy.orm import Session
@@ -37,6 +37,14 @@ def _check_daily_starts(db: Session, tenant_id: str) -> None:
     ) or 0
     if count >= cap:
         raise P3Error(429, "rate_limited", "Too many designs were started today. Try again tomorrow.")
+
+
+def hourly_limit(db: Session, body: Any) -> Optional[int]:
+    """The starts one connection has per hour at the body's company; None (the fixed, low number) when that page is not
+    open, so trying company codes stays slow."""
+    company = body.get("company") if isinstance(body, dict) else None
+    planner = company_service.resolve_studio_public(db, company.strip()) if isinstance(company, str) else None
+    return settings_service.studio_hourly_starts(db, planner.tenant_id) if planner else None
 
 
 def start(db: Session, body: Any) -> Dict[str, Any]:
