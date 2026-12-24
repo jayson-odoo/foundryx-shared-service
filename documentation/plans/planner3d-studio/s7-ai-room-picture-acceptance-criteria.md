@@ -19,3 +19,4 @@ Card: `s7-ai-room-picture-card.md`. Draft until crew rules on the card; a ruling
 - AC-15 [FE] The settings page has the switch, the connection picker and this month's count and cost, at 390 and 1280.
 - AC-16 [Fork] The panel shows every state of the mock at 390 and 1280, with one main button and the one-time hint.
 - AC-17 [T] The migration runs up, down and up again on Postgres with one head.
+- AC-18 [BE] Given a picture job whose worker died, when the lease sweep runs, then the job is failed, its cost stays, and no second call is ever made.

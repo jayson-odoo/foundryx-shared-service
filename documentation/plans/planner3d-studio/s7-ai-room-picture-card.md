@@ -2,7 +2,7 @@
 
 Lane `DESIGNER-3D-AI-RENDER`. Status: waiting for crew's ruling. No code yet.
 Mock: `documentation/mockups/DESIGNER-3D-AI-RENDER/index.html` (10 states, 390 and 1280).
-UAC: `s7-ai-room-picture-acceptance-criteria.md`. Hand test: `s7-ai-room-picture-handtest.md`.
+Plan: `s7-ai-room-picture.md`. UAC: `s7-ai-room-picture-acceptance-criteria.md`. Hand test: `s7-ai-room-picture-handtest.md`.
 
 Owner words (10 Dec 09:31): "q3 need ai render pic".
 Who and why: a salesperson shows the customer how the finished bathroom will look, from the design just made.
@@ -63,7 +63,8 @@ before the switch goes on.
   the call, with a plain sentence.
 - R8 **Ledger.** One `p3_job` row per paid call, written BEFORE the call: design, person, provider, model, planned cost,
   time. The real cost from the answer's token counts replaces the planned one. A crash or timeout keeps the planned cost.
-- R9 **One press, at most one paid call.** No automatic retry. A failed picture counts towards the caps, since it may
+- R9 **One press, at most one paid call.** No automatic retry. A job whose worker died ends as failed; today's
+  lease rule would run it, and pay, again. A failed picture counts towards the caps, since it may
   have cost money.
 - R10 **Runs in the background** on the `jobs` queue, not on `planner3d`, where a 3D model run can take 50 minutes. The
   Mac pull worker must never pick these jobs up (today it takes any render job).
