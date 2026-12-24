@@ -30,6 +30,15 @@ function withNodes(...nodes: Array<{ id: string; kind: string; type: string; con
   };
 }
 
+/** The saved workflow with a condition right after its trigger. */
+function withCondition() {
+  const stored = withNodes({ id: 'n2', kind: 'if', type: 'if', config: {} });
+  return {
+    ...stored,
+    draftDefinition: { ...stored.draftDefinition, edges: [{ id: 'e1', source: 'n1', target: 'n2' }] as never[] },
+  };
+}
+
 async function openEditor(served: ServerCatalog, stored?: typeof WORKFLOW) {
   const { fetch, calls } = serviceFetch(served, stored);
   render(<WorkflowBuilder adapter={createKeyAdapter({ basePath: BASE, fetch })} />);
@@ -106,6 +115,96 @@ describe('built workflow builder against a captured catalog', () => {
     fireEvent.click(await screen.findByTestId('workflow-node-n2'));
     const tag = await screen.findByRole('combobox', { name: 'Tag' });
     expect(tag).not.toBeDisabled();
+  });
+
+  // Workflow builder feedback of 23 Dec 2026: a condition offered only the
+  // two actor fields, and adding one threw on a host with no tooltip provider.
+  it("adds a condition with no host tooltip provider and offers the trigger's own fields", async () => {
+    const stored = withCondition();
+    await openEditor(SERVED, stored);
+    fireEvent.click(await screen.findByTestId('workflow-node-n2'));
+    fireEvent.click(await screen.findByRole('button', { name: /add condition/i }));
+    fireEvent.click(await screen.findByRole('combobox', { name: 'Fact' }));
+    const list = await screen.findByRole('listbox');
+    expect(within(list).getByText('Actor email')).toBeInTheDocument();
+    expect(within(list).getByText('Contact · phone')).toBeInTheDocument();
+  });
+
+  // Workflow builder feedback of 23 Dec 2026: inside a host page area with
+  // `container-type` (EcoHub's), the field dropdown opened away from its field.
+  it("opens dropdowns in a themed layer on the page body, outside the host's page area", async () => {
+    const stored = withCondition();
+    const { fetch } = serviceFetch(SERVED, stored);
+    render(
+      <div className="dark" data-fx="on" data-testid="host-page" style={{ containerType: 'inline-size' }}>
+        <WorkflowEditor adapter={createKeyAdapter({ basePath: BASE, fetch })} workflowId={WORKFLOW.id} />
+      </div>,
+    );
+    fireEvent.click(await screen.findByTestId('workflow-node-n2'));
+    fireEvent.click(await screen.findByRole('button', { name: /add condition/i }));
+    fireEvent.click(await screen.findByRole('combobox', { name: 'Fact' }));
+    const list = await screen.findByRole('listbox');
+
+    const layer = list.closest('[data-wfb-layer]') as HTMLElement;
+    expect(layer.parentElement).toBe(document.body);
+    expect(screen.getByTestId('host-page').contains(list)).toBe(false);
+    expect(layer).toHaveClass('fx-wfb', 'dark');
+    expect(layer).toHaveAttribute('data-fx', 'on');
+  });
+
+  // Workflow builder feedback of 24 Dec 2026: on the Runs tab inside EcoHub's
+  // page area, the All runs list opened away from its picker.
+  it("opens the Runs tab's All runs list in the layer on the page body", async () => {
+    const { fetch } = serviceFetch(SERVED);
+    render(
+      <div data-testid="host-page" style={{ containerType: 'inline-size' }}>
+        <WorkflowEditor adapter={createKeyAdapter({ basePath: BASE, fetch })} workflowId={WORKFLOW.id} initialView="runs" />
+      </div>,
+    );
+    fireEvent.click(await screen.findByRole('combobox', { name: 'Filter runs by status' }));
+    const list = await screen.findByRole('listbox');
+    expect(within(list).getByText('Waiting')).toBeInTheDocument();
+    expect(list.closest('[data-wfb-layer]')?.parentElement).toBe(document.body);
+    expect(screen.getByTestId('host-page').contains(list)).toBe(false);
+  });
+
+  // Same feedback: the tooltips the builder draws moved with the host's page
+  // area the same way its dropdowns did.
+  it('shows tooltips in the layer on the page body, outside the host page area', async () => {
+    const stored = withCondition();
+    const { fetch } = serviceFetch(SERVED, stored);
+    render(
+      <div data-testid="host-page" style={{ containerType: 'inline-size' }}>
+        <WorkflowEditor adapter={createKeyAdapter({ basePath: BASE, fetch })} workflowId={WORKFLOW.id} />
+      </div>,
+    );
+    fireEvent.click(await screen.findByTestId('workflow-node-n2'));
+    fireEvent.click(await screen.findByRole('button', { name: /add condition/i }));
+    fireEvent.focus(await screen.findByRole('button', { name: 'Compare to field' }));
+    const tip = await screen.findByRole('tooltip');
+    expect(tip).toHaveTextContent(/Compare with another field/);
+    expect(tip.closest('[data-wfb-layer]')?.parentElement).toBe(document.body);
+    expect(screen.getByTestId('host-page').contains(tip)).toBe(false);
+  });
+
+  it("lists the host's own contact fields on Update contact field", async () => {
+    const stored = withNodes({
+      id: 'n2',
+      kind: 'action',
+      type: 'omnichannel.update_field',
+      config: { workspaceId: SERVED.workspaceId, contactId: '{{trigger.contact.id}}' },
+    });
+    const { fetch } = serviceFetch(SERVED, stored);
+    const adapter = {
+      ...createKeyAdapter({ basePath: BASE, fetch }),
+      contactFields: { list: async () => [{ key: 'ecohub:custom:41', label: 'Preferred colour', group: 'Custom fields' }] },
+    };
+    render(<WorkflowEditor adapter={adapter} workflowId={WORKFLOW.id} />);
+    fireEvent.click(await screen.findByTestId('workflow-node-n2'));
+    const field = await screen.findByRole('combobox', { name: 'Field' });
+    await waitFor(() => expect(field).not.toBeDisabled());
+    fireEvent.click(field);
+    expect(within(await screen.findByRole('listbox')).getByText('Preferred colour')).toBeInTheDocument();
   });
 
   it('offers the entity the server lists on the entity shortcut trigger', async () => {
