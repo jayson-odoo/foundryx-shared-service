@@ -1,0 +1,522 @@
+"""AR-DOCS-FEED-SS - the receivable documents queries, run for real.
+
+A made-up AutoCount book holds only the columns crew confirmed, so a query
+naming any other column fails here. The preset's own SQL runs end to end (fetch,
+map, stage) on SQLite in CI; set `AR_DOCUMENTS_MSSQL_URL` to a THROWAWAY local SQL
+Server (never a live book) to run the same tests on the real dialect:
+
+    AR_DOCUMENTS_MSSQL_URL=mssql+pymssql://sa:<pw>@127.0.0.1:14333/master pytest <this file>
+"""
+from __future__ import annotations
+
+import dataclasses
+import os
+import re
+from datetime import date, datetime, timedelta, timezone
+from typing import Dict, Optional
+
+import pytest
+import sqlalchemy as sa
+from sqlalchemy.pool import StaticPool
+
+from app.jobs.service import JobService
+from app.models import DEFAULT_TENANT_ID
+from app.models.background_job import JOB_DONE, JOB_NEEDS_REVIEW
+from app.models.connection import Connection
+from app.secrets import encrypt_secret
+from modules.autocount.canonical.documents import ENTITY_AR_DOCUMENTS, CanonicalArDocument
+from modules.autocount.mapping import SCOPE_HEADER, SCOPE_LINE
+from modules.autocount.models import (
+    ETL_STATUS_ACTIVE,
+    RUN_MODE_INCREMENTAL,
+    RUN_MODE_MANUAL,
+    RUN_MODE_RECONCILE,
+    SOURCE_IMPL_SQL_DB,
+    STAGED_FAILED,
+    AcEntityConfig,
+    AcFieldMapping,
+    AcStagedRecord,
+    AcSyncRun,
+    AcWatermark,
+)
+from modules.autocount.presets import DOCUMENT_PRESETS
+from modules.autocount.sql_source.guard import assert_select_only
+from modules.autocount.sql_source.runtime import RUNTIME
+from modules.autocount.sync import AUTOCOUNT_SYNC
+
+from tests.test_autocount_line_fingerprint_sweep import _api_company
+
+AD = ENTITY_AR_DOCUMENTS
+PRESET = DOCUMENT_PRESETS[AD]
+MSSQL_URL = os.environ.get("AR_DOCUMENTS_MSSQL_URL", "")
+BOOKS = ("BOOK_A", "BOOK_B")
+
+_KO = ("KnockOffKey bigint, DocKey bigint, KnockOffDocType varchar(10), KnockOffDocKey bigint, "
+       "Amount decimal(19, 2), GainLossDate datetime")
+_HEAD = "DocKey bigint, DocNo varchar(30), DebtorCode varchar(12), DocDate datetime"
+_TAIL = ("Cancelled varchar(1), DocStatus varchar(1), LastModified datetime")
+_BILL = "SourceType varchar(10), SourceKey bigint"
+TABLES: Dict[str, str] = {
+    "ARInvoice": f"{_HEAD}, SalesAgent varchar(12), NetTotal decimal(19, 2), LocalNetTotal decimal(19, 2), "
+                 f"Outstanding decimal(19, 2), {_TAIL}, {_BILL}",
+    "ARDN": f"{_HEAD}, SalesAgent varchar(12), NetTotal decimal(19, 2), LocalNetTotal decimal(19, 2), "
+            f"Outstanding decimal(19, 2), {_TAIL}, {_BILL}",
+    "ARCN": f"{_HEAD}, NetTotal decimal(19, 2), LocalNetTotal decimal(19, 2), "
+            f"KnockOffAmt decimal(19, 2), RefundAmt decimal(19, 2), {_TAIL}, {_BILL}",
+    "ARPayment": f"{_HEAD}, Description varchar(80), PaymentAmt decimal(19, 2), "
+                 f"LocalPaymentAmt decimal(19, 2), KnockOffAmt decimal(19, 2), "
+                 f"LocalUnappliedAmount decimal(19, 2), RefundAmt decimal(19, 2), {_TAIL}",
+    "ARPaymentDTL": "DtlKey bigint, DocKey bigint, Seq int, ChequeNo varchar(20), "
+                    "LocalPaymentAmt decimal(19, 2), IsRCHQ varchar(1), RCHQDate datetime",
+    "ARRefund": f"{_HEAD}, PaymentAmt decimal(19, 2), LocalPaymentAmt decimal(19, 2), "
+                f"KnockOffAmt decimal(19, 2), {_TAIL}",
+    "ARRefundDTL": "DtlKey bigint, DocKey bigint, Seq int, ChequeNo varchar(20), "
+                   "LocalPaymentAmt decimal(19, 2), IsRCHQ varchar(1), RCHQDate datetime",
+    "ARAPContra": f"{_HEAD}, NetTotal decimal(19, 2), ARLocalNetTotal decimal(19, 2), "
+                  "ARKnockOffAmt decimal(19, 2), Cancelled varchar(1), DocStatus varchar(1)",
+    "ARPaymentKnockOff": f"{_KO}, DiscountAmt decimal(19, 2)",
+    "ARRefundKnockOff": _KO,
+    "ARCNKnockOff": _KO,
+    "ARContraKnockOff": _KO,
+    "CN": "DocKey bigint, SalesAgent varchar(12)",
+    "CS": "DocKey bigint, DocNo varchar(30), DocDate datetime, Cancelled varchar(1)",
+    "Debtor": "AccNo varchar(12), SalesAgent varchar(12)",
+}
+OLD, NEW = "2026-11-12 00:00:00", "2026-11-12 09:00:00"
+
+
+def _portable(sql: str, book: str) -> str:
+    """The preset's text on SQLite: no three-part names, and the few T-SQL
+    spellings SQLite lacks, one to one (as the knock-off null-key test does)."""
+    if MSSQL_URL:
+        return sql.replace("{database}", book)
+    sql = sql.replace("{database}.dbo.", "")
+    sql = re.sub(r"CAST\('(\d{4}-\d\d-\d\d)' AS datetime\)", r"'\1 00:00:00'", sql)
+    sql = re.sub(r"\bLEFT\((CAST\(:doc_key AS nvarchar\(40\)\)), (\d+)\)", r"substr(\1, 1, \2)", sql)
+    return sql.replace("SUBSTRING(", "substr(").replace("NOT LIKE '%[^0-9]%'", "NOT GLOB '*[^0-9]*'")
+
+
+class _Book:
+    """A made-up book, one receipt paying one invoice, plus one of every kind."""
+
+    def __init__(self, name: str):
+        self.name = name
+        if MSSQL_URL:
+            master = sa.create_engine(MSSQL_URL, isolation_level="AUTOCOMMIT")
+            with master.connect() as conn:
+                conn.exec_driver_sql(f"IF DB_ID('{name}') IS NOT NULL BEGIN ALTER DATABASE {name} "
+                                     f"SET SINGLE_USER WITH ROLLBACK IMMEDIATE; DROP DATABASE {name} END")
+                conn.exec_driver_sql(f"CREATE DATABASE {name}")
+            master.dispose()
+            self.engine = sa.create_engine(sa.engine.make_url(MSSQL_URL).set(database=name))
+        else:
+            self.engine = sa.create_engine(
+                "sqlite://", connect_args={"check_same_thread": False}, poolclass=StaticPool)
+        with self.engine.begin() as conn:
+            for table, columns in TABLES.items():
+                conn.exec_driver_sql(f"CREATE TABLE {table} ({columns})")
+        self.invoice(1, sold=88213, total=6000, open_=0)
+        self.debit_note(2, sold=5, total=300, open_=300)
+        self.credit_note(3, sold=6, total=200, matched=200)
+        self.match("ARCNKnockOff", 9003, 3, "RD", 2, 200)
+        self.receipt(5001, amount=10000, matched=6000)
+        self.match("ARPaymentKnockOff", 9001, 5001, "RI", 1, 6000)
+        self.add("ARRefund", DocKey=8, DocNo="RF-00001", DebtorCode="CUST-001", DocDate=OLD,
+                 PaymentAmt=1000, LocalPaymentAmt=1000, KnockOffAmt=1000, Cancelled="F",
+                 LastModified=NEW)
+        self.payment_line("ARRefundDTL", 81, 8, 1000)
+        self.match("ARRefundKnockOff", 9008, 8, "RP", 5001, 1000)
+        self.add("ARAPContra", DocKey=9, DocNo="CT-00001", DebtorCode="CUST-001", DocDate=OLD,
+                 NetTotal=50, ARLocalNetTotal=50, ARKnockOffAmt=50, Cancelled="F")
+        self.match("ARContraKnockOff", 9009, 9, "RD", 2, 50)
+        self.add("Debtor", AccNo="CUST-001", SalesAgent="AGENT2")
+        self.add("CN", DocKey=6, SalesAgent="AGENT1")
+
+    def sql(self, text: str, **params):
+        with self.engine.begin() as conn:
+            conn.execute(sa.text(text), params)
+
+    def add(self, table: str, **row):
+        self.sql(f"INSERT INTO {table} ({', '.join(row)}) VALUES ({', '.join(':' + c for c in row)})", **row)
+
+    def invoice(self, key, *, sold: Optional[int], total, open_, day=OLD, table="ARInvoice",
+                code="IV", modified=NEW, **over):
+        self.add(table, **{**dict(
+            DocKey=key, DocNo=f"{code}-{key:05d}", DebtorCode="CUST-001", DocDate=day,
+            SalesAgent="AGENT1", NetTotal=total, LocalNetTotal=total, Outstanding=open_,
+            Cancelled="F", LastModified=modified, SourceType=code if sold else None,
+            SourceKey=sold), **over})
+
+    def debit_note(self, key, **kwargs):
+        self.invoice(key, table="ARDN", code="DN", **kwargs)
+
+    def credit_note(self, key, *, sold, total, matched, **over):
+        self.add("ARCN", **{**dict(
+            DocKey=key, DocNo=f"CN-{key:05d}", DebtorCode="CUST-001", DocDate=OLD, NetTotal=total,
+            LocalNetTotal=total, KnockOffAmt=matched, RefundAmt=0, Cancelled="F", LastModified=NEW,
+            SourceType="CN" if sold else None, SourceKey=sold), **over})
+
+    def receipt(self, key, *, amount, matched, day=OLD, lines=None, **over):
+        self.add("ARPayment", **{**dict(
+            DocKey=key, DocNo=f"OR-{key:05d}", DebtorCode="CUST-001", DocDate=day,
+            Description="Payment", PaymentAmt=amount, LocalPaymentAmt=amount, KnockOffAmt=matched,
+            LocalUnappliedAmount=amount - matched, RefundAmt=0, Cancelled="F", LastModified=NEW),
+            **over})
+        for n, value in enumerate(lines or [amount], start=1):
+            self.payment_line("ARPaymentDTL", key * 10 + n, key, value)
+
+    def payment_line(self, table, key, doc_key, amount):
+        self.add(table, DtlKey=key, DocKey=doc_key, Seq=1, ChequeNo="000123",
+                 LocalPaymentAmt=amount, IsRCHQ="F")
+
+    def match(self, table, key, payer, kind, target, amount, on=OLD, **over):
+        self.add(table, KnockOffKey=key, DocKey=payer, KnockOffDocType=kind, KnockOffDocKey=target,
+                 Amount=amount, GainLossDate=on, **over)
+
+
+class _Rig:
+    def __init__(self, session_factory, book: str):
+        self.db = session_factory()
+        self.book = _Book(book)
+        self.company = _api_company(self.db, database=book)
+        row = Connection(
+            tenant_id=DEFAULT_TENANT_ID, provider="sql_database", type="erp", name=f"Source {book}",
+            config_json={"dbType": "mssql" if MSSQL_URL else "postgresql", "host": "sql.example.test",
+                         "port": "1433", "database": book, "username": "readonly"},
+            credentials_json=encrypt_secret({"password": "not-a-real-one"}), is_active=True)
+        self.db.add(row)
+        self.db.commit()
+        RUNTIME.put_engine(row.id, self.book.engine)
+        with self.book.engine.connect() as conn:
+            columns = list(conn.execute(sa.text(_portable(PRESET.header_query, book))).keys())
+        self.db.add(AcEntityConfig(
+            tenant_id=DEFAULT_TENANT_ID, company_id=self.company.id, entity_type=AD,
+            source_impl=SOURCE_IMPL_SQL_DB, etl_status=ETL_STATUS_ACTIVE, result_columns=columns,
+            source_config={
+                "connectionId": row.id, "query": _portable(PRESET.header_query, book),
+                "lineQuery": _portable(PRESET.line_query, book),
+                "fingerprintQuery": _portable(PRESET.fingerprint_query, book),
+                "keyColumns": list(PRESET.key_columns), "watermarkColumn": PRESET.watermark_column,
+                "comparedColumns": [], "fromDate": PRESET.from_date,
+                "docDateColumn": PRESET.doc_date_column, "incrementalMinutes": 60,
+                "reconcileMode": "dailyAt", "reconcileAt": "02:00"}))
+        for scope, fields in ((SCOPE_HEADER, PRESET.header), (SCOPE_LINE, PRESET.line)):
+            for spec in fields:
+                self.db.add(AcFieldMapping(
+                    tenant_id=DEFAULT_TENANT_ID, company_id=self.company.id, entity_type=AD,
+                    scope=scope, source_path=spec.source_path, canonical_field=spec.canonical_field,
+                    transform=spec.transform, is_required=spec.required, is_enabled=True))
+        self.db.commit()
+
+    def run(self, mode: str = RUN_MODE_MANUAL):
+        # The full line check every time: the task has no DocKey key to window on.
+        self.db.expire_all()
+        mark = self.db.query(AcWatermark).filter(AcWatermark.company_id == self.company.id).first()
+        if mark is not None and mark.last_fingerprint_sweep_at is not None:
+            mark.last_fingerprint_sweep_at = datetime.now(timezone.utc) - timedelta(hours=2)
+            self.db.commit()
+        self.job = JobService(self.db).create_and_enqueue(
+            type=AUTOCOUNT_SYNC, tenant_id=DEFAULT_TENANT_ID,
+            payload={"companyId": self.company.id, "entityType": AD, "mode": mode})
+        self.db.refresh(self.job)
+        assert self.job.status in (JOB_DONE, JOB_NEEDS_REVIEW), (self.job.error, self.job.logs_json)
+        self.result = self.job.result_json or {}
+        self.run_row = self.db.query(AcSyncRun).filter(AcSyncRun.job_id == self.job.id).one()
+        return self.staged()
+
+    def rows(self):
+        return self.db.query(AcStagedRecord).filter(AcStagedRecord.job_id == self.job.id).all()
+
+    def staged(self) -> Dict[str, dict]:
+        out = {}
+        for row in self.rows():
+            if row.canonical_json:
+                wire = CanonicalArDocument(**row.canonical_json).sink_payload()
+                book, _, ref = wire["source_ref"].partition(":")
+                assert book == self.book.name
+                out[ref] = wire
+        return out
+
+    def failures(self) -> str:
+        return " | ".join(str(row.errors_json) for row in self.rows() if row.status == STAGED_FAILED)
+
+    def settle(self):
+        """First load, then one line check that only seeds: nothing is left to send."""
+        self.run()
+        self.run(RUN_MODE_INCREMENTAL)
+        assert self.run(RUN_MODE_INCREMENTAL) == {}
+
+    def close(self):
+        self.db.close()
+        RUNTIME.dispose_all()
+
+
+@pytest.fixture
+def make_rig(session_factory, monkeypatch):
+    rigs = []
+
+    def make(book: str = BOOKS[0]) -> _Rig:
+        monkeypatch.setitem(DOCUMENT_PRESETS, AD, dataclasses.replace(
+            PRESET, left_out_query=_portable(PRESET.left_out_query, book)))
+        rigs.append(_Rig(session_factory, book))
+        return rigs[-1]
+
+    yield make
+    for rig in rigs:
+        rig.close()
+
+
+@pytest.fixture
+def rig(make_rig):
+    return make_rig()
+
+
+# 1. every kind, both books
+
+@pytest.mark.parametrize("book", BOOKS)
+def test_one_record_of_every_kind_from_the_real_queries(make_rig, book):
+    rig = make_rig(book)
+    sent = rig.run()
+    assert rig.failures() == ""
+    money = {ref: (r["kind"], r["debit"], r["credit"], r["unapplied"]) for ref, r in sent.items()}
+    assert money == {
+        "IV:88213": ("invoice", 6000, 0, 0),
+        "DN:5": ("debit_note", 300, 0, 300),
+        "CN:6": ("credit_note", 0, 200, 0),
+        "OR:5001": ("receipt", 0, 10000, 4000),
+        "RF:8": ("refund", 1000, 0, 0),
+        "CT:9": ("contra", 0, 50, 0),
+    }
+    targets = {ref: [(m["target_ref"], m["target_kind"], m["cash"]) for m in r["matches"]]
+               for ref, r in sent.items()}
+    assert targets == {
+        "IV:88213": [], "DN:5": [],
+        "CN:6": [(f"{book}:DN:5", "debit_note", 200)],
+        "OR:5001": [(f"{book}:IV:88213", "invoice", 6000)],
+        "RF:8": [(f"{book}:OR:5001", "receipt", 1000)],
+        "CT:9": [(f"{book}:DN:5", "debit_note", 50)],
+    }
+
+
+def test_the_receipt_carries_its_payment_line_and_its_match(rig):
+    receipt = rig.run()["OR:5001"]
+    assert receipt["payments"] == [{
+        "line_ref": "50011", "amount": 10000, "cheque_no": "000123", "post_dated_on": None,
+        "returned_on": None, "returned": False}]
+    assert receipt["matches"] == [{
+        "line_ref": "9001", "target_ref": "BOOK_A:IV:88213", "target_kind": "invoice",
+        "target_doc_no": "IV-00001", "target_date": "2026-11-12", "target_agent_code": "AGENT1",
+        "matched_on": "2026-11-12", "cash": 6000, "discount": 0}]
+    assert receipt["description"] == "Payment" and receipt["doc_date"] == "2026-11-12"
+    assert receipt["source_modified_at"] == "2026-11-12T09:00:00+08:00"
+
+
+def test_the_salesperson_is_the_paid_invoices_never_the_customers(rig):
+    # The customer's own salesperson in this book is AGENT2 (owner R25).
+    sent = rig.run()
+    agents = {m["target_agent_code"] for r in sent.values() for m in r["matches"]}
+    assert agents == {"AGENT1", None}  # a receipt being refunded has no salesperson
+
+
+def test_a_refund_of_a_credit_note(rig):
+    rig.book.match("ARRefundKnockOff", 9010, 8, "RC", 3, 5)
+    match = [m for m in rig.run()["RF:8"]["matches"] if m["line_ref"] == "9010"]
+    assert match[0]["target_ref"] == "BOOK_A:CN:6" and match[0]["target_kind"] == "credit_note"
+    assert match[0]["target_agent_code"] == "AGENT1"
+
+
+def test_a_document_with_no_billing_document_uses_its_receivable_key(rig):
+    rig.book.invoice(70, sold=None, total=900, open_=0, DocNo="OPENING", SalesAgent=None)
+    rig.book.credit_note(71, sold=None, total=40, matched=0, DocNo="OPENING")
+    rig.book.receipt(5002, amount=900, matched=900)
+    rig.book.match("ARPaymentKnockOff", 9020, 5002, "RI", 70, 900)
+    sent = rig.run()
+    assert (sent["RI:70"]["doc_no"], sent["RI:70"]["kind"]) == ("OPENING", "invoice")
+    assert (sent["RC:71"]["doc_no"], sent["RC:71"]["kind"]) == ("OPENING", "credit_note")
+    [match] = sent["OR:5002"]["matches"]
+    assert match["target_ref"] == "BOOK_A:RI:70" and match["target_agent_code"] is None
+
+
+def test_a_cash_sales_invoice_uses_the_cash_sale_ref(rig):
+    rig.book.invoice(72, sold=17, total=10, open_=10, SourceType="CS")
+    assert rig.run()["CS:17"]["kind"] == "invoice"
+
+
+# 2. cancelled, returned, refused
+
+@pytest.mark.parametrize("table,ref", [
+    ("ARInvoice", "IV:88213"), ("ARDN", "DN:5"), ("ARCN", "CN:6"), ("ARPayment", "OR:5001"),
+    ("ARRefund", "RF:8"), ("ARAPContra", "CT:9"),
+])
+def test_a_cancelled_document_is_sent_flagged(rig, table, ref):
+    rig.book.sql(f"UPDATE {table} SET Cancelled = 'T'")
+    assert rig.run()[ref]["cancelled"] is True
+
+
+def test_a_draft_is_not_a_document_yet(rig):
+    rig.book.receipt(5003, amount=1, matched=0, DocStatus="D")
+    assert "OR:5003" not in rig.run()
+
+
+def test_a_returned_cheque_keeps_its_line(rig):
+    rig.book.receipt(5004, amount=0, matched=0, lines=[700])
+    rig.book.sql("UPDATE ARPaymentDTL SET IsRCHQ = 'T', RCHQDate = '2026-11-20' WHERE DocKey = 5004")
+    receipt = rig.run()["OR:5004"]
+    assert receipt["credit"] == 0 and receipt["matches"] == []
+    assert receipt["payments"][0]["returned"] is True
+    assert receipt["payments"][0]["returned_on"] == "2026-11-20"
+    assert receipt["payments"][0]["amount"] == 700
+
+
+def test_named_failures_stop_that_record_only(rig):
+    rig.book.receipt(5005, amount=1000, matched=0, lines=[700, 300])
+    rig.book.sql("UPDATE ARPaymentDTL SET IsRCHQ = 'T' WHERE DtlKey = 50052")
+    rig.book.receipt(5006, amount=10, matched=10)
+    rig.book.match("ARPaymentKnockOff", 9030, 5006, "RI", 1, 9, DiscountAmt=1)
+    rig.book.receipt(5007, amount=10, matched=10)
+    rig.book.match("ARPaymentKnockOff", 9031, 5007, "RI", 1, 11)
+    rig.book.receipt(5008, amount=10, matched=10)
+    rig.book.match("ARPaymentKnockOff", 9032, 5008, "RI", 404, 10)
+    sent = rig.run()
+    assert not {"OR:5005", "OR:5006", "OR:5007", "OR:5008"} & set(sent)
+    assert "OR:5001" in sent
+    named = rig.failures()
+    for words in ("not the sum of the other lines", "discount of 1", "more than the receipt",
+                  "names no paid document"):
+        assert words in named, words
+
+
+def test_a_match_in_another_currency_is_refused_by_name(rig):
+    rig.book.invoice(73, sold=74, total=100, open_=0, LocalNetTotal=440)
+    rig.book.receipt(5009, amount=440, matched=100)
+    rig.book.match("ARPaymentKnockOff", 9040, 5009, "RI", 73, 100)
+    sent = rig.run()
+    assert "OR:5009" not in sent and "another currency" in rig.failures()
+
+
+# 3. which documents
+
+def test_nothing_before_july_2024_except_what_was_open_that_day(rig):
+    old, after = "2024-06-30", "2024-07-01"
+    long_ago = "2024-06-30 08:00:00"
+    book = rig.book
+    book.invoice(20, sold=120, total=10, open_=10, day=old, modified=long_ago)     # still open now
+    book.invoice(21, sold=121, total=10, open_=0, day=old, modified=long_ago)      # paid after
+    book.receipt(5020, amount=10, matched=10, day=after)
+    book.match("ARPaymentKnockOff", 9050, 5020, "RI", 21, 10, on=after)
+    book.invoice(22, sold=122, total=10, open_=0, day=old, modified=long_ago)      # paid before
+    book.receipt(5021, amount=10, matched=10, day=old, LastModified=long_ago)      # used up before
+    book.match("ARPaymentKnockOff", 9051, 5021, "RI", 22, 10, on=old)
+    book.receipt(5022, amount=10, matched=0, day=old, LastModified=long_ago)       # money still free
+    book.invoice(23, sold=123, total=10, open_=10, day=old, modified=long_ago, Cancelled="T")
+    book.invoice(24, sold=124, total=10, open_=10, day=old, modified=after, Cancelled="T")
+    sent = rig.run()
+    before = {ref for ref, r in sent.items() if r["doc_date"] < "2024-07-01"}
+    assert before == {"IV:120", "IV:121", "OR:5022", "IV:124"}
+    assert sent["IV:121"]["doc_date"] == "2024-06-30"  # its own date, never the floor
+
+
+# 4. resend
+
+def test_an_unchanged_book_sends_nothing(rig):
+    rig.settle()
+
+
+def test_a_new_match_alone_resends_the_whole_list(rig):
+    rig.settle()
+    rig.book.match("ARPaymentKnockOff", 9060, 5001, "RD", 2, 100)
+    sent = rig.run(RUN_MODE_INCREMENTAL)
+    assert set(sent) == {"OR:5001"}
+    assert [m["line_ref"] for m in sent["OR:5001"]["matches"]] == ["9001", "9060"]
+
+
+def test_a_match_removed_resends_without_it(rig):
+    rig.settle()
+    rig.book.sql("DELETE FROM ARPaymentKnockOff WHERE KnockOffKey = 9001")
+    sent = rig.run(RUN_MODE_INCREMENTAL)
+    assert set(sent) == {"OR:5001"} and sent["OR:5001"]["matches"] == []
+
+
+def test_a_match_moved_to_another_document_for_the_same_amount_resends(rig):
+    rig.settle()
+    rig.book.sql("UPDATE ARPaymentKnockOff SET KnockOffDocType = 'RD', KnockOffDocKey = 2")
+    sent = rig.run(RUN_MODE_INCREMENTAL)
+    assert sent["OR:5001"]["matches"][0]["target_ref"] == "BOOK_A:DN:5"
+
+
+@pytest.mark.parametrize("statement,ref", [
+    ("UPDATE ARPaymentDTL SET IsRCHQ = 'T'", "OR:5001"),
+    ("UPDATE ARPayment SET LocalUnappliedAmount = 1", "OR:5001"),
+    ("UPDATE ARInvoice SET Outstanding = 1", "IV:88213"),
+    ("UPDATE ARPayment SET Cancelled = 'T'", "OR:5001"),
+])
+def test_a_change_with_no_new_modified_date_resends(rig, statement, ref):
+    rig.settle()
+    rig.book.sql(statement)
+    assert ref in rig.run(RUN_MODE_INCREMENTAL)
+
+
+def test_a_new_salesperson_on_the_paid_invoice_resends_the_receipt(rig):
+    rig.settle()
+    rig.book.sql("UPDATE ARInvoice SET SalesAgent = 'AGENT3', LastModified = '2026-11-13 08:00:00'")
+    sent = rig.run(RUN_MODE_INCREMENTAL)
+    assert sent["OR:5001"]["matches"][0]["target_agent_code"] == "AGENT3"
+
+
+def test_a_new_contra_is_sent_by_the_daily_reconcile_at_the_latest(rig):
+    # `ARAPContra` has no confirmed modified date, so only the reconcile sees a new one.
+    rig.settle()
+    rig.book.add("ARAPContra", DocKey=10, DocNo="CT-00002", DebtorCode="CUST-001", DocDate=OLD,
+                 NetTotal=5, ARLocalNetTotal=5, ARKnockOffAmt=0, Cancelled="F")
+    assert "CT:10" in rig.run(RUN_MODE_RECONCILE)
+
+
+# 5. cash sales are named, never dropped silently
+
+def test_a_cash_sale_in_the_period_is_named_with_its_count(rig):
+    rig.book.add("CS", DocKey=1, DocNo="CS-00001", DocDate=OLD, Cancelled="F")
+    rig.book.add("CS", DocKey=2, DocNo="CS-00002", DocDate=OLD, Cancelled="T")
+    rig.book.add("CS", DocKey=3, DocNo="CS-00003", DocDate="2024-06-30", Cancelled="F")
+    rig.run()
+    assert rig.result["cashSales"] == 1
+    assert "1 cash sale(s) since 2024-07-01" in str(rig.job.logs_json)
+
+
+def test_no_cash_sale_says_nothing(rig):
+    rig.book.add("CS", DocKey=2, DocNo="CS-00002", DocDate=OLD, Cancelled="T")
+    rig.run()
+    assert "cashSales" not in rig.result and "cash sale" not in str(rig.job.logs_json)
+
+
+def test_a_count_that_cannot_be_read_is_named_on_the_run(rig):
+    rig.book.sql("DROP TABLE CS")
+    assert "OR:5001" in rig.run()
+    assert "cash sales could not be counted" in rig.run_row.error
+
+
+# 6. shape of the queries
+
+QUERIES = {name: getattr(PRESET, name)
+           for name in ("header_query", "line_query", "fingerprint_query", "left_out_query")}
+
+
+@pytest.mark.parametrize("name", sorted(QUERIES))
+@pytest.mark.parametrize("book", BOOKS)
+def test_every_query_is_one_select_on_that_book(name, book):
+    text = QUERIES[name].replace("{database}", book)
+    assert_select_only(text)
+    assert text.startswith("SELECT ") and ";" not in text
+    assert not re.search(r"\b(INSERT|UPDATE|DELETE|MERGE|EXEC|DROP|ALTER|INTO)\b", text, re.I)
+    assert set(re.findall(r"(\w+)\.dbo\.", text)) == {book}
+
+
+def test_the_scope_starts_on_1_july_2024():
+    assert PRESET.from_date == "2024-07-01" and PRESET.doc_date_column == "ScopeDate"
+    assert date.fromisoformat(PRESET.from_date) == date(2024, 7, 1)
+
+
+@pytest.mark.parametrize("key", [None, "OR:abc", "OR:", "5001", "IV:88213", "ZZ:5001"])
+def test_a_key_that_names_no_paying_document_reads_no_lines(rig, key):
+    with rig.book.engine.connect() as conn:
+        rows = conn.execute(sa.text(_portable(PRESET.line_query, "BOOK_A")), {"doc_key": key})
+        assert rows.fetchall() == []
