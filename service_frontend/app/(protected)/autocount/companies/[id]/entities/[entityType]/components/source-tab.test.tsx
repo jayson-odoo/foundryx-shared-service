@@ -258,12 +258,21 @@ describe('SourceTab - Filter formula + presets (sprint-5/02)', () => {
   });
 
   it('gives the connection its own row on a phone, so the picker never covers it', () => {
-    renderSourceTab({
-      lockedConnection: { id: 'conn-sql-1', label: 'AutoCount DB (AED_2024)' },
-    });
+    const lockedConnection = { id: 'conn-sql-1', label: 'AutoCount DB (AED_2024)' };
+    const preset: AutocountMappingPreset = {
+      entityType: 'external_user',
+      label: 'AutoCount Users',
+      headerQuery: 'SELECT u.UserID FROM AED_2024.dbo.Users AS u',
+      lineQuery: null,
+      keyColumns: ['UserID'],
+      watermarkColumn: null,
+      docDateColumn: null,
+      fromDate: null,
+      filterFormula: null,
+    };
+    renderSourceTab({ lockedConnection, presets: [preset] });
     const block = screen.getByTestId('locked-connection').parentElement;
     expect(block).toHaveClass('basis-full', 'sm:basis-56');
-    expect(block).not.toHaveClass('flex-1');
   });
 
   it('hides "Use preset" entirely when there is none (foolproof-UI)', () => {

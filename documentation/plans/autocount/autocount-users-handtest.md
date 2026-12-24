@@ -13,9 +13,9 @@ A database company whose book has a `Users` table with made-up users (at least o
 4. Press Edit.
 5. On the Source tab pick "AutoCount Users" under Use preset.
 6. Press Test query.
-7. Press Save.
+7. Press Save task.
 8. Open the Mapping tab.
-9. Open the review tab.
+9. Open the "Review & Activate" tab.
 10. Press Run preview.
 
 ## Expected

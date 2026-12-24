@@ -15,6 +15,7 @@ import { AutocountFormulaBuilder } from '@/components/platform/autocount/formula
 import { ColumnChips, ColumnPickers } from '@/components/platform/autocount/column-pickers';
 import { JobProgress } from '@/components/platform/autocount/job-progress';
 import { SqlEditor } from '@/components/platform/autocount/sql-editor';
+import { cn } from '@/lib/utils';
 import { SqlPreviewGrid } from '@/components/platform/autocount/sql-preview-grid';
 import { SqlSchemaTree } from '@/components/platform/autocount/sql-schema-tree';
 import type {
@@ -613,7 +614,13 @@ export function SourceTab({
 
             <div className="flex min-w-0 flex-col gap-4">
               <div className="flex flex-wrap items-end gap-3">
-                <div className="flex min-w-0 grow basis-full flex-col gap-1.5 sm:max-w-sm sm:basis-56">
+                <div
+                  className={cn(
+                    'flex min-w-0 flex-1 flex-col gap-1.5 sm:max-w-sm',
+                    // Its own row on a phone, or the picker covers the value.
+                    presets.length > 0 && 'basis-full sm:basis-56',
+                  )}
+                >
                   <Label htmlFor="etl-connection">Connection</Label>
                   {lockedConnection ? (
                     <span
