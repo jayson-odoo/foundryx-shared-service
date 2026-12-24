@@ -54,9 +54,10 @@ __all__ = [
 # A single-quoted literal with '' escapes; double-quoted / [bracketed] /
 # `backticked` identifiers.
 _LEXEME = re.compile(
-    r"(?P<comment>/\*.*?\*/|--[^\r\n]*)"
-    r"|(?P<literal>'(?:[^']|'')*')"
-    r'|(?P<quoted>"(?:[^"]|"")*"|\[(?:[^\]]|\]\])*\]|`[^`]*`)'
+    r"(?P<comment>/\*.*?(?:\*/|(?P<open1>\Z))|--[^\r\n]*)"
+    r"|(?P<literal>'(?:[^']|'')*(?:'|(?P<open2>\Z)))"
+    r'|(?P<quoted>"(?:[^"]|"")*(?:"|(?P<open3>\Z))|\[(?:[^\]]|\]\])*(?:\]|(?P<open4>\Z))'
+    r"|`[^`]*(?:`|(?P<open5>\Z)))"
     r"|(?P<word>[^\W\d][\w$#@]*)",
     re.S,
 )
@@ -165,6 +166,13 @@ _FORBIDDEN_TOKENS = frozenset(
 
 _ONLY_ONE = "Only a single SELECT statement is allowed."
 _EMPTY = "Enter a SELECT statement."
+_OPEN = "A quote, a bracket or a comment is not closed."
+
+
+def _is_closed(sql: str) -> bool:
+    return not any(
+        match[f"open{n}"] is not None for match in _LEXEME.finditer(sql) for n in range(1, 6)
+    )
 
 
 def _strip_comments(sql: str) -> str:
@@ -217,11 +225,15 @@ def normalize_statement(sql: str) -> str:
 
 def assert_select_only(sql: str) -> str:
     """Validate + return the EXECUTABLE form of ``sql`` (comments stripped, one
-    trailing ``;`` removed, outer whitespace trimmed).
+    trailing ``;`` removed, outer whitespace trimmed). Run THIS text, never the
+    one passed in: databases differ on comments (SQL Server and PostgreSQL nest
+    them), so only a text without any is read the same way by both sides.
 
     Raises ``SqlGuardError`` (an operator-safe message) for anything that is
     not exactly one SELECT / WITH...SELECT statement.
     """
+    if not _is_closed(sql or ""):
+        raise SqlGuardError(_OPEN)
     text = _strip_comments(sql or "").strip()
     if text.endswith(";"):
         text = text[:-1].rstrip()
