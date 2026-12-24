@@ -527,12 +527,37 @@ matching CRM change is a review finding.
     Outstanding 0; some documents settle outside the knock-off tables). A cancelled AR document is sent,
     flagged. Both are in the fingerprint, so a contra settlement that bumps no `LastModified` still re-sends.
     The fingerprint counts raw knock-off rows on purpose, not the grouped lines.
-  - `AR_SNAPSHOT_ENTITY_TYPES` (`ar_outstanding`, `ar_knockoffs`) is the one list every "not an edit
+  - `AR_SNAPSHOT_ENTITY_TYPES` (`ar_outstanding`, `ar_knockoffs`, `ar_documents`) is the one list every "not an edit
     stream" check reads: hourly default cadence, no seconds cadence, not on the docs queue, not a fast
     document. `ar_knockoffs` is in `NO_DELETION_ENTITY_TYPES` and `PUSH_REFUSES_LOGGING_FALLBACK`, and
     `sweep_order_key` puts it after the credit and debit notes (2).
   - `from_date` 2026-01-01 (the earliest open target window). The first run of the task is the one-off
     history backfill through the regular paged run.
+- **AR documents (`ar_documents`, contract 2.26, lane AR-DOCS-FEED-SS).** Contract summary: plan 32 section 14d;
+  AC list `plans/autocount/ar-documents-acceptance-criteria.md`. One record per receivable document (invoice, debit
+  note, credit note, receipt, refund, contra) with its payment lines and the WHOLE list of matches it makes.
+  - The key is the string `DocRef`: the billing document's ref when the book still holds that document, else the
+    receivable key (`RI` / `RD` / `RC`); `OR`, `RF`, `CT` for the rest. AutoCount marks no opening balance, so none is
+    detected: it goes out as its receivable row. An account can have several rows with no billing document.
+  - The line query returns two kinds of row, `payment` and `match`; the canonical record splits them. Figures are
+    AutoCount's ringgit columns, never recomputed: a receipt's unapplied is the STORED `LocalUnappliedAmount` (it is not
+    always the amount less its matches and refunds). A match has no ringgit column, so one on a document in another
+    currency is refused by name.
+  - `ScopeDate` is the date floor column: a document from before 1 July 2024 gets the floor when it is open now, was
+    matched on or after that day, or was cancelled since. Moving `fromDate` later on a task drops the older documents not sent yet;
+    those already sent keep being resent when they change.
+    An older document leaves that scope the moment it closes, so the fingerprint query has NO date floor: the sweep
+    acts only on documents already sent, re-reads the closed one by key with its lines, and sends that last change. The daily reconcile
+    does the same for one that closed before its first fingerprint was stored (`_stage_closed_ar_documents`). An
+    older closed document that opens again without a new `LastModified` waits for the daily reconcile.
+  - The fingerprint covers amounts, unapplied, cancelled, the matches (count, cash, discount, key sums, first and last
+    date, sums weighted by match key so two matches trading places show, latest change of the paid documents) and the
+    payment lines (count, sum, returned count, keys and date).
+  - Named failures refuse that record only: a discount, a partly returned payment that does not add up, matches above
+    the receipt's money, a paid document AutoCount does not hold.
+  - Each run counts the book's cash sales not cancelled since the task's `fromDate` (`DocumentPreset.left_out_query`)
+    and names the count in the sync result (`cashSales`) and the job log; that money is in no receivable table. A count
+    that cannot be read is `cashSalesError`, never the run's error (it would raise an integration alert).
 - **GL journal lines (`gl_journal_lines`, contract 2.19, lane SS-GL-JOURNALS).** Contract summary: plan 32
   section 14b; CRM copy of record `CONTRACT-gl-journal-lines-feed.md`. Fetch only: raw `GLDTL` `JE` lines on
   the accounts named by the `account_prefixes` row (default 500 / 510), one record per month; the CRM decides what counts.

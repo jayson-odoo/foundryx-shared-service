@@ -136,13 +136,15 @@ _SO_FINGERPRINT_QUERY_FINGERPRINT = (
 # Re-pinned by SS-FURTHER-DESC-SEND (PO line query + `further_description_rtf` row).
 # Re-pinned by SS-OPEN-BELOW-FLOOR: `DocumentPreset` gained `open_query`, empty
 # here, so only the repr moved (without `, open_query=''` both hash as before).
+# Re-pinned by AR-DOCS-FEED-SS: the same for `left_out_query`, empty here (without
+# `, left_out_query=''` both hash as before).
 _PO_PRESET_FINGERPRINT = (
-    "2dadcd65540b7373c27bf740f18d00747777f93f01e16d635557b3174424694b"
+    "3b58639a29b5de2893f0817c9e696d989e52da72b96d808571fdbbb2a41a2458"
 )
 # Re-baselined by SS-SPO-CONTAINER-SHIPINFO: the SPO header's Ref column now
 # falls back to the container number in PO.ShipInfo (deliberate edit).
 _SPO_PRESET_FINGERPRINT = (
-    "5aa052d3abaf9cf970755e8ad7e05a276ecc3002ca21520907f8a34a3dba2a18"
+    "3ee0459592f06f461d306d8002e9f25a48cef3cf3fea00b67756afc866a3f7be"
 )
 
 

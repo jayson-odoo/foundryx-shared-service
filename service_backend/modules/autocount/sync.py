@@ -53,6 +53,7 @@ from .activity import (
     record_client_calls,
     trace_id_for_job,
 )
+from .canonical.documents import ENTITY_AR_DOCUMENTS
 from .canonical.grn import (
     ENTITY_GOODS_RECEIVED_NOTE,
     VENDOR_DETAIL_KEY,
@@ -134,6 +135,7 @@ from .sql_source.errors import (
     SqlDeleteGuardExceeded,
     SqlDocumentCapExceeded,
     SqlFilterFormulaError,
+    SqlSourceError,
 )
 
 #     !!  IMPORTING THIS MODULE IS WHAT MAKES ``sql_db`` RUNNABLE.  !!
@@ -1509,6 +1511,72 @@ def _stage_documents(
     return staged, failed, failed_refs, unchanged_skipped
 
 
+def _forget_failed_hashes(
+    hashes_repo: RowHashRepository,
+    tenant_id: str,
+    company_id: str,
+    entity_type: str,
+    failed_refs: List[str],
+    *,
+    seen_at: datetime,
+) -> None:
+    """A failed record drops its row hash, so the next read offers it again.
+
+    AR-DOCS-FEED-SS - a receivable document sent before keeps a hash that never
+    matches instead: with none, an older one that then closes and leaves the
+    scope would no longer count as sent, and its last change would be lost."""
+    sent: Dict[str, str] = {}
+    if entity_type == ENTITY_AR_DOCUMENTS:
+        sent = hashes_repo.hashes_for(tenant_id, company_id, entity_type, failed_refs)
+        if sent:
+            hashes_repo.upsert_many(
+                tenant_id, company_id, entity_type, dict.fromkeys(sent, "failed"), seen_at=seen_at
+            )
+    hashes_repo.delete_many(
+        tenant_id, company_id, entity_type, [ref for ref in failed_refs if ref not in sent]
+    )
+
+
+def _stage_closed_ar_documents(
+    db: Session,
+    service: JobService,
+    job: BackgroundJob,
+    source: Any,
+    engine: MappingEngine,
+    kept: Dict[str, str],
+    *,
+    tenant_id: str,
+    company_id: str,
+) -> Tuple[int, int, int]:
+    """AR-DOCS-FEED-SS - ``(staged, failed, updated)`` of a reconcile's older
+    documents that left the July 2024 scope since they were last sent.
+
+    The line check sends such a change at once, but only once it holds a
+    fingerprint: a document that closed before its first one would start from
+    the closed state, and the CRM would show it open for good. ``kept`` is
+    ``refs_at_source``'s answer; only a header that differs from the one sent is
+    read again. A failed one keeps its old hash, so the next reconcile names it
+    again instead of forgetting it."""
+    hashes_repo = RowHashRepository(db)
+    sent = hashes_repo.hashes_for(tenant_id, company_id, ENTITY_AR_DOCUMENTS, list(kept))
+    changed = [ref for ref, value in kept.items() if sent.get(ref) != value]
+    if not changed:
+        return 0, 0, 0
+    page = source.fetch_by_keys([ref.split(":", 1)[1] for ref in changed])
+    staged, failed, failed_refs, _unchanged = _stage_documents(
+        db, service, job, page.records, engine=engine,
+        tenant_id=tenant_id, company_id=company_id, entity_type=ENTITY_AR_DOCUMENTS,
+        ref_fn=source.source_ref, check_abort=False,
+    )
+    written = {ref: value for ref, value in page.hashes.items() if ref not in set(failed_refs)}
+    if written:
+        hashes_repo.upsert_many(
+            tenant_id, company_id, ENTITY_AR_DOCUMENTS, written, seen_at=datetime.now(timezone.utc)
+        )
+    db.commit()
+    return staged, failed, page.updated
+
+
 def _run_fingerprint_sweep(
     db: Session,
     service: JobService,
@@ -1673,7 +1741,9 @@ def _run_fingerprint_sweep(
                     tenant_id, company_id, entity_type, page.unchanged_refs, seen_at=now
                 )
             if failed_refs:
-                hashes_repo.delete_many(tenant_id, company_id, entity_type, failed_refs)
+                _forget_failed_hashes(
+                    hashes_repo, tenant_id, company_id, entity_type, failed_refs, seen_at=now
+                )
             fp_writes = {
                 ref: fingerprints[ref][1] for ref in changed_refs if ref not in failed_ref_set
             }
@@ -2043,7 +2113,9 @@ def _run_paged_sql_db(
                     tenant_id, company_id, entity_type, page.unchanged_refs, seen_at=now
                 )
             if failed_refs:
-                hashes_repo.delete_many(tenant_id, company_id, entity_type, failed_refs)
+                _forget_failed_hashes(
+                    hashes_repo, tenant_id, company_id, entity_type, failed_refs, seen_at=now
+                )
             # R-S1 (review round 2) - a stale parked delete intent is
             # cancelled the MOMENT its ref reappears in ANY page of ANY
             # mode's run, not only once a full reconcile pass completes.
@@ -2237,6 +2309,7 @@ def _run_paged_sql_db(
             # set too late by mistake never turns into a full re-push once
             # corrected. Unable to check = no deletes this pass: the run fails
             # before any intent.
+            kept: Dict[str, str] = {}
             if stale and getattr(source, "is_document", False):
                 try:
                     kept = source.refs_at_source(stale)
@@ -2273,6 +2346,25 @@ def _run_paged_sql_db(
                     config=config, error_code="DELETE_GUARD",
                 )
                 return
+            # After the guard: a run it stops discards its staging but keeps its
+            # hashes, which would lose the closing for good.
+            if entity_type == ENTITY_AR_DOCUMENTS and kept:
+                try:
+                    closed = _stage_closed_ar_documents(
+                        db, service, job, source, engine, kept,
+                        tenant_id=tenant_id, company_id=company_id,
+                    )
+                except SqlSourceError as exc:
+                    message = failure_text("Closed document check failed", exc)
+                    _record_error_activity(message)
+                    _fail(
+                        db, service, job, run, watermark_row, message, started,
+                        config=config,
+                    )
+                    return
+                total_staged += closed[0]
+                total_failed += closed[1]
+                total_updated += closed[2]
             delete_staged = _stage_deletes(
                 db, job, stale, tenant_id=tenant_id, company_id=company_id,
                 entity_type=entity_type, current_refs=current_refs,
@@ -2504,6 +2596,15 @@ def _run_paged_sql_db(
         # Appended, like the push error above: a failed line sweep means
         # line-only changes (e.g. a DO transfer) were not looked at this run.
         run.error = f"{run.error} {sweep_error}" if run.error else sweep_error
+    # AR-DOCS-FEED-SS - what the feed leaves out on purpose is named each run; a
+    # count that could not be read is named too, never silently nothing. Never on
+    # ``run.error``: every record went, and an error there raises an alert.
+    left_out: Optional[int] = None
+    left_out_error: Optional[str] = None
+    try:
+        left_out = source.left_out_count() if hasattr(source, "left_out_count") else None
+    except SqlSourceError as exc:
+        left_out_error = f"The cash sales could not be counted: {exc}"
 
     record_activity(
         db, tenant_id=tenant_id, operation=f"sync {entity_type}", status=ACTIVITY_SUCCESS,
@@ -2533,6 +2634,16 @@ def _run_paged_sql_db(
     if push_summary is not None:
         summary.update(push_summary)
         summary["awaitingApproval"] = False
+    if left_out_error:
+        summary["cashSalesError"] = left_out_error
+        service.log(job, left_out_error)
+    if left_out:
+        summary["cashSales"] = left_out
+        service.log(
+            job,
+            f"{left_out} cash sale(s) since {source.from_date} carry their own payment; "
+            f"that money is not in this feed.",
+        )
     service.log(
         job,
         f"Staged {total_staged} document(s), {total_failed} failed."

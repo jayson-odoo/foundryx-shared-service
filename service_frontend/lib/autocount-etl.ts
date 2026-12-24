@@ -113,6 +113,8 @@ const DOCUMENT_ENTITY_TYPES = new Set([
   'ar_outstanding',
   // SS-AR-KNOCKOFFS (2.17) - a record's lines are its paying documents.
   'ar_knockoffs',
+  // AR-DOCS-FEED-SS (2.26) - a record's lines are its payment lines and matches.
+  'ar_documents',
   // SS-GL-JOURNALS (2.19) - a record's lines are its month's journal lines.
   'gl_journal_lines',
   // GL-ACCOUNTS-SS (2.20) - a record's lines are its book's accounts.

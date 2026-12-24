@@ -81,6 +81,8 @@ describe('AC_SQL_DB_ENTITY_TYPES (AC-01-17)', () => {
       'ar_outstanding',
       // SS-AR-KNOCKOFFS - the knock-off record.
       'ar_knockoffs',
+      // AR-DOCS-FEED-SS - the receivable documents record.
+      'ar_documents',
       // SS-GL-JOURNALS - the GL journal month record.
       'gl_journal_lines',
       // GL-ACCOUNTS-SS - the chart of accounts record.
