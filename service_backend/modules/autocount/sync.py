@@ -2475,7 +2475,7 @@ def _run_paged_sql_db(
     try:
         left_out = source.left_out_count() if hasattr(source, "left_out_count") else None
     except SqlSourceError as exc:
-        left_out_error = f"The cash sales with their own payment could not be counted: {exc}"
+        left_out_error = f"The cash sales could not be counted: {exc}"
         run.error = f"{run.error} {left_out_error}" if run.error else left_out_error
 
     record_activity(
@@ -2507,7 +2507,7 @@ def _run_paged_sql_db(
         summary.update(push_summary)
         summary["awaitingApproval"] = False
     if left_out:
-        summary["cashSalesWithOwnPayment"] = left_out
+        summary["cashSales"] = left_out
         service.log(
             job,
             f"{left_out} cash sale(s) since {source.from_date} carry their own payment; "

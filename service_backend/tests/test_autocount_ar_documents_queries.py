@@ -78,8 +78,10 @@ TABLES: Dict[str, str] = {
     "ARRefundKnockOff": _KO,
     "ARCNKnockOff": _KO,
     "ARContraKnockOff": _KO,
-    "CN": "DocKey bigint, SalesAgent varchar(12)",
-    "CS": "DocKey bigint, DocNo varchar(30), DocDate datetime, Cancelled varchar(1)",
+    "IV": "DocKey bigint, SalesAgent varchar(12), LastModified datetime",
+    "CN": "DocKey bigint, SalesAgent varchar(12), LastModified datetime",
+    "CS": "DocKey bigint, DocNo varchar(30), DocDate datetime, Cancelled varchar(1), "
+          "SalesAgent varchar(12), LastModified datetime",
     "Debtor": "AccNo varchar(12), SalesAgent varchar(12)",
 }
 OLD, NEW = "2026-11-12 00:00:00", "2026-11-12 09:00:00"
@@ -130,7 +132,8 @@ class _Book:
                  NetTotal=50, ARLocalNetTotal=50, ARKnockOffAmt=50, Cancelled="F")
         self.match("ARContraKnockOff", 9009, 9, "RD", 2, 50)
         self.add("Debtor", AccNo="CUST-001", SalesAgent="AGENT2")
-        self.add("CN", DocKey=6, SalesAgent="AGENT1")
+        self.add("IV", DocKey=88213, SalesAgent="AGENT1", LastModified=NEW)
+        self.add("CN", DocKey=6, SalesAgent="AGENT1", LastModified=NEW)
 
     def sql(self, text: str, **params):
         with self.engine.begin() as conn:
@@ -397,7 +400,7 @@ def test_a_match_in_another_currency_is_refused_by_name(rig):
 # 3. which documents
 
 def test_nothing_before_july_2024_except_what_was_open_that_day(rig):
-    old, after = "2024-06-30", "2024-07-01"
+    old, after = "2024-06-30 00:00:00", "2024-07-01 00:00:00"
     long_ago = "2024-06-30 08:00:00"
     book = rig.book
     book.invoice(20, sold=120, total=10, open_=10, day=old, modified=long_ago)     # still open now
@@ -458,7 +461,7 @@ def test_a_change_with_no_new_modified_date_resends(rig, statement, ref):
 
 def test_a_new_salesperson_on_the_paid_invoice_resends_the_receipt(rig):
     rig.settle()
-    rig.book.sql("UPDATE ARInvoice SET SalesAgent = 'AGENT3', LastModified = '2026-11-13 08:00:00'")
+    rig.book.sql("UPDATE IV SET SalesAgent = 'AGENT3', LastModified = '2026-11-13 08:00:00'")
     sent = rig.run(RUN_MODE_INCREMENTAL)
     assert sent["OR:5001"]["matches"][0]["target_agent_code"] == "AGENT3"
 
@@ -476,7 +479,7 @@ def test_a_new_contra_is_sent_by_the_daily_reconcile_at_the_latest(rig):
 def test_a_cash_sale_in_the_period_is_named_with_its_count(rig):
     rig.book.add("CS", DocKey=1, DocNo="CS-00001", DocDate=OLD, Cancelled="F")
     rig.book.add("CS", DocKey=2, DocNo="CS-00002", DocDate=OLD, Cancelled="T")
-    rig.book.add("CS", DocKey=3, DocNo="CS-00003", DocDate="2024-06-30", Cancelled="F")
+    rig.book.add("CS", DocKey=3, DocNo="CS-00003", DocDate="2024-06-30 00:00:00", Cancelled="F")
     rig.run()
     assert rig.result["cashSales"] == 1
     assert "1 cash sale(s) since 2024-07-01" in str(rig.job.logs_json)
@@ -488,8 +491,9 @@ def test_no_cash_sale_says_nothing(rig):
     assert "cashSales" not in rig.result and "cash sale" not in str(rig.job.logs_json)
 
 
-def test_a_count_that_cannot_be_read_is_named_on_the_run(rig):
-    rig.book.sql("DROP TABLE CS")
+def test_a_count_that_cannot_be_read_is_named_on_the_run(rig, monkeypatch):
+    monkeypatch.setitem(DOCUMENT_PRESETS, AD, dataclasses.replace(
+        PRESET, left_out_query="SELECT COUNT(*) FROM NoSuchTable WHERE DocDate >= :from_date"))
     assert "OR:5001" in rig.run()
     assert "cash sales could not be counted" in rig.run_row.error
 

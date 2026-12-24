@@ -1749,7 +1749,10 @@ class CanonicalArDocumentLine(CanonicalDocumentLine):
                 raise ValueError(f"payment line {self.line_ref} has no amount")
             return self
         if self.cash is None:
-            raise ValueError(f"match {self.line_ref} has no cash amount")
+            raise ValueError(
+                f"match {self.line_ref} has no ringgit amount: this document or the paid one "
+                f"is in another currency"
+            )
         if not self.target_key:
             raise ValueError(f"match {self.line_ref} names no paid document AutoCount holds")
         code, _key = ar_document_key(self.target_key)
