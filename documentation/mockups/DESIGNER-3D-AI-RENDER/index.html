@@ -1,0 +1,68 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Mock: room picture in the 3D designer</title>
+<style>
+:root{--p:#ff5a00;--ink:#0f0f0d;--mut:#6b6660;--line:#d9d6cf;--bg:#f7f6f4;--soft:#fff2e9;--bad:#b62a1a;--badsoft:#fce5df}
+*{box-sizing:border-box}[hidden]{display:none!important}body{margin:0;font:14px/1.45 Inter,system-ui,sans-serif;color:var(--ink);background:var(--bg)}
+button,select{font:inherit;color:inherit}img{display:block;width:100%}
+.mock{display:flex;gap:12px;flex-wrap:wrap;align-items:center;padding:8px 16px;background:#1e1a17;color:#fff}.mock select{color:#000;min-height:32px;max-width:100%}
+header{display:flex;align-items:center;gap:12px;background:#fff;border-bottom:1px solid var(--line);padding:10px 16px}h1{font-size:16px;margin:0;font-weight:600}
+.hint{display:flex;align-items:center;justify-content:space-between;gap:8px;background:var(--soft);border-bottom:1px solid var(--line);padding:4px 16px}
+.x{border:0;background:none;min-width:44px;min-height:44px;font-size:18px;cursor:pointer}
+main{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:16px;padding:16px;max-width:1280px;margin:auto}
+section{background:#fff;border:1px solid var(--line);border-radius:10px;padding:16px;min-width:0}h2{font-size:14px;margin:0 0 12px;font-weight:600}
+.pic{position:relative;border:1px solid var(--line);border-radius:8px;overflow:hidden;aspect-ratio:3/2;background:var(--bg);display:grid;place-items:center;padding:0;width:100%}button.pic{cursor:zoom-in}
+.row{display:flex;gap:12px;align-items:end;margin-bottom:12px}.row label{flex:1;min-width:0;font-weight:500}.row select{display:block;width:100%;min-height:44px;margin-top:4px;border:1px solid var(--line);border-radius:8px;padding:0 10px;background:#fff;font-size:16px}
+.main{min-height:44px;border:0;border-radius:8px;background:var(--p);color:#fff;font-weight:600;padding:0 18px;cursor:pointer;white-space:nowrap}.main:disabled{background:var(--line);color:var(--mut);cursor:default}
+.out{min-height:44px;border:1px solid var(--line);border-radius:8px;background:#fff;padding:0 14px;cursor:pointer}
+.msg{border-radius:8px;padding:10px 12px;margin:0 0 12px}.err{background:var(--badsoft);color:var(--bad)}.warn{background:var(--soft)}
+.under{color:var(--mut);margin:8px 0 0}
+table{width:100%;border-collapse:collapse;margin-top:16px}th{text-align:left;font-weight:500;color:var(--mut)}th,td{border-bottom:1px solid var(--line);height:44px;padding:0 6px;white-space:nowrap}tbody tr{cursor:pointer}tbody tr:hover{background:var(--bg)}
+.spin{width:28px;height:28px;border:3px solid var(--line);border-top-color:var(--p);border-radius:50%;animation:s 1s linear infinite;margin:0 auto 10px}@keyframes s{to{transform:rotate(1turn)}}
+dialog{border:0;border-radius:10px;padding:16px;width:min(1000px,96vw);max-height:96dvh}dialog::backdrop{background:#000a}.dh{display:flex;justify-content:space-between;align-items:center}.df{display:flex;justify-content:flex-end;margin-top:12px}
+.set{max-width:760px;margin:16px auto}.fr{display:grid;grid-template-columns:240px minmax(0,1fr);gap:12px;align-items:center;min-height:56px;border-bottom:1px solid var(--line)}.fr select,.fr input[type=text]{min-height:44px;width:100%;max-width:320px;border:1px solid var(--line);border-radius:8px;padding:0 10px;font-size:16px;background:#fff}.fr input[type=checkbox]{width:24px;height:24px}
+.new{border-left:3px solid var(--p);padding-left:9px}
+@media(max-width:760px){main{grid-template-columns:minmax(0,1fr);padding:12px}.fr{grid-template-columns:1fr;gap:4px;padding:8px 0}.set{margin:12px}.row{flex-direction:column;align-items:stretch}dialog{width:100vw;max-width:none;height:100dvh;max-height:none;border-radius:0;margin:0}}
+</style></head><body>
+<div class="mock"><b>Mock only</b><label>Show <select id="st">
+<option value="ready">1 Ready, no picture yet</option><option value="busy">2 Making the picture</option><option value="done" selected>3 Picture made</option><option value="old">4 Design changed after the picture</option><option value="fail">5 Picture failed</option><option value="cap">6 Limit for this design reached</option><option value="day">7 Limit for today reached</option><option value="empty">8 Nothing placed yet</option><option value="off">9 Switch off (today)</option><option value="settings">10 Settings (Shared Service)</option></select></label></div>
+<div id="studio">
+<header><h1>Bathroom design A</h1></header>
+<div class="hint" id="hint"><span>New: make a picture of the finished room.</span><button class="x" aria-label="Close">&times;</button></div>
+<main>
+<section><h2>3D view</h2><div class="pic"><img src="view-3d.jpg" alt="3D view of the design"></div></section>
+<section id="panel"><h2>Room picture</h2>
+<p class="msg" id="msg" role="status" hidden></p>
+<div class="row"><label>Style<select id="style"><option>Daylight</option><option>Warm evening</option><option>Bright white</option></select></label><button class="main" id="go">Make picture</button></div>
+<div id="slot"></div>
+<table id="list"><thead><tr><th>Made on</th><th>Style</th><th>Made by</th></tr></thead><tbody><tr tabindex="0"><td>24/12/2026, 10:42 am</td><td>Daylight</td><td>Sales A</td></tr><tr tabindex="0"><td>24/12/2026, 10:15 am</td><td>Warm evening</td><td>Sales B</td></tr></tbody></table>
+</section></main></div>
+<section class="set" id="settings" hidden><h2>3D Planner settings (existing page, new rows marked)</h2>
+<div class="fr"><span>Designer for sales staff</span><input type="checkbox" checked aria-label="Designer for sales staff"></div>
+<div class="fr"><span class="new">Room pictures in the designer</span><input type="checkbox" aria-label="Room pictures in the designer"></div>
+<div class="fr"><span class="new">Google Gemini connection</span><select aria-label="Google Gemini connection"><option>Choose a connection</option><option>Gemini A</option></select></div>
+<div class="fr"><span>Renders per design</span><input type="text" value="3" aria-label="Renders per design"></div>
+<div class="fr"><span>Renders per day</span><input type="text" value="20" aria-label="Renders per day"></div>
+<div class="fr"><span class="new">Pictures this month</span><span>42 pictures, US$ 2.52</span></div></section>
+<dialog id="dlg" aria-labelledby="dt"><div class="dh"><h2 id="dt">Room picture</h2><button class="x" aria-label="Close">&times;</button></div><img src="picture-sample.jpg" alt="Room picture"><div class="df"><button class="main">Download</button></div></dialog>
+<script>
+const $=i=>document.getElementById(i),dlg=$('dlg');
+const pic=()=>{$('slot').innerHTML='<button class="pic" aria-label="Open the picture"><img src="picture-sample.jpg" alt="Room picture"></button><p class="under">AI picture. Sample only: no paid call was made for this mock.</p>';$('slot').firstChild.onclick=()=>dlg.showModal()};
+const blank=t=>{$('slot').innerHTML='<div class="pic"><span>'+t+'</span></div>'};
+const say=(t,c)=>{$('msg').hidden=!t;$('msg').textContent=t||'';$('msg').className='msg '+(c||'')};
+let timer;
+function show(s){clearTimeout(timer);const set=s==='settings';$('studio').hidden=set;$('settings').hidden=!set;$('panel').hidden=s==='off';$('hint').hidden=s==='off';
+say('');$('go').disabled=false;$('style').disabled=false;$('go').textContent='Make picture';$('list').hidden=['ready','empty','busy'].includes(s);
+if(s==='ready')blank('No picture yet');
+if(s==='busy'){$('slot').innerHTML='<div class="pic"><div><div class="spin"></div>Making your picture...</div></div>';$('go').disabled=$('style').disabled=true;timer=setTimeout(()=>{$('st').value='done';show('done')},4000)}
+if(['done','old','cap','day','fail'].includes(s))pic();
+if(s==='done')$('go').textContent='Make another';
+if(s==='old')say('The design changed after this picture.','warn');
+if(s==='fail'){say('The picture could not be made.','err');$('go').textContent='Try again'}
+if(s==='cap'){say('This design has reached its 3 pictures.','warn');$('go').disabled=true}
+if(s==='day'){say('Today\'s pictures are used up. Try again tomorrow.','warn');$('go').disabled=true}
+if(s==='empty'){blank('Place a product first');$('go').disabled=true}}
+$('st').onchange=e=>show(e.target.value);$('go').onclick=()=>{$('st').value='busy';show('busy')};
+document.querySelectorAll('tbody tr').forEach(r=>{r.onclick=()=>dlg.showModal();r.onkeydown=e=>{if(e.key==='Enter')dlg.showModal()}});
+$('hint').querySelector('.x').onclick=()=>$('hint').hidden=true;dlg.querySelector('.x').onclick=()=>dlg.close();
+show(location.hash.slice(1)||'done');if(location.hash)$('st').value=location.hash.slice(1);
+</script></body></html>
