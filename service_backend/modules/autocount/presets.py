@@ -1479,7 +1479,7 @@ AR_DOCUMENTS_FROM_DATE = "2024-07-01"
 # * A match moves no `LastModified`, so the fingerprint counts, sums and dates
 #   the matches, sums their keys (a match moved to another document for the
 #   same money) and takes the paid documents' latest change (a new salesperson
-#   there re-sends the receipt).
+#   there re-sends the receipt). It has no date floor: see the query.
 # * A cancelled document is SENT, flagged. A draft is not a document yet.
 _AD_START = f"CAST('{AR_DOCUMENTS_FROM_DATE}' AS datetime)"
 
@@ -1508,10 +1508,11 @@ def _ad_ringgit(open_amount: str, total: str, local: str) -> str:
 _AD_RI_REF = _ad_ref("ri", "RI", "IV", "CS")
 _AD_RD_REF = _ad_ref("rd", "RD", "DN")
 _AD_RC_REF = _ad_ref("rc", "RC", "CN")
-# The salesperson ON the document (owner R25), as the GL feed reads it.
+# The salesperson ON the document (owner R25): the billing document's, else the
+# receivable row's own.
 _AD_RI_AGENT = _ad_agent(
-    "CASE ri.SourceType WHEN 'IV' THEN iv.SalesAgent WHEN 'CS' THEN cs.SalesAgent "
-    "ELSE ri.SalesAgent END"
+    "CASE WHEN iv.DocKey IS NOT NULL THEN iv.SalesAgent "
+    "WHEN cs.DocKey IS NOT NULL THEN cs.SalesAgent ELSE ri.SalesAgent END"
 )
 _AD_RI_BILLS = (
     "LEFT JOIN {database}.dbo.IV AS iv ON ri.SourceType = 'IV' AND iv.DocKey = ri.SourceKey "
@@ -1581,14 +1582,23 @@ _AD_MATCHES = " UNION ALL ".join((
     _ad_matches("CT", "ARContraKnockOff"),
 ))
 
-# The matches a document makes. The key sum tells the paid document AND its
-# type apart (`RI` 5 is not `RD` 5).
+# The matches a document makes. `PaidKeys` tells the paid document AND its type
+# apart (`RI` 5 is not `RD` 5). Plain sums miss two matches trading places, so
+# each match's cash, paid document and day are also summed weighted by its key
+# (cut to 5 digits, so no sum can overflow a decimal(38)).
+_AD_WEIGHT = "CAST(a.MatchKey % 99991 AS decimal(5, 0))"
+_AD_PAID_KEY = (
+    "(CAST(a.PaidKey AS decimal(20, 0)) * 2 "
+    "+ CASE WHEN a.PaidCode IN ('RD', 'RP') THEN 1 ELSE 0 END)"
+)
 _AD_MADE = (
     "SELECT a.PayCode AS PayCode, a.PayKey AS PayKey, COUNT(*) AS MatchCount, "
     "SUM(a.Amount) AS MatchCash, SUM(a.Discount) AS MatchDiscount, "
     "SUM(CAST(a.MatchKey AS decimal(38, 0))) AS MatchKeys, "
-    "SUM(CAST(a.PaidKey AS decimal(38, 0)) * 2 "
-    "+ CASE WHEN a.PaidCode IN ('RD', 'RP') THEN 1 ELSE 0 END) AS PaidKeys, "
+    f"SUM({_AD_PAID_KEY}) AS PaidKeys, "
+    f"SUM({_AD_WEIGHT} * CAST(a.Amount AS decimal(18, 2))) AS CashMix, "
+    f"SUM({_AD_WEIGHT} * {_AD_PAID_KEY}) AS PaidMix, "
+    f"SUM({_AD_WEIGHT} * DATEDIFF(day, '2000-01-01', a.MatchedOn)) AS DayMix, "
     "MIN(a.MatchedOn) AS FirstMatchedOn, MAX(a.MatchedOn) AS LastMatchedOn, "
     "MAX(d.BillModified) AS PaidModified "
     f"FROM ({_AD_MATCHES}) AS a LEFT JOIN ({_AD_DOCUMENTS}) AS d "
@@ -1610,7 +1620,8 @@ _AD_PAID_IN = (
     "SELECT p.PayCode AS PayCode, p.PayKey AS PayKey, COUNT(*) AS PaymentCount, "
     "SUM(p.Amount) AS PaymentAmount, "
     "SUM(CASE WHEN p.Returned = 'T' THEN 1 ELSE 0 END) AS ReturnedCount, "
-    "MAX(p.ReturnedOn) AS LastReturnedOn "
+    "SUM(CASE WHEN p.Returned = 'T' THEN CAST(p.LineKey AS decimal(38, 0)) ELSE 0 END) "
+    "AS ReturnedKeys, MAX(p.ReturnedOn) AS LastReturnedOn "
     f"FROM ({_AD_PAYMENT_LINES}) AS p GROUP BY p.PayCode, p.PayKey"
 )
 
@@ -1626,10 +1637,12 @@ _AD_SCOPED = (
     "d.SourceModified AS SourceModified, "
     "COALESCE(m.MatchCount, 0) AS MatchCount, COALESCE(m.MatchCash, 0) AS MatchCash, "
     "COALESCE(m.MatchDiscount, 0) AS MatchDiscount, COALESCE(m.MatchKeys, 0) AS MatchKeys, "
-    "COALESCE(m.PaidKeys, 0) AS PaidKeys, m.FirstMatchedOn AS FirstMatchedOn, "
+    "COALESCE(m.PaidKeys, 0) AS PaidKeys, COALESCE(m.CashMix, 0) AS CashMix, "
+    "COALESCE(m.PaidMix, 0) AS PaidMix, COALESCE(m.DayMix, 0) AS DayMix, m.FirstMatchedOn AS FirstMatchedOn, "
     "m.LastMatchedOn AS LastMatchedOn, m.PaidModified AS PaidModified, "
     "COALESCE(l.PaymentCount, 0) AS PaymentCount, COALESCE(l.PaymentAmount, 0) AS PaymentAmount, "
-    "COALESCE(l.ReturnedCount, 0) AS ReturnedCount, l.LastReturnedOn AS LastReturnedOn, "
+    "COALESCE(l.ReturnedCount, 0) AS ReturnedCount, "
+    "COALESCE(l.ReturnedKeys, 0) AS ReturnedKeys, l.LastReturnedOn AS LastReturnedOn, "
     f"COALESCE(d.SourceModified, {_AR_NO_MODIFIED}) AS LastModified "
     f"FROM ({_AD_DOCUMENTS}) AS d "
     f"LEFT JOIN ({_AD_MADE}) AS m ON m.PayCode = d.ArCode AND m.PayKey = d.ArDocKey "
@@ -1638,12 +1651,12 @@ _AD_SCOPED = (
 )
 
 _AD_MATCH_COLUMNS = (
-    "MatchCount", "MatchCash", "MatchDiscount", "MatchKeys", "PaidKeys", "FirstMatchedOn",
-    "LastMatchedOn", "PaidModified",
+    "MatchCount", "MatchCash", "MatchDiscount", "MatchKeys", "PaidKeys", "CashMix", "PaidMix",
+    "DayMix", "FirstMatchedOn", "LastMatchedOn", "PaidModified",
 )
 _AD_WATCHED_COLUMNS = (
     "Cancelled", "Debit", "Credit", "Unapplied", *_AD_MATCH_COLUMNS,
-    "PaymentCount", "PaymentAmount", "ReturnedCount", "LastReturnedOn",
+    "PaymentCount", "PaymentAmount", "ReturnedCount", "ReturnedKeys", "LastReturnedOn",
 )
 _AD_HEADER_COLUMNS = (
     "DocRef", "Kind", "DocNo", "DocDate", "ScopeDate", "DebtorCode", "Description",
@@ -1653,10 +1666,13 @@ _AD_HEADER_QUERY = (
     f"SELECT {', '.join(f'x.{c} AS {c}' for c in _AD_HEADER_COLUMNS)} FROM ({_AD_SCOPED}) AS x"
 )
 # First column aliased `DocKey` (`SqlDbSource.fetch_fingerprints` reads that
-# exact name); its value is the `DocRef` key.
+# exact name); its value is the `DocRef` key. No date floor, unlike every other
+# fingerprint: an older document leaves the July 2024 scope the moment it closes,
+# and the CRM must hear of that last change. The sweep acts only on documents
+# already sent, so an older one never sent stays unsent.
 _AD_FINGERPRINT_QUERY = (
     f"SELECT x.DocRef AS DocKey, {', '.join(f'x.{c} AS Fp{c}' for c in _AD_WATCHED_COLUMNS)} "
-    f"FROM ({_AD_SCOPED}) AS x WHERE x.ScopeDate >= :from_date"
+    f"FROM ({_AD_SCOPED}) AS x"
 )
 
 

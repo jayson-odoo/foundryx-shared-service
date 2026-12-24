@@ -1038,8 +1038,12 @@ class SqlDbSource:
     def _below_floor(self, header: Dict[str, Any]) -> bool:
         """A document dated before ``fromDate`` is in scope only because AR
         still lists it open (``_open_scope``). It is sent header-only, so
-        sales history before the floor never gains a partial set of lines."""
-        if self.from_date is None or not self.doc_date_column:
+        sales history before the floor never gains a partial set of lines.
+
+        Only a preset with an open query sends such headers. `ar_documents`
+        re-reads an older document by key once it leaves the scope, and needs
+        its lines."""
+        if not self.open_query or self.from_date is None or not self.doc_date_column:
             return False
         value = header.get(self.doc_date_column)
         if isinstance(value, datetime):

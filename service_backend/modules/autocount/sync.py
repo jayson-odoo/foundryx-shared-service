@@ -2470,13 +2470,14 @@ def _run_paged_sql_db(
         # line-only changes (e.g. a DO transfer) were not looked at this run.
         run.error = f"{run.error} {sweep_error}" if run.error else sweep_error
     # AR-DOCS-FEED-SS - what the feed leaves out on purpose is named each run; a
-    # count that could not be read is named too, never silently nothing.
+    # count that could not be read is named too, never silently nothing. Never on
+    # ``run.error``: every record went, and an error there raises an alert.
     left_out: Optional[int] = None
+    left_out_error: Optional[str] = None
     try:
         left_out = source.left_out_count() if hasattr(source, "left_out_count") else None
     except SqlSourceError as exc:
         left_out_error = f"The cash sales could not be counted: {exc}"
-        run.error = f"{run.error} {left_out_error}" if run.error else left_out_error
 
     record_activity(
         db, tenant_id=tenant_id, operation=f"sync {entity_type}", status=ACTIVITY_SUCCESS,
@@ -2506,6 +2507,9 @@ def _run_paged_sql_db(
     if push_summary is not None:
         summary.update(push_summary)
         summary["awaitingApproval"] = False
+    if left_out_error:
+        summary["cashSalesError"] = left_out_error
+        service.log(job, left_out_error)
     if left_out:
         summary["cashSales"] = left_out
         service.log(

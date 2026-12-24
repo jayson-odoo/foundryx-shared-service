@@ -545,12 +545,17 @@ matching CRM change is a review finding.
     currency is refused by name.
   - `ScopeDate` is the date floor column: a document from before 1 July 2024 gets the floor when it is open now, was
     matched on or after that day, or was cancelled since. Moving `fromDate` later on a task drops those older documents.
+    An older document leaves that scope the moment it closes, so the fingerprint query has NO date floor: the sweep
+    acts only on documents already sent, re-reads the closed one by key with its lines, and sends that last change. An
+    older closed document that opens again without a new `LastModified` waits for the daily reconcile.
   - The fingerprint covers amounts, unapplied, cancelled, the matches (count, cash, discount, key sums, first and last
-    date, latest change of the paid documents) and the payment lines (count, sum, returned count and date).
+    date, sums weighted by match key so two matches trading places show, latest change of the paid documents) and the
+    payment lines (count, sum, returned count, keys and date).
   - Named failures refuse that record only: a discount, a partly returned payment that does not add up, matches above
     the receipt's money, a paid document AutoCount does not hold.
   - Each run counts the book's cash sales not cancelled since the task's `fromDate` (`DocumentPreset.left_out_query`)
-    and names the count in the sync result (`cashSales`) and the job log; that money is in no receivable table.
+    and names the count in the sync result (`cashSales`) and the job log; that money is in no receivable table. A count
+    that cannot be read is `cashSalesError`, never the run's error (it would raise an integration alert).
 - **GL journal lines (`gl_journal_lines`, contract 2.19, lane SS-GL-JOURNALS).** Contract summary: plan 32
   section 14b; CRM copy of record `CONTRACT-gl-journal-lines-feed.md`. Fetch only: raw `GLDTL` `JE` lines on
   the accounts named by the `account_prefixes` row (default 500 / 510), one record per month; the CRM decides what counts.

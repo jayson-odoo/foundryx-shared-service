@@ -412,8 +412,10 @@ No read door and no deletions door: a cancelled document is resent, flagged. Pus
   billing document's own ref; `RI`, `RD`, `RC` = the receivable key of one with no billing document; `OR`, `RF`, `CT`.
 - `matches` is the whole list each time and replaces the stored one. `cash` and `discount` are two figures, never added.
 - `target_agent_code` is the salesperson on the paid document, never the customer's.
+- A match AutoCount holds with no amount is sent with `cash` 0, as in `ar_knockoffs`.
 - `post_dated_on` is always `null`: AutoCount keeps no such date.
-- Scope: every document from 1 July 2024, plus the older ones still open that day. Receipts and refunds go first.
+- Scope: every document from 1 July 2024, plus the older ones still open that day; an older one already
+  sent is sent again when it closes. Receipts and refunds go first.
 
 ## REF (schema reference, summary of what the presets rely on)
 
