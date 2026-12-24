@@ -3632,7 +3632,6 @@ def _backfill_billing_line_columns(
     fields: Tuple[Tuple[str, str, str], ...], customised_warning: str,
     scope: str = SCOPE_LINE,
     later: Optional[Dict[str, Tuple[str, ...]]] = None,
-    resend: Optional[str] = None,
 ) -> int:
     """The shared body of every "stock query selects one more column" pass
     (SS-PACKAGE-LINES, SS-ACCOUNT-NO on billing lines; DELIVERY-BRANCH-S5-SS
@@ -3649,17 +3648,13 @@ def _backfill_billing_line_columns(
     of changes; 0 on a schema that predates the columns this touches. Frozen
     ``sa.table`` only, company resolved WITH the config's own ``tenant_id``.
     A field with an empty canonical name gets no mapping row (a raw-record wire).
-    ``resend`` stamps the row hashes of each rewritten task, as Re-push does, so
-    the next full read sends every document again whatever columns the task
-    compares; the rows stay, so a delete is still seen. Does not commit.
+    Does not commit.
     """
     needed = {
         "ac_entity_config": _CONSIGNMENT_BACKFILL_ENTITY_CONFIG_COLUMNS,
         "ac_company": _CONSIGNMENT_BACKFILL_COMPANY_COLUMNS,
         "ac_field_mapping": _CONSIGNMENT_BACKFILL_FIELD_MAPPING_COLUMNS,
     }
-    if resend is not None:
-        needed["ac_row_hash"] = {"tenant_id", "company_id", "entity_type", "row_hash"}
     for table, columns in needed.items():
         have = existing_columns(bind, table, schema=schema)
         if have is None or not columns <= have:
@@ -3745,6 +3740,10 @@ def _backfill_billing_line_columns(
             if line_list is not None and source_path not in line_list:
                 line_list.append(source_path)
             if not canonical_field:
+                # Compared by hand-picked columns, the new one would never change a hash.
+                picked = fresh.get("comparedColumns")
+                if picked and source_path not in picked:
+                    fresh["comparedColumns"] = [*picked, source_path]
                 continue
             # Any row on the target (uq_ac_field_mapping is on canonical_field):
             # one pointed at another column is the operator's and stays.
@@ -3792,24 +3791,6 @@ def _backfill_billing_line_columns(
             .where(entity_config.c.id == config_id)
             .values(**{"source_config": fresh, columns_attr: line_list})
         )
-        if resend is not None:
-            row_hash = sa.table(
-                "ac_row_hash",
-                sa.column("tenant_id", sa.String),
-                sa.column("company_id", sa.String),
-                sa.column("entity_type", sa.String),
-                sa.column("row_hash", sa.String),
-                schema=schema,
-            )
-            connectable.execute(
-                sa.update(row_hash)
-                .where(
-                    row_hash.c.tenant_id == config_tenant_id,
-                    row_hash.c.company_id == company_id,
-                    row_hash.c.entity_type == entity_type,
-                )
-                .values(row_hash=resend)
-            )
         touched += 1
     return touched
 
@@ -5455,8 +5436,9 @@ def backfill_consignment_created_by(
     bind: Any, *, schema: Optional[str] = AUTOCOUNT_SCHEMA, tenant_id: Optional[str] = None,
 ) -> int:
     """R594 - move every existing ``consignment`` task still on the stock header
-    query onto the one that also selects ``CreatedUserID``, and send its
-    documents once more so the old ones fill too. A customised query is left
+    query onto the one that also selects ``CreatedUserID``. The column joins the
+    compared ones, so every document's hash changes and the next full read sends
+    each once more: the old ones fill too, also when a run was in progress. A customised query is left
     alone with one WARNING. No mapping row: the wire is the raw record. Returns
     the number of tasks moved. Does not commit.
     """
@@ -5464,7 +5446,7 @@ def backfill_consignment_created_by(
         bind, schema=schema, tenant_id=tenant_id,
         before={ENTITY_CONSIGNMENT: _PRE_CREATED_BY_CONSIGNMENT_HEADER_QUERY},
         after={ENTITY_CONSIGNMENT: _CREATED_BY_CONSIGNMENT_HEADER_QUERY},
-        fields=(("CreatedUserID", "", ""),), scope=SCOPE_HEADER, resend="created-by",
+        fields=(("CreatedUserID", "", ""),), scope=SCOPE_HEADER,
         customised_warning=(
             "Task %s (%s) has a header query the created-by backfill does not "
             "recognise as the AutoCount preset - left untouched. Add "

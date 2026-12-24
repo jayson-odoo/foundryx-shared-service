@@ -406,10 +406,11 @@ Cancel SO (`XS`), Cancel PO (`XP`), Consignment (`Consignment`) and Consignment 
 - **Gate.** `CONSIGNMENT_CREATED_BY_MIN_CONTRACT` against the LIVE advertised contract, the header twin of the line
   gate above. An older or unknown contract gets the record without the key. No other linked document sends it.
 - **Existing tasks.** `backfill_consignment_created_by` (module Alembic `0067_autocount_consign_creator`,
-  `update_tenant` below 0.38.0) moves a task on the stock header query and stamps its row hashes, as Re-push does.
-  The next full read sends every consignment of the task's date range once more. A customised query is left alone
+  `update_tenant` below 0.38.0) moves a task on the stock header query; the column joins the compared ones, also a
+  hand-picked set, so every hash changes. The next full read sends every consignment of the task's date range once more. A customised query is left alone
   with a WARNING.
-- **Order.** The CRM release goes first. If the full read runs against an older CRM, press Re-push once after it.
+- **Order.** The CRM release goes FIRST: during the deploy the old workers read the new query without the gate, and an
+  older CRM may refuse the unknown key. If the full read runs against an older CRM, press Re-push once after it.
 
 ## 13. Billing documents + AR outstanding (plan 32, CRM #1770, contracts 2.6 and 2.10)
 
