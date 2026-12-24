@@ -10,6 +10,10 @@ export { useWorkflowEditorControls, type WorkflowEditorControls } from './use-ed
 export { createKeyAdapter, type KeyAdapterOptions } from './key-adapter';
 export { mapCatalog } from './catalog';
 export type {
+  HostContactField,
+  HostContactFields,
+} from '@/components/platform/workflow-canvas/builder-adapter';
+export type {
   DefinitionIssue,
   PackageWorkflow,
   ServerCatalog,

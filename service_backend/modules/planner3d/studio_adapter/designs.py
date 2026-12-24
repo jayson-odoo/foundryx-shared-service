@@ -74,8 +74,8 @@ def _get(db: Session, user: StudioUser, design_id: str, *, lock: bool = False) -
     return row
 
 
-def get_row(db: Session, user: StudioUser, design_id: str) -> P3StudioDesign:
-    return _get(db, user, design_id)
+def get_row(db: Session, user: StudioUser, design_id: str, *, lock: bool = False) -> P3StudioDesign:
+    return _get(db, user, design_id, lock=lock)
 
 
 def _versions(db: Session, row: P3StudioDesign) -> List[Dict[str, Any]]:
@@ -148,7 +148,10 @@ def rename(db: Session, user: StudioUser, design_id: str, body: Any) -> Dict[str
         row.name = name
     if "leadId" in b and not user.guest:  # a guest renames only; leads are linked by the CRM (G4)
         lead = b["leadId"]
-        row.lead_ref = lead[:100] if isinstance(lead, str) and lead else None
+        lead = lead[:100] if isinstance(lead, str) and lead else None
+        if lead != row.lead_ref:
+            row.quotation_json = None  # it was the other lead's quotation
+        row.lead_ref = lead
     row.updated_at = _now()
     db.commit()
     return full(db, user, row)
