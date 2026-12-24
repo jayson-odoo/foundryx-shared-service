@@ -9,7 +9,12 @@ const router = vi.hoisted(() => ({ push: (path: string) => push(path) }));
 vi.mock('next-auth/react', () => ({ useSession: () => session.current }));
 vi.mock('@/hooks/use-session-sync', () => ({ useSessionSync: vi.fn() }));
 vi.mock('@/components/common/screen-loader', () => ({ ScreenLoader: () => <div role="status">wait</div> }));
-const Through = vi.hoisted(() => ({ children }: { children?: React.ReactNode }) => <>{children}</>);
+const { Through } = vi.hoisted(() => {
+  function Through({ children }: { children?: React.ReactNode }) {
+    return <>{children}</>;
+  }
+  return { Through };
+});
 vi.mock('@/components/platform/document-drive', () => ({
   DownloadsProvider: Through,
   UploadManagerProvider: Through,
