@@ -71,25 +71,24 @@ def _credit_limit_row(entity_type: str, *, enabled: bool = True) -> AcFieldMappi
     )
 
 
-# ── (1) the sweep is DELIVERED by update_tenant, not just defined ────────────
+# ── (1) the sweep is the 0013 revision's alone ──────────────────────────────
 
 
-def test_update_tenant_disables_a_saved_enabled_customer_credit_limit_row(db):
-    """The one path an existing ``init_db``/``create_all`` host actually runs
-    on a version bump. Fails if the ``backfill_disable_credit_limit_mapping_
-    rows`` call is removed from ``update_tenant`` (kill test M4)."""
+def test_update_tenant_leaves_a_customer_credit_limit_row_as_it_is(db):
+    """Contract 2.25 took the field back (AR-CREDIT-LIMIT-SS), so the sweep
+    no longer runs on a module update: it would switch a live row off."""
     from modules.autocount.bootstrap import update_tenant
 
-    stale = _credit_limit_row(ENTITY_CUSTOMER)
-    db.add(stale)
+    row = _credit_limit_row(ENTITY_CUSTOMER)
+    db.add(row)
     db.commit()
-    stale_id = stale.id
+    row_id = row.id
 
     update_tenant(db, DEFAULT_TENANT_ID, "0.4.0")
     db.commit()
     db.expire_all()
 
-    assert db.get(AcFieldMapping, stale_id).is_enabled is False
+    assert db.get(AcFieldMapping, row_id).is_enabled is True
 
 
 # ── (2) module Alembic revision + manifest bump ─────────────────────────────

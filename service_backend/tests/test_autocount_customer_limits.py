@@ -411,27 +411,31 @@ def test_backfill_is_a_no_op_before_its_tables_exist():
         assert _backfill(conn) == 0
 
 
-def test_update_tenant_from_0_37_adds_the_rows_and_a_later_update_keeps_them_on(db):
-    """``update_tenant`` used to switch ``credit_limit`` off on EVERY update."""
-    config = _task(db, "BOOK_UPD", old_row="CreditLimit")
+def test_update_tenant_from_0_37_adds_missing_rows(db):
+    """A host whose module revisions never ran (``create_all``)."""
+    config = _task(db, "BOOK_UPD")
     update_tenant(db, DEFAULT_TENANT_ID, "0.37.0")
-    db.commit()
-    assert _rows(db, config) == ON
-    update_tenant(db, DEFAULT_TENANT_ID, "0.38.0")
     db.commit()
     assert _rows(db, config) == ON
 
 
-def test_a_row_switched_off_after_this_version_stays_off(db):
-    """The undo: switch the two rows off, and later updates leave them off."""
-    config = _task(db, "BOOK_UNDO")
-    update_tenant(db, DEFAULT_TENANT_ID, "0.37.0")
-    db.query(AcFieldMapping).filter(AcFieldMapping.canonical_field.in_(sorted(LIMIT_KEYS))).update(
-        {"is_enabled": False}, synchronize_session=False)
+@pytest.mark.parametrize("from_version", ["0.4.0", "0.37.0", "0.38.0"])
+def test_a_module_update_never_switches_a_limit_row_on_or_off(db, from_version):
+    """The revision ran at deploy; the tenant's own Update comes later. Rows
+    switched off in between (the undo) stay off, and nobody's update touches
+    another tenant's rows."""
+    undone = _task(db, "BOOK_UNDO", old_row="CreditLimit")
+    other = _task(db, "BOOK_THEIRS", tenant_id="tenant-other")
+    _backfill(db)
+    db.query(AcFieldMapping).filter(
+        AcFieldMapping.company_id == undone.company_id,
+        AcFieldMapping.canonical_field.in_(sorted(LIMIT_KEYS)),
+    ).update({"is_enabled": False}, synchronize_session=False)
     db.commit()
-    update_tenant(db, DEFAULT_TENANT_ID, "0.38.0")
+    update_tenant(db, DEFAULT_TENANT_ID, from_version)
     db.commit()
-    assert _rows(db, config) == OFF
+    assert _rows(db, undone) == OFF
+    assert _rows(db, other) == ON
 
 
 def test_the_module_revision_runs_the_backfill_on_the_single_head():
