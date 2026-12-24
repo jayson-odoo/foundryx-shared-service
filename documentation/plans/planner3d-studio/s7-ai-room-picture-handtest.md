@@ -13,7 +13,11 @@ crew test copy
 ## Setup
 - The branch checked out, `COPY_DATABASE_BASE`, `TEMPLATE_DB` and a throwaway `FERNET_KEY` set in the shell, as for
   every test copy. Start it with `scripts/test-copy.sh up picture`. It prints the slot number.
+- A sign-in user: `up` seeds none. Seed `TEMPLATE_DB` first with `ENVIRONMENT=development SEED_DEMO_USERS=1` and
+  `python -m scripts.bootstrap_db`; it prints the password once.
 - 3D Planner installed in the workspace.
+- **Without the real key** (any placeholder key), do steps 1 to 3, 10 and 11 only: that is the whole pass for the
+  screens. Steps 4 to 9 are crew's, on the machine that holds the dev-only key.
 - In the same shell, with the slot number in place of `1`:
 
 ```bash
@@ -41,7 +45,7 @@ SLOT=1
 11. Remove the copy: `scripts/test-copy.sh down picture --drop-db` from the repository root.
 
 ## Expected
-1. Saved. "Verify key" on that page is the same free list.
+1. Saved, the key hidden. "Test connection" in its actions menu reads the same free list.
 2. "Designer for sales staff is on." Three more rows appear below: Gemini connection, AI room
    pictures, AI pictures this month.
 3. "Gemini connection saved.", then "AI room pictures is on."

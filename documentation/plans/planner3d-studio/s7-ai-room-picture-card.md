@@ -1,6 +1,7 @@
 # Studio slice 7: AI picture of the finished bathroom - behaviour card
 
-Lane `DESIGNER-3D-AI-RENDER`. Status: waiting for crew's ruling. No code yet.
+Lane `DESIGNER-3D-AI-RENDER`. Status: ruled, server side built, switch off by default. The
+studio fork's panel is not built. No paid picture yet.
 Mock: `documentation/mockups/DESIGNER-3D-AI-RENDER/index.html` (10 states, 390 and 1280).
 Plan: `s7-ai-room-picture.md`. UAC: `s7-ai-room-picture-acceptance-criteria.md`. Hand test: `s7-ai-room-picture-handtest.md`.
 
@@ -94,6 +95,8 @@ before the switch goes on.
 - A design with a saved picture is moved to another lead: the picture stays with the design.
 
 ## Questions
+
+**Ruled by the owner, 25/12/2026 (N286): "Do what crew recommends", so (a) on all five.**
 
 1. **Who builds the studio part?** This lane can only reach the shared-service repo. (a) this lane builds the server side
    and crew gives the fork part (send view + mask, the panel in the mock) to a fork session; (b) crew opens the fork to
