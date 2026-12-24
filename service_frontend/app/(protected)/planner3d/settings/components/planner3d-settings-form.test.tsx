@@ -12,6 +12,14 @@ vi.mock('@/services/planner3d-service', () => ({
     updateSettings: (...a: unknown[]) => updateSettings(...a),
   },
 }));
+const getPrefs = vi.fn();
+const savePrefs = vi.fn();
+vi.mock('@/services/preferences-service', () => ({
+  preferencesService: {
+    get: (...a: unknown[]) => getPrefs(...a),
+    save: (...a: unknown[]) => savePrefs(...a),
+  },
+}));
 vi.mock('sonner', () => ({ toast: { success: vi.fn(), error: vi.fn() } }));
 vi.mock('next/link', () => ({
   default: ({ href, children, className }: { href: string; children: React.ReactNode; className?: string }) => (
@@ -47,6 +55,7 @@ const BASE: Planner3dSettings = {
 beforeEach(() => {
   vi.clearAllMocks();
   getSettings.mockResolvedValue(BASE);
+  getPrefs.mockResolvedValue(null);
   updateSettings.mockImplementation(async (b: Record<string, unknown>) => ({ ...BASE, ...b }));
 });
 
@@ -357,6 +366,35 @@ describe('AI room pictures (DESIGNER-3D-AI-RENDER)', () => {
     });
     render(<Planner3dSettingsForm />);
     expect(await screen.findByRole('switch', { name: 'AI room pictures' })).toBeEnabled();
-    expect(screen.getByText('3 (US$ 0.17)')).toBeTruthy();
+    expect(screen.getByText('AI pictures this month')).toBeTruthy();
+    expect(screen.getByText('3')).toBeTruthy();
+    expect(screen.getByText('AI picture cost this month')).toBeTruthy();
+    expect(screen.getByText('US$ 0.17')).toBeTruthy();
+  });
+
+  it('lets a long connection name wrap in the closed picker instead of cutting it', async () => {
+    getSettings.mockResolvedValue({ ...STAFF, geminiConnectionId: 'g1' });
+    render(<Planner3dSettingsForm />);
+    const picker = await screen.findByRole('combobox', { name: 'Gemini connection' });
+    expect(picker.className).toContain('h-auto');
+    expect(picker.className).toContain('[&>span]:whitespace-normal');
+  });
+
+  it('says once what is new, and remembers the close for this person', async () => {
+    getSettings.mockResolvedValue(STAFF);
+    render(<Planner3dSettingsForm />);
+    expect(await screen.findByText('New: AI room pictures and their Gemini connection.')).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: 'Dismiss' }));
+    expect(screen.queryByText('New: AI room pictures and their Gemini connection.')).toBeNull();
+    expect(savePrefs).toHaveBeenCalledWith('hint-planner3d-ai-pictures', { order: [], widths: {}, hidden: ['closed'] });
+  });
+
+  it('does not show the closed hint again', async () => {
+    getSettings.mockResolvedValue(STAFF);
+    getPrefs.mockResolvedValue({ order: [], widths: {}, hidden: ['closed'] });
+    render(<Planner3dSettingsForm />);
+    await screen.findByRole('switch', { name: 'AI room pictures' });
+    await waitFor(() => expect(getPrefs).toHaveBeenCalledWith('hint-planner3d-ai-pictures'));
+    expect(screen.queryByText('New: AI room pictures and their Gemini connection.')).toBeNull();
   });
 });

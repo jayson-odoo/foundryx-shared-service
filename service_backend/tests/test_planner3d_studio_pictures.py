@@ -13,6 +13,7 @@ from datetime import datetime, timedelta, timezone
 
 import httpx
 import pytest
+import sqlalchemy as sa
 from PIL import Image
 
 from app.integrations import gemini_provider
@@ -601,3 +602,47 @@ def test_ac14_another_tenants_connection_is_refused(client, world):
     admin = login(client, ACTIVE_EMAIL, ACTIVE_PASSWORD)
     foreign = _gemini(world, tenant_id=TENANT_B)
     assert client.put(SETTINGS, json={**BODY, "geminiConnectionId": foreign}, headers=admin).status_code == 422
+
+
+# ── standing rules SP2 / BD3: the list ──────────────────────────────────────
+
+def test_the_list_reaches_every_picture_a_design_may_hold_in_a_flat_number_of_queries(client, session_factory, tok, on):
+    """100 is the highest "Renders per design"; no picture may fall off the end, and 100 cost no more queries than 1."""
+    design_id = _design(client, tok)["id"]
+
+    def fill(n):
+        db = session_factory()
+        try:
+            for _ in range(n):
+                job = P3Job(tenant_id=DEFAULT_TENANT_ID, kind="render", engine="gemini", status="succeeded",
+                            design_id=design_id, params_json={"style": "daylight"})
+                db.add(job)
+                db.flush()
+                db.add(P3JobFile(tenant_id=DEFAULT_TENANT_ID, job_id=job.id, name="render.png", direction="out",
+                                 role="render", mime="image/png", size=1, sha256="0" * 64, storage_key=f"k/{job.id}"))
+            db.commit()
+        finally:
+            db.close()
+
+    def read():
+        seen = []
+        db = session_factory()
+        engine = db.get_bind()
+        db.close()
+
+        def count(conn, cursor, statement, parameters, context, executemany):
+            seen.append(statement)
+
+        sa.event.listen(engine, "before_cursor_execute", count)
+        try:
+            rows = client.get(_url(design_id), headers=_h(tok)).json()
+        finally:
+            sa.event.remove(engine, "before_cursor_execute", count)
+        return rows, len(seen)
+
+    fill(1)
+    one, queries = read()
+    fill(99)
+    all_, queries_full = read()
+    assert (len(one), len(all_)) == (1, 100)
+    assert queries_full == queries
