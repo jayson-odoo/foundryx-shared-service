@@ -3,7 +3,7 @@
  * fetcher, detail links, plain-word cells and "-" for unknown values.
  */
 import { act, render, renderHook, screen, waitFor } from '@testing-library/react';
-import { describe, expect, it, vi } from 'vitest';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { Planner3dJobRow } from '@/types/planner3d';
 import { ResourceForm } from '@/components/platform/resource-form';
 import { JobDetailView } from './job-detail-view';
@@ -11,6 +11,7 @@ import { JobErrorDialog } from './job-error-dialog';
 import { usePlanner3dJobList } from './use-planner3d-job-list';
 import { engineLabel, errorText, formatDuration, formatUsd, jobDetailHref } from './job-format';
 
+vi.mock('@/components/common/container', () => ({ Container: ({ children }: { children: React.ReactNode }) => children }));
 vi.mock('next-auth/react', () => ({
   useSession: () => ({ data: { user: { permissions: [] } }, status: 'authenticated' }),
 }));
@@ -45,6 +46,8 @@ const PROD_ROW: Planner3dJobRow = {
   candidates: 3,
   error: null,
 };
+
+beforeEach(() => listTenants.mockReset().mockResolvedValue({ data: [], total: 0, page: 0 }));
 
 describe('job actions (SHARED-SERVICE-3 F980)', () => {
   const LONG = { code: 'model_failed', message: 'x'.repeat(400) };
@@ -95,9 +98,9 @@ describe('usePlanner3dJobList', () => {
     const { result } = renderHook(() => usePlanner3dJobList('tenant'));
     expect(result.current.columns.map((c) => c.id)).toEqual([
       'created', 'kind', 'status', 'engine', 'product', 'submittedBy', 'duration',
-      'attempts', 'cost', 'candidates', 'error',
+      'attempts', 'cost', 'candidates', 'error', 'actions',
     ]);
-    expect(result.current.columns.every((c) => c.enableSorting)).toBe(true);
+    expect(result.current.columns.every((c) => c.enableSorting || c.id === 'actions')).toBe(true);
     expect(result.current.defaultSort).toEqual({ id: 'created', desc: true });
     expect(result.current.filterFields.map((f) => f.field)).toEqual(['status', 'kind', 'engine', 'created']);
     expect(result.current.rowHref(PROD_ROW)).toBe('/planner3d/jobs/job-1');

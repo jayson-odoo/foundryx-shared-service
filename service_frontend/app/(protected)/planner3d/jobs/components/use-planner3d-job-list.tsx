@@ -2,6 +2,7 @@
 
 import { useMemo } from 'react';
 import type { ColumnDef } from '@tanstack/react-table';
+import { ActionMenu } from '@/components/platform/resource-actions/action-menu';
 import { DataGridColumnHeader } from '@/components/ui/data-grid-column-header';
 import { StatusBadge } from '@/components/platform/status-badge';
 import { ClampedText } from '@/components/platform/clamped-text';
@@ -25,6 +26,7 @@ import {
   formatUsd,
   jobDetailPath,
 } from './job-format';
+import { cancelJobActions, viewErrorAction } from './job-actions';
 
 /** Column id + header + export value, in column order. One list feeds the
  *  grid, the Columns menu and the export, so they never drift apart. */
@@ -37,17 +39,24 @@ interface JobColumn {
   platformOnly?: boolean;
 }
 
+const noop = () => {};
+
 const muted = (text: string) => <ClampedText text={text} lines={1} className="text-sm text-muted-foreground" />;
 
 /**
- * 3D Planner > Jobs (SS-PLANNER3D-JOBS-LIST) on the Resource shell, read-only.
+ * 3D Planner > Jobs (SS-PLANNER3D-JOBS-LIST) on the Resource shell.
  * `scope` 'tenant' = the signed-in tenant's jobs; 'platform' = every tenant's,
  * with a Tenant column + filter. Paging, sort, filter and search run on the
  * server (`/planner3d/job-list`, `/platform/planner3d/jobs`).
  */
-export function usePlanner3dJobList(scope: Planner3dJobScope): ResourceListConfig<Planner3dJobRow> {
+export function usePlanner3dJobList(
+  scope: Planner3dJobScope,
+  onViewText: (job: Planner3dJobRow) => void = noop,
+): ResourceListConfig<Planner3dJobRow> {
   const { formatDmyDateTime } = useDatetime();
   const tenantOptions = usePlanner3dTenantOptions(scope === 'platform');
+
+  const actions = useMemo(() => [viewErrorAction(onViewText), ...cancelJobActions<Planner3dJobRow>(scope)], [onViewText, scope]);
 
   return useMemo<ResourceListConfig<Planner3dJobRow>>(() => {
     const date = (iso: string | null) => (iso ? formatDmyDateTime(iso) : '-');
@@ -153,6 +162,32 @@ export function usePlanner3dJobList(scope: Planner3dJobScope): ResourceListConfi
       size: c.size,
       enableSorting: true,
     }));
+    columns.push({
+      id: 'actions',
+      meta: { reorderable: false },
+      header: () => null,
+      cell: ({ row, table }) => {
+        const meta = table.options.meta;
+        return (
+          <div onClick={(e) => e.stopPropagation()} className="flex justify-end">
+            <ActionMenu
+              actions={actions}
+              rows={[row.original]}
+              runtime={{
+                ctx: meta?.resourceCtx,
+                index: (meta?.pageStartIndex ?? 0) + row.index,
+                reload: meta?.reload ?? (() => {}),
+              }}
+              surface="row"
+            />
+          </div>
+        );
+      },
+      size: 60,
+      enableSorting: false,
+      enableHiding: false,
+      enableResizing: false,
+    });
 
     const filterFields: FilterFieldDef[] = [
       {
@@ -202,12 +237,12 @@ export function usePlanner3dJobList(scope: Planner3dJobScope): ResourceListConfi
       exporter,
       filterFields,
       exportColumns: visible.map((c) => ({ id: c.id, label: c.title })),
-      actions: [],
+      actions,
       searchPlaceholder: 'Search product or job…',
       defaultSort: { id: 'created', desc: true },
       exportFilename: scope === 'platform' ? 'planner3d-jobs-all-tenants' : 'planner3d-jobs',
       enableStatusViews: false,
       urlState: true,
     };
-  }, [formatDmyDateTime, scope, tenantOptions]);
+  }, [actions, formatDmyDateTime, scope, tenantOptions]);
 }
