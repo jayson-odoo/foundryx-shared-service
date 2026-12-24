@@ -20,3 +20,22 @@ copy with a real worker, at 1280 and 375 px where a screen changed.
 | F659 | done | Replaced services are put back after every test. Red: `tests/test_dependency_overrides_are_restored.py` | One fixture for the whole suite |
 | F670 | done | The staff socket test waits for the close, not for a fixed time. With a 0.4 s delay the old one failed | Shared helper `_open_until_closed` |
 | F923 | done | Same helper, embed socket test | Same |
+
+## Guard tests
+Each one is green on main without this change, and after it.
+
+| Changed behaviour | What must stay | Guard |
+|---|---|---|
+| F633 tasks without a change column | Every record, a change and a new record reach the consumer in each kind of run; a vanished record is still a delete; a killed worker loses no record | `test_shared_service_2_guards.py`; `test_autocount_full_read_and_no_change_column.py` (`..._is_still_a_delete`, `..._loses_no_record`) |
+| F634 Run now | Without an open full read it stays a manual run | `test_run_now_without_an_open_full_read_stays_a_manual_run` |
+| F878 Run now and Sync now | "Run finished." when it is over at once, a refusal shows its reason; every Sync now outcome reads as before | `task-editor-view.run-now.test.tsx` (2), `company-detail-view.sync-now.test.tsx` (7) |
+| F584 export | Same rows, columns and order; chosen rows only; no secret | `test_shared_service_2_guards.py`, `test_connections_list.py::test_export_respects_ids` |
+| F624 type names | The words that were right stay | `test_a_connection_type_reads_as_plain_words`, the integrations parity snapshots |
+| F585 refused save | Same status and sentence; a refusal about no field is still a message; saving again works | `test_shared_service_2_guards.py`, `connection-refusal.test.tsx` (4) |
+| F665 signed-in pages | Signed in shows the page and goes nowhere | `layout.test.tsx` (2) |
+| F958 planner settings | Limits are still refused beside the field on Save | `planner3d-settings-form.test.tsx` |
+| F484 lead page | The four cards, their values, two columns on a wide screen, Redeliver | `leads/[id]/page.test.tsx` |
+| F666 messages | Same place on a wide screen, errors stay, can be closed | `sonner.offset.test.tsx` |
+| F957 cut text | The mouse shows it; a tap in a row, link or button stays theirs | `clamped-text.guard.test.tsx`, `clamped-text.test.tsx` (3) |
+
+Two older tests pinned what the approved rules reverse, and were changed: `test_f_control_a_sql_db_task_stages_every_record_every_run` (F633) and the CSV one that expected `UNVERIFIED` (F584). The toast snapshot has the new phone offset (F666), nothing else.
