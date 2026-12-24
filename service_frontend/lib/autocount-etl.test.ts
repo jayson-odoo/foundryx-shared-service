@@ -525,6 +525,14 @@ describe('branchContractBanner (sprint-5/14 section 11, AC-14-44)', () => {
     ).toBe('Consumer contract 2.6 - branches land when 2.7 is deployed');
   });
 
+  it('says the CRM does not take branches when it is new enough but does not list them (F985)', () => {
+    expect(
+      branchContractBanner({
+        contractGate: { entity: 'branch', version: 2.9, requiredVersion: 2.7, reason: 'not_accepted' },
+      }),
+    ).toBe('The CRM does not accept branches yet. Nothing is sent.');
+  });
+
   it('is null when the gate is absent, cleared, or names another entity', () => {
     expect(branchContractBanner({})).toBeNull();
     expect(branchContractBanner({ contractGate: null })).toBeNull();
@@ -556,6 +564,15 @@ describe('itemClassContractBanner (plan 37)', () => {
     expect(
       itemClassContractBanner({ contractGate: { entity: 'payment_term', version: null, requiredVersion: 2.14 } }),
     ).toBe('Consumer contract unknown - payment terms land when 2.14 is deployed');
+  });
+
+  it.each([
+    ['item_class', 'item classes'],
+    ['payment_term', 'payment terms'],
+  ])('says the CRM does not take %s when it is new enough but does not list them (F985)', (entity, noun) => {
+    expect(
+      itemClassContractBanner({ contractGate: { entity, version: 2.3, requiredVersion: 2.14, reason: 'not_accepted' } }),
+    ).toBe(`The CRM does not accept ${noun} yet. Nothing is sent.`);
   });
 
   it('is null without a gate or for another entity', () => {

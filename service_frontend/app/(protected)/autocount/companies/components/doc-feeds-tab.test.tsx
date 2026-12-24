@@ -6,7 +6,7 @@
  * (module not found), which IS the expected red (D21 house convention:
  * import errors are acceptable red for a not-yet-built component).
  */
-import { render, screen } from '@testing-library/react';
+import { act, render, screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { beforeAll, describe, expect, expectTypeOf, it, vi } from 'vitest';
 import type { DocFeedKey, DocFeedRunKind } from '@/types/autocount';
@@ -234,5 +234,28 @@ describe('DocFeedsTab (AC-14-90)', () => {
     await userEvent.click(trigger);
     expect(await screen.findByRole('menuitem', { name: /discard backfill/i })).toBeInTheDocument();
     expect(screen.queryByRole('menuitem', { name: /resume backfill/i })).not.toBeInTheDocument();
+  });
+});
+
+describe('a started run (SHARED-SERVICE-3 F1007)', () => {
+  it('is followed until it has ended, without a reload', async () => {
+    getDocFeeds.mockResolvedValue({ feeds: [feedItem({ mode: 'push', connectionId: 'conn-1' })], eligibleConnections: [] });
+    runDocFeed.mockResolvedValue({ jobId: 'job-9' });
+    listDocFeedRuns.mockResolvedValue({ data: [], total: 0, page: 0 });
+    const { DocFeedsTab } = await import('./doc-feeds-tab');
+    const user = userEvent.setup();
+    render(<DocFeedsTab companyId="c1" />);
+    await user.click((await screen.findAllByRole('button', { name: /actions/i }))[0]);
+    await user.click(await screen.findByRole('menuitem', { name: 'Run now' }));
+    await vi.waitFor(() => expect(runDocFeed).toHaveBeenCalled());
+    await act(async () => {});
+    getDocFeeds.mockClear();
+    listDocFeedRuns.mockResolvedValue({
+      data: [{ id: 'r1', jobId: 'job-9', feed: 'delivery_orders', kind: 'poll', finishedAt: '2026-01-31T04:00:00Z' }],
+      total: 1,
+      page: 0,
+    });
+    await vi.waitFor(() => expect(getDocFeeds).toHaveBeenCalled(), { timeout: 4_000 });
+    expect(listDocFeedRuns).toHaveBeenCalledWith('c1', expect.objectContaining({ feed: 'delivery_orders' }));
   });
 });

@@ -2,9 +2,12 @@
  * SS-PLANNER3D-JOBS-LIST: the Jobs list config - column set per scope, server
  * fetcher, detail links, plain-word cells and "-" for unknown values.
  */
-import { renderHook, waitFor } from '@testing-library/react';
+import { act, render, renderHook, screen, waitFor } from '@testing-library/react';
 import { describe, expect, it, vi } from 'vitest';
 import type { Planner3dJobRow } from '@/types/planner3d';
+import { ResourceForm } from '@/components/platform/resource-form';
+import { JobDetailView } from './job-detail-view';
+import { JobErrorDialog } from './job-error-dialog';
 import { usePlanner3dJobList } from './use-planner3d-job-list';
 import { engineLabel, errorText, formatDuration, formatUsd, jobDetailHref } from './job-format';
 
@@ -12,8 +15,10 @@ vi.mock('next-auth/react', () => ({
   useSession: () => ({ data: { user: { permissions: [] } }, status: 'authenticated' }),
 }));
 const listJobs = vi.fn();
+const getJob = vi.fn();
+vi.mock('@/components/platform/resource-form', () => ({ ResourceForm: vi.fn(() => null) }));
 vi.mock('@/services/planner3d-service', () => ({
-  planner3dService: { listJobs: (...a: unknown[]) => listJobs(...a) },
+  planner3dService: { listJobs: (...a: unknown[]) => listJobs(...a), getJob: (...a: unknown[]) => getJob(...a) },
 }));
 const listTenants = vi.fn();
 vi.mock('@/services/tenant-admin-service', () => ({
@@ -41,6 +46,50 @@ const PROD_ROW: Planner3dJobRow = {
   error: null,
 };
 
+describe('job actions (SHARED-SERVICE-3 F980)', () => {
+  const LONG = { code: 'model_failed', message: 'x'.repeat(400) };
+  const shown = (row: Planner3dJobRow, scope: 'tenant' | 'platform' = 'tenant') => {
+    const { result } = renderHook(() => usePlanner3dJobList(scope));
+    return result.current.actions.filter((a) => a.isVisible?.([row]) ?? true);
+  };
+
+  it.each(['queued', 'running'] as const)('a %s job can be cancelled with the manage right, after a countdown', (status) => {
+    const [cancel] = shown({ ...PROD_ROW, status });
+    expect(cancel).toMatchObject({
+      label: 'Cancel job',
+      permission: 'planner3d.jobs.manage',
+      surfaces: { row: true, form: true },
+      deferred: { actionKey: 'planner3d_jobs.cancel', entityType: 'planner3d_job' },
+    });
+  });
+
+  it('a finished job, and the operator view of every tenant, offer no Cancel job', () => {
+    expect(shown(PROD_ROW)).toEqual([]);
+    expect(shown({ ...PROD_ROW, status: 'running' }, 'platform')).toEqual([]);
+  });
+
+  it.each(['tenant', 'platform'] as const)('%s view: View full text shows the whole error', (scope) => {
+    const onViewText = vi.fn();
+    const row: Planner3dJobRow = { ...PROD_ROW, status: 'failed', error: LONG };
+    const { result } = renderHook(() => usePlanner3dJobList(scope, onViewText));
+    const view = result.current.actions.find((a) => a.label === 'View full text');
+    expect(view?.isVisible?.([PROD_ROW])).toBe(false);
+    expect(view?.isVisible?.([row])).toBe(true);
+    act(() => void view?.run?.([row], { reload: vi.fn() }));
+    expect(onViewText).toHaveBeenCalledWith(row);
+    render(<JobErrorDialog job={row} onClose={vi.fn()} />);
+    expect(screen.getByRole('dialog')).toHaveTextContent(`model_failed: ${LONG.message}`);
+  });
+
+  it('the job page offers Cancel job too', async () => {
+    getJob.mockResolvedValue({ ...PROD_ROW, status: 'running', inputs: [], outputs: [] });
+    render(<JobDetailView scope="tenant" jobId="job-1" />);
+    await waitFor(() => expect(ResourceForm).toHaveBeenCalled());
+    const { config } = vi.mocked(ResourceForm).mock.lastCall![0];
+    expect(config.actions.map((a) => a.label)).toEqual(['Cancel job']);
+  });
+});
+
 describe('usePlanner3dJobList', () => {
   it('tenant view: every brief column, no Tenant column, newest first', () => {
     const { result } = renderHook(() => usePlanner3dJobList('tenant'));
@@ -51,7 +100,6 @@ describe('usePlanner3dJobList', () => {
     expect(result.current.columns.every((c) => c.enableSorting)).toBe(true);
     expect(result.current.defaultSort).toEqual({ id: 'created', desc: true });
     expect(result.current.filterFields.map((f) => f.field)).toEqual(['status', 'kind', 'engine', 'created']);
-    expect(result.current.actions).toEqual([]);
     expect(result.current.rowHref(PROD_ROW)).toBe('/planner3d/jobs/job-1');
     expect(listTenants).not.toHaveBeenCalled();
   });
