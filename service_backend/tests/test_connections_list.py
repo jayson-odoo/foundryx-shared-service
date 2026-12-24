@@ -1,10 +1,15 @@
 """Connections Resource-list contract (plan sprint-2/06 D6/B4):
 GET /integrations/connections grows page/sort/filter/search + /at + /export,
 matching every other Resource entity (users is the reference)."""
+import csv
+import io
 import json
+from datetime import datetime, timezone
 
 import pytest
 
+from app.models.connection import Connection
+from app.models.user import User
 from tests.conftest import ACTIVE_EMAIL, ACTIVE_PASSWORD
 
 
@@ -119,9 +124,47 @@ def test_export_csv(client):
     assert lines[0] == "Name,Provider,Status"
     assert "Bucket" in lines[1]
     assert "Amazon S3" in lines[1]
-    assert "UNVERIFIED" in lines[1]
+    assert "Unverified" in lines[1] and "UNVERIFIED" not in lines[1]
     # Secrets must never leak into an export.
     assert "sk" not in res.text
+
+
+def _export_row(client, h, **params):
+    res = client.get("/integrations/connections/export", params=params, headers=h)
+    assert res.status_code == 200, res.text
+    return list(csv.DictReader(io.StringIO(res.text)))[0]
+
+
+def test_export_says_what_the_screen_says(client, session_factory):
+    """F584: plain status words and dd/mm/yyyy, h:mm am/pm in the reader's time zone, as N1 has it."""
+    db_session = session_factory()
+    h = _login(client)
+    row = db_session.get(Connection, _create(client, h, "s3", "Bucket")["id"])
+    row.status, row.created_at = "ACTIVE", datetime(2026, 1, 31, 16, 5, tzinfo=timezone.utc)
+    row.last_tested_at = datetime(2026, 1, 31, 4, 0, tzinfo=timezone.utc)
+    db_session.commit()
+    columns = "type,status,lastTestedAt,created"
+    asked = _export_row(client, h, columns=columns, timezone="Asia/Kuala_Lumpur")
+    assert asked == {
+        "Type": "Storage", "Status": "Connected",
+        "Last tested": "31/01/2026, 12:00 pm", "Created": "01/02/2026, 12:05 am",
+    }
+    # The person's own setting, then UTC, when the caller names no zone or one that does not exist.
+    assert _export_row(client, h, columns="created")["Created"] == "31/01/2026, 4:05 pm"
+    assert _export_row(client, h, columns="created", timezone="No/Where")["Created"] == "31/01/2026, 4:05 pm"
+    db_session.query(User).filter(User.email == ACTIVE_EMAIL).update({"timezone": "Asia/Kuala_Lumpur"})
+    db_session.commit()
+    assert _export_row(client, h, columns="created")["Created"] == "01/02/2026, 12:05 am"
+
+
+def test_export_of_an_untested_and_of_a_failed_connection(client, session_factory):
+    db_session = session_factory()
+    h = _login(client)
+    row = db_session.get(Connection, _create(client, h, "smtp", "Mail")["id"])
+    assert _export_row(client, h, columns="status,lastTestedAt") == {"Status": "Unverified", "Last tested": "Never"}
+    row.status = "ERROR"
+    db_session.commit()
+    assert _export_row(client, h, columns="status") == {"Status": "Error"}
 
 
 def test_export_respects_ids(client):

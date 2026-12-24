@@ -7,14 +7,16 @@ import logging
 import io
 from datetime import datetime, timezone
 from typing import Dict, List, Optional, Tuple
+from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from cryptography.fernet import InvalidToken
 from fastapi import HTTPException, status
 from sqlalchemy import and_
 from sqlalchemy.orm import Session
 
+from app.api_errors import FieldRefusal
 from app.integrations import all_providers, get_provider
-from app.integrations.base import IntegrationProvider, TestResult
+from app.integrations.base import FieldProblem, IntegrationProvider, TestResult
 from app.models.connection import (
     CONNECTION_STATUS_ACTIVE,
     CONNECTION_STATUS_ERROR,
@@ -62,8 +64,8 @@ _CONNECTION_FILTER_COLUMNS = {
 }
 
 
-# The types whose name is not just the key in words; the same names as the list's Type column
-# (service_frontend use-connections-list-config.tsx).
+# The types whose name is not just the key in words; the same names as the screens
+# (service_frontend connection-types.ts).
 _TYPE_LABELS = {
     "llm": "LLM", "erp": "ERP", "scm": "Source control", "image_registry": "App image",
     "google_forms": "Google Forms", "autocount_servers": "AutoCount",
@@ -73,6 +75,35 @@ _TYPE_LABELS = {
 def type_label(key: str) -> str:
     """A connection type in the words people read, never the raw key."""
     return _TYPE_LABELS.get(key) or key.replace("_", " ").capitalize()
+
+
+def _with_article(name: str) -> str:
+    return f'{"An" if name[0] in "AEIOU" else "A"} {name}'
+
+
+# The words the screens show (service_frontend connection-status.ts).
+_STATUS_LABELS = {
+    CONNECTION_STATUS_ACTIVE: "Connected",
+    CONNECTION_STATUS_UNVERIFIED: "Unverified",
+    CONNECTION_STATUS_ERROR: "Error",
+}
+
+
+def _zone(*names: Optional[str]) -> ZoneInfo:
+    """The first usable zone name, else UTC. Never a refusal: it only decides how a time is written."""
+    for name in names:
+        if name:
+            try:
+                return ZoneInfo(name)
+            except (ZoneInfoNotFoundError, ValueError, OSError):
+                continue
+    return ZoneInfo("UTC")
+
+
+def _dmy(value: datetime, zone: ZoneInfo) -> str:
+    """"05/11/2026, 3:04 pm", as ``formatDmyDateTime`` writes it on screen."""
+    at = value.astimezone(zone)
+    return f"{at:%d/%m/%Y}, {at.hour % 12 or 12}:{at:%M} {'am' if at.hour < 12 else 'pm'}"
 
 
 def _now() -> datetime:
@@ -97,6 +128,12 @@ def _decrypt_or_none(ciphertext: str) -> Optional[Dict[str, str]]:
         return None
 
 
+def _refusal(status_code: int, reason: str) -> HTTPException:
+    if isinstance(reason, FieldProblem):
+        return FieldRefusal(status_code, f"config.{reason.field}", str(reason))
+    return HTTPException(status_code, reason)
+
+
 def _validate_provider_config(
     provider: IntegrationProvider, config: Dict, tenant_id: Optional[str] = None
 ) -> None:
@@ -104,9 +141,8 @@ def _validate_provider_config(
     `required`, for a provider that opts in. `validate_config`, when a
     provider defines one (duck-typed - not every provider needs a format
     rule beyond `required`), returns an error message or `None`; a
-    non-`None` result is a plain 422 naming no field in particular (the
-    error string itself names what is wrong, e.g. "the base URL must start
-    with http:// or https://").
+    non-`None` result is a 422. A `FieldProblem` also says which field is
+    wrong, so the form shows it there.
 
     Kept GENERIC here rather than special-cased per provider: today only
     `modules.autocount.provider.AutoCountProvider` defines one (`baseUrl`'s
@@ -124,7 +160,7 @@ def _validate_provider_config(
         return
     error = validate(config)
     if error:
-        raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY, error)
+        raise _refusal(status.HTTP_422_UNPROCESSABLE_ENTITY, error)
 
 
 def _refuse_unsafe_change(db: Session, provider: Optional[IntegrationProvider], before: Dict, after: Dict) -> None:
@@ -133,7 +169,7 @@ def _refuse_unsafe_change(db: Session, provider: Optional[IntegrationProvider], 
     check = getattr(provider, "check_change", None)
     reason = check(db, before, after) if check is not None else None
     if reason:
-        raise HTTPException(status.HTTP_409_CONFLICT, reason)
+        raise _refusal(status.HTTP_409_CONFLICT, reason)
 
 
 def _offered_to(provider: IntegrationProvider, tenant_id: str) -> bool:
@@ -146,8 +182,10 @@ def _refuse_secret_in_config(provider: IntegrationProvider, config: Dict) -> Non
     """``config`` is shown again; a secret belongs in ``credentials``."""
     for f in provider.fields():
         if f.get("secret") and f["key"] in config:
-            raise HTTPException(
-                status.HTTP_422_UNPROCESSABLE_ENTITY, f'{f["label"]} is a secret: send it in credentials.'
+            raise FieldRefusal(
+                status.HTTP_422_UNPROCESSABLE_ENTITY,
+                f'credentials.{f["key"]}',
+                f'{f["label"]} is a secret: send it in credentials.',
             )
 
 
@@ -286,7 +324,9 @@ class IntegrationService:
         sort_by: Optional[str] = None,
         sort_dir: str = "asc",
         filter_group: Optional[FilterGroup] = None,
+        time_zones: Tuple[Optional[str], ...] = (),
     ) -> str:
+        """The rows as the screen words them; times in the first usable of ``time_zones``."""
         rows, _ = self.list(
             tenant_id,
             page=0,
@@ -300,6 +340,7 @@ class IntegrationService:
             id_set = set(ids)
             rows = [c for c in rows if c.id in id_set]
         titles = {p.provider: p.title for p in all_providers()}
+        zone = _zone(*time_zones)
         labels = {
             "name": "Name",
             "provider": "Provider",
@@ -316,10 +357,10 @@ class IntegrationService:
             value = {
                 "name": c.name,
                 "type": type_label(c.type),
-                "status": c.status,
-                "lastTestedAt": c.lastTestedAt,
+                "status": _STATUS_LABELS.get(c.status, c.status),
+                "lastTestedAt": _dmy(c.lastTestedAt, zone) if c.lastTestedAt else "Never",
                 "lastError": c.lastError,
-                "created": c.createdAt,
+                "created": _dmy(c.createdAt, zone),
             }.get(col)
             return "" if value is None else str(value)
 
@@ -368,7 +409,9 @@ class IntegrationService:
     ) -> ConnectionOut:
         provider = get_provider(req.provider)
         if provider is None or not _offered_to(provider, tenant_id):
-            raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY, f'Unknown provider "{req.provider}".')
+            raise FieldRefusal(
+                status.HTTP_422_UNPROCESSABLE_ENTITY, "provider", f'Unknown provider "{req.provider}".'
+            )
         # ONE connection per TYPE per tenant (plan 06 D7) - resolution must
         # stay deterministic (which bucket does StorageService write to?).
         # Subsumes the old per-provider rule; multiple-per-provider = BL-043.
@@ -388,19 +431,19 @@ class IntegrationService:
         elif provider.type in EXEMPT_FROM_ONE_PER_TYPE:
             dup = self.repo.get_by_provider(tenant_id, provider.provider)
             if dup is not None:
-                raise HTTPException(
+                raise FieldRefusal(
                     status.HTTP_409_CONFLICT,
-                    f'A {dup.provider} connection ("{dup.name}") already exists '
+                    "provider",
+                    f'{_with_article(provider.title)} connection ("{dup.name}") already exists '
                     "for this workspace - disconnect it first.",
                 )
         else:
             existing = self.repo.get_by_type(tenant_id, provider.type)
             if existing is not None:
-                label = type_label(existing.type)
-                article = "An" if label[0] in "AEIOU" else "A"
-                raise HTTPException(
+                raise FieldRefusal(
                     status.HTTP_409_CONFLICT,
-                    f'{article} {label} connection ("{existing.name}") already exists '
+                    "provider",
+                    f'{_with_article(type_label(existing.type))} connection ("{existing.name}") already exists '
                     "for this workspace - disconnect it first.",
                 )
         _refuse_secret_in_config(provider, req.config)

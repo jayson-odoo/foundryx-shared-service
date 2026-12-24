@@ -143,7 +143,7 @@ export function ResourceForm<T>({ config }: ResourceFormProps<T>) {
   async function handleSave() {
     setSaving(true);
     try {
-      const ok = await config.onSave();
+      const ok = await config.onSave({ setActiveTab });
       if (ok && config.editable) setEditing(false);
     } finally {
       setSaving(false);
