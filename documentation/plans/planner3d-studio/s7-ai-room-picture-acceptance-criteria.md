@@ -21,3 +21,5 @@ Card: `s7-ai-room-picture-card.md`. Ruled: the card stands as recommended (owner
 - AC-16 [Fork] The panel shows every state of the mock at 390 and 1280, with one main button and the one-time hint.
 - AC-17 [T] The migration runs up, down and up again on Postgres with one head.
 - AC-18 [BE] Given a picture job whose worker died, when the lease sweep runs, then the job is failed, its cost stays, and no second call is ever made.
+- AC-19 [T] Turning "AI room pictures" on or off, or changing its connection, keeps who, when, old and new in the
+  database. The gear menu > History shows it, to people who may manage the settings, for their own workspace only.

@@ -498,7 +498,7 @@ One `p3_settings` row per tenant, edited by SS staff on the module's settings sc
 | `monthlyPaidCap` | not set | money cap for the paid engine; required before `paidEngineEnabled` can be turned on |
 | `publicRendersPerDesign` | 3 | renders one saved design may start from the hosted planner |
 | `publicDailyRenders` | 20 | renders all visitors of this tenant's planner and its salespeople's AI room pictures (3.10 G6) may start per UTC day, all its companies together. `publicRendersPerDesign` is also the number of AI room pictures of one studio design |
-| `studioPicturesEnabled` | false | "AI room pictures" in the designer studio (3.10 G6), paid |
+| `studioPicturesEnabled` | false | "AI room pictures" in the designer studio (3.10 G6), paid; its changes and those of its connection are read at `GET /planner3d/settings/history` |
 | `geminiConnectionId` | none | the tenant's Gemini connection that pays for them; without one they stay off |
 | `publicDailySaves` | 200 | Saves (so leads) this tenant's planner accepts per UTC day, all its companies together |
 

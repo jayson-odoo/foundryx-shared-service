@@ -59,7 +59,8 @@ SLOT=1
    put back exactly as in `3d-view.png`. This pair answers card question 2: do the products look cut out?
 8. "AI pictures this month" shows 1, "AI picture cost this month (estimate)" shows its cost.
 9. One row: Render, Succeeded, Gemini.
-10. "Stopped: AI room pictures are off." No new cost.
+10. "Stopped: AI room pictures are off." No new cost. The settings page's gear menu > History has a row for each
+    change of the switch and the connection, with who and when.
 11. The copy is gone, and the connection with it.
 
 The script refuses any database but the crew's test Postgres, a second paid call without `--again`, and a sixth paid
