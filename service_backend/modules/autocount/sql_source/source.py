@@ -1757,9 +1757,10 @@ class SqlDbSource:
                 raise SqlQueryError(sanitize_error(exc, secrets=self._secrets)) from None
         return int(value or 0)
 
-    def refs_at_source(self, refs: Sequence[str]) -> set:
+    def refs_at_source(self, refs: Sequence[str]) -> Dict[str, str]:
         """SS-OPEN-BELOW-FLOOR - the subset of ``refs`` the header query still
-        returns when read by key with NO ``fromDate`` floor and no filter.
+        returns when read by key with NO ``fromDate`` floor and no filter,
+        each with its header's row hash as AutoCount holds it now.
 
         A reconcile's stale ref is a delete only when AutoCount no longer has
         the document. A bill dated below the floor that was read only because
@@ -1768,14 +1769,14 @@ class SqlDbSource:
         push already set its outstanding to 0). Documents only; a ref minted
         under another scope is never re-read (and so stays a delete)."""
         if not refs or not self.is_document:
-            return set()
+            return {}
         prefix = f"{self._identity_scope()}:"
         keys = [ref[len(prefix):] for ref in refs if ref.startswith(prefix)]
         if not keys:
-            return set()
+            return {}
         wanted = set(refs)
         quoted_key = self._quoted_keys()[0]
-        found: set = set()
+        found: Dict[str, str] = {}
         with open_readonly(
             self._engine, timeout_s=self.timeout_s, secrets=self._secrets
         ) as conn:
@@ -1791,9 +1792,10 @@ class SqlDbSource:
                         sanitize_error(exc, secrets=self._secrets)
                     ) from None
                 for row in rows:
-                    ref = self.source_ref(dict(row._mapping))
+                    header = dict(row._mapping)
+                    ref = self.source_ref(header)
                     if ref in wanted:
-                        found.add(ref)
+                        found[ref] = row_hash(header, self.compared_columns)
         return found
 
     def fetch_by_keys(self, key_values: Sequence[Any]) -> "PageResult":

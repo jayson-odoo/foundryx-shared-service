@@ -544,9 +544,11 @@ matching CRM change is a review finding.
     always the amount less its matches and refunds). A match has no ringgit column, so one on a document in another
     currency is refused by name.
   - `ScopeDate` is the date floor column: a document from before 1 July 2024 gets the floor when it is open now, was
-    matched on or after that day, or was cancelled since. Moving `fromDate` later on a task drops those older documents.
+    matched on or after that day, or was cancelled since. Moving `fromDate` later on a task drops the older documents not sent yet;
+    those already sent keep being resent when they change.
     An older document leaves that scope the moment it closes, so the fingerprint query has NO date floor: the sweep
-    acts only on documents already sent, re-reads the closed one by key with its lines, and sends that last change. An
+    acts only on documents already sent, re-reads the closed one by key with its lines, and sends that last change. The daily reconcile
+    does the same for one that closed before its first fingerprint was stored (`_stage_closed_ar_documents`). An
     older closed document that opens again without a new `LastModified` waits for the daily reconcile.
   - The fingerprint covers amounts, unapplied, cancelled, the matches (count, cash, discount, key sums, first and last
     date, sums weighted by match key so two matches trading places show, latest change of the paid documents) and the

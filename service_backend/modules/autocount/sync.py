@@ -53,6 +53,7 @@ from .activity import (
     record_client_calls,
     trace_id_for_job,
 )
+from .canonical.documents import ENTITY_AR_DOCUMENTS
 from .canonical.grn import (
     ENTITY_GOODS_RECEIVED_NOTE,
     VENDOR_DETAIL_KEY,
@@ -1474,6 +1475,46 @@ def _stage_documents(
     return staged, failed, failed_refs, unchanged_skipped
 
 
+def _stage_closed_ar_documents(
+    db: Session,
+    service: JobService,
+    job: BackgroundJob,
+    source: Any,
+    engine: MappingEngine,
+    kept: Dict[str, str],
+    *,
+    tenant_id: str,
+    company_id: str,
+) -> Tuple[int, int, int]:
+    """AR-DOCS-FEED-SS - ``(staged, failed, updated)`` of a reconcile's older
+    documents that left the July 2024 scope since they were last sent.
+
+    The line check sends such a change at once, but only once it holds a
+    fingerprint: a document that closed before its first one would start from
+    the closed state, and the CRM would show it open for good. ``kept`` is
+    ``refs_at_source``'s answer; only a header that differs from the one sent is
+    read again. A failed one keeps its old hash, so the next reconcile names it
+    again instead of forgetting it."""
+    hashes_repo = RowHashRepository(db)
+    sent = hashes_repo.hashes_for(tenant_id, company_id, ENTITY_AR_DOCUMENTS, list(kept))
+    changed = [ref for ref, value in kept.items() if sent.get(ref) != value]
+    if not changed:
+        return 0, 0, 0
+    page = source.fetch_by_keys([ref.split(":", 1)[1] for ref in changed])
+    staged, failed, failed_refs, _unchanged = _stage_documents(
+        db, service, job, page.records, engine=engine,
+        tenant_id=tenant_id, company_id=company_id, entity_type=ENTITY_AR_DOCUMENTS,
+        ref_fn=source.source_ref, check_abort=False,
+    )
+    written = {ref: value for ref, value in page.hashes.items() if ref not in set(failed_refs)}
+    if written:
+        hashes_repo.upsert_many(
+            tenant_id, company_id, ENTITY_AR_DOCUMENTS, written, seen_at=datetime.now(timezone.utc)
+        )
+    db.commit()
+    return staged, failed, page.updated
+
+
 def _run_fingerprint_sweep(
     db: Session,
     service: JobService,
@@ -2217,6 +2258,23 @@ def _run_paged_sql_db(
                     )
                     return
                 stale = [ref for ref in stale if ref not in kept]
+                if entity_type == ENTITY_AR_DOCUMENTS and kept:
+                    try:
+                        closed = _stage_closed_ar_documents(
+                            db, service, job, source, engine, kept,
+                            tenant_id=tenant_id, company_id=company_id,
+                        )
+                    except SqlSourceError as exc:
+                        message = failure_text("Closed document check failed", exc)
+                        _record_error_activity(message)
+                        _fail(
+                            db, service, job, run, watermark_row, message, started,
+                            config=config,
+                        )
+                        return
+                    total_staged += closed[0]
+                    total_failed += closed[1]
+                    total_updated += closed[2]
             stale_set = set(stale)  # R-S2 (review round 2) - built ONCE
             current_refs = [ref for ref in known if ref not in stale_set]
             threshold = max(DELETE_GUARD_RATIO * known_count, DELETE_GUARD_MIN_ABSOLUTE)
