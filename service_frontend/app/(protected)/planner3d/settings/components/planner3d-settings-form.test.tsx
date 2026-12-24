@@ -37,6 +37,11 @@ const BASE: Planner3dSettings = {
   plannerCode: null,
   studioStaffEnabled: false,
   studioPublicEnabled: false,
+  studioPicturesEnabled: false,
+  geminiConnectionId: null,
+  geminiConnections: [{ id: 'g1', name: 'Gemini A' }],
+  picturesThisMonth: 0,
+  picturesSpentThisMonthUsd: 0,
 };
 
 beforeEach(() => {
@@ -300,5 +305,58 @@ describe('Planner link code (PLANNER-CODE-SETTING)', () => {
     fireEvent.change(await screen.findByRole('textbox', { name: 'Planner link code' }), { target: { value: 'SRT' } });
     fireEvent.click(screen.getByRole('button', { name: 'Save settings' }));
     expect(await screen.findByText('This code is already registered.')).toBeTruthy();
+  });
+});
+
+describe('AI room pictures (DESIGNER-3D-AI-RENDER)', () => {
+  const STAFF = { ...BASE, studioStaffEnabled: true };
+
+  it('is not offered while the designer is off for sales staff', async () => {
+    render(<Planner3dSettingsForm />);
+    await screen.findByDisplayValue('2.00');
+    expect(screen.queryByRole('switch', { name: 'AI room pictures' })).toBeNull();
+  });
+
+  it('cannot be turned on before a Gemini connection is chosen', async () => {
+    getSettings.mockResolvedValue(STAFF);
+    render(<Planner3dSettingsForm />);
+    expect(await screen.findByRole('switch', { name: 'AI room pictures' })).toBeDisabled();
+    expect(screen.getByRole('combobox', { name: 'Gemini connection' })).toBeTruthy();
+  });
+
+  it('points to Integrations when the workspace has no Gemini connection', async () => {
+    getSettings.mockResolvedValue({ ...STAFF, geminiConnections: [] });
+    render(<Planner3dSettingsForm />);
+    expect(await screen.findByText('No Gemini connection yet.')).toBeTruthy();
+    expect(screen.getByRole('link', { name: 'Add one in Integrations' })).toHaveAttribute('href', '/settings/integrations');
+  });
+
+  it('turns on at once with the saved values of the rest', async () => {
+    getSettings.mockResolvedValue({ ...STAFF, geminiConnectionId: 'g1' });
+    render(<Planner3dSettingsForm />);
+    fireEvent.click(await screen.findByRole('switch', { name: 'AI room pictures' }));
+    await waitFor(() =>
+      expect(updateSettings).toHaveBeenCalledWith({
+        modelEngine: 'claude',
+        anthropicConnectionId: 'c1',
+        jobCapUsd: 2,
+        monthlyCapUsd: 50,
+        publicPlannerEnabled: false,
+        studioPicturesEnabled: true,
+      }),
+    );
+  });
+
+  it('can always be turned off, and shows the month count and cost', async () => {
+    getSettings.mockResolvedValue({
+      ...STAFF,
+      studioPicturesEnabled: true,
+      geminiConnections: [],
+      picturesThisMonth: 3,
+      picturesSpentThisMonthUsd: 0.17,
+    });
+    render(<Planner3dSettingsForm />);
+    expect(await screen.findByRole('switch', { name: 'AI room pictures' })).toBeEnabled();
+    expect(screen.getByText('3 (US$ 0.17)')).toBeTruthy();
   });
 });
