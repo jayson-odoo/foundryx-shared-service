@@ -725,6 +725,8 @@ class SqlDbSource:
         entity_type: str,
         mode: str = RUN_MODE_MANUAL,
         persist_hashes: bool = True,
+        # Saved in place of a changed record's hash (``FetchResult.hashes``).
+        changed_stamp: Optional[str] = None,
         runtime: SqlSourceRuntime = RUNTIME,
         row_limit: int = MAX_EXTRACT_ROWS,
         # A real extract (this class is NEVER used for the capped raw-query
@@ -738,6 +740,7 @@ class SqlDbSource:
         self.entity_type = entity_type
         self.mode = mode
         self.persist_hashes = persist_hashes
+        self.changed_stamp = changed_stamp
         self.row_limit = row_limit
         self.timeout_s = timeout_s
         self._ctx = ctx
@@ -1127,6 +1130,7 @@ class SqlDbSource:
 
         records: List[SourceRecord] = []
         hashes: Dict[str, str] = {}
+        changed_refs: set[str] = set()
         added = updated = 0
         max_seen: Optional[datetime] = None
         new_mark: Any = stored_mark
@@ -1174,8 +1178,16 @@ class SqlDbSource:
             hashes[ref] = value_hash
             if ref not in known:
                 added += 1
+                changed_refs.add(ref)
             elif known[ref] != value_hash:
                 updated += 1
+                changed_refs.add(ref)
+            # A key with a time (or bytes) reads differently once JSON-safe, so
+            # the stored record has another ref than its hash. Such a record is
+            # stored on every run: its hash cannot speak for it.
+            record_ref = self.source_ref(records[-1].raw)
+            if record_ref != ref and record_ref is not None:
+                changed_refs.add(record_ref)
 
         #     !!  DELETE GUARD - FAIL SAFE, NOTHING PROPAGATES (AC-22-22).  !!
         # Raised BEFORE any hash write below, so a run this catches stages and
@@ -1267,21 +1279,23 @@ class SqlDbSource:
         # entity's hashes at save time).
         stale_filtered_refs = [ref for ref in filtered_refs if ref in known]
         if self.persist_hashes and (hashes or stale_filtered_refs):
-            if hashes:
-                RowHashRepository(self._ctx.db).upsert_many(
-                    self._ctx.tenant_id,
-                    self._ctx.company.id,
-                    self.entity_type,
-                    hashes,
+            repo = RowHashRepository(self._ctx.db)
+            scope = (self._ctx.tenant_id, self._ctx.company.id, self.entity_type)
+            if self.changed_stamp is None:
+                repo.upsert_many(*scope, hashes, seen_at=window_to)
+            else:
+                # In the order read: two runs at once lock the rows alike.
+                repo.upsert_many(
+                    *scope,
+                    {ref: self.changed_stamp for ref in hashes if ref in changed_refs},
                     seen_at=window_to,
                 )
-            if stale_filtered_refs:
-                RowHashRepository(self._ctx.db).delete_many(
-                    self._ctx.tenant_id,
-                    self._ctx.company.id,
-                    self.entity_type,
-                    stale_filtered_refs,
+                # Never written again: a reset made during this read stands.
+                repo.touch_seen(
+                    *scope, [ref for ref in hashes if ref not in changed_refs], seen_at=window_to
                 )
+            if stale_filtered_refs:
+                repo.delete_many(*scope, stale_filtered_refs)
             # The sync handler committed immediately before calling us and does
             # not write again until after ``record_client_calls`` (which commits
             # of its own accord), so this boundary is ours to own.
@@ -1309,6 +1323,14 @@ class SqlDbSource:
                 else None
             ),
             skipped_by_filter=self._last_skipped_by_filter,
+            # Without it every run stores the whole table again, and a task
+            # with more records than one push portion never reaches zero.
+            changed_refs=changed_refs,
+            hashes=(
+                {ref: value for ref, value in hashes.items() if ref in changed_refs}
+                if self.changed_stamp is not None
+                else None
+            ),
         )
 
     def fetch_page(self, cursor: "PageCursor") -> "PageResult":
@@ -2307,13 +2329,16 @@ def _sql_db_factory(
     *,
     entity_type: str,
     mode: str = RUN_MODE_MANUAL,
+    changed_stamp: Optional[str] = None,
     **_extra: Any,
 ):
     # Every API-path keyword (vendor_entity, record_cap, envelope, …) is
     # deliberately swallowed: a DB task has no vendor endpoint, no record cap
     # and no envelope. The factory contract is uniform; the implementations
     # read only what they use.
-    return SqlDbSource(ctx, entity_type=entity_type, mode=mode)
+    return SqlDbSource(
+        ctx, entity_type=entity_type, mode=mode, changed_stamp=changed_stamp
+    )
 
 
 def register_sql_db_source() -> None:

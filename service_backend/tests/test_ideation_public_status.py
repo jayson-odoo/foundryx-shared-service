@@ -497,6 +497,16 @@ def test_public_status_returns_page_fields(setup):
         assert step["state"] in ("done", "current", "upcoming")
 
 
+def _install_feedback(db, tenant_id):
+    """Feedback ACTIVE for a hand-made tenant: the public status page serves
+    only such a tenant (the shared gate, FOSS-24)."""
+    from app.models.module import MODULE_STATUS_ACTIVE, Module, TenantModule
+
+    module = db.query(Module).filter(Module.name == "ideation").one()
+    db.add(TenantModule(tenant_id=tenant_id, module_id=module.id,
+                        status=MODULE_STATUS_ACTIVE, installed_version=module.version))
+
+
 def test_public_timeline_order_and_states(setup):
     """AC-90-102: the platform set's 5 main-path steps (captured/triaged/
     linked/building/delivered), ordered by ``sort_order``; the states around
@@ -533,6 +543,8 @@ def test_public_timeline_order_and_states(setup):
             name="Swapped Order Co", slug="swapped-order-90", status_id=default_tenant.status_id
         )
         db.add(tenant)
+        db.flush()
+        _install_feedback(db, tenant.id)
         db.commit()
         tenant_id = tenant.id
     finally:
@@ -816,6 +828,7 @@ def test_next_step_copy_and_fallback(setup):
         )
         db.add(tenant)
         db.flush()
+        _install_feedback(db, tenant.id)
         custom_status = Status(
             id="idea-status-custom-90",
             entity_type=IDEA_ENTITY,
@@ -1088,3 +1101,44 @@ def test_migration_0010_ideation_intake_contract_exists_and_chains():
     spec.loader.exec_module(module)
     assert module.down_revision == "0009_ideation_is_test"
     assert len(module.revision) <= 32
+
+
+def _set_feedback_row(factory, tenant_id, status):
+    """``None`` deletes the tenant's ideation module row; a status sets it."""
+    from app.models.module import Module, TenantModule
+
+    db = factory()
+    try:
+        module = db.query(Module).filter(Module.name == "ideation").one()
+        row = db.query(TenantModule).filter(
+            TenantModule.tenant_id == tenant_id, TenantModule.module_id == module.id
+        ).first()
+        if status is None:
+            if row is not None:
+                db.delete(row)
+        else:
+            row.status = status
+        db.commit()
+    finally:
+        db.close()
+
+
+def test_a_tenant_with_no_feedback_row_keeps_its_public_status_links(setup):
+    """crew review 0cd7c1af item 3: status links shared before the module
+    registry row existed keep working; only a row that is not active refuses."""
+    s = setup
+    token = "tokrow_" + "a" * 17
+    _make_captured_idea(s["factory"], s["product_id"], idea_number="IDEA-0901", status_token=token)
+    _set_feedback_row(s["factory"], DEFAULT_TENANT_ID, None)
+    res = s["client"].get(f"/public/ideas/{token}")
+    assert res.status_code == 200, res.text
+
+
+def test_a_tenant_with_feedback_switched_off_serves_no_public_status(setup):
+    from app.models.module import MODULE_STATUS_INACTIVE
+
+    s = setup
+    token = "tokrow_" + "b" * 17
+    _make_captured_idea(s["factory"], s["product_id"], idea_number="IDEA-0902", status_token=token)
+    _set_feedback_row(s["factory"], DEFAULT_TENANT_ID, MODULE_STATUS_INACTIVE)
+    assert s["client"].get(f"/public/ideas/{token}").status_code == 404

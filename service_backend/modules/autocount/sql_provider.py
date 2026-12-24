@@ -28,7 +28,7 @@ from sqlalchemy.engine import Engine
 from sqlalchemy.pool import NullPool
 
 from app.database import scrub_error_params
-from app.integrations.base import TestResult
+from app.integrations.base import FieldProblem, TestResult
 
 from .sql_source.errors import SqlSourceError
 from .sql_source.host_guard import host_and_port, save_error
@@ -142,7 +142,8 @@ class SqlDatabaseProvider:
         service turns the text into a 422). A name that does not resolve yet is
         accepted; ``build_url`` checks again right before every connection."""
         target = host_and_port(config or {})
-        return save_error(*target) if target else None
+        problem = save_error(*target) if target else None
+        return FieldProblem("host", problem) if problem else None
 
     def test(
         self,

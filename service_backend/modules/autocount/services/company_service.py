@@ -1572,7 +1572,9 @@ class CompanyService:
             stamp = f"repush:{datetime.now(timezone.utc).isoformat()}"
             hashes_repo = RowHashRepository(self.db)
             for task in self.configs.list_for_company(tenant_id, company_id):
-                if task.source_impl == SOURCE_IMPL_AUTOCOUNT_HTTP:
+                # A database task without a change column stores only what
+                # changed, as an open API task does (SHARED-SERVICE-2).
+                if task.source_impl == SOURCE_IMPL_AUTOCOUNT_HTTP or task.reads_whole_table:
                     hashes_repo.invalidate_all(
                         tenant_id, company_id, task.entity_type, stamp=stamp
                     )

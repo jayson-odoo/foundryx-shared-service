@@ -293,6 +293,21 @@ def _fingerprint(url: URL, config: Dict[str, Any], query_timeout: int) -> str:
     return hashlib.sha256(material.encode()).hexdigest()
 
 
+def _check_each_connection(
+    engine: Engine, url: URL, config: Dict[str, Any], credentials: Dict[str, Any], ref: str
+) -> None:
+    """Judge the host again for every new driver connection of an engine that
+    connects by name. A run holds its engine to the end, and the server list may
+    change meanwhile. An engine pinned to a checked address needs no second look."""
+
+    def judge(dialect: Any, _record: Any, _args: Any, params: Dict[str, Any]) -> None:
+        now = build_url(config, credentials, ref=ref)
+        if now != url:  # refusing was turned on: dial the checked address
+            params.update(dialect.create_connect_args(now)[1])
+
+    sa.event.listen(engine, "do_connect", judge)
+
+
 @contextmanager
 def open_readonly(
     engine: Engine, *, timeout_s: int = QUERY_TIMEOUT_SECONDS, secrets: Sequence[str] = ()
@@ -311,6 +326,8 @@ def open_readonly(
     release_read_transactions()
     try:
         conn = engine.connect()
+    except SqlSourceError:
+        raise  # the host guard's own sentence, see ``_check_each_connection``
     except Exception as exc:  # noqa: BLE001 - every driver has its own class
         raise SqlConnectError(
             "Could not connect to the database: " + sanitize_error(exc, secrets=secrets)
@@ -468,6 +485,8 @@ class SqlSourceRuntime:
                     str(config.get("dbType", "")), query_timeout=query_timeout
                 ),
             ))
+            if fingerprint == named:
+                _check_each_connection(engine, url, config, credentials, connection_id)
             self._engines[key] = (fingerprint, engine)
             self._named[key] = named
             return engine
