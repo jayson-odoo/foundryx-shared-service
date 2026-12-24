@@ -2243,6 +2243,7 @@ def _run_paged_sql_db(
             # set too late by mistake never turns into a full re-push once
             # corrected. Unable to check = no deletes this pass: the run fails
             # before any intent.
+            kept: Dict[str, str] = {}
             if stale and getattr(source, "is_document", False):
                 try:
                     kept = source.refs_at_source(stale)
@@ -2258,23 +2259,6 @@ def _run_paged_sql_db(
                     )
                     return
                 stale = [ref for ref in stale if ref not in kept]
-                if entity_type == ENTITY_AR_DOCUMENTS and kept:
-                    try:
-                        closed = _stage_closed_ar_documents(
-                            db, service, job, source, engine, kept,
-                            tenant_id=tenant_id, company_id=company_id,
-                        )
-                    except SqlSourceError as exc:
-                        message = failure_text("Closed document check failed", exc)
-                        _record_error_activity(message)
-                        _fail(
-                            db, service, job, run, watermark_row, message, started,
-                            config=config,
-                        )
-                        return
-                    total_staged += closed[0]
-                    total_failed += closed[1]
-                    total_updated += closed[2]
             stale_set = set(stale)  # R-S2 (review round 2) - built ONCE
             current_refs = [ref for ref in known if ref not in stale_set]
             threshold = max(DELETE_GUARD_RATIO * known_count, DELETE_GUARD_MIN_ABSOLUTE)
@@ -2296,6 +2280,25 @@ def _run_paged_sql_db(
                     config=config, error_code="DELETE_GUARD",
                 )
                 return
+            # After the guard: a run it stops discards its staging but keeps its
+            # hashes, which would lose the closing for good.
+            if entity_type == ENTITY_AR_DOCUMENTS and kept:
+                try:
+                    closed = _stage_closed_ar_documents(
+                        db, service, job, source, engine, kept,
+                        tenant_id=tenant_id, company_id=company_id,
+                    )
+                except SqlSourceError as exc:
+                    message = failure_text("Closed document check failed", exc)
+                    _record_error_activity(message)
+                    _fail(
+                        db, service, job, run, watermark_row, message, started,
+                        config=config,
+                    )
+                    return
+                total_staged += closed[0]
+                total_failed += closed[1]
+                total_updated += closed[2]
             delete_staged = _stage_deletes(
                 db, job, stale, tenant_id=tenant_id, company_id=company_id,
                 entity_type=entity_type, current_refs=current_refs,
