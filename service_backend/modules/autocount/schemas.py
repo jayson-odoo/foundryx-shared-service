@@ -899,6 +899,8 @@ class ContractGate(ApiModel):
     entity: str
     version: Optional[float] = None
     requiredVersion: float
+    # "not_accepted": new enough, but the consumer does not list this entity.
+    reason: Optional[str] = None
 
 
 class EtlTaskUpdate(ApiModel):
@@ -1267,6 +1269,8 @@ class DocFeedRunOut(ApiModel):
     model_config = ConfigDict(from_attributes=True, populate_by_name=True)
 
     id: str
+    # The job this run belongs to: "Run now" answers it, so a screen can follow the run.
+    jobId: Optional[str] = Field(default=None, validation_alias="job_id")
     feed: str
     kind: str
     dryRun: bool = Field(validation_alias="dry_run")
