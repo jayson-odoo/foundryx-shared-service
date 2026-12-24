@@ -1458,13 +1458,14 @@ AR_DOCUMENTS_FROM_DATE = "2024-07-01"
 #
 # One record per receivable document, both sides of a collection: six kinds,
 # each with its own figures and the WHOLE list of matches it makes. Columns
-# confirmed by crew on 24 Dec (names and types only). Read-only.
+# confirmed by crew on 24 Dec. Read-only.
 # * `DocRef` is the record's ref without the book: the billing document's own
 #   (`SourceType` + `SourceKey`, the link the GL feed already reads), so an
 #   invoice, cash sale, debit note or credit note carries the ref its billing
 #   push uses; an AR row with none behind it keeps its receivable key (`RI` /
-#   `RD` / `RC`). AutoCount marks no opening balance, so nothing detects one:
-#   it goes out as that receivable row, under its own number.
+#   `RD` / `RC`), and so does one whose billing document the book no longer
+#   holds. AutoCount marks no opening balance, so nothing detects one: it goes
+#   out as that receivable row, under its own number.
 # * `KnockOffDocType` names the paid document: `RI` invoice, `RD` debit note,
 #   `RC` credit note, `RP` receipt (the last two only from a refund). A match
 #   is dated by `GainLossDate`; only a receipt's carries a discount.
@@ -1478,17 +1479,17 @@ AR_DOCUMENTS_FROM_DATE = "2024-07-01"
 # * A match moves no `LastModified`, so the fingerprint counts, sums and dates
 #   the matches, sums their keys (a match moved to another document for the
 #   same money) and takes the paid documents' latest change (a new salesperson
-#   there re-sends the receipt). `ARAPContra` has no `LastModified`: a new
-#   contra goes out with the daily reconcile.
+#   there re-sends the receipt).
 # * A cancelled document is SENT, flagged. A draft is not a document yet.
 _AD_START = f"CAST('{AR_DOCUMENTS_FROM_DATE}' AS datetime)"
 
 
 def _ad_ref(alias: str, ar_code: str, *billing: str) -> str:
-    """`{code}:{DocKey}` of an AR row; NULL when a LEFT JOIN found no row."""
+    """`{code}:{DocKey}` of an AR row; NULL when a LEFT JOIN found no row.
+    `billing` names the joined billing documents (alias = the code in lower
+    case): one the book no longer holds is not a ref any billing push used."""
     linked = "".join(
-        f"WHEN {alias}.SourceType = '{code}' AND {alias}.SourceKey IS NOT NULL "
-        f"THEN CONCAT('{code}:', {alias}.SourceKey) "
+        f"WHEN {code.lower()}.DocKey IS NOT NULL THEN CONCAT('{code}:', {code.lower()}.DocKey) "
         for code in billing
     )
     return f"CASE {linked}WHEN {alias}.DocKey IS NOT NULL THEN CONCAT('{ar_code}:', {alias}.DocKey) END"
@@ -1516,6 +1517,7 @@ _AD_RI_BILLS = (
     "LEFT JOIN {database}.dbo.IV AS iv ON ri.SourceType = 'IV' AND iv.DocKey = ri.SourceKey "
     "LEFT JOIN {database}.dbo.CS AS cs ON ri.SourceType = 'CS' AND cs.DocKey = ri.SourceKey "
 )
+_AD_RD_BILL = "LEFT JOIN {database}.dbo.DN AS dn ON rd.SourceType = 'DN' AND dn.DocKey = rd.SourceKey "
 _AD_RC_BILL = "LEFT JOIN {database}.dbo.CN AS cn ON rc.SourceType = 'CN' AND cn.DocKey = rc.SourceKey "
 
 _AD_RC_LEFT = "rc.NetTotal - COALESCE(rc.KnockOffAmt, 0) - COALESCE(rc.RefundAmt, 0)"
@@ -1527,7 +1529,7 @@ _AD_CT_LEFT = "ct.NetTotal - COALESCE(ct.ARKnockOffAmt, 0)"
 _AD_DOCUMENTS = (
     f"SELECT 'RI' AS ArCode, ri.DocKey AS ArDocKey, {_AD_RI_REF} AS DocRef, 'invoice' AS Kind, "
     "ri.DocNo AS DocNo, ri.DocDate AS DocDate, ri.DebtorCode AS DebtorCode, "
-    "CAST(NULL AS nvarchar(200)) AS Description, COALESCE(ri.Cancelled, 'F') AS Cancelled, "
+    "ri.Description AS Description, COALESCE(ri.Cancelled, 'F') AS Cancelled, "
     "ri.LocalNetTotal AS Debit, 0 AS Credit, "
     f"{_ad_ringgit('ri.Outstanding', 'ri.NetTotal', 'ri.LocalNetTotal')} AS Unapplied, "
     "ri.Outstanding AS OpenAmount, ri.LastModified AS SourceModified, "
@@ -1535,12 +1537,13 @@ _AD_DOCUMENTS = (
     f"FROM {{database}}.dbo.ARInvoice AS ri {_AD_RI_BILLS}"
     "WHERE COALESCE(ri.DocStatus, '') <> 'D' "
     f"UNION ALL SELECT 'RD', rd.DocKey, {_AD_RD_REF}, 'debit_note', rd.DocNo, rd.DocDate, "
-    "rd.DebtorCode, NULL, COALESCE(rd.Cancelled, 'F'), rd.LocalNetTotal, 0, "
+    "rd.DebtorCode, rd.Description, COALESCE(rd.Cancelled, 'F'), rd.LocalNetTotal, 0, "
     f"{_ad_ringgit('rd.Outstanding', 'rd.NetTotal', 'rd.LocalNetTotal')}, "
     "rd.Outstanding, rd.LastModified, rd.LastModified "
-    "FROM {database}.dbo.ARDN AS rd WHERE COALESCE(rd.DocStatus, '') <> 'D' "
+    f"FROM {{database}}.dbo.ARDN AS rd {_AD_RD_BILL}"
+    "WHERE COALESCE(rd.DocStatus, '') <> 'D' "
     f"UNION ALL SELECT 'RC', rc.DocKey, {_AD_RC_REF}, 'credit_note', rc.DocNo, rc.DocDate, "
-    "rc.DebtorCode, NULL, COALESCE(rc.Cancelled, 'F'), 0, rc.LocalNetTotal, "
+    "rc.DebtorCode, rc.Description, COALESCE(rc.Cancelled, 'F'), 0, rc.LocalNetTotal, "
     f"{_ad_ringgit(_AD_RC_LEFT, 'rc.NetTotal', 'rc.LocalNetTotal')}, "
     f"{_AD_RC_LEFT}, rc.LastModified, COALESCE(cn.LastModified, rc.LastModified) "
     f"FROM {{database}}.dbo.ARCN AS rc {_AD_RC_BILL}"
@@ -1550,14 +1553,14 @@ _AD_DOCUMENTS = (
     "rp.LocalUnappliedAmount, rp.LocalUnappliedAmount, rp.LastModified, rp.LastModified "
     "FROM {database}.dbo.ARPayment AS rp WHERE COALESCE(rp.DocStatus, '') <> 'D' "
     "UNION ALL SELECT 'RF', rf.DocKey, CONCAT('RF:', rf.DocKey), 'refund', rf.DocNo, rf.DocDate, "
-    "rf.DebtorCode, NULL, COALESCE(rf.Cancelled, 'F'), rf.LocalPaymentAmt, 0, "
+    "rf.DebtorCode, rf.Description, COALESCE(rf.Cancelled, 'F'), rf.LocalPaymentAmt, 0, "
     f"{_ad_ringgit(_AD_RF_LEFT, 'rf.PaymentAmt', 'rf.LocalPaymentAmt')}, "
     f"{_AD_RF_LEFT}, rf.LastModified, rf.LastModified "
     "FROM {database}.dbo.ARRefund AS rf WHERE COALESCE(rf.DocStatus, '') <> 'D' "
     "UNION ALL SELECT 'CT', ct.DocKey, CONCAT('CT:', ct.DocKey), 'contra', ct.DocNo, ct.DocDate, "
-    "ct.DebtorCode, NULL, COALESCE(ct.Cancelled, 'F'), 0, ct.ARLocalNetTotal, "
+    "ct.DebtorCode, ct.Description, COALESCE(ct.Cancelled, 'F'), 0, ct.ARLocalNetTotal, "
     f"{_ad_ringgit(_AD_CT_LEFT, 'ct.NetTotal', 'ct.ARLocalNetTotal')}, "
-    f"{_AD_CT_LEFT}, NULL, NULL "
+    f"{_AD_CT_LEFT}, ct.LastModified, ct.LastModified "
     "FROM {database}.dbo.ARAPContra AS ct WHERE COALESCE(ct.DocStatus, '') <> 'D'"
 )
 
@@ -1683,6 +1686,10 @@ def _ad_match_lines(table: str, payer: str, total: str, local: str, where: str, 
     )
 
 
+_AD_HAS_CN = (
+    "COALESCE(h.SourceType, '') = 'CN' "
+    "AND EXISTS (SELECT 1 FROM {database}.dbo.CN AS b WHERE b.DocKey = h.SourceKey)"
+)
 _AD_ONE_DOCUMENT = " UNION ALL ".join((
     _ad_payment_lines("OR", "ARPaymentDTL"),
     _ad_payment_lines("RF", "ARRefundDTL"),
@@ -1691,10 +1698,9 @@ _AD_ONE_DOCUMENT = " UNION ALL ".join((
     _ad_match_lines("ARRefundKnockOff", "ARRefund", "PaymentAmt", "LocalPaymentAmt",
                     f"{_ad_paying('RF')}h.DocKey"),
     _ad_match_lines("ARCNKnockOff", "ARCN", "NetTotal", "LocalNetTotal",
-                    f"{_ad_paying('CN')}h.SourceType = 'CN' AND h.SourceKey"),
+                    f"{_ad_paying('CN')}{_AD_HAS_CN} AND h.SourceKey"),
     _ad_match_lines("ARCNKnockOff", "ARCN", "NetTotal", "LocalNetTotal",
-                    f"{_ad_paying('RC')}(COALESCE(h.SourceType, '') <> 'CN' OR h.SourceKey IS NULL) "
-                    "AND h.DocKey"),
+                    f"{_ad_paying('RC')}NOT ({_AD_HAS_CN}) AND h.DocKey"),
     _ad_match_lines("ARContraKnockOff", "ARAPContra", "NetTotal", "ARLocalNetTotal",
                     f"{_ad_paying('CT')}h.DocKey"),
 ))
@@ -1702,7 +1708,7 @@ _AD_ONE_DOCUMENT = " UNION ALL ".join((
 _AD_LINE_QUERY = (
     "SELECT CONCAT(CASE x.LineType WHEN 'match' THEN 'M:' ELSE 'P:' END, x.LineKey) AS LineRef, "
     "x.LineType AS LineType, x.LineKey AS LineKey, x.Amount AS Amount, x.ChequeNo AS ChequeNo, "
-    # No column holds a post-dated cheque's date (asked on PR #493).
+    # No AutoCount table holds a post-dated cheque's date (crew, 24 Dec).
     "CAST(NULL AS datetime) AS PostDatedOn, "
     "x.ReturnedOn AS ReturnedOn, x.Returned AS Returned, "
     f"CASE x.PaidCode WHEN 'RI' THEN {_AD_RI_REF} WHEN 'RD' THEN {_AD_RD_REF} "
@@ -1723,6 +1729,7 @@ _AD_LINE_QUERY = (
     "LEFT JOIN {database}.dbo.ARInvoice AS ri ON x.PaidCode = 'RI' AND ri.DocKey = x.PaidKey "
     f"{_AD_RI_BILLS}"
     "LEFT JOIN {database}.dbo.ARDN AS rd ON x.PaidCode = 'RD' AND rd.DocKey = x.PaidKey "
+    f"{_AD_RD_BILL}"
     "LEFT JOIN {database}.dbo.ARCN AS rc ON x.PaidCode = 'RC' AND rc.DocKey = x.PaidKey "
     f"{_AD_RC_BILL}"
     "LEFT JOIN {database}.dbo.ARPayment AS rp ON x.PaidCode = 'RP' AND rp.DocKey = x.PaidKey "
