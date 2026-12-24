@@ -26,7 +26,7 @@ from tests.test_planner3d_studio_adapter import (  # noqa: F401
     BASE, _company, _design, _draft, _gateway_key, _h, _point, _studio_switches, _token, crm, tok, world,
 )
 
-from modules.planner3d.models import P3Job, P3JobFile, P3Settings
+from modules.planner3d.models import P3Job, P3JobFile, P3Settings, P3SettingsEvent
 from modules.planner3d.repositories import job_repository
 from modules.planner3d.services import events_service, job_service, picture_service, render_service, settings_service
 
@@ -648,15 +648,27 @@ def test_the_list_reaches_every_picture_a_design_may_hold_in_a_flat_number_of_qu
     assert queries_full == queries
 
 
-def test_x14_who_changed_the_paid_switch_or_its_connection_is_kept_with_old_and_new(client, session_factory, caplog):
+def test_x14_the_paid_switch_and_its_connection_keep_a_history(client, world):
+    """Who, when, old and new, in the database; only real changes; the tenant's own; settings permission; no key."""
+    history = f"{SETTINGS}/history"
     admin = login(client, ACTIVE_EMAIL, ACTIVE_PASSWORD)
-    conn = _gemini(session_factory)
-    caplog.set_level(logging.INFO)
+    assert client.get(history, headers=admin).json() == []
+    conn = _gemini(world)
     client.put(SETTINGS, json={**BODY, "studioPicturesEnabled": True, "geminiConnectionId": conn}, headers=admin)
-    lines = [r.getMessage() for r in caplog.records if "AI room pictures" in r.getMessage()]
-    assert len(lines) == 1
-    assert "off -> on" in lines[0] and f"none -> {conn}" in lines[0] and "by user " in lines[0]
-    assert DEFAULT_TENANT_ID in lines[0] and KEY not in caplog.text
-    caplog.clear()
-    client.put(SETTINGS, json=BODY, headers=admin)  # nothing about pictures changed: no line
-    assert "AI room pictures" not in caplog.text
+    client.put(SETTINGS, json=BODY, headers=admin)  # nothing about pictures changed: no row
+    client.put(SETTINGS, json={**BODY, "studioPicturesEnabled": False}, headers=admin)
+    res = client.get(history, headers=admin)
+    rows = res.json()
+    assert [(r["action"], r["from"], r["to"]) for r in rows[:1]] == [("AI room pictures", "On", "Off")]
+    assert {(r["action"], r["from"], r["to"]) for r in rows[1:]} == {
+        ("AI room pictures", "Off", "On"), ("Gemini connection", None, "Gemini A"),
+    }
+    assert all(r["who"] and r["at"].endswith("Z") for r in rows) and KEY not in res.text and conn not in res.text
+    db = world()
+    try:
+        db.query(P3SettingsEvent).update({"tenant_id": TENANT_B})
+        db.commit()
+    finally:
+        db.close()
+    assert client.get(history, headers=admin).json() == []
+    assert client.get(history).status_code == 401
