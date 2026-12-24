@@ -21,6 +21,7 @@ import { Card, CardContent } from '@/components/ui/card';
 import { Input } from '@/components/ui/input';
 import { Skeleton } from '@/components/ui/skeleton';
 import { Switch } from '@/components/ui/switch';
+import { ChangeHint } from '@/components/platform/change-hint';
 import { FormRow } from '@/components/platform/resource-form';
 import { SearchSelect } from '@/components/platform/search-select';
 
@@ -380,6 +381,9 @@ export function Planner3dSettingsForm() {
         ))}
         {(settings.studioStaffEnabled || settings.studioPicturesEnabled) && (
           <>
+            <ChangeHint id="planner3d-ai-pictures">
+              New: AI room pictures.
+            </ChangeHint>
             <FormRow label="Gemini connection">
               {settings.geminiConnections.length === 0 ? (
                 <Alert variant="warning" appearance="light" size="sm">
@@ -389,7 +393,7 @@ export function Planner3dSettingsForm() {
                   <AlertTitle>
                     <span>No Gemini connection yet.</span>{' '}
                     <Link href="/settings/integrations" className="underline">
-                      Add one in Integrations
+                      Add one
                     </Link>
                   </AlertTitle>
                 </Alert>
@@ -409,7 +413,7 @@ export function Planner3dSettingsForm() {
                     )
                   }
                   placeholder="Choose a connection"
-                  className="w-full sm:max-w-xs"
+                  className="h-auto min-h-8.5 w-full py-1.5 text-start sm:max-w-xs [&>span]:whitespace-normal [&>span]:break-words"
                 />
               )}
             </FormRow>
@@ -433,7 +437,10 @@ export function Planner3dSettingsForm() {
               />
             </FormRow>
             <FormRow label="AI pictures this month">
-              {`${settings.picturesThisMonth} (${formatUsd(settings.picturesSpentThisMonthUsd)})`}
+              {settings.picturesThisMonth}
+            </FormRow>
+            <FormRow label="AI picture cost this month">
+              {formatUsd(settings.picturesSpentThisMonthUsd)}
             </FormRow>
           </>
         )}

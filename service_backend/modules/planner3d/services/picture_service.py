@@ -49,7 +49,7 @@ USD_IN, USD_IMAGE_OUT, USD_OTHER_OUT = 1.5e-6, 30e-6, 7.5e-6
 
 MIN_SIDE_PX = 256
 PER_PERSON_PER_HOUR = 5
-LIST_MAX = 50
+LIST_MAX = 100  # the highest "Renders per design": no picture of a design falls off its list
 FAILED_MESSAGE = "The picture could not be made."
 
 STYLES = (("daylight", "Daylight"), ("warm_evening", "Warm evening"), ("bright_white", "Bright white"))

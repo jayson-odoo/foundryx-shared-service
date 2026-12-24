@@ -379,7 +379,7 @@ token only: a guest token answers `403` on all three routes.
 | Route | Answer |
 |---|---|
 | `POST .../renders` | multipart: `payload` = `{"style": "daylight"}` (no other key), `scene` = PNG of the 3D view, `mask` = PNG of the same size, every product pixel with red above 0 and black elsewhere. Each PNG 256 to 1536 px per side, at most 5 MB. `202` with the picture object |
-| `GET .../renders` | a bare array of picture objects, newest first, at most 50 |
+| `GET .../renders` | a bare array of picture objects, newest first, at most 100 |
 | `GET .../renders/{pictureId}` | one picture object; read it again until `status` is final |
 
 ```json

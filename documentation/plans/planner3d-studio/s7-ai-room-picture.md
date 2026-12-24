@@ -2,7 +2,7 @@
 
 Fulfils `s7-ai-room-picture-acceptance-criteria.md`. The routes in
 section 1 are built, behind a switch that is off (crew, 24/12/2026: go on the proposed routes). The five card questions
-are with the owner, so the parts that rest on them are kept to one place each: paste-back (`picture_service._finished_picture`),
+are ruled as recommended (owner, 25 Dec). The parts that rest on them stay in one place each: paste-back (`picture_service._finished_picture`),
 the caps (`render_service.check_budgets`) and the model (`picture_service.MODEL`). The contract of record is
 `documentation/planner3d/module-contract.md` 3.10 G6.
 
@@ -14,7 +14,7 @@ Studio token on each. A guest gets 403, another company's design 404, errors are
 | --- | --- | --- |
 | `GET /v1/studio/render-providers` | - | the existing shape; when on: `available: true`, `options` = the styles, `defaultOption: "daylight"`, `optionLabel: "Style"`, `input` 1536 x 1024 |
 | `POST /v1/studio/designs/{id}/renders` | multipart: `payload` `{"style": "daylight"}`, `scene` PNG, `mask` PNG | `202` picture object |
-| `GET /v1/studio/designs/{id}/renders` | - | a bare array of picture objects (the fork records `[]` here), newest first, at most 50 |
+| `GET /v1/studio/designs/{id}/renders` | - | a bare array of picture objects (the fork records `[]` here), newest first, at most 100 |
 | `GET /v1/studio/designs/{id}/renders/{jobId}` | - | picture object |
 
 Picture object: `{id, status, style, createdAt, createdBy, outdated, url, expiresAt, error}`. `status` is `queued`,
