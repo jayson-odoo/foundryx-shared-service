@@ -751,11 +751,13 @@ MASTER_ENTITIES: List[str] = [
 # door): a document whose knock-offs are reversed is re-sent with a shorter list.
 # SS-GL-JOURNALS - `gl_journal_lines` neither (contract 2.19): a deleted
 # journal is a resend of its month without it.
+# AR-DOCS-FEED-SS - `ar_documents` neither (contract 2.26): a cancelled
+# document is resent, flagged.
 # GL-ACCOUNTS-SS - `gl_accounts` neither (contract 2.20): the CRM flags an
 # account missing from a later chart record.
 # AUTOCOUNT-USERS-SS - `external_user` neither: a person may be mapped to it.
 NO_DELETION_ENTITY_TYPES = frozenset({
-    ENTITY_BRANCH, "ar_outstanding", "ar_knockoffs", "gl_journal_lines", "gl_accounts",
+    ENTITY_BRANCH, "ar_outstanding", "ar_knockoffs", "ar_documents", "gl_journal_lines", "gl_accounts",
     ENTITY_USER,
 })
 

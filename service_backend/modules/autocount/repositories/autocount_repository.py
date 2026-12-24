@@ -19,7 +19,12 @@ from __future__ import annotations
 from datetime import datetime
 from typing import Dict, List, Optional, Sequence, Tuple
 
-from modules.autocount.canonical.documents import ENTITY_PURCHASE_ORDER, ENTITY_SALES_ORDER, ENTITY_SHIPPING_ORDER
+from modules.autocount.canonical.documents import (
+    ENTITY_AR_DOCUMENTS,
+    ENTITY_PURCHASE_ORDER,
+    ENTITY_SALES_ORDER,
+    ENTITY_SHIPPING_ORDER,
+)
 
 from sqlalchemy import Text, and_, case, cast, exists, func, not_, nulls_first, nulls_last, or_, select, update
 from sqlalchemy.orm import Session
@@ -650,6 +655,16 @@ class StagedRecordRepository:
             .all()
         )
 
+    @staticmethod
+    def _money_first(entity_type: str) -> tuple:
+        """AR-DOCS-FEED-SS - receipts and refunds inside the ``limit`` first, so
+        a backlog over it never offers an invoice ahead of them. After
+        ``last_offered_at``: a receipt refused forever cannot starve the rest."""
+        if entity_type != ENTITY_AR_DOCUMENTS:
+            return ()
+        ref = AcStagedRecord.source_ref
+        return (case((or_(ref.like("%:OR:%"), ref.like("%:RF:%")), 0), else_=1),)
+
     def list_pending_for_entity(
         self,
         tenant_id: str,
@@ -721,6 +736,7 @@ class StagedRecordRepository:
             )
             .order_by(
                 nulls_first(AcStagedRecord.last_offered_at.asc()),
+                *self._money_first(entity_type),
                 nulls_last(AcStagedRecord.source_last_modified.desc()),
                 AcStagedRecord.created_at.asc(),
                 AcStagedRecord.id.asc(),

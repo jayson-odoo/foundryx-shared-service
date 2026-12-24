@@ -79,10 +79,12 @@ from .canonical.documents import (
     BILLING_DOCUMENT_MODELS,
     ENTITY_AR_OUTSTANDING,
     CanonicalArOutstanding,
+    ENTITY_AR_DOCUMENTS,
     ENTITY_AR_KNOCKOFFS,
     ENTITY_GL_ACCOUNTS,
     ENTITY_GL_JOURNAL_LINES,
     CanonicalBillingDocument,
+    CanonicalArDocument,
     CanonicalBillingDocumentLine,
 )
 
@@ -396,6 +398,25 @@ SORENTO_FIELDS[ENTITY_AR_KNOCKOFFS] = _accepted(
 SORENTO_LINE_FIELDS[ENTITY_AR_KNOCKOFFS] = _accepted_line(
     ("source_ref", "kind", "doc_no", "doc_date", "amount"),
     frozenset({"kind", "doc_no", "doc_date", "amount"}),
+)
+
+# AR-DOCS-FEED-SS - `source_ref` is minted from the `DocRef` key and `as_of` is
+# stamped at mapping time. A line is a payment line or a match (`line_type`);
+# the record refuses a row missing what its type needs, by name.
+SORENTO_FIELDS[ENTITY_AR_DOCUMENTS] = _accepted(
+    tuple(
+        name for name in CanonicalArDocument.SINK_FIELDS
+        if name not in CanonicalArDocument.UNMAPPED_FIELDS
+    ),
+    frozenset({
+        "kind", "doc_no", "doc_date", "debtor_code", "cancelled", "debit", "credit", "unapplied",
+    }),
+)
+SORENTO_LINE_FIELDS[ENTITY_AR_DOCUMENTS] = _accepted_line(
+    ("source_ref", "line_type", "line_ref", "amount", "cheque_no", "post_dated_on",
+     "returned_on", "returned", "target_key", "target_kind", "target_doc_no", "target_date",
+     "target_agent_code", "matched_on", "cash", "discount"),
+    frozenset({"source_ref", "line_type", "line_ref"}),
 )
 
 # SS-GL-JOURNALS - the record's `source_ref` is minted from the `Period` key

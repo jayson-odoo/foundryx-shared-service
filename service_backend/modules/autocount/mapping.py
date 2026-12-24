@@ -96,7 +96,10 @@ from .canonical.documents import (
     CanonicalArOutstanding,
     CanonicalArOutstandingDocument,
     AR_KNOCKOFF_REF_CODES,
+    ENTITY_AR_DOCUMENTS,
     ENTITY_AR_KNOCKOFFS,
+    CanonicalArDocument,
+    CanonicalArDocumentLine,
     CanonicalArKnockoffLine,
     CanonicalArKnockoffs,
     ENTITY_GL_ACCOUNTS,
@@ -108,6 +111,7 @@ from .canonical.documents import (
     CanonicalGlJournalLine,
     CanonicalGlJournalLines,
     CanonicalBillingDocumentLine,
+    ar_document_key,
     billing_document_ref,
 )
 
@@ -856,6 +860,16 @@ def flat_source_ref(
                 f"({' or '.join(AR_KNOCKOFF_REF_CODES)} followed by ':' and the DocKey)"
             )
         return f"{company}:{code}:{int(key)}"
+    if entity_type == ENTITY_AR_DOCUMENTS:
+        # AR-DOCS-FEED-SS - the key column carries `{code}:{DocKey}`; the
+        # record is `{book}:{code}:{DocKey}` (CRM contract 2.26 section 3).
+        if len(parts) != 1:
+            raise IdentityError("a receivable document is keyed on its document alone")
+        try:
+            code, number = ar_document_key(parts[0])
+        except ValueError as exc:
+            raise IdentityError(str(exc)) from exc
+        return f"{company}:{code}:{number}"
     if entity_type == ENTITY_GL_JOURNAL_LINES:
         # SS-GL-JOURNALS - the key column is the month read, `YYYY-MM`; the
         # record is `{db}:JE:{YYYY-MM}` (CRM contract 2.19 section 2).
@@ -1421,6 +1435,20 @@ AR_KNOCKOFFS_PROFILE = EntityProfile(
     line_ordered_field="amount",
 )
 
+# AR-DOCS-FEED-SS - one receivable document per record; its payment lines and its
+# matches are the lines (`{record ref}:{P|M}:{key}`, identity only).
+AR_DOCUMENTS_PROFILE = EntityProfile(
+    entity_type=ENTITY_AR_DOCUMENTS,
+    record_model=CanonicalArDocument,
+    identity=doc_key_identity,
+    display_path="DocNo",
+    line_model=CanonicalArDocumentLine,
+    detail_key=SQL_DOC_LINES_KEY,
+    identity_path="DocRef",
+    line_ref_prefix=True,
+    line_ordered_field="amount",
+)
+
 # SS-GL-JOURNALS - one company-month per record, its GL lines as the lines.
 # A line's ref is `{db}:JE:{SourceKey}:{GLDtlKey}` (contract 2.19), so it is
 # scoped by the database + `JE` marker, NOT prefixed by the month's own ref.
@@ -1475,6 +1503,7 @@ ENTITY_PROFILES: Dict[str, EntityProfile] = {
     **BILLING_DOCUMENT_PROFILES,
     AR_OUTSTANDING_PROFILE.entity_type: AR_OUTSTANDING_PROFILE,
     AR_KNOCKOFFS_PROFILE.entity_type: AR_KNOCKOFFS_PROFILE,
+    AR_DOCUMENTS_PROFILE.entity_type: AR_DOCUMENTS_PROFILE,
     GL_JOURNAL_LINES_PROFILE.entity_type: GL_JOURNAL_LINES_PROFILE,
     GL_ACCOUNTS_PROFILE.entity_type: GL_ACCOUNTS_PROFILE,
 }
