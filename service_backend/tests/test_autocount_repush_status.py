@@ -25,12 +25,17 @@ from app.jobs.service import JobService
 from app.models import DEFAULT_TENANT_ID, Tenant
 from app.models.background_job import JOB_FAILED, JOB_NEEDS_REVIEW, BackgroundJob
 from modules.autocount import repush_progress, sinks_sorento
-from modules.autocount.canonical.documents import ENTITY_PURCHASE_ORDER, ENTITY_SALES_ORDER
+from modules.autocount.canonical.documents import (
+    ENTITY_AR_DOCUMENTS,
+    ENTITY_PURCHASE_ORDER,
+    ENTITY_SALES_ORDER,
+)
 from modules.autocount.canonical.masters import ENTITY_CUSTOMER, ENTITY_PRODUCT
 from modules.autocount.models import (
     STAGED,
     STAGED_FAILED,
     AcCompany,
+    AcEntityConfig,
     AcStagedRecord,
     AcSyncRun,
     AcWatermark,
@@ -45,6 +50,8 @@ from modules.autocount.sinks import LoggingSink
 from modules.autocount.sql_source.runtime import RUNTIME
 from modules.autocount.sync import AUTOCOUNT_SYNC
 
+from tests.test_autocount_ar_documents_queries import make_rig  # noqa: F401
+from tests.test_autocount_ar_documents_queries import rig as ar_rig  # noqa: F401
 from tests.test_autocount_bulk_load import (  # noqa: F401
     DB_NAME,
     _config_row,
@@ -1634,3 +1641,83 @@ def test_e_a_dead_run_without_a_change_column_never_hides_a_later_press(
     for _ in range(3):
         _run(db, company_id, "incremental")
     assert state() == ("done", 0) and len(_plain_sent(consumer)) == 6
+
+
+# ── receivable documents: an older one that closed is read again by its key ──
+
+
+@pytest.mark.parametrize("pressed", ["while it reads them", "while it stores them"])
+def test_e_a_dead_run_never_hides_a_closed_document_from_a_later_press(
+    ar_rig, monkeypatch, pressed  # noqa: F811
+):
+    """Such a document is outside the normal read, so only its row hash can say
+    that the re-push still has to send it."""
+    from modules.autocount import sync
+    from modules.autocount.sql_source.source import SqlDbSource
+
+    june = "2024-06-20 00:00:00"
+    ar_rig.book.invoice(20, sold=120, total=10, open_=10, day=june, modified=june)
+    ar_rig.run()
+    ar_rig.db.query(AcEntityConfig).update({"etl_status": "active"})
+    ar_rig.db.commit()
+    ar_rig.book.sql("UPDATE ARInvoice SET Outstanding = 0 WHERE DocKey = 20")
+    db, company_id, once = ar_rig.db, ar_rig.company.id, []
+
+    def then_press(step, wanted):
+        def and_press(*args, **kwargs):
+            result = step(*args, **kwargs)
+            if wanted(args) and not once:
+                once.append(True)
+                db.query(BackgroundJob).filter(BackgroundJob.status == "running").update(
+                    {"status": JOB_FAILED}
+                )
+                db.commit()
+                EtlService(db).repush_task(DEFAULT_TENANT_ID, company_id, ENTITY_AR_DOCUMENTS)
+            return result
+        return and_press
+
+    if pressed == "while it reads them":
+        monkeypatch.setattr(
+            SqlDbSource, "fetch_by_keys", then_press(SqlDbSource.fetch_by_keys, lambda a: True)
+        )
+    else:
+        # The one document of the closed step; the page before it holds more.
+        monkeypatch.setattr(
+            sync, "_stage_documents", then_press(sync._stage_documents, lambda a: len(a[3]) == 1)
+        )
+    ar_rig.run("reconcile")
+    assert once
+    assert ("IV:120" in ar_rig.staged()) == (pressed == "while it stores them")
+    assert "IV:120" in ar_rig.run("reconcile")
+
+
+def test_the_count_of_cash_sales_does_not_hold_the_task_row(ar_rig, monkeypatch):  # noqa: F811
+    """It asks AutoCount; a press waits for the row (SQLite ignores the lock)."""
+    from sqlalchemy.orm import Session
+
+    from modules.autocount.sql_source.source import SqlDbSource
+
+    held: List[Any] = []
+    asked: List[bool] = []
+    refresh, commit, count = Session.refresh, Session.commit, SqlDbSource.left_out_count
+
+    def locked(self, instance, *args, **kwargs):
+        refresh(self, instance, *args, **kwargs)
+        if kwargs.get("with_for_update") and isinstance(instance, AcWatermark):
+            held[:] = [self]
+
+    def released(self):
+        commit(self)
+        if held == [self]:
+            held.clear()
+
+    monkeypatch.setattr(Session, "refresh", locked)
+    monkeypatch.setattr(Session, "commit", released)
+    monkeypatch.setattr(
+        SqlDbSource, "left_out_count", lambda self: (asked.append(bool(held)), count(self))[1]
+    )
+    ar_rig.run()
+    ar_rig.db.query(AcEntityConfig).update({"etl_status": "active"})
+    ar_rig.db.commit()
+    ar_rig.run("reconcile")
+    assert asked == [False, False]

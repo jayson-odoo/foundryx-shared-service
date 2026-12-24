@@ -67,6 +67,7 @@ from ..doc_feed.constants import FEED_DELIVERY_ORDERS
 from ..canonical.documents import (
     BILLING_DOCUMENT_ENTITY_TYPES,
     BILLING_DO_LINKED_ENTITY_TYPES,
+    ENTITY_AR_DOCUMENTS,
     ENTITY_AR_KNOCKOFFS,
     ENTITY_AR_OUTSTANDING,
     ENTITY_GL_ACCOUNTS,
@@ -127,11 +128,13 @@ from ..repositories import (
 from ..sinks import EntitySink, UnknownSinkImpl, sink_for
 from ..sinks_sorento import (
     BRAND_REQUIRED_CONTRACT_VERSION,
+    EXTERNAL_USERS_CONTRACT_VERSION,
     CONTRACT_FIELD_ENTITIES,
     CONTRACT_GATED_ENTITIES,
     DOC_FEED_CONTRACT_VERSION,
     doc_feed_contract_version,
     LINKED_DOCUMENTS_CONTRACT_VERSION,
+    AR_DOCUMENTS_CONTRACT_VERSION,
     AR_KNOCKOFFS_CONTRACT_VERSION,
     GL_ACCOUNTS_CONTRACT_VERSION,
     GL_JOURNAL_LINES_CONTRACT_VERSION,
@@ -176,6 +179,7 @@ from ..canonical.masters import (  # noqa: E402
     ENTITY_CUSTOMER,
     ENTITY_ITEM_CLASS,
     ENTITY_PAYMENT_TERM,
+    ENTITY_USER,
     ENTITY_PRODUCT,
     ENTITY_SUPPLIER,
 )
@@ -242,6 +246,9 @@ DOCUMENT_PREREQUISITES: Dict[str, Tuple[str, ...]] = {
     # SS-AR-KNOCKOFFS - a knock-off names an invoice / debit note the CRM must
     # already hold (an unknown ref is skipped by the CRM, never held).
     ENTITY_AR_KNOCKOFFS: (ENTITY_INVOICE, ENTITY_DEBIT_NOTE),
+    # AR-DOCS-FEED-SS - a match names the billing documents it pays (the CRM
+    # stores an unknown one, with a warning).
+    ENTITY_AR_DOCUMENTS: (ENTITY_CUSTOMER,) + BILLING_DOCUMENT_ENTITY_TYPES,
     # SS-GL-JOURNALS - a journal line names no master or document.
     ENTITY_GL_JOURNAL_LINES: (),
     # GL-ACCOUNTS-SS - the chart names no master or document.
@@ -1181,6 +1188,8 @@ class CompanyService:
         ENTITY_AR_OUTSTANDING: AR_OUTSTANDING_CONTRACT_VERSION,
         # SS-AR-KNOCKOFFS (2.17).
         ENTITY_AR_KNOCKOFFS: AR_KNOCKOFFS_CONTRACT_VERSION,
+        # AR-DOCS-FEED-SS (2.26).
+        ENTITY_AR_DOCUMENTS: AR_DOCUMENTS_CONTRACT_VERSION,
         # SS-GL-JOURNALS (2.19).
         ENTITY_GL_JOURNAL_LINES: GL_JOURNAL_LINES_CONTRACT_VERSION,
         # GL-ACCOUNTS-SS (2.20).
@@ -1189,6 +1198,8 @@ class CompanyService:
         ENTITY_ITEM_CLASS: ITEM_CLASSES_CONTRACT_VERSION,
         # Plan 60 - payment terms (2.14).
         ENTITY_PAYMENT_TERM: PAYMENT_TERMS_CONTRACT_VERSION,
+        # AUTOCOUNT-USERS-SS.
+        ENTITY_USER: EXTERNAL_USERS_CONTRACT_VERSION,
     }
 
     def contract_gate(
@@ -1238,6 +1249,13 @@ class CompanyService:
         else:
             version = contract.version if contract else None
             supported = version is not None and version >= required
+            if entity_type == ENTITY_USER:
+                # The push also needs the advertised name, so warn on that too.
+                supported = sorento_supports_entity(
+                    entity_type,
+                    contract_version=version,
+                    contract_entities=(contract.entities if contract else None),
+                )
             result = (
                 None
                 if supported

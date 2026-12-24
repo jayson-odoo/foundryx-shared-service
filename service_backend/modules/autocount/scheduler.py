@@ -131,8 +131,11 @@ def sweep_order_key(entity_type: str) -> int:
     quotation time, so correctness never depends on it).
     SS-AR-KNOCKOFFS - the knock-off record last, after the credit and debit
     notes, so every billing document it names reaches the CRM first (the CRM
-    skips a knock-off whose document it does not hold yet)."""
+    skips a knock-off whose document it does not hold yet).
+    AR-DOCS-FEED-SS - the receivable documents last too: the CRM stores one
+    whose paid document it does not hold, but warns."""
     from .canonical.documents import (
+        ENTITY_AR_DOCUMENTS,
         ENTITY_AR_KNOCKOFFS,
         ENTITY_CREDIT_NOTE,
         ENTITY_DEBIT_NOTE,
@@ -143,7 +146,7 @@ def sweep_order_key(entity_type: str) -> int:
         return -2
     if entity_type == ENTITY_PAYMENT_TERM:
         return -1
-    if entity_type == ENTITY_AR_KNOCKOFFS:
+    if entity_type in (ENTITY_AR_KNOCKOFFS, ENTITY_AR_DOCUMENTS):
         return 2
     return 1 if entity_type in (ENTITY_CREDIT_NOTE, ENTITY_DEBIT_NOTE) else 0
 
