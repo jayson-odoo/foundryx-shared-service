@@ -22,6 +22,7 @@ const ENOUGH_RUNS_TO_FIND_IT = 10;
 export function useFollowEtlRun(companyId: string, onChange: () => void) {
   const timer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   const turn = useRef(0);
+  const left = useRef(false);
   const notify = useRef(onChange);
   useEffect(() => {
     notify.current = onChange;
@@ -32,10 +33,18 @@ export function useFollowEtlRun(companyId: string, onChange: () => void) {
     clearTimeout(timer.current);
   }, []);
   useEffect(() => stop, [stop, companyId]);
+  // Run now may answer only after the page is left.
+  useEffect(() => {
+    left.current = false;
+    return () => {
+      left.current = true;
+    };
+  }, []);
 
   return useCallback(
     (entityType: string, jobId: string) => {
       stop();
+      if (left.current) return;
       const mine = turn.current;
       const started = Date.now();
       let shown = false;

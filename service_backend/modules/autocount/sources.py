@@ -232,10 +232,11 @@ class FetchResult:
     # for the SNAPSHOT build, computed locally since that helper is scoped
     # to `sync.py` and a source module must not import back into it).
     walk_verified: Optional[bool] = None
-    # The row hashes of this read, for the sync run to save AFTER it staged the
-    # records (``persist_hashes=False``). Saved before, a run killed while it
-    # stages leaves records that look delivered and are never sent. ``None`` =
-    # the source saves its own.
+    # The real hashes of the changed records, which this read saved as
+    # ``changed_stamp``: the sync run confirms them AFTER it stored the records
+    # (``RowHashRepository.confirm``). Saved at once, a run killed while it
+    # stores leaves records that look delivered and are never sent. ``None`` =
+    # the source saved them itself.
     hashes: Optional[Dict[str, str]] = None
 
 

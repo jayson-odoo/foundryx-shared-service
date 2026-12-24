@@ -143,6 +143,7 @@ export function useConnectionForm(
     const allowed = justAllowed.current;
     justAllowed.current = null;
     const next = valuesForConnection(p, connection);
+    refused.current.clear();
     if (allowed === null) {
       form.reset(next);
       return;

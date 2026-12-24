@@ -422,9 +422,8 @@ def run_autocount_sync(db: Session, job: BackgroundJob) -> None:
         last_modified_at=watermark_row.last_modified_at,
         cursor=watermark_row.cursor_json,
     )
-    plain_sql = config.source_impl == SOURCE_IMPL_SQL_DB and not str(
-        (config.source_config or {}).get("watermarkColumn") or ""
-    ).strip()
+    plain_sql = config.reads_whole_table
+    changed_stamp = f"storing:{job.id}" if plain_sql else None
     # A press ("Run now", "Sync now") goes on with a full read that is still
     # open, as the scheduler does: a manual pass would replace it, and it would
     # start again only with the next daily one.
@@ -496,9 +495,8 @@ def run_autocount_sync(db: Session, job: BackgroundJob) -> None:
             # SS-STOCK-PAGE-PAUSE-CONFIG - between the slices of a pause
             # between pages: beat, and stop once the job was aborted or swept.
             should_stop=lambda: _lease_status(service, job.id) is not None,
-            # A database task without a change column hands its row hashes over;
-            # they are saved below, once its records are staged.
-            **({"persist_hashes": False} if plain_sql else {}),
+            # The hash a changed record carries until it is stored (below).
+            **({"changed_stamp": changed_stamp} if plain_sql else {}),
         )
     except Exception as exc:  # noqa: BLE001 - a setup fault, reported cleanly
         logger.exception("autocount sync setup failed for job %s", job.id)
@@ -1003,7 +1001,7 @@ def run_autocount_sync(db: Session, job: BackgroundJob) -> None:
     # documents`` treats as "stage everything", byte-identical to before
     # this plan for those sources. (SHARED-SERVICE-2: the SQL path reports one
     # too now.)
-    staged_count, failed_count, _failed_refs, unchanged_skipped = _stage_documents(
+    staged_count, failed_count, failed_refs, unchanged_skipped = _stage_documents(
         db,
         service,
         job,
@@ -1013,6 +1011,7 @@ def run_autocount_sync(db: Session, job: BackgroundJob) -> None:
         company_id=company_id,
         entity_type=entity_type,
         changed_refs=result.changed_refs,
+        ref_fn=source.source_ref if plain_sql else None,
     )
     # Reconcile's delete intents (plan 22 §2.5, AC-22-16) - absent-but-known
     # refs stage as their OWN op='delete' rows, no canonical payload. Counted
@@ -1049,11 +1048,14 @@ def run_autocount_sync(db: Session, job: BackgroundJob) -> None:
         _abort(db, service, run, started)
         return
 
-    # Every record of this read is staged, so its hash may say "seen" now.
-    if result.hashes:
-        RowHashRepository(db).upsert_many(
-            tenant_id, company_id, entity_type, result.hashes,
-            seen_at=result.window_to or datetime.now(timezone.utc),
+    # The records are stored, so their hashes may say "seen" now. Not one that
+    # did not map: it has to go once it does.
+    if result.hashes and changed_stamp:
+        not_stored = set(failed_refs)
+        RowHashRepository(db).confirm(
+            tenant_id, company_id, entity_type,
+            {ref: value for ref, value in result.hashes.items() if ref not in not_stored},
+            stamp=changed_stamp,
         )
 
     # ── watermark: advance ONLY on a clean batch ─────────────────────────────

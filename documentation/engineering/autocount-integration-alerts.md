@@ -15,7 +15,8 @@ Spec: `documentation/plans/sprint-5/33-integration-run-failure-alert-acceptance-
   plus the integration that never runs at all.
 - **Failed vs clean.** Failed = a scheduled (`incremental` / `reconcile`) run that ended `FAILED`, or
   ended `SUCCESS` with a real Sorento push error, which is what sets "Last run failed". A budget
-  cut-short run is clean. Manual failures never count, but a clean manual run closes an incident.
+  cut-short run is clean. Manual failures never count, but a clean manual run closes an incident. One exception: Run now during an
+  open full read goes on with that read, so it is a `reconcile` run and its failure counts.
   `skipped`, `snapshot` and `ABORTED` runs are ignored.
 - **Rules.** Consecutive: N failed scheduled runs in a row (default 2). Stale: no clean run for
   `max(M x incrementalMinutes, 60 min)` (default M = 3). The clock starts at the later of the last clean

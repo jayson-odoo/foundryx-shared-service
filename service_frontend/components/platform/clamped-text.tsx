@@ -42,7 +42,9 @@ export function ClampedText({ text, lines = 3, className }: ClampedTextProps) {
 
   const measure = useCallback(() => {
     if (!el) return;
-    setTruncated(el.scrollHeight > el.clientHeight + 1 || el.scrollWidth > el.clientWidth + 1);
+    const cut = el.scrollHeight > el.clientHeight + 1 || el.scrollWidth > el.clientWidth + 1;
+    setTruncated(cut);
+    if (!cut) setOpen(false); // else it would open by itself at the next cut
   }, [el]);
 
   // Re-measure on text / clamp changes and on every resize of the mounted node.

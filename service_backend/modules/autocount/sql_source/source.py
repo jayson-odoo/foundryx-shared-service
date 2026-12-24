@@ -724,6 +724,8 @@ class SqlDbSource:
         entity_type: str,
         mode: str = RUN_MODE_MANUAL,
         persist_hashes: bool = True,
+        # Saved in place of a changed record's hash (``FetchResult.hashes``).
+        changed_stamp: Optional[str] = None,
         runtime: SqlSourceRuntime = RUNTIME,
         row_limit: int = MAX_EXTRACT_ROWS,
         # A real extract (this class is NEVER used for the capped raw-query
@@ -737,6 +739,7 @@ class SqlDbSource:
         self.entity_type = entity_type
         self.mode = mode
         self.persist_hashes = persist_hashes
+        self.changed_stamp = changed_stamp
         self.row_limit = row_limit
         self.timeout_s = timeout_s
         self._ctx = ctx
@@ -1253,21 +1256,20 @@ class SqlDbSource:
         # entity's hashes at save time).
         stale_filtered_refs = [ref for ref in filtered_refs if ref in known]
         if self.persist_hashes and (hashes or stale_filtered_refs):
-            if hashes:
-                RowHashRepository(self._ctx.db).upsert_many(
-                    self._ctx.tenant_id,
-                    self._ctx.company.id,
-                    self.entity_type,
-                    hashes,
-                    seen_at=window_to,
+            repo = RowHashRepository(self._ctx.db)
+            scope = (self._ctx.tenant_id, self._ctx.company.id, self.entity_type)
+            if self.changed_stamp is None:
+                repo.upsert_many(*scope, hashes, seen_at=window_to)
+            else:
+                repo.upsert_many(
+                    *scope, dict.fromkeys(changed_refs, self.changed_stamp), seen_at=window_to
+                )
+                # Never written again: a reset made during this read stands.
+                repo.touch_seen(
+                    *scope, [ref for ref in hashes if ref not in changed_refs], seen_at=window_to
                 )
             if stale_filtered_refs:
-                RowHashRepository(self._ctx.db).delete_many(
-                    self._ctx.tenant_id,
-                    self._ctx.company.id,
-                    self.entity_type,
-                    stale_filtered_refs,
-                )
+                repo.delete_many(*scope, stale_filtered_refs)
             # The sync handler committed immediately before calling us and does
             # not write again until after ``record_client_calls`` (which commits
             # of its own accord), so this boundary is ours to own.
@@ -1297,7 +1299,9 @@ class SqlDbSource:
             # Without it every run stores the whole table again, and a task
             # with more records than one push portion never reaches zero.
             changed_refs=changed_refs,
-            hashes=None if self.persist_hashes else hashes,
+            hashes=(
+                {ref: hashes[ref] for ref in changed_refs} if self.changed_stamp is not None else None
+            ),
         )
 
     def fetch_page(self, cursor: "PageCursor") -> "PageResult":
@@ -2296,7 +2300,7 @@ def _sql_db_factory(
     *,
     entity_type: str,
     mode: str = RUN_MODE_MANUAL,
-    persist_hashes: bool = True,
+    changed_stamp: Optional[str] = None,
     **_extra: Any,
 ):
     # Every API-path keyword (vendor_entity, record_cap, envelope, …) is
@@ -2304,7 +2308,7 @@ def _sql_db_factory(
     # and no envelope. The factory contract is uniform; the implementations
     # read only what they use.
     return SqlDbSource(
-        ctx, entity_type=entity_type, mode=mode, persist_hashes=persist_hashes
+        ctx, entity_type=entity_type, mode=mode, changed_stamp=changed_stamp
     )
 
 

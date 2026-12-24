@@ -39,3 +39,18 @@ Each one is green on main without this change, and after it.
 | F957 cut text | The mouse shows it; a tap in a row, link or button stays theirs | `clamped-text.guard.test.tsx`, `clamped-text.test.tsx` (3) |
 
 Two older tests pinned what the approved rules reverse, and were changed: `test_f_control_a_sql_db_task_stages_every_record_every_run` (F633) and the CSV one that expected `UNVERIFIED` (F584). The toast snapshot has the new phone offset (F666), nothing else.
+
+## Review fixes
+Found by the separate reviewer on 93e05fc25. The tests went in alone first (`test(red):` commit), all failing.
+
+| Found | Fix | Test |
+|---|---|---|
+| After a new push target or company code a task without a change column sent nothing to it | The switch resets its row hashes too | `test_a_new_company_code_gets_every_record`, `test_a_sink_switch_resets_only_the_database_tasks_that_store_what_changed` |
+| A reset made while a run stores was written over | A changed record carries a stamp until it is stored; only a stamp that still stands becomes the real hash | `test_a_reset_while_a_run_stores_stays_a_reset` |
+| A record refused, or not mapped, after a re-push did not go again | It gets no "seen" hash | `test_a_record_refused_after_a_repush_is_tried_again`, `test_a_record_that_does_not_map_after_a_repush_goes_once_it_maps` |
+| Following a run could start after the page was left | Checked at the start | `use-follow-etl-run.test.ts` |
+| An old refusal could return after the record was loaded again | Cleared with the reload | `connection-refusal.test.tsx` |
+| The full text could open by itself when a text was cut again | Closed when the text has room | `clamped-text.test.tsx` |
+| A failed Run now that goes on with a full read counts for the failure alert | Kept, written down in `autocount-integration-alerts.md` | - |
+
+`confirm` on PostgreSQL: 12,000 rows in 0.4 s; hashes cleared or reset by a second session in between stayed so.
