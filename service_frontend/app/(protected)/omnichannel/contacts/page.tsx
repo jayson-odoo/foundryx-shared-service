@@ -9,7 +9,7 @@
  *
  * Foundryx UIUX switch on (slice W1-CONTACTS): "Add contact" is the page's
  * red action; Save as segment and Manage segments sit in a More menu beside
- * it; the workspace picker is the branch picker; the bulk panels name their
+ * it; the workspace picker is the branch picker, shown in the top bar (FX-18); the bulk panels name their
  * field and end in a done toast (with Undo where the API can reverse it);
  * segments and the filter builder are unchanged.
  */
@@ -30,6 +30,7 @@ import {
   type FxMainActionSpec,
   type FxOtherActionSpec,
 } from '@/components/fx/actions/page-actions-context';
+import { useRegisterBranchPicker } from '@/components/fx/shell/branch-picker';
 import { useActiveWorkspace } from '@/hooks/use-contacts';
 import { useContactSegments } from '@/hooks/use-contact-segments';
 import { useContactTags } from '@/hooks/use-contact-tags';
@@ -148,6 +149,19 @@ export default function ContactsPage() {
     [fx, workspaceId, canAdd, router],
   );
   useRegisterMainAction(mainSpec);
+  const branchSpec = useMemo(
+    () =>
+      fx && workspaces.length > 1
+        ? {
+            label: 'Workspace',
+            value: workspaceId,
+            options: workspaces.map((w) => ({ label: w.name, value: w.id })),
+            onChange: setWorkspaceId,
+          }
+        : null,
+    [fx, workspaces, workspaceId, setWorkspaceId],
+  );
+  useRegisterBranchPicker(branchSpec);
   const hasFilter = Boolean(currentFilter);
   const hasSegments = segments.length > 0;
   const fxOthers = useMemo<FxOtherActionSpec[]>(
@@ -170,20 +184,6 @@ export default function ContactsPage() {
   );
   const fxHeaderActions = (
     <Fragment>
-      {workspaces.length > 1 && (
-        <div data-fx-branch-picker="" className="flex items-center gap-2">
-          {/* Phones keep the picker and drop its caption, so the header row
-              (picker, More, Add contact) fits 375px without scrolling sideways. */}
-          <span className="text-xs font-semibold text-(--fx-ink-3) max-sm:hidden">Workspace</span>
-          <SearchSelect
-            ariaLabel="Workspace"
-            className="w-48 max-sm:w-28"
-            value={workspaceId}
-            onChange={setWorkspaceId}
-            options={workspaces.map((w) => ({ label: w.name, value: w.id }))}
-          />
-        </div>
-      )}
       <FxOtherActions actions={fxOthers} moreIds={FX_MORE_IDS} />
     </Fragment>
   );

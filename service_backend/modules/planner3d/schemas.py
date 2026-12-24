@@ -155,6 +155,8 @@ class GatewayJobOut(BaseModel):
     id: str
     kind: str
     status: str
+    state: str
+    queuePosition: Optional[int] = None
     engine: Optional[str] = None
     createdAt: Optional[str] = None
     startedAt: Optional[str] = None
@@ -301,6 +303,9 @@ class SettingsOut(BaseModel):
     workerConfigured: bool = False
     # PLANNER-CODE-SETTING: the tenant's public planner link code (/p/<code>/planner)
     plannerCode: Optional[str] = None
+    # DESIGNER-3D-FINISH S2: the designer studio's two switches
+    studioStaffEnabled: bool = False
+    studioPublicEnabled: bool = False
 
 
 class SettingsUpdate(BaseModel):
@@ -316,6 +321,9 @@ class SettingsUpdate(BaseModel):
     stubRendersOnPublicPage: Optional[bool] = None
     # PLANNER-CODE-SETTING: absent = keep the stored code (rule in company_service)
     plannerCode: Optional[str] = Field(default=None, max_length=64)
+    # DESIGNER-3D-FINISH S2: absent = keep the stored value
+    studioStaffEnabled: Optional[bool] = None
+    studioPublicEnabled: Optional[bool] = None
 
 
 class ScheduledTask(ApiModel):

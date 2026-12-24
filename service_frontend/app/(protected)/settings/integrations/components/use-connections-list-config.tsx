@@ -32,6 +32,7 @@ const TYPE_LABELS: Record<string, string> = {
   storage: 'Storage',
   llm: 'LLM',
   erp: 'ERP',
+  image_registry: 'App image',
 };
 
 const STATIC_FILTER_FIELDS: FilterFieldDef[] = [
@@ -66,6 +67,8 @@ export const FX_TYPE_LABELS: Record<string, string> = {
   migration: 'Migration',
   scm: 'Source control',
   catalogue: 'Catalogue',
+  google_forms: 'Google Forms',
+  autocount_servers: 'AutoCount',
 };
 
 export interface UseConnectionsListConfigOptions {
@@ -102,7 +105,12 @@ export function useConnectionsListConfig({
         type: 'enum',
         options: providers.map((p) => ({ label: p.title, value: p.provider })),
       },
-      ...STATIC_FILTER_FIELDS.slice(1),
+      ...STATIC_FILTER_FIELDS.slice(1).map((f) =>
+        // Only the operator workspace can connect an image registry.
+        f.field === 'type' && !providers.some((p) => p.type === 'image_registry')
+          ? { ...f, options: f.options?.filter((o) => o.value !== 'image_registry') }
+          : f,
+      ),
     ],
     [providers],
   );
@@ -157,7 +165,7 @@ export function useConnectionsListConfig({
         header: ({ column }) => <DataGridColumnHeader title="Type" column={column} />,
         cell: ({ row }) => (
           <span className="text-sm text-foreground">
-            {TYPE_LABELS[row.original.type] ?? row.original.type}
+            {FX_TYPE_LABELS[row.original.type] ?? row.original.type}
           </span>
         ),
         size: 110,

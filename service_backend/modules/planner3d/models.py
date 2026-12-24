@@ -270,6 +270,10 @@ class P3Settings(Planner3dBase):
         Integer, nullable=False, default=DEFAULT_PUBLIC_DAILY_RENDERS, server_default=str(DEFAULT_PUBLIC_DAILY_RENDERS)
     )
     stub_renders_on_public_page = Column(Boolean, nullable=False, default=False, server_default="false")
+    # DESIGNER-3D-FINISH S2: the designer studio, for CRM users and for guests. Both OFF until staff turn
+    # them on; neither follows ``public_planner_enabled``.
+    studio_staff_enabled = Column(Boolean, nullable=False, default=False, server_default="false")
+    studio_public_enabled = Column(Boolean, nullable=False, default=False, server_default="false")
     updated_by = Column(String, nullable=True)
     updated_at = Column(UTCDateTime(), default=_now, onupdate=_now, nullable=False)
 
@@ -419,6 +423,8 @@ class P3StudioDesign(Planner3dBase):
     draft_json = Column(_JSON, nullable=False)
     draft_version = Column(Integer, nullable=False, default=1)
     version_count = Column(Integer, nullable=False, default=0)
+    # The CRM quotation the last Send answered (``studio_adapter/quotations.py``); NULL = never sent.
+    quotation_json = Column(_JSON, nullable=True)
     created_by_ref = Column(String(100), nullable=False)
     created_at = Column(UTCDateTime(), default=_now, nullable=False)
     updated_at = Column(UTCDateTime(), default=_now, nullable=False)

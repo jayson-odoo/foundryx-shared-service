@@ -89,6 +89,7 @@ from app.models.auth_throttle import (
     AuthThrottle,
 )
 from app.models.impersonation import ImpersonationSession
+from app.models.connection_event import ConnectionEvent  # noqa: F401
 from app.models.connection import (
     CONNECTION_STATUS_ACTIVE,
     CONNECTION_STATUS_ERROR,

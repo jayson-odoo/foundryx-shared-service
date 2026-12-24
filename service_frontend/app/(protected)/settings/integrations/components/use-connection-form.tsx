@@ -1,18 +1,22 @@
 'use client';
 
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useRouter } from 'next/navigation';
 import { zodResolver } from '@hookform/resolvers/zod';
 import { useForm, type UseFormReturn } from 'react-hook-form';
-import { CircleCheck, HardDriveDownload, Plug, PlugZap, Unplug } from 'lucide-react';
+import { CircleCheck, HardDriveDownload, History, ListX, Plug, PlugZap, Unplug } from 'lucide-react';
+import { RECORD_ERROR_TOAST } from '@/lib/record-error-toast';
 import { toast } from '@/lib/toast';
 import { useFx } from '@/hooks/use-fx';
 import { useFxActor } from '@/components/fx/pages/w4-templates/use-fx-actor';
+import { RecordHistory } from '@/components/platform/record-history';
 import type { ResourceFormConfig } from '@/components/platform/resource-form';
 import type { ListQuery } from '@/types/resource';
 import { integrationService } from '@/services/integration-service';
 import type { Connection, IntegrationProvider } from '@/types/integration';
 import { ConfigurationTab, HealthCard } from './connection-form-fields';
+import { connectionHistoryRows } from './connection-history';
+import { NotListedServers } from './not-listed-servers';
 import { useConnectionActions } from './use-connection-actions';
 import { connectionFormHref, connectionFormPath, integrationsListPath } from './paths';
 import {
@@ -30,6 +34,9 @@ const FX_FORM_ICONS = {
   'migrate-storage': <HardDriveDownload aria-hidden="true" className="size-[18px]" />,
   disconnect: <Unplug aria-hidden="true" className="size-[18px]" />,
 };
+
+/** Platform-only records: new, so no frozen old look holds them back. */
+const PLATFORM_ONLY_TYPES = ['google_forms', 'autocount_servers'];
 
 const BLANK: ConnectionFormValues = { provider: '', name: '', config: {}, credentials: {} };
 
@@ -62,6 +69,9 @@ export function useConnectionForm(
     resolver: zodResolver(connectionFormSchema),
     defaultValues: BLANK,
   });
+
+  // The server the "Not on the list" tab just added.
+  const justAllowed = useRef<string | null>(null);
 
   // The picked provider drives the dynamic field schema.
   const providerKey = form.watch('provider');
@@ -115,7 +125,22 @@ export function useConnectionForm(
     if (!connection) return;
     const p = providers.find((x) => x.provider === connection.provider);
     if (!p) return;
-    form.reset(valuesForConnection(p, connection));
+    const allowed = justAllowed.current;
+    justAllowed.current = null;
+    const next = valuesForConnection(p, connection);
+    if (allowed === null) {
+      form.reset(next);
+      return;
+    }
+    // Allow was pressed in the middle of an edit: keep what was typed.
+    const keep = (['name', 'config.hosts', 'config.refuse'] as const)
+      .filter((field) => form.getFieldState(field).isDirty)
+      .map((field) => ({ field, typed: form.getValues(field) }));
+    form.reset(next);
+    for (const { field, typed } of keep) {
+      const value = field === 'config.hosts' ? `${typed.trimEnd()}\n${allowed}`.trim() : typed;
+      form.setValue(field, value, { shouldDirty: true });
+    }
   }, [connection, providers, form]);
 
   const onProviderChange = (key: string) => {
@@ -143,6 +168,7 @@ export function useConnectionForm(
       const input = toConnectionInput(values, provider);
       if (creating) {
         const created = await integrationService.create(input);
+        toast.dismiss(RECORD_ERROR_TOAST.id);
         // Foundryx UIUX switch only: the done toast names what and who.
         if (fx) toast.fxDone({ what: `${created.name} connected`, byWhom });
         else toast.success(`${created.name} connected - run a test to verify it.`);
@@ -150,13 +176,14 @@ export function useConnectionForm(
         return true;
       }
       const updated = await integrationService.update(connection!.id, input);
+      toast.dismiss(RECORD_ERROR_TOAST.id);
       setConnection(updated);
       form.reset(valuesForConnection(provider, updated));
       if (fx) toast.fxDone({ what: `${updated.name} saved`, byWhom });
       else toast.success('Connection saved.');
       return true;
     } catch (e) {
-      toast.error(e instanceof Error ? e.message : 'Save failed.');
+      toast.error(e instanceof Error ? e.message : 'Save failed.', RECORD_ERROR_TOAST);
       return false;
     }
   };
@@ -169,6 +196,28 @@ export function useConnectionForm(
         total: r.total,
       })),
     [],
+  );
+  const recordId = connection?.id;
+  const loadHistory = useCallback(
+    () => (recordId ? connectionHistoryRows(recordId) : Promise.resolve([])),
+    [recordId],
+  );
+  // Re-pull the record: a test flips its status, Allow adds to its list.
+  const reloadConnection = useCallback(() => {
+    if (!recordId) return;
+    integrationService
+      .get(recordId)
+      .then(setConnection)
+      .catch(() => {
+        justAllowed.current = null;
+      });
+  }, [recordId]);
+  const onServerAllowed = useCallback(
+    (server: string) => {
+      justAllowed.current = server;
+      reloadConnection();
+    },
+    [reloadConnection],
   );
   const buildRecordHref = useCallback(
     (recordId: string, ctx: string, index: number) => connectionFormHref(recordId, { ctx, index }),
@@ -221,18 +270,40 @@ export function useConnectionForm(
             </>
           ),
         },
+        ...(connection?.type === 'autocount_servers'
+          ? [
+              {
+                id: 'not-listed',
+                label: 'Not on the list',
+                icon: ListX,
+                render: () => <NotListedServers key={connection.updatedAt} onAllowed={onServerAllowed} />,
+              },
+            ]
+          : []),
+        // The old look is frozen by its parity snapshots, so there only a
+        // platform-only record, which it never had, shows its History.
+        ...(connection && (fx || PLATFORM_ONLY_TYPES.includes(connection.type))
+          ? [
+              {
+                id: 'history',
+                label: 'History',
+                icon: History,
+                render: () => (
+                  <RecordHistory
+                    key={`${connection.id}:${connection.updatedAt}`}
+                    viewKey="integrations.connection.history"
+                    load={loadHistory}
+                  />
+                ),
+              },
+            ]
+          : []),
       ],
       actions,
       actionRows: connection ? [connection] : [],
       // Form-surface Test flips status/lastTestedAt - re-pull the record so
       // the Health card reflects it without a page refresh.
-      onReload: () => {
-        if (!connection) return;
-        integrationService
-          .get(connection.id)
-          .then(setConnection)
-          .catch(() => {});
-      },
+      onReload: reloadConnection,
       editable: !creating,
       editPermission: 'integrations.manage',
       initialEditing: creating ? true : initialEditing,
@@ -274,6 +345,9 @@ export function useConnectionForm(
     router,
     fetchRecordAt,
     buildRecordHref,
+    loadHistory,
+    reloadConnection,
+    onServerAllowed,
   ]);
 
   return { config, form, isLoading, notFound };

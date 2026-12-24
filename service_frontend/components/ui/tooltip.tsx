@@ -5,6 +5,7 @@ import { cn } from '@/lib/utils';
 import { cva, type VariantProps } from 'class-variance-authority';
 import { Tooltip as TooltipPrimitive } from 'radix-ui';
 import { useFx } from '@/hooks/use-fx';
+import { usePortalContainer } from '@/components/ui/portal-container';
 
 function TooltipProvider({ ...props }: React.ComponentProps<typeof TooltipPrimitive.Provider>) {
   return <TooltipPrimitive.Provider data-slot="tooltip-provider" {...props} />;
@@ -45,7 +46,14 @@ type TooltipContentProps = React.ComponentProps<typeof TooltipPrimitive.Content>
 // takes the playbook look (solid themed backing, hairline edge, grow from 60%
 // with a fade at the tooltip fade-in setting). Off renders the legacy body.
 function TooltipContent(props: TooltipContentProps) {
-  return useFx() ? <FxTooltipContent {...props} /> : <TooltipContentLegacy {...props} />;
+  const portalContainer = usePortalContainer();
+  const content = useFx() ? <FxTooltipContent {...props} /> : <TooltipContentLegacy {...props} />;
+  // The dashboard renders tooltips in place. Inside the installable builder
+  // they go to its overlay layer on the page body like its popovers, since a
+  // host ancestor that contains fixed-position content (EcoHub's page area
+  // in Safari) would otherwise move them away from their trigger.
+  if (!portalContainer) return content;
+  return <TooltipPrimitive.Portal container={portalContainer}>{content}</TooltipPrimitive.Portal>;
 }
 
 function FxTooltipContent({ className, sideOffset = 6, variant, ...props }: TooltipContentProps) {
