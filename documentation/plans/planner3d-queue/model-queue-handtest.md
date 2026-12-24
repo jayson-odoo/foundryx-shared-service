@@ -15,7 +15,8 @@ crew test copy
 3. Send the same request with `Idempotency-Key: t2`.
 4. Open `GET /jobs/{id}` for the second job.
 5. Send the same request with `Idempotency-Key: t3`.
-6. Cancel the first job in 3D Planner > Jobs.
+6. Cancel the first job with `POST /planner3d/jobs/{id}/cancel`, signed in as a user who may manage 3D Planner jobs
+   (the staff route: the user's session token, not the gateway key; the Jobs screen has no Cancel).
 7. Open `GET /jobs/{id}` for the second job again.
 8. Send the request with `Idempotency-Key: t3` again.
 
@@ -23,5 +24,6 @@ crew test copy
 - Steps 2 and 3: `202`, `status` `queued`, `state` `queued`, `startedAt` null, `queuePosition` 1 then 2.
 - Step 4: `queuePosition` 2.
 - Step 5: `429`, `error.code` `queue_full`, `error.details` `{"queued": 2, "queuePosition": 3}`, header `Retry-After: 1800`.
+- Step 6: `200`, `status` `cancelled`.
 - Step 7: `queuePosition` 1.
 - Step 8: `202`, `queuePosition` 2.
