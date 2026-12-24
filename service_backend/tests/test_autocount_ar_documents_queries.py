@@ -605,6 +605,21 @@ def test_an_older_document_that_closes_wrong_is_named_until_it_is_right(rig):
     assert set(rig.run(RUN_MODE_RECONCILE)) == {"OR:5022"}
 
 
+def test_an_older_document_that_fails_then_closes_is_resent(rig):
+    june = "2024-06-20 00:00:00"
+    rig.book.receipt(5022, amount=10, matched=0, day=june, LastModified=june)
+    rig.run()
+    rig.book.match("ARPaymentKnockOff", 9950, 5022, "RI", 1, 5, on=june, DiscountAmt=1)
+    rig.book.sql("UPDATE ARPayment SET LocalUnappliedAmount = 4, "
+                 "LastModified = '2026-11-20 08:00:00' WHERE DocKey = 5022")
+    rig.run(RUN_MODE_INCREMENTAL)
+    assert "discount of 1" in rig.failures()
+    rig.book.sql("UPDATE ARPaymentKnockOff SET DiscountAmt = 0, Amount = 10 WHERE DocKey = 5022")
+    rig.book.sql("UPDATE ARPayment SET LocalUnappliedAmount = 0 WHERE DocKey = 5022")
+    sent = {**rig.run(RUN_MODE_INCREMENTAL), **rig.run(RUN_MODE_RECONCILE)}
+    assert set(sent) == {"OR:5022"} and sent["OR:5022"]["unapplied"] == 0
+
+
 def test_a_run_stopped_by_the_delete_guard_does_not_lose_the_closing(rig):
     june = "2024-06-20 00:00:00"
     rig.book.invoice(20, sold=120, total=10, open_=10, day=june, modified=june)
