@@ -53,7 +53,8 @@ BOOKS = ("BOOK_A", "BOOK_B")
 
 _KO = ("KnockOffKey bigint, DocKey bigint, KnockOffDocType varchar(10), KnockOffDocKey bigint, "
        "Amount decimal(19, 2), GainLossDate datetime")
-_HEAD = "DocKey bigint, DocNo varchar(30), DebtorCode varchar(12), DocDate datetime"
+_HEAD = ("DocKey bigint, DocNo varchar(30), DebtorCode varchar(12), DocDate datetime, "
+         "Description varchar(80)")
 _TAIL = ("Cancelled varchar(1), DocStatus varchar(1), LastModified datetime")
 _BILL = "SourceType varchar(10), SourceKey bigint"
 TABLES: Dict[str, str] = {
@@ -63,7 +64,7 @@ TABLES: Dict[str, str] = {
             f"Outstanding decimal(19, 2), {_TAIL}, {_BILL}",
     "ARCN": f"{_HEAD}, NetTotal decimal(19, 2), LocalNetTotal decimal(19, 2), "
             f"KnockOffAmt decimal(19, 2), RefundAmt decimal(19, 2), {_TAIL}, {_BILL}",
-    "ARPayment": f"{_HEAD}, Description varchar(80), PaymentAmt decimal(19, 2), "
+    "ARPayment": f"{_HEAD}, PaymentAmt decimal(19, 2), "
                  f"LocalPaymentAmt decimal(19, 2), KnockOffAmt decimal(19, 2), "
                  f"LocalUnappliedAmount decimal(19, 2), RefundAmt decimal(19, 2), {_TAIL}",
     "ARPaymentDTL": "DtlKey bigint, DocKey bigint, Seq int, ChequeNo varchar(20), "
@@ -73,12 +74,13 @@ TABLES: Dict[str, str] = {
     "ARRefundDTL": "DtlKey bigint, DocKey bigint, Seq int, ChequeNo varchar(20), "
                    "LocalPaymentAmt decimal(19, 2), IsRCHQ varchar(1), RCHQDate datetime",
     "ARAPContra": f"{_HEAD}, NetTotal decimal(19, 2), ARLocalNetTotal decimal(19, 2), "
-                  "ARKnockOffAmt decimal(19, 2), Cancelled varchar(1), DocStatus varchar(1)",
+                  f"ARKnockOffAmt decimal(19, 2), {_TAIL}",
     "ARPaymentKnockOff": f"{_KO}, DiscountAmt decimal(19, 2)",
     "ARRefundKnockOff": _KO,
     "ARCNKnockOff": _KO,
     "ARContraKnockOff": _KO,
     "IV": "DocKey bigint, SalesAgent varchar(12), LastModified datetime",
+    "DN": "DocKey bigint, SalesAgent varchar(12), LastModified datetime",
     "CN": "DocKey bigint, SalesAgent varchar(12), LastModified datetime",
     "CS": "DocKey bigint, DocNo varchar(30), DocDate datetime, Cancelled varchar(1), "
           "SalesAgent varchar(12), LastModified datetime",
@@ -129,11 +131,10 @@ class _Book:
         self.payment_line("ARRefundDTL", 81, 8, 1000)
         self.match("ARRefundKnockOff", 9008, 8, "RP", 5001, 1000)
         self.add("ARAPContra", DocKey=9, DocNo="CT-00001", DebtorCode="CUST-001", DocDate=OLD,
-                 NetTotal=50, ARLocalNetTotal=50, ARKnockOffAmt=50, Cancelled="F")
+                 Description="Set off", NetTotal=50, ARLocalNetTotal=50, ARKnockOffAmt=50,
+                 Cancelled="F", LastModified=NEW)
         self.match("ARContraKnockOff", 9009, 9, "RD", 2, 50)
         self.add("Debtor", AccNo="CUST-001", SalesAgent="AGENT2")
-        self.add("IV", DocKey=88213, SalesAgent="AGENT1", LastModified=NEW)
-        self.add("CN", DocKey=6, SalesAgent="AGENT1", LastModified=NEW)
 
     def sql(self, text: str, **params):
         with self.engine.begin() as conn:
@@ -143,21 +144,25 @@ class _Book:
         self.sql(f"INSERT INTO {table} ({', '.join(row)}) VALUES ({', '.join(':' + c for c in row)})", **row)
 
     def invoice(self, key, *, sold: Optional[int], total, open_, day=OLD, table="ARInvoice",
-                code="IV", modified=NEW, **over):
+                code="IV", modified=NEW, billed=True, **over):
         self.add(table, **{**dict(
             DocKey=key, DocNo=f"{code}-{key:05d}", DebtorCode="CUST-001", DocDate=day,
             SalesAgent="AGENT1", NetTotal=total, LocalNetTotal=total, Outstanding=open_,
             Cancelled="F", LastModified=modified, SourceType=code if sold else None,
             SourceKey=sold), **over})
+        if sold and billed:
+            self.add(over.get("SourceType", code), DocKey=sold, SalesAgent="AGENT1", LastModified=NEW)
 
     def debit_note(self, key, **kwargs):
         self.invoice(key, table="ARDN", code="DN", **kwargs)
 
-    def credit_note(self, key, *, sold, total, matched, **over):
+    def credit_note(self, key, *, sold, total, matched, billed=True, **over):
         self.add("ARCN", **{**dict(
             DocKey=key, DocNo=f"CN-{key:05d}", DebtorCode="CUST-001", DocDate=OLD, NetTotal=total,
             LocalNetTotal=total, KnockOffAmt=matched, RefundAmt=0, Cancelled="F", LastModified=NEW,
             SourceType="CN" if sold else None, SourceKey=sold), **over})
+        if sold and billed:
+            self.add("CN", DocKey=sold, SalesAgent="AGENT1", LastModified=NEW)
 
     def receipt(self, key, *, amount, matched, day=OLD, lines=None, **over):
         self.add("ARPayment", **{**dict(
@@ -340,6 +345,30 @@ def test_a_document_with_no_billing_document_uses_its_receivable_key(rig):
     assert match["target_ref"] == "BOOK_A:RI:70" and match["target_agent_code"] is None
 
 
+def test_a_billing_document_the_book_no_longer_holds_is_not_named(rig):
+    # `SourceKey` alone would send a ref no billing push ever uses.
+    rig.book.invoice(75, sold=404, total=30, open_=0, billed=False)
+    rig.book.credit_note(76, sold=405, total=30, matched=30, billed=False)
+    rig.book.match("ARCNKnockOff", 9070, 76, "RI", 75, 30)
+    sent = rig.run()
+    assert not {"IV:404", "CN:405"} & set(sent) and "RI:75" in sent
+    [match] = sent["RC:76"]["matches"]
+    assert match["target_ref"] == "BOOK_A:RI:75"
+
+
+def test_every_kind_carries_its_own_description(rig):
+    for table in ("ARInvoice", "ARDN", "ARCN", "ARRefund"):
+        rig.book.sql(f"UPDATE {table} SET Description = '{table}'")
+    said = {r["kind"]: r["description"] for r in rig.run().values()}
+    assert said == {"invoice": "ARInvoice", "debit_note": "ARDN", "credit_note": "ARCN",
+                    "refund": "ARRefund", "receipt": "Payment", "contra": "Set off"}
+
+
+def test_a_receipts_unapplied_is_the_stored_figure_never_worked_out(rig):
+    rig.book.sql("UPDATE ARPayment SET LocalUnappliedAmount = 1234")
+    assert rig.run()["OR:5001"]["unapplied"] == 1234
+
+
 def test_a_cash_sales_invoice_uses_the_cash_sale_ref(rig):
     rig.book.invoice(72, sold=17, total=10, open_=10, SourceType="CS")
     assert rig.run()["CS:17"]["kind"] == "invoice"
@@ -466,12 +495,17 @@ def test_a_new_salesperson_on_the_paid_invoice_resends_the_receipt(rig):
     assert sent["OR:5001"]["matches"][0]["target_agent_code"] == "AGENT3"
 
 
-def test_a_new_contra_is_sent_by_the_daily_reconcile_at_the_latest(rig):
-    # `ARAPContra` has no confirmed modified date, so only the reconcile sees a new one.
+def test_a_new_contra_is_sent_on_the_next_tick(rig):
     rig.settle()
     rig.book.add("ARAPContra", DocKey=10, DocNo="CT-00002", DebtorCode="CUST-001", DocDate=OLD,
-                 NetTotal=5, ARLocalNetTotal=5, ARKnockOffAmt=0, Cancelled="F")
-    assert "CT:10" in rig.run(RUN_MODE_RECONCILE)
+                 NetTotal=5, ARLocalNetTotal=5, ARKnockOffAmt=0, Cancelled="F",
+                 LastModified="2026-11-13 08:00:00")
+    assert set(rig.run(RUN_MODE_INCREMENTAL)) == {"CT:10"}
+
+
+def test_the_reconcile_of_an_unchanged_book_sends_nothing(rig):
+    rig.settle()
+    assert rig.run(RUN_MODE_RECONCILE) == {}
 
 
 # 5. cash sales are named, never dropped silently
