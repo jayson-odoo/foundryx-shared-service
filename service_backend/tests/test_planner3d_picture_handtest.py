@@ -10,6 +10,7 @@ from tests.planner3d_helpers import p3, worker_token  # noqa: F401
 from tests.test_planner3d_studio_adapter import world  # noqa: F401
 from tests.test_planner3d_studio_pictures import KEY, _gemini, _jobs, _set, google  # noqa: F401
 
+from modules.planner3d.models import P3ApiKey
 from modules.planner3d.services import picture_service
 from scripts import planner3d_picture_handtest as script
 
@@ -76,6 +77,31 @@ def test_a_second_picture_needs_again_and_never_more_than_five(ready, google):
     for _ in range(6):
         _run(ready, "one-picture", "--pay", "--again")
     assert len(google["calls"]) == 5
+
+
+@pytest.mark.parametrize("status", [200, 402])
+def test_it_leaves_no_open_key_and_no_patch_behind(ready, google, status):
+    google["status"] = status
+    before = (picture_service.GeminiProvider, script.settings.celery_task_always_eager)
+    _run(ready, "one-picture", "--pay")
+    assert (picture_service.GeminiProvider, script.settings.celery_task_always_eager) == before
+    db = ready["sf"]()
+    keys = db.query(P3ApiKey).filter(P3ApiKey.name == "Picture hand test").all()
+    db.close()
+    assert len(keys) == 1 and keys[0].revoked_at is not None
+
+
+@pytest.mark.parametrize("case", ["folder", "view"])
+def test_a_missing_folder_or_view_stops_before_paying(ready, google, monkeypatch, tmp_path, case):
+    if case == "folder":
+        (tmp_path / "file").write_text("x")
+        ready["out"] = tmp_path / "file" / "out"
+    else:
+        monkeypatch.setattr(script, "VIEW", tmp_path / "nowhere")
+    assert _run(ready, "one-picture", "--pay") == 1
+    db = ready["sf"]()
+    assert google["calls"] == [] and db.query(P3ApiKey).filter(P3ApiKey.name == "Picture hand test").count() == 0
+    db.close()
 
 
 def test_no_credit_is_said_plainly(ready, google, capsys):

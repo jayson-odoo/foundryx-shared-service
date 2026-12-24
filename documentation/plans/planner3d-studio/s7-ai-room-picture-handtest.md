@@ -31,7 +31,8 @@ SLOT=1
 2. Open 3D Planner > Settings. Turn on "Designer for sales staff".
 3. Choose the Gemini connection. Turn on "AI room pictures".
 4. Free check, no payment: run `picture check-model`.
-5. Stop here if step 4 did not name the model, or if the key still answers 402.
+5. Stop here if step 4 did not name the model. Look at the credit on Google's billing page: the free check can pass on
+   a key with no credit, so a 402 may first show in step 6.
 6. One paid picture: run `picture one-picture --pay --out "$HOME/room-picture"`.
 7. Open `3d-view.png`, `google-answer.png` and `picture.png` in `~/room-picture`, side by side.
 8. Open 3D Planner > Settings again.
@@ -41,13 +42,15 @@ SLOT=1
 
 ## Expected
 1. Saved. "Verify key" on that page is the same free list.
-2. "Designer for sales staff is on." Two more rows appear below it.
+2. "Designer for sales staff is on." Three more rows appear below: Gemini connection, AI room
+   pictures, AI pictures this month.
 3. "Gemini connection saved.", then "AI room pictures is on."
 4. "gemini-nano-banana-3 is on the model list. Nothing was paid." If it is not on the list, the script names the
    picture models that are. Send those names to the lane: the model is one constant (`picture_service.MODEL`).
 5. -
 6. "Status: succeeded", a cost row of about US$ 0.05 to 0.06, "Products unchanged: yes". With no credit it says
-   "HTTP 402" and makes no picture; Google is not paid, but the planned US$ 0.06 stays in the cost row.
+   "HTTP 402" and makes no picture; Google is not paid, but the planned US$ 0.06 stays in the cost row,
+   and the next try needs `--again`.
 7. `google-answer.png` is what Google drew. `picture.png` is the same with the cabinet, mirror, toilet and shower tray
    put back exactly as in `3d-view.png`. This pair answers card question 2: do the products look cut out?
 8. "AI pictures this month" shows 1 and its cost.

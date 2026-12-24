@@ -85,6 +85,13 @@ def _one_picture(db, tenant_id: str, style: str, again: bool, out_dir: Path) -> 
     if made and not again:
         raise Stop(f"{made} paid call(s) were already made on this copy. Look at the result first, then add --again.")
 
+    try:  # everything that can fail on this machine fails before the paid call
+        scene, mask = (VIEW / "scene.png").read_bytes(), (VIEW / "mask.png").read_bytes()
+        out_dir.mkdir(parents=True, exist_ok=True)
+        (out_dir / "3d-view.png").write_bytes(scene)
+    except OSError as exc:
+        raise Stop(f"The sample view or the output folder cannot be used: {exc}") from None
+
     company = db.query(P3Company).filter(P3Company.tenant_id == tenant_id, P3Company.active.is_(True)).first()
     if company is None:
         company = P3Company(tenant_id=tenant_id, code="PICTEST", code_lookup="pictest", display_name="Picture test")
@@ -95,7 +102,6 @@ def _one_picture(db, tenant_id: str, style: str, again: bool, out_dir: Path) -> 
     db.commit()
     key_id = row.id
 
-    scene, mask = (VIEW / "scene.png").read_bytes(), (VIEW / "mask.png").read_bytes()
     client = TestClient(host.app)
     _Watched.answer = _Watched.problem = None
     eager, provider = settings.celery_task_always_eager, picture_service.GeminiProvider
@@ -123,8 +129,6 @@ def _one_picture(db, tenant_id: str, style: str, again: bool, out_dir: Path) -> 
     db.expire_all()
     job = db.query(P3Job).filter(P3Job.id == started["id"], P3Job.tenant_id == tenant_id).one()
     print(f"Status: {done['status']}. Cost row: US$ {job.cost_usd or 0:.4f}. Usage: {json.dumps(job.usage_json)}")
-    out_dir.mkdir(parents=True, exist_ok=True)
-    (out_dir / "3d-view.png").write_bytes(scene)
     if _Watched.answer:
         (out_dir / "google-answer.png").write_bytes(_Watched.answer)
     if picture is None:
