@@ -21,7 +21,7 @@ credentials.
 """
 from typing import Any, Dict, List, Optional
 
-from app.integrations.base import TestResult
+from app.integrations.base import FieldProblem, TestResult
 
 from .client import (
     AutoCountAppError,
@@ -466,16 +466,17 @@ class AutoCountProvider:
         # ``http://`` baseUrl is refused anyway (by the guard, a few lines
         # down), so the wizard must never advertise a scheme that 422s.
         if base_url and not base_url.lower().startswith(("http://", "https://")):
-            return "The base URL must start with https://."
+            return FieldProblem("baseUrl", "The base URL must start with https://.")
 
         page_size_raw = str((config or {}).get("pageSize") or "").strip()
         if page_size_raw:
             try:
                 page_size_value = int(page_size_raw)
             except ValueError:
-                return "pageSize must be a whole number."
+                return FieldProblem("pageSize", "pageSize must be a whole number.")
             if not (PAGE_SIZE_FIELD_MIN <= page_size_value <= PAGE_SIZE_FIELD_MAX):
-                return (
+                return FieldProblem(
+                    "pageSize",
                     f"pageSize must be between {PAGE_SIZE_FIELD_MIN} and "
                     f"{PAGE_SIZE_FIELD_MAX}."
                 )
@@ -485,9 +486,10 @@ class AutoCountProvider:
             try:
                 timeout_value = float(timeout_raw)
             except ValueError:
-                return "requestTimeoutSeconds must be a number."
+                return FieldProblem("requestTimeoutSeconds", "requestTimeoutSeconds must be a number.")
             if timeout_value <= 0 or timeout_value > REQUEST_TIMEOUT_FIELD_MAX:
-                return (
+                return FieldProblem(
+                    "requestTimeoutSeconds",
                     f"requestTimeoutSeconds must be at most "
                     f"{REQUEST_TIMEOUT_FIELD_MAX} seconds."
                 )
@@ -497,13 +499,14 @@ class AutoCountProvider:
             try:
                 concurrency_value = int(concurrency_raw)
             except ValueError:
-                return "maxConcurrentPages must be a whole number."
+                return FieldProblem("maxConcurrentPages", "maxConcurrentPages must be a whole number.")
             if not (
                 MAX_CONCURRENT_PAGES_FIELD_MIN
                 <= concurrency_value
                 <= MAX_CONCURRENT_PAGES_FIELD_MAX
             ):
-                return (
+                return FieldProblem(
+                    "maxConcurrentPages",
                     f"maxConcurrentPages must be between "
                     f"{MAX_CONCURRENT_PAGES_FIELD_MIN} and "
                     f"{MAX_CONCURRENT_PAGES_FIELD_MAX}."
@@ -515,12 +518,14 @@ class AutoCountProvider:
 
         door = str((config or {}).get("printDoorUrl") or "").strip()
         if door and not door.lower().startswith("https://"):
-            return "The print door URL must start with https://."
+            return FieldProblem("printDoorUrl", "The print door URL must start with https://.")
         for doc_type in print_door.PDF_KINDS.values():
             try:
                 print_door.clean_report_name(str((config or {}).get(f"printLayout{doc_type}") or ""))
             except ValueError:
-                return f"printLayout{doc_type} is not a valid layout name."
+                return FieldProblem(
+                    f"printLayout{doc_type}", f"printLayout{doc_type} is not a valid layout name."
+                )
 
         auth_problem = settings_problem(config)
         if auth_problem:
@@ -530,7 +535,9 @@ class AutoCountProvider:
             and str((config or {}).get("apiKeyOnReads") or "").strip().lower() == "yes"
             and not host_allowlisted(base_url)
         ):
-            return "Sending the API key on reads is only available for the AutoCount write host."
+            return FieldProblem(
+                "apiKeyOnReads", "Sending the API key on reads is only available for the AutoCount write host."
+            )
 
         # LAST, because it is the only check here that can touch the network
         # (the guard resolves the host to catch a name pointing at an internal
@@ -540,7 +547,7 @@ class AutoCountProvider:
             try:
                 assert_autocount_base_url_deliverable(base_url)
             except OpenProbeError as exc:
-                return f"baseUrl: {exc.message}"
+                return FieldProblem("baseUrl", f"baseUrl: {exc.message}")
         return None
 
     def test(

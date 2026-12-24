@@ -37,7 +37,12 @@ import {
 } from '@/lib/autocount-etl';
 import { toast } from '@/lib/toast';
 import { useFx } from '@/hooks/use-fx';
-import type { AutocountCompany, AutocountEntityConfig, AutocountEtlTask } from '@/types/autocount';
+import type {
+  AutocountCompany,
+  AutocountEntityConfig,
+  AutocountEtlRunStart,
+  AutocountEtlTask,
+} from '@/types/autocount';
 import {
   AC_COMPANIES_MANAGE,
   AC_SYNC_RUN,
@@ -61,7 +66,8 @@ export interface ActivateTabProps {
   preview: UseEtlTaskPreviewResult;
   lifecycle: UseEtlTaskLifecycleResult;
   /** A manual run finished - the Runs tab should reload. */
-  onRan: () => void;
+  /** After Run now (with the started run) or a re-push: read the history again. */
+  onRan: (started?: AutocountEtlRunStart) => void;
   /** The company's already-fetched entity list (plan 22 S4, AC-22-23) - lets
    * this tab derive the product/category/UOM dependency heads-up with no
    * extra request. Optional so existing callers are unaffected. */
@@ -249,8 +255,8 @@ export function ActivateTab({
     pullOnlyEntity && previewBlock !== null && previewBlock.previewable === false;
 
   async function runNow() {
-    const runId = await lifecycle.runNow();
-    if (runId) onRan();
+    const started = await lifecycle.runNow();
+    if (started) onRan(started);
   }
 
   return (
