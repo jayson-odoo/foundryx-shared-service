@@ -3,15 +3,17 @@ import type { ColumnDef } from '@tanstack/react-table';
 import { render, renderHook, screen, waitFor } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { Connection } from '@/types/integration';
-import { FX_TYPE_LABELS, useConnectionsListConfig } from './use-connections-list-config';
+import { connectionTypeLabel } from './connection-types';
+import { useConnectionsListConfig } from './use-connections-list-config';
 
 const providers = vi.fn();
+const exportCsv = vi.fn();
 vi.mock('@/services/integration-service', () => ({
-  integrationService: { providers: () => providers() },
+  integrationService: { providers: () => providers(), exportCsv: (...args: unknown[]) => exportCsv(...args) },
 }));
 vi.mock('next/navigation', () => ({ useRouter: () => ({ push: vi.fn() }) }));
 vi.mock('@/hooks/use-datetime', () => ({
-  useDatetime: () => ({ formatDate: String, formatDateTime: String }),
+  useDatetime: () => ({ formatDate: String, formatDateTime: String, timeZone: 'Asia/Kuala_Lumpur' }),
 }));
 vi.mock('@/hooks/use-fx', () => ({ useFx: () => false }));
 vi.mock('@/hooks/use-can', () => ({ useCan: () => ({ can: () => true }) }));
@@ -42,7 +44,7 @@ describe('useConnectionsListConfig - the designer image connection type', () => 
     const cell = column.cell as (ctx: { row: { original: Partial<Connection> } }) => ReactNode;
     render(<>{cell({ row: { original: { type: 'image_registry' } } })}</>);
     expect(screen.getByText('App image')).toBeInTheDocument();
-    expect(FX_TYPE_LABELS.image_registry).toBe('App image');
+    expect(connectionTypeLabel('image_registry')).toBe('App image');
   });
 
   it('is a Type filter option where the workspace can connect it', async () => {
@@ -55,5 +57,12 @@ describe('useConnectionsListConfig - the designer image connection type', () => 
   it('is no Type filter option in a workspace that cannot connect it', async () => {
     const values = optionsOf(await configFor([SMTP]), 'type').map((o) => o.value);
     expect(values).toEqual(['email', 'storage', 'llm', 'erp']);
+  });
+
+  it('asks for the file in the time zone the list shows', async () => {
+    const config = await configFor([SMTP]);
+    const query = { page: 0, pageSize: 25 } as never;
+    config.exporter?.(query, ['created'], undefined);
+    expect(exportCsv).toHaveBeenCalledWith(query, ['created'], undefined, 'Asia/Kuala_Lumpur');
   });
 });

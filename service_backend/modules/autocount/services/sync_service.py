@@ -819,6 +819,21 @@ class SyncService:
 
         return beat
 
+    def _send_again(self, not_accepted: List[AcStagedRecord]) -> None:
+        """A refused or discarded record of a database task without a change
+        column goes again with the next run. After a re-push or a new push target
+        its content is what was accepted before, so only its row hash can say so.
+        Does not commit."""
+        if not not_accepted:
+            return
+        row = not_accepted[0]
+        config = self.configs.get(row.tenant_id, row.company_id, row.entity_type)
+        if config is not None and config.reads_whole_table:
+            RowHashRepository(self.db).invalidate_refs(
+                row.tenant_id, row.company_id, row.entity_type,
+                [r.source_ref for r in not_accepted], stamp="not accepted",
+            )
+
     def _auto_push_upserts(
         self,
         pending: List[AcStagedRecord],
@@ -902,6 +917,7 @@ class SyncService:
                 )
             if chunk_quarantined:
                 self.staged.mark(chunk_quarantined, status=STAGED_FAILED)
+                self._send_again(chunk_quarantined)
             if chunk_pushed or chunk_quarantined:
                 # COMMIT per chunk - not the caller's final commit - so a
                 # LATER chunk's fault (or a lost lease) can never undo THIS
@@ -1457,6 +1473,7 @@ class SyncService:
 
         pending = self.staged.list_pending_for_job(tenant_id, company_id, job_id)
         self.staged.mark(pending, status=STAGED_DISCARDED)
+        self._send_again([row for row in pending if row.op != STAGED_OP_DELETE])
         # lane AUTOCOUNT-STRANDED-OPS C.d: a discarded delete intent must give the document its write-back index
         # rows back (staging the intent emptied them); rebuild every indexed document the job touched
         from modules.autocount.write_back.link_index import INDEXED_ENTITIES, refresh_links

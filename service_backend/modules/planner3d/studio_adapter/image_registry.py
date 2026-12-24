@@ -13,7 +13,7 @@ from typing import Any, Dict, List, Optional
 import httpx
 from sqlalchemy.orm import Session
 
-from app.integrations.base import TestResult
+from app.integrations.base import FieldProblem, TestResult
 from app.models.tenant import PLATFORM_TENANT_ID
 from app.repositories.connection_repository import ConnectionRepository
 from app.secrets import decrypt_secret
@@ -45,7 +45,7 @@ class StudioImageRegistryProvider:
 
     def validate_config(self, config: Dict[str, Any]) -> Optional[str]:
         if not USERNAME.fullmatch(str(config.get("username") or "")):
-            return "Enter the GitHub user name: letters, numbers and dashes only."
+            return FieldProblem("username", "Enter the GitHub user name: letters, numbers and dashes only.")
         return None
 
     def test(self, config: Dict[str, Any], credentials: Dict[str, Any], target: Optional[str] = None) -> TestResult:

@@ -139,6 +139,7 @@ def export_connections(
     sort_by: Optional[str] = None,
     sort_dir: str = Query("asc", pattern="^(asc|desc)$"),
     filter: Optional[str] = None,
+    timezone: Optional[str] = Query(None, max_length=64),
 ) -> str:
     service = IntegrationService(db)
     try:
@@ -150,6 +151,7 @@ def export_connections(
             sort_by=sort_by,
             sort_dir=sort_dir,
             filter_group=_parse_filter(filter),
+            time_zones=(timezone, user.timezone),
         )
     except FilterError as exc:
         raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY, str(exc))
