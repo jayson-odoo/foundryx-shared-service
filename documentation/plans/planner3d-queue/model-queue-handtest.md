@@ -4,8 +4,9 @@
 crew test copy
 
 ## Setup
-- Set `PLANNER3D_MAX_QUEUED_JOBS=2` and `PLANNER3D_CLAUDE_ENABLED=false` on the test copy, so jobs stay waiting.
-- 3D Planner is installed and has no waiting jobs. Create a gateway key in 3D Planner > Keys.
+- Before starting the test copy, export `PLANNER3D_MAX_QUEUED_JOBS=2` and `PLANNER3D_CLAUDE_ENABLED=false`, so jobs stay waiting.
+- 3D Planner is installed. No tenant has a waiting model job; this tenant has no finished model job (else `Retry-After`
+  in step 5 is any number from 30 to 1800). Create a gateway key in 3D Planner > Keys.
 - Call `/api/v1/planner3d` with `Authorization: Bearer <the key>`.
 
 ## Steps

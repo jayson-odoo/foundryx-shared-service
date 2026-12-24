@@ -165,7 +165,7 @@ All routes take the tenant key. All ids are tenant-scoped; another tenant's id a
 | `kind` | `render`, `model`, `convert` (the exports of one approved candidate, 3.3) |
 | `status` | `queued`, `running`, `succeeded`, `failed`, `cancelled` |
 | `state` | the same in four words that never grow: `queued`, `started`, `done`, `failed` (a cancelled job is `failed` with `error.code` `cancelled`) |
-| `queuePosition` | the place in line of a queued job, 1 = next, in the order the worker takes jobs. All tenants share one line, so it can be higher than the tenant's own waiting jobs. `null` on any other job |
+| `queuePosition` | the place in line of a queued job, 1 = next, in the order the worker takes jobs. Model jobs of all tenants share one line, render and convert jobs another, so it is not the count of the tenant's own waiting jobs. `null` on any other job |
 | `startedAt` | the moment a worker took the job; `null` while it waits, also when it waits again after a lost worker (6.2) |
 | `engine` | `claude` (a model job: the Claude engine inside SS, the only model engine since v0.8), `gpu` (a render or convert job on the pull worker, section 6.2, and history rows of model jobs from before v0.8), `stub` (CPU stub), `paid` (paid API, per-tenant switch) |
 | `error` | `null`, or `{"code", "message"}` with a fixed sentence, never an exception text |
@@ -312,7 +312,8 @@ timeout must reuse its key so it is never charged twice.
 **A full queue is a wait, not a failure.** `429 queue_full` creates no job and does not remember the
 `Idempotency-Key`, so the consumer sends the same request again after `Retry-After` seconds (30 to 1800:
 waiting jobs x the usual time of this tenant's recent model jobs). `error.details.queued` is the number of
-this tenant's waiting jobs, `error.details.queuePosition` the place the job would have taken. Accepted
+this tenant's waiting jobs of every kind, `error.details.queuePosition` the place the job would have taken
+in the model line (so it can be lower or higher). Accepted
 model jobs run one at a time.
 
 **A failed job is final.** SS runs a job again only when its worker was lost (6.2). A job the engine failed
