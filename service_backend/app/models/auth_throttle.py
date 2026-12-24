@@ -80,6 +80,10 @@ THROTTLE_SCOPE_IDEA_SHARE_FILE = "idea_share_file"
 # Omnichannel replace-token attempts per channel (plan 42): every attempt counts,
 # refused ones included (key = channel id).
 THROTTLE_SCOPE_CHANNEL_TOKEN = "channel_token"
+# Public payment webhook receiver (FOSS-23) - own per-IP bucket counting only
+# REJECTED deliveries (unknown connection, provider mismatch, bad signature), so
+# a forged-body flood is refused while genuine signed deliveries never count.
+THROTTLE_SCOPE_PAYMENT_WEBHOOK = "payment_webhook"
 # Lead Capture gateway (plan 64 AC-64-72) - own buckets, the pull-gateway
 # pattern: per IP counts 401s only; per key counts every authenticated call.
 THROTTLE_SCOPE_LEAD_GATEWAY = "lead_gateway"

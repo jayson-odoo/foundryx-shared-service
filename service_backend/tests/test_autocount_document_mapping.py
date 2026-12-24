@@ -842,8 +842,9 @@ def test_shipping_order_entity():
     # Consignment, Consignment Return) - fifteen. Plan 32: + invoice /
     # cash_sale / credit_note / debit_note / ar_outstanding - twenty.
     # Plan 37: `item_class` is HTTP-only too. SS-AR-KNOCKOFFS: + ar_knockoffs -
-    # twenty-one. SS-GL-JOURNALS: + gl_journal_lines - twenty-two.
-    assert len(set(ENTITY_PROFILES) - {"goods_received_note", "stock_balance", "branch", "item_class", "payment_term"}) == 23
+    # twenty-one. SS-GL-JOURNALS: + gl_journal_lines - twenty-two. AR-DOCS-FEED-SS:
+    # + ar_documents - twenty-four (with gl_accounts).
+    assert len(set(ENTITY_PROFILES) - {"goods_received_note", "stock_balance", "branch", "item_class", "payment_term"}) == 24
 
 
 def test_filter_formula_skips_headers(session_factory):

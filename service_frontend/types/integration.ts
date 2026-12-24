@@ -25,8 +25,13 @@ export type IntegrationType =
   | 'migration'
   // PLANNER-3D-PUBLIC-S1: the public planner's product catalogue (CRM C1).
   | 'catalogue'
+  // DESIGNER-3D-FINISH: the designer image's registry sign-in (operator workspace only).
+  | 'image_registry'
   // Our own Google app for Google Forms (platform workspace only).
-  | 'google_forms';
+  | 'google_forms'
+  // The servers inside our network an AutoCount source may use (platform
+  // workspace only).
+  | 'autocount_servers';
 
 /** Connection health - UNVERIFIED until a test passes, ERROR on failures. */
 export type ConnectionStatus = 'ACTIVE' | 'UNVERIFIED' | 'ERROR';
@@ -36,7 +41,7 @@ export interface ProviderField {
   /** Key in `config` (or `credentials` when `secret`). */
   key: string;
   label: string;
-  type: 'text' | 'number' | 'password' | 'select';
+  type: 'text' | 'textarea' | 'number' | 'password' | 'select';
   required: boolean;
   /** Secret values go to encrypted `credentials` and are write-only. */
   secret?: boolean;

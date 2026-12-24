@@ -126,7 +126,7 @@ def introspect_schema(
     except sa.exc.SQLAlchemyError as exc:
         raise SqlConnectError(
             "Could not connect to the database: " + sanitize_error(exc, secrets=secrets)
-        ) from exc
+        ) from None
     return SqlSchemaTree(schemas=tuple(schemas))
 
 

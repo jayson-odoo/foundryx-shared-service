@@ -109,11 +109,13 @@ def test_a_half_filled_app_is_refused_and_never_offered(client, ops, saved, lc, 
     client.delete(saved, headers=ops)
     refused = client.post(URL, json={**BODY, "credentials": creds}, headers=ops)
     assert (refused.status_code, refused.json()["detail"]) == (422, f"The {label} is missing.")
+    assert refused.json()["fieldErrors"] == {f"credentials.{missing}": f"The {label} is missing."}
     # Made while Off, then switched On without the key.
     made = client.post(URL, json={**BODY, "config": {"switch": "off"}, "credentials": creds}, headers=ops).json()
     url = f"{URL}/{made['id']}"
     refused = client.patch(url, json={"config": BODY["config"]}, headers=ops)
     assert (refused.status_code, refused.json()["detail"]) == (422, f"The {label} is missing.")
+    assert refused.json()["fieldErrors"] == {f"credentials.{missing}": f"The {label} is missing."}
     with lc() as db:  # and a row that got there all the same is not offered
         row = db.query(Connection).filter(Connection.provider == "google_forms").one()
         assert row.config_json == {"switch": "off"}

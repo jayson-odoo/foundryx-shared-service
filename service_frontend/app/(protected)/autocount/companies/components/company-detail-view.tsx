@@ -26,6 +26,7 @@ import { ApiError } from '@/lib/api-client';
 import { useCan } from '@/hooks/use-can';
 import { useDatetime } from '@/hooks/use-datetime';
 import { useAutocountCompany } from '@/hooks/use-autocount-company';
+import { useFollowEtlRun } from '@/hooks/use-follow-etl-run';
 import { autocountService } from '@/services/autocount-service';
 import {
   parseSyncSummary,
@@ -74,6 +75,8 @@ export function AutocountCompanyDetailView({ companyId }: { companyId: string })
   const runsConfig = useAutocountRunsListConfig(companyId);
   const [syncing, setSyncing] = useState<string | null>(null);
   const [runsKey, setRunsKey] = useState(0);
+  const rereadRuns = useCallback(() => setRunsKey((k) => k + 1), []);
+  const followRun = useFollowEtlRun(companyId, rereadRuns);
   const [outcome, setOutcome] = useState<SyncOutcome | null>(null);
   const [editing, setEditing] = useState<AutocountEntityConfig | null>(null);
 
@@ -241,8 +244,9 @@ export function AutocountCompanyDetailView({ companyId }: { companyId: string })
         } else {
           // No result yet - a real worker has the job queued.
           setOutcome({ tone: 'success', title: `${label} sync started.` });
+          followRun(entityType, job.id);
         }
-        setRunsKey((k) => k + 1);
+        rereadRuns();
         reload();
       } catch (error) {
         toast.error(
@@ -252,7 +256,7 @@ export function AutocountCompanyDetailView({ companyId }: { companyId: string })
         setSyncing(null);
       }
     },
-    [companyId, detail?.company.name, done, reload, router],
+    [companyId, detail?.company.name, done, followRun, reload, rereadRuns, router],
   );
 
   const onEditLookback = useCallback((entity: AutocountEntityConfig) => {

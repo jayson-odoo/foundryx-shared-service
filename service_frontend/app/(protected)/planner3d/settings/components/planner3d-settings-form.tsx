@@ -178,6 +178,33 @@ export function Planner3dSettingsForm() {
     }
   };
 
+  // The designer studio's two switches: each saves on its own, like the planner switch.
+  const onStudioSwitch = async (
+    field: 'studioStaffEnabled' | 'studioPublicEnabled',
+    label: string,
+    on: boolean,
+  ) => {
+    try {
+      await save({
+        modelEngine: settings.modelEngine,
+        anthropicConnectionId: settings.anthropicConnectionId,
+        jobCapUsd: settings.jobCapUsd,
+        monthlyCapUsd: settings.monthlyCapUsd,
+        publicPlannerEnabled: settings.publicPlannerEnabled,
+        [field]: on,
+      });
+      toast.success(`${label} is ${on ? 'on' : 'off'}.`);
+    } catch (err) {
+      toast.error(planner3dErrorMessage(err, 'Could not save the settings.'));
+    }
+  };
+
+  // A field's error goes when the field changes, so the saved value typed back is clean again (F958).
+  const edit = (change: Partial<Draft>, field?: keyof typeof errors) => {
+    setDraft({ ...draft, ...change });
+    if (field && errors[field]) setErrors({ ...errors, [field]: undefined });
+  };
+
   // A taken or invalid link code shows next to its field; anything else is a toast.
   const onSaveError = (err: unknown) => {
     if (err instanceof ApiError && err.code === 'code') {
@@ -256,7 +283,7 @@ export function Planner3dSettingsForm() {
             options={ENGINE_OPTIONS}
             value={draft.modelEngine}
             onChange={(v) =>
-              setDraft({ ...draft, modelEngine: v as Planner3dEngine })
+              edit({ modelEngine: v as Planner3dEngine }, 'connection')
             }
             className="w-full sm:max-w-xs"
           />
@@ -283,7 +310,7 @@ export function Planner3dSettingsForm() {
                   options={connectionOptions}
                   value={draft.anthropicConnectionId}
                   onChange={(v) =>
-                    setDraft({ ...draft, anthropicConnectionId: v || null })
+                    edit({ anthropicConnectionId: v || null }, 'connection')
                   }
                   placeholder="Choose a connection"
                   className="w-full sm:max-w-xs"
@@ -302,7 +329,7 @@ export function Planner3dSettingsForm() {
               inputMode="decimal"
               className="w-full sm:max-w-xs"
               value={draft.jobCap}
-              onChange={(e) => setDraft({ ...draft, jobCap: e.target.value })}
+              onChange={(e) => edit({ jobCap: e.target.value }, 'jobCap')}
               aria-invalid={!!errors.jobCap}
             />
             {errors.jobCap && (
@@ -317,9 +344,7 @@ export function Planner3dSettingsForm() {
               inputMode="decimal"
               className="w-full sm:max-w-xs"
               value={draft.monthlyCap}
-              onChange={(e) =>
-                setDraft({ ...draft, monthlyCap: e.target.value })
-              }
+              onChange={(e) => edit({ monthlyCap: e.target.value }, 'monthlyCap')}
               aria-invalid={!!errors.monthlyCap}
             />
             {errors.monthlyCap && (
@@ -327,6 +352,24 @@ export function Planner3dSettingsForm() {
             )}
           </div>
         </FormRow>
+        {(
+          [
+            ['studioStaffEnabled', 'Designer for sales staff'],
+            ['studioPublicEnabled', 'Public designer page'],
+          ] as const
+        ).map(([field, label]) => (
+          <FormRow key={field} label={label}>
+            <Switch
+              id={`p3-${field}`}
+              aria-label={label}
+              checked={settings[field]}
+              disabled={saving}
+              onCheckedChange={(checked) =>
+                void onStudioSwitch(field, label, checked === true)
+              }
+            />
+          </FormRow>
+        ))}
         <FormRow label="Public bathroom planner">
           <Switch
             id="p3-public-planner"
@@ -346,11 +389,7 @@ export function Planner3dSettingsForm() {
               className="w-full sm:max-w-xs"
               maxLength={32}
               value={draft.plannerCode}
-              onChange={(e) => {
-                setDraft({ ...draft, plannerCode: e.target.value });
-                if (errors.plannerCode)
-                  setErrors({ ...errors, plannerCode: undefined });
-              }}
+              onChange={(e) => edit({ plannerCode: e.target.value }, 'plannerCode')}
               aria-invalid={!!errors.plannerCode}
             />
             {errors.plannerCode && (
@@ -372,9 +411,7 @@ export function Planner3dSettingsForm() {
                 inputMode="numeric"
                 className="w-full sm:max-w-xs"
                 value={draft[field]}
-                onChange={(e) =>
-                  setDraft({ ...draft, [field]: e.target.value })
-                }
+                onChange={(e) => edit({ [field]: e.target.value }, field)}
                 aria-invalid={!!errors[field]}
               />
               {errors[field] && (

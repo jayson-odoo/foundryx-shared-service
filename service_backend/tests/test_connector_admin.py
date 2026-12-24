@@ -59,7 +59,7 @@ def other_tenant_grant(connector_client):
         "CONNECTOR_GAMMA_PRODUCT_TO_SS_SECRET": "gamma-p2s",
     })
     registry.set_env_for_tests(env)
-    from jose import jwt as _jwt
+    import jwt as _jwt
     import tests.connector_support as cs
 
     # gamma uses its own secrets; reuse the helpers with overrides

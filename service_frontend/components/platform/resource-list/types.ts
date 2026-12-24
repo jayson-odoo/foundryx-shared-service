@@ -23,6 +23,8 @@ declare module '@tanstack/react-table' {
   interface ColumnMeta<TData extends RowData, TValue> {
     /** When false, the column can't be drag-reordered (e.g. select, actions). */
     reorderable?: boolean;
+    /** The column a phone keeps on the left, also when it cannot be moved. */
+    primary?: boolean;
     /**
      * Foundryx UIUX switch only (FX-13): `'end'` right-aligns the column's
      * header and cells together (amounts). Ignored with the switch off and on

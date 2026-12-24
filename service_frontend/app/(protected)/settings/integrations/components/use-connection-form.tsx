@@ -1,10 +1,12 @@
 'use client';
 
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useRouter } from 'next/navigation';
 import { zodResolver } from '@hookform/resolvers/zod';
-import { useForm, type UseFormReturn } from 'react-hook-form';
-import { CircleCheck, HardDriveDownload, History, Plug, PlugZap, Unplug } from 'lucide-react';
+import { get, set, useForm, type UseFormReturn } from 'react-hook-form';
+import { CircleCheck, HardDriveDownload, History, ListX, Plug, PlugZap, Unplug } from 'lucide-react';
+import { refusedFields } from '@/lib/api-client';
+import { RECORD_ERROR_TOAST } from '@/lib/record-error-toast';
 import { toast } from '@/lib/toast';
 import { useFx } from '@/hooks/use-fx';
 import { useFxActor } from '@/components/fx/pages/w4-templates/use-fx-actor';
@@ -13,13 +15,15 @@ import type { ResourceFormConfig } from '@/components/platform/resource-form';
 import type { ListQuery } from '@/types/resource';
 import { integrationService } from '@/services/integration-service';
 import type { Connection, IntegrationProvider } from '@/types/integration';
-import { ConfigurationTab, HealthCard } from './connection-form-fields';
+import { ConfigurationTab, HealthCard, type RefusedField } from './connection-form-fields';
 import { connectionHistoryPage, HISTORY_ACTIONS } from './connection-history';
+import { NotListedServers } from './not-listed-servers';
 import { useConnectionActions } from './use-connection-actions';
 import { connectionFormHref, connectionFormPath, integrationsListPath } from './paths';
 import {
   connectionFormSchema,
   defaultsForProvider,
+  isFieldVisible,
   requiredFieldErrors,
   toConnectionInput,
   valuesForConnection,
@@ -32,6 +36,9 @@ const FX_FORM_ICONS = {
   'migrate-storage': <HardDriveDownload aria-hidden="true" className="size-[18px]" />,
   disconnect: <Unplug aria-hidden="true" className="size-[18px]" />,
 };
+
+/** Platform-only records: new, so no frozen old look holds them back. */
+const PLATFORM_ONLY_TYPES = ['google_forms', 'autocount_servers'];
 
 const BLANK: ConnectionFormValues = { provider: '', name: '', config: {}, credentials: {} };
 
@@ -61,9 +68,25 @@ export function useConnectionForm(
 
   const form = useForm<ConnectionFormValues>({
     mode: 'onTouched',
-    resolver: zodResolver(connectionFormSchema),
+    resolver: async (values, context, options) => {
+      const checked = await zodResolver(connectionFormSchema)(values, context, options);
+      if (refused.current.size === 0) return checked;
+      const errors = { ...checked.errors };
+      for (const [name, message] of Array.from(refused.current)) {
+        if (!get(errors, name)) set(errors, name, { type: 'server', message });
+      }
+      return { values: {}, errors };
+    },
     defaultValues: BLANK,
   });
+
+  // What the server refused, until that field changes: a blur re-checks the
+  // form, and the form's own rules know nothing of it.
+  const refused = useRef(new Map<string, string>());
+  const [refusedField, setRefusedField] = useState<RefusedField | null>(null);
+
+  // The server the "Not on the list" tab just added.
+  const justAllowed = useRef<string | null>(null);
 
   // The picked provider drives the dynamic field schema.
   const providerKey = form.watch('provider');
@@ -117,18 +140,67 @@ export function useConnectionForm(
     if (!connection) return;
     const p = providers.find((x) => x.provider === connection.provider);
     if (!p) return;
-    form.reset(valuesForConnection(p, connection));
+    const allowed = justAllowed.current;
+    justAllowed.current = null;
+    const next = valuesForConnection(p, connection);
+    refused.current.clear();
+    if (allowed === null) {
+      form.reset(next);
+      return;
+    }
+    // Allow was pressed in the middle of an edit: keep what was typed.
+    const keep = (['name', 'config.hosts', 'config.refuse'] as const)
+      .filter((field) => form.getFieldState(field).isDirty)
+      .map((field) => ({ field, typed: form.getValues(field) }));
+    form.reset(next);
+    for (const { field, typed } of keep) {
+      const value = field === 'config.hosts' ? `${typed.trimEnd()}\n${allowed}`.trim() : typed;
+      form.setValue(field, value, { shouldDirty: true });
+    }
   }, [connection, providers, form]);
+
+  // The message goes once its field changes.
+  useEffect(() => {
+    const subscription = form.watch((_, { name }) => {
+      if (name && refused.current.delete(name)) form.clearErrors(name);
+    });
+    return () => subscription.unsubscribe();
+  }, [form]);
 
   const onProviderChange = (key: string) => {
     const p = providers.find((x) => x.provider === key);
     if (!p) return;
+    refused.current.clear();
     // Re-seed the whole form - field sets differ per provider.
     form.reset(defaultsForProvider(p));
   };
 
-  const onSave = async (): Promise<boolean> => {
-    const valid = await form.trigger(undefined, { shouldFocus: true });
+  /** Says each problem beside its field and takes the person to the first one. */
+  const showFieldErrors = (
+    errors: { path: RefusedField['name']; message: string }[],
+    setActiveTab?: (id: string) => void,
+  ) => {
+    for (const e of errors) form.setError(e.path, { message: e.message });
+    setActiveTab?.('configuration');
+    setRefusedField({ name: errors[0].path });
+  };
+
+  /** A refusal about a field this form shows; anything else stays a message on top. */
+  const isShown = (path: string): path is RefusedField['name'] => {
+    if (path === 'provider') return creating;
+    if (path === 'name') return true;
+    const [group, key] = path.split('.');
+    const field = provider?.fields.find((f) => f.key === key);
+    return (
+      !!field &&
+      group === (field.secret ? 'credentials' : 'config') &&
+      isFieldVisible(field, form.getValues('config'))
+    );
+  };
+
+  const onSave = async (ctx?: { setActiveTab: (id: string) => void }): Promise<boolean> => {
+    refused.current.clear();
+    const valid = await form.trigger();
     if (!valid) return false;
     const values = form.getValues();
     if (!provider) {
@@ -138,14 +210,14 @@ export function useConnectionForm(
     // Per-provider required checks (dynamic fields sit outside the zod base).
     const errors = requiredFieldErrors(provider, values, creating, connection?.savedSecrets);
     if (errors.length) {
-      // The cursor goes to the first one, which also scrolls it into view.
-      errors.forEach((e, i) => form.setError(e.path, { message: e.message }, { shouldFocus: i === 0 }));
+      showFieldErrors(errors, ctx?.setActiveTab);
       return false;
     }
     try {
       const input = toConnectionInput(values, provider);
       if (creating) {
         const created = await integrationService.create(input);
+        toast.dismiss(RECORD_ERROR_TOAST.id);
         // Foundryx UIUX switch only: the done toast names what and who.
         if (fx) toast.fxDone({ what: `${created.name} connected`, byWhom });
         else toast.success(`${created.name} connected - run a test to verify it.`);
@@ -153,13 +225,21 @@ export function useConnectionForm(
         return true;
       }
       const updated = await integrationService.update(connection!.id, input);
+      toast.dismiss(RECORD_ERROR_TOAST.id);
       setConnection(updated);
       form.reset(valuesForConnection(provider, updated));
       if (fx) toast.fxDone({ what: `${updated.name} saved`, byWhom });
       else toast.success('Connection saved.');
       return true;
     } catch (e) {
-      toast.error(e instanceof Error ? e.message : 'Save failed.');
+      const fields = refusedFields(e).flatMap(([path, message]) => (isShown(path) ? [{ path, message }] : []));
+      if (fields.length) {
+        toast.dismiss(RECORD_ERROR_TOAST.id); // this refusal replaces an older one
+        for (const { path, message } of fields) refused.current.set(path, message);
+        showFieldErrors(fields, ctx?.setActiveTab);
+      } else {
+        toast.error(e instanceof Error ? e.message : 'Save failed.', RECORD_ERROR_TOAST);
+      }
       return false;
     }
   };
@@ -177,6 +257,23 @@ export function useConnectionForm(
   const loadHistory = useCallback(
     (query: ListQuery) => connectionHistoryPage(recordId!, query),
     [recordId],
+  );
+  // Re-pull the record: a test flips its status, Allow adds to its list.
+  const reloadConnection = useCallback(() => {
+    if (!recordId) return;
+    integrationService
+      .get(recordId)
+      .then(setConnection)
+      .catch(() => {
+        justAllowed.current = null;
+      });
+  }, [recordId]);
+  const onServerAllowed = useCallback(
+    (server: string) => {
+      justAllowed.current = server;
+      reloadConnection();
+    },
+    [reloadConnection],
   );
   const buildRecordHref = useCallback(
     (recordId: string, ctx: string, index: number) => connectionFormHref(recordId, { ctx, index }),
@@ -217,6 +314,7 @@ export function useConnectionForm(
                 provider={provider}
                 onProviderChange={onProviderChange}
                 connection={connection}
+                refusedField={refusedField}
               />
               {!creating && connection && (
                 <HealthCard
@@ -229,9 +327,19 @@ export function useConnectionForm(
             </>
           ),
         },
-        // The old look is frozen by its parity snapshots, so there only our own
-        // app's record, which it never had, shows its History.
-        ...(connection && (fx || connection.type === 'google_forms')
+        ...(connection?.type === 'autocount_servers'
+          ? [
+              {
+                id: 'not-listed',
+                label: 'Not on the list',
+                icon: ListX,
+                render: () => <NotListedServers key={connection.updatedAt} onAllowed={onServerAllowed} />,
+              },
+            ]
+          : []),
+        // The old look is frozen by its parity snapshots, so there only a
+        // platform-only record, which it never had, shows its History.
+        ...(connection && (fx || PLATFORM_ONLY_TYPES.includes(connection.type))
           ? [
               {
                 id: 'history',
@@ -253,13 +361,7 @@ export function useConnectionForm(
       actionRows: connection ? [connection] : [],
       // Form-surface Test flips status/lastTestedAt - re-pull the record so
       // the Health card reflects it without a page refresh.
-      onReload: () => {
-        if (!connection) return;
-        integrationService
-          .get(connection.id)
-          .then(setConnection)
-          .catch(() => {});
-      },
+      onReload: reloadConnection,
       editable: !creating,
       editPermission: 'integrations.manage',
       initialEditing: creating ? true : initialEditing,
@@ -270,6 +372,7 @@ export function useConnectionForm(
           router.push(integrationsListPath);
           return;
         }
+        refused.current.clear();
         if (connection && provider) form.reset(valuesForConnection(provider, connection));
       },
       recordNav: creating
@@ -295,6 +398,7 @@ export function useConnectionForm(
     connection,
     providers,
     provider,
+    refusedField,
     actions,
     form,
     initialEditing,
@@ -302,6 +406,8 @@ export function useConnectionForm(
     fetchRecordAt,
     buildRecordHref,
     loadHistory,
+    reloadConnection,
+    onServerAllowed,
   ]);
 
   return { config, form, isLoading, notFound };

@@ -190,6 +190,10 @@ class Settings(BaseSettings):
     # Omnichannel replace-token attempts per channel (plan 42).
     throttle_channel_token_max: int = 10
     throttle_channel_token_window_minutes: int = 10
+    # Public payment webhook (FOSS-23): rejected deliveries per client IP;
+    # window-throttle (no permanent lock), valid signed deliveries never count.
+    throttle_payment_webhook_max_fails: int = 30
+    throttle_payment_webhook_window_minutes: int = 15
     # Profile Portal email one-time-code TTL (short - emailed login fallback).
     profile_otp_ttl_minutes: int = 10
     # Form upload caps (D12). Per-file hard ceiling (DoS guard - capped reads
@@ -271,8 +275,11 @@ class Settings(BaseSettings):
     # AUTOCOUNT_WRITE_TIMEOUT_RETRIES); AutoCount itself governs whether a repeat applies.
     autocount_write_timeout_retries: int = 1
 
-    # Environment
-    environment: str = "development"
+    # Environment. FOSS-29: "production" when ENVIRONMENT is unset, so a host
+    # started without it runs no development relaxation (unsigned webhooks, the
+    # AI stub, loopback hosts, open API docs ...). Dev boxes, CI, the test suite
+    # (tests/conftest.py) and crew test copies (scripts/test-copy.sh) set it.
+    environment: str = "production"
     debug: bool = False
     # Demo/operator login accounts are created at boot ONLY when this explicit
     # non-prod flag is set (default off) and never when environment is

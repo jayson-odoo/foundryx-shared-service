@@ -1,6 +1,6 @@
 # 3D module contract (PLANNER-3D-S0)
 
-Status: contract v1.4, written 20/11/2026, updated 12/12/2026, against `main` at `9fe0099c`. No module
+Status: contract v1.6, written 20/11/2026, updated 22/12/2026, against `main` at `9fe0099c`. No module
 code exists yet. v0.2 applied the review of v0.1; v0.3 takes in the C1 lane's draft shape (section 7.2);
 v0.4 takes in the owner's ruling on the CRM key (one key for the whole Sorento CRM product) and C1's
 `company` parameter, so the planner path now names a CRM company (section 7.1); v0.5 closes open point
@@ -119,7 +119,7 @@ Every gateway and public-planner error uses the structured envelope from `app/ap
 | 422 | `invalid_request` | a field failed validation; `details` lists the fields as the core handler emits them (`app/api_errors.py`) |
 | 429 | `rate_limited` | request budget; carries `Retry-After` |
 | 429 | `spend_cap_reached` | the monthly cap is reached; no job is created |
-| 429 | `queue_full` | too many jobs already waiting for this tenant |
+| 429 | `queue_full` | too many jobs already waiting for this tenant; carries `Retry-After` and `details` `{"queued", "queuePosition"}` (3.7) |
 | 503 | `catalogue_unavailable` | the CRM catalogue API did not answer or refused (public planner only) |
 
 The core handler wraps validation errors only for paths under `/api/v1/`. S1 makes the
@@ -141,6 +141,8 @@ All routes take the tenant key. All ids are tenant-scoped; another tenant's id a
   "id": "job_9f2c...",
   "kind": "model",
   "status": "succeeded",
+  "state": "done",
+  "queuePosition": null,
   "engine": "stub",
   "createdAt": "2026-11-21T02:10:00Z",
   "startedAt": "2026-11-21T02:10:01Z",
@@ -162,6 +164,9 @@ All routes take the tenant key. All ids are tenant-scoped; another tenant's id a
 |---|---|
 | `kind` | `render`, `model`, `convert` (the exports of one approved candidate, 3.3) |
 | `status` | `queued`, `running`, `succeeded`, `failed`, `cancelled` |
+| `state` | the same in four words that never grow: `queued`, `started`, `done`, `failed` (a cancelled job is `failed` with `error.code` `cancelled`) |
+| `queuePosition` | the place in line of a queued job, 1 = next, in the order the worker takes jobs. Model jobs of all tenants share one line, render and convert jobs another, so it is not the count of the tenant's own waiting jobs. `null` on any other job |
+| `startedAt` | the moment a worker took the job; `null` while it waits, also when it waits again after a lost worker (6.2) |
 | `engine` | `claude` (a model job: the Claude engine inside SS, the only model engine since v0.8), `gpu` (a render or convert job on the pull worker, section 6.2, and history rows of model jobs from before v0.8), `stub` (CPU stub), `paid` (paid API, per-tenant switch) |
 | `error` | `null`, or `{"code", "message"}` with a fixed sentence, never an exception text |
 | `usage.paidCost` | `null` unless `engine` is `paid`; then `{"amount": "0.42", "currency": "USD"}` |
@@ -304,6 +309,18 @@ hours the same key and the same body return the first job (`200` instead of `202
 same key with a different body answers `409 idempotency_conflict`. A consumer that retries after a
 timeout must reuse its key so it is never charged twice.
 
+**A full queue is a wait, not a failure.** `429 queue_full` creates no job and does not remember the
+`Idempotency-Key`, so the consumer sends the same request again after `Retry-After` seconds (30 to 1800:
+waiting jobs x the usual time of this tenant's recent model jobs). `error.details.queued` is the number of
+this tenant's waiting jobs of every kind, `error.details.queuePosition` the place the job would have taken
+in the model line (so it can be lower or higher). Accepted
+model jobs run one at a time.
+
+**A failed job is final.** SS runs a job again only when its worker was lost (6.2). A job the engine failed
+is `state: "failed"` with the reason in `error.code`; to try again the consumer submits it with a NEW
+`Idempotency-Key`, because the old key keeps answering with the failed job. Uploads expire after 24 hours
+(3.2): a consumer that waited longer uploads its photos again.
+
 ### 3.8 Retention
 
 | What | Kept |
@@ -327,6 +344,8 @@ Request (key = the tenant's gateway key, 2.1):
 ```
 
 - `company`: a company code of the key's tenant (8), active, else 404 `not_found`.
+- The tenant's "Designer for sales staff" switch (3D Planner settings, off by default) must be on, else 409
+  `designer_off`. Turning it off also ends open studio sessions (`403`).
 - `user.role`: `DESIGNER` or `ORG_ADMIN`; `id` and `name` required (whitespace trimmed); else 422 `invalid_request`.
 
 Answer 201: `{"ticket": "<43 url-safe characters>", "expiresAt": "<UTC, 60 s ahead>"}`. The ticket works once, within
@@ -397,9 +416,9 @@ least as wide, door swings and windows kept clear, categories already in the roo
 - Every call counts in its own per-IP bucket, 5 per hour (`throttle_planner3d_studio_start_*`), keyed by the
   caller's address (X-Forwarded-For only from a trusted proxy, as on every SS throttle). Over it: `429`
   `{"detail": "Too many requests. Try again shortly."}` with `Retry-After`.
-- The company goes through the public planner's gate (7.1): unknown code, inactive company, planner3d off or the
-  tenant's public planner switch off (the default) all answer the same `404 {"detail": "This page is not
-  available."}`. A missing or non-text `company`, or a bad `source`: `422`.
+- Unknown code, inactive company, planner3d off or the tenant's "Public designer page" switch off (3D Planner
+  settings, off by default; NOT the public planner switch of 7.1) all answer the same `404 {"detail": "This page
+  is not available."}`. A missing or non-text `company`, or a bad `source`: `422`.
 - Answer `200 {"access_token": "<studio token>", "expires_at": "<UTC, 24 h on>", "designId": "sdn_..."}`. Each start
   makes ONE new empty design (`Untitled design`, no lead) and a guest token for it: role `DESIGNER`, name `Guest`,
   scoped to that design only. `GET /v1/auth/me` answers `"guest": true` for it (`false` for a CRM user).
@@ -407,11 +426,24 @@ least as wide, door swings and windows kept clear, categories already in the roo
 - Deploy: both guest buckets key on the caller's address (`client_ip`). When guest calls reach SS through the EDS
   server's proxy, that proxy must append the browser's address to `X-Forwarded-For`, and its outbound address
   must be in `trusted_proxies` with `trust_proxy_headers` on; otherwise every guest shares the proxy's one bucket.
-  Set this before any tenant turns the public planner on with the studio guest live.
+  Set this before any tenant turns "Public designer page" on.
+
+**Send to lead quotation, `POST /planner3d/studio/v1/studio/designs/{id}/sync-quotation`** (v1.6). Body `{"version": <n>}`,
+default the latest saved version. SS posts that version to the CRM, `POST /api/v1/external/planner/quotations` on the
+tenant's `planner_catalogue` connection: `{company, leadId, userId, designId, revision, lines}` (`lines` as in
+`design.saved`, `userId` = the CRM user of the launch ticket). The key needs `integration.planner.quotations` ticked on
+its own role. The CRM checks the person's rights and makes the quotation, or updates one nobody worked on.
+- `200` with `quotationNumber`, `created`, `itemCount`, `quotationTotal` (the CRM's own figures), `quotationUrl` (the
+  quotation's page in the CRM, `null` when the CRM sends no full web address) and `skippedProductCodes` (products not in
+  the catalogue, so with no line; each is a `warnings` row too).
+  `version` is the one the CRM quoted: an older version sent after a newer one keeps the newer lines and names the newer version.
+- `403`, `404`, `409`, `422`: the CRM's own sentence, e.g. the quotation was changed by hand or already sent.
+- `422` no saved version or no product; `409` no lead; a guest always gets `409`.
+- `503` the CRM is down, or the key or its right is wrong.
+`GET .../designs/{id}/quotation` answers what the last Send returned. Moving the design to another lead clears it.
 
 **G5 guest scope.** A guest token reaches, on ITS design only: get, rename, draft save, versions (save and read),
-price preview, suggest-layout, quotation, sync-quotation (the same `409 not_available` as a CRM user until the
-quotation slice), parity report and MEP versions. It also reads the catalogue the editor needs (products, product
+price preview, suggest-layout, quotation, sync-quotation (always `409 not_available`), parity report and MEP versions. It also reads the catalogue the editor needs (products, product
 models, catalog, MEP symbols, symbol products, product search, title blocks, render providers) and the constant
 empty lists (templates, option lists, factory settings, material packages, floor plans). Everything else (design
 list, design create, leads, a single floor plan, any other studio path) and every other design: `403 {"detail":
@@ -1201,6 +1233,8 @@ For lanes that started from an earlier version (C1, C3, C6 were sent v0.1):
 
 | Lane | Change |
 |---|---|
+| Designer studio | v1.6, 3.10: `sync-quotation` makes or updates the lead's CRM quotation; the CRM key needs `integration.planner.quotations`. |
+| Designer studio | v1.5, 3.9 and 3.10: two switches in 3D Planner settings, both off by default. "Designer for sales staff" off: ticket `409 designer_off`. "Public designer page" off: guest start `404`; guests no longer follow the public planner switch. |
 | Designer studio | v1.4, 3.10: `render-providers` serves one provider (unavailable with a reason); new `designs/{id}/suggest-layout`. |
 | CRM "Open designer" | v1.3, 3.9: new gateway route `POST /studio/tickets` (one-time designer studio launch ticket). Nothing else changes. |
 | C3 | v0.2, 5.4: create the lead on the first `design.saved` seen for a `designId`, whatever its `revision`; apply an event only when its `revision` is higher than the stored one; full rule list for late and early events. |
@@ -1228,3 +1262,4 @@ For lanes that started from an earlier version (C1, C3, C6 were sent v0.1):
 | S2, S4, C3 | v1.0 (lane PLANNER-3D-PUB-S3, 4/12/2026): public `POST/PUT/GET /designs` and the `design.saved` push are live. Save is JSON only until the render slice adds the captures; one consent tick on screen (`/config` `consentText`), `consent.marketing` optional and `false` by default; refusal codes `invalid_design` (`details.fields`) and `unavailable_products` (`details.unavailableCodes`); `mobile` is E.164 only when typed with `+`, else as typed; `email` may be `null`. Receivers can subscribe to `design.saved`. `p3_settings.public_daily_saves` (default 200) carries `publicDailySaves`; Save is also limited to 10 per IP per hour. |
 | S5, C3, C4 | v1.2 (lane PLANNER-3D-PUB-S5, 5/12/2026): Save takes the captures (7.3) and keeps the newest revision's; with no worker configured a render job runs on the in-process CPU stub (`engine: "stub"`, 6.3); public `POST /designs/{id}/renders` and `GET .../renders/{jobId}` are live with the render object and refusal order of 7.3; `/config` `rendersEnabled` is true when a worker is configured or the staff-only `stubRendersOnPublicPage` is on; 3D Planner > Settings carries `publicRendersPerDesign` (0 to 100), `publicDailyRenders` (0 to 10000) and `stubRendersOnPublicPage`; `render.ready` (5.6) is sent and receivers can subscribe to it (`designId`, `revision`, `plannerCode` are null for a staff render); a render job's result files are `before.png` (role `before`, SS's own copy of the scene capture) and `render.png` (role `render`), `diff.json` stays internal. The planner page shows no "Sample picture" label (crew answer s1 on #395). |
 | S4, C3, C4 | v1.1 (lane PLANNER-3D-PUB-S4, 4/12/2026, security review of #392): the stored scene is rebuilt from a field whitelist (7.3); control and format characters are removed from `person.name`; `plannerCode` is fixed at the first Save and a `ref` in a later Save is ignored; a `PUT` without a token answers `404` before the catalogue call. 5.5 lists the fields C4 reads (`shareUrl` with `ref`, `lines` with codes and quantities); no new field. |
+| C5 | MODEL-QUEUE-SS (24/12/2026): `429 queue_full` carries `Retry-After` and `details` `{queued, queuePosition}`; the job object carries `state` and `queuePosition`; `startedAt` is `null` again when a job waits again after a lost worker. New fields only, `status` and every other field are unchanged (3.1, 3.7). |

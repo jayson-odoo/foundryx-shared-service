@@ -20,7 +20,7 @@ from cryptography.fernet import InvalidToken
 from sqlalchemy.orm import Session
 
 from app.config import settings
-from app.integrations.base import TestResult
+from app.integrations.base import FieldProblem, TestResult
 from app.models.connection import Connection
 from app.models.tenant import PLATFORM_TENANT_ID
 from app.secrets import decrypt_secret
@@ -129,13 +129,13 @@ class GoogleFormsProvider:
     def validate_config(self, config: Dict[str, Any]) -> Optional[str]:
         switch = config.get("switch")
         if switch == SWITCH_PRACTICE:
-            return None if practice_allowed() else "Practice is not available on this server."
+            return None if practice_allowed() else FieldProblem("switch", "Practice is not available on this server.")
         if switch not in (SWITCH_ON, SWITCH_OFF):
-            return "Choose On or Off."
+            return FieldProblem("switch", "Choose On or Off.")
         if switch == SWITCH_OFF:
             return None
         if not _CLIENT_ID_RE.fullmatch(str(config.get("clientId") or "").strip()):
-            return "The Client ID must look like 1234567890-abc.apps.googleusercontent.com."
+            return FieldProblem("clientId", "The Client ID must look like 1234567890-abc.apps.googleusercontent.com.")
         return None
 
     def validate_credentials(self, config: Dict[str, Any], credentials: Dict[str, Any]) -> Optional[str]:
@@ -144,7 +144,7 @@ class GoogleFormsProvider:
             return None
         for key, label in (("clientSecret", "Client secret"), ("pickerApiKey", "Picker API key")):
             if not str(credentials.get(key) or "").strip():
-                return f"The {label} is missing."
+                return FieldProblem(key, f"The {label} is missing.")
         return None
 
     # ── the Test button ──────────────────────────────────────────────────

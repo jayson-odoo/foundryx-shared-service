@@ -32,7 +32,8 @@ export interface IntegrationService {
     index: number,
   ): Promise<{ connection: Connection | null; total: number }>;
   /** CSV export honoring the current query (GET …/export). */
-  exportCsv(query: ListQuery, columns: string[], ids?: string[]): Promise<string>;
+  /** Times in the file are written in `timeZone` (IANA). */
+  exportCsv(query: ListQuery, columns: string[], ids?: string[], timeZone?: string): Promise<string>;
   /** Create - status starts UNVERIFIED until a test passes. ONE active
    *  connection per type per tenant (plan 06 D7) - a second storage
    *  connection 409s with "disconnect X first". */

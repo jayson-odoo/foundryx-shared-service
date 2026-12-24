@@ -1,80 +1,68 @@
-import { act, render, screen, waitFor } from '@testing-library/react';
-import { describe, expect, it, vi } from 'vitest';
-import { Form } from '@/components/ui/form';
+import type { ReactElement } from 'react';
+import { act, renderHook, waitFor } from '@testing-library/react';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { Connection, IntegrationProvider } from '@/types/integration';
-
-const service = vi.hoisted(() => ({ providers: vi.fn(), get: vi.fn(), update: vi.fn() }));
-vi.mock('@/services/integration-service', () => ({ integrationService: service }));
-vi.mock('next/navigation', () => ({ useRouter: () => ({ push: vi.fn() }) }));
-vi.mock('./use-connection-actions', () => ({ useConnectionActions: () => [] }));
-vi.mock('@/components/fx/pages/w4-templates/use-fx-actor', () => ({ useFxActor: () => undefined }));
-
-import { ConfigurationTab } from './connection-form-fields';
 import { useConnectionForm } from './use-connection-form';
 
-const PROVIDER: IntegrationProvider = {
-  provider: 'example',
-  type: 'email',
-  title: 'Example',
-  description: '',
-  icon: null,
-  testLabel: 'Test',
-  testTarget: null,
+const { service } = vi.hoisted(() => ({ service: { providers: vi.fn(), get: vi.fn() } }));
+
+vi.mock('@/services/integration-service', () => ({ integrationService: service }));
+vi.mock('next/navigation', () => ({ useRouter: () => ({ push: vi.fn() }) }));
+vi.mock('@/hooks/use-fx', () => ({ useFx: () => false }));
+vi.mock('@/components/fx/pages/w4-templates/use-fx-actor', () => ({ useFxActor: () => 'x' }));
+vi.mock('./use-connection-actions', () => ({ useConnectionActions: () => [] }));
+
+const PROVIDER = {
+  provider: 'autocount_sql_hosts',
+  type: 'autocount_servers',
+  title: 'AutoCount servers',
   fields: [
-    { key: 'first', label: 'First key', type: 'password', required: true, secret: true },
-    { key: 'second', label: 'Second key', type: 'password', required: true, secret: true },
+    { key: 'hosts', label: 'Allowed servers', type: 'textarea' },
+    { key: 'refuse', label: 'Refuse', type: 'select', options: ['off', 'on'] },
   ],
-};
-const CONNECTION: Connection = {
-  id: 'c1',
-  tenantId: 't1',
-  provider: 'example',
-  type: 'email',
-  name: 'Example',
-  config: {},
-  status: 'UNVERIFIED',
-  isActive: true,
-  lastTestedAt: null,
-  lastError: null,
-  rateLimitPerMinute: 30,
-  savedSecrets: [],
-  createdAt: '2026-12-22T00:00:00Z',
-  updatedAt: '2026-12-22T00:00:00Z',
-};
+} as unknown as IntegrationProvider;
 
-let save: () => Promise<boolean | void> | boolean | void;
+const saved = (hosts: string): Connection =>
+  ({
+    id: 'list-1',
+    provider: 'autocount_sql_hosts',
+    type: 'autocount_servers',
+    name: 'List',
+    config: { hosts, refuse: 'off' },
+    updatedAt: hosts,
+  }) as unknown as Connection;
 
-function Page() {
-  const { config, form } = useConnectionForm('c1', true);
-  if (!config) return null;
-  save = config.onSave!;
-  return (
-    <Form {...form}>
-      <ConfigurationTab
-        form={form}
-        editing
-        creating={false}
-        providers={[PROVIDER]}
-        provider={PROVIDER}
-        onProviderChange={vi.fn()}
-        connection={CONNECTION}
-      />
-    </Form>
-  );
+async function open() {
+  service.providers.mockResolvedValue([PROVIDER]);
+  service.get.mockResolvedValue(saved('relay'));
+  const hook = renderHook(() => useConnectionForm('list-1', true));
+  await waitFor(() => expect(hook.result.current.form.getValues('config.hosts')).toBe('relay'));
+  const allow = async () => {
+    service.get.mockResolvedValue(saved('relay\nsql.example.test:1433'));
+    const tab = hook.result.current.config!.tabs.find((t) => t.id === 'not-listed')!;
+    const element = tab.render({ editing: true } as never) as ReactElement<{
+      onAllowed: (server: string) => void;
+    }>;
+    await act(async () => element.props.onAllowed('sql.example.test:1433'));
+    await waitFor(() => expect(hook.result.current.form.getValues('config.hosts')).toContain('sql.example.test'));
+  };
+  return { form: () => hook.result.current.form, allow };
 }
 
-describe('useConnectionForm', () => {
-  it('a refused save puts the cursor in the first missing field', async () => {
-    service.providers.mockResolvedValue([PROVIDER]);
-    service.get.mockResolvedValue(CONNECTION);
-    render(<Page />);
-    await waitFor(() => expect(screen.getByDisplayValue('Example')).toBeInTheDocument());
-    await act(async () => {
-      expect(await save()).toBe(false);
-    });
-    expect(screen.getByText('First key is required.')).toBeInTheDocument();
-    expect(screen.getByText('Second key is required.')).toBeInTheDocument();
-    expect(document.activeElement).toHaveAttribute('name', 'credentials.first');
-    expect(service.update).not.toHaveBeenCalled();
+beforeEach(() => vi.clearAllMocks());
+
+describe('Allow in the middle of an edit', () => {
+  it('keeps the switch the person just turned on, and takes the saved list', async () => {
+    const { form, allow } = await open();
+    act(() => form().setValue('config.refuse', 'on', { shouldDirty: true }));
+    await allow();
+    expect(form().getValues('config')).toMatchObject({ hosts: 'relay\nsql.example.test:1433', refuse: 'on' });
+  });
+
+  it('adds the server to a list that is being typed', async () => {
+    const { form, allow } = await open();
+    act(() => form().setValue('config.hosts', 'relay\ntyped.example.test\n', { shouldDirty: true }));
+    await allow();
+    expect(form().getValues('config.hosts')).toBe('relay\ntyped.example.test\nsql.example.test:1433');
   });
 });
