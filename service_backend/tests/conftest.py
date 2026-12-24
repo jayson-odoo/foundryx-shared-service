@@ -31,6 +31,7 @@ os.environ["ENVIRONMENT"] = "development"
 
 import re
 
+import httpx
 import pytest
 from fastapi.testclient import TestClient
 from sqlalchemy import create_engine
@@ -493,6 +494,21 @@ def _release_fastapi_callable_caches():
     """Per test: drop the previous test's dependency callables (see above)."""
     yield
     _clear_fastapi_callable_caches()
+
+
+def _refuse_google(request):
+    raise AssertionError(f"a test called {request.url.host}: give gemini_provider.TRANSPORT a fake")
+
+
+GOOGLE_BLOCKED = httpx.MockTransport(_refuse_google)
+
+
+@pytest.fixture(autouse=True)
+def _no_paid_image_calls(monkeypatch):
+    """No test reaches Google's paid picture call; a test that needs an answer sets its own fake transport."""
+    from app.integrations import gemini_provider
+
+    monkeypatch.setattr(gemini_provider, "TRANSPORT", GOOGLE_BLOCKED)
 
 
 @pytest.fixture(autouse=True)

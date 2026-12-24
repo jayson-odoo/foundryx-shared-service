@@ -1,33 +1,64 @@
-# Hand test: AI room picture (draft, before code)
+# Hand test: one AI room picture
+
+Crew runs this on its own machine. The dev-only Gemini key never leaves it. The designer's own panel does not exist
+yet, so a script presses the button through the real studio routes with a sample 3D view (`s7-handtest-view/`, neutral
+sample models, no real product).
+
+**Do not start step 6 before the key has credit.** Paid calls planned: 1, about US$ 0.06. Stop on a bad result. The
+lane's limit is 5 in all without the owner's OK.
 
 ## URL
 crew test copy
 
 ## Setup
-- A signed-in CRM salesperson, one retail lead, one design with a basin cabinet, a mirror, a toilet and a shower tray.
-- A dev-only Gemini connection in Settings > Integrations. Renders per design 3, Renders per day 20.
-- At most one paid picture in this test unless crew says otherwise.
+- The branch checked out, `COPY_DATABASE_BASE`, `TEMPLATE_DB` and a throwaway `FERNET_KEY` set in the shell, as for
+  every test copy. Start it with `scripts/test-copy.sh up picture`. It prints the slot number.
+- 3D Planner installed in the workspace.
+- In the same shell, with the slot number in place of `1`:
+
+```bash
+cd service_backend
+picture() {
+  env DATABASE_URL="$COPY_DATABASE_BASE/foundryx_service_t$SLOT" JWT_SECRET="$(openssl rand -hex 32)" \
+    ENVIRONMENT=staging CREW_TEST_GUARD=1 EMAIL_DISPATCHER_ENABLED=false \
+    .venv/bin/python -m scripts.planner3d_picture_handtest "$@"
+}
+SLOT=1
+```
 
 ## Steps
-1. Open the design from the lead while the switch is off.
-2. In 3D Planner settings, choose the Gemini connection and switch on "Room pictures in the designer".
-3. Open the design again.
-4. Choose the style "Daylight".
-5. Press "Make picture".
-6. Tap the finished picture.
-7. Close it and reload the page.
-8. Open 3D Planner settings.
-9. Set Renders per design to 1.
-10. Open the design again.
+1. Open Settings > Integrations. Add a Google Gemini connection with the dev-only key.
+2. Open 3D Planner > Settings. Turn on "Designer for sales staff".
+3. Choose the Gemini connection. Turn on "AI room pictures".
+4. Free check, no payment: run `picture check-model`.
+5. Stop here if step 4 did not name the model, or if the key still answers 402.
+6. One paid picture: run `picture one-picture --pay --out "$HOME/room-picture"`.
+7. Open `3d-view.png`, `google-answer.png` and `picture.png` in `~/room-picture`, side by side.
+8. Open 3D Planner > Settings again.
+9. Open 3D Planner > Jobs.
+10. Turn off "AI room pictures". Run `picture one-picture --pay` once more.
+11. Remove the copy: `scripts/test-copy.sh down picture --drop-db` from the repository root.
 
 ## Expected
-1. No "Room picture" panel.
-2. Both are saved; the page says "Room pictures in the designer is on."
-3. The panel shows "No picture yet" and one main button.
-4. The dropdown shows "Daylight".
-5. "Making your picture...", then the picture beside the 3D view. The 4 products look exactly as in the 3D view.
-6. The picture opens large, with Download.
-7. The picture is still there, with one line: date and time, Daylight, the salesperson's name.
-8. "Pictures this month" shows 1 picture and its cost, about US$ 0.06.
-9. Saved.
-10. "This design has reached its 1 picture." The button is off.
+1. Saved. "Verify key" on that page is the same free list.
+2. "Designer for sales staff is on." Two more rows appear below it.
+3. "Gemini connection saved.", then "AI room pictures is on."
+4. "gemini-nano-banana-3 is on the model list. Nothing was paid." If it is not on the list, the script names the
+   picture models that are. Send those names to the lane: the model is one constant (`picture_service.MODEL`).
+5. -
+6. "Status: succeeded", a cost row of about US$ 0.05 to 0.06, "Products unchanged: yes". With no credit it says
+   "HTTP 402" and makes no picture; Google is not paid, but the planned US$ 0.06 stays in the cost row.
+7. `google-answer.png` is what Google drew. `picture.png` is the same with the cabinet, mirror, toilet and shower tray
+   put back exactly as in `3d-view.png`. This pair answers card question 2: do the products look cut out?
+8. "AI pictures this month" shows 1 and its cost.
+9. One row: Render, Succeeded, Gemini.
+10. "Stopped: AI room pictures are off." No new cost.
+11. The copy is gone, and the connection with it.
+
+The script refuses any database but the crew's test Postgres, a second paid call without `--again`, and a sixth paid
+call at all. It never prints the key. Compare the cost row with the charge on Google's own billing page.
+
+## Later, when the designer panel exists (studio fork)
+
+Repeat with a signed-in salesperson: open a design from a lead, choose a style, press the button, see the picture
+beside the 3D view, reload and find it again. While the switch is off there is no panel.

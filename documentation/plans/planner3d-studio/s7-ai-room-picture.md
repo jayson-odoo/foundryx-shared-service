@@ -45,8 +45,9 @@ Picture object: `{id, status, style, createdAt, createdBy, outdated, url, expire
 4. Run: re-check switch and connection, one call, fit, paste back, check, store, real cost. AC-7, 8, 10, 13.
 5. Studio routes, body cap, contract 3.10 text in the same commit. AC-3, 4.
 6. Settings screen. AC-15. Fork panel: AC-16, by whoever crew names.
-7. Reviewer, security review, browser at 390 and 1280, then one paid test with crew's dev-only key.
+7. Reviewer, security review, browser at 390 and 1280, then one paid test by crew, on its own test copy.
 
 ## 4. Test copies
 
-Tests use a fake transport. No test may reach Google: a guard fails the suite if the real address is called.
+Tests use a fake transport, and `tests/conftest.py` blocks Google's picture call for every other test. The one paid test
+is `s7-ai-room-picture-handtest.md`: crew runs it with its own dev-only key (crew, 24/12/2026).

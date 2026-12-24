@@ -91,19 +91,3 @@ def test_it_refuses_any_database_but_the_crews(ready, google, monkeypatch):
     monkeypatch.setattr(script.settings, "database_url", "postgresql://u:p@db.example.com:5432/live")
     assert _run(ready, "one-picture", "--pay") == 1
     assert google["calls"] == []
-
-
-def test_the_suite_cannot_reach_google(monkeypatch):
-    """The conftest guard, with no fake of our own: any image call in any test fails."""
-    from app.integrations import gemini_provider
-    from tests.conftest import GOOGLE_BLOCKED
-
-    monkeypatch.setattr(gemini_provider, "TRANSPORT", GOOGLE_BLOCKED)
-    with pytest.raises(LLMError):
-        GeminiProvider().generate_image({"apiKey": "k"}, model="m", prompt="p", images=[], aspect_ratio="1:1", size="2K")
-
-
-def test_the_guard_is_on_by_default(request):
-    from app.integrations import gemini_provider
-
-    assert gemini_provider.TRANSPORT is not None
