@@ -672,3 +672,32 @@ def test_x14_the_paid_switch_and_its_connection_keep_a_history(client, world):
         db.close()
     assert client.get(history, headers=admin).json() == []
     assert client.get(history).status_code == 401
+
+
+def test_x14_history_names_both_people_and_a_connection_swapped_for_one_of_the_same_name(client, world):
+    """While acting as a colleague: Who = the real person, On behalf of = the colleague. Names outlive the person."""
+    from tests.test_impersonation import _make_user
+
+    admin = login(client, ACTIVE_EMAIL, ACTIVE_PASSWORD)
+    old = _gemini(world)
+    client.put(SETTINGS, json={**BODY, "geminiConnectionId": old}, headers=admin)
+    db = world()
+    try:
+        db.get(Connection, old).is_active = False
+        db.commit()
+    finally:
+        db.close()
+    target = _make_user(world, "colleague@example.com", "pw12345678", perm_keys=["planner3d.settings.manage"])
+    assert client.post("/impersonation/start", headers=admin, json={"targetUserId": target}).status_code == 200
+    acting = {**admin, "X-Impersonate-User-Id": target}
+    assert client.put(SETTINGS, json={**BODY, "geminiConnectionId": _gemini(world)}, headers=acting).status_code == 200
+    db = world()
+    try:
+        db.query(P3SettingsEvent).update({"actor_user_id": "gone"})
+        db.commit()
+    finally:
+        db.close()
+    rows = client.get(f"{SETTINGS}/history", headers=admin).json()
+    assert len(rows) == 2  # same name, another connection: still a change
+    assert rows[0]["onBehalfOf"] == "Colleague" and rows[0]["who"] and rows[0]["who"] != "Colleague"
+    assert rows[1]["onBehalfOf"] is None and rows[1]["who"] == rows[0]["who"]
