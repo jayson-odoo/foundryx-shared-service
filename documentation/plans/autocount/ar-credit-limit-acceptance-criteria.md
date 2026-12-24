@@ -22,5 +22,5 @@ from the AutoCount Debtor travel on the existing customer feed. No screen, no ne
 | AC-CL-08 | [BE][T] | A task whose source lacks the column gets a disabled row and one warning |
 | AC-CL-09 | [BE][T] | A change of only a limit stages the customer again on the next run |
 | AC-CL-10 | [BE][T] | At 2.24 the whole payload equals the payload before this lane |
-| AC-CL-11 | [BE][T] | A module update after this one never switches the `credit_limit` row off again |
+| AC-CL-11 | [BE][T] | A module update, by any tenant, never switches an existing limit row on or off |
 | AC-CL-12 | [BE][T] | One module Alembic head; no real host in the lane's test output |

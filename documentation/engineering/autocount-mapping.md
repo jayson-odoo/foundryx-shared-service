@@ -301,10 +301,16 @@ CRM contract 2.25. The customer feed carries two optional amounts, read only:
 - Gate: `CUSTOMER_LIMITS_MIN_CONTRACT` (2, 25). Below it, or when the contract cannot be read, the push
   leaves both keys out and the customer feed goes on as before.
 - The `/debtorbypage` preset maps both rows (`decimal`, enabled). The vendor default mapping does not.
-- Module migration `0067_autocount_customer_limits` (and `update_tenant` from a pre-0.38.0 version) gives
-  every existing open-API customer task both rows, and turns a `CreditLimit` row that `0013` switched off
-  on again. When the task has a stored column list, that list decides: a column it lacks gives a DISABLED
-  row and one warning naming the config id. Read the source again on the Source tab, then enable the row.
-- Rollout: once the CRM advertises 2.25, press Re-push on the customer task of each company. An ordinary
-  run sends only customers whose data changed, and customers staged while the CRM was below 2.25 count as sent.
+- Module migration `0067_autocount_customer_limits` gives every existing open-API customer task both rows,
+  and turns a `CreditLimit` row that `0013` switched off on again. When the task has a stored column list,
+  that list decides: a column it lacks gives a DISABLED row and one warning naming the config id. Read the
+  source again on the Source tab, then enable the row. `update_tenant` from a pre-0.38.0 version only adds
+  missing rows; it never switches an existing one on or off.
+- Rollout: the CRM advertises 2.25 first, then this version, then press Re-push on the customer task of each
+  company (an active push task). An ordinary run sends only customers whose data changed, and customers
+  staged while the CRM was below 2.25 count as sent.
+- The first run that reads a customer again after this version sends it once more, because its record now
+  holds a limit. Below 2.25 that extra push carries nothing new.
+- A negative limit fails its customer at mapping time, whatever the CRM's contract. In a CRM still below 2.25
+  that customer's other changes wait too, until the limit is corrected or the row is disabled.
 - Undo: disable the two mapping rows.

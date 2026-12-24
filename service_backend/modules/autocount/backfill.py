@@ -171,6 +171,10 @@ def backfill_disable_credit_limit_mapping_rows(
     """Disable every ENABLED ``customer`` ``ac_field_mapping`` row that targets
     ``credit_limit``. Returns the number of rows touched.
 
+    HISTORY: only module Alembic 0013 runs this. Contract 2.25 took the field
+    back (``backfill_customer_limits``), so it must never run again; the text
+    below describes contract 2.1.
+
     Sorento contract 2.1 (sprint-5/04): ``CanonicalCustomer.SINK_FIELDS`` no
     longer carries ``credit_limit`` - Sorento's ``CanonicalCustomer`` on
     ``feat/ingest-parity`` (their PR #699) sets ``extra="forbid"`` and does
@@ -195,8 +199,7 @@ def backfill_disable_credit_limit_mapping_rows(
     only rows still ``is_enabled``), across ALL tenants/companies, does
     **not** commit (Alembic's connection or ``update_tenant`` owns that).
 
-    Runs at ANY module stamp (module Alembic 0013 and ``update_tenant`` both
-    call it), so it checks what the live table actually has first - see
+    Checks what the live table actually has first - see
     ``existing_columns`` - and is a no-op on a schema that does not carry
     ``ac_field_mapping`` with ``is_enabled``/``entity_type``/``canonical_field``
     yet.
@@ -2477,7 +2480,9 @@ def _backfill_source_owned_header_row(
                 off = next((row for row in existing if row.source_path == source_column), None)
                 if off is not None and enabled:
                     connectable.execute(
-                        sa.update(field_mapping).where(field_mapping.c.id == off.id).values(is_enabled=True)
+                        sa.update(field_mapping)
+                        .where(field_mapping.c.id == off.id, field_mapping.c.tenant_id == config_tenant_id)
+                        .values(is_enabled=True)
                     )
                     created += 1
                 elif off is not None:
@@ -2698,6 +2703,7 @@ def backfill_customer_limits(
     *,
     schema: Optional[str] = AUTOCOUNT_SCHEMA,
     tenant_id: Optional[str] = None,
+    reenable: bool = True,
 ) -> int:
     """Give every EXISTING open-API ``customer`` task a ``CreditLimit ->
     credit_limit`` and an ``OverdueLimit -> overdue_limit`` header row
@@ -2711,9 +2717,9 @@ def backfill_customer_limits(
     list yet, a task on ``/debtorbypage`` gets it enabled (a record without
     the key sends nothing, so that is safe).
 
-    Version-gated (module Alembic 0067 once, ``update_tenant`` only from below
-    0.38.0 and only for THAT tenant), so rows an operator switches off later
-    stay off. The push strips both keys below contract 2.25."""
+    Module Alembic 0067 runs it once; ``update_tenant`` from below 0.38.0
+    runs it for THAT tenant with ``reenable=False``, so an Update pressed
+    after an operator switched a row off leaves it off. The push strips both keys below contract 2.25."""
     return sum(
         _backfill_source_owned_header_row(
             bind,
@@ -2729,7 +2735,7 @@ def backfill_customer_limits(
             transform="decimal",
             source_impl_only=SOURCE_IMPL_AUTOCOUNT_HTTP,
             listed_columns_decide=True,
-            reenable=True,
+            reenable=reenable,
         )
         for source_column, canonical_field in _LIMIT_COLUMNS
     )

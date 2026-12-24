@@ -2,11 +2,8 @@
 
 Delivery + guard gaps the first review found in the ``credit_limit`` removal:
 
-1. **Delivery path (kill test M4 survived).** ``update_tenant`` calls
-   ``backfill_disable_credit_limit_mapping_rows`` but no test reached the
-   sweep THROUGH ``update_tenant`` - the call could be deleted and the suite
-   stayed green. A saved ENABLED customer row targeting ``credit_limit`` must
-   come back disabled from the version upgrade itself.
+1. **Delivery path.** Module Alembic 0013 alone runs the sweep. It left
+   ``update_tenant`` when contract 2.25 took ``credit_limit`` back.
 2. **Migration delivery.** A Postgres host that never runs ``update_tenant``
    (module Alembic is the only path there) needs revision ``0013`` chaining
    onto ``0012_autocount_disable_stale`` plus a manifest bump past ``0.4.0``
@@ -14,8 +11,8 @@ Delivery + guard gaps the first review found in the ``credit_limit`` removal:
    invisible to the SQLite suite, so this is structural.
 3. **Seed + catalog.** ``DEFAULT_CUSTOMER_MAPPING`` must stop seeding a
    ``credit_limit`` row (every NEW company would otherwise be born with a
-   row the sweep then disables) and ``mapping_catalog`` must stop suggesting
-   ``CreditLimit`` as a master source column.
+   row the sweep then disables). Since 2.25 ``mapping_catalog`` suggests
+   ``CreditLimit`` again, on customers only.
 4. **Required means ENABLED.** ``missing_required`` in the save gate counts a
    DISABLED row as covering its target, so a draft carrying ``is_active`` only
    as ``isEnabled: false`` saves fine, the engine drops the disabled row, and
