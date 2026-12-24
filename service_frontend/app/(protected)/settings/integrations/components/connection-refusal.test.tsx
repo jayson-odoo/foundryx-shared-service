@@ -6,12 +6,13 @@ import type { Connection, IntegrationProvider } from '@/types/integration';
 import { useConnectionForm } from './use-connection-form';
 
 /** F585: a refused save says so beside the field, and takes the person there. F624: no raw type key. */
-const { service, error } = vi.hoisted(() => ({
+const { service, error, dismiss } = vi.hoisted(() => ({
   service: { providers: vi.fn(), get: vi.fn(), create: vi.fn(), update: vi.fn() },
   error: vi.fn(),
+  dismiss: vi.fn(),
 }));
 vi.mock('@/services/integration-service', () => ({ integrationService: service }));
-vi.mock('@/lib/toast', () => ({ toast: { error, success: vi.fn(), fxDone: vi.fn() } }));
+vi.mock('@/lib/toast', () => ({ toast: { error, dismiss, success: vi.fn(), fxDone: vi.fn() } }));
 vi.mock('next/navigation', () => ({ useRouter: () => ({ push: vi.fn() }) }));
 vi.mock('@/hooks/use-datetime', () => ({ useDatetime: () => ({ formatDateTime: String }) }));
 vi.mock('@/hooks/use-fx', () => ({ useFx: () => false }));
@@ -68,6 +69,7 @@ describe('a refused connection save', () => {
     expect(host.closest('[data-slot=form-item]')).toHaveTextContent('This host is private.');
     expect(host).toHaveFocus();
     expect(setActiveTab).toHaveBeenCalledWith('configuration');
+    expect(dismiss).toHaveBeenCalledWith('record-error');
     expect(error).not.toHaveBeenCalled();
   });
 
@@ -111,6 +113,6 @@ describe('a refused connection save', () => {
     ['names an unknown field', { 'config.nope': 'x' }],
   ])('is still a message on top when it %s', async (_, fields) => {
     await refusedSave(fields as Record<string, string> | undefined);
-    expect(error).toHaveBeenCalledWith('Refused.');
+    expect(error).toHaveBeenCalledWith('Refused.', { id: 'record-error' });
   });
 });

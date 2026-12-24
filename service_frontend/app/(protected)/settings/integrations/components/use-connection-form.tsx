@@ -6,6 +6,7 @@ import { zodResolver } from '@hookform/resolvers/zod';
 import { get, set, useForm, type UseFormReturn } from 'react-hook-form';
 import { CircleCheck, HardDriveDownload, History, ListX, Plug, PlugZap, Unplug } from 'lucide-react';
 import { refusedFields } from '@/lib/api-client';
+import { RECORD_ERROR_TOAST } from '@/lib/record-error-toast';
 import { toast } from '@/lib/toast';
 import { useFx } from '@/hooks/use-fx';
 import { useFxActor } from '@/components/fx/pages/w4-templates/use-fx-actor';
@@ -215,6 +216,7 @@ export function useConnectionForm(
       const input = toConnectionInput(values, provider);
       if (creating) {
         const created = await integrationService.create(input);
+        toast.dismiss(RECORD_ERROR_TOAST.id);
         // Foundryx UIUX switch only: the done toast names what and who.
         if (fx) toast.fxDone({ what: `${created.name} connected`, byWhom });
         else toast.success(`${created.name} connected - run a test to verify it.`);
@@ -222,6 +224,7 @@ export function useConnectionForm(
         return true;
       }
       const updated = await integrationService.update(connection!.id, input);
+      toast.dismiss(RECORD_ERROR_TOAST.id);
       setConnection(updated);
       form.reset(valuesForConnection(provider, updated));
       if (fx) toast.fxDone({ what: `${updated.name} saved`, byWhom });
@@ -230,10 +233,11 @@ export function useConnectionForm(
     } catch (e) {
       const fields = refusedFields(e).flatMap(([path, message]) => (isShown(path) ? [{ path, message }] : []));
       if (fields.length) {
+        toast.dismiss(RECORD_ERROR_TOAST.id); // this refusal replaces an older one
         for (const { path, message } of fields) refused.current.set(path, message);
         showFieldErrors(fields, ctx?.setActiveTab);
       } else {
-        toast.error(e instanceof Error ? e.message : 'Save failed.');
+        toast.error(e instanceof Error ? e.message : 'Save failed.', RECORD_ERROR_TOAST);
       }
       return false;
     }

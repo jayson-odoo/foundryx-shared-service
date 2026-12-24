@@ -1,4 +1,4 @@
-# Hand test: AutoCount servers inside our network
+# Hand test: AutoCount servers
 
 ## URL
 crew test copy
@@ -9,14 +9,14 @@ crew test copy
 3. The admin login of that company workspace.
 
 ## Steps
-1. As the operator open Settings, Integrations and open "AutoCount servers inside our network".
+1. As the operator open Settings, Integrations and open "AutoCount servers".
 2. Open the "Not on the list" tab.
 3. Press Edit, set "Refuse servers that are not on the list" to On, press Save.
 4. Press Cancel. In the "Not on the list" tab press Allow on the row of `10.20.30.40:1433`.
 5. Open the Configuration tab.
 6. Press Edit, set the switch to On, press Save.
 7. As the company admin open Settings, Integrations, open the SQL Database connection, change the host to `10.20.30.41`, press Save.
-8. As the company admin look for "AutoCount servers inside our network" in the list and in Connect integration.
+8. As the company admin look for "AutoCount servers" in the list and in Connect integration.
 9. As the operator open the History tab.
 10. As the operator open the "..." menu and choose Disconnect.
 11. Press Edit, set the switch to Off, press Save. Repeat step 7.
@@ -35,4 +35,4 @@ crew test copy
 - Step 10: refused, the switch must be off first.
 - Step 11: the switch is off at once and the company admin can save `10.20.30.41`.
 - Steps 2 and 12: the whole server text stays in view beside Allow, also when the list is scrolled sideways. A long one takes a second line.
-- Step 12: the company is a small line under the server, and scrolling inside the table shows Connection and In use between the server and Allow. Nothing is cut off and the page does not scroll sideways.
+- Step 12: the company is a small line under the server, and scrolling inside the table shows Connection and In use between the server and Allow. A long connection name takes more lines. Nothing is cut off and the page does not scroll sideways.
