@@ -374,6 +374,39 @@ def test_the_preset_query_itself_is_accepted(book):
     assert not is_plain_users_query(preset["headerQuery"], "ANOTHER_BOOK")
 
 
+def test_a_bracketed_book_name_is_accepted():
+    assert is_plain_users_query("SELECT UserID, IsActive FROM [BOOK-1].dbo.Users", "BOOK-1")
+    assert not is_plain_users_query("SELECT UserID, IsActive FROM [BOOK-2].dbo.Users", "BOOK-1")
+
+
+@pytest.mark.parametrize("key", [["UserName"], ["UserID", "UserName"]])
+def test_the_key_is_always_the_user_id(client, books, key):
+    """Any other key would give a renamed user a new reference."""
+    response = _save(client, books, "BOOK_ONE", keyColumns=key)
+    assert response.status_code == 422
+    assert "Use UserID as the only key" in response.text
+
+
+@pytest.mark.parametrize("change", [
+    {"query": "SELECT UserID, Passwd AS UserName, IsActive FROM Users"},
+    {"keyColumns": ["UserName"]},
+    {"watermarkColumn": "UserName"},
+])
+def test_a_task_changed_behind_the_editor_never_runs(client, session_factory, books, crm, change):
+    company_id = books["BOOK_ONE"][0]
+    assert _save(client, books, "BOOK_ONE").status_code == 200
+    db = session_factory()
+    config = _config(db, company_id)
+    config.source_config = {**config.source_config, **change}
+    db.commit()
+    db.close()
+    _activate_and_run(client, session_factory, company_id)
+    db = session_factory()
+    assert _staged(db, company_id) == []
+    db.close()
+    assert _sent(crm) == []
+
+
 def test_a_watermark_is_refused_so_every_run_reads_the_whole_list(client, books):
     """A watermarked task takes the paged path, which stages deletes."""
     response = _save(client, books, "BOOK_ONE", watermarkColumn="Department")

@@ -1741,12 +1741,28 @@ def is_plain_users_query(query: str, database_name: str) -> bool:
     names alone would let ``Passwd AS UserName`` through. No alias, function,
     subquery or WHERE is accepted, so every user arrives and no secret does.
     """
+    book = re.escape(database_name)
     column = rf"(?:u\.)?(?:{'|'.join(USER_SOURCE_COLUMNS)})"
     return re.fullmatch(
         rf"\s*SELECT\s+{column}(?:\s*,\s*{column})*"
-        rf"\s+FROM\s+(?:{re.escape(database_name)}\.dbo\.)?Users(?:\s+AS\s+u)?\s*",
+        rf"\s+FROM\s+(?:(?:{book}|\[{book}\])\.dbo\.)?Users(?:\s+AS\s+u)?\s*",
         query, re.IGNORECASE,
     ) is not None
+
+
+def users_task_errors(
+    *, query: str, key_columns: Sequence[str], watermark_column: Optional[str], database_name: str,
+) -> Dict[str, str]:
+    """What is wrong with a users task, by field. Used at save AND at run time."""
+    errors: Dict[str, str] = {}
+    if query and not is_plain_users_query(query, database_name):
+        errors["query"] = "Use the preset query. Only its columns may be read."
+    if key_columns and list(key_columns) != list(USER_SQL_PRESET.key_columns):
+        # Another key would give a renamed user a new reference.
+        errors["keyColumns"] = "Use UserID as the only key."
+    if watermark_column:
+        errors["watermarkColumn"] = "Leave this empty. The whole user list is read."
+    return errors
 
 
 SQL_MASTER_PRESETS: Dict[str, SqlMasterPreset] = {ENTITY_USER: USER_SQL_PRESET}

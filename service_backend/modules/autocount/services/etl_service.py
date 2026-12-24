@@ -128,9 +128,9 @@ from .company_service import (
 from ..presets import (
     DOCUMENT_PRESETS,
     HTTP_PRESETS,
-    is_plain_users_query,
     seed_document_mapping,
     seed_sql_master_mapping,
+    users_task_errors,
     seed_http_preset_mapping,
 )
 from ..mapping import SCOPE_HEADER, SCOPE_LINE, TransformError
@@ -2444,12 +2444,14 @@ class EtlService:
         if entity_type == ENTITY_USER:
             # Refused BEFORE the preview below runs it: `Users` also holds
             # passwords and signatures.
-            if query and not is_plain_users_query(query, str(company.database_name or "")):
-                raise EtlValidationError(
-                    {"query": "Use the preset query. Only its columns may be read."}
-                )
-            if raw.get("watermarkColumn"):
-                errors["watermarkColumn"] = "Leave this empty. The whole user list is read."
+            errors.update(users_task_errors(
+                query=query,
+                key_columns=raw.get("keyColumns") or [],
+                watermark_column=raw.get("watermarkColumn"),
+                database_name=str(company.database_name or ""),
+            ))
+            if "query" in errors:
+                raise EtlValidationError(errors)
         columns: Optional[Dict[str, str]] = None
         engine = None
         secrets: List[str] = []
