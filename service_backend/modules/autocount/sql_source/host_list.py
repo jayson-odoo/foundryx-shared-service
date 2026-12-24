@@ -29,7 +29,7 @@ from typing import Any, Callable, Dict, List, Optional, Tuple
 
 from sqlalchemy.orm import Session
 
-from app.integrations.base import TestResult
+from app.integrations.base import FieldProblem, TestResult
 from app.models.connection import CONNECTION_STATUS_UNVERIFIED, Connection
 from app.models.tenant import PLATFORM_TENANT_ID
 
@@ -249,15 +249,15 @@ class SqlHostListProvider:
 
     def validate_config(self, config: Dict[str, Any]) -> Optional[str]:
         if config.get(REFUSE) not in (ON, OFF):
-            return "Choose On or Off for refusing servers that are not on the list."
+            return FieldProblem(REFUSE, "Choose On or Off for refusing servers that are not on the list.")
         hosts = config.get(HOSTS)
         if not isinstance(hosts, str):
-            return "Enter the allowed servers, one per line."
+            return FieldProblem(HOSTS, "Enter the allowed servers, one per line.")
         if len(split_entries(hosts)) > MAX_ENTRIES:
-            return f"The list can hold {MAX_ENTRIES} servers."
+            return FieldProblem(HOSTS, f"The list can hold {MAX_ENTRIES} servers.")
         for number, line in enumerate(hosts.splitlines(), start=1):
             if line.strip() and not valid_entry(line):
-                return f"Line {number} is not a server or server:port."
+                return FieldProblem(HOSTS, f"Line {number} is not a server or server:port.")
         return None
 
     def check_change(self, db: Session, before: Dict[str, Any], after: Dict[str, Any]) -> Optional[str]:
@@ -265,7 +265,10 @@ class SqlHostListProvider:
         only when no connection in use would stop working."""
         from ..services.sql_host_service import SqlHostService
 
-        return SqlHostService(db).change_refusal(before, after)
+        problem = SqlHostService(db).change_refusal(before, after)
+        if not problem:
+            return None
+        return FieldProblem(HOSTS if before.get(REFUSE) == ON else REFUSE, problem)
 
     def check_disconnect(self, config: Dict[str, Any]) -> Optional[str]:
         """Without the entry nothing is refused, so removing it while the switch

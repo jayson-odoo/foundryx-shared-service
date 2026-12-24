@@ -711,6 +711,16 @@ def client(session_factory):
     app.dependency_overrides.clear()
 
 
+@pytest.fixture(autouse=True)
+def _restore_dependency_overrides():
+    """A test that replaces a service on ``app`` never leaves it behind: the
+    next file would get a service on a closed test database."""
+    before = dict(app.dependency_overrides)
+    yield
+    app.dependency_overrides.clear()
+    app.dependency_overrides.update(before)
+
+
 @pytest.fixture(scope="session")
 def _meetings_session_factory_template():
     """Build the ``meetings_session_factory`` seeded database exactly ONCE per
