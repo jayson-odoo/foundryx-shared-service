@@ -17,9 +17,9 @@ const task = (lastRunAt: string, query = 'SELECT 1') =>
   ({ companyId: 'c1', entityType: 'customer', etlStatus: 'active', lastRunAt, sourceConfig: { query } }) as unknown as AutocountEtlTask;
 const comeBack = () => act(async () => void window.dispatchEvent(new Event('focus')));
 
-async function opened(editing = { current: false }) {
+async function opened(editing = { current: false }, runs = { current: 0 }) {
   getEtlTask.mockResolvedValueOnce(task('1'));
-  const view = renderHook(() => useAutocountEtlTask('c1', 'customer', editing));
+  const view = renderHook(() => useAutocountEtlTask('c1', 'customer', editing, runs.current));
   await waitFor(() => expect(view.result.current.isLoading).toBe(false));
   return view;
 }
@@ -45,6 +45,16 @@ describe('useAutocountEtlTask on focus', () => {
     getEtlTask.mockResolvedValueOnce(task('2', 'SELECT 2'));
     await comeBack();
     expect(result.current.task).toMatchObject({ lastRunAt: '2', sourceConfig: { query: 'SELECT 1' } });
+  });
+
+  it('shows the new state when a run it followed has ended', async () => {
+    const runs = { current: 0 };
+    const { result, rerender } = await opened(undefined, runs);
+    getEtlTask.mockResolvedValueOnce(task('2'));
+    runs.current = 1;
+    await act(async () => rerender());
+    expect(result.current.task?.lastRunAt).toBe('2');
+    expect(result.current.isLoading).toBe(false);
   });
 
   it('a failed read changes nothing', async () => {

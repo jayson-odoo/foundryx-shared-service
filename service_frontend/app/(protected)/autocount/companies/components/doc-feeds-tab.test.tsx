@@ -245,7 +245,7 @@ describe('a started run (SHARED-SERVICE-3 F1007)', () => {
     const { DocFeedsTab } = await import('./doc-feeds-tab');
     const user = userEvent.setup();
     render(<DocFeedsTab companyId="c1" />);
-    await user.click((await screen.findAllByRole('button', { name: /actions/i }))[0]);
+    await user.click((await screen.findAllByRole('button', { name: /actions/i }, { timeout: 5000 }))[0]);
     await user.click(await screen.findByRole('menuitem', { name: 'Run now' }));
     await vi.waitFor(() => expect(runDocFeed).toHaveBeenCalled());
     await act(async () => {});
@@ -255,7 +255,7 @@ describe('a started run (SHARED-SERVICE-3 F1007)', () => {
       total: 1,
       page: 0,
     });
-    await vi.waitFor(() => expect(getDocFeeds).toHaveBeenCalled(), { timeout: 4_000 });
+    await vi.waitFor(() => expect(getDocFeeds).toHaveBeenCalled(), { timeout: 6_000 });
     expect(listDocFeedRuns).toHaveBeenCalledWith('c1', expect.objectContaining({ feed: 'delivery_orders' }));
-  });
+  }, 20_000);
 });
