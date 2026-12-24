@@ -15,10 +15,11 @@ from datetime import datetime, timezone
 from typing import List, Optional, Tuple
 
 from cryptography.fernet import InvalidToken
-from sqlalchemy import func
+from sqlalchemy import and_, func
 from sqlalchemy.orm import Session
 
 from app.models.connection import Connection
+from app.models.user import User
 from app.repositories.connection_repository import ConnectionRepository
 from app.secrets import decrypt_secret
 
@@ -34,6 +35,7 @@ from ..models import (
     LEGACY_ENGINE_GPU,
     P3Job,
     P3Settings,
+    P3SettingsEvent,
     STATUS_QUEUED,
 )
 from ..repositories import job_repository as job_repo
@@ -45,6 +47,7 @@ logger = logging.getLogger(__name__)
 ANTHROPIC_PROVIDER = "anthropic"
 GEMINI_PROVIDER = "gemini"
 MAX_CAP_USD = 10000.0
+HISTORY_LIMIT = 200
 
 
 @dataclass(frozen=True)
@@ -271,6 +274,31 @@ def renders_enabled(db: Session, tenant_id: str) -> bool:
     return worker_configured() or stub_renders_on_public_page(db, tenant_id)
 
 
+PICTURES_ACTIONS = ("AI room pictures", "Gemini connection")
+
+
+def _pictures_state(db: Session, row: P3Settings) -> Tuple[str, Optional[str]]:
+    """What the history shows of the paid pictures settings: the switch and the connection's name."""
+    conn = ConnectionRepository(db).get(row.gemini_connection_id, row.tenant_id) if row.gemini_connection_id else None
+    return ("On" if row.studio_pictures_enabled else "Off", conn.name if conn else None)
+
+
+def history(db: Session, tenant_id: str) -> List[schemas.SettingsHistoryItem]:
+    """The newest changes of the paid pictures settings, for the shared History view."""
+    rows = (
+        db.query(P3SettingsEvent, User.name, User.email)
+        .outerjoin(User, and_(User.id == P3SettingsEvent.actor_user_id, User.tenant_id == P3SettingsEvent.tenant_id))
+        .filter(P3SettingsEvent.tenant_id == tenant_id)
+        .order_by(P3SettingsEvent.created_at.desc(), P3SettingsEvent.id.desc())
+        .limit(HISTORY_LIMIT)
+        .all()
+    )
+    return [
+        schemas.SettingsHistoryItem(id=e.id, at=e.created_at, who=name or email, action=e.action, from_=e.old_value, to=e.new_value)
+        for e, name, email in rows
+    ]
+
+
 def update(db: Session, tenant_id: str, user_id: Optional[str], body: schemas.SettingsUpdate) -> schemas.SettingsOut:
     for field, value in (("jobCapUsd", body.jobCapUsd), ("monthlyCapUsd", body.monthlyCapUsd)):
         if not (0 < value <= MAX_CAP_USD):
@@ -287,6 +315,7 @@ def update(db: Session, tenant_id: str, user_id: Optional[str], body: schemas.Se
     if row is None:
         row = P3Settings(tenant_id=tenant_id)
         db.add(row)
+    pictures_before = _pictures_state(db, row)
     row.model_engine = body.modelEngine
     row.anthropic_connection_id = conn_id
     row.job_cap_usd = round(float(body.jobCapUsd), 2)
@@ -309,6 +338,9 @@ def update(db: Session, tenant_id: str, user_id: Optional[str], body: schemas.Se
         row.studio_pictures_enabled = bool(body.studioPicturesEnabled)
     if "geminiConnectionId" in body.model_fields_set:  # absent = keep, null = no connection
         row.gemini_connection_id = gemini_id
+    for action, old, new in zip(PICTURES_ACTIONS, pictures_before, _pictures_state(db, row)):
+        if old != new:  # in this transaction: the change and its author land together
+            db.add(P3SettingsEvent(tenant_id=tenant_id, action=action, old_value=old, new_value=new, actor_user_id=user_id))
     row.updated_by = user_id
     # a queued model job follows the saved engine (same transaction). With Claude the only
     # engine this also repairs any job still stamped with the dropped GPU engine.

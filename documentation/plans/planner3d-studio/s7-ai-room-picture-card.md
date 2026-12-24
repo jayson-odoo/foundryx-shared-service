@@ -47,7 +47,7 @@ before the switch goes on.
 
 ## Rules
 
-- R1 **Switch.** "Room pictures in the designer" in 3D Planner settings, in the database, default off. Off, or no Gemini
+- R1 **Switch.** "AI room pictures" in 3D Planner settings, in the database, default off. Off, or no Gemini
   connection chosen: `available: false`, the panel does not show, starting a picture is refused, no call, no cost.
 - R2 **Who.** Exactly who may open that design today: a signed-in CRM user of the design's company. Nobody loses access;
   the picture is new. Guests get the same 403 as today, whatever the switch says.
@@ -89,7 +89,7 @@ before the switch goes on.
 - Page closed while working: the job goes on, the picture is in the list on return.
 - Two people press together on the last place: one picture, one plain refusal.
 - Switch turned off while a job waits: the job stops before the call.
-- Connection removed or key refused: "The picture could not be made."; the settings page shows the connection problem.
+- Connection removed or key refused: "The picture could not be made."; "Test connection" in Integrations shows why.
 - Answer in another shape than 3:2: fitted to the view's size. If the room lines moved, the products would not sit
   right: the first paid test looks at exactly this.
 - A design with a saved picture is moved to another lead: the picture stays with the design.

@@ -38,11 +38,12 @@ dialog{border:0;border-radius:10px;padding:16px;width:min(1000px,96vw);max-heigh
 </section></main></div>
 <section class="set" id="settings" hidden><h2>3D Planner settings (existing page, new rows marked)</h2>
 <div class="fr"><span>Designer for sales staff</span><input type="checkbox" checked aria-label="Designer for sales staff"></div>
-<div class="fr"><span class="new">Room pictures in the designer</span><input type="checkbox" aria-label="Room pictures in the designer"></div>
-<div class="fr"><span class="new">Google Gemini connection</span><select aria-label="Google Gemini connection"><option>Choose a connection</option><option>Gemini A</option></select></div>
+<div class="fr"><span class="new">AI room pictures</span><input type="checkbox" aria-label="AI room pictures"></div>
+<div class="fr"><span class="new">Gemini connection</span><select aria-label="Gemini connection"><option>Choose a connection</option><option>Gemini A</option></select></div>
 <div class="fr"><span>Renders per design</span><input type="text" value="3" aria-label="Renders per design"></div>
 <div class="fr"><span>Renders per day</span><input type="text" value="20" aria-label="Renders per day"></div>
-<div class="fr"><span class="new">Pictures this month</span><span>42 pictures, US$ 2.52</span></div></section>
+<div class="fr"><span class="new">AI pictures this month</span><span>42</span></div>
+<div class="fr"><span class="new">AI picture cost this month (estimate)</span><span>US$ 2.52</span></div></section>
 <dialog id="dlg" aria-labelledby="dt"><div class="dh"><h2 id="dt">Room picture</h2><button class="x" aria-label="Close">&times;</button></div><img src="picture-sample.jpg" alt="Room picture"><div class="df"><button class="main">Download</button></div></dialog>
 <script>
 const $=i=>document.getElementById(i),dlg=$('dlg');

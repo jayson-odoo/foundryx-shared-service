@@ -256,6 +256,11 @@ def put_settings(
         raise _http(exc)
 
 
+@router.get("/settings/history", response_model=List[schemas.SettingsHistoryItem])
+def settings_history(user: User = Depends(_SETTINGS), db: Session = Depends(get_db)) -> List[schemas.SettingsHistoryItem]:
+    return settings_service.history(db, user.tenant_id)
+
+
 # ── scheduled tasks (owner standing rule: last run, last error, Run now) ────
 
 def _tasks(db: Session) -> schemas.ScheduledTaskList:

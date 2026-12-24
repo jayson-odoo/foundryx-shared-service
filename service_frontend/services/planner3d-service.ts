@@ -4,6 +4,7 @@
  * implementation. Every call is the signed-in tenant's own data (the backend
  * scopes by the JWT).
  */
+import type { HistoryEntry } from '@/types/record-history';
 import type { ListQuery, ListResult } from '@/types/resource';
 import type {
   Planner3dEvent,
@@ -41,6 +42,8 @@ export interface Planner3dService {
 
   getSettings(): Promise<Planner3dSettings>;
   updateSettings(body: Planner3dSettingsUpdate): Promise<Planner3dSettings>;
+  /** Changes of the AI room pictures settings, newest first. */
+  settingsHistory(): Promise<HistoryEntry[]>;
   listScheduledTasks(): Promise<ScheduledTask[]>;
   /** Starts one task; answers the list after it. */
   runScheduledTask(key: string): Promise<ScheduledTask[]>;

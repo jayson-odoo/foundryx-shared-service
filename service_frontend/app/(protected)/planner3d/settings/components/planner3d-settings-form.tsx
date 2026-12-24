@@ -19,6 +19,7 @@ import { Alert, AlertIcon, AlertTitle } from '@/components/ui/alert';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent } from '@/components/ui/card';
 import { Input } from '@/components/ui/input';
+import { COARSE_HIT_TARGET_CLASS } from '@/components/ui/primitive-classes';
 import { Skeleton } from '@/components/ui/skeleton';
 import { Switch } from '@/components/ui/switch';
 import { ChangeHint } from '@/components/platform/change-hint';
@@ -381,9 +382,11 @@ export function Planner3dSettingsForm() {
         ))}
         {(settings.studioStaffEnabled || settings.studioPicturesEnabled) && (
           <>
-            <ChangeHint id="planner3d-ai-pictures">
-              New: AI room pictures.
-            </ChangeHint>
+            {settings.geminiConnections.length > 0 && (
+              <ChangeHint id="planner3d-ai-pictures">
+                New: AI room pictures.
+              </ChangeHint>
+            )}
             <FormRow label="Gemini connection">
               {settings.geminiConnections.length === 0 ? (
                 <Alert variant="warning" appearance="light" size="sm">
@@ -392,7 +395,10 @@ export function Planner3dSettingsForm() {
                   </AlertIcon>
                   <AlertTitle>
                     <span>No Gemini connection yet.</span>{' '}
-                    <Link href="/settings/integrations" className="underline">
+                    <Link
+                      href="/settings/integrations"
+                      className={`underline ${COARSE_HIT_TARGET_CLASS}`}
+                    >
                       Add one
                     </Link>
                   </AlertTitle>
@@ -406,6 +412,7 @@ export function Planner3dSettingsForm() {
                     label: c.name,
                   }))}
                   value={settings.geminiConnectionId}
+                  disabled={saving}
                   onChange={(v) =>
                     void saveStudio(
                       { geminiConnectionId: v || null },
@@ -439,7 +446,7 @@ export function Planner3dSettingsForm() {
             <FormRow label="AI pictures this month">
               {settings.picturesThisMonth}
             </FormRow>
-            <FormRow label="AI picture cost this month">
+            <FormRow label="AI picture cost this month (estimate)">
               {formatUsd(settings.picturesSpentThisMonthUsd)}
             </FormRow>
           </>

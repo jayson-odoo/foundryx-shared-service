@@ -314,6 +314,18 @@ class SettingsOut(BaseModel):
     picturesSpentThisMonthUsd: float = 0
 
 
+class SettingsHistoryItem(ApiModel):
+    """One row of the shared History view (frontend ``types/record-history.ts``)."""
+
+    id: str
+    at: datetime
+    who: Optional[str] = None
+    onBehalfOf: Optional[str] = None
+    action: str
+    from_: Optional[str] = Field(default=None, serialization_alias="from")
+    to: Optional[str] = None
+
+
 class SettingsUpdate(BaseModel):
     modelEngine: Literal["claude"]
     anthropicConnectionId: Optional[str] = Field(default=None, max_length=64)

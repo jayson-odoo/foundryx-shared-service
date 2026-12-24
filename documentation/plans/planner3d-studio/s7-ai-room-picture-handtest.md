@@ -47,7 +47,7 @@ SLOT=1
 ## Expected
 1. Saved, the key hidden. "Test connection" in its actions menu reads the same free list.
 2. "Designer for sales staff is on." Four more rows appear below: Gemini connection, AI room
-   pictures, AI pictures this month, AI picture cost this month, and one closable "New:" line above them.
+   pictures, AI pictures this month, AI picture cost this month (estimate), and one closable "New:" line above them.
 3. "Gemini connection saved.", then "AI room pictures is on."
 4. "gemini-nano-banana-3 is on the model list. Nothing was paid." If it is not on the list, the script names the
    picture models that are. Send those names to the lane: the model is one constant (`picture_service.MODEL`).
@@ -57,7 +57,7 @@ SLOT=1
    and the next try needs `--again`.
 7. `google-answer.png` is what Google drew. `picture.png` is the same with the cabinet, mirror, toilet and shower tray
    put back exactly as in `3d-view.png`. This pair answers card question 2: do the products look cut out?
-8. "AI pictures this month" shows 1, "AI picture cost this month" shows its cost.
+8. "AI pictures this month" shows 1, "AI picture cost this month (estimate)" shows its cost.
 9. One row: Render, Succeeded, Gemini.
 10. "Stopped: AI room pictures are off." No new cost.
 11. The copy is gone, and the connection with it.

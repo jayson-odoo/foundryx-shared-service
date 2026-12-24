@@ -285,6 +285,22 @@ class P3Settings(Planner3dBase):
     updated_at = Column(UTCDateTime(), default=_now, onupdate=_now, nullable=False)
 
 
+class P3SettingsEvent(Planner3dBase):
+    """Who turned the paid AI room pictures on or off, or changed their connection (append-only, like the core
+    ``connection_events``). Shown as is: "On" / "Off" or the connection's name then, never a key or an id."""
+
+    __tablename__ = "p3_settings_event"
+    __table_args__ = (Index("ix_p3_settings_event_tenant_created", "tenant_id", "created_at"),)
+
+    id = Column(String, primary_key=True, default=_uuid)
+    tenant_id = Column(String, nullable=False)
+    action = Column(String(64), nullable=False)
+    old_value = Column(String, nullable=True)
+    new_value = Column(String, nullable=True)
+    actor_user_id = Column(String, nullable=True)
+    created_at = Column(UTCDateTime(), default=_now, nullable=False)
+
+
 class P3JobRun(Planner3dBase):
     """Last run of each 3D Planner scheduled task (owner standing rule: every background
     job is listed with last run, last error and Run now). Platform-wide ticks, one row each;
