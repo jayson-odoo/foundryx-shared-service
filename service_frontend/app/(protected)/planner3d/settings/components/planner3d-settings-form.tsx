@@ -7,6 +7,7 @@ import {
   PLANNER3D_ENGINE_LABELS,
   type Planner3dEngine,
   type Planner3dSettings,
+  type Planner3dSettingsUpdate,
 } from '@/types/planner3d';
 import { ApiError } from '@/lib/api-client';
 import { toast } from '@/lib/toast';
@@ -178,11 +179,10 @@ export function Planner3dSettingsForm() {
     }
   };
 
-  // The designer studio's two switches: each saves on its own, like the planner switch.
-  const onStudioSwitch = async (
-    field: 'studioStaffEnabled' | 'studioPublicEnabled',
-    label: string,
-    on: boolean,
+  // The designer studio's settings: each saves on its own, like the planner switch.
+  const saveStudio = async (
+    change: Partial<Planner3dSettingsUpdate>,
+    message: string,
   ) => {
     try {
       await save({
@@ -191,13 +191,21 @@ export function Planner3dSettingsForm() {
         jobCapUsd: settings.jobCapUsd,
         monthlyCapUsd: settings.monthlyCapUsd,
         publicPlannerEnabled: settings.publicPlannerEnabled,
-        [field]: on,
+        ...change,
       });
-      toast.success(`${label} is ${on ? 'on' : 'off'}.`);
+      toast.success(message);
     } catch (err) {
       toast.error(planner3dErrorMessage(err, 'Could not save the settings.'));
     }
   };
+  const onStudioSwitch = (
+    field:
+      | 'studioStaffEnabled'
+      | 'studioPublicEnabled'
+      | 'studioPicturesEnabled',
+    label: string,
+    on: boolean,
+  ) => saveStudio({ [field]: on }, `${label} is ${on ? 'on' : 'off'}.`);
 
   // A field's error goes when the field changes, so the saved value typed back is clean again (F958).
   const edit = (change: Partial<Draft>, field?: keyof typeof errors) => {
@@ -370,6 +378,65 @@ export function Planner3dSettingsForm() {
             />
           </FormRow>
         ))}
+        {(settings.studioStaffEnabled || settings.studioPicturesEnabled) && (
+          <>
+            <FormRow label="Gemini connection">
+              {settings.geminiConnections.length === 0 ? (
+                <Alert variant="warning" appearance="light" size="sm">
+                  <AlertIcon>
+                    <TriangleAlert />
+                  </AlertIcon>
+                  <AlertTitle>
+                    <span>No Gemini connection yet.</span>{' '}
+                    <Link href="/settings/integrations" className="underline">
+                      Add one in Integrations
+                    </Link>
+                  </AlertTitle>
+                </Alert>
+              ) : (
+                <SearchSelect
+                  id="p3-gemini-connection"
+                  ariaLabel="Gemini connection"
+                  options={settings.geminiConnections.map((c) => ({
+                    value: c.id,
+                    label: c.name,
+                  }))}
+                  value={settings.geminiConnectionId}
+                  onChange={(v) =>
+                    void saveStudio(
+                      { geminiConnectionId: v || null },
+                      'Gemini connection saved.',
+                    )
+                  }
+                  placeholder="Choose a connection"
+                  className="w-full sm:max-w-xs"
+                />
+              )}
+            </FormRow>
+            <FormRow label="AI room pictures">
+              <Switch
+                id="p3-studioPicturesEnabled"
+                aria-label="AI room pictures"
+                checked={settings.studioPicturesEnabled}
+                disabled={
+                  saving ||
+                  (!settings.studioPicturesEnabled &&
+                    !settings.geminiConnectionId)
+                }
+                onCheckedChange={(checked) =>
+                  void onStudioSwitch(
+                    'studioPicturesEnabled',
+                    'AI room pictures',
+                    checked === true,
+                  )
+                }
+              />
+            </FormRow>
+            <FormRow label="AI pictures this month">
+              {`${settings.picturesThisMonth} (${formatUsd(settings.picturesSpentThisMonthUsd)})`}
+            </FormRow>
+          </>
+        )}
         <FormRow label="Public bathroom planner">
           <Switch
             id="p3-public-planner"

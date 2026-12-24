@@ -306,6 +306,12 @@ class SettingsOut(BaseModel):
     # DESIGNER-3D-FINISH S2: the designer studio's two switches
     studioStaffEnabled: bool = False
     studioPublicEnabled: bool = False
+    # DESIGNER-3D-AI-RENDER: paid AI room pictures in the studio
+    studioPicturesEnabled: bool = False
+    geminiConnectionId: Optional[str] = None
+    geminiConnections: List[ConnectionOption] = []
+    picturesThisMonth: int = 0
+    picturesSpentThisMonthUsd: float = 0
 
 
 class SettingsUpdate(BaseModel):
@@ -324,6 +330,9 @@ class SettingsUpdate(BaseModel):
     # DESIGNER-3D-FINISH S2: absent = keep the stored value
     studioStaffEnabled: Optional[bool] = None
     studioPublicEnabled: Optional[bool] = None
+    # DESIGNER-3D-AI-RENDER: absent = keep the stored value (a null connection clears it)
+    studioPicturesEnabled: Optional[bool] = None
+    geminiConnectionId: Optional[str] = Field(default=None, max_length=64)
 
 
 class ScheduledTask(ApiModel):

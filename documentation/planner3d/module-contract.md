@@ -368,8 +368,37 @@ Lane SS-STUDIO-ADAPTER-S4, card `documentation/plans/planner3d-studio/s4-studio-
   "input": {"width": 1536, "height": 1024}}]
 ```
 
-`available` stays `false` while `designs/{id}/renders` is not offered (404): the planner3d render draws from the
-captures of a public-planner Save (7.3) and the studio sends none.
+`available` is `true` only for a signed-in salesperson while room pictures are on (G6). Then `reason` is `""`,
+`optionLabel` is `"Style"`, `defaultOption` is `"daylight"` and `options` lists the styles: `daylight` (Daylight),
+`warm_evening` (Warm evening), `bright_white` (Bright white). A guest always reads the entry above.
+
+**G6 AI room pictures `/planner3d/studio/v1/studio/designs/{id}/renders`** (lane DESIGNER-3D-AI-RENDER). Off by
+default: 3D Planner settings, "AI room pictures" with a Gemini connection, and "Designer for sales staff" on. Staff
+token only: a guest token answers `403` on all three routes.
+
+| Route | Answer |
+|---|---|
+| `POST .../renders` | multipart: `payload` = `{"style": "daylight"}` (no other key), `scene` = PNG of the 3D view, `mask` = PNG of the same size, every product pixel with red above 0 and black elsewhere. Each PNG 256 to 1536 px per side, at most 5 MB. `202` with the picture object |
+| `GET .../renders` | a bare array of picture objects, newest first, at most 50 |
+| `GET .../renders/{pictureId}` | one picture object; read it again until `status` is final |
+
+```json
+{"id": "...", "status": "succeeded", "style": "daylight", "createdAt": "2026-12-24T03:00:00Z",
+ "createdBy": "...", "outdated": false, "url": "https://.../planner3d/files/...", "expiresAt": "2026-12-24T04:00:00Z",
+ "error": null}
+```
+
+- `status`: `queued`, `running`, `succeeded`, `failed`. `url` is a signed link (3.1), `null` until `succeeded`; read
+  the picture again for a fresh link. `outdated` is `true` when the design was saved after the picture was asked for.
+  `error` is one plain sentence on a failed picture.
+- Refusals before any paid call: `401`, `403` guest, `404` another company's design, `409` room pictures are off,
+  `422` unreadable view, unknown style or no product in the view, `429` a cap (`publicRendersPerDesign`,
+  `publicDailyRenders`, shared with the hosted planner, and 5 per person per hour). `413` over the size limit.
+- One `POST` makes at most one paid call and nothing repeats it. A failed picture counts towards the caps.
+- Only the view and a fixed sentence per style go to Google: no name, product text or typed text.
+- Every product pixel of the view is put back over the answer and checked (3.4), so the picture shows the products
+  as the 3D view drew them.
+- These jobs send no `render.ready` event and are never given to the pull worker (`404` on every pull route).
 
 **G2 `POST /planner3d/studio/v1/studio/designs/{id}/suggest-layout`.** Body `{"draft": <studio design document>,
 "roomId": "<optional room id>"}`. Read-only: the stored draft is not written. The placement rules are the hosted

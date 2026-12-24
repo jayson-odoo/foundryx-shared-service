@@ -17,6 +17,7 @@ from sqlalchemy.orm import Session
 from app.database import get_db
 from app.services.throttle import Throttled, ThrottleService, client_ip
 
+from ..services.capture_service import PART_MAX_BYTES
 from ..services.errors import P3Error
 from ..studio_adapter import auth, designs, guest, leads, pricing, products, quotations, renders, suggest_layout, symbols
 
@@ -185,7 +186,7 @@ for _name in _EMPTY:
 
 @router.get("/v1/studio/render-providers")
 async def render_providers(request: Request, db: Session = Depends(get_db)):
-    return await _run(_signed_in(db, request, lambda u: renders.providers(), auth.GUEST_CATALOGUE))
+    return await _run(_signed_in(db, request, lambda u: renders.providers(db, u), auth.GUEST_CATALOGUE))
 
 
 # ── MEP ─────────────────────────────────────────────────────────────────────
@@ -292,6 +293,40 @@ async def quotation(design_id: str, request: Request, db: Session = Depends(get_
 async def sync_quotation(design_id: str, request: Request, db: Session = Depends(get_db)):
     body = await _body(request)
     return await _run(_signed_in(db, request, lambda u: quotations.send(db, u, design_id, body), design_id))
+
+
+# ── AI room pictures (contract 3.10 G6): staff only, a guest token is 403 ──
+
+async def _picture_form(request: Request):
+    """``(payload, scene, mask)`` of the multipart body; the body cap already bounds it (gateway_body_cap)."""
+    try:
+        form = await request.form(max_files=2, max_fields=1, max_part_size=1024)
+        raw, scene, mask = form.get("payload"), form.get("scene"), form.get("mask")
+        payload = json.loads(raw) if isinstance(raw, str) else None
+        files = [await f.read(PART_MAX_BYTES + 1) if hasattr(f, "read") else None for f in (scene, mask)]
+    except Exception:  # noqa: BLE001 - an unreadable form is the 422 of the missing parts
+        return None, None, None
+    return payload, files[0], files[1]
+
+
+@router.post("/v1/studio/designs/{design_id}/renders")
+async def start_picture(design_id: str, request: Request, db: Session = Depends(get_db)):
+    # Sign-in first: nobody without a staff token gets a 10 MB form parsed.
+    refused = await _run(_signed_in(db, request, lambda u: None))
+    if refused.status_code != 200:
+        return refused
+    payload, scene, mask = await _picture_form(request)
+    return await _run(_signed_in(db, request, lambda u: renders.start(db, u, design_id, payload, scene, mask)), status=202)
+
+
+@router.get("/v1/studio/designs/{design_id}/renders")
+async def list_pictures(design_id: str, request: Request, db: Session = Depends(get_db)):
+    return await _run(_signed_in(db, request, lambda u: renders.list_(db, u, design_id)))
+
+
+@router.get("/v1/studio/designs/{design_id}/renders/{job_id}")
+async def get_picture(design_id: str, job_id: str, request: Request, db: Session = Depends(get_db)):
+    return await _run(_signed_in(db, request, lambda u: renders.read(db, u, design_id, job_id)))
 
 
 # ── reads EDS needs in a shape, never the catch-all's bare [] ──────────────

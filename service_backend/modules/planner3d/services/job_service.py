@@ -30,6 +30,7 @@ from ..models import (
     KIND_CONVERT,
     KIND_MODEL,
     KIND_RENDER,
+    ENGINE_GEMINI,
     ENGINE_STUB,
     P3Job,
     P3JobFile,
@@ -246,13 +247,14 @@ def _create_with_inputs(
     params: dict,
     inputs: Sequence[Tuple[str, str, bytes, str]],
     source_job_id: Optional[str] = None,
-    design: Optional[Tuple[str, int, str]] = None,
+    design: Optional[Tuple[str, int, Optional[str]]] = None,
+    engine: Optional[str] = None,
 ) -> schemas.JobOut:
     job = P3Job(
         tenant_id=tenant_id,
         kind=kind,
         status=STATUS_QUEUED,
-        engine=settings_service.engine_for(kind),
+        engine=engine or settings_service.engine_for(kind),
         params_json=params,
         created_by_user_id=user_id,
         source_job_id=source_job_id,
@@ -406,10 +408,10 @@ def cancel(db: Session, tenant_id: str, job_id: str) -> schemas.JobOut:
 
 def pull_guard(db: Session, job_id: str) -> None:
     """The Mac pull worker may only touch render / convert jobs: a model job (Claude
-    engine, run inside SS) is ``404`` on every pull route, as if it did not exist, so a
+    engine, run inside SS) and a paid picture job are ``404`` on every pull route, as if it did not exist, so a
     pull-token holder naming itself like the in-SS worker cannot feed a model job."""
     job = repo.get_by_id(db, job_id)
-    if job is not None and job.kind == KIND_MODEL:
+    if job is not None and (job.kind == KIND_MODEL or job.engine == ENGINE_GEMINI):
         raise P3Error(404, "job_not_found", "Job not found.")
 
 

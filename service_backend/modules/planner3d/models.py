@@ -34,6 +34,9 @@ STATUSES = (STATUS_QUEUED, STATUS_RUNNING, STATUS_SUCCEEDED, STATUS_FAILED, STAT
 ENGINE_CLAUDE = "claude"
 ENGINES = (ENGINE_CLAUDE,)
 LEGACY_ENGINE_GPU = "gpu"
+# Paid AI room picture of a studio design (DESIGNER-3D-AI-RENDER): run by the background worker, never by the
+# pull worker, and never requeued (a second run would pay twice).
+ENGINE_GEMINI = "gemini"
 
 DIRECTION_IN = "in"
 DIRECTION_OUT = "out"
@@ -274,6 +277,10 @@ class P3Settings(Planner3dBase):
     # them on; neither follows ``public_planner_enabled``.
     studio_staff_enabled = Column(Boolean, nullable=False, default=False, server_default="false")
     studio_public_enabled = Column(Boolean, nullable=False, default=False, server_default="false")
+    # DESIGNER-3D-AI-RENDER: paid AI room pictures in the studio, OFF until staff turn them on, and the core
+    # ``connections`` row (provider gemini) that holds the key.
+    studio_pictures_enabled = Column(Boolean, nullable=False, default=False, server_default="false")
+    gemini_connection_id = Column(String, nullable=True)
     updated_by = Column(String, nullable=True)
     updated_at = Column(UTCDateTime(), default=_now, onupdate=_now, nullable=False)
 

@@ -16,6 +16,7 @@ const ENGINE_LABELS: Record<string, string> = {
   claude: 'Claude',
   triposr: 'TripoSR',
   stub: 'Test engine',
+  gemini: 'Gemini picture',
 };
 
 export function engineLabel(engine: string | null): string {
