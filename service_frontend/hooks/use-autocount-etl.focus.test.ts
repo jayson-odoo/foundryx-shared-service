@@ -17,9 +17,9 @@ const task = (lastRunAt: string, query = 'SELECT 1') =>
   ({ companyId: 'c1', entityType: 'customer', etlStatus: 'active', lastRunAt, sourceConfig: { query } }) as unknown as AutocountEtlTask;
 const comeBack = () => act(async () => void window.dispatchEvent(new Event('focus')));
 
-async function opened() {
+async function opened(editing = { current: false }) {
   getEtlTask.mockResolvedValueOnce(task('1'));
-  const view = renderHook(() => useAutocountEtlTask('c1', 'customer'));
+  const view = renderHook(() => useAutocountEtlTask('c1', 'customer', editing));
   await waitFor(() => expect(view.result.current.isLoading).toBe(false));
   return view;
 }
@@ -41,8 +41,7 @@ describe('useAutocountEtlTask on focus', () => {
   });
 
   it('keeps the form of a page with unsaved edits, and still shows the new state', async () => {
-    const { result } = await opened();
-    result.current.editing.current = true;
+    const { result } = await opened({ current: true });
     getEtlTask.mockResolvedValueOnce(task('2', 'SELECT 2'));
     await comeBack();
     expect(result.current.task).toMatchObject({ lastRunAt: '2', sourceConfig: { query: 'SELECT 1' } });

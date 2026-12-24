@@ -1,8 +1,8 @@
 'use client';
 
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState, type RefObject } from 'react';
 import { ApiError } from '@/lib/api-client';
-import { readFieldErrors, readTaskError } from '@/lib/autocount-etl';
+import { alertSettingsOf, readFieldErrors, readTaskError } from '@/lib/autocount-etl';
 import {
   defaultPreviewJobPollDelay,
   pollPreviewJob,
@@ -68,6 +68,8 @@ export interface UseAutocountEtlTaskResult {
 export function useAutocountEtlTask(
   companyId: string,
   entityType: string,
+  /** The page's own flag: its form holds unsaved edits. */
+  editing?: RefObject<boolean>,
 ): UseAutocountEtlTaskResult {
   const [task, setTask] = useState<AutocountEtlTask | null>(null);
   const [isLoading, setIsLoading] = useState(true);
@@ -78,6 +80,40 @@ export function useAutocountEtlTask(
   const [reloadKey, setReloadKey] = useState(0);
 
   const reload = useCallback(() => setReloadKey((k) => k + 1), []);
+  const latest = useRef<AutocountEtlTask | null>(null);
+  useEffect(() => {
+    latest.current = task;
+  }, [task]);
+
+  // Back on a page left open: what another window or a run changed shows
+  // without a loader (F1030). Unsaved edits keep the form they started from.
+  useEffect(() => {
+    let left = false;
+    const reread = async () => {
+      const before = latest.current;
+      if (!before) return;
+      const fresh = await autocountService.getEtlTask(companyId, entityType).catch(() => null);
+      // A save or a run that answered meanwhile is newer than this read.
+      if (left || !fresh || latest.current !== before) return;
+      setTask(
+        editing?.current
+          ? {
+              ...fresh,
+              ...alertSettingsOf(before),
+              sourceConfig: before.sourceConfig,
+              sourceImpl: before.sourceImpl,
+              deliveryMode: before.deliveryMode,
+            }
+          : fresh,
+      );
+    };
+    const onFocus = () => void reread();
+    window.addEventListener('focus', onFocus);
+    return () => {
+      left = true;
+      window.removeEventListener('focus', onFocus);
+    };
+  }, [companyId, editing, entityType]);
 
   useEffect(() => {
     let cancelled = false;
