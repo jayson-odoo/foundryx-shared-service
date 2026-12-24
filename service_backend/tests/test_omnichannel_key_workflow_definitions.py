@@ -1407,3 +1407,24 @@ def test_ac_38_131_laid_out_nodes_do_not_overlap_a_kept_position(client, session
     kept = nodes[0]["position"]
     assert kept == {"x": 0, "y": 0}
     assert all(n["position"]["y"] > kept["y"] for n in nodes[1:]), [n["position"] for n in nodes]
+
+
+@pytest.mark.parametrize("via", ["create", "update", "validate"])
+def test_host_field_key_is_not_pinned_to_the_workspace_fields(client, session_factory, via):
+    """A host-owned field key (`ecohub:...`) saves, validates and publishes; the
+    host app owns that list, not this workspace (ECN-626 update-field-source)."""
+    w = _world(client, session_factory)
+    hdr = w["hdr1"]
+    doc = _doc(_node("act", "omnichannel.update_field", {
+        "contactId": "{{ trigger.contact.id }}", "workspaceId": w["ws1"],
+        "fieldKey": "ecohub:lead.budget", "value": "v"}))
+    base = _post(client, hdr, _doc(_comment()))
+    wid = base.json()["id"]
+    if via == "create":
+        r = _post(client, hdr, doc)
+    elif via == "update":
+        r = client.patch(f"{BASE}/workflows/{wid}", json={"draftDefinition": doc}, headers=hdr)
+    else:
+        r = client.post(f"{BASE}/workflows/validate", json={"draftDefinition": doc}, headers=hdr)
+        assert r.json()["valid"] is True, r.json()
+    assert r.status_code in (200, 201), r.text
