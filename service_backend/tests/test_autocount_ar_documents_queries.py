@@ -50,6 +50,9 @@ from tests.test_autocount_line_fingerprint_sweep import _api_company
 AD = ENTITY_AR_DOCUMENTS
 PRESET = DOCUMENT_PRESETS[AD]
 MSSQL_URL = os.environ.get("AR_DOCUMENTS_MSSQL_URL", "")
+if MSSQL_URL and sa.engine.make_url(MSSQL_URL).host not in ("127.0.0.1", "localhost"):
+    # These tests drop and create databases.
+    raise RuntimeError("AR_DOCUMENTS_MSSQL_URL must be a throwaway server on this machine")
 BOOKS = ("BOOK_A", "BOOK_B")
 
 _KO = ("KnockOffKey bigint, DocKey bigint, KnockOffDocType varchar(10), KnockOffDocKey bigint, "
@@ -98,6 +101,8 @@ def _portable(sql: str, book: str) -> str:
     sql = sql.replace("{database}.dbo.", "")
     sql = re.sub(r"CAST\('(\d{4}-\d\d-\d\d)' AS datetime\)", r"'\1 00:00:00'", sql)
     sql = re.sub(r"\bLEFT\((CAST\(:doc_key AS nvarchar\(40\)\)), (\d+)\)", r"substr(\1, 1, \2)", sql)
+    sql = re.sub(r"DATEDIFF\(day, '2000-01-01', ([\w.]+)\)",
+                 r"CAST(julianday(\1) - julianday('2000-01-01') AS integer)", sql)
     return sql.replace("SUBSTRING(", "substr(").replace("NOT LIKE '%[^0-9]%'", "NOT GLOB '*[^0-9]*'")
 
 
@@ -355,6 +360,7 @@ def test_a_billing_document_the_book_no_longer_holds_is_not_named(rig):
     assert not {"IV:404", "CN:405"} & set(sent) and "RI:75" in sent
     [match] = sent["RC:76"]["matches"]
     assert match["target_ref"] == "BOOK_A:RI:75"
+    assert match["target_agent_code"] == "AGENT1"  # the receivable row's own
 
 
 def test_every_kind_carries_its_own_description(rig):
@@ -368,6 +374,11 @@ def test_every_kind_carries_its_own_description(rig):
 def test_a_receipts_unapplied_is_the_stored_figure_never_worked_out(rig):
     rig.book.sql("UPDATE ARPayment SET LocalUnappliedAmount = 1234")
     assert rig.run()["OR:5001"]["unapplied"] == 1234
+
+
+def test_a_credit_notes_unapplied_leaves_out_matches_and_refunds(rig):
+    rig.book.credit_note(77, sold=177, total=100, matched=30, RefundAmt=20)
+    assert rig.run()["CN:177"]["unapplied"] == 50
 
 
 def test_a_cash_sales_invoice_uses_the_cash_sale_ref(rig):
@@ -386,9 +397,13 @@ def test_a_cancelled_document_is_sent_flagged(rig, table, ref):
     assert rig.run()[ref]["cancelled"] is True
 
 
-def test_a_draft_is_not_a_document_yet(rig):
-    rig.book.receipt(5003, amount=1, matched=0, DocStatus="D")
-    assert "OR:5003" not in rig.run()
+@pytest.mark.parametrize("table,ref", [
+    ("ARInvoice", "IV:88213"), ("ARDN", "DN:5"), ("ARCN", "CN:6"), ("ARPayment", "OR:5001"),
+    ("ARRefund", "RF:8"), ("ARAPContra", "CT:9"),
+])
+def test_a_draft_is_not_a_document_yet(rig, table, ref):
+    rig.book.sql(f"UPDATE {table} SET DocStatus = 'D'")
+    assert ref not in rig.run()
 
 
 def test_a_returned_cheque_keeps_its_line(rig):
@@ -442,10 +457,12 @@ def test_nothing_before_july_2024_except_what_was_open_that_day(rig):
     book.match("ARPaymentKnockOff", 9051, 5021, "RI", 22, 10, on=old)
     book.receipt(5022, amount=10, matched=0, day=old, LastModified=long_ago)       # money still free
     book.invoice(23, sold=123, total=10, open_=10, day=old, modified=long_ago, Cancelled="T")
+    book.receipt(5023, amount=10, matched=10, day=old, LastModified=long_ago)      # used after
+    book.match("ARPaymentKnockOff", 9052, 5023, "RI", 21, 10, on=after)
     book.invoice(24, sold=124, total=10, open_=10, day=old, modified=after, Cancelled="T")
     sent = rig.run()
     before = {ref for ref, r in sent.items() if r["doc_date"] < "2024-07-01"}
-    assert before == {"IV:120", "IV:121", "OR:5022", "IV:124"}
+    assert before == {"IV:120", "IV:121", "OR:5022", "OR:5023", "IV:124"}
     assert sent["IV:121"]["doc_date"] == "2024-06-30"  # its own date, never the floor
 
 
@@ -479,6 +496,10 @@ def test_a_match_moved_to_another_document_for_the_same_amount_resends(rig):
 
 @pytest.mark.parametrize("statement,ref", [
     ("UPDATE ARPaymentDTL SET IsRCHQ = 'T'", "OR:5001"),
+    ("UPDATE ARPaymentDTL SET RCHQDate = '2026-11-20'", "OR:5001"),
+    ("UPDATE ARPaymentDTL SET LocalPaymentAmt = 9999", "OR:5001"),
+    ("INSERT INTO ARPaymentDTL (DtlKey, DocKey, LocalPaymentAmt) VALUES (50019, 5001, 0)", "OR:5001"),
+    ("UPDATE ARPaymentKnockOff SET GainLossDate = '2026-11-20'", "OR:5001"),
     ("UPDATE ARPayment SET LocalUnappliedAmount = 1", "OR:5001"),
     ("UPDATE ARInvoice SET Outstanding = 1", "IV:88213"),
     ("UPDATE ARPayment SET Cancelled = 'T'", "OR:5001"),
@@ -487,6 +508,64 @@ def test_a_change_with_no_new_modified_date_resends(rig, statement, ref):
     rig.settle()
     rig.book.sql(statement)
     assert ref in rig.run(RUN_MODE_INCREMENTAL)
+
+
+@pytest.mark.parametrize("statement", [
+    "UPDATE ARPaymentKnockOff SET Amount = CASE KnockOffKey WHEN 9001 THEN 2000 ELSE 6000 END",
+    "UPDATE ARPaymentKnockOff SET KnockOffDocKey = CASE KnockOffKey WHEN 9080 THEN 1 ELSE 80 END",
+    "UPDATE ARPaymentKnockOff SET GainLossDate = CASE KnockOffKey WHEN 9001 "
+    "THEN '2026-11-13 00:00:00' WHEN 9080 THEN '2026-11-12 00:00:00' ELSE '2026-11-14 00:00:00' END",
+])
+def test_two_matches_that_trade_places_resend(rig, statement):
+    # Count, sums, key sums and first and last day all stay the same.
+    rig.book.invoice(80, sold=180, total=5000, open_=0)
+    rig.book.match("ARPaymentKnockOff", 9080, 5001, "RI", 80, 2000, on="2026-11-13 00:00:00")
+    rig.book.match("ARPaymentKnockOff", 9081, 5001, "RI", 80, 0, on="2026-11-14 00:00:00")
+    if "Amount =" in statement:
+        rig.book.sql("DELETE FROM ARPaymentKnockOff WHERE KnockOffKey = 9081")
+    rig.settle()
+    rig.book.sql(statement)
+    assert "OR:5001" in rig.run(RUN_MODE_INCREMENTAL)
+
+
+def test_a_returned_mark_moved_to_another_line_resends(rig):
+    rig.book.receipt(5040, amount=100, matched=0, lines=[100, 100])
+    rig.book.sql("UPDATE ARPaymentDTL SET IsRCHQ = 'T' WHERE DtlKey = 50401")
+    rig.settle()
+    rig.book.sql("UPDATE ARPaymentDTL SET IsRCHQ = CASE DtlKey WHEN 50402 THEN 'T' ELSE 'F' END "
+                 "WHERE DocKey = 5040")
+    sent = rig.run(RUN_MODE_INCREMENTAL)
+    assert [line["returned"] for line in sent["OR:5040"]["payments"]] == [False, True]
+
+
+@pytest.mark.parametrize("closing", ["settled elsewhere", "cheque returned", "matched back-dated"])
+def test_an_older_document_already_sent_is_resent_when_it_closes(rig, closing):
+    # It leaves the July 2024 scope the moment it closes; the CRM still holds it.
+    june = "2024-06-20 00:00:00"
+    rig.book.invoice(20, sold=120, total=10, open_=10, day=june, modified=june)
+    rig.book.receipt(5022, amount=10, matched=0, day=june, LastModified=june)
+    rig.settle()
+    if closing == "settled elsewhere":
+        rig.book.sql("UPDATE ARInvoice SET Outstanding = 0 WHERE DocKey = 20")
+        expected = {"IV:120"}
+    elif closing == "cheque returned":
+        rig.book.sql("UPDATE ARPayment SET PaymentAmt = 0, LocalPaymentAmt = 0, "
+                     "LocalUnappliedAmount = 0 WHERE DocKey = 5022")
+        rig.book.sql("UPDATE ARPaymentDTL SET IsRCHQ = 'T' WHERE DocKey = 5022")
+        expected = {"OR:5022"}
+    else:
+        rig.book.sql("UPDATE ARPayment SET LocalUnappliedAmount = 0 WHERE DocKey = 5022")
+        rig.book.sql("UPDATE ARInvoice SET Outstanding = 0 WHERE DocKey = 20")
+        rig.book.match("ARPaymentKnockOff", 9950, 5022, "RI", 20, 10, on=june)
+        expected = {"IV:120", "OR:5022"}
+    sent = rig.run(RUN_MODE_INCREMENTAL)
+    assert set(sent) == expected
+    assert all(record["unapplied"] == 0 for record in sent.values())
+    if "OR:5022" in sent:  # with its lines, not the header alone
+        assert len(sent["OR:5022"]["payments"]) == 1
+        assert len(sent["OR:5022"]["matches"]) == (closing == "matched back-dated")
+    assert rig.run(RUN_MODE_RECONCILE) == {}
+    assert not [row for row in rig.rows() if row.op == "delete"]
 
 
 def test_a_new_salesperson_on_the_paid_invoice_resends_the_receipt(rig):
@@ -530,7 +609,9 @@ def test_a_count_that_cannot_be_read_is_named_on_the_run(rig, monkeypatch):
     monkeypatch.setitem(DOCUMENT_PRESETS, AD, dataclasses.replace(
         PRESET, left_out_query="SELECT COUNT(*) FROM NoSuchTable WHERE DocDate >= :from_date"))
     assert "OR:5001" in rig.run()
-    assert "cash sales could not be counted" in rig.run_row.error
+    assert "cash sales could not be counted" in str(rig.job.logs_json)
+    assert "cash sales could not be counted" in rig.result["cashSalesError"]
+    assert not rig.run_row.error  # every record went: not a failed integration
 
 
 # 6. shape of the queries

@@ -384,7 +384,19 @@ def test_a_shut_gate_sends_nothing_and_leaves_rows_staged(monkeypatch, _stock_ga
     assert row.status == STAGED
 
 
-def test_receipts_and_refunds_are_pushed_before_the_other_kinds(monkeypatch, _stock_gate_rig):
+def _mixed(db, company_id):
+    return _stage(db, company_id, [
+        _row(DocRef="IV:1", Kind="invoice", _lines=[]),
+        _row(DocRef="OR:2", _lines=[]),
+        _row(DocRef="CN:3", Kind="credit_note", _lines=[]),
+        _row(DocRef="RF:4", Kind="refund", _lines=[]),
+    ])
+
+
+@pytest.mark.parametrize("door", ["auto_push", "approve"])
+def test_receipts_and_refunds_are_pushed_before_the_other_kinds(monkeypatch, _stock_gate_rig, door):
+    from app.models.background_job import JOB_NEEDS_REVIEW
+
     _advertise(monkeypatch, "2.26")
     sent: List[str] = []
 
@@ -394,14 +406,26 @@ def test_receipts_and_refunds_are_pushed_before_the_other_kinds(monkeypatch, _st
 
     monkeypatch.setattr(SorentoSink, "write_batch", write_batch)
     db, company = _stock_gate_rig
-    job, _ = _stage(db, company.id, [
-        _row(DocRef="IV:1", Kind="invoice", _lines=[]),
-        _row(DocRef="OR:2", _lines=[]),
-        _row(DocRef="CN:3", Kind="credit_note", _lines=[]),
-        _row(DocRef="RF:4", Kind="refund", _lines=[]),
-    ])
-    SyncService(db).auto_push(DEFAULT_TENANT_ID, company.id, AD, job_id=job.id)
+    job, _ = _mixed(db, company.id)
+    if door == "auto_push":
+        SyncService(db).auto_push(DEFAULT_TENANT_ID, company.id, AD, job_id=job.id)
+    else:
+        job.status = JOB_NEEDS_REVIEW
+        db.commit()
+        with pytest.raises(Exception):
+            SyncService(db).approve(DEFAULT_TENANT_ID, job.id, actor_user_id="user-1")
     assert set(sent[:2]) == {"receipt", "refund"} and set(sent[2:]) == {"invoice", "credit_note"}
+
+
+def test_a_backlog_over_the_limit_offers_receipts_and_refunds_first(_stock_gate_rig):
+    from modules.autocount.repositories.autocount_repository import StagedRecordRepository
+    from modules.autocount.sync import AUTOCOUNT_SYNC
+
+    db, company = _stock_gate_rig
+    _mixed(db, company.id)
+    rows = StagedRecordRepository(db).list_pending_for_entity(
+        DEFAULT_TENANT_ID, company.id, AD, job_type=AUTOCOUNT_SYNC, limit=2)
+    assert {row.canonical_json["kind"] for row in rows} == {"receipt", "refund"}
 
 
 # 6. nothing real in the output
