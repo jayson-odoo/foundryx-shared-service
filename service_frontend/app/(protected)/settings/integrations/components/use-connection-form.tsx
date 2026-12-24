@@ -201,7 +201,14 @@ export function useConnectionForm(
   const onSave = async (ctx?: { setActiveTab: (id: string) => void }): Promise<boolean> => {
     refused.current.clear();
     const valid = await form.trigger();
-    if (!valid) return false;
+    if (!valid) {
+      const missing = (['provider', 'name'] as const).flatMap((path) => {
+        const message = form.getFieldState(path).error?.message;
+        return message ? [{ path, message }] : [];
+      });
+      if (missing.length) showFieldErrors(missing, ctx?.setActiveTab);
+      return false;
+    }
     const values = form.getValues();
     if (!provider) {
       form.setError('provider', { message: 'Pick a provider.' });
