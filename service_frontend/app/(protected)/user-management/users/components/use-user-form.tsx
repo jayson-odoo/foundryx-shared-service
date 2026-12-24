@@ -144,41 +144,47 @@ export function useUserForm(userId: string | undefined, initialEditing: boolean)
     const onSave = async (): Promise<boolean> => {
       let ok = false;
       await form.handleSubmit(async (values) => {
-        if (creating) {
-          const created = await userService.create({
-            name: values.name,
-            email: values.email,
-            roleIds: values.roleIds,
-            status: values.status,
-          });
-          if (fx) {
-            toast.fxDone({
-              what: `${created.name || values.name} invited`,
-              forWhom: created.email || values.email,
-              byWhom: 'you',
+        try {
+          if (creating) {
+            const created = await userService.create({
+              name: values.name,
+              email: values.email,
+              roleIds: values.roleIds,
+              status: values.status,
             });
+            if (fx) {
+              toast.fxDone({
+                what: `${created.name || values.name} invited`,
+                forWhom: created.email || values.email,
+                byWhom: 'you',
+              });
+            } else {
+              toast.success('User created - invitation sent.');
+            }
+            router.push(userFormPath(created.id));
           } else {
-            toast.success('User created - invitation sent.');
+            const updated = await userService.update(userId, {
+              name: values.name,
+              // Admin instant path (plan 04) - own email never rides this PATCH.
+              email: isSelf ? undefined : values.email,
+              roleIds: values.roleIds,
+              // INVITED is system-managed - don't let a save flip it.
+              status: user?.status === 'INVITED' ? undefined : values.status,
+            });
+            setUser(updated);
+            form.reset(toFormValues(updated));
+            if (fx) {
+              toast.fxDone({ what: `${updated.name || updated.email} saved`, byWhom: 'you' });
+            } else {
+              toast.success('User updated.');
+            }
           }
-          router.push(userFormPath(created.id));
-        } else {
-          const updated = await userService.update(userId, {
-            name: values.name,
-            // Admin instant path (plan 04) - own email never rides this PATCH.
-            email: isSelf ? undefined : values.email,
-            roleIds: values.roleIds,
-            // INVITED is system-managed - don't let a save flip it.
-            status: user?.status === 'INVITED' ? undefined : values.status,
-          });
-          setUser(updated);
-          form.reset(toFormValues(updated));
-          if (fx) {
-            toast.fxDone({ what: `${updated.name || updated.email} saved`, byWhom: 'you' });
-          } else {
-            toast.success('User updated.');
-          }
+          ok = true;
+        } catch (err: unknown) {
+          // A refused save (403 permission ceiling, 409 last active Admin,
+          // 422) keeps the form open with its answers and shows the reason.
+          toast.error(err instanceof Error && err.message ? err.message : 'Could not save the user.');
         }
-        ok = true;
       })();
       return ok;
     };

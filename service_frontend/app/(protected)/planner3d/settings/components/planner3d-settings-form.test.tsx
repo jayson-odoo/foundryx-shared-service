@@ -35,6 +35,8 @@ const BASE: Planner3dSettings = {
   stubRendersOnPublicPage: false,
   workerConfigured: false,
   plannerCode: null,
+  studioStaffEnabled: false,
+  studioPublicEnabled: false,
 };
 
 beforeEach(() => {
@@ -114,6 +116,31 @@ describe('Planner3dSettingsForm', () => {
       }),
     );
     expect((screen.getByDisplayValue('80') as HTMLInputElement).value).toBe('80');
+  });
+
+  it.each([
+    ['Designer for sales staff', 'studioStaffEnabled'],
+    ['Public designer page', 'studioPublicEnabled'],
+  ])('shows the %s switch OFF and saves only it, at once', async (name, field) => {
+    render(<Planner3dSettingsForm />);
+    const monthly = await screen.findByDisplayValue('50.00');
+    fireEvent.change(monthly, { target: { value: '80' } });
+    const toggle = screen.getByRole('switch', { name });
+    expect(toggle.getAttribute('aria-checked')).toBe('false');
+    fireEvent.click(toggle);
+    await waitFor(() =>
+      expect(updateSettings).toHaveBeenCalledWith({
+        modelEngine: 'claude',
+        anthropicConnectionId: 'c1',
+        jobCapUsd: 2,
+        monthlyCapUsd: 50,
+        publicPlannerEnabled: false,
+        [field]: true,
+      }),
+    );
+    await waitFor(() =>
+      expect(screen.getByRole('switch', { name }).getAttribute('aria-checked')).toBe('true'),
+    );
   });
 
   it('shows the render limits and saves them as whole numbers (PLANNER-3D-PUB-S5)', async () => {
@@ -199,9 +226,9 @@ describe('Model engine', () => {
 });
 
 describe('3D Planner scheduled tasks source', () => {
-  it('lists and runs through the planner3d service with the settings permission', async () => {
+  it('Run now needs the platform key: tenants see the list only (FOSS-28)', async () => {
     const { PLANNER3D_TASK_SOURCE } = await import('@/hooks/use-planner3d');
-    expect(PLANNER3D_TASK_SOURCE.managePermission).toBe('planner3d.settings.manage');
+    expect(PLANNER3D_TASK_SOURCE.managePermission).toBe('tenants.manage_modules');
     expect(PLANNER3D_TASK_SOURCE.viewKey).toBe('planner3d.scheduled-tasks');
   });
 });

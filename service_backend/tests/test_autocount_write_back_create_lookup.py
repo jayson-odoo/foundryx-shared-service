@@ -2,7 +2,7 @@
 gateway route with the fake vendor stamping ``CreatedTimeStamp`` / ``LastModified`` (MYT, no zone, ms).
 
 A first POST that may have landed (answer lost) is looked up on the next resend of the same key:
-found -> done (locked, no second POST); none -> released (one POST); several -> needs attention.
+found -> done (locked, no second POST); none -> released once the first save had time to finish (one POST); several -> needs attention.
 """
 
 from __future__ import annotations
@@ -15,6 +15,7 @@ import pytest
 
 from app.main import app  # noqa: F401
 from modules.autocount.models import AcApiCallLog, AcWriteOperation
+from tests.autocount_create_age import age_creates
 from tests.test_autocount_write_back_call_log import assert_one_row_per_call
 from tests.test_autocount_write_back_gateway_qtso import PREFIX, Gw, code, create_body
 from tests.test_autocount_write_back_operations import OpHarness, db, h  # noqa: F401
@@ -79,6 +80,7 @@ def test_new_number_nothing_created_posts_once_more(client, h, gw, mode):
     r1 = client.post(URL, json=body(), headers=gw.hdr("cl-2"))
     assert r1.json()["outcome"] in ("vendor_error", "pending_verification")
     assert h.vendor.docs["PO"] == []
+    age_creates(h.db)  # AutoCount had time to finish the first save
     r2 = client.post(URL, json=body(), headers=gw.hdr("cl-2"))
     assert r2.status_code == 200 and r2.json()["outcome"] == "done", r2.text
     assert len(posts(h)) == 2 and len(h.vendor.docs["PO"]) == 1
@@ -99,6 +101,7 @@ def test_new_number_two_identical_documents_in_the_window_need_attention_with_no
 def _not_a_match(client, h, gw, key, mutate):
     first_attempt_landed(client, h, gw, key, body())
     mutate(h.vendor.docs["PO"][0])
+    age_creates(h.db)
     r = client.post(URL, json=body(), headers=gw.hdr(key))
     assert r.status_code == 200 and r.json()["outcome"] == "done", r.text
     assert len(posts(h)) == 2  # the look-alike was not ours: one fresh POST
@@ -213,5 +216,6 @@ def test_numbered_body_found_with_different_lines_is_not_ours_and_the_create_run
     b = body(docno="PO-NUM-2")
     first_attempt_landed(client, h, gw, "cl-8", b)
     h.vendor.docs["PO"][0]["Details"][0]["Qty"] = 9  # someone else's document with that number
+    age_creates(h.db)
     client.post(URL, json=b, headers=gw.hdr("cl-8"))
     assert len(posts(h)) == 2  # not ours -> released -> one more POST (AutoCount then answers for the number)

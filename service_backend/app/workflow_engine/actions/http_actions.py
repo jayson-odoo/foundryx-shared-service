@@ -265,8 +265,7 @@ def perform_request(
     capped response. ``started`` is the monotonic start of the whole node: the
     deadline covers everything since then. Shared by ``http.request`` and the
     signed host call, which builds its body itself and must not have it
-    merge-rendered a second time. ``fail_on_status=False`` returns a non-2xx
-    reply (``ok`` false, ``body``) so the caller can read the host's own message."""
+    merge-rendered a second time."""
     if default_content_type and not any(k.lower() == "content-type" for k in headers):
         headers["Content-Type"] = default_content_type
 

@@ -815,7 +815,7 @@ def test_sql_log_control_records_statements_and_commits(session_factory, sql_log
 # ── A2: sign-in is checked by token signature alone, before the body ────────
 def _resigned(scn: Scenario, kind: str) -> Dict[str, str]:
     """The scenario's own valid bearer, re-signed the wrong way (or not at all)."""
-    from jose import jwt
+    import jwt
     from datetime import datetime, timedelta, timezone
 
     from app.config import settings
@@ -824,7 +824,7 @@ def _resigned(scn: Scenario, kind: str) -> Dict[str, str]:
         return {}
     if kind == "malformed":
         return {"Authorization": "Bearer not-a-real-token"}
-    claims = jwt.get_unverified_claims(scn.headers["Authorization"].split(" ", 1)[1])
+    claims = _unverified_claims(scn.headers["Authorization"].split(" ", 1)[1])
     if kind == "wrong_secret":
         secret = "a-different-signing-secret-0123456789"
     else:
@@ -861,11 +861,11 @@ def test_a_suspended_tenant_is_refused_with_403(scenario, session_factory):
 
 @pytest.mark.parametrize("scenario", [n for n in SIGNED_IN_SCENARIOS if "inbox" not in n], indirect=True)
 def test_a_signed_token_for_an_unknown_user_is_401(scenario):
-    from jose import jwt
+    import jwt
 
     from app.config import settings
 
-    claims = jwt.get_unverified_claims(scenario.headers["Authorization"].split(" ", 1)[1])
+    claims = _unverified_claims(scenario.headers["Authorization"].split(" ", 1)[1])
     claims["sub"] = "no-such-user"
     token = jwt.encode(claims, settings.jwt_secret, algorithm=settings.jwt_algorithm)
     run = asyncio.run(_drive(scenario, hold=False, headers={"Authorization": f"Bearer {token}"}))
@@ -1082,18 +1082,18 @@ REFUSAL_REQUESTS = 5
 def _refused_headers(scn: Scenario, kind: str, session_factory) -> Optional[Dict[str, str]]:
     """Set up one way a correctly signed request is refused after the body; returns
     the headers to send (None = the scenario's own)."""
-    from jose import jwt
+    import jwt
 
     from app.config import settings
     from app.models import DEFAULT_TENANT_ID
 
     if kind == "unknown_user":
-        claims = jwt.get_unverified_claims(scn.headers["Authorization"].split(" ", 1)[1])
+        claims = _unverified_claims(scn.headers["Authorization"].split(" ", 1)[1])
         claims["sub"] = "no-such-user"
         token = jwt.encode(claims, settings.jwt_secret, algorithm=settings.jwt_algorithm)
         return {"Authorization": f"Bearer {token}"}
     if kind == "embed_without_workspace":
-        claims = jwt.get_unverified_claims(scn.headers["Authorization"].split(" ", 1)[1])
+        claims = _unverified_claims(scn.headers["Authorization"].split(" ", 1)[1])
         claims.pop("workspaceId")
         token = jwt.encode(claims, settings.jwt_secret, algorithm=settings.jwt_algorithm)
         return {"Authorization": f"Bearer {token}"}
@@ -1288,7 +1288,7 @@ def test_a_token_body_with_a_non_integer_length_still_counts_against_the_cap(con
 @pytest.mark.parametrize("shape", ["tenant_id", "workspaceId", "external_agent_id", "connection_id",
                                    "ideation_claims"])
 def test_an_embed_token_missing_a_required_claim_is_refused_before_the_body(scenario, shape, sql_log):
-    from jose import jwt
+    import jwt
 
     from app.config import settings
     from app.models import DEFAULT_TENANT_ID
@@ -1301,7 +1301,7 @@ def test_an_embed_token_missing_a_required_claim_is_refused_before_the_body(scen
             "email": None, "name": None, "phone": None, "ideas_manage": None, "scope": "ideation",
         })
     else:
-        claims = jwt.get_unverified_claims(scenario.headers["Authorization"].split(" ", 1)[1])
+        claims = _unverified_claims(scenario.headers["Authorization"].split(" ", 1)[1])
         assert claims.pop(shape)  # control: the real token carries the claim
         token = jwt.encode(claims, settings.jwt_secret, algorithm=settings.jwt_algorithm)
     sql_log.clear()
@@ -1309,3 +1309,10 @@ def test_an_embed_token_missing_a_required_claim_is_refused_before_the_body(scen
     assert run.status == 401, run.body
     assert run.receive_calls == 0, "the body was requested for an embed token missing a required claim"
     assert sql_log == [], f"{len(sql_log)} statement(s) ran, first: {sql_log[0]!r}"
+
+
+def _unverified_claims(token: str) -> dict:
+    """A token's claims without checking its signature (test inspection only)."""
+    import jwt
+
+    return jwt.decode(token, options={"verify_signature": False})

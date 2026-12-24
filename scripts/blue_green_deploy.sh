@@ -26,12 +26,12 @@ cd "$(dirname "$0")/.."   # repo root containing docker-compose.yml
 : "${APP_DOMAIN:?must be set (the single domain, e.g. icp-demo.foundryx.my)}"
 : "${TLS_EMAIL:?must be set (Caddy ACME email)}"
 BACKEND_PATH="${BACKEND_PATH:-/be}"   # path prefix the backend is served under
-# Sorento designer studio (ECOHUB-DESIGNER-FORK): OPT-IN. Only with STUDIO_IMAGE
-# set (env or .env) is it pulled, started after the swap and routed at /studio/*.
+# Sorento designer studio: hosted once its image is pinned in docker-compose.yml (services.studio.image;
+# the tag "unset" = not hosted). Then it is pulled, started after the swap and routed at /studio/*.
+# Who may open it is data: the two switches in 3D Planner settings.
+STUDIO_PIN=$(awk '/^  studio:/{s=1;next} s&&/^  [^ ]/{exit} s&&$1=="image:"{gsub(/["\047]/,"",$2);print $2;exit}' docker-compose.yml 2>/dev/null || true)
 STUDIO_ENABLED=0
-if [ -n "${STUDIO_IMAGE:-}" ] || grep -qE '^STUDIO_IMAGE=.+' .env 2>/dev/null; then STUDIO_ENABLED=1; fi
-STUDIO_HOST_PORT="${STUDIO_HOST_PORT:-$(sed -n 's/^STUDIO_HOST_PORT=//p' .env 2>/dev/null | tail -1)}"
-STUDIO_HOST_PORT="${STUDIO_HOST_PORT:-3300}"
+case "$STUDIO_PIN" in ""|*:unset) ;; *) STUDIO_ENABLED=1 ;; esac
 export IMAGE_TAG
 
 # REDIS_PASSWORD: ONE reader used by the pre-flight check below and by the Redis
@@ -96,8 +96,10 @@ TICK_SECONDS=2
 # remotely. Taken BEFORE .active_color is read. The kernel drops the lock when
 # this process exits, however it exits (no stale-lock cleanup needed).
 DEPLOY_LOCK_FILE="${DEPLOY_LOCK_FILE:-.blue_green_deploy.lock}"
-# 5 min: a full deploy itself can take ~11 min worst case (4 min health + drain
-# + 4 x 90s worker gates), and wait + deploy must fit the CI step's 18 min.
+# 5 min: a full deploy itself can wait 18 min worst case (2 x 4 min health +
+# release counts + drain + 6 x 90s worker gates), the designer studio after it at most 5 min (step
+# 7d), and ssh port + lock + deploy + studio must fit the CI step's 35 min, with
+# the rest left for the image pulls.
 DEPLOY_LOCK_TIMEOUT_SECONDS="${DEPLOY_LOCK_TIMEOUT_SECONDS:-300}"
 if ! command -v flock >/dev/null 2>&1; then
   echo "::error::DEPLOY ABORTED (flock not found - install util-linux). Refusing to deploy without the deploy lock." >&2
@@ -277,12 +279,18 @@ NEW_BACKEND_CID=$(docker compose ps -q "backend_${NEW}")
 docker exec "$NEW_BACKEND_CID" python -m modules.autocount.write_back.admin check-line-notes \
   || abort_new_color backend "AutoCount line notes check failed"
 
+# 3c. Report only: count of embed connections and Feedback tenants to check before the next releases. Two lines of
+#     numbers (public logs). timeout ends the docker client; the counts set their own statement and lock timeouts in
+#     the container. A failure or a count out of time prints "unknown"; it never stops the deploy.
+echo "==> Counting embed connections and Feedback tenants"
+timeout -k 5 15 docker exec "$NEW_BACKEND_CID" python -m modules.ideation.release_check 2>/dev/null || { echo "EMBED_PRODUCT_OTHER_TENANT unknown"; echo "FEEDBACK_WILL_BE_ADDED unknown"; }
+
 # 4. Swap Caddy to the new color (rewrite fragment + graceful reload).
 echo "==> Swapping Caddy to ${NEW} (frontend:${NEW_FE_PORT} backend:${NEW_BE_PORT} under ${BACKEND_PATH})"
 # The studio keeps the /studio prefix (handle, not handle_path): its basePath is /studio.
 STUDIO_CADDY=""
 if [ "$STUDIO_ENABLED" = "1" ]; then
-  STUDIO_CADDY=$(printf '\t# Sorento designer studio (opt-in, STUDIO_IMAGE).\n\thandle /studio/* {\n\t\treverse_proxy 127.0.0.1:%s {\n\t\t\theader_up Host {host}\n\t\t}\n\t}\n_' "$STUDIO_HOST_PORT")
+  STUDIO_CADDY=$(printf '\t# Sorento designer studio.\n\thandle /studio/* {\n\t\treverse_proxy 127.0.0.1:3300 {\n\t\t\theader_up Host {host}\n\t\t}\n\t}\n_')
   STUDIO_CADDY="${STUDIO_CADDY%_}"
 fi
 TMP_CADDY=$(mktemp)
@@ -342,11 +350,6 @@ echo "==> Recreating Celery workers + beat on new image"
 # The Planner 3D script runner first (no db/redis/env; NOT health-gated: a runner
 # problem only fails Claude 3D jobs with a plain message, never the release).
 docker compose up -d --force-recreate --no-deps planner3d_runner || echo "::warning::planner3d_runner did not start - Claude 3D jobs will fail until it does"
-# The designer studio (opt-in): NOT health-gated, a studio problem never fails the release.
-if [ "$STUDIO_ENABLED" = "1" ]; then
-  { docker compose --profile studio pull studio && docker compose --profile studio up -d --no-deps studio; } \
-    || echo "::warning::studio did not start - the designer studio at /studio is down until it does"
-fi
 docker compose up -d --force-recreate --no-deps worker_workflow worker_jobs worker_jobs_docs worker_omni worker_planner3d beat
 
 # 6b. Health-gate the celery containers (sorento-crm pattern: a positive
@@ -441,6 +444,41 @@ if ! grep -q 'NOAUTH' <<<"$noauth_reply"; then
   exit 1
 fi
 echo "    redis authenticated PING ok, unauthenticated refused"
+
+# 7d. The designer studio, last: everything the release itself needs is done, so a slow or refusing registry can only
+#     cost the studio. NOT health-gated, a studio problem never fails the release. Its cookie secret is derived from
+#     the master secret inside the new backend and reaches compose in a private file that is removed at once: never in
+#     .env, on a command line or in the log. The image is private: it is pulled as the robot account saved in the
+#     operator's Settings > Integrations ("Designer image"), under a throwaway docker config, never the host's own.
+start_studio() (
+  # A subshell, so the trap removes the folder on every way out, a killed deploy included. A deploy killed the hard
+  # way (KILL, power) runs no trap: the next one, which holds the deploy lock, removes what it left.
+  rm -rf "${TMPDIR:-/tmp}"/foundryx-studio.* || true
+  work=$(mktemp -d "${TMPDIR:-/tmp}/foundryx-studio.XXXXXX") || exit 1
+  # The limits below add up to less than the lock wait above: a CI retry then gets the lock.
+  within() { if command -v timeout >/dev/null 2>&1; then timeout -k 2 "$@"; else shift; "$@"; fi; }
+  # Signed out too: a host with its own credential store keeps the token there, not in the folder.
+  cleanup() { within 8 docker --config "$work/docker" logout ghcr.io >/dev/null 2>&1; rm -rf "$work"; }
+  trap cleanup EXIT
+  trap 'exit 1' HUP INT TERM
+  mkdir "$work/docker" || exit 1
+  login=$(within 20 docker exec "$NEW_BACKEND_CID" python -m modules.planner3d.studio_adapter.image_registry | tail -1)
+  if ! [[ "$login" =~ ^[A-Za-z0-9-]+:[A-Za-z0-9_]+$ ]]; then
+    echo "::warning::no sign-in for the designer image - add \"Designer image\" in the operator's Settings > Integrations"
+    exit 1
+  fi
+  printf '%s' "${login#*:}" | within 20 docker --config "$work/docker" login ghcr.io -u "${login%%:*}" --password-stdin >/dev/null || exit 1
+  within 160 docker --config "$work/docker" pull "$STUDIO_PIN" || exit 1
+  secret=$(within 20 docker exec "$NEW_BACKEND_CID" python -m modules.planner3d.studio_adapter.session_secret | tail -1)
+  [[ "$secret" =~ ^[0-9a-f]{64}$ ]] || exit 1
+  override="$work/override.yml"
+  printf 'services:\n  studio:\n    environment:\n      AUTH_SECRET: "%s"\n' "$secret" > "$override" || exit 1
+  within 60 docker compose -f docker-compose.yml -f "$override" --profile studio up -d --no-deps studio
+)
+if [ "$STUDIO_ENABLED" = "1" ]; then
+  echo "==> Starting the designer studio"
+  start_studio || echo "::warning::studio did not start - the release itself is complete; check foundryx_ss_studio on the host, then deploy again"
+fi
 
 # 8. Prune dangling images.
 docker image prune -f >/dev/null || true

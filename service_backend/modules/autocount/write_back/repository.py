@@ -316,6 +316,19 @@ class OperationRepository:
                     numbers.add(result["docNo"])
         return keys, numbers
 
+    def claim_pending(self, tenant_id: str, company_id: str, operation_id: str) -> bool:
+        """``pending_verification`` -> ``in_progress`` in place, for ONE caller: False when another took it."""
+        return bool(
+            self.db.query(AcWriteOperation)
+            .filter(
+                AcWriteOperation.tenant_id == tenant_id,
+                AcWriteOperation.company_id == company_id,
+                AcWriteOperation.id == operation_id,
+                AcWriteOperation.status == OUTCOME_PENDING,
+            )
+            .update({AcWriteOperation.status: "in_progress"}, synchronize_session=False)
+        )
+
     def delete(self, row: AcWriteOperation) -> None:
         self.db.delete(row)
         self.db.flush()

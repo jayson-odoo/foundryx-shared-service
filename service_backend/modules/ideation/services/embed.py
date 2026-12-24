@@ -31,11 +31,12 @@ from datetime import datetime, timedelta, timezone
 from typing import Any, Dict, List, Optional
 
 from cryptography.fernet import InvalidToken
-from jose import jwt
-from jose.exceptions import ExpiredSignatureError, JWTClaimsError, JWTError
+import jwt
+from jwt import ExpiredSignatureError, PyJWTError
 from sqlalchemy.orm import Session
 
 from app.config import settings
+from app.models.catalog import Product
 from app.secrets import decrypt_secret, encrypt_secret
 from app.assertions import EXP_TOO_FAR_MESSAGE, assertion_failure_message, exp_too_far
 from app.security import create_access_token, decode_access_token
@@ -48,7 +49,7 @@ ASSERTION_TYP = "assertion"
 EMBED_TOKEN_TYP = "embed"
 EMBED_TOKEN_TTL_MINUTES = 5
 # Reject an assertion minted "in the future" beyond this clock-skew tolerance
-# (jose validates ``exp`` but not a future ``iat``).
+# (the library's own future-``iat`` check is off so this skew applies).
 IAT_SKEW_SECONDS = 60
 
 
@@ -60,6 +61,33 @@ class IdeationEmbedError(Exception):
         self.status_code = status_code
         self.code = code
         self.message = message
+
+
+class EmbedProductNotFound(ValueError):
+    """``product_id`` is not a product of the connection's tenant (FOSS-30)."""
+
+
+EMBED_PRODUCT_NOT_FOUND_DETAIL = "product_id does not resolve to a product for this workspace."
+
+
+def product_in_tenant(db: Session, tenant_id: str, product_id: Optional[str]) -> bool:
+    """True when ``product_id`` is empty (an unscoped connection) or names a
+    product of ``tenant_id``. The id is resolved WITH the tenant every time it is
+    written and every time it is used, so another tenant's product id never
+    scopes this tenant's embed (FOSS-30)."""
+    if not product_id:
+        return True
+    return (
+        db.query(Product.id)
+        .filter(Product.id == product_id, Product.tenant_id == tenant_id)
+        .first()
+        is not None
+    )
+
+
+def _require_product_in_tenant(db: Session, tenant_id: str, product_id: Optional[str]) -> None:
+    if not product_in_tenant(db, tenant_id, product_id):
+        raise EmbedProductNotFound(product_id)
 
 
 @dataclass
@@ -117,6 +145,8 @@ def upsert_connection(
     if not connection_id or not tenant_id or not signing_secret:
         raise ValueError("connection_id, tenant_id and signing_secret are required")
     origins = [o for o in (allowed_origins or []) if isinstance(o, str) and o]
+    product_id = product_id or None
+    _require_product_in_tenant(db, tenant_id, product_id)
     row = (
         db.query(EmbedConnection)
         .filter(EmbedConnection.connection_id == connection_id)
@@ -207,6 +237,7 @@ def update_connection_fields(
             o for o in (allowed_origins or []) if isinstance(o, str) and o
         ]
     if product_id is not _UNSET:
+        _require_product_in_tenant(db, tenant_id, product_id or None)
         row.product_id = product_id or None
     if is_active is not _UNSET:
         row.is_active = bool(is_active)
@@ -273,7 +304,7 @@ def verify_and_mint(
     # blocks an alg-confusion downgrade.
     try:
         header = jwt.get_unverified_header(assertion)
-    except JWTError:
+    except PyJWTError:
         raise IdeationEmbedError(401, "invalid_assertion", "Malformed assertion.")
     if header.get("alg") != settings.jwt_algorithm:
         raise IdeationEmbedError(401, "invalid_assertion", "Unsupported assertion algorithm.")
@@ -289,11 +320,12 @@ def verify_and_mint(
             secret,
             algorithms=[settings.jwt_algorithm],
             audience=ASSERTION_AUDIENCE,
-            options={"require_exp": True},
+            # A future ``iat`` is judged below with IAT_SKEW_SECONDS of grace; ``exp`` is required (FOSS-27).
+            options={"verify_iat": False, "require": ["exp"]},
         )
     except ExpiredSignatureError:
         raise IdeationEmbedError(401, "expired", "Assertion has expired.")
-    except (JWTClaimsError, JWTError):
+    except PyJWTError:
         raise IdeationEmbedError(401, "invalid_assertion", assertion_failure_message(assertion))
 
     if claims.get("iss") != ASSERTION_ISSUER:
@@ -306,6 +338,14 @@ def verify_and_mint(
         raise IdeationEmbedError(401, "invalid_assertion", "Assertion issued in the future.")
     if exp_too_far(claims, _now().timestamp()):
         raise IdeationEmbedError(401, "invalid_assertion", EXP_TOO_FAR_MESSAGE)
+
+    # FOSS-30 read-time check (after the signature, so an unauthenticated
+    # caller learns nothing about the scope): a scope stored before the write check (or a
+    # product since moved or deleted) must not scope this tenant's embed.
+    if not product_in_tenant(db, conn.tenant_id, conn.product_id):
+        raise IdeationEmbedError(
+            401, "invalid_connection", "Embed is not configured for this connection."
+        )
 
     expires_at = _now() + timedelta(minutes=EMBED_TOKEN_TTL_MINUTES)
     token = create_access_token(
@@ -353,7 +393,7 @@ def resolve_embed_token(db: Session, token: str) -> EmbedTokenPrincipal:
         raise IdeationEmbedError(401, "invalid_token", "Missing embed token.")
     try:
         payload = decode_access_token(token)
-    except JWTError:
+    except PyJWTError:
         raise IdeationEmbedError(401, "invalid_token", "Invalid or expired session.")
     if payload.get("typ") != EMBED_TOKEN_TYP:
         raise IdeationEmbedError(401, "invalid_token", "Not an embed token.")
@@ -370,6 +410,12 @@ def resolve_embed_token(db: Session, token: str) -> EmbedTokenPrincipal:
         .first()
     )
     if conn is None or conn.tenant_id != tenant_id:
+        raise IdeationEmbedError(401, "invalid_token", "Embed connection is no longer active.")
+    # FOSS-30: the token's product scope must still be this connection's and a
+    # product of this tenant (a re-scoped connection ends its live tokens).
+    if (payload.get("product_id") or None) != (conn.product_id or None) or not product_in_tenant(
+        db, tenant_id, conn.product_id
+    ):
         raise IdeationEmbedError(401, "invalid_token", "Embed connection is no longer active.")
     return EmbedTokenPrincipal(
         tenant_id=tenant_id,

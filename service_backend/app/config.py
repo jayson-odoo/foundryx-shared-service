@@ -150,6 +150,9 @@ class Settings(BaseSettings):
     throttle_lead_gateway_window_minutes: int = 15
     throttle_lead_gateway_key_max_requests: int = 600
     throttle_lead_gateway_key_window_minutes: int = 5
+    # FOSS-28: gateway key create + revoke per tenant (a key can mint keys).
+    throttle_lead_key_admin_max: int = 30
+    throttle_lead_key_admin_window_minutes: int = 60
     # Hub Connector hub read API: bad keys per IP, then requests per key.
     throttle_hub_api_max_fails: int = 30
     throttle_hub_api_window_minutes: int = 15
@@ -268,8 +271,11 @@ class Settings(BaseSettings):
     # AUTOCOUNT_WRITE_TIMEOUT_RETRIES); AutoCount itself governs whether a repeat applies.
     autocount_write_timeout_retries: int = 1
 
-    # Environment
-    environment: str = "development"
+    # Environment. FOSS-29: "production" when ENVIRONMENT is unset, so a host
+    # started without it runs no development relaxation (unsigned webhooks, the
+    # AI stub, loopback hosts, open API docs ...). Dev boxes, CI, the test suite
+    # (tests/conftest.py) and crew test copies (scripts/test-copy.sh) set it.
+    environment: str = "production"
     debug: bool = False
     # Demo/operator login accounts are created at boot ONLY when this explicit
     # non-prod flag is set (default off) and never when environment is
