@@ -145,7 +145,7 @@ export interface ResourceFormConfig<T> {
   /** RHF dirty flag - gates the unsaved-changes guard. */
   isDirty: boolean;
   /** Commit edits. Return false to stay in edit mode (validation failed). */
-  onSave: () => Promise<boolean> | boolean;
+  onSave: (ctx?: { setActiveTab: (id: string) => void }) => Promise<boolean> | boolean;
   /**
    * Withhold the Save/Create button while a REQUIRED pick is still missing
    * (foolproof-UI: a create form whose only input is a picker must not offer a

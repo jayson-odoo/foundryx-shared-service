@@ -155,6 +155,8 @@ class GatewayJobOut(BaseModel):
     id: str
     kind: str
     status: str
+    state: str
+    queuePosition: Optional[int] = None
     engine: Optional[str] = None
     createdAt: Optional[str] = None
     startedAt: Optional[str] = None

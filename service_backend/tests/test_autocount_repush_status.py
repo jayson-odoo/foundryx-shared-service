@@ -930,17 +930,16 @@ def test_an_error_from_before_the_press_is_not_the_answer_to_it(world):
     assert body["lastRunError"] and body["sendError"] is None
 
 
-def test_run_now_during_an_open_read_does_not_leave_the_repush_until_tomorrow(world, monkeypatch):
+def test_run_now_during_an_open_read_goes_on_with_it(world, monkeypatch):
     monkeypatch.setattr(settings, "autocount_page_size", 2)
     monkeypatch.setattr(settings, "autocount_run_time_budget_seconds", 0)
     world.add(*(world.order(n) for n in range(4)))
     world.press()
     assert world.tick().truncated is True
     monkeypatch.setattr(settings, "autocount_run_time_budget_seconds", 600)
-    world.run("manual")
-    assert world.state()[0] == "reading"
-    assert world.tick().mode == "reconcile"
+    assert world.run("manual").mode == "reconcile"
     assert world.state() == ("done", 0)
+    assert Counter(world.crm.sent) == _numbers(4)
 
 
 def test_a_draft_task_shows_no_repush(world):
@@ -1539,3 +1538,99 @@ def test_a_save_right_after_the_press_does_not_leave_the_repush_until_tomorrow(w
     assert world.config.etl_status == "active"
     assert world.tick().mode == "reconcile"
     assert world.state() == ("done", 0) and Counter(world.crm.sent) == _numbers(3)
+
+
+# ── a database task without a change column (it stores only what changed) ────
+
+
+@pytest.fixture
+def plain(session_factory, consumer, monkeypatch):  # noqa: F811
+    """Six records, two per portion, all sent once."""
+    company_id, _connection, engine = _make_rig(session_factory)
+    _insert_rows(engine, _rows(6))
+    db = session_factory()
+    config = _config_row(db, company_id)
+    config.source_config = {**config.source_config, "watermarkColumn": None}
+    db.commit()
+    _run(db, company_id, "incremental")
+    consumer.requests.clear()
+    _portion_of(monkeypatch, 2)
+
+    def state():
+        repush = _task_status(db, company_id, ENTITY_CUSTOMER)
+        return repush["repush"] and repush["repush"]["state"], repush["waitingToSend"]
+
+    yield db, company_id, state
+    db.close()
+
+
+def _plain_sent(consumer) -> Counter:  # noqa: F811
+    return Counter(
+        r["source_ref"] for q in consumer.requests for r in q["json"].get("records") or []
+    )
+
+
+def test_i_more_than_one_portion_without_a_change_column_comes_to_done(plain, consumer):  # noqa: F811
+    db, company_id, state = plain
+    EtlService(db).repush_task(DEFAULT_TENANT_ID, company_id, ENTITY_CUSTOMER)
+    seen = []
+    for _ in range(3):
+        _run(db, company_id, "incremental")
+        seen.append(state())
+    assert seen == [("sending", 4), ("sending", 2), ("done", 0)]
+    assert set(_plain_sent(consumer).values()) == {1} and len(_plain_sent(consumer)) == 6
+
+
+def test_a_new_target_without_a_change_column_starts_the_line_over(plain, consumer):  # noqa: F811
+    """Every record goes to the new target, so the page says so until it has."""
+    db, company_id, state = plain
+    CompanyService(db).set_sink_target(
+        DEFAULT_TENANT_ID, company_id, sink_impl="sorento",
+        sink_connection_id=CompanyService(db).get(DEFAULT_TENANT_ID, company_id).sink_connection_id,
+        sorento_company_code="OTHER",
+    )
+    assert state() == ("reading", 0)
+    for _ in range(3):
+        _run(db, company_id, "incremental")
+    assert state() == ("done", 0) and len(_plain_sent(consumer)) == 6
+
+
+def test_g_a_record_refused_on_every_run_counts_once_and_ends_in_done(plain, consumer):  # noqa: F811
+    db, company_id, state = plain
+    refused = f"{DB_NAME}:300-B0000"
+    consumer.script[refused] = ["failed"]
+    EtlService(db).repush_task(DEFAULT_TENANT_ID, company_id, ENTITY_CUSTOMER)
+    for _ in range(8):
+        _run(db, company_id, "incremental")
+        if state()[0] == "done":
+            break
+    assert state() == ("done", 0)
+    assert _task_status(db, company_id, ENTITY_CUSTOMER)["repush"]["refused"] == 1
+    assert len(_plain_sent(consumer)) == 6
+
+
+def test_e_a_dead_run_without_a_change_column_never_hides_a_later_press(
+    plain, consumer, monkeypatch  # noqa: F811
+):
+    from modules.autocount.sql_source.source import SqlDbSource
+
+    db, company_id, state = plain
+    fetch, once = SqlDbSource.fetch_changes, []
+
+    def slow(self, *args, **kwargs):
+        result = fetch(self, *args, **kwargs)
+        if not once:
+            once.append(True)
+            db.query(BackgroundJob).filter(BackgroundJob.status == "running").update(
+                {"status": JOB_FAILED}
+            )
+            db.commit()
+            EtlService(db).repush_task(DEFAULT_TENANT_ID, company_id, ENTITY_CUSTOMER)
+        return result
+
+    monkeypatch.setattr(SqlDbSource, "fetch_changes", slow)
+    _run(db, company_id, "incremental")
+    assert once and state()[0] == "reading" and not _plain_sent(consumer)
+    for _ in range(3):
+        _run(db, company_id, "incremental")
+    assert state() == ("done", 0) and len(_plain_sent(consumer)) == 6

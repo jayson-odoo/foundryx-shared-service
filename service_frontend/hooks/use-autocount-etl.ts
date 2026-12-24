@@ -13,6 +13,7 @@ import type {
   AutocountApiConnection,
   AutocountAlertSettings,
   AutocountCombineConfig,
+  AutocountEtlRunStart,
   AutocountEtlSourceConfig,
   AutocountEtlTask,
   AutocountEtlTaskError,
@@ -391,8 +392,8 @@ export interface UseEtlTaskLifecycleResult {
   activate: () => Promise<boolean>;
   pause: () => Promise<boolean>;
   resume: () => Promise<boolean>;
-  /** Manual run now; resolves to the run id (null on failure). */
-  runNow: () => Promise<string | null>;
+  /** Manual run now; null on failure. `runId` is '' until a worker has taken the run up. */
+  runNow: () => Promise<AutocountEtlRunStart | null>;
   clearError: () => void;
 }
 
@@ -434,14 +435,13 @@ export function useEtlTaskLifecycle(
     [companyId, entityType, perform],
   );
 
-  const runNow = useCallback(async (): Promise<string | null> => {
-    let runId: string | null = null;
+  const runNow = useCallback(async (): Promise<AutocountEtlRunStart | null> => {
+    let started: AutocountEtlRunStart | null = null;
     await perform('run', async () => {
-      const started = await autocountService.runEtlTaskNow(companyId, entityType);
-      runId = started.runId;
+      started = await autocountService.runEtlTaskNow(companyId, entityType);
       return started.task;
     });
-    return runId;
+    return started;
   }, [companyId, entityType, perform]);
 
   const clearError = useCallback(() => setError(null), []);

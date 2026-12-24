@@ -193,7 +193,7 @@ vi.mock('@/hooks/use-autocount-etl', () => ({
     resume: vi.fn(),
     runNow: async () => {
       onTask(taskBox.current);
-      return 'run-1';
+      return { runId: 'run-1', jobId: 'job-1', status: 'done', task: taskBox.current };
     },
     clearError: vi.fn(),
   }),

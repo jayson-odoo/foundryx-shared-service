@@ -21,7 +21,7 @@ from typing import Any, Dict, List, Optional, Sequence, Tuple
 
 from modules.autocount.canonical.documents import ENTITY_PURCHASE_ORDER, ENTITY_SALES_ORDER, ENTITY_SHIPPING_ORDER
 
-from sqlalchemy import Text, and_, cast, exists, func, not_, nulls_first, nulls_last, or_, select, update
+from sqlalchemy import Text, and_, case, cast, exists, func, not_, nulls_first, nulls_last, or_, select, update
 from sqlalchemy.orm import Session, aliased
 
 from app.models.background_job import (
@@ -1312,6 +1312,32 @@ class RowHashRepository:
                 AcRowHash.entity_type == entity_type,
                 AcRowHash.source_ref.in_(refs[start : start + _IN_CHUNK]),
             ).update({"row_hash": stamp}, synchronize_session=False)
+        self.db.flush()
+
+    def confirm(
+        self,
+        tenant_id: str,
+        company_id: str,
+        entity_type: str,
+        hashes: dict[str, str],
+        *,
+        stamp: str,
+    ) -> None:
+        """Give each ref its real hash, only where ``stamp`` still stands. A hash
+        that was cleared or invalidated meanwhile stays that way. Does not commit."""
+        refs = list(hashes)
+        for start in range(0, len(refs), _IN_CHUNK):
+            chunk = refs[start : start + _IN_CHUNK]
+            self.db.query(AcRowHash).filter(
+                AcRowHash.tenant_id == tenant_id,
+                AcRowHash.company_id == company_id,
+                AcRowHash.entity_type == entity_type,
+                AcRowHash.source_ref.in_(chunk),
+                AcRowHash.row_hash == stamp,
+            ).update(
+                {"row_hash": case({ref: hashes[ref] for ref in chunk}, value=AcRowHash.source_ref)},
+                synchronize_session=False,
+            )
         self.db.flush()
 
 

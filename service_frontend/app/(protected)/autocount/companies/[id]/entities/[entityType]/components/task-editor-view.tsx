@@ -1,6 +1,6 @@
 'use client';
 
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 import Link from 'next/link';
 import {
   CalendarClock,
@@ -54,8 +54,10 @@ import {
   validateAlertDraft,
 } from '@/lib/autocount-etl';
 import { dateKey } from '@/lib/datetime';
+import { useFollowEtlRun } from '@/hooks/use-follow-etl-run';
 import { autocountService } from '@/services/autocount-service';
 import type {
+  AutocountEtlRunStart,
   AutocountEtlSourceConfig,
   AutocountEtlStatus,
   AutocountEtlTask,
@@ -198,16 +200,7 @@ export function TaskEditorView({ companyId, entityType, initialTab = 'query' }: 
   const { presets } = useAutocountMappingPresets(companyId, entityType);
   const { fetchLines } = useLineFetcher();
   const etlPreview = useEtlTaskPreview(companyId, entityType, apply, task?.previewJobId);
-  // The task a lifecycle call just answered with, for the "Run now" toast.
-  const lastEcho = useRef<AutocountEtlTask | null>(null);
-  const applyEcho = useCallback(
-    (echo: AutocountEtlTask) => {
-      lastEcho.current = echo;
-      apply(echo);
-    },
-    [apply],
-  );
-  const lifecycle = useEtlTaskLifecycle(companyId, entityType, applyEcho);
+  const lifecycle = useEtlTaskLifecycle(companyId, entityType, apply);
   const runsConfig = useAutocountRunsListConfig(companyId, { variant: 'task', entityType });
   const [runsKey, setRunsKey] = useState(0);
   const columnsProbe = usePreviewColumnsMap();
@@ -625,7 +618,32 @@ export function TaskEditorView({ companyId, entityType, initialTab = 'query' }: 
     draft.reset();
   }, [baseline, baselineSourceKind, draft, savedAlerts, task]);
 
-  const onRan = useCallback(() => setRunsKey((k) => k + 1), []);
+  const rereadRuns = useCallback(() => setRunsKey((k) => k + 1), []);
+  const followRun = useFollowEtlRun(companyId, rereadRuns);
+  const onRan = useCallback(
+    (started?: AutocountEtlRunStart) => {
+      rereadRuns();
+      if (!started) return;
+      const what = entityLabel(entityType);
+      const forWhom = detail?.company.name;
+      if (started.status !== 'pending' && started.status !== 'running') {
+        const waiting = started.task.waitingToSend ?? 0;
+        if (waiting > 0) {
+          const count = waiting.toLocaleString('en-US');
+          done(`Run done, ${count} waiting to be sent.`, {
+            what: `${what} run done, ${count} waiting to be sent`,
+            forWhom,
+          });
+        } else {
+          done('Run finished.', { what: `${what} run finished`, forWhom });
+        }
+        return;
+      }
+      done('Run started.', { what: `${what} run started`, forWhom });
+      followRun(entityType, started.jobId);
+    },
+    [detail?.company.name, done, entityType, followRun, rereadRuns],
+  );
 
   // The Mapping tab's source picker: the saved query's columns, plus a preview
   // run this session, plus whatever the rows already reference (AC-22-09).
@@ -776,20 +794,8 @@ export function TaskEditorView({ companyId, entityType, initialTab = 'query' }: 
         isVisible: () => status === 'active',
         isDisabled: () => lifecycle.busy !== null,
         run: async () => {
-          const runId = await lifecycle.runNow();
-          if (runId) {
-            const waiting = lastEcho.current?.waitingToSend ?? 0;
-            const count = waiting.toLocaleString('en-US');
-            if (waiting > 0) {
-              done(`Run done, ${count} waiting to be sent.`, {
-                what: `${label} run done, ${count} waiting to be sent`,
-                forWhom: companyName,
-              });
-            } else {
-              done('Run finished.', { what: `${label} run finished`, forWhom: companyName });
-            }
-            onRan();
-          }
+          const started = await lifecycle.runNow();
+          if (started) onRan(started);
         },
       },
       {

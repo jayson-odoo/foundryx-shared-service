@@ -1564,20 +1564,25 @@ class CompanyService:
             stamp = f"repush:{now.isoformat()}"
             hashes_repo = RowHashRepository(self.db)
             for task in self.configs.list_for_company(tenant_id, company_id):
-                if task.source_impl == SOURCE_IMPL_SQL_DB:
-                    # Nothing is sent again here, so an "all sent" about the
-                    # old target has to go.
-                    mark = self.watermarks.get(tenant_id, company_id, task.entity_type)
-                    if mark is not None:
-                        mark.cursor_json = repush_progress.forget(mark.cursor_json)
-                elif task.source_impl == SOURCE_IMPL_AUTOCOUNT_HTTP:
-                    # A push task that has run sends everything again, so its
-                    # page says so - and an earlier "all sent", which was about
-                    # the old target, goes.
-                    mark = self.watermarks.get(tenant_id, company_id, task.entity_type)
-                    if mark is not None and task.delivery_mode != DELIVERY_MODE_PULL:
+                # An open API task, and a database task without a change column,
+                # stores only what changed: its hashes are reset so that the
+                # new target gets every record.
+                sends_all_again = (
+                    task.source_impl == SOURCE_IMPL_AUTOCOUNT_HTTP or task.reads_whole_table
+                )
+                mark = self.watermarks.get(tenant_id, company_id, task.entity_type)
+                if mark is not None:
+                    if sends_all_again and task.delivery_mode != DELIVERY_MODE_PULL:
+                        # A push task that has run sends everything again, so
+                        # its page says so - and an earlier "all sent", which
+                        # was about the old target, goes.
                         mark.cursor_json = repush_progress.start(mark.cursor_json, now=now)
-                        self.db.flush()  # before the hashes, as a run locks them
+                    elif task.source_impl == SOURCE_IMPL_SQL_DB:
+                        # Nothing is sent again here, so an "all sent" about
+                        # the old target has to go.
+                        mark.cursor_json = repush_progress.forget(mark.cursor_json)
+                if sends_all_again:
+                    self.db.flush()  # before the hashes, as a run locks them
                     hashes_repo.invalidate_all(
                         tenant_id, company_id, task.entity_type, stamp=stamp
                     )
