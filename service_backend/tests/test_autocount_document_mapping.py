@@ -844,7 +844,8 @@ def test_shipping_order_entity():
     # Plan 37: `item_class` is HTTP-only too. SS-AR-KNOCKOFFS: + ar_knockoffs -
     # twenty-one. SS-GL-JOURNALS: + gl_journal_lines - twenty-two. AR-DOCS-FEED-SS:
     # + ar_documents - twenty-four (with gl_accounts).
-    assert len(set(ENTITY_PROFILES) - {"goods_received_note", "stock_balance", "branch", "item_class", "payment_term"}) == 24
+    # AUTOCOUNT-USERS-SS: + external_user - twenty-five.
+    assert len(set(ENTITY_PROFILES) - {"goods_received_note", "stock_balance", "branch", "item_class", "payment_term"}) == 25
 
 
 def test_filter_formula_skips_headers(session_factory):

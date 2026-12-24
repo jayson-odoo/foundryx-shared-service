@@ -21,6 +21,7 @@ never two copies to drift apart.
 """
 from __future__ import annotations
 
+import re
 from dataclasses import dataclass
 from typing import Any, Dict, List, Optional, Sequence, Tuple
 
@@ -54,8 +55,10 @@ from .canonical.masters import (
     ENTITY_PRODUCT,
     ENTITY_PRODUCT_CATEGORY,
     ENTITY_STOCK_BALANCE,
+    ENTITY_USER,
     ENTITY_UNIT_OF_MEASURE,
     ENTITY_WAREHOUSE,
+    USER_SOURCE_COLUMNS,
 )
 from .mapping import DEFAULT_STATUS_FORMULA, SCOPE_HEADER, SCOPE_LINE
 from .mapping_catalog import (
@@ -2053,6 +2056,71 @@ DOCUMENT_PRESETS: Dict[str, DocumentPreset] = {
 }
 
 
+@dataclass(frozen=True)
+class SqlMasterPreset:
+    """A flat master read by ONE query (no lines, no from-date)."""
+
+    label: str
+    query: str
+    key_columns: Tuple[str, ...]
+    rows: Tuple[PresetField, ...]
+
+
+# AUTOCOUNT-USERS-SS - AutoCount's `Users` table. The columns are NAMED, never
+# `*`: the table also holds passwords and signatures. No LastModified exists,
+# so every run reads the whole (small) list, inactive users included.
+USER_SQL_PRESET = SqlMasterPreset(
+    label="AutoCount Users",
+    query=(
+        "SELECT " + ", ".join(f"u.{column}" for column in USER_SOURCE_COLUMNS)
+        + " FROM {database}.dbo.Users AS u"
+    ),
+    key_columns=("UserID",),
+    rows=(
+        PresetField("UserID", "login", "string", required=True),
+        PresetField("UserName", "display_name", "string"),
+        PresetField("Department", "department", "string"),
+        PresetField("EmailAddress", "email", "string"),
+        PresetField("IsActive", "is_active", "t_f_bool", required=True),
+        PresetField("Guid", "external_guid", "string"),
+    ),
+)
+
+
+def is_plain_users_query(query: str, database_name: str) -> bool:
+    """Whether ``query`` only reads known columns of this book's ``Users``.
+
+    Checked on the TEXT, before anything runs: a check on the result's column
+    names alone would let ``Passwd AS UserName`` through. No alias, function,
+    subquery or WHERE is accepted, so every user arrives and no secret does.
+    """
+    book = re.escape(database_name)
+    column = rf"(?:u\.)?(?:{'|'.join(USER_SOURCE_COLUMNS)})"
+    return re.fullmatch(
+        rf"\s*SELECT\s+{column}(?:\s*,\s*{column})*"
+        rf"\s+FROM\s+(?:(?:{book}|\[{book}\])\.dbo\.)?Users(?:\s+AS\s+u)?\s*",
+        query, re.IGNORECASE,
+    ) is not None
+
+
+def users_task_errors(
+    *, query: str, key_columns: Sequence[str], watermark_column: Optional[str], database_name: str,
+) -> Dict[str, str]:
+    """What is wrong with a users task, by field. Used at save AND at run time."""
+    errors: Dict[str, str] = {}
+    if query and not is_plain_users_query(query, database_name):
+        errors["query"] = "Use the preset query. Only its columns may be read."
+    if key_columns and list(key_columns) != list(USER_SQL_PRESET.key_columns):
+        # Another key would give a renamed user a new reference.
+        errors["keyColumns"] = "Use UserID as the only key."
+    if watermark_column:
+        errors["watermarkColumn"] = "Leave this empty. The whole user list is read."
+    return errors
+
+
+SQL_MASTER_PRESETS: Dict[str, SqlMasterPreset] = {ENTITY_USER: USER_SQL_PRESET}
+
+
 # sprint-5/12 (AC-12-12/15, UAC amendment 2026-09-22) - the TWO distinct
 # causes a preset row lands disabled. Never one string for both: the reset
 # dialog must not tell an operator a column is missing when the preset is
@@ -2259,6 +2327,27 @@ def seed_document_mapping(
     return created
 
 
+def seed_sql_master_mapping(
+    db: Session,
+    tenant_id: str,
+    company_id: str,
+    entity_type: str,
+    *,
+    columns: Optional[Sequence[str]],
+) -> int:
+    """Seed a SQL master's preset mapping rows on its first clean save - the
+    SAME seed-if-absent contract as ``seed_document_mapping``. Returns the
+    count created (0 when no preset is registered)."""
+    preset = SQL_MASTER_PRESETS.get(entity_type)
+    if preset is None:
+        return 0
+    created = _seed_rows(
+        db, tenant_id, company_id, entity_type, SCOPE_HEADER, preset.rows, columns
+    )
+    db.flush()
+    return created
+
+
 def list_mapping_presets(entity_type: str, database_name: str) -> List[Dict[str, object]]:
     """The mapping editor's "Use preset" action (sprint-5/02 S3, AC-02-16) -
     a READ-ONLY, database-substituted view of the SAME registry
@@ -2285,6 +2374,22 @@ def list_mapping_presets(entity_type: str, database_name: str) -> List[Dict[str,
                     preset.fingerprint_query.replace("{database}", database_name)
                     if preset.fingerprint_query else None
                 ),
+            }
+        ]
+    sql_master = SQL_MASTER_PRESETS.get(entity_type)
+    if sql_master is not None:
+        return [
+            {
+                "entityType": entity_type,
+                "label": sql_master.label,
+                "headerQuery": sql_master.query.replace("{database}", database_name),
+                "lineQuery": None,
+                "keyColumns": list(sql_master.key_columns),
+                "watermarkColumn": None,
+                "docDateColumn": None,
+                "fromDate": None,
+                "filterFormula": None,
+                "fingerprintQuery": None,
             }
         ]
     # S7 (sprint-5/08 review round 1, AC-08-16 second clause) - this endpoint
@@ -2719,7 +2824,8 @@ def resolve_preset_rows(
     presets (product/customer/warehouse/product_category/brand/
     unit_of_measure/stock_balance) and the DOCUMENT presets (sales_order/
     purchase_order/shipping_order, HEADER scope only - a reset never touches
-    a line row, AC-12-13/27).
+    a line row, AC-12-13/27). AUTOCOUNT-USERS-SS adds a third, the SQL master
+    presets (``SQL_MASTER_PRESETS``: external_user).
 
     Everything else answers ``None`` - the route turns that into a 422 and
     ``MappingViewResponse.hasPreset`` into ``False``, so the UI never has to
@@ -2742,6 +2848,9 @@ def resolve_preset_rows(
     if config.source_impl == SOURCE_IMPL_AUTOCOUNT_HTTP:
         http_preset = HTTP_PRESETS.get(config.entity_type)
         return (http_preset.label, http_preset.rows) if http_preset else None
+    sql_master = SQL_MASTER_PRESETS.get(config.entity_type)
+    if sql_master is not None:
+        return sql_master.label, sql_master.rows
     document_preset = DOCUMENT_PRESETS.get(config.entity_type)
     return (document_preset.label, document_preset.header) if document_preset else None
 
