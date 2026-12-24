@@ -48,12 +48,18 @@ __all__ = [
     "SqlGuardError",
 ]
 
-_BLOCK_COMMENT = re.compile(r"/\*.*?\*/", re.S)
-_LINE_COMMENT = re.compile(r"--[^\n]*")
+# ONE pass, left to right: a comment sign inside a string or a [name] is no
+# comment, and a quote inside a comment or a [name] opens no string. Anything
+# less hides text from the guard that the database still runs.
 # A single-quoted literal with '' escapes; double-quoted / [bracketed] /
-# `backticked` identifiers. Replaced with a space before tokenising.
-_STRING_LITERAL = re.compile(r"'(?:[^']|'')*'")
-_QUOTED_IDENT = re.compile(r'"(?:[^"]|"")*"|\[[^\]]*\]|`[^`]*`')
+# `backticked` identifiers.
+_LEXEME = re.compile(
+    r"(?P<comment>/\*.*?\*/|--[^\r\n]*)"
+    r"|(?P<literal>'(?:[^']|'')*')"
+    r'|(?P<quoted>"(?:[^"]|"")*"|\[(?:[^\]]|\]\])*\]|`[^`]*`)'
+    r"|(?P<word>[^\W\d][\w$#@]*)",
+    re.S,
+)
 _TOKEN = re.compile(r"[A-Za-z_][A-Za-z0-9_$#@]*")
 
 _START_TOKENS = frozenset({"SELECT", "WITH"})
@@ -162,11 +168,7 @@ _EMPTY = "Enter a SELECT statement."
 
 
 def _strip_comments(sql: str) -> str:
-    return _LINE_COMMENT.sub(" ", _BLOCK_COMMENT.sub(" ", sql))
-
-
-def _blank(match: "re.Match[str]") -> str:
-    return " " * len(match.group(0))
+    return _LEXEME.sub(lambda m: " " if m["comment"] else m[0], sql)
 
 
 _WORD_OR_PAREN = re.compile(r"[A-Za-z_][A-Za-z0-9_$#@]*|\(|\)")
@@ -201,7 +203,7 @@ def mask_quoted(text: str) -> str:
     the SAME number of spaces - positions are preserved, so an offset found
     in the masked text can be applied to the original (the preview rewriter
     relies on that)."""
-    return _QUOTED_IDENT.sub(_blank, _STRING_LITERAL.sub(_blank, text))
+    return _LEXEME.sub(lambda m: " " * len(m[0]) if m["literal"] or m["quoted"] else m[0], text)
 
 
 def normalize_statement(sql: str) -> str:
@@ -251,11 +253,6 @@ _USERS_REFUSAL = (
     "The Users table also holds passwords. Read it with a plain "
     f"SELECT {', '.join(USERS_TABLE_COLUMNS)} FROM Users, nothing else in the query."
 )
-# One pass, left to right, so a quote inside a [name] never opens a literal.
-_LEXEME = re.compile(
-    r"(?P<literal>'(?:[^']|'')*')"
-    r'|(?P<name>"(?:[^"]|"")*"|\[(?:[^\]]|\]\])*\]|`[^`]*`|[^\W\d][\w$#@]*)'
-)
 _NAME = r"(?:\[[^\]]+\]|\w+)"
 _PLAIN_USERS_QUERY = re.compile(
     rf"SELECT\s+(?P<columns>[\w\s.,\[\]]+?)\s+FROM\s+(?:{_NAME}\s*\.\s*){{0,2}}(?:\[Users\]|Users)"
@@ -264,12 +261,28 @@ _PLAIN_USERS_QUERY = re.compile(
 )
 
 
+def _without(text: str, *categories: str) -> str:
+    return "".join(char for char in text if unicodedata.category(char) not in categories)
+
+
 def _names_users(text: str) -> bool:
-    return any(
-        unicodedata.normalize("NFKC", match["name"]).strip('"[]`').strip().casefold() == "users"
-        for match in _LEXEME.finditer(text)
-        if match["name"]
-    )
+    """Whether the table is named anywhere, in any spelling a database may read
+    as it (zero-width signs, accents, full-width letters). ``... AS Users`` is an
+    alias, not the table."""
+    text = _without(text, "Cf", "Mn")
+    alias_at = -1
+    for match in _LEXEME.finditer(text):
+        name = match["quoted"] or match["word"]
+        if not name:
+            continue
+        plain = _without(unicodedata.normalize("NFKD", name), "Cf", "Mn").strip('"[]`').strip().casefold()
+        if plain == "users" and match.start() != alias_at:
+            return True
+        alias_at = -1
+        if match["word"] and plain == "as":
+            rest = text[match.end():]
+            alias_at = match.end() + len(rest) - len(rest.lstrip())
+    return False
 
 
 def _reads_only_known_users_columns(text: str) -> bool:

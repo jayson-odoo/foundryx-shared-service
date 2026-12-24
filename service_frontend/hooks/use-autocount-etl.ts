@@ -92,12 +92,15 @@ export function useAutocountEtlTask(
   const rereadRef = useRef<() => void>(() => {});
   useEffect(() => {
     let left = false;
+    let newest = 0;
     const reread = async () => {
       const before = latest.current;
       if (!before) return;
+      newest += 1;
+      const mine = newest;
       const fresh = await autocountService.getEtlTask(companyId, entityType).catch(() => null);
-      // A save or a run that answered meanwhile is newer than this read.
-      if (left || !fresh || latest.current !== before) return;
+      // A save, a run or a later read that came meanwhile is newer than this one.
+      if (left || !fresh || mine !== newest || latest.current !== before) return;
       setTask(
         editing?.current
           ? {

@@ -6,9 +6,12 @@ the real handler against a made-up table and a scripted CRM.
 """
 from __future__ import annotations
 
+from datetime import timedelta
+
 import pytest
 
 from app.models import DEFAULT_TENANT_ID
+from app.models.background_job import BackgroundJob
 from modules.autocount.canonical.masters import ENTITY_CUSTOMER
 from modules.autocount.models import (
     ETL_STATUS_PAUSED,
@@ -17,6 +20,7 @@ from modules.autocount.models import (
     RUN_MODE_RECONCILE,
     STAGED_FAILED,
     STAGED_PUSHED,
+    AcStagedRecord,
 )
 from tests.test_autocount_bulk_load import (  # noqa: F401
     DB_NAME,
@@ -213,6 +217,11 @@ def test_a_newer_version_kept_on_an_older_row_still_goes(session_factory, consum
                 "UPDATE debtor SET email = ?, company_name = ?, last_modified = ? WHERE acc_no = '300-B0001'",
                 (email, name, stamp),
             )
+        # an hour lies between two runs
+        for model in (BackgroundJob, AcStagedRecord):
+            for row in db.query(model).all():
+                row.created_at -= timedelta(hours=1)
+        db.commit()
         _run(db, company_id, RUN_MODE_INCREMENTAL)
 
     change(None, "V2", "2026-09-01 08:00:00")

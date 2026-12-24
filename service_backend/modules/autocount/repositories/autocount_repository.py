@@ -884,6 +884,23 @@ class StagedRecordRepository:
                 refresh_links(self.db, tenant_id, company_id, entity_type, ref)
         return discarded
 
+    def discard_waiting_upserts(
+        self, tenant_id: str, company_id: str, entity_type: str, gone_refs: Sequence[str]
+    ) -> None:
+        """The record is gone in AutoCount: a copy that still waits must not create
+        it in the CRM again after its delete. Does not commit."""
+        refs = [r for r in dict.fromkeys(gone_refs) if r]
+        for start in range(0, len(refs), _IN_CHUNK):
+            self.db.query(AcStagedRecord).filter(
+                AcStagedRecord.tenant_id == tenant_id,
+                AcStagedRecord.company_id == company_id,
+                AcStagedRecord.entity_type == entity_type,
+                AcStagedRecord.source_ref.in_(refs[start : start + _IN_CHUNK]),
+                AcStagedRecord.op != STAGED_OP_DELETE,
+                AcStagedRecord.status == STAGED,
+            ).update({"status": STAGED_DISCARDED}, synchronize_session=False)
+        self.db.flush()
+
     def discard_for_job(self, tenant_id: str, company_id: str, job_id: str) -> int:
         """Hard-delete every staged row THIS job wrote (NIT/R-S9, review round
         2 - a paged run's own guard-failure rollback used to run this as a
@@ -939,8 +956,10 @@ class StagedRecordRepository:
         goes again. Returns ``(records, deletes)`` released. Does not commit.
 
         * A refused record is offered again, only when nothing newer was staged for the
-          same ref: an old version never overwrites a newer one. A record that never
-          mapped was never offered and stays as it is.
+          same ref: an old version never overwrites a newer one. A waiting row is
+          refreshed in place and moves to the run that did it, so the run decides, then
+          the staging time.
+          A record that never mapped was never offered and stays as it is.
         * A refused delete is closed, not offered. Its row hash is still there, so the
           next full read stages the delete again if the record is still missing, and
           never when it came back.
@@ -952,13 +971,25 @@ class StagedRecordRepository:
             AcStagedRecord.status == STAGED_FAILED,
         )
         later = aliased(AcStagedRecord)
+
+        def staged_by(row):
+            run = aliased(BackgroundJob)
+            started = select(run.created_at).where(run.id == row.job_id, run.tenant_id == tenant_id)
+            return func.coalesce(started.correlate(AcStagedRecord, later).scalar_subquery(), row.created_at)
+
         superseded = exists().where(
             later.tenant_id == tenant_id,
             later.company_id == company_id,
             later.entity_type == entity_type,
             later.source_ref == AcStagedRecord.source_ref,
             later.id != AcStagedRecord.id,
-            later.created_at >= AcStagedRecord.created_at,
+            or_(
+                staged_by(later) > staged_by(AcStagedRecord),
+                and_(
+                    staged_by(later) == staged_by(AcStagedRecord),
+                    later.created_at >= AcStagedRecord.created_at,
+                ),
+            ),
             # a delete cancelled before it was ever offered: the record came back
             not_(and_(
                 later.op == STAGED_OP_DELETE,

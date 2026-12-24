@@ -2763,6 +2763,7 @@ def _stage_deletes(
 
     count = 0
     if delete_refs:
+        staged_repo.discard_waiting_upserts(tenant_id, company_id, entity_type, delete_refs)
         skip = staged_repo.pending_delete_refs(
             tenant_id, company_id, entity_type, delete_refs
         )
