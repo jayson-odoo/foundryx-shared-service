@@ -994,7 +994,20 @@ class StagedRecordRepository:
             later.entity_type == entity_type,
             later.source_ref == AcStagedRecord.source_ref,
             later.id != AcStagedRecord.id,
-            staged_by(later) >= staged_by(AcStagedRecord),
+            or_(
+                staged_by(later) > staged_by(AcStagedRecord),
+                # one run refreshed both: exactly one of them is the newest
+                and_(
+                    staged_by(later) == staged_by(AcStagedRecord),
+                    or_(
+                        later.created_at > AcStagedRecord.created_at,
+                        and_(
+                            later.created_at == AcStagedRecord.created_at,
+                            or_(later.status != STAGED_FAILED, later.id > AcStagedRecord.id),
+                        ),
+                    ),
+                ),
+            ),
             # a delete cancelled before it was ever offered: the record came back
             not_(and_(
                 later.op == STAGED_OP_DELETE,

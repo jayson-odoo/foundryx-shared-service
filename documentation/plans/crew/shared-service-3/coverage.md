@@ -18,5 +18,5 @@ One line per finding, all in PR #496. "Red" = the named test failed on the old c
 ## Older tests changed
 They pinned what the findings reverse, nothing else.
 - `test_a_failed_verdict_is_QUARANTINED_while_retryable_carries_over`: its second run was a press; it is an automatic run now (F1033).
-- The four files that looked for `pageSize`, `requestTimeoutSeconds`, `maxConcurrentPages` or `baseUrl` in a sentence (F1008).
+- The six files that looked for `pageSize`, `requestTimeoutSeconds`, `maxConcurrentPages` or `baseUrl` in a sentence (F1008).
 - The Type filter and the job list's empty action list (F1009, F980), and the pinned dates (F1029). In the parity snapshots only dates, times and column widths changed.
