@@ -67,6 +67,7 @@ from ..doc_feed.constants import FEED_DELIVERY_ORDERS
 from ..canonical.documents import (
     BILLING_DOCUMENT_ENTITY_TYPES,
     BILLING_DO_LINKED_ENTITY_TYPES,
+    ENTITY_AR_DOCUMENTS,
     ENTITY_AR_KNOCKOFFS,
     ENTITY_AR_OUTSTANDING,
     ENTITY_GL_ACCOUNTS,
@@ -131,6 +132,7 @@ from ..sinks_sorento import (
     DOC_FEED_CONTRACT_VERSION,
     doc_feed_contract_version,
     LINKED_DOCUMENTS_CONTRACT_VERSION,
+    AR_DOCUMENTS_CONTRACT_VERSION,
     AR_KNOCKOFFS_CONTRACT_VERSION,
     GL_ACCOUNTS_CONTRACT_VERSION,
     GL_JOURNAL_LINES_CONTRACT_VERSION,
@@ -241,6 +243,9 @@ DOCUMENT_PREREQUISITES: Dict[str, Tuple[str, ...]] = {
     # SS-AR-KNOCKOFFS - a knock-off names an invoice / debit note the CRM must
     # already hold (an unknown ref is skipped by the CRM, never held).
     ENTITY_AR_KNOCKOFFS: (ENTITY_INVOICE, ENTITY_DEBIT_NOTE),
+    # AR-DOCS-FEED-SS - a match names the billing documents it pays (the CRM
+    # stores an unknown one, with a warning).
+    ENTITY_AR_DOCUMENTS: (ENTITY_CUSTOMER,) + BILLING_DOCUMENT_ENTITY_TYPES,
     # SS-GL-JOURNALS - a journal line names no master or document.
     ENTITY_GL_JOURNAL_LINES: (),
     # GL-ACCOUNTS-SS - the chart names no master or document.
@@ -1179,6 +1184,8 @@ class CompanyService:
         ENTITY_AR_OUTSTANDING: AR_OUTSTANDING_CONTRACT_VERSION,
         # SS-AR-KNOCKOFFS (2.17).
         ENTITY_AR_KNOCKOFFS: AR_KNOCKOFFS_CONTRACT_VERSION,
+        # AR-DOCS-FEED-SS (2.26).
+        ENTITY_AR_DOCUMENTS: AR_DOCUMENTS_CONTRACT_VERSION,
         # SS-GL-JOURNALS (2.19).
         ENTITY_GL_JOURNAL_LINES: GL_JOURNAL_LINES_CONTRACT_VERSION,
         # GL-ACCOUNTS-SS (2.20).

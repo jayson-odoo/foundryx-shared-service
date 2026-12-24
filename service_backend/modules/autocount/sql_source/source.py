@@ -788,6 +788,7 @@ class SqlDbSource:
         self.fingerprint_query: Optional[str] = None
         self._fingerprint_query_exec: Optional[str] = None
         self.open_query: Optional[str] = None
+        self.left_out_query: Optional[str] = None
         self._last_skipped_by_filter = 0
         # The headers `filterFormula` dropped this run (B4, sprint-5/02
         # review round) - `fetch_changes` needs these to keep a filtered-out
@@ -905,6 +906,11 @@ class SqlDbSource:
                     preset.open_query.replace("{database}", database_name)
                 )
                 assert_select_only(self.open_query)
+            if preset is not None and preset.left_out_query and database_name:
+                self.left_out_query = normalize_statement(
+                    preset.left_out_query.replace("{database}", database_name)
+                )
+                assert_select_only(self.left_out_query)
 
         # A STORED connection id, re-resolved tenant- AND provider-scoped on
         # every run (AC-22-29) - never a bare get-by-id.
@@ -1035,8 +1041,12 @@ class SqlDbSource:
     def _below_floor(self, header: Dict[str, Any]) -> bool:
         """A document dated before ``fromDate`` is in scope only because AR
         still lists it open (``_open_scope``). It is sent header-only, so
-        sales history before the floor never gains a partial set of lines."""
-        if self.from_date is None or not self.doc_date_column:
+        sales history before the floor never gains a partial set of lines.
+
+        Only a preset with an open query sends such headers. `ar_documents`
+        re-reads an older document by key once it leaves the scope, and needs
+        its lines."""
+        if not self.open_query or self.from_date is None or not self.doc_date_column:
             return False
         value = header.get(self.doc_date_column)
         if isinstance(value, datetime):
@@ -1749,9 +1759,30 @@ class SqlDbSource:
             out[ref] = (key_value, document_fingerprint(values))
         return out
 
-    def refs_at_source(self, refs: Sequence[str]) -> set:
+    def left_out_count(self) -> Optional[int]:
+        """AR-DOCS-FEED-SS - how many documents since ``fromDate`` this feed
+        leaves out on purpose (the preset's ``left_out_query``); ``None`` when
+        the preset names none."""
+        if not self.left_out_query:
+            return None
+        with open_readonly(
+            self._engine, timeout_s=self.timeout_s, secrets=self._secrets
+        ) as conn:
+            try:
+                value = conn.execute(
+                    sa.text(escape_incidental_binds(self.left_out_query, "from_date")),
+                    {"from_date": self.from_date},
+                ).scalar()
+            except Exception as exc:  # noqa: BLE001 - every driver has its own class
+                from .runtime import sanitize_error
+
+                raise SqlQueryError(sanitize_error(exc, secrets=self._secrets)) from None
+        return int(value or 0)
+
+    def refs_at_source(self, refs: Sequence[str]) -> Dict[str, str]:
         """SS-OPEN-BELOW-FLOOR - the subset of ``refs`` the header query still
-        returns when read by key with NO ``fromDate`` floor and no filter.
+        returns when read by key with NO ``fromDate`` floor and no filter,
+        each with its header's row hash as AutoCount holds it now.
 
         A reconcile's stale ref is a delete only when AutoCount no longer has
         the document. A bill dated below the floor that was read only because
@@ -1760,14 +1791,14 @@ class SqlDbSource:
         push already set its outstanding to 0). Documents only; a ref minted
         under another scope is never re-read (and so stays a delete)."""
         if not refs or not self.is_document:
-            return set()
+            return {}
         prefix = f"{self._identity_scope()}:"
         keys = [ref[len(prefix):] for ref in refs if ref.startswith(prefix)]
         if not keys:
-            return set()
+            return {}
         wanted = set(refs)
         quoted_key = self._quoted_keys()[0]
-        found: set = set()
+        found: Dict[str, str] = {}
         with open_readonly(
             self._engine, timeout_s=self.timeout_s, secrets=self._secrets
         ) as conn:
@@ -1783,9 +1814,10 @@ class SqlDbSource:
                         sanitize_error(exc, secrets=self._secrets)
                     ) from None
                 for row in rows:
-                    ref = self.source_ref(dict(row._mapping))
+                    header = dict(row._mapping)
+                    ref = self.source_ref(header)
                     if ref in wanted:
-                        found.add(ref)
+                        found[ref] = row_hash(header, self.compared_columns)
         return found
 
     def fetch_by_keys(self, key_values: Sequence[Any]) -> "PageResult":
