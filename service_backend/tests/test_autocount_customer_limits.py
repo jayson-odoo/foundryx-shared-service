@@ -496,3 +496,44 @@ def test_a_limit_only_change_is_staged_by_the_next_run(db, monkeypatch, source, 
     assert run(**{source: 30000}) == []
     assert run(**{source: 25000}) == ["25000.00"]
     assert run(**{source: 0}) == ["0"]
+
+
+def test_the_run_page_lists_the_customer_that_failed(db, monkeypatch):
+    """The page asks for ``changed=True``. A failed record has no diff, yet it
+    is the one an operator must see, with the error naming the field."""
+    import modules.autocount.http_source.source as http_source
+    from modules.autocount.schemas import StagedRecordItem
+    from modules.autocount.services.sync_service import SyncService
+    from modules.autocount.sync import AUTOCOUNT_SYNC, run_autocount_sync
+
+    config = _task(db, "BOOK_FAIL", columns=["AccNo", "CompanyName", "CreditLimit", "OverdueLimit"])
+    db.add(AcFieldMapping(
+        tenant_id=DEFAULT_TENANT_ID, company_id=config.company_id, entity_type=ENTITY_CUSTOMER,
+        scope=SCOPE_HEADER, source_path="IsActive", canonical_field="is_active", transform="t_f_bool",
+        is_enabled=True, is_required=False, sort_order=5,
+    ))
+    _backfill(db)
+    db.commit()
+    real = http_source.HttpApiClient
+    client = httpx.Client(transport=httpx.MockTransport(lambda request: httpx.Response(200, json=[
+        _raw("CUST-001", CreditLimit=30000), _raw("CUST-003", CreditLimit=-1)])))
+    monkeypatch.setattr(http_source, "HttpApiClient", lambda url, **kw: real(url, transport=client))
+    job = JobService(db).create(type=AUTOCOUNT_SYNC, tenant_id=DEFAULT_TENANT_ID, payload={
+        "companyId": config.company_id, "entityType": ENTITY_CUSTOMER, "mode": "manual"})
+    run_autocount_sync(db, job)
+
+    def page(changed):
+        _job, rows, total, filtered, no_change = SyncService(db).staged_page(
+            DEFAULT_TENANT_ID, job.id, changed=changed)
+        return {r.doc_no or r.canonical_json["code"]: r for r in rows}, total, filtered, no_change
+
+    rows, total, filtered, no_change = page(True)
+    assert (set(rows), total, filtered, no_change) == ({"CUST-001", "CUST-003"}, 2, 2, 0)
+    item = StagedRecordItem.model_validate(rows["CUST-003"])
+    assert item.status == "FAILED"
+    assert "credit_limit" in item.error and "negative" in item.error
+    # A record that failed on delivery can carry an empty diff: still listed once.
+    rows["CUST-003"].diff_json = {}
+    db.commit()
+    assert page(True)[2:] == (2, 0)
+    assert page(False)[2] == 0
