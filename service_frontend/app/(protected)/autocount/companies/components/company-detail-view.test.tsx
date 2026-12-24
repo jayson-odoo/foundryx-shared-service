@@ -160,12 +160,14 @@ describe('AutocountCompanyDetailView - Add entity per kind (AC-01-17, AC-08-18)'
     // SS-AR-KNOCKOFFS: + AR knock-offs (twenty-five).
     // SS-GL-JOURNALS: + GL journal lines (twenty-six).
     // GL-ACCOUNTS-SS: + GL accounts (twenty-seven).
-    expect(names).toHaveLength(27);
+    // AUTOCOUNT-USERS-SS: + AutoCount user (twenty-eight).
+    expect(names).toHaveLength(28);
     expect(names).toEqual(
       expect.arrayContaining([
         'Customer', 'Supplier', 'Brand', 'Stock balance', 'Branch', 'Item class', 'Payment term', 'AR knock-offs',
         'GL journal lines',
         'GL accounts',
+        'AutoCount user',
       ]),
     );
     expect(names).not.toContain('Goods received note');
