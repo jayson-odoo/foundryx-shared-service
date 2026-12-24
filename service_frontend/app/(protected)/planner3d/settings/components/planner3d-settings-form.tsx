@@ -178,6 +178,27 @@ export function Planner3dSettingsForm() {
     }
   };
 
+  // The designer studio's two switches: each saves on its own, like the planner switch.
+  const onStudioSwitch = async (
+    field: 'studioStaffEnabled' | 'studioPublicEnabled',
+    label: string,
+    on: boolean,
+  ) => {
+    try {
+      await save({
+        modelEngine: settings.modelEngine,
+        anthropicConnectionId: settings.anthropicConnectionId,
+        jobCapUsd: settings.jobCapUsd,
+        monthlyCapUsd: settings.monthlyCapUsd,
+        publicPlannerEnabled: settings.publicPlannerEnabled,
+        [field]: on,
+      });
+      toast.success(`${label} is ${on ? 'on' : 'off'}.`);
+    } catch (err) {
+      toast.error(planner3dErrorMessage(err, 'Could not save the settings.'));
+    }
+  };
+
   // A taken or invalid link code shows next to its field; anything else is a toast.
   const onSaveError = (err: unknown) => {
     if (err instanceof ApiError && err.code === 'code') {
@@ -327,6 +348,24 @@ export function Planner3dSettingsForm() {
             )}
           </div>
         </FormRow>
+        {(
+          [
+            ['studioStaffEnabled', 'Designer for sales staff'],
+            ['studioPublicEnabled', 'Public designer page'],
+          ] as const
+        ).map(([field, label]) => (
+          <FormRow key={field} label={label}>
+            <Switch
+              id={`p3-${field}`}
+              aria-label={label}
+              checked={settings[field]}
+              disabled={saving}
+              onCheckedChange={(checked) =>
+                void onStudioSwitch(field, label, checked === true)
+              }
+            />
+          </FormRow>
+        ))}
         <FormRow label="Public bathroom planner">
           <Switch
             id="p3-public-planner"

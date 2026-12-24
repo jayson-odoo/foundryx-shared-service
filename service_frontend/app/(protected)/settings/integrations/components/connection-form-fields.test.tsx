@@ -13,11 +13,18 @@ vi.mock('@/components/platform/search-select', () => ({
     value,
     onChange,
     ariaLabel,
+    groups,
   }: {
     value: string | null;
     onChange: (v: string) => void;
     ariaLabel?: string;
-  }) => <input aria-label={ariaLabel} value={value ?? ''} onChange={(e) => onChange(e.target.value)} />,
+    groups?: { label: string }[];
+  }) => (
+    <>
+      <input aria-label={ariaLabel} value={value ?? ''} onChange={(e) => onChange(e.target.value)} />
+      {groups?.map((g) => <span key={g.label}>{g.label}</span>)}
+    </>
+  ),
 }));
 
 /**
@@ -212,5 +219,45 @@ describe('a textarea field', () => {
     unmount();
     render(<Host editing={false} />);
     expect(screen.getByText((_t, el) => el?.textContent === 'a\nb:1' && el.tagName === 'SPAN')).toHaveClass('whitespace-pre-line');
+  });
+});
+
+describe('ConfigurationTab - the designer image connection type has a plain name', () => {
+  const IMAGE: IntegrationProvider = {
+    ...PROVIDER,
+    provider: 'studio_image_registry',
+    type: 'image_registry',
+    title: 'Designer image',
+    fields: [],
+  };
+
+  function Tab({ creating }: { creating: boolean }) {
+    const form = useForm<ConnectionFormValues>({ defaultValues: defaultsForProvider(IMAGE) });
+    return (
+      <Form {...form}>
+        <ConfigurationTab
+          form={form}
+          editing={creating}
+          creating={creating}
+          providers={[IMAGE]}
+          provider={IMAGE}
+          onProviderChange={vi.fn()}
+          connection={
+            creating
+              ? null
+              : ({ provider: IMAGE.provider, type: IMAGE.type, name: 'Robot', config: {} } as Connection)
+          }
+        />
+      </Form>
+    );
+  }
+
+  it.each([
+    ['provider picker heading', true],
+    ['line under the provider', false],
+  ])('%s', (_name, creating) => {
+    render(<Tab creating={creating} />);
+    expect(screen.getByText('App image')).toBeInTheDocument();
+    expect(screen.queryByText('image_registry')).not.toBeInTheDocument();
   });
 });

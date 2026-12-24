@@ -62,6 +62,19 @@ _CONNECTION_FILTER_COLUMNS = {
 }
 
 
+# The types whose name is not just the key in words; the same names as the list's Type column
+# (service_frontend use-connections-list-config.tsx).
+_TYPE_LABELS = {
+    "llm": "LLM", "erp": "ERP", "scm": "Source control", "image_registry": "App image",
+    "google_forms": "Google Forms", "autocount_servers": "AutoCount",
+}
+
+
+def type_label(key: str) -> str:
+    """A connection type in the words people read, never the raw key."""
+    return _TYPE_LABELS.get(key) or key.replace("_", " ").capitalize()
+
+
 def _now() -> datetime:
     # House convention since plan sprint-2/05: AWARE UTC everywhere (columns are timestamptz).
     return datetime.now(timezone.utc)
@@ -302,7 +315,7 @@ class IntegrationService:
                 return titles.get(c.provider, c.provider)
             value = {
                 "name": c.name,
-                "type": c.type,
+                "type": type_label(c.type),
                 "status": c.status,
                 "lastTestedAt": c.lastTestedAt,
                 "lastError": c.lastError,
@@ -383,9 +396,11 @@ class IntegrationService:
         else:
             existing = self.repo.get_by_type(tenant_id, provider.type)
             if existing is not None:
+                label = type_label(existing.type)
+                article = "An" if label[0] in "AEIOU" else "A"
                 raise HTTPException(
                     status.HTTP_409_CONFLICT,
-                    f'A {existing.type} connection ("{existing.name}") already exists '
+                    f'{article} {label} connection ("{existing.name}") already exists '
                     "for this workspace - disconnect it first.",
                 )
         _refuse_secret_in_config(provider, req.config)
