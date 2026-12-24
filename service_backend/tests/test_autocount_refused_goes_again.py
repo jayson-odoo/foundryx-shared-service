@@ -178,3 +178,49 @@ def test_a_refused_delete_never_goes_when_the_record_is_back(refused_delete, con
     _run(db, company_id, RUN_MODE_RECONCILE)
     assert _deleted(consumer) == []
     assert STAGED_PUSHED in {r.status for r in _staged_for_ref(db, company_id, REFUSED)}
+
+
+# ── found by the review ─────────────────────────────────────────────────────
+
+
+def test_a_record_deleted_in_autocount_never_comes_back(task, consumer):  # noqa: F811
+    """Released by the press, not taken yet, then gone: its delete closes the waiting copy."""
+    db, company_id, engine = task
+    with engine.begin() as conn:
+        conn.exec_driver_sql("DELETE FROM debtor WHERE acc_no = '300-B0001'")
+    consumer.script[REFUSED] = ["retryable"]
+    _press_run_now(db, company_id)
+    _run(db, company_id, RUN_MODE_RECONCILE)
+    assert _deleted(consumer) == [REFUSED]
+    consumer.script.clear()
+    consumer.requests.clear()
+    _run(db, company_id, RUN_MODE_INCREMENTAL)
+    assert not _sent(consumer)
+    assert _waiting(db, company_id) == 0
+
+
+def test_a_newer_version_kept_on_an_older_row_still_goes(session_factory, consumer):  # noqa: F811
+    """V1 waits, V2 does not map, V3 is written onto V1's row and refused: V3 is the newest."""
+    company_id, _connection, engine = _make_rig(session_factory, email_required=True)
+    db = session_factory()
+    _insert_rows(engine, _rows(3))
+    consumer.script[REFUSED] = ["retryable"]
+    _run(db, company_id, RUN_MODE_INCREMENTAL)
+
+    def change(email, name, stamp):
+        with engine.begin() as conn:
+            conn.exec_driver_sql(
+                "UPDATE debtor SET email = ?, company_name = ?, last_modified = ? WHERE acc_no = '300-B0001'",
+                (email, name, stamp),
+            )
+        _run(db, company_id, RUN_MODE_INCREMENTAL)
+
+    change(None, "V2", "2026-09-01 08:00:00")
+    consumer.script[REFUSED] = ["failed"]
+    change("a@example.com", "V3", "2026-09-02 08:00:00")
+    consumer.script.clear()
+    consumer.requests.clear()
+    _press_run_now(db, company_id)
+    sent = [r for q in consumer.requests for r in q["json"].get("records") or []]
+    assert [(r["source_ref"], r["name"]) for r in sent] == [(REFUSED, "V3")]
+    db.close()

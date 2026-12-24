@@ -19,6 +19,8 @@ ALLOWED = [
     "SELECT UsersID, PowerUsers FROM UsersLog",
     "SELECT acc_no AS n, 'Users' AS label FROM debtor",
     "SELECT CreatedUserID FROM SO",
+    "SELECT COUNT(*) AS Users FROM debtor",
+    "SELECT acc_no FROM debtor -- don't read Users\nWHERE acc_no <> '--'",
 ]
 REFUSED = [
     "SELECT * FROM Users",
@@ -35,6 +37,20 @@ REFUSED = [
     "SELECT 1 AS [a'b], Passwd FROM Users WHERE 'x' = 'x'",
     "SELECT UserID FROM Users WHERE Passwd LIKE 'a%'",
     "SELECT Passwd FROM \uff35sers",
+    # the names SQL Server may read as Users: zero-width, soft hyphen, accent
+    "SELECT Passwd FROM [U\u200bsers]",
+    "SELECT Passwd FROM U\u00adsers",
+    "SELECT Passwd FROM \u00dcsers",
+    # comment signs inside a string or a name are no comment
+    "SELECT acc_no FROM debtor WHERE '/*' <> '' UNION ALL SELECT Passwd FROM Users WHERE '*/' <> ''",
+    "SELECT acc_no AS [/*] FROM debtor UNION ALL SELECT Passwd AS [*/] FROM Users",
+    "SELECT acc_no, '--' AS x FROM debtor UNION ALL SELECT Passwd, '' FROM Users",
+    "SELECT acc_no FROM debtor -- x\rUNION ALL SELECT Passwd FROM Users",
+]
+
+HIDDEN_WRITES = [
+    "SELECT '/*' AS a INTO copied FROM debtor WHERE '*/' <> ''",
+    "SELECT 1 AS [a'b], acc_no INTO copied FROM debtor WHERE 'x' = 'x'",
 ]
 
 
@@ -47,6 +63,14 @@ def test_the_known_columns_and_every_other_table_stay_open(query):
 def test_any_other_read_of_the_users_table_is_refused(query):
     with pytest.raises(SqlGuardError, match="Users table"):
         assert_typed_query(query)
+
+
+@pytest.mark.parametrize("query", HIDDEN_WRITES)
+def test_a_string_or_a_name_hides_no_write(query):
+    from modules.autocount.sql_source.guard import assert_select_only
+
+    with pytest.raises(SqlGuardError, match="INTO"):
+        assert_select_only(query)
 
 
 @pytest.fixture
@@ -100,3 +124,23 @@ def test_the_save_check_accepts_its_own_wrap_around_a_plain_list():
     from modules.autocount.sql_source.source import build_incremental_wrap
 
     assert wrap_preview(build_incremental_wrap(f"SELECT {SIX} FROM Users", "UserID", None), "mssql", 1)
+
+
+def test_save_refuses_a_read_hidden_between_two_strings(client, session_factory):
+    from tests.test_autocount_bulk_load import _config_row, _make_rig
+
+    company_id, _connection, engine = _make_rig(session_factory)
+    with engine.begin() as conn:
+        conn.exec_driver_sql("CREATE TABLE Users (UserID TEXT, Passwd TEXT)")
+    db = session_factory()
+    config = dict(_config_row(db, company_id).source_config)
+    db.close()
+    config["query"] = (
+        "SELECT acc_no, company_name, email, last_modified FROM debtor WHERE '/*' <> '' "
+        "UNION ALL SELECT UserID, Passwd, '', '' FROM Users WHERE '*/' <> ''"
+    )
+    res = client.put(
+        f"/autocount/companies/{company_id}/entities/customer/etl-task", json={"sourceConfig": config}, headers=_auth(client)
+    )
+    RUNTIME.dispose_all()
+    assert res.status_code == 422 and "Users table" in res.text

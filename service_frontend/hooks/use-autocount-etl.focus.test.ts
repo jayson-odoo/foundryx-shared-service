@@ -76,6 +76,17 @@ describe('useAutocountEtlTask on focus', () => {
     expect(result.current.task?.lastRunAt).toBe('3');
   });
 
+  it('of two reads at once the newer one counts, whichever answers first', async () => {
+    const { result } = await opened();
+    const answers: ((t: AutocountEtlTask) => void)[] = [];
+    getEtlTask.mockImplementation(() => new Promise((r) => answers.push(r)));
+    await comeBack();
+    await comeBack();
+    await act(async () => answers[0](task('2')));
+    await act(async () => answers[1](task('3')));
+    expect(result.current.task?.lastRunAt).toBe('3');
+  });
+
   it('a page that is gone reads nothing', async () => {
     const { unmount } = await opened();
     unmount();
