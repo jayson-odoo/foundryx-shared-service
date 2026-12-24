@@ -1,4 +1,4 @@
-import { act, fireEvent, render, screen } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { TooltipProvider } from '@/components/ui/tooltip';
 import { ClampedText } from './clamped-text';
@@ -129,5 +129,66 @@ describe('ClampedText (resize observer)', () => {
     );
     expect(screen.getByText('Long title').className).toContain('line-clamp-2');
     expect(screen.getByText('Long title').className).toContain('break-words');
+  });
+});
+
+/** F957: a finger has no hover, so a tap shows what is cut. */
+describe('ClampedText (touch)', () => {
+  const FULL = 'Nightly reconcile of every connected book';
+  const tap = (el: Element) => {
+    fireEvent.pointerDown(el, { pointerType: 'touch' });
+    fireEvent.pointerUp(el, { pointerType: 'touch' });
+    fireEvent.click(el);
+  };
+  const cut = async (ui = <ClampedText text={FULL} lines={1} />) => {
+    vi.spyOn(HTMLElement.prototype, 'scrollWidth', 'get').mockReturnValue(387);
+    vi.spyOn(HTMLElement.prototype, 'clientWidth', 'get').mockReturnValue(120);
+    wrap(ui);
+    await act(async () => {});
+    return document.querySelector('[data-slot=tooltip-trigger]')!;
+  };
+  afterEach(() => vi.restoreAllMocks());
+
+  it('a tap shows the full text, a second tap or a tap elsewhere hides it', async () => {
+    const text = await cut();
+    tap(text);
+    expect(await screen.findByRole('tooltip')).toHaveTextContent(FULL);
+    tap(text);
+    await waitFor(() => expect(screen.queryByRole('tooltip')).toBeNull());
+    tap(text);
+    await screen.findByRole('tooltip');
+    fireEvent.pointerDown(document.body, { pointerType: 'touch' });
+    fireEvent.click(document.body);
+    await waitFor(() => expect(screen.queryByRole('tooltip')).toBeNull());
+  });
+
+  it('a tap still reaches the row it stands in', async () => {
+    const onRow = vi.fn();
+    const text = await cut(
+      <div onClick={(e) => onRow(e.defaultPrevented)}>
+        <ClampedText text={FULL} lines={1} />
+      </div>,
+    );
+    tap(text);
+    expect(onRow).toHaveBeenCalledTimes(1);
+  });
+
+  it('inside a button or a link the tap stays theirs', async () => {
+    const text = await cut(
+      <button type="button">
+        <ClampedText text={FULL} lines={1} />
+      </button>,
+    );
+    tap(text);
+    await act(async () => {});
+    expect(screen.queryByRole('tooltip')).toBeNull();
+  });
+
+  it('a mouse click shows nothing by itself', async () => {
+    const text = await cut();
+    fireEvent.pointerDown(text, { pointerType: 'mouse' });
+    fireEvent.click(text);
+    await act(async () => {});
+    expect(screen.queryByRole('tooltip')).toBeNull();
   });
 });
