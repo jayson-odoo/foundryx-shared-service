@@ -337,7 +337,7 @@ describe('AI room pictures (DESIGNER-3D-AI-RENDER)', () => {
     getSettings.mockResolvedValue({ ...STAFF, geminiConnections: [] });
     render(<Planner3dSettingsForm />);
     expect(await screen.findByText('No Gemini connection yet.')).toBeTruthy();
-    expect(screen.getByRole('link', { name: 'Add one in Integrations' })).toHaveAttribute('href', '/settings/integrations');
+    expect(screen.getByRole('link', { name: 'Add one' })).toHaveAttribute('href', '/settings/integrations');
   });
 
   it('turns on at once with the saved values of the rest', async () => {
@@ -383,9 +383,9 @@ describe('AI room pictures (DESIGNER-3D-AI-RENDER)', () => {
   it('says once what is new, and remembers the close for this person', async () => {
     getSettings.mockResolvedValue(STAFF);
     render(<Planner3dSettingsForm />);
-    expect(await screen.findByText('New: AI room pictures and their Gemini connection.')).toBeTruthy();
+    expect(await screen.findByText('New: AI room pictures.')).toBeTruthy();
     fireEvent.click(screen.getByRole('button', { name: 'Dismiss' }));
-    expect(screen.queryByText('New: AI room pictures and their Gemini connection.')).toBeNull();
+    expect(screen.queryByText('New: AI room pictures.')).toBeNull();
     expect(savePrefs).toHaveBeenCalledWith('hint-planner3d-ai-pictures', { order: [], widths: {}, hidden: ['closed'] });
   });
 
@@ -395,6 +395,6 @@ describe('AI room pictures (DESIGNER-3D-AI-RENDER)', () => {
     render(<Planner3dSettingsForm />);
     await screen.findByRole('switch', { name: 'AI room pictures' });
     await waitFor(() => expect(getPrefs).toHaveBeenCalledWith('hint-planner3d-ai-pictures'));
-    expect(screen.queryByText('New: AI room pictures and their Gemini connection.')).toBeNull();
+    expect(screen.queryByText('New: AI room pictures.')).toBeNull();
   });
 });
