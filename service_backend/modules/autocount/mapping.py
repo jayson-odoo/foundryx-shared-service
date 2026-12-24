@@ -49,6 +49,7 @@ from .canonical.masters import (
     ENTITY_PRODUCT,
     ENTITY_PRODUCT_CATEGORY,
     ENTITY_SALES_AGENT,
+    ENTITY_USER,
     ENTITY_STOCK_BALANCE,
     ENTITY_SUPPLIER,
     ENTITY_UNIT_OF_MEASURE,
@@ -63,6 +64,7 @@ from .canonical.masters import (
     CanonicalProduct,
     CanonicalProductCategory,
     CanonicalSalesAgent,
+    CanonicalUser,
     CanonicalStockBalance,
     CanonicalSupplier,
     CanonicalUnitOfMeasure,
@@ -1238,6 +1240,16 @@ SALES_AGENT_PROFILE = EntityProfile(
     identity_path="Code",
 )
 
+# AUTOCOUNT-USERS-SS - AutoCount's ``Users`` table, flat like brand; the ref is
+# company-qualified, so one UserID in two books stays two records.
+USER_PROFILE = EntityProfile(
+    entity_type=ENTITY_USER,
+    record_model=CanonicalUser,
+    identity=company_qualified_identity,
+    display_path="UserID",
+    identity_path="UserID",
+)
+
 # sprint-5/08 (AC-08-31) - the open REST API's ``ItemBrand`` lookup. Every
 # real task runs FLAT (``flat_profile``, exactly like its five DB-fan-out
 # siblings above) whether fed by an ``autocount_http`` task or a ``sql_db``
@@ -1478,6 +1490,7 @@ ENTITY_PROFILES: Dict[str, EntityProfile] = {
     WAREHOUSE_PROFILE.entity_type: WAREHOUSE_PROFILE,
     PRODUCT_PROFILE.entity_type: PRODUCT_PROFILE,
     SALES_AGENT_PROFILE.entity_type: SALES_AGENT_PROFILE,
+    USER_PROFILE.entity_type: USER_PROFILE,
     BRAND_PROFILE.entity_type: BRAND_PROFILE,
     ITEM_CLASS_PROFILE.entity_type: ITEM_CLASS_PROFILE,
     PAYMENT_TERM_PROFILE.entity_type: PAYMENT_TERM_PROFILE,
