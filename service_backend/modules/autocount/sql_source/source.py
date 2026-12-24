@@ -59,6 +59,7 @@ from ..canonical.documents import (
     is_document_entity,
 )
 from ..canonical.documents import ENTITY_GL_JOURNAL_LINES, GL_JOURNAL_MAX_RAW_LINES
+from ..canonical.masters import NO_DELETION_ENTITY_TYPES
 from ..client import CallRecord
 from ..formula import FormulaError, evaluate_row_filter
 from ..mapping import IdentityError, flat_source_ref
@@ -1204,6 +1205,7 @@ class SqlDbSource:
         }
 
         delete_refs: List[str] = []
+        vanished_count = 0
         if full_extract and known:
             #     !!  A ZERO-ROW FULL EXTRACT IS NEVER A GENUINE TOTAL WIPE.  !!
             # (S3 review BLOCKER 2.) The ratio/absolute guard below is INERT on
@@ -1227,6 +1229,10 @@ class SqlDbSource:
             )
             kept = self.refs_at_source(delete_refs)
             delete_refs = [ref for ref in delete_refs if ref not in kept]
+            if self.entity_type in NO_DELETION_ENTITY_TYPES:
+                # The HTTP source's rule: counted, never staged as a delete.
+                vanished_count = len(delete_refs)
+                delete_refs = []
             threshold = max(DELETE_GUARD_RATIO * len(known), DELETE_GUARD_MIN_ABSOLUTE)
             if len(delete_refs) > threshold:
                 raise SqlDeleteGuardExceeded(
@@ -1280,6 +1286,7 @@ class SqlDbSource:
             added_count=added,
             updated_count=updated,
             delete_refs=delete_refs,
+            vanished_count=vanished_count,
             # Threaded out alongside `delete_refs` (S3 review BLOCKER 1) so the
             # caller can cancel a STALE parked delete intent the instant its
             # ref reappears - always populated (not gated on `full_extract`),

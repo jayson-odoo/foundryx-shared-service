@@ -126,6 +126,7 @@ from ..repositories import (
 from ..sinks import EntitySink, UnknownSinkImpl, sink_for
 from ..sinks_sorento import (
     BRAND_REQUIRED_CONTRACT_VERSION,
+    EXTERNAL_USERS_CONTRACT_VERSION,
     CONTRACT_FIELD_ENTITIES,
     CONTRACT_GATED_ENTITIES,
     DOC_FEED_CONTRACT_VERSION,
@@ -175,6 +176,7 @@ from ..canonical.masters import (  # noqa: E402
     ENTITY_CUSTOMER,
     ENTITY_ITEM_CLASS,
     ENTITY_PAYMENT_TERM,
+    ENTITY_USER,
     ENTITY_PRODUCT,
     ENTITY_SUPPLIER,
 )
@@ -1187,6 +1189,8 @@ class CompanyService:
         ENTITY_ITEM_CLASS: ITEM_CLASSES_CONTRACT_VERSION,
         # Plan 60 - payment terms (2.14).
         ENTITY_PAYMENT_TERM: PAYMENT_TERMS_CONTRACT_VERSION,
+        # AUTOCOUNT-USERS-SS.
+        ENTITY_USER: EXTERNAL_USERS_CONTRACT_VERSION,
     }
 
     def contract_gate(

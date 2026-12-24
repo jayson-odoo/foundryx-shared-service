@@ -61,10 +61,12 @@ from ..canonical.masters import (
     ENTITY_PRODUCT,
     ENTITY_PRODUCT_CATEGORY,
     ENTITY_SALES_AGENT,
+    ENTITY_USER,
     ENTITY_STOCK_BALANCE,
     ENTITY_SUPPLIER,
     ENTITY_UNIT_OF_MEASURE,
     ENTITY_WAREHOUSE,
+    USER_SOURCE_COLUMNS,
 )
 from ..models import (
     AcSyncRun,
@@ -128,6 +130,7 @@ from ..presets import (
     DOCUMENT_PRESETS,
     HTTP_PRESETS,
     seed_document_mapping,
+    seed_sql_master_mapping,
     seed_http_preset_mapping,
 )
 from ..mapping import SCOPE_HEADER, SCOPE_LINE, TransformError
@@ -175,6 +178,7 @@ ETL_ENTITY_TYPES = (
     ENTITY_PRODUCT_CATEGORY,
     ENTITY_UNIT_OF_MEASURE,
     ENTITY_SALES_AGENT,
+    ENTITY_USER,
     ENTITY_SALES_ORDER,
     ENTITY_PURCHASE_ORDER,
     ENTITY_SHIPPING_ORDER,
@@ -2480,6 +2484,15 @@ class EtlService:
         )
         for key, message in more.items():
             errors.setdefault(key, message)
+        if entity_type == ENTITY_USER and columns is not None:
+            # AutoCount's `Users` table also holds passwords and signatures:
+            # refuse anything beyond the known columns, so none is ever stored.
+            extra = [c for c in columns if c not in USER_SOURCE_COLUMNS]
+            if extra:
+                errors["query"] = (
+                    f"Remove these columns from the query: {', '.join(extra)}. "
+                    f"Only {', '.join(USER_SOURCE_COLUMNS)} may be read."
+                )
         # Plan 33 - the failure-alert settings ride the same save.
         stored_config = self.configs.get(tenant_id, company_id, entity_type)
         alert_keys, alert_errors = validate_alert_settings(
@@ -2731,6 +2744,13 @@ class EtlService:
                     seed_header=header_empty,
                     seed_line=line_empty,
                 )
+        elif columns is not None and self.companies.mappings.count(
+            tenant_id, company_id, entity_type
+        ) == 0:
+            # Same rule for a master with a SQL preset (0 rows for any other).
+            seed_sql_master_mapping(
+                self.db, tenant_id, company_id, entity_type, columns=columns
+            )
         self.db.commit()
         self.db.refresh(config)
         return self._task_view(company_id, entity_type, config, tenant_id=tenant_id)

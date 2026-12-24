@@ -44,6 +44,7 @@ from .canonical.masters import (
     ENTITY_PRODUCT,
     ENTITY_PRODUCT_CATEGORY,
     ENTITY_SALES_AGENT,
+    ENTITY_USER,
     ENTITY_STOCK_BALANCE,
     ENTITY_SUPPLIER,
     ENTITY_UNIT_OF_MEASURE,
@@ -56,6 +57,7 @@ from .canonical.masters import (
     CanonicalProduct,
     CanonicalProductCategory,
     CanonicalSalesAgent,
+    CanonicalUser,
     CanonicalStockBalance,
     CanonicalSupplier,
     CanonicalUnitOfMeasure,
@@ -98,6 +100,10 @@ _REQUIRED_STOCK_FIELDS = frozenset({"item_code", "location_code", "qty"})
 # sprint-5/14 section 11 - `branch` is a `CanonicalMaster` but its identity pair
 # (AccNo, BranchCode) is what is required, not code/name/is_active.
 _REQUIRED_BRANCH_FIELDS = frozenset({"acc_no", "code"})
+
+# AUTOCOUNT-USERS-SS - only the login (identity) and the active flag; a user
+# with a blank name must still arrive.
+_REQUIRED_USER_FIELDS = frozenset({"login", "is_active"})
 
 # Sorento's canonical_documents.py marks `so_number`/`po_number` and `status`
 # required (plan 22 S5, Appendix A6 item 2/3) - the mapping editor's Sorento
@@ -249,6 +255,11 @@ SORENTO_FIELDS: Dict[str, Tuple[SorentoFieldDef, ...]] = {
     ENTITY_WAREHOUSE: _accepted(CanonicalWarehouse.SINK_FIELDS),
     ENTITY_PRODUCT: _accepted(CanonicalProduct.SINK_FIELDS),
     ENTITY_SALES_AGENT: _accepted(CanonicalSalesAgent.SINK_FIELDS),
+    # AUTOCOUNT-USERS-SS - `system` is a constant, never a mapping target.
+    ENTITY_USER: _accepted(
+        tuple(name for name in CanonicalUser.SINK_FIELDS if name != "system"),
+        _REQUIRED_USER_FIELDS,
+    ),
     # sprint-5/10 S5b (AC-10-39) - pull-only, own required set (no
     # code/name/is_active - see `CanonicalStockBalance`'s own docstring).
     ENTITY_STOCK_BALANCE: _accepted(CanonicalStockBalance.SINK_FIELDS, _REQUIRED_STOCK_FIELDS),
