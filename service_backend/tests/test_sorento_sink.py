@@ -98,9 +98,8 @@ def test_customer_projection_carries_its_extra_fields():
 
     sent = json.loads(rec.requests[0].content)["records"][0]
     assert {"phone_number", "tax_id"} <= set(sent)
-    # Sorento 2.1 rejects customers.credit_limit with a field-named 422
-    # (extra="forbid"; 27/27 SIM customers failed live) - a pushed customer
-    # body must never carry the key, populated or not.
+    # A limit that was never read is never sent (the 2.25 gate itself is
+    # pinned in `test_autocount_customer_limits.py`).
     assert "credit_limit" not in sent
 
 

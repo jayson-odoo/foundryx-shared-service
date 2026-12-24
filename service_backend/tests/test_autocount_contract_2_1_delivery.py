@@ -163,7 +163,7 @@ def test_module_migration_history_has_a_single_head_reaching_back_through_0013()
     assert revisions[thirteen[0]] == PREVIOUS_REVISION
 
 
-# ── (3) seed + source catalog no longer carry credit_limit ─────────────────
+# ── (3) the vendor seed does not carry credit_limit ─────────────────
 
 
 def test_default_customer_mapping_does_not_seed_a_credit_limit_row():
@@ -172,11 +172,12 @@ def test_default_customer_mapping_does_not_seed_a_credit_limit_row():
     assert "credit_limit" not in {row.canonical_field for row in DEFAULT_CUSTOMER_MAPPING}
 
 
-@pytest.mark.parametrize("entity_type", [ENTITY_CUSTOMER, ENTITY_SUPPLIER])
-def test_source_catalog_does_not_suggest_credit_limit_for_masters(entity_type):
+def test_source_catalog_suggests_credit_limit_for_customers_only():
+    """Contract 2.25 takes the key back, on customers only."""
     from modules.autocount.mapping_catalog import AC_SOURCE_FIELDS
 
-    assert "CreditLimit" not in AC_SOURCE_FIELDS[entity_type]
+    assert "CreditLimit" in AC_SOURCE_FIELDS[ENTITY_CUSTOMER]
+    assert "CreditLimit" not in AC_SOURCE_FIELDS[ENTITY_SUPPLIER]
 
 
 # ── (4) a required target covered only by a DISABLED row is not covered ────
