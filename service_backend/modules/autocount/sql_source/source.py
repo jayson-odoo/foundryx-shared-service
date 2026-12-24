@@ -1170,6 +1170,12 @@ class SqlDbSource:
             elif known[ref] != value_hash:
                 updated += 1
                 changed_refs.add(ref)
+            # A key with a time (or bytes) reads differently once JSON-safe, so
+            # the stored record has another ref than its hash. Such a record is
+            # stored on every run: its hash cannot speak for it.
+            record_ref = self.source_ref(records[-1].raw)
+            if record_ref != ref and record_ref is not None:
+                changed_refs.add(record_ref)
 
         #     !!  DELETE GUARD - FAIL SAFE, NOTHING PROPAGATES (AC-22-22).  !!
         # Raised BEFORE any hash write below, so a run this catches stages and
@@ -1261,8 +1267,11 @@ class SqlDbSource:
             if self.changed_stamp is None:
                 repo.upsert_many(*scope, hashes, seen_at=window_to)
             else:
+                # In the order read: two runs at once lock the rows alike.
                 repo.upsert_many(
-                    *scope, dict.fromkeys(changed_refs, self.changed_stamp), seen_at=window_to
+                    *scope,
+                    {ref: self.changed_stamp for ref in hashes if ref in changed_refs},
+                    seen_at=window_to,
                 )
                 # Never written again: a reset made during this read stands.
                 repo.touch_seen(
@@ -1300,7 +1309,9 @@ class SqlDbSource:
             # with more records than one push portion never reaches zero.
             changed_refs=changed_refs,
             hashes=(
-                {ref: hashes[ref] for ref in changed_refs} if self.changed_stamp is not None else None
+                {ref: value for ref, value in hashes.items() if ref in changed_refs}
+                if self.changed_stamp is not None
+                else None
             ),
         )
 
