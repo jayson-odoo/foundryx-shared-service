@@ -80,6 +80,7 @@ from ..schemas import (
     PublicWorkflowVersionListResponse,
 )
 from . import host_connection_service, lifecycle_service
+from .host_field_update import HOST_KEY_PREFIX
 from .business_hours import BusinessHoursService, BusinessHoursValidationError
 from .public_gateway_service import PublicGatewayService
 
@@ -309,7 +310,10 @@ def pinning_issues(
                     ContactTag.workspace_id == workspace_id,
                 )
             elif f.type == "omnichannelContactField":
-                ok = exists(
+                # A host-owned key (`ecohub:...`) is the host's own field list,
+                # which this service cannot see; the host checks it when it is
+                # called (`host_field_update.py`).
+                ok = value.startswith(HOST_KEY_PREFIX) or exists(
                     ContactField,
                     ContactField.key == value,
                     ContactField.tenant_id == tenant_id,
