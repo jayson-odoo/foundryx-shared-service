@@ -6,16 +6,21 @@ CRM, on the rig of ``test_autocount_bulk_load``. All values are made up.
 """
 from __future__ import annotations
 
+import sqlite3
 from collections import Counter
 from dataclasses import replace
 
 import pytest
+import sqlalchemy as sa
+from sqlalchemy.pool import StaticPool
 
 from app.config import settings
 from app.models import DEFAULT_TENANT_ID
 from modules.autocount.canonical.masters import ENTITY_CUSTOMER
 from modules.autocount.mapping import FieldError
 from modules.autocount.models import (
+    ETL_STATUS_ACTIVE,
+    ETL_STATUS_PAUSED,
     RUN_MODE_INCREMENTAL,
     RUN_MODE_MANUAL,
     RUN_MODE_RECONCILE,
@@ -26,8 +31,10 @@ from modules.autocount.models import (
     AcSyncRun,
 )
 from modules.autocount.repositories.autocount_repository import StagedRecordRepository
+from modules.autocount.services.company_service import CompanyService
 from modules.autocount.services.etl_service import EtlService
 from modules.autocount.services.sync_service import SyncService
+from modules.autocount.sql_source.runtime import RUNTIME
 
 from tests.test_autocount_bulk_load import (  # noqa: F401
     DB_NAME,
@@ -220,30 +227,73 @@ def test_a_record_that_does_not_map_after_a_repush_goes_once_it_maps(plain_task,
 def test_a_new_company_code_gets_every_record(plain_task, consumer, monkeypatch, during_the_run):  # noqa: F811
     """The new target knows none of them, whatever the old one accepted."""
     from modules.autocount import sync
-    from modules.autocount.services.company_service import CompanyService
 
     db, company_id, engine = plain_task
     _insert_rows(engine, _rows(3))
     _run(db, company_id, RUN_MODE_INCREMENTAL)
-    company = CompanyService(db).get(DEFAULT_TENANT_ID, company_id)
-
-    def switch():
-        CompanyService(db).set_sink_target(
-            DEFAULT_TENANT_ID, company_id, sink_impl="sorento",
-            sink_connection_id=company.sink_connection_id, sorento_company_code="OTHER",
-        )
-
     if during_the_run:
-        _while_storing(monkeypatch, sync, switch)
+        _while_storing(monkeypatch, sync, lambda: _switch_company_code(db, company_id))
         with engine.begin() as conn:
             conn.exec_driver_sql("UPDATE debtor SET company_name = 'New' WHERE acc_no = '300-B0002'")
         _run(db, company_id, RUN_MODE_INCREMENTAL)
     else:
-        switch()
+        _switch_company_code(db, company_id)
     consumer.requests.clear()
     for _ in range(2):
         _run(db, company_id, RUN_MODE_INCREMENTAL)
     assert _sent(consumer) == {f"{DB_NAME}:300-B000{n}": 1 for n in range(3)}
+
+
+def test_a_batch_discarded_after_a_switch_goes_with_the_next_run(plain_task, consumer):  # noqa: F811
+    db, company_id, engine = plain_task
+    _insert_rows(engine, _rows(2))
+    _run(db, company_id, RUN_MODE_INCREMENTAL)
+    _config_row(db, company_id).etl_status = ETL_STATUS_PAUSED
+    db.commit()
+    _switch_company_code(db, company_id)
+    job = _run(db, company_id, RUN_MODE_MANUAL)
+    SyncService(db).discard(DEFAULT_TENANT_ID, job.id)
+    _config_row(db, company_id).etl_status = ETL_STATUS_ACTIVE
+    db.commit()
+    consumer.requests.clear()
+    for _ in range(2):
+        _run(db, company_id, RUN_MODE_INCREMENTAL)
+    assert _sent(consumer) == {f"{DB_NAME}:300-B000{n}": 1 for n in range(2)}
+
+
+def test_a_key_with_a_time_goes_to_a_new_target_too(session_factory, consumer):  # noqa: F811
+    """Its reference is written one way in the row hashes and another on the record."""
+    company_id, connection_id, _engine = _make_rig(session_factory)
+    engine = sa.create_engine(
+        "sqlite://", poolclass=StaticPool,
+        connect_args={"check_same_thread": False, "detect_types": sqlite3.PARSE_DECLTYPES},
+    )
+    with engine.begin() as conn:
+        conn.exec_driver_sql(
+            "CREATE TABLE debtor (acc_no TIMESTAMP, company_name TEXT, email TEXT, last_modified TEXT)"
+        )
+    _insert_rows(engine, [(f"2026-01-0{n} 08:00:00", "Example", None, "x") for n in (1, 2)])
+    RUNTIME.put_engine(connection_id, engine)
+    db = session_factory()
+    config = _config_row(db, company_id)
+    config.source_config = {**config.source_config, "watermarkColumn": None}
+    db.commit()
+    _run(db, company_id, RUN_MODE_INCREMENTAL)
+    assert len(_sent(consumer)) == 2
+    _switch_company_code(db, company_id)
+    consumer.requests.clear()
+    _run(db, company_id, RUN_MODE_INCREMENTAL)
+    assert sorted(_sent(consumer).values()) == [1, 1]
+    db.close()
+
+
+def _switch_company_code(db, company_id: str) -> None:
+    companies = CompanyService(db)
+    companies.set_sink_target(
+        DEFAULT_TENANT_ID, company_id, sink_impl="sorento",
+        sink_connection_id=companies.get(DEFAULT_TENANT_ID, company_id).sink_connection_id,
+        sorento_company_code="OTHER",
+    )
 
 
 def _while_storing(monkeypatch, sync, act) -> None:
