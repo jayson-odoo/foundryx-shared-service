@@ -337,7 +337,11 @@ describe('AI room pictures (DESIGNER-3D-AI-RENDER)', () => {
     getSettings.mockResolvedValue({ ...STAFF, geminiConnections: [] });
     render(<Planner3dSettingsForm />);
     expect(await screen.findByText('No Gemini connection yet.')).toBeTruthy();
-    expect(screen.getByRole('link', { name: 'Add one' })).toHaveAttribute('href', '/settings/integrations');
+    const link = screen.getByRole('link', { name: 'Add one' });
+    expect(link).toHaveAttribute('href', '/settings/integrations');
+    expect(link.className).toContain('pointer-coarse:after:min-h-11');
+    // One notice at a time: the warning, not the "New:" line under it as well.
+    expect(getPrefs).not.toHaveBeenCalled();
   });
 
   it('turns on at once with the saved values of the rest', async () => {
@@ -368,7 +372,7 @@ describe('AI room pictures (DESIGNER-3D-AI-RENDER)', () => {
     expect(await screen.findByRole('switch', { name: 'AI room pictures' })).toBeEnabled();
     expect(screen.getByText('AI pictures this month')).toBeTruthy();
     expect(screen.getByText('3')).toBeTruthy();
-    expect(screen.getByText('AI picture cost this month')).toBeTruthy();
+    expect(screen.getByText('AI picture cost this month (estimate)')).toBeTruthy();
     expect(screen.getByText('US$ 0.17')).toBeTruthy();
   });
 
@@ -380,11 +384,21 @@ describe('AI room pictures (DESIGNER-3D-AI-RENDER)', () => {
     expect(picker.className).toContain('[&>span]:whitespace-normal');
   });
 
+  it('locks the connection picker while a choice is being saved', async () => {
+    getSettings.mockResolvedValue({ ...STAFF, geminiConnectionId: 'g1' });
+    updateSettings.mockReturnValue(new Promise(() => undefined));
+    render(<Planner3dSettingsForm />);
+    fireEvent.click(await screen.findByRole('switch', { name: 'AI room pictures' }));
+    await waitFor(() => expect(screen.getByRole('combobox', { name: 'Gemini connection' })).toBeDisabled());
+  });
+
   it('says once what is new, and remembers the close for this person', async () => {
     getSettings.mockResolvedValue(STAFF);
     render(<Planner3dSettingsForm />);
     expect(await screen.findByText('New: AI room pictures.')).toBeTruthy();
-    fireEvent.click(screen.getByRole('button', { name: 'Dismiss' }));
+    const dismiss = screen.getByRole('button', { name: 'Dismiss' });
+    expect(dismiss.className).toContain('pointer-coarse:after:min-h-11');
+    fireEvent.click(dismiss);
     expect(screen.queryByText('New: AI room pictures.')).toBeNull();
     expect(savePrefs).toHaveBeenCalledWith('hint-planner3d-ai-pictures', { order: [], widths: {}, hidden: ['closed'] });
   });

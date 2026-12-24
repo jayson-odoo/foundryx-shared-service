@@ -646,3 +646,17 @@ def test_the_list_reaches_every_picture_a_design_may_hold_in_a_flat_number_of_qu
     all_, queries_full = read()
     assert (len(one), len(all_)) == (1, 100)
     assert queries_full == queries
+
+
+def test_x14_who_changed_the_paid_switch_or_its_connection_is_kept_with_old_and_new(client, session_factory, caplog):
+    admin = login(client, ACTIVE_EMAIL, ACTIVE_PASSWORD)
+    conn = _gemini(session_factory)
+    caplog.set_level(logging.INFO)
+    client.put(SETTINGS, json={**BODY, "studioPicturesEnabled": True, "geminiConnectionId": conn}, headers=admin)
+    lines = [r.getMessage() for r in caplog.records if "AI room pictures" in r.getMessage()]
+    assert len(lines) == 1
+    assert "off -> on" in lines[0] and f"none -> {conn}" in lines[0] and "by user " in lines[0]
+    assert DEFAULT_TENANT_ID in lines[0] and KEY not in caplog.text
+    caplog.clear()
+    client.put(SETTINGS, json=BODY, headers=admin)  # nothing about pictures changed: no line
+    assert "AI room pictures" not in caplog.text
