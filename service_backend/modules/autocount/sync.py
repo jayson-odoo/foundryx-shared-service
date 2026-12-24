@@ -1475,6 +1475,32 @@ def _stage_documents(
     return staged, failed, failed_refs, unchanged_skipped
 
 
+def _forget_failed_hashes(
+    hashes_repo: RowHashRepository,
+    tenant_id: str,
+    company_id: str,
+    entity_type: str,
+    failed_refs: List[str],
+    *,
+    seen_at: datetime,
+) -> None:
+    """A failed record drops its row hash, so the next read offers it again.
+
+    AR-DOCS-FEED-SS - a receivable document sent before keeps a hash that never
+    matches instead: with none, an older one that then closes and leaves the
+    scope would no longer count as sent, and its last change would be lost."""
+    sent: Dict[str, str] = {}
+    if entity_type == ENTITY_AR_DOCUMENTS:
+        sent = hashes_repo.hashes_for(tenant_id, company_id, entity_type, failed_refs)
+        if sent:
+            hashes_repo.upsert_many(
+                tenant_id, company_id, entity_type, dict.fromkeys(sent, "failed"), seen_at=seen_at
+            )
+    hashes_repo.delete_many(
+        tenant_id, company_id, entity_type, [ref for ref in failed_refs if ref not in sent]
+    )
+
+
 def _stage_closed_ar_documents(
     db: Session,
     service: JobService,
@@ -1679,7 +1705,9 @@ def _run_fingerprint_sweep(
                     tenant_id, company_id, entity_type, page.unchanged_refs, seen_at=now
                 )
             if failed_refs:
-                hashes_repo.delete_many(tenant_id, company_id, entity_type, failed_refs)
+                _forget_failed_hashes(
+                    hashes_repo, tenant_id, company_id, entity_type, failed_refs, seen_at=now
+                )
             fp_writes = {
                 ref: fingerprints[ref][1] for ref in changed_refs if ref not in failed_ref_set
             }
@@ -2049,7 +2077,9 @@ def _run_paged_sql_db(
                     tenant_id, company_id, entity_type, page.unchanged_refs, seen_at=now
                 )
             if failed_refs:
-                hashes_repo.delete_many(tenant_id, company_id, entity_type, failed_refs)
+                _forget_failed_hashes(
+                    hashes_repo, tenant_id, company_id, entity_type, failed_refs, seen_at=now
+                )
             # R-S1 (review round 2) - a stale parked delete intent is
             # cancelled the MOMENT its ref reappears in ANY page of ANY
             # mode's run, not only once a full reconcile pass completes.
