@@ -461,16 +461,18 @@ def test_gate_off_sends_nothing_and_keeps_the_rows(
     db.close()
 
 
-def test_a_removed_user_is_counted_and_never_deleted(client, session_factory, books, crm):
+def test_a_later_run_sends_only_the_change_and_never_a_delete(client, session_factory, books, crm):
     company_id, _conn, engine = books["BOOK_TWO"]
     assert _save(client, books, "BOOK_TWO").status_code == 200
     _activate_and_run(client, session_factory, company_id)
     with engine.begin() as conn:
         conn.exec_driver_sql("DELETE FROM Users WHERE UserID = 'User001'")
+        conn.exec_driver_sql("UPDATE Users SET UserName = 'Renamed' WHERE UserID = 'User002'")
     crm.requests.clear()
     result = _activate_and_run(client, session_factory, company_id)
     assert result["vanished"] == 1
-    assert len(_sent(crm)) == 54
+    # The other 53 did not change, so they are not sent again.
+    assert [(r["login"], r["display_name"]) for r in _sent(crm)] == [("User002", "Renamed")]
     assert not [r for r in crm.requests if r["path"].endswith("/deletions")]
     db = session_factory()
     assert {s.op for s in _staged(db, company_id)} == {"upsert"}
