@@ -23,5 +23,6 @@ companies that send customers; both use the same preset, catalogue and wire code
 | (g) 2.24 payload | `at_2_24_the_payload_is_the_one_sent_before_this_lane` |
 | (h) kill test | gate taken out: the 2.24 and unknown cases of (a) and (g) fail |
 | (i) no host in output | `..._leaves_the_rows_off_with_a_warning_...` checks the log; the PR text is searched by hand |
+| the failed customer is named on the run page | `the_run_page_lists_the_customer_that_failed` |
 | undo holds, no other tenant touched | `a_module_update_never_switches_a_limit_row_on_or_off` |
 | (j) one Alembic head | `the_module_revision_runs_the_backfill_on_the_single_head` |

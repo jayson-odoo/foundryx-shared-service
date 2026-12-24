@@ -313,4 +313,5 @@ CRM contract 2.25. The customer feed carries two optional amounts, read only:
   holds a limit. Below 2.25 that extra push carries nothing new.
 - A negative limit fails its customer at mapping time, whatever the CRM's contract. In a CRM still below 2.25
   that customer's other changes wait too, until the limit is corrected or the row is disabled.
+- The run's page lists a failed customer with its error, beside the changed ones.
 - Undo: disable the two mapping rows.

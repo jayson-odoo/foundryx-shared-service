@@ -608,21 +608,26 @@ class StagedRecordRepository:
         equality operator; a JSON ``==`` would pass the SQLite suite and 500 in
         production). Only ever compared to ``'{}'``, so key ordering / whitespace
         of non-empty diffs is irrelevant.
+
+        A FAILED row always counts as changed: it has no diff (or an empty one),
+        and it is the row an operator has to see.
         """
         base = self.db.query(AcStagedRecord).filter(
             AcStagedRecord.tenant_id == tenant_id,
             AcStagedRecord.company_id == company_id,
             AcStagedRecord.job_id == job_id,
         )
+        is_failed = AcStagedRecord.status == STAGED_FAILED
         empty_diff = cast(AcStagedRecord.diff_json, Text) == "{}"
+        no_change = and_(empty_diff, ~is_failed)
         batch_total = base.count()
-        no_change_count = base.filter(empty_diff).count()
+        no_change_count = base.filter(no_change).count()
 
         q = base
         if changed is True:
-            q = q.filter(AcStagedRecord.diff_json.isnot(None), ~empty_diff)
+            q = q.filter(or_(is_failed, and_(AcStagedRecord.diff_json.isnot(None), ~empty_diff)))
         elif changed is False:
-            q = q.filter(empty_diff)
+            q = q.filter(no_change)
         filtered_total = q.count()
         rows = (
             q.order_by(AcStagedRecord.created_at.asc(), AcStagedRecord.id.asc())
