@@ -61,6 +61,7 @@ from ..canonical.masters import (
     ENTITY_PRODUCT,
     ENTITY_PRODUCT_CATEGORY,
     ENTITY_SALES_AGENT,
+    ENTITY_USER,
     ENTITY_STOCK_BALANCE,
     ENTITY_SUPPLIER,
     ENTITY_UNIT_OF_MEASURE,
@@ -128,6 +129,8 @@ from ..presets import (
     DOCUMENT_PRESETS,
     HTTP_PRESETS,
     seed_document_mapping,
+    seed_sql_master_mapping,
+    users_task_errors,
     seed_http_preset_mapping,
 )
 from ..mapping import SCOPE_HEADER, SCOPE_LINE, TransformError
@@ -175,6 +178,7 @@ ETL_ENTITY_TYPES = (
     ENTITY_PRODUCT_CATEGORY,
     ENTITY_UNIT_OF_MEASURE,
     ENTITY_SALES_AGENT,
+    ENTITY_USER,
     ENTITY_SALES_ORDER,
     ENTITY_PURCHASE_ORDER,
     ENTITY_SHIPPING_ORDER,
@@ -2437,6 +2441,17 @@ class EtlService:
                     conn = None
 
         query = normalize_statement(str(raw.get("query") or ""))
+        if entity_type == ENTITY_USER:
+            # Refused BEFORE the preview below runs it: `Users` also holds
+            # passwords and signatures.
+            errors.update(users_task_errors(
+                query=query,
+                key_columns=raw.get("keyColumns") or [],
+                watermark_column=raw.get("watermarkColumn"),
+                database_name=str(company.database_name or ""),
+            ))
+            if "query" in errors:
+                raise EtlValidationError(errors)
         columns: Optional[Dict[str, str]] = None
         engine = None
         secrets: List[str] = []
@@ -2731,6 +2746,13 @@ class EtlService:
                     seed_header=header_empty,
                     seed_line=line_empty,
                 )
+        elif columns is not None and self.companies.mappings.count(
+            tenant_id, company_id, entity_type
+        ) == 0:
+            # Same rule for a master with a SQL preset (0 rows for any other).
+            seed_sql_master_mapping(
+                self.db, tenant_id, company_id, entity_type, columns=columns
+            )
         self.db.commit()
         self.db.refresh(config)
         return self._task_view(company_id, entity_type, config, tenant_id=tenant_id)

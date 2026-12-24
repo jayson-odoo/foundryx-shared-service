@@ -87,6 +87,7 @@ from .canonical.masters import (
     ENTITY_PRODUCT,
     ENTITY_PRODUCT_CATEGORY,
     ENTITY_SALES_AGENT,
+    ENTITY_USER,
     ENTITY_STOCK_BALANCE,
     ENTITY_SUPPLIER,
     ENTITY_UNIT_OF_MEASURE,
@@ -133,6 +134,8 @@ _ENTITY_PATH: Dict[str, str] = {
     ENTITY_WAREHOUSE: "warehouses",
     ENTITY_PRODUCT: "products",
     ENTITY_SALES_AGENT: "sales_agents",
+    # AUTOCOUNT-USERS-SS - gated below; no deletions door.
+    ENTITY_USER: "external_user",
     # Plan 22 S5 (AC-22-24, Appendix A6/A8) - documents land end to end.
     ENTITY_SALES_ORDER: "sales_orders",
     ENTITY_PURCHASE_ORDER: "purchase_orders",
@@ -407,6 +410,11 @@ ITEM_CLASSES_CONTRACT_VERSION = ContractVersion(2, 11)
 # (`masters.CUSTOMER_PAYMENT_TERMS_MIN_CONTRACT`, pinned equal by a test).
 PAYMENT_TERMS_CONTRACT_VERSION = ContractVersion(2, 14)
 
+# AUTOCOUNT-USERS-SS (CRM lane AUTOCOUNT-USERS-SYNC) - the users door. The
+# floor is the number that plan fixes; the advertised name must be there too,
+# so it stays shut on a CRM that uses 2.25 for something else.
+EXTERNAL_USERS_CONTRACT_VERSION = ContractVersion(2, 25)
+
 # Plan 57 S5 - ``replaces_line_ref`` on PO / SPO / SO lines (contract 2.12); sent only
 # when the consumer ADVERTISES at least this (Sorento ingest uses ``extra="forbid"``).
 REPLACES_LINE_REF_CONTRACT_VERSION = ContractVersion(*REPLACES_LINE_REF_MIN_CONTRACT)
@@ -564,6 +572,8 @@ CONTRACT_GATED_ENTITIES: Dict[str, Tuple[float, str]] = {
     ENTITY_ITEM_CLASS: (ITEM_CLASSES_CONTRACT_VERSION, "item_classes"),
     # Plan 60 - the consumer must advertise `payment_terms`.
     ENTITY_PAYMENT_TERM: (PAYMENT_TERMS_CONTRACT_VERSION, "payment_terms"),
+    # AUTOCOUNT-USERS-SS - the consumer must advertise `external_user`.
+    ENTITY_USER: (EXTERNAL_USERS_CONTRACT_VERSION, "external_user"),
 }
 
 # SS-SO-CREATED-BY - entities whose DOOR is open to every CRM but whose payload
@@ -601,6 +611,8 @@ PUSH_REFUSES_LOGGING_FALLBACK: Tuple[str, ...] = (
     ENTITY_ITEM_CLASS,
     # Plan 60 - a full list with no watermark, the item class reason.
     ENTITY_PAYMENT_TERM,
+    # AUTOCOUNT-USERS-SS - a full list with no watermark, the same reason.
+    ENTITY_USER,
 )
 
 

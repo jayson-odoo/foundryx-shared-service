@@ -59,6 +59,7 @@ from ..canonical.documents import (
     is_document_entity,
 )
 from ..canonical.documents import ENTITY_GL_JOURNAL_LINES, GL_JOURNAL_MAX_RAW_LINES
+from ..canonical.masters import ENTITY_USER, NO_DELETION_ENTITY_TYPES
 from ..client import CallRecord
 from ..formula import FormulaError, evaluate_row_filter
 from ..mapping import IdentityError, flat_source_ref
@@ -68,7 +69,7 @@ from ..models import (
     SOURCE_IMPL_SQL_DB,
     AcRowHash,  # noqa: F401 - documents what ``persist_hashes`` writes
 )
-from ..presets import DOCUMENT_PRESETS, LINE_COUNT_FINGERPRINT_COLUMN
+from ..presets import DOCUMENT_PRESETS, LINE_COUNT_FINGERPRINT_COLUMN, users_task_errors
 from ..repositories import ConnectionRepository, RowHashRepository
 from ..sources import (
     FetchResult,
@@ -761,6 +762,17 @@ class SqlDbSource:
                 "cannot be correlated."
             )
         self.watermark_column = str(config.get("watermarkColumn") or "").strip() or None
+        if entity_type == ENTITY_USER:
+            # Save-time already refuses these; this is the backstop for a row
+            # edited straight into the JSON column. `Users` holds passwords.
+            problems = users_task_errors(
+                query=self.query,
+                key_columns=self.key_columns,
+                watermark_column=self.watermark_column,
+                database_name=str(getattr(ctx.company, "database_name", "") or ""),
+            )
+            if problems:
+                raise SqlTaskNotConfigured(" ".join(problems.values()))
         self.result_columns = [
             str(c) for c in (getattr(ctx.entity_config, "result_columns", None) or [])
         ]
@@ -1226,6 +1238,7 @@ class SqlDbSource:
         }
 
         delete_refs: List[str] = []
+        vanished_count = 0
         if full_extract and known:
             #     !!  A ZERO-ROW FULL EXTRACT IS NEVER A GENUINE TOTAL WIPE.  !!
             # (S3 review BLOCKER 2.) The ratio/absolute guard below is INERT on
@@ -1249,6 +1262,10 @@ class SqlDbSource:
             )
             kept = self.refs_at_source(delete_refs)
             delete_refs = [ref for ref in delete_refs if ref not in kept]
+            if self.entity_type in NO_DELETION_ENTITY_TYPES:
+                # The HTTP source's rule: counted, never staged as a delete.
+                vanished_count = len(delete_refs)
+                delete_refs = []
             threshold = max(DELETE_GUARD_RATIO * len(known), DELETE_GUARD_MIN_ABSOLUTE)
             if len(delete_refs) > threshold:
                 raise SqlDeleteGuardExceeded(
@@ -1304,6 +1321,7 @@ class SqlDbSource:
             added_count=added,
             updated_count=updated,
             delete_refs=delete_refs,
+            vanished_count=vanished_count,
             # Threaded out alongside `delete_refs` (S3 review BLOCKER 1) so the
             # caller can cancel a STALE parked delete intent the instant its
             # ref reappears - always populated (not gated on `full_extract`),
