@@ -257,6 +257,15 @@ describe('SourceTab - Filter formula + presets (sprint-5/02)', () => {
     expect(onUsePreset).toHaveBeenCalledWith(preset);
   });
 
+  it('gives the connection its own row on a phone, so the picker never covers it', () => {
+    renderSourceTab({
+      lockedConnection: { id: 'conn-sql-1', label: 'AutoCount DB (AED_2024)' },
+    });
+    const block = screen.getByTestId('locked-connection').parentElement;
+    expect(block).toHaveClass('basis-full', 'sm:basis-56');
+    expect(block).not.toHaveClass('flex-1');
+  });
+
   it('hides "Use preset" entirely when there is none (foolproof-UI)', () => {
     renderSourceTab({ presets: [] });
     expect(screen.queryByRole('combobox', { name: 'Use preset' })).not.toBeInTheDocument();
