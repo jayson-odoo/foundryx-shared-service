@@ -15,7 +15,7 @@ from datetime import datetime, timezone
 from typing import List, Optional, Tuple
 
 from cryptography.fernet import InvalidToken
-from sqlalchemy import and_, func
+from sqlalchemy import func
 from sqlalchemy.orm import Session
 
 from app.models.connection import Connection
@@ -277,29 +277,50 @@ def renders_enabled(db: Session, tenant_id: str) -> bool:
 PICTURES_ACTIONS = ("AI room pictures", "Gemini connection")
 
 
-def _pictures_state(db: Session, row: P3Settings) -> Tuple[str, Optional[str]]:
-    """What the history shows of the paid pictures settings: the switch and the connection's name."""
+def _pictures_state(db: Session, row: P3Settings) -> List[Tuple[Optional[str], Optional[str]]]:
+    """Per action: what is compared, and what the history shows of it (a connection's name, never its id)."""
+    switch = "On" if row.studio_pictures_enabled else "Off"
     conn = ConnectionRepository(db).get(row.gemini_connection_id, row.tenant_id) if row.gemini_connection_id else None
-    return ("On" if row.studio_pictures_enabled else "Off", conn.name if conn else None)
+    return [(switch, switch), (row.gemini_connection_id, conn.name if conn else None)]
+
+
+def _person(db: Session, tenant_id: str, user_id: Optional[str]) -> Optional[str]:
+    row = db.query(User.name, User.email).filter(User.id == user_id, User.tenant_id == tenant_id).first()
+    return ((row[0] or "").strip() or row[1])[:300] if row else None
+
+
+def _record_pictures(db: Session, row: P3Settings, before: list, user_id: Optional[str], acting_as: Optional[str]) -> None:
+    """In the caller's transaction: a change and its author land together."""
+    changed = [(a, o, n) for a, o, n in zip(PICTURES_ACTIONS, before, _pictures_state(db, row)) if o[0] != n[0]]
+    if not changed:
+        return
+    who = _person(db, row.tenant_id, user_id)
+    behalf = _person(db, row.tenant_id, acting_as) if acting_as and acting_as != user_id else None
+    for action, old, new in changed:
+        db.add(P3SettingsEvent(tenant_id=row.tenant_id, action=action, old_value=old[1], new_value=new[1],
+                               who=who, on_behalf_of=behalf, actor_user_id=user_id))
 
 
 def history(db: Session, tenant_id: str) -> List[schemas.SettingsHistoryItem]:
     """The newest changes of the paid pictures settings, for the shared History view."""
     rows = (
-        db.query(P3SettingsEvent, User.name, User.email)
-        .outerjoin(User, and_(User.id == P3SettingsEvent.actor_user_id, User.tenant_id == P3SettingsEvent.tenant_id))
+        db.query(P3SettingsEvent)
         .filter(P3SettingsEvent.tenant_id == tenant_id)
         .order_by(P3SettingsEvent.created_at.desc(), P3SettingsEvent.id.desc())
         .limit(HISTORY_LIMIT)
         .all()
     )
     return [
-        schemas.SettingsHistoryItem(id=e.id, at=e.created_at, who=name or email, action=e.action, from_=e.old_value, to=e.new_value)
-        for e, name, email in rows
+        schemas.SettingsHistoryItem(id=e.id, at=e.created_at, who=e.who, onBehalfOf=e.on_behalf_of, action=e.action,
+                                    from_=e.old_value, to=e.new_value)
+        for e in rows
     ]
 
 
-def update(db: Session, tenant_id: str, user_id: Optional[str], body: schemas.SettingsUpdate) -> schemas.SettingsOut:
+def update(
+    db: Session, tenant_id: str, user_id: Optional[str], body: schemas.SettingsUpdate, acting_as: Optional[str] = None,
+) -> schemas.SettingsOut:
+    """``user_id`` = the real person; ``acting_as`` = the signed-in user, another one while impersonating."""
     for field, value in (("jobCapUsd", body.jobCapUsd), ("monthlyCapUsd", body.monthlyCapUsd)):
         if not (0 < value <= MAX_CAP_USD):
             raise P3Error(422, field, f"Enter an amount between 0.01 and {MAX_CAP_USD:,.0f}.")
@@ -338,9 +359,7 @@ def update(db: Session, tenant_id: str, user_id: Optional[str], body: schemas.Se
         row.studio_pictures_enabled = bool(body.studioPicturesEnabled)
     if "geminiConnectionId" in body.model_fields_set:  # absent = keep, null = no connection
         row.gemini_connection_id = gemini_id
-    for action, old, new in zip(PICTURES_ACTIONS, pictures_before, _pictures_state(db, row)):
-        if old != new:  # in this transaction: the change and its author land together
-            db.add(P3SettingsEvent(tenant_id=tenant_id, action=action, old_value=old, new_value=new, actor_user_id=user_id))
+    _record_pictures(db, row, pictures_before, user_id, acting_as)
     row.updated_by = user_id
     # a queued model job follows the saved engine (same transaction). With Claude the only
     # engine this also repairs any job still stamped with the dropped GPU engine.

@@ -251,7 +251,7 @@ def put_settings(
     db: Session = Depends(get_db),
 ) -> schemas.SettingsOut:
     try:
-        return settings_service.update(db, user.tenant_id, actor_id, body)
+        return settings_service.update(db, user.tenant_id, actor_id, body, acting_as=str(user.id))
     except P3Error as exc:
         raise _http(exc)
 
