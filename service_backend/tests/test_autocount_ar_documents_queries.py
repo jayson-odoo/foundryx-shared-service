@@ -568,6 +568,43 @@ def test_an_older_document_already_sent_is_resent_when_it_closes(rig, closing):
     assert not [row for row in rig.rows() if row.op == "delete"]
 
 
+def test_an_older_document_that_closes_before_its_first_line_check_is_resent(rig):
+    # The first line check would store the closed state as the starting point.
+    june = "2024-06-20 00:00:00"
+    rig.book.invoice(20, sold=120, total=10, open_=10, day=june, modified=june)
+    assert rig.run()["IV:120"]["unapplied"] == 10
+    rig.book.sql("UPDATE ARInvoice SET Outstanding = 0 WHERE DocKey = 20")
+    rig.run(RUN_MODE_INCREMENTAL)
+    sent = rig.run(RUN_MODE_RECONCILE)
+    assert set(sent) == {"IV:120"} and sent["IV:120"]["unapplied"] == 0
+    assert rig.run_row.updated_count == 1
+    assert rig.run(RUN_MODE_RECONCILE) == {}
+
+
+def test_an_older_document_that_reopens_and_closes_is_resent(rig):
+    june = "2024-06-20 00:00:00"
+    rig.book.invoice(20, sold=120, total=10, open_=0, day=june, modified=june)
+    rig.settle()
+    rig.book.sql("UPDATE ARInvoice SET Outstanding = 10 WHERE DocKey = 20")
+    assert set(rig.run(RUN_MODE_RECONCILE)) == {"IV:120"}
+    rig.book.sql("UPDATE ARInvoice SET Outstanding = 0 WHERE DocKey = 20")
+    rig.run(RUN_MODE_INCREMENTAL)
+    assert rig.run(RUN_MODE_RECONCILE)["IV:120"]["unapplied"] == 0
+
+
+def test_an_older_document_that_closes_wrong_is_named_until_it_is_right(rig):
+    june = "2024-06-20 00:00:00"
+    rig.book.receipt(5022, amount=10, matched=0, day=june, LastModified=june)
+    rig.run()
+    rig.book.sql("UPDATE ARPayment SET LocalUnappliedAmount = 0 WHERE DocKey = 5022")
+    rig.book.match("ARPaymentKnockOff", 9950, 5022, "RI", 1, 9, on=june, DiscountAmt=1)
+    rig.run(RUN_MODE_INCREMENTAL)
+    for _ in range(2):
+        assert rig.run(RUN_MODE_RECONCILE) == {} and "discount of 1" in rig.failures()
+    rig.book.sql("UPDATE ARPaymentKnockOff SET DiscountAmt = 0, Amount = 10 WHERE DocKey = 5022")
+    assert set(rig.run(RUN_MODE_RECONCILE)) == {"OR:5022"}
+
+
 def test_a_new_salesperson_on_the_paid_invoice_resends_the_receipt(rig):
     rig.settle()
     rig.book.sql("UPDATE IV SET SalesAgent = 'AGENT3', LastModified = '2026-11-13 08:00:00'")
