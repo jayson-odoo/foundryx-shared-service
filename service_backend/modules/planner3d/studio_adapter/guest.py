@@ -40,8 +40,7 @@ def _check_daily_starts(db: Session, tenant_id: str) -> None:
 
 
 def hourly_limit(db: Session, body: Any) -> Optional[int]:
-    """The starts one connection has per hour at the body's company; None (the fixed, low number) when that page is not
-    open, so trying company codes stays slow."""
+    """The starts one connection has per hour at the body's company; None when the code opens no page."""
     company = body.get("company") if isinstance(body, dict) else None
     planner = company_service.resolve_studio_public(db, company.strip()) if isinstance(company, str) else None
     return settings_service.studio_hourly_starts(db, planner.tenant_id) if planner else None

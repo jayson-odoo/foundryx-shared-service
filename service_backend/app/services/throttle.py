@@ -709,8 +709,19 @@ class ThrottleService:
     def record_planner3d_save(self, *, ip: str) -> None:
         self.store.record_failure(THROTTLE_SCOPE_PLANNER3D_SAVE, ip)
 
-    def take_planner3d_studio_start(self, *, ip: str, limit: Optional[int] = None) -> None:
+    def take_planner3d_studio_start(self, *, ip: str, limit: int) -> None:
         retry = self.store.take(THROTTLE_SCOPE_PLANNER3D_STUDIO_START, ip, limit=limit)
+        if retry is not None:
+            raise Throttled(retry)
+
+    def enforce_planner3d_studio_no_page(self, *, ip: str) -> None:
+        """The one count of a connection's starts for codes that open no page; asked before the code is looked up."""
+        retry = self.store.check(THROTTLE_SCOPE_PLANNER3D_STUDIO_START, f"no-page:{ip}")
+        if retry is not None:
+            raise Throttled(retry)
+
+    def take_planner3d_studio_no_page(self, *, ip: str) -> None:
+        retry = self.store.take(THROTTLE_SCOPE_PLANNER3D_STUDIO_START, f"no-page:{ip}")
         if retry is not None:
             raise Throttled(retry)
 

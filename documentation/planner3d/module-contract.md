@@ -399,8 +399,8 @@ least as wide, door swings and windows kept clear, categories already in the roo
 - `ref` (letters, numbers, `-`, `_`, up to 64) is kept on the design for the lead's owner; a bad one is dropped (v1.7).
 - At most `studioDailyStarts` starts per tenant per UTC day (default 200, `p3_settings.studio_daily_starts`), all its
   companies together, checked after the `404`: `429 {"detail": "Too many designs were started today. Try again tomorrow."}`.
-- Every call counts in the visitor's own bucket: `studioHourlyStarts` per hour (default 30, 1 to 1000, 3D Planner settings, v1.9), or 5 while
-  the code is unknown or its page closed. The studio names the
+- Every call counts in the visitor's own bucket: `studioHourlyStarts` per hour (default 30, 1 to 1000, 3D Planner settings, v1.9). Starts
+  for codes that open no page have one count of their own, 5 per hour; once it is full every start of that visitor answers `429`. The studio names the
   visitor in `X-Studio-Visitor: <ip>;<unix seconds>;<hex HMAC-SHA256 of "studio-visitor|<ip>|<unix seconds>">`, keyed with
   its cookie secret, valid 5 minutes either way. Starts with a missing, old or wrongly signed header share one bucket. Over it: `429`
   `{"detail": "Too many requests. Try again shortly."}` with `Retry-After`.

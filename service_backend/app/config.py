@@ -177,8 +177,8 @@ class Settings(BaseSettings):
     # Public planner render (PLANNER-3D-PUB-S5, contract 7.3): every render request counts.
     throttle_planner3d_render_max_requests: int = 5
     throttle_planner3d_render_window_minutes: int = 60
-    # Designer studio guest start (SS-STUDIO-ADAPTER-S4 G3): 5 per connection per hour while the company
-    # is unknown or its page is closed. An open page has its own number in 3D Planner settings (studio_hourly_starts).
+    # Designer studio guest start (SS-STUDIO-ADAPTER-S4 G3): an open page has its own number per hour and
+    # connection in 3D Planner settings (studio_hourly_starts). These two are the count for codes that open no page.
     throttle_planner3d_studio_start_max_requests: int = 5
     throttle_planner3d_studio_start_window_minutes: int = 60
     # Every studio guest request (editor reads, draft saves, prices), per IP.

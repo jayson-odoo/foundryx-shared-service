@@ -163,8 +163,7 @@ def test_g3_start_is_rate_limited_per_ip(client, pub):
     assert codes == [200, 200, 200]
     res = _start(client)
     assert res.status_code == 429 and "Retry-After" in res.headers
-    # One count per connection, whatever the company: 3 are taken, and an unknown code is refused from 5 on.
-    assert [_start(client, company="NOPE").status_code for _ in range(3)] == [404, 404, 429]
+    assert _start(client, company="NOPE").status_code == 404  # codes that open no page have a count of their own
 
 
 def test_g3_refused_starts_count_too(client, world, monkeypatch):
