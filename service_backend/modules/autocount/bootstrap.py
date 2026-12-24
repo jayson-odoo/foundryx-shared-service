@@ -260,6 +260,7 @@ def update_tenant(db: Session, tenant_id: str, from_version: str) -> None:
         backfill_customer_area_region,
         backfill_customer_debtor_type,
         backfill_customer_display_term,
+        backfill_customer_limits,
         backfill_further_desc_fields,
         backfill_product_reorder,
         backfill_customer_sales_agent,
@@ -289,8 +290,11 @@ def update_tenant(db: Session, tenant_id: str, from_version: str) -> None:
     # ``credit_limit`` left ``CanonicalCustomer.SINK_FIELDS`` is a dead row
     # (mapped, never sent). Disable it so the table matches the accepted
     # target set. Module Alembic 0013 does the same on deploy; this covers the
-    # App Store 0.4.0 -> 0.5.0 update path (idempotent either way).
-    backfill_disable_credit_limit_mapping_rows(db, schema=schema)
+    # App Store 0.4.0 -> 0.5.0 update path (idempotent either way). GATED since
+    # contract 2.25 took the field back: ungated, every later update would
+    # switch the row `backfill_customer_limits` turned on off again.
+    if parse_version(from_version) < (0, 5, 0):
+        backfill_disable_credit_limit_mapping_rows(db, schema=schema)
     # 0.5.0 -> 0.6.0 (prod incident 2026-09-06): a DATABASE company's stranded
     # never-run ``autocount_read`` rows (the old seed ran on every company) are
     # pointed at ``sql_db`` BEFORE the seed loop below - which now returns
@@ -498,6 +502,11 @@ def update_tenant(db: Session, tenant_id: str, from_version: str) -> None:
     # keeps its queries with one WARNING. Module Alembic 0066.
     if parse_version(from_version) < (0, 37, 0):
         backfill_gl_journal_agents(db, schema=schema, tenant_id=tenant_id)
+    # 0.37.0 -> 0.38.0 (AR-CREDIT-LIMIT-SS, contract 2.25): every existing
+    # open-API customer task gets the `CreditLimit -> credit_limit` and
+    # `OverdueLimit -> overdue_limit` rows. Module Alembic 0067.
+    if parse_version(from_version) < (0, 38, 0):
+        backfill_customer_limits(db, schema=schema, tenant_id=tenant_id)
 
     service = CompanyService(db)
     page = 0

@@ -2358,6 +2358,10 @@ def _backfill_source_owned_header_row(
     task_label: str,
     known_good_label: str,
     skip_unmapped: bool = False,
+    transform: str = "string",
+    source_impl_only: Optional[str] = None,
+    listed_columns_decide: bool = False,
+    reenable: bool = False,
 ) -> int:
     """Shared body of the "give every EXISTING ``entity_type`` task one
     ``source_column -> canonical_field`` header row" backfills (ITEM-TYPE-SS,
@@ -2369,8 +2373,12 @@ def _backfill_source_owned_header_row(
     first save / ``update_tenant`` seed fills the whole default or preset
     mapping only while the mapping is completely empty, so a lone backfilled
     row there would block that seed. ``tenant_id``
-    scopes the sweep (``None`` = every tenant). Returns rows created; 0 on a
-    schema predating these tables."""
+    scopes the sweep (``None`` = every tenant). ``source_impl_only`` limits it
+    to tasks on that source. ``listed_columns_decide``: a task WITH cached
+    ``result_columns`` is judged on them alone, never on ``known_good``.
+    ``reenable``: a DISABLED row that already maps ``source_column`` is turned
+    on (same source rule) in place of adding one. Returns rows created or
+    turned on; 0 on a schema predating these tables."""
     needed = {
         "ac_entity_config": _ITEM_TYPE_ENTITY_CONFIG_COLUMNS,
         "ac_company": _ITEM_TYPE_COMPANY_COLUMNS,
@@ -2425,6 +2433,8 @@ def _backfill_source_owned_header_row(
     ).where(entity_config.c.entity_type == entity_type)
     if tenant_id is not None:
         config_query = config_query.where(entity_config.c.tenant_id == tenant_id)
+    if source_impl_only is not None:
+        config_query = config_query.where(entity_config.c.source_impl == source_impl_only)
     configs = connectable.execute(config_query).fetchall()
 
     created = 0
@@ -2443,18 +2453,38 @@ def _backfill_source_owned_header_row(
             )
             continue
 
-        has_row = connectable.execute(
-            sa.select(field_mapping.c.id).where(
+        source_config = source_config or {}
+        listed = list(result_columns or [])
+        enabled = source_column in listed or (
+            not (listed_columns_decide and listed) and known_good(source_impl, source_config)
+        )
+
+        existing = connectable.execute(
+            sa.select(
+                field_mapping.c.id, field_mapping.c.source_path, field_mapping.c.is_enabled,
+            ).where(
                 field_mapping.c.tenant_id == config_tenant_id,
                 field_mapping.c.company_id == company_id,
                 field_mapping.c.entity_type == entity_type,
                 field_mapping.c.scope == SCOPE_HEADER,
                 field_mapping.c.canonical_field == canonical_field,
-            )
-        ).first() is not None
-        if has_row:
+            ).order_by(field_mapping.c.sort_order)
+        ).fetchall()
+        if existing:
             # An operator's own row (or one an earlier pass seeded) - never
-            # duplicated or modified, in ANY state.
+            # duplicated, and only ever modified by ``reenable``.
+            if reenable and not any(row.is_enabled for row in existing):
+                off = next((row for row in existing if row.source_path == source_column), None)
+                if off is not None and enabled:
+                    connectable.execute(
+                        sa.update(field_mapping).where(field_mapping.c.id == off.id).values(is_enabled=True)
+                    )
+                    created += 1
+                elif off is not None:
+                    logger.warning(
+                        "%s task %s's source does not list `%s` - its `%s -> %s` row stays DISABLED.",
+                        task_label, config_id, source_column, source_column, canonical_field,
+                    )
             continue
 
         if skip_unmapped and connectable.execute(
@@ -2467,11 +2497,6 @@ def _backfill_source_owned_header_row(
         ).first() is None:
             continue
 
-        source_config = source_config or {}
-        enabled = (
-            source_column in list(result_columns or [])
-            or known_good(source_impl, source_config)
-        )
         sort_order = connectable.execute(
             sa.select(sa.func.coalesce(sa.func.max(field_mapping.c.sort_order), -1) + 1)
             .where(
@@ -2490,7 +2515,7 @@ def _backfill_source_owned_header_row(
                 scope=SCOPE_HEADER,
                 source_path=source_column,
                 canonical_field=canonical_field,
-                transform="string",
+                transform=transform,
                 formula=None,
                 is_required=False,
                 is_enabled=enabled,
@@ -2501,11 +2526,12 @@ def _backfill_source_owned_header_row(
         created += 1
         if not enabled:
             logger.warning(
-                "%s task %s's source is not %s and does not list `%s` - the "
+                "%s task %s's source %sdoes not list `%s` - the "
                 "`%s -> %s` row was added DISABLED. Select `%s` in the source "
                 "and enable the row on the Mapping tab.",
-                task_label, config_id, known_good_label, source_column,
-                source_column, canonical_field, source_column,
+                task_label, config_id,
+                "" if listed_columns_decide else f"is not {known_good_label} and ",
+                source_column, source_column, canonical_field, source_column,
             )
     return created
 
@@ -2657,6 +2683,55 @@ def backfill_customer_display_term(
         task_label="Customer",
         known_good_label="the AutoCount Debtor API or the `/debtorbypage` preset",
         skip_unmapped=True,
+    )
+
+
+# ── AR-CREDIT-LIMIT-SS (partner of the CRM's AR-CREDIT-COLLECTION, 2.25) ────
+
+# FROZEN like the DisplayTerm pair above.
+_LIMITS_HTTP_PATH = "/debtorbypage"
+_LIMIT_COLUMNS = (("CreditLimit", "credit_limit"), ("OverdueLimit", "overdue_limit"))
+
+
+def backfill_customer_limits(
+    bind: Any,
+    *,
+    schema: Optional[str] = AUTOCOUNT_SCHEMA,
+    tenant_id: Optional[str] = None,
+) -> int:
+    """Give every EXISTING open-API ``customer`` task a ``CreditLimit ->
+    credit_limit`` and an ``OverdueLimit -> overdue_limit`` header row
+    (``decimal``, not required, source-owned). A ``CreditLimit`` row that
+    revision 0013 switched off is turned ON again, never doubled; a row with
+    another source is left alone.
+
+    Unlike its siblings the column list of the task's last preview decides
+    when there is one: the open API is not proven to return both columns, so
+    a list without the column gives a DISABLED row and one WARNING. With no
+    list yet, a task on ``/debtorbypage`` gets it enabled (a record without
+    the key sends nothing, so that is safe).
+
+    Version-gated (module Alembic 0067 once, ``update_tenant`` only from below
+    0.38.0 and only for THAT tenant), so rows an operator switches off later
+    stay off. The push strips both keys below contract 2.25."""
+    return sum(
+        _backfill_source_owned_header_row(
+            bind,
+            schema=schema,
+            tenant_id=tenant_id,
+            entity_type=ENTITY_CUSTOMER,
+            source_column=source_column,
+            canonical_field=canonical_field,
+            known_good=lambda _impl, source_config: source_config.get("path") == _LIMITS_HTTP_PATH,
+            task_label="Customer",
+            known_good_label="the `/debtorbypage` preset",
+            skip_unmapped=True,
+            transform="decimal",
+            source_impl_only=SOURCE_IMPL_AUTOCOUNT_HTTP,
+            listed_columns_decide=True,
+            reenable=True,
+        )
+        for source_column, canonical_field in _LIMIT_COLUMNS
     )
 
 

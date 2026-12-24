@@ -29,7 +29,7 @@ import logging
 import re
 from dataclasses import dataclass, field as dc_field
 from datetime import date, datetime, timezone
-from decimal import Decimal, InvalidOperation
+from decimal import ROUND_HALF_UP, Decimal, InvalidOperation
 from typing import Any, Callable, Dict, List, Optional, Sequence, Tuple, Type
 
 from .canonical.base import CanonicalLine, CanonicalRecord
@@ -192,6 +192,23 @@ def t_decimal(value: Any) -> Optional[Decimal]:
         return Decimal(str(value).strip())
     except (InvalidOperation, ValueError) as exc:
         raise TransformError(f"expected a number, got {value!r}") from exc
+
+
+def limit_amount(value: Any) -> Decimal:
+    """A customer credit / overdue limit whose key IS in the source row
+    (AR-CREDIT-LIMIT-SS): empty is ``0`` ("no limit" in the CRM), so a limit
+    removed in AutoCount is removed there too. An absent key never gets here.
+    One spelling per amount (``30000.00``, ``0``), so ``30000`` and
+    ``30000.0`` never read as a change."""
+    amount = t_decimal(value) or Decimal("0")
+    if not amount.is_finite():
+        raise TransformError(f"expected an amount, got {value!r}")
+    if amount < 0:
+        raise TransformError(f"a limit cannot be negative, got {value!r}")
+    try:
+        return amount.quantize(Decimal("0.01"), rounding=ROUND_HALF_UP) or Decimal("0")
+    except InvalidOperation as exc:
+        raise TransformError(f"expected an amount, got {value!r}") from exc
 
 
 def t_int(value: Any) -> Optional[int]:
@@ -1568,6 +1585,8 @@ class MappingEngine:
             self._transforms[transform_name] = self._ref_transform(ref_entity_type)
         self._record_fields = self.profile.record_fields()
         self._line_fields = self.profile.line_fields()
+        # Customer only: the two limits, where an empty value is sent as 0.
+        self._limit_fields = getattr(self.profile.record_model, "LIMIT_FIELDS", ())
         # Declared field types, for coercing a FORMULA row's output (AC-16-04).
         self._record_field_types = _field_type_tokens(self.profile.record_model)
         self._line_field_types = _field_type_tokens(self.profile.line_model)
@@ -2069,6 +2088,8 @@ class MappingEngine:
                 coerced = row.coerce(raw_value, self._transforms, facts)
                 if row.formula and row.canonical_field in fields:
                     coerced = coerce_output(coerced, types.get(row.canonical_field))
+                if row.canonical_field in self._limit_fields:
+                    coerced = limit_amount(coerced)
             except TransformError as exc:
                 entry["ok"] = False
                 entry["error"] = str(exc)
@@ -2128,6 +2149,8 @@ class MappingEngine:
                 # target) have no declared type - the raw value is kept.
                 if row.formula and row.canonical_field in fields:
                     coerced = coerce_output(coerced, types.get(row.canonical_field))
+                if row.canonical_field in self._limit_fields:
+                    coerced = limit_amount(coerced)
             except TransformError as exc:
                 # NAMED per-field error - never a silent null (AC-13-09/16-03).
                 errors.append(
@@ -2261,8 +2284,8 @@ _MASTER_COMMON: Tuple[MappingRow, ...] = (
 DEFAULT_SUPPLIER_MAPPING: Tuple[MappingRow, ...] = _MASTER_COMMON
 
 # Debtor → Sorento customers. Same core plus the two fields Debtor actually
-# carries and Sorento actually writes (CreditLimit left with Sorento contract 2.1 -
-# `credit_limit` is no longer a sink field, see canonical/masters.py).
+# carries and Sorento actually writes. The two limits (contract 2.25) are mapped by
+# the `/debtorbypage` preset only (`presets.CUSTOMER_HTTP_PRESET`), not here.
 DEFAULT_CUSTOMER_MAPPING: Tuple[MappingRow, ...] = _MASTER_COMMON + (
     MappingRow("Mobile", "phone_number", "string", SCOPE_HEADER),
     MappingRow("TIN", "tax_id", "string", SCOPE_HEADER),

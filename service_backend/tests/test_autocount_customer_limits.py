@@ -380,6 +380,7 @@ def test_backfill_leaves_the_rows_off_with_a_warning_when_the_source_lacks_them(
     assert _rows(db, config) == OFF
     messages = [r.getMessage() for r in caplog.records if config_id in r.getMessage()]
     assert len(messages) == 2
+    assert all("does not list" in m and "is not the" not in m for m in messages)
     assert MADE_UP_HOST not in caplog.text
 
 

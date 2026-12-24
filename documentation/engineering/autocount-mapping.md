@@ -285,3 +285,26 @@ release that advertises 2.24, press Repush on each SO task so every SO is re-sen
 none, holds the push: rows stay staged, the run shows the error, approve and preview answer 503. A new
 version-gated field on another entity adds that entity to the list; a test enforces it.
 
+## 11. Customer credit limit and overdue limit (AR-CREDIT-LIMIT-SS)
+
+CRM contract 2.25. The customer feed carries two optional amounts, read only:
+
+| Wire key | Source | Row value | Sent |
+|---|---|---|---|
+| `credit_limit`, `overdue_limit` | Debtor `CreditLimit`, `OverdueLimit` | positive amount | The amount as a string with 2 decimals (`"30000.00"`) |
+| | | key present, empty or 0 | `"0"`: the CRM reads 0 as no limit, so a limit removed in AutoCount is removed there too |
+| | | key not in the row | Nothing: the CRM keeps what it has, so a read fault never wipes a limit |
+| | | negative or not an amount | That customer fails with an error naming the field; the rest of the batch goes |
+
+- The empty = 0 rule is `mapping.limit_amount`, applied only to `CanonicalCustomer.LIMIT_FIELDS`. Every
+  other master field still leaves an empty value out.
+- Gate: `CUSTOMER_LIMITS_MIN_CONTRACT` (2, 25). Below it, or when the contract cannot be read, the push
+  leaves both keys out and the customer feed goes on as before.
+- The `/debtorbypage` preset maps both rows (`decimal`, enabled). The vendor default mapping does not.
+- Module migration `0067_autocount_customer_limits` (and `update_tenant` from a pre-0.38.0 version) gives
+  every existing open-API customer task both rows, and turns a `CreditLimit` row that `0013` switched off
+  on again. When the task has a stored column list, that list decides: a column it lacks gives a DISABLED
+  row and one warning naming the config id. Read the source again on the Source tab, then enable the row.
+- Rollout: once the CRM advertises 2.25, press Re-push on the customer task of each company. An ordinary
+  run sends only customers whose data changed, and customers staged while the CRM was below 2.25 count as sent.
+- Undo: disable the two mapping rows.

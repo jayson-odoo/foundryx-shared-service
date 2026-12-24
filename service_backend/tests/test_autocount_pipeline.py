@@ -4448,8 +4448,8 @@ def test_a_formula_output_is_coerced_to_the_target_type():
 def test_a_formula_decimal_output_reaches_a_decimal_field():
     """A number-producing formula lands as a Decimal on a decimal canonical
     field (coerce_output routes it through t_decimal). The product's
-    ``list_price`` is the decimal master field that still exists - the
-    customer's ``credit_limit`` left the model under Sorento contract 2.1."""
+    ``list_price`` is the plain decimal master field (the customer limits add
+    their own rule, `test_autocount_customer_limits.py`)."""
     from decimal import Decimal
 
     from modules.autocount.canonical.masters import ENTITY_PRODUCT, CanonicalProduct
