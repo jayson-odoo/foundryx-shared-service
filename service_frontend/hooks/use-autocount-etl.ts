@@ -70,6 +70,8 @@ export function useAutocountEtlTask(
   entityType: string,
   /** The page's own flag: its form holds unsaved edits. */
   editing?: RefObject<boolean>,
+  /** Read again, without a loader, each time this changes (a run showed or ended). */
+  rereadOn?: number,
 ): UseAutocountEtlTaskResult {
   const [task, setTask] = useState<AutocountEtlTask | null>(null);
   const [isLoading, setIsLoading] = useState(true);
@@ -87,6 +89,7 @@ export function useAutocountEtlTask(
 
   // Back on a page left open: what another window or a run changed shows
   // without a loader (F1030). Unsaved edits keep the form they started from.
+  const rereadRef = useRef<() => void>(() => {});
   useEffect(() => {
     let left = false;
     const reread = async () => {
@@ -108,12 +111,14 @@ export function useAutocountEtlTask(
       );
     };
     const onFocus = () => void reread();
+    rereadRef.current = onFocus;
     window.addEventListener('focus', onFocus);
     return () => {
       left = true;
       window.removeEventListener('focus', onFocus);
     };
   }, [companyId, editing, entityType]);
+  useEffect(() => rereadRef.current(), [rereadOn]);
 
   useEffect(() => {
     let cancelled = false;
