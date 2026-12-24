@@ -17,7 +17,7 @@ crew test copy
 6. Open 3D Planner, Jobs. Right-click or press "..." on the waiting job and press Cancel job. Wait for the countdown.
 7. Press "..." on a job with a long error and press View full text.
 8. Open Settings, Integrations. Read the times. Open the filter Type.
-9. Open the AutoCount connection, press Edit, set Page size to abc and save.
+9. Open the AutoCount connection, press Edit, set Page size to 5 and save.
 10. Open the task, Runs tab. Read the times.
 
 ## Expected
@@ -29,5 +29,5 @@ crew test copy
 6. The job becomes Cancelled.
 7. The whole error shows.
 8. Times like 05/11/2026, 3:04 pm. Payment, Calendar and Source control can be picked.
-9. "Page size must be a whole number." beside the field.
+9. "Page size must be between 50 and 1000." beside the field.
 10. Times like 05/11/2026, 3:04 pm.

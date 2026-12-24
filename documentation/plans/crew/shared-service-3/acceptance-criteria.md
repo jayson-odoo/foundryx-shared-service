@@ -4,9 +4,11 @@
 - **F1033-2 [BE]** Given the same record, when an automatic run starts, then it is not sent again.
 - **F1033-3 [BE]** Given a newer version of the record that was sent, waits or is a delete, when Run now is pressed, then the old version is never sent.
 - **F1033-4 [BE]** Given a delete the CRM refused, when Run now is pressed, then the delete goes again with the next full read, if the record is still missing; never when it is back.
+- **F1033-6 [BE]** Given a waiting record that is gone from AutoCount, when its delete is staged, then the waiting copy never creates it again; when the record is back, then it is sent.
 - **F1033-5 [BE]** Given a record that never mapped, when Run now is pressed, then it is not sent as it is.
 - **F968-1 [T]** Given `PLANNER3D_MAX_QUEUED_JOBS` in the env file, when compose starts the backend, then the backend has it; the default stays 20.
 - **F984-1 [BE]** Given a query on `Users` with any other column, star, alias of another column, join or subquery, when it is tested or saved, then it is refused before anything is read.
+- **F984-3 [BE]** Given any query, when a run reads, then the database gets the text that was checked, without comments.
 - **F984-2 [BE]** Given a query that does not read `Users`, then nothing changes.
 - **F985-1 [BE]** Given a gated entity, when the CRM has the version but does not advertise the name, then the warning shows; product keeps its version-only check.
 - **F1030-1 [FE]** Given an open task page, when the window gets the focus, then the task is read again without a loader, and edits stay.
