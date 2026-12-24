@@ -2768,7 +2768,11 @@ _PRE_CREATED_BY_CONSIGNMENT_HEADER_QUERY = _OLD_CONSIGNMENT_HEADER_QUERY.replace
 )
 _CREATED_BY_CONSIGNMENT_HEADER_QUERY = _PRE_CREATED_BY_CONSIGNMENT_HEADER_QUERY.replace(
     "h.LastModified AS LastModified, ",
-    "h.LastModified AS LastModified, h.CreatedUserID AS CreatedUserID, ", 1,
+    # NULL when the book does not have the column (`presets.CREATED_BY_OPTIONAL_COLUMN`).
+    "h.LastModified AS LastModified, "
+    "(SELECT (SELECT CreatedUserID FROM {database}.dbo.Consignment AS e "
+    "WHERE e.DocKey = h.DocKey) "
+    "FROM (SELECT CAST(NULL AS nvarchar(50)) AS CreatedUserID) AS ed) AS CreatedUserID, ", 1,
 )
 
 _CONSIGNMENT_BACKFILL_ENTITY_CONFIG_COLUMNS = {
@@ -5450,7 +5454,7 @@ def backfill_consignment_created_by(
         customised_warning=(
             "Task %s (%s) has a header query the created-by backfill does not "
             "recognise as the AutoCount preset - left untouched. Add "
-            "h.CreatedUserID AS CreatedUserID to it and press Re-push so the CRM "
-            "learns who created the documents."
+            "h.CreatedUserID AS CreatedUserID to it, if the book has that column, "
+            "and press Re-push so the CRM learns who created the documents."
         ),
     )

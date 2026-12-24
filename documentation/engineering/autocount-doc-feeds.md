@@ -401,8 +401,10 @@ Cancel SO (`XS`), Cancel PO (`XP`), Consignment (`Consignment`) and Consignment 
 
 ### 12.2 Consignment `CreatedUserID` (R594, CRM contract 2.27)
 
-- **What is added.** The `consignment` header query selects `h.CreatedUserID AS CreatedUserID`; the record carries it
+- **What is added.** The `consignment` header query selects AutoCount `CreatedUserID`; the record carries it
   under that name, as it stands in AutoCount (`null` when unknown). The CRM passes it on as `created_by`.
+- **A book without the column** still reads, with `null` (`presets.CREATED_BY_OPTIONAL_COLUMN`). `COL_LENGTH` cannot do
+  this: SQL Server refuses a query that names a missing column before it runs. Never write `h.CreatedUserID` here.
 - **Gate.** `CONSIGNMENT_CREATED_BY_MIN_CONTRACT` against the LIVE advertised contract, the header twin of the line
   gate above. An older or unknown contract gets the record without the key. No other linked document sends it.
 - **Existing tasks.** `backfill_consignment_created_by` (module Alembic `0067_autocount_consign_creator`,
