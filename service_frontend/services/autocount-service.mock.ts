@@ -1524,6 +1524,8 @@ const DOCUMENT_PREREQUISITES: Record<string, string[]> = {
   ar_outstanding: ['customer'],
   // SS-AR-KNOCKOFFS - the invoices and debit notes it names.
   ar_knockoffs: ['invoice', 'debit_note'],
+  // AR-DOCS-FEED-SS - the customer and the billing documents it names.
+  ar_documents: ['customer', 'invoice', 'cash_sale', 'credit_note', 'debit_note'],
   // SS-GL-JOURNALS - a journal line names no master or document.
   gl_journal_lines: [],
   // GL-ACCOUNTS-SS - the chart names no master or document.
@@ -1552,6 +1554,7 @@ const DB_ENTITY_ORDER = [
   'debit_note',
   'ar_outstanding',
   'ar_knockoffs',
+  'ar_documents',
   'gl_journal_lines',
   'gl_accounts',
 ];

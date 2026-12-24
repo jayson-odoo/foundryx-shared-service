@@ -124,6 +124,25 @@ ENTITY_AR_KNOCKOFFS = "ar_knockoffs"
 AR_KNOCKOFF_REF_CODES: Tuple[str, ...] = ("IV", "DN")
 AR_KNOCKOFF_KINDS: Tuple[str, ...] = ("payment", "credit_note")
 
+# AR-DOCS-FEED-SS (CRM contract 2.26) - one record per receivable document (all
+# six kinds) with its payment lines and every match it makes. The second ref
+# segment per kind: a document with a billing document uses that document's 2.6
+# code; one without (an opening balance, a hand-keyed note) uses AutoCount's own
+# receivable code, so its key can never collide with a billing key.
+ENTITY_AR_DOCUMENTS = "ar_documents"
+AR_DOCUMENT_REF_KINDS: Dict[str, str] = {
+    "IV": "invoice", "CS": "invoice", "RI": "invoice",
+    "DN": "debit_note", "RD": "debit_note",
+    "CN": "credit_note", "RC": "credit_note",
+    "OR": "receipt", "RF": "refund", "CT": "contra",
+}
+AR_DOCUMENT_KINDS: Tuple[str, ...] = (
+    "invoice", "debit_note", "credit_note", "receipt", "refund", "contra",
+)
+# The kinds that carry `payments[]`, and are pushed before the others.
+AR_MONEY_KINDS: Tuple[str, ...] = ("receipt", "refund")
+AR_DOCUMENT_DESCRIPTION_MAX = 2000
+
 # SS-GL-JOURNALS (CRM contract 2.19) - one record per company-month carrying
 # every GL line of that month with source type `JE` on the sales / return
 # accounts, raw (fetch only: the CRM decides what counts). Keyed
@@ -158,7 +177,8 @@ GL_ACCOUNTS_REF_CODE = "GL"
 # the chart of accounts): sweeps on an hourly incremental + the daily
 # reconcile, never the seconds-cadence docs queue, no deletions door.
 AR_SNAPSHOT_ENTITY_TYPES: Tuple[str, ...] = (
-    ENTITY_AR_OUTSTANDING, ENTITY_AR_KNOCKOFFS, ENTITY_GL_JOURNAL_LINES, ENTITY_GL_ACCOUNTS,
+    ENTITY_AR_OUTSTANDING, ENTITY_AR_KNOCKOFFS, ENTITY_AR_DOCUMENTS,
+    ENTITY_GL_JOURNAL_LINES, ENTITY_GL_ACCOUNTS,
 )
 
 DOCUMENT_ENTITY_TYPES: Tuple[str, ...] = (
@@ -1661,6 +1681,213 @@ class CanonicalArKnockoffs(CanonicalDocument):
             "outstanding": _wire_number(self.outstanding),
             "cancelled": self.cancelled,
             "knockoffs": [line.sink_payload() for line in self.lines],
+        }
+
+
+_AR_CENT = Decimal("0.01")
+
+
+def _wire_cents(value: Optional[Decimal]) -> Any:
+    return None if value is None else _wire_number(value.quantize(_AR_CENT, ROUND_HALF_UP))
+
+
+def _wire_day(value: Optional[date]) -> Optional[str]:
+    return value.isoformat() if value else None
+
+
+def ar_document_key(value: Any) -> Tuple[str, int]:
+    """``"OR:5001"`` -> ``("OR", 5001)``. ASCII digits only, normalised, so
+    ``IV:007`` and ``IV:7`` are one document. ``ValueError`` names a bad key."""
+    code, _, key = str(value or "").partition(":")
+    code, key = code.strip().upper(), key.strip()
+    if code not in AR_DOCUMENT_REF_KINDS or not (key.isascii() and key.isdigit()):
+        raise ValueError(
+            f"'{value}' is not a receivable document key "
+            f"({', '.join(AR_DOCUMENT_REF_KINDS)} followed by ':' and the DocKey)"
+        )
+    return code, int(key)
+
+
+class CanonicalArDocumentLine(CanonicalDocumentLine):
+    """One row of a receivable document's line query: a payment line
+    (``line_type`` ``payment`` -> ``payments[]``) or a match it makes
+    (``match`` -> ``matches[]``). ``source_ref`` is identity only;
+    ``line_ref`` is the wire's. ``target_agent_code`` is the salesperson ON the
+    paid document, never the customer's (owner R25)."""
+
+    line_type: Optional[str] = None
+    line_ref: Optional[str] = Field(None, max_length=100)
+    amount: Optional[Decimal] = None
+    cheque_no: Optional[str] = Field(None, max_length=100)
+    post_dated_on: Optional[date] = None
+    returned_on: Optional[date] = None
+    returned: bool = False
+    # `{code}:{DocKey}`; the record adds its own book in front.
+    target_key: Optional[str] = None
+    target_kind: Optional[str] = None
+    target_doc_no: Optional[str] = Field(None, max_length=100)
+    target_date: Optional[date] = None
+    target_agent_code: Optional[str] = Field(None, max_length=100)
+    matched_on: Optional[date] = None
+    cash: Optional[Decimal] = None
+    discount: Optional[Decimal] = None
+
+    SINK_FIELDS: ClassVar[Tuple[str, ...]] = ()
+    FALLBACK_FIELDS: ClassVar[Tuple[str, ...]] = ()
+
+    @field_validator("returned", mode="before")
+    @classmethod
+    def _no_mark_is_not_returned(cls, value: Any) -> Any:
+        return False if value is None else value
+
+    @model_validator(mode="after")
+    def _a_known_row(self) -> "CanonicalArDocumentLine":
+        if self.line_type not in ("payment", "match"):
+            raise ValueError(f"'{self.line_type}' is neither a payment line nor a match")
+        if self.line_type == "payment":
+            if self.amount is None:
+                raise ValueError(f"payment line {self.line_ref} has no amount")
+            return self
+        if self.cash is None:
+            raise ValueError(f"match {self.line_ref} has no cash amount")
+        if not self.target_key:
+            raise ValueError(f"match {self.line_ref} names no paid document AutoCount holds")
+        code, _key = ar_document_key(self.target_key)
+        if AR_DOCUMENT_REF_KINDS[code] != self.target_kind:
+            raise ValueError(
+                f"match {self.line_ref}: '{self.target_kind}' does not fit {self.target_key}"
+            )
+        if self.discount:
+            raise ValueError(
+                f"match {self.line_ref} carries a discount of {self.discount}; the CRM counts "
+                f"cash only, so this document is refused"
+            )
+        return self
+
+    def payment_payload(self) -> Dict[str, Any]:
+        return {
+            "line_ref": self.line_ref,
+            "amount": _wire_cents(self.amount),
+            "cheque_no": self.cheque_no,
+            "post_dated_on": _wire_day(self.post_dated_on),
+            "returned_on": _wire_day(self.returned_on),
+            "returned": self.returned,
+        }
+
+    def match_payload(self, book: str) -> Dict[str, Any]:
+        code, key = ar_document_key(self.target_key)
+        return {
+            "line_ref": self.line_ref,
+            "target_ref": f"{book}:{code}:{key}",
+            "target_kind": self.target_kind,
+            "target_doc_no": self.target_doc_no,
+            "target_date": _wire_day(self.target_date),
+            "target_agent_code": self.target_agent_code,
+            "matched_on": _wire_day(self.matched_on),
+            "cash": _wire_cents(self.cash),
+            "discount": _wire_cents(self.discount or Decimal(0)),
+        }
+
+
+class CanonicalArDocument(CanonicalDocument):
+    """One receivable document -> CRM ``ar_documents`` (contract 2.26): its own
+    figures as AutoCount converted them, never recomputed, its payment lines and
+    its WHOLE match list, so a resend without a match removes it. The named
+    failures below refuse this record only; the rest of the run goes on."""
+
+    entity_type: str = ENTITY_AR_DOCUMENTS
+
+    kind: Optional[str] = None
+    doc_no: Optional[str] = Field(None, max_length=100)
+    doc_date: Optional[date] = None
+    debtor_code: Optional[str] = Field(None, max_length=64)
+    description: Optional[str] = Field(None, max_length=AR_DOCUMENT_DESCRIPTION_MAX)
+    cancelled: bool = False
+    debit: Optional[Decimal] = None
+    credit: Optional[Decimal] = None
+    unapplied: Optional[Decimal] = None
+    source_modified_at: Optional[datetime] = None
+    as_of: datetime = Field(default_factory=_now_utc)
+    lines: List[CanonicalArDocumentLine] = Field(default_factory=list)
+
+    CONTRACT_1_STRIPS_LINES: ClassVar[bool] = False
+
+    SINK_FIELDS: ClassVar[Tuple[str, ...]] = (
+        "source_ref", "kind", "doc_no", "doc_date", "debtor_code", "description",
+        "cancelled", "debit", "credit", "unapplied", "source_modified_at", "as_of",
+    )
+    UNMAPPED_FIELDS: ClassVar[Tuple[str, ...]] = ("source_ref", "as_of")
+
+    def _rows(self, line_type: str) -> List[CanonicalArDocumentLine]:
+        return [line for line in self.lines if line.line_type == line_type]
+
+    @model_validator(mode="after")
+    def _the_kind_fits_the_ref(self) -> "CanonicalArDocument":
+        if self.kind not in AR_DOCUMENT_KINDS:
+            raise ValueError(
+                f"'{self.kind}' is not a receivable document kind - use one of "
+                f"{', '.join(AR_DOCUMENT_KINDS)}"
+            )
+        code = self.source_ref.rsplit(":", 2)[-2]
+        if AR_DOCUMENT_REF_KINDS.get(code) != self.kind:
+            raise ValueError(f"the kind '{self.kind}' does not fit the reference {self.source_ref}")
+        if self.kind not in AR_MONEY_KINDS and self._rows("payment"):
+            raise ValueError(f"a {self.kind} cannot carry payment lines")
+        return self
+
+    @model_validator(mode="after")
+    def _returned_lines_add_up(self) -> "CanonicalArDocument":
+        """Contract section 5: some lines returned and the amount is not the
+        sum of the others. All returned is AutoCount's own amount 0."""
+        payments = self._rows("payment")
+        kept = [line for line in payments if not line.returned]
+        if not kept or len(kept) == len(payments):
+            return self
+        money = self._money()
+        total = sum((line.amount or Decimal(0) for line in kept), Decimal(0))
+        if money.quantize(_AR_CENT, ROUND_HALF_UP) != total.quantize(_AR_CENT, ROUND_HALF_UP):
+            raise ValueError(
+                f"{len(payments) - len(kept)} of {len(payments)} payment lines are returned, but "
+                f"the {self.kind}'s amount {money} is not the sum of the other lines, {total}"
+            )
+        return self
+
+    @model_validator(mode="after")
+    def _a_receipt_matches_no_more_than_it_holds(self) -> "CanonicalArDocument":
+        if self.kind != "receipt":
+            return self
+        matches = self._rows("match")
+        for line in matches:
+            if line.cash is not None and line.cash < 0:
+                raise ValueError(f"match {line.line_ref} has cash below 0 ({line.cash})")
+        matched = sum((line.cash or Decimal(0) for line in matches), Decimal(0))
+        if matched - self._money() > _AR_CENT:
+            raise ValueError(
+                f"the matches take {matched}, more than the receipt's money {self._money()}"
+            )
+        return self
+
+    def _money(self) -> Decimal:
+        value = self.debit if self.kind == "refund" else self.credit
+        return value or Decimal(0)
+
+    def sink_payload(self, *, contract_version: int = 1, **_: Any) -> Dict[str, Any]:
+        book = self.source_ref.rsplit(":", 2)[0]
+        return {
+            "source_ref": self.source_ref,
+            "kind": self.kind,
+            "doc_no": self.doc_no,
+            "doc_date": _wire_day(self.doc_date),
+            "debtor_code": self.debtor_code,
+            "description": self.description,
+            "cancelled": self.cancelled,
+            "debit": _wire_cents(self.debit),
+            "credit": _wire_cents(self.credit),
+            "unapplied": _wire_cents(self.unapplied),
+            "source_modified_at": _myt_wall_time(self.source_modified_at),
+            "as_of": self.as_of.astimezone(MYT).isoformat(),
+            "payments": [line.payment_payload() for line in self._rows("payment")],
+            "matches": [line.match_payload(book) for line in self._rows("match")],
         }
 
 

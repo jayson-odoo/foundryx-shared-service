@@ -785,6 +785,7 @@ class SqlDbSource:
         self.fingerprint_query: Optional[str] = None
         self._fingerprint_query_exec: Optional[str] = None
         self.open_query: Optional[str] = None
+        self.left_out_query: Optional[str] = None
         self._last_skipped_by_filter = 0
         # The headers `filterFormula` dropped this run (B4, sprint-5/02
         # review round) - `fetch_changes` needs these to keep a filtered-out
@@ -902,6 +903,11 @@ class SqlDbSource:
                     preset.open_query.replace("{database}", database_name)
                 )
                 assert_select_only(self.open_query)
+            if preset is not None and preset.left_out_query and database_name:
+                self.left_out_query = normalize_statement(
+                    preset.left_out_query.replace("{database}", database_name)
+                )
+                assert_select_only(self.left_out_query)
 
         # A STORED connection id, re-resolved tenant- AND provider-scoped on
         # every run (AC-22-29) - never a bare get-by-id.
@@ -1726,6 +1732,26 @@ class SqlDbSource:
             values = [v for k, v in row.items() if k != "DocKey"]
             out[ref] = (key_value, document_fingerprint(values))
         return out
+
+    def left_out_count(self) -> Optional[int]:
+        """AR-DOCS-FEED-SS - how many documents since ``fromDate`` this feed
+        leaves out on purpose (the preset's ``left_out_query``); ``None`` when
+        the preset names none."""
+        if not self.left_out_query:
+            return None
+        with open_readonly(
+            self._engine, timeout_s=self.timeout_s, secrets=self._secrets
+        ) as conn:
+            try:
+                value = conn.execute(
+                    sa.text(escape_incidental_binds(self.left_out_query, "from_date")),
+                    {"from_date": self.from_date},
+                ).scalar()
+            except Exception as exc:  # noqa: BLE001 - every driver has its own class
+                from .runtime import sanitize_error
+
+                raise SqlQueryError(sanitize_error(exc, secrets=self._secrets)) from None
+        return int(value or 0)
 
     def refs_at_source(self, refs: Sequence[str]) -> set:
         """SS-OPEN-BELOW-FLOOR - the subset of ``refs`` the header query still

@@ -134,6 +134,7 @@ from .sql_source.errors import (
     SqlDeleteGuardExceeded,
     SqlDocumentCapExceeded,
     SqlFilterFormulaError,
+    SqlSourceError,
 )
 
 #     !!  IMPORTING THIS MODULE IS WHAT MAKES ``sql_db`` RUNNABLE.  !!
@@ -2468,6 +2469,14 @@ def _run_paged_sql_db(
         # Appended, like the push error above: a failed line sweep means
         # line-only changes (e.g. a DO transfer) were not looked at this run.
         run.error = f"{run.error} {sweep_error}" if run.error else sweep_error
+    # AR-DOCS-FEED-SS - what the feed leaves out on purpose is named each run; a
+    # count that could not be read is named too, never silently nothing.
+    left_out: Optional[int] = None
+    try:
+        left_out = source.left_out_count() if hasattr(source, "left_out_count") else None
+    except SqlSourceError as exc:
+        left_out_error = f"The cash sales with their own payment could not be counted: {exc}"
+        run.error = f"{run.error} {left_out_error}" if run.error else left_out_error
 
     record_activity(
         db, tenant_id=tenant_id, operation=f"sync {entity_type}", status=ACTIVITY_SUCCESS,
@@ -2497,6 +2506,13 @@ def _run_paged_sql_db(
     if push_summary is not None:
         summary.update(push_summary)
         summary["awaitingApproval"] = False
+    if left_out:
+        summary["cashSalesWithOwnPayment"] = left_out
+        service.log(
+            job,
+            f"{left_out} cash sale(s) since {source.from_date} carry their own payment; "
+            f"that money is not in this feed.",
+        )
     service.log(
         job,
         f"Staged {total_staged} document(s), {total_failed} failed."

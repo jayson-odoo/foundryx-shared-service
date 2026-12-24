@@ -46,10 +46,13 @@ from ..canonical.documents import (
     LINKED_DOCUMENT_ENTITY_TYPES,
     LINKED_DOCUMENT_MODELS,
     BILLING_DOCUMENT_MODELS,
+    AR_MONEY_KINDS,
+    ENTITY_AR_DOCUMENTS,
     ENTITY_AR_KNOCKOFFS,
     ENTITY_GL_ACCOUNTS,
     ENTITY_GL_JOURNAL_LINES,
     ENTITY_AR_OUTSTANDING,
+    CanonicalArDocument,
     CanonicalArKnockoffs,
     CanonicalGlAccounts,
     CanonicalGlJournalLines,
@@ -156,6 +159,7 @@ CANONICAL_MODELS = {
     ENTITY_AR_OUTSTANDING: CanonicalArOutstanding,
     # SS-AR-KNOCKOFFS - the knock-off record (contract 2.17).
     ENTITY_AR_KNOCKOFFS: CanonicalArKnockoffs,
+    ENTITY_AR_DOCUMENTS: CanonicalArDocument,
     # SS-GL-JOURNALS - the GL journal month record (contract 2.19).
     ENTITY_GL_JOURNAL_LINES: CanonicalGlJournalLines,
     # GL-ACCOUNTS-SS - one book's whole chart of accounts (contract 2.20).
@@ -725,6 +729,12 @@ class SyncService:
         # misclassify it as "not pushable" (it has no `canonical_json`). Split
         # FIRST, route each half to its own sink call.
         upserts = [row for row in pending if row.op != STAGED_OP_DELETE]
+        if entity_type == ENTITY_AR_DOCUMENTS:
+            # AR-DOCS-FEED-SS (contract section 4) - receipts and refunds first;
+            # a stable sort, so each half keeps the offer order.
+            upserts.sort(
+                key=lambda row: (row.canonical_json or {}).get("kind") not in AR_MONEY_KINDS
+            )
         deletes = [row for row in pending if row.op == STAGED_OP_DELETE]
 
         if upserts and not self._auto_push_upserts(upserts, sink=sink, job_id=job_id, summary=summary):

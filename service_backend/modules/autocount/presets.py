@@ -35,6 +35,7 @@ from .canonical.documents import (
     ENTITY_SALES_ORDER,
     ENTITY_SHIPPING_ORDER,
     ENTITY_AR_OUTSTANDING,
+    ENTITY_AR_DOCUMENTS,
     ENTITY_AR_KNOCKOFFS,
     ENTITY_GL_ACCOUNTS,
     ENTITY_GL_JOURNAL_LINES,
@@ -118,6 +119,9 @@ class DocumentPreset:
     # before `from_date` when its key is here, header-only, so the AR
     # outstanding push can point at it (`SqlDbSource`, "open below the floor").
     open_query: str = ""
+    # AR-DOCS-FEED-SS - one number (bound `:from_date`): the documents this feed
+    # leaves out on purpose. A run reads it once and names it in its result.
+    left_out_query: str = ""
 
 
 # ``LineCount`` fingerprint mismatch guard (S2, review round 4) - a plain
@@ -1449,6 +1453,52 @@ AR_KNOCKOFFS_PRESET = DocumentPreset(
     fingerprint_query=_KO_FINGERPRINT_QUERY,
 )
 
+# ── AR-DOCS-FEED-SS - receivable documents feed (CRM contract 2.26) ─────────
+AR_DOCUMENTS_FROM_DATE = "2024-07-01"
+# PLACEHOLDER, not mergeable: the real queries wait for the table columns (PR #493).
+_AD_HEADER_QUERY = _AD_LINE_QUERY = _AD_FINGERPRINT_QUERY = "SELECT 1 AS DocRef"
+AR_DOCUMENTS_PRESET = DocumentPreset(
+    label="AutoCount AR Documents",
+    header_query=_AD_HEADER_QUERY,
+    line_query=_AD_LINE_QUERY,
+    key_columns=("DocRef",),
+    watermark_column="LastModified",
+    doc_date_column="ScopeDate",
+    from_date=AR_DOCUMENTS_FROM_DATE,
+    filter_formula=None,
+    header=(
+        PresetField("Kind", "kind", "string", required=True),
+        PresetField("DocNo", "doc_no", "string", required=True),
+        PresetField("DocDate", "doc_date", "date", required=True),
+        PresetField("DebtorCode", "debtor_code", "string", required=True),
+        PresetField("Description", "description", "string"),
+        PresetField("Cancelled", "cancelled", "bool", required=True),
+        PresetField("Debit", "debit", "decimal", required=True),
+        PresetField("Credit", "credit", "decimal", required=True),
+        PresetField("Unapplied", "unapplied", "decimal", required=True),
+        PresetField("SourceModified", "source_modified_at", "datetime"),
+    ),
+    line=(
+        PresetField("LineRef", "source_ref", "string", required=True),
+        PresetField("LineType", "line_type", "string", required=True),
+        PresetField("LineKey", "line_ref", "string", required=True),
+        PresetField("Amount", "amount", "decimal"),
+        PresetField("ChequeNo", "cheque_no", "string"),
+        PresetField("PostDatedOn", "post_dated_on", "date"),
+        PresetField("ReturnedOn", "returned_on", "date"),
+        PresetField("Returned", "returned", "bool"),
+        PresetField("TargetKey", "target_key", "string"),
+        PresetField("TargetKind", "target_kind", "string"),
+        PresetField("TargetDocNo", "target_doc_no", "string"),
+        PresetField("TargetDate", "target_date", "date"),
+        PresetField("TargetAgentCode", "target_agent_code", "string"),
+        PresetField("MatchedOn", "matched_on", "date"),
+        PresetField("Cash", "cash", "decimal"),
+        PresetField("Discount", "discount", "decimal"),
+    ),
+    fingerprint_query=_AD_FINGERPRINT_QUERY,
+)
+
 # ── SS-GL-JOURNALS - GL journal lines feed (CRM contract 2.19) ──────────────
 #
 # FETCH ONLY (owner 6 Dec): every `GLDTL` row with `SourceType` `JE`, one
@@ -1695,6 +1745,7 @@ DOCUMENT_PRESETS: Dict[str, DocumentPreset] = {
     ENTITY_DEBIT_NOTE: DEBIT_NOTE_PRESET,
     ENTITY_AR_OUTSTANDING: AR_OUTSTANDING_PRESET,
     ENTITY_AR_KNOCKOFFS: AR_KNOCKOFFS_PRESET,
+    ENTITY_AR_DOCUMENTS: AR_DOCUMENTS_PRESET,
     ENTITY_GL_JOURNAL_LINES: GL_JOURNAL_LINES_PRESET,
     ENTITY_GL_ACCOUNTS: GL_ACCOUNTS_PRESET,
 }
