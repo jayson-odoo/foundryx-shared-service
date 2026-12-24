@@ -1115,6 +1115,7 @@ class SqlDbSource:
 
         records: List[SourceRecord] = []
         hashes: Dict[str, str] = {}
+        changed_refs: set[str] = set()
         added = updated = 0
         max_seen: Optional[datetime] = None
         new_mark: Any = stored_mark
@@ -1162,8 +1163,10 @@ class SqlDbSource:
             hashes[ref] = value_hash
             if ref not in known:
                 added += 1
+                changed_refs.add(ref)
             elif known[ref] != value_hash:
                 updated += 1
+                changed_refs.add(ref)
 
         #     !!  DELETE GUARD - FAIL SAFE, NOTHING PROPAGATES (AC-22-22).  !!
         # Raised BEFORE any hash write below, so a run this catches stages and
@@ -1291,6 +1294,10 @@ class SqlDbSource:
                 else None
             ),
             skipped_by_filter=self._last_skipped_by_filter,
+            # Without it every run stores the whole table again, and a task
+            # with more records than one push portion never reaches zero.
+            changed_refs=changed_refs,
+            hashes=None if self.persist_hashes else hashes,
         )
 
     def fetch_page(self, cursor: "PageCursor") -> "PageResult":
@@ -2289,13 +2296,16 @@ def _sql_db_factory(
     *,
     entity_type: str,
     mode: str = RUN_MODE_MANUAL,
+    persist_hashes: bool = True,
     **_extra: Any,
 ):
     # Every API-path keyword (vendor_entity, record_cap, envelope, …) is
     # deliberately swallowed: a DB task has no vendor endpoint, no record cap
     # and no envelope. The factory contract is uniform; the implementations
     # read only what they use.
-    return SqlDbSource(ctx, entity_type=entity_type, mode=mode)
+    return SqlDbSource(
+        ctx, entity_type=entity_type, mode=mode, persist_hashes=persist_hashes
+    )
 
 
 def register_sql_db_source() -> None:

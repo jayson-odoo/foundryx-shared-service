@@ -283,6 +283,16 @@ def _advance_mark_and_key(
     return existing_mark, existing_last_key
 
 
+def _full_read_is_open(cursor_json: Any) -> bool:
+    """A paged full read that has not reached its last page yet."""
+    state = cursor_json.get("pass") if isinstance(cursor_json, dict) else None
+    return (
+        isinstance(state, dict)
+        and state.get("kind") == RUN_MODE_RECONCILE
+        and not state.get("complete", False)
+    )
+
+
 def _aborted(db: Session, job_id: str) -> bool:
     """Re-read the job's status FRESH from the DB.
 
@@ -412,6 +422,19 @@ def run_autocount_sync(db: Session, job: BackgroundJob) -> None:
         last_modified_at=watermark_row.last_modified_at,
         cursor=watermark_row.cursor_json,
     )
+    plain_sql = config.source_impl == SOURCE_IMPL_SQL_DB and not str(
+        (config.source_config or {}).get("watermarkColumn") or ""
+    ).strip()
+    # A press ("Run now", "Sync now") goes on with a full read that is still
+    # open, as the scheduler does: a manual pass would replace it, and it would
+    # start again only with the next daily one.
+    if (
+        mode == RUN_MODE_MANUAL
+        and config.source_impl == SOURCE_IMPL_SQL_DB
+        and not plain_sql
+        and _full_read_is_open(watermark_row.cursor_json)
+    ):
+        mode = RUN_MODE_RECONCILE
 
     run = SyncRunRepository(db).add(
         AcSyncRun(
@@ -473,6 +496,9 @@ def run_autocount_sync(db: Session, job: BackgroundJob) -> None:
             # SS-STOCK-PAGE-PAUSE-CONFIG - between the slices of a pause
             # between pages: beat, and stop once the job was aborted or swept.
             should_stop=lambda: _lease_status(service, job.id) is not None,
+            # A database task without a change column hands its row hashes over;
+            # they are saved below, once its records are staged.
+            **({"persist_hashes": False} if plain_sql else {}),
         )
     except Exception as exc:  # noqa: BLE001 - a setup fault, reported cleanly
         logger.exception("autocount sync setup failed for job %s", job.id)
@@ -975,7 +1001,8 @@ def run_autocount_sync(db: Session, job: BackgroundJob) -> None:
     # every source that carries no changed-set concept (the SQL path, the
     # vendor GRN API) - the exact "not applicable" signal ``_stage_
     # documents`` treats as "stage everything", byte-identical to before
-    # this plan for those sources.
+    # this plan for those sources. (SHARED-SERVICE-2: the SQL path reports one
+    # too now.)
     staged_count, failed_count, _failed_refs, unchanged_skipped = _stage_documents(
         db,
         service,
@@ -1021,6 +1048,13 @@ def run_autocount_sync(db: Session, job: BackgroundJob) -> None:
     if _aborted(db, job.id):
         _abort(db, service, run, started)
         return
+
+    # Every record of this read is staged, so its hash may say "seen" now.
+    if result.hashes:
+        RowHashRepository(db).upsert_many(
+            tenant_id, company_id, entity_type, result.hashes,
+            seen_at=result.window_to or datetime.now(timezone.utc),
+        )
 
     # ── watermark: advance ONLY on a clean batch ─────────────────────────────
     #
@@ -1185,7 +1219,7 @@ def run_autocount_sync(db: Session, job: BackgroundJob) -> None:
         # plan 13 (AC-13-16) - beside the existing ``warningCounts``: how
         # many mapped records the changed-only rule (AC-13-11) skipped
         # WITHOUT a write this run. 0 for every task ``changed_refs`` never
-        # applied to (a ``sql_db`` task, or an HTTP task whose source
+        # applied to (a paged ``sql_db`` task, or an HTTP task whose source
         # reported no changed set).
         "unchangedSkipped": unchanged_skipped,
     }
@@ -1274,7 +1308,7 @@ def _stage_documents(
     ref_fn: Optional[Callable[[Dict[str, Any]], Optional[str]]] = None,
     check_abort: bool = True,
     # plan 13 (AC-13-11, D6, closes BL-SS-238) - ``None`` (every existing
-    # caller: a paged ``sql_db`` run, the SQL non-paged path) keeps today's
+    # caller: a paged ``sql_db`` run, the vendor API path) keeps today's
     # stage-everything behaviour byte-identical. The ONE non-paged HTTP
     # push call site below passes the SOURCE's own declared
     # ``FetchResult.changed_refs`` (review round 2 B2 fix - a plain

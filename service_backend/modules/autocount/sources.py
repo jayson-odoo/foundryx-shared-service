@@ -209,11 +209,12 @@ class FetchResult:
     # "changed_refs", None)`` at every read site, which is exactly the
     # kind of "quietly missing" surface a typo or a new source
     # implementation could silently no-op through). Every ref THIS run's
-    # source counted as added or hash-changed; ``None`` (the default, and
-    # every non-HTTP source: the SQL path, the vendor GRN API source) means
+    # source counted as added or hash-changed. The open API source and a
+    # database task without a change column (SHARED-SERVICE-2) report it;
+    # ``None`` (the default: the vendor GRN API source) means
     # "this source has no changed-set concept at all" - the exact signal
     # ``_stage_documents`` treats as "stage everything", byte-identical to
-    # before this plan for every source but ``HttpApiSource``.
+    # before this plan.
     changed_refs: Optional[Set[str]] = None
     # plan 13 (D8, AC-13-13) review-round-2 fix (B1) - a DECLARED,
     # source-owned completeness verdict, never derived downstream from
@@ -231,6 +232,11 @@ class FetchResult:
     # for the SNAPSHOT build, computed locally since that helper is scoped
     # to `sync.py` and a source module must not import back into it).
     walk_verified: Optional[bool] = None
+    # The row hashes of this read, for the sync run to save AFTER it staged the
+    # records (``persist_hashes=False``). Saved before, a run killed while it
+    # stages leaves records that look delivered and are never sent. ``None`` =
+    # the source saves its own.
+    hashes: Optional[Dict[str, str]] = None
 
 
 def main_walk_is_verified(

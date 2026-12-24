@@ -27,3 +27,7 @@ Goal: our sync is never the reason AutoCount is slow.
 
 ## Settings (AutoCount open-REST connection, `provider.py`)
 `stockPageSize`, `oneRequestAtATime` (yes/no), `slowPageSeconds`, `stopAfterFailures`, `stopMinutes` - config_json keys with defaults when absent (no backfill).
+
+## What a database task stores again (SHARED-SERVICE-2)
+- **No change column:** every run reads the whole table, but stores only what is new, changed, not yet accepted or already waiting (`FetchResult.changed_refs`, the same rule as open REST). The row hashes are saved after the records are stored (`FetchResult.hashes`, `persist_hashes=False`), so a worker killed in between loses none.
+- **Run now / Sync now during an open full read** goes on with that read (`sync._full_read_is_open`): the run is a `reconcile`, as when the scheduler goes on with it. Never start a manual pass over it.
