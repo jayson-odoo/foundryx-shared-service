@@ -40,7 +40,11 @@ from modules.autocount.models import (
     AcFieldMapping,
     AcStagedRecord,
 )
-from modules.autocount.presets import SQL_MASTER_PRESETS, list_mapping_presets
+from modules.autocount.presets import (
+    SQL_MASTER_PRESETS,
+    is_plain_users_query,
+    list_mapping_presets,
+)
 from modules.autocount.services.company_service import CompanyService
 from modules.autocount.services.etl_service import ETL_ENTITY_TYPES
 from modules.autocount.services.sync_service import CANONICAL_MODELS
@@ -275,7 +279,7 @@ def _url(company_id: str, suffix: str = "") -> str:
     return f"/autocount/companies/{company_id}/entities/{ENTITY_USER}/etl-task{suffix}"
 
 
-def _save(client, books, book: str, query: str = ""):
+def _save(client, books, book: str, query: str = "", **overrides):
     company_id, connection_id, _engine = books[book]
     [preset] = list_mapping_presets(ENTITY_USER, book)
     # The fake book is SQLite, which has no three-part table names.
@@ -283,7 +287,7 @@ def _save(client, books, book: str, query: str = ""):
     return client.put(_url(company_id), headers=_auth(client), json={"sourceConfig": {
         "connectionId": connection_id, "query": query, "keyColumns": preset["keyColumns"],
         "watermarkColumn": None, "comparedColumns": [], "incrementalMinutes": 60,
-        "reconcileMode": "dailyAt", "reconcileAt": "02:00",
+        "reconcileMode": "dailyAt", "reconcileAt": "02:00", **overrides,
     }})
 
 
@@ -333,18 +337,57 @@ def test_the_first_save_seeds_the_mapping_and_stays_a_draft(client, session_fact
     db.close()
 
 
-@pytest.mark.parametrize("query,named", [
-    ("SELECT * FROM Users", "Passwd"),
-    ("SELECT UserID, IsActive, Signature FROM Users", "Signature"),
-    ("SELECT UserID, IsActive, StorePassword FROM Users", "StorePassword"),
+@pytest.mark.parametrize("query", [
+    "SELECT * FROM Users",
+    "SELECT UserID, IsActive, Signature FROM Users",
+    # An alias must not smuggle a secret in under an allowed name.
+    "SELECT UserID, Passwd AS UserName, IsActive FROM Users",
+    "SELECT UserID, Passwd UserName, IsActive FROM Users",
+    "SELECT UserID, UPPER(StorePassword) AS Department, IsActive FROM Users",
+    "SELECT u.UserID, u.IsActive FROM (SELECT UserID, Passwd AS IsActive FROM Users) AS u",
+    "SELECT UserID, IsActive FROM Users UNION SELECT Passwd, IsActive FROM Users",
+    # Every user arrives, and only from the company's own book.
+    "SELECT UserID, IsActive FROM Users WHERE IsActive = 'T'",
+    "SELECT UserID, IsActive FROM BOOK_TWO.dbo.Users",
 ])
-def test_a_query_returning_any_other_column_is_refused(client, session_factory, books, query, named):
+def test_any_query_but_a_plain_read_of_the_known_columns_never_runs(
+    client, session_factory, books, monkeypatch, query,
+):
+    import modules.autocount.services.etl_service as etl_module
+
+    ran: List[str] = []
+    monkeypatch.setattr(etl_module, "run_preview", lambda _e, statement, **_k: ran.append(statement))
     response = _save(client, books, "BOOK_ONE", query=query)
     assert response.status_code == 422, response.text
-    assert named in response.text and "NEVER-READ" not in response.text
+    assert "Use the preset query" in response.text
+    assert ran == []
     db = session_factory()
     assert db.query(AcEntityConfig).filter_by(entity_type=ENTITY_USER).count() == 0
     db.close()
+
+
+@pytest.mark.parametrize("book", [b[0] for b in BOOKS])
+def test_the_preset_query_itself_is_accepted(book):
+    [preset] = list_mapping_presets(ENTITY_USER, book)
+    assert is_plain_users_query(preset["headerQuery"], book)
+    assert is_plain_users_query(preset["headerQuery"].lower().replace(" from", "\n  from"), book)
+    assert not is_plain_users_query(preset["headerQuery"], "ANOTHER_BOOK")
+
+
+def test_a_watermark_is_refused_so_every_run_reads_the_whole_list(client, books):
+    """A watermarked task takes the paged path, which stages deletes."""
+    response = _save(client, books, "BOOK_ONE", watermarkColumn="Department")
+    assert response.status_code == 422
+    assert "whole user list" in response.text
+
+
+def test_the_review_tab_warns_until_the_name_is_advertised(client, books, crm, monkeypatch):
+    company_id = books["BOOK_ONE"][0]
+    assert _save(client, books, "BOOK_ONE").json()["contractGate"] is None
+    for version, entities in (("2.24", ["external_user"]), ("2.25", ["brands"])):
+        _advertise(monkeypatch, version, entities)
+        gate = client.get(_url(company_id), headers=_auth(client)).json()["contractGate"]
+        assert gate["entity"] == ENTITY_USER and gate["requiredVersion"] == 2.25
 
 
 @pytest.mark.parametrize("book,code,count", BOOKS)

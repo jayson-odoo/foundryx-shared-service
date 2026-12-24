@@ -20,7 +20,7 @@ them:
 | Task | Registry | Entities |
 |---|---|---|
 | `source_impl == autocount_http` | `HTTP_PRESETS[entity].rows` | product, customer, warehouse, product_category, brand, item_class, payment_term, unit_of_measure, stock_balance, branch |
-| a `sql_database` task of a flat master | `SQL_MASTER_PRESETS[entity].rows` | external_user (AutoCount `Users`; its query may return only the six `USER_SOURCE_COLUMNS`, never a password or signature) |
+| a `sql_database` task of a flat master | `SQL_MASTER_PRESETS[entity].rows` | external_user (AutoCount `Users`; `is_plain_users_query` refuses any query but a plain read of its six columns) |
 | anything else (a `sql_database` task) | `DOCUMENT_PRESETS[entity].header` | sales_order, purchase_order, shipping_order - **header scope only** |
 
 Anything else answers `None`. Deliberately NOT a preset: `company_service`'s own

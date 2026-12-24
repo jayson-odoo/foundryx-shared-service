@@ -164,7 +164,7 @@ describe('AddEntityControl - company kind (plan sprint-5/01, AC-01-17)', () => {
     );
     fireEvent.click(screen.getByRole('combobox', { name: 'Add entity' }));
     const names = screen.getAllByRole('option').map((o) => o.textContent);
-    // GL-ACCOUNTS-SS: 27 offered minus Stock balance.
+    // GL-ACCOUNTS-SS: 28 offered minus Stock balance.
     expect(names).toHaveLength(27);
     expect(names).not.toContain('Stock balance');
   });

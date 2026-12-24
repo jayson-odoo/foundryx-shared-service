@@ -1240,6 +1240,13 @@ class CompanyService:
         else:
             version = contract.version if contract else None
             supported = version is not None and version >= required
+            if entity_type == ENTITY_USER:
+                # The push also needs the advertised name, so warn on that too.
+                supported = sorento_supports_entity(
+                    entity_type,
+                    contract_version=version,
+                    contract_entities=(contract.entities if contract else None),
+                )
             result = (
                 None
                 if supported

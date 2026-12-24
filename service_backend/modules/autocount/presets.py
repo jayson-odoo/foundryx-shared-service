@@ -21,6 +21,7 @@ never two copies to drift apart.
 """
 from __future__ import annotations
 
+import re
 from dataclasses import dataclass
 from typing import Any, Dict, List, Optional, Sequence, Tuple
 
@@ -1731,6 +1732,22 @@ USER_SQL_PRESET = SqlMasterPreset(
         PresetField("Guid", "external_guid", "string"),
     ),
 )
+
+
+def is_plain_users_query(query: str, database_name: str) -> bool:
+    """Whether ``query`` only reads known columns of this book's ``Users``.
+
+    Checked on the TEXT, before anything runs: a check on the result's column
+    names alone would let ``Passwd AS UserName`` through. No alias, function,
+    subquery or WHERE is accepted, so every user arrives and no secret does.
+    """
+    column = rf"(?:u\.)?(?:{'|'.join(USER_SOURCE_COLUMNS)})"
+    return re.fullmatch(
+        rf"\s*SELECT\s+{column}(?:\s*,\s*{column})*"
+        rf"\s+FROM\s+(?:{re.escape(database_name)}\.dbo\.)?Users(?:\s+AS\s+u)?\s*",
+        query, re.IGNORECASE,
+    ) is not None
+
 
 SQL_MASTER_PRESETS: Dict[str, SqlMasterPreset] = {ENTITY_USER: USER_SQL_PRESET}
 

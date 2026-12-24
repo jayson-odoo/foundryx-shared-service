@@ -66,7 +66,6 @@ from ..canonical.masters import (
     ENTITY_SUPPLIER,
     ENTITY_UNIT_OF_MEASURE,
     ENTITY_WAREHOUSE,
-    USER_SOURCE_COLUMNS,
 )
 from ..models import (
     AcSyncRun,
@@ -129,6 +128,7 @@ from .company_service import (
 from ..presets import (
     DOCUMENT_PRESETS,
     HTTP_PRESETS,
+    is_plain_users_query,
     seed_document_mapping,
     seed_sql_master_mapping,
     seed_http_preset_mapping,
@@ -2441,6 +2441,15 @@ class EtlService:
                     conn = None
 
         query = normalize_statement(str(raw.get("query") or ""))
+        if entity_type == ENTITY_USER:
+            # Refused BEFORE the preview below runs it: `Users` also holds
+            # passwords and signatures.
+            if query and not is_plain_users_query(query, str(company.database_name or "")):
+                raise EtlValidationError(
+                    {"query": "Use the preset query. Only its columns may be read."}
+                )
+            if raw.get("watermarkColumn"):
+                errors["watermarkColumn"] = "Leave this empty. The whole user list is read."
         columns: Optional[Dict[str, str]] = None
         engine = None
         secrets: List[str] = []
@@ -2484,15 +2493,6 @@ class EtlService:
         )
         for key, message in more.items():
             errors.setdefault(key, message)
-        if entity_type == ENTITY_USER and columns is not None:
-            # AutoCount's `Users` table also holds passwords and signatures:
-            # refuse anything beyond the known columns, so none is ever stored.
-            extra = [c for c in columns if c not in USER_SOURCE_COLUMNS]
-            if extra:
-                errors["query"] = (
-                    f"Remove these columns from the query: {', '.join(extra)}. "
-                    f"Only {', '.join(USER_SOURCE_COLUMNS)} may be read."
-                )
         # Plan 33 - the failure-alert settings ride the same save.
         stored_config = self.configs.get(tenant_id, company_id, entity_type)
         alert_keys, alert_errors = validate_alert_settings(
