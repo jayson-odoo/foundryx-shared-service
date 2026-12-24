@@ -49,6 +49,7 @@ export const CONTACTS_FX: NonNullable<ResourceListConfig<ContactListItem>['fx']>
   mainActionId: 'create',
   noun: 'contacts',
   copyable: ['name', 'phone', 'email'],
+  columnKind: { lifecycle: 'status' },
   cardLines: [['phone', 'email'], ['assignee', 'channel'], ['tags'], ['lastMessageAt']],
   iconFor: { 'bulk-assign': 'assign', 'add-tags': 'tag' },
 };
