@@ -35,6 +35,11 @@ def _resume(client, token):
     return client.post(RESUME, headers=_h(token))
 
 
+def _gone(res):
+    """The studio relies on this text (contract 3.10): any other 404 means the route is missing."""
+    assert (res.status_code, res.json()) == (404, {"detail": "Design not found."})
+
+
 def _update(sf, model, *where, **values):
     db = sf()
     try:
@@ -92,7 +97,7 @@ def test_the_page_switched_off_or_the_company_closed_is_403(client, pub, guest):
 @pytest.mark.parametrize("values", [{"created_by_ref": "guest:other"}, {"guest": False}, {"tenant_id": TENANT_B}])
 def test_a_design_that_is_not_this_visitors_is_404(client, pub, guest, values):
     _update(pub, P3StudioDesign, **values)
-    assert _resume(client, guest["access_token"]).status_code == 404
+    _gone(_resume(client, guest["access_token"]))
 
 
 def test_a_design_that_was_cleaned_up_is_404(client, pub, guest):
@@ -102,7 +107,7 @@ def test_a_design_that_was_cleaned_up_is_404(client, pub, guest):
         db.commit()
     finally:
         db.close()
-    assert _resume(client, guest["access_token"]).status_code == 404
+    _gone(_resume(client, guest["access_token"]))
 
 
 def test_a_visit_keeps_the_design_from_the_clean_up(client, pub, guest):
