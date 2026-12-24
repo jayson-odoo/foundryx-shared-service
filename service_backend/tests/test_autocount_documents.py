@@ -963,3 +963,16 @@ def test_previewing_the_line_query_with_a_real_sample_returns_its_rows(session_f
     assert result.row_count == 2
     db.close()
     RUNTIME.dispose_all()
+
+
+@pytest.mark.parametrize("field", ["query", "lineQuery", "fingerprintQuery"])
+def test_a_document_run_reads_with_the_checked_text(rig, field):
+    """SHARED-SERVICE-3 F984: a comment never reaches the database, whatever it makes of one."""
+    db, company, config, _engine = rig
+    query = config.source_config.get(field) or "SELECT doc_key FROM so_header WHERE doc_date >= :from_date"
+    config.source_config = {**config.source_config, field: f"{query} /* /* */"}
+    db.commit()
+    source = SqlDbSource(_ctx(db, company, config), entity_type=ENTITY_SALES_ORDER)
+    texts = (source.query, source.line_query, source.fingerprint_query, source._fingerprint_query_exec)
+    assert query in texts
+    assert not [t for t in texts if t and "/*" in t]

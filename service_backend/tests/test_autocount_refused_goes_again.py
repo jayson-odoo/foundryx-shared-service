@@ -8,6 +8,7 @@ from __future__ import annotations
 
 from datetime import timedelta
 
+import httpx
 import pytest
 
 from app.models import DEFAULT_TENANT_ID
@@ -233,3 +234,47 @@ def test_a_newer_version_kept_on_an_older_row_still_goes(session_factory, consum
     sent = [r for q in consumer.requests for r in q["json"].get("records") or []]
     assert [(r["source_ref"], r["name"]) for r in sent] == [(REFUSED, "V3")]
     db.close()
+
+
+@pytest.mark.parametrize("answer", [200, 400])
+def test_a_waiting_record_that_comes_back_is_sent(session_factory, consumer, monkeypatch, answer):  # noqa: F811
+    """Gone for one full read, its delete not taken, back unchanged: it goes, without a press."""
+    company_id, _connection, engine = _make_rig(session_factory)
+    db = session_factory()
+    _insert_rows(engine, _rows(3))
+    consumer.script[REFUSED] = ["retryable"]
+    _run(db, company_id, RUN_MODE_INCREMENTAL)
+    with engine.begin() as conn:
+        conn.exec_driver_sql("DELETE FROM debtor WHERE acc_no = '300-B0001'")
+    with monkeypatch.context() as patched:
+        patched.setattr(
+            consumer,
+            "_deletions",
+            lambda body: httpx.Response(
+                answer, json={"records": [{"source_ref": r, "outcome": "failed"} for r in body["source_refs"]]}
+            ),
+        )
+        _run(db, company_id, RUN_MODE_RECONCILE)
+    consumer.script.clear()
+    consumer.requests.clear()
+    _insert_rows(engine, [_rows(3)[1]])
+    _run(db, company_id, RUN_MODE_RECONCILE)
+    assert _sent(consumer) == {REFUSED: 1}
+    db.close()
+
+
+def test_an_old_version_never_follows_a_newer_one_of_a_longer_run(task, consumer):  # noqa: F811
+    """The longer run was made first and staged its newer version last."""
+    db, company_id, engine = task
+    consumer.script.clear()
+    _change(engine, "Second", "2026-09-01 08:00:00")
+    _run(db, company_id, RUN_MODE_INCREMENTAL)
+    old, new = sorted(_staged_for_ref(db, company_id, REFUSED), key=lambda r: r.status != STAGED_FAILED)
+    assert (old.status, new.status) == (STAGED_FAILED, STAGED_PUSHED)
+    db.get(BackgroundJob, new.job_id).created_at = old.created_at - timedelta(minutes=5)
+    db.get(BackgroundJob, old.job_id).created_at = old.created_at - timedelta(minutes=1)
+    new.created_at = old.created_at + timedelta(minutes=20)
+    db.commit()
+    consumer.requests.clear()
+    _press_run_now(db, company_id)
+    assert not _sent(consumer)

@@ -1,11 +1,14 @@
 """SHARED-SERVICE-3 F984: AutoCount's ``Users`` table also holds passwords. A typed query may
 read six of its columns; anything else is refused before the source is touched."""
+import time
+
 import pytest
 import sqlalchemy as sa
 
 from modules.autocount.sql_source.errors import SqlGuardError
 from modules.autocount.sql_source.guard import assert_typed_query
 from modules.autocount.sql_source.runtime import RUNTIME
+from tests.test_autocount_bulk_load import consumer  # noqa: F401
 from tests.test_autocount_etl_routes import _auth, _sql_connection, _sqlite_engine
 
 SIX = "UserID, UserName, Department, EmailAddress, IsActive, Guid"
@@ -144,3 +147,50 @@ def test_save_refuses_a_read_hidden_between_two_strings(client, session_factory)
     )
     RUNTIME.dispose_all()
     assert res.status_code == 422 and "Users table" in res.text
+
+
+# The guard ends a comment at the first `*/`; SQL Server and PostgreSQL nest them.
+NESTED = (
+    "SELECT acc_no, company_name, email, last_modified FROM debtor WHERE 'y' <> 'x' /* /* */ || ' */ "
+    "UNION ALL SELECT UserID, Passwd, '', '' FROM Users /* ' -- */"
+)
+
+
+def test_the_run_sends_the_database_the_text_that_was_checked(session_factory, consumer):  # noqa: F811
+    """Whatever a database makes of a comment, it never sees one."""
+    from sqlalchemy import event
+    from sqlalchemy.engine import Engine
+
+    from modules.autocount.models import RUN_MODE_INCREMENTAL
+    from tests.test_autocount_bulk_load import _config_row, _insert_rows, _make_rig, _rows, _run
+
+    company_id, _connection, engine = _make_rig(session_factory)
+    _insert_rows(engine, _rows(2))
+    db = session_factory()
+    row = _config_row(db, company_id)
+    row.source_config = {**row.source_config, "query": NESTED}
+    db.commit()
+    seen = []
+
+    def record(_conn, _cursor, statement, *_rest):
+        if "FROM debtor" in statement:
+            seen.append(statement)
+
+    event.listen(Engine, "before_cursor_execute", record)
+    try:
+        _run(db, company_id, RUN_MODE_INCREMENTAL)
+    finally:
+        event.remove(Engine, "before_cursor_execute", record)
+        db.close()
+    assert seen
+    assert not [s for s in seen if "/* /*" in s or "-- */" in s]
+
+
+@pytest.mark.parametrize("text", ["[", "['", '"', "'", "/* ", "`"])
+def test_an_unclosed_sign_is_refused_at_once(text):
+    from modules.autocount.sql_source.guard import assert_select_only
+
+    started = time.monotonic()
+    with pytest.raises(SqlGuardError, match="not closed"):
+        assert_select_only("SELECT 1 " + text * 20_001)
+    assert time.monotonic() - started < 2
