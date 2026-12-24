@@ -605,6 +605,20 @@ def test_an_older_document_that_closes_wrong_is_named_until_it_is_right(rig):
     assert set(rig.run(RUN_MODE_RECONCILE)) == {"OR:5022"}
 
 
+def test_a_run_stopped_by_the_delete_guard_does_not_lose_the_closing(rig):
+    june = "2024-06-20 00:00:00"
+    rig.book.invoice(20, sold=120, total=10, open_=10, day=june, modified=june)
+    for key in range(300, 360):
+        rig.book.invoice(key, sold=1000 + key, total=1, open_=0)
+    rig.run()
+    rig.book.sql("UPDATE ARInvoice SET Outstanding = 0 WHERE DocKey = 20")
+    rig.book.sql("UPDATE ARInvoice SET DocStatus = 'D' WHERE DocKey >= 300")  # 60 vanish
+    with pytest.raises(AssertionError, match="over the safety threshold"):
+        rig.run(RUN_MODE_RECONCILE)
+    rig.book.sql("UPDATE ARInvoice SET DocStatus = NULL WHERE DocKey >= 300")
+    assert "IV:120" in rig.run(RUN_MODE_RECONCILE)
+
+
 def test_a_new_salesperson_on_the_paid_invoice_resends_the_receipt(rig):
     rig.settle()
     rig.book.sql("UPDATE IV SET SalesAgent = 'AGENT3', LastModified = '2026-11-13 08:00:00'")
