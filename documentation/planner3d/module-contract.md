@@ -413,8 +413,8 @@ least as wide, door swings and windows kept clear, categories already in the roo
 - An IPv6 visitor counts per /64 network.
 - **Coming back, `POST /planner3d/studio/v1/sorento/public/resume`** (v1.8). No body; `Authorization: Bearer` with the visitor's own
   token, also after it ended, for 30 days from its issue. Answer as for a start: a new 24 h token for the SAME design, nothing
-  new is made. `401` for any other or an older token, `403` while the page is off or the company inactive, `404` when the
-  design is gone. It counts in that guest's own bucket, not as a start. The ended token opens nothing else.
+  new is made. `401` for any other or an older token, `403` while the page is off or the company inactive, `404
+  {"detail": "Design not found."}` when the design is gone (the studio relies on that text). It counts in that guest's own bucket, not as a start. The ended token opens nothing else.
 - Deploy: the host's proxy sets `X-Studio-Client` (the visitor's address) on every `/studio/*` request, over anything sent
   from outside (`scripts/blue_green_deploy.sh`); the studio reads only that header.
 - Once a guest design is linked to a lead, its guest keeps reading the design as it was at that moment: that drawing, name and
@@ -446,7 +446,8 @@ customer. A missing or bad field: `422` with `loc: ["body", "<field>"]`.
   marketing: false, text, acceptedAt}` and `lines`; no `leadId`, `shareUrl` or `room`. The CRM makes one NEW lead from it.
 - No active receiver for `design.saved`: `503`, nothing is stored and the guest can send again.
 - A second send changes nothing. Each later version sends the same person with a higher `revision`.
-- `GET /v1/auth/me` gives a guest `consentText`, the sentence beside the tick and the one that is stored.
+- `GET /v1/auth/me` gives a guest `consentText`, the sentence beside the tick and the one that is stored, and `detailsSent` (v1.8,
+  true or false; never the details).
 - Ticket `lead` takes an optional `designId` (the CRM sends the design it holds for the lead): a guest design of that company with details sent and no
   lead yet becomes the lead's and opens. From then on the guest can only look: changes answer `409 {"detail": "Sorento is
   working on this design now. You can still look at it."}`.

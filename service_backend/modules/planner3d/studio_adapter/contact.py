@@ -37,6 +37,13 @@ def consent_text(db: Session, user: StudioUser) -> Optional[str]:
     return design_service.consent_sentence(company_service.shown_name(db, planner))
 
 
+def details_sent(db: Session, user: StudioUser) -> bool:
+    """Whether this visitor's design has details already (``send`` keeps the first): the studio then shows no form."""
+    return db.query(P3StudioDesign.id).filter(
+        P3StudioDesign.id == user.design_id, P3StudioDesign.tenant_id == user.tenant_id, P3StudioDesign.person_encrypted.isnot(None)
+    ).first() is not None
+
+
 def _person(b: Dict[str, Any]) -> Dict[str, Optional[str]]:
     name = design_service._clean_name(b.get("name"))
     if not name or len(name) > NAME_MAX:

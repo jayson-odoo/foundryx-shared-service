@@ -126,7 +126,7 @@ async def public_resume(request: Request, db: Session = Depends(get_db)):
 @router.get("/v1/auth/me")
 async def me(request: Request, db: Session = Depends(get_db)):
     def work(u: auth.StudioUser):
-        extra = {"consentText": contact.consent_text(db, u)} if u.guest else {}
+        extra = {"consentText": contact.consent_text(db, u), "detailsSent": contact.details_sent(db, u)} if u.guest else {}
         return {"user": {
             **extra, "id": u.user_ref, "name": u.name, "email": None, "role": u.role, "organization_id": u.company_code,
             "organization_count": 1, "studio_access": True, "can_view_cost_price": False, "mask_cost_price": True,
