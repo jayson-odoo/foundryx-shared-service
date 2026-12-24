@@ -38,9 +38,11 @@ const SAVED = {
 
 const setActiveTab = vi.fn();
 let save: () => Promise<boolean>;
+let reload: () => void;
 
 function Page({ id }: { id?: string }) {
   const { config, form } = useConnectionForm(id, true, 'fixture');
+  reload = () => config!.onReload!();
   save = async () => config!.onSave({ setActiveTab });
   return <Form {...form}>{config?.tabs[0].render({ editing: true } as never)}</Form>;
 }
@@ -79,6 +81,14 @@ describe('a refused connection save', () => {
     await act(async () => fireEvent.blur(host));
     expect(screen.getByText('This host is private.')).toBeInTheDocument();
     await act(async () => fireEvent.change(host, { target: { value: 'h2' } }));
+    expect(screen.queryByText('This host is private.')).not.toBeInTheDocument();
+  });
+
+  it('is gone once the record is loaded again', async () => {
+    await refusedSave({ 'config.host': 'This host is private.' });
+    service.get.mockResolvedValue({ ...SAVED });
+    await act(async () => reload());
+    await act(async () => fireEvent.blur(screen.getByDisplayValue('h')));
     expect(screen.queryByText('This host is private.')).not.toBeInTheDocument();
   });
 

@@ -63,6 +63,14 @@ describe('useFollowEtlRun', () => {
     expect(listEtlRuns).toHaveBeenCalledTimes(reads);
   });
 
+  it('does not start for a page already left (Run now answered late)', async () => {
+    const { result, unmount } = renderHook(() => useFollowEtlRun('c1', vi.fn()));
+    unmount();
+    result.current('customer', 'mine');
+    await wait(60_000);
+    expect(listEtlRuns).not.toHaveBeenCalled();
+  });
+
   it('follows only the newest run', async () => {
     const onChange = vi.fn();
     const { result } = renderHook(() => useFollowEtlRun('c1', onChange));

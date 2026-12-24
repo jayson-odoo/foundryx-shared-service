@@ -7,12 +7,14 @@ CRM, on the rig of ``test_autocount_bulk_load``. All values are made up.
 from __future__ import annotations
 
 from collections import Counter
+from dataclasses import replace
 
 import pytest
 
 from app.config import settings
 from app.models import DEFAULT_TENANT_ID
 from modules.autocount.canonical.masters import ENTITY_CUSTOMER
+from modules.autocount.mapping import FieldError
 from modules.autocount.models import (
     RUN_MODE_INCREMENTAL,
     RUN_MODE_MANUAL,
@@ -172,6 +174,102 @@ def test_a_worker_killed_while_it_stores_loses_no_record(
     assert len(_sent(consumer)) == 4
     assert set(_sent(consumer).values()) == {1}
     assert _waiting(db, company_id) == 0
+
+
+def test_a_record_refused_after_a_repush_is_tried_again(plain_task, consumer):  # noqa: F811
+    """Its content is what the CRM accepted before, so only the row hash can say "send it"."""
+    db, company_id, engine = plain_task
+    _insert_rows(engine, _rows(2))
+    _run(db, company_id, RUN_MODE_INCREMENTAL)
+    EtlService(db).repush_task(DEFAULT_TENANT_ID, company_id, ENTITY_CUSTOMER)
+    refused = f"{DB_NAME}:300-B0001"
+    consumer.script[refused] = ["failed"]
+    _run(db, company_id, RUN_MODE_INCREMENTAL)
+    consumer.script.clear()
+    consumer.requests.clear()
+    for _ in range(2):
+        _run(db, company_id, RUN_MODE_INCREMENTAL)
+    assert _sent(consumer) == {refused: 1}
+
+
+def test_a_record_that_does_not_map_after_a_repush_goes_once_it_maps(plain_task, consumer, monkeypatch):  # noqa: F811
+    from modules.autocount import sync
+
+    db, company_id, engine = plain_task
+    _insert_rows(engine, _rows(2))
+    _run(db, company_id, RUN_MODE_INCREMENTAL)
+    EtlService(db).repush_task(DEFAULT_TENANT_ID, company_id, ENTITY_CUSTOMER)
+    consumer.requests.clear()
+    real = sync.MappingEngine.map_document
+
+    def one_fails(self, raw):
+        mapped = real(self, raw)
+        if "300-B0001" in str(raw):
+            return replace(mapped, record=None, errors=[FieldError(
+                field="name", source_path="company_name", reason="x")])
+        return mapped
+
+    monkeypatch.setattr(sync.MappingEngine, "map_document", one_fails)
+    _run(db, company_id, RUN_MODE_INCREMENTAL)
+    monkeypatch.setattr(sync.MappingEngine, "map_document", real)
+    _run(db, company_id, RUN_MODE_INCREMENTAL)
+    assert _sent(consumer) == {f"{DB_NAME}:300-B0000": 1, f"{DB_NAME}:300-B0001": 1}
+
+
+@pytest.mark.parametrize("during_the_run", [False, True])
+def test_a_new_company_code_gets_every_record(plain_task, consumer, monkeypatch, during_the_run):  # noqa: F811
+    """The new target knows none of them, whatever the old one accepted."""
+    from modules.autocount import sync
+    from modules.autocount.services.company_service import CompanyService
+
+    db, company_id, engine = plain_task
+    _insert_rows(engine, _rows(3))
+    _run(db, company_id, RUN_MODE_INCREMENTAL)
+    company = CompanyService(db).get(DEFAULT_TENANT_ID, company_id)
+
+    def switch():
+        CompanyService(db).set_sink_target(
+            DEFAULT_TENANT_ID, company_id, sink_impl="sorento",
+            sink_connection_id=company.sink_connection_id, sorento_company_code="OTHER",
+        )
+
+    if during_the_run:
+        _while_storing(monkeypatch, sync, switch)
+        with engine.begin() as conn:
+            conn.exec_driver_sql("UPDATE debtor SET company_name = 'New' WHERE acc_no = '300-B0002'")
+        _run(db, company_id, RUN_MODE_INCREMENTAL)
+    else:
+        switch()
+    consumer.requests.clear()
+    for _ in range(2):
+        _run(db, company_id, RUN_MODE_INCREMENTAL)
+    assert _sent(consumer) == {f"{DB_NAME}:300-B000{n}": 1 for n in range(3)}
+
+
+def _while_storing(monkeypatch, sync, act) -> None:
+    """``act`` happens once, after the first record of the next run is stored."""
+    refresh, todo = sync.refresh_links, [act]
+
+    def and_act(*args, **kwargs):
+        if todo:
+            todo.pop()()
+        return refresh(*args, **kwargs)
+
+    monkeypatch.setattr(sync, "refresh_links", and_act)
+
+
+def test_a_reset_while_a_run_stores_stays_a_reset(plain_task, consumer, monkeypatch):  # noqa: F811
+    """New key columns clear the row hashes. A run that is storing must not write
+    the old ones back: the next run would read every old key as deleted."""
+    from modules.autocount import sync
+    from modules.autocount.repositories.autocount_repository import RowHashRepository
+
+    db, company_id, engine = plain_task
+    _insert_rows(engine, _rows(3))
+    scope = (DEFAULT_TENANT_ID, company_id, ENTITY_CUSTOMER)
+    _while_storing(monkeypatch, sync, lambda: RowHashRepository(db).clear_all(*scope))
+    _run(db, company_id, RUN_MODE_INCREMENTAL)
+    assert RowHashRepository(db).all_hashes(*scope) == {}
 
 
 def test_a_vanished_record_is_still_a_delete(plain_task, consumer):  # noqa: F811

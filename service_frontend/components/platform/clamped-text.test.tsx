@@ -149,6 +149,18 @@ describe('ClampedText (touch)', () => {
   };
   afterEach(() => vi.restoreAllMocks());
 
+  it('does not open by itself when a text that had room is cut again', async () => {
+    const p = await cut();
+    tap(p);
+    expect(await screen.findByRole('tooltip')).toHaveTextContent(FULL);
+    const scroll = vi.spyOn(HTMLElement.prototype, 'scrollWidth', 'get').mockReturnValue(100);
+    await act(async () => void fireEvent.pointerEnter(screen.getByText(FULL, { selector: 'p' })));
+    expect(screen.queryByRole('tooltip')).not.toBeInTheDocument();
+    scroll.mockReturnValue(387);
+    await act(async () => void fireEvent.pointerEnter(screen.getByText(FULL, { selector: 'p' })));
+    expect(screen.queryByRole('tooltip')).not.toBeInTheDocument();
+  });
+
   it('a tap shows the full text, a second tap or a tap elsewhere hides it', async () => {
     const text = await cut();
     tap(text);
