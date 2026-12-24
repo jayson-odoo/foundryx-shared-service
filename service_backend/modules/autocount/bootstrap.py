@@ -256,6 +256,7 @@ def update_tenant(db: Session, tenant_id: str, from_version: str) -> None:
         backfill_ar_knockoffs_null_key_line_query,
         backfill_billing_package_lines,
         backfill_billing_preset_fix,
+        backfill_consignment_created_by,
         backfill_consignment_transferred_qty,
         backfill_customer_area_region,
         backfill_customer_debtor_type,
@@ -498,6 +499,12 @@ def update_tenant(db: Session, tenant_id: str, from_version: str) -> None:
     # keeps its queries with one WARNING. Module Alembic 0066.
     if parse_version(from_version) < (0, 37, 0):
         backfill_gl_journal_agents(db, schema=schema, tenant_id=tenant_id)
+    # 0.37.0 -> 0.38.0 (R594): every `consignment` task still on the preset
+    # header query also selects `CreatedUserID` and sends its documents once
+    # more; a customised query is left alone with one WARNING. Module Alembic
+    # 0067 runs it on deploy.
+    if parse_version(from_version) < (0, 38, 0):
+        backfill_consignment_created_by(db, schema=schema, tenant_id=tenant_id)
 
     service = CompanyService(db)
     page = 0

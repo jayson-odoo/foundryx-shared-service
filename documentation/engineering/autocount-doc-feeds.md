@@ -399,6 +399,18 @@ Cancel SO (`XS`), Cancel PO (`XP`), Consignment (`Consignment`) and Consignment 
   - A customised header query is left alone with a WARNING (its row is created disabled).
   - Every consignment re-stages once after deploy, by design.
 
+### 12.2 Consignment `CreatedUserID` (R594, CRM contract 2.27)
+
+- **What is added.** The `consignment` header query selects `h.CreatedUserID AS CreatedUserID`; the record carries it
+  under that name, as it stands in AutoCount (`null` when unknown). The CRM passes it on as `created_by`.
+- **Gate.** `CONSIGNMENT_CREATED_BY_MIN_CONTRACT` against the LIVE advertised contract, the header twin of the line
+  gate above. An older or unknown contract gets the record without the key. No other linked document sends it.
+- **Existing tasks.** `backfill_consignment_created_by` (module Alembic `0067_autocount_consign_creator`,
+  `update_tenant` below 0.38.0) moves a task on the stock header query and stamps its row hashes, as Re-push does.
+  The next full read sends every consignment of the task's date range once more. A customised query is left alone
+  with a WARNING.
+- **Order.** The CRM release goes first. If the full read runs against an older CRM, press Re-push once after it.
+
 ## 13. Billing documents + AR outstanding (plan 32, CRM #1770, contracts 2.6 and 2.10)
 
 Like section 12 these are regular `sql_db` ETL tasks (presets in `presets.py`), not doc feeds. Unlike

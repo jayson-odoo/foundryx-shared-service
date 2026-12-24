@@ -657,6 +657,8 @@ def _linked_header_query(
     ``TransferedSum`` aggregate - a transfer out of a consignment may not
     bump the header ``LastModified``, so the header hash must move on it."""
     party_columns, party_join = party
+    # R594 - who created the consignment; the other three doors do not take it.
+    created_by = "h.CreatedUserID AS CreatedUserID, " if transferred else ""
     transferred_out = ", l.TransferedSum AS TransferedSum" if transferred else ""
     transferred_in = ", SUM(d.TransferedQty) AS TransferedSum" if transferred else ""
     return (
@@ -664,7 +666,7 @@ def _linked_header_query(
         f"{party_columns}, h.Ref AS Ref, h.Description AS Description, "
         "h.RefDocNo AS RefDocNo, h.CurrencyCode AS CurrencyCode, "
         "h.Note AS Note, h.Cancelled AS Cancelled, "
-        "h.LastModified AS LastModified, "
+        f"h.LastModified AS LastModified, {created_by}"
         "l.LineCount AS LineCount, l.QtySum AS QtySum, "
         "l.SubTotalSum AS SubTotalSum, l.MaxDtlKey AS MaxDtlKey, "
         "l.LinkedLineCount AS LinkedLineCount, l.FromDocKeySum AS FromDocKeySum"
