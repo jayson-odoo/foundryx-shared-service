@@ -75,8 +75,8 @@ const SERVER_COLUMN: Partial<ColumnDef<NotListedServer>> = {
 const PHONE = '(max-width: 639px)';
 const PHONE_SERVER_SIZE = 180;
 const PHONE_ALLOW_SIZE = 70;
-// A phone cannot hover for the full name, so a long one gets its full width.
-const PHONE_CONNECTION_SIZE = 300;
+// Fits between the two, so a wrapped name is read without scrolling per line.
+const PHONE_CONNECTION_SIZE = 112;
 
 const FILTERS: FilterFieldDef[] = [
   ...['company', 'connection', 'server', 'workspace'].map((field) => ({
@@ -149,7 +149,20 @@ export function NotListedServers({
         <DataGridColumnHeader title={c.title} column={column} />
       ),
       cell: ({ row }) => <ClampedText text={c.text(row.original)} lines={1} />,
-      size: phone && c.id === 'connection' ? PHONE_CONNECTION_SIZE : c.size,
+      size: c.size,
+      // A phone cannot hover for the full name, so a long one wraps.
+      ...(phone &&
+        c.id === 'connection' && {
+          size: PHONE_CONNECTION_SIZE,
+          meta: {
+            headerTitle: c.title,
+            headerClassName: 'max-sm:px-2',
+            cellClassName: 'max-sm:px-2',
+          },
+          cell: ({ row }) => (
+            <p className="whitespace-normal break-words">{c.text(row.original)}</p>
+          ),
+        }),
       ...(c.id === 'server' && {
         ...SERVER_COLUMN,
         size: phone ? PHONE_SERVER_SIZE : c.size,
@@ -186,6 +199,9 @@ export function NotListedServers({
                 type="button"
                 size="sm"
                 variant="outline"
+                // Its own box, not an overflowing target: that would reach
+                // into the next row and allow the wrong server.
+                className="pointer-coarse:h-11 pointer-coarse:min-w-11"
                 disabled={allowing !== null}
                 aria-label={`Allow ${row.original.server}`}
                 onClick={() => void allow(row.original)}

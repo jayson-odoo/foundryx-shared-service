@@ -9,6 +9,7 @@
  *   sheet with the four lists as tabs (owner choice: one Jobs place).
  *   Notifications, Chat, Apps and the Theme button stay; the mega menu stays,
  *   so no way to a page is lost.
+ * - A page with branches (FX-18) shows its branch picker after the search box.
  * - Above it, the system banner bar.
  * - Wider screens: once the page scrolls about 64px it slides up and out
  *   (0.35 s) and its search box moves into the frozen page header (the same
@@ -47,6 +48,7 @@ import { PRESSED_CLASS } from '@/components/ui/primitive-classes';
 import { FxMainAction } from '@/components/fx/actions/main-action';
 import { usePageActions } from '@/components/fx/actions/page-actions-context';
 import { FxIconActionButton } from '@/components/fx/actions/icon-action';
+import { FxBranchPicker } from '@/components/fx/shell/branch-picker';
 import { FxTooltip } from '@/components/fx/fx-tooltip';
 import { FxIcon } from '@/components/fx/icons';
 import { FxSystemBannerHost } from '@/components/fx/banners/system-banner';
@@ -326,6 +328,8 @@ export function FxHeader() {
           />
 
           {!mobileMode && <MegaMenu />}
+
+          <FxBranchPicker />
 
           <div
             className={cn(

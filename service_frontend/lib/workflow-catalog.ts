@@ -933,6 +933,7 @@ export const ACTION_CATALOG: ActionCatalogEntry[] = [
         type: 'select',
         required: true,
         options: [
+          { value: 'seconds', label: 'Seconds' },
           { value: 'minutes', label: 'Minutes' },
           { value: 'hours', label: 'Hours' },
           { value: 'days', label: 'Days' },

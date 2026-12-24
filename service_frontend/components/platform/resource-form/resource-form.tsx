@@ -4,6 +4,7 @@ import { isValidElement, useEffect, useLayoutEffect, useMemo, useRef, useState }
 import Link from 'next/link';
 import { usePathname, useRouter, useSearchParams } from 'next/navigation';
 import { ArrowLeft, ChevronLeft, ChevronRight, Info, Pencil } from 'lucide-react';
+import { RECORD_ERROR_TOAST } from '@/lib/record-error-toast';
 import { toast } from '@/lib/toast';
 import { MENU_SIDEBAR } from '@/config/menu.config';
 import { buildListNav } from '@/lib/list-context';
@@ -195,12 +196,13 @@ export function ResourceForm<T>({ config }: ResourceFormProps<T>) {
         : undefined,
     onCommitted: () => {
       if (recordId) untrackPendingEntities([recordId]);
+      toast.dismiss(RECORD_ERROR_TOAST.id);
       toast.success(deferredDoneMessage(deferredLabelRef.current || 'Delete', deferredEntityTypeRef.current, 1));
       router.push(backHref ?? config.backHref);
     },
     onFailed: (error) => {
       if (recordId) untrackPendingEntities([recordId]);
-      toast.error(error || 'The action failed.');
+      toast.error(error || 'The action failed.', RECORD_ERROR_TOAST);
     },
     onCancelledElsewhere: () => {
       if (recordId) untrackPendingEntities([recordId]);

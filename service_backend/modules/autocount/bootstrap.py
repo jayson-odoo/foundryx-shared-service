@@ -190,14 +190,15 @@ def install(engine: Engine, db: Session) -> None:
         )
     # The platform's server list entry, refusing off. Best-effort too: without
     # the row the same policy applies (``host_list.SHIPPED``).
-    from .sql_source.host_list import seed_policy_row
+    from .sql_source.host_list import rename_shipped_entry, seed_policy_row
 
     try:
         seed_policy_row(db)
+        rename_shipped_entry(db)
         db.commit()
     except Exception:  # noqa: BLE001 - never block a deploy on the entry
         db.rollback()
-        logging.getLogger("foundryx.autocount").exception("autocount server list entry was not added at bootstrap")
+        logging.getLogger("foundryx.autocount").exception("autocount server list entry was not added or renamed at bootstrap")
 
 
 def install_tenant(db: Session, tenant_id: str) -> None:
