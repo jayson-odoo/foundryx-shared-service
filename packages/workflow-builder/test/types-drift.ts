@@ -23,7 +23,9 @@ const keys: [
   SameKeys<Src2.WorkflowEditorActions, Pub.WorkflowEditorActions>,
   SameKeys<Src2.WorkflowEditorProps, Pub.WorkflowEditorProps>,
   SameKeys<Src2.WorkflowListProps, Pub.WorkflowListProps>,
-] = [true, true, true, true, true, true, true, true, true, true, true, true, true];
+  SameKeys<Src2.HostContactField, Pub.HostContactField>,
+  SameKeys<Src2.HostContactFields, Pub.HostContactFields>,
+] = [true, true, true, true, true, true, true, true, true, true, true, true, true, true, true];
 
 // What the key adapter returns is what the published types promise.
 const fits: [
@@ -32,6 +34,7 @@ const fits: [
   Fits<Pub.ServerCatalog, Src.ServerCatalog>,
   Fits<Src.WorkflowBuilderAdapter, Pub.WorkflowBuilderAdapter>,
   Fits<Pub.KeyAdapterOptions, SrcKeyOptions>,
-] = [true, true, true, true, true];
+  Fits<Pub.HostContactFields, Src2.HostContactFields>,
+] = [true, true, true, true, true, true];
 
 export { keys, fits };

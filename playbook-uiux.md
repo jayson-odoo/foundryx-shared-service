@@ -247,7 +247,7 @@ Still open after the full check (ids from the programme's findings list):
 - FX-07: status filter ticks show no counts (needs backend counts).
 - FX-08: the default sort shows as an active sort.
 - FX-14: a product with no currency shows "RM" (decided 2026-11-19: keep).
-- FX-18: the top bar has no slot for a branch picker (decided 2026-11-19: stays in the page header for now).
+- FX-18: the top bar now has a slot for a branch picker (`useRegisterBranchPicker`); the contacts list uses it. Other pages with branches still keep theirs in the page header. While the bar is merged into the page header on scroll, the picker slides out with it.
 - FX-23: shared form sections show field errors as text that takes layout space.
 - FX-24: with the switch off, the contacts page can scroll 3px sideways at 375 when Manage segments shows (exists today; not seen in this check).
 - FX-28: a list cannot be refetched in place from outside.

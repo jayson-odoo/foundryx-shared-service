@@ -83,15 +83,16 @@ import { Button } from '@/components/ui/button';
 import { PRESSED_CLASS } from '@/components/ui/primitive-classes';
 import { cn } from '@/lib/utils';
 import { Input } from '@/components/ui/input';
-import {
-  FlowCanvas,
-  layoutGraph,
-  useHistory,
-} from '@/components/platform/flow-canvas';
+import { FlowCanvas, useHistory } from '@/components/platform/flow-canvas';
 import { NodeConfigDrawer, type TemplateOption } from './node-config-drawer';
 import { NodePalette } from './node-palette';
+import { tidyLayout } from './tidy-layout';
 import { useBuilderAdapter } from './builder-adapter';
-import { WorkflowFlowNode, type WorkflowNodeData } from './workflow-node';
+import {
+  sourcePorts,
+  WorkflowFlowNode,
+  type WorkflowNodeData,
+} from './workflow-node';
 
 const NODE_TYPES = { workflow: WorkflowFlowNode };
 
@@ -409,16 +410,24 @@ export function WorkflowCanvas({
   );
 
   const tidy = useCallback(() => {
-    const arranged = layoutGraph(nodes, edges, { direction: 'TB' });
-    const positions = Object.fromEntries(
-      arranged.map((n) => [n.id, n.position]),
+    const positions = tidyLayout(
+      doc.nodes.map((n) => {
+        const measured = nodes.find((rf) => rf.id === n.id)?.measured;
+        return {
+          id: n.id,
+          width: measured?.width ?? 200,
+          height: measured?.height ?? 90,
+          ports: sourcePorts(n.kind, catalogEntry(n.type)),
+        };
+      }),
+      doc.edges,
     );
     // Goes through emit → undoable (BL-064: Tidy never silently nukes a layout).
     emit(setPositions(doc, positions));
     requestAnimationFrame(() =>
       flowInstance?.fitView({ padding: 0.2, duration: 300 }),
     );
-  }, [nodes, edges, doc, emit, flowInstance]);
+  }, [nodes, doc, emit, flowInstance]);
 
   const selectedNode = useMemo(
     () => doc.nodes.find((n) => n.id === selectedNodeId) ?? null,
