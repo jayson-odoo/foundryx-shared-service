@@ -6,6 +6,7 @@ from __future__ import annotations
 import logging
 
 import pytest
+import sqlalchemy as sa
 
 from app.models import DEFAULT_TENANT_ID
 from modules.autocount.backfill import (
@@ -28,6 +29,7 @@ from modules.autocount.presets import (
     CANCEL_SO_PRESET,
     CONSIGNMENT_PRESET,
     CONSIGNMENT_RETURN_PRESET,
+    CREATED_BY_OPTIONAL_COLUMN,
 )
 from modules.autocount.sinks_sorento import ContractVersion
 from modules.autocount.sql_source.hashing import compared_columns_for
@@ -50,9 +52,35 @@ def _record(login="CS1", model=CanonicalConsignment, entity=ENTITY_CONSIGNMENT):
 
 
 def test_only_the_consignment_header_reads_the_creator():
-    assert "h.CreatedUserID AS CreatedUserID" in CONSIGNMENT_PRESET.header_query
+    assert f"{CREATED_BY_OPTIONAL_COLUMN} AS CreatedUserID, " in CONSIGNMENT_PRESET.header_query
     for preset in (CANCEL_SO_PRESET, CANCEL_PO_PRESET, CONSIGNMENT_RETURN_PRESET):
         assert "CreatedUserID" not in preset.header_query
+
+
+@pytest.mark.parametrize("columns,row,expected", [
+    ("DocKey INT, CreatedUserID TEXT", "(1, 'CS1')", "CS1"),
+    ("DocKey INT, CreatedUserID TEXT", "(1, NULL)", None),
+    ("DocKey INT", "(1)", None),
+])
+def test_a_book_without_the_column_still_reads_with_an_empty_creator(columns, row, expected):
+    """The real expression, run. The debtor has a `CreatedUserID` too: it must never fill in."""
+    expression = CREATED_BY_OPTIONAL_COLUMN.replace("{database}.dbo.", "")
+    with sa.create_engine("sqlite://").connect() as conn:
+        conn.execute(sa.text(f"CREATE TABLE Consignment ({columns})"))
+        conn.execute(sa.text("CREATE TABLE Debtor (DocKey INT, CreatedUserID TEXT)"))
+        conn.execute(sa.text(f"INSERT INTO Consignment VALUES {row}"))
+        conn.execute(sa.text("INSERT INTO Debtor VALUES (1, 'NOT-THE-CREATOR')"))
+        rows = conn.execute(sa.text(
+            f"SELECT h.DocKey, {expression} AS CreatedUserID "
+            "FROM Consignment AS h LEFT JOIN Debtor AS c ON c.DocKey = h.DocKey"
+        )).all()
+    assert [tuple(r) for r in rows] == [(1, expected)]
+
+
+def test_no_text_names_the_column_on_the_header_directly():
+    """`h.CreatedUserID` fails the whole read of a book that does not have the column."""
+    assert "h.CreatedUserID" not in CONSIGNMENT_PRESET.header_query
+    assert "h.CreatedUserID" not in _CREATED_BY_CONSIGNMENT_HEADER_QUERY
 
 
 @pytest.mark.parametrize("login", ["CS1", None])
