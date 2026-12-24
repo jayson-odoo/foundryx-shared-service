@@ -100,7 +100,7 @@ def autocount_guarded_client(
     connection's own TLS policy (``verifyTls``)."""
     return httpx.Client(
         transport=GuardedTransport(
-            subject="baseUrl", exempt_host=_dev_local_exempt, limits=limits, verify=verify
+            subject="The base URL", exempt_host=_dev_local_exempt, limits=limits, verify=verify
         ),
         timeout=timeout,
         follow_redirects=False,
@@ -178,13 +178,13 @@ def assert_autocount_base_url_deliverable(base_url: str) -> None:
     onboarding), and ``http_source.client.HttpApiClient.get`` (the paged
     walk, every lookup, and the preview sample all share that one
     request path). Raises ``OpenProbeError``, operator-safe, naming
-    ``baseUrl``.
+    the field as the form does.
     """
     host = urlsplit(base_url or "").hostname or ""
     if settings.environment == "development" and _is_dev_local_host(host):
         return
     try:
-        assert_deliverable(base_url, subject="baseUrl")
+        assert_deliverable(base_url, subject="The base URL")
     except UrlGuardError as exc:
         raise OpenProbeError(str(exc)) from exc
 

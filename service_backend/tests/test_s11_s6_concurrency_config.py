@@ -88,7 +88,7 @@ def test_connection_rejects_max_concurrent_pages_non_integer(client, bad_value):
     }
     res = client.post("/integrations/connections", json=payload, headers=headers)
     assert res.status_code == 422, res.text
-    assert "maxconcurrentpages" in res.json()["detail"].lower()
+    assert "max concurrent pages" in res.json()["detail"].lower()
 
 
 def test_connection_rejects_max_concurrent_pages_zero(client):
@@ -99,7 +99,7 @@ def test_connection_rejects_max_concurrent_pages_zero(client):
     }
     res = client.post("/integrations/connections", json=payload, headers=headers)
     assert res.status_code == 422, res.text
-    assert "maxconcurrentpages" in res.json()["detail"].lower()
+    assert "max concurrent pages" in res.json()["detail"].lower()
 
 
 def test_connection_rejects_max_concurrent_pages_over_eight(client):
@@ -110,7 +110,7 @@ def test_connection_rejects_max_concurrent_pages_over_eight(client):
     }
     res = client.post("/integrations/connections", json=payload, headers=headers)
     assert res.status_code == 422, res.text
-    assert "maxconcurrentpages" in res.json()["detail"].lower()
+    assert "max concurrent pages" in res.json()["detail"].lower()
 
 
 def test_connection_accepts_max_concurrent_pages_within_range(client):
