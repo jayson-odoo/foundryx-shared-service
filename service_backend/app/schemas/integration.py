@@ -21,6 +21,9 @@ class ProviderOut(ApiModel):
     fields: List[Dict[str, Any]]
     testLabel: str
     testTarget: Optional[Dict[str, str]] = None
+    # Read-only values to copy into the vendor's own console:
+    # [{"label", "value"}]. Never a secret.
+    copyValues: List[Dict[str, str]] = Field(default_factory=list)
 
 
 class ConnectionOut(ApiModel):
@@ -44,6 +47,16 @@ class ConnectionOut(ApiModel):
     # (``provider.field_hints(db, connection)``, optional) - only on the
     # single-connection read, never the list. Keyed by field key.
     fieldHints: Dict[str, Dict[str, Any]] = Field(default_factory=dict)
+
+
+class ConnectionHistoryItem(ApiModel):
+    """One change: who, when, and which fields by NAME, never a value."""
+
+    id: str
+    at: datetime
+    who: Optional[str] = None
+    action: str  # connected | changed | set_active | disconnected
+    fields: List[str] = Field(default_factory=list)
 
 
 class ConnectionCreateRequest(ApiModel):

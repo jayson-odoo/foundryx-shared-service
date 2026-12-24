@@ -35,6 +35,8 @@ const BASE: Planner3dSettings = {
   stubRendersOnPublicPage: false,
   workerConfigured: false,
   plannerCode: null,
+  studioStaffEnabled: false,
+  studioPublicEnabled: false,
 };
 
 beforeEach(() => {
@@ -114,6 +116,31 @@ describe('Planner3dSettingsForm', () => {
       }),
     );
     expect((screen.getByDisplayValue('80') as HTMLInputElement).value).toBe('80');
+  });
+
+  it.each([
+    ['Designer for sales staff', 'studioStaffEnabled'],
+    ['Public designer page', 'studioPublicEnabled'],
+  ])('shows the %s switch OFF and saves only it, at once', async (name, field) => {
+    render(<Planner3dSettingsForm />);
+    const monthly = await screen.findByDisplayValue('50.00');
+    fireEvent.change(monthly, { target: { value: '80' } });
+    const toggle = screen.getByRole('switch', { name });
+    expect(toggle.getAttribute('aria-checked')).toBe('false');
+    fireEvent.click(toggle);
+    await waitFor(() =>
+      expect(updateSettings).toHaveBeenCalledWith({
+        modelEngine: 'claude',
+        anthropicConnectionId: 'c1',
+        jobCapUsd: 2,
+        monthlyCapUsd: 50,
+        publicPlannerEnabled: false,
+        [field]: true,
+      }),
+    );
+    await waitFor(() =>
+      expect(screen.getByRole('switch', { name }).getAttribute('aria-checked')).toBe('true'),
+    );
   });
 
   it('shows the render limits and saves them as whole numbers (PLANNER-3D-PUB-S5)', async () => {

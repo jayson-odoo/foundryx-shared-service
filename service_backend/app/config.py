@@ -275,8 +275,11 @@ class Settings(BaseSettings):
     # AUTOCOUNT_WRITE_TIMEOUT_RETRIES); AutoCount itself governs whether a repeat applies.
     autocount_write_timeout_retries: int = 1
 
-    # Environment
-    environment: str = "development"
+    # Environment. FOSS-29: "production" when ENVIRONMENT is unset, so a host
+    # started without it runs no development relaxation (unsigned webhooks, the
+    # AI stub, loopback hosts, open API docs ...). Dev boxes, CI, the test suite
+    # (tests/conftest.py) and crew test copies (scripts/test-copy.sh) set it.
+    environment: str = "production"
     debug: bool = False
     # Demo/operator login accounts are created at boot ONLY when this explicit
     # non-prod flag is set (default off) and never when environment is

@@ -1634,7 +1634,7 @@ class SqlDbSource:
                 started, rows=len(raw_rows), incremental=cursor.mark is not None,
                 error=message,
             )
-            raise SqlQueryError(message) from exc
+            raise SqlQueryError(message) from None
 
         self._record_call(started, rows=len(raw_rows), incremental=cursor.mark is not None)
 
@@ -1673,7 +1673,7 @@ class SqlDbSource:
             except Exception as exc:  # noqa: BLE001 - every driver has its own class
                 from .runtime import sanitize_error
 
-                raise SqlQueryError(sanitize_error(exc, secrets=self._secrets)) from exc
+                raise SqlQueryError(sanitize_error(exc, secrets=self._secrets)) from None
 
     def fetch_fingerprints(self, min_key: Any = None) -> Dict[str, Tuple[Any, str]]:
         """Run this task's ``fingerprint_query`` ONCE and return
@@ -1713,7 +1713,7 @@ class SqlDbSource:
             except Exception as exc:  # noqa: BLE001 - every driver has its own class
                 from .runtime import sanitize_error
 
-                raise SqlQueryError(sanitize_error(exc, secrets=self._secrets)) from exc
+                raise SqlQueryError(sanitize_error(exc, secrets=self._secrets)) from None
 
         out: Dict[str, Tuple[Any, str]] = {}
         for row in rows:
@@ -1759,7 +1759,7 @@ class SqlDbSource:
 
                     raise SqlQueryError(
                         sanitize_error(exc, secrets=self._secrets)
-                    ) from exc
+                    ) from None
                 for row in rows:
                     ref = self.source_ref(dict(row._mapping))
                     if ref in wanted:
@@ -1809,7 +1809,7 @@ class SqlDbSource:
 
                     raise SqlQueryError(
                         sanitize_error(exc, secrets=self._secrets)
-                    ) from exc
+                    ) from None
 
             if not raw_rows:
                 return empty
@@ -1941,7 +1941,7 @@ class SqlDbSource:
                 # failure ``preview.py``'s own execution path raises, and the
                 # ONLY way it maps to a 400 instead of falling through to an
                 # unhandled 500 at ``EtlService.preview_task``.
-                raise SqlQueryError(sanitize_error(exc, secrets=self._secrets)) from exc
+                raise SqlQueryError(sanitize_error(exc, secrets=self._secrets)) from None
 
             #     !!  LINES - ONE lineQuery PER CHANGED HEADER, SAME SESSION.  !!
             # (plan 22 S5, AC-22-24.) ``rows`` above IS exactly the "changed
@@ -2031,7 +2031,7 @@ class SqlDbSource:
 
             raise SqlQueryError(
                 sanitize_error(exc, secrets=self._secrets)
-            ) from exc
+            ) from None
         #     !!  CAP ONE HEADER'S OWN LINE COUNT (S5 review SHOULD-FIX 3).  !!
         # A ``lineQuery`` matching far more than its own header's rows (a
         # ``WHERE`` clause that is too loose, or missing entirely) is caught
