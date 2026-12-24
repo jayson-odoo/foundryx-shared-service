@@ -181,10 +181,10 @@ def test_the_preset_never_selects_a_secret_column():
 
 
 @pytest.mark.parametrize("version,entities,open_", [
-    ("2.24", ["external_users"], False),
+    ("2.24", ["external_user"], False),
     ("2.25", ["brands"], False),
-    ("2.25", ["external_users"], True),
-    ("2.31", ["external_users"], True),
+    ("2.25", ["external_user"], True),
+    ("2.31", ["external_user"], True),
 ])
 def test_the_door_needs_the_version_and_the_advertised_name(version, entities, open_):
     assert sorento_supports_entity(
@@ -193,7 +193,7 @@ def test_the_door_needs_the_version_and_the_advertised_name(version, entities, o
 
 
 def test_the_gate_is_wired_everywhere():
-    assert CONTRACT_GATED_ENTITIES[ENTITY_USER] == (EXTERNAL_USERS_CONTRACT_VERSION, "external_users")
+    assert CONTRACT_GATED_ENTITIES[ENTITY_USER] == (EXTERNAL_USERS_CONTRACT_VERSION, "external_user")
     assert sorento_supports_entity(ENTITY_USER) is False
     assert ENTITY_USER in PUSH_REFUSES_LOGGING_FALLBACK
     assert ENTITY_USER in NO_DELETION_ENTITY_TYPES
@@ -237,7 +237,7 @@ def crm(monkeypatch) -> Consumer:
             config, credentials, **{**kwargs, "transport": recorder.transport}
         ),
     )
-    _advertise(monkeypatch, "2.25", ["external_users"])
+    _advertise(monkeypatch, "2.25", ["external_user"])
     return recorder
 
 
@@ -358,7 +358,7 @@ def test_every_user_of_the_book_arrives(client, session_factory, books, crm, boo
     assert len(sent) == count == len({r["login"] for r in sent})
     assert sum(not r["is_active"] for r in sent) == len(range(0, count, 3))
     assert {r["source_ref"].split(":")[0] for r in sent} == {book}
-    assert {request["path"] for request in crm.requests} == {"/api/v1/external/ingest/external_users"}
+    assert {request["path"] for request in crm.requests} == {"/api/v1/external/ingest/external_user"}
     assert {request["json"]["companyCode"] for request in crm.requests} == {code}
 
     db = session_factory()
@@ -369,7 +369,7 @@ def test_every_user_of_the_book_arrives(client, session_factory, books, crm, boo
     db.close()
 
 
-@pytest.mark.parametrize("version,entities", [("2.24", ["external_users"]), ("2.25", ["brands"])])
+@pytest.mark.parametrize("version,entities", [("2.24", ["external_user"]), ("2.25", ["brands"])])
 def test_gate_off_sends_nothing_and_keeps_the_rows(
     client, session_factory, books, crm, monkeypatch, version, entities,
 ):

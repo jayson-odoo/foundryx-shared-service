@@ -634,7 +634,7 @@ export function SourceTab({
                     />
                   )}
                 </div>
-                {isDocument && presets.length > 0 && (
+                {presets.length > 0 && (
                   <div className="flex min-w-0 flex-col gap-1.5 sm:max-w-xs">
                     <Label htmlFor="etl-preset">Use preset</Label>
                     <SearchSelect

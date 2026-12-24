@@ -75,16 +75,17 @@ def test_ac_sql_db_entity_types_is_every_extractable_entity_minus_grn():
     # consignment / consignment_return - fifteen. Plan 32: + the four billing
     # documents and ar_outstanding - twenty. SS-AR-KNOCKOFFS: + ar_knockoffs -
     # twenty-one. SS-GL-JOURNALS: + gl_journal_lines - twenty-two.
-    assert len(ts_sql_db) == 23, (
+    # AUTOCOUNT-USERS-SS: + external_user - twenty-four.
+    assert len(ts_sql_db) == 24, (
         "AC_SQL_DB_ENTITY_TYPES must include shipping_order (AC-02-10), "
         "brand (AC-08-31), the four AC-CANCEL-PULL documents and the five "
-        "plan-32 billing entities, ar_knockoffs, gl_journal_lines and gl_accounts - got "
+        "plan-32 billing entities, ar_knockoffs, gl_journal_lines, gl_accounts and external_user - got "
         f"{len(ts_sql_db)}: {sorted(ts_sql_db)}"
     )
     for linked in (
         "cancel_sales_order", "cancel_purchase_order", "consignment", "consignment_return",
         "invoice", "cash_sale", "credit_note", "debit_note", "ar_outstanding",
-        "ar_knockoffs",
+        "ar_knockoffs", "external_user",
     ):
         assert linked in ts_sql_db, f"AC_SQL_DB_ENTITY_TYPES is missing {linked} (AC-CANCEL-PULL)"
     assert "shipping_order" in ts_sql_db, (

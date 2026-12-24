@@ -690,7 +690,7 @@ class CanonicalSalesAgent(CanonicalMaster):
 
 
 class CanonicalUser(CanonicalMaster):
-    """AutoCount ``Users`` -> CRM ``external_users`` (AUTOCOUNT-USERS-SS).
+    """AutoCount ``Users`` -> CRM ``external_user`` (AUTOCOUNT-USERS-SS).
 
     ``login`` (UserID, trimmed, case kept) is what the CRM maps a person on;
     the display name can change, the login does not. ``system`` names the

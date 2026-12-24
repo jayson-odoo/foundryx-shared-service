@@ -134,7 +134,7 @@ _ENTITY_PATH: Dict[str, str] = {
     ENTITY_PRODUCT: "products",
     ENTITY_SALES_AGENT: "sales_agents",
     # AUTOCOUNT-USERS-SS - gated below; no deletions door.
-    ENTITY_USER: "external_users",
+    ENTITY_USER: "external_user",
     # Plan 22 S5 (AC-22-24, Appendix A6/A8) - documents land end to end.
     ENTITY_SALES_ORDER: "sales_orders",
     ENTITY_PURCHASE_ORDER: "purchase_orders",
@@ -406,7 +406,7 @@ ITEM_CLASSES_CONTRACT_VERSION = ContractVersion(2, 11)
 PAYMENT_TERMS_CONTRACT_VERSION = ContractVersion(2, 14)
 
 # AUTOCOUNT-USERS-SS (CRM lane AUTOCOUNT-USERS-SYNC) - the users door. The
-# floor is the first number after 2.24; the advertised name is what opens it,
+# floor is the number that plan fixes; the advertised name must be there too,
 # so it stays shut on a CRM that uses 2.25 for something else.
 EXTERNAL_USERS_CONTRACT_VERSION = ContractVersion(2, 25)
 
@@ -565,8 +565,8 @@ CONTRACT_GATED_ENTITIES: Dict[str, Tuple[float, str]] = {
     ENTITY_ITEM_CLASS: (ITEM_CLASSES_CONTRACT_VERSION, "item_classes"),
     # Plan 60 - the consumer must advertise `payment_terms`.
     ENTITY_PAYMENT_TERM: (PAYMENT_TERMS_CONTRACT_VERSION, "payment_terms"),
-    # AUTOCOUNT-USERS-SS - the consumer must advertise `external_users`.
-    ENTITY_USER: (EXTERNAL_USERS_CONTRACT_VERSION, "external_users"),
+    # AUTOCOUNT-USERS-SS - the consumer must advertise `external_user`.
+    ENTITY_USER: (EXTERNAL_USERS_CONTRACT_VERSION, "external_user"),
 }
 
 # SS-SO-CREATED-BY - entities whose DOOR is open to every CRM but whose payload

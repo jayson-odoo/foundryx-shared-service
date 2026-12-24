@@ -85,6 +85,8 @@ describe('AC_SQL_DB_ENTITY_TYPES (AC-01-17)', () => {
       'gl_journal_lines',
       // GL-ACCOUNTS-SS - the chart of accounts record.
       'gl_accounts',
+      // AUTOCOUNT-USERS-SS - AutoCount's own user list.
+      'external_user',
     ]);
     expect(AC_SQL_DB_ENTITY_TYPES).not.toContain('goods_received_note');
   });

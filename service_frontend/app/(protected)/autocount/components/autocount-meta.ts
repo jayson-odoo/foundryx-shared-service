@@ -217,6 +217,8 @@ export const AC_SQL_DB_ENTITY_TYPES: string[] = [
   'gl_journal_lines',
   // GL-ACCOUNTS-SS - one book's whole chart of accounts (contract 2.20).
   'gl_accounts',
+  // AUTOCOUNT-USERS-SS - AutoCount's own user list, a sql_db-only master.
+  'external_user',
 ];
 
 /**
