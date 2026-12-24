@@ -701,3 +701,45 @@ def test_x14_history_names_both_people_and_a_connection_swapped_for_one_of_the_s
     assert len(rows) == 2  # same name, another connection: still a change
     assert rows[0]["onBehalfOf"] == "Colleague" and rows[0]["who"] and rows[0]["who"] != "Colleague"
     assert rows[1]["onBehalfOf"] is None and rows[1]["who"] == rows[0]["who"]
+
+
+def test_ac19_the_history_is_for_people_who_may_manage_the_settings(client, world):
+    from tests.test_impersonation import _make_user
+
+    _make_user(world, "reader@example.com", "pw12345678", perm_keys=["planner3d.jobs.read"])
+    reader = login(client, "reader@example.com", "pw12345678")
+    assert client.get(f"{SETTINGS}/history", headers=reader).status_code == 403
+
+
+def test_bd3_the_history_reads_in_a_flat_number_of_queries(client, world):
+    admin = login(client, ACTIVE_EMAIL, ACTIVE_PASSWORD)
+
+    def fill(n):
+        db = world()
+        try:
+            db.add_all(P3SettingsEvent(tenant_id=DEFAULT_TENANT_ID, action="AI room pictures", who="A") for _ in range(n))
+            db.commit()
+        finally:
+            db.close()
+
+    def read():
+        db = world()
+        engine = db.get_bind()
+        db.close()
+        seen = []
+
+        def count(conn, cursor, statement, parameters, context, executemany):
+            seen.append(statement)
+
+        sa.event.listen(engine, "before_cursor_execute", count)
+        try:
+            rows = client.get(f"{SETTINGS}/history", headers=admin).json()
+        finally:
+            sa.event.remove(engine, "before_cursor_execute", count)
+        return len(rows), len(seen)
+
+    fill(1)
+    one = read()
+    fill(249)
+    many = read()
+    assert (one[0], many[0]) == (1, 200) and many[1] == one[1]
