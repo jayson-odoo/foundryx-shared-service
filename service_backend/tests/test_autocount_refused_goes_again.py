@@ -278,3 +278,17 @@ def test_an_old_version_never_follows_a_newer_one_of_a_longer_run(task, consumer
     consumer.requests.clear()
     _press_run_now(db, company_id)
     assert not _sent(consumer)
+
+
+def test_two_copies_refreshed_by_one_run_do_not_block_each_other(task, consumer):  # noqa: F811
+    """Two open rows of one record, both refused: the later made one goes, once."""
+    db, company_id, _engine = task
+    row = _staged_for_ref(db, company_id, REFUSED)[0]
+    twin = {c.name: getattr(row, c.name) for c in AcStagedRecord.__table__.columns if c.name != "id"}
+    row.created_at -= timedelta(hours=1)
+    db.add(AcStagedRecord(**{**twin, "created_at": row.created_at - timedelta(hours=1)}))
+    db.commit()
+    consumer.script.clear()
+    consumer.requests.clear()
+    _press_run_now(db, company_id)
+    assert _sent(consumer) == {REFUSED: 1}
