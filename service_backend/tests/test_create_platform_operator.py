@@ -136,3 +136,65 @@ def test_dev_seed_leaves_cli_operator_alone(factory, monkeypatch):
     [op] = _operators(factory)
     assert op.email == "first@example.com"
     assert verify_password(GOOD, op.password)
+
+
+# ── s10: on Postgres the platform tenant lock failed with "FOR UPDATE cannot
+# be applied to the nullable side of an outer join". Tenant.status is a
+# joined-eager relationship (LEFT OUTER JOIN statuses), so the lock must name
+# the tenants table only. SQLite drops FOR UPDATE, hence the two tests below:
+# the SQL as Postgres would get it (always runs) and a real Postgres run
+# (TEST_POSTGRES_URL, like test_autocount_write_back_po_lock; CI has none). ──
+
+import os  # noqa: E402
+
+from sqlalchemy import event  # noqa: E402
+from sqlalchemy.dialects import postgresql  # noqa: E402
+
+PG_URL = os.environ.get("TEST_POSTGRES_URL")
+
+
+def test_every_lock_over_an_outer_join_names_its_table(factory, monkeypatch):
+    monkeypatch.setenv("PLATFORM_OPERATOR_PASSWORD", GOOD)
+    locks = []
+
+    def wrapped():
+        db = factory()
+
+        @event.listens_for(db, "do_orm_execute")
+        def _record(state):
+            if state.is_select:
+                sql = " ".join(str(state.statement.compile(dialect=postgresql.dialect())).split())
+                if "FOR UPDATE" in sql:
+                    locks.append(sql)
+
+        return db
+
+    assert cli.main(["ops@example.com"], session_factory=wrapped) == 0
+    assert locks, "the platform tenant is locked before the operator check"
+    for sql in locks:
+        if "OUTER JOIN" in sql:
+            assert sql.endswith("FOR UPDATE OF tenants"), sql
+
+
+@pytest.mark.skipif(not PG_URL, reason="TEST_POSTGRES_URL unset (CI has no Postgres)")
+def test_creates_the_first_operator_on_postgres(monkeypatch):
+    engine = create_engine(PG_URL)
+    Base.metadata.drop_all(bind=engine)
+    Base.metadata.create_all(bind=engine)
+    try:
+        Factory = sessionmaker(bind=engine, autoflush=False, autocommit=False)
+        db = Factory()
+        seed.seed_statuses(db)
+        seed.seed_tenant_transitions(db)
+        seed.seed_platform_tenant(db)
+        seed.seed_permissions(db)
+        seed.seed_platform_admin(db)
+        db.commit()
+        db.close()
+        monkeypatch.setenv("PLATFORM_OPERATOR_PASSWORD", GOOD)
+        assert cli.main(["ops@example.com"], session_factory=Factory) == 0
+        assert [op.email for op in _operators(Factory)] == ["ops@example.com"]
+        assert cli.main(["second@example.com"], session_factory=Factory) == 1
+    finally:
+        Base.metadata.drop_all(bind=engine)
+        engine.dispose()
