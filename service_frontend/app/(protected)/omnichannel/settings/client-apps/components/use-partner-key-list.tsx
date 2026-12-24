@@ -203,7 +203,7 @@ export function usePartnerKeyList({
             className="text-sm text-muted-foreground"
           />
         ),
-        size: 170,
+        size: 180,
         enableSorting: true,
       },
       {

@@ -198,7 +198,7 @@ export function useContactsListConfig({
             {row.original.lastMessageAt ? formatDateTime(row.original.lastMessageAt) : 'Never'}
           </span>
         ),
-        size: 170,
+        size: 180,
         enableSorting: true,
       },
       {

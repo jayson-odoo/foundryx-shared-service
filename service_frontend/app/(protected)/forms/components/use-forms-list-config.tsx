@@ -153,7 +153,7 @@ export function useFormsListConfig(): ResourceListConfig<FormRow> {
         cell: ({ row }) => (
           <span className="text-sm text-muted-foreground">{formatDateTime(row.original.updatedAt)}</span>
         ),
-        size: 150,
+        size: 180,
         enableSorting: true,
       },
       {

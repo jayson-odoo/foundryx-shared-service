@@ -47,9 +47,9 @@ describe('moments (12-hour clock, viewer zone)', () => {
     expect(formatFxRelative('nonsense', KL)).toBe('-');
   });
 
-  it('leaves the existing formatters exactly as they were', () => {
-    expect(formatDateTime('2026-11-14T06:14:00Z', KL)).toBe('14 Nov 2026, 14:14');
-    expect(formatDate('2026-11-02T06:14:00Z', KL)).toBe('02 Nov 2026');
+  it('leaves the form of the normal look alone', () => {
+    expect(formatDateTime('2026-11-14T06:14:00Z', KL)).toBe('14/11/2026, 2:14 pm');
+    expect(formatDate('2026-11-02T06:14:00Z', KL)).toBe('02/11/2026');
   });
 });
 

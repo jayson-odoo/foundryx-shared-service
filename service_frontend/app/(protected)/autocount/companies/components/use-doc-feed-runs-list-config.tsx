@@ -232,7 +232,7 @@ export function useDocFeedRunsListConfig(
             {row.original.finishedAt ? formatDateTime(row.original.finishedAt) : '-'}
           </span>
         ),
-        size: 170,
+        size: 180,
         enableSorting: false,
       },
       {

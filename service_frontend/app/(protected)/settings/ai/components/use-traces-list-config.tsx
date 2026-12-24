@@ -113,7 +113,7 @@ export function useTracesListConfig(): ResourceListConfig<AiTrace> {
               {row.original.createdAt ? formatDateTime(row.original.createdAt) : '-'}
             </span>
           ),
-        size: 170,
+        size: 180,
         enableSorting: true,
       },
       {

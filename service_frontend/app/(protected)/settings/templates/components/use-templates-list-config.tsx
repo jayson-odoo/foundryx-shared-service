@@ -104,7 +104,7 @@ export function useTemplatesListConfig(): ResourceListConfig<TemplateListItem> {
               {formatDateTime(row.original.updatedAt)}
             </span>
           ),
-          size: 160,
+          size: 180,
           enableSorting: true,
         },
       ],

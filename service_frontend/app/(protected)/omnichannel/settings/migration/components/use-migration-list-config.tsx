@@ -171,7 +171,7 @@ export function useMigrationListConfig(): ResourceListConfig<MigrationJob> {
         meta: { headerTitle: 'Started' },
         header: ({ column }) => <DataGridColumnHeader title="Started" column={column} />,
         cell: ({ row }) => <span className="text-muted-foreground">{row.original.startedAt ? formatDateTime(row.original.startedAt) : '-'}</span>,
-        size: 170,
+        size: 180,
         enableSorting: true,
       },
       {
@@ -180,7 +180,7 @@ export function useMigrationListConfig(): ResourceListConfig<MigrationJob> {
         meta: { headerTitle: 'Finished' },
         header: ({ column }) => <DataGridColumnHeader title="Finished" column={column} />,
         cell: ({ row }) => <span className="text-muted-foreground">{row.original.finishedAt ? formatDateTime(row.original.finishedAt) : '-'}</span>,
-        size: 170,
+        size: 180,
         enableSorting: true,
       },
       {

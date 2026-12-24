@@ -30,7 +30,7 @@ export function useAssignmentLogConfig(
         meta: { headerTitle: 'Date' },
         header: ({ column }) => <DataGridColumnHeader title="Date" column={column} />,
         cell: ({ row }) => <span className="text-sm text-muted-foreground">{formatDateTime(row.original.createdAt)}</span>,
-        size: 170,
+        size: 180,
       },
       {
         id: 'contactName',

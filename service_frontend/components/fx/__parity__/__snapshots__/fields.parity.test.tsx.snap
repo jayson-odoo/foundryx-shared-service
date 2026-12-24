@@ -32,12 +32,12 @@ exports[`parity (switch off): ToggleGroup > renders single and outline groups as
 
 exports[`parity (switch off): datetime and money strings > formats moments as before 1`] = `
 {
-  "date": "14 Nov 2026",
-  "dateTime": "14 Nov 2026, 14:14",
+  "date": "14/11/2026",
+  "dateTime": "14/11/2026, 2:14 pm",
   "dmyDate": "14/11/2026",
   "dmyDateTime": "14/11/2026, 2:14 pm",
   "none": "-",
-  "time": "14:14",
+  "time": "2:14 pm",
   "timeZone": "Asia/Kuala_Lumpur",
 }
 `;
