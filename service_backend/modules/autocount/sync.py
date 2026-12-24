@@ -426,6 +426,11 @@ def run_autocount_sync(db: Session, job: BackgroundJob) -> None:
     )
     plain_sql = config.reads_whole_table
     changed_stamp = f"storing:{job.id}" if plain_sql else None
+    # A press also asks again for what the CRM refused (F1033): a task with a
+    # change column reads a record again only when it changes in AutoCount.
+    asked_again = (0, 0)
+    if mode == RUN_MODE_MANUAL and config.etl_status == ETL_STATUS_ACTIVE:
+        asked_again = StagedRecordRepository(db).ask_refused_again(tenant_id, company_id, entity_type)
     # A press ("Run now", "Sync now") goes on with a full read that is still
     # open, as the scheduler does: a manual pass would replace it, and it would
     # start again only with the next daily one.
@@ -451,6 +456,10 @@ def run_autocount_sync(db: Session, job: BackgroundJob) -> None:
     db.commit()
 
     service.log(job, f"Syncing {entity_type} for company {company.database_name}.")
+    if any(asked_again):
+        service.log(
+            job, f"Asking again for {asked_again[0]} refused record(s) and {asked_again[1]} refused delete(s)."
+        )
 
     # ── fetch ────────────────────────────────────────────────────────────────
     # Deferred import: ``services`` imports the sync service, which imports THIS

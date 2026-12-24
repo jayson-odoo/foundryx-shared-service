@@ -27,7 +27,7 @@ from modules.autocount.canonical.documents import (
 )
 
 from sqlalchemy import Text, and_, case, cast, exists, func, not_, nulls_first, nulls_last, or_, select, update
-from sqlalchemy.orm import Session
+from sqlalchemy.orm import Session, aliased
 
 from app.models.background_job import (
     JOB_NEEDS_REVIEW,
@@ -933,6 +933,58 @@ class StagedRecordRepository:
                 ).first() is not None
                 refresh_links(self.db, tenant_id, company_id, entity_type, ref, deleted=live_delete)
         return count
+
+    def ask_refused_again(self, tenant_id: str, company_id: str, entity_type: str) -> Tuple[int, int]:
+        """A person asked for this task (SHARED-SERVICE-3 F1033): what the CRM refused
+        goes again. Returns ``(records, deletes)`` released. Does not commit.
+
+        * A refused record is offered again, only when nothing newer was staged for the
+          same ref: an old version never overwrites a newer one. A record that never
+          mapped was never offered and stays as it is.
+        * A refused delete is closed, not offered. Its row hash is still there, so the
+          next full read stages the delete again if the record is still missing, and
+          never when it came back.
+        """
+        refused = (
+            AcStagedRecord.tenant_id == tenant_id,
+            AcStagedRecord.company_id == company_id,
+            AcStagedRecord.entity_type == entity_type,
+            AcStagedRecord.status == STAGED_FAILED,
+        )
+        later = aliased(AcStagedRecord)
+        superseded = exists().where(
+            later.tenant_id == tenant_id,
+            later.company_id == company_id,
+            later.entity_type == entity_type,
+            later.source_ref == AcStagedRecord.source_ref,
+            later.id != AcStagedRecord.id,
+            later.created_at >= AcStagedRecord.created_at,
+            # a delete cancelled before it was ever offered: the record came back
+            not_(and_(
+                later.op == STAGED_OP_DELETE,
+                later.status == STAGED_DISCARDED,
+                later.last_offered_at.is_(None),
+            )),
+        )
+        records = self.db.execute(
+            update(AcStagedRecord)
+            .where(
+                *refused,
+                AcStagedRecord.op != STAGED_OP_DELETE,
+                AcStagedRecord.last_offered_at.isnot(None),
+                AcStagedRecord.canonical_json.isnot(None),
+                not_(superseded),
+            )
+            .values(status=STAGED)
+            .execution_options(synchronize_session=False)
+        ).rowcount
+        deletes = self.db.execute(
+            update(AcStagedRecord)
+            .where(*refused, AcStagedRecord.op == STAGED_OP_DELETE)
+            .values(status=STAGED_DISCARDED)
+            .execution_options(synchronize_session=False)
+        ).rowcount
+        return records, deletes
 
     def pending_delete_refs(
         self,
