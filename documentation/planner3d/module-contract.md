@@ -167,7 +167,7 @@ All routes take the tenant key. All ids are tenant-scoped; another tenant's id a
 | `state` | the same in four words that never grow: `queued`, `started`, `done`, `failed` (a cancelled job is `failed` with `error.code` `cancelled`) |
 | `queuePosition` | the place in line of a queued job, 1 = next, in the order the worker takes jobs. Model jobs of all tenants share one line, render and convert jobs another, so it is not the count of the tenant's own waiting jobs. `null` on any other job |
 | `startedAt` | the moment a worker took the job; `null` while it waits, also when it waits again after a lost worker (6.2) |
-| `engine` | `claude` (a model job: the Claude engine inside SS, the only model engine since v0.8), `gpu` (a render or convert job on the pull worker, section 6.2, and history rows of model jobs from before v0.8), `stub` (CPU stub), `paid` (paid API, per-tenant switch) |
+| `engine` | `claude` (a model job: the Claude engine inside SS, the only model engine since v0.8), `gpu` (a render or convert job on the pull worker, section 6.2, and history rows of model jobs from before v0.8), `stub` (CPU stub), `gemini` (an AI room picture of the designer studio, 3.10 G6), `paid` (paid API, per-tenant switch) |
 | `error` | `null`, or `{"code", "message"}` with a fixed sentence, never an exception text |
 | `usage.paidCost` | `null` unless `engine` is `paid`; then `{"amount": "0.42", "currency": "USD"}` |
 
@@ -481,7 +481,7 @@ name only (`leadId` is ignored), and its design answers `leadId` / `leadName` as
 linked a lead. A guest keeps at most 20 versions per design: the 21st `POST .../versions` answers `409
 {"detail": "This design already has 20 versions."}`. Every guest request counts in a per-IP bucket, 300 per
 5 minutes (`throttle_planner3d_studio_guest_*`); over it: `429` with `Retry-After`. Every studio body over
-4 MB answers `413 {"detail": "Request body is too large."}`. The token stops working after
+4 MB (the two views of a room picture start, G6: about 10 MB) answers `413 {"detail": "Request body is too large."}`. The token stops working after
 24 h (`401`) and as soon as the tenant's public planner switch is off or the company is inactive (`403`).
 
 ## 4. Tenant settings, caps and concurrency
@@ -497,7 +497,9 @@ One `p3_settings` row per tenant, edited by SS staff on the module's settings sc
 | `paidEngineEnabled` | `false` | D9: the paid API is a per-client switch and is OFF by default |
 | `monthlyPaidCap` | not set | money cap for the paid engine; required before `paidEngineEnabled` can be turned on |
 | `publicRendersPerDesign` | 3 | renders one saved design may start from the hosted planner |
-| `publicDailyRenders` | 20 | renders all visitors of this tenant's planner may start per UTC day, all its companies together |
+| `publicDailyRenders` | 20 | renders all visitors of this tenant's planner and its salespeople's AI room pictures (3.10 G6) may start per UTC day, all its companies together. `publicRendersPerDesign` is also the number of AI room pictures of one studio design |
+| `studioPicturesEnabled` | false | "AI room pictures" in the designer studio (3.10 G6), paid |
+| `geminiConnectionId` | none | the tenant's Gemini connection that pays for them; without one they stay off |
 | `publicDailySaves` | 200 | Saves (so leads) this tenant's planner accepts per UTC day, all its companies together |
 
 Rules:
@@ -775,7 +777,7 @@ worker, so the worker host needs no inbound port and SS needs no worker URL.
 | Variable | Default | Meaning |
 |---|---|---|
 | `PLANNER3D_WORKER_TOKEN_SHA256` | empty | sha256 (hex) of the worker's bearer token. SS stores only the hash. Empty means NO worker is configured: the CPU stub runs every job in process (6.3) and every worker call answers 401. |
-| `planner3d_lease_minutes` | 10 | a `running` job with no heartbeat for this long is requeued (6.2) |
+| `planner3d_lease_minutes` | 10 | a `running` job with no heartbeat for this long is requeued (6.2); an AI room picture (3.10 G6) fails instead |
 | `PLANNER3D_PAID_API_KEY` | empty | key for the paid engine; without it the paid switch cannot be turned on |
 
 `GPU_WORKER_URL` and `GPU_WORKER_TOKEN` no longer exist; `GPU_WORKER_TIMEOUT_SECONDS` is replaced by the
@@ -821,7 +823,8 @@ Outputs allowed per kind (any other name answers `422`):
   the name, and its sha256 is computed by SS. A mismatch answers `422` and stores nothing.
 - **Lease and requeue.** On every claim and every tick, a `running` job with no heartbeat for
   `planner3d_lease_minutes` is requeued (`attempts` + 1, back to `queued`). At 3 attempts it fails with
-  `worker_lost`. A cancelled job is never requeued.
+  `worker_lost`. A cancelled job is never requeued. An AI room picture (3.10 G6) is never requeued either: silent
+  for that long, or not started within 60 minutes, it fails with `worker_lost`, so nothing is paid twice.
 - **Queueing.** While the worker is off, jobs stay `queued`; nothing times out into the stub. The caps and
   the per-tenant queue of section 4 still apply at submit.
 - The worker holds no tenant data after a job: it deletes its working files after `finish`.

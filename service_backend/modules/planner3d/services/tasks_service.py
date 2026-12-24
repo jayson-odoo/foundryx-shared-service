@@ -2,7 +2,8 @@
 listed with last run, last error and Run now).
 
 - ``claude-models``: ``planner3d.claude_run`` - runs the next queued Claude 3D model job.
-- ``deliveries``: ``planner3d.deliveries_due`` - webhook retries + expired-upload cleanup.
+- ``deliveries``: ``planner3d.deliveries_due`` - webhook retries + expired-upload cleanup +
+  ending AI room pictures whose worker was lost.
 
 Both are platform-wide beat ticks (one ``p3_job_run`` row each). Run now ENQUEUES the same
 Celery task (a Claude run takes minutes; it never runs inside the request outside eager dev).

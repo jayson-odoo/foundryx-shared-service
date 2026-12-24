@@ -50,7 +50,8 @@ def _image_call(url: str, headers: Dict[str, str], body: Dict[str, Any]) -> Dict
     raw = bytearray()
     try:
         with httpx.Client(transport=TRANSPORT, timeout=LLM_TIMEOUT_SECONDS, follow_redirects=False) as client:
-            with client.stream("POST", url, headers=headers, json=body) as response:
+            # Not compressed, so the byte limit counts what really lands in memory.
+            with client.stream("POST", url, headers={**headers, "accept-encoding": "identity"}, json=body) as response:
                 status = response.status_code
                 if status == 200:
                     for chunk in response.iter_bytes():

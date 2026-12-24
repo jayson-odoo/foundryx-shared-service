@@ -312,7 +312,7 @@ async def _picture_form(request: Request):
 @router.post("/v1/studio/designs/{design_id}/renders")
 async def start_picture(design_id: str, request: Request, db: Session = Depends(get_db)):
     # Sign-in first: nobody without a staff token gets a 10 MB form parsed.
-    refused = await _run(_signed_in(db, request, lambda u: None))
+    refused = await _run(_signed_in(db, request, lambda u: db.rollback()))  # no transaction held during the upload
     if refused.status_code != 200:
         return refused
     payload, scene, mask = await _picture_form(request)

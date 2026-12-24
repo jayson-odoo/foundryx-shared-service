@@ -102,6 +102,9 @@ def _view(field: str, data: Optional[bytes]) -> Image.Image:
 
 
 def _png(img: Image.Image) -> bytes:
+    """Pixels only: Pillow writes a colour profile it read back out unless ``info`` is emptied."""
+    img = img.copy()
+    img.info.clear()
     buf = io.BytesIO()
     img.save(buf, "PNG")
     return buf.getvalue()
@@ -114,9 +117,14 @@ def _product_mask(mask: Image.Image) -> Image.Image:
 def _style(payload: Any) -> str:
     if not isinstance(payload, dict) or set(payload) != {"style"}:
         raise _invalid("payload", "Choose a style.")
-    if payload["style"] not in _LIGHT:
+    if not isinstance(payload["style"], str) or payload["style"] not in _LIGHT:
         raise _invalid("style", "Choose a style from the list.")
     return payload["style"]
+
+
+def _check_caps(db: Session, tenant_id: str, design_id: str, user_ref: str) -> None:
+    render_service.check_budgets(db, tenant_id, design_id)
+    _check_person(db, tenant_id, user_ref)
 
 
 def _check_person(db: Session, tenant_id: str, user_ref: str) -> None:
@@ -139,6 +147,7 @@ def start(
     if not settings_service.pictures_ready(db, tenant_id):
         raise P3Error(409, "pictures_unavailable", "Room pictures are not available right now.")
     style = _style(payload)
+    _check_caps(db, tenant_id, design.id, user_ref)  # before any picture work; decided again under the lock
     scene_img, mask_img = _view("scene", scene), _view("mask", mask)
     if scene_img.size != mask_img.size:
         raise _invalid("mask", "The 3D view could not be read. Try again.")
@@ -152,8 +161,7 @@ def start(
     # Count and insert under the tenant's settings row, so two presses at once cannot both take the last
     # place of a cap (Postgres holds the lock to the commit in ``_create_with_inputs``).
     settings_service.lock_tenant(db, tenant_id)
-    render_service.check_budgets(db, tenant_id, design.id)
-    _check_person(db, tenant_id, user_ref)
+    _check_caps(db, tenant_id, design.id, user_ref)
     out = job_service._create_with_inputs(
         db, tenant_id, None, KIND_RENDER, {"style": style, "userRef": user_ref, "userName": user_name}, inputs,
         design=(design.id, design.draft_version, None), engine=ENGINE_GEMINI,
@@ -200,8 +208,10 @@ def _ratio(size: Tuple[int, int]) -> str:
 
 
 def _real_cost(res: ImageResult) -> float:
+    if not res.image_tokens:  # a picture came back with no count of its own: keep the planned cost
+        return PLANNED_USD
     usd = res.tokens_in * USD_IN + res.image_tokens * USD_IMAGE_OUT + res.other_tokens * USD_OTHER_OUT
-    return round(usd, 6) if usd > 0 else PLANNED_USD
+    return round(usd, 6)
 
 
 def _finished_picture(answer: bytes, scene_png: bytes, mask_png: bytes) -> bytes:
@@ -217,6 +227,16 @@ def _finished_picture(answer: bytes, scene_png: bytes, mask_png: bytes) -> bytes
     return _png(Image.composite(scene, ImageOps.fit(made, scene.size, Image.Resampling.LANCZOS), mask))
 
 
+def sweep_lost(db: Session) -> int:
+    """The minute tick's part (``planner3d.deliveries_due``): a picture never stays running for ever, also on
+    a server where no worker claims 3D model or render jobs."""
+    from app.config import settings
+
+    ended = repo.fail_lost_pictures(db, int(getattr(settings, "planner3d_lease_minutes", 10) or 10))
+    db.commit()
+    return ended
+
+
 def run(db: Session, job_id: str) -> None:
     """Take one queued picture job to a final state with at most one paid call. A job that is not queued
     any more (done, failed, or running somewhere) is left alone: running it again could pay twice."""
@@ -230,7 +250,8 @@ def run(db: Session, job_id: str) -> None:
     try:
         # Asked again now: the switch, the connection or the module may have gone since the press.
         key = settings_service.pictures_key(db, tenant_id)
-        if key is None or style not in _LIGHT:
+        late = job.created_at < _now() - timedelta(minutes=repo.PICTURE_QUEUE_MINUTES)
+        if key is None or late or style not in _LIGHT:
             _fail(db, job_id, "pictures_unavailable")
             return
         scene_png, mask_png = (
@@ -238,7 +259,10 @@ def run(db: Session, job_id: str) -> None:
             for name in ("scene.png", "mask.png")
         )
         size = Image.open(io.BytesIO(scene_png)).size
-        repo.set_cost(db, job_id, PLANNED_USD, {"provider": ENGINE_GEMINI, "model": MODEL, "planned": True})
+        plan = {"provider": ENGINE_GEMINI, "model": MODEL, "planned": True}
+        if not repo.plan_cost(db, job_id, WORKER_NAME, PLANNED_USD, plan):
+            db.rollback()  # cancelled or swept since the claim: nothing to pay for
+            return
         db.commit()  # the ledger row stands before any money is spent
         res = GeminiProvider().generate_image(
             {"apiKey": key}, model=MODEL, prompt=_PROMPT + _LIGHT[style], images=[(sniff.MIME_PNG, scene_png)],

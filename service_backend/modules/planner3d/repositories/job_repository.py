@@ -177,33 +177,43 @@ def recent_model_seconds(db: Session, tenant_id: str, limit: int = 20) -> List[f
 
 # ── claim + lease ───────────────────────────────────────────────────────────
 
+def fail_lost_pictures(db: Session, lease_minutes: int) -> int:
+    """Paid picture jobs whose worker went silent, or that nobody took in ``PICTURE_QUEUE_MINUTES``, end as
+    failed. Never requeued: the call may have been paid, so the cost already written stays. Does not commit."""
+    now = _now()
+    silent = func.coalesce(P3Job.heartbeat_at, P3Job.claimed_at) < now - timedelta(minutes=lease_minutes)
+    waited = P3Job.created_at < now - timedelta(minutes=PICTURE_QUEUE_MINUTES)
+    res = db.execute(
+        update(P3Job)
+        .where(P3Job.engine == ENGINE_GEMINI,
+               or_(and_(P3Job.status == STATUS_RUNNING, silent), and_(P3Job.status == STATUS_QUEUED, waited)))
+        .values(status=STATUS_FAILED, error_code="worker_lost", error_message="No worker finished the job.", finished_at=now)
+        .execution_options(synchronize_session=False)
+    )
+    db.flush()
+    return int(res.rowcount or 0)
+
+
 def requeue_stale(db: Session, lease_minutes: int, failed_out: Optional[List[str]] = None) -> List[str]:
     """Running jobs silent for longer than the lease: attempts + 1, back to
     queued, or failed ``worker_lost`` once the attempts reach the limit.
     Returns the ids that were requeued (their old outputs are now void); the ids
     that failed ``worker_lost`` are appended to ``failed_out`` when given.
 
-    A paid picture job is never requeued (its call may have been paid): silent, or still queued after
-    ``PICTURE_QUEUE_MINUTES``, it fails and keeps the cost already written."""
+    A paid picture job is never requeued: ``fail_lost_pictures`` ends it."""
+    fail_lost_pictures(db, lease_minutes)
     cutoff = _now() - timedelta(minutes=lease_minutes)
     stale = (
         db.query(P3Job)
-        .filter(P3Job.status == STATUS_RUNNING)
+        .filter(P3Job.status == STATUS_RUNNING, _not_picture())
         .filter((P3Job.heartbeat_at < cutoff) | ((P3Job.heartbeat_at.is_(None)) & (P3Job.claimed_at < cutoff)))
         .with_for_update(skip_locked=True)
         .all()
     )
     requeued: List[str] = []
-    db.execute(
-        update(P3Job)
-        .where(P3Job.engine == ENGINE_GEMINI, P3Job.status == STATUS_QUEUED,
-               P3Job.created_at < _now() - timedelta(minutes=PICTURE_QUEUE_MINUTES))
-        .values(status=STATUS_FAILED, error_code="worker_lost", error_message="No worker took the job.", finished_at=_now())
-        .execution_options(synchronize_session=False)
-    )
     for job in stale:
         attempts = (job.attempts or 0) + 1
-        if job.engine == ENGINE_GEMINI or attempts >= MAX_ATTEMPTS:
+        if attempts >= MAX_ATTEMPTS:
             res = db.execute(
                 update(P3Job)
                 .where(P3Job.id == job.id, P3Job.status == STATUS_RUNNING)
@@ -211,10 +221,7 @@ def requeue_stale(db: Session, lease_minutes: int, failed_out: Optional[List[str
                     attempts=attempts,
                     status=STATUS_FAILED,
                     error_code="worker_lost",
-                    error_message=(
-                        "The worker stopped responding." if job.engine == ENGINE_GEMINI
-                        else "The worker stopped responding too many times."
-                    ),
+                    error_message="The worker stopped responding too many times.",
                     finished_at=_now(),
                 )
             )
@@ -306,8 +313,20 @@ def heartbeat(db: Session, job_id: str, worker_name: str, progress: Optional[int
     return res.rowcount == 1
 
 
+def plan_cost(db: Session, job_id: str, worker_name: str, usd: float, usage: dict) -> bool:
+    """Write the planned cost of a paid call, only while ``worker_name`` still holds the job. False = the job
+    was cancelled, swept or removed meanwhile: do not make the call."""
+    res = db.execute(
+        update(P3Job)
+        .where(P3Job.id == job_id, P3Job.status == STATUS_RUNNING, P3Job.worker_name == worker_name)
+        .values(cost_usd=usd, usage_json=usage)
+    )
+    db.flush()
+    return res.rowcount == 1
+
+
 def set_cost(db: Session, job_id: str, usd: float, usage: dict) -> None:
-    """The ledger of a paid call. Not guarded on status: money spent is written even when the job was
+    """The real cost of a call that was made. Not guarded on status: money spent is written even when the job was
     cancelled or swept meanwhile."""
     db.execute(update(P3Job).where(P3Job.id == job_id).values(cost_usd=usd, usage_json=usage))
     db.flush()

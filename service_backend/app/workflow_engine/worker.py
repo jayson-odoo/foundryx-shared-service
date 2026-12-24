@@ -616,6 +616,7 @@ def planner3d_deliveries_due() -> dict:
         from modules.planner3d.services import tasks_service
         from modules.planner3d.services.events_service import run_due
         from modules.planner3d.services.gateway_service import purge_unused_uploads
+        from modules.planner3d.services.picture_service import sweep_lost
     except ImportError:
         return {"redriven": 0, "purged": 0}
     db = SessionLocal()
@@ -631,6 +632,12 @@ def planner3d_deliveries_due() -> dict:
         out["purged"] = purge_unused_uploads(db)
     except Exception:  # noqa: BLE001
         logger.exception("planner3d upload purge failed")
+        db.rollback()
+        failed = True
+    try:
+        sweep_lost(db)
+    except Exception:  # noqa: BLE001
+        logger.exception("planner3d picture sweep failed")
         db.rollback()
         failed = True
     try:
