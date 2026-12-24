@@ -13,6 +13,7 @@ import dataclasses
 import os
 import re
 from datetime import date, datetime, timedelta, timezone
+from pathlib import Path
 from typing import Dict, Optional
 
 import pytest
@@ -558,3 +559,38 @@ def test_a_key_that_names_no_paying_document_reads_no_lines(rig, key):
     with rig.book.engine.connect() as conn:
         rows = conn.execute(sa.text(_portable(PRESET.line_query, "BOOK_A")), {"doc_key": key})
         assert rows.fetchall() == []
+
+
+# 7. nothing that names the server
+
+def test_no_host_or_password_in_what_a_run_leaves(rig, caplog):
+    secrets = ("sql.example.test", "not-a-real-one")
+
+    def left_behind() -> str:
+        return " ".join(map(str, (
+            rig.job.result_json, rig.job.logs_json, rig.job.error,
+            [row.canonical_json for row in rig.rows()], rig.failures(), caplog.text)))
+
+    rig.run()
+    clean = left_behind()
+
+    @sa.event.listens_for(rig.book.engine, "before_cursor_execute")
+    def refuse(conn, cursor, statement, parameters, context, executemany):
+        raise sa.exc.OperationalError(
+            statement, {}, Exception("login failed for readonly at sql.example.test"))
+
+    with pytest.raises(AssertionError):
+        rig.run()
+    failed = left_behind() + str(rig.db.get(type(rig.job), rig.job.id).error)
+    assert "Fetch failed" in failed  # the run really failed on that error
+    for secret in secrets:
+        assert secret not in clean and secret not in failed, secret
+
+
+def test_the_lanes_own_papers_name_no_server():
+    papers = Path(__file__).resolve().parents[2] / "documentation" / "plans" / "autocount"
+    found = sorted(papers.glob("ar-documents-*.md"))
+    assert len(found) == 3
+    for paper in found:
+        text = paper.read_text(encoding="utf-8")
+        assert "example.test" not in text and not re.search(r"\b\d{1,3}(\.\d{1,3}){3}\b", text), paper.name
