@@ -1,0 +1,92 @@
+"""SHARED-SERVICE-3 F984: AutoCount's ``Users`` table also holds passwords. A typed query may
+read six of its columns; anything else is refused before the source is touched."""
+import pytest
+import sqlalchemy as sa
+
+from modules.autocount.sql_source.errors import SqlGuardError
+from modules.autocount.sql_source.guard import assert_typed_query
+from modules.autocount.sql_source.runtime import RUNTIME
+from tests.test_autocount_etl_routes import _auth, _sql_connection, _sqlite_engine
+
+SIX = "UserID, UserName, Department, EmailAddress, IsActive, Guid"
+
+ALLOWED = [
+    f"SELECT {SIX} FROM Users",
+    "SELECT u.UserID, u.UserName FROM AED_X.dbo.Users AS u",
+    "SELECT u.UserID, u.UserName FROM [AED X].[dbo].[Users] u;",
+    "select [UserID] from dbo.users -- the list",
+    "SELECT acc_no FROM debtor",
+    "SELECT UsersID, PowerUsers FROM UsersLog",
+    "SELECT acc_no AS n, 'Users' AS label FROM debtor",
+    "SELECT CreatedUserID FROM SO",
+]
+REFUSED = [
+    "SELECT * FROM Users",
+    f"SELECT {SIX}, Passwd FROM Users",
+    "SELECT Passwd AS UserName FROM Users",
+    "SELECT UserID, (SELECT TOP 1 Passwd FROM Users) AS UserName FROM Users",
+    "SELECT u.Passwd FROM dbo . Users u",
+    "SELECT Passwd FROM [Users]",
+    'SELECT Passwd FROM "Users"',
+    "SELECT Passwd FROM dbo./**/USERS",
+    "WITH x AS (SELECT * FROM Users) SELECT * FROM x",
+    "SELECT d.acc_no, u.Passwd FROM debtor d JOIN Users u ON 1 = 1",
+    "SELECT UserID FROM Users UNION SELECT Passwd FROM Users",
+    "SELECT 1 AS [a'b], Passwd FROM Users WHERE 'x' = 'x'",
+    "SELECT UserID FROM Users WHERE Passwd LIKE 'a%'",
+    "SELECT Passwd FROM \uff35sers",
+]
+
+
+@pytest.mark.parametrize("query", ALLOWED)
+def test_the_known_columns_and_every_other_table_stay_open(query):
+    assert_typed_query(query)
+
+
+@pytest.mark.parametrize("query", REFUSED)
+def test_any_other_read_of_the_users_table_is_refused(query):
+    with pytest.raises(SqlGuardError, match="Users table"):
+        assert_typed_query(query)
+
+
+@pytest.fixture
+def users_db(session_factory, monkeypatch):
+    db = session_factory()
+    engine = _sqlite_engine()
+    with engine.begin() as conn:
+        conn.exec_driver_sql("CREATE TABLE Users (UserID TEXT, UserName TEXT, Passwd TEXT)")
+        conn.exec_driver_sql("INSERT INTO Users VALUES ('U1', 'One', 'not-a-real-one')")
+    conn_row = _sql_connection(db, engine=engine)
+    touched = []
+    sa.event.listen(engine, "before_cursor_execute", lambda *a: touched.append(a[2]))
+    yield conn_row.id, touched
+    db.close()
+    RUNTIME.dispose_all()
+
+
+def _test_query(client, connection_id, query, **extra):
+    return client.post(
+        "/autocount/sql/preview", json={"connectionId": connection_id, "query": query, **extra}, headers=_auth(client)
+    )
+
+
+def test_test_query_refuses_a_seventh_column_and_reads_nothing(client, users_db):
+    connection_id, touched = users_db
+    for extra in ({}, {"bindDocKey": True}):
+        res = _test_query(client, connection_id, "SELECT UserID, Passwd FROM Users", **extra)
+        assert res.status_code == 422, res.text
+        assert "not-a-real-one" not in res.text
+    assert touched == []
+    ok = _test_query(client, connection_id, "SELECT UserID, UserName FROM Users")
+    assert ok.status_code == 200 and ok.json()["rows"] == [{"UserID": "U1", "UserName": "One"}]
+
+
+def test_no_typed_query_path_skips_the_rule():
+    """Every place that takes a typed query uses the one rule, not the plain SELECT check."""
+    from pathlib import Path
+
+    import modules.autocount as autocount
+
+    root = Path(autocount.__file__).parent
+    for name in ("services/etl_service.py", "sql_source/preview.py"):
+        assert "assert_select_only(" not in (root / name).read_text(), name

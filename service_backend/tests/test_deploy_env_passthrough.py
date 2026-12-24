@@ -101,3 +101,10 @@ def test_the_sql_server_list_is_not_an_environment_variable(backend_env, rendere
     assert name not in backend_env and name not in rendered_env
     assert name.lower() not in Settings.model_fields
     assert name not in DEPLOY_DOC_PATH.read_text()
+
+
+def test_the_3d_job_limit_reaches_the_backend(backend_env):
+    """SHARED-SERVICE-3 F968: compose dropped it, so the limit stayed 20 whatever the env file said."""
+    name = "PLANNER3D_MAX_QUEUED_JOBS"
+    default = Settings.model_fields[name.lower()].default
+    assert backend_env.get(name) == f"${{{name}:-{default}}}"

@@ -1,0 +1,180 @@
+"""SHARED-SERVICE-3 F1033: a record the CRM refused goes again when a person asks.
+
+A task with a change column reads only what changed in AutoCount, so a refused
+record stayed out for good once its cause was fixed in the CRM. Every test drives
+the real handler against a made-up table and a scripted CRM.
+"""
+from __future__ import annotations
+
+import pytest
+
+from app.models import DEFAULT_TENANT_ID
+from modules.autocount.canonical.masters import ENTITY_CUSTOMER
+from modules.autocount.models import (
+    ETL_STATUS_PAUSED,
+    RUN_MODE_INCREMENTAL,
+    RUN_MODE_MANUAL,
+    RUN_MODE_RECONCILE,
+    STAGED_FAILED,
+    STAGED_PUSHED,
+)
+from tests.test_autocount_bulk_load import (  # noqa: F401
+    DB_NAME,
+    _config_row,
+    _insert_rows,
+    _make_rig,
+    _rows,
+    _run,
+    _staged_for_ref,
+    consumer,
+)
+from tests.test_autocount_full_read_and_no_change_column import (
+    _press_run_now,
+    _press_sync_now,
+    _sent,
+    _waiting,
+)
+
+REFUSED = f"{DB_NAME}:300-B0001"
+
+
+@pytest.fixture
+def task(session_factory, consumer):  # noqa: F811
+    """Three customers sent; the CRM refused one of them."""
+    company_id, _connection, engine = _make_rig(session_factory)
+    db = session_factory()
+    _insert_rows(engine, _rows(3))
+    consumer.script[REFUSED] = ["failed"]
+    _run(db, company_id, RUN_MODE_INCREMENTAL)
+    assert _sent(consumer)[REFUSED] == 1
+    consumer.requests.clear()
+    yield db, company_id, engine
+    db.close()
+
+
+def _change(engine, name: str, stamp: str) -> None:
+    with engine.begin() as conn:
+        conn.exec_driver_sql(
+            "UPDATE debtor SET company_name = ?, last_modified = ? WHERE acc_no = '300-B0001'", (name, stamp)
+        )
+
+
+@pytest.mark.parametrize("press", [_press_run_now, _press_sync_now])
+def test_a_press_sends_the_refused_record_again(task, consumer, press):  # noqa: F811
+    db, company_id, _engine = task
+    consumer.script.clear()
+    press(db, company_id)
+    assert _sent(consumer) == {REFUSED: 1}, "only the refused one, once"
+    assert _waiting(db, company_id) == 0
+
+    consumer.requests.clear()
+    press(db, company_id)
+    assert not _sent(consumer), "accepted now, so it is done"
+
+
+def test_still_refused_stays_refused_and_can_be_asked_again(task, consumer):  # noqa: F811
+    db, company_id, _engine = task
+    for _ in range(2):
+        _press_run_now(db, company_id)
+    assert _sent(consumer) == {REFUSED: 2}
+    assert [r.status for r in _staged_for_ref(db, company_id, REFUSED)] == [STAGED_FAILED]
+
+
+@pytest.mark.parametrize("mode", [RUN_MODE_INCREMENTAL, RUN_MODE_RECONCILE])
+def test_an_automatic_run_does_not_repeat_the_refusal(task, consumer, mode):  # noqa: F811
+    db, company_id, _engine = task
+    consumer.script.clear()
+    _run(db, company_id, mode)
+    assert not _sent(consumer)
+
+
+def test_the_newest_version_goes_never_an_older_one(task, consumer):  # noqa: F811
+    db, company_id, engine = task
+    consumer.script[REFUSED] = ["created"]
+    _change(engine, "Second", "2026-09-01 08:00:00")
+    _run(db, company_id, RUN_MODE_INCREMENTAL)
+    consumer.requests.clear()
+    _press_run_now(db, company_id)
+    assert not _sent(consumer), "the newer version is in the CRM already"
+
+
+def test_a_change_in_autocount_and_the_press_send_one_record(task, consumer):  # noqa: F811
+    db, company_id, engine = task
+    consumer.script.clear()
+    _change(engine, "Second", "2026-09-01 08:00:00")
+    _press_run_now(db, company_id)
+    sent = [r for q in consumer.requests for r in q["json"].get("records") or [] if r["source_ref"] == REFUSED]
+    assert [r["name"] for r in sent] == ["Second"]
+
+
+def test_a_record_that_never_mapped_is_not_sent(session_factory, consumer):  # noqa: F811
+    company_id, _connection, engine = _make_rig(session_factory, email_required=True)
+    db = session_factory()
+    code, name, _email, stamp = _rows(1)[0]
+    _insert_rows(engine, [(code, name, None, stamp)])
+    _run(db, company_id, RUN_MODE_INCREMENTAL)
+    _press_run_now(db, company_id)
+    assert not _sent(consumer)
+    assert _waiting(db, company_id) == 0
+    db.close()
+
+
+def test_a_paused_task_keeps_the_refusal(task, consumer):  # noqa: F811
+    db, company_id, _engine = task
+    _config_row(db, company_id).etl_status = ETL_STATUS_PAUSED
+    db.commit()
+    _run(db, company_id, RUN_MODE_MANUAL)
+    assert not _sent(consumer)
+    assert [r.status for r in _staged_for_ref(db, company_id, REFUSED)] == [STAGED_FAILED]
+
+
+# ── refused deletes ─────────────────────────────────────────────────────────
+
+
+@pytest.fixture
+def refused_delete(task, consumer, monkeypatch):  # noqa: F811
+    """The record was accepted, vanished in AutoCount, and the CRM refused the delete."""
+    import httpx
+
+    db, company_id, engine = task
+    consumer.script.clear()
+    _press_run_now(db, company_id)
+    row = _rows(3)[1]
+    with engine.begin() as conn:
+        conn.exec_driver_sql("DELETE FROM debtor WHERE acc_no = '300-B0001'")
+    accept = consumer._deletions
+
+    def refuse(body):
+        refs = body.get("source_refs") or []
+        return httpx.Response(200, json={"records": [{"source_ref": r, "outcome": "failed"} for r in refs]})
+
+    monkeypatch.setattr(consumer, "_deletions", refuse)
+    _run(db, company_id, RUN_MODE_RECONCILE)
+    monkeypatch.setattr(consumer, "_deletions", accept)
+    consumer.requests.clear()
+    return db, company_id, engine, row
+
+
+def _deleted(consumer) -> list:  # noqa: F811
+    return [
+        ref for q in consumer.requests if q["path"].endswith("/deletions")
+        for ref in q["json"].get("source_refs") or []
+    ]
+
+
+def test_a_refused_delete_goes_with_the_next_full_read_after_a_press(refused_delete, consumer):  # noqa: F811
+    db, company_id, _engine, _row = refused_delete
+    _run(db, company_id, RUN_MODE_RECONCILE)
+    assert _deleted(consumer) == [], "nobody asked yet"
+    _press_run_now(db, company_id)
+    _run(db, company_id, RUN_MODE_RECONCILE)
+    assert _deleted(consumer) == [REFUSED]
+
+
+def test_a_refused_delete_never_goes_when_the_record_is_back(refused_delete, consumer):  # noqa: F811
+    db, company_id, engine, row = refused_delete
+    _insert_rows(engine, [row])
+    _press_run_now(db, company_id)
+    _run(db, company_id, RUN_MODE_RECONCILE)
+    assert _deleted(consumer) == []
+    assert STAGED_PUSHED in {r.status for r in _staged_for_ref(db, company_id, REFUSED)}

@@ -553,3 +553,28 @@ def test_the_sweep_enqueues_item_classes_before_brands_and_products():
     assert ordered.index("brand") < ordered.index("credit_note")
     # Every other entity keeps its relative order (a stable sort).
     assert [e for e in ordered if e not in (ENTITY, "credit_note")] == ["product", "brand", "customer"]
+
+
+def test_the_warning_shows_when_the_consumer_does_not_advertise_the_name(db, monkeypatch):
+    """SHARED-SERVICE-3 F985: new enough, but the name is missing: the push sends nothing, so warn."""
+    from modules.autocount.services.company_service import CompanyService
+
+    company = _company(db, _vendor_connection(db), sorento_conn=_sorento_connection(db))
+    _contract(monkeypatch, "2.26", ["brands"])
+    assert CompanyService(db).sink_for_company(DEFAULT_TENANT_ID, company, ENTITY).name == SINK_LOGGING
+    gate = CompanyService(db).contract_gate(DEFAULT_TENANT_ID, company, ENTITY)
+    assert gate is not None and gate["reason"] == "not_accepted"
+
+
+def test_the_warning_and_the_push_agree_for_every_gated_entity(db, monkeypatch):
+    from modules.autocount.services.company_service import CompanyService
+    from modules.autocount.sinks_sorento import CONTRACT_GATED_ENTITIES
+
+    company = _company(db, _vendor_connection(db), sorento_conn=_sorento_connection(db))
+    gated = [e for e in CompanyService._CONTRACT_GATE_REQUIRED_VERSIONS if e in CONTRACT_GATED_ENTITIES]
+    assert len(gated) > 10
+    names = sorted({CONTRACT_GATED_ENTITIES[e][1] for e in gated})
+    _contract(monkeypatch, "9.0", [])
+    assert all(CompanyService(db).contract_gate(DEFAULT_TENANT_ID, company, e) for e in gated)
+    _contract(monkeypatch, "9.0", names)
+    assert not any(CompanyService(db).contract_gate(DEFAULT_TENANT_ID, company, e) for e in gated)
