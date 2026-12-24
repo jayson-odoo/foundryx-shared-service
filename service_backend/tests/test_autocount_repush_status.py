@@ -1721,3 +1721,22 @@ def test_the_count_of_cash_sales_does_not_hold_the_task_row(ar_rig, monkeypatch)
     ar_rig.db.commit()
     ar_rig.run("reconcile")
     assert asked == [False, False]
+
+
+def test_a_receivable_document_deleted_in_autocount_does_not_keep_the_repush_open(ar_rig):  # noqa: F811
+    """The CRM takes no delete of one, so a stored delete would wait for good."""
+    ar_rig.run()
+    db, company_id = ar_rig.db, ar_rig.company.id
+    db.query(AcEntityConfig).update({"etl_status": "active"})
+    db.query(AcStagedRecord).update({"status": "PUSHED"})
+    # One that a read before this rule stored.
+    db.add(AcStagedRecord(
+        tenant_id=DEFAULT_TENANT_ID, company_id=company_id, entity_type=ENTITY_AR_DOCUMENTS,
+        job_id=ar_rig.job.id, source_ref=f"{ar_rig.book.name}:RF:8", status=STAGED, op="delete",
+    ))
+    db.commit()
+    ar_rig.book.sql("DELETE FROM ARRefund WHERE DocKey = 8")
+    ar_rig.run("reconcile")
+    deletes = db.query(AcStagedRecord).filter(AcStagedRecord.op == "delete").all()
+    assert [row.status for row in deletes] == ["DISCARDED"]
+    assert _task_status(db, company_id, ENTITY_AR_DOCUMENTS)["waitingToSend"] == 0

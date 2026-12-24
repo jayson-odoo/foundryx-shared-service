@@ -1081,8 +1081,8 @@ class SyncService:
         Returns ``False`` only on a STOPPING fault, same contract as the
         upsert half."""
         if entity_type in NO_DELETION_ENTITY_TYPES:
-            # sprint-5/14 section 11 (D27) - defensive: no delete row is ever
-            # staged for such an entity (the source only counts vanished rows),
+            # sprint-5/14 section 11 (D27) - defensive: no delete row is staged
+            # for such an entity (``_stage_deletes``, or the source counts it),
             # and the CRM has no deletions door for it - never call the sink.
             return True
         # S4 (review round 2, defence in depth - mirrors the upsert half): a

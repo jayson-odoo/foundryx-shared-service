@@ -2884,6 +2884,14 @@ def _stage_deletes(
     staged_repo = StagedRecordRepository(db)
     staged_repo.discard_stale_deletes(tenant_id, company_id, entity_type, current_refs)
 
+    if entity_type in NO_DELETION_ENTITY_TYPES:
+        # The push never takes a delete of such an entity (the CRM has no door
+        # for it), so a stored one would wait for good and a re-push would
+        # never be done. One that an earlier read stored is closed as well.
+        staged_repo.discard_stale_deletes(tenant_id, company_id, entity_type, delete_refs)
+        db.commit()
+        return 0
+
     if entity_type in UNQUALIFIED_REF_ENTITIES:
         if delete_refs:
             dropped = RowHashRepository(db).delete_many(
