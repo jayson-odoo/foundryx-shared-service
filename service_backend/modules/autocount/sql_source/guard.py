@@ -29,6 +29,7 @@ read-only too.
 from __future__ import annotations
 
 import re
+import unicodedata
 from typing import List, Tuple
 
 import sqlalchemy as sa
@@ -36,7 +37,9 @@ import sqlalchemy as sa
 from .errors import SqlGuardError
 
 __all__ = [
+    "USERS_TABLE_COLUMNS",
     "assert_select_only",
+    "assert_typed_query",
     "escape_incidental_binds",
     "mask_quoted",
     "normalize_statement",
@@ -238,6 +241,57 @@ def assert_select_only(sql: str) -> str:
         raise SqlGuardError(
             f"Only a single SELECT statement is allowed - '{forbidden}' is not permitted."
         )
+    return text
+
+
+# AutoCount's ``Users`` table also holds passwords: a typed query may read these
+# columns of it and nothing else (SHARED-SERVICE-3 F984).
+USERS_TABLE_COLUMNS = ("UserID", "UserName", "Department", "EmailAddress", "IsActive", "Guid")
+_USERS_REFUSAL = (
+    "The Users table also holds passwords. Read it with a plain "
+    f"SELECT {', '.join(USERS_TABLE_COLUMNS)} FROM Users, nothing else in the query."
+)
+# One pass, left to right, so a quote inside a [name] never opens a literal.
+_LEXEME = re.compile(
+    r"(?P<literal>'(?:[^']|'')*')"
+    r'|(?P<name>"(?:[^"]|"")*"|\[(?:[^\]]|\]\])*\]|`[^`]*`|[^\W\d][\w$#@]*)'
+)
+_NAME = r"(?:\[[^\]]+\]|\w+)"
+_PLAIN_USERS_QUERY = re.compile(
+    rf"SELECT\s+(?P<columns>[\w\s.,\[\]]+?)\s+FROM\s+(?:{_NAME}\s*\.\s*){{0,2}}(?:\[Users\]|Users)"
+    rf"(?:\s+(?:AS\s+)?(?P<alias>\w+))?",
+    re.I | re.A,
+)
+
+
+def _names_users(text: str) -> bool:
+    return any(
+        unicodedata.normalize("NFKC", match["name"]).strip('"[]`').strip().casefold() == "users"
+        for match in _LEXEME.finditer(text)
+        if match["name"]
+    )
+
+
+def _reads_only_known_users_columns(text: str) -> bool:
+    plain = _PLAIN_USERS_QUERY.fullmatch(text)
+    if plain is None:
+        return False
+    known = {name.casefold() for name in USERS_TABLE_COLUMNS}
+    owners = {"users", (plain["alias"] or "users").casefold()}
+    for column in plain["columns"].split(","):
+        *owner, name = [part.strip().removeprefix("[").removesuffix("]").casefold() for part in column.split(".")]
+        if name not in known or len(owner) > 1 or not set(owner) <= owners:
+            return False
+    return True
+
+
+def assert_typed_query(sql: str) -> str:
+    """``assert_select_only`` for a query a person typed, plus the ``Users`` rule:
+    a statement that names that table anywhere must be the plain list of known
+    columns. Deny-first, so a join or a filter on it is refused too."""
+    text = assert_select_only(sql)
+    if _names_users(text) and not _reads_only_known_users_columns(text):
+        raise SqlGuardError(_USERS_REFUSAL)
     return text
 
 

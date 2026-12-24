@@ -86,7 +86,17 @@ def test_no_typed_query_path_skips_the_rule():
     from pathlib import Path
 
     import modules.autocount as autocount
+    from modules.autocount.sql_source.preview import run_preview
 
     root = Path(autocount.__file__).parent
-    for name in ("services/etl_service.py", "sql_source/preview.py"):
-        assert "assert_select_only(" not in (root / name).read_text(), name
+    assert "assert_select_only(" not in (root / "services/etl_service.py").read_text()
+    with pytest.raises(SqlGuardError, match="Users table"):
+        run_preview(_sqlite_engine(), "SELECT Passwd FROM Users")
+
+
+def test_the_save_check_accepts_its_own_wrap_around_a_plain_list():
+    """The save-time probe wraps the query; the rule judges what the person typed, not that wrap."""
+    from modules.autocount.sql_source.preview import wrap_preview
+    from modules.autocount.sql_source.source import build_incremental_wrap
+
+    assert wrap_preview(build_incremental_wrap(f"SELECT {SIX} FROM Users", "UserID", None), "mssql", 1)
