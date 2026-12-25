@@ -9,6 +9,7 @@ import {
   anchorErrorTitle,
   brandContractBanner,
   branchContractBanner,
+  hasSqlPreset,
   itemClassContractBanner,
   derivePrefix,
   formatDurationMs,
@@ -534,6 +535,14 @@ describe('branchContractBanner (sprint-5/14 section 11, AC-14-44)', () => {
   });
 });
 
+describe('hasSqlPreset', () => {
+  it('is every document plus the AutoCount user list', () => {
+    expect(hasSqlPreset('sales_order')).toBe(true);
+    expect(hasSqlPreset('external_user')).toBe(true);
+    expect(hasSqlPreset('brand')).toBe(false);
+  });
+});
+
 describe('itemClassContractBanner (plan 37)', () => {
   // The consumer's own version is left out: a 2.10 CRM arrives on the float
   // wire as 2.1 (`ContractVersion`, display only), which would read as wrong.
@@ -556,6 +565,12 @@ describe('itemClassContractBanner (plan 37)', () => {
     expect(
       itemClassContractBanner({ contractGate: { entity: 'payment_term', version: null, requiredVersion: 2.14 } }),
     ).toBe('Consumer contract unknown - payment terms land when 2.14 is deployed');
+  });
+
+  it('names users for the AutoCount user list', () => {
+    expect(
+      itemClassContractBanner({ contractGate: { entity: 'external_user', version: 2.24, requiredVersion: 2.25 } }),
+    ).toBe('Consumer contract does not accept users yet - they land when 2.25 is deployed');
   });
 
   it('is null without a gate or for another entity', () => {

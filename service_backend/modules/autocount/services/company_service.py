@@ -67,6 +67,7 @@ from ..doc_feed.constants import FEED_DELIVERY_ORDERS
 from ..canonical.documents import (
     BILLING_DOCUMENT_ENTITY_TYPES,
     BILLING_DO_LINKED_ENTITY_TYPES,
+    ENTITY_AR_DOCUMENTS,
     ENTITY_AR_KNOCKOFFS,
     ENTITY_AR_OUTSTANDING,
     ENTITY_GL_ACCOUNTS,
@@ -89,6 +90,7 @@ from ..mapping_catalog import (
     sorento_field_for,
 )
 from ..models import (
+    DELIVERY_MODE_PULL,
     DELIVERY_MODE_PUSH,
     ETL_STATUS_ACTIVE,
     ETL_STATUS_DRAFT,
@@ -111,7 +113,7 @@ from ..models import (
 SOURCE_IMPLS = (SOURCE_IMPL_AUTOCOUNT_READ, SOURCE_IMPL_SQL_DB, SOURCE_IMPL_AUTOCOUNT_HTTP)
 from ..http_client import OpenProbeError, probe_open_connection
 from ..write_back.auth import MESSAGE as AUTH_INVALID_MESSAGE, AuthConfigInvalid, read_headers as auth_read_headers
-from .. import presets
+from .. import presets, repush_progress
 from ..presets import HTTP_ENTITY_TYPES as _PRESET_HTTP_ENTITY_TYPES
 from ..provider import PROVIDER_KEY, auth_mode, client_from_connection, is_open_connection
 from ..repositories import (
@@ -126,11 +128,13 @@ from ..repositories import (
 from ..sinks import EntitySink, UnknownSinkImpl, sink_for
 from ..sinks_sorento import (
     BRAND_REQUIRED_CONTRACT_VERSION,
+    EXTERNAL_USERS_CONTRACT_VERSION,
     CONTRACT_FIELD_ENTITIES,
     CONTRACT_GATED_ENTITIES,
     DOC_FEED_CONTRACT_VERSION,
     doc_feed_contract_version,
     LINKED_DOCUMENTS_CONTRACT_VERSION,
+    AR_DOCUMENTS_CONTRACT_VERSION,
     AR_KNOCKOFFS_CONTRACT_VERSION,
     GL_ACCOUNTS_CONTRACT_VERSION,
     GL_JOURNAL_LINES_CONTRACT_VERSION,
@@ -175,6 +179,7 @@ from ..canonical.masters import (  # noqa: E402
     ENTITY_CUSTOMER,
     ENTITY_ITEM_CLASS,
     ENTITY_PAYMENT_TERM,
+    ENTITY_USER,
     ENTITY_PRODUCT,
     ENTITY_SUPPLIER,
 )
@@ -241,6 +246,9 @@ DOCUMENT_PREREQUISITES: Dict[str, Tuple[str, ...]] = {
     # SS-AR-KNOCKOFFS - a knock-off names an invoice / debit note the CRM must
     # already hold (an unknown ref is skipped by the CRM, never held).
     ENTITY_AR_KNOCKOFFS: (ENTITY_INVOICE, ENTITY_DEBIT_NOTE),
+    # AR-DOCS-FEED-SS - a match names the billing documents it pays (the CRM
+    # stores an unknown one, with a warning).
+    ENTITY_AR_DOCUMENTS: (ENTITY_CUSTOMER,) + BILLING_DOCUMENT_ENTITY_TYPES,
     # SS-GL-JOURNALS - a journal line names no master or document.
     ENTITY_GL_JOURNAL_LINES: (),
     # GL-ACCOUNTS-SS - the chart names no master or document.
@@ -867,11 +875,12 @@ class CompanyService:
             )
         mark = self.watermarks.get(tenant_id, company_id, entity_type)
         if mark is not None:
+            self.watermarks.lock(mark)
             # Clear the delta position and the failure bookkeeping - the next run
             # starts clean. cursor_json (a mid-window resume point) goes too.
             mark.last_modified_at = None
             mark.last_success_at = None
-            mark.cursor_json = None
+            mark.cursor_json = repush_progress.carry(mark.cursor_json, None)
             mark.consecutive_failures = 0
             mark.last_error = None
         self.db.commit()
@@ -1179,6 +1188,8 @@ class CompanyService:
         ENTITY_AR_OUTSTANDING: AR_OUTSTANDING_CONTRACT_VERSION,
         # SS-AR-KNOCKOFFS (2.17).
         ENTITY_AR_KNOCKOFFS: AR_KNOCKOFFS_CONTRACT_VERSION,
+        # AR-DOCS-FEED-SS (2.26).
+        ENTITY_AR_DOCUMENTS: AR_DOCUMENTS_CONTRACT_VERSION,
         # SS-GL-JOURNALS (2.19).
         ENTITY_GL_JOURNAL_LINES: GL_JOURNAL_LINES_CONTRACT_VERSION,
         # GL-ACCOUNTS-SS (2.20).
@@ -1187,6 +1198,8 @@ class CompanyService:
         ENTITY_ITEM_CLASS: ITEM_CLASSES_CONTRACT_VERSION,
         # Plan 60 - payment terms (2.14).
         ENTITY_PAYMENT_TERM: PAYMENT_TERMS_CONTRACT_VERSION,
+        # AUTOCOUNT-USERS-SS.
+        ENTITY_USER: EXTERNAL_USERS_CONTRACT_VERSION,
     }
 
     def contract_gate(
@@ -1236,6 +1249,13 @@ class CompanyService:
         else:
             version = contract.version if contract else None
             supported = version is not None and version >= required
+            if entity_type == ENTITY_USER:
+                # The push also needs the advertised name, so warn on that too.
+                supported = sorento_supports_entity(
+                    entity_type,
+                    contract_version=version,
+                    contract_entities=(contract.entities if contract else None),
+                )
             result = (
                 None
                 if supported
@@ -1558,12 +1578,29 @@ class CompanyService:
             or current_sorento_company_code != previous_sorento_company_code
         )
         if sink_target_changed:
-            stamp = f"repush:{datetime.now(timezone.utc).isoformat()}"
+            now = datetime.now(timezone.utc)
+            stamp = f"repush:{now.isoformat()}"
             hashes_repo = RowHashRepository(self.db)
             for task in self.configs.list_for_company(tenant_id, company_id):
-                # A database task without a change column stores only what
-                # changed, as an open API task does (SHARED-SERVICE-2).
-                if task.source_impl == SOURCE_IMPL_AUTOCOUNT_HTTP or task.reads_whole_table:
+                # An open API task, and a database task without a change column,
+                # stores only what changed: its hashes are reset so that the
+                # new target gets every record.
+                sends_all_again = (
+                    task.source_impl == SOURCE_IMPL_AUTOCOUNT_HTTP or task.reads_whole_table
+                )
+                mark = self.watermarks.get(tenant_id, company_id, task.entity_type)
+                if mark is not None:
+                    if sends_all_again and task.delivery_mode != DELIVERY_MODE_PULL:
+                        # A push task that has run sends everything again, so
+                        # its page says so - and an earlier "all sent", which
+                        # was about the old target, goes.
+                        mark.cursor_json = repush_progress.start(mark.cursor_json, now=now)
+                    elif task.source_impl == SOURCE_IMPL_SQL_DB:
+                        # Nothing is sent again here, so an "all sent" about
+                        # the old target has to go.
+                        mark.cursor_json = repush_progress.forget(mark.cursor_json)
+                if sends_all_again:
+                    self.db.flush()  # before the hashes, as a run locks them
                     hashes_repo.invalidate_all(
                         tenant_id, company_id, task.entity_type, stamp=stamp
                     )

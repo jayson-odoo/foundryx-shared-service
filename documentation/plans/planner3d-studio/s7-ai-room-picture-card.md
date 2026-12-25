@@ -115,7 +115,7 @@ before the switch goes on.
 
 - Reuse ladder: rung 2, existing module (`p3_job`, `p3_job_file`, `p3_settings`, paste-back check, signed links, Gemini
   connection). New: one client method, one service, the render routes, one background task.
-- Migration (settings: switch and connection; job: provider, model, person). #474 already holds `0014`, so
-  this one is renumbered after #474 merges to keep one head.
+- Migration (settings: switch and connection; job: provider, model, person). It is `0015`, after the
+  `0014` of #474.
 - Paid tests: none made so far (0 of 5). They need a dev-only Gemini key saved as a connection on the test copy.
 - Transition: nothing changes until the switch is on; then a one-time hint shows on the designer.

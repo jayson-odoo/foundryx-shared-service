@@ -14,6 +14,7 @@ import {
 import { Alert, AlertDescription, AlertIcon, AlertTitle } from '@/components/ui/alert';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
+import { COARSE_HIT_TARGET_CLASS } from '@/components/ui/primitive-classes';
 import { Card, CardContent, CardHeader, CardHeading, CardTitle } from '@/components/ui/card';
 import { DeferredCountdown } from '@/components/platform/resource-actions/deferred-action-button';
 import { JobProgress } from '@/components/platform/autocount/job-progress';
@@ -85,6 +86,8 @@ export interface ActivateTabProps {
    * unaffected.
    */
   reloadTask?: () => void;
+  /** Opens the Runs tab; null/absent when the viewer has none. */
+  onViewRuns?: (() => void) | null;
 }
 
 /**
@@ -104,6 +107,7 @@ export function ActivateTab({
   onRan,
   entities = [],
   reloadTask = () => {},
+  onViewRuns = null,
 }: ActivateTabProps) {
   const { formatDateTime } = useDatetime();
   const { can } = useCan();
@@ -210,6 +214,13 @@ export function ActivateTab({
   });
   const repushPending = repush.state.status === 'pending' ? repush.state : null;
   const repushCommitting = repush.state.status === 'committing';
+
+  // "All sent" never stands beside a waiting number, also not when what waits
+  // came in after the re-push.
+  const repushDone =
+    !isPull && task.repush?.state === 'done' && (task.waitingToSend ?? 0) === 0
+      ? task.repush
+      : null;
 
   function startRepush() {
     if (!repushEntityId) return;
@@ -527,6 +538,32 @@ export function ActivateTab({
               Re-push all
             </Button>
           ))}
+
+        {repushDone && (
+          <div className="flex flex-wrap items-center gap-2" data-testid="etl-repush-done">
+            <Badge variant="success" appearance="light" size="sm">
+              {repushDone.finishedAt
+                ? `Re-push finished ${formatDateTime(repushDone.finishedAt)}, all sent`
+                : 'Re-push finished, all sent'}
+            </Badge>
+            {repushDone.refused > 0 &&
+              (onViewRuns ? (
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  className={COARSE_HIT_TARGET_CLASS}
+                  onClick={onViewRuns}
+                >
+                  {`${repushDone.refused.toLocaleString('en-US')} refused`}
+                </Button>
+              ) : (
+                <Badge variant="warning" appearance="light" size="sm">
+                  {`${repushDone.refused.toLocaleString('en-US')} refused`}
+                </Badge>
+              ))}
+          </div>
+        )}
 
         <div className="flex flex-wrap items-center gap-2 sm:ms-auto">
           {task.lastPreviewAt && (

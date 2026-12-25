@@ -13,7 +13,8 @@ crew test copy
 ## Setup
 - The branch checked out, `COPY_DATABASE_BASE`, `TEMPLATE_DB` and a throwaway `FERNET_KEY` set in the shell, as for
   every test copy. Start it with `scripts/test-copy.sh up picture`. It prints the slot number.
-- A sign-in user: `up` seeds none. Seed `TEMPLATE_DB` first with `ENVIRONMENT=development SEED_DEMO_USERS=1` and
+- A sign-in user: `up` seeds none. Seed `TEMPLATE_DB` first with `ENVIRONMENT=development SEED_DEMO_USERS=1`,
+  `DATABASE_URL` of the template, any throwaway `JWT_SECRET`, `CREW_TEST_GUARD=1` and
   `python -m scripts.bootstrap_db`; it prints the password once.
 - 3D Planner installed in the workspace.
 - **Without the real key** (any placeholder key), do steps 1 to 3, 10 and 11 only: that is the whole pass for the

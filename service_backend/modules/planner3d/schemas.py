@@ -306,6 +306,7 @@ class SettingsOut(BaseModel):
     # DESIGNER-3D-FINISH S2: the designer studio's two switches
     studioStaffEnabled: bool = False
     studioPublicEnabled: bool = False
+    studioDailyStarts: int = 200
     # DESIGNER-3D-AI-RENDER: paid AI room pictures in the studio
     studioPicturesEnabled: bool = False
     geminiConnectionId: Optional[str] = None
@@ -342,6 +343,7 @@ class SettingsUpdate(BaseModel):
     # DESIGNER-3D-FINISH S2: absent = keep the stored value
     studioStaffEnabled: Optional[bool] = None
     studioPublicEnabled: Optional[bool] = None
+    studioDailyStarts: Optional[int] = Field(default=None, ge=0, le=10000)
     # DESIGNER-3D-AI-RENDER: absent = keep the stored value (a null connection clears it)
     studioPicturesEnabled: Optional[bool] = None
     geminiConnectionId: Optional[str] = Field(default=None, max_length=64)

@@ -45,6 +45,7 @@ const BASE: Planner3dSettings = {
   plannerCode: null,
   studioStaffEnabled: false,
   studioPublicEnabled: false,
+  studioDailyStarts: 200,
   studioPicturesEnabled: false,
   geminiConnectionId: null,
   geminiConnections: [{ id: 'g1', name: 'Gemini A' }],
@@ -128,10 +129,24 @@ describe('Planner3dSettingsForm', () => {
         publicPlannerEnabled: false,
         publicRendersPerDesign: 3,
         publicDailyRenders: 20,
+        studioDailyStarts: 200,
       }),
     );
     expect(await screen.findByDisplayValue('80.00')).toBeTruthy();
     await waitFor(() => expect(screen.getByRole('button', { name: 'Save settings' })).toBeDisabled());
+  });
+
+  it('saves how many designs the public designer page may start per day, and refuses a part number', async () => {
+    render(<Planner3dSettingsForm />);
+    const starts = await screen.findByRole('textbox', { name: 'Public designs per day' });
+    expect(starts).toHaveValue('200');
+    fireEvent.change(starts, { target: { value: '1.5' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Save settings' }));
+    expect(await screen.findByText('Enter a whole number from 0 to 10,000.')).toBeTruthy();
+    expect(updateSettings).not.toHaveBeenCalled();
+    fireEvent.change(starts, { target: { value: '40' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Save settings' }));
+    await waitFor(() => expect(updateSettings).toHaveBeenCalledWith(expect.objectContaining({ studioDailyStarts: 40 })));
   });
 
   it('shows the public planner switch OFF and saves it at once with the saved values', async () => {

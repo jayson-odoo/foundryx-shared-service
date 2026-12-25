@@ -1,6 +1,6 @@
 # 3D module contract (PLANNER-3D-S0)
 
-Status: contract v1.6, written 20/11/2026, updated 22/12/2026, against `main` at `9fe0099c`. No module
+Status: contract v1.7, written 20/11/2026, updated 22/12/2026, against `main` at `9fe0099c`. No module
 code exists yet. v0.2 applied the review of v0.1; v0.3 takes in the C1 lane's draft shape (section 7.2);
 v0.4 takes in the owner's ruling on the CRM key (one key for the whole Sorento CRM product) and C1's
 `company` parameter, so the planner path now names a CRM company (section 7.1); v0.5 closes open point
@@ -441,9 +441,13 @@ least as wide, door swings and windows kept clear, categories already in the roo
 - The catalogue is the company's CRM catalogue (C1); C1 down: `503`.
 
 **G3 `POST /planner3d/studio/v1/sorento/public/start`.** No bearer. Body `{"company": "<planner3d company code>",
-"source": "<optional text, up to 64 characters, not stored>"}`.
-- Every call counts in its own per-IP bucket, 5 per hour (`throttle_planner3d_studio_start_*`), keyed by the
-  caller's address (X-Forwarded-For only from a trusted proxy, as on every SS throttle). Over it: `429`
+"ref": "<optional salesperson code on the link>", "source": "<optional text, up to 64 characters, not stored>"}`.
+- `ref` (letters, numbers, `-`, `_`, up to 64) is kept on the design for the lead's owner; a bad one is dropped (v1.7).
+- At most `studioDailyStarts` starts per tenant per UTC day (default 200, `p3_settings.studio_daily_starts`), all its
+  companies together, checked after the `404`: `429 {"detail": "Too many designs were started today. Try again tomorrow."}`.
+- Every call counts in the visitor's own bucket, 5 per hour (`throttle_planner3d_studio_start_*`). The studio names the
+  visitor in `X-Studio-Visitor: <ip>;<unix seconds>;<hex HMAC-SHA256 of "studio-visitor|<ip>|<unix seconds>">`, keyed with
+  its cookie secret, valid 5 minutes either way. Starts with a missing, old or wrongly signed header share one bucket. Over it: `429`
   `{"detail": "Too many requests. Try again shortly."}` with `Retry-After`.
 - Unknown code, inactive company, planner3d off or the tenant's "Public designer page" switch off (3D Planner
   settings, off by default; NOT the public planner switch of 7.1) all answer the same `404 {"detail": "This page
@@ -452,10 +456,15 @@ least as wide, door swings and windows kept clear, categories already in the roo
   makes ONE new empty design (`Untitled design`, no lead) and a guest token for it: role `DESIGNER`, name `Guest`,
   scoped to that design only. `GET /v1/auth/me` answers `"guest": true` for it (`false` for a CRM user).
 - A guest's design stays out of the CRM users' design list (`GET /v1/studio/designs`) until it is linked to a lead.
-- Deploy: both guest buckets key on the caller's address (`client_ip`). When guest calls reach SS through the EDS
-  server's proxy, that proxy must append the browser's address to `X-Forwarded-For`, and its outbound address
-  must be in `trusted_proxies` with `trust_proxy_headers` on; otherwise every guest shares the proxy's one bucket.
-  Set this before any tenant turns "Public designer page" on.
+- An IPv6 visitor counts per /64 network.
+- Deploy: the host's proxy sets `X-Studio-Client` (the visitor's address) on every `/studio/*` request, over anything sent
+  from outside (`scripts/blue_green_deploy.sh`); the studio reads only that header.
+- Once a guest design is linked to a lead, its guest keeps reading the design as it was at that moment: that drawing, name and
+  the versions up to it. Later staff versions answer `404`; every guest change answers `409`. Before that, a CRM user gets
+  `404` for it on every route; only the ticket's `lead.designId` (G4) links it, and its lead cannot be changed after (`409`).
+- A guest design with no details sent and no lead is removed 30 days after its last change, versions included: daily task
+  "Clean-up of old public designs" on Scheduled tasks. Count only, nothing removed:
+  `python -m scripts.planner3d_guest_designs_dry_run`.
 
 **Send to lead quotation, `POST /planner3d/studio/v1/studio/designs/{id}/sync-quotation`** (v1.6). Body `{"version": <n>}`,
 default the latest saved version. SS posts that version to the CRM, `POST /api/v1/external/planner/quotations` on the
@@ -471,15 +480,28 @@ its own role. The CRM checks the person's rights and makes the quotation, or upd
 - `503` the CRM is down, or the key or its right is wrong.
 `GET .../designs/{id}/quotation` answers what the last Send returned. Moving the design to another lead clears it.
 
+**G4 contact step, `POST /planner3d/studio/v1/studio/designs/{id}/contact`** (v1.7). Guests only (a CRM user: `409`). Body
+`{"name", "phone", "email"?, "consent": true}`. Answer, always the same: `200 {"sent": true}`; nothing about a lead or a known
+customer. A missing or bad field: `422` with `loc: ["body", "<field>"]`.
+- The first send saves a version when the drawing changed and sends one `design.saved` event (5.5) with `designId`,
+  `revision`, `company`, `plannerCode` (the link's `ref`), `savedAt`, `person {name, mobile, email}`, `consent {contact,
+  marketing: false, text, acceptedAt}` and `lines`; no `leadId`, `shareUrl` or `room`. The CRM makes one NEW lead from it.
+- No active receiver for `design.saved`: `503`, nothing is stored and the guest can send again.
+- A second send changes nothing. Each later version sends the same person with a higher `revision`.
+- `GET /v1/auth/me` gives a guest `consentText`, the sentence beside the tick and the one that is stored.
+- Ticket `lead` takes an optional `designId` (the CRM sends the design it holds for the lead): a guest design of that company with details sent and no
+  lead yet becomes the lead's and opens. From then on the guest can only look: changes answer `409 {"detail": "Sorento is
+  working on this design now. You can still look at it."}`.
+
 **G5 guest scope.** A guest token reaches, on ITS design only: get, rename, draft save, versions (save and read),
 price preview, suggest-layout, quotation, sync-quotation (always `409 not_available`), parity report and MEP versions. It also reads the catalogue the editor needs (products, product
 models, catalog, MEP symbols, symbol products, product search, title blocks, render providers) and the constant
 empty lists (templates, option lists, factory settings, material packages, floor plans). Everything else (design
 list, design create, leads, a single floor plan, any other studio path) and every other design: `403 {"detail":
 "Not available as a guest."}`. Cost is never sent (the same as for a CRM user). A guest's rename changes the
-name only (`leadId` is ignored), and its design answers `leadId` / `leadName` as `null` even once a CRM user has
-linked a lead. A guest keeps at most 20 versions per design: the 21st `POST .../versions` answers `409
-{"detail": "This design already has 20 versions."}`. Every guest request counts in a per-IP bucket, 300 per
+name only (`leadId` is ignored), and its design answers `leadId` / `leadName` as `null` even once it has
+a lead. A guest's draft is at most 256 KB (`422` beside `draft`; a CRM user's 2 MB). A guest keeps at most 20 versions per design: the 21st `POST .../versions` answers `409
+{"detail": "This design already has 20 versions."}`. Every guest request counts in that guest's own bucket, 300 per
 5 minutes (`throttle_planner3d_studio_guest_*`); over it: `429` with `Retry-After`. Every studio body over
 4 MB (the two views of a room picture start, G6: about 10 MB) answers `413 {"detail": "Request body is too large."}`. The token stops working after
 24 h (`401`) and as soon as the tenant's public planner switch is off or the company is inactive (`403`).
@@ -1265,6 +1287,7 @@ For lanes that started from an earlier version (C1, C3, C6 were sent v0.1):
 
 | Lane | Change |
 |---|---|
+| Designer studio | v1.7, 3.10: guest start takes the link's `ref`, has a daily cap per tenant and counts per signed visitor (`X-Studio-Visitor`); later guest calls count per guest; `designs/{id}/contact` makes a CRM lead; ticket `lead.designId`. |
 | Designer studio | v1.6, 3.10: `sync-quotation` makes or updates the lead's CRM quotation; the CRM key needs `integration.planner.quotations`. |
 | Designer studio | v1.5, 3.9 and 3.10: two switches in 3D Planner settings, both off by default. "Designer for sales staff" off: ticket `409 designer_off`. "Public designer page" off: guest start `404`; guests no longer follow the public planner switch. |
 | Designer studio | v1.4, 3.10: `render-providers` serves one provider (unavailable with a reason); new `designs/{id}/suggest-layout`. |

@@ -138,6 +138,8 @@ export interface Planner3dSettings {
   /** The designer studio (DESIGNER-3D-FINISH): opened by CRM users / by guests. OFF until turned on. */
   studioStaffEnabled: boolean;
   studioPublicEnabled: boolean;
+  /** Designs the public designer page may start per UTC day. */
+  studioDailyStarts: number;
   /** Paid AI room pictures in the designer (DESIGNER-3D-AI-RENDER). OFF until turned on. */
   studioPicturesEnabled: boolean;
   geminiConnectionId: string | null;
@@ -162,6 +164,7 @@ export interface Planner3dSettingsUpdate {
   /** Absent = keep the saved value. */
   studioStaffEnabled?: boolean;
   studioPublicEnabled?: boolean;
+  studioDailyStarts?: number;
   studioPicturesEnabled?: boolean;
   /** Absent = keep the saved connection; null = none. */
   geminiConnectionId?: string | null;

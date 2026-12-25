@@ -197,6 +197,7 @@ def present(db: Session, tenant_id: str) -> schemas.SettingsOut:
         plannerCode=company_service.tenant_code(db, tenant_id),
         studioStaffEnabled=studio_staff_enabled(db, tenant_id),
         studioPublicEnabled=studio_public_enabled(db, tenant_id),
+        studioDailyStarts=studio_daily_starts(db, tenant_id),
         studioPicturesEnabled=bool(row is not None and row.studio_pictures_enabled),
         geminiConnectionId=gemini.id if gemini else None,
         geminiConnections=[
@@ -235,10 +236,18 @@ def public_daily_saves(db: Session, tenant_id: str) -> int:
     return int(value) if isinstance(value, int) and value >= 0 else DEFAULT_PUBLIC_DAILY_SAVES
 
 
-def _int_setting(db: Session, tenant_id: str, attr: str, default: int) -> int:
-    row = _settings_row(db, tenant_id)
+def _int_setting(db: Session, tenant_id: str, attr: str, default: int, *, lock: bool = False) -> int:
+    row = _settings_row(db, tenant_id, lock)
     value = getattr(row, attr, None) if row is not None else None
     return int(value) if isinstance(value, int) and value >= 0 else default
+
+
+def studio_daily_starts(db: Session, tenant_id: str, *, lock: bool = False) -> int:
+    """Designs the public designer page may start per UTC day for this tenant; no row = default. ``lock`` holds the row
+    until the caller commits (the page is only open with a row, so there is always one to hold)."""
+    from ..models import DEFAULT_STUDIO_DAILY_STARTS
+
+    return _int_setting(db, tenant_id, "studio_daily_starts", DEFAULT_STUDIO_DAILY_STARTS, lock=lock)
 
 
 def public_renders_per_design(db: Session, tenant_id: str) -> int:
@@ -330,9 +339,10 @@ def update(
     gemini_id = body.geminiConnectionId or None
     if gemini_id and _connection(db, tenant_id, gemini_id, GEMINI_PROVIDER) is None:
         raise P3Error(422, "geminiConnectionId", "Choose one of your Gemini connections.")
+    # Locked before the company row, the order a public start takes them in (``studio_adapter/guest.py``): no deadlock.
+    row = _settings_row(db, tenant_id, lock=True)
     # PLANNER-CODE-SETTING: checked first, so a taken or bad code writes nothing
     company_service.set_tenant_code(db, tenant_id, body.plannerCode)
-    row = _settings_row(db, tenant_id, lock=True)
     if row is None:
         row = P3Settings(tenant_id=tenant_id)
         db.add(row)
@@ -355,6 +365,8 @@ def update(
         row.studio_staff_enabled = bool(body.studioStaffEnabled)
     if body.studioPublicEnabled is not None:
         row.studio_public_enabled = bool(body.studioPublicEnabled)
+    if body.studioDailyStarts is not None:
+        row.studio_daily_starts = int(body.studioDailyStarts)
     if body.studioPicturesEnabled is not None:
         row.studio_pictures_enabled = bool(body.studioPicturesEnabled)
     if "geminiConnectionId" in body.model_fields_set:  # absent = keep, null = no connection

@@ -6,8 +6,8 @@ staff turn it on). ``gemini_connection_id`` points at a core ``connections`` row
 
 Idempotent (``IF NOT EXISTS``).
 
-Revision ID: 0014_planner3d_ai_pictures   (26 chars <= 32)
-Revises: 0013_planner3d_studio_quotation
+Revision ID: 0015_planner3d_ai_pictures   (26 chars <= 32)
+Revises: 0014_planner3d_studio_guests
 Create Date: 2026-12-24
 """
 
@@ -15,8 +15,8 @@ from __future__ import annotations
 
 from alembic import op
 
-revision = "0014_planner3d_ai_pictures"
-down_revision = "0013_planner3d_studio_quotation"
+revision = "0015_planner3d_ai_pictures"
+down_revision = "0014_planner3d_studio_guests"
 branch_labels = None
 depends_on = None
 
