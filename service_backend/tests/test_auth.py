@@ -72,15 +72,27 @@ def test_inactive_account_is_403(client):
     assert res.status_code == 403
 
 
-def test_unknown_email_path_still_runs_bcrypt(client):
-    """Timing parity: the not-found path must do a bcrypt compare, so it can't
-    return near-instantly (which would leak that the email doesn't exist)."""
-    start = time.perf_counter()
+def test_unknown_email_path_still_runs_bcrypt(client, monkeypatch):
+    """Timing parity: the not-found path does one bcrypt compare at the same
+    work factor as a wrong password, so its speed can't leak that the email
+    doesn't exist. Counted, not timed: the suite hashes at a low factor."""
+    import bcrypt
+
+    factors = []
+    real_checkpw = bcrypt.checkpw
+
+    def spy(password, hashed):
+        factors.append(hashed.split(b"$")[2])
+        return real_checkpw(password, hashed)
+
+    monkeypatch.setattr(bcrypt, "checkpw", spy)
+    client.post("/auth/login", json={"email": ACTIVE_EMAIL, "password": "wrongpass"})
+    wrong_password, factors[:] = list(factors), []
     client.post(
         "/auth/login", json={"email": "ghost@example.com", "password": "whatever1"}
     )
-    elapsed = time.perf_counter() - start
-    assert elapsed > 0.01  # bcrypt verify is ~tens of ms; a no-op would be <1ms
+    assert len(factors) == 1
+    assert factors == wrong_password
 
 
 # ── Signup: password policy + duplicates ─────────────────────────────────────
