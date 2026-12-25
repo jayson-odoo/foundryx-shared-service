@@ -6,13 +6,14 @@ the real handler against a made-up table and a scripted CRM.
 """
 from __future__ import annotations
 
-from datetime import timedelta
+from datetime import datetime, timedelta
 
 import httpx
 import pytest
 
 from app.models import DEFAULT_TENANT_ID
 from app.models.background_job import BackgroundJob
+from modules.autocount import repush_progress
 from modules.autocount.canonical.masters import ENTITY_CUSTOMER
 from modules.autocount.models import (
     ETL_STATUS_PAUSED,
@@ -22,7 +23,9 @@ from modules.autocount.models import (
     STAGED_FAILED,
     STAGED_PUSHED,
     AcStagedRecord,
+    AcWatermark,
 )
+from modules.autocount.services.etl_service import EtlService
 from tests.test_autocount_bulk_load import (  # noqa: F401
     DB_NAME,
     _config_row,
@@ -292,3 +295,87 @@ def test_two_copies_refreshed_by_one_run_do_not_block_each_other(task, consumer)
     consumer.requests.clear()
     _press_run_now(db, company_id)
     assert _sent(consumer) == {REFUSED: 1}
+
+
+# ── beside the "all sent" line of a re-push ─────────────────────────────────
+
+
+def _repush(db, company_id) -> tuple:
+    db.expire_all()
+    row = db.query(AcWatermark).filter(
+        AcWatermark.company_id == company_id, AcWatermark.entity_type == ENTITY_CUSTOMER
+    ).one()
+    state = repush_progress.state_of(row.cursor_json)
+    return state["state"], state["refused"]
+
+
+def _press_repush(db, company_id) -> None:
+    EtlService(db).repush_task(DEFAULT_TENANT_ID, company_id, ENTITY_CUSTOMER)
+
+
+@pytest.fixture
+def repush_with_refused_delete(task, consumer, monkeypatch):  # noqa: F811
+    """A re-push is sending: the CRM refused one delete, one record still waits."""
+    db, company_id, engine = task
+    consumer.script.clear()
+    _press_run_now(db, company_id)
+    with engine.begin() as conn:
+        conn.exec_driver_sql("DELETE FROM debtor WHERE acc_no = '300-B0001'")
+    accept = consumer._deletions
+    monkeypatch.setattr(consumer, "_deletions", lambda body: httpx.Response(200, json={"records": [
+        {"source_ref": r, "outcome": "failed"} for r in body.get("source_refs") or []
+    ]}))
+    consumer.script[f"{DB_NAME}:300-B0000"] = ["retryable"]
+    _press_repush(db, company_id)
+    _run(db, company_id, RUN_MODE_RECONCILE)
+    assert _repush(db, company_id) == ("sending", 0)
+    assert _waiting(db, company_id) == 1
+    monkeypatch.setattr(consumer, "_deletions", accept)
+    consumer.script.clear()
+    consumer.requests.clear()
+    return db, company_id
+
+
+def test_all_sent_still_counts_a_delete_the_press_closed(repush_with_refused_delete, consumer):  # noqa: F811
+    db, company_id = repush_with_refused_delete
+    _press_run_now(db, company_id)
+    assert _deleted(consumer) == [], "goes with the next full read"
+    assert _repush(db, company_id) == ("done", 1)
+
+    _run(db, company_id, RUN_MODE_RECONCILE)
+    assert _deleted(consumer) == [REFUSED]
+    assert _repush(db, company_id) == ("done", 0)
+
+
+def test_the_refused_number_falls_when_the_press_sends_them(task, consumer):  # noqa: F811
+    db, company_id, engine = task
+    consumer.script[REFUSED] = ["failed", "failed"]
+    _press_repush(db, company_id)
+    _run(db, company_id, RUN_MODE_RECONCILE)
+    assert _repush(db, company_id) == ("done", 1)
+
+    _press_run_now(db, company_id)
+    assert _repush(db, company_id) == ("done", 1), "refused again"
+
+    # A refusal after the re-push ended is not the re-push's. The test database
+    # keeps whole seconds, so everything so far moves two minutes back.
+    back = timedelta(minutes=2)
+    for row in db.query(AcStagedRecord).filter(AcStagedRecord.company_id == company_id):
+        row.created_at -= back
+    mark = db.query(AcWatermark).filter(
+        AcWatermark.company_id == company_id, AcWatermark.entity_type == ENTITY_CUSTOMER
+    ).one()
+    record = dict(mark.cursor_json["repush"])
+    for key in ("startedAt", "readAt", "doneAt"):
+        record[key] = (datetime.fromisoformat(record[key]) - back).isoformat()
+    mark.cursor_json = {**mark.cursor_json, "repush": record}
+    db.commit()
+    consumer.script.clear()
+    consumer.script[f"{DB_NAME}:300-B0002"] = ["failed"]
+    with engine.begin() as conn:
+        conn.exec_driver_sql(
+            "UPDATE debtor SET company_name = 'New', last_modified = '2026-09-02 08:00:00' WHERE acc_no = '300-B0002'"
+        )
+    _press_run_now(db, company_id)
+    assert _sent(consumer)[REFUSED] >= 1
+    assert _repush(db, company_id) == ("done", 0)
