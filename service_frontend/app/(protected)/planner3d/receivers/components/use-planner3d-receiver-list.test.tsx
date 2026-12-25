@@ -3,7 +3,7 @@
  * (`planner3d_receivers.remove`), and a committed one refreshes the page.
  */
 import { renderHook } from '@testing-library/react';
-import { describe, expect, it, vi } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { usePlanner3dReceiverList } from './use-planner3d-receiver-list';
 
 vi.mock('next-auth/react', () => ({
@@ -14,7 +14,24 @@ vi.mock('@/services/planner3d-service', () => ({
   planner3dService: { listReceivers: (...a: unknown[]) => listReceivers(...a) },
 }));
 
+afterEach(() => vi.restoreAllMocks());
+
+const urlWidth = (phone: boolean) => {
+  vi.spyOn(window, 'matchMedia').mockImplementation(
+    (query) =>
+      ({ matches: phone && query === '(max-width: 639px)', media: query, addEventListener: vi.fn(), removeEventListener: vi.fn() }) as unknown as MediaQueryList,
+  );
+  const { result } = renderHook(() => usePlanner3dReceiverList(vi.fn(), vi.fn()));
+  return result.current.columns.find((c) => c.id === 'url')?.size;
+};
+
 describe('usePlanner3dReceiverList', () => {
+  // The first column stays in view on a phone: a 341 px table must still show a whole time (145 px) and the row menu (60 px).
+  it('leaves room for a whole time next to the URL on a phone, and keeps it wide on a desktop', () => {
+    expect(341 - 60 - (urlWidth(true) ?? 341)).toBeGreaterThanOrEqual(145);
+    expect(urlWidth(false)).toBe(270);
+  });
+
   it('removes through the grace window and refreshes after a commit', () => {
     const onChanged = vi.fn();
     const { result } = renderHook(() => usePlanner3dReceiverList(vi.fn(), onChanged));
