@@ -6,6 +6,8 @@ import ts from 'typescript';
 import { describe, expect, it } from 'vitest';
 
 const DATE_TIME_COLUMN_MIN = 210;
+/** What the table gives a column that sets no size. */
+const DEFAULT_SIZE = 150;
 const FORMATTER = /\w*DateTime\(/;
 
 function narrowColumns(file: string, text: string): { found: number; narrow: string[] } {
@@ -14,11 +16,12 @@ function narrowColumns(file: string, text: string): { found: number; narrow: str
   let shows = FORMATTER;
   const names = new Set<string>();
   const collect = (node: ts.Node): void => {
-    if (
-      ts.isVariableDeclaration(node) && ts.isIdentifier(node.name) && node.initializer
-      && ts.isArrowFunction(node.initializer) && shows.test(node.initializer.getText())
-    ) {
-      names.add(node.name.text);
+    const helper = ts.isVariableDeclaration(node) && ts.isIdentifier(node.name) && node.initializer
+      && ts.isArrowFunction(node.initializer) ? node.initializer
+      : ts.isFunctionDeclaration(node) ? node : undefined;
+    const name = ts.isVariableDeclaration(node) || ts.isFunctionDeclaration(node) ? node.name?.getText() : undefined;
+    if (helper && name && shows.test(helper.getText())) {
+      names.add(name);
       shows = new RegExp([FORMATTER.source, ...Array.from(names, (n) => `\\b${n}\\(`)].join('|'));
     }
     ts.forEachChild(node, collect);
@@ -26,18 +29,21 @@ function narrowColumns(file: string, text: string): { found: number; narrow: str
   collect(source);
   const result = { found: 0, narrow: [] as string[] };
   const check = (column: ts.Node, size: ts.Node | undefined): void => {
-    if (!size || !ts.isNumericLiteral(size) || !shows.test(column.getText())) return;
+    if ((size && !ts.isNumericLiteral(size)) || !shows.test(column.getText())) return;
     result.found += 1;
-    if (Number(size.text) >= DATE_TIME_COLUMN_MIN) return;
-    const line = source.getLineAndCharacterOfPosition(size.getStart()).line + 1;
-    result.narrow.push(`${file}:${line} (${size.text})`);
+    const width = size ? Number(size.getText()) : DEFAULT_SIZE;
+    if (width >= DATE_TIME_COLUMN_MIN) return;
+    const line = source.getLineAndCharacterOfPosition((size ?? column).getStart()).line + 1;
+    result.narrow.push(`${file}:${line} (${width})`);
   };
   const visit = (node: ts.Node): void => {
     if (ts.isObjectLiteralExpression(node)) {
-      const size = node.properties.find(
-        (p): p is ts.PropertyAssignment => ts.isPropertyAssignment(p) && p.name.getText() === 'size',
-      );
-      check(node, size?.initializer);
+      const named = (name: string) => node.properties.find((p) => p.name?.getText() === name);
+      const size = named('size');
+      // `size,` (a passed-in width) is checked where it is passed.
+      if (named('cell') && !(size && ts.isShorthandPropertyAssignment(size))) {
+        check(node, size && ts.isPropertyAssignment(size) ? size.initializer : undefined);
+      }
     }
     // `col('at', 'Time', 210, cell)`
     if (ts.isCallExpression(node) && node.expression.getText() === 'col') check(node, node.arguments[2]);
@@ -50,10 +56,13 @@ function narrowColumns(file: string, text: string): { found: number; narrow: str
 describe('date and time columns', () => {
   it('sees a narrow column, also through a local helper', () => {
     const text = `const when = (v) => formatDateTime(v);
-      const range = (v) => when(v) + when(v);
+      function range(v) { return when(v) + when(v); }
       const columns = [{ id: 'a', cell: () => range(1), size: 180 }, { id: 'b', cell: () => 'x', size: 90 }];
-      col('at', 'Time', 170, () => when(1));`;
-    expect(narrowColumns('x.tsx', text)).toEqual({ found: 2, narrow: ['x.tsx:3 (180)', 'x.tsx:4 (170)'] });
+      col('at', 'Time', 170, () => when(1));
+      const more = [{ id: 'c', cell: () => when(1) }];`;
+    expect(narrowColumns('x.tsx', text)).toEqual({
+      found: 3, narrow: ['x.tsx:3 (180)', 'x.tsx:4 (170)', 'x.tsx:5 (150)'],
+    });
   });
 
   it('are all wide enough', () => {

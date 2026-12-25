@@ -2,6 +2,7 @@
 import type { ReactNode } from 'react';
 import { render, renderHook } from '@testing-library/react';
 import { describe, expect, it, vi } from 'vitest';
+import { useDocFeedIssuesListConfig } from './use-doc-feed-issues-list-config';
 import { useDocFeedRunsListConfig } from './use-doc-feed-runs-list-config';
 import { useDocFeedsListConfig } from './use-doc-feeds-list-config';
 
@@ -33,5 +34,10 @@ describe('document feed days', () => {
   it.each([['2026-12-25', '25/12/2026'], [null, '-']])('covered through %s reads %s', (cursorDay, expected) => {
     const { result } = renderHook(() => useDocFeedsListConfig(options));
     expect(cellText(result.current.columns, 'cursorDay', { cursorDay })).toBe(expected);
+  });
+
+  it.each([['2026-09-29', '29/09/2026'], [null, '-']])('an issue document date %s reads %s', (docDate, expected) => {
+    const { result } = renderHook(() => useDocFeedIssuesListConfig('co-1'));
+    expect(cellText(result.current.columns, 'docDate', { docDate })).toBe(expected);
   });
 });
