@@ -52,6 +52,7 @@ from ..mapping import (
     TRANSFORMS,
     MappingEngine,
     MappingRow,
+    profile_for_task,
 )
 from ..formula import (
     LINE_AGGREGATE_NAMES,
@@ -2880,6 +2881,8 @@ class CompanyService:
         engine = MappingEngine(
             rows,
             entity_type=entity_type,
+            # As the run reads it: an open REST or database record is flat.
+            profile=profile_for_task(entity_type, config.source_impl, config.source_config),
             database_name=identity_scope(
                 self.db, tenant_id, company, entity_type, config.source_config
             ),

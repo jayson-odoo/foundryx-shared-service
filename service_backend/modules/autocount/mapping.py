@@ -1567,6 +1567,20 @@ def flat_profile(entity_type: str, key_columns: Sequence[str]) -> EntityProfile:
     )
 
 
+def profile_for_task(
+    entity_type: str, source_impl: str, source_config: Optional[Dict[str, Any]]
+) -> Optional[EntityProfile]:
+    """The profile for the shape of the rows a task's source gives. ``None`` =
+    the entity's own (the vendor envelope). A database or open REST task gives
+    FLAT rows, whose identity is the task's own key columns."""
+    from .models import SOURCE_IMPL_AUTOCOUNT_HTTP, SOURCE_IMPL_SQL_DB  # models imports this module's readers
+
+    if source_impl not in (SOURCE_IMPL_SQL_DB, SOURCE_IMPL_AUTOCOUNT_HTTP):
+        return None
+    name = "keyColumns" if source_impl == SOURCE_IMPL_SQL_DB else "keyFields"
+    return flat_profile(entity_type, (source_config or {}).get(name) or [])
+
+
 class UnknownEntityProfile(Exception):
     """A configured entity has no profile. LOUD - mapping it as a GRN would
     produce a canonical record of the wrong shape and no error at all."""

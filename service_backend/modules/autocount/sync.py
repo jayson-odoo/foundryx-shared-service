@@ -88,6 +88,7 @@ from .mapping import (
     build_mapping_rows_for_run,
     flat_profile,
     profile_for,
+    profile_for_task,
 )
 from .models import (
     DELIVERY_MODE_PULL,
@@ -994,19 +995,7 @@ def run_autocount_sync(db: Session, job: BackgroundJob) -> None:
         # reads like a mapping mistake and is not one. An HTTP (open REST)
         # task's rows are flat too (sprint-5/08) - its key list lives under
         # ``keyFields``, not the DB path's ``keyColumns``.
-        profile=(
-            flat_profile(
-                entity_type,
-                (config.source_config or {}).get(
-                    "keyColumns"
-                    if config.source_impl == SOURCE_IMPL_SQL_DB
-                    else "keyFields"
-                )
-                or [],
-            )
-            if config.source_impl in (SOURCE_IMPL_SQL_DB, SOURCE_IMPL_AUTOCOUNT_HTTP)
-            else None
-        ),
+        profile=profile_for_task(entity_type, config.source_impl, config.source_config),
         # Masters mint a COMPANY-QUALIFIED ``source_ref`` (AC-14-10). The name
         # comes from the discovered company, never from operator input - and it
         # is what stops company B's ``AutoKey=1`` overwriting company A's.
