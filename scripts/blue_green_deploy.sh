@@ -527,7 +527,7 @@ if [ "$STUDIO_ENABLED" = "1" ]; then
   started=1
   start_studio || { started=0; echo "::warning::studio did not start - the release itself is complete; check foundryx_ss_studio on the host, then deploy again"; }
   answers=0
-  if studio_answers 25 "$([ "$started" = 1 ] && echo 7 || echo 3)"; then answers=1; fi
+  if studio_answers 25 "$([ "$started" = 1 ] && echo 12 || echo 3)"; then answers=1; fi
   if [ "$answers" = 0 ] && [ "$started" = 1 ]; then echo "::warning::the studio was started but does not answer - check foundryx_ss_studio on the host"; fi
   if [ "$answers" != "$STUDIO_ROUTED" ]; then
     if route_studio "$answers"; then STUDIO_ROUTED=$answers; else echo "::warning::the studio route was not changed - the release itself is complete; run caddy validate on the host"; fi
