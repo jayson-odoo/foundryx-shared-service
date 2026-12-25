@@ -943,6 +943,20 @@ class StagedRecordRepository:
         refs = [r for r in dict.fromkeys(current_refs) if r]
         if not refs:
             return 0
+        # A refused delete that a press closed is not refused any more either.
+        closed = self.db.query(AcStagedRecord).filter(
+            AcStagedRecord.tenant_id == tenant_id,
+            AcStagedRecord.company_id == company_id,
+            AcStagedRecord.entity_type == entity_type,
+            AcStagedRecord.op == STAGED_OP_DELETE,
+            AcStagedRecord.status == STAGED_DISCARDED,
+            AcStagedRecord.error == REFUSED_DELETE_CLOSED,
+        )
+        back = sorted({ref for (ref,) in closed.with_entities(AcStagedRecord.source_ref)}.intersection(refs))
+        for start in range(0, len(back), _IN_CHUNK):
+            closed.filter(AcStagedRecord.source_ref.in_(back[start : start + _IN_CHUNK])).update(
+                {"error": None}, synchronize_session=False
+            )
         discarded = 0
         revived: List[str] = []
         for start in range(0, len(refs), _IN_CHUNK):

@@ -2890,6 +2890,9 @@ def _stage_deletes(
     after this returns, so a per-row commit here bought nothing but extra
     round trips.
     """
+    # The watermark row before the staged rows and the hashes, as a push does (SS-REPUSH-ALL).
+    watermarks = WatermarkRepository(db)
+    watermarks.lock(watermarks.get_or_create(tenant_id, company_id, entity_type))
     staged_repo = StagedRecordRepository(db)
     staged_repo.discard_stale_deletes(tenant_id, company_id, entity_type, current_refs)
 
@@ -2916,9 +2919,6 @@ def _stage_deletes(
 
     count = 0
     if delete_refs:
-        # The watermark row before the hashes, as everywhere (SS-REPUSH-ALL).
-        watermarks = WatermarkRepository(db)
-        watermarks.lock(watermarks.get_or_create(tenant_id, company_id, entity_type))
         closed = staged_repo.discard_waiting_upserts(tenant_id, company_id, entity_type, delete_refs)
         # Never taken by the CRM: if the record comes back unchanged it must be staged again.
         RowHashRepository(db).invalidate_refs(

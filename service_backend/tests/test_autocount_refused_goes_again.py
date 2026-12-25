@@ -397,6 +397,7 @@ def test_the_refused_number_falls_when_the_press_sends_them(task, consumer):  # 
 def test_a_refused_delete_is_not_counted_once_the_record_is_back(task, consumer, monkeypatch):  # noqa: F811
     """Sent by the re-push, gone, its delete refused and closed, then back unchanged: nothing is left to send."""
     db, company_id, engine = task
+    _two_minutes_later(db, company_id)
     consumer.script.clear()
     consumer.script[f"{DB_NAME}:300-B0000"] = ["retryable", "retryable"]
     _press_repush(db, company_id)
