@@ -26,9 +26,9 @@ const urlWidth = (phone: boolean) => {
 };
 
 describe('usePlanner3dReceiverList', () => {
-  // The first column stays in view on a phone: a 341 px table must still show a whole time (145 px) and the row menu (60 px).
+  // The first column stays in view on a phone: a 341 px table must still show a whole time (up to 155 px) and the row menu (60 px).
   it('leaves room for a whole time next to the URL on a phone, and keeps it wide on a desktop', () => {
-    expect(341 - 60 - (urlWidth(true) ?? 341)).toBeGreaterThanOrEqual(145);
+    expect(341 - 60 - (urlWidth(true) ?? 341)).toBeGreaterThanOrEqual(155);
     expect(urlWidth(false)).toBe(270);
   });
 
