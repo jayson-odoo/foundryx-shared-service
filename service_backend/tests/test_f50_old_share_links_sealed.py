@@ -131,3 +131,27 @@ def test_a_workflow_run_names_the_share_not_its_link(client, session_factory, kn
         assert db.get(WorkflowRun, "f50-run-2").actor_id == f"share:{share_id}"
     finally:
         db.close()
+
+
+def test_one_run_that_cannot_be_read_does_not_stop_the_other_cleanups(client, session_factory, monkeypatch):
+    from app.models.workflow import Workflow
+    from app.services import share_service
+
+    db = session_factory()
+    try:
+        db.add(Workflow(id="f50-wf", tenant_id=DEFAULT_TENANT_ID, name="Files"))
+        db.add(WorkflowRun(
+            id="f50-run", tenant_id=DEFAULT_TENANT_ID, workflow_id="f50-wf", definition_snapshot_json={},
+            trigger_payload_json={}, actor_id=f"share:{OLD_SHARE}"))
+        db.commit()
+
+        def broken(_text):
+            raise ValueError("bad row")
+
+        monkeypatch.setattr(share_service.json, "loads", broken)
+        assert hide_share_tokens_in_runs(db) == 0
+        monkeypatch.undo()
+        db.expire_all()
+        assert db.get(WorkflowRun, "f50-run").actor_id == f"share:{OLD_SHARE}"  # rolled back, tried again next time
+    finally:
+        db.close()

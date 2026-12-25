@@ -92,6 +92,10 @@ plaintext, ORM lookups by hash find legacy links, an old-colour INSERT is hashed
 Downgrade drops triggers, functions, indexes and the new columns; the plaintext stays nullable.
 After a rollback, links minted after the deploy stop working (no plaintext) and the
 mailed-once links whose plaintext was cleared stop working too (60 min / 7 days / TTL, re-send).
+Since F50 **do not downgrade past FOSS-27**: the first housekeeping pass (as soon as the new version
+starts, even if that deploy is then aborted) leaves old share, board and status links only in the
+hash and `*_enc` columns, which the downgrade drops, so every one of them would be lost for good.
+Rolling back the code alone is safe: any version since FOSS-27 reads the sealed copy.
 
 Follow-up F50 (FOSS-27-B), first half, done: the dispatcher's housekeeping seals the legacy
 plaintext of reshown links into `*_enc` and nulls it (`seal_legacy_link_tokens`), and replaces the
@@ -105,6 +109,9 @@ on a later pass. Check after the deploy that the plaintext is gone:
 Second half, a release after that count is 0 on production: drop the plaintext columns, the
 triggers and the descriptor's legacy fallback. Not in the same release: the running version still
 selects the column while a deploy swaps, and after a rollback.
+
+Still open after that: the omnichannel message log and the ideation mail bodies keep the links they sent
+(section 6 and S3 of section 7).
 
 ## 2. Assertions without `exp`
 

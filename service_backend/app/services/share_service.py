@@ -787,26 +787,31 @@ def hide_share_tokens_in_runs(db: Session, limit: int = 500) -> int:
     def swap(value: Any, old: str, new: str) -> Any:
         return None if value is None else json.loads(json.dumps(value).replace(old, new))
 
-    runs = (
-        db.query(WorkflowRun)
-        .filter(WorkflowRun.actor_id.like("share:%"), func.length(WorkflowRun.actor_id) > _SHARE_ACTOR_LEN)
-        .limit(limit)
-        .with_for_update(skip_locked=True)
-        .all()
-    )
-    for run in runs:
-        raw = run.actor_id[len("share:"):]
-        share = (
-            db.query(FileShare.id)
-            .filter(FileShare.tenant_id == run.tenant_id, FileShare.token.matches(raw))
-            .first()
+    try:
+        runs = (
+            db.query(WorkflowRun)
+            .filter(WorkflowRun.actor_id.like("share:%"), func.length(WorkflowRun.actor_id) > _SHARE_ACTOR_LEN)
+            .limit(limit)
+            .with_for_update(skip_locked=True)
+            .all()
         )
-        name = share.id if share else "removed"
-        run.actor_id = f"share:{name}"
-        run.trigger_payload_json = swap(run.trigger_payload_json, raw, name)
-        run.resume_state_json = swap(run.resume_state_json, raw, name)
-        for node in run.nodes:
-            node.input_json = swap(node.input_json, raw, name)
-            node.output_json = swap(node.output_json, raw, name)
-    db.commit()
-    return len(runs)
+        for run in runs:
+            raw = run.actor_id[len("share:"):]
+            share = (
+                db.query(FileShare.id)
+                .filter(FileShare.tenant_id == run.tenant_id, FileShare.token.matches(raw))
+                .first()
+            )
+            name = share.id if share else "removed"
+            run.actor_id = f"share:{name}"
+            run.trigger_payload_json = swap(run.trigger_payload_json, raw, name)
+            run.resume_state_json = swap(run.resume_state_json, raw, name)
+            for node in run.nodes:
+                node.input_json = swap(node.input_json, raw, name)
+                node.output_json = swap(node.output_json, raw, name)
+        db.commit()
+        return len(runs)
+    except Exception:  # noqa: BLE001 - housekeeping: one bad row must not stop the cleanups after it
+        db.rollback()
+        logger.exception("could not take the old share links out of workflow runs")
+        return 0
