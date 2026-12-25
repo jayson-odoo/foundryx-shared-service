@@ -22,3 +22,5 @@ Tests: `service_backend/tests/test_lead_capture_google_forms.py` (GF),
 | 11 | No secret, token or answer in a log line, an error, an event or a response | GF, GC |
 | 12 | Settings > Integrations shows the origin and the redirect address to copy; Test says in plain words what is wrong; History says who changed which field and never the value | GC, `connection-form-fields.test.tsx`, `connection-history.test.ts` |
 | 13 | No setting name for Google Forms in code, compose, CI or `.env.example` | GC |
+| 14 | The reading is on Lead Capture's Scheduled tasks list with its last run, last error and Run now, for the company's own forms only; the list is unchanged for a company without a form while the channel is off | GF, `run-task-action.test.ts` |
+| 15 | An answer whose personal data was cleaned is not stored again by a run or an import | GF |

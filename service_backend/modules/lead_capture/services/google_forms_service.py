@@ -31,7 +31,7 @@ from sqlalchemy.orm import Session
 
 from app.secrets import decrypt_secret, encrypt_secret
 
-from .. import google_forms, google_forms_app
+from .. import google_forms, google_forms_app, schemas
 from ..google_forms import FormRead, GoogleFormsClient
 from ..google_forms_app import GoogleFormsApp
 from ..google_oauth import GoogleError
@@ -64,6 +64,8 @@ MORE_WAITING = "More answers are waiting than one run reads; the next run contin
 RECONNECT = "Google no longer accepts this sign-in for the form. Reconnect it."
 NOT_STORED = "An answer could not be stored and was left out. The form's other answers are not affected."
 SIGN_IN_AGAIN = "Sign in to Google again."
+JOB = "google-forms"
+SCHEDULE = "Every 5 minutes"  # the beat entry ``lead-capture-google-forms-due``
 
 
 def _now() -> datetime:
@@ -614,3 +616,62 @@ def run_due(db: Session) -> int:
     for source_id in imports:
         enqueue_import(source_id)
     return len(ids)
+
+
+# ── the Scheduled tasks list ────────────────────────────────────────────────
+
+def scheduled_task(db: Session, tenant_id: str) -> Optional[schemas.ScheduledTask]:
+    """The reading of this company's forms as one task; None while Google
+    Forms is off and the company has no form."""
+    on = google_forms_app.load(db) is not None
+    forms = (
+        db.query(LcSource.name, LcSource.status, LcSource.backfill_last_run_at, LcSource.backfill_last_error)
+        .filter(
+            LcSource.tenant_id == tenant_id,
+            LcSource.platform == PLATFORM_GOOGLE_FORMS,
+            LcSource.status != SOURCE_DISCONNECTED,
+        )
+        .order_by(LcSource.created_at.asc(), LcSource.id.asc())
+        .all()
+    )
+    if not on and not forms:
+        return None
+    runs = [at for at in (backfill_service._aware(f.backfill_last_run_at) for f in forms) if at]
+    errors = [f"{f.name}: {f.backfill_last_error}" for f in forms if f.backfill_last_error]
+    return schemas.ScheduledTask(
+        key=JOB,
+        name="New answers from Google Forms",
+        schedule=SCHEDULE if on else "Off",
+        lastRunAt=max(runs, default=None),
+        lastError=" ".join(errors[:3]) or None,
+        canRun=on and any(f.status == SOURCE_LIVE for f in forms),
+    )
+
+
+def run_now(db: Session, tenant_id: str) -> None:
+    """Hand this company's live forms to the worker, each as the tick does. A
+    form that is being read, or was within the last minute, is left out."""
+    if google_forms_app.load(db) is None:
+        raise SourceError(409, "channel_unavailable", "Google Forms is not available right now.")
+    live = (
+        db.query(LcSource.id, LcSource.backfill_started_at, LcSource.backfill_last_run_at)
+        .filter(
+            LcSource.tenant_id == tenant_id, LcSource.platform == PLATFORM_GOOGLE_FORMS, LcSource.status == SOURCE_LIVE
+        )
+        .order_by(LcSource.created_at.asc(), LcSource.id.asc())
+        .all()
+    )
+    db.rollback()  # no read transaction held open while the worker runs
+    if not live:
+        raise SourceError(409, "source_not_connected", "No Google Form is connected.")
+    now, wait = _now(), backfill_service.RUN_NOW_COOLDOWN_SECONDS
+
+    def older(at: Optional[datetime], age: timedelta) -> bool:
+        at = backfill_service._aware(at)
+        return at is None or now - at >= age
+
+    ready = [sid for sid, started, last in live if older(started, STALE_CLAIM) and older(last, timedelta(seconds=wait))]
+    if not ready:
+        raise SourceError(429, "backfill_cooldown", "The forms were just read. Try again in a minute.", retry_after=wait)
+    for source_id in ready:
+        backfill_service.enqueue_backfill(source_id)

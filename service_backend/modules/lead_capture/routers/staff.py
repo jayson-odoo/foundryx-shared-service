@@ -25,6 +25,7 @@ from ..services import (
     google_source_service,
     key_service,
     read_service,
+    scheduled_tasks as task_service,
     source_service,
 )
 
@@ -149,7 +150,7 @@ def clean_up_history(user: User = Depends(_VIEW), db: Session = Depends(get_db))
 
 @router.get("/scheduled-tasks", response_model=schemas.ScheduledTaskList)
 def scheduled_tasks(user: User = Depends(_VIEW), db: Session = Depends(get_db)) -> schemas.ScheduledTaskList:
-    return schemas.ScheduledTaskList(data=clean_up_service.list_tasks(db, user.tenant_id))
+    return schemas.ScheduledTaskList(data=task_service.list_tasks(db, user.tenant_id))
 
 
 @router.post("/scheduled-tasks/{job}/run", response_model=schemas.ScheduledTaskList)
@@ -160,10 +161,10 @@ def run_scheduled_task(
     db: Session = Depends(get_db),
 ) -> schemas.ScheduledTaskList:
     try:
-        clean_up_service.run_now(db, user.tenant_id, job, user_id=actor_id, on_behalf_of=user.id)
-    except clean_up_service.CleanUpError as exc:
+        tasks = task_service.run_now(db, user.tenant_id, job, user_id=actor_id, on_behalf_of=user.id)
+    except (clean_up_service.CleanUpError, source_service.SourceError) as exc:
         raise _http(exc)
-    return schemas.ScheduledTaskList(data=clean_up_service.list_tasks(db, user.tenant_id))
+    return schemas.ScheduledTaskList(data=tasks)
 
 
 @router.post("/keys", response_model=schemas.KeyCreated, status_code=201)

@@ -169,6 +169,7 @@ class ScheduledTask(ApiModel):
     lastRunAt: Optional[datetime] = None
     lastError: Optional[str] = None
     canRun: bool = True
+    running: bool = False  # Run now handed it to the worker
 
 
 class ScheduledTaskList(BaseModel):
