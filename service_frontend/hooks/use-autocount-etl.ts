@@ -117,6 +117,7 @@ export function useAutocountEtlTask(
   // Back on a page left open: what another window or a run changed shows
   // without a loader (F1030). Unsaved edits keep the form they started from.
   const rereadRef = useRef<() => void>(() => {});
+  const rereading = useRef(false);
   useEffect(() => {
     let left = false;
     let newest = 0;
@@ -125,7 +126,9 @@ export function useAutocountEtlTask(
       if (!before) return;
       newest += 1;
       const mine = newest;
+      rereading.current = true;
       const fresh = await autocountService.getEtlTask(companyId, entityType).catch(() => null);
+      if (mine === newest) rereading.current = false;
       // A save, a run or a later read that came meanwhile is newer than this one.
       if (left || !fresh || mine !== newest || latest.current !== before) return;
       setTask(
@@ -145,6 +148,7 @@ export function useAutocountEtlTask(
     window.addEventListener('focus', onFocus);
     return () => {
       left = true;
+      rereading.current = false;
       window.removeEventListener('focus', onFocus);
     };
   }, [companyId, editing, entityType]);
@@ -185,7 +189,8 @@ export function useAutocountEtlTask(
       autocountService
         .getEtlTask(companyId, entityType)
         .then((loaded) => {
-          if (cancelled || latest.current !== asked) return;
+          // A full read that is open is newer than this answer.
+          if (cancelled || rereading.current || latest.current !== asked) return;
           setTask((shown) => (shown ? { ...shown, ...runFieldsOf(loaded, shown) } : shown));
         })
         .catch(() => {

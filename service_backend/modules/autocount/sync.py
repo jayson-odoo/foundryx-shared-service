@@ -2916,6 +2916,9 @@ def _stage_deletes(
 
     count = 0
     if delete_refs:
+        # The watermark row before the hashes, as everywhere (SS-REPUSH-ALL).
+        watermarks = WatermarkRepository(db)
+        watermarks.lock(watermarks.get_or_create(tenant_id, company_id, entity_type))
         closed = staged_repo.discard_waiting_upserts(tenant_id, company_id, entity_type, delete_refs)
         # Never taken by the CRM: if the record comes back unchanged it must be staged again.
         RowHashRepository(db).invalidate_refs(
@@ -3071,10 +3074,14 @@ def _finish_repush(
     db: Session, watermark_row, *, tenant_id: str, company_id: str, entity_type: str
 ) -> None:
     """Write the re-push's done time when its read is complete and nothing
-    waits any more. Counts only while a re-push is sending; the caller commits."""
+    waits any more. Counts only while a re-push is sending, or while a finished
+    one still says "refused"; the caller commits."""
     WatermarkRepository(db).lock(watermark_row)
     cursor = watermark_row.cursor_json
-    if not repush_progress.is_sending(cursor):
+    finished = repush_progress.finished_at(cursor)
+    if not repush_progress.is_sending(cursor) and not (
+        finished and repush_progress.state_of(cursor)["refused"]
+    ):
         return
     staged = StagedRecordRepository(db)
     if staged.count_pending_for_entity(
@@ -3082,14 +3089,14 @@ def _finish_repush(
     ):
         return
     now = datetime.now(timezone.utc)
-    watermark_row.cursor_json = repush_progress.mark_done(
-        cursor,
-        refused=staged.count_refused_since(
-            tenant_id, company_id, entity_type,
-            since=repush_progress.started_at(cursor) or now,
-        ),
-        now=now,
+    refused = staged.count_refused_since(
+        tenant_id, company_id, entity_type,
+        since=repush_progress.started_at(cursor) or now, until=finished,
     )
+    if finished:
+        watermark_row.cursor_json = repush_progress.recount(cursor, refused=refused)
+    else:
+        watermark_row.cursor_json = repush_progress.mark_done(cursor, refused=refused, now=now)
 
 
 def _push_walk_is_complete(result: FetchResult) -> bool:

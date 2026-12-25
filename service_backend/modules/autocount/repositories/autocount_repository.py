@@ -575,6 +575,10 @@ class FieldMappingRepository:
         return deleted
 
 
+# On a refused delete that a press closed (``ask_refused_again``).
+REFUSED_DELETE_CLOSED = "Refused. Goes again with the next full read."
+
+
 class StagedRecordRepository:
     def __init__(self, db: Session):
         self.db = db
@@ -785,33 +789,45 @@ class StagedRecordRepository:
         )
 
     def count_refused_since(
-        self, tenant_id: str, company_id: str, entity_type: str, *, since: datetime
+        self, tenant_id: str, company_id: str, entity_type: str, *,
+        since: datetime, until: Optional[datetime] = None,
     ) -> int:
-        """Records refused by the consumer, or not mappable, since ``since`` -
-        each record once, and not one that was sent later on. Read once per
-        re-push (by the run that finishes it), never on a page load."""
+        """Records refused by the consumer, or not mappable, since ``since`` (and
+        stored by ``until``) - each record once, and not one that was sent later
+        on. A refused delete that a press closed still counts until it went
+        through. Read by the run that finishes a re-push, and by later runs only
+        while that number is not zero; never on a page load."""
         # ``created_at`` is the database's own stamp and may hold whole seconds;
         # a second early costs nothing (that record was read again since).
         since = since - timedelta(seconds=1)
         sent = aliased(AcStagedRecord)
+        closed_by_press = and_(
+            AcStagedRecord.op == STAGED_OP_DELETE,
+            AcStagedRecord.status == STAGED_DISCARDED,
+            AcStagedRecord.error == REFUSED_DELETE_CLOSED,
+        )
         return int(
             self.db.query(func.count(func.distinct(AcStagedRecord.source_ref)))
             .filter(
                 AcStagedRecord.tenant_id == tenant_id,
                 AcStagedRecord.company_id == company_id,
                 AcStagedRecord.entity_type == entity_type,
-                AcStagedRecord.status == STAGED_FAILED,
+                or_(AcStagedRecord.status == STAGED_FAILED, closed_by_press),
                 or_(
                     AcStagedRecord.created_at >= since,
                     AcStagedRecord.last_offered_at >= since,
                 ),
+                *([AcStagedRecord.created_at <= until] if until is not None else []),
                 ~exists().where(
                     sent.tenant_id == AcStagedRecord.tenant_id,
                     sent.company_id == AcStagedRecord.company_id,
                     sent.entity_type == AcStagedRecord.entity_type,
                     sent.source_ref == AcStagedRecord.source_ref,
                     sent.status == STAGED_PUSHED,
-                    sent.created_at > AcStagedRecord.created_at,
+                    or_(
+                        sent.created_at > AcStagedRecord.created_at,
+                        and_(closed_by_press, sent.pushed_at > AcStagedRecord.last_offered_at),
+                    ),
                 ),
             )
             .scalar()
@@ -1041,7 +1057,8 @@ class StagedRecordRepository:
           A record that never mapped was never offered and stays as it is.
         * A refused delete is closed, not offered. Its row hash is still there, so the
           next full read stages the delete again if the record is still missing, and
-          never when it came back.
+          never when it came back. ``REFUSED_DELETE_CLOSED`` says why it was closed,
+          so a re-push still counts it as refused.
         """
         refused = (
             AcStagedRecord.tenant_id == tenant_id,
@@ -1103,7 +1120,7 @@ class StagedRecordRepository:
         deletes = self.db.execute(
             update(AcStagedRecord)
             .where(*refused, AcStagedRecord.op == STAGED_OP_DELETE)
-            .values(status=STAGED_DISCARDED)
+            .values(status=STAGED_DISCARDED, error=REFUSED_DELETE_CLOSED)
             .execution_options(synchronize_session=False)
         ).rowcount
         return records, deletes

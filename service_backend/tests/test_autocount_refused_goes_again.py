@@ -313,6 +313,27 @@ def _press_repush(db, company_id) -> None:
     EtlService(db).repush_task(DEFAULT_TENANT_ID, company_id, ENTITY_CUSTOMER)
 
 
+def _two_minutes_later(db, company_id) -> None:
+    """The test database keeps whole seconds, so what is stored moves back instead."""
+    back = timedelta(minutes=2)
+    db.expire_all()
+    for row in db.query(AcStagedRecord).filter(AcStagedRecord.company_id == company_id):
+        row.created_at -= back
+        row.last_offered_at = row.last_offered_at and row.last_offered_at - back
+        row.pushed_at = row.pushed_at and row.pushed_at - back
+    mark = db.query(AcWatermark).filter(
+        AcWatermark.company_id == company_id, AcWatermark.entity_type == ENTITY_CUSTOMER
+    ).one()
+    record = (mark.cursor_json or {}).get("repush")
+    if record:
+        moved = {
+            key: (datetime.fromisoformat(record[key]) - back).isoformat()
+            for key in ("startedAt", "readAt", "doneAt")
+        }
+        mark.cursor_json = {**mark.cursor_json, "repush": {**record, **moved}}
+    db.commit()
+
+
 @pytest.fixture
 def repush_with_refused_delete(task, consumer, monkeypatch):  # noqa: F811
     """A re-push is sending: the CRM refused one delete, one record still waits."""
@@ -349,6 +370,7 @@ def test_all_sent_still_counts_a_delete_the_press_closed(repush_with_refused_del
 
 def test_the_refused_number_falls_when_the_press_sends_them(task, consumer):  # noqa: F811
     db, company_id, engine = task
+    _two_minutes_later(db, company_id)
     consumer.script[REFUSED] = ["failed", "failed"]
     _press_repush(db, company_id)
     _run(db, company_id, RUN_MODE_RECONCILE)
@@ -357,19 +379,8 @@ def test_the_refused_number_falls_when_the_press_sends_them(task, consumer):  # 
     _press_run_now(db, company_id)
     assert _repush(db, company_id) == ("done", 1), "refused again"
 
-    # A refusal after the re-push ended is not the re-push's. The test database
-    # keeps whole seconds, so everything so far moves two minutes back.
-    back = timedelta(minutes=2)
-    for row in db.query(AcStagedRecord).filter(AcStagedRecord.company_id == company_id):
-        row.created_at -= back
-    mark = db.query(AcWatermark).filter(
-        AcWatermark.company_id == company_id, AcWatermark.entity_type == ENTITY_CUSTOMER
-    ).one()
-    record = dict(mark.cursor_json["repush"])
-    for key in ("startedAt", "readAt", "doneAt"):
-        record[key] = (datetime.fromisoformat(record[key]) - back).isoformat()
-    mark.cursor_json = {**mark.cursor_json, "repush": record}
-    db.commit()
+    # A refusal after the re-push ended is not the re-push's.
+    _two_minutes_later(db, company_id)
     consumer.script.clear()
     consumer.script[f"{DB_NAME}:300-B0002"] = ["failed"]
     with engine.begin() as conn:
