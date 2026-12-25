@@ -276,17 +276,26 @@ def test_a_pinned_image_adds_the_studio_route_and_starts_it_after_the_swap(tmp_p
     assert result.returncode == 0, result.stdout + result.stderr
     site = (tmp_path / "site.caddy").read_text()
     # handle (not handle_path): the app's basePath is /studio, so the prefix must reach it.
-    assert "\thandle /studio/* {\n" in site and "\t\treverse_proxy 127.0.0.1:3300 {\n" in site
-    assert site.index("handle /studio/*") < site.index("\thandle {\n")
+    assert "\t@studio path /studio /studio/*\n\thandle @studio {\n" in site and "\t\treverse_proxy 127.0.0.1:3300 {\n" in site
+    assert site.index("handle @studio") < site.index("\thandle {\n")
     assert calls.index("sudo caddy reload") < calls.index("--profile studio up -d --no-deps studio")
     assert f" pull {STUDIO_PIN}\n" in calls
+
+
+def test_the_studio_refuses_a_body_larger_than_it_reads(tmp_path):
+    """The studio reads at most 40 MB of a request (its next.config.ts), so a larger one is refused before it."""
+    _run(tmp_path, compose=_studio_compose(STUDIO_PIN), **STUDIO)
+    site = (tmp_path / "site.caddy").read_text()
+    block = site[site.index("handle @studio"):site.index("# Everything else")]
+    assert "\t\trequest_body {\n\t\t\tmax_size 40MiB\n\t\t}\n" in block
+    assert site.count("max_size") == 1  # nothing else on the site is limited here
 
 
 def test_the_studio_is_told_the_visitors_own_address_and_never_one_the_visitor_wrote(tmp_path):
     """Every request sets the header: Cloudflare's client address from Cloudflare's own servers, else the connection's."""
     _run(tmp_path, compose=_studio_compose(STUDIO_PIN), **STUDIO)
     site = (tmp_path / "site.caddy").read_text()
-    block = site[site.index("handle /studio/*"):site.index("# Everything else")]
+    block = site[site.index("handle @studio"):site.index("# Everything else")]
     [ranges] = re.findall(r"^\t\t@cloudflare remote_ip (.+)$", block, re.M)
     [others] = re.findall(r"^\t\t@direct not remote_ip (.+)$", block, re.M)
     assert ranges == others and {"173.245.48.0/20", "2606:4700::/32"} <= set(ranges.split())
