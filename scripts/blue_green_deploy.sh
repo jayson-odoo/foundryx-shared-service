@@ -485,7 +485,7 @@ echo "    redis authenticated PING ok, unauthenticated refused"
 #     cost the studio. NOT health-gated, a studio problem never fails the release. Its cookie secret is derived from
 #     the master secret inside the new backend and reaches compose in a private file that is removed at once: never in
 #     .env, on a command line or in the log. The image is private: it is pulled as the robot account saved in the
-#     operator's Settings > Integrations ("Designer image"), under a throwaway docker config, never the host's own.
+#     Settings > Integrations ("Designer image", see DEPLOY.md), under a throwaway docker config, never the host's own.
 start_studio() (
   # A subshell, so the trap removes the folder on every way out, a killed deploy included. A deploy killed the hard
   # way (KILL, power) runs no trap: the next one, which holds the deploy lock, removes what it left.
@@ -500,7 +500,7 @@ start_studio() (
   mkdir "$work/docker" || exit 1
   login=$(within 20 docker exec "$NEW_BACKEND_CID" python -m modules.planner3d.studio_adapter.image_registry | tail -1)
   if ! [[ "$login" =~ ^[A-Za-z0-9-]+:[A-Za-z0-9_]+$ ]]; then
-    echo "::warning::no sign-in for the designer image - add \"Designer image\" in the operator's Settings > Integrations"
+    echo "::warning::no sign-in for the designer image - add \"Designer image\" in Settings > Integrations"
     exit 1
   fi
   printf '%s' "${login#*:}" | within 20 docker --config "$work/docker" login ghcr.io -u "${login%%:*}" --password-stdin >/dev/null || exit 1

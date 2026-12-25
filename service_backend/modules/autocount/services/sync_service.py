@@ -115,6 +115,7 @@ from ..sinks_sorento import (
     PUSH_REFUSES_LOGGING_FALLBACK,
     SINK_SORENTO,
     SinkAnchorError,
+    SinkContractUnreadable,
     SorentoSinkError,
     codes_from_refs,
     pairs_from_refs,
@@ -624,6 +625,9 @@ class SyncService:
                     failures.append(
                         {"sourceRef": row.source_ref, "error": result.message}
                     )
+        except SinkContractUnreadable as exc:
+            self._release_claim(job, [], exc)
+            raise PushFailed(str(exc)) from exc
         except SorentoSinkError as exc:
             # Batch-level: unresolved. Nothing delivered → release with pushed=[].
             self._release_claim(job, [], exc)
