@@ -3,6 +3,9 @@
 FOSS-27 stored a hash for old links but left their plaintext beside it, so a leaked backup still held working share,
 board and status links. Housekeeping seals the plaintext and clears it. Every value here is a fake test value.
 """
+import json
+from types import SimpleNamespace
+
 import pytest
 from sqlalchemy import select
 
@@ -148,7 +151,7 @@ def test_one_run_that_cannot_be_read_does_not_stop_the_other_cleanups(client, se
         def broken(_text):
             raise ValueError("bad row")
 
-        monkeypatch.setattr(share_service.json, "loads", broken)
+        monkeypatch.setattr(share_service, "json", SimpleNamespace(loads=broken, dumps=json.dumps))
         assert hide_share_tokens_in_runs(db) == 0
         monkeypatch.undo()
         db.expire_all()
