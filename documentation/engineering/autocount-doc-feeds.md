@@ -342,7 +342,8 @@ Cancel SO (`XS`), Cancel PO (`XP`), Consignment (`Consignment`) and Consignment 
   `consignment_returns`. Each needs contract >= 2.8 with its own name in `entities`
   (`CONTRACT_GATED_ENTITIES`). Below that gate `auto_push` and `approve()` refuse with
   `CONTRACT_GATE`, and rows stay STAGED. This holds for every row of `CONTRACT_GATED_ENTITIES`: there is
-  no second list to keep (F1326, brand and branch were missing from it).
+  no second list to keep (F1326, brand and branch were missing from it). A CRM that does not answer its
+  version is not "too old": the rows stay STAGED too, and the run says that Sorento did not answer.
 - **Body:** `{companyCode, book, records}`. `book` is the book of the company's own `delivery_orders`
   feed row, else its `goods_receive_notes` row (`http_source.book.linked_document_book`). It fails
   closed when the company has none.

@@ -366,7 +366,8 @@ CONTRACT_VERSION_UNREADABLE_MESSAGE = (
 
 class ContractVersionUnreadable(AutocountServiceError):
     """The consumer's contract version could not be read for an entity in
-    ``CONTRACT_FIELD_ENTITIES`` (SS-SO-CREATED-BY)."""
+    ``CONTRACT_FIELD_ENTITIES`` (SS-SO-CREATED-BY) or ``CONTRACT_GATED_ENTITIES``
+    (F1326)."""
 
 
 class EntityConfigNotFound(AutocountServiceError):
