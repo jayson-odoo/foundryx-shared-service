@@ -407,6 +407,11 @@ export function mergeTaskEcho(
   return next;
 }
 
+/** Whether the page has to read the task again by itself. */
+export function isSending(task: Pick<AutocountEtlTask, 'waitingToSend' | 'repush'>): boolean {
+  return (task.waitingToSend ?? 0) > 0 || (task.repush != null && task.repush.state !== 'done');
+}
+
 /**
  * The Schedule tab's prerequisite line for a shut `pushGate` (sprint-5/13,
  * AC-13-40) - `null` never reaches here (the caller only renders this when

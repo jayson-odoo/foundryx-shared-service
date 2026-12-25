@@ -55,7 +55,8 @@ class SqlDocumentCapExceeded(SqlSourceError):
     """A document task's per-header ``lineQuery`` fan-out exceeded its safety
     cap - one header's own line count (S5 review SHOULD-FIX 3). Raised from
     ``SqlDbSource._read_lines`` BEFORE any hash write, same fail-safe
-    contract as ``SqlDeleteGuardExceeded``: nothing is staged or pushed. The
+    contract as ``SqlDeleteGuardExceeded``: nothing of that page is staged and
+    the run pushes nothing (pages stored before it wait for the next run). The
     sibling per-run "too many changed headers" cap is gone (plan sprint-5/03
     S1, AC-03-01) - paging is the bound now."""
 
@@ -67,8 +68,9 @@ class SqlFilterFormulaError(SqlSourceError):
     distinct from a save-time parse failure (caught by
     `validate_source_config`'s own gate, which makes this exceedingly rare).
     Raised from `SqlDbSource._read` BEFORE any hash write, same fail-safe
-    contract as `SqlDeleteGuardExceeded`/`SqlDocumentCapExceeded`: nothing is
-    staged or pushed - a broken filter must be a visible, named task error,
+    contract as `SqlDeleteGuardExceeded`/`SqlDocumentCapExceeded`: nothing of
+    that page is staged and the run pushes nothing (pages stored before it
+    wait for the next run) - a broken filter must be a visible, named task error,
     never a silent fail-open that keeps every header with no sign anything
     is wrong."""
 

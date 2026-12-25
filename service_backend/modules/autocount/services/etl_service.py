@@ -31,6 +31,7 @@ from app.jobs.service import JobService
 from app.models.connection import Connection
 from app.secrets import decrypt_secret
 
+from .. import repush_progress
 from ..activity import (
     ACTIVITY_ERROR,
     ACTIVITY_SUCCESS,
@@ -81,6 +82,7 @@ from ..models import (
     SOURCE_IMPL_SQL_DB,
     SYNC_MODE_SCHEDULED_REVIEW,
     AcEntityConfig,
+    AcWatermark,
 )
 from ..repositories import (
     ConnectionRepository,
@@ -88,6 +90,7 @@ from ..repositories import (
     EntityConfigRepository,
     PullSnapshotRepository,
     RowHashRepository,
+    StagedRecordRepository,
     SyncJobRepository,
     SyncRunRepository,
     TaskIncidentRepository,
@@ -477,6 +480,17 @@ class EtlTaskView:
     # sends (``ac_sync_run.requests`` / ``requests_failed``); None = no run.
     last_run_requests: Optional[int] = None
     last_run_requests_failed: Optional[int] = None
+    # ── what still waits (SS-REPUSH-ALL) ─────────────────────────────────────
+    # The rows the next pushes take, all of them; 0 for a task that never sends
+    # by itself (pull, vendor API).
+    waiting_to_send: int = 0
+    # ``repush_progress.state_of``; None = no re-push was ever pressed.
+    repush: Optional[Dict[str, Any]] = None
+    # When sending goes on, set only while it is held back (off hours).
+    send_resumes_at: Optional[datetime] = None
+    # The last run's own error, set only when it sent none although some wait,
+    # or when the read of a re-push failed.
+    send_error: Optional[str] = None
     # ── schedule (plan 22 S3, AC-22-12/13) ───────────────────────────────────
     next_incremental_at: Optional[datetime] = None
     next_reconcile_at: Optional[datetime] = None
@@ -1475,11 +1489,16 @@ class EtlService:
         """The last FINISHED run's consumer sends / failed sends (one indexed
         read on ``ix_ac_sync_run_finished``); a skipped tick (no outcome) or a
         still-open run is not "the last run"."""
-        empty: Dict[str, Optional[int]] = {"last_run_requests": None, "last_run_requests_failed": None}
+        empty: Dict[str, Optional[int]] = {
+            "last_run_requests": None, "last_run_requests_failed": None, "last_run_sent": None,
+        }
         if tenant_id is None:
             return empty
         row = (
-            self.db.query(AcSyncRun.requests, AcSyncRun.requests_failed)
+            self.db.query(
+                AcSyncRun.requests, AcSyncRun.requests_failed,
+                AcSyncRun.pushed_count, AcSyncRun.deleted_count,
+            )
             .filter(
                 AcSyncRun.tenant_id == tenant_id,
                 AcSyncRun.company_id == company_id,
@@ -1492,7 +1511,85 @@ class EtlService:
         )
         if row is None:
             return empty
-        return {"last_run_requests": row[0], "last_run_requests_failed": row[1]}
+        return {
+            "last_run_requests": row[0],
+            "last_run_requests_failed": row[1],
+            "last_run_sent": int(row[2] or 0) + int(row[3] or 0),
+        }
+
+    def _send_status(
+        self,
+        company_id: str,
+        entity_type: str,
+        config: Optional[AcEntityConfig],
+        *,
+        last_run_sent: Optional[int],
+        now: Optional[datetime] = None,
+    ) -> Dict[str, Any]:
+        """What still waits, how far the re-push is, and what holds it back."""
+        if (
+            config is None
+            or config.source_impl not in (SOURCE_IMPL_SQL_DB, SOURCE_IMPL_AUTOCOUNT_HTTP)
+            or config.delivery_mode == DELIVERY_MODE_PULL
+        ):
+            return {}
+        from ..sync import AUTOCOUNT_SYNC
+
+        now = now or datetime.now(timezone.utc)
+        waiting = StagedRecordRepository(self.db).count_pending_for_entity(
+            config.tenant_id, company_id, entity_type, job_type=AUTOCOUNT_SYNC
+        )
+        watermark = WatermarkRepository(self.db).get(config.tenant_id, company_id, entity_type)
+        repush = repush_progress.state_of(
+            watermark.cursor_json if watermark is not None else None
+        )
+        if config.etl_status == ETL_STATUS_DRAFT:
+            repush = None  # nothing runs for a draft
+        active = config.etl_status == ETL_STATUS_ACTIVE
+        # A read that failed after the press; an older error is not about it.
+        read_failed = (
+            repush is not None
+            and repush["state"] == repush_progress.REPUSH_READING
+            and config.last_run_at is not None
+            and repush["started_at"] is not None
+            and config.last_run_at >= repush["started_at"]
+        )
+        return {
+            "waiting_to_send": waiting,
+            "repush": repush,
+            "send_resumes_at": (
+                self._held_back_until(config, now) if active and waiting else None
+            ),
+            "send_error": (
+                config.last_run_error
+                if active and (waiting or read_failed) and last_run_sent == 0
+                else None
+            ),
+        }
+
+    def _held_back_until(self, config: AcEntityConfig, now: datetime) -> Optional[datetime]:
+        """When the next run is allowed, if it is held back past the task's own
+        interval (its off hours, or the CRM's office hours: the sweep parks
+        ``next_incremental_at`` there). ``None`` while a run is going."""
+        schedule = self._schedule_source_config(config)
+        runs = [config.next_reconcile_at]
+        if config.next_incremental_at is not None:
+            runs.append(
+                defer_past_quiet_hours(schedule, max(config.next_incremental_at, now))
+            )
+        due = min((at for at in runs if at is not None), default=None)
+        if due is None or due <= now:
+            return None
+        open_schedule = {**schedule, "quietHoursEnabled": False}
+        usual, _reconcile = self.next_run_times(open_schedule, now=now)
+        if not in_quiet_hours(schedule, now) and due <= usual + timedelta(minutes=1):
+            return None
+        from ..sync import AUTOCOUNT_SYNC
+
+        running = SyncJobRepository(self.db).first_unfinished(
+            config.tenant_id, AUTOCOUNT_SYNC, config.company_id, config.entity_type
+        )
+        return due if running is None else None
 
     def get_task(self, tenant_id: str, company_id: str, entity_type: str) -> EtlTaskView:
         self._require_task_entity(tenant_id, company_id, entity_type)
@@ -1528,6 +1625,11 @@ class EtlService:
             # never-saved draft shows (and on first save stores) MYT.
             if config.source_config and "reconcileTimezone" not in config.source_config:
                 merged["reconcileTimezone"] = None
+        sends = self._last_run_sends(
+            tenant_id or (config.tenant_id if config is not None else None),
+            company_id, entity_type,
+        )
+        last_run_sent = sends.pop("last_run_sent")
         return EtlTaskView(
             company_id=company_id,
             entity_type=entity_type,
@@ -1559,9 +1661,9 @@ class EtlService:
             last_run_error_code=(
                 config.last_run_error_code if config is not None else None
             ),
-            **self._last_run_sends(
-                tenant_id or (config.tenant_id if config is not None else None),
-                company_id, entity_type,
+            **sends,
+            **self._send_status(
+                company_id, entity_type, config, last_run_sent=last_run_sent
             ),
             next_incremental_at=(
                 config.next_incremental_at if config is not None else None
@@ -2618,6 +2720,7 @@ class EtlService:
                 for key in POPULATION_DEFINING_KEYS
             )
             if narrowed:
+                self._lock_watermark(tenant_id, company_id, entity_type)
                 RowHashRepository(self.db).clear_all(tenant_id, company_id, entity_type)
         #     !!  A keyColumns CHANGE IS AN IDENTITY CHANGE, EVERY ENTITY -
         #         NOT JUST A DOCUMENT'S NARROWED POPULATION (S2, review
@@ -2638,6 +2741,7 @@ class EtlService:
             and previous_source_config.get("keyColumns") != clean.get("keyColumns")
         )
         if key_columns_changed:
+            self._lock_watermark(tenant_id, company_id, entity_type)
             RowHashRepository(self.db).clear_all(tenant_id, company_id, entity_type)
         #     !!  A MID-PASS WATERMARK-COLUMN OR POPULATION EDIT MUST CLEAR
         #         ANY OPEN PAGED PASS (F4, review round 2) - EVERY ENTITY,
@@ -2688,7 +2792,8 @@ class EtlService:
                     # merely narrower population does not change what the
                     # SAME column/key means. Fresh dict (SQLAlchemy misses
                     # in-place JSON mutation).
-                    updates = {**watermark_row.cursor_json, "pass": None}
+                    WatermarkRepository(self.db).lock(watermark_row)
+                    updates = {**(watermark_row.cursor_json or {}), "pass": None}
                     if key_or_watermark_changed:
                         updates[CURSOR_MARK] = None
                         updates["lastKey"] = None
@@ -3435,6 +3540,7 @@ class EtlService:
                 raise EtlStateError(
                     _stock_push_gate_message(entity_type, stock_gate, "be activated in push mode")
                 )
+        was_draft = config.etl_status == ETL_STATUS_DRAFT
         now = datetime.now(timezone.utc)
         config.etl_status = ETL_STATUS_ACTIVE
         config.activated_at = now
@@ -3463,9 +3569,40 @@ class EtlService:
             config.next_incremental_at = defer_past_quiet_hours(
                 config.source_config or {}, now
             )
+            if was_draft and self._restart_repush(tenant_id, company_id, entity_type, now=now):
+                config.next_reconcile_at = now
         self.db.commit()
         self.db.refresh(config)
         return self._task_view(company_id, entity_type, config, tenant_id=tenant_id)
+
+    def _lock_watermark(
+        self, tenant_id: str, company_id: str, entity_type: str
+    ) -> Optional[AcWatermark]:
+        """The task's watermark row, locked (None = it never ran). Taken before
+        the hashes, the order in which a run locks the two."""
+        watermarks = WatermarkRepository(self.db)
+        row = watermarks.get(tenant_id, company_id, entity_type)
+        return watermarks.lock(row) if row is not None else None
+
+    def _restart_repush(
+        self, tenant_id: str, company_id: str, entity_type: str, *, now: datetime
+    ) -> bool:
+        """Start an UNFINISHED re-push over when its task comes back from
+        draft: the source or its keys changed, and a run of the draft may have
+        parked what it read behind an approval, with a hash that says "seen".
+        False when there is none. The caller commits."""
+        watermark = self._lock_watermark(tenant_id, company_id, entity_type)
+        if watermark is None:
+            return False
+        cursor = watermark.cursor_json
+        if not (repush_progress.is_reading(cursor) or repush_progress.is_sending(cursor)):
+            return False
+        watermark.cursor_json = repush_progress.start(cursor, now=now)
+        self.db.flush()
+        RowHashRepository(self.db).invalidate_all(
+            tenant_id, company_id, entity_type, stamp=f"repush:{now.isoformat()}"
+        )
+        return True
 
     def set_delivery_mode(
         self, tenant_id: str, company_id: str, entity_type: str, delivery_mode: str
@@ -3558,6 +3695,11 @@ class EtlService:
                 # pull period zeroed: a later re-flip must re-seed fresh
                 # from the snapshots current AT THAT TIME, never diff
                 # against hashes this now-ending push period made stale.
+                # A re-push ends with the push period: its records are gone
+                # from the page, and a later push period is not that re-push.
+                mark = self._lock_watermark(tenant_id, company_id, entity_type)
+                if mark is not None:
+                    mark.cursor_json = repush_progress.forget(mark.cursor_json)
                 RowHashRepository(self.db).clear_all(tenant_id, company_id, entity_type)
         elif config.etl_status == ETL_STATUS_ACTIVE:
             # Re-arm from the SAVED source_config through the existing
@@ -3648,6 +3790,15 @@ class EtlService:
         config.next_incremental_at, config.next_reconcile_at = self.next_run_times(
             self._schedule_source_config(config), now=now
         )
+        # A re-push pressed before (or during) the pause has closed the open
+        # read, so its full read is due now, not at the next daily one.
+        watermark = WatermarkRepository(self.db).get(tenant_id, company_id, entity_type)
+        if (
+            watermark is not None
+            and repush_progress.is_reading(watermark.cursor_json)
+            and self._initial_load(company_id, entity_type, config) is None
+        ):
+            config.next_reconcile_at = now
         self.db.commit()
         self.db.refresh(config)
         return self._task_view(company_id, entity_type, config, tenant_id=tenant_id)
@@ -3814,7 +3965,16 @@ class EtlService:
         # (`invalidate_all` only FLUSHES, same as `clear_all` did - never
         # commits). ``stamp`` can never collide with a genuine content
         # hash.
-        stamp = f"repush:{datetime.now(timezone.utc).isoformat()}"
+        now = datetime.now(timezone.utc)
+        stamp = f"repush:{now.isoformat()}"
+        # Record the start, and CLOSE an open full read: it already passed
+        # records this re-push has to send again. Before the hashes, the same
+        # order in which a run locks the two.
+        watermark = WatermarkRepository(self.db).get_or_create(
+            tenant_id, company_id, entity_type
+        )
+        watermark.cursor_json = repush_progress.start(watermark.cursor_json, now=now)
+        self.db.flush()
         cleared = RowHashRepository(self.db).invalidate_all(
             tenant_id, company_id, entity_type, stamp=stamp
         )
