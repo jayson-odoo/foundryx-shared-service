@@ -4,6 +4,7 @@ import { useMemo } from 'react';
 import type { ColumnDef } from '@tanstack/react-table';
 import { DataGridColumnHeader } from '@/components/ui/data-grid-column-header';
 import { ClampedText } from '@/components/platform/clamped-text';
+import { formatVendorDay } from '@/lib/autocount-doc-lookup';
 import { StatusBadge } from '@/components/platform/status-badge';
 import { embeddedListConfig } from '@/components/platform/resource-list/embedded-list-config';
 import type { ResourceListConfig } from '@/components/platform/resource-list';
@@ -61,7 +62,7 @@ export function useDocFeedIssuesListConfig(companyId: string): ResourceListConfi
         accessorFn: (row) => row.docDate ?? '',
         meta: { headerTitle: 'Doc date' },
         header: ({ column }) => <DataGridColumnHeader title="Doc date" column={column} />,
-        cell: ({ row }) => <span className="text-sm text-muted-foreground">{row.original.docDate ?? '-'}</span>,
+        cell: ({ row }) => <span className="text-sm text-muted-foreground">{formatVendorDay(row.original.docDate)}</span>,
         size: 120,
         enableSorting: false,
       },
