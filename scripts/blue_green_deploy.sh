@@ -173,11 +173,12 @@ abort_new_color() {
 # 1. Pull new images for the incoming color + the shared backend image (workers).
 #    A private image repository needs this host signed in (DEPLOY.md "Private images").
 echo "==> Pulling images"
-if ! { docker compose --profile "${NEW}" pull "backend_${NEW}" "frontend_${NEW}" \
-  && docker compose pull worker_workflow worker_jobs worker_jobs_docs worker_omni worker_planner3d beat planner3d_runner; }; then
+images_refused() {
   echo "::error::DEPLOY ABORTED (the app images could not be downloaded; the reason is above). Nothing started or swapped - ${OLD} keeps serving. 'denied' or 'repository does not exist' = this server is not signed in to a private image repository: see DEPLOY.md 'Private images'." >&2
   exit 1
-fi
+}
+docker compose --profile "${NEW}" pull "backend_${NEW}" "frontend_${NEW}" || images_refused
+docker compose pull worker_workflow worker_jobs worker_jobs_docs worker_omni worker_planner3d beat planner3d_runner || images_refused
 
 # 1b. Ensure shared infra is up (db/redis/pgbackups are profile-less, NOT
 #     blue/green). The color is started with --no-deps below, so its depends_on
