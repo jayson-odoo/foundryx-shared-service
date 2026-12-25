@@ -4,6 +4,8 @@ Test button's plain words. No call leaves the sandbox. Fake values only.
 """
 from __future__ import annotations
 
+import ast
+import inspect
 import json
 import logging
 import subprocess
@@ -245,6 +247,9 @@ def test_history_is_paged_searched_filtered_and_sorted_on_the_server(client, ops
     assert ask(filter=json.dumps(only))[:2] == (["connected"], 1)
     assert ask(sort_by="at", sort_dir="asc", page_size=1)[0] == ["connected"]
     assert ask(sort_by="who", page_size=200)[1] == 5
+    # A column this trail holds no value for: every row is equal, so newest first stays.
+    for way in ("asc", "desc"):
+        assert ask(sort_by="from", sort_dir=way, page_size=1)[0] == ["changed Client secret"]
     only["rules"][0]["field"] = "fields_json"
     for bad in ({"filter": json.dumps(only)}, {"page_size": 201}, {"page": -1}):
         assert client.get(f"{saved}/history", params=bad, headers=ops).status_code == 422
@@ -338,3 +343,12 @@ def test_it_can_be_switched_off_from_practice_and_off_keeps_the_keys(client, ops
     with lc() as db:
         app = google_forms_app.load(db)
         assert (app.client_id, app.client_secret, app.picker_api_key) == (CLIENT_ID, SECRET, KEY)
+
+
+def test_no_message_is_longer_than_twenty_words():
+    """Owner rule W16: the longest text on a screen is 20 words."""
+    tree = ast.parse(inspect.getsource(google_forms_app))
+    docs = {ast.get_docstring(n, clean=False) for n in ast.walk(tree)
+            if isinstance(n, (ast.Module, ast.ClassDef, ast.FunctionDef))}
+    texts = [n.value for n in ast.walk(tree) if isinstance(n, ast.Constant) and isinstance(n.value, str)]
+    assert [t for t in texts if t not in docs and len(t.split()) > 20] == []
