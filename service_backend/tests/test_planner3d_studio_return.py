@@ -10,7 +10,7 @@ import pytest
 from app.config import settings
 from tests.planner3d_helpers import TENANT_B, p3, worker_token  # noqa: F401
 from tests.test_planner3d_studio_adapter import BASE, _h, crm, tok, world  # noqa: F401
-from tests.test_planner3d_studio_guest import _hand_over, _row, _switch, guest, pub  # noqa: F401
+from tests.test_planner3d_studio_guest import _hand_over, _hourly, _row, _switch, guest, pub  # noqa: F401
 from modules.planner3d.models import P3Company, P3StudioDesign
 from modules.planner3d.studio_adapter import auth as studio_auth
 from modules.planner3d.studio_adapter import guest_cleanup
@@ -136,6 +136,6 @@ def test_after_a_salesperson_opened_it_the_visitor_only_looks_and_the_staffs_des
 
 
 def test_returning_counts_in_the_visitors_own_bucket_not_as_a_start(client, pub, guest, monkeypatch):
-    monkeypatch.setattr(settings, "throttle_planner3d_studio_start_max_requests", 1)
+    _hourly(pub, 1)
     monkeypatch.setattr(settings, "throttle_planner3d_studio_guest_max_requests", 2)
     assert [_resume(client, guest["access_token"]).status_code for _ in range(3)] == [200, 200, 429]

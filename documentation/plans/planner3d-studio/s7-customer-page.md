@@ -32,6 +32,7 @@ Behind "Public designer page" (off by default). Today's public planner page stay
   tasks with last run, last error and Run now (platform operator only). A design with details sent, or linked to a lead, is never touched. Tests
   for both sides, and a dry run that prints only the count.
 - A daily cap on guest starts per workspace: "Public designs per day" in 3D Planner settings, 200 by default.
+- "Public designs per hour, per connection", 30 by default (crew s49): a showroom's devices share one connection.
 - A real column marks a guest design instead of the `guest:` prefix, with a backfill.
 - Limits per visitor. Every guest call reaches SS from the studio server's own address, so ALL visitors shared one bucket
   of 5 starts an hour. The studio now signs the visitor's address with the cookie secret SS derives (`visitor.py`); later

@@ -46,6 +46,7 @@ const BASE: Planner3dSettings = {
   studioStaffEnabled: false,
   studioPublicEnabled: false,
   studioDailyStarts: 200,
+  studioHourlyStarts: 30,
   studioPicturesEnabled: false,
   geminiConnectionId: null,
   geminiConnections: [{ id: 'g1', name: 'Gemini A' }],
@@ -130,6 +131,7 @@ describe('Planner3dSettingsForm', () => {
         publicRendersPerDesign: 3,
         publicDailyRenders: 20,
         studioDailyStarts: 200,
+        studioHourlyStarts: 30,
       }),
     );
     expect(await screen.findByDisplayValue('80.00')).toBeTruthy();
@@ -147,6 +149,22 @@ describe('Planner3dSettingsForm', () => {
     fireEvent.change(starts, { target: { value: '40' } });
     fireEvent.click(screen.getByRole('button', { name: 'Save settings' }));
     await waitFor(() => expect(updateSettings).toHaveBeenCalledWith(expect.objectContaining({ studioDailyStarts: 40 })));
+  });
+
+  it('saves how many designs one connection may start per hour, from 1 to 1,000', async () => {
+    render(<Planner3dSettingsForm />);
+    const starts = await screen.findByRole('textbox', { name: 'Public designs per hour, per connection' });
+    expect(starts).toHaveValue('30');
+    for (const bad of ['0', '1001', '']) {
+      fireEvent.change(starts, { target: { value: bad } });
+      fireEvent.click(screen.getByRole('button', { name: 'Save settings' }));
+      expect(await screen.findByText('Enter a whole number from 1 to 1,000.')).toBeTruthy();
+    }
+    expect(updateSettings).not.toHaveBeenCalled();
+    fireEvent.change(starts, { target: { value: '40' } });
+    expect(screen.queryByText('Enter a whole number from 1 to 1,000.')).toBeNull(); // typing clears the error
+    fireEvent.click(screen.getByRole('button', { name: 'Save settings' }));
+    await waitFor(() => expect(updateSettings).toHaveBeenCalledWith(expect.objectContaining({ studioHourlyStarts: 40 })));
   });
 
   it('shows the public planner switch OFF and saves it at once with the saved values', async () => {
