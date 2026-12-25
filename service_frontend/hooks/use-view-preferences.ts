@@ -21,6 +21,7 @@ export interface UseViewPreferencesResult {
   columnVisibility: VisibilityState;
   /** This screen's widths: a phone and a wider screen each keep their own. */
   columnSizing: ColumnSizingState;
+  isPhone: boolean;
   /** The sort this user left, once loaded. */
   sort: SortState | null;
   setColumnOrder: OnChangeFn<ColumnOrderState>;
@@ -117,6 +118,7 @@ export function useViewPreferences(viewKey: string): UseViewPreferencesResult {
     columnOrder: kept.order,
     columnVisibility: kept.visibility,
     columnSizing: kept[widthsKey],
+    isPhone: phone,
     sort: kept.sort,
     setColumnOrder,
     setColumnVisibility,

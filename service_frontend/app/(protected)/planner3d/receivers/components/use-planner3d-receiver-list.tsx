@@ -12,7 +12,6 @@ import type { ResourceAction, ResourceListConfig } from '@/components/platform/r
 import type { ListQuery, ListResult } from '@/types/resource';
 import { PLANNER3D_EVENT_LABELS, type Planner3dEvent, type Planner3dReceiverItem } from '@/types/planner3d';
 import { useDatetime } from '@/hooks/use-datetime';
-import { useMediaQuery } from '@/hooks/use-media-query';
 import { applyClientQuery, type ClientListSpec } from '@/lib/client-list-query';
 import { toCsv } from '@/lib/csv';
 import { planner3dService } from '@/services/planner3d-service';
@@ -54,7 +53,6 @@ export function usePlanner3dReceiverList(
   refreshKey = 0,
 ): ResourceListConfig<Planner3dReceiverItem> {
   const { formatDmyDateTime } = useDatetime();
-  const isPhone = useMediaQuery('(max-width: 639px)');
 
   const actions = useMemo<ResourceAction<Planner3dReceiverItem>[]>(
     () => [
@@ -80,8 +78,7 @@ export function usePlanner3dReceiverList(
         meta: { headerTitle: 'URL' },
         header: ({ column }) => <DataGridColumnHeader title="URL" column={column} />,
         cell: ({ row }) => <ClampedText text={row.original.url} lines={1} className="font-medium" />,
-        // It stays in view on a phone, so there it must leave room for a whole time next to it.
-        size: isPhone ? 120 : 270,
+        size: 270,
         enableSorting: true,
       },
       {
@@ -210,5 +207,5 @@ export function usePlanner3dReceiverList(
       onCreate,
       onDeferredCommitted: () => onChanged(),
     };
-  }, [isPhone, actions, formatDmyDateTime, onCreate, onChanged, refreshKey]);
+  }, [actions, formatDmyDateTime, onCreate, onChanged, refreshKey]);
 }

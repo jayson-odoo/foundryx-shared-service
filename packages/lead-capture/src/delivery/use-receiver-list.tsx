@@ -15,7 +15,6 @@ import { useLeadCapture } from '../context';
 import { eventLabels as labelsOf, LEAD_EVENTS } from '../lib/labels';
 import type { LeadEvent, LeadReceiverItem } from '../types/lead-capture';
 import { useDatetime } from '@/hooks/use-datetime';
-import { useMediaQuery } from '@/hooks/use-media-query';
 import { leadCaptureErrorMessage, useReceiverCalls, useSendTestPush } from '../hooks/use-lead-capture';
 import { applyClientQuery, type ClientListSpec } from '@/lib/client-list-query';
 import { toCsv } from '@/lib/csv';
@@ -58,7 +57,6 @@ export function useReceiverList(
 ): ResourceListConfig<LeadReceiverItem> {
   const { formatDmyDateTime } = useDatetime();
   const { words } = useLeadCapture();
-  const isPhone = useMediaQuery('(max-width: 639px)');
   const { list: listReceivers } = useReceiverCalls();
   const sendTestPush = useSendTestPush();
 
@@ -108,8 +106,7 @@ export function useReceiverList(
         meta: { headerTitle: words.url },
         header: ({ column }) => <DataGridColumnHeader title={words.url} column={column} />,
         cell: ({ row }) => <ClampedText text={row.original.url} lines={1} className="font-medium" />,
-        // It stays in view on a phone, so there it must leave room for a whole time next to it.
-        size: isPhone ? 120 : 270,
+        size: 270,
         enableSorting: true,
       },
       {
@@ -237,5 +234,5 @@ export function useReceiverList(
       // page's Push / Pull only state follows the receivers too.
       onDeferredCommitted: () => onChanged(),
     };
-  }, [isPhone, actions, formatDmyDateTime, listReceivers, onCreate, onChanged, refreshKey, words]);
+  }, [actions, formatDmyDateTime, listReceivers, onCreate, onChanged, refreshKey, words]);
 }

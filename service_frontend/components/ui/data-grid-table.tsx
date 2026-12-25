@@ -60,7 +60,7 @@ function getPinningStyles<TData>(column: Column<TData>): CSSProperties {
  * matches a real column index) if every leaf column is structural.
  * A column whose meta says `primary: true` is it, whatever else is set.
  */
-function firstDataColumnIndex<TData>(leafColumns: Column<TData>[]): number {
+function firstDataColumnIndex<TData>(leafColumns: Pick<Column<TData>, 'id' | 'columnDef'>[]): number {
   const primary = leafColumns.findIndex((column) => column.columnDef.meta?.primary === true);
   if (primary >= 0) return primary;
   return leafColumns.findIndex((column) => {

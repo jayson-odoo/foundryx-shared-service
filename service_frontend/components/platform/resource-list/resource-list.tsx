@@ -44,6 +44,7 @@ import {
   CardToolbar,
 } from '@/components/ui/card';
 import { Checkbox } from '@/components/ui/checkbox';
+import { firstDataColumnIndex } from '@/components/ui/data-grid-table';
 import { DataGrid } from '@/components/ui/data-grid';
 import { DataGridColumnVisibility } from '@/components/ui/data-grid-column-visibility';
 import { DataGridPagination } from '@/components/ui/data-grid-pagination';
@@ -137,6 +138,9 @@ export interface ResourceListProps<T extends object> {
    */
   restoreFromCtx?: boolean;
 }
+
+/** 341 px of table on a 375 px phone, less a whole date and time (155) and the row menu (60). */
+const PHONE_FIRST_COLUMN = 120;
 
 /**
  * The system-wide list view. Driven by a per-entity config (plan 02 §3a):
@@ -356,6 +360,19 @@ function ResourceListLegacy<T extends object>({
     );
   }, [prefs.columnOrder, defaultColumnOrder, fixedIds]);
 
+  // On a phone the first data column stays in view while the rest scrolls, so it starts narrow
+  // enough for a whole date and time beside it. A width chosen on the phone wins.
+  const columnSizing = useMemo(() => {
+    if (!prefs.isPhone) return prefs.columnSizing;
+    const shown = columnOrder
+      .filter((id) => prefs.columnVisibility[id] !== false)
+      .flatMap((id) => effectiveColumns.filter((c) => c.id === id).map((columnDef) => ({ id, columnDef })));
+    const inView = shown[firstDataColumnIndex<T>(shown)];
+    if (!inView) return prefs.columnSizing;
+    const size = Math.min(inView.columnDef.size ?? PHONE_FIRST_COLUMN, PHONE_FIRST_COLUMN);
+    return { [inView.id]: size, ...prefs.columnSizing };
+  }, [prefs.isPhone, prefs.columnSizing, prefs.columnVisibility, columnOrder, effectiveColumns]);
+
   function handleColumnDragEnd(event: DragEndEvent) {
     const { active, over } = event;
     if (!over || active.id === over.id) return;
@@ -390,7 +407,7 @@ function ResourceListLegacy<T extends object>({
       rowSelection,
       columnOrder,
       columnVisibility: prefs.columnVisibility,
-      columnSizing: prefs.columnSizing,
+      columnSizing,
     },
     manualPagination: true,
     manualSorting: true,
