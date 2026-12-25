@@ -14,12 +14,13 @@ Code: `service_backend/modules/autocount/presets.py`,
 
 A **preset** is a registered list of `PresetField`s (source column, canonical Sorento field,
 transform, optional formula, `required`, `enabled`) for one (entity, source type). There are
-exactly two registries and `resolve_preset_rows(config)` is the ONE function that picks between
+exactly three registries and `resolve_preset_rows(config)` is the ONE function that picks between
 them:
 
 | Task | Registry | Entities |
 |---|---|---|
 | `source_impl == autocount_http` | `HTTP_PRESETS[entity].rows` | product, customer, warehouse, product_category, brand, item_class, payment_term, unit_of_measure, stock_balance, branch |
+| a `sql_database` task of a flat master | `SQL_MASTER_PRESETS[entity].rows` | external_user (AutoCount `Users`; `is_plain_users_query` refuses any query but a plain read of its six columns) |
 | anything else (a `sql_database` task) | `DOCUMENT_PRESETS[entity].header` | sales_order, purchase_order, shipping_order - **header scope only** |
 
 Anything else answers `None`. Deliberately NOT a preset: `company_service`'s own
@@ -27,7 +28,7 @@ Anything else answers `None`. Deliberately NOT a preset: `company_service`'s own
 entry, so such a task reads `hasPreset=false` and a hand-posted reset 422s. That is the safe
 direction.
 
-Seeding is **seed-if-absent and one-shot**: `seed_http_preset_mapping` / `seed_document_mapping`
+Seeding is **seed-if-absent and one-shot**: `seed_http_preset_mapping` / `seed_sql_master_mapping` / `seed_document_mapping`
 run on the first clean save of an EMPTY mapping (a document also needs a successful header
 preview, so the rows never reference a query that has not proven it runs). A preset row whose
 source column is not in `available_columns` is created `is_enabled=false`, never omitted.
@@ -285,3 +286,33 @@ release that advertises 2.24, press Repush on each SO task so every SO is re-sen
 none, holds the push: rows stay staged, the run shows the error, approve and preview answer 503. A new
 version-gated field on another entity adds that entity to the list; a test enforces it.
 
+## 11. Customer credit limit and overdue limit (AR-CREDIT-LIMIT-SS)
+
+CRM contract 2.25. The customer feed carries two optional amounts, read only:
+
+| Wire key | Source | Row value | Sent |
+|---|---|---|---|
+| `credit_limit`, `overdue_limit` | Debtor `CreditLimit`, `OverdueLimit` | positive amount | The amount as a string with 2 decimals (`"30000.00"`) |
+| | | key present, empty or 0 | `"0"`: the CRM reads 0 as no limit, so a limit removed in AutoCount is removed there too |
+| | | key not in the row | Nothing: the CRM keeps what it has, so a read fault never wipes a limit |
+| | | negative or not an amount | That customer fails with an error naming the field; the rest of the batch goes |
+
+- The empty = 0 rule is `mapping.limit_amount`, applied only to `CanonicalCustomer.LIMIT_FIELDS`. Every
+  other master field still leaves an empty value out.
+- Gate: `CUSTOMER_LIMITS_MIN_CONTRACT` (2, 25). Below it, or when the contract cannot be read, the push
+  leaves both keys out and the customer feed goes on as before.
+- The `/debtorbypage` preset maps both rows (`decimal`, enabled). The vendor default mapping does not.
+- Module migration `0067_autocount_customer_limits` gives every existing open-API customer task both rows,
+  and turns a `CreditLimit` row that `0013` switched off on again. When the task has a stored column list,
+  that list decides: a column it lacks gives a DISABLED row and one warning naming the config id. Read the
+  source again on the Source tab, then enable the row. `update_tenant` from a pre-0.38.0 version only adds
+  missing rows; it never switches an existing one on or off.
+- Rollout: the CRM advertises 2.25 first, then this version, then press Re-push on the customer task of each
+  company (an active push task). An ordinary run sends only customers whose data changed, and customers
+  staged while the CRM was below 2.25 count as sent.
+- The first run that reads a customer again after this version sends it once more, because its record now
+  holds a limit. Below 2.25 that extra push carries nothing new.
+- A negative limit fails its customer at mapping time, whatever the CRM's contract. In a CRM still below 2.25
+  that customer's other changes wait too, until the limit is corrected or the row is disabled.
+- The run's page lists a failed customer with its error, beside the changed ones.
+- Undo: disable the two mapping rows.

@@ -73,11 +73,13 @@ from .canonical.documents import (
     LINKED_DOCUMENT_ENTITY_TYPES,
     BILLING_DOCUMENT_ENTITY_TYPES,
     ENTITY_AR_OUTSTANDING,
+    ENTITY_AR_DOCUMENTS,
     ENTITY_AR_KNOCKOFFS,
     ENTITY_GL_ACCOUNTS,
     ENTITY_GL_JOURNAL_LINES,
 )
 from .canonical.masters import (
+    CUSTOMER_LIMITS_MIN_CONTRACT,
     ENTITY_BRAND,
     ENTITY_BRANCH,
     ENTITY_CUSTOMER,
@@ -86,6 +88,7 @@ from .canonical.masters import (
     ENTITY_PRODUCT,
     ENTITY_PRODUCT_CATEGORY,
     ENTITY_SALES_AGENT,
+    ENTITY_USER,
     ENTITY_STOCK_BALANCE,
     ENTITY_SUPPLIER,
     ENTITY_UNIT_OF_MEASURE,
@@ -132,6 +135,8 @@ _ENTITY_PATH: Dict[str, str] = {
     ENTITY_WAREHOUSE: "warehouses",
     ENTITY_PRODUCT: "products",
     ENTITY_SALES_AGENT: "sales_agents",
+    # AUTOCOUNT-USERS-SS - gated below; no deletions door.
+    ENTITY_USER: "external_user",
     # Plan 22 S5 (AC-22-24, Appendix A6/A8) - documents land end to end.
     ENTITY_SALES_ORDER: "sales_orders",
     ENTITY_PURCHASE_ORDER: "purchase_orders",
@@ -178,6 +183,7 @@ _ENTITY_PATH: Dict[str, str] = {
     ENTITY_AR_OUTSTANDING: "ar_outstanding",
     # SS-AR-KNOCKOFFS (contract 2.17) - its own door, no deletions door.
     ENTITY_AR_KNOCKOFFS: "ar_knockoffs",
+    ENTITY_AR_DOCUMENTS: "ar_documents",
     # SS-GL-JOURNALS (contract 2.19) - its own door, no deletions door.
     ENTITY_GL_JOURNAL_LINES: "gl_journal_lines",
     # GL-ACCOUNTS-SS (contract 2.20) - one record per book, no deletions door.
@@ -383,6 +389,9 @@ AR_OUTSTANDING_CONTRACT_VERSION = ContractVersion(2, 10)
 # SS-AR-KNOCKOFFS - the knock-off door (sorento-crm
 # `CONTRACT-ar-knockoffs-feed.md`, contract 2.17, beside 2.10).
 AR_KNOCKOFFS_CONTRACT_VERSION = ContractVersion(2, 17)
+# AR-DOCS-FEED-SS - the receivable documents door (sorento-crm
+# `CONTRACT-ar-documents-feed.md`, contract 2.26).
+AR_DOCUMENTS_CONTRACT_VERSION = ContractVersion(2, 26)
 # SS-GL-JOURNALS - the GL journal lines door (sorento-crm
 # `CONTRACT-gl-journal-lines-feed.md`, contract 2.19).
 GL_JOURNAL_LINES_CONTRACT_VERSION = ContractVersion(2, 19)
@@ -401,6 +410,14 @@ ITEM_CLASSES_CONTRACT_VERSION = ContractVersion(2, 11)
 # version from which a customer record may carry `payment_terms_code`
 # (`masters.CUSTOMER_PAYMENT_TERMS_MIN_CONTRACT`, pinned equal by a test).
 PAYMENT_TERMS_CONTRACT_VERSION = ContractVersion(2, 14)
+# AR-CREDIT-LIMIT-SS - `credit_limit` / `overdue_limit` on a customer (contract
+# 2.25). A FIELD gate: below it the customer feed goes on without the two keys.
+CUSTOMER_LIMITS_CONTRACT_VERSION = ContractVersion(*CUSTOMER_LIMITS_MIN_CONTRACT)
+
+# AUTOCOUNT-USERS-SS (CRM lane AUTOCOUNT-USERS-SYNC) - the users door. The
+# floor is the number that plan fixes; the advertised name must be there too,
+# so it stays shut on a CRM that uses 2.25 for something else.
+EXTERNAL_USERS_CONTRACT_VERSION = ContractVersion(2, 25)
 
 # Plan 57 S5 - ``replaces_line_ref`` on PO / SPO / SO lines (contract 2.12); sent only
 # when the consumer ADVERTISES at least this (Sorento ingest uses ``extra="forbid"``).
@@ -549,6 +566,8 @@ CONTRACT_GATED_ENTITIES: Dict[str, Tuple[float, str]] = {
     ENTITY_AR_OUTSTANDING: (AR_OUTSTANDING_CONTRACT_VERSION, "ar_outstanding"),
     # SS-AR-KNOCKOFFS - the consumer must advertise `ar_knockoffs`.
     ENTITY_AR_KNOCKOFFS: (AR_KNOCKOFFS_CONTRACT_VERSION, "ar_knockoffs"),
+    # AR-DOCS-FEED-SS - the consumer must advertise `ar_documents`.
+    ENTITY_AR_DOCUMENTS: (AR_DOCUMENTS_CONTRACT_VERSION, "ar_documents"),
     # SS-GL-JOURNALS - the consumer must advertise `gl_journal_lines`.
     ENTITY_GL_JOURNAL_LINES: (GL_JOURNAL_LINES_CONTRACT_VERSION, "gl_journal_lines"),
     # GL-ACCOUNTS-SS - the consumer must advertise `gl_accounts`.
@@ -557,6 +576,8 @@ CONTRACT_GATED_ENTITIES: Dict[str, Tuple[float, str]] = {
     ENTITY_ITEM_CLASS: (ITEM_CLASSES_CONTRACT_VERSION, "item_classes"),
     # Plan 60 - the consumer must advertise `payment_terms`.
     ENTITY_PAYMENT_TERM: (PAYMENT_TERMS_CONTRACT_VERSION, "payment_terms"),
+    # AUTOCOUNT-USERS-SS - the consumer must advertise `external_user`.
+    ENTITY_USER: (EXTERNAL_USERS_CONTRACT_VERSION, "external_user"),
 }
 
 # SS-SO-CREATED-BY - entities whose DOOR is open to every CRM but whose payload
@@ -584,6 +605,8 @@ PUSH_REFUSES_LOGGING_FALLBACK: Tuple[str, ...] = (
     # SS-AR-KNOCKOFFS - a fallback "push" would mark the document delivered and
     # its Paid on would never reach the CRM until a knock-off changed again.
     ENTITY_AR_KNOCKOFFS,
+    # AR-DOCS-FEED-SS - a fallback "push" would mark the document delivered.
+    ENTITY_AR_DOCUMENTS,
     # SS-GL-JOURNALS - a fallback "push" would mark the month delivered.
     ENTITY_GL_JOURNAL_LINES,
     # GL-ACCOUNTS-SS - a fallback "push" would mark the chart delivered and an
@@ -592,6 +615,8 @@ PUSH_REFUSES_LOGGING_FALLBACK: Tuple[str, ...] = (
     ENTITY_ITEM_CLASS,
     # Plan 60 - a full list with no watermark, the item class reason.
     ENTITY_PAYMENT_TERM,
+    # AUTOCOUNT-USERS-SS - a full list with no watermark, the same reason.
+    ENTITY_USER,
 )
 
 
@@ -1071,12 +1096,12 @@ class SorentoSink:
         )
 
     def _customer_contract(self, records: Sequence[CanonicalRecord]) -> Optional["ContractVersion"]:
-        """Plan 60 - the consumer contract that decides the customer
-        ``payment_terms_code`` field gate (>= 2.14, CRM #2305).
+        """The consumer contract that decides the customer field gates:
+        ``payment_terms_code`` (>= 2.14, plan 60) and the two limits (>= 2.25).
 
         Probed LAZILY, only when this batch holds a customer that actually
-        carries the field, and at most once per sink: a customer feed without
-        DisplayTerm values, a delete, or any other entity makes no extra
+        carries a gated field (a limit of 0 counts), and at most once per
+        sink: a customer feed without any, a delete, or any other entity makes no extra
         ``/contract`` call. An already-known advertised version (set by the
         factory or the write-back stager) is reused. A failed probe is None,
         which strips the field: it is never sent to a consumer that cannot be
@@ -1084,7 +1109,9 @@ class SorentoSink:
         if self.advertised_contract_version is not None or self._customer_contract_probed:
             return self.advertised_contract_version
         if not any(
-            isinstance(r, CanonicalCustomer) and r.payment_terms_code for r in records
+            isinstance(r, CanonicalCustomer)
+            and (r.payment_terms_code or any(getattr(r, f) is not None for f in r.LIMIT_FIELDS))
+            for r in records
         ):
             return None
         self._customer_contract_probed = True
@@ -1144,8 +1171,8 @@ class SorentoSink:
             elif isinstance(record, CanonicalDocument):
                 out.append(payload(contract_version=self.contract_version))
             elif isinstance(record, CanonicalCustomer):
-                # Plan 60 - `payment_terms_code` rides the advertised
-                # contract (>= 2.14); an older or unprovable CRM never sees it.
+                # `payment_terms_code` (>= 2.14) and the two limits (>= 2.25)
+                # ride the advertised contract; an older or unprovable CRM never sees it.
                 out.append(payload(advertised_contract=customer_contract))
             else:
                 out.append(payload())

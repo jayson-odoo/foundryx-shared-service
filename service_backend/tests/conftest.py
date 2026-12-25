@@ -31,6 +31,7 @@ os.environ["ENVIRONMENT"] = "development"
 
 import re
 
+import httpx
 import pytest
 from fastapi.testclient import TestClient
 from sqlalchemy import create_engine
@@ -495,6 +496,21 @@ def _release_fastapi_callable_caches():
     _clear_fastapi_callable_caches()
 
 
+def _refuse_google(request):
+    raise AssertionError(f"a test called {request.url.host}: give gemini_provider.TRANSPORT a fake")
+
+
+GOOGLE_BLOCKED = httpx.MockTransport(_refuse_google)
+
+
+@pytest.fixture(autouse=True)
+def _no_paid_image_calls(monkeypatch):
+    """No test reaches Google's paid picture call; a test that needs an answer sets its own fake transport."""
+    from app.integrations import gemini_provider
+
+    monkeypatch.setattr(gemini_provider, "TRANSPORT", GOOGLE_BLOCKED)
+
+
 @pytest.fixture(autouse=True)
 def _record_dev_mail(monkeypatch):
     """FOSS-27: stored mail keeps no link token, so record each dev-delivered
@@ -709,6 +725,16 @@ def client(session_factory):
     with TestClient(app) as c:
         yield c
     app.dependency_overrides.clear()
+
+
+@pytest.fixture(autouse=True)
+def _restore_dependency_overrides():
+    """A test that replaces a service on ``app`` never leaves it behind: the
+    next file would get a service on a closed test database."""
+    before = dict(app.dependency_overrides)
+    yield
+    app.dependency_overrides.clear()
+    app.dependency_overrides.update(before)
 
 
 @pytest.fixture(scope="session")

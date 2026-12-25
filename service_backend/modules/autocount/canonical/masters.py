@@ -41,7 +41,7 @@ from typing import Any, ClassVar, Dict, List, Optional, Tuple
 
 from pydantic import Field, field_serializer, field_validator
 
-from .base import CanonicalRecord
+from .base import SOURCE_SYSTEM, CanonicalRecord
 
 ENTITY_SUPPLIER = "supplier"
 ENTITY_CUSTOMER = "customer"
@@ -77,6 +77,9 @@ ENTITY_BRANCH = "branch"
 # dataclass (S2/S3); S4 gives it one (``CanonicalSalesAgent`` below) now that
 # it actually pushes to Sorento (Appendix A6 §6/A8).
 ENTITY_SALES_AGENT = "sales_agent"
+# AUTOCOUNT-USERS-SS - AutoCount's `Users` table (the people who sign in to a
+# book). `sql_db` only. Lives here for the same no-import-cycle reason.
+ENTITY_USER = "external_user"
 # sprint-5/10 S5b (AC-10-39) - the human-invoked PULL-ONLY entity (D4/D5): a
 # reduced (item, location) balance row, never a Sorento PUSH target today
 # (no ``sinks_sorento._ENTITY_PATH`` entry - see ``CanonicalStockBalance``'s
@@ -104,11 +107,13 @@ VENDOR_LAST_MODIFIED_PATH = "Data.0.LastModified"
 
 # Plan 60 - the customer ``payment_terms_code`` field gate (CRM #2305).
 CUSTOMER_PAYMENT_TERMS_MIN_CONTRACT = (2, 14)
+# AR-CREDIT-LIMIT-SS - the customer ``credit_limit`` / ``overdue_limit`` gate.
+CUSTOMER_LIMITS_MIN_CONTRACT = (2, 25)
 _NOT_A_PUSH: Any = object()
 
 
-def advertises_customer_payment_terms(advertised: Any) -> bool:
-    """True when the consumer's advertised contract is KNOWN and >= 2.14.
+def _advertises(advertised: Any, minimum: Tuple[int, int]) -> bool:
+    """True when the consumer's advertised contract is KNOWN and >= ``minimum``.
     (major, minor) integers, never a float compare (2.9 would beat 2.14);
     the same duck-typed read as ``documents.advertises_package_lines``, so
     this leaf module never imports the sink."""
@@ -117,7 +122,15 @@ def advertises_customer_payment_terms(advertised: Any) -> bool:
     major, minor = getattr(advertised, "major", None), getattr(advertised, "minor", None)
     if major is None or minor is None:
         return False
-    return (int(major), int(minor)) >= CUSTOMER_PAYMENT_TERMS_MIN_CONTRACT
+    return (int(major), int(minor)) >= minimum
+
+
+def advertises_customer_payment_terms(advertised: Any) -> bool:
+    return _advertises(advertised, CUSTOMER_PAYMENT_TERMS_MIN_CONTRACT)
+
+
+def advertises_customer_limits(advertised: Any) -> bool:
+    return _advertises(advertised, CUSTOMER_LIMITS_MIN_CONTRACT)
 
 
 class CanonicalMaster(CanonicalRecord):
@@ -207,17 +220,10 @@ class CanonicalCustomer(CanonicalMaster):
     No ``country`` source exists on Debtor, and ``registration_number`` exists on
     Creditor but not Debtor - both omitted rather than invented.
 
-    ``credit_limit`` is GONE from this model (Sorento contract 2.1, D15): not a
-    sink field, not an accepted mapping target, not seeded - nothing could
-    populate it, so a dead attribute was removed rather than kept "for
-    staging". Sorento's ``CanonicalCustomer`` on ``feat/ingest-parity`` (ref
-    39ddd8c0a, their PR #699) sets ``extra="forbid"`` and does not declare it
-    - a field-named 422 the moment it crosses the wire. Proven against
-    Sorento's LOCAL ingest-parity lane (:8042, build b1c01aa2f), NOT Sorento
-    main: 27/27 SIM customers failed there. Sorento main still declares
-    ``credit_limit`` / ``payment_terms_*`` and treats null like absent, so
-    dropping the key is neutral there - which is why the removal is
-    unconditional (the ESB stops sending it BEFORE Sorento removes it).
+    ``credit_limit`` left this model with Sorento contract 2.1 and is back,
+    with ``overdue_limit``, from contract 2.25 (AR-CREDIT-LIMIT-SS). A CRM
+    below 2.25 rejects the whole customer over an unknown key
+    (``extra="forbid"``), so ``sink_payload`` strips both from its push.
     """
 
     entity_type: str = ENTITY_CUSTOMER
@@ -250,6 +256,14 @@ class CanonicalCustomer(CanonicalMaster):
     # area list here: the CRM maps an area to local / outstation. Blank ->
     # omitted, never ``null``, so a blank never clears the CRM's value.
     region: Optional[str] = None
+    # AR-CREDIT-LIMIT-SS (CRM contract 2.25) - AutoCount Debtor ``CreditLimit``
+    # and ``OverdueLimit``. ``None`` = the source row had no such key, so
+    # nothing is sent and the CRM keeps what it has; ``0`` = no limit. The
+    # mapping engine tells the two apart (``mapping.limit_amount``).
+    credit_limit: Optional[Decimal] = Field(None, ge=0)
+    overdue_limit: Optional[Decimal] = Field(None, ge=0)
+
+    LIMIT_FIELDS: ClassVar[Tuple[str, ...]] = ("credit_limit", "overdue_limit")
 
     SINK_FIELDS: ClassVar[Tuple[str, ...]] = (
         "source_ref",
@@ -263,12 +277,15 @@ class CanonicalCustomer(CanonicalMaster):
         "market_segment_code",
         "payment_terms_code",
         "region",
+        "credit_limit",
+        "overdue_limit",
         "is_active",
     )
 
     def sink_payload(self, *, advertised_contract: Any = _NOT_A_PUSH) -> Dict[str, Any]:
-        """The master payload, with ``payment_terms_code`` gated on the
-        consumer's contract when this is a PUSH.
+        """The master payload, with ``payment_terms_code`` (>= 2.14) and the
+        two limits (>= 2.25) gated on the consumer's contract when this is a
+        PUSH.
 
         Before 2.14 the CRM lists ``payment_terms_code`` in
         ``fields_removed.customers`` and treated it as an unconditional
@@ -279,10 +296,13 @@ class CanonicalCustomer(CanonicalMaster):
         non-push caller (preview, row projection) keeps the key, so an
         operator sees what a 2.14 CRM will receive."""
         payload = super().sink_payload()
-        if advertised_contract is not _NOT_A_PUSH and not advertises_customer_payment_terms(
-            advertised_contract
-        ):
+        if advertised_contract is _NOT_A_PUSH:
+            return payload
+        if not advertises_customer_payment_terms(advertised_contract):
             payload.pop("payment_terms_code", None)
+        if not advertises_customer_limits(advertised_contract):
+            for field in self.LIMIT_FIELDS:
+                payload.pop(field, None)
         return payload
 
 
@@ -686,6 +706,42 @@ class CanonicalSalesAgent(CanonicalMaster):
         return value.strip().upper()
 
 
+class CanonicalUser(CanonicalMaster):
+    """AutoCount ``Users`` -> CRM ``external_user`` (AUTOCOUNT-USERS-SS).
+
+    ``login`` (UserID, trimmed, case kept) is what the CRM maps a person on;
+    the display name can change, the login does not. ``system`` names the
+    source system, so another system's users can use this same shape. An
+    inactive user is SENT with ``is_active: false``, never filtered out.
+    """
+
+    entity_type: str = ENTITY_USER
+
+    system: str = SOURCE_SYSTEM
+    login: Optional[str] = Field(None, max_length=100)
+    display_name: Optional[str] = Field(None, max_length=255)
+    department: Optional[str] = Field(None, max_length=255)
+    email: Optional[str] = Field(None, max_length=255)
+    external_guid: Optional[str] = Field(None, max_length=100)
+
+    SINK_FIELDS: ClassVar[Tuple[str, ...]] = (
+        "source_ref",
+        "system",
+        "login",
+        "display_name",
+        "department",
+        "email",
+        "is_active",
+        "external_guid",
+    )
+
+
+# The only columns a users query may return: AutoCount's `Users` table also
+# holds passwords and signatures, so the task save refuses any other column.
+USER_SOURCE_COLUMNS: Tuple[str, ...] = (
+    "UserID", "UserName", "Department", "EmailAddress", "IsActive", "Guid",
+)
+
 MASTER_ENTITIES: List[str] = [
     ENTITY_SUPPLIER,
     ENTITY_CUSTOMER,
@@ -698,6 +754,7 @@ MASTER_ENTITIES: List[str] = [
     ENTITY_BRANCH,
     ENTITY_ITEM_CLASS,
     ENTITY_PAYMENT_TERM,
+    ENTITY_USER,
 ]
 
 # sprint-5/14 section 11 (D27) - masters whose full-extract reconcile never
@@ -711,10 +768,14 @@ MASTER_ENTITIES: List[str] = [
 # door): a document whose knock-offs are reversed is re-sent with a shorter list.
 # SS-GL-JOURNALS - `gl_journal_lines` neither (contract 2.19): a deleted
 # journal is a resend of its month without it.
+# AR-DOCS-FEED-SS - `ar_documents` neither (contract 2.26): a cancelled
+# document is resent, flagged.
 # GL-ACCOUNTS-SS - `gl_accounts` neither (contract 2.20): the CRM flags an
 # account missing from a later chart record.
+# AUTOCOUNT-USERS-SS - `external_user` neither: a person may be mapped to it.
 NO_DELETION_ENTITY_TYPES = frozenset({
-    ENTITY_BRANCH, "ar_outstanding", "ar_knockoffs", "gl_journal_lines", "gl_accounts",
+    ENTITY_BRANCH, "ar_outstanding", "ar_knockoffs", "ar_documents", "gl_journal_lines", "gl_accounts",
+    ENTITY_USER,
 })
 
 # sprint-5/14 section 11 (round 3, S1) - the branch identity pair is LOCKED to

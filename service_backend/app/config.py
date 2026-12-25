@@ -177,7 +177,8 @@ class Settings(BaseSettings):
     # Public planner render (PLANNER-3D-PUB-S5, contract 7.3): every render request counts.
     throttle_planner3d_render_max_requests: int = 5
     throttle_planner3d_render_window_minutes: int = 60
-    # Designer studio guest start (SS-STUDIO-ADAPTER-S4 G3): each start makes a design, 5 per IP per hour.
+    # Designer studio guest start (SS-STUDIO-ADAPTER-S4 G3): an open page has its own number per hour and
+    # connection in 3D Planner settings (studio_hourly_starts). These two are the count for codes that open no page.
     throttle_planner3d_studio_start_max_requests: int = 5
     throttle_planner3d_studio_start_window_minutes: int = 60
     # Every studio guest request (editor reads, draft saves, prices), per IP.
@@ -190,6 +191,10 @@ class Settings(BaseSettings):
     # Omnichannel replace-token attempts per channel (plan 42).
     throttle_channel_token_max: int = 10
     throttle_channel_token_window_minutes: int = 10
+    # Public payment webhook (FOSS-23): rejected deliveries per client IP;
+    # window-throttle (no permanent lock), valid signed deliveries never count.
+    throttle_payment_webhook_max_fails: int = 30
+    throttle_payment_webhook_window_minutes: int = 15
     # Profile Portal email one-time-code TTL (short - emailed login fallback).
     profile_otp_ttl_minutes: int = 10
     # Form upload caps (D12). Per-file hard ceiling (DoS guard - capped reads

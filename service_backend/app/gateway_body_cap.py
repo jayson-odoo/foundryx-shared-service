@@ -64,6 +64,9 @@ HUB_EVENTS_BODY_CAP = 1024 * 1024
 # with the studio's own ``{"detail": ...}`` 413.
 STUDIO_PREFIX = "/planner3d/studio/"
 STUDIO_BODY_CAP = 4 * 1024 * 1024
+# A room picture start sends two PNGs of the 3D view, at most 5 MB each (contract 3.10 G6).
+STUDIO_PICTURE_BODY_CAP = 2 * 5 * 1024 * 1024 + 64 * 1024
+_STUDIO_PICTURE = re.compile(r"^/planner3d/studio/v1/studio/designs/[^/]+/renders/?$")
 
 MB = 1024 * 1024
 # FOSS-20 default for a request with no bearer token this server signed.
@@ -153,6 +156,12 @@ def _staff_session_bearer(scope: Scope) -> bool:
     return True
 
 
+def studio_cap(method: str, path: str, content_type: Optional[str]) -> int:
+    if method == "POST" and is_multipart(content_type) and _STUDIO_PICTURE.match(path):
+        return STUDIO_PICTURE_BODY_CAP
+    return STUDIO_BODY_CAP
+
+
 def default_cap(scope: Scope, path: str) -> int:
     """The cap of a request with no staff session token: a named allowance or
     ``DEFAULT_BODY_CAP``."""
@@ -178,7 +187,7 @@ class GatewayBodyCapMiddleware:
         events_cap = (
             CRM_EVENTS_BODY_CAP if path.startswith(CRM_EVENTS_PREFIX)
             else HUB_EVENTS_BODY_CAP if path.startswith(HUB_EVENTS_PREFIX)
-            else STUDIO_BODY_CAP if studio
+            else studio_cap(scope.get("method") or "", path, _header(scope, b"content-type")) if studio
             else None
         )
         if not path.startswith(GATEWAY_PREFIX) and not dashboards and events_cap is None:

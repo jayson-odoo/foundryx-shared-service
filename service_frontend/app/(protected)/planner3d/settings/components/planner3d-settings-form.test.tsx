@@ -12,6 +12,14 @@ vi.mock('@/services/planner3d-service', () => ({
     updateSettings: (...a: unknown[]) => updateSettings(...a),
   },
 }));
+const getPrefs = vi.fn();
+const savePrefs = vi.fn();
+vi.mock('@/services/preferences-service', () => ({
+  preferencesService: {
+    get: (...a: unknown[]) => getPrefs(...a),
+    save: (...a: unknown[]) => savePrefs(...a),
+  },
+}));
 vi.mock('sonner', () => ({ toast: { success: vi.fn(), error: vi.fn() } }));
 vi.mock('next/link', () => ({
   default: ({ href, children, className }: { href: string; children: React.ReactNode; className?: string }) => (
@@ -37,11 +45,19 @@ const BASE: Planner3dSettings = {
   plannerCode: null,
   studioStaffEnabled: false,
   studioPublicEnabled: false,
+  studioDailyStarts: 200,
+  studioHourlyStarts: 30,
+  studioPicturesEnabled: false,
+  geminiConnectionId: null,
+  geminiConnections: [{ id: 'g1', name: 'Gemini A' }],
+  picturesThisMonth: 0,
+  picturesSpentThisMonthUsd: 0,
 };
 
 beforeEach(() => {
   vi.clearAllMocks();
   getSettings.mockResolvedValue(BASE);
+  getPrefs.mockResolvedValue(null);
   updateSettings.mockImplementation(async (b: Record<string, unknown>) => ({ ...BASE, ...b }));
 });
 
@@ -79,6 +95,27 @@ describe('Planner3dSettingsForm', () => {
     expect(updateSettings).not.toHaveBeenCalled();
   });
 
+  it.each([
+    ['Renders per day', '20', 'Enter a whole number from 0 to 10,000.'],
+    ['Renders per design', '3', 'Enter a whole number from 0 to 100.'],
+    ['Spend cap per job (US$)', '2.00', 'Enter an amount.'],
+    ['Monthly spend cap (US$)', '50.00', 'Enter an amount.'],
+  ])('%s: the saved value typed back clears the error, and only that one (F958)', async (_, saved, message) => {
+    render(<Planner3dSettingsForm />);
+    const field = await screen.findByDisplayValue(saved);
+    const other = screen.getByDisplayValue(saved === '50.00' ? '2.00' : '50.00');
+    fireEvent.change(field, { target: { value: '' } });
+    fireEvent.change(other, { target: { value: '0' } });
+    const save = screen.getByRole('button', { name: 'Save settings' });
+    fireEvent.click(save);
+    expect(await screen.findByText(message)).toBeTruthy();
+    fireEvent.change(field, { target: { value: saved } });
+    expect(screen.queryByText(message)).toBeNull();
+    expect(field).toHaveAttribute('aria-invalid', 'false');
+    expect(screen.getByText('Enter an amount above 0.')).toBeTruthy();
+    expect(save).toBeEnabled();
+  });
+
   it('saves the caps as numbers', async () => {
     render(<Planner3dSettingsForm />);
     const monthly = await screen.findByDisplayValue('50.00');
@@ -93,10 +130,41 @@ describe('Planner3dSettingsForm', () => {
         publicPlannerEnabled: false,
         publicRendersPerDesign: 3,
         publicDailyRenders: 20,
+        studioDailyStarts: 200,
+        studioHourlyStarts: 30,
       }),
     );
     expect(await screen.findByDisplayValue('80.00')).toBeTruthy();
     await waitFor(() => expect(screen.getByRole('button', { name: 'Save settings' })).toBeDisabled());
+  });
+
+  it('saves how many designs the public designer page may start per day, and refuses a part number', async () => {
+    render(<Planner3dSettingsForm />);
+    const starts = await screen.findByRole('textbox', { name: 'Public designs per day' });
+    expect(starts).toHaveValue('200');
+    fireEvent.change(starts, { target: { value: '1.5' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Save settings' }));
+    expect(await screen.findByText('Enter a whole number from 0 to 10,000.')).toBeTruthy();
+    expect(updateSettings).not.toHaveBeenCalled();
+    fireEvent.change(starts, { target: { value: '40' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Save settings' }));
+    await waitFor(() => expect(updateSettings).toHaveBeenCalledWith(expect.objectContaining({ studioDailyStarts: 40 })));
+  });
+
+  it('saves how many designs one connection may start per hour, from 1 to 1,000', async () => {
+    render(<Planner3dSettingsForm />);
+    const starts = await screen.findByRole('textbox', { name: 'Public designs per hour, per connection' });
+    expect(starts).toHaveValue('30');
+    for (const bad of ['0', '1001', '']) {
+      fireEvent.change(starts, { target: { value: bad } });
+      fireEvent.click(screen.getByRole('button', { name: 'Save settings' }));
+      expect(await screen.findByText('Enter a whole number from 1 to 1,000.')).toBeTruthy();
+    }
+    expect(updateSettings).not.toHaveBeenCalled();
+    fireEvent.change(starts, { target: { value: '40' } });
+    expect(screen.queryByText('Enter a whole number from 1 to 1,000.')).toBeNull(); // typing clears the error
+    fireEvent.click(screen.getByRole('button', { name: 'Save settings' }));
+    await waitFor(() => expect(updateSettings).toHaveBeenCalledWith(expect.objectContaining({ studioHourlyStarts: 40 })));
   });
 
   it('shows the public planner switch OFF and saves it at once with the saved values', async () => {
@@ -279,5 +347,101 @@ describe('Planner link code (PLANNER-CODE-SETTING)', () => {
     fireEvent.change(await screen.findByRole('textbox', { name: 'Planner link code' }), { target: { value: 'SRT' } });
     fireEvent.click(screen.getByRole('button', { name: 'Save settings' }));
     expect(await screen.findByText('This code is already registered.')).toBeTruthy();
+  });
+});
+
+describe('AI room pictures (DESIGNER-3D-AI-RENDER)', () => {
+  const STAFF = { ...BASE, studioStaffEnabled: true };
+
+  it('is not offered while the designer is off for sales staff', async () => {
+    render(<Planner3dSettingsForm />);
+    await screen.findByDisplayValue('2.00');
+    expect(screen.queryByRole('switch', { name: 'AI room pictures' })).toBeNull();
+  });
+
+  it('cannot be turned on before a Gemini connection is chosen', async () => {
+    getSettings.mockResolvedValue(STAFF);
+    render(<Planner3dSettingsForm />);
+    expect(await screen.findByRole('switch', { name: 'AI room pictures' })).toBeDisabled();
+    expect(screen.getByRole('combobox', { name: 'Gemini connection' })).toBeTruthy();
+  });
+
+  it('points to Integrations when the workspace has no Gemini connection', async () => {
+    getSettings.mockResolvedValue({ ...STAFF, geminiConnections: [] });
+    render(<Planner3dSettingsForm />);
+    expect(await screen.findByText('No Gemini connection yet.')).toBeTruthy();
+    const link = screen.getByRole('link', { name: 'Add one' });
+    expect(link).toHaveAttribute('href', '/settings/integrations');
+    expect(link.className).toContain('pointer-coarse:after:min-h-11');
+    // One notice at a time: the warning, not the "New:" line under it as well.
+    expect(getPrefs).not.toHaveBeenCalled();
+  });
+
+  it('turns on at once with the saved values of the rest', async () => {
+    getSettings.mockResolvedValue({ ...STAFF, geminiConnectionId: 'g1' });
+    render(<Planner3dSettingsForm />);
+    fireEvent.click(await screen.findByRole('switch', { name: 'AI room pictures' }));
+    await waitFor(() =>
+      expect(updateSettings).toHaveBeenCalledWith({
+        modelEngine: 'claude',
+        anthropicConnectionId: 'c1',
+        jobCapUsd: 2,
+        monthlyCapUsd: 50,
+        publicPlannerEnabled: false,
+        studioPicturesEnabled: true,
+      }),
+    );
+  });
+
+  it('can always be turned off, and shows the month count and cost', async () => {
+    getSettings.mockResolvedValue({
+      ...STAFF,
+      studioPicturesEnabled: true,
+      geminiConnections: [],
+      picturesThisMonth: 3,
+      picturesSpentThisMonthUsd: 0.17,
+    });
+    render(<Planner3dSettingsForm />);
+    expect(await screen.findByRole('switch', { name: 'AI room pictures' })).toBeEnabled();
+    expect(screen.getByText('AI pictures this month')).toBeTruthy();
+    expect(screen.getByText('3')).toBeTruthy();
+    expect(screen.getByText('AI picture cost this month (estimate)')).toBeTruthy();
+    expect(screen.getByText('US$ 0.17')).toBeTruthy();
+  });
+
+  it('lets a long connection name wrap in the closed picker instead of cutting it', async () => {
+    getSettings.mockResolvedValue({ ...STAFF, geminiConnectionId: 'g1' });
+    render(<Planner3dSettingsForm />);
+    const picker = await screen.findByRole('combobox', { name: 'Gemini connection' });
+    expect(picker.className).toContain('h-auto');
+    expect(picker.className).toContain('[&>span]:whitespace-normal');
+  });
+
+  it('locks the connection picker while a choice is being saved', async () => {
+    getSettings.mockResolvedValue({ ...STAFF, geminiConnectionId: 'g1' });
+    updateSettings.mockReturnValue(new Promise(() => undefined));
+    render(<Planner3dSettingsForm />);
+    fireEvent.click(await screen.findByRole('switch', { name: 'AI room pictures' }));
+    await waitFor(() => expect(screen.getByRole('combobox', { name: 'Gemini connection' })).toBeDisabled());
+  });
+
+  it('says once what is new, and remembers the close for this person', async () => {
+    getSettings.mockResolvedValue(STAFF);
+    render(<Planner3dSettingsForm />);
+    expect(await screen.findByText('New: AI room pictures.')).toBeTruthy();
+    const dismiss = screen.getByRole('button', { name: 'Dismiss' });
+    expect(dismiss.className).toContain('pointer-coarse:after:min-h-11');
+    fireEvent.click(dismiss);
+    expect(screen.queryByText('New: AI room pictures.')).toBeNull();
+    expect(savePrefs).toHaveBeenCalledWith('hint-planner3d-ai-pictures', { order: [], widths: {}, hidden: ['closed'] });
+  });
+
+  it('does not show the closed hint again', async () => {
+    getSettings.mockResolvedValue(STAFF);
+    getPrefs.mockResolvedValue({ order: [], widths: {}, hidden: ['closed'] });
+    render(<Planner3dSettingsForm />);
+    await screen.findByRole('switch', { name: 'AI room pictures' });
+    await waitFor(() => expect(getPrefs).toHaveBeenCalledWith('hint-planner3d-ai-pictures'));
+    expect(screen.queryByText('New: AI room pictures.')).toBeNull();
   });
 });

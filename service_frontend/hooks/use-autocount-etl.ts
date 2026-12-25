@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { ApiError } from '@/lib/api-client';
-import { readFieldErrors, readTaskError } from '@/lib/autocount-etl';
+import { isSending, readFieldErrors, readTaskError } from '@/lib/autocount-etl';
 import {
   defaultPreviewJobPollDelay,
   pollPreviewJob,
@@ -13,6 +13,7 @@ import type {
   AutocountApiConnection,
   AutocountAlertSettings,
   AutocountCombineConfig,
+  AutocountEtlRunStart,
   AutocountEtlSourceConfig,
   AutocountEtlTask,
   AutocountEtlTaskError,
@@ -64,6 +65,33 @@ export interface UseAutocountEtlTaskResult {
   reload: () => void;
 }
 
+/** How often the page reads the task again while something waits. */
+const SEND_REFRESH_MS = 30_000;
+
+const isLive = (task: AutocountEtlTask) =>
+  task.etlStatus === 'active' || task.etlStatus === 'paused';
+
+/** The part of a task that changes outside the editor: by its runs, or by a
+ * pause or resume on another screen. A draft is a save made elsewhere, whose
+ * source this page does not show, so that status is not taken over. */
+function runFieldsOf(task: AutocountEtlTask, shown: AutocountEtlTask): Partial<AutocountEtlTask> {
+  return {
+    etlStatus: isLive(task) && isLive(shown) ? task.etlStatus : shown.etlStatus,
+    waitingToSend: task.waitingToSend,
+    repush: task.repush,
+    sendResumesAt: task.sendResumesAt,
+    sendError: task.sendError,
+    lastRunAt: task.lastRunAt,
+    lastRunError: task.lastRunError,
+    lastRunErrorCode: task.lastRunErrorCode,
+    lastRunRequests: task.lastRunRequests,
+    lastRunRequestsFailed: task.lastRunRequestsFailed,
+    nextIncrementalAt: task.nextIncrementalAt,
+    nextReconcileAt: task.nextReconcileAt,
+    openIncident: task.openIncident,
+  };
+}
+
 export function useAutocountEtlTask(
   companyId: string,
   entityType: string,
@@ -99,6 +127,36 @@ export function useAutocountEtlTask(
       cancelled = true;
     };
   }, [companyId, entityType, reloadKey]);
+
+  // While something waits (or a re-push reads) the page follows it by itself.
+  // Quiet: no loading state, and only what changes outside the editor is taken
+  // over, so an open edit is never touched. An answer that a save or an action
+  // overtook is dropped.
+  const taskRef = useRef(task);
+  useEffect(() => {
+    taskRef.current = task;
+  }, [task]);
+  const following = task !== null && isSending(task);
+  useEffect(() => {
+    if (!following) return;
+    let cancelled = false;
+    const timer = setInterval(() => {
+      const asked = taskRef.current;
+      autocountService
+        .getEtlTask(companyId, entityType)
+        .then((loaded) => {
+          if (cancelled || taskRef.current !== asked) return;
+          setTask((shown) => (shown ? { ...shown, ...runFieldsOf(loaded, shown) } : shown));
+        })
+        .catch(() => {
+          // The next turn asks again; the last known number stays.
+        });
+    }, SEND_REFRESH_MS);
+    return () => {
+      cancelled = true;
+      clearInterval(timer);
+    };
+  }, [companyId, entityType, following]);
 
   const save = useCallback(
     async (
@@ -334,8 +392,8 @@ export interface UseEtlTaskLifecycleResult {
   activate: () => Promise<boolean>;
   pause: () => Promise<boolean>;
   resume: () => Promise<boolean>;
-  /** Manual run now; resolves to the run id (null on failure). */
-  runNow: () => Promise<string | null>;
+  /** Manual run now; null on failure. `runId` is '' until a worker has taken the run up. */
+  runNow: () => Promise<AutocountEtlRunStart | null>;
   clearError: () => void;
 }
 
@@ -377,14 +435,13 @@ export function useEtlTaskLifecycle(
     [companyId, entityType, perform],
   );
 
-  const runNow = useCallback(async (): Promise<string | null> => {
-    let runId: string | null = null;
+  const runNow = useCallback(async (): Promise<AutocountEtlRunStart | null> => {
+    let started: AutocountEtlRunStart | null = null;
     await perform('run', async () => {
-      const started = await autocountService.runEtlTaskNow(companyId, entityType);
-      runId = started.runId;
+      started = await autocountService.runEtlTaskNow(companyId, entityType);
       return started.task;
     });
-    return runId;
+    return started;
   }, [companyId, entityType, perform]);
 
   const clearError = useCallback(() => setError(null), []);

@@ -8,9 +8,9 @@ import { StatusBadge } from '@/components/platform/status-badge';
 import type { ResourceListConfig } from '@/components/platform/resource-list';
 import { useDatetime } from '@/hooks/use-datetime';
 import { leadCaptureSourcesService } from '@/services/lead-capture-sources-service';
-import type { StaffLead, StaffSource } from '@/types/lead-capture-sources';
+import type { StaffLead, StaffSource } from '@foundryx/lead-capture/types/lead-capture-sources';
 import type { FilterFieldDef } from '@/types/resource';
-import { DELIVERY_STATUS_REGISTRY, PLATFORM_LABELS } from '../../sources/components/source-status';
+import { DELIVERY_STATUS_REGISTRY, PLATFORM_LABELS } from '@foundryx/lead-capture/sources/source-status';
 
 function text(id: keyof StaffLead, title: string, size: number): ColumnDef<StaffLead> {
   return {
@@ -37,7 +37,7 @@ export function useLeadsListConfig(sourceId: string | null): ResourceListConfig<
 
   useEffect(() => {
     leadCaptureSourcesService
-      .listSources({ page: 0, pageSize: 200 })
+      .listSources({ page: 0, pageSize: 200, statuses: [], platforms: [] })
       .then((r) => setSources(r.data))
       .catch(() => setSources([]));
   }, []);

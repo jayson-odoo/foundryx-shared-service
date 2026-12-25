@@ -1,5 +1,11 @@
 import { describe, expect, it } from 'vitest';
-import { AC_FIELD_REF_PRESET, presetOptionsForField } from './autocount-meta';
+import type { AutocountEtlTask, AutocountRepush } from '@/types/autocount';
+import {
+  AC_FIELD_REF_PRESET,
+  entityLabelMany,
+  presetOptionsForField,
+  sendStatusLine,
+} from './autocount-meta';
 
 // S5 review BLOCKER 2 (FE half) - foolproof-UI: the Transform picker must
 // offer ONLY combinations the server accepts (`mapping.FIELD_REF_TRANSFORMS`,
@@ -81,10 +87,14 @@ describe('AC_SQL_DB_ENTITY_TYPES (AC-01-17)', () => {
       'ar_outstanding',
       // SS-AR-KNOCKOFFS - the knock-off record.
       'ar_knockoffs',
+      // AR-DOCS-FEED-SS - the receivable documents record.
+      'ar_documents',
       // SS-GL-JOURNALS - the GL journal month record.
       'gl_journal_lines',
       // GL-ACCOUNTS-SS - the chart of accounts record.
       'gl_accounts',
+      // AUTOCOUNT-USERS-SS - AutoCount's own user list.
+      'external_user',
     ]);
     expect(AC_SQL_DB_ENTITY_TYPES).not.toContain('goods_received_note');
   });
@@ -172,5 +182,41 @@ describe('AC_DOC_FEED_KEYS (AC-14-46/47, plan 14 section 11)', () => {
     expect(AC_DOC_FEED_KEYS).toEqual(['delivery_orders', 'goods_receive_notes', 'project_registrations']);
     expect(AC_DOC_FEED_KEYS).toHaveLength(3);
     expect(AC_DOC_FEED_KEYS).not.toContain('branches');
+  });
+});
+
+describe('sendStatusLine (SS-REPUSH-ALL)', () => {
+  const at = (iso: string) => `AT<${iso}>`;
+  const repush = (state: AutocountRepush['state']): AutocountRepush => ({
+    state, startedAt: '2026-12-23T01:00:00Z', finishedAt: null, refused: 0,
+  });
+  const task = (over: Partial<AutocountEtlTask> = {}) => ({
+    entityType: 'sales_order', etlStatus: 'active' as const, lastRunAt: '2026-12-23T02:00:00Z',
+    waitingToSend: 9000, repush: null, sendResumesAt: null, ...over,
+  });
+
+  it.each([
+    ['reading', task({ repush: repush('reading') }), 'Re-push: reading sales orders, 9,000 waiting to be sent'],
+    ['reading, none yet', task({ repush: repush('reading'), waitingToSend: 0 }), 'Re-push: reading sales orders'],
+    ['sending', task({ repush: repush('sending'), waitingToSend: 165000 }), 'Re-push: 165,000 waiting to be sent'],
+    ['the last one is sent, its time not written', task({ repush: repush('sending'), waitingToSend: 0 }), 'Re-push: finishing'],
+    ['paused', task({ repush: repush('sending'), etlStatus: 'paused' }), 'Paused, 9,000 waiting to be sent'],
+    ['paused before reading', task({ repush: repush('reading'), etlStatus: 'paused', waitingToSend: 0 }), 'Re-push: paused'],
+    ['off hours', task({ repush: repush('sending'), sendResumesAt: '2026-12-23T23:00:00Z' }), '9,000 waiting, goes on at AT<2026-12-23T23:00:00Z>'],
+    ['no re-push', task(), '9,000 waiting to be sent'],
+    ['a change after a finished re-push', task({ repush: repush('done'), waitingToSend: 1 }), '1 waiting to be sent'],
+    ['done', task({ repush: repush('done'), waitingToSend: 0 }), null],
+    ['nothing waits', task({ waitingToSend: 0 }), null],
+    ['never ran', task({ lastRunAt: null }), null],
+  ])('%s', (_name, input, expected) => {
+    const line = sendStatusLine(input, at);
+    expect(line).toBe(expected);
+    expect(line ?? '').not.toMatch(/finished|all sent/i);
+  });
+
+  it('names more than one of the entity', () => {
+    expect(['customer', 'product_category', 'delivery_branch', 'ar_knockoffs'].map(entityLabelMany)).toEqual([
+      'customers', 'product categories', 'delivery branches', 'AR knock-offs',
+    ]);
   });
 });

@@ -28,6 +28,7 @@ from app.config import settings
 from app.models.auth_throttle import (
     THROTTLE_SCOPE_BUILD,
     THROTTLE_SCOPE_CHANNEL_TOKEN,
+    THROTTLE_SCOPE_PAYMENT_WEBHOOK,
     THROTTLE_SCOPE_CONNECTOR,
     THROTTLE_SCOPE_CONNECTOR_CALL,
     THROTTLE_SCOPE_DOC_SHARE,
@@ -189,6 +190,12 @@ def _scope_policy(scope: str) -> tuple[int, timedelta, Optional[timedelta]]:
             timedelta(minutes=settings.throttle_idea_portal_comment_window_minutes),
             None,
         )
+    if scope == THROTTLE_SCOPE_PAYMENT_WEBHOOK:
+        return (
+            settings.throttle_payment_webhook_max_fails,
+            timedelta(minutes=settings.throttle_payment_webhook_window_minutes),
+            None,
+        )
     if scope == THROTTLE_SCOPE_CHANNEL_TOKEN:
         return (
             settings.throttle_channel_token_max,
@@ -301,6 +308,11 @@ class ThrottleStore(Protocol):
 
     def record_failure(self, scope: str, key: str) -> None: ...
 
+    def take(self, scope: str, key: str, *, limit: Optional[int] = None) -> Optional[int]:
+        """Check and record in one step: None = allowed and counted; int = refused, not counted. ``limit`` (at least 1)
+        replaces the scope's own number of requests."""
+        ...
+
     def reset(self, scope: str, key: str) -> None: ...
 
 
@@ -313,21 +325,43 @@ class DbThrottleStore:
             AuthThrottle.scope == scope, AuthThrottle.key == key
         )
         if for_update:
-            q = q.with_for_update()
+            q = q.with_for_update().populate_existing()
         return q.first()
 
     def check(self, scope: str, key: str) -> Optional[int]:
+        return self._retry_after(self._get(scope, key), _now())
+
+    def take(self, scope: str, key: str, *, limit: Optional[int] = None) -> Optional[int]:
+        """``check`` then ``record_failure`` lets requests of the same moment all pass before the first is counted;
+        here the row stays locked from the check to the count."""
         now = _now()
-        row = self._get(scope, key)
+        row = self._get(scope, key, for_update=True)
+        if row is None:
+            self.db.add(AuthThrottle(scope=scope, key=key, window_start=now, fail_count=1))
+            try:
+                self.db.commit()
+                return None
+            except IntegrityError:
+                self.db.rollback()  # another request made the row first: count on that one
+                row = self._get(scope, key, for_update=True)
+        retry = self._retry_after(row, now, limit)
+        if retry is not None or row is None:
+            self.db.rollback()  # gives the row back
+            return retry
+        self._bump(row, now, *_scope_policy(scope))
+        return None
+
+    @staticmethod
+    def _retry_after(row: Optional[AuthThrottle], now: datetime, limit: Optional[int] = None) -> Optional[int]:
         if row is None:
             return None
         if row.locked_until is not None and row.locked_until > now:
             return math.ceil((row.locked_until - now).total_seconds())
-        max_fails, window, _lock = _scope_policy(scope)
+        max_fails, window, _lock = _scope_policy(row.scope)
         window_end = row.window_start + window
         if window_end <= now:
             return None  # stale window - counters no longer apply
-        if row.fail_count >= max_fails:
+        if row.fail_count >= (max_fails if limit is None else limit):
             return math.ceil((window_end - now).total_seconds())
         return None
 
@@ -682,13 +716,21 @@ class ThrottleService:
     def record_planner3d_save(self, *, ip: str) -> None:
         self.store.record_failure(THROTTLE_SCOPE_PLANNER3D_SAVE, ip)
 
-    def enforce_planner3d_studio_start(self, *, ip: str) -> None:
-        retry = self.store.check(THROTTLE_SCOPE_PLANNER3D_STUDIO_START, ip)
+    def take_planner3d_studio_start(self, *, ip: str, limit: int) -> None:
+        retry = self.store.take(THROTTLE_SCOPE_PLANNER3D_STUDIO_START, ip, limit=limit)
         if retry is not None:
             raise Throttled(retry)
 
-    def record_planner3d_studio_start(self, *, ip: str) -> None:
-        self.store.record_failure(THROTTLE_SCOPE_PLANNER3D_STUDIO_START, ip)
+    def enforce_planner3d_studio_no_page(self, *, ip: str) -> None:
+        """The one count of a connection's starts for codes that open no page; asked before the code is looked up."""
+        retry = self.store.check(THROTTLE_SCOPE_PLANNER3D_STUDIO_START, f"no-page:{ip}")
+        if retry is not None:
+            raise Throttled(retry)
+
+    def take_planner3d_studio_no_page(self, *, ip: str) -> None:
+        retry = self.store.take(THROTTLE_SCOPE_PLANNER3D_STUDIO_START, f"no-page:{ip}")
+        if retry is not None:
+            raise Throttled(retry)
 
     def enforce_planner3d_studio_guest(self, *, ip: str) -> None:
         retry = self.store.check(THROTTLE_SCOPE_PLANNER3D_STUDIO_GUEST, ip)
@@ -715,6 +757,16 @@ class ThrottleService:
 
     def record_channel_token(self, *, channel_id: str) -> None:
         self.store.record_failure(THROTTLE_SCOPE_CHANNEL_TOKEN, channel_id)
+
+    # ---- public payment webhook receiver (own bucket, FOSS-23) ----
+
+    def enforce_payment_webhook(self, *, ip: str) -> None:
+        retry = self.store.check(THROTTLE_SCOPE_PAYMENT_WEBHOOK, ip)
+        if retry is not None:
+            raise Throttled(retry)
+
+    def record_payment_webhook_rejected(self, *, ip: str) -> None:
+        self.store.record_failure(THROTTLE_SCOPE_PAYMENT_WEBHOOK, ip)
 
     # ---- Ideation BR build write-back gateway (own bucket, AC-STB-16) ----
 

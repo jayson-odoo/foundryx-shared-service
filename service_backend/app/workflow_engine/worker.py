@@ -128,6 +128,8 @@ celery_app.conf.beat_schedule = {
     # event deliveries whose retry time passed and removes uploads no job used
     # once they expired. Module-absence safe.
     "planner3d-deliveries-due": {"task": "planner3d.deliveries_due", "schedule": 60.0},
+    # Public designer page: abandoned guest designs go 30 days after their last change or visit. 19:00 UTC = 03:00 in Malaysia.
+    "planner3d-guest-designs": {"task": "planner3d.guest_designs", "schedule": crontab(minute=0, hour=19)},
     # Planner 3D Claude engine in Shared Service (SS-PLANNER3D-CLAUDE-WORKER) - every
     # 30 s, run the next queued `engine=claude` model job on the `planner3d` queue. A
     # tick that waited behind a running job expires (it would only find the queue the
@@ -616,6 +618,7 @@ def planner3d_deliveries_due() -> dict:
         from modules.planner3d.services import tasks_service
         from modules.planner3d.services.events_service import run_due
         from modules.planner3d.services.gateway_service import purge_unused_uploads
+        from modules.planner3d.services.picture_service import sweep_lost
     except ImportError:
         return {"redriven": 0, "purged": 0}
     db = SessionLocal()
@@ -634,10 +637,40 @@ def planner3d_deliveries_due() -> dict:
         db.rollback()
         failed = True
     try:
+        sweep_lost(db)
+    except Exception:  # noqa: BLE001
+        logger.exception("planner3d picture sweep failed")
+        db.rollback()
+        failed = True
+    try:
         tasks_service.stamp(db, tasks_service.JOB_DELIVERIES, tasks_service.FAILED if failed else None)
     finally:
         db.close()
     return out
+
+
+@celery_app.task(name="planner3d.guest_designs")
+def planner3d_guest_designs() -> dict:
+    """Remove abandoned designs of the public designer page. Failure-isolated; stamped for the Scheduled tasks list."""
+    from app.database import SessionLocal
+
+    try:
+        from modules.planner3d.services import tasks_service
+        from modules.planner3d.studio_adapter import guest_cleanup
+    except ImportError:
+        return {"removed": 0}
+    db = SessionLocal()
+    try:
+        removed = guest_cleanup.remove(db)
+        tasks_service.stamp(db, tasks_service.JOB_GUEST_DESIGNS)
+        return {"removed": removed}
+    except Exception:  # noqa: BLE001 - a bad tick never kills the beat loop
+        logger.exception("planner3d guest design clean-up failed")
+        db.rollback()
+        tasks_service.stamp(db, tasks_service.JOB_GUEST_DESIGNS, tasks_service.FAILED)
+        return {"removed": 0}
+    finally:
+        db.close()
 
 
 @celery_app.task(name="planner3d.claude_run", soft_time_limit=3900, time_limit=4000)
@@ -1045,3 +1078,5 @@ import app.jobs.worker  # noqa: E402,F401 - registers the `jobs.run` Celery task
 import app.storage_migration.service  # noqa: E402,F401 - module-level register_storage_migration_handler()
 import modules.autocount.sync  # noqa: E402,F401 - registers the `autocount_sync` AND `autocount_pull_snapshot` job handlers, AND (via its own import chain) the `sql_db` and `autocount_http` EntitySource factories - anything the module install hook registers API-process-only must also land here for the worker to run the task
 import modules.meetings.jobs  # noqa: E402,F401 - registers the `meetings.calendar_sync` handler
+import app.import_engine.worker  # noqa: E402,F401 - registers `imports.validate` / `imports.commit`
+import app.services.payment_worker  # noqa: E402,F401 - registers `payments.process_webhook`

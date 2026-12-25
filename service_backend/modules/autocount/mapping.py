@@ -29,7 +29,7 @@ import logging
 import re
 from dataclasses import dataclass, field as dc_field
 from datetime import date, datetime, timezone
-from decimal import Decimal, InvalidOperation
+from decimal import ROUND_HALF_UP, Decimal, InvalidOperation
 from typing import Any, Callable, Dict, List, Optional, Sequence, Tuple, Type
 
 from .canonical.base import CanonicalLine, CanonicalRecord
@@ -49,6 +49,7 @@ from .canonical.masters import (
     ENTITY_PRODUCT,
     ENTITY_PRODUCT_CATEGORY,
     ENTITY_SALES_AGENT,
+    ENTITY_USER,
     ENTITY_STOCK_BALANCE,
     ENTITY_SUPPLIER,
     ENTITY_UNIT_OF_MEASURE,
@@ -63,6 +64,7 @@ from .canonical.masters import (
     CanonicalProduct,
     CanonicalProductCategory,
     CanonicalSalesAgent,
+    CanonicalUser,
     CanonicalStockBalance,
     CanonicalSupplier,
     CanonicalUnitOfMeasure,
@@ -94,7 +96,10 @@ from .canonical.documents import (
     CanonicalArOutstanding,
     CanonicalArOutstandingDocument,
     AR_KNOCKOFF_REF_CODES,
+    ENTITY_AR_DOCUMENTS,
     ENTITY_AR_KNOCKOFFS,
+    CanonicalArDocument,
+    CanonicalArDocumentLine,
     CanonicalArKnockoffLine,
     CanonicalArKnockoffs,
     ENTITY_GL_ACCOUNTS,
@@ -106,6 +111,7 @@ from .canonical.documents import (
     CanonicalGlJournalLine,
     CanonicalGlJournalLines,
     CanonicalBillingDocumentLine,
+    ar_document_key,
     billing_document_ref,
 )
 
@@ -192,6 +198,23 @@ def t_decimal(value: Any) -> Optional[Decimal]:
         return Decimal(str(value).strip())
     except (InvalidOperation, ValueError) as exc:
         raise TransformError(f"expected a number, got {value!r}") from exc
+
+
+def limit_amount(value: Any) -> Decimal:
+    """A customer credit / overdue limit whose key IS in the source row
+    (AR-CREDIT-LIMIT-SS): empty is ``0`` ("no limit" in the CRM), so a limit
+    removed in AutoCount is removed there too. An absent key never gets here.
+    One spelling per amount (``30000.00``, ``0``), so ``30000`` and
+    ``30000.0`` never read as a change."""
+    amount = t_decimal(value) or Decimal("0")
+    if not amount.is_finite():
+        raise TransformError(f"expected an amount, got {value!r}")
+    if amount < 0:
+        raise TransformError(f"a limit cannot be negative, got {value!r}")
+    try:
+        return amount.quantize(Decimal("0.01"), rounding=ROUND_HALF_UP) or Decimal("0")
+    except InvalidOperation as exc:
+        raise TransformError(f"expected an amount, got {value!r}") from exc
 
 
 def t_int(value: Any) -> Optional[int]:
@@ -854,6 +877,16 @@ def flat_source_ref(
                 f"({' or '.join(AR_KNOCKOFF_REF_CODES)} followed by ':' and the DocKey)"
             )
         return f"{company}:{code}:{int(key)}"
+    if entity_type == ENTITY_AR_DOCUMENTS:
+        # AR-DOCS-FEED-SS - the key column carries `{code}:{DocKey}`; the
+        # record is `{book}:{code}:{DocKey}` (CRM contract 2.26 section 3).
+        if len(parts) != 1:
+            raise IdentityError("a receivable document is keyed on its document alone")
+        try:
+            code, number = ar_document_key(parts[0])
+        except ValueError as exc:
+            raise IdentityError(str(exc)) from exc
+        return f"{company}:{code}:{number}"
     if entity_type == ENTITY_GL_JOURNAL_LINES:
         # SS-GL-JOURNALS - the key column is the month read, `YYYY-MM`; the
         # record is `{db}:JE:{YYYY-MM}` (CRM contract 2.19 section 2).
@@ -1224,6 +1257,16 @@ SALES_AGENT_PROFILE = EntityProfile(
     identity_path="Code",
 )
 
+# AUTOCOUNT-USERS-SS - AutoCount's ``Users`` table, flat like brand; the ref is
+# company-qualified, so one UserID in two books stays two records.
+USER_PROFILE = EntityProfile(
+    entity_type=ENTITY_USER,
+    record_model=CanonicalUser,
+    identity=company_qualified_identity,
+    display_path="UserID",
+    identity_path="UserID",
+)
+
 # sprint-5/08 (AC-08-31) - the open REST API's ``ItemBrand`` lookup. Every
 # real task runs FLAT (``flat_profile``, exactly like its five DB-fan-out
 # siblings above) whether fed by an ``autocount_http`` task or a ``sql_db``
@@ -1409,6 +1452,20 @@ AR_KNOCKOFFS_PROFILE = EntityProfile(
     line_ordered_field="amount",
 )
 
+# AR-DOCS-FEED-SS - one receivable document per record; its payment lines and its
+# matches are the lines (`{record ref}:{P|M}:{key}`, identity only).
+AR_DOCUMENTS_PROFILE = EntityProfile(
+    entity_type=ENTITY_AR_DOCUMENTS,
+    record_model=CanonicalArDocument,
+    identity=doc_key_identity,
+    display_path="DocNo",
+    line_model=CanonicalArDocumentLine,
+    detail_key=SQL_DOC_LINES_KEY,
+    identity_path="DocRef",
+    line_ref_prefix=True,
+    line_ordered_field="amount",
+)
+
 # SS-GL-JOURNALS - one company-month per record, its GL lines as the lines.
 # A line's ref is `{db}:JE:{SourceKey}:{GLDtlKey}` (contract 2.19), so it is
 # scoped by the database + `JE` marker, NOT prefixed by the month's own ref.
@@ -1450,6 +1507,7 @@ ENTITY_PROFILES: Dict[str, EntityProfile] = {
     WAREHOUSE_PROFILE.entity_type: WAREHOUSE_PROFILE,
     PRODUCT_PROFILE.entity_type: PRODUCT_PROFILE,
     SALES_AGENT_PROFILE.entity_type: SALES_AGENT_PROFILE,
+    USER_PROFILE.entity_type: USER_PROFILE,
     BRAND_PROFILE.entity_type: BRAND_PROFILE,
     ITEM_CLASS_PROFILE.entity_type: ITEM_CLASS_PROFILE,
     PAYMENT_TERM_PROFILE.entity_type: PAYMENT_TERM_PROFILE,
@@ -1462,6 +1520,7 @@ ENTITY_PROFILES: Dict[str, EntityProfile] = {
     **BILLING_DOCUMENT_PROFILES,
     AR_OUTSTANDING_PROFILE.entity_type: AR_OUTSTANDING_PROFILE,
     AR_KNOCKOFFS_PROFILE.entity_type: AR_KNOCKOFFS_PROFILE,
+    AR_DOCUMENTS_PROFILE.entity_type: AR_DOCUMENTS_PROFILE,
     GL_JOURNAL_LINES_PROFILE.entity_type: GL_JOURNAL_LINES_PROFILE,
     GL_ACCOUNTS_PROFILE.entity_type: GL_ACCOUNTS_PROFILE,
 }
@@ -1568,6 +1627,8 @@ class MappingEngine:
             self._transforms[transform_name] = self._ref_transform(ref_entity_type)
         self._record_fields = self.profile.record_fields()
         self._line_fields = self.profile.line_fields()
+        # Customer only: the two limits, where an empty value is sent as 0.
+        self._limit_fields = getattr(self.profile.record_model, "LIMIT_FIELDS", ())
         # Declared field types, for coercing a FORMULA row's output (AC-16-04).
         self._record_field_types = _field_type_tokens(self.profile.record_model)
         self._line_field_types = _field_type_tokens(self.profile.line_model)
@@ -2069,6 +2130,8 @@ class MappingEngine:
                 coerced = row.coerce(raw_value, self._transforms, facts)
                 if row.formula and row.canonical_field in fields:
                     coerced = coerce_output(coerced, types.get(row.canonical_field))
+                if row.canonical_field in self._limit_fields:
+                    coerced = limit_amount(coerced)
             except TransformError as exc:
                 entry["ok"] = False
                 entry["error"] = str(exc)
@@ -2128,6 +2191,8 @@ class MappingEngine:
                 # target) have no declared type - the raw value is kept.
                 if row.formula and row.canonical_field in fields:
                     coerced = coerce_output(coerced, types.get(row.canonical_field))
+                if row.canonical_field in self._limit_fields:
+                    coerced = limit_amount(coerced)
             except TransformError as exc:
                 # NAMED per-field error - never a silent null (AC-13-09/16-03).
                 errors.append(
@@ -2261,8 +2326,8 @@ _MASTER_COMMON: Tuple[MappingRow, ...] = (
 DEFAULT_SUPPLIER_MAPPING: Tuple[MappingRow, ...] = _MASTER_COMMON
 
 # Debtor → Sorento customers. Same core plus the two fields Debtor actually
-# carries and Sorento actually writes (CreditLimit left with Sorento contract 2.1 -
-# `credit_limit` is no longer a sink field, see canonical/masters.py).
+# carries and Sorento actually writes. The two limits (contract 2.25) are mapped by
+# the `/debtorbypage` preset only (`presets.CUSTOMER_HTTP_PRESET`), not here.
 DEFAULT_CUSTOMER_MAPPING: Tuple[MappingRow, ...] = _MASTER_COMMON + (
     MappingRow("Mobile", "phone_number", "string", SCOPE_HEADER),
     MappingRow("TIN", "tax_id", "string", SCOPE_HEADER),
