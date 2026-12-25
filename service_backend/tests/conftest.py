@@ -39,6 +39,31 @@ REAL_GENSALT = bcrypt.gensalt
 bcrypt.gensalt = lambda rounds=4, prefix=b"2b": REAL_GENSALT(4, prefix)
 
 import re
+import socket
+
+# Host names nobody can own (RFC 2606) get the answer DNS gives them, "no such
+# name", without asking DNS. The app checks the host before every outgoing call,
+# so a test on ``crm.example.test`` waited for a real lookup each time (one file
+# spent 31 of 33 s there). A test that wants an address still patches
+# ``socket.getaddrinfo`` itself.
+_NOBODYS_HOST_RE = re.compile(
+    r"(\.(test|example|invalid)|\.example\.(com|net|org))\.?$", re.IGNORECASE
+)
+_REAL_GETADDRINFO = socket.getaddrinfo
+
+
+def _getaddrinfo_without_reserved_names(host, *args, **kwargs):
+    name = host.decode("ascii", "replace") if isinstance(host, (bytes, bytearray)) else host
+    if (
+        isinstance(name, str)
+        and _NOBODYS_HOST_RE.search(name)
+        and not name.lower().startswith("www.example.")
+    ):
+        raise socket.gaierror(socket.EAI_NONAME, "Name or service not known")
+    return _REAL_GETADDRINFO(host, *args, **kwargs)
+
+
+socket.getaddrinfo = _getaddrinfo_without_reserved_names
 
 import httpx
 import pytest

@@ -1,10 +1,14 @@
 """What keeps the suite fast (tests/conftest.py), and that none of it reaches
 production or lets one test see another test's rows."""
+import socket
+
 import bcrypt
+import pytest
 from sqlalchemy import Column, Integer, MetaData, Table, event, insert, select
 from sqlalchemy.engine.default import CacheStats
 
 from app.security import hash_password, verify_password
+from tests import conftest
 from tests.conftest import REAL_GENSALT, _new_test_engine
 
 
@@ -43,3 +47,30 @@ def test_a_new_test_engine_reuses_compiled_sql_but_no_rows():
     assert "first.speed_probe" in first_sql and "second.speed_probe" in second_sql
     assert first_hit is CacheStats.CACHE_MISS
     assert second_hit is CacheStats.CACHE_HIT
+
+
+@pytest.mark.parametrize(
+    ("host", "asks_dns"),
+    [
+        ("crm.example.test", False),
+        ("autocount-wrapper.example.com", False),
+        ("autocount.example.invalid", False),
+        ("a.example", False),
+        ("www.example.com", True),
+        ("example.com", True),
+        ("api.respond.io", True),
+        ("notexample.com", True),
+    ],
+)
+def test_names_nobody_can_own_are_not_looked_up(monkeypatch, host, asks_dns):
+    """Red when a made-up test host goes to real DNS again."""
+    asked = []
+    monkeypatch.setattr(
+        conftest, "_REAL_GETADDRINFO", lambda name, *a, **k: asked.append(name) or []
+    )
+    if asks_dns:
+        assert socket.getaddrinfo(host, 443) == []
+    else:
+        with pytest.raises(socket.gaierror):
+            socket.getaddrinfo(host, 443)
+    assert asked == ([host] if asks_dns else [])
