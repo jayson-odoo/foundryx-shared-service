@@ -27,6 +27,7 @@ from ..gateway_auth import module_enabled
 from ..models import P3Company, P3StudioTicket
 from ..services import settings_service
 from ..services.errors import P3Error
+from .guest_cleanup import KEEP_DAYS
 
 TICKET_SECONDS = 60
 TOKEN_HOURS = 8
@@ -188,9 +189,11 @@ def bearer(authorization: Optional[str]) -> Optional[str]:
     return token.strip()
 
 
-def resolve(db: Session, authorization: Optional[str], guest_scope: Any = None) -> StudioUser:
+def resolve(db: Session, authorization: Optional[str], guest_scope: Any = None, *, returning: bool = False) -> StudioUser:
     """The studio user of the request. 401 = no usable token, 403 = tenant/module/company off, or a guest
-    outside ``guest_scope`` (None = no guest; ``GUEST_CATALOGUE``; or the design id the route acts on)."""
+    outside ``guest_scope`` (None = no guest; ``GUEST_CATALOGUE``; or the design id the route acts on).
+    ``returning`` is for ``guest.resume`` only: a visitor's token counts for ``KEEP_DAYS`` from its issue, although it has
+    ended, and nobody else's does."""
     token = bearer(authorization)
     if token is None:
         raise P3Error(401, "unauthorized", "Sign in again from the CRM.")
@@ -199,7 +202,7 @@ def resolve(db: Session, authorization: Optional[str], guest_scope: Any = None) 
     except PyJWTError:
         raise P3Error(401, "unauthorized", "Sign in again from the CRM.") from None
     exp = claims.get("exp")
-    if not isinstance(exp, (int, float)) or exp <= _now().timestamp():
+    if not isinstance(exp, (int, float)) or (not returning and exp <= _now().timestamp()):
         raise P3Error(401, "unauthorized", "Sign in again from the CRM.")
     tid, cid, sub, name, role = (claims.get(k) for k in ("tid", "cid", "sub", "name", "role"))
     if not all(isinstance(v, str) and v for v in (tid, cid, sub, name)) or role not in ROLES:
@@ -211,13 +214,15 @@ def resolve(db: Session, authorization: Optional[str], guest_scope: Any = None) 
                 or len(did) > 64 or not isinstance(iat, (int, float)) or exp - iat > GUEST_HOURS * 3600):
             raise P3Error(401, "unauthorized", "Sign in again from the CRM.")
         guest = True
+    if returning and (not guest or claims["iat"] + KEEP_DAYS * 86400 <= _now().timestamp()):
+        raise P3Error(401, "unauthorized", "Open the designer again from the link.")
     company = db.get(P3Company, cid)
     if company is None or company.tenant_id != tid or not company.active or not module_enabled(db, tid):
         raise P3Error(403, "forbidden", "The designer studio is not available for this company now.")
     switch = settings_service.studio_public_enabled if guest else settings_service.studio_staff_enabled
     if not switch(db, tid):
         raise P3Error(403, "forbidden", "The designer studio is not available for this company now.")
-    if guest:
+    if guest and not returning:
         if guest_scope is None or (guest_scope is not GUEST_CATALOGUE and guest_scope != did):
             raise P3Error(403, "forbidden", _GUEST_DENIED)
     return StudioUser(tid, cid, company.code, sub, name, role, guest=guest, design_id=did)

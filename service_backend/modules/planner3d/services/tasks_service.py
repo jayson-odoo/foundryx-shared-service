@@ -2,7 +2,8 @@
 listed with last run, last error and Run now).
 
 - ``claude-models``: ``planner3d.claude_run`` - runs the next queued Claude 3D model job.
-- ``deliveries``: ``planner3d.deliveries_due`` - webhook retries + expired-upload cleanup.
+- ``deliveries``: ``planner3d.deliveries_due`` - webhook retries + expired-upload cleanup +
+  ending AI room pictures whose worker was lost.
 - ``guest-designs``: ``planner3d.guest_designs`` - removes abandoned public designs (``studio_adapter/guest_cleanup.py``).
 
 All are platform-wide beat ticks (one ``p3_job_run`` row each). Run now ENQUEUES the same

@@ -307,6 +307,24 @@ class SettingsOut(BaseModel):
     studioStaffEnabled: bool = False
     studioPublicEnabled: bool = False
     studioDailyStarts: int = 200
+    # DESIGNER-3D-AI-RENDER: paid AI room pictures in the studio
+    studioPicturesEnabled: bool = False
+    geminiConnectionId: Optional[str] = None
+    geminiConnections: List[ConnectionOption] = []
+    picturesThisMonth: int = 0
+    picturesSpentThisMonthUsd: float = 0
+
+
+class SettingsHistoryItem(ApiModel):
+    """One row of the shared History view (frontend ``types/record-history.ts``)."""
+
+    id: str
+    at: datetime
+    who: Optional[str] = None
+    onBehalfOf: Optional[str] = None
+    action: str
+    from_: Optional[str] = Field(default=None, serialization_alias="from")
+    to: Optional[str] = None
 
 
 class SettingsUpdate(BaseModel):
@@ -326,6 +344,9 @@ class SettingsUpdate(BaseModel):
     studioStaffEnabled: Optional[bool] = None
     studioPublicEnabled: Optional[bool] = None
     studioDailyStarts: Optional[int] = Field(default=None, ge=0, le=10000)
+    # DESIGNER-3D-AI-RENDER: absent = keep the stored value (a null connection clears it)
+    studioPicturesEnabled: Optional[bool] = None
+    geminiConnectionId: Optional[str] = Field(default=None, max_length=64)
 
 
 class ScheduledTask(ApiModel):

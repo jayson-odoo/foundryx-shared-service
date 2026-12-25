@@ -1,6 +1,6 @@
 """The daily clean-up of the public designer page (DESIGNER-3D-FINISH S6, BL-SS-384; approved by crew).
 
-Removes a guest design, versions included, 30 days after its last change when no details were sent and it has no lead.
+Removes a guest design, versions included, 30 days after its last change or visit (``guest.resume``) when no details were sent and it has no lead.
 A design with details sent, or linked to a lead, is never touched. Platform-wide, like the other 3D Planner ticks.
 """
 from __future__ import annotations

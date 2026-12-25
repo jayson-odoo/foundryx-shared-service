@@ -56,5 +56,23 @@ def start(db: Session, body: Any) -> Dict[str, Any]:
     ref = designs.GUEST_REF_PREFIX + secrets.token_urlsafe(12)
     user = auth.StudioUser(planner.tenant_id, planner.company_id, planner.code, ref, auth.GUEST_NAME, "DESIGNER", guest=True)
     design = designs.create(db, user, None, planner_code=code if REF_RE.match(code) else None)
-    token, expires = auth.guest_token(planner.tenant_id, planner.company_id, ref, design["id"])
-    return {"access_token": token, "expires_at": expires.isoformat().replace("+00:00", "Z"), "designId": design["id"]}
+    return _answer(planner.tenant_id, planner.company_id, ref, design["id"])
+
+
+def _answer(tenant_id: str, company_id: str, ref: str, design_id: str) -> Dict[str, Any]:
+    token, expires = auth.guest_token(tenant_id, company_id, ref, design_id)
+    return {"access_token": token, "expires_at": expires.isoformat().replace("+00:00", "Z"), "designId": design_id}
+
+
+def resume(db: Session, user: auth.StudioUser) -> Dict[str, Any]:
+    """The same visitor again (crew s40): a new token for the design their old one names, or 404 when it is gone. The visit
+    counts as a change for the clean-up; a design a salesperson works on already is not touched."""
+    row = designs.get_row(db, user, user.design_id or "", lock=True)
+    if not row.guest or row.created_by_ref != user.user_ref:
+        db.rollback()
+        raise P3Error(404, "not_found", "Design not found.")
+    design_id = row.id
+    if not row.lead_ref:
+        row.updated_at = datetime.now(timezone.utc)
+    db.commit()
+    return _answer(user.tenant_id, user.company_id, user.user_ref, design_id)
