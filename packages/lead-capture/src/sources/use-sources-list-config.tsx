@@ -240,6 +240,8 @@ export function useSourcesListConfig({
       viewKey: 'lead-capture.sources',
       pageTitle: words.sourcesTitle,
       columns,
+      // Wider than a 1280 px screen, so the row menu stays at the right edge.
+      pinRowActions: true,
       getRowId: (r) => r.id,
       rowHref: (r) => (r.host || !sourceHref ? '#' : sourceHref(r)),
       onRowSelect: opensInHost

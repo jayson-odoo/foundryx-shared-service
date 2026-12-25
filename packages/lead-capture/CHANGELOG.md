@@ -12,6 +12,7 @@ checks it.
 
 ### Fixed
 - Date columns in the source and receiver lists show the whole date and time.
+- The "..." menu of each source stays at the right edge of the list on a narrow screen.
 
 ## [0.1.0] - 2026-12-22
 
