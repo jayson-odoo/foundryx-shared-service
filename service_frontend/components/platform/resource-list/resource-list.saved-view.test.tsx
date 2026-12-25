@@ -79,13 +79,26 @@ describe('a list keeps its sort', () => {
     await waitFor(() => expect(lastSort()).toEqual({ id: 'city', desc: true }));
   });
 
-  it('saves a new sort, and keeps it when a column changes later', async () => {
+  it('saves a new sort', async () => {
     render(<ResourceList config={config} />);
     await screen.findByText('city-cell');
     fireEvent.click(screen.getByRole('button', { name: /City/ }));
     await waitFor(() => expect(save).toHaveBeenCalled());
     expect(save.mock.calls[0][0]).toBe('records.list');
     expect(save.mock.calls[0][1].sort).toEqual({ id: 'city', desc: false });
+  });
+
+  it('a sort chosen before the preferences arrive wins over the saved one, and is saved', async () => {
+    let arrive: (prefs: ViewPreferences) => void = () => undefined;
+    get.mockReturnValue(new Promise((resolve) => (arrive = resolve)));
+    render(<ResourceList config={config} />);
+    await screen.findByText('city-cell');
+    fireEvent.click(screen.getByRole('button', { name: /City/ }));
+    await waitFor(() => expect(lastSort()).toEqual({ id: 'city', desc: false }));
+    arrive({ order: [], widths: {}, hidden: [], sort: { id: 'name', desc: true } });
+    await waitFor(() => expect(save).toHaveBeenCalled());
+    expect(save.mock.lastCall?.[1].sort).toEqual({ id: 'city', desc: false });
+    expect(lastSort()).toEqual({ id: 'city', desc: false });
   });
 
   it.each([

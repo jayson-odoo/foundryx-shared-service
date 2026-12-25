@@ -631,7 +631,10 @@ def test_a_broken_site_file_is_found_before_it_is_installed(tmp_path):
 def test_a_site_file_the_whole_config_refuses_is_put_back(tmp_path, refuses):
     site, calls = _refused(tmp_path, refuses)
     assert site.read_text() == "old site\n"
-    assert ("sudo caddy reload" in calls) == refuses.startswith("reload")
+    # A reload can apply and still answer an error: the old config is loaded again before the new color stops.
+    assert calls.count("sudo caddy reload") == (2 if refuses.startswith("reload") else 0)
+    if refuses.startswith("reload"):
+        assert calls.rindex("sudo caddy reload") < calls.index("stop backend_green")
 
 
 def test_a_refused_first_site_file_leaves_an_empty_one(tmp_path):

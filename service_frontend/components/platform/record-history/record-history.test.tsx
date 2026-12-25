@@ -97,6 +97,14 @@ describe('RecordHistory on a paged source (F1165)', () => {
     await waitFor(() => expect(vi.mocked(s.fetchPage).mock.lastCall?.[0]).toMatchObject({ page: 1 }));
   });
 
+  it('a failed load says so and offers Try again, never an empty history', async () => {
+    const fetchPage = vi.fn().mockRejectedValueOnce(new Error('boom')).mockResolvedValue({ data: [rows[0]], total: 1, page: 0 });
+    render(<RecordHistory viewKey="t.paged" source={source({ fetchPage })} />);
+    expect(await screen.findByRole('alert')).toHaveTextContent('Could not load the history.');
+    fireEvent.click(screen.getByRole('button', { name: 'Try again' }));
+    expect(await screen.findByText('Follower added')).toBeInTheDocument();
+  });
+
   it('Export puts an Excel file in My downloads, with the columns and search on screen', async () => {
     const s = source();
     render(<RecordHistory viewKey="t.paged" source={s} />);

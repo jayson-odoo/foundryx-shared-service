@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { act, render } from '@testing-library/react';
+import { ApiError } from '@/lib/api-client';
 import { DownloadsProvider, useDownloads } from './downloads-manager';
 
 const toastError = vi.fn();
@@ -68,6 +69,13 @@ describe('My downloads: a single ready file from another module (owner rule 2 De
     vi.advanceTimersByTime(30_000);
     expect(URL.revokeObjectURL).toHaveBeenCalledWith('blob:x');
     vi.useRealTimers();
+  });
+
+  it('a file the server refuses to make says why (a retry cannot help)', async () => {
+    const refusal = new ApiError('One file holds 10,000 rows. Filter the list first.', 422);
+    act(() => ctx.requestFile({ key: 'h', filename: 'h.xlsx', resolve: async () => Promise.reject(refusal) }));
+    await act(() => ctx.download(ctx.jobs[0].id));
+    expect(toastError).toHaveBeenCalledWith('One file holds 10,000 rows. Filter the list first.');
   });
 
   it('a failed link shows an error and keeps the entry for a retry', async () => {

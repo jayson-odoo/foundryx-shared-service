@@ -94,7 +94,7 @@ def _sheet(res):
 
 def test_the_excel_file_holds_the_rows_and_columns_of_the_screen(client, admin, world):  # noqa: F811
     _fill(world, 120)
-    _fill(world, 1, tenant_id=TENANT_B, who="Other company")
+    _fill(world, 1, tenant_id=TENANT_B, who="Person 1 of another company")
     body = {"columns": ["at", "who", "onBehalfOf", "to"], "search": "Person 1", "sortBy": "who", "sortDir": "asc",
             "timezone": "Asia/Kuala_Lumpur"}
     sheet, rows = _sheet(client.post(f"{HISTORY}/export", headers=admin, json=body))
