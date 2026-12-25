@@ -93,9 +93,18 @@ Downgrade drops triggers, functions, indexes and the new columns; the plaintext 
 After a rollback, links minted after the deploy stop working (no plaintext) and the
 mailed-once links whose plaintext was cleared stop working too (60 min / 7 days / TTL, re-send).
 
-Follow-up F50 (FOSS-27-B, tracked by crew, later release, NOT this PR): seal the legacy
-plaintext of reshown links into `*_enc`, null it, then drop the plaintext columns, the triggers
-and the descriptor's legacy fallback; sweep stored copies of `share:<token>` actor ids.
+Follow-up F50 (FOSS-27-B), first half, done: the dispatcher's housekeeping seals the legacy
+plaintext of reshown links into `*_enc` and nulls it (`seal_legacy_link_tokens`), and replaces the
+`share:<token>` actor of old workflow runs with `share:<share id>` (`hide_share_tokens_in_runs`).
+No migration: it needs the Fernet key, runs in batches of 500, skips locked rows and picks them up
+on a later pass. Check after the deploy that the plaintext is gone:
+`select count(*) from file_shares where token is not null` (the same for
+`app_ideation.idea_contact_links` and `app_ideation.idea_share_links`, and `status_token` on
+`app_ideation.ideas`). Without `FERNET_KEY` nothing is touched.
+
+Second half, a release after that count is 0 on production: drop the plaintext columns, the
+triggers and the descriptor's legacy fallback. Not in the same release: the running version still
+selects the column while a deploy swaps, and after a rollback.
 
 ## 2. Assertions without `exp`
 
