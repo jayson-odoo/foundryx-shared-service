@@ -5,6 +5,7 @@
  * landed; the method boundary is unchanged so no UI touched).
  */
 import { apiFetch, publicFetch } from '@/lib/api-client';
+import { toCsv } from '@/lib/csv';
 import type { ListQuery, ListResult } from '@/types/resource';
 import type {
   CapacityUnit,
@@ -42,11 +43,6 @@ function venueQuery(q: ListQuery): string {
   return sp.toString();
 }
 
-function csvCell(v: unknown): string {
-  const s = v == null ? '' : String(v);
-  return /[",\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
-}
-
 export const registrationService = {
   // ── Venues ──
   async listVenuesQuery(q: ListQuery): Promise<ListResult<Venue>> {
@@ -56,7 +52,7 @@ export const registrationService = {
   async exportVenues(): Promise<string> {
     // No dedicated export endpoint - build the CSV from a full page (slice-1 scope).
     const p = await apiFetch<EmsList<Venue>>('/ems/venues?page=0&page_size=200');
-    const cols: [string, (v: Venue) => unknown][] = [
+    const cols: [string, (v: Venue) => string | number][] = [
       ['id', (v) => v.id],
       ['name', (v) => v.name],
       ['address', (v) => v.address ?? ''],
@@ -64,9 +60,10 @@ export const registrationService = {
       ['zones', (v) => v.zoneCount],
       ['seats', (v) => v.seatCount],
     ];
-    const header = cols.map(([c]) => c).join(',');
-    const body = p.items.map((v) => cols.map(([, f]) => csvCell(f(v))).join(',')).join('\n');
-    return `${header}\n${body}`;
+    return toCsv(
+      cols.map(([c]) => c),
+      p.items.map((v) => cols.map(([, f]) => f(v))),
+    );
   },
   getVenue(id: string): Promise<Venue> {
     return apiFetch<Venue>(`/ems/venues/${id}`);
