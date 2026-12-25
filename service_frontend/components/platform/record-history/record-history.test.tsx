@@ -3,9 +3,10 @@
  * record shows in its History - who, on behalf of, when, plain action,
  * old -> new). First adopter: the operator feedback record (crew pass c4572865).
  */
-import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { useRouter, useSearchParams } from 'next/navigation';
+import type { ListQuery } from '@/types/resource';
 import type { HistoryEntry } from '@/types/record-history';
 import { historyPage, RecordHistory, type HistorySource } from './record-history';
 
@@ -103,6 +104,34 @@ describe('RecordHistory on a paged source (F1165)', () => {
     expect(await screen.findByRole('alert')).toHaveTextContent('Could not load the history.');
     fireEvent.click(screen.getByRole('button', { name: 'Try again' }));
     expect(await screen.findByText('Follower added')).toBeInTheDocument();
+  });
+
+  it('an old request that fails late does not replace the rows on screen', async () => {
+    let fail: (err: Error) => void = () => undefined;
+    const fetchPage = vi.fn()
+      .mockReturnValueOnce(new Promise((_, reject) => (fail = reject)))
+      .mockResolvedValue({ data: [rows[0]], total: 1, page: 0 });
+    render(<RecordHistory viewKey="t.paged" source={source({ fetchPage })} />);
+    await waitFor(() => expect(fetchPage).toHaveBeenCalledTimes(1));
+    fireEvent.focus(window);
+    await screen.findByText('Follower added');
+    await act(async () => fail(new Error('timeout')));
+    expect(screen.queryByRole('alert')).toBeNull();
+    expect(screen.getByText('Follower added')).toBeInTheDocument();
+  });
+
+  it('a search the server refuses can be cleared, and the message goes', async () => {
+    const fetchPage = vi.fn(async (q: ListQuery) => {
+      if (q.search) throw new Error('too long');
+      return { data: [rows[0]], total: 1, page: 0 };
+    });
+    render(<RecordHistory viewKey="t.paged" source={source({ fetchPage })} />);
+    await screen.findByText('Follower added');
+    fireEvent.change(screen.getByPlaceholderText('Search history…'), { target: { value: 'x'.repeat(101) } });
+    await screen.findByRole('alert');
+    fireEvent.change(screen.getByPlaceholderText('Search history…'), { target: { value: '' } });
+    await waitFor(() => expect(screen.queryByRole('alert')).toBeNull());
+    expect(screen.getByText('Follower added')).toBeInTheDocument();
   });
 
   it('Export puts an Excel file in My downloads, with the columns and search on screen', async () => {
