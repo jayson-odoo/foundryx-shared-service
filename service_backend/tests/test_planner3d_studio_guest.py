@@ -43,6 +43,16 @@ def pub(world):
     return world
 
 
+def _hourly(sf, n):
+    """3D Planner settings, "Public designs per hour, per connection"."""
+    db = sf()
+    try:
+        db.query(P3Settings).filter(P3Settings.tenant_id == DEFAULT_TENANT_ID).update({"studio_hourly_starts": n})
+        db.commit()
+    finally:
+        db.close()
+
+
 def _start(client, company=CODE, **extra):
     body = {"company": company, **extra}
     return client.post(START, json=body)
@@ -147,13 +157,13 @@ def test_g3_needs_no_bearer_and_ignores_one(client, pub, tok):
     assert claims["guest"] is True
 
 
-def test_g3_start_is_rate_limited_per_ip(client, pub, monkeypatch):
-    monkeypatch.setattr(settings, "throttle_planner3d_studio_start_max_requests", 3)
+def test_g3_start_is_rate_limited_per_ip(client, pub):
+    _hourly(pub, 3)
     codes = [_start(client).status_code for _ in range(3)]
     assert codes == [200, 200, 200]
     res = _start(client)
     assert res.status_code == 429 and "Retry-After" in res.headers
-    assert _start(client, company="NOPE").status_code == 429  # per IP, not per company
+    assert _start(client, company="NOPE").status_code == 404  # codes that open no page have a count of their own
 
 
 def test_g3_refused_starts_count_too(client, world, monkeypatch):
@@ -162,9 +172,9 @@ def test_g3_refused_starts_count_too(client, world, monkeypatch):
     assert _start(client, company="NOPE").status_code == 429
 
 
-def test_g3_client_written_forwarded_for_does_not_mint_a_new_bucket(client, pub, monkeypatch):
+def test_g3_client_written_forwarded_for_does_not_mint_a_new_bucket(client, pub):
     """SS-118: without a trusted proxy the X-Forwarded-For header is the client's own text."""
-    monkeypatch.setattr(settings, "throttle_planner3d_studio_start_max_requests", 2)
+    _hourly(pub, 2)
     for i in range(2):
         assert client.post(START, json={"company": CODE}, headers={"X-Forwarded-For": f"203.0.113.{i}"}).status_code == 200
     res = client.post(START, json={"company": CODE}, headers={"X-Forwarded-For": "203.0.113.99"})

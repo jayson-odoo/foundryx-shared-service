@@ -20,7 +20,7 @@ import logging
 import re
 import secrets
 from datetime import datetime, timezone
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, List, Optional, Tuple
 
 from sqlalchemy.orm import Session
 
@@ -33,6 +33,7 @@ from ..models import (
     PLATFORM_GOOGLE,
     PLATFORM_GOOGLE_FORMS,
     SOURCE_ROUTING_STATES,
+    LcLead,
     LcSource,
 )
 from . import source_service
@@ -42,6 +43,8 @@ logger = logging.getLogger(__name__)
 _FORM_ID_RE = re.compile(r"^[0-9]{1,32}$")
 _LEAD_ID_RE = re.compile(r"^[0-9]{1,32}$")
 SEND_ATTEMPTS = 2
+# config_json key: {formId: {"at", "questions": [{"key", "label"}]}} kept by the lead clean-up.
+FORM_QUESTIONS_KEY = "formQuestions"
 # L-A gap (a): one test-lead request per source + form per minute. Each call
 # costs 3-8 Graph calls (list, delete, re-read, create); the minute also
 # covers the time Meta takes to deliver the lead it just made.
@@ -144,37 +147,59 @@ def form_questions(
     return {"formId": form_id, "formName": read.get("formName"), "data": read.get("questions") or []}
 
 
-def _google_questions(db: Session, source: LcSource, form_id: str) -> Dict[str, Any]:
-    """Google has no form read on the guided path (card 68a R7): the questions
-    are the columns of the newest lead Google sent for this form, with Google's
-    own labels. No lead yet = an empty list."""
-    from ..models import LcLead
+def google_lead_questions(raw_encrypted: Optional[str]) -> List[Dict[str, str]]:
+    """``[{"key", "label"}]`` of the columns Google sent with one lead, with
+    Google's own labels; no answer. Unreadable = an empty list, never a 500."""
     from .google_source_service import answers_from_google
 
+    if not raw_encrypted:
+        return []
+    try:
+        columns = (decrypt_secret(raw_encrypted).get("raw") or {}).get("user_column_data")
+    except Exception:  # noqa: BLE001 - undecryptable
+        return []
+    if not isinstance(columns, list):  # the receiver stores whatever a valid key sends
+        return []
+    labels = {
+        str(c.get("column_id") or c.get("column_name")): str(c.get("column_name") or c.get("column_id"))
+        for c in columns
+        if isinstance(c, dict)
+    }
+    keys = dict.fromkeys(ans["key"] for ans in answers_from_google(columns))
+    return [{"key": key, "label": labels.get(key, key)} for key in keys]
+
+
+def kept_questions(source: LcSource, form_id: str) -> Tuple[List[Dict[str, str]], Optional[datetime]]:
+    """The questions the lead clean-up kept for a form, and when the lead they
+    came from arrived. ``([], None)`` = none kept."""
+    kept = ((source.config_json or {}).get(FORM_QUESTIONS_KEY) or {}).get(form_id)
+    return (kept["questions"], datetime.fromisoformat(kept["at"])) if kept else ([], None)
+
+
+def _google_questions(db: Session, source: LcSource, form_id: str) -> Dict[str, Any]:
+    """Google has no form read on the guided path (card 68a R7): the questions
+    are the columns of the newest lead Google sent for this form, or, when that
+    lead was cleaned, the list the clean-up kept on the source.
+    No lead yet = an empty list."""
     lead = (
         db.query(LcLead)
-        .filter(LcLead.tenant_id == source.tenant_id, LcLead.source_id == source.id, LcLead.form_id == form_id)
+        .filter(
+            LcLead.tenant_id == source.tenant_id,
+            LcLead.source_id == source.id,
+            LcLead.form_id == form_id,
+            LcLead.purged_at.is_(None),
+        )
         .order_by(LcLead.received_at.desc(), LcLead.id.desc())
         .first()
     )
-    out: List[Dict[str, Any]] = []
-    if lead is not None and lead.raw_encrypted:
-        try:
-            columns = (decrypt_secret(lead.raw_encrypted).get("raw") or {}).get("user_column_data")
-        except Exception:  # noqa: BLE001 - undecryptable: no questions, never a 500
-            columns = None
-        labels = {
-            str(c.get("column_id") or c.get("column_name")): str(c.get("column_name") or c.get("column_id"))
-            for c in columns or []
-            if isinstance(c, dict)
-        }
-        seen = set()
-        for ans in answers_from_google(columns):
-            if ans["key"] in seen:
-                continue
-            seen.add(ans["key"])
-            out.append({"key": ans["key"], "label": labels.get(ans["key"], ans["key"]), "type": "text", "options": []})
-    return {"formId": form_id, "formName": lead.form_name if lead else None, "data": out}
+    questions, kept_at = kept_questions(source, form_id)
+    if lead is not None and (kept_at is None or lead.received_at >= kept_at):
+        questions = google_lead_questions(lead.raw_encrypted)
+    return {
+        "formId": form_id,
+        "formName": lead.form_name if lead else None,
+        "data": [{**q, "type": "text", "options": []} for q in questions],
+    }
 
 
 def _clear_test_leads(meta: MetaLeadClient, token: str, form_id: str) -> None:

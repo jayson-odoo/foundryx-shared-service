@@ -73,6 +73,8 @@ export interface LeadDelivery {
 export interface StaffLeadDetail {
   lead: LeadBody;
   deliveries: LeadDelivery[];
+  /** Set once the clean-up deleted the answers: the lead cannot be sent again. */
+  personalDataDeletedAt: string | null;
   /** The product's lead field labels, by key (map targets). */
   fieldLabels: Record<string, string>;
 }

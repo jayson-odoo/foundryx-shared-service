@@ -3,6 +3,7 @@
  * (`service_backend/modules/planner3d/routers/staff.py`).
  */
 import { ApiError, apiFetch, apiFetchBlob } from '@/lib/api-client';
+import type { HistoryEntry } from '@/types/record-history';
 import type { ListQuery, ListResult } from '@/types/resource';
 import type {
   Planner3dFileLink,
@@ -88,6 +89,9 @@ export const realPlanner3dService: Planner3dService = {
   },
   getSettings() {
     return apiFetch<Planner3dSettings>(`${BASE}/settings`);
+  },
+  settingsHistory() {
+    return apiFetch<HistoryEntry[]>(`${BASE}/settings/history`);
   },
   async listScheduledTasks() {
     return (await apiFetch<{ data: ScheduledTask[] }>(`${BASE}/scheduled-tasks`)).data;

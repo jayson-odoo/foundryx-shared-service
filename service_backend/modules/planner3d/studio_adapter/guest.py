@@ -11,7 +11,7 @@ from __future__ import annotations
 
 import secrets
 from datetime import datetime, timezone
-from typing import Any, Dict
+from typing import Any, Dict, Optional
 
 from sqlalchemy import func
 from sqlalchemy.orm import Session
@@ -39,6 +39,13 @@ def _check_daily_starts(db: Session, tenant_id: str) -> None:
         raise P3Error(429, "rate_limited", "Too many designs were started today. Try again tomorrow.")
 
 
+def hourly_limit(db: Session, body: Any) -> Optional[int]:
+    """The starts one connection has per hour at the body's company; None when the code opens no page."""
+    company = body.get("company") if isinstance(body, dict) else None
+    planner = company_service.resolve_studio_public(db, company.strip()) if isinstance(company, str) else None
+    return settings_service.studio_hourly_starts(db, planner.tenant_id) if planner else None
+
+
 def start(db: Session, body: Any) -> Dict[str, Any]:
     b = body if isinstance(body, dict) else {}
     company = b.get("company")
@@ -56,5 +63,23 @@ def start(db: Session, body: Any) -> Dict[str, Any]:
     ref = designs.GUEST_REF_PREFIX + secrets.token_urlsafe(12)
     user = auth.StudioUser(planner.tenant_id, planner.company_id, planner.code, ref, auth.GUEST_NAME, "DESIGNER", guest=True)
     design = designs.create(db, user, None, planner_code=code if REF_RE.match(code) else None)
-    token, expires = auth.guest_token(planner.tenant_id, planner.company_id, ref, design["id"])
-    return {"access_token": token, "expires_at": expires.isoformat().replace("+00:00", "Z"), "designId": design["id"]}
+    return _answer(planner.tenant_id, planner.company_id, ref, design["id"])
+
+
+def _answer(tenant_id: str, company_id: str, ref: str, design_id: str) -> Dict[str, Any]:
+    token, expires = auth.guest_token(tenant_id, company_id, ref, design_id)
+    return {"access_token": token, "expires_at": expires.isoformat().replace("+00:00", "Z"), "designId": design_id}
+
+
+def resume(db: Session, user: auth.StudioUser) -> Dict[str, Any]:
+    """The same visitor again (crew s40): a new token for the design their old one names, or 404 when it is gone. The visit
+    counts as a change for the clean-up; a design a salesperson works on already is not touched."""
+    row = designs.get_row(db, user, user.design_id or "", lock=True)
+    if not row.guest or row.created_by_ref != user.user_ref:
+        db.rollback()
+        raise P3Error(404, "not_found", "Design not found.")
+    design_id = row.id
+    if not row.lead_ref:
+        row.updated_at = datetime.now(timezone.utc)
+    db.commit()
+    return _answer(user.tenant_id, user.company_id, user.user_ref, design_id)

@@ -431,8 +431,15 @@ def redeliver(db: Session, tenant_id: str, delivery_id: str) -> LcDelivery:
     if row is None:
         raise DeliveryError(404, "delivery_not_found", "Delivery not found.")
     if row.lead_id:
-        lead = db.query(LcLead).filter(LcLead.id == row.lead_id, LcLead.tenant_id == tenant_id).first()
-        if lead is not None and lead.purged_at is not None:
+        # Locked, so the clean-up cannot empty the lead between this check and
+        # the commit (it holds the same lock while it works).
+        purged = (
+            db.query(LcLead.purged_at)
+            .filter(LcLead.id == row.lead_id, LcLead.tenant_id == tenant_id)
+            .with_for_update()
+            .scalar()
+        )
+        if purged is not None:
             raise DeliveryError(409, "lead_purged", "This lead's personal data was deleted; it cannot be resent.")
     row.status, row.attempt, row.next_at = DELIVERY_PENDING, 0, datetime.now(timezone.utc)
     row.last_error = None

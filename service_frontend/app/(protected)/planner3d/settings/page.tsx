@@ -15,10 +15,12 @@ import { PageHeader } from '@/components/platform/page-header';
 import { ScheduledTasksDialog } from '@/components/platform/scheduled-tasks';
 import { PLANNER3D_TASK_SOURCE } from '@/hooks/use-planner3d';
 import { Planner3dSettingsForm } from './components/planner3d-settings-form';
+import { SettingsHistoryDialog } from './components/settings-history-dialog';
 
 /** 3D Planner > Settings (SS-PLANNER3D-CLAUDE-WORKER): model engine, Anthropic connection, spend caps. */
 export default function Planner3dSettingsPage() {
   const [tasksOpen, setTasksOpen] = useState(false);
+  const [historyOpen, setHistoryOpen] = useState(false);
   return (
     <RequirePermission permission="planner3d.settings.manage">
       <Container width="fluid">
@@ -32,6 +34,7 @@ export default function Planner3dSettingsPage() {
               </DropdownMenuTrigger>
               <DropdownMenuContent align="end">
                 <DropdownMenuItem onSelect={() => setTasksOpen(true)}>Scheduled tasks</DropdownMenuItem>
+                <DropdownMenuItem onSelect={() => setHistoryOpen(true)}>History</DropdownMenuItem>
               </DropdownMenuContent>
             </DropdownMenu>
           }
@@ -39,6 +42,7 @@ export default function Planner3dSettingsPage() {
         <Planner3dSettingsForm />
       </Container>
       <ScheduledTasksDialog open={tasksOpen} onOpenChange={setTasksOpen} source={PLANNER3D_TASK_SOURCE} />
+      <SettingsHistoryDialog open={historyOpen} onOpenChange={setHistoryOpen} />
     </RequirePermission>
   );
 }

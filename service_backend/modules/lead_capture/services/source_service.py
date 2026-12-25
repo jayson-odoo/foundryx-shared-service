@@ -25,7 +25,7 @@ import logging
 import re
 from dataclasses import dataclass
 from datetime import datetime, timezone
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, Iterable, List, Optional, Set
 
 from sqlalchemy.orm import Session
 
@@ -123,6 +123,18 @@ def get_source(db: Session, tenant_id: str, source_id: str) -> LcSource:
 
 def _platform_of(db: Session, tenant_id: str, source_id: str) -> Optional[str]:
     return db.query(LcSource.platform).filter(LcSource.id == source_id, LcSource.tenant_id == tenant_id).scalar()
+
+
+def locked_sources(db: Session, source_ids: Iterable[str]) -> List[LcSource]:
+    """``locked_source`` for several at once, always locked in the same order."""
+    return (
+        db.query(LcSource)
+        .filter(LcSource.id.in_(list(source_ids)))
+        .order_by(LcSource.id)
+        .populate_existing()
+        .with_for_update()
+        .all()
+    )
 
 
 def locked_source(db: Session, source_id: str) -> Optional[LcSource]:
@@ -293,6 +305,15 @@ def record_event(
     )
 
 
+def user_names(db: Session, tenant_id: str, user_ids: Set[str]) -> Dict[str, str]:
+    """Stored ids resolve WITH the tenant (AC-64-70): a planted id names nobody.
+    A name only, never an email: a gateway key holder reads this too."""
+    if not user_ids:
+        return {}
+    rows = db.query(User.id, User.name).filter(User.tenant_id == tenant_id, User.id.in_(user_ids)).all()
+    return {user_id: ((name or "").strip() or "Team member") for user_id, name in rows}
+
+
 def history(db: Session, tenant_id: str, source_id: str, limit: int = 200) -> schemas.SourceEventList:
     source = get_source(db, tenant_id, source_id)
     rows = (
@@ -305,12 +326,7 @@ def history(db: Session, tenant_id: str, source_id: str, limit: int = 200) -> sc
     user_ids = {r.actor_id for r in rows if r.actor_type == "user" and r.actor_id}
     user_ids |= {r.on_behalf_of_id for r in rows if r.on_behalf_of_id}
     key_ids = {r.actor_id for r in rows if r.actor_type == "key" and r.actor_id}
-    # Stored ids resolve WITH the tenant (AC-64-70): a planted id names nobody.
-    # A name only, never an email: a gateway key holder reads this too.
-    users = {
-        u.id: ((u.name or "").strip() or "Team member")
-        for u in db.query(User).filter(User.tenant_id == tenant_id, User.id.in_(user_ids)).all()
-    } if user_ids else {}
+    users = user_names(db, tenant_id, user_ids)
     keys = {
         k.id: (k.name or "API key")
         for k in db.query(LcApiKey).filter(LcApiKey.tenant_id == tenant_id, LcApiKey.id.in_(key_ids)).all()

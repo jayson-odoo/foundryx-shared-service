@@ -20,6 +20,7 @@ from modules.lead_capture import google_forms, google_forms_app, google_oauth, m
 from modules.lead_capture.models import LcConnectSession, LcLead, LcSource
 from modules.lead_capture.services import (
     backfill_service,
+    clean_up_service,
     connect_session_service,
     google_forms_service,
     key_service,
@@ -777,6 +778,27 @@ def test_an_interrupted_import_is_finished_by_the_tick(client, crm, google, lc, 
     with lc() as db:
         google_forms_service.run_due(db)
     assert [lead.is_backfill for lead in _leads(lc)] == [True] and _row(lc, source).import_requested_at is None
+
+
+def test_a_cleaned_answer_read_again_is_not_stored_again(client, crm, google, lc, posts, source):  # noqa: F811
+    """The clean-up keeps the row, so neither a run nor an import brings a cleaned answer back."""
+    google.responses = [_response("old", T0 - timedelta(days=1)), _response("new", T0)]
+    url = f"{GW}/sources/{source}/import-existing"
+    _run(lc, source)
+    assert client.post(url, headers=_gw(crm)).status_code == 202
+    assert len(_sent(posts, "lead.created")) == 2
+    with lc() as db:
+        db.query(LcLead).update({"received_at": datetime.now(timezone.utc) - timedelta(days=91)})
+        db.commit()
+        clean_up_service.save_setting(db, DEFAULT_TENANT_ID, enabled=True, days=90, user_id="user-1")
+        assert clean_up_service.run_due(db).leads == 2
+    _connected_at(lc, source, T0)
+    assert _run(lc, source) == 0
+    assert client.post(url, headers=_gw(crm)).status_code == 202
+    with lc() as db:
+        rows = db.query(LcLead).all()
+        assert len(rows) == 2 and all(r.purged_at and r.raw_encrypted is None and r.email is None for r in rows)
+    assert len(_sent(posts, "lead.created")) == 2
 
 
 def test_import_existing_is_for_google_forms_only(client, crm, lc, practice):  # noqa: F811

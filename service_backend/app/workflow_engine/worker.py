@@ -5,6 +5,7 @@ set ``CELERY_TASK_ALWAYS_EAGER=true`` → inline, zero extra process.
     celery -A app.workflow_engine.worker worker --loglevel info
 """
 import logging
+from typing import Optional
 from datetime import datetime, timezone
 
 from celery import Celery
@@ -116,6 +117,10 @@ celery_app.conf.beat_schedule = {
     # Lead Capture Google Forms - one task per live form, reading its new
     # answers. A no-op while the channel is switched off. Module-absence safe.
     "lead-capture-google-forms-due": {"task": "lead_capture.google_forms_due", "schedule": 300.0},
+    # Lead Capture clean-up - for companies that turned it on, deletes the
+    # personal data of delivered leads older than their number of days. Once a
+    # day at a quiet hour. Module-absence safe.
+    "lead-capture-clean-up": {"task": "lead_capture.clean_up_due", "schedule": crontab(minute=20, hour=19)},
     # Hub Connector availability webhooks (AC-18) - re-drives PENDING rows
     # whose retry time passed (a lost self-reschedule). Module-absence safe.
     "hub-connector-deliveries-due": {"task": "hub_connector.deliveries_due", "schedule": 60.0},
@@ -131,7 +136,7 @@ celery_app.conf.beat_schedule = {
     # event deliveries whose retry time passed and removes uploads no job used
     # once they expired. Module-absence safe.
     "planner3d-deliveries-due": {"task": "planner3d.deliveries_due", "schedule": 60.0},
-    # Public designer page: abandoned guest designs go 30 days after their last change. 19:00 UTC = 03:00 in Malaysia.
+    # Public designer page: abandoned guest designs go 30 days after their last change or visit. 19:00 UTC = 03:00 in Malaysia.
     "planner3d-guest-designs": {"task": "planner3d.guest_designs", "schedule": crontab(minute=0, hour=19)},
     # Planner 3D Claude engine in Shared Service (SS-PLANNER3D-CLAUDE-WORKER) - every
     # 30 s, run the next queued `engine=claude` model job on the `planner3d` queue. A
@@ -511,6 +516,30 @@ def lead_capture_import_existing(source_id: str) -> dict:
         db.close()
 
 
+@celery_app.task(name="lead_capture.clean_up_due")
+def lead_capture_clean_up_due(tenant_id: Optional[str] = None) -> dict:
+    """One clean-up run, of every company or of one (the rest of a Run now);
+    out of time with leads still due, it queues itself again."""
+    from app.database import SessionLocal
+
+    try:
+        from modules.lead_capture.services.clean_up_service import run_due
+    except ImportError:
+        return {"leads": 0, "deliveries": 0}
+    db = SessionLocal()
+    try:
+        result = run_due(db, tenant_id=tenant_id)
+        if result.more and not settings.celery_task_always_eager:
+            lead_capture_clean_up_due.apply_async(kwargs={"tenant_id": tenant_id}, countdown=5)
+        return {"leads": result.leads, "deliveries": result.deliveries, "failed": result.failed}
+    except Exception as exc:  # noqa: BLE001 - type only: a database error's text can hold row values
+        logger.error("lead_capture clean-up failed (%s)", type(exc).__name__)
+        db.rollback()
+        return {"leads": 0, "deliveries": 0, "failed": 1}
+    finally:
+        db.close()
+
+
 @celery_app.task(name="lead_capture.deliveries_due")
 def lead_capture_deliveries_due() -> dict:
     from app.database import SessionLocal
@@ -660,6 +689,7 @@ def planner3d_deliveries_due() -> dict:
         from modules.planner3d.services import tasks_service
         from modules.planner3d.services.events_service import run_due
         from modules.planner3d.services.gateway_service import purge_unused_uploads
+        from modules.planner3d.services.picture_service import sweep_lost
     except ImportError:
         return {"redriven": 0, "purged": 0}
     db = SessionLocal()
@@ -675,6 +705,12 @@ def planner3d_deliveries_due() -> dict:
         out["purged"] = purge_unused_uploads(db)
     except Exception:  # noqa: BLE001
         logger.exception("planner3d upload purge failed")
+        db.rollback()
+        failed = True
+    try:
+        sweep_lost(db)
+    except Exception:  # noqa: BLE001
+        logger.exception("planner3d picture sweep failed")
         db.rollback()
         failed = True
     try:

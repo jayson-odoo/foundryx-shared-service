@@ -7,6 +7,7 @@ import {
   PLANNER3D_ENGINE_LABELS,
   type Planner3dEngine,
   type Planner3dSettings,
+  type Planner3dSettingsUpdate,
 } from '@/types/planner3d';
 import { ApiError } from '@/lib/api-client';
 import { toast } from '@/lib/toast';
@@ -18,8 +19,10 @@ import { Alert, AlertIcon, AlertTitle } from '@/components/ui/alert';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent } from '@/components/ui/card';
 import { Input } from '@/components/ui/input';
+import { COARSE_HIT_TARGET_CLASS } from '@/components/ui/primitive-classes';
 import { Skeleton } from '@/components/ui/skeleton';
 import { Switch } from '@/components/ui/switch';
+import { ChangeHint } from '@/components/platform/change-hint';
 import { FormRow } from '@/components/platform/resource-form';
 import { SearchSelect } from '@/components/platform/search-select';
 
@@ -55,6 +58,7 @@ interface Draft {
   rendersPerDesign: string;
   dailyRenders: string;
   studioDailyStarts: string;
+  studioHourlyStarts: string;
   plannerCode: string;
 }
 
@@ -67,15 +71,16 @@ function draftOf(s: Planner3dSettings): Draft {
     rendersPerDesign: String(s.publicRendersPerDesign),
     dailyRenders: String(s.publicDailyRenders),
     studioDailyStarts: String(s.studioDailyStarts),
+    studioHourlyStarts: String(s.studioHourlyStarts),
     plannerCode: s.plannerCode ?? '',
   };
 }
 
-/** A whole number from 0 to `max`, checked on Save only (typing is never fought). */
-function countError(raw: string, max: number): string | null {
+/** A whole number from `min` to `max`, checked on Save only (typing is never fought). */
+function countError(raw: string, max: number, min = 0): string | null {
   const text = raw.trim();
-  if (!/^\d+$/.test(text) || Number(text) > max)
-    return `Enter a whole number from 0 to ${max.toLocaleString('en')}.`;
+  if (!/^\d+$/.test(text) || Number(text) > max || Number(text) < min)
+    return `Enter a whole number from ${min} to ${max.toLocaleString('en')}.`;
   return null;
 }
 
@@ -90,6 +95,7 @@ export function Planner3dSettingsForm() {
     rendersPerDesign?: string;
     dailyRenders?: string;
     studioDailyStarts?: string;
+    studioHourlyStarts?: string;
     plannerCode?: string;
   }>({});
 
@@ -181,11 +187,10 @@ export function Planner3dSettingsForm() {
     }
   };
 
-  // The designer studio's two switches: each saves on its own, like the planner switch.
-  const onStudioSwitch = async (
-    field: 'studioStaffEnabled' | 'studioPublicEnabled',
-    label: string,
-    on: boolean,
+  // The designer studio's settings: each saves on its own, like the planner switch.
+  const saveStudio = async (
+    change: Partial<Planner3dSettingsUpdate>,
+    message: string,
   ) => {
     try {
       await save({
@@ -194,13 +199,21 @@ export function Planner3dSettingsForm() {
         jobCapUsd: settings.jobCapUsd,
         monthlyCapUsd: settings.monthlyCapUsd,
         publicPlannerEnabled: settings.publicPlannerEnabled,
-        [field]: on,
+        ...change,
       });
-      toast.success(`${label} is ${on ? 'on' : 'off'}.`);
+      toast.success(message);
     } catch (err) {
       toast.error(planner3dErrorMessage(err, 'Could not save the settings.'));
     }
   };
+  const onStudioSwitch = (
+    field:
+      | 'studioStaffEnabled'
+      | 'studioPublicEnabled'
+      | 'studioPicturesEnabled',
+    label: string,
+    on: boolean,
+  ) => saveStudio({ [field]: on }, `${label} is ${on ? 'on' : 'off'}.`);
 
   // A field's error goes when the field changes, so the saved value typed back is clean again (F958).
   const edit = (change: Partial<Draft>, field?: keyof typeof errors) => {
@@ -250,6 +263,8 @@ export function Planner3dSettingsForm() {
       dailyRenders: countError(draft.dailyRenders, 10000) ?? undefined,
       studioDailyStarts:
         countError(draft.studioDailyStarts, 10000) ?? undefined,
+      studioHourlyStarts:
+        countError(draft.studioHourlyStarts, 1000, 1) ?? undefined,
     };
     setErrors(next);
     if (
@@ -258,7 +273,8 @@ export function Planner3dSettingsForm() {
       next.connection ||
       next.rendersPerDesign ||
       next.dailyRenders ||
-      next.studioDailyStarts
+      next.studioDailyStarts ||
+      next.studioHourlyStarts
     )
       return;
     try {
@@ -271,6 +287,7 @@ export function Planner3dSettingsForm() {
         publicRendersPerDesign: Number(draft.rendersPerDesign.trim()),
         publicDailyRenders: Number(draft.dailyRenders.trim()),
         studioDailyStarts: Number(draft.studioDailyStarts.trim()),
+        studioHourlyStarts: Number(draft.studioHourlyStarts.trim()),
         ...(codeDirty ? { plannerCode: draft.plannerCode.trim() } : {}),
       });
       setDraft(draftOf(result));
@@ -377,6 +394,77 @@ export function Planner3dSettingsForm() {
             />
           </FormRow>
         ))}
+        {(settings.studioStaffEnabled || settings.studioPicturesEnabled) && (
+          <>
+            {settings.geminiConnections.length > 0 && (
+              <ChangeHint id="planner3d-ai-pictures">
+                New: AI room pictures.
+              </ChangeHint>
+            )}
+            <FormRow label="Gemini connection">
+              {settings.geminiConnections.length === 0 ? (
+                <Alert variant="warning" appearance="light" size="sm">
+                  <AlertIcon>
+                    <TriangleAlert />
+                  </AlertIcon>
+                  <AlertTitle>
+                    <span>No Gemini connection yet.</span>{' '}
+                    <Link
+                      href="/settings/integrations"
+                      className={`underline ${COARSE_HIT_TARGET_CLASS}`}
+                    >
+                      Add one
+                    </Link>
+                  </AlertTitle>
+                </Alert>
+              ) : (
+                <SearchSelect
+                  id="p3-gemini-connection"
+                  ariaLabel="Gemini connection"
+                  options={settings.geminiConnections.map((c) => ({
+                    value: c.id,
+                    label: c.name,
+                  }))}
+                  value={settings.geminiConnectionId}
+                  disabled={saving}
+                  onChange={(v) =>
+                    void saveStudio(
+                      { geminiConnectionId: v || null },
+                      'Gemini connection saved.',
+                    )
+                  }
+                  placeholder="Choose a connection"
+                  className="h-auto min-h-8.5 w-full py-1.5 text-start sm:max-w-xs [&>span]:whitespace-normal [&>span]:break-words"
+                />
+              )}
+            </FormRow>
+            <FormRow label="AI room pictures">
+              <Switch
+                id="p3-studioPicturesEnabled"
+                aria-label="AI room pictures"
+                checked={settings.studioPicturesEnabled}
+                disabled={
+                  saving ||
+                  (!settings.studioPicturesEnabled &&
+                    !settings.geminiConnectionId)
+                }
+                onCheckedChange={(checked) =>
+                  void onStudioSwitch(
+                    'studioPicturesEnabled',
+                    'AI room pictures',
+                    checked === true,
+                  )
+                }
+              />
+            </FormRow>
+            <FormRow label="AI pictures this month">
+              {settings.picturesThisMonth}
+            </FormRow>
+            <FormRow label="AI picture cost this month (estimate)">
+              {formatUsd(settings.picturesSpentThisMonthUsd)}
+            </FormRow>
+          </>
+        )}
         <FormRow label="Public bathroom planner">
           <Switch
             id="p3-public-planner"
@@ -412,6 +500,11 @@ export function Planner3dSettingsForm() {
               'studioDailyStarts',
               'p3-studio-daily-starts',
               'Public designs per day',
+            ],
+            [
+              'studioHourlyStarts',
+              'p3-studio-hourly-starts',
+              'Public designs per hour, per connection',
             ],
           ] as const
         ).map(([field, id, label]) => (
