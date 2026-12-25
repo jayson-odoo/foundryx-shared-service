@@ -27,7 +27,7 @@ vi.mock('next-auth/react', () => ({
 }));
 vi.mock('@/lib/impersonation-store', () => ({ useImpersonationSession: () => null }));
 vi.mock('@/services/preferences-service', () => ({
-  preferencesService: { get: vi.fn().mockResolvedValue(null), put: vi.fn().mockResolvedValue(undefined) },
+  preferencesService: { get: vi.fn().mockResolvedValue(null), save: vi.fn().mockResolvedValue(undefined) },
 }));
 vi.mock('@/services/terminology-service', () => ({
   terminologyService: { labels: vi.fn().mockResolvedValue([]) },
