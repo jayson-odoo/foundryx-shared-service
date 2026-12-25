@@ -18,3 +18,7 @@ Moves the lead capture set-up screens to `packages/lead-capture/src`, used by th
 ## Transition
 
 Nothing to migrate. The dashboard changes with its next deploy; `foundryx-lead-capture-v0.1.0` is published when this merges. Google Forms arrives in 0.2.0.
+
+## Later slice
+
+The list of leads with their delivery state, one lead, and Send again: `lead-delivery-list.md`. Not started; it follows the Google Forms pull request.
