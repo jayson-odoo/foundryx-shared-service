@@ -2,8 +2,8 @@
 
 ``p3_settings.studio_hourly_starts`` (NOT NULL, default 30): existing rows get the default. Idempotent.
 
-Revision ID: 0015_planner3d_studio_hourly   (28 chars <= 32)
-Revises: 0014_planner3d_studio_guests
+Revision ID: 0016_planner3d_studio_hourly   (28 chars <= 32)
+Revises: 0015_planner3d_ai_pictures
 Create Date: 2026-12-25
 """
 
@@ -11,8 +11,8 @@ from __future__ import annotations
 
 from alembic import op
 
-revision = "0015_planner3d_studio_hourly"
-down_revision = "0014_planner3d_studio_guests"
+revision = "0016_planner3d_studio_hourly"
+down_revision = "0015_planner3d_ai_pictures"
 branch_labels = None
 depends_on = None
 

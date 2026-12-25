@@ -151,6 +151,16 @@ class LLMResult:
             raise ValueError("LLMResult carries exactly one of text | structured.")
 
 
+@dataclass
+class ImageResult:
+    """One generated picture. The bytes are the vendor's: the caller checks type and size before use."""
+
+    data: bytes
+    tokens_in: int = 0
+    image_tokens: int = 0
+    other_tokens: int = 0
+
+
 class LLMError(Exception):
     """An LLM provider call failed (bad key, retired model, transport, unparsable
     structured output). Callers map this to a clean message - never a raw vendor
