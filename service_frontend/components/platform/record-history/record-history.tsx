@@ -1,6 +1,6 @@
 'use client';
 
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import Link from 'next/link';
 import { FileText, LoaderCircleIcon } from 'lucide-react';
 import type { ColumnDef } from '@tanstack/react-table';
@@ -222,21 +222,27 @@ function PagedHistory({ viewKey, source }: ViewProps & { source: HistorySource }
   // A new fetcher is what makes the list ask again.
   const [tick, setTick] = useState(0);
   const [error, setError] = useState(false);
-  const reload = useCallback(() => {
-    setError(false);
-    setTick((t) => t + 1);
-  }, []);
+  const reload = useCallback(() => setTick((t) => t + 1), []);
+  // Only the newest request may raise or clear the message.
+  const newest = useRef(0);
   useOnFocus(reload);
 
   const config = useMemo<ResourceListConfig<HistoryEntry>>(
     () => ({
       ...base,
       // The list itself would show a failed load as an empty history.
-      fetcher: (query) =>
-        source.fetchPage(query).catch((err: unknown) => {
-          setError(true);
+      fetcher: async (query) => {
+        const mine = (newest.current += 1);
+        const settle = (failed: boolean) => mine === newest.current && setError(failed);
+        try {
+          const page = await source.fetchPage(query);
+          settle(false);
+          return page;
+        } catch (err) {
+          settle(true);
           throw err;
-        }),
+        }
+      },
       filterFields: filterFields(source.actions),
       urlState: true,
       exportFile: (query, columns, ids) =>
@@ -250,9 +256,14 @@ function PagedHistory({ viewKey, source }: ViewProps & { source: HistorySource }
     [base, filterFields, source, requestFile, viewKey, tick],
   );
 
-  if (error) return <LoadError onRetry={reload} />;
+  // Above the list, not in its place: a search the server refuses can then be cleared.
   return (
     <>
+      {error && (
+        <div className="mb-3">
+          <LoadError onRetry={reload} />
+        </div>
+      )}
       <ResourceList config={config} hideHeader restoreFromCtx />
       <FullTextDialog row={shown} text={text} onClose={() => setShown(null)} />
     </>
