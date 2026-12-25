@@ -24,9 +24,11 @@ Behind "Public designer page" (off by default). Today's public planner page stay
    when it is a guest design of the same company, with details sent and no lead yet.
 8. A guest never makes a quotation. The salesperson presses Send (slice 6).
 9. The link carries the company and, if wanted, the salesperson code: `/studio/sorento/public?company=<code>&ref=<code>`.
+10. A visitor who comes back in the same browser gets the same design, for 30 days after the last visit (crew s40). After a
+    salesperson opened it they can only look (rule 6). A name or phone is never shown.
 
 ## Before the switch goes on (BL-SS-384)
-- Built (crew s15): a daily scheduled task removes guest designs with no details sent, 30 days after the last change; listed on Scheduled
+- Built (crew s15): a daily scheduled task removes guest designs with no details sent, 30 days after the last change or visit; listed on Scheduled
   tasks with last run, last error and Run now (platform operator only). A design with details sent, or linked to a lead, is never touched. Tests
   for both sides, and a dry run that prints only the count.
 - A daily cap on guest starts per workspace: "Public designs per day" in 3D Planner settings, 200 by default.

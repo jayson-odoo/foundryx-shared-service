@@ -60,12 +60,13 @@ def _too_many(exc: Throttled) -> JSONResponse:
                         headers={"Retry-After": str(int(exc.retry_after_seconds))})
 
 
-def _signed_in(db: Session, request: Request, work: Callable[[auth.StudioUser], Any], guest_scope: Any = None) -> Callable[[], Any]:
+def _signed_in(db: Session, request: Request, work: Callable[[auth.StudioUser], Any], guest_scope: Any = None,
+               *, returning: bool = False) -> Callable[[], Any]:
     """``guest_scope`` = what a guest token may reach here (G5): None (403), ``auth.GUEST_CATALOGUE``, or the
     design id of a design route (403 unless it is the guest's own design)."""
 
     def call() -> Any:
-        user = auth.resolve(db, request.headers.get("authorization"), guest_scope)
+        user = auth.resolve(db, request.headers.get("authorization"), guest_scope, returning=returning)
         if user.guest:
             throttle = ThrottleService(db)
             # Per guest, not per address: every call comes from the studio server (``visitor``).
@@ -117,10 +118,16 @@ async def public_start(request: Request, db: Session = Depends(get_db)):
     return await _run(work)
 
 
+@router.post("/v1/sorento/public/resume")
+async def public_resume(request: Request, db: Session = Depends(get_db)):
+    """The visitor's own token, ended or not, for a new one on the same design (``guest.resume``)."""
+    return await _run(_signed_in(db, request, lambda u: guest.resume(db, u), returning=True))
+
+
 @router.get("/v1/auth/me")
 async def me(request: Request, db: Session = Depends(get_db)):
     def work(u: auth.StudioUser):
-        extra = {"consentText": contact.consent_text(db, u)} if u.guest else {}
+        extra = {"consentText": contact.consent_text(db, u), "detailsSent": contact.details_sent(db, u)} if u.guest else {}
         return {"user": {
             **extra, "id": u.user_ref, "name": u.name, "email": None, "role": u.role, "organization_id": u.company_code,
             "organization_count": 1, "studio_access": True, "can_view_cost_price": False, "mask_cost_price": True,
