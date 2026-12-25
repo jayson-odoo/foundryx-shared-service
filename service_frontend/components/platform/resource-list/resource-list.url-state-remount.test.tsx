@@ -101,6 +101,21 @@ describe('ResourceList URL state survives a remount', () => {
   it.each([
     ['the current look', ResourceList],
     ['the new look', FxResourceList],
+  ])('%s remembers what it wrote to the address itself (F309)', async (look, List) => {
+    const own = { ...config(), viewKey: `records.${look}` };
+    const first = render(<List config={own} />);
+    await waitFor(() => expect(fetcher).toHaveBeenCalled());
+    first.unmount();
+    fetcher.mockClear();
+    routerSearch = new URLSearchParams(); // the router never saw the list's own write
+    render(<List config={own} />);
+    await waitFor(() => expect(fetcher).toHaveBeenCalled());
+    expect(fetcher.mock.calls[0][0].search).toBe('old');
+  });
+
+  it.each([
+    ['the current look', ResourceList],
+    ['the new look', FxResourceList],
   ])('%s opens a list mounted again with its own last state (F309)', async (_look, List) => {
     // Document types: saving mounts the list again, and the router still knows the page-load address.
     const now = { page: 0, pageSize: 25, search: 'new', sort: null, filter: null, statusView: 'active' as const };
