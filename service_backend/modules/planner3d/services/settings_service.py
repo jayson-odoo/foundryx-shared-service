@@ -198,6 +198,7 @@ def present(db: Session, tenant_id: str) -> schemas.SettingsOut:
         studioStaffEnabled=studio_staff_enabled(db, tenant_id),
         studioPublicEnabled=studio_public_enabled(db, tenant_id),
         studioDailyStarts=studio_daily_starts(db, tenant_id),
+        studioHourlyStarts=studio_hourly_starts(db, tenant_id),
         studioPicturesEnabled=bool(row is not None and row.studio_pictures_enabled),
         geminiConnectionId=gemini.id if gemini else None,
         geminiConnections=[
@@ -248,6 +249,13 @@ def studio_daily_starts(db: Session, tenant_id: str, *, lock: bool = False) -> i
     from ..models import DEFAULT_STUDIO_DAILY_STARTS
 
     return _int_setting(db, tenant_id, "studio_daily_starts", DEFAULT_STUDIO_DAILY_STARTS, lock=lock)
+
+
+def studio_hourly_starts(db: Session, tenant_id: str) -> int:
+    """Designs one connection may start per hour on the public designer page; no row = default. The daily number stays the cap."""
+    from ..models import DEFAULT_STUDIO_HOURLY_STARTS
+
+    return _int_setting(db, tenant_id, "studio_hourly_starts", DEFAULT_STUDIO_HOURLY_STARTS)
 
 
 def public_renders_per_design(db: Session, tenant_id: str) -> int:
@@ -367,6 +375,8 @@ def update(
         row.studio_public_enabled = bool(body.studioPublicEnabled)
     if body.studioDailyStarts is not None:
         row.studio_daily_starts = int(body.studioDailyStarts)
+    if body.studioHourlyStarts is not None:
+        row.studio_hourly_starts = int(body.studioHourlyStarts)
     if body.studioPicturesEnabled is not None:
         row.studio_pictures_enabled = bool(body.studioPicturesEnabled)
     if "geminiConnectionId" in body.model_fields_set:  # absent = keep, null = no connection

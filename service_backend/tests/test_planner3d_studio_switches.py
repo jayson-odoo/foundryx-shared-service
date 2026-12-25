@@ -110,6 +110,17 @@ def test_the_daily_starts_of_the_public_page_are_a_setting(client, p3):
         assert client.put("/planner3d/settings", json={**body, "studioDailyStarts": bad}, headers=h).status_code == 422
 
 
+def test_the_hourly_starts_per_connection_are_a_setting(client, p3):
+    h = login(client, ACTIVE_EMAIL, ACTIVE_PASSWORD)
+    now = client.get("/planner3d/settings", headers=h).json()
+    assert now["studioHourlyStarts"] == 30
+    body = {k: now[k] for k in ("modelEngine", "anthropicConnectionId", "jobCapUsd", "monthlyCapUsd")}
+    assert client.put("/planner3d/settings", json={**body, "studioHourlyStarts": 12}, headers=h).json()["studioHourlyStarts"] == 12
+    assert client.put("/planner3d/settings", json=body, headers=h).json()["studioHourlyStarts"] == 12
+    for bad in (0, 1001):
+        assert client.put("/planner3d/settings", json={**body, "studioHourlyStarts": bad}, headers=h).status_code == 422
+
+
 def test_the_session_secret_is_derived_with_its_own_label(monkeypatch, capsys):
     first = session_secret.derive()
     assert len(first) == 64 and first == session_secret.derive()
