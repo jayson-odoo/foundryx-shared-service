@@ -764,6 +764,12 @@ def test_a_big_run_now_goes_on_in_the_background(client, db, monkeypatch):
     assert worker.lead_capture_clean_up_due(tenant_id=DEFAULT_TENANT_ID)["leads"] == 1
 
 
+def test_a_run_that_cleaned_the_last_lead_late_is_done(db, monkeypatch):
+    monkeypatch.setattr(clean_up_service, "RUN_BUDGET_SECONDS", 0)
+    _seed(db, n=1, days=400)
+    assert clean_up_service.run_due(db, now=NOW).more is False
+
+
 def test_the_lists_need_a_signed_in_person_with_the_right(client, off):
     for url in ("/lead-capture/clean-up/history", "/lead-capture/scheduled-tasks"):
         assert client.get(url).status_code == 401

@@ -96,18 +96,30 @@ describe('CleanUpCard', () => {
     expect(getCleanUpHistory).toHaveBeenCalled();
   });
 
-  it('opens the scheduled tasks; a run counts the leads again and keeps unsaved input', async () => {
-    getCleanUp.mockResolvedValue(ON);
+  it('opens the scheduled tasks; a run loads the setting again, also when someone else changed it', async () => {
+    getCleanUp.mockResolvedValue(OFF);
     render(<CleanUpCard canManage />);
-    fireEvent.change(await screen.findByLabelText('Days after the lead arrived'), { target: { value: '120' } });
+    fireEvent.click(await screen.findByRole('switch'));
+    getCleanUp.mockResolvedValue(ON);
+    fireEvent.click(screen.getByRole('button', { name: 'Save setting' }));
+    await screen.findByText(/will be deleted/);
     await userEvent.click(screen.getByRole('button', { name: 'More' }));
     await userEvent.click(await screen.findByRole('menuitem', { name: 'Scheduled tasks' }));
     expect(await screen.findByText('lead_capture.manage')).toBeInTheDocument();
-    getCleanUp.mockResolvedValue({ ...ON, due: 0 });
+    getCleanUp.mockResolvedValue(OFF);
     fireEvent.click(screen.getByText('run task'));
-    await waitFor(() => expect(screen.queryByText(/will be deleted/)).not.toBeInTheDocument());
+    await waitFor(() => expect(screen.getByRole('switch', { hidden: true })).not.toBeChecked());
     expect(runScheduledTask).toHaveBeenCalledWith('clean-up');
-    expect(screen.getByDisplayValue('120')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Save setting', hidden: true })).toBeDisabled();
+  });
+
+  it('offers no run while the page shows days that are not saved', async () => {
+    getCleanUp.mockResolvedValue(ON);
+    render(<CleanUpCard canManage />);
+    fireEvent.change(await screen.findByLabelText('Days after the lead arrived'), { target: { value: '365' } });
+    await userEvent.click(screen.getByRole('button', { name: 'More' }));
+    expect(await screen.findByRole('menuitem', { name: 'Scheduled tasks' })).toHaveAttribute('aria-disabled', 'true');
+    expect(screen.getByRole('menuitem', { name: 'History' })).not.toHaveAttribute('aria-disabled');
   });
 
   it('gives its buttons a touch area of 44 px', async () => {
