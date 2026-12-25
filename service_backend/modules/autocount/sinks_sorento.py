@@ -875,6 +875,14 @@ class SorentoSinkError(Exception):
         self.body = body
 
 
+class SinkContractUnreadable(SorentoSinkError):
+    """The consumer did not answer its contract version, so nothing was sent
+    (F172). Not a refusal: its own sentence is what the operator reads."""
+
+    def __init__(self) -> None:
+        super().__init__(CONTRACT_VERSION_UNREADABLE_MESSAGE)
+
+
 class SinkAnchorError(SorentoSinkError):
     """Sorento could not resolve the company anchor (Appendix A6/A7).
 
@@ -1125,7 +1133,7 @@ class SorentoSink:
         info = None if self._customer_contract_unreadable else self.read_contract_detail()
         if info is None:
             self._customer_contract_unreadable = True
-            raise SorentoSinkError(CONTRACT_VERSION_UNREADABLE_MESSAGE)
+            raise SinkContractUnreadable()
         self.advertised_contract_version = info.version
         return self.advertised_contract_version
 
