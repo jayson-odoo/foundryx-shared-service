@@ -304,8 +304,13 @@ def install_tenant(db: Session, tenant_id: str) -> None:
     Phase B-i slice 3 (AC-BI-20b): auto-seed the default ``Feedback grill`` agent
     (insert-if-missing) so grilling is zero-config. If no LLM connection resolves
     yet it is seeded connectionless and lights up when a key is later added."""
+    from .models import FeedbackUninstall
     from .services.grill_seed import seed_grill_agent
 
+    # Installed again: the earlier uninstall no longer applies.
+    db.query(FeedbackUninstall).filter(FeedbackUninstall.tenant_id == tenant_id).delete(
+        synchronize_session=False
+    )
     seed_grill_agent(db, tenant_id)
 
 
@@ -323,13 +328,53 @@ def uninstall_tenant(db: Session, tenant_id: str) -> None:
     per-tenant, never global. Core ``public.products``, omnichannel contacts and
     other tenants' rows stay intact (AC-A-03). Reverse dependency order avoids FK
     violations. (No module tables in the scaffold slice - a safe no-op.)"""
+    from datetime import datetime, timezone
+
+    from .models import FeedbackUninstall
+
     for table in reversed(IdeationBase.metadata.sorted_tables):
+        if table.name == FeedbackUninstall.__tablename__:
+            continue
         if "tenant_id" in table.c:
             db.execute(table.delete().where(table.c.tenant_id == tenant_id))
+    # The trace that keeps bootstrap from reinstalling Feedback (tenant_has_data).
+    if db.get(FeedbackUninstall, tenant_id) is None:
+        db.add(FeedbackUninstall(tenant_id=tenant_id, uninstalled_at=datetime.now(timezone.utc)))
     db.flush()
 
 
 def tenant_has_data(db: Session, tenant_id: str) -> bool:
-    """Backfill detection (loader) for pre-App-Store installs. Ideation is a
-    net-new module - no legacy data ever existed - so no tenant backfills."""
-    return False
+    """Backfill detection (loader): a tenant that already uses Feedback but has
+    no module row gets an ACTIVE row at bootstrap. Intake and embed did not
+    read the module row before the FOSS-24 gate, so such a tenant could use
+    them with no row; without this backfill the gate would refuse calls that
+    worked. Use = an embed connection, a captured idea, or a live workspace
+    API key (not revoked, workspace not trashed), which could call intake.
+
+    Never for a tenant that uninstalled Feedback (``FeedbackUninstall``). A
+    tenant with a row (ACTIVE or INACTIVE) is never touched by the loader. The
+    grill agent that ``install_tenant`` seeds does not count as use."""
+    from modules.omnichannel.models import Workspace, WorkspaceApiKey
+
+    from .models import EmbedConnection, FeedbackUninstall, Idea
+
+    if db.get(FeedbackUninstall, tenant_id) is not None:
+        return False
+    if db.query(EmbedConnection.connection_id).filter(EmbedConnection.tenant_id == tenant_id).first():
+        return True
+    if db.query(Idea.id).filter(Idea.tenant_id == tenant_id).first():
+        return True
+    live_key = (
+        db.query(WorkspaceApiKey.id)
+        .join(
+            Workspace,
+            (Workspace.id == WorkspaceApiKey.workspace_id) & (Workspace.tenant_id == tenant_id),
+        )
+        .filter(
+            WorkspaceApiKey.tenant_id == tenant_id,
+            WorkspaceApiKey.revoked_at.is_(None),
+            Workspace.is_trashed.is_(False),
+        )
+        .first()
+    )
+    return live_key is not None

@@ -81,6 +81,27 @@ describe('Planner3dSettingsForm', () => {
     expect(updateSettings).not.toHaveBeenCalled();
   });
 
+  it.each([
+    ['Renders per day', '20', 'Enter a whole number from 0 to 10,000.'],
+    ['Renders per design', '3', 'Enter a whole number from 0 to 100.'],
+    ['Spend cap per job (US$)', '2.00', 'Enter an amount.'],
+    ['Monthly spend cap (US$)', '50.00', 'Enter an amount.'],
+  ])('%s: the saved value typed back clears the error, and only that one (F958)', async (_, saved, message) => {
+    render(<Planner3dSettingsForm />);
+    const field = await screen.findByDisplayValue(saved);
+    const other = screen.getByDisplayValue(saved === '50.00' ? '2.00' : '50.00');
+    fireEvent.change(field, { target: { value: '' } });
+    fireEvent.change(other, { target: { value: '0' } });
+    const save = screen.getByRole('button', { name: 'Save settings' });
+    fireEvent.click(save);
+    expect(await screen.findByText(message)).toBeTruthy();
+    fireEvent.change(field, { target: { value: saved } });
+    expect(screen.queryByText(message)).toBeNull();
+    expect(field).toHaveAttribute('aria-invalid', 'false');
+    expect(screen.getByText('Enter an amount above 0.')).toBeTruthy();
+    expect(save).toBeEnabled();
+  });
+
   it('saves the caps as numbers', async () => {
     render(<Planner3dSettingsForm />);
     const monthly = await screen.findByDisplayValue('50.00');

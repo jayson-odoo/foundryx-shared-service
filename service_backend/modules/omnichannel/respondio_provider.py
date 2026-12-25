@@ -11,7 +11,7 @@ BL-SS-120 tracks lifting that).
 """
 from typing import Any, Dict, List, Optional
 
-from app.integrations.base import TestResult
+from app.integrations.base import FieldProblem, TestResult
 
 from .respondio.client import DEFAULT_BASE_URL, DEFAULT_REQUESTS_PER_SECOND, RespondIoClient, RespondIoError
 
@@ -83,7 +83,7 @@ class RespondIoProvider:
         try:
             validate_public_https_url(value, strict_dns=False, subject="API base URL")
         except (UrlGuardError, ValueError):
-            return "API base URL must be a public https address."
+            return FieldProblem("baseUrl", "API base URL must be a public https address.")
         return None
 
     def test(

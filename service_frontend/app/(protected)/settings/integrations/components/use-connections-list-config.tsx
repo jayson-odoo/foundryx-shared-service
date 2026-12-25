@@ -21,19 +21,14 @@ import { useFx } from '@/hooks/use-fx';
 import { useCan } from '@/hooks/use-can';
 import { CircleCheck, HardDriveDownload, PlugZap, Unplug } from 'lucide-react';
 import { CONNECTION_STATUS_REGISTRY } from './connection-status';
+import { connectionTypeLabel } from './connection-types';
 import { useConnectionActions } from './use-connection-actions';
 import { connectionFormHref, connectionFormPath, connectionNewPath } from './paths';
 import { FxConnectionCard } from './fx-connection-card';
 
 const stop = (e: React.MouseEvent) => e.stopPropagation();
 
-const TYPE_LABELS: Record<string, string> = {
-  email: 'Email',
-  storage: 'Storage',
-  llm: 'LLM',
-  erp: 'ERP',
-  image_registry: 'App image',
-};
+const FILTER_TYPES = ['email', 'storage', 'llm', 'erp', 'image_registry'];
 
 const STATIC_FILTER_FIELDS: FilterFieldDef[] = [
   { field: 'name', label: 'Name', type: 'text' },
@@ -41,7 +36,7 @@ const STATIC_FILTER_FIELDS: FilterFieldDef[] = [
     field: 'type',
     label: 'Type',
     type: 'enum',
-    options: Object.entries(TYPE_LABELS).map(([value, label]) => ({ label, value })),
+    options: FILTER_TYPES.map((value) => ({ label: connectionTypeLabel(value), value })),
   },
   {
     field: 'status',
@@ -57,20 +52,6 @@ const STATIC_FILTER_FIELDS: FilterFieldDef[] = [
   { field: 'created', label: 'Created', type: 'date' },
 ];
 
-/** Every connection type's name, for the new look's cards. */
-export const FX_TYPE_LABELS: Record<string, string> = {
-  ...TYPE_LABELS,
-  payment: 'Payment',
-  consumer: 'Consumer',
-  calendar: 'Calendar',
-  meeting_bot: 'Meeting bot',
-  migration: 'Migration',
-  scm: 'Source control',
-  catalogue: 'Catalogue',
-  google_forms: 'Google Forms',
-  autocount_servers: 'AutoCount',
-};
-
 export interface UseConnectionsListConfigOptions {
   /** Foundryx UIUX switch only: called after a Disconnect or another
    *  grace-window action commits (the page refreshes its service cards). */
@@ -81,7 +62,7 @@ export function useConnectionsListConfig({
   onFxChanged,
 }: UseConnectionsListConfigOptions = {}): ResourceListConfig<Connection> {
   // Session-tz formatters (plan sprint-2/05) - never the tz-blind lib/format.
-  const { formatDate, formatDateTime } = useDatetime();
+  const { formatDate, formatDateTime, timeZone } = useDatetime();
   const router = useRouter();
   const actions = useConnectionActions();
   const [providers, setProviders] = useState<IntegrationProvider[]>([]);
@@ -165,7 +146,7 @@ export function useConnectionsListConfig({
         header: ({ column }) => <DataGridColumnHeader title="Type" column={column} />,
         cell: ({ row }) => (
           <span className="text-sm text-foreground">
-            {FX_TYPE_LABELS[row.original.type] ?? row.original.type}
+            {connectionTypeLabel(row.original.type)}
           </span>
         ),
         size: 110,
@@ -270,7 +251,7 @@ export function useConnectionsListConfig({
       getRowId: (c) => c.id,
       rowHref: (c) => connectionFormPath(c.id),
       fetcher: (q) => integrationService.list(q),
-      exporter: (q, cols, ids) => integrationService.exportCsv(q, cols, ids),
+      exporter: (q, cols, ids) => integrationService.exportCsv(q, cols, ids, timeZone),
       filterFields,
       exportColumns: [
         { id: 'name', label: 'Name' },
@@ -292,7 +273,7 @@ export function useConnectionsListConfig({
       createPermission: 'integrations.manage',
       onCreate: () => router.push(connectionNewPath),
     };
-  }, [actions, router, filterFields, providerTitle]);
+  }, [actions, router, filterFields, providerTitle, formatDate, formatDateTime, timeZone]);
 
   // Foundryx UIUX switch only (gap audit 12, "Connected services"): each
   // connection is a card (icon, provider, status chip, when last tested,
@@ -315,7 +296,7 @@ export function useConnectionsListConfig({
                 connection={c}
                 providerTitle={providerTitle(c.provider)}
                 providerIcon={providerIcon(c.provider)}
-                typeLabel={FX_TYPE_LABELS[c.type] ?? c.type}
+                typeLabel={connectionTypeLabel(c.type)}
                 canReconnect={canManage}
                 onReconnect={(row) => router.push(connectionFormHref(row.id, { edit: true }))}
               />

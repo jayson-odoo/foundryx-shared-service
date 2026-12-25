@@ -17,6 +17,9 @@ import { ImportActivityProvider } from '@/providers/import-activity-provider';
 import { JobsActivityProvider } from '@/providers/jobs-activity-provider';
 import { Demo1Layout } from '../components/layouts/demo1/demo1-layout';
 
+/** After this long without the sign-in page it is loaded as a new page. */
+const SIGNIN_WAIT_MS = 5_000;
+
 export default function ProtectedLayout({
   children,
 }: {
@@ -30,16 +33,18 @@ export default function ProtectedLayout({
   useSessionSync();
 
   useEffect(() => {
-    if (status === 'unauthenticated') {
-      router.push('/signin');
-    }
+    if (status !== 'unauthenticated') return;
+    router.push('/signin');
+    // This layout stays until sign-in has arrived; without an answer it would stay for good.
+    const timer = setTimeout(() => window.location.assign('/signin'), SIGNIN_WAIT_MS);
+    return () => clearTimeout(timer);
   }, [status, router]);
 
-  if (status === 'loading') {
+  if (status === 'loading' || !session) {
     return <ScreenLoader />;
   }
 
-  return session ? (
+  return (
     // Upload + download activity are app-wide (any feature can enqueue them -
     // documents today, complaint/invoice attachments later), so the providers +
     // their drawers live at the protected-layout root and the header triggers
@@ -58,5 +63,5 @@ export default function ProtectedLayout({
         </ImportActivityProvider>
       </DownloadsProvider>
     </UploadManagerProvider>
-  ) : null;
+  );
 }
