@@ -100,7 +100,7 @@ export function useReceiverList(
         meta: { headerTitle: 'URL' },
         header: ({ column }) => <DataGridColumnHeader title="URL" column={column} />,
         cell: ({ row }) => <ClampedText text={row.original.url} lines={1} className="font-medium" />,
-        size: 290,
+        size: 270,
         enableSorting: true,
       },
       {
