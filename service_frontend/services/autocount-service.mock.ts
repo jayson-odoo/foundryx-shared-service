@@ -3912,6 +3912,13 @@ function masterMappingView(entityType: string): AutocountMappingView {
       ...(entityType === 'customer' ? [{ field: 'payment_terms_code', required: false }] : []),
       // SS-DEBTOR-AREA-REGION - customer-only (`Debtor.AreaCode`).
       ...(entityType === 'customer' ? [{ field: 'region', required: false }] : []),
+      // AR-CREDIT-LIMIT-SS - customer-only (`Debtor.CreditLimit` / `OverdueLimit`).
+      ...(entityType === 'customer'
+        ? [
+            { field: 'credit_limit', required: false },
+            { field: 'overdue_limit', required: false },
+          ]
+        : []),
     ],
     acFields: [
       'AccNo',
@@ -3920,7 +3927,7 @@ function masterMappingView(entityType: string): AutocountMappingView {
       'IsActive',
       'Mobile',
       'TIN',
-      ...(entityType === 'customer' ? ['SalesAgent', 'DebtorType', 'DisplayTerm', 'AreaCode'] : []),
+      ...(entityType === 'customer' ? ['SalesAgent', 'DebtorType', 'DisplayTerm', 'AreaCode', 'CreditLimit', 'OverdueLimit'] : []),
       'Data.0.AutoKey',
       'Data.0.LastModified',
     ],
@@ -4711,6 +4718,9 @@ const MAPPING_RESET_PRESETS: Record<string, MappingResetPreset> = {
       { sourcePath: 'DisplayTerm', canonicalField: 'payment_terms_code', transform: 'string', formula: null, required: false, enabled: true },
       // SS-DEBTOR-AREA-REGION - mirrors `CUSTOMER_HTTP_PRESET`'s `AreaCode -> region` row.
       { sourcePath: 'AreaCode', canonicalField: 'region', transform: 'string', formula: null, required: false, enabled: true },
+      // AR-CREDIT-LIMIT-SS - mirrors `CUSTOMER_HTTP_PRESET`'s two limit rows.
+      { sourcePath: 'CreditLimit', canonicalField: 'credit_limit', transform: 'decimal', formula: null, required: false, enabled: true },
+      { sourcePath: 'OverdueLimit', canonicalField: 'overdue_limit', transform: 'decimal', formula: null, required: false, enabled: true },
       { sourcePath: 'IsActive', canonicalField: 'is_active', transform: 't_f_bool', formula: null, required: true, enabled: true },
     ],
   },

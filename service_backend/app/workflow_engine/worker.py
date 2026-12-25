@@ -128,7 +128,7 @@ celery_app.conf.beat_schedule = {
     # event deliveries whose retry time passed and removes uploads no job used
     # once they expired. Module-absence safe.
     "planner3d-deliveries-due": {"task": "planner3d.deliveries_due", "schedule": 60.0},
-    # Public designer page: abandoned guest designs go 30 days after their last change. 19:00 UTC = 03:00 in Malaysia.
+    # Public designer page: abandoned guest designs go 30 days after their last change or visit. 19:00 UTC = 03:00 in Malaysia.
     "planner3d-guest-designs": {"task": "planner3d.guest_designs", "schedule": crontab(minute=0, hour=19)},
     # Planner 3D Claude engine in Shared Service (SS-PLANNER3D-CLAUDE-WORKER) - every
     # 30 s, run the next queued `engine=claude` model job on the `planner3d` queue. A
@@ -618,6 +618,7 @@ def planner3d_deliveries_due() -> dict:
         from modules.planner3d.services import tasks_service
         from modules.planner3d.services.events_service import run_due
         from modules.planner3d.services.gateway_service import purge_unused_uploads
+        from modules.planner3d.services.picture_service import sweep_lost
     except ImportError:
         return {"redriven": 0, "purged": 0}
     db = SessionLocal()
@@ -633,6 +634,12 @@ def planner3d_deliveries_due() -> dict:
         out["purged"] = purge_unused_uploads(db)
     except Exception:  # noqa: BLE001
         logger.exception("planner3d upload purge failed")
+        db.rollback()
+        failed = True
+    try:
+        sweep_lost(db)
+    except Exception:  # noqa: BLE001
+        logger.exception("planner3d picture sweep failed")
         db.rollback()
         failed = True
     try:

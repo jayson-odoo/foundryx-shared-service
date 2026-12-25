@@ -79,8 +79,8 @@ def test_g1_render_providers_serve_the_contract_shape(client, tok):
     assert all(set(o) == {"id", "label"} for o in entry["options"])
 
 
-def test_g1_provider_is_unavailable_with_a_reason_while_studio_renders_are_not_offered(client, tok, monkeypatch):
-    # Even with renders switched on for the tenant: the studio sends no captures, so a live button would always fail.
+def test_g1_provider_is_unavailable_with_a_reason_while_room_pictures_are_off(client, tok, monkeypatch):
+    # Even with renders switched on for the tenant: the studio's room pictures have their own switch.
     from modules.planner3d.services import settings_service
 
     monkeypatch.setattr(settings_service, "renders_enabled", lambda db, tenant_id: True)
@@ -89,9 +89,10 @@ def test_g1_provider_is_unavailable_with_a_reason_while_studio_renders_are_not_o
     assert entry["reason"].strip()
 
 
-def test_g1_render_routes_stay_not_offered(client, tok):
+def test_g1_render_routes_refuse_while_room_pictures_are_off(client, tok):
+    # The routes exist since DESIGNER-3D-AI-RENDER (contract 3.10 G6), behind a switch that is off by default.
     d = _design(client, tok)
-    assert client.post(f"{BASE}/v1/studio/designs/{d['id']}/renders", json={}, headers=_h(tok)).status_code == 404
+    assert client.post(f"{BASE}/v1/studio/designs/{d['id']}/renders", json={}, headers=_h(tok)).status_code == 409
 
 
 def test_g1_render_providers_need_the_studio_token(client, world):

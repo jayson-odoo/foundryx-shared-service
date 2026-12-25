@@ -170,6 +170,20 @@ def test_a_guest_is_told_the_consent_sentence_that_is_stored(client, visitor, se
     assert "consentText" not in client.get(f"{BASE}/v1/auth/me", headers=_h(tok)).json()["user"]
 
 
+def test_a_guest_is_told_whether_details_were_sent_and_nothing_of_them(client, pub, visitor, sent, tok):
+    def me(h):
+        return client.get(f"{BASE}/v1/auth/me", headers=h)
+
+    assert me(visitor[1]).json()["user"]["detailsSent"] is False
+    _contact(client, visitor)
+    res = me(visitor[1])
+    assert res.json()["user"]["detailsSent"] is True
+    assert not any(str(v) in res.text for v in PERSON.values() if isinstance(v, str))
+    other = _start(client).json()
+    assert me(_h(other["access_token"])).json()["user"]["detailsSent"] is False
+    assert "detailsSent" not in me(_h(tok)).json()["user"]
+
+
 # ── after the security review ───────────────────────────────────────────────
 
 @pytest.mark.parametrize("lead", [None, "", "L-2"])

@@ -1,6 +1,6 @@
 # 3D module contract (PLANNER-3D-S0)
 
-Status: contract v1.7, written 20/11/2026, updated 22/12/2026, against `main` at `9fe0099c`. No module
+Status: contract v1.8, written 20/11/2026, updated 24/12/2026, against `main` at `9fe0099c`. No module
 code exists yet. v0.2 applied the review of v0.1; v0.3 takes in the C1 lane's draft shape (section 7.2);
 v0.4 takes in the owner's ruling on the CRM key (one key for the whole Sorento CRM product) and C1's
 `company` parameter, so the planner path now names a CRM company (section 7.1); v0.5 closes open point
@@ -167,7 +167,7 @@ All routes take the tenant key. All ids are tenant-scoped; another tenant's id a
 | `state` | the same in four words that never grow: `queued`, `started`, `done`, `failed` (a cancelled job is `failed` with `error.code` `cancelled`) |
 | `queuePosition` | the place in line of a queued job, 1 = next, in the order the worker takes jobs. Model jobs of all tenants share one line, render and convert jobs another, so it is not the count of the tenant's own waiting jobs. `null` on any other job |
 | `startedAt` | the moment a worker took the job; `null` while it waits, also when it waits again after a lost worker (6.2) |
-| `engine` | `claude` (a model job: the Claude engine inside SS, the only model engine since v0.8), `gpu` (a render or convert job on the pull worker, section 6.2, and history rows of model jobs from before v0.8), `stub` (CPU stub), `paid` (paid API, per-tenant switch) |
+| `engine` | `claude` (a model job: the Claude engine inside SS, the only model engine since v0.8), `gpu` (a render or convert job on the pull worker, section 6.2, and history rows of model jobs from before v0.8), `stub` (CPU stub), `gemini` (an AI room picture of the designer studio, 3.10 G6), `paid` (paid API, per-tenant switch) |
 | `error` | `null`, or `{"code", "message"}` with a fixed sentence, never an exception text |
 | `usage.paidCost` | `null` unless `engine` is `paid`; then `{"amount": "0.42", "currency": "USD"}` |
 
@@ -368,8 +368,37 @@ Lane SS-STUDIO-ADAPTER-S4, card `documentation/plans/planner3d-studio/s4-studio-
   "input": {"width": 1536, "height": 1024}}]
 ```
 
-`available` stays `false` while `designs/{id}/renders` is not offered (404): the planner3d render draws from the
-captures of a public-planner Save (7.3) and the studio sends none.
+`available` is `true` only for a signed-in salesperson while room pictures are on (G6). Then `reason` is `""`,
+`optionLabel` is `"Style"`, `defaultOption` is `"daylight"` and `options` lists the styles: `daylight` (Daylight),
+`warm_evening` (Warm evening), `bright_white` (Bright white). A guest always reads the entry above.
+
+**G6 AI room pictures `/planner3d/studio/v1/studio/designs/{id}/renders`** (lane DESIGNER-3D-AI-RENDER). Off by
+default: 3D Planner settings, "AI room pictures" with a Gemini connection, and "Designer for sales staff" on. Staff
+token only: a guest token answers `403` on all three routes.
+
+| Route | Answer |
+|---|---|
+| `POST .../renders` | multipart: `payload` = `{"style": "daylight"}` (no other key), `scene` = PNG of the 3D view, `mask` = PNG of the same size, every product pixel with red above 0 and black elsewhere. Each PNG 256 to 1536 px per side, at most 5 MB. `202` with the picture object |
+| `GET .../renders` | a bare array of picture objects, newest first, at most 100 |
+| `GET .../renders/{pictureId}` | one picture object; read it again until `status` is final |
+
+```json
+{"id": "...", "status": "succeeded", "style": "daylight", "createdAt": "2026-12-24T03:00:00Z",
+ "createdBy": "...", "outdated": false, "url": "https://.../planner3d/files/...", "expiresAt": "2026-12-24T04:00:00Z",
+ "error": null}
+```
+
+- `status`: `queued`, `running`, `succeeded`, `failed`. `url` is a signed link (3.1), `null` until `succeeded`; read
+  the picture again for a fresh link. `outdated` is `true` when the design was saved after the picture was asked for.
+  `error` is one plain sentence on a failed picture.
+- Refusals before any paid call: `401`, `403` guest, `404` another company's design, `409` room pictures are off,
+  `422` unreadable view, unknown style or no product in the view, `429` a cap (`publicRendersPerDesign`,
+  `publicDailyRenders`, shared with the hosted planner, and 5 per person per hour). `413` over the size limit.
+- One `POST` makes at most one paid call and nothing repeats it. A failed picture counts towards the caps.
+- Only the view and a fixed sentence per style go to Google: no name, product text or typed text.
+- Every product pixel of the view is put back over the answer and checked (3.4), so the picture shows the products
+  as the 3D view drew them.
+- These jobs send no `render.ready` event and are never given to the pull worker (`404` on every pull route).
 
 **G2 `POST /planner3d/studio/v1/studio/designs/{id}/suggest-layout`.** Body `{"draft": <studio design document>,
 "roomId": "<optional room id>"}`. Read-only: the stored draft is not written. The placement rules are the hosted
@@ -428,12 +457,16 @@ least as wide, door swings and windows kept clear, categories already in the roo
   scoped to that design only. `GET /v1/auth/me` answers `"guest": true` for it (`false` for a CRM user).
 - A guest's design stays out of the CRM users' design list (`GET /v1/studio/designs`) until it is linked to a lead.
 - An IPv6 visitor counts per /64 network.
+- **Coming back, `POST /planner3d/studio/v1/sorento/public/resume`** (v1.8). No body; `Authorization: Bearer` with the visitor's own
+  token, also after it ended, for 30 days from its issue. Answer as for a start: a new 24 h token for the SAME design, nothing
+  new is made. `401` for any other or an older token, `403` while the page is off or the company inactive, `404
+  {"detail": "Design not found."}` when the design is gone (the studio relies on that text). It counts in that guest's own bucket, not as a start. The ended token opens nothing else.
 - Deploy: the host's proxy sets `X-Studio-Client` (the visitor's address) on every `/studio/*` request, over anything sent
   from outside (`scripts/blue_green_deploy.sh`); the studio reads only that header.
 - Once a guest design is linked to a lead, its guest keeps reading the design as it was at that moment: that drawing, name and
   the versions up to it. Later staff versions answer `404`; every guest change answers `409`. Before that, a CRM user gets
   `404` for it on every route; only the ticket's `lead.designId` (G4) links it, and its lead cannot be changed after (`409`).
-- A guest design with no details sent and no lead is removed 30 days after its last change, versions included: daily task
+- A guest design with no details sent and no lead is removed 30 days after its last change or visit, versions included: daily task
   "Clean-up of old public designs" on Scheduled tasks. Count only, nothing removed:
   `python -m scripts.planner3d_guest_designs_dry_run`.
 
@@ -459,7 +492,8 @@ customer. A missing or bad field: `422` with `loc: ["body", "<field>"]`.
   marketing: false, text, acceptedAt}` and `lines`; no `leadId`, `shareUrl` or `room`. The CRM makes one NEW lead from it.
 - No active receiver for `design.saved`: `503`, nothing is stored and the guest can send again.
 - A second send changes nothing. Each later version sends the same person with a higher `revision`.
-- `GET /v1/auth/me` gives a guest `consentText`, the sentence beside the tick and the one that is stored.
+- `GET /v1/auth/me` gives a guest `consentText`, the sentence beside the tick and the one that is stored, and `detailsSent` (v1.8,
+  true or false; never the details).
 - Ticket `lead` takes an optional `designId` (the CRM sends the design it holds for the lead): a guest design of that company with details sent and no
   lead yet becomes the lead's and opens. From then on the guest can only look: changes answer `409 {"detail": "Sorento is
   working on this design now. You can still look at it."}`.
@@ -474,7 +508,7 @@ name only (`leadId` is ignored), and its design answers `leadId` / `leadName` as
 a lead. A guest's draft is at most 256 KB (`422` beside `draft`; a CRM user's 2 MB). A guest keeps at most 20 versions per design: the 21st `POST .../versions` answers `409
 {"detail": "This design already has 20 versions."}`. Every guest request counts in that guest's own bucket, 300 per
 5 minutes (`throttle_planner3d_studio_guest_*`); over it: `429` with `Retry-After`. Every studio body over
-4 MB answers `413 {"detail": "Request body is too large."}`. The token stops working after
+4 MB (the two views of a room picture start, G6: about 10 MB) answers `413 {"detail": "Request body is too large."}`. The token stops working after
 24 h (`401`) and as soon as the tenant's public planner switch is off or the company is inactive (`403`).
 
 ## 4. Tenant settings, caps and concurrency
@@ -490,7 +524,9 @@ One `p3_settings` row per tenant, edited by SS staff on the module's settings sc
 | `paidEngineEnabled` | `false` | D9: the paid API is a per-client switch and is OFF by default |
 | `monthlyPaidCap` | not set | money cap for the paid engine; required before `paidEngineEnabled` can be turned on |
 | `publicRendersPerDesign` | 3 | renders one saved design may start from the hosted planner |
-| `publicDailyRenders` | 20 | renders all visitors of this tenant's planner may start per UTC day, all its companies together |
+| `publicDailyRenders` | 20 | renders all visitors of this tenant's planner and its salespeople's AI room pictures (3.10 G6) may start per UTC day, all its companies together. `publicRendersPerDesign` is also the number of AI room pictures of one studio design |
+| `studioPicturesEnabled` | false | "AI room pictures" in the designer studio (3.10 G6), paid; its changes and those of its connection are read at `GET /planner3d/settings/history` |
+| `geminiConnectionId` | none | the tenant's Gemini connection that pays for them; without one they stay off |
 | `publicDailySaves` | 200 | Saves (so leads) this tenant's planner accepts per UTC day, all its companies together |
 
 Rules:
@@ -768,7 +804,7 @@ worker, so the worker host needs no inbound port and SS needs no worker URL.
 | Variable | Default | Meaning |
 |---|---|---|
 | `PLANNER3D_WORKER_TOKEN_SHA256` | empty | sha256 (hex) of the worker's bearer token. SS stores only the hash. Empty means NO worker is configured: the CPU stub runs every job in process (6.3) and every worker call answers 401. |
-| `planner3d_lease_minutes` | 10 | a `running` job with no heartbeat for this long is requeued (6.2) |
+| `planner3d_lease_minutes` | 10 | a `running` job with no heartbeat for this long is requeued (6.2); an AI room picture (3.10 G6) fails instead |
 | `PLANNER3D_PAID_API_KEY` | empty | key for the paid engine; without it the paid switch cannot be turned on |
 
 `GPU_WORKER_URL` and `GPU_WORKER_TOKEN` no longer exist; `GPU_WORKER_TIMEOUT_SECONDS` is replaced by the
@@ -814,7 +850,8 @@ Outputs allowed per kind (any other name answers `422`):
   the name, and its sha256 is computed by SS. A mismatch answers `422` and stores nothing.
 - **Lease and requeue.** On every claim and every tick, a `running` job with no heartbeat for
   `planner3d_lease_minutes` is requeued (`attempts` + 1, back to `queued`). At 3 attempts it fails with
-  `worker_lost`. A cancelled job is never requeued.
+  `worker_lost`. A cancelled job is never requeued. An AI room picture (3.10 G6) is never requeued either: silent
+  for that long, or not started within 60 minutes, it fails with `worker_lost`, so nothing is paid twice.
 - **Queueing.** While the worker is off, jobs stay `queued`; nothing times out into the stub. The caps and
   the per-tenant queue of section 4 still apply at submit.
 - The worker holds no tenant data after a job: it deletes its working files after `finish`.
@@ -1255,6 +1292,7 @@ For lanes that started from an earlier version (C1, C3, C6 were sent v0.1):
 
 | Lane | Change |
 |---|---|
+| Designer studio | v1.8, 3.10: `public/resume` gives a returning visitor the same design for 30 days after the last visit. |
 | Designer studio | v1.7, 3.10: guest start takes the link's `ref`, has a daily cap per tenant and counts per signed visitor (`X-Studio-Visitor`); later guest calls count per guest; `designs/{id}/contact` makes a CRM lead; ticket `lead.designId`. |
 | Designer studio | v1.6, 3.10: `sync-quotation` makes or updates the lead's CRM quotation; the CRM key needs `integration.planner.quotations`. |
 | Designer studio | v1.5, 3.9 and 3.10: two switches in 3D Planner settings, both off by default. "Designer for sales staff" off: ticket `409 designer_off`. "Public designer page" off: guest start `404`; guests no longer follow the public planner switch. |
