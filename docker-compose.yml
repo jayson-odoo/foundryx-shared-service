@@ -462,6 +462,8 @@ services:
     image: ${IMAGE_REPO:-jayson1004/foundryx-shared-service}:frontend-${IMAGE_TAG:-latest}
     build:
       context: ./service_frontend
+      additional_contexts:
+        packages: ./packages
       dockerfile: Dockerfile
       args:
         NEXT_PUBLIC_BACKEND_API_URL: ${NEXT_PUBLIC_BACKEND_API_URL:?set in .env}
@@ -493,6 +495,8 @@ services:
     image: ${IMAGE_REPO:-jayson1004/foundryx-shared-service}:frontend-${IMAGE_TAG:-latest}
     build:
       context: ./service_frontend
+      additional_contexts:
+        packages: ./packages
       dockerfile: Dockerfile
       args:
         NEXT_PUBLIC_BACKEND_API_URL: ${NEXT_PUBLIC_BACKEND_API_URL:?set in .env}

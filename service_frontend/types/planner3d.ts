@@ -138,6 +138,8 @@ export interface Planner3dSettings {
   /** The designer studio (DESIGNER-3D-FINISH): opened by CRM users / by guests. OFF until turned on. */
   studioStaffEnabled: boolean;
   studioPublicEnabled: boolean;
+  /** Designs the public designer page may start per UTC day. */
+  studioDailyStarts: number;
 }
 
 export interface Planner3dSettingsUpdate {
@@ -155,6 +157,7 @@ export interface Planner3dSettingsUpdate {
   /** Absent = keep the saved value. */
   studioStaffEnabled?: boolean;
   studioPublicEnabled?: boolean;
+  studioDailyStarts?: number;
 }
 
 export const PLANNER3D_ENGINE_LABELS: Record<Planner3dEngine, string> = {

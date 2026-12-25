@@ -28,6 +28,24 @@ Goal: our sync is never the reason AutoCount is slow.
 ## Settings (AutoCount open-REST connection, `provider.py`)
 `stockPageSize`, `oneRequestAtATime` (yes/no), `slowPageSeconds`, `stopAfterFailures`, `stopMinutes` - config_json keys with defaults when absent (no backfill).
 
+## What still waits, and a "Re-push all" (`repush_progress.py`)
+- `StagedRecordRepository.count_pending_for_entity` counts with the filter of `list_pending_for_entity` (`_pending_for_entity`), so the number on the task page is always what the next runs send. Change the filter there, never in one of the two.
+- `ac_watermark.cursor_json["repush"]` = `{startedAt, readAt, doneAt, refused}`, beside `pass`. `repush_progress.state_of` is the one place that decides reading / sending / done. A place that writes `cursor_json` as a whole goes through `repush_progress.carry`, or the record is lost.
+- `readAt` is set by a finished full read that began after the press, `doneAt` once by the run that sent the last record. A run says which press it saw by value (`token`), never by comparing clocks.
+- An open API read saves its row hashes AFTER its records are staged (`FetchResult.hashes`). Saved before, a run killed in between leaves records that look delivered and are never sent.
+- Before a run writes its place in the read (or those hashes) it checks that the re-push is still the one it began under (`sync._same_repush`): a run declared dead may still be reading when Re-push is pressed again.
+- A re-push whose full read was lost (failed or killed) is read again by an ordinary tick (`scheduler._sweep_one`), never twice in a row and not after two failed within the hour (`FULL_READ_TRIES`).
+- Every write that builds on the stored `cursor_json` comes after `WatermarkRepository.lock` in the same transaction; a page's hashes and its position are one commit, with no call log or job log in between (those commit). `test_a_run_writes_its_position_only_while_it_holds_the_row` checks it.
+- A hash says "stored", so whoever deletes stored rows gives the hash back: the delete guard drops new refs and stamps known ones (`invalidate_refs`). A filter or line-cap error keeps the pages before it, as any other read error does.
+- A run of an active task that is paused meanwhile ends `done`, never `needs_review`: rows behind a review are not counted and never go by themselves.
+- The push asks the same question (`auto_push(still_ours=...)`) before its first request and, under the lock, before it marks an answer. Lock order everywhere: watermark row, then hashes, staged rows or the task's config row. Every answer ends with a commit, also one that marks nothing, so the lock is never held while a request is in the air.
+- After its read and before it stores anything a run asks once more: a run that was declared dead must not put its older rows over newer ones.
+- A switch to pull ends the re-push (`repush_progress.forget`). A run still going then stops: `_same_repush` is also False for a pull task, so it neither puts the cleared hashes back nor pushes.
+- A run that began as a draft completes no re-push; `EtlService._restart_repush` starts an unfinished one over at activation.
+- `done` needs its written time; until then the state is `sending`, also at 0.
+- Refused records do not wait and are not sent again by themselves; `refused` is counted once, at the end. Pace, portion and request size are not touched by any of this.
+- The page reads the task again every 30 s while something waits (`use-autocount-etl.ts`).
+
 ## What a database task stores again (SHARED-SERVICE-2)
 - **No change column:** every run reads the whole table, but stores only what is new, changed, not yet accepted or already waiting (`FetchResult.changed_refs`, the same rule as open REST). Until a changed record is stored its row hash is a stamp of the run (`changed_stamp`); `RowHashRepository.confirm` then replaces only stamps that still stand. So a killed worker loses no record, and a reset made during the run (re-push, new key columns, new push target) stays a reset. A record that does not map, is refused or is discarded gets no "seen" hash and goes again with the next run. A key with a time or bytes is written differently in the hash table and on the stored record, so those records are stored on every run.
 - **New push target or company code:** resets the row hashes of open REST tasks and of database tasks without a change column (`AcEntityConfig.reads_whole_table`), so the new target gets every record.

@@ -10,6 +10,7 @@ import {
   LoaderCircleIcon,
   Pause,
   Play,
+  Send,
   SlidersHorizontal,
   TriangleAlert,
 } from 'lucide-react';
@@ -52,6 +53,7 @@ import {
   mergeTaskEcho,
   validateAlertDraft,
 } from '@/lib/autocount-etl';
+import { dateKey } from '@/lib/datetime';
 import { useFollowEtlRun } from '@/hooks/use-follow-etl-run';
 import { autocountService } from '@/services/autocount-service';
 import type {
@@ -62,6 +64,7 @@ import type {
   AutocountOpenIncident,
 } from '@/types/autocount';
 import { ClampedText } from '@/components/platform/clamped-text';
+import { OneLineAlert } from '@/components/platform/one-line-alert';
 import {
   AC_COMPANIES_MANAGE,
   AC_COMPANIES_PATH,
@@ -71,6 +74,7 @@ import {
   acCompanyHref,
   entityLabel,
   isHttpOnlyEntity,
+  sendStatusLine,
   taskLastRunDelivery,
   type AcTaskTab,
 } from '../../../../../components/autocount-meta';
@@ -120,19 +124,43 @@ function IncidentBanner({
       : `${incident.failedRuns} failed ${incident.failedRuns === 1 ? 'run' : 'runs'}`;
   const error = incident.lastError ? ` Last error: ${incident.lastError}` : '';
   return (
-    <Alert variant="destructive" appearance="light" data-testid="task-incident-banner">
-      <AlertIcon>
-        <TriangleAlert />
-      </AlertIcon>
-      <AlertTitle className="flex flex-wrap items-center justify-between gap-2">
-        <span>{`Failing since ${since} - ${count}.${error}`}</span>
-        {onViewRuns && (
-          <Button type="button" variant="outline" size="sm" onClick={onViewRuns}>
+    <OneLineAlert
+      variant="destructive"
+      appearance="light"
+      data-testid="task-incident-banner"
+      icon={<TriangleAlert />}
+      text={`Failing since ${since} - ${count}.${error}`}
+      action={
+        onViewRuns && (
+          <Button type="button" variant="outline" size="sm" className="shrink-0" onClick={onViewRuns}>
             View runs
           </Button>
-        )}
-      </AlertTitle>
-    </Alert>
+        )
+      }
+    />
+  );
+}
+
+/** SS-REPUSH-ALL - one line under the header while records wait to be sent. */
+function SendStatusBanner({ task }: { task: AutocountEtlTask }) {
+  const { formatTime, formatDateTime, timeZone } = useDatetime();
+  const line = sendStatusLine(task, (iso) =>
+    dateKey(iso, { timeZone }) === dateKey(new Date(), { timeZone })
+      ? formatTime(iso)
+      : formatDateTime(iso),
+  );
+  if (!line) return null;
+  return (
+    <OneLineAlert
+      variant={task.sendError ? 'warning' : 'info'}
+      appearance="light"
+      data-testid="task-send-status"
+      // Its number changes by itself: not read out each time, unlike an alert.
+      role="note"
+      icon={task.sendError ? <TriangleAlert /> : <Send />}
+      text={task.sendError ? `${line}. ${task.sendError}` : line}
+      keep={`${(task.waitingToSend ?? 0).toLocaleString('en-US')} waiting`}
+    />
   );
 }
 
@@ -603,7 +631,16 @@ export function TaskEditorView({ companyId, entityType, initialTab = 'query' }: 
       const what = entityLabel(entityType);
       const forWhom = detail?.company.name;
       if (started.status !== 'pending' && started.status !== 'running') {
-        done('Run finished.', { what: `${what} run finished`, forWhom });
+        const waiting = started.task.waitingToSend ?? 0;
+        if (waiting > 0) {
+          const count = waiting.toLocaleString('en-US');
+          done(`Run done, ${count} waiting to be sent.`, {
+            what: `${what} run done, ${count} waiting to be sent`,
+            forWhom,
+          });
+        } else {
+          done('Run finished.', { what: `${what} run finished`, forWhom });
+        }
         return;
       }
       done('Run started.', { what: `${what} run started`, forWhom });
@@ -837,13 +874,21 @@ export function TaskEditorView({ companyId, entityType, initialTab = 'query' }: 
           )}
         </span>
       ),
-      banner: ({ setActiveTab }) =>
-        task.openIncident ? (
+      banner: ({ setActiveTab }) => {
+        const incident = task.openIncident ? (
           <IncidentBanner
             incident={task.openIncident}
             onViewRuns={can(AC_SYNC_READ) ? () => setActiveTab('runs') : null}
           />
-        ) : null,
+        ) : null;
+        if (sendStatusLine(task, (iso) => iso) === null) return incident;
+        return (
+          <div className="flex flex-col gap-2" data-testid="task-banners">
+            {incident}
+            <SendStatusBanner task={task} />
+          </div>
+        );
+      },
       tabs: [
         {
           id: 'query',
@@ -971,7 +1016,7 @@ export function TaskEditorView({ companyId, entityType, initialTab = 'query' }: 
           label: 'Review & Activate',
           icon: CircleCheck,
           disabled: !querySaved,
-          render: () => (
+          render: ({ setActiveTab }) => (
             <div className="flex flex-col gap-4 py-2">
               {revertedBySourceChange && (
                 <Alert variant="warning" appearance="light" data-testid="task-source-reverted">
@@ -991,6 +1036,7 @@ export function TaskEditorView({ companyId, entityType, initialTab = 'query' }: 
                 preview={etlPreview}
                 lifecycle={lifecycle}
                 onRan={onRan}
+                onViewRuns={can(AC_SYNC_READ) ? () => setActiveTab?.('runs') : null}
                 entities={detail?.entities ?? []}
                 reloadTask={reload}
               />

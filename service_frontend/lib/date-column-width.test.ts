@@ -66,7 +66,7 @@ describe('date and time columns', () => {
   });
 
   it('are all wide enough', () => {
-    const files = execFileSync('git', ['ls-files', 'app', 'components'], { encoding: 'utf8' })
+    const files = execFileSync('git', ['ls-files', 'app', 'components', '../packages'], { encoding: 'utf8' })
       .split('\n')
       .filter((f) => /\.tsx?$/.test(f) && !/\.test\./.test(f));
     const results = files
@@ -81,7 +81,7 @@ describe('date and time columns', () => {
   // column (the capture switch, the "..." menu) leaves the screen.
   it.each([
     'app/(protected)/meetings/my-meetings/use-upcoming-events-list-config.tsx',
-    'app/(protected)/lead-capture/delivery/components/use-receiver-list.tsx',
+    '../packages/lead-capture/src/delivery/use-receiver-list.tsx',
     'app/(protected)/planner3d/receivers/components/use-planner3d-receiver-list.tsx',
     'app/(protected)/planner3d/keys/components/use-planner3d-key-list.tsx',
   ])('%s still fits a 1280 px screen', (file) => {

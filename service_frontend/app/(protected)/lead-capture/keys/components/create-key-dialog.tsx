@@ -16,8 +16,9 @@ import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { ToggleGroup, ToggleGroupItem } from '@/components/ui/toggle-group';
 import { OneTimeSecret } from '@/components/platform/one-time-secret';
-import { leadCaptureErrorMessage, useCreateLeadKey } from '@/hooks/use-lead-capture';
-import type { LeadKeyScope } from '@/types/lead-capture';
+import { useCreateLeadKey } from '@/hooks/use-create-lead-key';
+import { leadCaptureErrorMessage } from '@foundryx/lead-capture/lib/errors';
+import type { LeadKeyScope } from '@foundryx/lead-capture/types/lead-capture';
 
 export interface CreateKeyDialogProps {
   open: boolean;

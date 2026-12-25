@@ -49,6 +49,7 @@ from .schemas import (
     HttpPreviewResponse,
     LookupPreviewCountOut,
     OpenIncident,
+    RepushProgress,
 )
 from .services.etl_service import (
     AutocountServiceError,
@@ -144,6 +145,10 @@ def _task_echo_model(view: EtlTaskView) -> EtlTaskResponse:
         lastRunAt=view.last_run_at,
         lastRunError=view.last_run_error,
         lastRunErrorCode=view.last_run_error_code,
+        waitingToSend=view.waiting_to_send,
+        repush=RepushProgress.model_validate(view.repush) if view.repush else None,
+        sendResumesAt=view.send_resumes_at,
+        sendError=view.send_error,
         nextIncrementalAt=view.next_incremental_at,
         nextReconcileAt=view.next_reconcile_at,
         initialLoad=view.initial_load,
