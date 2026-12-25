@@ -172,10 +172,14 @@ def _refuse_unsafe_change(db: Session, provider: Optional[IntegrationProvider], 
         raise _refusal(status.HTTP_409_CONFLICT, reason)
 
 
-def _offered_to(provider: IntegrationProvider, tenant_id: str) -> bool:
+def _offered_to(db: Session, provider: IntegrationProvider, tenant_id: str) -> bool:
     """A ``platform_only`` provider holds something of ours (our own app at a
-    vendor): only the platform tenant is offered it."""
-    return tenant_id == PLATFORM_TENANT_ID or not getattr(provider, "platform_only", False)
+    vendor): only the platform tenant is offered it, and whoever the provider's
+    own optional ``also_offered_to`` names."""
+    if tenant_id == PLATFORM_TENANT_ID or not getattr(provider, "platform_only", False):
+        return True
+    also = getattr(provider, "also_offered_to", None)
+    return also is not None and also(db, tenant_id)
 
 
 def _refuse_secret_in_config(provider: IntegrationProvider, config: Dict) -> None:
@@ -234,7 +238,7 @@ class IntegrationService:
 
     # ── catalog ──────────────────────────────────────────────────────────
     def providers(self, tenant_id: str) -> List[ProviderOut]:
-        return [_provider_out(p) for p in all_providers() if _offered_to(p, tenant_id)]
+        return [_provider_out(p) for p in all_providers() if _offered_to(self.db, p, tenant_id)]
 
     # ── connections (Resource-list contract, plan 06 D6) ─────────────────
     def list(
@@ -408,7 +412,7 @@ class IntegrationService:
         self, tenant_id: str, req: ConnectionCreateRequest, *, actor_id: Optional[str] = None
     ) -> ConnectionOut:
         provider = get_provider(req.provider)
-        if provider is None or not _offered_to(provider, tenant_id):
+        if provider is None or not _offered_to(self.db, provider, tenant_id):
             raise FieldRefusal(
                 status.HTTP_422_UNPROCESSABLE_ENTITY, "provider", f'Unknown provider "{req.provider}".'
             )

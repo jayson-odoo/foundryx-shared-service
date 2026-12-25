@@ -18,11 +18,13 @@ serve; stored ``user_id``/``file_links`` ids are validated to the share's tenant
 at save and tenant-scoped at resolve; public writes ride their own throttle
 bucket + honeypot + sniff floor + quota + per-link caps + ``share:{share_id}`` audit (FOSS-27: never the token itself).
 """
+import json
 import logging
 import secrets
 from datetime import datetime, timezone
-from typing import Dict, List, Optional, Tuple
+from typing import Any, Dict, List, Optional, Tuple
 
+from sqlalchemy import func
 from sqlalchemy.orm import Session
 
 from app.config import settings
@@ -49,6 +51,7 @@ from app.models.document import (
 )
 from app.models.tenant import Tenant
 from app.models.user import User
+from app.models.workflow import WorkflowRun
 from app.repositories.document_repository import DocumentRepository
 from app.repositories.share_repository import ShareRepository
 from app.schemas.document import (
@@ -769,3 +772,46 @@ class ShareService:
             file_id=row.file_id,
             created_at=row.created_at,
         )
+
+
+# ``share:<share id>`` is 42 characters; a run from before FOSS-27 holds
+# ``share:<link token>``, which is longer.
+_SHARE_ACTOR_LEN = len("share:") + 36
+
+
+def hide_share_tokens_in_runs(db: Session, limit: int = 500) -> int:
+    """F50 housekeeping: a workflow started by an upload through a share link
+    kept the link itself as its actor. Name the share instead, in the run, its
+    payload and its steps. Returns the number of runs changed."""
+
+    def swap(value: Any, old: str, new: str) -> Any:
+        return None if value is None else json.loads(json.dumps(value).replace(old, new))
+
+    try:
+        runs = (
+            db.query(WorkflowRun)
+            .filter(WorkflowRun.actor_id.like("share:%"), func.length(WorkflowRun.actor_id) > _SHARE_ACTOR_LEN)
+            .limit(limit)
+            .with_for_update(skip_locked=True)
+            .all()
+        )
+        for run in runs:
+            raw = run.actor_id[len("share:"):]
+            share = (
+                db.query(FileShare.id)
+                .filter(FileShare.tenant_id == run.tenant_id, FileShare.token.matches(raw))
+                .first()
+            )
+            name = share.id if share else "removed"
+            run.actor_id = f"share:{name}"
+            run.trigger_payload_json = swap(run.trigger_payload_json, raw, name)
+            run.resume_state_json = swap(run.resume_state_json, raw, name)
+            for node in run.nodes:
+                node.input_json = swap(node.input_json, raw, name)
+                node.output_json = swap(node.output_json, raw, name)
+        db.commit()
+        return len(runs)
+    except Exception:  # noqa: BLE001 - housekeeping: one bad row must not stop the cleanups after it
+        db.rollback()
+        logger.exception("could not take the old share links out of workflow runs")
+        return 0

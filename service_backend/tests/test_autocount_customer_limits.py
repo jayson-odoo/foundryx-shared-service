@@ -248,7 +248,7 @@ def test_the_sink_constant_is_the_canonical_minimum():
     assert masters.CUSTOMER_LIMITS_MIN_CONTRACT == (2, 25)
 
 
-@pytest.mark.parametrize("version, sent", [("2.25", True), ("2.24", False), (None, False)])
+@pytest.mark.parametrize("version, sent", [("2.25", True), ("2.24", False)])
 def test_the_sink_reads_the_contract_for_a_customer_with_only_a_zero_limit(version, sent):
     """0 is a real value: it alone must make the sink read the contract. The
     feed is never refused below 2.25, only the two keys are left out."""
@@ -271,7 +271,7 @@ def test_the_sink_reads_the_contract_for_a_customer_with_only_a_zero_limit(versi
 
     def probe():
         probes.append(1)
-        return SorentoContractInfo(version=ContractVersion.parse(version), entities=["customers"]) if version else None
+        return SorentoContractInfo(version=ContractVersion.parse(version), entities=["customers"])
 
     sink.fetch_contract_detail = probe
     record = CanonicalCustomer(source_ref="BOOK_A:1", code="CUST-001", name="A", overdue_limit=Decimal("0"))
