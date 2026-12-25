@@ -242,7 +242,6 @@ export function usePartnerKeyList({
       ...embeddedListConfig<PartnerKey>({
         viewKey: `omnichannel.partner-keys.${clientAppId}`,
         columns,
-        pinRowActions: true,
         getRowId: (k) => k.id,
         rowHref: () => '#', // no detail page
         fetcher,
@@ -252,6 +251,7 @@ export function usePartnerKeyList({
         createPermission: 'partner_keys.manage',
         onCreate,
       }),
+      pinRowActions: true,
       enableStatusViews: false, // keys are revoked, never trashed
     };
   }, [clientAppId, clientAppName, keys, actions, onCreate, formatDateTime]);
