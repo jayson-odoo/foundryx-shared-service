@@ -80,25 +80,20 @@ def test_registry_covers_every_master_entity():
     assert set(MASTER_MODELS) == set(MASTER_ENTITIES)
 
 
-# ── (1) credit_limit leaves the customer wire ───────────────────────────────
+# ── (1) credit_limit never reaches a CRM below 2.25 ──────────────────────
+# Contract 2.1 removed the key; 2.25 takes it back (AR-CREDIT-LIMIT-SS,
+# `test_autocount_customer_limits.py`). A 2.1 CRM still rejects it.
 
 
-def test_customer_sink_fields_do_not_carry_credit_limit():
-    assert "credit_limit" not in CanonicalCustomer.SINK_FIELDS
+def test_a_2_1_customer_push_has_no_credit_limit_key_even_when_set():
+    from modules.autocount.sinks_sorento import ContractVersion
 
-
-def test_customer_sink_payload_has_no_credit_limit_key_even_when_set():
-    """``credit_limit`` is no longer a model attribute (review round 3): a
-    stale ``CreditLimit -> credit_limit`` mapping row can only land in
-    ``extras``, and extras never cross the wire."""
     customer = CanonicalCustomer(
         source_ref="AED_VSOFT:3", source_doc_no="300-O002", code="300-O002",
         name="OW PIN BOON", phone_number="012-3456789", tax_id="TIN1",
-        is_active=True, extras={"credit_limit": Decimal("25000")},
+        is_active=True, credit_limit=Decimal("25000"),
     )
-    assert not hasattr(customer, "credit_limit")
-    assert customer.extras["credit_limit"] == Decimal("25000")
-    payload = customer.sink_payload()
+    payload = customer.sink_payload(advertised_contract=ContractVersion(2, 1))
     assert "credit_limit" not in payload
     assert payload["phone_number"] == "012-3456789"
     assert payload["tax_id"] == "TIN1"

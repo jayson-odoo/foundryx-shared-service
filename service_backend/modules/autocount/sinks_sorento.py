@@ -79,6 +79,7 @@ from .canonical.documents import (
     ENTITY_GL_JOURNAL_LINES,
 )
 from .canonical.masters import (
+    CUSTOMER_LIMITS_MIN_CONTRACT,
     ENTITY_BRAND,
     ENTITY_BRANCH,
     ENTITY_CUSTOMER,
@@ -409,6 +410,9 @@ ITEM_CLASSES_CONTRACT_VERSION = ContractVersion(2, 11)
 # version from which a customer record may carry `payment_terms_code`
 # (`masters.CUSTOMER_PAYMENT_TERMS_MIN_CONTRACT`, pinned equal by a test).
 PAYMENT_TERMS_CONTRACT_VERSION = ContractVersion(2, 14)
+# AR-CREDIT-LIMIT-SS - `credit_limit` / `overdue_limit` on a customer (contract
+# 2.25). A FIELD gate: below it the customer feed goes on without the two keys.
+CUSTOMER_LIMITS_CONTRACT_VERSION = ContractVersion(*CUSTOMER_LIMITS_MIN_CONTRACT)
 
 # AUTOCOUNT-USERS-SS (CRM lane AUTOCOUNT-USERS-SYNC) - the users door. The
 # floor is the number that plan fixes; the advertised name must be there too,
@@ -1092,12 +1096,12 @@ class SorentoSink:
         )
 
     def _customer_contract(self, records: Sequence[CanonicalRecord]) -> Optional["ContractVersion"]:
-        """Plan 60 - the consumer contract that decides the customer
-        ``payment_terms_code`` field gate (>= 2.14, CRM #2305).
+        """The consumer contract that decides the customer field gates:
+        ``payment_terms_code`` (>= 2.14, plan 60) and the two limits (>= 2.25).
 
         Probed LAZILY, only when this batch holds a customer that actually
-        carries the field, and at most once per sink: a customer feed without
-        DisplayTerm values, a delete, or any other entity makes no extra
+        carries a gated field (a limit of 0 counts), and at most once per
+        sink: a customer feed without any, a delete, or any other entity makes no extra
         ``/contract`` call. An already-known advertised version (set by the
         factory or the write-back stager) is reused. A failed probe is None,
         which strips the field: it is never sent to a consumer that cannot be
@@ -1105,7 +1109,9 @@ class SorentoSink:
         if self.advertised_contract_version is not None or self._customer_contract_probed:
             return self.advertised_contract_version
         if not any(
-            isinstance(r, CanonicalCustomer) and r.payment_terms_code for r in records
+            isinstance(r, CanonicalCustomer)
+            and (r.payment_terms_code or any(getattr(r, f) is not None for f in r.LIMIT_FIELDS))
+            for r in records
         ):
             return None
         self._customer_contract_probed = True
@@ -1165,8 +1171,8 @@ class SorentoSink:
             elif isinstance(record, CanonicalDocument):
                 out.append(payload(contract_version=self.contract_version))
             elif isinstance(record, CanonicalCustomer):
-                # Plan 60 - `payment_terms_code` rides the advertised
-                # contract (>= 2.14); an older or unprovable CRM never sees it.
+                # `payment_terms_code` (>= 2.14) and the two limits (>= 2.25)
+                # ride the advertised contract; an older or unprovable CRM never sees it.
                 out.append(payload(advertised_contract=customer_contract))
             else:
                 out.append(payload())

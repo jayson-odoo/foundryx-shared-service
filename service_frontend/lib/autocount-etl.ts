@@ -909,6 +909,9 @@ export const HTTP_PRESETS: Record<string, HttpPreset> = {
       { sourcePath: 'DisplayTerm', transform: 'string', canonicalField: 'payment_terms_code' },
       // SS-DEBTOR-AREA-REGION - mirrors `CUSTOMER_HTTP_PRESET`'s `AreaCode -> region` row.
       { sourcePath: 'AreaCode', transform: 'string', canonicalField: 'region' },
+      // AR-CREDIT-LIMIT-SS - mirrors `CUSTOMER_HTTP_PRESET`'s two limit rows.
+      { sourcePath: 'CreditLimit', transform: 'decimal', canonicalField: 'credit_limit' },
+      { sourcePath: 'OverdueLimit', transform: 'decimal', canonicalField: 'overdue_limit' },
       { sourcePath: 'IsActive', transform: 't_f_bool', canonicalField: 'is_active', required: true },
     ],
   },

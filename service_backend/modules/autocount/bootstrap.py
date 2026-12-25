@@ -238,7 +238,6 @@ def update_tenant(db: Session, tenant_id: str, from_version: str) -> None:
     from .backfill import (
         backfill_db_company_entity_sources,
         backfill_delivery_mode_defaults,
-        backfill_disable_credit_limit_mapping_rows,
         backfill_document_fingerprint_queries,
         backfill_document_line_linkage,
         backfill_entity_config_defaults,
@@ -260,6 +259,7 @@ def update_tenant(db: Session, tenant_id: str, from_version: str) -> None:
         backfill_customer_area_region,
         backfill_customer_debtor_type,
         backfill_customer_display_term,
+        backfill_customer_limits,
         backfill_further_desc_fields,
         backfill_product_reorder,
         backfill_customer_sales_agent,
@@ -285,12 +285,8 @@ def update_tenant(db: Session, tenant_id: str, from_version: str) -> None:
     # 0.3.0 → plan 22: every pre-existing task/staged/run row gets its ETL
     # defaults (draft / upsert / manual) on a create_all-first host too.
     backfill_etl_defaults(db, schema=schema)
-    # sprint-5/04 (Sorento contract 2.1): an ENABLED customer row saved before
-    # ``credit_limit`` left ``CanonicalCustomer.SINK_FIELDS`` is a dead row
-    # (mapped, never sent). Disable it so the table matches the accepted
-    # target set. Module Alembic 0013 does the same on deploy; this covers the
-    # App Store 0.4.0 -> 0.5.0 update path (idempotent either way).
-    backfill_disable_credit_limit_mapping_rows(db, schema=schema)
+    # The contract 2.1 sweep that switched `credit_limit` rows off (module
+    # Alembic 0013) no longer runs here: contract 2.25 took the field back.
     # 0.5.0 -> 0.6.0 (prod incident 2026-09-06): a DATABASE company's stranded
     # never-run ``autocount_read`` rows (the old seed ran on every company) are
     # pointed at ``sql_db`` BEFORE the seed loop below - which now returns
@@ -498,6 +494,13 @@ def update_tenant(db: Session, tenant_id: str, from_version: str) -> None:
     # keeps its queries with one WARNING. Module Alembic 0066.
     if parse_version(from_version) < (0, 37, 0):
         backfill_gl_journal_agents(db, schema=schema, tenant_id=tenant_id)
+    # 0.37.0 -> 0.38.0 (AR-CREDIT-LIMIT-SS, contract 2.25): every existing
+    # open-API customer task gets the `CreditLimit -> credit_limit` and
+    # `OverdueLimit -> overdue_limit` rows when missing. Module Alembic 0067 did
+    # this at deploy and also turned the row 0013 switched off back on; an
+    # Update never does, so rows an operator switched off since stay off.
+    if parse_version(from_version) < (0, 38, 0):
+        backfill_customer_limits(db, schema=schema, tenant_id=tenant_id, reenable=False)
 
     service = CompanyService(db)
     page = 0
