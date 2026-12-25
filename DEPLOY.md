@@ -339,7 +339,7 @@ Variable in GitHub and re-run the workflow - never SSH in to hand-edit `.env`.
        @connector_wellknown path /.well-known/oauth-authorization-server/be/* /.well-known/oauth-protected-resource/be/*
        handle @connector_wellknown { reverse_proxy 127.0.0.1:8001 { header_up Host {host} … } }
        handle_path /be/* { reverse_proxy 127.0.0.1:8001 { header_up Host {host} … } }
-       handle @studio { reverse_proxy 127.0.0.1:3300 { … } }   # only with a pinned studio image ("Designer studio")
+       handle @studio { reverse_proxy 127.0.0.1:3300 { … } }   # only while the studio answers ("Designer studio")
        handle          { reverse_proxy 127.0.0.1:3001 { header_up Host {host} … } }
        encode gzip
        tls you@foundryx.my
@@ -821,8 +821,10 @@ access to it. The deploy pulls it as a robot GitHub account: sign in on the oper
 workspace, Settings > Integrations > "Designer image", enter the robot's user name and a
 classic token with `read:packages` only, and press Test connection. The token is stored
 encrypted and never shown again. With a pinned tag, `scripts/blue_green_deploy.sh`:
-- adds `/studio` and `/studio/*` to the Caddy site block before the frontend catch-all
-  (`handle`, not `handle_path`: the app's basePath is `/studio`, the prefix must reach it);
+- routes `/studio` and `/studio/*` in the Caddy site block, before the frontend catch-all (`handle`, not
+  `handle_path`: the app's basePath is `/studio`, the prefix must reach it), only while the container runs and its
+  `/studio/api/health` answers. Until then, and when it stops answering at a later deploy, `/studio` is the platform's
+  own not-found page. Bodies over 40 MiB are refused there;
 - as the last step of the release, reads the robot's sign-in from the new backend and pulls the image under a
   throwaway docker config. No sign-in, or a refused one: a warning, the release goes on and a
   running studio stays as it is;
