@@ -76,4 +76,17 @@ describe('date and time columns', () => {
     expect(results.reduce((n, r) => n + r.found, 0)).toBeGreaterThan(50);
     expect(results.flatMap((r) => r.narrow)).toEqual([]);
   });
+
+  // 1280 minus the sidebar (280) and the page padding (48): past this the last
+  // column (the capture switch, the "..." menu) leaves the screen.
+  it.each([
+    'app/(protected)/meetings/my-meetings/use-upcoming-events-list-config.tsx',
+    'app/(protected)/lead-capture/delivery/components/use-receiver-list.tsx',
+    'app/(protected)/planner3d/receivers/components/use-planner3d-receiver-list.tsx',
+    'app/(protected)/planner3d/keys/components/use-planner3d-key-list.tsx',
+  ])('%s still fits a 1280 px screen', (file) => {
+    const sizes = Array.from(readFileSync(file, 'utf8').matchAll(/\bsize: (\d+)/g), (m) => Number(m[1]));
+    expect(sizes.length).toBeGreaterThan(4);
+    expect(sizes.reduce((a, b) => a + b, 0)).toBeLessThanOrEqual(952);
+  });
 });
