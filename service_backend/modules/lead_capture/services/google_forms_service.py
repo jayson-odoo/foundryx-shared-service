@@ -430,6 +430,7 @@ def _read_answers(
             if lead_id and (made is not None and made < joined) == old:
                 wanted[lead_id] = response
         held = _held(db, source_id, list(wanted))
+        # rule-ok: BD3 each answer is its own transaction: a refused one never holds up the rest
         for lead_id, response in wanted.items():
             if lead_id in held:
                 continue

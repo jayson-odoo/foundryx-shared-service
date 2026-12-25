@@ -24,3 +24,4 @@ Tests: `service_backend/tests/test_lead_capture_google_forms.py` (GF),
 | 13 | No setting name for Google Forms in code, compose, CI or `.env.example` | GC |
 | 14 | The reading is on Lead Capture's Scheduled tasks list with its last run, last error and Run now, for the company's own forms only; the list is unchanged for a company without a form while the channel is off | GF, `run-task-action.test.ts` |
 | 15 | An answer whose personal data was cleaned is not stored again by a run or an import | GF |
+| 16 | The Sources page says once that Google Forms is new, only while it can be chosen and only to a person who may connect a source | `sources/page.test.tsx` |

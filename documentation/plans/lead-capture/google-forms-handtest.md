@@ -10,7 +10,7 @@ crew test copy
 2. Set Offer Google Forms to Practice and press Create integration. Run Test connection from the menu.
 3. Press Edit, set the switch to On, type `1-a.apps.googleusercontent.com` as the Client ID, leave the two keys empty and press Save integration. Press Cancel. Open the History tab.
 4. As the company admin open Settings, Integrations and look for Google Forms.
-5. Open Lead Capture, Sources. Press Create (the setup opens in its own window), choose Google Forms, press Continue with Google.
+5. Open Lead Capture, Sources. Close the blue line that starts with "New:" and reload the page. Press Create (the setup opens in its own window), choose Google Forms, press Continue with Google.
 6. Pick a sample form, press Connect form, then Done.
 7. In the new source's menu press Import earlier answers. After a minute open Lead Capture, Leads.
 8. Open Lead Capture, Fields. On Old lead data press the three dots, then Scheduled tasks. In the menu of New answers from Google Forms press Run now.
@@ -26,6 +26,7 @@ crew test copy
 - Step 2: "Practice mode: sample forms only, Google is not used."
 - Step 3: "Client secret is required." and "Picker API key is required.", with the cursor in Client secret and its message on the screen; nothing is saved. History has one row with your name and "Connected"; no key anywhere.
 - Step 4: Google Forms is not in the company's list, nor offered to connect.
+- Step 5: the blue line says a Google Form can send its answers here as leads; after the reload it stays gone.
 - Step 6: a summary names the form; the source is Live in the list without a test lead.
 - Step 7: two sample leads are in Leads at first, on the Google Forms channel; Practice adds one more at the first five-minute check, and no more after that. Name, Email and Phone show "-": no field map was made for this form.
 - Step 8: the row reads "Every 5 minutes" with a last run and no error; Run now answers "New answers from Google Forms started.", or "The forms were just read. Try again in a minute." when a check ran within the last minute.
