@@ -1002,3 +1002,75 @@ def test_a_source_saved_without_a_client_id_counts_as_todays(google, lc, source)
 
 def test_a_token_is_not_in_a_repr():
     assert ACCESS not in repr(google_forms_service._Access(ACCESS, False))
+
+
+# ── on the Scheduled tasks list (last run, last error, Run now) ─────────────
+
+TASKS = "/lead-capture/scheduled-tasks"
+
+
+def _task(client, headers) -> dict:
+    rows = client.get(TASKS, headers=headers).json()["data"]
+    return next((t for t in rows if t["key"] == "google-forms"), None)
+
+
+def _ran_long_ago(session_factory, source_id: str, error=None) -> None:
+    with session_factory() as db:
+        row = db.get(LcSource, source_id)
+        row.backfill_last_run_at, row.backfill_last_error = datetime.now(timezone.utc) - timedelta(minutes=5), error
+        db.commit()
+
+
+def test_without_google_forms_the_task_list_is_as_today(client, lc):  # noqa: F811
+    assert [t["key"] for t in client.get(TASKS, headers=_login(client)).json()["data"]] == ["clean-up"]
+
+
+def test_the_reading_is_on_the_scheduled_tasks_list(client, google, lc, source):  # noqa: F811
+    headers = _login(client)
+    _run(lc, source)
+    task = _task(client, headers)
+    assert (task["name"], task["schedule"], task["canRun"]) == ("New answers from Google Forms", "Every 5 minutes", True)
+    assert task["lastRunAt"].endswith("Z") and task["lastError"] is None
+    google.responses_answer = (503, {})
+    _run(lc, source)
+    assert _task(client, headers)["lastError"].startswith(f"{google.title}: ")
+
+
+def test_the_reading_schedule_text_is_the_real_schedule():
+    from app.workflow_engine import worker
+
+    assert worker.celery_app.conf.beat_schedule["lead-capture-google-forms-due"]["schedule"] == 300.0
+    assert google_forms_service.SCHEDULE == "Every 5 minutes"
+
+
+def test_run_now_reads_this_companys_forms_only(client, google, lc, source, monkeypatch):  # noqa: F811
+    _second_tenant(lc, False)
+    with lc() as db:
+        db.add(LcSource(id="other", tenant_id=TENANT_B, platform="google_forms", status="LIVE", account_ref="x" * 30))
+        db.commit()
+    _ran_long_ago(lc, source, error="An old error.")
+    queued = []
+    monkeypatch.setattr(backfill_service, "enqueue_backfill", queued.append)
+    res = client.post(f"{TASKS}/google-forms/run", headers=_login(client))
+    assert res.status_code == 200, res.text
+    assert queued == [source]
+    [task] = [t for t in res.json()["data"] if t["key"] == "google-forms"]
+    assert task["running"] is True  # queued, so the old error is not this run's
+
+
+def test_run_now_waits_a_minute_between_runs(client, google, lc, source, monkeypatch):  # noqa: F811
+    headers = _login(client)
+    _run(lc, source)
+    queued = []
+    monkeypatch.setattr(backfill_service, "enqueue_backfill", queued.append)
+    res = client.post(f"{TASKS}/google-forms/run", headers=headers)
+    assert res.status_code == 429 and res.json()["detail"]["code"] == "backfill_cooldown" and queued == []
+
+
+def test_run_now_is_not_offered_while_google_forms_is_off(client, google, lc, source):  # noqa: F811
+    headers = _login(client)
+    _save_app(lc, "off")
+    task = _task(client, headers)
+    assert task["schedule"] == "Off" and task["canRun"] is False
+    res = client.post(f"{TASKS}/google-forms/run", headers=headers)
+    assert res.status_code == 409 and res.json()["detail"]["code"] == "channel_unavailable"
