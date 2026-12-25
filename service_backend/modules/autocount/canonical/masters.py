@@ -292,7 +292,8 @@ class CanonicalCustomer(CanonicalMaster):
         ``retryable`` (AC-14-12, the reason it was absent until now). So the
         push (``SorentoSink._to_records``, which passes the probed
         ``advertised_contract``) strips it unless the consumer is PROVABLY
-        >= 2.14; an unknown/unreachable contract (``None``) strips too. Every
+        >= 2.14; ``None`` strips too, but the push never gets that far with a
+        version it could not read: it holds the batch (F172). Every
         non-push caller (preview, row projection) keeps the key, so an
         operator sees what a 2.14 CRM will receive."""
         payload = super().sink_payload()
