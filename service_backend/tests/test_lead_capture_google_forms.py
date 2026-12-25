@@ -1058,6 +1058,25 @@ def test_run_now_reads_this_companys_forms_only(client, google, lc, source, monk
     assert task["running"] is True  # queued, so the old error is not this run's
 
 
+def test_the_task_shows_nothing_of_another_companys_forms(client, google, lc):  # noqa: F811
+    """Company B has a failing form, this one has none."""
+    _second_tenant(lc, False)
+    with lc() as db:
+        db.add(
+            LcSource(
+                id="other", tenant_id=TENANT_B, platform="google_forms", status="LIVE", account_ref="x" * 30,
+                name="Form of company B", backfill_last_run_at=T0, backfill_last_error="A problem of company B.",
+            )
+        )
+        db.commit()
+        assert "company B" in google_forms_service.scheduled_task(db, TENANT_B).lastError
+    headers = _login(client)
+    task = _task(client, headers)
+    assert (task["lastRunAt"], task["lastError"], task["canRun"]) == (None, None, False)
+    res = client.post(f"{TASKS}/google-forms/run", headers=headers)
+    assert res.status_code == 409 and res.json()["detail"]["code"] == "source_not_connected"
+
+
 def test_run_now_waits_a_minute_between_runs(client, google, lc, source, monkeypatch):  # noqa: F811
     headers = _login(client)
     _run(lc, source)
