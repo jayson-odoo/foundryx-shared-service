@@ -352,14 +352,20 @@ describe('the same input sends the same requests in both looks', () => {
     });
   });
 
+  async function assignUser(u: Ui, name: RegExp) {
+    await u.click(screen.getByRole('button', { name: 'Assign user' }));
+    const dialog = await screen.findByRole('dialog');
+    await u.click(within(dialog).getByRole('combobox'));
+    await u.click(await screen.findByRole('option', { name }));
+    await u.keyboard('{Escape}');
+    await u.click(await screen.findByRole('button', { name: 'Assign' }));
+  }
+
   it('assigns and unassigns users on a role', async () => {
     const out = await bothLooks('/user-management/roles/r-1', () => <RoleFormView roleId="r-1" initialEditing={false} />, 'Omnichannel', async (u) => {
       await openTab(u, 'Assigned Users');
       await screen.findAllByText('jane@example.com');
-      await u.click(screen.getAllByRole('combobox').find((c) => c.textContent?.includes('Select users'))!);
-      await u.click(await screen.findByRole('option', { name: /Lim Wei Jie/ }));
-      await u.keyboard('{Escape}');
-      await u.click(screen.getByRole('button', { name: 'Assign user' }));
+      await assignUser(u, /Lim Wei Jie/);
       const row = (await screen.findAllByText('jane@example.com')).map((e) => e.closest('tr')).find(Boolean)!;
       await u.click(within(row).getByRole('button', { name: 'Actions' }));
       await u.click(await screen.findByRole('menuitem', { name: 'Unassign' }));
@@ -375,10 +381,7 @@ describe('the same input sends the same requests in both looks', () => {
     await sent(true, '/user-management/roles/r-1', <RoleFormView roleId="r-1" initialEditing={false} />, 'Omnichannel', async (u) => {
       await openTab(u, 'Assigned Users');
       await screen.findAllByText('jane@example.com');
-      await u.click(screen.getAllByRole('combobox').find((c) => c.textContent?.includes('Select users'))!);
-      await u.click(await screen.findByRole('option', { name: /Lim Wei Jie/ }));
-      await u.keyboard('{Escape}');
-      await u.click(screen.getByRole('button', { name: 'Assign user' }));
+      await assignUser(u, /Lim Wei Jie/);
       expect(fxDone).toHaveBeenCalledWith(
         expect.objectContaining({ what: 'Lim Wei Jie added to Sales desk', byWhom: 'you' }),
       );
@@ -388,6 +391,17 @@ describe('the same input sends the same requests in both looks', () => {
         await new Promise((r) => setTimeout(r, 0));
       });
       expect(writes).toEqual([{ method: 'DELETE', path: '/roles/r-1/users/u-3', body: null }]);
+
+      // And the other way round: Undo of an unassign sends the existing assign.
+      const row = (await screen.findAllByText('jane@example.com')).map((e) => e.closest('tr')).find(Boolean)!;
+      await u.click(within(row).getByRole('button', { name: 'Actions' }));
+      await u.click(await screen.findByRole('menuitem', { name: 'Unassign' }));
+      writes.length = 0;
+      await act(async () => {
+        fxDone.mock.calls[1][0].undo?.();
+        await new Promise((r) => setTimeout(r, 0));
+      });
+      expect(writes).toEqual([{ method: 'POST', path: '/roles/r-1/users', body: { userIds: ['u-2'] } }]);
     });
     fxDone.mockRestore();
   });

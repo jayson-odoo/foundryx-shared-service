@@ -7,14 +7,18 @@ import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import type { ColumnDef } from '@tanstack/react-table';
 import { UserMinus } from 'lucide-react';
+import type { FilterFieldDef } from '@/types/resource';
 import type { RoleUser } from '@/types/role';
 import { applyClientQuery, type ClientListSpec } from '@/lib/client-list-query';
-import { roleService } from '@/services/role-service';
 import { useDatetime } from '@/hooks/use-datetime';
+import { roleService } from '@/services/role-service';
 import { DataGridColumnHeader } from '@/components/ui/data-grid-column-header';
 import { ClampedText } from '@/components/platform/clamped-text';
 import { ActionMenu } from '@/components/platform/resource-actions/action-menu';
-import type { ResourceAction, ResourceListConfig } from '@/components/platform/resource-list';
+import type {
+  ResourceAction,
+  ResourceListConfig,
+} from '@/components/platform/resource-list';
 import { embeddedListConfig } from '@/components/platform/resource-list/embedded-list-config';
 import { StatusBadge } from '@/components/platform/status-badge';
 import { userFormPath } from '../../users/components/paths';
@@ -31,12 +35,25 @@ const spec: ClientListSpec<RoleUser> = {
       case 'joined':
         return u.assignedAt;
       case 'status':
-        return ASSIGNED_USER_STATUS_REGISTRY[u.status].label;
+        return u.status;
       default:
         return null;
     }
   },
 };
+
+const FILTER_FIELDS: FilterFieldDef[] = [
+  { field: 'name', label: 'Name', type: 'text' },
+  { field: 'email', label: 'Email', type: 'text' },
+  {
+    field: 'status',
+    label: 'Status',
+    type: 'enum',
+    options: Object.entries(ASSIGNED_USER_STATUS_REGISTRY).map(
+      ([value, { label }]) => ({ value, label }),
+    ),
+  },
+];
 
 function header(title: string): ColumnDef<RoleUser>['header'] {
   return function Header({ column }) {
@@ -48,16 +65,18 @@ export interface UseAssignedUsersListParams {
   roleId: string;
   /** Changes after an assign, an unassign or an undo: the list reads again. */
   version: number;
+  onAssign: () => void;
   onUnassign: (user: RoleUser) => Promise<void>;
 }
 
 export function useAssignedUsersList({
   roleId,
   version,
+  onAssign,
   onUnassign,
 }: UseAssignedUsersListParams): ResourceListConfig<RoleUser> {
   const router = useRouter();
-  const { formatDateTime } = useDatetime();
+  const { formatDmyDateTime } = useDatetime();
 
   return useMemo<ResourceListConfig<RoleUser>>(() => {
     const actions: ResourceAction<RoleUser>[] = [
@@ -65,6 +84,8 @@ export function useAssignedUsersList({
         id: 'unassign',
         label: 'Unassign',
         icon: UserMinus,
+        // The server asks for the same permission.
+        permission: 'roles.update',
         surfaces: { row: true },
         run: (rows) => (rows[0] ? onUnassign(rows[0]) : undefined),
       },
@@ -93,7 +114,11 @@ export function useAssignedUsersList({
         meta: { headerTitle: 'Email' },
         header: header('Email'),
         cell: ({ row }) => (
-          <ClampedText text={row.original.email} lines={1} className="text-sm text-muted-foreground" />
+          <ClampedText
+            text={row.original.email}
+            lines={1}
+            className="text-sm text-muted-foreground"
+          />
         ),
         size: 230,
         enableSorting: true,
@@ -105,7 +130,7 @@ export function useAssignedUsersList({
         header: header('Joined'),
         cell: ({ row }) => (
           <ClampedText
-            text={formatDateTime(row.original.assignedAt)}
+            text={formatDmyDateTime(row.original.assignedAt)}
             lines={1}
             className="text-sm text-muted-foreground"
           />
@@ -118,7 +143,12 @@ export function useAssignedUsersList({
         accessorFn: (u) => u.status,
         meta: { headerTitle: 'Status' },
         header: header('Status'),
-        cell: ({ row }) => <StatusBadge status={row.original.status} registry={ASSIGNED_USER_STATUS_REGISTRY} />,
+        cell: ({ row }) => (
+          <StatusBadge
+            status={row.original.status}
+            registry={ASSIGNED_USER_STATUS_REGISTRY}
+          />
+        ),
         size: 120,
         enableSorting: true,
       },
@@ -127,7 +157,10 @@ export function useAssignedUsersList({
         meta: { reorderable: false },
         header: () => null,
         cell: ({ row, table }) => (
-          <div onClick={(e) => e.stopPropagation()} className="flex justify-end">
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className="flex justify-end"
+          >
             <ActionMenu
               actions={actions}
               rows={[row.original]}
@@ -151,16 +184,26 @@ export function useAssignedUsersList({
         rowHref: (u) => userFormPath(u.id),
         fetcher: async (query) => {
           void version; // a new version is a new fetcher, so the list reads again
-          return applyClientQuery(await roleService.getAssignedUsers(roleId, query.search), query, spec);
+          return applyClientQuery(
+            await roleService.getAssignedUsers(roleId, query.search),
+            query,
+            spec,
+          );
         },
         actions,
         searchPlaceholder: 'Search assigned users…',
+        defaultSort: { id: 'joined', desc: true },
+        createLabel: 'Assign user',
+        createPermission: 'roles.update',
+        onCreate: onAssign,
       }),
       // Not `rowHref`: that adds this list's state to the address, and the
       // user's page would read it as the Users list it was opened from.
       onRowSelect: (u) => router.push(userFormPath(u.id)),
+      filterFields: FILTER_FIELDS,
+      createVariant: 'outline',
       enableStatusViews: false,
       pinRowActions: true,
     };
-  }, [roleId, version, onUnassign, formatDateTime, router]);
+  }, [roleId, version, onAssign, onUnassign, formatDmyDateTime, router]);
 }

@@ -2,10 +2,9 @@
 
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import type { UseFormReturn } from 'react-hook-form';
-import { Info, UserPlus } from 'lucide-react';
+import { Info } from 'lucide-react';
 import { toast } from '@/lib/toast';
 import { Badge } from '@/components/ui/badge';
-import { Button } from '@/components/ui/button';
 import { Card, CardContent } from '@/components/ui/card';
 import { FormControl, FormField, FormItem, FormMessage } from '@/components/ui/form';
 import { Input } from '@/components/ui/input';
@@ -22,6 +21,7 @@ import type { AssignableUser, RoleDetail, RoleUser } from '@/types/role';
 import { groupPermissionsByModule } from './group-permissions';
 import type { RoleFormValues } from './role-schema';
 import { FxPermissionsTab } from './fx-permissions-tab';
+import { AssignUsersDialog } from './assign-users-dialog';
 import { useAssignedUsersList } from './use-assigned-users-list';
 
 /* ─────────────────────────── Settings tab ─────────────────────────── */
@@ -207,8 +207,7 @@ export function AssignedUsersTab({ roleId, creating, roleName }: AssignedUsersTa
   // same in both looks; Undo sends the existing opposite request.
   const fx = useFx();
   const [assignable, setAssignable] = useState<AssignableUser[]>([]);
-  const [picked, setPicked] = useState<string[]>([]);
-  const [busy, setBusy] = useState(false);
+  const [assigning, setAssigning] = useState(false);
   const [version, setVersion] = useState(0);
 
   const loadAssignable = useCallback(async () => {
@@ -258,7 +257,13 @@ export function AssignedUsersTab({ roleId, creating, roleName }: AssignedUsersTa
     [roleId, roleName, fx, reload],
   );
 
-  const listConfig = useAssignedUsersList({ roleId: roleId ?? '', version, onUnassign: unassign });
+  const openAssign = useCallback(() => setAssigning(true), []);
+  const listConfig = useAssignedUsersList({
+    roleId: roleId ?? '',
+    version,
+    onAssign: openAssign,
+    onUnassign: unassign,
+  });
 
   if (creating || !roleId) {
     return (
@@ -274,33 +279,22 @@ export function AssignedUsersTab({ roleId, creating, roleName }: AssignedUsersTa
     );
   }
 
-  const assignableOptions = assignable.map((u) => ({
-    label: `${u.name ?? u.email} · ${u.email}`,
-    value: u.id,
-  }));
-
-  async function assign() {
-    if (!roleId || !picked.length) return;
-    setBusy(true);
-    try {
-      await roleService.assignUsers(roleId, picked);
-      if (fx) {
-        const ids = picked;
-        const first = assignable.find((u) => u.id === ids[0]);
-        const who = ids.length === 1 && first ? (first.name ?? first.email) : `${ids.length} users`;
-        toast.fxDone({
-          what: `${who} added to ${roleName ?? 'this role'}`,
-          byWhom: 'you',
-          undo: () => void undoAssign(roleId, ids),
-        });
-      } else {
-        toast.success(`Assigned ${picked.length} user(s).`);
-      }
-      setPicked([]);
-      await reload();
-    } finally {
-      setBusy(false);
+  async function assign(ids: string[]) {
+    if (!roleId) return;
+    await roleService.assignUsers(roleId, ids);
+    setAssigning(false);
+    if (fx) {
+      const first = assignable.find((u) => u.id === ids[0]);
+      const who = ids.length === 1 && first ? (first.name ?? first.email) : `${ids.length} users`;
+      toast.fxDone({
+        what: `${who} added to ${roleName ?? 'this role'}`,
+        byWhom: 'you',
+        undo: () => void undoAssign(roleId, ids),
+      });
+    } else {
+      toast.success(`Assigned ${ids.length} user(s).`);
     }
+    await reload();
   }
 
   // Undo for the fx done toast: the existing opposite request.
@@ -314,24 +308,11 @@ export function AssignedUsersTab({ roleId, creating, roleName }: AssignedUsersTa
   }
 
   return (
-    <div className="flex flex-col gap-4">
-      <div className="flex flex-wrap items-center justify-end gap-2">
-        <MultiSelect
-          options={assignableOptions}
-          value={picked}
-          onChange={setPicked}
-          placeholder="Select users…"
-          searchPlaceholder="Search users…"
-          emptyText="No more users to assign."
-          size="sm"
-          className="w-full sm:w-64"
-        />
-        <Button variant="primary" size="sm" onClick={assign} disabled={busy || !picked.length}>
-          <UserPlus />
-          Assign user
-        </Button>
-      </div>
+    <>
       <ResourceList config={listConfig} hideHeader />
-    </div>
+      {assigning && (
+        <AssignUsersDialog assignable={assignable} onClose={() => setAssigning(false)} onAssign={assign} />
+      )}
+    </>
   );
 }

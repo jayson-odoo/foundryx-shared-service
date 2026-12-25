@@ -44,7 +44,7 @@ vi.mock('next/navigation', () => ({
 vi.mock('next/link', () => ({
   default: ({ children }: { children: React.ReactNode }) => children,
 }));
-vi.mock('next-auth/react', () => ({ useSession: () => ({ data: { user: { permissions: [] } }, status: 'authenticated' }) }));
+vi.mock('next-auth/react', () => ({ useSession: () => ({ data: { user: { permissions: ['roles.update'] } }, status: 'authenticated' }) }));
 vi.mock('@/lib/impersonation-store', () => ({ useImpersonationSession: () => null }));
 vi.mock('@/services/preferences-service', () => ({
   preferencesService: { get: vi.fn(async () => null), save: vi.fn(async () => undefined) },
@@ -53,7 +53,7 @@ vi.mock('@/services/terminology-service', () => ({ terminologyService: { getTerm
 vi.mock('@/providers/import-activity-provider', () => ({ useImportActivity: () => ({ openImport: vi.fn() }) }));
 vi.mock('@/hooks/use-fx', () => ({ useFx: () => false }));
 vi.mock('@/hooks/use-datetime', () => ({
-  useDatetime: () => ({ formatDateTime: () => '22/12/2026, 9:00 am' }),
+  useDatetime: () => ({ formatDmyDateTime: () => '22/12/2026, 9:00 am' }),
 }));
 const { NO_ACTIONS } = vi.hoisted(() => ({ NO_ACTIONS: [] as never[] }));
 vi.mock('./use-role-actions', () => ({ useRoleActions: () => NO_ACTIONS }));
