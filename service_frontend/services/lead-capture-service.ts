@@ -4,7 +4,6 @@
  * call is the signed-in company's own data (the backend scopes by the JWT).
  */
 import type {
-  LeadCleanUp,
   LeadEvent,
   LeadField,
   LeadFieldList,
@@ -16,7 +15,8 @@ import type {
   LeadReceiverCreated,
   LeadReceiverItem,
   LeadSourceItem,
-} from '@/types/lead-capture';
+} from '@foundryx/lead-capture/types/lead-capture';
+import type { LeadCleanUp } from '@/types/lead-clean-up';
 import { BASE_URL } from '@/lib/api-client';
 import { realLeadCaptureService } from './lead-capture-service.real';
 

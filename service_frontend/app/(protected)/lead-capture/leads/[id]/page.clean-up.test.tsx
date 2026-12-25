@@ -1,7 +1,7 @@
 import { Suspense } from 'react';
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import type { StaffLeadDetail } from '@/types/lead-capture-sources';
+import type { StaffLeadDetail } from '@foundryx/lead-capture/types/lead-capture-sources';
 import LeadDetailPage from './page';
 
 const leadDetail = vi.fn();

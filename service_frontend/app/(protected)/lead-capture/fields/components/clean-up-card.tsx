@@ -9,8 +9,9 @@ import { Card, CardContent, CardHeader, CardHeading, CardTitle, CardToolbar } fr
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { Switch } from '@/components/ui/switch';
-import { leadCaptureErrorMessage, useLeadCleanUp } from '@/hooks/use-lead-capture';
-import { LEAD_CLEAN_UP_MAX_DAYS, LEAD_CLEAN_UP_MIN_DAYS } from '@/types/lead-capture';
+import { leadCaptureErrorMessage } from '@foundryx/lead-capture/lib/errors';
+import { useLeadCleanUp } from '@/hooks/use-lead-clean-up';
+import { LEAD_CLEAN_UP_MAX_DAYS, LEAD_CLEAN_UP_MIN_DAYS } from '@/types/lead-clean-up';
 
 export interface CleanUpCardProps {
   canManage: boolean;

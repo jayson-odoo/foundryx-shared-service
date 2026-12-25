@@ -1,45 +1,13 @@
 'use client';
 
-/**
- * Staff side of the hosted wizard (plan 64 L-C): opens it in a popup from a
- * single-use URL and refreshes on its `lead-capture:done` / `closed` message.
- * Only messages from this app's own origin are read.
- */
-import { useCallback, useEffect, useRef, useState } from 'react';
+/** The staff Leads pages' reads and actions (plan 64 L-C). */
+import { useCallback, useEffect, useState } from 'react';
 import { buildListNav } from '@/lib/list-context';
 import { toast } from '@/lib/toast';
 import { leadCaptureSourcesService } from '@/services/lead-capture-sources-service';
 
-export function useLeadCaptureWizardLauncher(onFinished: () => void): (sourceId?: string) => Promise<void> {
-  const finished = useRef(onFinished);
-  finished.current = onFinished;
-
-  useEffect(() => {
-    const onMessage = (event: MessageEvent) => {
-      if (event.origin !== window.location.origin) return;
-      const type = (event.data as { type?: unknown } | null)?.type;
-      if (type === 'lead-capture:done' || type === 'lead-capture:closed') finished.current();
-    };
-    window.addEventListener('message', onMessage);
-    return () => window.removeEventListener('message', onMessage);
-  }, []);
-
-  return useCallback(async (sourceId?: string) => {
-    // Open first (a popup must start inside the click), then point it at the URL.
-    const popup = window.open('', 'lead_capture_wizard', 'popup,width=720,height=860');
-    try {
-      const url = await leadCaptureSourcesService.wizardUrl(window.location.origin, sourceId);
-      if (popup) popup.location.href = url;
-      else window.location.href = url;
-    } catch (error) {
-      popup?.close();
-      toast.error(error instanceof Error ? error.message : 'Could not open the setup. Try again.');
-    }
-  }, []);
-}
-
 export interface UseLeadDetail {
-  detail: import('@/types/lead-capture-sources').StaffLeadDetail | null;
+  detail: import('@foundryx/lead-capture/types/lead-capture-sources').StaffLeadDetail | null;
   error: string | null;
   loading: boolean;
   redelivering: string | null;

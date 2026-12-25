@@ -77,14 +77,15 @@ _GUEST_DENIED = "Not available as a guest."
 # ── tickets ─────────────────────────────────────────────────────────────────
 
 def _lead(raw: Any) -> Optional[Dict[str, Optional[str]]]:
-    """The optional CRM lead on a ticket (slice 3 D1): ``{id, code, customer}``, or 422."""
+    """The optional CRM lead on a ticket (slice 3 D1): ``{id, code, customer, designId}``, or 422.
+    ``designId`` is the design the CRM holds for the lead: a customer's own, to be opened (``contact.take_over``)."""
     if raw is None:
         return None
-    bad = P3Error(422, "invalid_request", "lead needs an id (up to 64 characters), with an optional code and customer.")
+    bad = P3Error(422, "invalid_request", "lead needs an id (up to 64 characters), with an optional code, customer and designId.")
     if not isinstance(raw, dict):
         raise bad
     out: Dict[str, Optional[str]] = {}
-    for field, limit, required in (("id", 64, True), ("code", 64, False), ("customer", 200, False)):
+    for field, limit, required in (("id", 64, True), ("code", 64, False), ("customer", 200, False), ("designId", 64, False)):
         value = raw.get(field)
         if value is None and not required:
             out[field] = None

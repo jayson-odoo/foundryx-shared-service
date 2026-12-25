@@ -4,7 +4,6 @@
  */
 import { ApiError, apiFetch } from '@/lib/api-client';
 import type {
-  LeadCleanUp,
   LeadFieldList,
   LeadFormList,
   LeadFormQuestions,
@@ -13,7 +12,8 @@ import type {
   LeadReceiverCreated,
   LeadReceiverItem,
   LeadSourceItem,
-} from '@/types/lead-capture';
+} from '@foundryx/lead-capture/types/lead-capture';
+import type { LeadCleanUp } from '@/types/lead-clean-up';
 import type { LeadCaptureService } from './lead-capture-service';
 
 const BASE = '/lead-capture';

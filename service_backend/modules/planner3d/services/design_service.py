@@ -40,7 +40,7 @@ MAX_QUANTITY = 99
 MIN_ROOM_MM, MAX_ROOM_MM = 1000, 6000
 MIN_HEIGHT_MM, MAX_HEIGHT_MM = 1800, 4000
 REF_RE = re.compile(r"^[A-Za-z0-9_-]{1,64}$")
-EMAIL_RE = re.compile(r"^[^@\s]{1,64}@[^@\s]{1,190}\.[^@\s.]{2,}$")
+EMAIL_RE = re.compile(r"^(?=.{1,254}$)[^@\s]{1,64}@[^@\s]{1,190}\.[^@\s.]{2,}$")
 MOBILE_CHARS = set("0123456789+ -().")
 DESIGN_PREFIX = "dsn_"
 # Scene whitelist (PLANNER-3D-PUB-S4, security review of #392): the page's own shape,

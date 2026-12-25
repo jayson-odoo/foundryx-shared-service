@@ -21,8 +21,8 @@ import { StatusBadge } from '@/components/platform/status-badge';
 import { useCan } from '@/hooks/use-can';
 import { useDatetime } from '@/hooks/use-datetime';
 import { useLeadDetail, useLeadRecordNav } from '@/hooks/use-lead-capture-sources';
-import type { LeadBody } from '@/types/lead-capture-sources';
-import { DELIVERY_STATUS_REGISTRY, PLATFORM_LABELS } from '../../sources/components/source-status';
+import type { LeadBody } from '@foundryx/lead-capture/types/lead-capture-sources';
+import { DELIVERY_STATUS_REGISTRY, PLATFORM_LABELS } from '@foundryx/lead-capture/sources/source-status';
 
 function leadTitle(lead: LeadBody): string {
   return lead.fields.name || lead.fields.email || lead.fields.phone || lead.formName || 'Lead';

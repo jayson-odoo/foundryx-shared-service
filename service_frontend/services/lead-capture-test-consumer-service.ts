@@ -2,8 +2,8 @@
  * TEST CONSUMER page service (hand tests only): calls this app's own
  * `/api/dev/lead-capture/*` routes, which hold the key server-side.
  */
-import type { WizardSource } from '@/types/lead-capture-wizard';
-import type { LeadBody } from '@/types/lead-capture-sources';
+import type { WizardSource } from '@foundryx/lead-capture/types/lead-capture-wizard';
+import type { LeadBody } from '@foundryx/lead-capture/types/lead-capture-sources';
 
 export interface TestConsumerSnapshot {
   sources: WizardSource[];

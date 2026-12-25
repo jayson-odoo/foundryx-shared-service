@@ -9,6 +9,7 @@ Caddy). Pins the sorento-crm safeguards adopted here:
   gated on Celery's positive `celery@<host> ready.` line;
 - `SKIP_MIGRATIONS=1` is announced.
 """
+import ipaddress
 import os
 import re
 import shutil
@@ -275,10 +276,24 @@ def test_a_pinned_image_adds_the_studio_route_and_starts_it_after_the_swap(tmp_p
     assert result.returncode == 0, result.stdout + result.stderr
     site = (tmp_path / "site.caddy").read_text()
     # handle (not handle_path): the app's basePath is /studio, so the prefix must reach it.
-    assert "\thandle /studio/* {\n\t\treverse_proxy 127.0.0.1:3300 {" in site
+    assert "\thandle /studio/* {\n" in site and "\t\treverse_proxy 127.0.0.1:3300 {\n" in site
     assert site.index("handle /studio/*") < site.index("\thandle {\n")
     assert calls.index("sudo caddy reload") < calls.index("--profile studio up -d --no-deps studio")
     assert f" pull {STUDIO_PIN}\n" in calls
+
+
+def test_the_studio_is_told_the_visitors_own_address_and_never_one_the_visitor_wrote(tmp_path):
+    """Every request sets the header: Cloudflare's client address from Cloudflare's own servers, else the connection's."""
+    _run(tmp_path, compose=_studio_compose(STUDIO_PIN), **STUDIO)
+    site = (tmp_path / "site.caddy").read_text()
+    block = site[site.index("handle /studio/*"):site.index("# Everything else")]
+    [ranges] = re.findall(r"^\t\t@cloudflare remote_ip (.+)$", block, re.M)
+    [others] = re.findall(r"^\t\t@direct not remote_ip (.+)$", block, re.M)
+    assert ranges == others and {"173.245.48.0/20", "2606:4700::/32"} <= set(ranges.split())
+    assert all(ipaddress.ip_network(r).is_global for r in ranges.split())
+    assert "\t\trequest_header @cloudflare X-Studio-Client {http.request.header.CF-Connecting-IP}\n" in block
+    assert "\t\trequest_header @direct X-Studio-Client {remote_host}\n" in block
+    assert block.index("X-Studio-Client") < block.index("reverse_proxy")
 
 
 def test_the_studio_gets_a_derived_cookie_secret_that_never_shows(tmp_path):

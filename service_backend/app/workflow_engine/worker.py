@@ -132,6 +132,8 @@ celery_app.conf.beat_schedule = {
     # event deliveries whose retry time passed and removes uploads no job used
     # once they expired. Module-absence safe.
     "planner3d-deliveries-due": {"task": "planner3d.deliveries_due", "schedule": 60.0},
+    # Public designer page: abandoned guest designs go 30 days after their last change. 19:00 UTC = 03:00 in Malaysia.
+    "planner3d-guest-designs": {"task": "planner3d.guest_designs", "schedule": crontab(minute=0, hour=19)},
     # Planner 3D Claude engine in Shared Service (SS-PLANNER3D-CLAUDE-WORKER) - every
     # 30 s, run the next queued `engine=claude` model job on the `planner3d` queue. A
     # tick that waited behind a running job expires (it would only find the queue the
@@ -665,6 +667,30 @@ def planner3d_deliveries_due() -> dict:
     finally:
         db.close()
     return out
+
+
+@celery_app.task(name="planner3d.guest_designs")
+def planner3d_guest_designs() -> dict:
+    """Remove abandoned designs of the public designer page. Failure-isolated; stamped for the Scheduled tasks list."""
+    from app.database import SessionLocal
+
+    try:
+        from modules.planner3d.services import tasks_service
+        from modules.planner3d.studio_adapter import guest_cleanup
+    except ImportError:
+        return {"removed": 0}
+    db = SessionLocal()
+    try:
+        removed = guest_cleanup.remove(db)
+        tasks_service.stamp(db, tasks_service.JOB_GUEST_DESIGNS)
+        return {"removed": removed}
+    except Exception:  # noqa: BLE001 - a bad tick never kills the beat loop
+        logger.exception("planner3d guest design clean-up failed")
+        db.rollback()
+        tasks_service.stamp(db, tasks_service.JOB_GUEST_DESIGNS, tasks_service.FAILED)
+        return {"removed": 0}
+    finally:
+        db.close()
 
 
 @celery_app.task(name="planner3d.claude_run", soft_time_limit=3900, time_limit=4000)

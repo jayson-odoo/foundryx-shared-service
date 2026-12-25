@@ -101,10 +101,14 @@ const FIELD_LABEL_OVERRIDES: Record<string, string> = {
   ar_outstanding: 'AR outstanding',
   // SS-AR-KNOCKOFFS - the knock-off record entity.
   ar_knockoffs: 'AR knock-offs',
+  // AR-DOCS-FEED-SS - the receivable documents record.
+  ar_documents: 'AR documents',
   // SS-GL-JOURNALS - the GL journal month record (an acronym, never "Gl").
   gl_journal_lines: 'GL journal lines',
   // GL-ACCOUNTS-SS - the chart of accounts record (an acronym, never "Gl").
   gl_accounts: 'GL accounts',
+  external_user: 'AutoCount user',
+  external_guid: 'External GUID',
 };
 
 /** `supplier_name` / `supplierName` → `Supplier name`. */

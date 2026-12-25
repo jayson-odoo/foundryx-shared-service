@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
-import type { LeadCleanUp } from '@/types/lead-capture';
+import type { LeadCleanUp } from '@/types/lead-clean-up';
 import { CleanUpCard } from './clean-up-card';
 
 const getCleanUp = vi.fn();
