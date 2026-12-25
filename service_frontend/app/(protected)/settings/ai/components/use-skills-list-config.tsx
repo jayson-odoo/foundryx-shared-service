@@ -14,6 +14,7 @@ import { ActionMenu } from '@/components/platform/resource-actions/action-menu';
 import type { ResourceAction, ResourceListConfig } from '@/components/platform/resource-list';
 import { ClampedText } from '@/components/platform/clamped-text';
 import { useDatetime } from '@/hooks/use-datetime';
+import { useMediaQuery } from '@/hooks/use-media-query';
 import { aiService } from '@/services/ai-service';
 import type { AiSkill } from '@/types/ai';
 import { AI_SKILLS_PATH, skillPath } from './paths';
@@ -61,6 +62,7 @@ export function useSkillsListConfig(): ResourceListConfig<AiSkill> {
   const router = useRouter();
   const actions = useSkillActions();
   const { formatDateTime } = useDatetime();
+  const isPhone = useMediaQuery('(max-width: 639px)');
 
   return useMemo<ResourceListConfig<AiSkill>>(() => {
     const columns: ColumnDef<AiSkill>[] = [
@@ -89,7 +91,7 @@ export function useSkillsListConfig(): ResourceListConfig<AiSkill> {
         header: ({ column }) => <DataGridColumnHeader title="Name" column={column} />,
         cell: ({ row }) => (
           <div className="flex flex-col">
-            <span className="font-medium leading-tight text-foreground">{row.original.name}</span>
+            <ClampedText text={row.original.name} lines={1} className="font-medium leading-tight text-foreground" />
             <ClampedText
               text={row.original.description}
               lines={1}
@@ -97,7 +99,8 @@ export function useSkillsListConfig(): ResourceListConfig<AiSkill> {
             />
           </div>
         ),
-        size: 260,
+        // It stays in view on a phone, so there it must leave room for a whole time next to it.
+        size: isPhone ? 120 : 260,
         enableSorting: true,
       },
       {
@@ -224,5 +227,5 @@ export function useSkillsListConfig(): ResourceListConfig<AiSkill> {
         phoneHidden: ['updatedAt'],
       },
     };
-  }, [actions, router, formatDateTime]);
+  }, [isPhone, actions, router, formatDateTime]);
 }

@@ -10,6 +10,7 @@ import { ActionMenu } from '@/components/platform/resource-actions/action-menu';
 import type { ResourceListConfig, ResourceAction } from '@/components/platform/resource-list';
 import type { ListQuery, ListResult } from '@/types/resource';
 import { useDatetime } from '@/hooks/use-datetime';
+import { useMediaQuery } from '@/hooks/use-media-query';
 import { embedConnectionService } from '@/services/embed-connection-service';
 import type { EmbedConnectionItem } from '@/types/embed-connection';
 import type { Product } from '@/types/ideation';
@@ -63,6 +64,7 @@ export function useEmbedConnectionsListConfig(
   },
 ): UseEmbedConnectionsListConfigResult {
   const { formatDateTime } = useDatetime();
+  const isPhone = useMediaQuery('(max-width: 639px)');
   const { onCreate, onRotate } = handlers;
 
   const productName = useMemo(() => {
@@ -133,7 +135,8 @@ export function useEmbedConnectionsListConfig(
             <ClampedText text={row.original.connectionId} lines={1} className="font-medium font-mono" />
           </div>
         ),
-        size: 200,
+        // It stays in view on a phone, so there it must leave room for a whole time next to it.
+        size: isPhone ? 120 : 200,
         enableSorting: true,
       },
       {
@@ -289,7 +292,7 @@ export function useEmbedConnectionsListConfig(
         phoneHidden: ['origins', 'updated'],
       },
     };
-  }, [actions, onCreate, formatDateTime, productName]);
+  }, [isPhone, actions, onCreate, formatDateTime, productName]);
 
   return { config };
 }

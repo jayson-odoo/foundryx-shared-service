@@ -10,6 +10,7 @@ import type { ListQuery, ListResult } from '@/types/resource';
 import { applyClientQuery, type ClientListSpec } from '@/lib/client-list-query';
 import { toast } from '@/lib/toast';
 import { useDatetime } from '@/hooks/use-datetime';
+import { useMediaQuery } from '@/hooks/use-media-query';
 import { Badge } from '@/components/ui/badge';
 import { DataGridColumnHeader } from '@/components/ui/data-grid-column-header';
 import { ClampedText } from '@/components/platform/clamped-text';
@@ -66,6 +67,7 @@ export function usePartnerKeyList({
   onRevoke,
 }: UsePartnerKeyListParams): ResourceListConfig<PartnerKey> {
   const { formatDateTime } = useDatetime();
+  const isPhone = useMediaQuery('(max-width: 639px)');
 
   const actions = useMemo<ResourceAction<PartnerKey>[]>(
     () => [
@@ -118,7 +120,8 @@ export function usePartnerKeyList({
             className="font-medium"
           />
         ),
-        size: 145,
+        // It stays in view on a phone, so there it must leave room for a whole time next to it.
+        size: isPhone ? 120 : 145,
         enableSorting: true,
       },
       {
@@ -254,5 +257,5 @@ export function usePartnerKeyList({
       pinRowActions: true,
       enableStatusViews: false, // keys are revoked, never trashed
     };
-  }, [clientAppId, clientAppName, keys, actions, onCreate, formatDateTime]);
+  }, [isPhone, clientAppId, clientAppName, keys, actions, onCreate, formatDateTime]);
 }
