@@ -72,7 +72,7 @@ def _bearer(key: str) -> dict:
 # - a key's allowed origins are set by a Shared Service admin only (L-C, guide section on the hosted wizard);
 # - the paged staff Sources list and the staff lead detail are L-C's signed-in views of data the gateway
 #   already serves as `GET /sources` and `GET /leads`;
-# - deleting old lead data for good is a signed-in person's decision, never a key's.
+# - deleting old lead data for good is a signed-in person's decision, never a key's (its history and scheduled task with it).
 STAFF_ONLY = {
     ("POST", "/sources/facebook"),
     ("PUT", "/keys/{key_id}/origins"),
@@ -80,6 +80,9 @@ STAFF_ONLY = {
     ("GET", "/leads/{lead_id}"),
     ("GET", "/clean-up"),
     ("PUT", "/clean-up"),
+    ("GET", "/clean-up/history"),
+    ("GET", "/scheduled-tasks"),
+    ("POST", "/scheduled-tasks/{job}/run"),
 }
 
 

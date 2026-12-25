@@ -137,6 +137,35 @@ class CleanUpUpdate(BaseModel):
     days: int = Field(ge=CLEAN_UP_MIN_DAYS, le=CLEAN_UP_MAX_DAYS)
 
 
+class CleanUpEventItem(ApiModel):
+    model_config = ConfigDict(populate_by_name=True)
+
+    id: str
+    at: datetime
+    who: str
+    onBehalfOf: Optional[str] = None
+    action: str
+    from_: Optional[str] = Field(default=None, alias="from")
+    to: Optional[str] = None
+
+
+class CleanUpEventList(BaseModel):
+    data: List[CleanUpEventItem]
+
+
+class ScheduledTask(ApiModel):
+    key: str
+    name: str
+    schedule: str
+    lastRunAt: Optional[datetime] = None
+    lastError: Optional[str] = None
+    canRun: bool = True
+
+
+class ScheduledTaskList(BaseModel):
+    data: List[ScheduledTask]
+
+
 class KeyCreate(BaseModel):
     name: str = Field(default="", max_length=200)
     allowedOrigins: List[str] = Field(default_factory=list, max_length=10)

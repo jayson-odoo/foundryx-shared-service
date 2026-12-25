@@ -16,7 +16,9 @@ import type {
   LeadReceiverItem,
   LeadSourceItem,
 } from '@foundryx/lead-capture/types/lead-capture';
+import type { ScheduledTask } from '@/components/platform/scheduled-tasks';
 import type { LeadCleanUp } from '@/types/lead-clean-up';
+import type { HistoryEntry } from '@/types/record-history';
 import { BASE_URL } from '@/lib/api-client';
 import { realLeadCaptureService } from './lead-capture-service.real';
 
@@ -39,6 +41,11 @@ export interface LeadCaptureService {
 
   getCleanUp(): Promise<LeadCleanUp>;
   saveCleanUp(enabled: boolean, days: number): Promise<LeadCleanUp>;
+  getCleanUpHistory(): Promise<HistoryEntry[]>;
+
+  listScheduledTasks(): Promise<ScheduledTask[]>;
+  /** Runs one task now; answers the list after the run. */
+  runScheduledTask(key: string): Promise<ScheduledTask[]>;
 
   listSources(): Promise<LeadSourceItem[]>;
   /** The Page's Instant Forms, read from Meta. */

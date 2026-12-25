@@ -44,7 +44,7 @@ SECRETS = ("google.test@example.com", "+60120000001", "Test User")
 
 
 def _install(db, tenant: str) -> None:
-    make_tenant(db, tenant, "Other company")
+    make_tenant(db, tenant, f"Other company {tenant}")
     AppStoreService(db).install(tenant, "lead_capture")
     db.commit()
 

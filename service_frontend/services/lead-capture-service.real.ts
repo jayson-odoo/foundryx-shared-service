@@ -13,7 +13,9 @@ import type {
   LeadReceiverItem,
   LeadSourceItem,
 } from '@foundryx/lead-capture/types/lead-capture';
+import type { ScheduledTask } from '@/components/platform/scheduled-tasks';
 import type { LeadCleanUp } from '@/types/lead-clean-up';
+import type { HistoryEntry } from '@/types/record-history';
 import type { LeadCaptureService } from './lead-capture-service';
 
 const BASE = '/lead-capture';
@@ -72,6 +74,22 @@ export const realLeadCaptureService: LeadCaptureService = {
       method: 'PUT',
       body: JSON.stringify({ enabled, days }),
     });
+  },
+  async getCleanUpHistory() {
+    const res = await apiFetch<{ data: HistoryEntry[] }>(`${BASE}/clean-up/history`);
+    return res.data;
+  },
+
+  async listScheduledTasks() {
+    const res = await apiFetch<{ data: ScheduledTask[] }>(`${BASE}/scheduled-tasks`);
+    return res.data;
+  },
+  async runScheduledTask(key) {
+    const res = await apiFetch<{ data: ScheduledTask[] }>(
+      `${BASE}/scheduled-tasks/${encodeURIComponent(key)}/run`,
+      { method: 'POST' },
+    );
+    return res.data;
   },
 
   async listSources() {

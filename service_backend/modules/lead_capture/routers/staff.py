@@ -127,8 +127,36 @@ def put_clean_up(
     actor_id: str = Depends(get_actor_user_id),
     db: Session = Depends(get_db),
 ) -> schemas.CleanUpItem:
-    clean_up_service.save_setting(db, user.tenant_id, enabled=body.enabled, days=body.days, user_id=actor_id)
+    clean_up_service.save_setting(
+        db, user.tenant_id, enabled=body.enabled, days=body.days, user_id=actor_id, on_behalf_of=user.id
+    )
     return clean_up_service.setting_item(db, user.tenant_id)
+
+
+@router.get("/clean-up/history", response_model=schemas.CleanUpEventList, response_model_by_alias=True)
+def clean_up_history(user: User = Depends(_VIEW), db: Session = Depends(get_db)) -> schemas.CleanUpEventList:
+    return clean_up_service.history(db, user.tenant_id)
+
+
+# -- scheduled tasks (owner standing rule: last run, last error, Run now) ------
+
+@router.get("/scheduled-tasks", response_model=schemas.ScheduledTaskList)
+def scheduled_tasks(user: User = Depends(_VIEW), db: Session = Depends(get_db)) -> schemas.ScheduledTaskList:
+    return schemas.ScheduledTaskList(data=clean_up_service.list_tasks(db, user.tenant_id))
+
+
+@router.post("/scheduled-tasks/{job}/run", response_model=schemas.ScheduledTaskList)
+def run_scheduled_task(
+    job: str,
+    user: User = Depends(_MANAGE),
+    actor_id: str = Depends(get_actor_user_id),
+    db: Session = Depends(get_db),
+) -> schemas.ScheduledTaskList:
+    try:
+        clean_up_service.run_now(db, user.tenant_id, job, user_id=actor_id, on_behalf_of=user.id)
+    except clean_up_service.CleanUpError as exc:
+        raise _http(exc)
+    return schemas.ScheduledTaskList(data=clean_up_service.list_tasks(db, user.tenant_id))
 
 
 @router.post("/keys", response_model=schemas.KeyCreated, status_code=201)

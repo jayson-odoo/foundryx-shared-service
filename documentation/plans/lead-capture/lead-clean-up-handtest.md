@@ -15,7 +15,11 @@ crew test copy
 6. Open the second 91-day lead and the 89-day lead.
 7. Go back to Fields and look at Old lead data.
 8. Turn the switch off and save.
-9. On a fresh test copy, repeat the setup and steps 1 to 8 at phone width.
+9. On Old lead data press the three dots, then History.
+10. Close it, press the three dots, then Scheduled tasks, and open the row's menu.
+11. Close it, turn the switch on, save, open Scheduled tasks again and press Run now in the row's menu.
+12. Close the blue line that starts with "New:" and reload the page.
+13. On a fresh test copy, repeat the setup and steps 1 to 12 at phone width.
 
 ## Expected
 - Step 1: the switch is off and the days show 90.
@@ -25,3 +29,7 @@ crew test copy
 - Step 6: both show every answer as before.
 - Step 7: "1 undelivered lead kept.", no line about leads to be deleted, and no Delete button.
 - Step 8: "Lead data setting saved."; the line about the kept lead goes, and the switch is still off after a reload.
+- Step 9: one row for turning it on and one for turning it off, each with who, when, and the old and new setting.
+- Step 10: "Clean-up of old lead data", schedule "Off", the last run of step 4, no last error, and no Run now.
+- Step 11: "Clean-up of old lead data ran.", the last run is now, and History has a "Run now" row with the number of leads deleted.
+- Step 12: the line does not come back.

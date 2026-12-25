@@ -20,6 +20,8 @@ export interface ScheduledTask {
   schedule: string;
   lastRunAt: string | null;
   lastError: string | null;
+  /** False while the task cannot run (its feature is off): no Run now. */
+  canRun?: boolean;
 }
 
 /** Where a module's tasks come from: its own service calls + the permission that may run one. */
@@ -60,7 +62,7 @@ export function makeRunTaskAction(source: ScheduledTaskSource): ResourceAction<S
     icon: Play,
     permission: source.managePermission,
     surfaces: { row: true },
-    isVisible: (rows) => rows.length === 1,
+    isVisible: (rows) => rows.length === 1 && rows[0].canRun !== false,
     run: async (rows, runtime) => {
       try {
         const list = await source.run(rows[0].key);

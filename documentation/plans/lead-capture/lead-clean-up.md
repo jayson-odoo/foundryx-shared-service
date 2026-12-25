@@ -10,6 +10,12 @@ Fulfils `lead-clean-up-acceptance-criteria.md`.
 - Beat entry `lead-capture-clean-up` on the `workflow` queue, once a day. A run that uses up its time budget queues itself again.
 - Index: `ix_lc_lead_tenant_kept` on `(tenant_id, received_at, id)` where `purged_at IS NULL`.
 
+- History: `lc_clean_up_event`, one row per change of the switch or days and per Run now, with ids that are turned into names inside the company. `GET /clean-up/history`, shown with the shared `RecordHistory`.
+- Scheduled tasks: `lc_job_run` keeps the last run and error per company, because a run goes company by company. `GET /scheduled-tasks` and `POST /scheduled-tasks/{job}/run`, shown with the shared `ScheduledTasksDialog` like the 3D Planner and the Hub Connector. Run now works for up to 10 seconds in the request; the rest is queued for this company only. It asks no confirmation, like the Planner's own clean-up: it deletes what the next daily run would delete, and the page shows how many.
+- Queries: companies, counts and Google Ads sources are read in one query each. Two loops stay, marked `rule-ok: BD3`: per company (an error stops only that company) and per batch (1,000 leads a transaction, and switching off stops the next batch).
+- Change hint: `components/platform/change-hint`, one line, closed per browser.
+- Assistant: not built. Turning this on deletes data for good, so it stays a signed-in person's step on the screen; Lead Capture has no assistant actions yet to add a read to.
+
 Reuse ladder: function in an existing module, because retention is a rule on this module's own tables; the scheduler, encryption, settings table and question reader are the existing ones.
 
 Transition: nothing changes for anyone until a company turns it on.

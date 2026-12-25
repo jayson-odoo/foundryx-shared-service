@@ -5,6 +5,7 @@ set ``CELERY_TASK_ALWAYS_EAGER=true`` → inline, zero extra process.
     celery -A app.workflow_engine.worker worker --loglevel info
 """
 import logging
+from typing import Optional
 from datetime import datetime, timezone
 
 from celery import Celery
@@ -474,8 +475,9 @@ def lead_capture_backfill_due() -> dict:
 
 
 @celery_app.task(name="lead_capture.clean_up_due")
-def lead_capture_clean_up_due() -> dict:
-    """One clean-up run; out of time with leads still due, it queues itself again."""
+def lead_capture_clean_up_due(tenant_id: Optional[str] = None) -> dict:
+    """One clean-up run, of every company or of one (the rest of a Run now);
+    out of time with leads still due, it queues itself again."""
     from app.database import SessionLocal
 
     try:
@@ -484,9 +486,9 @@ def lead_capture_clean_up_due() -> dict:
         return {"leads": 0, "deliveries": 0}
     db = SessionLocal()
     try:
-        result = run_due(db)
+        result = run_due(db, tenant_id=tenant_id)
         if result.more and not settings.celery_task_always_eager:
-            lead_capture_clean_up_due.apply_async(countdown=5)
+            lead_capture_clean_up_due.apply_async(kwargs={"tenant_id": tenant_id}, countdown=5)
         return {"leads": result.leads, "deliveries": result.deliveries, "failed": result.failed}
     except Exception as exc:  # noqa: BLE001 - type only: a database error's text can hold row values
         logger.error("lead_capture clean-up failed (%s)", type(exc).__name__)

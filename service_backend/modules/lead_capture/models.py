@@ -144,6 +144,34 @@ class LcSettings(LeadCaptureBase):
     )
 
 
+class LcCleanUpEvent(LeadCaptureBase):
+    """History of the lead clean-up's setting, and of each Run now: who, on
+    behalf of whom, when, old -> new. Counts only, never personal data."""
+
+    __tablename__ = "lc_clean_up_event"
+    __table_args__ = (Index("ix_lc_clean_up_event_tenant", "tenant_id", "created_at"),)
+
+    id = Column(String, primary_key=True, default=_uuid)
+    tenant_id = Column(String, nullable=False)
+    action = Column(String(32), nullable=False)
+    actor_id = Column(String, nullable=True)
+    on_behalf_of_id = Column(String, nullable=True)  # impersonated user, when any
+    from_value = Column(String(100), nullable=True)
+    to_value = Column(String(100), nullable=True)
+    created_at = _created()
+
+
+class LcJobRun(LeadCaptureBase):
+    """A scheduled task's last run for one company (the Scheduled tasks list)."""
+
+    __tablename__ = "lc_job_run"
+
+    tenant_id = Column(String, primary_key=True)
+    job = Column(String(64), primary_key=True)
+    last_run_at = Column(UTCDateTime(), nullable=False)
+    last_error = Column(String(500), nullable=True)
+
+
 class LcLead(LeadCaptureBase):
     """One captured lead per (source, platform lead id) - AC-64-27/37."""
 
