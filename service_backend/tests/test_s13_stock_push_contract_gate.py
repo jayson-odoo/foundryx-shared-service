@@ -432,11 +432,16 @@ def test_no_gated_record_is_marked_sent_while_the_gate_is_shut(
     logging sink marked them sent and they were never offered again. Reads the
     gate table itself: a new gated entity is covered the day it is added."""
     from app.models.background_job import JOB_NEEDS_REVIEW
-    from modules.autocount.services.company_service import CompanyService
+    from modules.autocount.services.company_service import (
+        CONTRACT_VERSION_UNREADABLE_MESSAGE,
+        CompanyService,
+        ContractVersionUnreadable,
+    )
     from modules.autocount.services.sync_service import ContractGateRefused, SyncService
     from tests.test_autocount_linked_documents import ENTITY_CONSIGNMENT, _staged
 
     monkeypatch.setattr(SorentoSink, "fetch_contract_detail", lambda self: answer)
+    monkeypatch.setattr("modules.autocount.sinks_sorento.time.sleep", lambda _s: None)
     # A branch or a linked document needs a book before the gate is asked.
     monkeypatch.setattr(CompanyService, "_book_kwargs", lambda *_args: {"book": "db1"})
     db, company = _stock_gate_rig
@@ -448,12 +453,27 @@ def test_no_gated_record_is_marked_sent_while_the_gate_is_shut(
     job.payload_json = {"companyId": company.id, "entityType": entity_type}
     db.commit()
 
+    # No answer is not "too old": the person must not go looking for an upgrade.
+    refused = ContractVersionUnreadable if answer is None else ContractGateRefused
     if path == "approve":
-        with pytest.raises(ContractGateRefused):
+        with pytest.raises(refused):
             SyncService(db).approve(DEFAULT_TENANT_ID, job.id)
     else:
         summary = SyncService(db).auto_push(DEFAULT_TENANT_ID, company.id, entity_type, job_id=job.id)
-        assert summary["errorCode"] == "CONTRACT_GATE", summary
+        if answer is None:
+            assert summary["error"] == CONTRACT_VERSION_UNREADABLE_MESSAGE, summary
+        else:
+            assert summary["errorCode"] == "CONTRACT_GATE", summary
 
     db.refresh(row)
     assert row.status == STAGED and row.pushed_at is None
+
+
+def test_a_brand_run_with_nothing_waiting_stays_clean_while_the_crm_is_silent(monkeypatch, _stock_gate_rig):
+    from modules.autocount.services.sync_service import SyncService
+
+    monkeypatch.setattr(SorentoSink, "fetch_contract_detail", lambda self: None)
+    monkeypatch.setattr("modules.autocount.sinks_sorento.time.sleep", lambda _s: None)
+    db, company = _stock_gate_rig
+    summary = SyncService(db).auto_push(DEFAULT_TENANT_ID, company.id, ENTITY_BRAND, job_id="none")
+    assert summary["error"] is None and summary["pushed"] == 0

@@ -617,8 +617,7 @@ def sorento_supports_entity(
     consumer's LIVE contract version >= its own required version AND its
     own entity name advertised in ``GET /external/contract``'s ``entities``
     list. ``contract_version``/``contract_entities`` unknown (the plain
-    1-arg call every OTHER caller still makes) reads as "not yet provable" -
-    the SAME logging-sink fallback a too-old consumer gets, never a 422.
+    1-arg call every OTHER caller still makes) reads as "not yet provable".
     Every other entity's signature/behaviour is BYTE-IDENTICAL to before
     this kwarg pair existed.
     """

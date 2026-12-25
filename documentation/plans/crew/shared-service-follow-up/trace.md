@@ -11,7 +11,7 @@ Every finding re-read on main `3e1c13cf` (25 Dec 2026) before any code.
 | F50 | `service_backend/app/models/document.py:187`, `service_backend/modules/ideation/models.py:236`, `:817`, `:881` | Links from before FOSS-27 kept their plain text beside the hash |
 | F348 | `scripts/blue_green_deploy.sh:332`, `service_frontend/app/api/auth/[...nextauth]/auth-options.ts:41` | Caddy named the Cloudflare server; the sign-in server named nobody |
 | F246 | `.github/workflows/deploy.yml:44`, `:405-445` | The Docker Hub repository answers an anonymous reader as not private |
-| F1326 | `service_backend/modules/autocount/sinks_sorento.py:593-620`, `services/sync_service.py:212` | A second, hand-kept copy of the gate table decided which records wait. Brand and branch were not in it, so the logging sink marked them sent |
+| F1326 | `service_backend/modules/autocount/sinks_sorento.py:593-620`, `services/sync_service.py:212`, `services/company_service.py:1017` | A second, hand-kept copy of the gate table decided which records wait. Brand and branch were not in it, so the logging sink marked them sent. The sink choice also read "no answer" as "too old" |
 | F61 | `service_frontend/components/platform/document-drive/drive-grid.tsx:251` | Three fixed columns stayed on a phone and left the name no room |
 | F74 | `service_frontend/services/preferences-service.ts:16` | Asked for a user's settings with a guest's pass |
 | F267 | `service_frontend/app/(protected)/platform/tenants/components/use-tenant-actions.tsx:152`, `:233` | The actions were for the row and bulk menus only |

@@ -259,7 +259,7 @@ Tags: `[BE]` backend pytest, `[FE]` frontend vitest, `[E2E]` recorded agent-brow
 - **AC-08-33 [BE]** `sorento_supports_entity("brand")` is gated on the consumer contract
   (`GET /api/v1/external/contract`: version `>= 2.3` AND `"brands"` in `entities`, read as
   sprint-5/06 reads 2.2): on
-  a 2.2 consumer a brand task stages and logs (logging-sink fallback) with the Review & Activate
+  a 2.2 consumer a brand task stages and waits (F1326: never marked sent) with the Review & Activate
   banner "Consumer contract 2.2 - brands land when 2.3 is deployed"; never a 422 from Sorento.
 - **AC-08-34 [T]** Appendix A of the plan (Sorento contract 2.3: `brands` ingest entity,
   read-back, deletions, permission grant check) is delivered to the Sorento owner session and
