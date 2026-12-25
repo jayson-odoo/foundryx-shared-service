@@ -128,7 +128,7 @@ celery_app.conf.beat_schedule = {
     # event deliveries whose retry time passed and removes uploads no job used
     # once they expired. Module-absence safe.
     "planner3d-deliveries-due": {"task": "planner3d.deliveries_due", "schedule": 60.0},
-    # Public designer page: abandoned guest designs go 30 days after their last change. 19:00 UTC = 03:00 in Malaysia.
+    # Public designer page: abandoned guest designs go 30 days after their last change or visit. 19:00 UTC = 03:00 in Malaysia.
     "planner3d-guest-designs": {"task": "planner3d.guest_designs", "schedule": crontab(minute=0, hour=19)},
     # Planner 3D Claude engine in Shared Service (SS-PLANNER3D-CLAUDE-WORKER) - every
     # 30 s, run the next queued `engine=claude` model job on the `planner3d` queue. A
