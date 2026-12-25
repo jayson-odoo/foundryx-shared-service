@@ -242,6 +242,7 @@ export function usePartnerKeyList({
       ...embeddedListConfig<PartnerKey>({
         viewKey: `omnichannel.partner-keys.${clientAppId}`,
         columns,
+        pinRowActions: true,
         getRowId: (k) => k.id,
         rowHref: () => '#', // no detail page
         fetcher,
