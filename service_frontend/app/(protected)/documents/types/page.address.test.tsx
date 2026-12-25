@@ -25,6 +25,10 @@ vi.mock('@/components/platform/resource-list', () => ({
     return null;
   },
 }));
+// The editor reads its type; this test only follows the address.
+vi.mock('@/services/document-service', () => ({
+  documentService: { listTypes: vi.fn().mockResolvedValue({ data: [], total: 0, page: 0 }), getType: vi.fn(() => new Promise(() => {})) },
+}));
 vi.mock('next-auth/react', () => ({
   useSession: () => ({ data: { user: { permissions: [] } }, status: 'authenticated' }),
 }));
