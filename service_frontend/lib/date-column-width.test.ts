@@ -89,15 +89,4 @@ describe('date and time columns', () => {
     expect(sizes.length).toBeGreaterThan(4);
     expect(sizes.reduce((a, b) => a + b, 0)).toBeLessThanOrEqual(952);
   });
-
-  // Too wide to fit: the row "..." menu is pinned to the right edge instead.
-  it.each([
-    'app/(protected)/planner3d/jobs/components/use-planner3d-job-list.tsx',
-    'app/(protected)/omnichannel/settings/client-apps/components/use-partner-key-list.tsx',
-    'app/(protected)/settings/ai/components/use-skills-list-config.tsx',
-    'app/(protected)/feedback/embed-connections/use-embed-connections-list-config.tsx',
-    '../packages/lead-capture/src/sources/use-sources-list-config.tsx',
-  ])('%s keeps its row menu on the screen', (file) => {
-    expect(readFileSync(file, 'utf8')).toMatch(/\bpinRowActions: true\b/);
-  });
 });

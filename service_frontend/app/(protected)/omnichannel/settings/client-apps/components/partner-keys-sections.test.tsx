@@ -179,6 +179,12 @@ describe('partner keys: list', () => {
     expect(list).toHaveBeenCalledTimes(1);
   });
 
+  it('keeps the row menu at the right edge of the list', async () => {
+    render(<PartnerKeysSections apps={APPS} />);
+    const row = within(await rowFor('Ecohub', 'Production'));
+    expect(row.getByRole('button', { name: /actions/i }).closest('td')).toHaveAttribute('data-pinned', 'right');
+  });
+
   it('a row shows name, masked key, client app, status, origins and last used', async () => {
     render(<PartnerKeysSections apps={APPS} />);
     const row = within(await rowFor('Ecohub', 'Production'));
