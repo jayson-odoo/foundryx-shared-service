@@ -330,9 +330,9 @@ def _clean_company(db: Session, tenant_id: str, now: datetime, deadline: float) 
             batch = clean_batch(db, tenant_id, now - timedelta(days=days), now)
             leads += batch.leads
             deliveries += batch.deliveries
-            more = batch.leads > 0 and time.monotonic() >= deadline
             if batch.picked < BATCH_SIZE:
                 break
+            more = batch.leads > 0 and time.monotonic() >= deadline
     except SoftTimeLimitExceeded:
         db.rollback()
         _stamp(db, tenant_id, FAILED)

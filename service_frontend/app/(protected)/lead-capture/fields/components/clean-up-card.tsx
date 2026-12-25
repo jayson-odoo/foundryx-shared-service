@@ -1,6 +1,6 @@
 'use client';
 
-import { useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { AlertCircle, EllipsisVertical, Loader2 } from 'lucide-react';
 import { toast } from '@/lib/toast';
 import { Alert, AlertIcon, AlertTitle, AlertToolbar } from '@/components/ui/alert';
@@ -35,14 +35,18 @@ const leads = (n: number) => `${n} ${n === 1 ? 'lead' : 'leads'}`;
  */
 export function CleanUpCard({ canManage }: CleanUpCardProps) {
   const { data, loading, error, reload, saving, save, loadHistory, tasks } = useLeadCleanUp();
-  // What the person changed; a reload never overwrites it.
-  const [draft, setDraft] = useState<{ enabled?: boolean; days?: string }>({});
-  const enabled = draft.enabled ?? data?.enabled ?? false;
-  const days = draft.days ?? String(data?.days ?? '');
+  const [enabled, setEnabled] = useState(false);
+  const [days, setDays] = useState('');
   const [submitted, setSubmitted] = useState(false);
   const daysRef = useRef<HTMLInputElement>(null);
 
   const [open, setOpen] = useState<'history' | 'tasks' | null>(null);
+
+  useEffect(() => {
+    if (!data) return;
+    setEnabled(data.enabled);
+    setDays(String(data.days));
+  }, [data]);
 
   const count = Number(days);
   const daysError =
@@ -89,7 +93,10 @@ export function CleanUpCard({ canManage }: CleanUpCardProps) {
               </DropdownMenuTrigger>
               <DropdownMenuContent align="end">
                 <DropdownMenuItem onSelect={() => setOpen('history')}>History</DropdownMenuItem>
-                <DropdownMenuItem onSelect={() => setOpen('tasks')}>Scheduled tasks</DropdownMenuItem>
+                {/* A run uses the saved setting: never over days that are only typed. */}
+                <DropdownMenuItem disabled={dirty} onSelect={() => setOpen('tasks')}>
+                  Scheduled tasks
+                </DropdownMenuItem>
               </DropdownMenuContent>
             </DropdownMenu>
           </CardToolbar>
@@ -120,7 +127,7 @@ export function CleanUpCard({ canManage }: CleanUpCardProps) {
                   id="lead-clean-up-enabled"
                   checked={enabled}
                   disabled={!canManage || saving}
-                  onCheckedChange={(on) => setDraft((d) => ({ ...d, enabled: on }))}
+                  onCheckedChange={setEnabled}
                 />
               </div>
               <div className="flex flex-col gap-2">
@@ -135,7 +142,7 @@ export function CleanUpCard({ canManage }: CleanUpCardProps) {
                   disabled={!canManage || saving}
                   aria-invalid={submitted && daysError ? true : undefined}
                   aria-describedby={submitted && daysError ? 'lead-clean-up-days-error' : undefined}
-                  onChange={(e) => setDraft((d) => ({ ...d, days: e.target.value }))}
+                  onChange={(e) => setDays(e.target.value)}
                 />
                 {submitted && daysError && (
                   <p id="lead-clean-up-days-error" className="text-xs text-destructive">
