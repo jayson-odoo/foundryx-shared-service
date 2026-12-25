@@ -29,9 +29,11 @@ vi.mock('@/services/terminology-service', () => ({
   terminologyService: { getTerminology: vi.fn().mockResolvedValue({}) },
 }));
 vi.mock('@/providers/import-activity-provider', () => ({ useImportActivity: () => ({ openImport: vi.fn() }) }));
-vi.mock('@/hooks/use-datetime', () => ({
-  useDatetime: () => ({ formatDmyDateTime: (v: string) => `DT:${v.slice(0, 10)}`, formatDmyDate: (v: string) => v.slice(0, 10) }),
-}));
+vi.mock('@/hooks/use-datetime', () => {
+  // One object for every render, as the real hook gives: a new one makes the list ask again.
+  const formats = { formatDmyDateTime: (v: string) => `DT:${v.slice(0, 10)}`, formatDmyDate: (v: string) => v.slice(0, 10) };
+  return { useDatetime: () => formats };
+});
 
 const rows: HistoryEntry[] = [
   { id: 'h-2', at: '2026-11-17T06:00:00Z', who: 'Admin Ada', onBehalfOf: 'Staff Sam', action: 'Follower added', from: null, to: 'Manager B' },
@@ -99,11 +101,20 @@ describe('RecordHistory on a paged source (F1165)', () => {
   });
 
   it('a failed load says so and offers Try again, never an empty history', async () => {
-    const fetchPage = vi.fn().mockRejectedValueOnce(new Error('boom')).mockResolvedValue({ data: [rows[0]], total: 1, page: 0 });
+    let down = true;
+    const fetchPage = vi.fn(async () => {
+      if (down) throw new Error('boom');
+      return { data: [rows[0]], total: 1, page: 0 };
+    });
     render(<RecordHistory viewKey="t.paged" source={source({ fetchPage })} />);
     expect(await screen.findByRole('alert')).toHaveTextContent('Could not load the history.');
+    // A failure must not make the list ask again and again by itself.
+    await act(() => new Promise((r) => setTimeout(r, 600)));
+    expect(fetchPage).toHaveBeenCalledTimes(1);
+    down = false;
     fireEvent.click(screen.getByRole('button', { name: 'Try again' }));
     expect(await screen.findByText('Follower added')).toBeInTheDocument();
+    await waitFor(() => expect(screen.queryByRole('alert')).toBeNull());
   });
 
   it('an old request that fails late does not replace the rows on screen', async () => {
