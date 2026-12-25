@@ -130,6 +130,7 @@ from ..sinks_sorento import (
     BRAND_REQUIRED_CONTRACT_VERSION,
     EXTERNAL_USERS_CONTRACT_VERSION,
     CONTRACT_FIELD_ENTITIES,
+    CONTRACT_VERSION_UNREADABLE_MESSAGE,
     CONTRACT_GATED_ENTITIES,
     DOC_FEED_CONTRACT_VERSION,
     doc_feed_contract_version,
@@ -356,12 +357,6 @@ class SinkTargetValidationError(AutocountServiceError):
             "The push target could not be saved. Fix the highlighted fields."
         )
         self.field_errors = field_errors
-
-
-CONTRACT_VERSION_UNREADABLE_MESSAGE = (
-    "Sorento did not answer its contract version, so nothing was pushed. "
-    "Every record is still waiting. Try again once Sorento answers."
-)
 
 
 class ContractVersionUnreadable(AutocountServiceError):

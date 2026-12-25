@@ -3613,6 +3613,37 @@ def test_approve_via_sorento_delivers_and_marks_pushed(db, transports, sorento_s
     assert fresh.status == JOB_DONE
 
 
+def test_approving_customers_names_the_unread_version_not_a_refusal(
+    db, transports, sorento_sink, monkeypatch
+):
+    """F172: the CRM refused nothing, it did not answer. The person approving reads that."""
+    from modules.autocount import sinks_sorento
+    from modules.autocount.canonical.masters import ENTITY_CUSTOMER, CanonicalCustomer
+
+    monkeypatch.setattr(sinks_sorento.SorentoSink, "read_contract_detail", lambda self: None)
+    company = _company(db, transports)
+    _point_at_sorento(db, company, _sorento_connection(db))
+    job = _staged_supplier_job(db, company)
+    job.payload_json = {"companyId": company.id, "entityType": ENTITY_CUSTOMER}
+    row = db.query(AcStagedRecord).filter(AcStagedRecord.job_id == job.id).one()
+    row.entity_type = ENTITY_CUSTOMER
+    row.canonical_json = CanonicalCustomer(
+        source_ref=row.source_ref, source_doc_no="300-1", code="300-1", name="ZZT",
+        payment_terms_code="Net 30 days",
+    ).comparable()
+    db.commit()
+
+    with pytest.raises(PushFailed) as failed:
+        SyncService(db).approve(DEFAULT_TENANT_ID, job.id)
+
+    assert str(failed.value) == sinks_sorento.CONTRACT_VERSION_UNREADABLE_MESSAGE
+    assert sorento_sink.requests == []
+    db.refresh(row)
+    assert row.status == STAGED
+    db.refresh(job)
+    assert job.status == JOB_NEEDS_REVIEW
+
+
 def test_a_batch_error_releases_to_review_and_pushes_nothing(db, transports, sorento_sink):
     company = _company(db, transports)
     _point_at_sorento(db, company, _sorento_connection(db))

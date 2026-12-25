@@ -77,7 +77,8 @@ class IntegrationProvider(Protocol):
     test_needs_context: bool
 
     # Optional (absent = off): ``platform_only = True`` marks something of ours
-    # (our own app at a vendor). Only the platform tenant is offered it.
+    # (our own app at a vendor). Only the platform tenant is offered it, plus a
+    # tenant for which ``also_offered_to(db, tenant_id)`` is true.
     # ``copy_values()`` returns [{"label", "value"}] to copy into the vendor's
     # console, shown on the connection's page.
     # ``check_change(db, before, after)`` returns why a new config may not be
