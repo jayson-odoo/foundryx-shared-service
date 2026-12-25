@@ -146,10 +146,13 @@ def _run(tmp_path, dotenv=None, compose=None, **env_over):
     # as Caddy last loaded it is kept, and Caddy can refuse a site with the studio in it.
     _exe(bin_dir / "sudo", '#!/bin/sh\necho "sudo $*" >> "$FAKE_LOG"\nif [ "$1" = install ]; then shift; exec install "$@"; fi\n'
          'if [ "$2" = validate ] && [ -n "$FAKE_CADDY_REFUSES_STUDIO" ] && grep -q @studio "$CADDY_SITE_FILE"; then exit 1; fi\n'
-         'if [ "$2" = reload ]; then cp "$CADDY_SITE_FILE" "$CADDY_SITE_FILE.live"; grep -q @studio "$CADDY_SITE_FILE" && echo "stub: live with studio" >> "$FAKE_LOG" || echo "stub: live without studio" >> "$FAKE_LOG"; fi\nexit 0\n')
+         'if [ "$2" = reload ]; then cp "$CADDY_SITE_FILE" "$CADDY_SITE_FILE.live"; grep -q @studio "$CADDY_SITE_FILE" && echo "stub: live with studio" >> "$FAKE_LOG" || echo "stub: live without studio" >> "$FAKE_LOG"; '
+         'if [ -n "$FAKE_RELOAD_FAILS_LATE" ] && grep -q @studio "$CADDY_SITE_FILE"; then exit 1; fi; fi\nexit 0\n')
     # The studio's own health page, asked on the loopback port the site forwards to.
     _exe(bin_dir / "curl", '#!/bin/sh\necho "curl $*" >> "$FAKE_LOG"\ncase "$*" in *http://127.0.0.1:3300/studio/api/health*) ;; *) exit 7 ;; esac\n'
-         '[ -n "$FAKE_STUDIO_SILENT" ] && exit 7\n[ -e "$FAKE_LOG.studio_died" ] && exit 7\n[ -n "$FAKE_STUDIO_WAS_UP" ] || [ -e "$FAKE_LOG.studio_up" ] || exit 7\n')
+         '[ -n "$FAKE_STUDIO_SILENT" ] && exit 7\n'
+         'if [ -n "$FAKE_STUDIO_SLOW" ]; then n=$(cat "$FAKE_LOG.asked" 2>/dev/null || echo 0); n=$((n + 1)); echo $n > "$FAKE_LOG.asked"; [ $((n % 2)) = 0 ] || exit 28; fi\n'
+         '[ -e "$FAKE_LOG.studio_died" ] && exit 7\n[ -n "$FAKE_STUDIO_WAS_UP" ] || [ -e "$FAKE_LOG.studio_up" ] || exit 7\n')
     _exe(bin_dir / "sleep", "#!/bin/sh\nexit 0\n")
     _exe(bin_dir / "timeout", '#!/bin/sh\n[ -z "$FAKE_TIMEOUT_LOG" ] || echo "timeout $*" >> "$FAKE_LOG"\n[ "$1" != -k ] || shift 2\nshift\nexec "$@"\n')
     env = {
@@ -319,10 +322,25 @@ def test_a_studio_that_stops_answering_loses_its_route(tmp_path):
 def test_a_studio_route_that_caddy_refuses_leaves_the_release_and_the_old_site(tmp_path):
     result, calls, active = _run(tmp_path, compose=_studio_compose(STUDIO_PIN), **STUDIO, FAKE_CADDY_REFUSES_STUDIO="1")
     assert result.returncode == 0 and active == "green"
-    assert _live(calls) == ["without studio"]
+    assert set(_live(calls)) == {"without studio"}
     assert "studio" not in (tmp_path / "site.caddy").read_text()  # a later reload or restart of Caddy still works
     assert "/studio is not routed" in result.stdout
     assert "::warning::" in result.stdout + result.stderr
+
+
+def test_a_reload_that_fails_after_caddy_took_the_file_is_taken_back_in_both_places(tmp_path):
+    result, calls, active = _run(tmp_path, compose=_studio_compose(STUDIO_PIN), **STUDIO, FAKE_RELOAD_FAILS_LATE="1")
+    assert result.returncode == 0 and active == "green"
+    assert _live(calls) == ["without studio", "with studio", "without studio"]
+    assert (tmp_path / "site.caddy").read_text() == (tmp_path / "site.caddy.live").read_text()
+    assert "/studio is not routed" in result.stdout
+
+
+def test_a_running_studio_that_answers_slowly_keeps_its_route_when_the_sign_in_is_missing(tmp_path):
+    result, calls, active = _run(tmp_path, compose=_studio_compose(STUDIO_PIN), **{**STUDIO, "FAKE_STUDIO_LOGIN": ""},
+                                 FAKE_STUDIO_WAS_UP="1", FAKE_STUDIO_SLOW="1")
+    assert result.returncode == 0 and active == "green"
+    assert _live(calls) == ["with studio"]
 
 
 def test_a_pinned_image_adds_the_studio_route_and_starts_it_after_the_swap(tmp_path):

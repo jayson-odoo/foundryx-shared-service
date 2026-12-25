@@ -289,11 +289,8 @@ timeout -k 5 15 docker exec "$NEW_BACKEND_CID" python -m modules.ideation.releas
 within() { if command -v timeout >/dev/null 2>&1; then timeout -k 2 "$@"; else shift; "$@"; fi; }
 # `studio_answers <seconds> <tries>`: the designer studio's container runs and its own health page answers.
 studio_answers() {
-  within "$1" bash -c 'for _ in $(seq 1 "$1"); do
-    [ "$(docker inspect --format="{{.State.Status}}" foundryx_ss_studio 2>/dev/null)" = running ] &&
-      curl -fsS -o /dev/null --max-time 2 http://127.0.0.1:3300/studio/api/health 2>/dev/null && exit 0
-    [ "$1" = 1 ] || sleep 2
-  done; exit 1' _ "$2"
+  within "$1" bash -c 'for i in $(seq 1 "$1"); do [ "$i" = 1 ] || sleep 2; [ "$(docker inspect --format="{{.State.Status}}" "$2" 2>/dev/null)" = running ] && curl -fsS -o /dev/null --max-time 2 "$3" 2>/dev/null && exit 0; done; exit 1' \
+    _ "$2" foundryx_ss_studio http://127.0.0.1:3300/studio/api/health
 }
 
 # 4. Swap Caddy to the new color (rewrite fragment + graceful reload).
@@ -370,7 +367,7 @@ EOF
   rm -f "$tmp"
 }
 STUDIO_ROUTED=0
-if [ "$STUDIO_ENABLED" = "1" ] && studio_answers 6 1; then STUDIO_ROUTED=1; fi
+if [ "$STUDIO_ENABLED" = "1" ] && studio_answers 10 3; then STUDIO_ROUTED=1; fi
 write_site "$STUDIO_ROUTED"
 sudo caddy validate --config "$CADDY_CONFIG" --adapter caddyfile
 sudo caddy reload --config "$CADDY_CONFIG" --adapter caddyfile
@@ -514,7 +511,7 @@ start_studio() (
   within 60 docker compose -f docker-compose.yml -f "$override" --profile studio up -d --no-deps studio
 )
 # The route follows the studio: written once it answers, taken out when it no longer does. When Caddy refuses the new
-# file the old one goes back, so a later reload or restart of Caddy finds a good one.
+# file, or the reload does not end well, the old one goes back and is loaded again: the file is always what Caddy runs.
 route_studio() (
   old=$(mktemp) || exit 1
   trap 'rm -f "$old"' EXIT
@@ -522,19 +519,24 @@ route_studio() (
   write_site "$1" && within 5 sudo caddy validate --config "$CADDY_CONFIG" --adapter caddyfile \
     && within 5 sudo caddy reload --config "$CADDY_CONFIG" --adapter caddyfile && exit 0
   sudo install -m 0644 "$old" "$CADDY_SITE_FILE"
+  within 5 sudo caddy reload --config "$CADDY_CONFIG" --adapter caddyfile
   exit 1
 )
 if [ "$STUDIO_ENABLED" = "1" ]; then
   echo "==> Starting the designer studio"
-  tries=10
-  start_studio || { tries=1; echo "::warning::studio did not start - the release itself is complete; check foundryx_ss_studio on the host, then deploy again"; }
+  started=1
+  start_studio || { started=0; echo "::warning::studio did not start - the release itself is complete; check foundryx_ss_studio on the host, then deploy again"; }
   answers=0
-  if studio_answers 30 "$tries"; then answers=1; fi
-  if [ "$answers" = 0 ] && [ "$tries" != 1 ]; then echo "::warning::the studio was started but does not answer - check foundryx_ss_studio on the host"; fi
+  if studio_answers 25 "$([ "$started" = 1 ] && echo 7 || echo 3)"; then answers=1; fi
+  if [ "$answers" = 0 ] && [ "$started" = 1 ]; then echo "::warning::the studio was started but does not answer - check foundryx_ss_studio on the host"; fi
   if [ "$answers" != "$STUDIO_ROUTED" ]; then
     if route_studio "$answers"; then STUDIO_ROUTED=$answers; else echo "::warning::the studio route was not changed - the release itself is complete; run caddy validate on the host"; fi
   fi
-  if [ "$STUDIO_ROUTED" = 1 ]; then echo "    /studio is served by the studio"; else echo "    /studio is not routed"; fi
+  case "$STUDIO_ROUTED$answers" in
+    11) echo "    /studio is served by the studio" ;;
+    10) echo "    /studio is still routed, but the studio does not answer" ;;
+    *) echo "    /studio is not routed" ;;
+  esac
 fi
 
 # 8. Prune dangling images.
