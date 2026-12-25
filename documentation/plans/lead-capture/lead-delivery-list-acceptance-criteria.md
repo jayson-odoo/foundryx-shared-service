@@ -4,7 +4,7 @@ Lane SS-LEAD-GOOGLE-FORMS, a later slice: not part of #462 or #464. The design i
 
 ## Server [BE]
 
-- **AC-LDL-1** Given a company's key, when a host reads the leads list, then each lead carries its delivery state, worst first: Failed, Sending, Delivered, or none when no receiver took it. It is the same rule as this app's Leads page.
+- **AC-LDL-1** Given a company's key, when a host reads the leads list, then every lead comes back, delivered or not, with its delivery state, worst first: Failed, Sending, Delivered, or none when no receiver took it. It is the same rule as this app's Leads page.
 - **AC-LDL-2** Given one or more sources in the request, then only their leads come back and `total` counts only them. The filter, the search, the sort and the pages run on the server; a page holds at most 200.
 - **AC-LDL-3** Given one lead, then its mapped fields, answers and every delivery attempt come back, never the raw platform payload and never a receiver's secret.
 - **AC-LDL-4** Given a lead, a source or a delivery of another company, then the lead and the delivery answer 404 and the source gives no rows.

@@ -30,8 +30,8 @@ Reuse ladder: rung 2, the existing module and package. New code is two thin rout
 
 ## Open points, to answer before the first test
 
-1. **The wire shape.** The request names "contract v2, E1 DeliveryStatus". That text is not in this repo. Route names, field names and state values are fixed from it, not from this plan. Today's values are `PENDING`, `SUCCESS`, `FAILED`, or null for no receiver.
-2. **"Delivered leads".** This plan lists every lead with its state, because Send again is mostly needed for one that failed. If only delivered ones are meant, the list gets a fixed filter.
+1. **The wire shape.** The request names "contract v2, E1 DeliveryStatus". That text is not in this repo; crew asked the CRM lane to post it on #464. Route names, field names and state values are fixed from it, not from this plan. Today's values are `PENDING`, `SUCCESS`, `FAILED`, or null for no receiver.
+2. **Which leads.** Answered by crew on 25 Dec: every lead, with its delivery state. A lead that was never delivered is never deleted (owner, 23 Dec), so it stays visible here.
 3. **Send again on a delivered lead.** The server allows it today, and the receiver gets the same lead twice. The plan keeps that.
 4. **More than one receiver.** Send again acts on one delivery. From the list, the plan sends again the lead's failed deliveries, or its newest one when none failed.
 5. **A delivery still sending.** The server restarts it today. The screen does not offer it. Whether the route should refuse it is a change for existing callers, so it is not planned.
