@@ -306,6 +306,7 @@ class SettingsOut(BaseModel):
     # DESIGNER-3D-FINISH S2: the designer studio's two switches
     studioStaffEnabled: bool = False
     studioPublicEnabled: bool = False
+    studioDailyStarts: int = 200
 
 
 class SettingsUpdate(BaseModel):
@@ -324,6 +325,7 @@ class SettingsUpdate(BaseModel):
     # DESIGNER-3D-FINISH S2: absent = keep the stored value
     studioStaffEnabled: Optional[bool] = None
     studioPublicEnabled: Optional[bool] = None
+    studioDailyStarts: Optional[int] = Field(default=None, ge=0, le=10000)
 
 
 class ScheduledTask(ApiModel):

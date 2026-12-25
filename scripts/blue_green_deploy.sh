@@ -288,9 +288,26 @@ timeout -k 5 15 docker exec "$NEW_BACKEND_CID" python -m modules.ideation.releas
 # 4. Swap Caddy to the new color (rewrite fragment + graceful reload).
 echo "==> Swapping Caddy to ${NEW} (frontend:${NEW_FE_PORT} backend:${NEW_BE_PORT} under ${BACKEND_PATH})"
 # The studio keeps the /studio prefix (handle, not handle_path): its basePath is /studio.
+# X-Studio-Client = the visitor's own address, for the public page's limits. Every request sets it (one of the two
+# matchers always fits), so a copy the visitor sends never gets through. Cloudflare's own servers (published at
+# https://www.cloudflare.com/ips/, read 2026-12-22) name the client in CF-Connecting-IP; anyone else is the client.
+CLOUDFLARE_RANGES="173.245.48.0/20 103.21.244.0/22 103.22.200.0/22 103.31.4.0/22 141.101.64.0/18 108.162.192.0/18 190.93.240.0/20 188.114.96.0/20 197.234.240.0/22 198.41.128.0/17 162.158.0.0/15 104.16.0.0/13 104.24.0.0/14 172.64.0.0/13 131.0.72.0/22 2400:cb00::/32 2606:4700::/32 2803:f800::/32 2405:b500::/32 2405:8100::/32 2a06:98c0::/29 2c0f:f248::/32"
 STUDIO_CADDY=""
 if [ "$STUDIO_ENABLED" = "1" ]; then
-  STUDIO_CADDY=$(printf '\t# Sorento designer studio.\n\thandle /studio/* {\n\t\treverse_proxy 127.0.0.1:3300 {\n\t\t\theader_up Host {host}\n\t\t}\n\t}\n_')
+  STUDIO_CADDY=$(cat <<EOF
+	# Sorento designer studio.
+	handle /studio/* {
+		@cloudflare remote_ip ${CLOUDFLARE_RANGES}
+		@direct not remote_ip ${CLOUDFLARE_RANGES}
+		request_header @cloudflare X-Studio-Client {http.request.header.CF-Connecting-IP}
+		request_header @direct X-Studio-Client {remote_host}
+		reverse_proxy 127.0.0.1:3300 {
+			header_up Host {host}
+		}
+	}
+_
+EOF
+)
   STUDIO_CADDY="${STUDIO_CADDY%_}"
 fi
 TMP_CADDY=$(mktemp)

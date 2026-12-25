@@ -15,10 +15,10 @@ from fastapi.responses import JSONResponse, Response
 from sqlalchemy.orm import Session
 
 from app.database import get_db
-from app.services.throttle import Throttled, ThrottleService, client_ip
+from app.services.throttle import Throttled, ThrottleService
 
 from ..services.errors import P3Error
-from ..studio_adapter import auth, designs, guest, leads, pricing, products, quotations, renders, suggest_layout, symbols
+from ..studio_adapter import auth, contact, designs, guest, leads, pricing, products, quotations, renders, suggest_layout, symbols, visitor
 
 router = APIRouter()
 
@@ -67,7 +67,8 @@ def _signed_in(db: Session, request: Request, work: Callable[[auth.StudioUser], 
         user = auth.resolve(db, request.headers.get("authorization"), guest_scope)
         if user.guest:
             throttle = ThrottleService(db)
-            ip = client_ip(request)
+            # Per guest, not per address: every call comes from the studio server (``visitor``).
+            ip = user.user_ref
             try:
                 throttle.enforce_planner3d_studio_guest(ip=ip)
             except Throttled as exc:
@@ -100,18 +101,16 @@ async def launch(request: Request, db: Session = Depends(get_db)):
 
 @router.post("/v1/sorento/public/start")
 async def public_start(request: Request, db: Session = Depends(get_db)):
-    """G3: a public guest's first call. No bearer; every start counts in its own per-IP bucket, keyed by
-    ``client_ip`` (X-Forwarded-For only from a trusted proxy, SS-118)."""
+    """G3: a public guest's first call. No bearer; every start counts in the visitor's own bucket
+    (``visitor.address``: the address the studio signed; unsigned starts share one)."""
     body = await _body(request)
-    ip = client_ip(request)
+    ip = visitor.address(request)
 
     def work():
-        throttle = ThrottleService(db)
         try:
-            throttle.enforce_planner3d_studio_start(ip=ip)
+            ThrottleService(db).take_planner3d_studio_start(ip=ip)
         except Throttled as exc:
             return _too_many(exc)
-        throttle.record_planner3d_studio_start(ip=ip)
         return guest.start(db, body)
 
     return await _run(work)
@@ -120,8 +119,9 @@ async def public_start(request: Request, db: Session = Depends(get_db)):
 @router.get("/v1/auth/me")
 async def me(request: Request, db: Session = Depends(get_db)):
     def work(u: auth.StudioUser):
+        extra = {"consentText": contact.consent_text(db, u)} if u.guest else {}
         return {"user": {
-            "id": u.user_ref, "name": u.name, "email": None, "role": u.role, "organization_id": u.company_code,
+            **extra, "id": u.user_ref, "name": u.name, "email": None, "role": u.role, "organization_id": u.company_code,
             "organization_count": 1, "studio_access": True, "can_view_cost_price": False, "mask_cost_price": True,
             "guest": u.guest,
         }}
@@ -281,6 +281,12 @@ async def price_preview(design_id: str, request: Request, db: Session = Depends(
 async def suggest_layout_route(design_id: str, request: Request, db: Session = Depends(get_db)):
     body = await _body(request)
     return await _run(_signed_in(db, request, lambda u: suggest_layout.run(db, u, design_id, body), design_id))
+
+
+@router.post("/v1/studio/designs/{design_id}/contact")
+async def send_contact(design_id: str, request: Request, db: Session = Depends(get_db)):
+    body = await _body(request)
+    return await _run(_signed_in(db, request, lambda u: contact.send(db, u, design_id, body), design_id))
 
 
 @router.get("/v1/studio/designs/{design_id}/quotation")
