@@ -229,7 +229,8 @@ export function useTenantForm(
       onReload: () => setVersion((v) => v + 1),
       editable: !creating,
       editPermission: 'tenants.update',
-      initialEditing: creating ? true : initialEditing,
+      // A reload after an action shows the record, not the editor again.
+      initialEditing: creating ? true : initialEditing && version === 0,
       isDirty: formDirty,
       onSave,
       onCancel,
@@ -257,6 +258,7 @@ export function useTenantForm(
     actions,
     form,
     initialEditing,
+    version,
     tenantId,
     router,
     fetchRecordAt,

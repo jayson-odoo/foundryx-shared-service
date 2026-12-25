@@ -26,6 +26,7 @@ import {
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { Skeleton } from '@/components/ui/skeleton';
+import { buildListNav } from '@/lib/list-context';
 import { Container } from '@/components/common/container';
 import { RequirePermission } from '@/components/common/require-permission';
 import { ClampedText } from '@/components/platform/clamped-text';
@@ -37,6 +38,9 @@ import {
 import type { ResourceAction } from '@/components/platform/resource-list';
 
 const TYPES_PATH = '/documents/types';
+// The list stays mounted under the editor, so its state stays in the address.
+const withListState = (href: string) =>
+  buildListNav(href, { ctx: new URLSearchParams(window.location.search).get('ctx') });
 const stop = (e: React.MouseEvent) => e.stopPropagation();
 
 export default function DocumentTypesPage() {
@@ -50,10 +54,10 @@ export default function DocumentTypesPage() {
   const byWhom = useFxActorName();
 
   const openEditor = useCallback(
-    (id: string | 'new') => router.push(`${TYPES_PATH}?edit=${id}`),
+    (id: string | 'new') => router.push(withListState(`${TYPES_PATH}?edit=${id}`)),
     [router],
   );
-  const closeEditor = useCallback(() => router.push(TYPES_PATH), [router]);
+  const closeEditor = useCallback(() => router.push(withListState(TYPES_PATH)), [router]);
 
   const actions = useMemo<ResourceAction<AttachmentTypeRow>[]>(
     () => [
