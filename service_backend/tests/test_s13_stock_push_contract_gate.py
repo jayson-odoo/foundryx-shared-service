@@ -36,6 +36,7 @@ from modules.autocount.models import (
 )
 from modules.autocount.sinks import SINK_LOGGING
 from modules.autocount.sinks_sorento import (
+    CONTRACT_GATED_ENTITIES,
     SorentoContractInfo,
     SorentoSink,
     STOCK_BALANCES_CONTRACT_VERSION,
@@ -415,3 +416,44 @@ def test_sample_scope_preview_completion_echoes_pushgate_for_a_shut_stock_gate(
     assert task["pushGate"] == {
         "version": None, "requiredVersion": STOCK_BALANCES_CONTRACT_VERSION,
     }, task["pushGate"]
+
+
+# ── F1326: every gated entity waits while its gate is shut ──────────────────
+
+
+@pytest.mark.parametrize("answer", [None, SorentoContractInfo(version=2.0, entities=["suppliers"])],
+                         ids=["no-answer", "too-old"])
+@pytest.mark.parametrize("path", ["auto_push", "approve"])
+@pytest.mark.parametrize("entity_type", sorted(CONTRACT_GATED_ENTITIES))
+def test_no_gated_record_is_marked_sent_while_the_gate_is_shut(
+    monkeypatch, _stock_gate_rig, entity_type, path, answer
+):
+    """Brand and branch were missing from a second, hand-kept list, so the
+    logging sink marked them sent and they were never offered again. Reads the
+    gate table itself: a new gated entity is covered the day it is added."""
+    from app.models.background_job import JOB_NEEDS_REVIEW
+    from modules.autocount.services.company_service import CompanyService
+    from modules.autocount.services.sync_service import ContractGateRefused, SyncService
+    from tests.test_autocount_linked_documents import ENTITY_CONSIGNMENT, _staged
+
+    monkeypatch.setattr(SorentoSink, "fetch_contract_detail", lambda self: answer)
+    # A branch or a linked document needs a book before the gate is asked.
+    monkeypatch.setattr(CompanyService, "_book_kwargs", lambda *_args: {"book": "db1"})
+    db, company = _stock_gate_rig
+    row, job = _staged(
+        db, company.id, ENTITY_CONSIGNMENT,
+        **({"job_status": JOB_NEEDS_REVIEW} if path == "approve" else {}),
+    )
+    row.entity_type = entity_type
+    job.payload_json = {"companyId": company.id, "entityType": entity_type}
+    db.commit()
+
+    if path == "approve":
+        with pytest.raises(ContractGateRefused):
+            SyncService(db).approve(DEFAULT_TENANT_ID, job.id)
+    else:
+        summary = SyncService(db).auto_push(DEFAULT_TENANT_ID, company.id, entity_type, job_id=job.id)
+        assert summary["errorCode"] == "CONTRACT_GATE", summary
+
+    db.refresh(row)
+    assert row.status == STAGED and row.pushed_at is None
