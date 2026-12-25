@@ -12,6 +12,10 @@ this module); no separate worker process.
 from app.workflow_engine.worker import celery_app
 
 
+# Queue backlog + the retry backoff (6 retries, capped at 600 s each) with room.
+WORKER_TOLERANCE_SECONDS = 24 * 60 * 60
+
+
 @celery_app.task(
     name="payments.process_webhook",
     autoretry_for=(Exception,),
@@ -29,6 +33,12 @@ def process_payment_webhook(provider: str, connection_id: str, body_b64: str, he
     body = base64.b64decode(body_b64.encode())
     db = SessionLocal()
     try:
-        return PaymentGatewayService(db).ingest_webhook(provider, connection_id, body, headers)
+        # The receiver verified the timestamp against the strict window before
+        # queueing (FOSS-23); a backlog or a retry backoff must not turn that
+        # into a stale-event rejection here. Replays stay idempotent by event id.
+        return PaymentGatewayService(db).ingest_webhook(
+            provider, connection_id, body, headers,
+            tolerance_seconds=WORKER_TOLERANCE_SECONDS,
+        )
     finally:
         db.close()

@@ -19,7 +19,9 @@ from sqlalchemy.orm import Session
 
 from app.database import get_db
 from app.models.catalog import Product
-from modules.omnichannel.api_auth import ApiWorkspace, get_api_workspace
+from modules.omnichannel.api_auth import ApiWorkspace
+
+from ..tenant_gate import require_ideation_api_workspace
 
 from ..services.idea_types import list_idea_types
 from ..services.status_events import (
@@ -33,7 +35,7 @@ router = APIRouter()
 
 @router.get("/products")
 def list_intake_products(
-    api_ws: ApiWorkspace = Depends(get_api_workspace),
+    api_ws: ApiWorkspace = Depends(require_ideation_api_workspace),
     db: Session = Depends(get_db),
 ) -> list[dict]:
     """List the tenant's eligible ideation products (``kind == 'software'``).
@@ -56,7 +58,7 @@ def list_intake_products(
 
 @router.get("/idea-types")
 def list_intake_idea_types(
-    api_ws: ApiWorkspace = Depends(get_api_workspace),
+    api_ws: ApiWorkspace = Depends(require_ideation_api_workspace),
     db: Session = Depends(get_db),
 ) -> list[dict]:
     """The idea-type catalog (SS-IDEA-TYPE) - ``[{key, label, is_default}]`` in
@@ -73,7 +75,7 @@ def list_status_events(
     after: int = Query(0),
     limit: int = Query(DEFAULT_FEED_LIMIT, le=MAX_FEED_LIMIT),
     include_test: bool = Query(False, alias="includeTest"),
-    api_ws: ApiWorkspace = Depends(get_api_workspace),
+    api_ws: ApiWorkspace = Depends(require_ideation_api_workspace),
     db: Session = Depends(get_db),
 ) -> dict:
     """AC-94-66: tenant T's requester status-update events with

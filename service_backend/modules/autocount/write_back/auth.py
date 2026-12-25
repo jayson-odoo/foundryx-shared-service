@@ -13,6 +13,7 @@ from typing import Any, Dict, Mapping, Optional, Tuple
 
 from cryptography.fernet import InvalidToken
 
+from app.integrations.base import FieldProblem
 from app.secrets import decrypt_secret
 from modules.autocount.write_back import guard
 
@@ -70,9 +71,11 @@ def settings_problem(config: Optional[Mapping[str, Any]]) -> Optional[str]:
     header = str(cfg.get("apiKeyHeader") or "").strip() or DEFAULT_HEADER
     fmt = str(cfg.get("apiKeyFormat") or "") or DEFAULT_FORMAT
     if not _TOKEN.match(header) or header.lower() in _RESERVED:
-        return "The API key header is not a usable header name."
+        return FieldProblem("apiKeyHeader", "The API key header is not a usable header name.")
     if fmt.count(PLACEHOLDER) != 1 or not _printable(fmt) or fmt != fmt.strip():
-        return "The API key format must contain {key} exactly once, without spaces around it."
+        return FieldProblem(
+            "apiKeyFormat", "The API key format must contain {key} exactly once, without spaces around it."
+        )
     return None
 
 

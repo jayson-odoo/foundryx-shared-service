@@ -10,6 +10,18 @@ from decimal import Decimal
 from typing import Any, Dict, List, Optional, Protocol
 
 
+class FieldProblem(str):
+    """Why a config may not be saved, plus the config key it is about, so the
+    form can say it beside that field. A plain string to every other reader."""
+
+    field: str
+
+    def __new__(cls, field: str, message: str) -> "FieldProblem":
+        problem = super().__new__(cls, message)
+        problem.field = field
+        return problem
+
+
 @dataclass
 class TestResult:
     ok: bool
@@ -70,6 +82,8 @@ class IntegrationProvider(Protocol):
     # console, shown on the connection's page.
     # ``check_change(db, before, after)`` returns why a new config may not be
     # saved (409), ``check_disconnect(config)`` why the connection may not go.
+    # ``validate_config(config)`` returns why a config may not be saved (422).
+    # The two save checks return a ``FieldProblem`` whenever one field is wrong.
 
     def fields(self) -> List[Dict[str, Any]]:
         """Config schema rows (key/label/type/required/secret/…) for the

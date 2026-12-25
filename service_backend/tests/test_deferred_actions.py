@@ -6,9 +6,11 @@ back-dated `commit_at` rather than mocking the wall clock - deterministic and
 simpler), handler failure isolation, cross-tenant 404, window from settings,
 impersonation actor, and `users.trash` end to end.
 """
+import logging
 from datetime import datetime, timedelta, timezone
 
 import pytest
+from fastapi import HTTPException
 from sqlalchemy.sql import func
 
 from app.deferred_actions.registry import (
@@ -134,6 +136,8 @@ def _widget_execute(db, tenant_id, entity_id, payload, actor_user_id):
         raise RuntimeError("handler exploded")
     if entity_id in _WIDGET_STATE.get("missing_ids", set()):
         raise RuntimeError("widget no longer exists")
+    if entity_id in _WIDGET_STATE.get("http", {}):
+        raise HTTPException(_WIDGET_STATE["http"][entity_id], "Turn off Example Widget first.")
     _WIDGET_STATE[entity_id] = {"deleted": True, "actor": actor_user_id, "payload": payload}
 
 
@@ -984,3 +988,41 @@ def test_a_gone_target_message_never_carries_its_id(db):
         )
     assert gone not in str(exc.value)
     assert action_def.entity_type not in str(exc.value)
+
+
+# -- what the log says when a handler does not go through --------------------
+
+
+def _commit_one(db, entity_id):
+    admin = _admin(db)
+    svc = PendingActionService(db)
+    row = svc.park(
+        tenant_id=DEFAULT_TENANT_ID, actor=admin, requested_by_id=admin.id,
+        action_key="widget.delete", entity_type=TEST_ENTITY, entity_id=entity_id,
+    )
+    db.get(PendingAction, row.id).commit_at = _now() - timedelta(seconds=1)
+    db.commit()
+    assert svc.commit_due() == 1
+    settled = db.get(PendingAction, row.id)
+    assert settled.status == PENDING_ACTION_FAILED
+    return settled
+
+
+def test_an_expected_refusal_is_one_line_in_the_log(db, caplog):
+    _WIDGET_STATE["http"] = {"w-refused": 409}
+    with caplog.at_level(logging.INFO, logger="foundryx.deferred_actions"):
+        settled = _commit_one(db, "w-refused")
+    assert "Turn off Example Widget first." in settled.error_text
+    (record,) = [r for r in caplog.records if r.name == "foundryx.deferred_actions"]
+    assert record.levelno == logging.INFO and record.exc_info is None
+    assert "409" in record.getMessage() and settled.id in record.getMessage()
+    assert "Example Widget" not in record.getMessage()
+
+
+@pytest.mark.parametrize("state", [{"boom_ids": {"w-fault"}}, {"http": {"w-fault": 500}}])
+def test_a_fault_keeps_its_traceback_in_the_log(db, caplog, state):
+    _WIDGET_STATE.update(state)
+    with caplog.at_level(logging.INFO, logger="foundryx.deferred_actions"):
+        _commit_one(db, "w-fault")
+    (record,) = [r for r in caplog.records if r.name == "foundryx.deferred_actions"]
+    assert record.levelno == logging.ERROR and record.exc_info

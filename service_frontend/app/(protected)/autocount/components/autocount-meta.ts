@@ -213,10 +213,14 @@ export const AC_SQL_DB_ENTITY_TYPES: string[] = [
   'ar_outstanding',
   // SS-AR-KNOCKOFFS - the per-document knock-off record (contract 2.17).
   'ar_knockoffs',
+  // AR-DOCS-FEED-SS - every receivable document and its matches (contract 2.26).
+  'ar_documents',
   // SS-GL-JOURNALS - the per-month GL journal lines record (contract 2.19).
   'gl_journal_lines',
   // GL-ACCOUNTS-SS - one book's whole chart of accounts (contract 2.20).
   'gl_accounts',
+  // AUTOCOUNT-USERS-SS - AutoCount's own user list, a sql_db-only master.
+  'external_user',
 ];
 
 /**
