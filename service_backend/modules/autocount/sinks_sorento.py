@@ -620,11 +620,6 @@ PUSH_REFUSES_LOGGING_FALLBACK: Tuple[str, ...] = (
 )
 
 
-CONTRACT_VERSION_UNREADABLE_MESSAGE = (
-    "Sorento did not answer its contract version, so nothing was pushed. "
-    "Every record is still waiting. Try again once Sorento answers."
-)
-
 # ``SorentoSink.read_contract_detail`` stops retrying past this.
 CONTRACT_READ_RETRY_SECONDS = 30.0
 
@@ -873,6 +868,12 @@ class SorentoSinkError(Exception):
         super().__init__(message)
         self.status_code = status_code
         self.body = body
+
+
+CONTRACT_VERSION_UNREADABLE_MESSAGE = (
+    "Sorento did not answer its contract version, so nothing was pushed. "
+    "Every record is still waiting. Try again once Sorento answers."
+)
 
 
 class SinkContractUnreadable(SorentoSinkError):
