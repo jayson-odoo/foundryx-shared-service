@@ -149,7 +149,7 @@ export function useTenantActions(): ResourceAction<TenantListItem>[] {
         // Legacy privilege boundary by TARGET flags (mirrors the backend):
         // archive-like → tenants.archive, everything else → tenants.suspend.
         permission: target?.isArchived ? 'tenants.archive' : 'tenants.suspend',
-        surfaces: { row: true, bulk: true },
+        surfaces: { row: true, bulk: true, form: true },
         isVisible: (rows: TenantListItem[]) =>
           rows.length > 0 &&
           rows.every((t) => !t.isPlatform && Boolean(edgeForRow(edges, t))),
@@ -230,7 +230,7 @@ export function useTenantActions(): ResourceAction<TenantListItem>[] {
       icon: Trash2,
       tone: 'destructive',
       permission: 'tenants.delete',
-      surfaces: { row: true, bulk: true },
+      surfaces: { row: true, bulk: true, form: true },
       isVisible: (rows) =>
         rows.length > 0 && rows.every((t) => !t.isPlatform && rowIsArchived(t)),
       confirm: {
@@ -275,7 +275,9 @@ export function useTenantActions(): ResourceAction<TenantListItem>[] {
         } else {
           toast.success(`Deleted ${rows.length} tenant(s) permanently.`);
         }
-        rt.reload();
+        // From the tenant's own page there is nothing left to show.
+        if (rt.backHref) router.push(rt.backHref);
+        else rt.reload();
       },
     };
 

@@ -248,7 +248,7 @@ function Shell({
         onClick={onPrimary}
         onContextMenu={onContextMenu}
         className={cn(
-          'grid cursor-pointer grid-cols-[auto_1fr_8rem_6rem_9rem] items-center gap-3 rounded-md border-b px-3 py-2.5 text-sm transition last:border-b-0',
+          'grid cursor-pointer grid-cols-[auto_minmax(0,1fr)] items-center sm:grid-cols-[auto_1fr_8rem_6rem_9rem] gap-3 rounded-md border-b px-3 py-2.5 text-sm transition last:border-b-0',
           selected ? 'bg-primary/10' : 'hover:bg-muted/60',
           isOver && 'ring-2 ring-primary',
         )}

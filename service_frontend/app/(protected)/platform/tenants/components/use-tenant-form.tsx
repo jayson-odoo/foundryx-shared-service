@@ -69,6 +69,8 @@ export function useTenantForm(
   const [tenant, setTenant] = useState<TenantDetail | null>(null);
   const [isLoading, setIsLoading] = useState(true);
   const [notFound, setNotFound] = useState(false);
+  // Bumped after an action on this page changed the tenant (F267).
+  const [version, setVersion] = useState(0);
 
   const form = useForm<TenantFormValues>({
     mode: 'onTouched',
@@ -102,7 +104,7 @@ export function useTenantForm(
       active = false;
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [tenantId, creating]);
+  }, [tenantId, creating, version]);
 
   // Stable across renders (fix round 2, AC-DLA-30/31 D7) - see use-user-form.tsx.
   const fetchRecordAt = useCallback(
@@ -224,6 +226,7 @@ export function useTenantForm(
       initialTabId: 'details',
       actions,
       actionRows: tenant ? [tenant] : [],
+      onReload: () => setVersion((v) => v + 1),
       editable: !creating,
       editPermission: 'tenants.update',
       initialEditing: creating ? true : initialEditing,

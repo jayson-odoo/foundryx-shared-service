@@ -342,7 +342,7 @@ export function AssignedUsersTab({ roleId, creating, roleName }: AssignedUsersTa
               onChange={(e) => setSearch(e.target.value)}
             />
           </div>
-          <div className="flex items-center gap-2">
+          <div className="flex w-full flex-wrap items-center gap-2 sm:w-auto">
             <MultiSelect
               options={assignableOptions}
               value={picked}
@@ -351,7 +351,7 @@ export function AssignedUsersTab({ roleId, creating, roleName }: AssignedUsersTa
               searchPlaceholder="Search users…"
               emptyText="No more users to assign."
               size="sm"
-              className="w-64"
+              className="w-full sm:w-64"
             />
             <Button variant="primary" size="sm" onClick={assign} disabled={busy || !picked.length}>
               <UserPlus />
@@ -373,7 +373,7 @@ export function AssignedUsersTab({ roleId, creating, roleName }: AssignedUsersTa
           </div>
         ) : (
           <div className="flex flex-col">
-            <div className="grid grid-cols-[1fr_140px_120px_40px] items-center gap-3 border-b border-border py-2 text-xs font-semibold uppercase tracking-wide text-muted-foreground">
+            <div className="hidden grid-cols-[1fr_140px_120px_40px] items-center gap-3 border-b border-border py-2 text-xs font-semibold uppercase tracking-wide text-muted-foreground sm:grid">
               <span>User</span>
               <span>Joined</span>
               <span>Status</span>
@@ -382,15 +382,15 @@ export function AssignedUsersTab({ roleId, creating, roleName }: AssignedUsersTa
             {assigned.map((u) => (
               <div
                 key={u.id}
-                className="grid grid-cols-[1fr_140px_120px_40px] items-center gap-3 border-b border-border py-2.5 last:border-0"
+                className="grid grid-cols-[minmax(0,1fr)_auto] items-center gap-x-3 gap-y-1.5 border-b border-border py-2.5 last:border-0 sm:grid-cols-[1fr_140px_120px_40px] sm:gap-3"
               >
-                <Link href={userFormPath(u.id)} className="group flex items-center gap-2.5">
+                <Link href={userFormPath(u.id)} className="group flex min-w-0 items-center gap-2.5">
                   <Initials name={u.name} email={u.email} />
-                  <div className="flex flex-col">
+                  <div className="flex min-w-0 flex-col">
                     <span className="text-sm font-medium text-foreground leading-tight transition-colors group-hover:text-primary">
                       {u.name ?? '-'}
                     </span>
-                    <span className="text-xs text-muted-foreground">{u.email}</span>
+                    <span className="break-all text-xs text-muted-foreground">{u.email}</span>
                   </div>
                 </Link>
                 <span className="text-sm text-muted-foreground">{formatDateTime(u.assignedAt)}</span>
@@ -399,6 +399,7 @@ export function AssignedUsersTab({ roleId, creating, roleName }: AssignedUsersTa
                   variant="ghost"
                   size="sm"
                   mode="icon"
+                  className="col-start-2 row-start-1 justify-self-end sm:col-start-auto sm:row-start-auto sm:justify-self-auto"
                   aria-label={`Unassign ${u.name ?? u.email}`}
                   onClick={() => void remove(u.id)}
                 >

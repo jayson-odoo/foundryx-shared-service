@@ -1012,7 +1012,7 @@ def test_an_expected_refusal_is_one_line_in_the_log(db, caplog):
     _WIDGET_STATE["http"] = {"w-refused": 409}
     with caplog.at_level(logging.INFO, logger="foundryx.deferred_actions"):
         settled = _commit_one(db, "w-refused")
-    assert "Turn off Example Widget first." in settled.error_text
+    assert settled.error_text == "Turn off Example Widget first."  # no "409: " in front (F331)
     (record,) = [r for r in caplog.records if r.name == "foundryx.deferred_actions"]
     assert record.levelno == logging.INFO and record.exc_info is None
     assert "409" in record.getMessage() and settled.id in record.getMessage()
@@ -1026,3 +1026,14 @@ def test_a_fault_keeps_its_traceback_in_the_log(db, caplog, state):
         _commit_one(db, "w-fault")
     (record,) = [r for r in caplog.records if r.name == "foundryx.deferred_actions"]
     assert record.levelno == logging.ERROR and record.exc_info
+
+
+@pytest.mark.parametrize("detail, shown", [
+    ("Turn it off first.", "Turn it off first."),
+    ({"code": "in_use", "message": "It is still in use."}, "It is still in use."),
+    ({"fieldErrors": {"name": "Taken"}}, "The action could not be completed"),
+])
+def test_a_refused_action_shows_the_sentence_and_nothing_technical(detail, shown):
+    from app.deferred_actions.service import _reason
+
+    assert _reason(HTTPException(409, detail=detail)) == shown
