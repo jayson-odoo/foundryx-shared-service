@@ -134,9 +134,38 @@ describe('column widths', () => {
 
   it('phone: never the desktop width; its own, else the default', async () => {
     phone();
-    saved({ widths: { name: 600, city: 500 }, phoneWidths: { city: 120 } });
+    saved({ widths: { city: 600, note: 500 }, phoneWidths: { note: 130 } });
     render(<ResourceList config={config} />);
-    await waitFor(() => expect(width('City')).toContain('120'));
+    await waitFor(() => expect(width('Note')).toContain('130'));
+    expect(width('City')).toContain('150');
+  });
+
+  // It stays in view: 341 px of table must still show a whole time (155 px) next to it and the row menu (60 px).
+  it('phone: the column that stays in view starts narrow, whichever it is', async () => {
+    phone();
+    render(<ResourceList config={config} />);
+    await waitFor(() => expect(width('Name')).toContain('120'));
+    expect(width('City')).toContain('150');
+  });
+
+  it('phone: it follows the saved order and hidden columns', async () => {
+    phone();
+    saved({ order: ['name', 'note', 'city'], hidden: ['name'] });
+    render(<ResourceList config={config} />);
+    await waitFor(() => expect(width('Note')).toContain('120'));
+    expect(width('City')).toContain('150');
+  });
+
+  it('phone: a width chosen on the phone wins', async () => {
+    phone();
+    saved({ phoneWidths: { name: 200 } });
+    render(<ResourceList config={config} />);
+    await waitFor(() => expect(width('Name')).toContain('200'));
+  });
+
+  it('desktop: the first column keeps its own width', async () => {
+    render(<ResourceList config={config} />);
+    await screen.findByText('name-cell');
     expect(width('Name')).toContain('150');
   });
 });
