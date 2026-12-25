@@ -7,6 +7,8 @@ const h = vi.hoisted(() => ({
   push: vi.fn(),
   removeUser: vi.fn(),
   assignUsers: vi.fn(),
+  assignable: vi.fn(),
+  toastError: vi.fn(),
   users: vi.fn(),
   permissions: ['roles.update'],
 }));
@@ -36,19 +38,14 @@ vi.mock('@/services/terminology-service', () => ({
 vi.mock('@/providers/import-activity-provider', () => ({
   useImportActivity: () => ({ openImport: vi.fn() }),
 }));
+vi.mock('@/lib/toast', () => ({
+  toast: { error: h.toastError, success: vi.fn(), fxDone: vi.fn() },
+}));
 vi.mock('@/hooks/use-fx', () => ({ useFx: () => false }));
 vi.mock('@/services/role-service', () => ({
   roleService: {
     getAssignedUsers: h.users,
-    listAssignable: vi.fn(async () => [
-      {
-        id: 'u9',
-        name: 'Zzt New',
-        email: 'zzt.new@example.com',
-        avatar: null,
-        status: 'ACTIVE',
-      },
-    ]),
+    listAssignable: h.assignable,
     assignUsers: h.assignUsers,
     removeUser: h.removeUser,
   },
@@ -68,11 +65,14 @@ beforeEach(() => {
   h.permissions = ['roles.update'];
   h.users.mockImplementation(async () => [USER]);
   h.removeUser.mockResolvedValue(undefined);
+  h.assignable.mockImplementation(async () => [
+    { ...USER, id: 'u9', name: 'Zzt New', email: 'zzt.new@example.com' },
+  ]);
 });
 
 const row = async () => (await screen.findByText('Zzt Person')).closest('tr')!;
 
-it('a user is one row with one value per column, also on a phone (F305)', async () => {
+it('a user is one row with one value per column (F305)', async () => {
   render(<AssignedUsersTab roleId="r1" creating={false} />);
   const cells = within(await row()).getAllByRole('cell');
   const holding = (text: string) =>
@@ -162,13 +162,19 @@ it('the search reaches the server', async () => {
 });
 
 it('without roles.update there is nothing to press that the server refuses', async () => {
+  const user = userEvent.setup();
   h.permissions = ['roles.read'];
   render(<AssignedUsersTab roleId="r1" creating={false} />);
-  expect(
-    within(await row()).queryByRole('button', { name: 'Actions' }),
-  ).not.toBeInTheDocument();
+  await row();
   expect(
     screen.queryByRole('button', { name: 'Assign user' }),
+  ).not.toBeInTheDocument();
+  await user.click(
+    within(await row()).getByRole('button', { name: 'Actions' }),
+  );
+  await screen.findByRole('menuitem', { name: 'View full text' });
+  expect(
+    screen.queryByRole('menuitem', { name: 'Unassign' }),
   ).not.toBeInTheDocument();
 });
 
@@ -188,4 +194,33 @@ it('a refused assignment says why and keeps the picks', async () => {
     'You cannot grant this role.',
   );
   expect(screen.getByRole('button', { name: 'Assign' })).toBeEnabled();
+});
+
+it('right-click, which is long-press on a phone, offers the name and email uncut', async () => {
+  const user = userEvent.setup();
+  render(<AssignedUsersTab roleId="r1" creating={false} />);
+  await user.pointer({ keys: '[MouseRight]', target: await row() });
+  await user.click(
+    await screen.findByRole('menuitem', { name: 'View full text' }),
+  );
+  const dialog = await screen.findByRole('dialog', { name: 'Full text' });
+  expect(dialog).toHaveTextContent('Zzt Person');
+  expect(dialog).toHaveTextContent('zzt.person@example.com');
+  expect(h.push).not.toHaveBeenCalled();
+});
+
+it('while the role is edited, a click on a row does not leave the page', async () => {
+  const user = userEvent.setup();
+  render(<AssignedUsersTab roleId="r1" creating={false} editing />);
+  await row();
+  await user.click(screen.getByText('zzt.person@example.com'));
+  expect(h.push).not.toHaveBeenCalled();
+});
+
+it('says so when the users to assign cannot be read', async () => {
+  h.assignable.mockRejectedValue(new Error('Service unavailable.'));
+  render(<AssignedUsersTab roleId="r1" creating={false} />);
+  await waitFor(() =>
+    expect(h.toastError).toHaveBeenCalledWith('Service unavailable.'),
+  );
 });

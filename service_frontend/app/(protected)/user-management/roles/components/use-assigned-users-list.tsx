@@ -6,7 +6,7 @@ import { useMemo } from 'react';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import type { ColumnDef } from '@tanstack/react-table';
-import { UserMinus } from 'lucide-react';
+import { TextSearch, UserMinus } from 'lucide-react';
 import type { FilterFieldDef } from '@/types/resource';
 import type { RoleUser } from '@/types/role';
 import { applyClientQuery, type ClientListSpec } from '@/lib/client-list-query';
@@ -65,14 +65,19 @@ export interface UseAssignedUsersListParams {
   roleId: string;
   /** Changes after an assign, an unassign or an undo: the list reads again. */
   version: number;
+  /** The role is being edited: a click on a row must not leave the page. */
+  editing: boolean;
   onAssign: () => void;
+  onViewText: (user: RoleUser) => void;
   onUnassign: (user: RoleUser) => Promise<void>;
 }
 
 export function useAssignedUsersList({
   roleId,
   version,
+  editing,
   onAssign,
+  onViewText,
   onUnassign,
 }: UseAssignedUsersListParams): ResourceListConfig<RoleUser> {
   const router = useRouter();
@@ -80,6 +85,13 @@ export function useAssignedUsersList({
 
   return useMemo<ResourceListConfig<RoleUser>>(() => {
     const actions: ResourceAction<RoleUser>[] = [
+      {
+        id: 'view-text',
+        label: 'View full text',
+        icon: TextSearch,
+        surfaces: { row: true },
+        run: (rows) => rows[0] && onViewText(rows[0]),
+      },
       {
         id: 'unassign',
         label: 'Unassign',
@@ -181,7 +193,8 @@ export function useAssignedUsersList({
         viewKey: 'roles.assigned-users',
         columns,
         getRowId: (u) => u.id,
-        rowHref: (u) => userFormPath(u.id),
+        // '#': no way out by a stray click while the role has unsaved edits.
+        rowHref: (u) => (editing ? '#' : userFormPath(u.id)),
         fetcher: async (query) => {
           void version; // a new version is a new fetcher, so the list reads again
           return applyClientQuery(
@@ -199,11 +212,22 @@ export function useAssignedUsersList({
       }),
       // Not `rowHref`: that adds this list's state to the address, and the
       // user's page would read it as the Users list it was opened from.
-      onRowSelect: (u) => router.push(userFormPath(u.id)),
+      onRowSelect: editing
+        ? undefined
+        : (u) => router.push(userFormPath(u.id)),
       filterFields: FILTER_FIELDS,
       createVariant: 'outline',
       enableStatusViews: false,
       pinRowActions: true,
     };
-  }, [roleId, version, onAssign, onUnassign, formatDmyDateTime, router]);
+  }, [
+    roleId,
+    version,
+    editing,
+    onAssign,
+    onViewText,
+    onUnassign,
+    formatDmyDateTime,
+    router,
+  ]);
 }

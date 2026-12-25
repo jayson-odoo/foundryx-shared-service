@@ -22,6 +22,7 @@ import { groupPermissionsByModule } from './group-permissions';
 import type { RoleFormValues } from './role-schema';
 import { FxPermissionsTab } from './fx-permissions-tab';
 import { AssignUsersDialog } from './assign-users-dialog';
+import { AssignedUserTextDialog } from './assigned-user-text-dialog';
 import { useAssignedUsersList } from './use-assigned-users-list';
 
 /* ─────────────────────────── Settings tab ─────────────────────────── */
@@ -198,20 +199,27 @@ function PermissionsTabLegacy({ form, editing, catalog }: PermissionsTabProps) {
 export interface AssignedUsersTabProps {
   roleId: string | null;
   creating: boolean;
+  editing?: boolean;
   /** The role's name, for the done toasts under the Foundryx UIUX switch. */
   roleName?: string;
 }
 
-export function AssignedUsersTab({ roleId, creating, roleName }: AssignedUsersTabProps) {
+export function AssignedUsersTab({ roleId, creating, editing = false, roleName }: AssignedUsersTabProps) {
   // Foundryx UIUX switch only: done toasts with Undo. The requests are the
   // same in both looks; Undo sends the existing opposite request.
   const fx = useFx();
   const [assignable, setAssignable] = useState<AssignableUser[]>([]);
   const [assigning, setAssigning] = useState(false);
+  const [textOf, setTextOf] = useState<RoleUser | null>(null);
   const [version, setVersion] = useState(0);
 
   const loadAssignable = useCallback(async () => {
-    if (roleId) setAssignable(await roleService.listAssignable(roleId));
+    if (!roleId) return;
+    try {
+      setAssignable(await roleService.listAssignable(roleId));
+    } catch (e) {
+      toast.error(e instanceof Error ? e.message : 'Could not load the users to assign.');
+    }
   }, [roleId]);
 
   useEffect(() => {
@@ -261,7 +269,9 @@ export function AssignedUsersTab({ roleId, creating, roleName }: AssignedUsersTa
   const listConfig = useAssignedUsersList({
     roleId: roleId ?? '',
     version,
+    editing,
     onAssign: openAssign,
+    onViewText: setTextOf,
     onUnassign: unassign,
   });
 
@@ -313,6 +323,7 @@ export function AssignedUsersTab({ roleId, creating, roleName }: AssignedUsersTa
       {assigning && (
         <AssignUsersDialog assignable={assignable} onClose={() => setAssigning(false)} onAssign={assign} />
       )}
+      {textOf && <AssignedUserTextDialog user={textOf} onClose={() => setTextOf(null)} />}
     </>
   );
 }
