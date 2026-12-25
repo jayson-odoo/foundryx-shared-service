@@ -348,10 +348,24 @@ ${STUDIO_CADDY}	# Everything else -> frontend (Next pages + /api/auth NextAuth).
 	tls ${TLS_EMAIL}
 }
 EOF
+# The new file is checked on its own BEFORE it is installed; the main config can only be checked with it in place
+# (it imports it), so a refusal there puts the old file back. A refused file never stays: the next Caddy restart
+# would otherwise fail on it and take every site down.
+sudo caddy validate --config "$TMP_CADDY" --adapter caddyfile \
+  || { rm -f "$TMP_CADDY"; abort_new_color backend "Caddy refused the new site file"; }
+OLD_CADDY=$(mktemp)  # stays empty when there is no site file yet
+if [ -e "$CADDY_SITE_FILE" ]; then
+  cat "$CADDY_SITE_FILE" > "$OLD_CADDY" || abort_new_color backend "Caddy site file cannot be read"
+fi
 sudo install -m 0644 "$TMP_CADDY" "$CADDY_SITE_FILE"
 rm -f "$TMP_CADDY"
-sudo caddy validate --config "$CADDY_CONFIG" --adapter caddyfile
-sudo caddy reload --config "$CADDY_CONFIG" --adapter caddyfile
+if ! sudo caddy validate --config "$CADDY_CONFIG" --adapter caddyfile \
+  || ! sudo caddy reload --config "$CADDY_CONFIG" --adapter caddyfile; then
+  sudo install -m 0644 "$OLD_CADDY" "$CADDY_SITE_FILE"
+  rm -f "$OLD_CADDY"
+  abort_new_color backend "Caddy refused the new config, the old site file is back"
+fi
+rm -f "$OLD_CADDY"
 
 # 5. Drain - let nginx finish in-flight requests on the OLD color.
 echo "==> Draining ${DRAIN_SECONDS}s"

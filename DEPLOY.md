@@ -333,7 +333,9 @@ Variable in GitHub and re-run the workflow - never SSH in to hand-edit `.env`.
    ```
    (If foundryx is the only site, set both `CADDY_SITE_FILE` and `CADDY_CONFIG` to
    `/etc/caddy/Caddyfile`.) The deploy user needs passwordless `sudo caddy
-   validate` / `caddy reload` / `install`. Each swap the script writes:
+   validate` / `caddy reload` / `install`. The new file is validated on its own
+   before it is installed; if the main config then refuses it, the old file is put
+   back and the old color keeps serving. Each swap the script writes:
    ```caddyfile
    icp-demo.foundryx.my {
        @connector_wellknown path /.well-known/oauth-authorization-server/be/* /.well-known/oauth-protected-resource/be/*
