@@ -1,6 +1,6 @@
 'use client';
 
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useMemo, useState } from 'react';
 import type { UseFormReturn } from 'react-hook-form';
 import { Info } from 'lucide-react';
 import { toast } from '@/lib/toast';
@@ -11,8 +11,10 @@ import { Input } from '@/components/ui/input';
 import { Textarea } from '@/components/ui/textarea';
 import { FormRow } from '@/components/platform/resource-form';
 import { MultiSelect } from '@/components/platform/multi-select';
+import { ChangeHint } from '@/components/platform/change-hint';
 import { ResourceList } from '@/components/platform/resource-list';
 import { useDatetime } from '@/hooks/use-datetime';
+import { useCan } from '@/hooks/use-can';
 import { useFx } from '@/hooks/use-fx';
 import { keysForResource, mergeResourceGrants } from '@/lib/permissions';
 import { roleService } from '@/services/role-service';
@@ -206,22 +208,11 @@ export function AssignedUsersTab({ roleId, creating, roleName }: AssignedUsersTa
   // Foundryx UIUX switch only: done toasts with Undo. The requests are the
   // same in both looks; Undo sends the existing opposite request.
   const fx = useFx();
-  const [assignable, setAssignable] = useState<AssignableUser[]>([]);
   const [assigning, setAssigning] = useState(false);
+  const { can } = useCan();
   const [version, setVersion] = useState(0);
 
-  const loadAssignable = useCallback(async () => {
-    if (roleId) setAssignable(await roleService.listAssignable(roleId));
-  }, [roleId]);
-
-  useEffect(() => {
-    if (!creating) void loadAssignable();
-  }, [creating, loadAssignable]);
-
-  const reload = useCallback(async () => {
-    setVersion((v) => v + 1);
-    await loadAssignable();
-  }, [loadAssignable]);
+  const reload = useCallback(() => setVersion((v) => v + 1), []);
 
   const unassign = useCallback(
     async (user: RoleUser) => {
@@ -242,7 +233,7 @@ export function AssignedUsersTab({ roleId, creating, roleName }: AssignedUsersTa
           } catch (e) {
             toast.error(e instanceof Error ? e.message : 'Could not undo that.');
           }
-          await reload();
+          reload();
         };
         toast.fxDone({
           what: `${user.name ?? user.email} removed from ${roleName ?? 'this role'}`,
@@ -252,7 +243,7 @@ export function AssignedUsersTab({ roleId, creating, roleName }: AssignedUsersTa
       } else {
         toast.success('User unassigned.');
       }
-      await reload();
+      reload();
     },
     [roleId, roleName, fx, reload],
   );
@@ -279,13 +270,13 @@ export function AssignedUsersTab({ roleId, creating, roleName }: AssignedUsersTa
     );
   }
 
-  async function assign(ids: string[]) {
+  async function assign(users: AssignableUser[]) {
     if (!roleId) return;
+    const ids = users.map((u) => u.id);
     await roleService.assignUsers(roleId, ids);
     setAssigning(false);
     if (fx) {
-      const first = assignable.find((u) => u.id === ids[0]);
-      const who = ids.length === 1 && first ? (first.name ?? first.email) : `${ids.length} users`;
+      const who = users.length === 1 ? (users[0].name ?? users[0].email) : `${users.length} users`;
       toast.fxDone({
         what: `${who} added to ${roleName ?? 'this role'}`,
         byWhom: 'you',
@@ -294,7 +285,7 @@ export function AssignedUsersTab({ roleId, creating, roleName }: AssignedUsersTa
     } else {
       toast.success(`Assigned ${ids.length} user(s).`);
     }
-    await reload();
+    reload();
   }
 
   // Undo for the fx done toast: the existing opposite request.
@@ -304,14 +295,15 @@ export function AssignedUsersTab({ roleId, creating, roleName }: AssignedUsersTa
     } catch (e) {
       toast.error(e instanceof Error ? e.message : 'Could not undo that.');
     }
-    await reload();
+    reload();
   }
 
   return (
     <>
+      {can('roles.update') && <ChangeHint id="role-assign-user">New: Assign user is on the list.</ChangeHint>}
       <ResourceList config={listConfig} hideHeader />
       {assigning && (
-        <AssignUsersDialog assignable={assignable} onClose={() => setAssigning(false)} onAssign={assign} />
+        <AssignUsersDialog roleId={roleId} onClose={() => setAssigning(false)} onAssign={assign} />
       )}
     </>
   );

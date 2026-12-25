@@ -1,13 +1,21 @@
-import { render, screen, waitFor, within } from '@testing-library/react';
+import {
+  render,
+  renderHook,
+  screen,
+  waitFor,
+  within,
+} from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { beforeEach, expect, it, vi } from 'vitest';
 import { AssignedUsersTab } from './role-form-fields';
+import { useAssignedUsersList } from './use-assigned-users-list';
 
 const h = vi.hoisted(() => ({
   push: vi.fn(),
   removeUser: vi.fn(),
   assignUsers: vi.fn(),
   users: vi.fn(),
+  assignable: vi.fn(),
   permissions: ['roles.update'],
 }));
 vi.mock('next/navigation', () => ({
@@ -40,15 +48,7 @@ vi.mock('@/hooks/use-fx', () => ({ useFx: () => false }));
 vi.mock('@/services/role-service', () => ({
   roleService: {
     getAssignedUsers: h.users,
-    listAssignable: vi.fn(async () => [
-      {
-        id: 'u9',
-        name: 'Zzt New',
-        email: 'zzt.new@example.com',
-        avatar: null,
-        status: 'ACTIVE',
-      },
-    ]),
+    listAssignable: h.assignable,
     assignUsers: h.assignUsers,
     removeUser: h.removeUser,
   },
@@ -66,6 +66,15 @@ const USER = {
 beforeEach(() => {
   vi.clearAllMocks();
   h.permissions = ['roles.update'];
+  h.assignable.mockResolvedValue([
+    {
+      id: 'u9',
+      name: 'Zzt New',
+      email: 'zzt.new@example.com',
+      avatar: null,
+      status: 'ACTIVE',
+    },
+  ]);
   h.users.mockImplementation(async () => [USER]);
   h.removeUser.mockResolvedValue(undefined);
 });
@@ -188,4 +197,95 @@ it('a refused assignment says why and keeps the picks', async () => {
     'You cannot grant this role.',
   );
   expect(screen.getByRole('button', { name: 'Assign' })).toBeEnabled();
+});
+
+it('a save under way keeps the popup open, so a refusal is always seen', async () => {
+  const user = userEvent.setup();
+  let refuse!: (e: Error) => void;
+  h.assignUsers.mockImplementation(
+    () => new Promise((_, reject) => (refuse = reject)),
+  );
+  render(<AssignedUsersTab roleId="r1" creating={false} />);
+  await row();
+  await user.click(screen.getByRole('button', { name: 'Assign user' }));
+  await user.click(
+    within(await screen.findByRole('dialog')).getByRole('combobox'),
+  );
+  await user.click(await screen.findByRole('option', { name: /Zzt New/ }));
+  await user.keyboard('{Escape}');
+  await user.click(await screen.findByRole('button', { name: 'Assign' }));
+  expect(screen.getByRole('button', { name: 'Cancel' })).toBeDisabled();
+  await user.keyboard('{Escape}');
+  refuse(new Error('You cannot grant this role.'));
+  expect(await screen.findByRole('alert')).toHaveTextContent(
+    'You cannot grant this role.',
+  );
+});
+
+it('users that could not be loaded are an error with Try again, not an empty list', async () => {
+  const user = userEvent.setup();
+  h.assignable.mockRejectedValueOnce(new Error('Server is busy.'));
+  render(<AssignedUsersTab roleId="r1" creating={false} />);
+  await row();
+  await user.click(screen.getByRole('button', { name: 'Assign user' }));
+  const dialog = await screen.findByRole('dialog');
+  expect(await within(dialog).findByRole('alert')).toHaveTextContent(
+    'Server is busy.',
+  );
+  await user.click(within(dialog).getByRole('button', { name: 'Try again' }));
+  await user.click(await within(dialog).findByRole('combobox'));
+  expect(
+    await screen.findByRole('option', { name: /Zzt New/ }),
+  ).toBeInTheDocument();
+});
+
+it('filters by status', async () => {
+  const { result } = renderHook(() =>
+    useAssignedUsersList({
+      roleId: 'r1',
+      version: 0,
+      onAssign: vi.fn(),
+      onUnassign: vi.fn(),
+    }),
+  );
+  h.users.mockImplementation(async () => [
+    USER,
+    { ...USER, id: 'u2', status: 'BLOCKED' },
+  ]);
+  const status = result.current.filterFields.find((f) => f.field === 'status');
+  expect(status?.options?.map((o) => o.value)).toContain('BLOCKED');
+  const list = await result.current.fetcher({
+    page: 0,
+    pageSize: 25,
+    search: '',
+    sort: null,
+    statusView: 'active',
+    filter: {
+      kind: 'group',
+      combinator: 'and',
+      rules: [
+        {
+          kind: 'condition',
+          field: 'status',
+          operator: 'in',
+          value: ['BLOCKED'],
+        },
+      ],
+    },
+  });
+  expect(list.data.map((u) => u.id)).toEqual(['u2']);
+});
+
+it('says once where assigning moved, only to people who can assign', async () => {
+  const { unmount } = render(<AssignedUsersTab roleId="r1" creating={false} />);
+  expect(
+    await screen.findByText('New: Assign user is on the list.'),
+  ).toBeInTheDocument();
+  unmount();
+  h.permissions = [];
+  render(<AssignedUsersTab roleId="r1" creating={false} />);
+  await row();
+  expect(
+    screen.queryByText('New: Assign user is on the list.'),
+  ).not.toBeInTheDocument();
 });
