@@ -16,7 +16,9 @@ import type { ColumnDef } from '@tanstack/react-table';
 import { act, render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { FxResourceList } from '@/components/fx/list/fx-resource-list';
 import { decodeListQuery, encodeListQuery } from '@/lib/list-context';
+import { writeListUrlState } from '@/lib/list-url-state';
 import { ResourceList } from './resource-list';
 import type { ResourceListConfig } from './types';
 
@@ -96,6 +98,18 @@ afterEach(() => {
 });
 
 describe('ResourceList URL state survives a remount', () => {
+  it.each([
+    ['the current look', ResourceList],
+    ['the new look', FxResourceList],
+  ])('%s opens a list mounted again with its own last state (F309)', async (_look, List) => {
+    // Document types: saving mounts the list again, and the router still knows the page-load address.
+    const now = { page: 0, pageSize: 25, search: 'new', sort: null, filter: null, statusView: 'active' as const };
+    writeListUrlState('records.list', encodeListQuery(now));
+    render(<List config={config()} />);
+    await waitFor(() => expect(fetcher).toHaveBeenCalled());
+    expect(fetcher.mock.calls[0][0].search).toBe('new');
+  });
+
   it('a list mounted again (Pull only -> Push) restores the CURRENT search, not the page-load one', async () => {
     const user = userEvent.setup();
     const first = render(<ResourceList config={config()} hideHeader restoreFromCtx />);

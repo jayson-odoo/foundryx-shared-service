@@ -184,6 +184,7 @@ export function FxResourceList<T extends object>({
     defaultPageSize: pageRows,
     filterFields: config.filterFields,
     timeZone,
+    listKey: config.viewKey,
   });
 
   const [rowMenu, setRowMenu] = useState<{ row: T; x: number; y: number; n: number } | null>(null);
