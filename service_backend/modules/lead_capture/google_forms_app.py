@@ -190,7 +190,7 @@ class GoogleFormsProvider:
                 return "The Client secret does not belong to this Client ID. Copy it again from Google."
             return "Google does not know this Client ID, or the Client secret is wrong. Copy both again from Google."
         if error in ("unauthorized_client", "deleted_client", "disabled_client"):
-            return "Google does not let this Client ID be used. Check in Google that it is a Web application and is switched on."
+            return "Google refused this Client ID. Check in Google that it is a Web application and is switched on."
         return "Google gave no clear answer about the Client ID. Try again."
 
     def _key_problem(self, key: str) -> Optional[str]:

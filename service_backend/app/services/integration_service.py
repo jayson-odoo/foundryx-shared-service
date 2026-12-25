@@ -444,9 +444,11 @@ class IntegrationService:
         if clause is not None:
             q = q.filter(clause)
         total = q.count()
-        order = columns.get(sort_by or "at", ConnectionEvent.created_at)
-        newest = (ConnectionEvent.created_at.desc(), ConnectionEvent.id.desc())
-        q = q.order_by(order.asc() if sort_dir == "asc" else order.desc(), *newest)
+        # A column this trail holds no value for (from, to) leaves newest first.
+        order = columns.get(sort_by or "at")
+        if order is not None:
+            q = q.order_by(order.asc() if sort_dir == "asc" else order.desc())
+        q = q.order_by(ConnectionEvent.created_at.desc(), ConnectionEvent.id.desc())
         rows = q.offset(page * page_size).limit(page_size).all()
         items = [
             ConnectionHistoryItem(
