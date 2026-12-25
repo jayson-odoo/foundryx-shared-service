@@ -81,7 +81,7 @@ def test_a_deploy_takes_and_releases_the_lock(tmp_path):
 def test_the_default_lock_is_a_fixed_file_in_the_deploy_dir_with_a_bounded_wait():
     text = SCRIPT.read_text()
     assert 'DEPLOY_LOCK_FILE="${DEPLOY_LOCK_FILE:-.blue_green_deploy.lock}"' in text
-    assert 'DEPLOY_LOCK_TIMEOUT_SECONDS="${DEPLOY_LOCK_TIMEOUT_SECONDS:-300}"' in text
+    assert 'DEPLOY_LOCK_TIMEOUT_SECONDS="${DEPLOY_LOCK_TIMEOUT_SECONDS:-360}"' in text
     # The lock is taken before the active colour is read (the race this closes).
     assert text.index("flock -w") < text.index("ACTIVE=$(cat .active_color")
 

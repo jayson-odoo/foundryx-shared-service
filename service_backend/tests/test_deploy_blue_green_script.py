@@ -146,7 +146,7 @@ def _run(tmp_path, dotenv=None, compose=None, **env_over):
     # as Caddy last loaded it is kept, and Caddy can refuse a site with the studio in it.
     _exe(bin_dir / "sudo", '#!/bin/sh\necho "sudo $*" >> "$FAKE_LOG"\nif [ "$1" = install ]; then shift; exec install "$@"; fi\n'
          'if [ "$2" = validate ] && [ -n "$FAKE_CADDY_REFUSES_STUDIO" ] && grep -q @studio "$CADDY_SITE_FILE"; then exit 1; fi\n'
-         'if [ "$2" = reload ]; then cp "$CADDY_SITE_FILE" "$CADDY_SITE_FILE.live"; grep -q @studio "$CADDY_SITE_FILE" && echo "stub: live with studio" >> "$FAKE_LOG" || echo "stub: live without studio" >> "$FAKE_LOG"; '
+         'if [ "$2" = reload ]; then cp "$CADDY_SITE_FILE" "$CADDY_SITE_FILE.live"; grep -q @studio "$CADDY_SITE_FILE" && echo "stub: live [with studio]" >> "$FAKE_LOG" || echo "stub: live [without studio]" >> "$FAKE_LOG"; '
          'if [ -n "$FAKE_RELOAD_FAILS_LATE" ] && grep -q @studio "$CADDY_SITE_FILE"; then exit 1; fi; fi\nexit 0\n')
     # The studio's own health page, asked on the loopback port the site forwards to.
     _exe(bin_dir / "curl", '#!/bin/sh\necho "curl $*" >> "$FAKE_LOG"\ncase "$*" in *http://127.0.0.1:3300/studio/api/health*) ;; *) exit 7 ;; esac\n'
@@ -287,7 +287,7 @@ def test_without_a_pinned_image_no_studio_route_and_no_studio_container(tmp_path
 
 def _live(calls):
     """What the site had each time Caddy loaded it."""
-    return [line.removeprefix("stub: live ") for line in calls.splitlines() if line.startswith("stub: live ")]
+    return [line.removeprefix("stub: live [").removesuffix("]") for line in calls.splitlines() if line.startswith("stub: live [")]
 
 
 def test_the_studio_is_routed_only_once_it_answers(tmp_path):
@@ -295,7 +295,7 @@ def test_the_studio_is_routed_only_once_it_answers(tmp_path):
     result, calls, _active = _run(tmp_path, compose=_studio_compose(STUDIO_PIN), **STUDIO)
     assert result.returncode == 0, result.stdout + result.stderr
     assert _live(calls) == ["without studio", "with studio"]
-    assert _line_index(calls, "--profile studio up") < _line_index(calls, "/studio/api/health") < _line_index(calls, "stub: live with studio")
+    assert _line_index(calls, "--profile studio up") < _line_index(calls, "/studio/api/health") < _line_index(calls, "stub: live [with studio]")
 
 
 def test_a_running_studio_keeps_its_route_through_the_whole_deploy(tmp_path):
