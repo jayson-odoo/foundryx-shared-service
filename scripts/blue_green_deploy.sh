@@ -287,7 +287,8 @@ timeout -k 5 15 docker exec "$NEW_BACKEND_CID" python -m modules.ideation.releas
 
 # 4. Swap Caddy to the new color (rewrite fragment + graceful reload).
 echo "==> Swapping Caddy to ${NEW} (frontend:${NEW_FE_PORT} backend:${NEW_BE_PORT} under ${BACKEND_PATH})"
-# The studio keeps the /studio prefix (handle, not handle_path): its basePath is /studio.
+# The studio keeps the /studio prefix (handle, not handle_path): its basePath is /studio. The bare /studio is its home page.
+# It reads at most 40 MB of a request (a 30 MB plan file, or a 15 MB picture as text), so a larger body is refused here.
 # X-Studio-Client = the visitor's own address, for the public page's limits. Every request sets it (one of the two
 # matchers always fits), so a copy the visitor sends never gets through. Cloudflare's own servers (published at
 # https://www.cloudflare.com/ips/, read 2026-12-22) name the client in CF-Connecting-IP; anyone else is the client.
@@ -296,7 +297,11 @@ STUDIO_CADDY=""
 if [ "$STUDIO_ENABLED" = "1" ]; then
   STUDIO_CADDY=$(cat <<EOF
 	# Sorento designer studio.
-	handle /studio/* {
+	@studio path /studio /studio/*
+	handle @studio {
+		request_body {
+			max_size 40MiB
+		}
 		@cloudflare remote_ip ${CLOUDFLARE_RANGES}
 		@direct not remote_ip ${CLOUDFLARE_RANGES}
 		request_header @cloudflare X-Studio-Client {http.request.header.CF-Connecting-IP}
