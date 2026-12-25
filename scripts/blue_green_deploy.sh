@@ -171,9 +171,13 @@ abort_new_color() {
 }
 
 # 1. Pull new images for the incoming color + the shared backend image (workers).
+#    A private image repository needs this host signed in (DEPLOY.md "Private images").
 echo "==> Pulling images"
-docker compose --profile "${NEW}" pull "backend_${NEW}" "frontend_${NEW}"
-docker compose pull worker_workflow worker_jobs worker_jobs_docs worker_omni worker_planner3d beat planner3d_runner
+if ! { docker compose --profile "${NEW}" pull "backend_${NEW}" "frontend_${NEW}" \
+  && docker compose pull worker_workflow worker_jobs worker_jobs_docs worker_omni worker_planner3d beat planner3d_runner; }; then
+  echo "::error::DEPLOY ABORTED (the app images could not be downloaded; the reason is above). Nothing started or swapped - ${OLD} keeps serving. 'denied' or 'repository does not exist' = this server is not signed in to a private image repository: see DEPLOY.md 'Private images'." >&2
+  exit 1
+fi
 
 # 1b. Ensure shared infra is up (db/redis/pgbackups are profile-less, NOT
 #     blue/green). The color is started with --no-deps below, so its depends_on
@@ -290,8 +294,10 @@ echo "==> Swapping Caddy to ${NEW} (frontend:${NEW_FE_PORT} backend:${NEW_BE_POR
 # The studio keeps the /studio prefix (handle, not handle_path): its basePath is /studio. The bare /studio is its home page.
 # It reads at most 40 MB of a request (a 30 MB plan file, or a 15 MB picture as text), so a larger body is refused here.
 # X-Studio-Client = the visitor's own address, for the public page's limits. Every request sets it (one of the two
-# matchers always fits), so a copy the visitor sends never gets through. Cloudflare's own servers (published at
-# https://www.cloudflare.com/ips/, read 2026-12-22) name the client in CF-Connecting-IP; anyone else is the client.
+# matchers always fits), so a copy the visitor sends never gets through.
+# Cloudflare's own servers (published at https://www.cloudflare.com/ips/, read 2026-12-22) name the client in
+# CF-Connecting-IP; anyone else is the client. The site block below hands the same address to the backend and the
+# frontend as X-Forwarded-For (F348): Caddy alone would name Cloudflare's server, so all visitors shared its limits.
 CLOUDFLARE_RANGES="173.245.48.0/20 103.21.244.0/22 103.22.200.0/22 103.31.4.0/22 141.101.64.0/18 108.162.192.0/18 190.93.240.0/20 188.114.96.0/20 197.234.240.0/22 198.41.128.0/17 162.158.0.0/15 104.16.0.0/13 104.24.0.0/14 172.64.0.0/13 131.0.72.0/22 2400:cb00::/32 2606:4700::/32 2803:f800::/32 2405:b500::/32 2405:8100::/32 2a06:98c0::/29 2c0f:f248::/32"
 STUDIO_CADDY=""
 if [ "$STUDIO_ENABLED" = "1" ]; then
@@ -319,6 +325,10 @@ TMP_CADDY=$(mktemp)
 cat > "$TMP_CADDY" <<EOF
 # Managed by blue_green_deploy.sh - do not edit by hand. Active color: ${NEW}.
 ${APP_DOMAIN} {
+	@via_cloudflare remote_ip ${CLOUDFLARE_RANGES}
+	@not_via_cloudflare not remote_ip ${CLOUDFLARE_RANGES}
+	vars @via_cloudflare visitor_ip {http.request.header.CF-Connecting-IP}
+	vars @not_via_cloudflare visitor_ip {remote_host}
 	# Claude connector OAuth discovery (RFC 9728 / RFC 8414 path insertion): for
 	# the resource/issuer ${BACKEND_PATH}/mcp/<p> an MCP client asks the host ROOT
 	# for /.well-known/oauth-*${BACKEND_PATH}/mcp/<p>. Forward those to the backend
@@ -327,21 +337,24 @@ ${APP_DOMAIN} {
 	handle @connector_wellknown {
 		reverse_proxy 127.0.0.1:${NEW_BE_PORT} {
 			header_up Host {host}
+			header_up X-Forwarded-For {vars.visitor_ip}
 		}
 	}
 	# Backend under ${BACKEND_PATH} - handle_path STRIPS the prefix so the
 	# backend receives root paths (/auth/login, /public/avatars/...).
-	# (Caddy already sets X-Forwarded-For/Proto/Host upstream; only Host needs
-	# overriding to the public host so tenant resolution + links are correct.)
+	# (Caddy already sets X-Forwarded-Proto/Host upstream; Host is overridden to
+	# the public host so tenant resolution + links are correct.)
 	handle_path ${BACKEND_PATH}/* {
 		reverse_proxy 127.0.0.1:${NEW_BE_PORT} {
 			header_up Host {host}
+			header_up X-Forwarded-For {vars.visitor_ip}
 		}
 	}
 ${STUDIO_CADDY}	# Everything else -> frontend (Next pages + /api/auth NextAuth).
 	handle {
 		reverse_proxy 127.0.0.1:${NEW_FE_PORT} {
 			header_up Host {host}
+			header_up X-Forwarded-For {vars.visitor_ip}
 		}
 	}
 	encode gzip
