@@ -148,6 +148,7 @@ describe('Planner3dSettingsForm', () => {
     }
     expect(updateSettings).not.toHaveBeenCalled();
     fireEvent.change(starts, { target: { value: '40' } });
+    expect(screen.queryByText('Enter a whole number from 1 to 1,000.')).toBeNull(); // typing clears the error
     fireEvent.click(screen.getByRole('button', { name: 'Save settings' }));
     await waitFor(() => expect(updateSettings).toHaveBeenCalledWith(expect.objectContaining({ studioHourlyStarts: 40 })));
   });
