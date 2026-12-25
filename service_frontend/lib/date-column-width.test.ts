@@ -85,7 +85,8 @@ describe('date and time columns', () => {
     'app/(protected)/planner3d/receivers/components/use-planner3d-receiver-list.tsx',
     'app/(protected)/planner3d/keys/components/use-planner3d-key-list.tsx',
   ])('%s still fits a 1280 px screen', (file) => {
-    const sizes = Array.from(readFileSync(file, 'utf8').matchAll(/\bsize: (\d+)/g), (m) => Number(m[1]));
+    // `size: isPhone ? 120 : 270` counts with its desktop width.
+    const sizes = Array.from(readFileSync(file, 'utf8').matchAll(/\bsize: (?:isPhone \? \d+ : )?(\d+)/g), (m) => Number(m[1]));
     expect(sizes.length).toBeGreaterThan(4);
     expect(sizes.reduce((a, b) => a + b, 0)).toBeLessThanOrEqual(952);
   });
