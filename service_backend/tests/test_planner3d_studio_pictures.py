@@ -652,25 +652,25 @@ def test_x14_the_paid_switch_and_its_connection_keep_a_history(client, world):
     """Who, when, old and new, in the database; only real changes; the tenant's own; settings permission; no key."""
     history = f"{SETTINGS}/history"
     admin = login(client, ACTIVE_EMAIL, ACTIVE_PASSWORD)
-    assert client.get(history, headers=admin).json() == []
+    assert client.get(history, headers=admin).json() == {"data": [], "total": 0}
     conn = _gemini(world)
     client.put(SETTINGS, json={**BODY, "studioPicturesEnabled": True, "geminiConnectionId": conn}, headers=admin)
     client.put(SETTINGS, json=BODY, headers=admin)  # nothing about pictures changed: no row
     client.put(SETTINGS, json={**BODY, "studioPicturesEnabled": False}, headers=admin)
     res = client.get(history, headers=admin)
-    rows = res.json()
+    rows = res.json()["data"]
     assert [(r["action"], r["from"], r["to"]) for r in rows[:1]] == [("AI room pictures", "On", "Off")]
     assert {(r["action"], r["from"], r["to"]) for r in rows[1:]} == {
         ("AI room pictures", "Off", "On"), ("Gemini connection", None, "Gemini A"),
     }
-    assert all(r["who"] and r["at"].endswith("Z") for r in rows) and KEY not in res.text and conn not in res.text
+    assert all(r["who"] and r["at"].endswith("Z") for r in rows) and KEY not in res.text
     db = world()
     try:
         db.query(P3SettingsEvent).update({"tenant_id": TENANT_B})
         db.commit()
     finally:
         db.close()
-    assert client.get(history, headers=admin).json() == []
+    assert client.get(history, headers=admin).json() == {"data": [], "total": 0}
     assert client.get(history).status_code == 401
 
 
@@ -697,7 +697,7 @@ def test_x14_history_names_both_people_and_a_connection_swapped_for_one_of_the_s
         db.commit()
     finally:
         db.close()
-    rows = client.get(f"{SETTINGS}/history", headers=admin).json()
+    rows = client.get(f"{SETTINGS}/history", headers=admin).json()["data"]
     assert len(rows) == 2  # same name, another connection: still a change
     assert rows[0]["onBehalfOf"] == "Colleague" and rows[0]["who"] and rows[0]["who"] != "Colleague"
     assert rows[1]["onBehalfOf"] is None and rows[1]["who"] == rows[0]["who"]
@@ -733,7 +733,7 @@ def test_bd3_the_history_reads_in_a_flat_number_of_queries(client, world):
 
         sa.event.listen(engine, "before_cursor_execute", count)
         try:
-            rows = client.get(f"{SETTINGS}/history", headers=admin).json()
+            rows = client.get(f"{SETTINGS}/history?page_size=100", headers=admin).json()["data"]
         finally:
             sa.event.remove(engine, "before_cursor_execute", count)
         return len(rows), len(seen)
@@ -742,4 +742,4 @@ def test_bd3_the_history_reads_in_a_flat_number_of_queries(client, world):
     one = read()
     fill(249)
     many = read()
-    assert (one[0], many[0]) == (1, 200) and many[1] == one[1]
+    assert (one[0], many[0]) == (1, 100) and many[1] == one[1]

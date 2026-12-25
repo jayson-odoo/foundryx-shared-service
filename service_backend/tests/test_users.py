@@ -260,6 +260,14 @@ def test_preferences_roundtrip(client):
     assert got["hidden"] == ["email"]
 
 
+def test_preferences_keep_the_sort_and_the_phone_widths(client):
+    """F1165 (L26) and F1160."""
+    prefs = {"order": [], "widths": {"user": 600}, "hidden": [], "phoneWidths": {"user": 150},
+             "sort": {"id": "email", "desc": True}}
+    assert client.patch("/me/preferences/users.list", headers=_auth(client), json=prefs).status_code == 200
+    assert client.get("/me/preferences/users.list", headers=_auth(client)).json() == prefs
+
+
 def test_export_csv(client):
     res = client.post(
         "/users/export",

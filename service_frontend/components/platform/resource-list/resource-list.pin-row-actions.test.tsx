@@ -1,6 +1,6 @@
 /**
- * Hub connector fix round: `pinRowActions` (opt-in) starts the `actions`
- * column pinned right; off by default nothing is pinned.
+ * F1271: the row "..." column (`actions`) starts pinned right in every list;
+ * `pinRowActions: false` turns that off for one list.
  */
 import type { ColumnDef } from '@tanstack/react-table';
 import { render, screen } from '@testing-library/react';
@@ -67,14 +67,14 @@ function baseConfig(overrides: Partial<ResourceListConfig<Row>> = {}): ResourceL
 }
 
 describe('ResourceList pinRowActions', () => {
-  it('on: the actions cell is pinned right', async () => {
-    render(<ResourceList config={baseConfig({ pinRowActions: true })} />);
+  it('default: the actions cell is pinned right', async () => {
+    render(<ResourceList config={baseConfig()} />);
     const cells = await screen.findAllByText('row-actions');
     expect(cells[0].closest('td')?.getAttribute('data-pinned')).toBe('right');
   });
 
-  it('off (default): nothing is pinned', async () => {
-    render(<ResourceList config={baseConfig()} />);
+  it('false: nothing is pinned', async () => {
+    render(<ResourceList config={baseConfig({ pinRowActions: false })} />);
     const cells = await screen.findAllByText('row-actions');
     expect(cells[0].closest('td')?.getAttribute('data-pinned')).toBeNull();
   });

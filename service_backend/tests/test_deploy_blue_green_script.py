@@ -138,7 +138,9 @@ def _run(tmp_path, dotenv=None, compose=None, **env_over):
     log.write_text("")
     _exe(bin_dir / "docker", FAKE_DOCKER)
     # `sudo install` really copies (so a test can read the Caddy site file); nothing else runs.
-    _exe(bin_dir / "sudo", '#!/bin/sh\necho "sudo $*" >> "$FAKE_LOG"\nif [ "$1" = install ]; then shift; exec install "$@"; fi\nexit 0\n')
+    _exe(bin_dir / "sudo", '#!/bin/sh\necho "sudo $*" >> "$FAKE_LOG"\nif [ "$1" = install ]; then shift; exec install "$@"; fi\n'
+         # FAKE_CADDY_REFUSES: "<command>:<part of the config path>", e.g. "validate:Caddyfile".
+         'case "$1 $2:$4" in "caddy ${FAKE_CADDY_REFUSES%%:*}:"*"${FAKE_CADDY_REFUSES#*:}"*) [ -z "$FAKE_CADDY_REFUSES" ] || exit 1 ;; esac\nexit 0\n')
     _exe(bin_dir / "sleep", "#!/bin/sh\nexit 0\n")
     _exe(bin_dir / "timeout", '#!/bin/sh\n[ -z "$FAKE_TIMEOUT_LOG" ] || echo "timeout $*" >> "$FAKE_LOG"\n[ "$1" != -k ] || shift 2\nshift\nexec "$@"\n')
     env = {
@@ -601,3 +603,37 @@ def test_ac_39_14_redis_never_answers_early_check_warns_and_continues(tmp_path):
     assert result.returncode == 0, out
     assert active == "green"
 
+
+
+# ── F1200: a site file Caddy refuses never stays installed ──────────────────
+
+
+def _refused(tmp_path, refuses, old="old site\n"):
+    site = tmp_path / "site.caddy"
+    if old is not None:
+        site.write_text(old)
+    result, calls, active = _run(tmp_path, FAKE_CADDY_REFUSES=refuses)
+    assert result.returncode != 0
+    assert "DEPLOY ABORTED (backend_green Caddy refused" in result.stdout + result.stderr
+    assert "stop backend_green frontend_green" in calls
+    assert "--force-recreate" not in calls
+    assert active is None
+    return site, calls
+
+
+def test_a_broken_site_file_is_found_before_it_is_installed(tmp_path):
+    site, calls = _refused(tmp_path, "validate:tmp")
+    assert "sudo install" not in calls and "sudo caddy reload" not in calls
+    assert site.read_text() == "old site\n"
+
+
+@pytest.mark.parametrize("refuses", ["validate:Caddyfile", "reload:Caddyfile"])
+def test_a_site_file_the_whole_config_refuses_is_put_back(tmp_path, refuses):
+    site, calls = _refused(tmp_path, refuses)
+    assert site.read_text() == "old site\n"
+    assert ("sudo caddy reload" in calls) == refuses.startswith("reload")
+
+
+def test_a_refused_first_site_file_leaves_an_empty_one(tmp_path):
+    site, _ = _refused(tmp_path, "validate:Caddyfile", old=None)
+    assert site.read_text() == ""

@@ -110,7 +110,7 @@ describe('Workflows: the same save in both looks', () => {
   it.each([['30'], ['3650'], ['1']])('retention %s days', async (days) => {
     const off = render(<WorkflowSettingsPage />, { wrapper: look(false) });
     typeInto(await screen.findByDisplayValue('90'), days);
-    fireEvent.click(screen.getByRole('button', { name: 'Save workflow settings' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Save workflow settings' }));
     await waitFor(() => expect(writes()).toHaveLength(1));
     const sent = writes();
     off.unmount();
@@ -119,7 +119,7 @@ describe('Workflows: the same save in both looks', () => {
 
     render(<WorkflowSettingsPage />, { wrapper: look(true) });
     typeInto(await screen.findByLabelText('Keep run history for'), days);
-    fireEvent.click(screen.getByRole('button', { name: 'Save workflow settings' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Save workflow settings' }));
     await waitFor(() => expect(writes()).toHaveLength(1));
     expect(writes()).toEqual(sent);
   });
@@ -131,7 +131,7 @@ describe('Workflows: the same save in both looks', () => {
     expect(field).toHaveValue('3650');
     typeInto(field, '14.6');
     expect(field).toHaveValue('15');
-    fireEvent.click(screen.getByRole('button', { name: 'Save workflow settings' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Save workflow settings' }));
     await waitFor(() => expect(writes()).toHaveLength(1));
     expect(writes()[0].body).toBe(JSON.stringify({ runRetentionDays: 15 }));
   });
@@ -139,7 +139,7 @@ describe('Workflows: the same save in both looks', () => {
   it('no Undo when the earlier retention was the deployment default', async () => {
     render(<WorkflowSettingsPage />, { wrapper: look(true) });
     typeInto(await screen.findByLabelText('Keep run history for'), '30');
-    fireEvent.click(screen.getByRole('button', { name: 'Save workflow settings' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Save workflow settings' }));
     await waitFor(() => expect(toasts.fxDone).toHaveBeenCalled());
     expect(toasts.fxDone.mock.calls[0][0]).toMatchObject({
       what: 'Run history kept for 30 days',
@@ -152,7 +152,7 @@ describe('Workflows: the same save in both looks', () => {
     stored.workflow = { runRetentionDays: 120, isDefault: false };
     render(<WorkflowSettingsPage />, { wrapper: look(true) });
     typeInto(await screen.findByLabelText('Keep run history for'), '30');
-    fireEvent.click(screen.getByRole('button', { name: 'Save workflow settings' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Save workflow settings' }));
     await waitFor(() => expect(toasts.fxDone).toHaveBeenCalled());
     const first = writes()[0];
     net.apiFetch.mockClear();
@@ -173,7 +173,7 @@ describe('Imports: the same save in both looks', () => {
     const off = render(<ImportSettingsPage />, { wrapper: look(false) });
     typeInto(await screen.findByDisplayValue('50000'), rows);
     typeInto(screen.getByDisplayValue('25'), mb);
-    fireEvent.click(screen.getByRole('button', { name: 'Save import settings' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Save import settings' }));
     await waitFor(() => expect(writes()).toHaveLength(1));
     const sent = writes();
     off.unmount();
@@ -183,7 +183,7 @@ describe('Imports: the same save in both looks', () => {
     render(<ImportSettingsPage />, { wrapper: look(true) });
     typeInto(await screen.findByLabelText('Max rows per import'), rows);
     typeInto(screen.getByLabelText('Max file size'), mb);
-    fireEvent.click(screen.getByRole('button', { name: 'Save import settings' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Save import settings' }));
     await waitFor(() => expect(writes()).toHaveLength(1));
     expect(writes()).toEqual(sent);
   });
@@ -191,7 +191,7 @@ describe('Imports: the same save in both looks', () => {
   it('Undo writes the earlier custom caps back', async () => {
     render(<ImportSettingsPage />, { wrapper: look(true) });
     typeInto(await screen.findByLabelText('Max file size'), '50');
-    fireEvent.click(screen.getByRole('button', { name: 'Save import settings' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Save import settings' }));
     await waitFor(() => expect(toasts.fxDone).toHaveBeenCalled());
     expect(toasts.fxDone.mock.calls[0][0].what).toBe('Import limits saved');
     net.apiFetch.mockClear();

@@ -3,11 +3,14 @@
  * record shows in its History - who, on behalf of, when, plain action,
  * old -> new). First adopter: the operator feedback record (crew pass c4572865).
  */
-import { render, screen, within } from '@testing-library/react';
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { useRouter, useSearchParams } from 'next/navigation';
 import type { HistoryEntry } from '@/types/record-history';
-import { historyPage, RecordHistory } from './record-history';
+import { historyPage, RecordHistory, type HistorySource } from './record-history';
+
+const { requestFile } = vi.hoisted(() => ({ requestFile: vi.fn() }));
+vi.mock('@/components/platform/document-drive/downloads-manager', () => ({ useDownloads: () => ({ requestFile }) }));
 
 vi.mock('next/navigation', () => ({
   useRouter: vi.fn(() => ({ push: vi.fn(), prefetch: vi.fn() })),
@@ -73,6 +76,66 @@ describe('RecordHistory', () => {
     const retry = await screen.findByRole('button', { name: 'Try again' });
     retry.click();
     expect(await screen.findByText('Follower added')).toBeInTheDocument();
+  });
+});
+
+describe('RecordHistory on a paged source (F1165)', () => {
+  const source = (over: Partial<HistorySource> = {}): HistorySource => ({
+    fetchPage: vi.fn(async (q) => ({ data: [rows[0]], total: 60, page: q.page })),
+    actions: ['Follower added', 'Status changed'],
+    exportFile: vi.fn(async () => 'blob:made-up'),
+    exportFilename: 'Designer history.xlsx',
+    ...over,
+  });
+
+  it('asks the server for one page, then the next one', async () => {
+    const s = source();
+    render(<RecordHistory viewKey="t.paged" source={s} />);
+    await screen.findByText('Follower added');
+    expect(vi.mocked(s.fetchPage).mock.calls[0][0]).toMatchObject({ page: 0, pageSize: 25 });
+    fireEvent.click(screen.getByRole('button', { name: '2' }));
+    await waitFor(() => expect(vi.mocked(s.fetchPage).mock.lastCall?.[0]).toMatchObject({ page: 1 }));
+  });
+
+  it('Export puts an Excel file in My downloads, with the columns and search on screen', async () => {
+    const s = source();
+    render(<RecordHistory viewKey="t.paged" source={s} />);
+    await screen.findByText('Follower added');
+    fireEvent.click(screen.getByRole('button', { name: 'Export' }));
+    const dialog = await screen.findByRole('dialog');
+    fireEvent.click(within(dialog).getByRole('button', { name: /export|download/i }));
+    await waitFor(() => expect(requestFile).toHaveBeenCalledTimes(1));
+    const file = requestFile.mock.calls[0][0];
+    expect(file.filename).toBe('Designer history.xlsx');
+    expect(s.exportFile).not.toHaveBeenCalled(); // made when it is downloaded
+    await expect(file.resolve()).resolves.toBe('blob:made-up');
+    expect(s.exportFile).toHaveBeenCalledWith(
+      expect.objectContaining({ pageSize: 25 }),
+      ['at', 'who', 'onBehalfOf', 'action', 'from', 'to'],
+      undefined,
+    );
+  });
+
+  it('a name with a page is a link to it; any other value is text', async () => {
+    const linked = { ...rows[0], to: 'Gemini A', toHref: '/settings/integrations/c-1' };
+    render(<RecordHistory viewKey="t.paged" source={source({ fetchPage: async () => ({ data: [linked], total: 1, page: 0 }) })} />);
+    expect(await screen.findByRole('link', { name: 'Gemini A' })).toHaveAttribute('href', '/settings/integrations/c-1');
+    expect(screen.queryByRole('link', { name: 'Admin Ada' })).toBeNull();
+  });
+});
+
+describe('View full text', () => {
+  it('a right-click on a row offers it, and it shows every value in full', async () => {
+    const long = `Gemini ${'long name '.repeat(20)}end`;
+    render(<RecordHistory viewKey="t.history" load={() => Promise.resolve([{ ...rows[0], to: long }])} />);
+    const row = (await screen.findByText('Follower added')).closest('tr') as HTMLElement;
+    fireEvent.contextMenu(row);
+    fireEvent.click(await screen.findByRole('menuitem', { name: 'View full text' }));
+    const dialog = await screen.findByRole('dialog');
+    expect(dialog.textContent).toContain(long);
+    for (const label of ['When', 'Who', 'On behalf of', 'Action', 'From', 'To']) {
+      expect(within(dialog).getByText(label)).toBeInTheDocument();
+    }
   });
 });
 
