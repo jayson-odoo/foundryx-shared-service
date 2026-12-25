@@ -140,6 +140,8 @@ export interface Planner3dSettings {
   studioPublicEnabled: boolean;
   /** Designs the public designer page may start per UTC day. */
   studioDailyStarts: number;
+  /** The same per hour and connection. */
+  studioHourlyStarts: number;
   /** Paid AI room pictures in the designer (DESIGNER-3D-AI-RENDER). OFF until turned on. */
   studioPicturesEnabled: boolean;
   geminiConnectionId: string | null;
@@ -165,6 +167,7 @@ export interface Planner3dSettingsUpdate {
   studioStaffEnabled?: boolean;
   studioPublicEnabled?: boolean;
   studioDailyStarts?: number;
+  studioHourlyStarts?: number;
   studioPicturesEnabled?: boolean;
   /** Absent = keep the saved connection; null = none. */
   geminiConnectionId?: string | null;

@@ -10,7 +10,7 @@ from fastapi import Request
 from app.config import settings
 from tests.planner3d_helpers import p3, worker_token  # noqa: F401
 from tests.test_planner3d_studio_adapter import BASE, CODE, _h, crm, tok, world  # noqa: F401
-from tests.test_planner3d_studio_guest import START, guest, pub  # noqa: F401
+from tests.test_planner3d_studio_guest import START, _hourly, guest, pub  # noqa: F401
 from modules.planner3d.studio_adapter import session_secret, visitor
 
 VECTOR = ("test-secret-at-least-32-characters-long!!", "203.0.113.7", 1797937200,
@@ -26,8 +26,8 @@ def test_the_signature_is_the_one_the_studio_makes():
     assert visitor.sign(secret, ip, at) == f"{ip};{at};{mac}"
 
 
-def test_each_visitor_has_their_own_start_limit(client, pub, monkeypatch):
-    monkeypatch.setattr(settings, "throttle_planner3d_studio_start_max_requests", 1)
+def test_each_visitor_has_their_own_start_limit(client, pub):
+    _hourly(pub, 1)
     sign = lambda ip: visitor.sign(session_secret.derive(), ip, int(time.time()))  # noqa: E731
     assert _start(client, sign("203.0.113.7")) == 200
     assert _start(client, sign("203.0.113.7")) == 429
@@ -35,9 +35,9 @@ def test_each_visitor_has_their_own_start_limit(client, pub, monkeypatch):
     assert _start(client, sign("2001:db8::1")) == 200
 
 
-def test_one_ipv6_home_network_is_one_visitor(client, pub, monkeypatch):
+def test_one_ipv6_home_network_is_one_visitor(client, pub):
     """A visitor gets a whole /64, so a new address in it is not a new visitor."""
-    monkeypatch.setattr(settings, "throttle_planner3d_studio_start_max_requests", 1)
+    _hourly(pub, 1)
     sign = lambda ip: visitor.sign(session_secret.derive(), ip, int(time.time()))  # noqa: E731
     assert _start(client, sign("2001:db8:1:2::1")) == 200
     assert _start(client, sign("2001:db8:1:2:ffff::9")) == 429
@@ -47,8 +47,8 @@ def test_one_ipv6_home_network_is_one_visitor(client, pub, monkeypatch):
 
 
 @pytest.mark.parametrize("case", ["wrong_secret", "changed_ip", "old", "future", "junk", "not_an_ip"])
-def test_a_start_that_is_not_signed_right_counts_with_every_other_unsigned_start(client, pub, monkeypatch, case):
-    monkeypatch.setattr(settings, "throttle_planner3d_studio_start_max_requests", 1)
+def test_a_start_that_is_not_signed_right_counts_with_every_other_unsigned_start(client, pub, case):
+    _hourly(pub, 1)
     now, secret = int(time.time()), session_secret.derive()
     header = {
         "wrong_secret": visitor.sign("another", "203.0.113.7", now),
