@@ -133,7 +133,7 @@ export function useWorkflowsListConfig(): ResourceListConfig<WorkflowListItem> {
           ) : (
             <span className="text-xs text-muted-foreground">Never</span>
           ),
-        size: 190,
+        size: 210,
         enableSorting: false,
       },
       {
@@ -144,7 +144,7 @@ export function useWorkflowsListConfig(): ResourceListConfig<WorkflowListItem> {
         cell: ({ row }) => (
           <span className="text-sm text-muted-foreground">{formatDateTime(row.original.updatedAt)}</span>
         ),
-        size: 180,
+        size: 210,
         enableSorting: true,
       },
       {

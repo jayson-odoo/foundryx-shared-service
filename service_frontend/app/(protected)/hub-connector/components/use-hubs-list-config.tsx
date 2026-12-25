@@ -109,7 +109,7 @@ export function useHubsListConfig(onCreate: () => void, refreshKey = 0): Resourc
             {row.original.lastSuccessAt ? formatDmyDateTime(row.original.lastSuccessAt) : '-'}
           </span>
         ),
-        size: 170,
+        size: 210,
         enableSorting: true,
       },
       {

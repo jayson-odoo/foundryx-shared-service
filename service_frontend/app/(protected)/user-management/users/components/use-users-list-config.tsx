@@ -156,7 +156,7 @@ export function useUsersListConfig(): ResourceListConfig<User> {
             {row.original.lastSignInAt ? formatDateTime(row.original.lastSignInAt) : 'Never'}
           </span>
         ),
-        size: 180,
+        size: 210,
         enableSorting: true,
       },
       {

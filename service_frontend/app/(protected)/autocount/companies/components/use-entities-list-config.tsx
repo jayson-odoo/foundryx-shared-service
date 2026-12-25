@@ -270,7 +270,7 @@ export function useAutocountEntitiesListConfig({
               : 'Never'}
           </span>
         ),
-        size: 180,
+        size: 210,
         enableSorting: false,
       },
       {
@@ -289,7 +289,7 @@ export function useAutocountEntitiesListConfig({
               : 'Nothing synced yet'}
           </span>
         ),
-        size: 180,
+        size: 210,
         enableSorting: false,
       },
       {

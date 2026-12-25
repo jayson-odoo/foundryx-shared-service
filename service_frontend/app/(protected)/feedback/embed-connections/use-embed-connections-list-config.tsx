@@ -190,7 +190,7 @@ export function useEmbedConnectionsListConfig(
             {row.original.updatedAt ? formatDateTime(row.original.updatedAt) : '-'}
           </span>
         ),
-        size: 180,
+        size: 210,
         enableSorting: true,
       },
       {

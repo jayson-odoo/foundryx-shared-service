@@ -110,7 +110,7 @@ export function useDocFeedIssuesListConfig(companyId: string): ResourceListConfi
             {row.original.lastAt ? formatDateTime(row.original.lastAt) : '-'}
           </span>
         ),
-        size: 180,
+        size: 210,
         enableSorting: false,
       },
     ];

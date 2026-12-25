@@ -108,7 +108,7 @@ export function usePlanner3dReceiverList(
         cell: ({ row }) => (
           <span className="text-sm text-muted-foreground">{formatDmyDateTime(row.original.createdAt)}</span>
         ),
-        size: 180,
+        size: 210,
         enableSorting: true,
       },
       {
@@ -121,7 +121,7 @@ export function usePlanner3dReceiverList(
             {row.original.lastSuccessAt ? formatDmyDateTime(row.original.lastSuccessAt) : '-'}
           </span>
         ),
-        size: 190,
+        size: 210,
         enableSorting: true,
       },
       {

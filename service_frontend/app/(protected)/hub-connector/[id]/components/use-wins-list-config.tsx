@@ -167,7 +167,7 @@ export function useWinsListConfig(hubId: string, sendWinsOn: boolean): ResourceL
         cell: ({ row }) => (
           <span className="text-sm text-muted-foreground">{formatDmyDateTime(row.original.createdAt)}</span>
         ),
-        size: 170,
+        size: 210,
         enableSorting: true,
       },
       {

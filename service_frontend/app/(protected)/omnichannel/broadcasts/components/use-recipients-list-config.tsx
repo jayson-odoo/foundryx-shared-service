@@ -100,7 +100,7 @@ export function useRecipientsListConfig(
             {row.original.attemptedAt ? formatDateTime(row.original.attemptedAt) : '-'}
           </span>
         ),
-        size: 180,
+        size: 210,
         enableSorting: false,
       },
     ];

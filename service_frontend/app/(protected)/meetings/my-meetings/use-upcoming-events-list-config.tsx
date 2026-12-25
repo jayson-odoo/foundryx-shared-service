@@ -113,7 +113,7 @@ export function useUpcomingEventsListConfig(
             {whenRange(row.original)}
           </span>
         ),
-        size: 200,
+        size: 280,
         enableSorting: true,
       },
       {

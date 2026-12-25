@@ -55,7 +55,7 @@ export function historyPage(rows: HistoryEntry[], query: ListQuery): ListResult<
 }
 
 const COLUMNS: { id: keyof typeof SORT_KEYS; title: string; size: number }[] = [
-  { id: 'at', title: 'When', size: 200 },
+  { id: 'at', title: 'When', size: 210 },
   { id: 'who', title: 'Who', size: 160 },
   { id: 'onBehalfOf', title: 'On behalf of', size: 150 },
   { id: 'action', title: 'Action', size: 170 },

@@ -185,7 +185,7 @@ export function useAutocountRunsListConfig(
             {row.original.finishedAt ? formatDateTime(row.original.finishedAt) : '-'}
           </span>
         ),
-        size: 190,
+        size: 210,
         enableSorting: false,
       },
       {
@@ -234,7 +234,7 @@ export function useAutocountRunsListConfig(
             {row.original.startedAt ? formatDateTime(row.original.startedAt) : '-'}
           </span>
         ),
-        size: 180,
+        size: 210,
         enableSorting: false,
       },
       {

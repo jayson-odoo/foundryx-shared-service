@@ -14,6 +14,7 @@ import { autocountService } from '@/services/autocount-service';
 import type { DocFeedKey, DocFeedRun, DocFeedRunOutcome } from '@/types/autocount';
 import type { FilterGroup, ListQuery } from '@/types/resource';
 import { AC_DOC_FEED_KEYS, AC_DOC_FEED_RUN_OUTCOME_REGISTRY, docFeedLabel, docFeedRunKindLabel } from '../../components/autocount-meta';
+import { formatVendorDay } from '@/lib/autocount-doc-lookup';
 import { StatusBadge } from '@/components/platform/status-badge';
 
 /** Read a single equality value out of the (whitelisted) filter for `field` -
@@ -27,7 +28,8 @@ function readEq(filter: FilterGroup | null | undefined, field: string): string |
  * branch pull (13.9: no per-day windowing there). */
 function windowLabel(run: DocFeedRun): string {
   if (!run.dayFrom || !run.dayTo) return '-';
-  return run.dayFrom === run.dayTo ? run.dayFrom : `${run.dayFrom} .. ${run.dayTo}`;
+  const from = formatVendorDay(run.dayFrom);
+  return run.dayFrom === run.dayTo ? from : `${from} - ${formatVendorDay(run.dayTo)}`;
 }
 
 /** The summary counters that apply to THIS run's kind (plan section 3.1) -
@@ -169,7 +171,7 @@ export function useDocFeedRunsListConfig(
         meta: { headerTitle: 'Window' },
         header: ({ column }) => <DataGridColumnHeader title="Window" column={column} />,
         cell: ({ row }) => <span className="text-sm text-muted-foreground">{windowLabel(row.original)}</span>,
-        size: 160,
+        size: 240,
         enableSorting: false,
       },
       {
@@ -232,7 +234,7 @@ export function useDocFeedRunsListConfig(
             {row.original.finishedAt ? formatDateTime(row.original.finishedAt) : '-'}
           </span>
         ),
-        size: 180,
+        size: 210,
         enableSorting: false,
       },
       {

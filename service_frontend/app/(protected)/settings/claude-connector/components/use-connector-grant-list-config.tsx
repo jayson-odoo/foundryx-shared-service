@@ -279,7 +279,7 @@ export function useConnectorGrantListConfig(): ResourceListConfig<ConnectorGrant
               {formatDateTime(row.original.grantedAt)}
             </span>
           ),
-          size: 180,
+          size: 210,
           enableSorting: false,
         },
         {
@@ -292,7 +292,7 @@ export function useConnectorGrantListConfig(): ResourceListConfig<ConnectorGrant
               {row.original.lastUsedAt ? formatDateTime(row.original.lastUsedAt) : '-'}
             </span>
           ),
-          size: 180,
+          size: 210,
           enableSorting: false,
         },
         {

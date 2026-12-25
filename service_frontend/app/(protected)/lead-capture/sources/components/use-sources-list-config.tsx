@@ -140,7 +140,7 @@ export function useSourcesListConfig(openWizard: (sourceId?: string) => void): R
             {row.original.lastLeadAt ? formatDmyDateTime(row.original.lastLeadAt) : '-'}
           </span>
         ),
-        size: 180,
+        size: 210,
         enableSorting: true,
       },
       {

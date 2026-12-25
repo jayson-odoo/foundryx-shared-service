@@ -64,7 +64,7 @@ export function usePlanner3dJobList(
       {
         id: 'created',
         title: 'Created',
-        size: 190,
+        size: 210,
         cell: (r) => muted(date(r.createdAt)),
         text: (r) => date(r.createdAt),
       },

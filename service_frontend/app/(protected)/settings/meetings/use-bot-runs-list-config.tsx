@@ -81,7 +81,7 @@ export function useBotRunsListConfig(
         // Queued but not yet started is a real state; show the scheduled start
         // rather than a blank cell that reads as missing data.
         cell: ({ row }) => when(row.original.startedAt ?? row.original.startsAt),
-        size: 180,
+        size: 210,
         enableSorting: true,
       },
       {
@@ -90,7 +90,7 @@ export function useBotRunsListConfig(
         meta: { headerTitle: 'Ended' },
         header: ({ column }) => <DataGridColumnHeader title="Ended" column={column} />,
         cell: ({ row }) => when(row.original.endedAt),
-        size: 180,
+        size: 210,
         enableSorting: true,
       },
       {

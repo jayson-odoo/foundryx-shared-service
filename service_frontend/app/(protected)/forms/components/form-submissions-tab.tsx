@@ -177,7 +177,7 @@ export function FormSubmissionsTab({ form }: FormSubmissionsTabProps) {
             {row.original.submittedAt ? formatDateTime(row.original.submittedAt) : '-'}
           </span>
         ),
-        size: 180,
+        size: 210,
         enableSorting: true,
       },
       {

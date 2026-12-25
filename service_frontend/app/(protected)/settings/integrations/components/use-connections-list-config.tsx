@@ -176,7 +176,7 @@ export function useConnectionsListConfig({
               : 'Never'}
           </span>
         ),
-        size: 180,
+        size: 210,
         enableSorting: true,
       },
       {

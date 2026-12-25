@@ -137,7 +137,7 @@ export function useJobsListConfig(): ResourceListConfig<Job> {
             {formatDateTime(row.original.createdAt)}
           </span>
         ),
-        size: 190,
+        size: 210,
         enableSorting: false,
       },
       {
