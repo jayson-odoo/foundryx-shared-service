@@ -14,12 +14,13 @@ Code: `service_backend/modules/autocount/presets.py`,
 
 A **preset** is a registered list of `PresetField`s (source column, canonical Sorento field,
 transform, optional formula, `required`, `enabled`) for one (entity, source type). There are
-exactly two registries and `resolve_preset_rows(config)` is the ONE function that picks between
+exactly three registries and `resolve_preset_rows(config)` is the ONE function that picks between
 them:
 
 | Task | Registry | Entities |
 |---|---|---|
 | `source_impl == autocount_http` | `HTTP_PRESETS[entity].rows` | product, customer, warehouse, product_category, brand, item_class, payment_term, unit_of_measure, stock_balance, branch |
+| a `sql_database` task of a flat master | `SQL_MASTER_PRESETS[entity].rows` | external_user (AutoCount `Users`; `is_plain_users_query` refuses any query but a plain read of its six columns) |
 | anything else (a `sql_database` task) | `DOCUMENT_PRESETS[entity].header` | sales_order, purchase_order, shipping_order - **header scope only** |
 
 Anything else answers `None`. Deliberately NOT a preset: `company_service`'s own
@@ -27,7 +28,7 @@ Anything else answers `None`. Deliberately NOT a preset: `company_service`'s own
 entry, so such a task reads `hasPreset=false` and a hand-posted reset 422s. That is the safe
 direction.
 
-Seeding is **seed-if-absent and one-shot**: `seed_http_preset_mapping` / `seed_document_mapping`
+Seeding is **seed-if-absent and one-shot**: `seed_http_preset_mapping` / `seed_sql_master_mapping` / `seed_document_mapping`
 run on the first clean save of an EMPTY mapping (a document also needs a successful header
 preview, so the rows never reference a query that has not proven it runs). A preset row whose
 source column is not in `available_columns` is created `is_enabled=false`, never omitted.

@@ -103,6 +103,7 @@ describe('AddEntityControl - company kind (plan sprint-5/01, AC-01-17)', () => {
         'GL journal lines',
         // GL-ACCOUNTS-SS
         'GL accounts',
+        'AutoCount user',
       ]),
     );
     expect(names).not.toContain('Goods received note');
@@ -127,7 +128,8 @@ describe('AddEntityControl - company kind (plan sprint-5/01, AC-01-17)', () => {
     // SS-GL-JOURNALS: + GL journal lines (twenty-six).
     // GL-ACCOUNTS-SS: + GL accounts (twenty-seven).
     // AR-DOCS-FEED-SS: + AR documents (twenty-eight).
-    expect(names).toHaveLength(28);
+    // AUTOCOUNT-USERS-SS: + AutoCount user (twenty-nine).
+    expect(names).toHaveLength(29);
     expect(names).toContain('Payment term');
     expect(names).toContain('Stock balance');
     expect(names).toContain('Branch');
@@ -144,8 +146,8 @@ describe('AddEntityControl - company kind (plan sprint-5/01, AC-01-17)', () => {
     );
     fireEvent.click(screen.getByRole('combobox', { name: 'Add entity' }));
     const names = screen.getAllByRole('option').map((o) => o.textContent);
-    // AR-DOCS-FEED-SS: 28 offered minus the two configured.
-    expect(names).toHaveLength(26);
+    // 29 offered minus the two configured.
+    expect(names).toHaveLength(27);
     expect(names).not.toContain('Customer');
     expect(names).not.toContain('Sales order');
     expect(names).toContain('Supplier');
@@ -163,8 +165,8 @@ describe('AddEntityControl - company kind (plan sprint-5/01, AC-01-17)', () => {
     );
     fireEvent.click(screen.getByRole('combobox', { name: 'Add entity' }));
     const names = screen.getAllByRole('option').map((o) => o.textContent);
-    // AR-DOCS-FEED-SS: 28 offered minus Stock balance.
-    expect(names).toHaveLength(27);
+    // 29 offered minus Stock balance.
+    expect(names).toHaveLength(28);
     expect(names).not.toContain('Stock balance');
   });
 });

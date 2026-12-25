@@ -41,7 +41,7 @@ from typing import Any, ClassVar, Dict, List, Optional, Tuple
 
 from pydantic import Field, field_serializer, field_validator
 
-from .base import CanonicalRecord
+from .base import SOURCE_SYSTEM, CanonicalRecord
 
 ENTITY_SUPPLIER = "supplier"
 ENTITY_CUSTOMER = "customer"
@@ -77,6 +77,9 @@ ENTITY_BRANCH = "branch"
 # dataclass (S2/S3); S4 gives it one (``CanonicalSalesAgent`` below) now that
 # it actually pushes to Sorento (Appendix A6 §6/A8).
 ENTITY_SALES_AGENT = "sales_agent"
+# AUTOCOUNT-USERS-SS - AutoCount's `Users` table (the people who sign in to a
+# book). `sql_db` only. Lives here for the same no-import-cycle reason.
+ENTITY_USER = "external_user"
 # sprint-5/10 S5b (AC-10-39) - the human-invoked PULL-ONLY entity (D4/D5): a
 # reduced (item, location) balance row, never a Sorento PUSH target today
 # (no ``sinks_sorento._ENTITY_PATH`` entry - see ``CanonicalStockBalance``'s
@@ -703,6 +706,42 @@ class CanonicalSalesAgent(CanonicalMaster):
         return value.strip().upper()
 
 
+class CanonicalUser(CanonicalMaster):
+    """AutoCount ``Users`` -> CRM ``external_user`` (AUTOCOUNT-USERS-SS).
+
+    ``login`` (UserID, trimmed, case kept) is what the CRM maps a person on;
+    the display name can change, the login does not. ``system`` names the
+    source system, so another system's users can use this same shape. An
+    inactive user is SENT with ``is_active: false``, never filtered out.
+    """
+
+    entity_type: str = ENTITY_USER
+
+    system: str = SOURCE_SYSTEM
+    login: Optional[str] = Field(None, max_length=100)
+    display_name: Optional[str] = Field(None, max_length=255)
+    department: Optional[str] = Field(None, max_length=255)
+    email: Optional[str] = Field(None, max_length=255)
+    external_guid: Optional[str] = Field(None, max_length=100)
+
+    SINK_FIELDS: ClassVar[Tuple[str, ...]] = (
+        "source_ref",
+        "system",
+        "login",
+        "display_name",
+        "department",
+        "email",
+        "is_active",
+        "external_guid",
+    )
+
+
+# The only columns a users query may return: AutoCount's `Users` table also
+# holds passwords and signatures, so the task save refuses any other column.
+USER_SOURCE_COLUMNS: Tuple[str, ...] = (
+    "UserID", "UserName", "Department", "EmailAddress", "IsActive", "Guid",
+)
+
 MASTER_ENTITIES: List[str] = [
     ENTITY_SUPPLIER,
     ENTITY_CUSTOMER,
@@ -715,6 +754,7 @@ MASTER_ENTITIES: List[str] = [
     ENTITY_BRANCH,
     ENTITY_ITEM_CLASS,
     ENTITY_PAYMENT_TERM,
+    ENTITY_USER,
 ]
 
 # sprint-5/14 section 11 (D27) - masters whose full-extract reconcile never
@@ -732,8 +772,10 @@ MASTER_ENTITIES: List[str] = [
 # document is resent, flagged.
 # GL-ACCOUNTS-SS - `gl_accounts` neither (contract 2.20): the CRM flags an
 # account missing from a later chart record.
+# AUTOCOUNT-USERS-SS - `external_user` neither: a person may be mapped to it.
 NO_DELETION_ENTITY_TYPES = frozenset({
     ENTITY_BRANCH, "ar_outstanding", "ar_knockoffs", "ar_documents", "gl_journal_lines", "gl_accounts",
+    ENTITY_USER,
 })
 
 # sprint-5/14 section 11 (round 3, S1) - the branch identity pair is LOCKED to

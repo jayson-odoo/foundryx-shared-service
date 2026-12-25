@@ -127,6 +127,12 @@ export function isDocumentEntity(entityType: string): boolean {
   return DOCUMENT_ENTITY_TYPES.has(entityType);
 }
 
+/** True for an entity whose Source tab offers a SQL "Use preset" pick: every
+ * document, plus AutoCount's user list (the backend's `SQL_MASTER_PRESETS`). */
+export function hasSqlPreset(entityType: string): boolean {
+  return isDocumentEntity(entityType) || entityType === 'external_user';
+}
+
 /** Display label per dialect (the only three the provider offers). */
 export const SQL_DIALECT_LABELS: Record<string, string> = {
   mssql: 'Microsoft SQL Server',
@@ -356,6 +362,7 @@ export function itemClassContractBanner(
 const CONTRACT_BANNER_NOUNS: Record<string, string> = {
   item_class: 'item classes',
   payment_term: 'payment terms',
+  external_user: 'users',
 };
 
 /**
