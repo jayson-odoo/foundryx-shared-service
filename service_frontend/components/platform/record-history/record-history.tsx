@@ -202,18 +202,41 @@ function FullTextDialog({
   );
 }
 
+function LoadError({ onRetry }: { onRetry: () => void }) {
+  return (
+    <Card>
+      <CardContent className="flex items-center gap-2 py-6 text-sm text-destructive" role="alert">
+        <span>Could not load the history.</span>
+        <Button mode="link" size="sm" onClick={onRetry}>
+          Try again
+        </Button>
+      </CardContent>
+    </Card>
+  );
+}
+
 function PagedHistory({ viewKey, source }: ViewProps & { source: HistorySource }) {
   const [shown, setShown] = useState<HistoryEntry | null>(null);
   const { base, text, filterFields } = useHistoryList(viewKey, setShown);
   const { requestFile } = useDownloads();
   // A new fetcher is what makes the list ask again.
   const [tick, setTick] = useState(0);
-  useOnFocus(useCallback(() => setTick((t) => t + 1), []));
+  const [error, setError] = useState(false);
+  const reload = useCallback(() => {
+    setError(false);
+    setTick((t) => t + 1);
+  }, []);
+  useOnFocus(reload);
 
   const config = useMemo<ResourceListConfig<HistoryEntry>>(
     () => ({
       ...base,
-      fetcher: (query) => source.fetchPage(query),
+      // The list itself would show a failed load as an empty history.
+      fetcher: (query) =>
+        source.fetchPage(query).catch((err: unknown) => {
+          setError(true);
+          throw err;
+        }),
       filterFields: filterFields(source.actions),
       urlState: true,
       exportFile: (query, columns, ids) =>
@@ -227,6 +250,7 @@ function PagedHistory({ viewKey, source }: ViewProps & { source: HistorySource }
     [base, filterFields, source, requestFile, viewKey, tick],
   );
 
+  if (error) return <LoadError onRetry={reload} />;
   return (
     <>
       <ResourceList config={config} hideHeader restoreFromCtx />
@@ -239,18 +263,18 @@ function LoadedHistory({ viewKey, load }: ViewProps & { load: () => Promise<Hist
   const [shown, setShown] = useState<HistoryEntry | null>(null);
   const { base, text, filterFields } = useHistoryList(viewKey, setShown);
   const [rows, setRows] = useState<HistoryEntry[] | null>(null);
-  const [error, setError] = useState<string | null>(null);
+  const [error, setError] = useState(false);
   const [tick, setTick] = useState(0);
 
   useEffect(() => {
     let active = true;
-    setError(null);
+    setError(false);
     load()
       .then((r) => active && setRows(r))
       .catch(() => {
         if (!active) return;
         setRows(null);
-        setError('Could not load the history.');
+        setError(true);
       });
     return () => {
       active = false;
@@ -280,18 +304,7 @@ function LoadedHistory({ viewKey, load }: ViewProps & { load: () => Promise<Hist
     };
   }, [rows, base, text, filterFields]);
 
-  if (error) {
-    return (
-      <Card>
-        <CardContent className="flex items-center gap-2 py-6 text-sm text-destructive" role="alert">
-          <span>{error}</span>
-          <Button mode="link" size="sm" onClick={reload}>
-            Try again
-          </Button>
-        </CardContent>
-      </Card>
-    );
-  }
+  if (error) return <LoadError onRetry={reload} />;
   if (rows === null) {
     return (
       <Card>

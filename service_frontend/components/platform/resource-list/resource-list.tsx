@@ -204,8 +204,12 @@ function ResourceListLegacy<T extends object>({
   const sortChosen = useRef(false);
   const { isLoaded: prefsLoaded, sort: keptSort } = prefs;
   useEffect(() => {
-    if (!prefsLoaded || sortChosen.current) return;
-    sortChosen.current = true;
+    if (!prefsLoaded) return;
+    if (sortChosen.current) {
+      // Chosen before the preferences arrived: it was used, now it is kept too.
+      prefs.setSort(list.sort);
+      return;
+    }
     if (list.isRestored || !keptSort) return;
     if (!config.columns.some((c) => c.id === keptSort.id && c.enableSorting !== false)) return;
     list.setSort(keptSort);

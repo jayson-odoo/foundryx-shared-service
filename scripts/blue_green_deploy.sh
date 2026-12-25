@@ -359,10 +359,13 @@ if [ -e "$CADDY_SITE_FILE" ]; then
 fi
 sudo install -m 0644 "$TMP_CADDY" "$CADDY_SITE_FILE"
 rm -f "$TMP_CADDY"
+CADDY_STEP=validate
 if ! sudo caddy validate --config "$CADDY_CONFIG" --adapter caddyfile \
-  || ! sudo caddy reload --config "$CADDY_CONFIG" --adapter caddyfile; then
+  || ! { CADDY_STEP=reload; sudo caddy reload --config "$CADDY_CONFIG" --adapter caddyfile; }; then
   sudo install -m 0644 "$OLD_CADDY" "$CADDY_SITE_FILE"
   rm -f "$OLD_CADDY"
+  # A reload can apply and still answer an error (a timeout): send traffic back before the new color stops.
+  [ "$CADDY_STEP" != reload ] || sudo caddy reload --config "$CADDY_CONFIG" --adapter caddyfile || true
   abort_new_color backend "Caddy refused the new config, the old site file is back"
 fi
 rm -f "$OLD_CADDY"

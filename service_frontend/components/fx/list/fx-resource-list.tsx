@@ -905,7 +905,7 @@ export function FxResourceList<T extends object>({
           selectedCount={allMatching ? 0 : selectedIds.length}
           totalCount={list.total}
           format={config.exportFile ? 'Excel' : 'CSV'}
-        onExport={handleExport}
+          onExport={handleExport}
         />
       </DataGrid>
       {rowMenu && (

@@ -11,6 +11,7 @@ import {
   type ReactNode,
 } from 'react';
 import { documentService } from '@/services/document-service';
+import { ApiError } from '@/lib/api-client';
 import { toast } from '@/lib/toast';
 import type { DownloadJob, ZipRequest } from '@/types/documents';
 
@@ -126,8 +127,10 @@ export function DownloadsProvider({ children }: { children: ReactNode }) {
           const url = await resolve();
           saveLink(url, name);
           if (url.startsWith('blob:')) setTimeout(() => URL.revokeObjectURL(url), 30_000);
-        } catch {
-          toast.error('The file could not be downloaded. Please try again.');
+        } catch (err) {
+          // A 422 is the server's own reason (e.g. too many rows): trying again cannot help.
+          const refused = err instanceof ApiError && err.status === 422;
+          toast.error(refused ? err.message : 'The file could not be downloaded. Please try again.');
         }
         return;
       }
