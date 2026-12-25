@@ -117,19 +117,19 @@ def _record(
     on_behalf_of: Optional[str],
     before: Optional[str],
     after: str,
-) -> None:
+) -> LcCleanUpEvent:
     """No commit: the change it records owns the transaction."""
-    db.add(
-        LcCleanUpEvent(
-            tenant_id=tenant_id,
-            action=action,
-            actor_id=user_id,
-            on_behalf_of_id=on_behalf_of if on_behalf_of != user_id else None,
-            from_value=before,
-            to_value=after,
-            created_at=datetime.now(timezone.utc),
-        )
+    row = LcCleanUpEvent(
+        tenant_id=tenant_id,
+        action=action,
+        actor_id=user_id,
+        on_behalf_of_id=on_behalf_of if on_behalf_of != user_id else None,
+        from_value=before,
+        to_value=after,
+        created_at=datetime.now(timezone.utc),
     )
+    db.add(row)
+    return row
 
 
 def history(db: Session, tenant_id: str, limit: int = 500) -> schemas.CleanUpEventList:
@@ -410,11 +410,23 @@ def run_now(db: Session, tenant_id: str, job: str, *, user_id: Optional[str], on
         raise CleanUpError(404, "task_not_found", "This task does not exist.")
     if _days(db, tenant_id) is None:
         raise CleanUpError(409, "clean_up_off", "Turn on the setting first.")
+    # Saved before anything is deleted, so a run cut off half-way still shows who started it.
+    row = _record(db, tenant_id, "Run now", user_id, on_behalf_of, None, "Started")
+    db.commit()
     result = run_due(db, tenant_id=tenant_id, budget=RUN_NOW_BUDGET_SECONDS)
     counted = f"{result.leads} {'lead' if result.leads == 1 else 'leads'} deleted"
-    _record(db, tenant_id, "Run now", user_id, on_behalf_of, None, f"{counted}, more to go" if result.more else counted)
+    row.to_value = f"{counted}, more to go" if result.more else counted
     db.commit()
     if result.more:
+        _enqueue_rest(tenant_id)
+
+
+def _enqueue_rest(tenant_id: str) -> None:
+    """The rest of a big Run now, in the background. Never raises: leads are
+    already deleted, and the daily run is the backstop."""
+    try:
         from app.workflow_engine.worker import lead_capture_clean_up_due
 
         lead_capture_clean_up_due.apply_async(kwargs={"tenant_id": tenant_id})
+    except Exception as exc:  # noqa: BLE001 - type only: a queue error's text can hold its address
+        logger.error("lead clean-up: the rest of a run was not queued (%s)", type(exc).__name__)

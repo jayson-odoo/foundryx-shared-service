@@ -19,6 +19,6 @@ A company may have the personal data of its old leads deleted. Source: contract 
 - **AC-LCU-15 [BE]** A company that deactivated Lead Capture, or is suspended, keeps its lead data: the daily run skips it.
 - **AC-LCU-16 [BE+FE]** Every change of the switch or the days is in the setting's History: who, on behalf of whom, when, and the old and new setting. A save that changes nothing adds no row, a Run now adds one with the number of leads deleted, and one company never sees another's. (Standing rule L13)
 - **AC-LCU-17 [BE+FE]** The daily clean-up is on Lead Capture's Scheduled tasks list with its schedule, last run, last error and Run now, each company its own. Run now needs `lead_capture.manage`, cleans only this company, and is not offered while the clean-up is off (`409 clean_up_off`). A big run goes on in the background. (L14)
-- **AC-LCU-18 [FE]** The Fields page shows one line about the new setting, 12 words or fewer. Once closed it stays closed in that browser. (W12)
+- **AC-LCU-18 [FE]** The Fields page shows one line about the new setting, 12 words or fewer. Once a person closed it, it stays closed for them. (W12)
 - **AC-LCU-19 [FE]** Every button of the card has a touch area of at least 44 px on a phone. (M5)
 - **AC-LCU-20 [BE]** The number of queries for finding the companies, counting what is due and keeping Google Ads questions does not grow with the number of companies or sources. The loops that stay carry `rule-ok: BD3` and the reason. (BD3)

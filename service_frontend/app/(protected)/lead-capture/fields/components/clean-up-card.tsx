@@ -103,7 +103,7 @@ export function CleanUpCard({ canManage }: CleanUpCardProps) {
         )}
       </CardHeader>
       <CardContent className="flex flex-col gap-4">
-        <ChangeHint id="lead-clean-up" text="New: have old lead data deleted after the days you set." />
+        <ChangeHint id="lead-clean-up">New: have old lead data deleted after the days you set.</ChangeHint>
         {loading && !data && <Loader2 className="size-5 animate-spin text-muted-foreground" />}
         {error && !data && (
           <Alert variant="destructive">
