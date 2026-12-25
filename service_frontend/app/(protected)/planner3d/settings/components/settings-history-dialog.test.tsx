@@ -10,6 +10,7 @@ const { settingsHistory, exportSettingsHistory, can } = vi.hoisted(() => ({
   can: vi.fn(),
 }));
 vi.mock('@/services/planner3d-service', () => ({ planner3dService: { settingsHistory, exportSettingsHistory } }));
+vi.mock('@/hooks/use-datetime', () => ({ useDatetime: () => ({ timeZone: 'UTC' }) }));
 vi.mock('@/hooks/use-can', () => ({ useCan: () => ({ can, ready: true, permissions: new Set() }) }));
 vi.mock('@/components/platform/record-history', async () => {
   const { useEffect, useState } = await import('react');

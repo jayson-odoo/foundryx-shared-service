@@ -99,6 +99,8 @@ export interface UseResourceListResult<T> {
   setStatusView: (view: StatusView) => void;
   setSegment: (segment: string) => void;
   reload: () => void;
+  /** The list opened from an address that holds its state (Back, a shared link). */
+  isRestored: boolean;
 }
 
 /**
@@ -259,5 +261,6 @@ export function useResourceList<T>({
     setStatusView,
     setSegment,
     reload,
+    isRestored: restored !== null,
   };
 }

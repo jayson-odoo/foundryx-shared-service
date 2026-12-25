@@ -1,6 +1,6 @@
 'use client';
 
-import { loadPlanner3dSettingsHistory } from '@/hooks/use-planner3d';
+import { usePlanner3dSettingsHistory } from '@/hooks/use-planner3d';
 import {
   Dialog,
   DialogBody,
@@ -18,6 +18,7 @@ export function SettingsHistoryDialog({
   open: boolean;
   onOpenChange: (open: boolean) => void;
 }) {
+  const source = usePlanner3dSettingsHistory();
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent
@@ -28,12 +29,7 @@ export function SettingsHistoryDialog({
           <DialogTitle>History</DialogTitle>
         </DialogHeader>
         <DialogBody>
-          {open && (
-            <RecordHistory
-              viewKey="planner3d.settings.history"
-              load={loadPlanner3dSettingsHistory}
-            />
-          )}
+          {open && <RecordHistory viewKey="planner3d.settings.history" source={source} />}
         </DialogBody>
       </DialogContent>
     </Dialog>

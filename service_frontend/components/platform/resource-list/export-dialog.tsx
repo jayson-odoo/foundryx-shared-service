@@ -29,6 +29,8 @@ export interface ExportDialogProps {
    * switch on, where the panel and its button name the count.
    */
   totalCount?: number;
+  /** What the file is, in the title. */
+  format?: 'CSV' | 'Excel';
   onExport: (columnIds: string[]) => Promise<void> | void;
 }
 
@@ -41,6 +43,7 @@ function ExportDialogLegacy({
   onOpenChange,
   columns,
   selectedCount,
+  format = 'CSV',
   onExport,
 }: ExportDialogProps) {
   const [picked, setPicked] = useState<string[]>(() => columns.map((c) => c.id));
@@ -69,7 +72,7 @@ function ExportDialogLegacy({
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent className="max-w-md">
         <DialogHeader>
-          <DialogTitle>Export to CSV</DialogTitle>
+          <DialogTitle>Export to {format}</DialogTitle>
           <DialogDescription>Exporting {scope}. Choose the columns to include.</DialogDescription>
         </DialogHeader>
         <DialogBody>

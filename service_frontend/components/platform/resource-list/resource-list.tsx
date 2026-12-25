@@ -1,6 +1,6 @@
 'use client';
 
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { useRouter } from 'next/navigation';
 import type { DragEndEvent } from '@dnd-kit/core';
 import { arrayMove, useSortable } from '@dnd-kit/sortable';
@@ -198,6 +198,20 @@ function ResourceListLegacy<T extends object>({
     return keepListCtxOnSamePathClick();
   }, [urlState]);
 
+  // The sort this user left last time, once it is loaded: not over a sort in
+  // the address (Back, a shared link) or one just chosen, and only by a column
+  // this list still sorts by.
+  const sortChosen = useRef(false);
+  const { isLoaded: prefsLoaded, sort: keptSort } = prefs;
+  useEffect(() => {
+    if (!prefsLoaded || sortChosen.current) return;
+    sortChosen.current = true;
+    if (list.isRestored || !keptSort) return;
+    if (!config.columns.some((c) => c.id === keptSort.id && c.enableSorting !== false)) return;
+    list.setSort(keptSort);
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- once, when the preferences arrive
+  }, [prefsLoaded]);
+
   // Mirror the current ad-hoc filter tree out to the parent page (opt-in,
   // plan 26 "Save as segment") - purely additive, no behavior change for
   // configs that don't set onFilterChange.
@@ -362,8 +376,8 @@ function ResourceListLegacy<T extends object>({
     columns: effectiveColumns,
     getRowId: (row) => config.getRowId(row),
     pageCount: Math.max(1, Math.ceil(list.total / list.pageSize)),
-    // Opt-in (`pinRowActions`): the row "..." column starts pinned right.
-    ...(config.pinRowActions && effectiveColumns.some((c) => c.id === 'actions')
+    // The row "..." column starts pinned right, unless the config says no.
+    ...(config.pinRowActions !== false && effectiveColumns.some((c) => c.id === 'actions')
       ? { initialState: { columnPinning: { right: ['actions'] } } }
       : {}),
     state: {
@@ -392,7 +406,10 @@ function ResourceListLegacy<T extends object>({
     onSortingChange: (updater) => {
       const next = typeof updater === 'function' ? updater(sorting) : updater;
       const first = next[0];
-      list.setSort(first ? { id: first.id, desc: first.desc } : null);
+      const sort = first ? { id: first.id, desc: first.desc } : null;
+      sortChosen.current = true;
+      list.setSort(sort);
+      prefs.setSort(sort);
     },
     meta: {
       resourceCtx: encodeListQuery(list.query),
@@ -469,15 +486,17 @@ function ResourceListLegacy<T extends object>({
   const runtime = { reload: list.reload };
   const filterCount = countConditions(list.filter);
 
-  const canExport = config.exportColumns.length > 0 && Boolean(config.exporter);
+  const canExport = config.exportColumns.length > 0 && Boolean(config.exporter ?? config.exportFile);
 
   async function handleExport(columnIds: string[]) {
+    const ids = selectedIds.length ? selectedIds : undefined;
+    if (config.exportFile) {
+      config.exportFile(list.serverQuery, columnIds, ids);
+      setRowSelection({});
+      return;
+    }
     if (!config.exporter) return;
-    const csv = await config.exporter(
-      list.serverQuery,
-      columnIds,
-      selectedIds.length ? selectedIds : undefined,
-    );
+    const csv = await config.exporter(list.serverQuery, columnIds, ids);
     downloadCsv(`${config.exportFilename ?? 'export'}.csv`, csv);
     setRowSelection({});
   }
@@ -866,6 +885,7 @@ function ResourceListLegacy<T extends object>({
           onOpenChange={setExportOpen}
           columns={config.exportColumns}
           selectedCount={selectedIds.length}
+          format={config.exportFile ? 'Excel' : 'CSV'}
           onExport={handleExport}
         />
       </DataGrid>

@@ -145,7 +145,6 @@ export function useScheduledTasksListConfig(
       applyClientQuery(await source.list(), query, spec);
     return {
       enableStatusViews: false,
-      pinRowActions: true,
       ...embeddedListConfig<ScheduledTask>({
         viewKey: source.viewKey,
         columns,

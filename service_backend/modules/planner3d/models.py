@@ -308,6 +308,9 @@ class P3SettingsEvent(Planner3dBase):
     action = Column(String(64), nullable=False)
     old_value = Column(String, nullable=True)
     new_value = Column(String, nullable=True)
+    # Link targets of the two names above, only for a row about a connection (never shown).
+    old_connection_id = Column(String, nullable=True)
+    new_connection_id = Column(String, nullable=True)
     who = Column(String(300), nullable=True)
     on_behalf_of = Column(String(300), nullable=True)
     actor_user_id = Column(String, nullable=True)

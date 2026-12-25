@@ -491,11 +491,17 @@ export function FxResourceList<T extends object>({
 
   const runtime = { reload: list.reload };
   const filterCount = countConditions(filters.panel);
-  const canExport = config.exportColumns.length > 0 && Boolean(config.exporter);
+  const canExport = config.exportColumns.length > 0 && Boolean(config.exporter ?? config.exportFile);
 
   async function handleExport(columnIds: string[]) {
-    if (!config.exporter) return;
     const ids = !allMatching && selectedIds.length ? selectedIds : undefined;
+    if (config.exportFile) {
+      config.exportFile(list.serverQuery, columnIds, ids);
+      setRowSelection({});
+      setAllMatching(false);
+      return;
+    }
+    if (!config.exporter) return;
     const csv = await config.exporter(list.serverQuery, columnIds, ids);
     downloadCsv(`${config.exportFilename ?? 'export'}.csv`, csv);
     setRowSelection({});
@@ -898,7 +904,8 @@ export function FxResourceList<T extends object>({
           columns={config.exportColumns}
           selectedCount={allMatching ? 0 : selectedIds.length}
           totalCount={list.total}
-          onExport={handleExport}
+          format={config.exportFile ? 'Excel' : 'CSV'}
+        onExport={handleExport}
         />
       </DataGrid>
       {rowMenu && (

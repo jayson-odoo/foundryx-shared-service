@@ -1,13 +1,16 @@
 'use client';
 
 import { useCallback, useEffect, useMemo, useState } from 'react';
-import { LoaderCircleIcon } from 'lucide-react';
+import Link from 'next/link';
+import { FileText, LoaderCircleIcon } from 'lucide-react';
 import type { ColumnDef } from '@tanstack/react-table';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent } from '@/components/ui/card';
+import { Dialog, DialogBody, DialogContent, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import { DataGridColumnHeader } from '@/components/ui/data-grid-column-header';
 import { ClampedText } from '@/components/platform/clamped-text';
-import { ResourceList, type ResourceListConfig } from '@/components/platform/resource-list';
+import { useDownloads } from '@/components/platform/document-drive/downloads-manager';
+import { ResourceList, type ResourceAction, type ResourceListConfig } from '@/components/platform/resource-list';
 import { useDatetime } from '@/hooks/use-datetime';
 import { matchesFilterGroup, type ClientFilterValue } from '@/lib/client-filter';
 import { toCsv } from '@/lib/csv';
@@ -63,12 +66,30 @@ const COLUMNS: { id: keyof typeof SORT_KEYS; title: string; size: number }[] = [
   { id: 'to', title: 'To', size: 200 },
 ];
 
-export interface RecordHistoryProps {
+/** A history the server pages (it can grow without end), with its Excel file. */
+export interface HistorySource {
+  fetchPage: (query: ListQuery) => Promise<ListResult<HistoryEntry>>;
+  /** Every action the record writes, for the Action filter. */
+  actions: string[];
+  /** Makes the file of the same rows and columns; answers a link to it. Called at download. */
+  exportFile: (query: ListQuery, columns: string[], ids?: string[]) => Promise<string>;
+  exportFilename: string;
+}
+
+interface ViewProps {
   /** Per-user column preferences key, e.g. `ideation.idea.history`. */
   viewKey: string;
-  /** Loads the record's whole history (records keep it small). */
-  load: () => Promise<HistoryEntry[]>;
 }
+
+export type RecordHistoryProps = ViewProps &
+  (
+    | {
+        /** Loads the record's whole history (records keep it small). */
+        load: () => Promise<HistoryEntry[]>;
+        source?: undefined;
+      }
+    | { source: HistorySource; load?: undefined }
+  );
 
 /**
  * The shared History view of a record (owner standing rule: every tracked
@@ -76,8 +97,147 @@ export interface RecordHistoryProps {
  * the standard list shell: search, filters, sortable columns, column choice,
  * export. Values the system never recorded read "-".
  */
-export function RecordHistory({ viewKey, load }: RecordHistoryProps) {
+export function RecordHistory(props: RecordHistoryProps) {
+  return props.source ? (
+    <PagedHistory viewKey={props.viewKey} source={props.source} />
+  ) : (
+    <LoadedHistory viewKey={props.viewKey} load={props.load} />
+  );
+}
+
+/** Refetch when this window regains focus: actions can happen in another one
+ * (a contact following from their own board). */
+function useOnFocus(run: () => void) {
+  useEffect(() => {
+    window.addEventListener('focus', run);
+    return () => window.removeEventListener('focus', run);
+  }, [run]);
+}
+
+/** What every History list has: its columns, filters and View full text. */
+function useHistoryList(viewKey: string, onViewText: (row: HistoryEntry) => void) {
   const { formatDmyDateTime } = useDatetime();
+  return useMemo(() => {
+    const text = (r: HistoryEntry, id: string): string => {
+      if (id === 'at') return r.at ? formatDmyDateTime(r.at) : DASH;
+      const v = r[id as keyof HistoryEntry];
+      return v ? String(v) : DASH;
+    };
+    const href = (r: HistoryEntry, id: string) => (id === 'from' ? r.fromHref : id === 'to' ? r.toHref : null);
+    const columns: ColumnDef<HistoryEntry>[] = COLUMNS.map((c) => ({
+      id: c.id,
+      accessorFn: (r: HistoryEntry) => SORT_KEYS[c.id](r),
+      meta: { headerTitle: c.title },
+      header: ({ column }) => <DataGridColumnHeader title={c.title} column={column} />,
+      cell: ({ row }) => {
+        const words = <ClampedText text={text(row.original, c.id)} lines={1} />;
+        const to = href(row.original, c.id);
+        return to ? (
+          <Link href={to} className="block text-primary hover:underline">
+            {words}
+          </Link>
+        ) : (
+          words
+        );
+      },
+      size: c.size,
+    }));
+    const viewText: ResourceAction<HistoryEntry> = {
+      id: 'view-text',
+      label: 'View full text',
+      icon: FileText,
+      surfaces: { row: true },
+      isVisible: (rows) => rows.length === 1,
+      run: ([row]) => onViewText(row),
+    };
+    const filterFields = (actions: string[]): FilterFieldDef[] => [
+      { field: 'action', label: 'Action', type: 'enum', options: actions.map((a) => ({ label: a, value: a })) },
+      { field: 'who', label: 'Who', type: 'text' },
+      { field: 'onBehalfOf', label: 'On behalf of', type: 'text' },
+      { field: 'at', label: 'When', type: 'date' },
+    ];
+    const base: Omit<ResourceListConfig<HistoryEntry>, 'fetcher' | 'filterFields'> = {
+      viewKey,
+      getRowId: (r) => r.id,
+      rowHref: () => '#',
+      searchPlaceholder: 'Search history…',
+      enableStatusViews: false,
+      columns,
+      exportColumns: COLUMNS.map((c) => ({ id: c.id, label: c.title })),
+      actions: [viewText],
+    };
+    return { base, text, filterFields };
+  }, [viewKey, formatDmyDateTime, onViewText]);
+}
+
+/** Every value of one row in full (the list cuts each to one line). */
+function FullTextDialog({
+  row,
+  text,
+  onClose,
+}: {
+  row: HistoryEntry | null;
+  text: (row: HistoryEntry, id: string) => string;
+  onClose: () => void;
+}) {
+  return (
+    <Dialog open={row !== null} onOpenChange={(open) => !open && onClose()}>
+      <DialogContent aria-describedby={undefined}>
+        <DialogHeader>
+          <DialogTitle>Full text</DialogTitle>
+        </DialogHeader>
+        <DialogBody className="max-h-[60vh] overflow-y-auto">
+          <dl className="flex flex-col gap-3 text-sm">
+            {row &&
+              COLUMNS.map((c) => (
+                <div key={c.id}>
+                  <dt className="text-muted-foreground">{c.title}</dt>
+                  <dd className="whitespace-pre-wrap break-words">{text(row, c.id)}</dd>
+                </div>
+              ))}
+          </dl>
+        </DialogBody>
+      </DialogContent>
+    </Dialog>
+  );
+}
+
+function PagedHistory({ viewKey, source }: ViewProps & { source: HistorySource }) {
+  const [shown, setShown] = useState<HistoryEntry | null>(null);
+  const { base, text, filterFields } = useHistoryList(viewKey, setShown);
+  const { requestFile } = useDownloads();
+  // A new fetcher is what makes the list ask again.
+  const [tick, setTick] = useState(0);
+  useOnFocus(useCallback(() => setTick((t) => t + 1), []));
+
+  const config = useMemo<ResourceListConfig<HistoryEntry>>(
+    () => ({
+      ...base,
+      fetcher: (query) => source.fetchPage(query),
+      filterFields: filterFields(source.actions),
+      urlState: true,
+      exportFile: (query, columns, ids) =>
+        requestFile({
+          key: `history:${viewKey}`,
+          filename: source.exportFilename,
+          resolve: () => source.exportFile(query, columns, ids),
+        }),
+    }),
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- tick: see above
+    [base, filterFields, source, requestFile, viewKey, tick],
+  );
+
+  return (
+    <>
+      <ResourceList config={config} hideHeader restoreFromCtx />
+      <FullTextDialog row={shown} text={text} onClose={() => setShown(null)} />
+    </>
+  );
+}
+
+function LoadedHistory({ viewKey, load }: ViewProps & { load: () => Promise<HistoryEntry[]> }) {
+  const [shown, setShown] = useState<HistoryEntry | null>(null);
+  const { base, text, filterFields } = useHistoryList(viewKey, setShown);
   const [rows, setRows] = useState<HistoryEntry[] | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [tick, setTick] = useState(0);
@@ -99,39 +259,12 @@ export function RecordHistory({ viewKey, load }: RecordHistoryProps) {
 
   const reload = useCallback(() => setTick((t) => t + 1), []);
 
-  // Actions can happen in another window (a contact following from their own
-  // board): refetch when this window regains focus.
-  useEffect(() => {
-    window.addEventListener('focus', reload);
-    return () => window.removeEventListener('focus', reload);
-  }, [reload]);
+  useOnFocus(reload);
 
   const config = useMemo<ResourceListConfig<HistoryEntry>>(() => {
     const data = rows ?? [];
-    const text = (r: HistoryEntry, id: string): string => {
-      if (id === 'at') return r.at ? formatDmyDateTime(r.at) : DASH;
-      const v = r[id as keyof HistoryEntry];
-      return v ? String(v) : DASH;
-    };
-    const columns: ColumnDef<HistoryEntry>[] = COLUMNS.map((c) => ({
-      id: c.id,
-      accessorFn: (r: HistoryEntry) => SORT_KEYS[c.id](r),
-      meta: { headerTitle: c.title },
-      header: ({ column }) => <DataGridColumnHeader title={c.title} column={column} />,
-      cell: ({ row }) => <ClampedText text={text(row.original, c.id)} lines={1} />,
-      size: c.size,
-    }));
-    const actions = Array.from(new Set(data.map((r) => r.action))).sort();
-    const filterFields: FilterFieldDef[] = [
-      { field: 'action', label: 'Action', type: 'enum', options: actions.map((a) => ({ label: a, value: a })) },
-      { field: 'who', label: 'Who', type: 'text' },
-      { field: 'onBehalfOf', label: 'On behalf of', type: 'text' },
-      { field: 'at', label: 'When', type: 'date' },
-    ];
     return {
-      viewKey,
-      getRowId: (r) => r.id,
-      rowHref: () => '#',
+      ...base,
       fetcher: async (query: ListQuery) => historyPage(data, query),
       exporter: async (query, cols, ids) => {
         const picked = COLUMNS.filter((c) => cols.includes(c.id));
@@ -143,14 +276,9 @@ export function RecordHistory({ viewKey, load }: RecordHistoryProps) {
         );
       },
       exportFilename: 'history',
-      searchPlaceholder: 'Search history…',
-      enableStatusViews: false,
-      columns,
-      filterFields,
-      exportColumns: COLUMNS.map((c) => ({ id: c.id, label: c.title })),
-      actions: [],
+      filterFields: filterFields(Array.from(new Set(data.map((r) => r.action))).sort()),
     };
-  }, [rows, viewKey, formatDmyDateTime]);
+  }, [rows, base, text, filterFields]);
 
   if (error) {
     return (
@@ -184,6 +312,7 @@ export function RecordHistory({ viewKey, load }: RecordHistoryProps) {
     <Card>
       <CardContent className="py-4">
         <ResourceList key={rows.length} config={config} hideHeader />
+        <FullTextDialog row={shown} text={text} onClose={() => setShown(null)} />
       </CardContent>
     </Card>
   );

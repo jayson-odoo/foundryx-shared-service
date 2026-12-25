@@ -30,6 +30,7 @@ export function FxExportDialog({
   columns,
   selectedCount,
   totalCount,
+  format = 'CSV',
   onExport,
 }: ExportDialogProps) {
   const [picked, setPicked] = useState<string[]>(() => columns.map((c) => c.id));
@@ -67,7 +68,7 @@ export function FxExportDialog({
         showCloseButton={false}
         className="max-w-md gap-3 rounded-(--fx-r-l) border-(--fx-line) bg-(--fx-surface) p-6 text-(--fx-ink) max-sm:w-[calc(100%-32px)]"
       >
-        <DialogTitle className="text-lg font-bold text-(--fx-ink)">Export to CSV</DialogTitle>
+        <DialogTitle className="text-lg font-bold text-(--fx-ink)">Export to {format}</DialogTitle>
         <DialogDescription className="text-sm text-(--fx-ink-2)" data-fx-export-scope="">
           {scope}
         </DialogDescription>

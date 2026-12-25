@@ -3,10 +3,10 @@
  * (`service_backend/modules/planner3d/routers/staff.py`).
  */
 import { ApiError, apiFetch, apiFetchBlob } from '@/lib/api-client';
-import type { HistoryEntry } from '@/types/record-history';
 import type { ListQuery, ListResult } from '@/types/resource';
 import type {
   Planner3dFileLink,
+  Planner3dHistoryRow,
   Planner3dJobDetail,
   Planner3dJobRow,
   Planner3dJobScope,
@@ -90,8 +90,22 @@ export const realPlanner3dService: Planner3dService = {
   getSettings() {
     return apiFetch<Planner3dSettings>(`${BASE}/settings`);
   },
-  settingsHistory() {
-    return apiFetch<HistoryEntry[]>(`${BASE}/settings/history`);
+  settingsHistory(query) {
+    return apiFetch<ListResult<Planner3dHistoryRow>>(`${BASE}/settings/history?${listParams(query).toString()}`);
+  },
+  exportSettingsHistory(query, columns, ids, timezone) {
+    return apiFetchBlob(`${BASE}/settings/history/export`, {
+      method: 'POST',
+      body: JSON.stringify({
+        columns,
+        ids,
+        timezone,
+        search: query.search || undefined,
+        sortBy: query.sort?.id,
+        sortDir: query.sort && !query.sort.desc ? 'asc' : 'desc',
+        filter: query.filter && query.filter.rules.length > 0 ? query.filter : undefined,
+      }),
+    });
   },
   async listScheduledTasks() {
     return (await apiFetch<{ data: ScheduledTask[] }>(`${BASE}/scheduled-tasks`)).data;

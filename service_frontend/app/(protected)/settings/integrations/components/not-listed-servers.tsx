@@ -246,7 +246,6 @@ export function NotListedServers({
       filterFields: FILTERS,
       exportColumns: COLUMNS.map((c) => ({ id: c.id, label: c.title })),
       actions: [],
-      pinRowActions: true,
       fx: { compactStates: true },
     };
   }, [rows, canManage, allowing, allow, phone]);

@@ -15,6 +15,7 @@ from sqlalchemy import and_
 from sqlalchemy.orm import Session
 
 from app.api_errors import FieldRefusal
+from app.datetime_display import dmy_date_time
 from app.integrations import all_providers, get_provider
 from app.integrations.base import FieldProblem, IntegrationProvider, TestResult
 from app.models.connection import (
@@ -98,12 +99,6 @@ def _zone(*names: Optional[str]) -> ZoneInfo:
             except (ZoneInfoNotFoundError, ValueError, OSError):
                 continue
     return ZoneInfo("UTC")
-
-
-def _dmy(value: datetime, zone: ZoneInfo) -> str:
-    """"05/11/2026, 3:04 pm", as ``formatDmyDateTime`` writes it on screen."""
-    at = value.astimezone(zone)
-    return f"{at:%d/%m/%Y}, {at.hour % 12 or 12}:{at:%M} {'am' if at.hour < 12 else 'pm'}"
 
 
 def _now() -> datetime:
@@ -358,9 +353,9 @@ class IntegrationService:
                 "name": c.name,
                 "type": type_label(c.type),
                 "status": _STATUS_LABELS.get(c.status, c.status),
-                "lastTestedAt": _dmy(c.lastTestedAt, zone) if c.lastTestedAt else "Never",
+                "lastTestedAt": dmy_date_time(c.lastTestedAt, zone) if c.lastTestedAt else "Never",
                 "lastError": c.lastError,
-                "created": _dmy(c.createdAt, zone),
+                "created": dmy_date_time(c.createdAt, zone),
             }.get(col)
             return "" if value is None else str(value)
 

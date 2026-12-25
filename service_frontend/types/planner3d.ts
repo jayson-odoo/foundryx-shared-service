@@ -1,5 +1,6 @@
 /** Planner 3D staff wire shapes (lane PLANNER-3D-S1): keys + webhook receivers.
  *  Backend: `service_backend/modules/planner3d/schemas.py`. */
+import type { HistoryEntry } from '@/types/record-history';
 
 export interface Planner3dKeyItem {
   id: string;
@@ -149,6 +150,12 @@ export interface Planner3dSettings {
   geminiConnections: Planner3dConnectionOption[];
   picturesThisMonth: number;
   picturesSpentThisMonthUsd: number;
+}
+
+/** One change of the AI room pictures settings, with the connection each name is of (null once it is gone). */
+export interface Planner3dHistoryRow extends HistoryEntry {
+  fromConnectionId: string | null;
+  toConnectionId: string | null;
 }
 
 export interface Planner3dSettingsUpdate {

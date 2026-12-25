@@ -150,7 +150,6 @@ export function usePlannerCompaniesListConfig({
     };
     return {
       enableStatusViews: false,
-      pinRowActions: true,
       ...embeddedListConfig<Planner3dCompany>({
         viewKey: 'platform.tenant.planner-companies',
         columns,

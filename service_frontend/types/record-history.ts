@@ -10,4 +10,7 @@ export interface HistoryEntry {
   action: string;
   from: string | null;
   to: string | null;
+  /** The page of what `from` / `to` names, when it has one this person may open. */
+  fromHref?: string | null;
+  toHref?: string | null;
 }

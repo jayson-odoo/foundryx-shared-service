@@ -189,7 +189,6 @@ export function useSkillsListConfig(): ResourceListConfig<AiSkill> {
       viewKey: 'ai.skills',
       // Skills are deleted outright, never soft-trashed.
       enableStatusViews: false,
-      pinRowActions: true,
       getRowId: (row) => row.id,
       rowHref: (row) => skillPath(row.id),
       fetcher: (query) => aiService.listSkills(query),

@@ -231,7 +231,6 @@ export function usePlanner3dJobList(
     return {
       viewKey: scope === 'platform' ? 'platform.planner3d.jobs' : 'planner3d.jobs',
       columns,
-      pinRowActions: true,
       getRowId: (r) => r.id,
       rowHref: (r) => jobDetailPath(scope, r.id),
       fetcher: (query) => planner3dService.listJobs(scope, query),

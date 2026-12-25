@@ -1,6 +1,7 @@
 'use client';
 
 import { useState } from 'react';
+import { usePathname, useRouter, useSearchParams } from 'next/navigation';
 import { Settings } from 'lucide-react';
 import { Container } from '@/components/common/container';
 import { RequirePermission } from '@/components/common/require-permission';
@@ -20,7 +21,12 @@ import { SettingsHistoryDialog } from './components/settings-history-dialog';
 /** 3D Planner > Settings (SS-PLANNER3D-CLAUDE-WORKER): model engine, Anthropic connection, spend caps. */
 export default function Planner3dSettingsPage() {
   const [tasksOpen, setTasksOpen] = useState(false);
-  const [historyOpen, setHistoryOpen] = useState(false);
+  // The open history is in the address: Back from a connection it links to finds it open, as it was left.
+  const router = useRouter();
+  const pathname = usePathname();
+  const historyOpen = useSearchParams().get('view') === 'history';
+  const setHistoryOpen = (open: boolean) =>
+    router.replace(open ? `${pathname}?view=history` : pathname, { scroll: false });
   return (
     <RequirePermission permission="planner3d.settings.manage">
       <Container width="fluid">

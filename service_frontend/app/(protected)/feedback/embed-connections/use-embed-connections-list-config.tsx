@@ -254,7 +254,6 @@ export function useEmbedConnectionsListConfig(
     return {
       viewKey: 'ideation.embed-connections',
       columns,
-      pinRowActions: true,
       getRowId: (c) => c.connectionId,
       rowHref: () => '#', // no detail page
       fetcher,

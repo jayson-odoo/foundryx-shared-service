@@ -9,10 +9,11 @@ from sqlalchemy.orm import Session
 
 from app.database import get_db
 from app.dependencies import get_actor_user_id, require_permission
+from app.excel_export import XLSX_MIME
 from app.models.user import User
 
 from .. import schemas
-from ..services import events_service, job_service, key_service, settings_service, tasks_service
+from ..services import events_service, job_service, key_service, settings_history_service, settings_service, tasks_service
 from ..services.errors import P3Error
 from . import admin_jobs
 
@@ -256,9 +257,35 @@ def put_settings(
         raise _http(exc)
 
 
-@router.get("/settings/history", response_model=List[schemas.SettingsHistoryItem])
-def settings_history(user: User = Depends(_SETTINGS), db: Session = Depends(get_db)) -> List[schemas.SettingsHistoryItem]:
-    return settings_service.history(db, user.tenant_id)
+@router.get("/settings/history", response_model=schemas.SettingsHistoryPage)
+def settings_history(
+    page: int = Query(0, ge=0),
+    page_size: int = Query(25, ge=1, le=100),
+    search: Optional[str] = Query(None, max_length=100),
+    sort_by: Optional[str] = Query(None, max_length=32),
+    sort_dir: str = Query("desc", pattern="^(asc|desc)$"),
+    filter: Optional[str] = Query(None, max_length=8000),  # noqa: A002 - wire name
+    user: User = Depends(_SETTINGS),
+    db: Session = Depends(get_db),
+) -> schemas.SettingsHistoryPage:
+    try:
+        return settings_history_service.page(
+            db, user.tenant_id, page, page_size, search=search, sort_by=sort_by, sort_dir=sort_dir, filter_json=filter,
+        )
+    except P3Error as exc:
+        raise _http(exc)
+
+
+@router.post("/settings/history/export")
+def export_settings_history(
+    body: schemas.SettingsHistoryExport, user: User = Depends(_SETTINGS), db: Session = Depends(get_db),
+) -> Response:
+    try:
+        data = settings_history_service.export(db, user.tenant_id, body)
+    except P3Error as exc:
+        raise _http(exc)
+    headers = {**_FILE_HEADERS, "Content-Disposition": 'attachment; filename="Designer history.xlsx"'}
+    return Response(content=data, media_type=XLSX_MIME, headers=headers)
 
 
 # ── scheduled tasks (owner standing rule: last run, last error, Run now) ────

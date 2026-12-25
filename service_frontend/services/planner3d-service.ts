@@ -4,11 +4,11 @@
  * implementation. Every call is the signed-in tenant's own data (the backend
  * scopes by the JWT).
  */
-import type { HistoryEntry } from '@/types/record-history';
 import type { ListQuery, ListResult } from '@/types/resource';
 import type {
   Planner3dEvent,
   Planner3dFileLink,
+  Planner3dHistoryRow,
   Planner3dJobDetail,
   Planner3dJobRow,
   Planner3dJobScope,
@@ -43,7 +43,9 @@ export interface Planner3dService {
   getSettings(): Promise<Planner3dSettings>;
   updateSettings(body: Planner3dSettingsUpdate): Promise<Planner3dSettings>;
   /** Changes of the AI room pictures settings, newest first. */
-  settingsHistory(): Promise<HistoryEntry[]>;
+  settingsHistory(query: ListQuery): Promise<ListResult<Planner3dHistoryRow>>;
+  /** The same rows and columns as an Excel file; times in `timeZone`. */
+  exportSettingsHistory(query: ListQuery, columns: string[], ids: string[] | undefined, timeZone: string): Promise<Blob>;
   listScheduledTasks(): Promise<ScheduledTask[]>;
   /** Starts one task; answers the list after it. */
   runScheduledTask(key: string): Promise<ScheduledTask[]>;

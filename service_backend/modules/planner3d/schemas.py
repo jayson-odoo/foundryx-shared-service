@@ -6,10 +6,12 @@ from __future__ import annotations
 
 from datetime import datetime
 from typing import Any, Dict, List, Literal, Optional
+from zoneinfo import ZoneInfo
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, field_validator
 
 from app.schemas.base import ApiModel
+from app.schemas.filters import FilterGroup
 
 
 class JobFileOut(BaseModel):
@@ -326,6 +328,33 @@ class SettingsHistoryItem(ApiModel):
     action: str
     from_: Optional[str] = Field(default=None, serialization_alias="from")
     to: Optional[str] = None
+    # Link targets, only while that connection is there (never shown).
+    fromConnectionId: Optional[str] = None
+    toConnectionId: Optional[str] = None
+
+
+class SettingsHistoryPage(ApiModel):
+    data: List[SettingsHistoryItem]
+    total: int
+
+
+class SettingsHistoryExport(BaseModel):
+    columns: List[Literal["at", "who", "onBehalfOf", "action", "from", "to"]] = Field(min_length=1, max_length=6)
+    ids: Optional[List[str]] = Field(default=None, max_length=1000)
+    search: Optional[str] = Field(default=None, max_length=100)
+    sortBy: Optional[str] = Field(default=None, max_length=32)
+    sortDir: Literal["asc", "desc"] = "desc"
+    filter: Optional[FilterGroup] = None
+    timezone: str = "UTC"
+
+    @field_validator("timezone")
+    @classmethod
+    def _known_zone(cls, value: str) -> str:
+        try:
+            ZoneInfo(value)
+        except Exception:
+            raise ValueError("Unknown timezone.")
+        return value
 
 
 class SettingsUpdate(BaseModel):

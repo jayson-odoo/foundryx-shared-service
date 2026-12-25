@@ -3,15 +3,23 @@ profile-level preferences doc (timezone, plan sprint-2/05)."""
 from typing import Dict, List, Optional
 from zoneinfo import ZoneInfo
 
-from pydantic import BaseModel, field_validator
+from pydantic import BaseModel, Field, field_validator
 
 from app.schemas.base import ApiModel
+
+
+class ViewSort(BaseModel):
+    id: str = Field(max_length=100)
+    desc: bool = False
 
 
 class ViewPreferenceData(BaseModel):
     order: List[str] = []
     widths: Dict[str, float] = {}
     hidden: List[str] = []
+    # A phone keeps its own widths: a wide desktop column would cover it.
+    phoneWidths: Dict[str, float] = {}
+    sort: Optional[ViewSort] = None
 
 
 class ProfilePreferences(ApiModel):

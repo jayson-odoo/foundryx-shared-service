@@ -97,4 +97,8 @@ export interface ViewPreferences {
   order: string[]; // column ids, in display order
   widths: Record<string, number>; // column id -> px width
   hidden: string[]; // hidden column ids
+  /** A phone's own widths: there the first column stays in view, so a wide desktop one would cover the rest. */
+  phoneWidths?: Record<string, number>;
+  /** The sort this user left; null = the list's own. */
+  sort?: SortState | null;
 }

@@ -47,7 +47,6 @@ logger = logging.getLogger(__name__)
 ANTHROPIC_PROVIDER = "anthropic"
 GEMINI_PROVIDER = "gemini"
 MAX_CAP_USD = 10000.0
-HISTORY_LIMIT = 200
 
 
 @dataclass(frozen=True)
@@ -291,7 +290,8 @@ def renders_enabled(db: Session, tenant_id: str) -> bool:
     return worker_configured() or stub_renders_on_public_page(db, tenant_id)
 
 
-PICTURES_ACTIONS = ("AI room pictures", "Gemini connection")
+CONNECTION_ACTION = "Gemini connection"
+PICTURES_ACTIONS = ("AI room pictures", CONNECTION_ACTION)
 
 
 def _pictures_state(db: Session, row: P3Settings) -> List[Tuple[Optional[str], Optional[str]]]:
@@ -314,24 +314,10 @@ def _record_pictures(db: Session, row: P3Settings, before: list, user_id: Option
     who = _person(db, row.tenant_id, user_id)
     behalf = _person(db, row.tenant_id, acting_as) if acting_as and acting_as != user_id else None
     for action, old, new in changed:
+        ids = (old[0], new[0]) if action == CONNECTION_ACTION else (None, None)
         db.add(P3SettingsEvent(tenant_id=row.tenant_id, action=action, old_value=old[1], new_value=new[1],
+                               old_connection_id=ids[0], new_connection_id=ids[1],
                                who=who, on_behalf_of=behalf, actor_user_id=user_id))
-
-
-def history(db: Session, tenant_id: str) -> List[schemas.SettingsHistoryItem]:
-    """The newest changes of the paid pictures settings, for the shared History view."""
-    rows = (
-        db.query(P3SettingsEvent)
-        .filter(P3SettingsEvent.tenant_id == tenant_id)
-        .order_by(P3SettingsEvent.created_at.desc(), P3SettingsEvent.id.desc())
-        .limit(HISTORY_LIMIT)
-        .all()
-    )
-    return [
-        schemas.SettingsHistoryItem(id=e.id, at=e.created_at, who=e.who, onBehalfOf=e.on_behalf_of, action=e.action,
-                                    from_=e.old_value, to=e.new_value)
-        for e in rows
-    ]
 
 
 def update(

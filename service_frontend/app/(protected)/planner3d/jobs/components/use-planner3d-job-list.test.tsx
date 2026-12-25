@@ -56,11 +56,6 @@ describe('job actions (SHARED-SERVICE-3 F980)', () => {
     return result.current.actions.filter((a) => a.isVisible?.([row]) ?? true);
   };
 
-  it.each(['tenant', 'platform'] as const)('the %s list keeps its row menu at the right edge', (scope) => {
-    const { result } = renderHook(() => usePlanner3dJobList(scope));
-    expect(result.current.pinRowActions).toBe(true);
-  });
-
   it.each(['queued', 'running'] as const)('a %s job can be cancelled with the manage right, after a countdown', (status) => {
     const [cancel] = shown({ ...PROD_ROW, status });
     expect(cancel).toMatchObject({

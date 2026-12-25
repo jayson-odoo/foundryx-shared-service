@@ -1,8 +1,11 @@
 'use client';
 
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 import { ApiError } from '@/lib/api-client';
+import type { HistorySource } from '@/components/platform/record-history';
 import type { ScheduledTaskSource } from '@/components/platform/scheduled-tasks';
+import { useCan } from '@/hooks/use-can';
+import { useDatetime } from '@/hooks/use-datetime';
 import { planner3dService } from '@/services/planner3d-service';
 import { tenantAdminService } from '@/services/tenant-admin-service';
 import type {
@@ -14,7 +17,6 @@ import type {
   Planner3dSettings,
   Planner3dSettingsUpdate,
 } from '@/types/planner3d';
-import type { HistoryEntry } from '@/types/record-history';
 import type { ListQuery } from '@/types/resource';
 
 /**
@@ -212,8 +214,32 @@ export function usePlanner3dSettings(): UsePlanner3dSettings {
   return { settings, loading, error, reload, saving, save };
 }
 
-/** The settings' history, for the shared History view (one stable function: a new one reloads it). */
-export const loadPlanner3dSettingsHistory = (): Promise<HistoryEntry[]> => planner3dService.settingsHistory();
+const connectionHref = (id: string | null) => (id ? `/settings/integrations/${encodeURIComponent(id)}` : null);
+
+/** The settings' history, for the shared History view: a connection's name opens it, for who may see connections. */
+export function usePlanner3dSettingsHistory(): HistorySource {
+  const { can } = useCan();
+  const { timeZone } = useDatetime();
+  const mayOpen = can('integrations.read');
+  return useMemo(
+    () => ({
+      fetchPage: async (query) => {
+        const res = await planner3dService.settingsHistory(query);
+        const data = res.data.map((row) => ({
+          ...row,
+          fromHref: mayOpen ? connectionHref(row.fromConnectionId) : null,
+          toHref: mayOpen ? connectionHref(row.toConnectionId) : null,
+        }));
+        return { ...res, data };
+      },
+      actions: ['AI room pictures', 'Gemini connection'],
+      exportFile: async (query, columns, ids) =>
+        URL.createObjectURL(await planner3dService.exportSettingsHistory(query, columns, ids, timeZone)),
+      exportFilename: 'Designer history.xlsx',
+    }),
+    [mayOpen, timeZone],
+  );
+}
 
 /** 3D Planner scheduled tasks (Claude 3D models, webhook retries) for the shared Scheduled tasks dialog. */
 export const PLANNER3D_TASK_SOURCE: ScheduledTaskSource = {
