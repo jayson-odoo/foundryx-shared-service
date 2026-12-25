@@ -119,7 +119,7 @@ Every gateway and public-planner error uses the structured envelope from `app/ap
 | 422 | `invalid_request` | a field failed validation; `details` lists the fields as the core handler emits them (`app/api_errors.py`) |
 | 429 | `rate_limited` | request budget; carries `Retry-After` |
 | 429 | `spend_cap_reached` | the monthly cap is reached; no job is created |
-| 429 | `queue_full` | too many jobs already waiting for this tenant |
+| 429 | `queue_full` | too many jobs already waiting for this tenant; carries `Retry-After` and `details` `{"queued", "queuePosition"}` (3.7) |
 | 503 | `catalogue_unavailable` | the CRM catalogue API did not answer or refused (public planner only) |
 
 The core handler wraps validation errors only for paths under `/api/v1/`. S1 makes the
@@ -141,6 +141,8 @@ All routes take the tenant key. All ids are tenant-scoped; another tenant's id a
   "id": "job_9f2c...",
   "kind": "model",
   "status": "succeeded",
+  "state": "done",
+  "queuePosition": null,
   "engine": "stub",
   "createdAt": "2026-11-21T02:10:00Z",
   "startedAt": "2026-11-21T02:10:01Z",
@@ -162,6 +164,9 @@ All routes take the tenant key. All ids are tenant-scoped; another tenant's id a
 |---|---|
 | `kind` | `render`, `model`, `convert` (the exports of one approved candidate, 3.3) |
 | `status` | `queued`, `running`, `succeeded`, `failed`, `cancelled` |
+| `state` | the same in four words that never grow: `queued`, `started`, `done`, `failed` (a cancelled job is `failed` with `error.code` `cancelled`) |
+| `queuePosition` | the place in line of a queued job, 1 = next, in the order the worker takes jobs. Model jobs of all tenants share one line, render and convert jobs another, so it is not the count of the tenant's own waiting jobs. `null` on any other job |
+| `startedAt` | the moment a worker took the job; `null` while it waits, also when it waits again after a lost worker (6.2) |
 | `engine` | `claude` (a model job: the Claude engine inside SS, the only model engine since v0.8), `gpu` (a render or convert job on the pull worker, section 6.2, and history rows of model jobs from before v0.8), `stub` (CPU stub), `paid` (paid API, per-tenant switch) |
 | `error` | `null`, or `{"code", "message"}` with a fixed sentence, never an exception text |
 | `usage.paidCost` | `null` unless `engine` is `paid`; then `{"amount": "0.42", "currency": "USD"}` |
@@ -303,6 +308,18 @@ A value that does not exist is `null`, never `0` (no paid cap set, paid engine o
 hours the same key and the same body return the first job (`200` instead of `202`, same job id); the
 same key with a different body answers `409 idempotency_conflict`. A consumer that retries after a
 timeout must reuse its key so it is never charged twice.
+
+**A full queue is a wait, not a failure.** `429 queue_full` creates no job and does not remember the
+`Idempotency-Key`, so the consumer sends the same request again after `Retry-After` seconds (30 to 1800:
+waiting jobs x the usual time of this tenant's recent model jobs). `error.details.queued` is the number of
+this tenant's waiting jobs of every kind, `error.details.queuePosition` the place the job would have taken
+in the model line (so it can be lower or higher). Accepted
+model jobs run one at a time.
+
+**A failed job is final.** SS runs a job again only when its worker was lost (6.2). A job the engine failed
+is `state: "failed"` with the reason in `error.code`; to try again the consumer submits it with a NEW
+`Idempotency-Key`, because the old key keeps answering with the failed job. Uploads expire after 24 hours
+(3.2): a consumer that waited longer uploads its photos again.
 
 ### 3.8 Retention
 
@@ -1268,3 +1285,4 @@ For lanes that started from an earlier version (C1, C3, C6 were sent v0.1):
 | S2, S4, C3 | v1.0 (lane PLANNER-3D-PUB-S3, 4/12/2026): public `POST/PUT/GET /designs` and the `design.saved` push are live. Save is JSON only until the render slice adds the captures; one consent tick on screen (`/config` `consentText`), `consent.marketing` optional and `false` by default; refusal codes `invalid_design` (`details.fields`) and `unavailable_products` (`details.unavailableCodes`); `mobile` is E.164 only when typed with `+`, else as typed; `email` may be `null`. Receivers can subscribe to `design.saved`. `p3_settings.public_daily_saves` (default 200) carries `publicDailySaves`; Save is also limited to 10 per IP per hour. |
 | S5, C3, C4 | v1.2 (lane PLANNER-3D-PUB-S5, 5/12/2026): Save takes the captures (7.3) and keeps the newest revision's; with no worker configured a render job runs on the in-process CPU stub (`engine: "stub"`, 6.3); public `POST /designs/{id}/renders` and `GET .../renders/{jobId}` are live with the render object and refusal order of 7.3; `/config` `rendersEnabled` is true when a worker is configured or the staff-only `stubRendersOnPublicPage` is on; 3D Planner > Settings carries `publicRendersPerDesign` (0 to 100), `publicDailyRenders` (0 to 10000) and `stubRendersOnPublicPage`; `render.ready` (5.6) is sent and receivers can subscribe to it (`designId`, `revision`, `plannerCode` are null for a staff render); a render job's result files are `before.png` (role `before`, SS's own copy of the scene capture) and `render.png` (role `render`), `diff.json` stays internal. The planner page shows no "Sample picture" label (crew answer s1 on #395). |
 | S4, C3, C4 | v1.1 (lane PLANNER-3D-PUB-S4, 4/12/2026, security review of #392): the stored scene is rebuilt from a field whitelist (7.3); control and format characters are removed from `person.name`; `plannerCode` is fixed at the first Save and a `ref` in a later Save is ignored; a `PUT` without a token answers `404` before the catalogue call. 5.5 lists the fields C4 reads (`shareUrl` with `ref`, `lines` with codes and quantities); no new field. |
+| C5 | MODEL-QUEUE-SS (24/12/2026): `429 queue_full` carries `Retry-After` and `details` `{queued, queuePosition}`; the job object carries `state` and `queuePosition`; `startedAt` is `null` again when a job waits again after a lost worker. New fields only, `status` and every other field are unchanged (3.1, 3.7). |

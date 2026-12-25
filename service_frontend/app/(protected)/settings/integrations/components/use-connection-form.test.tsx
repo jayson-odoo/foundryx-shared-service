@@ -15,7 +15,7 @@ vi.mock('./use-connection-actions', () => ({ useConnectionActions: () => [] }));
 const PROVIDER = {
   provider: 'autocount_sql_hosts',
   type: 'autocount_servers',
-  title: 'AutoCount servers inside our network',
+  title: 'AutoCount servers',
   fields: [
     { key: 'hosts', label: 'Allowed servers', type: 'textarea' },
     { key: 'refuse', label: 'Refuse', type: 'select', options: ['off', 'on'] },

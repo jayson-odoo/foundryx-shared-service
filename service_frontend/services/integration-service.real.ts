@@ -44,10 +44,11 @@ export const realIntegrationService: IntegrationService = {
   getAt(query, index) {
     return apiFetch(`/integrations/connections/at?${queryParams(query, index).toString()}`);
   },
-  exportCsv(query, columns, ids) {
+  exportCsv(query, columns, ids, timeZone) {
     const p = queryParams(query);
     p.set('columns', columns.join(','));
     if (ids?.length) p.set('ids', ids.join(','));
+    if (timeZone) p.set('timezone', timeZone);
     return apiFetchText(`/integrations/connections/export?${p.toString()}`);
   },
   create(input: ConnectionInput) {

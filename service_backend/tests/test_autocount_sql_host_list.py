@@ -21,7 +21,7 @@ from modules.autocount.sql_source import host_guard, host_list
 from modules.autocount.sql_source.errors import SqlConnectError, SqlHostNotFound, SqlHostRefused, SqlSourceError
 from modules.autocount.sql_source.host_guard import connect_target
 from modules.autocount.sql_source.host_list import OFF, ON, RELAY_HOST, SHIPPED, UNREADABLE, load_policy, policy_of
-from modules.autocount.sql_source.runtime import SqlSourceRuntime, build_url
+from modules.autocount.sql_source.runtime import SqlSourceRuntime, build_url, open_readonly
 from tests.test_autocount_sql_host_guard import REFUSED, _config, _resolver
 from tests.test_integrations import _demo_headers, _platform_headers
 
@@ -167,6 +167,161 @@ def test_a_list_that_cannot_be_read_refuses_and_says_so(monkeypatch, dns):
     assert build_url(_config(RELAY_HOST), CREDS).host == RELAY_HOST
 
 
+def _database_down(monkeypatch):
+    def down():
+        raise RuntimeError("no database")
+
+    monkeypatch.setattr(host_list, "_session_factory", down)
+
+
+def test_a_saved_off_stays_off_when_the_list_cannot_be_read(db, dns, monkeypatch):
+    _entry(db, refuse=OFF)
+    assert build_url(_config(PRIVATE), CREDS).host == PRIVATE
+    _database_down(monkeypatch)
+    assert build_url(_config(PRIVATE), CREDS).host == PRIVATE
+
+
+def test_a_saved_on_stays_on_with_its_list_when_the_list_cannot_be_read(db, dns, monkeypatch):
+    _entry(db, hosts=f"{RELAY_HOST}\n{NAME}", refuse=ON)
+    assert build_url(_config(NAME), CREDS).host == NAME
+    _database_down(monkeypatch)
+    assert build_url(_config(NAME), CREDS).host == NAME
+    with pytest.raises(SqlHostRefused) as err:
+        build_url(_config(PRIVATE), CREDS)
+    assert err.value.message == REFUSED
+
+
+def test_the_newest_read_is_the_one_kept_and_a_later_read_wins(db, dns, monkeypatch):
+    working = host_list._session_factory
+    _entry(db, refuse=OFF)
+    load_policy()
+    _entry(db, refuse=ON)
+    load_policy()
+    _database_down(monkeypatch)
+    assert load_policy() == host_list.HostPolicy((RELAY_HOST,), refuse=True)
+    monkeypatch.setattr(host_list, "_session_factory", working)
+    _entry(db, refuse=OFF)
+    assert load_policy().refuse is False
+
+
+def test_a_remembered_off_counts_for_ten_minutes_then_refuses(db, dns, monkeypatch):
+    now = [1000.0]
+    monkeypatch.setattr(host_list, "_clock", lambda: now[0], raising=False)
+    working = host_list._session_factory
+    _entry(db, hosts=f"{RELAY_HOST}\n{NAME}", refuse=OFF)
+    load_policy()
+    _database_down(monkeypatch)
+    now[0] += 599
+    assert build_url(_config(PRIVATE), CREDS).host == PRIVATE
+    now[0] += 1  # a failed read in between does not start the time again
+    with pytest.raises(SqlHostRefused) as err:
+        build_url(_config(PRIVATE), CREDS)
+    assert err.value.message == host_guard.LIST_UNREADABLE
+    # Servers on the remembered list, and outside our network, still connect.
+    assert build_url(_config(NAME), CREDS).host == NAME
+    assert build_url(_config("db.example.test"), CREDS).host == "93.184.215.14"
+    # A read that works brings the saved "off" back.
+    monkeypatch.setattr(host_list, "_session_factory", working)
+    assert build_url(_config(PRIVATE), CREDS).host == PRIVATE
+
+
+def test_a_remembered_on_has_no_time_limit(db, dns, monkeypatch):
+    now = [1000.0]
+    monkeypatch.setattr(host_list, "_clock", lambda: now[0], raising=False)
+    _entry(db, hosts=f"{RELAY_HOST}\n{NAME}", refuse=ON)
+    load_policy()
+    _database_down(monkeypatch)
+    now[0] += 7 * 24 * 3600
+    assert build_url(_config(NAME), CREDS).host == NAME
+    with pytest.raises(SqlHostRefused) as err:
+        build_url(_config(PRIVATE), CREDS)
+    assert err.value.message == REFUSED
+
+
+def _held_engine(monkeypatch, host):
+    """An engine a run holds, and the hosts its driver is told to dial."""
+    engine = SqlSourceRuntime().engine_for("conn-7", _config(host), CREDS)
+    dialled = []
+
+    def dial(*args, **kwargs):
+        dialled.append(kwargs)
+        raise RuntimeError("no server here")
+
+    monkeypatch.setattr(engine.dialect, "connect", dial)
+    return engine, dialled
+
+
+def _open(engine):
+    with open_readonly(engine):
+        pass
+
+
+def test_a_run_in_progress_checks_the_list_again_for_each_new_connection(db, dns, monkeypatch):
+    _entry(db, refuse=OFF)
+    engine, dialled = _held_engine(monkeypatch, PRIVATE)
+    with pytest.raises(SqlConnectError):
+        _open(engine)
+    assert len(dialled) == 1  # off: the driver dials
+    _entry(db, refuse=ON)
+    with pytest.raises(SqlHostRefused) as err:
+        _open(engine)
+    assert err.value.message == REFUSED
+    assert len(dialled) == 1
+
+
+def test_a_run_in_progress_is_held_to_the_ten_minutes_too(db, dns, monkeypatch):
+    now = [1000.0]
+    monkeypatch.setattr(host_list, "_clock", lambda: now[0])
+    _entry(db, refuse=OFF)
+    engine, dialled = _held_engine(monkeypatch, PRIVATE)
+    _database_down(monkeypatch)
+    now[0] += 600
+    with pytest.raises(SqlHostRefused) as err:
+        _open(engine)
+    assert err.value.message == host_guard.LIST_UNREADABLE
+    assert dialled == []
+
+
+def test_a_run_in_progress_dials_the_checked_address_once_refusing_is_on(db, dns, monkeypatch):
+    _entry(db, refuse=OFF)
+    engine, dialled = _held_engine(monkeypatch, "db.example.test")
+    _entry(db, refuse=ON)
+    with pytest.raises(SqlConnectError):
+        _open(engine)
+    assert "93.184.215.14" in str(dialled) and "db.example.test" not in str(dialled)
+
+
+def test_a_slow_older_read_does_not_replace_a_newer_one(db, dns, monkeypatch):
+    """Two threads: one reads "off", then the other reads the saved "on" and
+    finishes first."""
+    _entry(db, refuse=OFF)
+    read = host_list.policy_row
+    overtaken = []
+
+    def slow(session):
+        row = read(session)
+        if not overtaken:
+            overtaken.append(True)
+            _entry(db, refuse=ON)
+            assert load_policy().refuse is True
+        return row
+
+    monkeypatch.setattr(host_list, "policy_row", slow)
+    load_policy()
+    _database_down(monkeypatch)
+    assert load_policy().refuse is True
+
+
+def test_a_saved_value_this_code_does_not_know_is_not_replaced_by_an_older_off(db, dns, monkeypatch):
+    row = _entry(db, refuse=OFF)
+    load_policy()
+    row.config_json = {"hosts": RELAY_HOST, "refuse": "maybe"}
+    db.commit()
+    assert load_policy() == UNREADABLE
+    _database_down(monkeypatch)
+    assert load_policy() == UNREADABLE
+
+
 @pytest.mark.parametrize("config", [None, {}, {"hosts": "a"}, {"hosts": None, "refuse": OFF}, {"hosts": "a", "refuse": "maybe"}])
 def test_a_saved_value_this_code_does_not_know_refuses(config):
     assert policy_of(config) == UNREADABLE
@@ -201,6 +356,40 @@ def test_bootstrap_adds_the_entry_once_and_never_edits_it(db):
     db.commit()
     assert host_list.seed_policy_row(db) is False
     assert policy_of(host_list.policy_row(db).config_json).entries == (PRIVATE,)
+
+
+def _deploy(session_factory):
+    from modules.autocount import bootstrap
+
+    session = session_factory()
+    try:
+        bootstrap.install(session.get_bind(), session)
+    finally:
+        session.close()
+
+
+def test_a_deploy_shortens_the_shipped_name_and_nothing_else(db, session_factory):
+    assert host_list.TITLE == "AutoCount servers"
+    row = _entry(db, hosts=PRIVATE, refuse=ON)
+    row.name = "AutoCount servers inside our network"
+    planted = _entry(db, tenant_id=DEFAULT_TENANT_ID)
+    planted.name = row.name
+    db.commit()
+    for _ in range(2):
+        _deploy(session_factory)
+        db.expire_all()
+        assert row.name == "AutoCount servers"
+        assert row.config_json == {"hosts": PRIVATE, "refuse": ON}
+        assert planted.name == "AutoCount servers inside our network"
+
+
+def test_a_deploy_keeps_a_name_somebody_typed(db, session_factory):
+    row = _entry(db)
+    row.name = "AutoCount servers inside our network (HQ)"
+    db.commit()
+    _deploy(session_factory)
+    db.expire_all()
+    assert row.name == "AutoCount servers inside our network (HQ)"
 
 
 # -- the entry on Settings > Integrations ------------------------------------
@@ -282,6 +471,31 @@ def test_the_not_listed_rows_and_allow(client, db, dns):
     history = client.get(f"{ENTRY}/{row.id}/history", headers=h).json()
     assert len(history) == 1 and history[0]["fields"] == ["Allowed servers"] and history[0]["who"]
     assert PRIVATE not in str(history)
+
+
+def test_the_not_listed_rows_take_the_same_number_of_queries_however_many_there_are(client, db, dns):
+    _entry(db)
+    h = _platform_headers(client)
+    engine, count = db.get_bind(), []
+
+    def counted(*_args):
+        count.append(1)
+
+    def read(expected):
+        count.clear()
+        sa.event.listen(engine, "before_cursor_execute", counted)
+        try:
+            res = client.get("/autocount/sql-hosts/not-listed", headers=h)
+        finally:
+            sa.event.remove(engine, "before_cursor_execute", counted)
+        assert len(res.json()) == expected
+        return len(count)
+
+    _sql_connection(db, name="Books 0", used_by="Example 0")
+    one = read(1)
+    for i in range(1, 13):
+        _sql_connection(db, name=f"Books {i}", used_by=f"Example {i}", host=f"10.20.31.{i}")
+    assert one > 0 and read(13) == one
 
 
 def test_allow_takes_only_an_accounting_database_connection(client, db, dns):

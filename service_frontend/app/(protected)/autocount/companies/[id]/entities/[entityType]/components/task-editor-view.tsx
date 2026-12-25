@@ -52,8 +52,10 @@ import {
   mergeTaskEcho,
   validateAlertDraft,
 } from '@/lib/autocount-etl';
+import { useFollowEtlRun } from '@/hooks/use-follow-etl-run';
 import { autocountService } from '@/services/autocount-service';
 import type {
+  AutocountEtlRunStart,
   AutocountEtlSourceConfig,
   AutocountEtlStatus,
   AutocountEtlTask,
@@ -588,7 +590,23 @@ export function TaskEditorView({ companyId, entityType, initialTab = 'query' }: 
     draft.reset();
   }, [baseline, baselineSourceKind, draft, savedAlerts, task]);
 
-  const onRan = useCallback(() => setRunsKey((k) => k + 1), []);
+  const rereadRuns = useCallback(() => setRunsKey((k) => k + 1), []);
+  const followRun = useFollowEtlRun(companyId, rereadRuns);
+  const onRan = useCallback(
+    (started?: AutocountEtlRunStart) => {
+      rereadRuns();
+      if (!started) return;
+      const what = entityLabel(entityType);
+      const forWhom = detail?.company.name;
+      if (started.status !== 'pending' && started.status !== 'running') {
+        done('Run finished.', { what: `${what} run finished`, forWhom });
+        return;
+      }
+      done('Run started.', { what: `${what} run started`, forWhom });
+      followRun(entityType, started.jobId);
+    },
+    [detail?.company.name, done, entityType, followRun, rereadRuns],
+  );
 
   // The Mapping tab's source picker: the saved query's columns, plus a preview
   // run this session, plus whatever the rows already reference (AC-22-09).
@@ -739,11 +757,8 @@ export function TaskEditorView({ companyId, entityType, initialTab = 'query' }: 
         isVisible: () => status === 'active',
         isDisabled: () => lifecycle.busy !== null,
         run: async () => {
-          const runId = await lifecycle.runNow();
-          if (runId) {
-            done('Run finished.', { what: `${label} run finished`, forWhom: companyName });
-            onRan();
-          }
+          const started = await lifecycle.runNow();
+          if (started) onRan(started);
         },
       },
       {
