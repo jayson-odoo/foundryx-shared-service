@@ -28,6 +28,7 @@ from modules.lead_capture.models import (
 from modules.lead_capture.services import clean_up_service, delivery_service
 
 from tests.meetings_helpers import make_tenant
+from tests.s14_doc_feed_helpers import auth_headers, limited_user
 from tests.test_lead_capture_google import GOOGLE_FORM, _create, _google_body, _post
 from tests.test_lead_capture_prototype import (  # noqa: F401 - pytest fixtures
     TENANT_B,
@@ -834,3 +835,99 @@ def test_more_google_sources_do_not_mean_more_queries(db, monkeypatch):
     three = rows(3)
     assert _queries(db, lambda: clean_up_service._keep_google_questions(db, three)) <= one
     assert all(db.get(LcSource, f"g-{n}").config_json for n in range(3))
+
+
+# -- who may, and only whom (review of 80011c5d) -------------------------------
+
+
+def test_someone_who_may_only_look_cannot_change_or_run_it(client, db):
+    lead = _seed(db, n=1, days=400)
+    limited_user(db, ["lead_capture.view"], email="viewer@example.com")
+    viewer = auth_headers(client, "viewer@example.com", "limited1234")
+    assert client.get(URL, headers=viewer).json()["enabled"] is True
+    assert client.put(URL, headers=viewer, json={"enabled": True, "days": 30}).status_code == 403
+    assert client.post(RUN, headers=viewer).status_code == 403
+    db.refresh(lead)
+    assert not _is_clean(lead) and client.get(URL, headers=viewer).json()["days"] == 90
+    limited_user(db, ["users.view"], email="nobody@example.com")
+    nobody = auth_headers(client, "nobody@example.com", "limited1234")
+    for url in (URL, "/lead-capture/clean-up/history", "/lead-capture/scheduled-tasks"):
+        assert client.get(url, headers=nobody).status_code == 403
+
+
+def test_the_background_part_of_a_run_now_stays_with_its_company(db, monkeypatch):
+    from app.workflow_engine import worker
+
+    _install(db, TENANT_B)
+    _turn_on(db, TENANT_B)
+    mine = [_seed(db, n=n, days=400) for n in (1, 2)]
+    theirs = _seed(db, n=3, days=400, tenant=TENANT_B)
+    queued = []
+    monkeypatch.setattr(worker.settings, "celery_task_always_eager", False)
+    monkeypatch.setattr(worker.lead_capture_clean_up_due, "apply_async", lambda *a, **k: queued.append(k["kwargs"]))
+    monkeypatch.setattr(clean_up_service, "BATCH_SIZE", 1)
+    monkeypatch.setattr(clean_up_service, "RUN_BUDGET_SECONDS", 0)
+    worker.lead_capture_clean_up_due(tenant_id=DEFAULT_TENANT_ID)
+    assert queued == [{"tenant_id": DEFAULT_TENANT_ID}]
+    monkeypatch.setattr(clean_up_service, "RUN_BUDGET_SECONDS", 200)
+    worker.lead_capture_clean_up_due(**queued[0])
+    for row in (*mine, theirs):
+        db.refresh(row)
+    assert all(_is_clean(row) for row in mine) and not _is_clean(theirs)
+
+
+def test_a_suspended_company_keeps_its_data(db):
+    from app.models.tenant import Tenant
+
+    _install(db, TENANT_B)
+    _turn_on(db, TENANT_B)
+    lead = _seed(db, n=1, days=400, tenant=TENANT_B)
+    tenant = db.get(Tenant, TENANT_B)
+    status = next(s for s in db.query(type(tenant.status)).all() if s.entity_type == tenant.status.entity_type and s.blocks_access)
+    tenant.status_id = status.id
+    db.commit()
+    assert not tenant.signin_allowed
+    clean_up_service.run_due(db, now=NOW)
+    db.refresh(lead)
+    assert not _is_clean(lead) and clean_up_service.count_due(db, now=NOW).leads == 0
+
+
+def test_history_never_names_someone_of_another_company(client, off):
+    from app.models.user import User
+
+    _install(off, TENANT_B)
+    off.add(User(id="other-user", tenant_id=TENANT_B, email="other@example.com", name="Other Person", password="x"))
+    off.commit()
+    clean_up_service.save_setting(off, DEFAULT_TENANT_ID, enabled=True, days=90, user_id="other-user")
+    assert _history(client, _login(client))[0]["who"] == "Removed user"
+
+
+def test_run_now_answers_when_the_queue_is_down(client, db, monkeypatch, caplog):
+    from app.workflow_engine import worker
+
+    def down(*a, **k):
+        raise ConnectionError("redis://user:secret@queue.example")
+
+    monkeypatch.setattr(worker.lead_capture_clean_up_due, "apply_async", down)
+    monkeypatch.setattr(clean_up_service, "BATCH_SIZE", 1)
+    monkeypatch.setattr(clean_up_service, "RUN_NOW_BUDGET_SECONDS", 0)
+    _seed(db, n=1, days=400), _seed(db, n=2, days=400)
+    headers = _login(client)
+    assert client.post(RUN, headers=headers).status_code == 200
+    assert _history(client, headers)[0]["to"] == "1 lead deleted, more to go"
+    assert "secret" not in caplog.text and "ConnectionError" in caplog.text
+
+
+def test_a_run_now_is_in_the_history_before_it_deletes(client, db, monkeypatch):
+    seen = []
+
+    def look(session, *a, **k):
+        session.rollback()  # only what is saved counts: the worker may be killed here
+        seen.extend((r.action, r.to) for r in clean_up_service.history(session, DEFAULT_TENANT_ID).data[:1])
+        return clean_up_service.CleanUpResult(0, 0, False, 0)
+
+    monkeypatch.setattr(clean_up_service, "run_due", look)
+    headers = _login(client)
+    assert client.post(RUN, headers=headers).status_code == 200
+    assert seen == [("Run now", "Started")]
+    assert [r["to"] for r in _history(client, headers) if r["action"] == "Run now"] == ["0 leads deleted"]

@@ -10,6 +10,14 @@ const saveCleanUp = vi.fn();
 const getCleanUpHistory = vi.fn();
 const listScheduledTasks = vi.fn();
 const runScheduledTask = vi.fn();
+const getPreference = vi.fn();
+const savePreference = vi.fn();
+vi.mock('@/services/preferences-service', () => ({
+  preferencesService: {
+    get: (...a: unknown[]) => getPreference(...a),
+    save: (...a: unknown[]) => savePreference(...a),
+  },
+}));
 // Stand-ins for the shared lists (they have their own tests): each calls what the card gives it.
 vi.mock('@/components/platform/record-history', () => ({
   RecordHistory: ({ load }: { load: () => Promise<unknown> }) => <button onClick={() => void load()}>load history</button>,
@@ -40,7 +48,8 @@ const ON: LeadCleanUp = { enabled: true, days: 90, due: 3, undelivered: 1 };
 
 beforeEach(() => {
   vi.clearAllMocks();
-  window.localStorage.clear();
+  getPreference.mockResolvedValue(null);
+  savePreference.mockResolvedValue(undefined);
   getCleanUpHistory.mockResolvedValue([]);
   listScheduledTasks.mockResolvedValue([]);
   runScheduledTask.mockResolvedValue([]);
@@ -129,14 +138,18 @@ describe('CleanUpCard', () => {
     }
   });
 
-  it('says once what is new, in 12 words or fewer', async () => {
+  it('says what is new in 12 words or fewer, until this person closes it', async () => {
     const first = render(<CleanUpCard canManage />);
     const hint = await screen.findByText(/^New: /);
     expect(hint.textContent!.split(/\s+/).length).toBeLessThanOrEqual(12);
-    fireEvent.click(screen.getByRole('button', { name: 'Close' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Dismiss' }));
+    expect(screen.queryByText(/^New: /)).not.toBeInTheDocument();
+    const [key, closed] = savePreference.mock.calls[0];
     first.unmount();
+    getPreference.mockImplementation(async (k: string) => (k === key ? closed : null));
     render(<CleanUpCard canManage />);
     await screen.findByRole('switch');
+    await waitFor(() => expect(getPreference).toHaveBeenCalledTimes(2));
     expect(screen.queryByText(/^New: /)).not.toBeInTheDocument();
   });
 });
