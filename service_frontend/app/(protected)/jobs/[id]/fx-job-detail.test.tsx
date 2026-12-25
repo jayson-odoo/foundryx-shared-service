@@ -280,6 +280,8 @@ describe('jobs list under the new look', () => {
     const offCalls = calls();
     expect(screen.getByRole('textbox', { name: 'Search' })).toBeVisible();
     off.unmount();
+    // A fresh visit: the address still holds the first list's own page size.
+    window.history.replaceState(null, '', window.location.pathname);
 
     h.calls.length = 0;
     const { container } = render(<Wrap fx><JobsPage /></Wrap>);

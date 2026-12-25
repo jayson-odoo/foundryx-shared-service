@@ -101,6 +101,22 @@ describe('ResourceList URL state survives a remount', () => {
   it.each([
     ['the current look', ResourceList],
     ['the new look', FxResourceList],
+  ])('%s opens clean for another source on the same page (Leads)', async (look, List) => {
+    const own = { ...config(), viewKey: `leads.${look}` };
+    const first = render(<List config={own} />);
+    await waitFor(() => expect(fetcher).toHaveBeenCalled());
+    first.unmount();
+    fetcher.mockClear();
+    // The router is already on the new source; Next changes the address bar after the render.
+    routerSearch = new URLSearchParams({ source: 'b' });
+    render(<List config={own} />);
+    await waitFor(() => expect(fetcher).toHaveBeenCalled());
+    expect(fetcher.mock.calls[0][0].search).toBe('');
+  });
+
+  it.each([
+    ['the current look', ResourceList],
+    ['the new look', FxResourceList],
   ])('%s remembers what it wrote to the address itself (F309)', async (look, List) => {
     const own = { ...config(), viewKey: `records.${look}` };
     const first = render(<List config={own} />);

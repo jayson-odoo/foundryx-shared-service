@@ -120,7 +120,7 @@ export function useResourceList<T>({
   // Lazy initializer runs exactly once, at mount - the whole point (a later
   // `ctx` change from record-nav stepping must never re-seed this list).
   const [restored] = useState<ListQuery | null>(() =>
-    restoreFromCtx ? decodeListQuery(liveListCtx(listKey) ?? searchParams.get('ctx')) : null,
+    restoreFromCtx ? decodeListQuery(liveListCtx(listKey, searchParams.toString()) ?? searchParams.get('ctx')) : null,
   );
 
   const [page, setPage] = useState(restored?.page ?? 0);
