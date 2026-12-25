@@ -25,7 +25,9 @@ from modules.autocount.models import (
     AcStagedRecord,
     AcWatermark,
 )
+from modules.autocount.repositories.autocount_repository import StagedRecordRepository, WatermarkRepository
 from modules.autocount.services.etl_service import EtlService
+from modules.autocount.sync import _stage_deletes
 from tests.test_autocount_bulk_load import (  # noqa: F401
     DB_NAME,
     _config_row,
@@ -390,3 +392,44 @@ def test_the_refused_number_falls_when_the_press_sends_them(task, consumer):  # 
     _press_run_now(db, company_id)
     assert _sent(consumer)[REFUSED] >= 1
     assert _repush(db, company_id) == ("done", 0)
+
+
+def test_a_refused_delete_is_not_counted_once_the_record_is_back(task, consumer, monkeypatch):  # noqa: F811
+    """Sent by the re-push, gone, its delete refused and closed, then back unchanged: nothing is left to send."""
+    db, company_id, engine = task
+    consumer.script.clear()
+    consumer.script[f"{DB_NAME}:300-B0000"] = ["retryable", "retryable"]
+    _press_repush(db, company_id)
+    _run(db, company_id, RUN_MODE_RECONCILE)
+    with engine.begin() as conn:
+        conn.exec_driver_sql("DELETE FROM debtor WHERE acc_no = '300-B0001'")
+    monkeypatch.setattr(consumer, "_deletions", lambda body: httpx.Response(200, json={"records": [
+        {"source_ref": r, "outcome": "failed"} for r in body.get("source_refs") or []
+    ]}))
+    _run(db, company_id, RUN_MODE_RECONCILE)
+    consumer.script.clear()
+    _press_run_now(db, company_id)
+    assert _repush(db, company_id) == ("done", 1)
+
+    _insert_rows(engine, [_rows(3)[1]])
+    consumer.requests.clear()
+    _run(db, company_id, RUN_MODE_RECONCILE)
+    assert not _deleted(consumer) and REFUSED not in _sent(consumer)
+    assert _repush(db, company_id) == ("done", 0)
+
+
+def test_deletes_lock_the_watermark_row_before_any_staged_row(session_factory, monkeypatch):
+    """A push locks the watermark row and then marks the staged rows: the same order here."""
+    order = []
+    lock, stale = WatermarkRepository.lock, StagedRecordRepository.discard_stale_deletes
+    monkeypatch.setattr(WatermarkRepository, "lock", lambda *a: order.append("lock") or lock(*a))
+    monkeypatch.setattr(
+        StagedRecordRepository, "discard_stale_deletes", lambda *a: order.append("staged") or stale(*a)
+    )
+    db = session_factory()
+    _stage_deletes(
+        db, BackgroundJob(id="job"), [], tenant_id=DEFAULT_TENANT_ID, company_id="co",
+        entity_type=ENTITY_CUSTOMER, current_refs=[REFUSED],
+    )
+    assert order[:2] == ["lock", "staged"]
+    db.close()
