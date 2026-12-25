@@ -3,7 +3,8 @@
  * (403 permission ceiling, 409 last active Admin) but showed nothing on
  * screen. A refused Submit must answer on screen (standing rule D19).
  */
-import { act, fireEvent, render, renderHook, screen, waitFor } from '@testing-library/react';
+import { act, render, renderHook, screen, waitFor, within } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { ApiError } from '@/lib/api-client';
 import type { RoleDetail, RoleUser } from '@/types/role';
@@ -37,10 +38,19 @@ vi.mock('@/services/permission-service', () => ({
 }));
 vi.mock('next/navigation', () => ({
   useRouter: () => ({ push: vi.fn(), replace: vi.fn() }),
+  useSearchParams: () => new URLSearchParams(),
+  usePathname: () => '/user-management/roles/role-admin',
 }));
 vi.mock('next/link', () => ({
   default: ({ children }: { children: React.ReactNode }) => children,
 }));
+vi.mock('next-auth/react', () => ({ useSession: () => ({ data: { user: { permissions: [] } }, status: 'authenticated' }) }));
+vi.mock('@/lib/impersonation-store', () => ({ useImpersonationSession: () => null }));
+vi.mock('@/services/preferences-service', () => ({
+  preferencesService: { get: vi.fn(async () => null), save: vi.fn(async () => undefined) },
+}));
+vi.mock('@/services/terminology-service', () => ({ terminologyService: { getTerminology: vi.fn(async () => ({})) } }));
+vi.mock('@/providers/import-activity-provider', () => ({ useImportActivity: () => ({ openImport: vi.fn() }) }));
 vi.mock('@/hooks/use-fx', () => ({ useFx: () => false }));
 vi.mock('@/hooks/use-datetime', () => ({
   useDatetime: () => ({ formatDateTime: () => '22/12/2026, 9:00 am' }),
@@ -100,13 +110,12 @@ describe('Assigned users: removing the only Admin refused', () => {
     const message = 'A tenant needs at least one active Admin.';
     h.removeUser.mockRejectedValueOnce(new ApiError(message, 409));
     render(<AssignedUsersTab roleId="role-admin" creating={false} roleName="Admin" />);
-    const unassign = await screen.findByRole('button', { name: 'Unassign Admin User' });
-
-    await act(async () => {
-      fireEvent.click(unassign);
-    });
+    const user = userEvent.setup();
+    const row = (await screen.findByText('Admin User')).closest('tr')!;
+    await user.click(within(row).getByRole('button', { name: 'Actions' }));
+    await user.click(await screen.findByRole('menuitem', { name: 'Unassign' }));
 
     await waitFor(() => expect(h.toastError).toHaveBeenCalledWith(message));
-    expect(screen.getByRole('button', { name: 'Unassign Admin User' })).toBeInTheDocument();
+    expect(screen.getByText('Admin User')).toBeInTheDocument();
   });
 });

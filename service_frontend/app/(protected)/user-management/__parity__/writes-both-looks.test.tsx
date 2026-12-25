@@ -355,12 +355,14 @@ describe('the same input sends the same requests in both looks', () => {
   it('assigns and unassigns users on a role', async () => {
     const out = await bothLooks('/user-management/roles/r-1', () => <RoleFormView roleId="r-1" initialEditing={false} />, 'Omnichannel', async (u) => {
       await openTab(u, 'Assigned Users');
-      await screen.findByText('jane@example.com');
+      await screen.findAllByText('jane@example.com');
       await u.click(screen.getAllByRole('combobox').find((c) => c.textContent?.includes('Select users'))!);
       await u.click(await screen.findByRole('option', { name: /Lim Wei Jie/ }));
       await u.keyboard('{Escape}');
       await u.click(screen.getByRole('button', { name: 'Assign user' }));
-      await u.click(await screen.findByRole('button', { name: 'Unassign Jane Doe' }));
+      const row = (await screen.findAllByText('jane@example.com')).map((e) => e.closest('tr')).find(Boolean)!;
+      await u.click(within(row).getByRole('button', { name: 'Actions' }));
+      await u.click(await screen.findByRole('menuitem', { name: 'Unassign' }));
     });
     expect(out).toEqual([
       { method: 'POST', path: '/roles/r-1/users', body: { userIds: ['u-3'] } },
@@ -372,7 +374,7 @@ describe('the same input sends the same requests in both looks', () => {
     const fxDone = vi.spyOn(toast, 'fxDone');
     await sent(true, '/user-management/roles/r-1', <RoleFormView roleId="r-1" initialEditing={false} />, 'Omnichannel', async (u) => {
       await openTab(u, 'Assigned Users');
-      await screen.findByText('jane@example.com');
+      await screen.findAllByText('jane@example.com');
       await u.click(screen.getAllByRole('combobox').find((c) => c.textContent?.includes('Select users'))!);
       await u.click(await screen.findByRole('option', { name: /Lim Wei Jie/ }));
       await u.keyboard('{Escape}');

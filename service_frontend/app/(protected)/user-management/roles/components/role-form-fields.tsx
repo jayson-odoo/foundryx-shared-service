@@ -1,9 +1,8 @@
 'use client';
 
 import { useCallback, useEffect, useMemo, useState } from 'react';
-import Link from 'next/link';
 import type { UseFormReturn } from 'react-hook-form';
-import { Info, Loader2, UserPlus, X } from 'lucide-react';
+import { Info, UserPlus } from 'lucide-react';
 import { toast } from '@/lib/toast';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
@@ -13,7 +12,7 @@ import { Input } from '@/components/ui/input';
 import { Textarea } from '@/components/ui/textarea';
 import { FormRow } from '@/components/platform/resource-form';
 import { MultiSelect } from '@/components/platform/multi-select';
-import { StatusBadge } from '@/components/platform/status-badge';
+import { ResourceList } from '@/components/platform/resource-list';
 import { useDatetime } from '@/hooks/use-datetime';
 import { useFx } from '@/hooks/use-fx';
 import { keysForResource, mergeResourceGrants } from '@/lib/permissions';
@@ -21,10 +20,9 @@ import { roleService } from '@/services/role-service';
 import type { PermissionCatalog, PermissionResource } from '@/types/permission';
 import type { AssignableUser, RoleDetail, RoleUser } from '@/types/role';
 import { groupPermissionsByModule } from './group-permissions';
-import { userFormPath } from '../../users/components/paths';
-import { ASSIGNED_USER_STATUS_REGISTRY } from './assigned-user-status';
 import type { RoleFormValues } from './role-schema';
 import { FxPermissionsTab } from './fx-permissions-tab';
+import { useAssignedUsersList } from './use-assigned-users-list';
 
 /* ─────────────────────────── Settings tab ─────────────────────────── */
 
@@ -197,16 +195,6 @@ function PermissionsTabLegacy({ form, editing, catalog }: PermissionsTabProps) {
 
 /* ───────────────────────── Assigned Users tab ─────────────────────── */
 
-function Initials({ name, email }: { name: string | null; email: string }) {
-  const src = (name || email).trim();
-  const initials = src.slice(0, 2).toUpperCase();
-  return (
-    <span className="flex size-8 shrink-0 items-center justify-center rounded-full bg-muted text-xs font-medium text-muted-foreground">
-      {initials}
-    </span>
-  );
-}
-
 export interface AssignedUsersTabProps {
   roleId: string | null;
   creating: boolean;
@@ -215,35 +203,62 @@ export interface AssignedUsersTabProps {
 }
 
 export function AssignedUsersTab({ roleId, creating, roleName }: AssignedUsersTabProps) {
-  const { formatDateTime } = useDatetime();
   // Foundryx UIUX switch only: done toasts with Undo. The requests are the
   // same in both looks; Undo sends the existing opposite request.
   const fx = useFx();
-  const [search, setSearch] = useState('');
-  const [assigned, setAssigned] = useState<RoleUser[]>([]);
   const [assignable, setAssignable] = useState<AssignableUser[]>([]);
   const [picked, setPicked] = useState<string[]>([]);
-  const [loading, setLoading] = useState(true);
   const [busy, setBusy] = useState(false);
+  const [version, setVersion] = useState(0);
 
-  const reload = useCallback(async () => {
-    if (!roleId) return;
-    setLoading(true);
-    try {
-      const [a, b] = await Promise.all([
-        roleService.getAssignedUsers(roleId, search),
-        roleService.listAssignable(roleId),
-      ]);
-      setAssigned(a);
-      setAssignable(b);
-    } finally {
-      setLoading(false);
-    }
-  }, [roleId, search]);
+  const loadAssignable = useCallback(async () => {
+    if (roleId) setAssignable(await roleService.listAssignable(roleId));
+  }, [roleId]);
 
   useEffect(() => {
-    if (!creating) void reload();
-  }, [creating, reload]);
+    if (!creating) void loadAssignable();
+  }, [creating, loadAssignable]);
+
+  const reload = useCallback(async () => {
+    setVersion((v) => v + 1);
+    await loadAssignable();
+  }, [loadAssignable]);
+
+  const unassign = useCallback(
+    async (user: RoleUser) => {
+      if (!roleId) return;
+      try {
+        await roleService.removeUser(roleId, user.id);
+      } catch (e) {
+        // A refused removal (409 last active Admin, 403 permission ceiling)
+        // leaves the user assigned and says why.
+        toast.error(e instanceof Error ? e.message : 'Could not remove that user.');
+        return;
+      }
+      if (fx) {
+        // Undo sends the existing opposite request.
+        const undo = async () => {
+          try {
+            await roleService.assignUsers(roleId, [user.id]);
+          } catch (e) {
+            toast.error(e instanceof Error ? e.message : 'Could not undo that.');
+          }
+          await reload();
+        };
+        toast.fxDone({
+          what: `${user.name ?? user.email} removed from ${roleName ?? 'this role'}`,
+          byWhom: 'you',
+          undo: () => void undo(),
+        });
+      } else {
+        toast.success('User unassigned.');
+      }
+      await reload();
+    },
+    [roleId, roleName, fx, reload],
+  );
+
+  const listConfig = useAssignedUsersList({ roleId: roleId ?? '', version, onUnassign: unassign });
 
   if (creating || !roleId) {
     return (
@@ -288,31 +303,7 @@ export function AssignedUsersTab({ roleId, creating, roleName }: AssignedUsersTa
     }
   }
 
-  async function remove(userId: string) {
-    if (!roleId) return;
-    try {
-      await roleService.removeUser(roleId, userId);
-    } catch (e) {
-      // A refused removal (409 last active Admin, 403 permission ceiling)
-      // leaves the user assigned and says why.
-      toast.error(e instanceof Error ? e.message : 'Could not remove that user.');
-      return;
-    }
-    if (fx) {
-      const gone = assigned.find((u) => u.id === userId);
-      const rid = roleId;
-      toast.fxDone({
-        what: `${gone ? (gone.name ?? gone.email) : 'User'} removed from ${roleName ?? 'this role'}`,
-        byWhom: 'you',
-        undo: () => void undoRemove(rid, userId),
-      });
-    } else {
-      toast.success('User unassigned.');
-    }
-    await reload();
-  }
-
-  // Undo for the fx done toasts: the existing opposite requests.
+  // Undo for the fx done toast: the existing opposite request.
   async function undoAssign(rid: string, ids: string[]) {
     try {
       for (const id of ids) await roleService.removeUser(rid, id);
@@ -322,94 +313,25 @@ export function AssignedUsersTab({ roleId, creating, roleName }: AssignedUsersTa
     await reload();
   }
 
-  async function undoRemove(rid: string, userId: string) {
-    try {
-      await roleService.assignUsers(rid, [userId]);
-    } catch (e) {
-      toast.error(e instanceof Error ? e.message : 'Could not undo that.');
-    }
-    await reload();
-  }
-
   return (
-    <Card>
-      <CardContent className="flex flex-col gap-4 py-4">
-        <div className="flex flex-wrap items-end justify-between gap-3">
-          <div className="w-full max-w-xs">
-            <Input
-              placeholder="Search assigned users…"
-              value={search}
-              onChange={(e) => setSearch(e.target.value)}
-            />
-          </div>
-          <div className="flex w-full flex-wrap items-center gap-2 sm:w-auto">
-            <MultiSelect
-              options={assignableOptions}
-              value={picked}
-              onChange={setPicked}
-              placeholder="Select users…"
-              searchPlaceholder="Search users…"
-              emptyText="No more users to assign."
-              size="sm"
-              className="w-full sm:w-64"
-            />
-            <Button variant="primary" size="sm" onClick={assign} disabled={busy || !picked.length}>
-              <UserPlus />
-              Assign user
-            </Button>
-          </div>
-        </div>
-
-        {loading ? (
-          <div className="flex items-center justify-center py-12 text-muted-foreground">
-            <Loader2 className="size-5 animate-spin" />
-          </div>
-        ) : assigned.length === 0 ? (
-          <div className="flex flex-col items-center gap-1 py-12 text-center">
-            <p className="text-sm font-medium">No users assigned</p>
-            <p className="text-sm text-muted-foreground">
-              Use the picker above to assign users to this role.
-            </p>
-          </div>
-        ) : (
-          <div className="flex flex-col">
-            <div className="hidden grid-cols-[1fr_140px_120px_40px] items-center gap-3 border-b border-border py-2 text-xs font-semibold uppercase tracking-wide text-muted-foreground sm:grid">
-              <span>User</span>
-              <span>Joined</span>
-              <span>Status</span>
-              <span />
-            </div>
-            {assigned.map((u) => (
-              <div
-                key={u.id}
-                className="grid grid-cols-[minmax(0,1fr)_auto] items-center gap-x-3 gap-y-1.5 border-b border-border py-2.5 last:border-0 sm:grid-cols-[1fr_140px_120px_40px] sm:gap-3"
-              >
-                <Link href={userFormPath(u.id)} className="group flex min-w-0 items-center gap-2.5">
-                  <Initials name={u.name} email={u.email} />
-                  <div className="flex min-w-0 flex-col">
-                    <span className="text-sm font-medium text-foreground leading-tight transition-colors group-hover:text-primary">
-                      {u.name ?? '-'}
-                    </span>
-                    <span className="break-all text-xs text-muted-foreground">{u.email}</span>
-                  </div>
-                </Link>
-                <span className="text-sm text-muted-foreground">{formatDateTime(u.assignedAt)}</span>
-                <StatusBadge status={u.status} registry={ASSIGNED_USER_STATUS_REGISTRY} />
-                <Button
-                  variant="ghost"
-                  size="sm"
-                  mode="icon"
-                  className="col-start-2 row-start-1 justify-self-end sm:col-start-auto sm:row-start-auto sm:justify-self-auto"
-                  aria-label={`Unassign ${u.name ?? u.email}`}
-                  onClick={() => void remove(u.id)}
-                >
-                  <X />
-                </Button>
-              </div>
-            ))}
-          </div>
-        )}
-      </CardContent>
-    </Card>
+    <div className="flex flex-col gap-4">
+      <div className="flex flex-wrap items-center justify-end gap-2">
+        <MultiSelect
+          options={assignableOptions}
+          value={picked}
+          onChange={setPicked}
+          placeholder="Select users…"
+          searchPlaceholder="Search users…"
+          emptyText="No more users to assign."
+          size="sm"
+          className="w-full sm:w-64"
+        />
+        <Button variant="primary" size="sm" onClick={assign} disabled={busy || !picked.length}>
+          <UserPlus />
+          Assign user
+        </Button>
+      </div>
+      <ResourceList config={listConfig} hideHeader />
+    </div>
   );
 }
