@@ -90,6 +90,7 @@ from ..mapping_catalog import (
     sorento_field_for,
 )
 from ..models import (
+    DELIVERY_MODE_PULL,
     DELIVERY_MODE_PUSH,
     ETL_STATUS_ACTIVE,
     ETL_STATUS_DRAFT,
@@ -112,7 +113,7 @@ from ..models import (
 SOURCE_IMPLS = (SOURCE_IMPL_AUTOCOUNT_READ, SOURCE_IMPL_SQL_DB, SOURCE_IMPL_AUTOCOUNT_HTTP)
 from ..http_client import OpenProbeError, probe_open_connection
 from ..write_back.auth import MESSAGE as AUTH_INVALID_MESSAGE, AuthConfigInvalid, read_headers as auth_read_headers
-from .. import presets
+from .. import presets, repush_progress
 from ..presets import HTTP_ENTITY_TYPES as _PRESET_HTTP_ENTITY_TYPES
 from ..provider import PROVIDER_KEY, auth_mode, client_from_connection, is_open_connection
 from ..repositories import (
@@ -874,11 +875,12 @@ class CompanyService:
             )
         mark = self.watermarks.get(tenant_id, company_id, entity_type)
         if mark is not None:
+            self.watermarks.lock(mark)
             # Clear the delta position and the failure bookkeeping - the next run
             # starts clean. cursor_json (a mid-window resume point) goes too.
             mark.last_modified_at = None
             mark.last_success_at = None
-            mark.cursor_json = None
+            mark.cursor_json = repush_progress.carry(mark.cursor_json, None)
             mark.consecutive_failures = 0
             mark.last_error = None
         self.db.commit()
@@ -1576,12 +1578,29 @@ class CompanyService:
             or current_sorento_company_code != previous_sorento_company_code
         )
         if sink_target_changed:
-            stamp = f"repush:{datetime.now(timezone.utc).isoformat()}"
+            now = datetime.now(timezone.utc)
+            stamp = f"repush:{now.isoformat()}"
             hashes_repo = RowHashRepository(self.db)
             for task in self.configs.list_for_company(tenant_id, company_id):
-                # A database task without a change column stores only what
-                # changed, as an open API task does (SHARED-SERVICE-2).
-                if task.source_impl == SOURCE_IMPL_AUTOCOUNT_HTTP or task.reads_whole_table:
+                # An open API task, and a database task without a change column,
+                # stores only what changed: its hashes are reset so that the
+                # new target gets every record.
+                sends_all_again = (
+                    task.source_impl == SOURCE_IMPL_AUTOCOUNT_HTTP or task.reads_whole_table
+                )
+                mark = self.watermarks.get(tenant_id, company_id, task.entity_type)
+                if mark is not None:
+                    if sends_all_again and task.delivery_mode != DELIVERY_MODE_PULL:
+                        # A push task that has run sends everything again, so
+                        # its page says so - and an earlier "all sent", which
+                        # was about the old target, goes.
+                        mark.cursor_json = repush_progress.start(mark.cursor_json, now=now)
+                    elif task.source_impl == SOURCE_IMPL_SQL_DB:
+                        # Nothing is sent again here, so an "all sent" about
+                        # the old target has to go.
+                        mark.cursor_json = repush_progress.forget(mark.cursor_json)
+                if sends_all_again:
+                    self.db.flush()  # before the hashes, as a run locks them
                     hashes_repo.invalidate_all(
                         tenant_id, company_id, task.entity_type, stamp=stamp
                     )

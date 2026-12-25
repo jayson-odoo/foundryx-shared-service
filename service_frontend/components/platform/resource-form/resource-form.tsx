@@ -740,7 +740,7 @@ export function ResourceForm<T>({ config }: ResourceFormProps<T>) {
               className="pt-2"
               {...(keep ? { forceMount: true as const, hidden: activeTab !== tab.id } : {})}
             >
-              {tab.render({ editing })}
+              {tab.render({ editing, setActiveTab })}
             </TabsContent>
           );
         })}
