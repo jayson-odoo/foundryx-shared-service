@@ -605,3 +605,226 @@ def test_it_runs_once_a_day_on_the_scheduler(db, monkeypatch):
     _seed(db, n=2, days=400), _seed(db, n=3, days=400)
     worker.lead_capture_clean_up_due()
     assert len(queued) == 1
+
+
+# -- History of the setting (AC-LCU-16) ----------------------------------------
+
+
+def _put(client, headers, enabled: bool, days: int) -> None:
+    res = client.put("/lead-capture/clean-up", json={"enabled": enabled, "days": days}, headers=headers)
+    assert res.status_code == 200, res.text
+
+
+def _history(client, headers) -> list:
+    res = client.get("/lead-capture/clean-up/history", headers=headers)
+    assert res.status_code == 200, res.text
+    return res.json()["data"]
+
+
+def test_every_change_of_the_setting_is_in_its_history(client, off):
+    headers = _login(client)
+    assert _history(client, headers) == []
+    _put(client, headers, True, 120)
+    _put(client, headers, True, 60)
+    _put(client, headers, True, 60)  # nothing changed: no row
+    _put(client, headers, False, 60)
+    rows = _history(client, headers)
+    assert [(r["action"], r["from"], r["to"]) for r in rows] == [
+        ("Turned off", "On, 60 days", "Off, 60 days"),
+        ("Days changed", "On, 120 days", "On, 60 days"),
+        ("Turned on", "Off, 90 days", "On, 120 days"),
+    ]
+    assert all(r["who"] and "@" not in r["who"] and r["at"].endswith("Z") and r["onBehalfOf"] is None for r in rows)
+
+
+def test_history_names_both_people_while_acting_for_someone(client, off):
+    from app.models.user import User
+
+    headers = _login(client)
+    me = off.query(User).filter(User.tenant_id == DEFAULT_TENANT_ID).first()
+    clean_up_service.save_setting(off, DEFAULT_TENANT_ID, enabled=True, days=90, user_id="gone", on_behalf_of=me.id)
+    row = _history(client, headers)[0]
+    assert row["who"] == "Removed user" and row["onBehalfOf"] == me.name
+
+
+def test_history_stays_inside_the_company(client, off):
+    _install(off, TENANT_B)
+    _turn_on(off, TENANT_B)
+    assert _history(client, _login(client)) == []
+
+
+# -- Scheduled tasks list (AC-LCU-17) ------------------------------------------
+
+
+def _tasks(client, headers) -> list:
+    res = client.get("/lead-capture/scheduled-tasks", headers=headers)
+    assert res.status_code == 200, res.text
+    return res.json()["data"]
+
+
+RUN = "/lead-capture/scheduled-tasks/clean-up/run"
+
+
+def test_the_daily_run_is_on_the_scheduled_tasks_list(client, db):
+    headers = _login(client)
+    [task] = _tasks(client, headers)
+    assert task == {
+        "key": "clean-up",
+        "name": "Clean-up of old lead data",
+        "schedule": "Every day at 19:20 UTC",
+        "lastRunAt": None,
+        "lastError": None,
+        "canRun": True,
+    }
+    clean_up_service.run_due(db, now=NOW)
+    [task] = _tasks(client, headers)
+    assert task["lastRunAt"].endswith("Z") and task["lastError"] is None
+
+
+def test_the_schedule_text_is_the_real_schedule():
+    from app.workflow_engine import worker
+
+    when = worker.celery_app.conf.beat_schedule["lead-capture-clean-up"]["schedule"]
+    [hour], [minute] = when.hour, when.minute
+    assert clean_up_service.SCHEDULE == f"Every day at {hour:02d}:{minute:02d} UTC"
+
+
+def test_a_failed_run_shows_its_error_until_a_good_one(client, db, monkeypatch):
+    headers = _login(client)
+    _install(db, TENANT_B)
+    _turn_on(db, TENANT_B)
+    real = clean_up_service.clean_batch
+
+    def boom(session, tenant_id, before, now):
+        if tenant_id == DEFAULT_TENANT_ID:
+            raise RuntimeError("Test User google.test@example.com")
+        return real(session, tenant_id, before, now)
+
+    monkeypatch.setattr(clean_up_service, "clean_batch", boom)
+    clean_up_service.run_due(db, now=NOW)
+    [task] = _tasks(client, headers)
+    assert task["lastRunAt"] and task["lastError"] == clean_up_service.FAILED
+    assert clean_up_service.list_tasks(db, TENANT_B)[0].lastError is None
+    monkeypatch.setattr(clean_up_service, "clean_batch", real)
+    clean_up_service.run_due(db, now=NOW)
+    assert _tasks(client, headers)[0]["lastError"] is None
+
+
+def test_a_run_cut_off_by_the_time_limit_shows_an_error(client, db, monkeypatch):
+    from celery.exceptions import SoftTimeLimitExceeded
+
+    def cut(*a):
+        raise SoftTimeLimitExceeded()
+
+    monkeypatch.setattr(clean_up_service, "clean_batch", cut)
+    with pytest.raises(SoftTimeLimitExceeded):
+        clean_up_service.run_due(db, now=NOW)
+    assert _tasks(client, _login(client))[0]["lastError"] == clean_up_service.FAILED
+
+
+def test_run_now_cleans_this_company_only_and_is_in_the_history(client, db):
+    _install(db, TENANT_B)
+    _turn_on(db, TENANT_B)
+    mine, theirs = _seed(db, n=1, days=400), _seed(db, n=2, days=400, tenant=TENANT_B)
+    kept = _seed(db, n=3, days=400, push=DELIVERY_FAILED)
+    headers = _login(client)
+    res = client.post(RUN, headers=headers)
+    assert res.status_code == 200, res.text
+    assert res.json()["data"][0]["lastRunAt"] and res.json()["data"][0]["lastError"] is None
+    for row in (mine, theirs, kept):
+        db.refresh(row)
+    assert _is_clean(mine) and not _is_clean(theirs) and not _is_clean(kept)
+    assert (_history(client, headers)[0]["action"], _history(client, headers)[0]["to"]) == ("Run now", "1 lead deleted")
+    assert clean_up_service.list_tasks(db, TENANT_B)[0].lastRunAt is None
+
+
+def test_run_now_is_not_offered_while_it_is_off(client, off):
+    lead = _seed(off, n=1, days=400)
+    headers = _login(client)
+    [task] = _tasks(client, headers)
+    assert task["schedule"] == "Off" and task["canRun"] is False
+    res = client.post(RUN, headers=headers)
+    assert res.status_code == 409 and res.json()["detail"]["code"] == "clean_up_off"
+    off.refresh(lead)
+    assert not _is_clean(lead)
+    assert client.post("/lead-capture/scheduled-tasks/nope/run", headers=headers).status_code == 404
+
+
+def test_a_big_run_now_goes_on_in_the_background(client, db, monkeypatch):
+    from app.workflow_engine import worker
+
+    queued = []
+    monkeypatch.setattr(worker.lead_capture_clean_up_due, "apply_async", lambda *a, **k: queued.append(k))
+    monkeypatch.setattr(clean_up_service, "BATCH_SIZE", 1)
+    monkeypatch.setattr(clean_up_service, "RUN_NOW_BUDGET_SECONDS", 0)
+    _seed(db, n=1, days=400), _seed(db, n=2, days=400)
+    assert client.post(RUN, headers=_login(client)).status_code == 200
+    assert [k["kwargs"] for k in queued] == [{"tenant_id": DEFAULT_TENANT_ID}]
+    monkeypatch.setattr(clean_up_service, "RUN_BUDGET_SECONDS", 200)
+    assert worker.lead_capture_clean_up_due(tenant_id=DEFAULT_TENANT_ID)["leads"] == 1
+
+
+def test_the_lists_need_a_signed_in_person_with_the_right(client, off):
+    for url in ("/lead-capture/clean-up/history", "/lead-capture/scheduled-tasks"):
+        assert client.get(url).status_code == 401
+    assert client.post(RUN).status_code == 401
+    from modules.lead_capture.routers import staff
+
+    needs = {
+        (route.path, next(iter(route.methods))): route.dependant for route in staff.router.routes if hasattr(route, "dependant")
+    }
+    called = lambda path, method: [d.call for d in needs[(path, method)].dependencies]  # noqa: E731
+    assert staff._MANAGE in called("/scheduled-tasks/{job}/run", "POST")
+    assert staff._VIEW in called("/scheduled-tasks", "GET") and staff._VIEW in called("/clean-up/history", "GET")
+
+
+# -- the number of queries (AC-LCU-20) -----------------------------------------
+
+
+def _queries(db, call) -> int:
+    from sqlalchemy import event
+
+    seen = []
+    engine = db.get_bind()
+    hook = lambda *a: seen.append(a[2])  # noqa: E731
+    db.expire_all()
+    event.listen(engine, "before_cursor_execute", hook)
+    try:
+        call()
+    finally:
+        event.remove(engine, "before_cursor_execute", hook)
+    return len(seen)
+
+
+def test_more_companies_do_not_mean_more_queries(db):
+    companies = lambda: clean_up_service._tenants(db)  # noqa: E731
+    count = lambda: clean_up_service.count_due(db, now=NOW)  # noqa: E731
+    one = _queries(db, companies), _queries(db, count)
+    for n, tenant in enumerate(("t-x1", "t-x2", "t-x3")):
+        _install(db, tenant)
+        _turn_on(db, tenant, days=90 + n)
+        _seed(db, n=10 + n, days=400, tenant=tenant)
+    assert len(companies()) == 4 and count() == (3, 3, 0)
+    assert (_queries(db, companies), _queries(db, count)) == one
+
+
+def test_more_google_sources_do_not_mean_more_queries(db, monkeypatch):
+    def rows(sources: int) -> list:
+        out = []
+        for n in range(sources):
+            source = db.get(LcSource, f"g-{n}") or LcSource(id=f"g-{n}", tenant_id=DEFAULT_TENANT_ID, platform="google", status="LIVE")
+            db.add(source)
+            db.flush()
+            lead = db.get(LcLead, f"lead-{50 + n}") or _seed(db, n=50 + n, days=400, platform="google")
+            lead.source_id = source.id
+            out.append(lead)
+        db.commit()
+        return [db.query(LcLead.id, LcLead.source_id, LcLead.form_id, LcLead.platform, LcLead.received_at).filter(LcLead.id == r.id).one() for r in out]
+
+    questions = [{"key": "q", "label": "Q"}]
+    monkeypatch.setattr(clean_up_service.form_service, "google_lead_questions", lambda raw: questions)
+    first = rows(1)
+    one = _queries(db, lambda: clean_up_service._keep_google_questions(db, first))
+    three = rows(3)
+    assert _queries(db, lambda: clean_up_service._keep_google_questions(db, three)) <= one
+    assert all(db.get(LcSource, f"g-{n}").config_json for n in range(3))

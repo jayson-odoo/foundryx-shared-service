@@ -1,14 +1,36 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
+import type { ScheduledTaskSource } from '@/components/platform/scheduled-tasks';
 import type { LeadCleanUp } from '@/types/lead-clean-up';
 import { CleanUpCard } from './clean-up-card';
 
 const getCleanUp = vi.fn();
 const saveCleanUp = vi.fn();
+const getCleanUpHistory = vi.fn();
+const listScheduledTasks = vi.fn();
+const runScheduledTask = vi.fn();
+// Stand-ins for the shared lists (they have their own tests): each calls what the card gives it.
+vi.mock('@/components/platform/record-history', () => ({
+  RecordHistory: ({ load }: { load: () => Promise<unknown> }) => <button onClick={() => void load()}>load history</button>,
+}));
+vi.mock('@/components/platform/scheduled-tasks', () => ({
+  ScheduledTasksDialog: ({ open, source }: { open: boolean; source: ScheduledTaskSource }) =>
+    open ? (
+      <>
+        <span>{source.managePermission}</span>
+        <button onClick={() => void source.list()}>list tasks</button>
+        <button onClick={() => void source.run('clean-up')}>run task</button>
+      </>
+    ) : null,
+}));
 vi.mock('@/services/lead-capture-service', () => ({
   leadCaptureService: {
     getCleanUp: () => getCleanUp(),
     saveCleanUp: (...a: unknown[]) => saveCleanUp(...a),
+    getCleanUpHistory: () => getCleanUpHistory(),
+    listScheduledTasks: () => listScheduledTasks(),
+    runScheduledTask: (...a: unknown[]) => runScheduledTask(...a),
   },
 }));
 vi.mock('sonner', () => ({ toast: { success: vi.fn(), error: vi.fn(), custom: vi.fn(), dismiss: vi.fn() } }));
@@ -18,6 +40,10 @@ const ON: LeadCleanUp = { enabled: true, days: 90, due: 3, undelivered: 1 };
 
 beforeEach(() => {
   vi.clearAllMocks();
+  window.localStorage.clear();
+  getCleanUpHistory.mockResolvedValue([]);
+  listScheduledTasks.mockResolvedValue([]);
+  runScheduledTask.mockResolvedValue([]);
   getCleanUp.mockResolvedValue(OFF);
   saveCleanUp.mockResolvedValue(OFF);
 });
@@ -50,13 +76,55 @@ describe('CleanUpCard', () => {
     render(<CleanUpCard canManage />);
     expect(await screen.findByText('3 leads will be deleted in the next daily run.')).toBeInTheDocument();
     expect(screen.getByText('1 undelivered lead kept.')).toBeInTheDocument();
-    expect(screen.getAllByRole('button').map((b) => b.textContent)).toEqual(['Save setting']);
+    expect(screen.queryByRole('button', { name: /delete/i })).not.toBeInTheDocument();
+    await userEvent.click(screen.getByRole('button', { name: 'More' }));
+    expect((await screen.findAllByRole('menuitem')).map((i) => i.textContent)).toEqual(['History', 'Scheduled tasks']);
   });
 
   it('shows someone without the right the setting but no way to change it', async () => {
     getCleanUp.mockResolvedValue(ON);
     render(<CleanUpCard canManage={false} />);
     expect(await screen.findByRole('switch')).toBeDisabled();
-    expect(screen.queryByRole('button')).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Save setting' })).not.toBeInTheDocument();
+  });
+
+  it('opens the history of the setting', async () => {
+    render(<CleanUpCard canManage />);
+    await userEvent.click(await screen.findByRole('button', { name: 'More' }));
+    await userEvent.click(await screen.findByRole('menuitem', { name: 'History' }));
+    await userEvent.click(await screen.findByText('load history'));
+    expect(getCleanUpHistory).toHaveBeenCalled();
+  });
+
+  it('opens the scheduled tasks; a run counts the leads again and keeps unsaved input', async () => {
+    getCleanUp.mockResolvedValue(ON);
+    render(<CleanUpCard canManage />);
+    fireEvent.change(await screen.findByLabelText('Days after the lead arrived'), { target: { value: '120' } });
+    await userEvent.click(screen.getByRole('button', { name: 'More' }));
+    await userEvent.click(await screen.findByRole('menuitem', { name: 'Scheduled tasks' }));
+    expect(await screen.findByText('lead_capture.manage')).toBeInTheDocument();
+    getCleanUp.mockResolvedValue({ ...ON, due: 0 });
+    fireEvent.click(screen.getByText('run task'));
+    await waitFor(() => expect(screen.queryByText(/will be deleted/)).not.toBeInTheDocument());
+    expect(runScheduledTask).toHaveBeenCalledWith('clean-up');
+    expect(screen.getByDisplayValue('120')).toBeInTheDocument();
+  });
+
+  it('gives its buttons a touch area of 44 px', async () => {
+    render(<CleanUpCard canManage />);
+    for (const name of ['Save setting', 'More']) {
+      expect(await screen.findByRole('button', { name })).toHaveClass('pointer-coarse:after:min-h-11');
+    }
+  });
+
+  it('says once what is new, in 12 words or fewer', async () => {
+    const first = render(<CleanUpCard canManage />);
+    const hint = await screen.findByText(/^New: /);
+    expect(hint.textContent!.split(/\s+/).length).toBeLessThanOrEqual(12);
+    fireEvent.click(screen.getByRole('button', { name: 'Close' }));
+    first.unmount();
+    render(<CleanUpCard canManage />);
+    await screen.findByRole('switch');
+    expect(screen.queryByText(/^New: /)).not.toBeInTheDocument();
   });
 });
