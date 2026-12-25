@@ -308,6 +308,10 @@ class ThrottleStore(Protocol):
 
     def record_failure(self, scope: str, key: str) -> None: ...
 
+    def take(self, scope: str, key: str) -> Optional[int]:
+        """Check and record in one step: None = allowed and counted; int = refused, not counted."""
+        ...
+
     def reset(self, scope: str, key: str) -> None: ...
 
 
@@ -320,17 +324,39 @@ class DbThrottleStore:
             AuthThrottle.scope == scope, AuthThrottle.key == key
         )
         if for_update:
-            q = q.with_for_update()
+            q = q.with_for_update().populate_existing()
         return q.first()
 
     def check(self, scope: str, key: str) -> Optional[int]:
+        return self._retry_after(self._get(scope, key), _now())
+
+    def take(self, scope: str, key: str) -> Optional[int]:
+        """``check`` then ``record_failure`` lets requests of the same moment all pass before the first is counted;
+        here the row stays locked from the check to the count."""
         now = _now()
-        row = self._get(scope, key)
+        row = self._get(scope, key, for_update=True)
+        if row is None:
+            self.db.add(AuthThrottle(scope=scope, key=key, window_start=now, fail_count=1))
+            try:
+                self.db.commit()
+                return None
+            except IntegrityError:
+                self.db.rollback()  # another request made the row first: count on that one
+                row = self._get(scope, key, for_update=True)
+        retry = self._retry_after(row, now)
+        if retry is not None or row is None:
+            self.db.rollback()  # gives the row back
+            return retry
+        self._bump(row, now, *_scope_policy(scope))
+        return None
+
+    @staticmethod
+    def _retry_after(row: Optional[AuthThrottle], now: datetime) -> Optional[int]:
         if row is None:
             return None
         if row.locked_until is not None and row.locked_until > now:
             return math.ceil((row.locked_until - now).total_seconds())
-        max_fails, window, _lock = _scope_policy(scope)
+        max_fails, window, _lock = _scope_policy(row.scope)
         window_end = row.window_start + window
         if window_end <= now:
             return None  # stale window - counters no longer apply
@@ -689,13 +715,10 @@ class ThrottleService:
     def record_planner3d_save(self, *, ip: str) -> None:
         self.store.record_failure(THROTTLE_SCOPE_PLANNER3D_SAVE, ip)
 
-    def enforce_planner3d_studio_start(self, *, ip: str) -> None:
-        retry = self.store.check(THROTTLE_SCOPE_PLANNER3D_STUDIO_START, ip)
+    def take_planner3d_studio_start(self, *, ip: str) -> None:
+        retry = self.store.take(THROTTLE_SCOPE_PLANNER3D_STUDIO_START, ip)
         if retry is not None:
             raise Throttled(retry)
-
-    def record_planner3d_studio_start(self, *, ip: str) -> None:
-        self.store.record_failure(THROTTLE_SCOPE_PLANNER3D_STUDIO_START, ip)
 
     def enforce_planner3d_studio_guest(self, *, ip: str) -> None:
         retry = self.store.check(THROTTLE_SCOPE_PLANNER3D_STUDIO_GUEST, ip)

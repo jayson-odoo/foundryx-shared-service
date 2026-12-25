@@ -2584,6 +2584,11 @@ CUSTOMER_HTTP_PRESET = HttpPreset(
         # `AreaCode`; existing tasks get this row from
         # `backfill_customer_area_region` (module Alembic 0054).
         PresetField("AreaCode", "region", "string"),
+        # AR-CREDIT-LIMIT-SS (contract 2.25) - a row without the key sends
+        # nothing; existing tasks get both from `backfill_customer_limits`
+        # (module Alembic 0067). The push strips them below 2.25.
+        PresetField("CreditLimit", "credit_limit", "decimal"),
+        PresetField("OverdueLimit", "overdue_limit", "decimal"),
         PresetField("IsActive", "is_active", "t_f_bool"),
     ),
 )

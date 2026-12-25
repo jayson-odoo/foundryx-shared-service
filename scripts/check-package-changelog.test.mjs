@@ -4,6 +4,7 @@ import assert from 'node:assert/strict';
 import { checkChangelog } from './check-package-changelog.mjs';
 
 const WB = 'packages/workflow-builder';
+const LC = 'packages/lead-capture';
 const CL = 'packages/shared-service-client';
 
 test('a diff touching neither package passes', () => {
@@ -68,4 +69,10 @@ test('the phrase inside a sentence does not waive the check', () => {
   const body = 'I did not use [skip-changelog] here, honest.';
   const r = checkChangelog({ changedFiles: [`${WB}/types/index.d.ts`], body });
   assert.equal(r.ok, false);
+});
+
+test('the words of the lead capture package are part of its public API', () => {
+  const file = `${LC}/src/messages.ts`;
+  assert.equal(checkChangelog({ changedFiles: [file] }).ok, false);
+  assert.equal(checkChangelog({ changedFiles: [file, `${LC}/CHANGELOG.md`] }).ok, true);
 });

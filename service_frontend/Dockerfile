@@ -10,6 +10,8 @@ RUN --mount=type=cache,target=/root/.npm \
     npm ci --prefer-offline --no-audit --legacy-peer-deps
 
 COPY . .
+# The lead capture screens live in packages/lead-capture (next.config.mjs).
+COPY --from=packages lead-capture/src /packages/lead-capture/src
 
 # NEXT_PUBLIC_* are INLINED at build time → the browser-facing backend origin
 # must be known here, not at runtime. Pass via --build-arg in CI/compose.

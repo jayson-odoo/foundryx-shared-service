@@ -32,6 +32,7 @@ from modules.autocount.presets import (
     CREATED_BY_OPTIONAL_COLUMN,
 )
 from modules.autocount.sinks_sorento import ContractVersion
+from modules.autocount.sql_source.guard import assert_select_only
 from modules.autocount.sql_source.hashing import compared_columns_for
 from tests.test_autocount_consignment_transferred_qty import (  # noqa: F401
     BOOK,
@@ -75,6 +76,10 @@ def test_a_book_without_the_column_still_reads_with_an_empty_creator(columns, ro
             "FROM Consignment AS h LEFT JOIN Debtor AS c ON c.DocKey = h.DocKey"
         )).all()
     assert [tuple(r) for r in rows] == [(1, expected)]
+
+
+def test_the_whole_query_passes_the_read_only_guard():
+    assert_select_only(CONSIGNMENT_PRESET.header_query.replace("{database}", "AED_CB_122"))
 
 
 def test_no_text_names_the_column_on_the_header_directly():
@@ -166,7 +171,7 @@ def test_the_oldest_task_passes_through_both_steps(db, caplog):  # noqa: F811
     assert config_id not in caplog.text
 
 
-@pytest.mark.parametrize("from_version,moved", [("0.37.0", True), ("0.38.0", False)])
+@pytest.mark.parametrize("from_version,moved", [("0.38.0", True), ("0.39.0", False)])
 def test_an_update_moves_the_task_once(db, from_version, moved):  # noqa: F811
     from modules.autocount.bootstrap import update_tenant
 

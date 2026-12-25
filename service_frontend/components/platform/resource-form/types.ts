@@ -32,7 +32,7 @@ export interface FormTab {
   label: string;
   icon?: LucideIcon;
   /** Render tab content; `editing` flips fields read ↔ editable (global edit). */
-  render: (ctx: { editing: boolean }) => ReactNode;
+  render: (ctx: { editing: boolean; setActiveTab?: (id: string) => void }) => ReactNode;
   /**
    * Shown but not selectable - a tab whose surface is not yet available on
    * this record (e.g. a task's Schedule before its query exists). Keeps the

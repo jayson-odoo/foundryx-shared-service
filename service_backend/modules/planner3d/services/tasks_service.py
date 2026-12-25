@@ -3,8 +3,9 @@ listed with last run, last error and Run now).
 
 - ``claude-models``: ``planner3d.claude_run`` - runs the next queued Claude 3D model job.
 - ``deliveries``: ``planner3d.deliveries_due`` - webhook retries + expired-upload cleanup.
+- ``guest-designs``: ``planner3d.guest_designs`` - removes abandoned public designs (``studio_adapter/guest_cleanup.py``).
 
-Both are platform-wide beat ticks (one ``p3_job_run`` row each). Run now ENQUEUES the same
+All are platform-wide beat ticks (one ``p3_job_run`` row each). Run now ENQUEUES the same
 Celery task (a Claude run takes minutes; it never runs inside the request outside eager dev).
 """
 from __future__ import annotations
@@ -19,9 +20,11 @@ from .errors import P3Error
 
 JOB_CLAUDE = "claude-models"
 JOB_DELIVERIES = "deliveries"
+JOB_GUEST_DESIGNS = "guest-designs"
 JOBS: Dict[str, Dict[str, str]] = {
     JOB_CLAUDE: {"name": "Claude 3D models", "schedule": "Every 30 seconds", "task": "planner3d.claude_run"},
     JOB_DELIVERIES: {"name": "Webhook retries and upload clean-up", "schedule": "Every minute", "task": "planner3d.deliveries_due"},
+    JOB_GUEST_DESIGNS: {"name": "Clean-up of old public designs", "schedule": "Every day at 03:00", "task": "planner3d.guest_designs"},
 }
 FAILED = "The task stopped with an error. It runs again on its next turn."
 
@@ -58,7 +61,6 @@ def run_now(job: str) -> None:
     meta = JOBS.get(job)
     if meta is None:
         raise P3Error(404, "task_not_found", "This task does not exist.")
-    from app.workflow_engine.worker import planner3d_claude_run, planner3d_deliveries_due
+    from app.workflow_engine.worker import celery_app
 
-    task = planner3d_claude_run if job == JOB_CLAUDE else planner3d_deliveries_due
-    task.apply_async()  # routed by task_routes (claude -> `planner3d` queue); eager in dev
+    celery_app.tasks[meta["task"]].apply_async()  # routed by task_routes (claude -> `planner3d` queue); eager in dev
