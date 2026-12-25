@@ -34,6 +34,9 @@ STATUSES = (STATUS_QUEUED, STATUS_RUNNING, STATUS_SUCCEEDED, STATUS_FAILED, STAT
 ENGINE_CLAUDE = "claude"
 ENGINES = (ENGINE_CLAUDE,)
 LEGACY_ENGINE_GPU = "gpu"
+# Paid AI room picture of a studio design (DESIGNER-3D-AI-RENDER): run by the background worker, never by the
+# pull worker, and never requeued (a second run would pay twice).
+ENGINE_GEMINI = "gemini"
 
 DIRECTION_IN = "in"
 DIRECTION_OUT = "out"
@@ -279,8 +282,31 @@ class P3Settings(Planner3dBase):
     studio_daily_starts = Column(
         Integer, nullable=False, default=DEFAULT_STUDIO_DAILY_STARTS, server_default=str(DEFAULT_STUDIO_DAILY_STARTS)
     )
+    # DESIGNER-3D-AI-RENDER: paid AI room pictures in the studio, OFF until staff turn them on, and the core
+    # ``connections`` row (provider gemini) that holds the key.
+    studio_pictures_enabled = Column(Boolean, nullable=False, default=False, server_default="false")
+    gemini_connection_id = Column(String, nullable=True)
     updated_by = Column(String, nullable=True)
     updated_at = Column(UTCDateTime(), default=_now, onupdate=_now, nullable=False)
+
+
+class P3SettingsEvent(Planner3dBase):
+    """Who turned the paid AI room pictures on or off, or changed their connection (append-only, like the core
+    ``connection_events``). Shown as is: "On" / "Off" or the connection's name then, never a key or an id.
+    ``who`` = the real person's name then; ``on_behalf_of`` = the colleague they acted as, when they did."""
+
+    __tablename__ = "p3_settings_event"
+    __table_args__ = (Index("ix_p3_settings_event_tenant_created", "tenant_id", "created_at"),)
+
+    id = Column(String, primary_key=True, default=_uuid)
+    tenant_id = Column(String, nullable=False)
+    action = Column(String(64), nullable=False)
+    old_value = Column(String, nullable=True)
+    new_value = Column(String, nullable=True)
+    who = Column(String(300), nullable=True)
+    on_behalf_of = Column(String(300), nullable=True)
+    actor_user_id = Column(String, nullable=True)
+    created_at = Column(UTCDateTime(), default=_now, nullable=False)
 
 
 class P3JobRun(Planner3dBase):

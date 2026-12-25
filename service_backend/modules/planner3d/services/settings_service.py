@@ -19,6 +19,7 @@ from sqlalchemy import func
 from sqlalchemy.orm import Session
 
 from app.models.connection import Connection
+from app.models.user import User
 from app.repositories.connection_repository import ConnectionRepository
 from app.secrets import decrypt_secret
 
@@ -27,12 +28,14 @@ from ..models import (
     DEFAULT_JOB_CAP_USD,
     DEFAULT_MONTHLY_CAP_USD,
     ENGINE_CLAUDE,
+    ENGINE_GEMINI,
     ENGINE_STUB,
     KIND_MODEL,
     KIND_RENDER,
     LEGACY_ENGINE_GPU,
     P3Job,
     P3Settings,
+    P3SettingsEvent,
     STATUS_QUEUED,
 )
 from ..repositories import job_repository as job_repo
@@ -42,7 +45,9 @@ from .errors import P3Error
 logger = logging.getLogger(__name__)
 
 ANTHROPIC_PROVIDER = "anthropic"
+GEMINI_PROVIDER = "gemini"
 MAX_CAP_USD = 10000.0
+HISTORY_LIMIT = 200
 
 
 @dataclass(frozen=True)
@@ -102,16 +107,33 @@ def monthly_spent(db: Session, tenant_id: str, now: Optional[datetime] = None, e
     return float(q.scalar() or 0.0)
 
 
-def anthropic_connections(db: Session, tenant_id: str) -> List[Connection]:
+def pictures_this_month(db: Session, tenant_id: str) -> Tuple[int, float]:
+    """Paid AI room pictures of this calendar month (UTC) and their US$, failed ones included."""
+    n, usd = (
+        db.query(func.count(P3Job.id), func.coalesce(func.sum(P3Job.cost_usd), 0.0))
+        .filter(P3Job.tenant_id == tenant_id, P3Job.engine == ENGINE_GEMINI, P3Job.cost_usd.isnot(None),
+                P3Job.created_at >= month_start())
+        .one()
+    )
+    return int(n), float(usd)
+
+
+def _connections(db: Session, tenant_id: str, provider: str) -> List[Connection]:
     rows = ConnectionRepository(db).list_for_tenant(tenant_id)
-    return [c for c in rows if c.provider == ANTHROPIC_PROVIDER and c.is_active]
+    return [c for c in rows if c.provider == provider and c.is_active]
 
 
-def _connection(db: Session, tenant_id: str, connection_id: Optional[str]) -> Optional[Connection]:
+def anthropic_connections(db: Session, tenant_id: str) -> List[Connection]:
+    return _connections(db, tenant_id, ANTHROPIC_PROVIDER)
+
+
+def _connection(
+    db: Session, tenant_id: str, connection_id: Optional[str], provider: str = ANTHROPIC_PROVIDER
+) -> Optional[Connection]:
     if not connection_id:
         return None
     row = ConnectionRepository(db).get(connection_id, tenant_id)  # tenant-scoped (target_id rule)
-    if row is None or row.provider != ANTHROPIC_PROVIDER or not row.is_active:
+    if row is None or row.provider != provider or not row.is_active:
         return None
     return row
 
@@ -119,7 +141,10 @@ def _connection(db: Session, tenant_id: str, connection_id: Optional[str]) -> Op
 def anthropic_key(db: Session, tenant_id: str) -> Optional[str]:
     """The decrypted key of the tenant's chosen connection, or None (no setting, the row
     is gone / inactive / another provider, no key, or undecryptable)."""
-    row = _connection(db, tenant_id, effective(db, tenant_id).anthropic_connection_id)
+    return _api_key(_connection(db, tenant_id, effective(db, tenant_id).anthropic_connection_id))
+
+
+def _api_key(row: Optional[Connection]) -> Optional[str]:
     if row is None or not row.credentials_json:
         return None
     try:
@@ -130,9 +155,32 @@ def anthropic_key(db: Session, tenant_id: str) -> Optional[str]:
     return key or None
 
 
+def lock_tenant(db: Session, tenant_id: str) -> None:
+    """Serialize the tenant's paid picture starts until the caller commits."""
+    _settings_row(db, tenant_id, lock=True)
+
+
+def pictures_key(db: Session, tenant_id: str) -> Optional[str]:
+    """The Gemini key, or None unless AI room pictures may run now: the module is active, "Designer for sales
+    staff" and "AI room pictures" are both on, and the chosen connection is the tenant's own and has a key."""
+    from ..gateway_auth import module_enabled
+
+    row = _settings_row(db, tenant_id)
+    if row is None or not row.studio_pictures_enabled or not row.studio_staff_enabled or not module_enabled(db, tenant_id):
+        return None
+    return _api_key(_connection(db, tenant_id, row.gemini_connection_id, GEMINI_PROVIDER))
+
+
+def pictures_ready(db: Session, tenant_id: str) -> bool:
+    return pictures_key(db, tenant_id) is not None
+
+
 def present(db: Session, tenant_id: str) -> schemas.SettingsOut:
     eff = effective(db, tenant_id)
     conn = _connection(db, tenant_id, eff.anthropic_connection_id)
+    row = _settings_row(db, tenant_id)
+    gemini = _connection(db, tenant_id, row.gemini_connection_id if row else None, GEMINI_PROVIDER)
+    pictures, pictures_usd = pictures_this_month(db, tenant_id)
     return schemas.SettingsOut(
         modelEngine=eff.model_engine,
         anthropicConnectionId=conn.id if conn else None,
@@ -150,6 +198,13 @@ def present(db: Session, tenant_id: str) -> schemas.SettingsOut:
         studioStaffEnabled=studio_staff_enabled(db, tenant_id),
         studioPublicEnabled=studio_public_enabled(db, tenant_id),
         studioDailyStarts=studio_daily_starts(db, tenant_id),
+        studioPicturesEnabled=bool(row is not None and row.studio_pictures_enabled),
+        geminiConnectionId=gemini.id if gemini else None,
+        geminiConnections=[
+            schemas.ConnectionOption(id=c.id, name=c.name) for c in _connections(db, tenant_id, GEMINI_PROVIDER)
+        ],
+        picturesThisMonth=pictures,
+        picturesSpentThisMonthUsd=round(pictures_usd, 2),
     )
 
 
@@ -228,13 +283,62 @@ def renders_enabled(db: Session, tenant_id: str) -> bool:
     return worker_configured() or stub_renders_on_public_page(db, tenant_id)
 
 
-def update(db: Session, tenant_id: str, user_id: Optional[str], body: schemas.SettingsUpdate) -> schemas.SettingsOut:
+PICTURES_ACTIONS = ("AI room pictures", "Gemini connection")
+
+
+def _pictures_state(db: Session, row: P3Settings) -> List[Tuple[Optional[str], Optional[str]]]:
+    """Per action: what is compared, and what the history shows of it (a connection's name, never its id)."""
+    switch = "On" if row.studio_pictures_enabled else "Off"
+    conn = ConnectionRepository(db).get(row.gemini_connection_id, row.tenant_id) if row.gemini_connection_id else None
+    return [(switch, switch), (row.gemini_connection_id, conn.name if conn else None)]
+
+
+def _person(db: Session, tenant_id: str, user_id: Optional[str]) -> Optional[str]:
+    row = db.query(User.name, User.email).filter(User.id == user_id, User.tenant_id == tenant_id).first()
+    return ((row[0] or "").strip() or row[1])[:300] if row else None
+
+
+def _record_pictures(db: Session, row: P3Settings, before: list, user_id: Optional[str], acting_as: Optional[str]) -> None:
+    """In the caller's transaction: a change and its author land together."""
+    changed = [(a, o, n) for a, o, n in zip(PICTURES_ACTIONS, before, _pictures_state(db, row)) if o[0] != n[0]]
+    if not changed:
+        return
+    who = _person(db, row.tenant_id, user_id)
+    behalf = _person(db, row.tenant_id, acting_as) if acting_as and acting_as != user_id else None
+    for action, old, new in changed:
+        db.add(P3SettingsEvent(tenant_id=row.tenant_id, action=action, old_value=old[1], new_value=new[1],
+                               who=who, on_behalf_of=behalf, actor_user_id=user_id))
+
+
+def history(db: Session, tenant_id: str) -> List[schemas.SettingsHistoryItem]:
+    """The newest changes of the paid pictures settings, for the shared History view."""
+    rows = (
+        db.query(P3SettingsEvent)
+        .filter(P3SettingsEvent.tenant_id == tenant_id)
+        .order_by(P3SettingsEvent.created_at.desc(), P3SettingsEvent.id.desc())
+        .limit(HISTORY_LIMIT)
+        .all()
+    )
+    return [
+        schemas.SettingsHistoryItem(id=e.id, at=e.created_at, who=e.who, onBehalfOf=e.on_behalf_of, action=e.action,
+                                    from_=e.old_value, to=e.new_value)
+        for e in rows
+    ]
+
+
+def update(
+    db: Session, tenant_id: str, user_id: Optional[str], body: schemas.SettingsUpdate, acting_as: Optional[str] = None,
+) -> schemas.SettingsOut:
+    """``user_id`` = the real person; ``acting_as`` = the signed-in user, another one while impersonating."""
     for field, value in (("jobCapUsd", body.jobCapUsd), ("monthlyCapUsd", body.monthlyCapUsd)):
         if not (0 < value <= MAX_CAP_USD):
             raise P3Error(422, field, f"Enter an amount between 0.01 and {MAX_CAP_USD:,.0f}.")
     conn_id = body.anthropicConnectionId or None
     if conn_id and _connection(db, tenant_id, conn_id) is None:
         raise P3Error(422, "anthropicConnectionId", "Choose one of your Anthropic connections.")
+    gemini_id = body.geminiConnectionId or None
+    if gemini_id and _connection(db, tenant_id, gemini_id, GEMINI_PROVIDER) is None:
+        raise P3Error(422, "geminiConnectionId", "Choose one of your Gemini connections.")
     # Locked before the company row, the order a public start takes them in (``studio_adapter/guest.py``): no deadlock.
     row = _settings_row(db, tenant_id, lock=True)
     # PLANNER-CODE-SETTING: checked first, so a taken or bad code writes nothing
@@ -242,6 +346,7 @@ def update(db: Session, tenant_id: str, user_id: Optional[str], body: schemas.Se
     if row is None:
         row = P3Settings(tenant_id=tenant_id)
         db.add(row)
+    pictures_before = _pictures_state(db, row)
     row.model_engine = body.modelEngine
     row.anthropic_connection_id = conn_id
     row.job_cap_usd = round(float(body.jobCapUsd), 2)
@@ -262,6 +367,11 @@ def update(db: Session, tenant_id: str, user_id: Optional[str], body: schemas.Se
         row.studio_public_enabled = bool(body.studioPublicEnabled)
     if body.studioDailyStarts is not None:
         row.studio_daily_starts = int(body.studioDailyStarts)
+    if body.studioPicturesEnabled is not None:
+        row.studio_pictures_enabled = bool(body.studioPicturesEnabled)
+    if "geminiConnectionId" in body.model_fields_set:  # absent = keep, null = no connection
+        row.gemini_connection_id = gemini_id
+    _record_pictures(db, row, pictures_before, user_id, acting_as)
     row.updated_by = user_id
     # a queued model job follows the saved engine (same transaction). With Claude the only
     # engine this also repairs any job still stamped with the dropped GPU engine.

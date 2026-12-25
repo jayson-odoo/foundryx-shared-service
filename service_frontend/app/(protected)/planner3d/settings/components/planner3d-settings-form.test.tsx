@@ -12,6 +12,14 @@ vi.mock('@/services/planner3d-service', () => ({
     updateSettings: (...a: unknown[]) => updateSettings(...a),
   },
 }));
+const getPrefs = vi.fn();
+const savePrefs = vi.fn();
+vi.mock('@/services/preferences-service', () => ({
+  preferencesService: {
+    get: (...a: unknown[]) => getPrefs(...a),
+    save: (...a: unknown[]) => savePrefs(...a),
+  },
+}));
 vi.mock('sonner', () => ({ toast: { success: vi.fn(), error: vi.fn() } }));
 vi.mock('next/link', () => ({
   default: ({ href, children, className }: { href: string; children: React.ReactNode; className?: string }) => (
@@ -38,11 +46,17 @@ const BASE: Planner3dSettings = {
   studioStaffEnabled: false,
   studioPublicEnabled: false,
   studioDailyStarts: 200,
+  studioPicturesEnabled: false,
+  geminiConnectionId: null,
+  geminiConnections: [{ id: 'g1', name: 'Gemini A' }],
+  picturesThisMonth: 0,
+  picturesSpentThisMonthUsd: 0,
 };
 
 beforeEach(() => {
   vi.clearAllMocks();
   getSettings.mockResolvedValue(BASE);
+  getPrefs.mockResolvedValue(null);
   updateSettings.mockImplementation(async (b: Record<string, unknown>) => ({ ...BASE, ...b }));
 });
 
@@ -315,5 +329,101 @@ describe('Planner link code (PLANNER-CODE-SETTING)', () => {
     fireEvent.change(await screen.findByRole('textbox', { name: 'Planner link code' }), { target: { value: 'SRT' } });
     fireEvent.click(screen.getByRole('button', { name: 'Save settings' }));
     expect(await screen.findByText('This code is already registered.')).toBeTruthy();
+  });
+});
+
+describe('AI room pictures (DESIGNER-3D-AI-RENDER)', () => {
+  const STAFF = { ...BASE, studioStaffEnabled: true };
+
+  it('is not offered while the designer is off for sales staff', async () => {
+    render(<Planner3dSettingsForm />);
+    await screen.findByDisplayValue('2.00');
+    expect(screen.queryByRole('switch', { name: 'AI room pictures' })).toBeNull();
+  });
+
+  it('cannot be turned on before a Gemini connection is chosen', async () => {
+    getSettings.mockResolvedValue(STAFF);
+    render(<Planner3dSettingsForm />);
+    expect(await screen.findByRole('switch', { name: 'AI room pictures' })).toBeDisabled();
+    expect(screen.getByRole('combobox', { name: 'Gemini connection' })).toBeTruthy();
+  });
+
+  it('points to Integrations when the workspace has no Gemini connection', async () => {
+    getSettings.mockResolvedValue({ ...STAFF, geminiConnections: [] });
+    render(<Planner3dSettingsForm />);
+    expect(await screen.findByText('No Gemini connection yet.')).toBeTruthy();
+    const link = screen.getByRole('link', { name: 'Add one' });
+    expect(link).toHaveAttribute('href', '/settings/integrations');
+    expect(link.className).toContain('pointer-coarse:after:min-h-11');
+    // One notice at a time: the warning, not the "New:" line under it as well.
+    expect(getPrefs).not.toHaveBeenCalled();
+  });
+
+  it('turns on at once with the saved values of the rest', async () => {
+    getSettings.mockResolvedValue({ ...STAFF, geminiConnectionId: 'g1' });
+    render(<Planner3dSettingsForm />);
+    fireEvent.click(await screen.findByRole('switch', { name: 'AI room pictures' }));
+    await waitFor(() =>
+      expect(updateSettings).toHaveBeenCalledWith({
+        modelEngine: 'claude',
+        anthropicConnectionId: 'c1',
+        jobCapUsd: 2,
+        monthlyCapUsd: 50,
+        publicPlannerEnabled: false,
+        studioPicturesEnabled: true,
+      }),
+    );
+  });
+
+  it('can always be turned off, and shows the month count and cost', async () => {
+    getSettings.mockResolvedValue({
+      ...STAFF,
+      studioPicturesEnabled: true,
+      geminiConnections: [],
+      picturesThisMonth: 3,
+      picturesSpentThisMonthUsd: 0.17,
+    });
+    render(<Planner3dSettingsForm />);
+    expect(await screen.findByRole('switch', { name: 'AI room pictures' })).toBeEnabled();
+    expect(screen.getByText('AI pictures this month')).toBeTruthy();
+    expect(screen.getByText('3')).toBeTruthy();
+    expect(screen.getByText('AI picture cost this month (estimate)')).toBeTruthy();
+    expect(screen.getByText('US$ 0.17')).toBeTruthy();
+  });
+
+  it('lets a long connection name wrap in the closed picker instead of cutting it', async () => {
+    getSettings.mockResolvedValue({ ...STAFF, geminiConnectionId: 'g1' });
+    render(<Planner3dSettingsForm />);
+    const picker = await screen.findByRole('combobox', { name: 'Gemini connection' });
+    expect(picker.className).toContain('h-auto');
+    expect(picker.className).toContain('[&>span]:whitespace-normal');
+  });
+
+  it('locks the connection picker while a choice is being saved', async () => {
+    getSettings.mockResolvedValue({ ...STAFF, geminiConnectionId: 'g1' });
+    updateSettings.mockReturnValue(new Promise(() => undefined));
+    render(<Planner3dSettingsForm />);
+    fireEvent.click(await screen.findByRole('switch', { name: 'AI room pictures' }));
+    await waitFor(() => expect(screen.getByRole('combobox', { name: 'Gemini connection' })).toBeDisabled());
+  });
+
+  it('says once what is new, and remembers the close for this person', async () => {
+    getSettings.mockResolvedValue(STAFF);
+    render(<Planner3dSettingsForm />);
+    expect(await screen.findByText('New: AI room pictures.')).toBeTruthy();
+    const dismiss = screen.getByRole('button', { name: 'Dismiss' });
+    expect(dismiss.className).toContain('pointer-coarse:after:min-h-11');
+    fireEvent.click(dismiss);
+    expect(screen.queryByText('New: AI room pictures.')).toBeNull();
+    expect(savePrefs).toHaveBeenCalledWith('hint-planner3d-ai-pictures', { order: [], widths: {}, hidden: ['closed'] });
+  });
+
+  it('does not show the closed hint again', async () => {
+    getSettings.mockResolvedValue(STAFF);
+    getPrefs.mockResolvedValue({ order: [], widths: {}, hidden: ['closed'] });
+    render(<Planner3dSettingsForm />);
+    await screen.findByRole('switch', { name: 'AI room pictures' });
+    await waitFor(() => expect(getPrefs).toHaveBeenCalledWith('hint-planner3d-ai-pictures'));
+    expect(screen.queryByText('New: AI room pictures.')).toBeNull();
   });
 });
