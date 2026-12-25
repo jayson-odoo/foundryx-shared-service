@@ -34,7 +34,6 @@ from modules.autocount.sinks import SINK_LOGGING
 from modules.autocount.sinks_sorento import (
     AR_DOCUMENTS_CONTRACT_VERSION,
     CONTRACT_GATED_ENTITIES,
-    PUSH_REFUSES_LOGGING_FALLBACK,
     ContractVersion,
     SorentoContractInfo,
     SorentoSink,
@@ -73,8 +72,7 @@ def test_the_gate_at_each_version(version, entities, is_open):
 def test_registered_in_every_catalogue_ar_knockoffs_is():
     assert is_document_entity(AD) and AD in AR_SNAPSHOT_ENTITY_TYPES
     for catalogue in (ETL_ENTITY_TYPES, ENTITY_PROFILES, CANONICAL_MODELS, DOCUMENT_PRESETS,
-                      DOCUMENT_PREREQUISITES, NO_DELETION_ENTITY_TYPES,
-                      PUSH_REFUSES_LOGGING_FALLBACK):
+                      DOCUMENT_PREREQUISITES, NO_DELETION_ENTITY_TYPES):
         assert AD in catalogue
     assert CANONICAL_MODELS[AD] is CanonicalArDocument
     assert "as_of" not in accepted_field_names(AD)

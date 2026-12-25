@@ -43,7 +43,6 @@ from modules.autocount.sinks import SINK_LOGGING
 from modules.autocount.sinks_sorento import (
     CONTRACT_GATED_ENTITIES,
     GL_JOURNAL_LINES_CONTRACT_VERSION,
-    PUSH_REFUSES_LOGGING_FALLBACK,
     ContractVersion,
     SorentoContractInfo,
     SorentoSink,
@@ -80,7 +79,6 @@ def test_the_gate_is_2_19_with_gl_journal_lines_advertised():
 def test_no_deletions_door_and_never_the_logging_fallback():
     """A deleted journal is a resend of its month without it (contract 1)."""
     assert GL in NO_DELETION_ENTITY_TYPES
-    assert GL in PUSH_REFUSES_LOGGING_FALLBACK
 
 
 # ── registration ─────────────────────────────────────────────────────────────

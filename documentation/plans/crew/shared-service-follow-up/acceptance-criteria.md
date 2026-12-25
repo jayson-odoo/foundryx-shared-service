@@ -2,6 +2,7 @@
 
 - AC-1 (F15) Every list downloaded in the browser writes text that starts with `=`, `+`, `-`, `@`, tab or return with an apostrophe in front; a plain negative number stays a number; no other file builds CSV.
 - AC-2 (F172) With a CRM version that cannot be read, no customer that carries terms or a limit is posted or marked sent; the next run sends them. A CRM that answers an older version still gets them without the field.
+- AC-2b (F1326) No record type behind a CRM version is marked sent by a run or an approval while the CRM does not answer or is too old. A new type is covered without a second list.
 - AC-3 (F50) After housekeeping no link that is shown again is stored in plain text; every old link still opens and is still shown; the row's last change does not move; without the key nothing is touched.
 - AC-4 (F348) The backend and the frontend get the visitor's address from Cloudflare only over a connection from Cloudflare, else the connection's own address. Sign-in passes it on. A header a visitor writes is never believed.
 - AC-5 (F246) A refused image download stops the deploy before anything starts, with the reason; DEPLOY.md lists the steps to make the images private.

@@ -590,36 +590,6 @@ CONTRACT_FIELD_ENTITIES: Tuple[str, ...] = (
     ENTITY_SALES_ORDER, ENTITY_PURCHASE_ORDER, ENTITY_SHIPPING_ORDER,
 )
 
-# Gated entities that must NEVER be "delivered" through the logging-sink
-# fallback while their gate is shut: the fallback marks staged rows PUSHED
-# though nothing reached the consumer, and changed-only staging would then
-# never offer them again - a silent, permanent loss. ``auto_push`` refuses a
-# run for these with ``errorCode == "CONTRACT_GATE"`` and leaves every row
-# STAGED (stock's AC-13-06 rule, generalised).
-# Plan 37 - `item_class` is a full list with no watermark: rows marked PUSHED
-# by the fallback would never be offered again after the CRM upgrades.
-PUSH_REFUSES_LOGGING_FALLBACK: Tuple[str, ...] = (
-    ENTITY_STOCK_BALANCE,
-) + LINKED_DOCUMENT_ENTITY_TYPES + BILLING_DOCUMENT_ENTITY_TYPES + (
-    ENTITY_AR_OUTSTANDING,
-    # SS-AR-KNOCKOFFS - a fallback "push" would mark the document delivered and
-    # its Paid on would never reach the CRM until a knock-off changed again.
-    ENTITY_AR_KNOCKOFFS,
-    # AR-DOCS-FEED-SS - a fallback "push" would mark the document delivered.
-    ENTITY_AR_DOCUMENTS,
-    # SS-GL-JOURNALS - a fallback "push" would mark the month delivered.
-    ENTITY_GL_JOURNAL_LINES,
-    # GL-ACCOUNTS-SS - a fallback "push" would mark the chart delivered and an
-    # unchanged chart would never be offered again after the CRM upgrades.
-    ENTITY_GL_ACCOUNTS,
-    ENTITY_ITEM_CLASS,
-    # Plan 60 - a full list with no watermark, the item class reason.
-    ENTITY_PAYMENT_TERM,
-    # AUTOCOUNT-USERS-SS - a full list with no watermark, the same reason.
-    ENTITY_USER,
-)
-
-
 # ``SorentoSink.read_contract_detail`` stops retrying past this.
 CONTRACT_READ_RETRY_SECONDS = 30.0
 

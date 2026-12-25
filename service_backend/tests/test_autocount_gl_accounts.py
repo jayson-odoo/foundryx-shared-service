@@ -41,7 +41,6 @@ from modules.autocount.sinks import SINK_LOGGING
 from modules.autocount.sinks_sorento import (
     CONTRACT_GATED_ENTITIES,
     GL_ACCOUNTS_CONTRACT_VERSION,
-    PUSH_REFUSES_LOGGING_FALLBACK,
     ContractVersion,
     SorentoContractInfo,
     SorentoSink,
@@ -78,7 +77,6 @@ def test_the_gate_is_2_20_with_gl_accounts_advertised():
 def test_no_deletions_door_and_never_the_logging_fallback():
     """A deleted account is a resend of the chart without it."""
     assert GLA in NO_DELETION_ENTITY_TYPES
-    assert GLA in PUSH_REFUSES_LOGGING_FALLBACK
 
 
 # ── registration ─────────────────────────────────────────────────────────────

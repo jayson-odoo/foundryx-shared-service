@@ -4,6 +4,7 @@
 |---|---|---|---|
 | F15 | A downloaded list can run a formula an outsider typed | A form answer `=HYPERLINK(...)` becomes a live link in Excel | It opens as plain text |
 | F172 | A customer goes to the CRM without payment terms | The CRM restarts during a sync; a change from 30 to 60 days is lost | The customer waits and goes complete on the next run |
+| F1326 | Brands and branches are marked sent although nothing reached the CRM | The CRM restarts during a sync; a new brand never arrives | They wait, the task says why, and the next run sends them |
 | F50 | Old share links can be read in a copied backup | Someone with a backup opens a shared folder | The backup holds no usable link; old links still open |
 | F348 | Limits count Cloudflare, not the visitor | One person's 20 wrong passwords lock out others | Each visitor has their own count |
 | F246 | Anyone can download our server images | `docker pull` works without an account | Steps and a safe deploy are ready; the owner turns the switch |

@@ -1024,9 +1024,9 @@ class CompanyService:
                     # AC-08-33/AC-13-06 - never a 422 from Sorento; a
                     # too-old or unreachable consumer falls back to the
                     # logging sink, exactly the "deliverability" story every
-                    # other not-yet-built entity already gets. (Stock's OWN
-                    # push-time refusal - never delivering through this
-                    # fallback - lives in ``SyncService.auto_push``, D4.)
+                    # other not-yet-built entity already gets. That sink is for
+                    # previews only: both delivery paths refuse it for every
+                    # gated entity (``sync_service._contract_gate_refusal``, F1326).
                     return sink_for(SINK_IMPL_LOGGING)
                 # AC-CONSIGN-PULL - the probe just made decides the contract-
                 # gated line columns too (consignment `TransferedQty` from

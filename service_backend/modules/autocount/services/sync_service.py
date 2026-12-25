@@ -112,7 +112,6 @@ from ..repositories import (
 from ..sinks import EntitySink, WriteResult
 from ..sinks_sorento import (
     CONTRACT_GATED_ENTITIES,
-    PUSH_REFUSES_LOGGING_FALLBACK,
     SINK_SORENTO,
     SinkAnchorError,
     SorentoSinkError,
@@ -189,7 +188,7 @@ LINKED_DOCUMENT_DELETE_FLOOR = "2023-01-01"
 
 class ContractGateRefused(AutocountServiceError):
     """AC-CANCEL-PULL - an approval for an entity in
-    ``PUSH_REFUSES_LOGGING_FALLBACK`` whose consumer contract gate is shut.
+    ``CONTRACT_GATED_ENTITIES`` whose consumer contract gate is shut.
     The batch goes back to ``needs_review`` with every row STAGED, never
     "delivered" through the logging sink (which would mark the rows PUSHED
     while nothing reached the consumer - a silent, permanent loss)."""
@@ -209,7 +208,8 @@ def _contract_gate_refusal(company: Any, entity_type: str, sink: Any) -> Optiona
     because a Sorento company's contract gate routed it to the logging-sink
     fallback; ``None`` when the push may proceed. Shared by ``auto_push`` and
     ``approve`` so the two delivery paths can never disagree."""
-    if entity_type not in PUSH_REFUSES_LOGGING_FALLBACK:
+    gate = CONTRACT_GATED_ENTITIES.get(entity_type)
+    if gate is None:
         return None
     if company.sink_impl != SINK_IMPL_SORENTO or sink.name == SINK_SORENTO:
         return None
@@ -220,13 +220,10 @@ def _contract_gate_refusal(company: Any, entity_type: str, sink: Any) -> Optiona
             "balances (contract 2.5 with 'stock_balances' required) - "
             "nothing was pushed."
         )
-    gate = CONTRACT_GATED_ENTITIES.get(entity_type)
-    requirement = (
-        f" (contract {gate[0]} with '{gate[1]}' required)" if gate is not None else ""
-    )
     return (
         f"This book's Sorento consumer does not yet accept "
-        f"{entity_type.replace('_', ' ')} records{requirement} - nothing was pushed."
+        f"{entity_type.replace('_', ' ')} records (contract {gate[0]} with '{gate[1]}' required)"
+        " - nothing was pushed."
     )
 
 
@@ -713,7 +710,7 @@ class SyncService:
             return summary
         summary["sink"] = sink.name
 
-        # plan 13 (D4, AC-13-06) - stock NEVER delivers through brand's
+        # plan 13 (D4, AC-13-06) - a gated entity NEVER delivers through the
         # logging-sink fallback. `sink_for_company` keeps that fallback so a
         # PULL-mode stock preview stays unchanged (`sink_for_company` is
         # right for a not-yet-deliverable entity); a PUSH-mode Sorento
@@ -721,9 +718,8 @@ class SyncService:
         # landed, and changed-only staging (AC-13-11) would then never
         # re-offer them - a silent, permanent data loss. Refuse instead:
         # every row stays STAGED, nothing is marked pushed.
-        # AC-CANCEL-PULL - the same refusal for every entity in
-        # `PUSH_REFUSES_LOGGING_FALLBACK` (the four contract-2.8 linked
-        # documents join stock); `approve()` runs the SAME check.
+        # F1326 - the gate table itself decides, so no gated entity can be left
+        # out (brand and branch were); `approve()` runs the SAME check.
         refusal = _contract_gate_refusal(company, entity_type, sink)
         if refusal is not None:
             summary["error"] = refusal

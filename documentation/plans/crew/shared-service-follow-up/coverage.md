@@ -6,6 +6,7 @@ One line per finding. "Red" = the named test failed on the old code.
 |---|---|---|
 | F15 | done | #500. Red: `lib/csv.test.ts`, `lib/csv-writer.guard.test.ts` |
 | F172 | done | #501. Red: `tests/test_autocount_customer_payment_terms_code.py` |
+| F1326 | done | #500. Red: `tests/test_s13_stock_push_contract_gate.py`, every gated type, by run and by approval |
 | F50 | done, the empty columns go in a later release | #503. `tests/test_f50_old_share_links_sealed.py`; also run on PostgreSQL 16 |
 | F348 | done | #502. Red: `tests/test_deploy_visitor_address.py`, `auth-options.test.ts`; the site file ran in a real Caddy |
 | F246 | ready, the switch is the owner's | #502. Red: `tests/test_deploy_blue_green_script.py`; steps in DEPLOY.md |
