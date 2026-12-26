@@ -89,9 +89,9 @@ describe('moments while on', () => {
     expect(result.current.zoneLine).toMatch(/^Kuala Lumpur time \(GMT\+8\)$/);
   });
 
-  it('keep the 24-hour form with the switch off', () => {
+  it('read dd/mm/yyyy, h:mm am/pm with the switch off', () => {
     const { result } = renderHook(() => useDatetime());
-    expect(result.current.formatDateTime('2026-11-14T06:14:00Z')).toBe('14 Nov 2026, 14:14');
+    expect(result.current.formatDateTime('2026-11-14T06:14:00Z')).toBe('14/11/2026, 2:14 pm');
   });
 });
 

@@ -575,6 +575,10 @@ class FieldMappingRepository:
         return deleted
 
 
+# On a refused delete that a press closed (``ask_refused_again``).
+REFUSED_DELETE_CLOSED = "Refused. Goes again with the next full read."
+
+
 class StagedRecordRepository:
     def __init__(self, db: Session):
         self.db = db
@@ -790,33 +794,45 @@ class StagedRecordRepository:
         )
 
     def count_refused_since(
-        self, tenant_id: str, company_id: str, entity_type: str, *, since: datetime
+        self, tenant_id: str, company_id: str, entity_type: str, *,
+        since: datetime, until: Optional[datetime] = None,
     ) -> int:
-        """Records refused by the consumer, or not mappable, since ``since`` -
-        each record once, and not one that was sent later on. Read once per
-        re-push (by the run that finishes it), never on a page load."""
+        """Records refused by the consumer, or not mappable, since ``since`` (and
+        stored by ``until``) - each record once, and not one that was sent later
+        on. A refused delete that a press closed still counts until it went
+        through. Read by the run that finishes a re-push, and by later runs only
+        while that number is not zero; never on a page load."""
         # ``created_at`` is the database's own stamp and may hold whole seconds;
         # a second early costs nothing (that record was read again since).
         since = since - timedelta(seconds=1)
         sent = aliased(AcStagedRecord)
+        closed_by_press = and_(
+            AcStagedRecord.op == STAGED_OP_DELETE,
+            AcStagedRecord.status == STAGED_DISCARDED,
+            AcStagedRecord.error == REFUSED_DELETE_CLOSED,
+        )
         return int(
             self.db.query(func.count(func.distinct(AcStagedRecord.source_ref)))
             .filter(
                 AcStagedRecord.tenant_id == tenant_id,
                 AcStagedRecord.company_id == company_id,
                 AcStagedRecord.entity_type == entity_type,
-                AcStagedRecord.status == STAGED_FAILED,
+                or_(AcStagedRecord.status == STAGED_FAILED, closed_by_press),
                 or_(
                     AcStagedRecord.created_at >= since,
                     AcStagedRecord.last_offered_at >= since,
                 ),
+                *([AcStagedRecord.created_at <= until] if until is not None else []),
                 ~exists().where(
                     sent.tenant_id == AcStagedRecord.tenant_id,
                     sent.company_id == AcStagedRecord.company_id,
                     sent.entity_type == AcStagedRecord.entity_type,
                     sent.source_ref == AcStagedRecord.source_ref,
                     sent.status == STAGED_PUSHED,
-                    sent.created_at > AcStagedRecord.created_at,
+                    or_(
+                        sent.created_at > AcStagedRecord.created_at,
+                        and_(closed_by_press, sent.pushed_at > AcStagedRecord.last_offered_at),
+                    ),
                 ),
             )
             .scalar()
@@ -962,6 +978,29 @@ class StagedRecordRepository:
                 refresh_links(self.db, tenant_id, company_id, entity_type, ref)
         return discarded
 
+    def discard_waiting_upserts(
+        self, tenant_id: str, company_id: str, entity_type: str, gone_refs: Sequence[str]
+    ) -> List[str]:
+        """The record is gone in AutoCount: a copy that still waits must not create
+        it in the CRM again after its delete. Returns the refs whose copy was closed:
+        the CRM never got them, so their row hash must not count as sent. Does not
+        commit."""
+        refs = [r for r in dict.fromkeys(gone_refs) if r]
+        closed: List[str] = []
+        for start in range(0, len(refs), _IN_CHUNK):
+            waiting = self.db.query(AcStagedRecord).filter(
+                AcStagedRecord.tenant_id == tenant_id,
+                AcStagedRecord.company_id == company_id,
+                AcStagedRecord.entity_type == entity_type,
+                AcStagedRecord.source_ref.in_(refs[start : start + _IN_CHUNK]),
+                AcStagedRecord.op != STAGED_OP_DELETE,
+                AcStagedRecord.status == STAGED,
+            )
+            closed += [ref for (ref,) in waiting.with_entities(AcStagedRecord.source_ref).distinct()]
+            waiting.update({"status": STAGED_DISCARDED}, synchronize_session=False)
+        self.db.flush()
+        return closed
+
     def discard_for_job(self, tenant_id: str, company_id: str, job_id: str) -> int:
         """Hard-delete every staged row THIS job wrote (NIT/R-S9, review round
         2 - a paged run's own guard-failure rollback used to run this as a
@@ -1011,6 +1050,85 @@ class StagedRecordRepository:
                 ).first() is not None
                 refresh_links(self.db, tenant_id, company_id, entity_type, ref, deleted=live_delete)
         return count
+
+    def ask_refused_again(self, tenant_id: str, company_id: str, entity_type: str) -> Tuple[int, int]:
+        """A person asked for this task (SHARED-SERVICE-3 F1033): what the CRM refused
+        goes again. Returns ``(records, deletes)`` released. Does not commit.
+
+        * A refused record is offered again, only when nothing newer was staged for the
+          same ref: an old version never overwrites a newer one. A waiting row is
+          refreshed in place and moves to the run that did it, so the later of the two
+          decides: the time that run was made or the time the row was.
+          A record that never mapped was never offered and stays as it is.
+        * A refused delete is closed, not offered. Its row hash is still there, so the
+          next full read stages the delete again if the record is still missing, and
+          never when it came back. ``REFUSED_DELETE_CLOSED`` says why it was closed,
+          so a re-push still counts it as refused.
+        """
+        refused = (
+            AcStagedRecord.tenant_id == tenant_id,
+            AcStagedRecord.company_id == company_id,
+            AcStagedRecord.entity_type == entity_type,
+            AcStagedRecord.status == STAGED_FAILED,
+        )
+        later = aliased(AcStagedRecord)
+
+        def staged_by(row):
+            run = aliased(BackgroundJob)
+            made = (
+                select(run.created_at)
+                .where(run.id == row.job_id, run.tenant_id == tenant_id)
+                .correlate(AcStagedRecord, later)
+                .scalar_subquery()
+            )
+            return case((made > row.created_at, made), else_=row.created_at)
+
+        superseded = exists().where(
+            later.tenant_id == tenant_id,
+            later.company_id == company_id,
+            later.entity_type == entity_type,
+            later.source_ref == AcStagedRecord.source_ref,
+            later.id != AcStagedRecord.id,
+            or_(
+                staged_by(later) > staged_by(AcStagedRecord),
+                # one run refreshed both: exactly one of them is the newest
+                and_(
+                    staged_by(later) == staged_by(AcStagedRecord),
+                    or_(
+                        later.created_at > AcStagedRecord.created_at,
+                        and_(
+                            later.created_at == AcStagedRecord.created_at,
+                            or_(later.status != STAGED_FAILED, later.id > AcStagedRecord.id),
+                        ),
+                    ),
+                ),
+            ),
+            # a delete cancelled before it was ever offered: the record came back
+            not_(and_(
+                later.op == STAGED_OP_DELETE,
+                later.status == STAGED_DISCARDED,
+                later.last_offered_at.is_(None),
+            )),
+        )
+        records = self.db.execute(
+            update(AcStagedRecord)
+            .where(
+                *refused,
+                AcStagedRecord.op != STAGED_OP_DELETE,
+                AcStagedRecord.last_offered_at.isnot(None),
+                AcStagedRecord.canonical_json.isnot(None),
+                not_(superseded),
+            )
+            .values(status=STAGED)
+            .execution_options(synchronize_session=False)
+        ).rowcount
+        deletes = self.db.execute(
+            update(AcStagedRecord)
+            .where(*refused, AcStagedRecord.op == STAGED_OP_DELETE)
+            .values(status=STAGED_DISCARDED, error=REFUSED_DELETE_CLOSED)
+            .execution_options(synchronize_session=False)
+        ).rowcount
+        return records, deletes
 
     def pending_delete_refs(
         self,

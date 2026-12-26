@@ -71,6 +71,16 @@ describe('useFollowEtlRun', () => {
     expect(listEtlRuns).not.toHaveBeenCalled();
   });
 
+  it('follows runs of two entities side by side (F1007)', async () => {
+    const onChange = vi.fn();
+    const { result } = renderHook(() => useFollowEtlRun('c1', onChange));
+    result.current('customer', 'first');
+    result.current('product', 'second');
+    listEtlRuns.mockResolvedValue(answer({ jobId: 'first', finishedAt: 'x' }, { jobId: 'second', finishedAt: 'x' }));
+    await wait(4_000);
+    expect(onChange).toHaveBeenCalledTimes(2);
+  });
+
   it('follows only the newest run', async () => {
     const onChange = vi.fn();
     const { result } = renderHook(() => useFollowEtlRun('c1', onChange));

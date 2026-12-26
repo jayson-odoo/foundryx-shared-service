@@ -132,7 +132,7 @@ def test_a_public_http_base_url_is_refused_at_save(client, monkeypatch):
     res = _save_connection(client, PUBLIC_HTTP_URL)
     assert res.status_code == 422, res.text
     detail = res.json()["detail"]
-    assert "baseurl" in detail.lower()
+    assert "base url" in detail.lower()
     assert "https" in detail.lower()
 
 
@@ -177,7 +177,7 @@ def test_a_private_range_http_base_url_is_refused_outside_development(client, mo
     _production(monkeypatch)
     res = _save_connection(client, PRIVATE_RANGE_HTTP_URL)
     assert res.status_code == 422, res.text
-    assert "baseurl" in res.json()["detail"].lower()
+    assert "base url" in res.json()["detail"].lower()
 
 
 @pytest.mark.parametrize("environment", ["production", "development"])
@@ -185,14 +185,14 @@ def test_a_metadata_http_base_url_is_refused_in_every_environment(client, monkey
     monkeypatch.setattr(settings, "environment", environment)
     res = _save_connection(client, METADATA_HTTP_URL)
     assert res.status_code == 422, res.text
-    assert "baseurl" in res.json()["detail"].lower()
+    assert "base url" in res.json()["detail"].lower()
 
 
 def test_a_local_http_wrapper_is_refused_in_production(client, monkeypatch):
     _production(monkeypatch)
     res = _save_connection(client, LOCAL_HTTP_URL)
     assert res.status_code == 422, res.text
-    assert "baseurl" in res.json()["detail"].lower()
+    assert "base url" in res.json()["detail"].lower()
 
 
 def test_a_local_http_wrapper_is_accepted_only_in_development(client, monkeypatch):
@@ -274,7 +274,7 @@ def test_a_public_http_base_url_is_refused_before_any_request_on_a_walk(db, monk
     with pytest.raises(HttpSourceError) as excinfo:
         _walk_connection(db, PUBLIC_HTTP_URL, calls=calls)
     assert calls == [], "a refused http:// base URL still reached the transport"
-    assert "baseurl" in str(excinfo.value).lower()
+    assert "base url" in str(excinfo.value).lower()
     assert "https" in str(excinfo.value).lower()
 
 

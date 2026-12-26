@@ -96,7 +96,7 @@ export function useKeysListConfig(hubId: string, onCreate: () => void, refreshKe
         meta: { headerTitle: 'Created' },
         header: ({ column }) => <DataGridColumnHeader title="Created" column={column} />,
         cell: ({ row }) => dateCell(row.original.createdAt),
-        size: 160,
+        size: 210,
         enableSorting: true,
       },
       {
@@ -105,7 +105,7 @@ export function useKeysListConfig(hubId: string, onCreate: () => void, refreshKe
         meta: { headerTitle: 'Last used' },
         header: ({ column }) => <DataGridColumnHeader title="Last used" column={column} />,
         cell: ({ row }) => dateCell(row.original.lastUsedAt),
-        size: 160,
+        size: 210,
         enableSorting: true,
       },
       {

@@ -1,7 +1,7 @@
 """Planner 3D's deferred (grace-window) actions (lane PLANNER-3D-S1).
 
 The Keys and Receivers screens' destructive row actions (revoke a key, remove a
-receiver) park on the CORE grace-window engine instead of a confirm dialog, as
+receiver, cancel a job) park on the CORE grace-window engine instead of a confirm dialog, as
 Lead Capture's do (``modules/lead_capture/deferred_actions.py``). Each handler
 calls the existing service function; registered from
 ``bootstrap.register_engine_entities()``. Same permissions as the staff routes.
@@ -13,6 +13,7 @@ from sqlalchemy.orm import Session
 from app.deferred_actions.registry import DeferredActionDef, register_deferred_action
 
 MODULE_NAME = "planner3d"
+JOBS_MANAGE = "planner3d.jobs.manage"
 KEYS_MANAGE = "planner3d.keys.manage"
 HOOKS_MANAGE = "planner3d.webhooks.manage"
 
@@ -58,6 +59,42 @@ def _receiver_remove(db: Session, tenant_id: str, entity_id: str, payload: dict,
         raise ValueError(exc.message) from None
 
 
+def _job_open(db: Session, tenant_id: str, entity_id: str) -> bool:
+    from .models import STATUS_QUEUED, STATUS_RUNNING, P3Job
+
+    return (
+        db.query(P3Job.id)
+        .filter(
+            P3Job.id == entity_id,
+            P3Job.tenant_id == tenant_id,
+            P3Job.status.in_([STATUS_QUEUED, STATUS_RUNNING]),
+        )
+        .first()
+        is not None
+    )
+
+
+def _job_cancel(db: Session, tenant_id: str, entity_id: str, payload: dict, actor_user_id: str) -> None:
+    from .services import job_service
+    from .services.errors import P3Error
+
+    try:
+        job_service.cancel(db, tenant_id, entity_id)
+    except P3Error as exc:
+        raise ValueError(exc.message) from None
+
+
+JOB_CANCEL = DeferredActionDef(
+    key="planner3d_jobs.cancel",
+    module=MODULE_NAME,
+    entity_type="planner3d_job",
+    permission=JOBS_MANAGE,
+    window="destructive",
+    label="Cancel job",
+    execute=_job_cancel,
+    exists=_job_open,
+    gone_message="This job has already finished.",
+)
 KEY_REVOKE = DeferredActionDef(
     key="planner3d_keys.revoke",
     module=MODULE_NAME,
@@ -83,5 +120,5 @@ RECEIVER_REMOVE = DeferredActionDef(
 
 
 def register_planner3d_deferred_actions() -> None:
-    for action_def in (KEY_REVOKE, RECEIVER_REMOVE):
+    for action_def in (JOB_CANCEL, KEY_REVOKE, RECEIVER_REMOVE):
         register_deferred_action(action_def)

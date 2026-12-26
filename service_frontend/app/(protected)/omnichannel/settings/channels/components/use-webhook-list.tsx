@@ -313,7 +313,7 @@ export function useWebhookList(
             {row.original.lastSuccessAt ? formatDateTime(row.original.lastSuccessAt) : 'Never'}
           </span>
         ),
-        size: 180,
+        size: 210,
         enableSorting: true,
       },
       {

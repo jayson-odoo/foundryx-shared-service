@@ -411,7 +411,7 @@ def test_connection_rejects_page_size_out_of_range(client, page_size):
     }
     res = client.post("/integrations/connections", json=payload, headers=headers)
     assert res.status_code == 422, res.text
-    assert "pagesize" in res.json()["detail"].lower()
+    assert "page size" in res.json()["detail"].lower()
 
 
 def test_connection_rejects_request_timeout_over_max(client):
@@ -422,4 +422,4 @@ def test_connection_rejects_request_timeout_over_max(client):
     }
     res = client.post("/integrations/connections", json=payload, headers=headers)
     assert res.status_code == 422, res.text
-    assert "requesttimeoutseconds" in res.json()["detail"].lower()
+    assert "request timeout" in res.json()["detail"].lower()

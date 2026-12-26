@@ -96,7 +96,7 @@ export function useConnectorActivityListConfig(
       defaultView: 'list',
       enableStatusViews: false,
       columns: [
-        col('at', 'Time', 170, ({ row }) => (
+        col('at', 'Time', 210, ({ row }) => (
           <span className="text-sm text-muted-foreground">{formatDateTime(row.original.at)}</span>
         )),
         col('event', 'Event', 140, ({ row }) => <span className="text-sm">{row.original.event}</span>),

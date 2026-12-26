@@ -143,7 +143,7 @@ export function useCustomersListConfig({
         cell: ({ row }) => (
           <span className="text-sm text-muted-foreground">{formatDmyDateTime(row.original.updatedAt)}</span>
         ),
-        size: 160,
+        size: 210,
         enableSorting: true,
       },
       {

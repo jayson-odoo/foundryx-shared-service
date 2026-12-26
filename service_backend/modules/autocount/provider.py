@@ -473,11 +473,11 @@ class AutoCountProvider:
             try:
                 page_size_value = int(page_size_raw)
             except ValueError:
-                return FieldProblem("pageSize", "pageSize must be a whole number.")
+                return FieldProblem("pageSize", "Page size must be a whole number.")
             if not (PAGE_SIZE_FIELD_MIN <= page_size_value <= PAGE_SIZE_FIELD_MAX):
                 return FieldProblem(
                     "pageSize",
-                    f"pageSize must be between {PAGE_SIZE_FIELD_MIN} and "
+                    f"Page size must be between {PAGE_SIZE_FIELD_MIN} and "
                     f"{PAGE_SIZE_FIELD_MAX}."
                 )
 
@@ -486,12 +486,12 @@ class AutoCountProvider:
             try:
                 timeout_value = float(timeout_raw)
             except ValueError:
-                return FieldProblem("requestTimeoutSeconds", "requestTimeoutSeconds must be a number.")
+                return FieldProblem("requestTimeoutSeconds", "Request timeout (seconds) must be a number.")
             if timeout_value <= 0 or timeout_value > REQUEST_TIMEOUT_FIELD_MAX:
                 return FieldProblem(
                     "requestTimeoutSeconds",
-                    f"requestTimeoutSeconds must be at most "
-                    f"{REQUEST_TIMEOUT_FIELD_MAX} seconds."
+                    f"Request timeout (seconds) must be more than 0 and at most "
+                    f"{REQUEST_TIMEOUT_FIELD_MAX}."
                 )
 
         concurrency_raw = str((config or {}).get("maxConcurrentPages") or "").strip()
@@ -499,7 +499,7 @@ class AutoCountProvider:
             try:
                 concurrency_value = int(concurrency_raw)
             except ValueError:
-                return FieldProblem("maxConcurrentPages", "maxConcurrentPages must be a whole number.")
+                return FieldProblem("maxConcurrentPages", "Max concurrent pages must be a whole number.")
             if not (
                 MAX_CONCURRENT_PAGES_FIELD_MIN
                 <= concurrency_value
@@ -507,7 +507,7 @@ class AutoCountProvider:
             ):
                 return FieldProblem(
                     "maxConcurrentPages",
-                    f"maxConcurrentPages must be between "
+                    f"Max concurrent pages must be between "
                     f"{MAX_CONCURRENT_PAGES_FIELD_MIN} and "
                     f"{MAX_CONCURRENT_PAGES_FIELD_MAX}."
                 )
@@ -524,7 +524,7 @@ class AutoCountProvider:
                 print_door.clean_report_name(str((config or {}).get(f"printLayout{doc_type}") or ""))
             except ValueError:
                 return FieldProblem(
-                    f"printLayout{doc_type}", f"printLayout{doc_type} is not a valid layout name."
+                    f"printLayout{doc_type}", f"Default print layout ({doc_type}) is not a valid layout name."
                 )
 
         auth_problem = settings_problem(config)
@@ -547,7 +547,7 @@ class AutoCountProvider:
             try:
                 assert_autocount_base_url_deliverable(base_url)
             except OpenProbeError as exc:
-                return FieldProblem("baseUrl", f"baseUrl: {exc.message}")
+                return FieldProblem("baseUrl", exc.message)
         return None
 
     def test(

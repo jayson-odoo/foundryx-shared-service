@@ -6,6 +6,7 @@ import { DataGridColumnHeader } from '@/components/ui/data-grid-column-header';
 import { ActionMenu } from '@/components/platform/resource-actions/action-menu';
 import { embeddedListConfig } from '@/components/platform/resource-list/embedded-list-config';
 import type { ResourceAction, ResourceListConfig } from '@/components/platform/resource-list';
+import { formatVendorDay } from '@/lib/autocount-doc-lookup';
 import { StatusBadge } from '@/components/platform/status-badge';
 import { JobProgress } from '@/components/platform/autocount/job-progress';
 import { useDatetime } from '@/hooks/use-datetime';
@@ -162,7 +163,7 @@ export function useDocFeedsListConfig(options: DocFeedsListOptions): ResourceLis
         accessorFn: (row) => row.cursorDay ?? '',
         meta: { headerTitle: 'Covered through' },
         header: ({ column }) => <DataGridColumnHeader title="Covered through" column={column} />,
-        cell: ({ row }) => <span className="text-sm text-muted-foreground">{row.original.cursorDay ?? '-'}</span>,
+        cell: ({ row }) => <span className="text-sm text-muted-foreground">{formatVendorDay(row.original.cursorDay)}</span>,
         size: 140,
         enableSorting: false,
       },
@@ -189,7 +190,7 @@ export function useDocFeedsListConfig(options: DocFeedsListOptions): ResourceLis
             </div>
           );
         },
-        size: 190,
+        size: 210,
         enableSorting: false,
       },
       {

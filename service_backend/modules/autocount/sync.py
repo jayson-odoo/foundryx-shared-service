@@ -428,6 +428,11 @@ def run_autocount_sync(db: Session, job: BackgroundJob) -> None:
     )
     plain_sql = config.reads_whole_table
     changed_stamp = f"storing:{job.id}" if plain_sql else None
+    # A press also asks again for what the CRM refused (F1033): a task with a
+    # change column reads a record again only when it changes in AutoCount.
+    asked_again = (0, 0)
+    if mode == RUN_MODE_MANUAL and config.etl_status == ETL_STATUS_ACTIVE:
+        asked_again = StagedRecordRepository(db).ask_refused_again(tenant_id, company_id, entity_type)
     # A press ("Run now", "Sync now") goes on with a full read that is still
     # open, as the scheduler does: a manual pass would replace it, and it would
     # start again only with the next daily one.
@@ -457,6 +462,10 @@ def run_autocount_sync(db: Session, job: BackgroundJob) -> None:
     no_review = _has_no_review(config)
 
     service.log(job, f"Syncing {entity_type} for company {company.database_name}.")
+    if any(asked_again):
+        service.log(
+            job, f"Asking again for {asked_again[0]} refused record(s) and {asked_again[1]} refused delete(s)."
+        )
 
     # ── fetch ────────────────────────────────────────────────────────────────
     # Deferred import: ``services`` imports the sync service, which imports THIS
@@ -2907,6 +2916,14 @@ def _stage_deletes(
 
     count = 0
     if delete_refs:
+        # The watermark row before the hashes, as everywhere (SS-REPUSH-ALL).
+        watermarks = WatermarkRepository(db)
+        watermarks.lock(watermarks.get_or_create(tenant_id, company_id, entity_type))
+        closed = staged_repo.discard_waiting_upserts(tenant_id, company_id, entity_type, delete_refs)
+        # Never taken by the CRM: if the record comes back unchanged it must be staged again.
+        RowHashRepository(db).invalidate_refs(
+            tenant_id, company_id, entity_type, closed, stamp="not accepted"
+        )
         skip = staged_repo.pending_delete_refs(
             tenant_id, company_id, entity_type, delete_refs
         )
@@ -3057,10 +3074,14 @@ def _finish_repush(
     db: Session, watermark_row, *, tenant_id: str, company_id: str, entity_type: str
 ) -> None:
     """Write the re-push's done time when its read is complete and nothing
-    waits any more. Counts only while a re-push is sending; the caller commits."""
+    waits any more. Counts only while a re-push is sending, or while a finished
+    one still says "refused"; the caller commits."""
     WatermarkRepository(db).lock(watermark_row)
     cursor = watermark_row.cursor_json
-    if not repush_progress.is_sending(cursor):
+    finished = repush_progress.finished_at(cursor)
+    if not repush_progress.is_sending(cursor) and not (
+        finished and repush_progress.state_of(cursor)["refused"]
+    ):
         return
     staged = StagedRecordRepository(db)
     if staged.count_pending_for_entity(
@@ -3068,14 +3089,14 @@ def _finish_repush(
     ):
         return
     now = datetime.now(timezone.utc)
-    watermark_row.cursor_json = repush_progress.mark_done(
-        cursor,
-        refused=staged.count_refused_since(
-            tenant_id, company_id, entity_type,
-            since=repush_progress.started_at(cursor) or now,
-        ),
-        now=now,
+    refused = staged.count_refused_since(
+        tenant_id, company_id, entity_type,
+        since=repush_progress.started_at(cursor) or now, until=finished,
     )
+    if finished:
+        watermark_row.cursor_json = repush_progress.recount(cursor, refused=refused)
+    else:
+        watermark_row.cursor_json = repush_progress.mark_done(cursor, refused=refused, now=now)
 
 
 def _push_walk_is_complete(result: FetchResult) -> bool:

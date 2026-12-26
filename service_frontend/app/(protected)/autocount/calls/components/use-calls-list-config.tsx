@@ -123,7 +123,7 @@ export function useCallsListConfig({ onOpenCall }: CallsListConfigOptions = {}):
           ) : (
             cell(formatDmyDateTime(row.original.createdAt))
           ),
-        size: 170,
+        size: 210,
       },
       {
         id: 'companyName',

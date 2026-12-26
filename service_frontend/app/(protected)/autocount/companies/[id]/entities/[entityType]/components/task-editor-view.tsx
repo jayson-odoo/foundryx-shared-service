@@ -1,6 +1,6 @@
 'use client';
 
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import Link from 'next/link';
 import {
   CalendarClock,
@@ -177,8 +177,10 @@ export function TaskEditorView({ companyId, entityType, initialTab = 'query' }: 
   const { can } = useCan();
   const done = useAcDone();
   const { detail } = useAutocountCompany(companyId);
+  const editing = useRef(false);
+  const [runsKey, setRunsKey] = useState(0);
   const { task, isLoading, notFound, saveError, fieldErrors, save, apply, reload } =
-    useAutocountEtlTask(companyId, entityType);
+    useAutocountEtlTask(companyId, entityType, editing, runsKey);
   const sqlConnections = useAutocountSqlConnections();
   const apiConnections = useAutocountApiConnections();
   // AC-11-23/27 - re-attach to an already-in-flight preview job after a
@@ -202,7 +204,6 @@ export function TaskEditorView({ companyId, entityType, initialTab = 'query' }: 
   const etlPreview = useEtlTaskPreview(companyId, entityType, apply, task?.previewJobId);
   const lifecycle = useEtlTaskLifecycle(companyId, entityType, apply);
   const runsConfig = useAutocountRunsListConfig(companyId, { variant: 'task', entityType });
-  const [runsKey, setRunsKey] = useState(0);
   const columnsProbe = usePreviewColumnsMap();
   const deliveryModeSetter = useSetDeliveryMode();
 
@@ -365,6 +366,9 @@ export function TaskEditorView({ companyId, entityType, initialTab = 'query' }: 
   const configDirty = useMemo(() => JSON.stringify(config) !== JSON.stringify(baseline), [config, baseline]);
   const sourceKindDirty = sourceKind !== baselineSourceKind;
   const dirty = configDirty || sourceKindDirty || draft.dirty || deliveryModeDirty || alertsDirty;
+  useEffect(() => {
+    editing.current = dirty;
+  }, [dirty]);
 
   const onChange = useCallback((patch: Partial<AutocountEtlSourceConfig>) => {
     setConfig((prev) => (prev ? { ...prev, ...patch } : prev));

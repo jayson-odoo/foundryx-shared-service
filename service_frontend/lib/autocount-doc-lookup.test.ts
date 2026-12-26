@@ -13,8 +13,8 @@ import type { DocLookupStep } from '@/types/autocount-doc-lookup';
 
 describe('vendor wall-clock formatting (AC-17-32)', () => {
   it('shows AutoCount dates and times as written, never shifted by a timezone', () => {
-    expect(formatVendorDay('2026-10-05')).toBe('05 Oct 2026');
-    expect(formatVendorDateTime('2026-10-01T07:39:22.000')).toBe('01 Oct 2026, 07:39');
+    expect(formatVendorDay('2026-10-05')).toBe('05/10/2026');
+    expect(formatVendorDateTime('2026-10-01T07:39:22.000')).toBe('01/10/2026, 7:39 am');
     expect(formatVendorDay(null)).toBe('-');
   });
 });

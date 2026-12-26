@@ -106,7 +106,7 @@ export function useScheduledTasksListConfig(
       col('schedule', 'Schedule', 160, ({ row }) => (
         <ClampedText text={row.original.schedule} lines={1} className="text-sm" />
       )),
-      col('lastRunAt', 'Last run', 190, ({ row }) => (
+      col('lastRunAt', 'Last run', 210, ({ row }) => (
         <ClampedText
           text={row.original.lastRunAt ? formatDmyDateTime(row.original.lastRunAt) : '-'}
           lines={1}

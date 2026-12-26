@@ -99,7 +99,7 @@ from ..repositories import (
 from ..sources import INITIAL_LOAD_FULL
 from ..sql_provider import SQL_DATABASE_PROVIDER_KEY
 from ..sql_source.errors import SqlGuardError, SqlSourceError
-from ..sql_source.guard import assert_select_only, normalize_statement, query_binds_param
+from ..sql_source.guard import assert_typed_query, normalize_statement, query_binds_param
 from ..sql_source.introspect import (
     SCHEMA_CACHE,
     SchemaCache,
@@ -921,7 +921,7 @@ def validate_source_config(
             errors["lineQuery"] = "A line query is required for documents."
         else:
             try:
-                assert_select_only(line_query)
+                assert_typed_query(line_query)
             except SqlGuardError as exc:
                 errors["lineQuery"] = exc.message
             else:
@@ -948,7 +948,7 @@ def validate_source_config(
         raw_fingerprint = normalize_statement(str(raw.get("fingerprintQuery") or ""))
         if raw_fingerprint:
             try:
-                assert_select_only(raw_fingerprint)
+                assert_typed_query(raw_fingerprint)
             except SqlGuardError as exc:
                 errors["fingerprintQuery"] = exc.message
             else:
@@ -1155,7 +1155,7 @@ class EtlService:
         conn = self._connection(tenant_id, connection_id)
         # Guard BEFORE anything touches the source (AC-22-03) - and before the
         # engine is even built.
-        assert_select_only(query)
+        assert_typed_query(query)
         engine, secrets = self._engine(conn)
         params = {"doc_key": doc_key} if bind_doc_key else None
         try:
@@ -2561,7 +2561,7 @@ class EtlService:
             if conn is None and "connectionId" not in errors:
                 errors["connectionId"] = "Choose the connection this query runs on."
             try:
-                assert_select_only(query)
+                assert_typed_query(query)
             except SqlGuardError as exc:
                 errors["query"] = exc.message
             else:
@@ -2583,7 +2583,7 @@ class EtlService:
             line_query = normalize_statement(str(raw.get("lineQuery") or ""))
             if line_query and conn is not None:
                 try:
-                    assert_select_only(line_query)
+                    assert_typed_query(line_query)
                     if engine is None:
                         engine, secrets = self._engine(conn)
                     line_columns = run_preview(

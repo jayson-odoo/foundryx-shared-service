@@ -1243,19 +1243,20 @@ class CompanyService:
             result = None
         else:
             version = contract.version if contract else None
-            supported = version is not None and version >= required
-            if entity_type == ENTITY_USER:
-                # The push also needs the advertised name, so warn on that too.
-                supported = sorento_supports_entity(
-                    entity_type,
-                    contract_version=version,
-                    contract_entities=(contract.entities if contract else None),
-                )
-            result = (
-                None
-                if supported
-                else {"entity": entity_type, "version": version, "requiredVersion": required}
+            new_enough = version is not None and version >= required
+            # The same answer the push gets (F985): a gated entity must also be
+            # listed by the consumer, whatever its version.
+            listed = entity_type not in CONTRACT_GATED_ENTITIES or sorento_supports_entity(
+                entity_type,
+                contract_version=version,
+                contract_entities=contract.entities if contract else None,
             )
+            if new_enough and listed:
+                result = None
+            else:
+                result = {"entity": entity_type, "version": version, "requiredVersion": required}
+                if new_enough:
+                    result["reason"] = "not_accepted"
         self._contract_gate_cache[cache_key] = result
         return result
 

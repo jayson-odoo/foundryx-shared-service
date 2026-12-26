@@ -120,8 +120,9 @@ export function useAutocountRunsListConfig(
           {variant === 'task' &&
             r.outcome === 'SUCCESS' &&
             r.addedCount + r.updatedCount + r.deletedCount + r.failedCount === 0 && (
+              // Nothing new, but a waiting or refused record can have gone again (F1033).
               <Badge variant="secondary" appearance="light" size="sm">
-                No changes
+                {r.pushedCount > 0 ? `${r.pushedCount} sent` : 'No changes'}
               </Badge>
             )}
         </div>
@@ -184,7 +185,7 @@ export function useAutocountRunsListConfig(
             {row.original.finishedAt ? formatDateTime(row.original.finishedAt) : '-'}
           </span>
         ),
-        size: 190,
+        size: 210,
         enableSorting: false,
       },
       {
@@ -233,7 +234,7 @@ export function useAutocountRunsListConfig(
             {row.original.startedAt ? formatDateTime(row.original.startedAt) : '-'}
           </span>
         ),
-        size: 160,
+        size: 210,
         enableSorting: false,
       },
       {

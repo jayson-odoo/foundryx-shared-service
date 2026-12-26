@@ -10,6 +10,10 @@ checks it.
 
 ## [Unreleased]
 
+### Fixed
+- Date columns in the source and receiver lists show the whole date and time, also on a phone.
+- The "..." menu of each source stays at the right edge of the list on a narrow screen.
+
 ## [0.1.0] - 2026-12-22
 
 Release tag: `foundryx-lead-capture-v0.1.0`.

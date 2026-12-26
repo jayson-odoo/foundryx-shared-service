@@ -48,7 +48,9 @@ from modules.autocount.models import (
     AcSyncRun,
     AcWatermark,
 )
+from app.jobs.service import JobService
 from modules.autocount.services.company_service import CompanyService
+from modules.autocount.sync import AUTOCOUNT_SYNC
 from modules.autocount.sql_source.runtime import RUNTIME
 from app.models.integration_activity import IntegrationActivity
 
@@ -1444,15 +1446,23 @@ def test_a_failed_verdict_is_QUARANTINED_while_retryable_carries_over(
     assert runs[0]["failedCount"] == 1
 
     # The quarantined one is NOT re-offered; the retryable one is.
+    # An AUTOMATIC run: a person's press asks again (test_autocount_refused_goes_again).
     consumer.responder = Consumer.created
     consumer.requests.clear()
-    client.post(_url(company_id, "/run"), headers=_auth(client))
+    db = session_factory()
+    JobService(db).create_and_enqueue(
+        type=AUTOCOUNT_SYNC,
+        tenant_id=DEFAULT_TENANT_ID,
+        payload={"companyId": company_id, "entityType": ENTITY_CUSTOMER, "mode": "incremental"},
+    )
+    db.close()
     offered = [
         r["source_ref"]
         for call in consumer.requests
         if call["params"] == {}
         for r in call["json"].get("records", [])
     ]
+    assert offered, "the retryable one goes with the automatic run"
     db = session_factory()
     quarantined = (
         db.query(AcStagedRecord)

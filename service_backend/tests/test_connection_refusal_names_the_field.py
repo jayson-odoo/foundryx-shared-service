@@ -2,6 +2,8 @@
 
 ``detail`` stays the plain sentence every caller reads; ``fieldErrors`` sits beside it and is what the
 form puts next to the field."""
+import re
+
 import pytest
 
 from app.integrations import all_providers, get_provider
@@ -109,6 +111,9 @@ def test_every_provider_rule_names_a_field_of_its_own_form(provider, config, fie
     problem = p.validate_config(config)
     assert problem and problem.field == field
     assert field in {f["key"] for f in p.fields()}
+    # SHARED-SERVICE-3 F1008: the field is named as on the form, never by its raw key.
+    raw = {f["key"] for f in p.fields() if f["key"] != f["key"].lower()}
+    assert not raw & set(re.findall(r"\w+", problem)), str(problem)
 
 
 def test_the_database_host_rule_names_the_host(monkeypatch):
