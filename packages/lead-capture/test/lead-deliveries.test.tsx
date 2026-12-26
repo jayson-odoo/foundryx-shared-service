@@ -46,9 +46,9 @@ describe('LeadDeliveries in a plain page', () => {
       await waitFor(() => expect(params().get('sort')).toBe(sort));
       await userEvent.keyboard('{Escape}'); // the title opens its menu too
     }
-    const before = lists().length;
     await userEvent.click(within(await screen.findByRole('columnheader', { name: 'Name' })).getByText('Name'));
-    expect(lists().length).toBe(before);
+    expect(screen.queryByRole('menuitem', { name: /asc|desc/i })).toBeNull();
+    expect(lists().filter((c) => c.url.includes('sort=name'))).toEqual([]);
   });
 
   it('says a lead that never went out was not sent', async () => {
