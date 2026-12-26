@@ -22,9 +22,12 @@ describe('LeadDeliveries in a plain page', () => {
   it('shows each lead with its source, delivery state, last try and reason', async () => {
     const { adapter, calls } = setUp();
     render(<LeadDeliveries adapter={adapter} access={manage} timeZone="Asia/Kuala_Lumpur" />);
-    const row = (await screen.findByText('lead@example.com')).closest('tr')!;
-    for (const text of ['15/11/2026, 1:12 pm', 'Facebook', 'Example Page', 'Brochure', 'Example Person', '+15550100001', 'Failed', '16/11/2026, 9:48 pm', 'The receiver answered 500.', 'No'])
-      expect(within(row).getByText(text)).toBeInTheDocument();
+    // Looked up again on each try: the row is redrawn once the source names arrive.
+    await waitFor(() => {
+      const row = screen.getByText('lead@example.com').closest('tr')!;
+      for (const text of ['15/11/2026, 1:12 pm', 'Facebook', 'Example Page', 'Brochure', 'Example Person', '+15550100001', 'Failed', '16/11/2026, 9:48 pm', 'The receiver answered 500.', 'No'])
+        expect(within(row).getByText(text)).toBeInTheDocument();
+    });
     expect(screen.getByRole('heading', { name: 'Delivered leads' })).toBeInTheDocument();
     expect(calls.every((c) => c.url.startsWith(`${BASE}/`) && !c.headers.has('Authorization'))).toBe(true);
   });
@@ -63,6 +66,24 @@ describe('LeadDeliveries in a plain page', () => {
     await screen.findByText('lead@example.com');
     expect(lists().length).toBeGreaterThan(before);
     expect(params().get('sort')).toBe('lastError');
+  });
+
+  it('keeps an open row menu when the source names arrive later', async () => {
+    const { fetch } = serviceFetch([SOURCE], undefined);
+    let release = () => {};
+    const gate = new Promise<void>((resolve) => (release = resolve));
+    const late: typeof fetch = async (input, init) => {
+      if (String(input) === `${BASE}/sources`) await gate;
+      return fetch(input, init);
+    };
+    render(<LeadDeliveries adapter={createKeyAdapter({ basePath: BASE, fetch: late })} access={manage} />);
+    const cell = await screen.findByText('lead@example.com');
+    await userEvent.click(screen.getByRole('button', { name: /actions/i }));
+    await screen.findByRole('menuitem', { name: 'Send again' });
+    release();
+    await new Promise((resolve) => setTimeout(resolve, 100));
+    expect(screen.getByRole('menuitem', { name: 'Send again' })).toBeInTheDocument();
+    expect(cell).toBeInTheDocument();
   });
 
   it('says a lead that never went out was not sent', async () => {

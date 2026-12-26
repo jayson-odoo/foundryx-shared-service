@@ -51,9 +51,11 @@ export function useLeadDeliveriesListConfig(): ResourceListConfig<DeliveredLead>
     [list],
   );
 
-  return useMemo<ResourceListConfig<DeliveredLead>>(() => {
-    const statuses = deliveryStatuses(words);
+  const statuses = useMemo(() => deliveryStatuses(words), [words]);
 
+  // Apart from the filters: new columns redraw every row, which would close a
+  // row's open menu when the source names arrive.
+  const { actions, columns } = useMemo(() => {
     const actions: ResourceAction<DeliveredLead>[] = [
       {
         id: 'send-again',
@@ -72,32 +74,6 @@ export function useLeadDeliveriesListConfig(): ResourceListConfig<DeliveredLead>
           runtime.reload();
         },
       },
-    ];
-
-    const filterFields: FilterFieldDef[] = [
-      {
-        field: 'platform',
-        label: words.channel,
-        type: 'enum',
-        operators: ['in'],
-        options: Object.entries(PLATFORM_LABELS).map(([value, label]) => ({ value, label })),
-      },
-      {
-        field: 'source',
-        label: words.source,
-        type: 'enum',
-        operators: ['in'],
-        options: (sources ?? []).map((s) => ({ value: s.id, label: s.name })),
-      },
-      {
-        field: 'status',
-        label: words.deliveryTitle,
-        type: 'enum',
-        operators: ['in'],
-        options: Object.entries(statuses).map(([value, meta]) => ({ value, label: meta.label })),
-      },
-      { field: 'receivedAt', label: words.received, type: 'date' },
-      { field: 'isTest', label: words.testLead, type: 'bool' },
     ];
 
     const columns: ColumnDef<DeliveredLead>[] = [
@@ -140,6 +116,36 @@ export function useLeadDeliveriesListConfig(): ResourceListConfig<DeliveredLead>
       },
     ];
 
+    return { actions, columns };
+  }, [formatDmyDateTime, sendAgain, statuses, words]);
+
+  return useMemo<ResourceListConfig<DeliveredLead>>(() => {
+    const filterFields: FilterFieldDef[] = [
+      {
+        field: 'platform',
+        label: words.channel,
+        type: 'enum',
+        operators: ['in'],
+        options: Object.entries(PLATFORM_LABELS).map(([value, label]) => ({ value, label })),
+      },
+      {
+        field: 'source',
+        label: words.source,
+        type: 'enum',
+        operators: ['in'],
+        options: (sources ?? []).map((s) => ({ value: s.id, label: s.name })),
+      },
+      {
+        field: 'status',
+        label: words.deliveryTitle,
+        type: 'enum',
+        operators: ['in'],
+        options: Object.entries(statuses).map(([value, meta]) => ({ value, label: meta.label })),
+      },
+      { field: 'receivedAt', label: words.received, type: 'date' },
+      { field: 'isTest', label: words.testLead, type: 'bool' },
+    ];
+
     return {
       viewKey: 'lead-capture.delivered-leads',
       pageTitle: words.deliveredTitle,
@@ -155,5 +161,5 @@ export function useLeadDeliveriesListConfig(): ResourceListConfig<DeliveredLead>
       searchPlaceholder: words.searchLeads,
       defaultSort: { id: 'receivedAt', desc: true },
     };
-  }, [fetcher, formatDmyDateTime, sendAgain, sources, words]);
+  }, [actions, columns, fetcher, sources, statuses, words]);
 }
