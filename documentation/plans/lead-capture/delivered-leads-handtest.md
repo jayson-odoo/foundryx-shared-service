@@ -1,0 +1,30 @@
+## URL
+crew test copy
+
+## Setup
+1. [mac-only] Install the built package in a host page that forwards `/delivered-leads` with a `leads` key, or open the consumer's Lead forms page once it mounts the screen.
+2. [mac-only] In the test copy's database have one company with a Facebook and a Google Ads source, one receiver in use, and leads whose delivery is `SUCCESS`, `FAILED` and none.
+
+## Steps
+1. Open the Delivered leads list.
+2. Open Filters, choose Channel, tick Google Ads, apply.
+3. Clear it, choose Delivery, tick Failed, apply.
+4. Clear it, choose Received, pick today for both days, apply.
+5. Clear it and press the Received column title twice.
+6. Open the menu of the failed lead and press Send again.
+7. Open the menu of the same lead again at once.
+8. Open the menu of the lead without a delivery and press Send again.
+9. Sign in as a person who may only view, and open the list.
+10. Repeat steps 1, 3 and 6 at phone width.
+
+## Expected
+- Step 1: every lead of this company only, newest first, each with channel, source, form, name, email, phone, delivery and last sent.
+- Step 2: only Google Ads leads.
+- Step 3: only leads that say Failed.
+- Step 4: only leads received today.
+- Step 5: oldest first, also on page 2.
+- Step 6: "Lead sent again.", and the lead says Sending or Delivered.
+- Step 7: there is no Send again until a minute after it arrived.
+- Step 8: the lead changes from Not sent to Sending or Delivered.
+- Step 9: the same list, and no row has a menu.
+- Step 10: the same, with no sideways page scroll.
