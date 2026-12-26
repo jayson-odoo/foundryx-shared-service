@@ -13,6 +13,7 @@ type Same<A, B> = [A] extends [B] ? ([B] extends [A] ? true : never) : never;
 const same: [
   Same<Src.LeadCaptureAdapter, Pub.LeadCaptureAdapter>,
   Same<Src.LeadReceiverCalls, Pub.LeadReceiverCalls>,
+  Same<Src.DeliveredLeadCalls, Pub.DeliveredLeadCalls>,
   SameKeys<Src.LeadCaptureAdapter, Pub.LeadCaptureAdapter>,
   SameKeys<Src.LeadCaptureMessages, Pub.LeadCaptureMessages>,
   SameKeys<Src.LeadSourcesProps, Pub.LeadSourcesProps>,
@@ -22,7 +23,7 @@ const same: [
   SameKeys<Src.HostSource, Pub.HostSource>,
   SameKeys<Src.KeyAdapterOptions, Pub.KeyAdapterOptions>,
   SameKeys<typeof Src, typeof Pub>,
-] = [true, true, true, true, true, true, true, true, true, true, true];
+] = [true, true, true, true, true, true, true, true, true, true, true, true];
 
 const props: [
   Fits<Pub.LeadSourcesProps, Src.LeadSourcesProps>,
@@ -52,7 +53,9 @@ const wire: [
   Keys<Pub.LeadFormQuestions, Answer<'/api/v1/lead-capture/sources/{source_id}/forms/{form_id}/questions', 'get'>>,
   Keys<Pub.LeadReceiverItem, Answer<'/api/v1/lead-capture/webhooks', 'get'>['data'][number]>,
   Keys<Pub.LeadReceiverCreated, Answer<'/api/v1/lead-capture/webhooks', 'post'>>,
+  SameKeys<Pub.DeliveredLead, Answer<'/api/v1/lead-capture/delivered-leads', 'get'>['data'][number]>,
+  Keys<Pub.DeliveredLead, Answer<'/api/v1/lead-capture/delivered-leads/{lead_id}/send-again', 'post'>>,
   Keys<{ url: string }, Answer<'/api/v1/lead-capture/connect-sessions', 'post'>>,
-] = [true, true, true, true, true, true, true, true];
+] = [true, true, true, true, true, true, true, true, true, true];
 
 export { props, same, wire };

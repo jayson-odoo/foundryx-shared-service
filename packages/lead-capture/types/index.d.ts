@@ -135,6 +135,52 @@ export interface LeadReceiverCalls {
   pullUrl: string;
 }
 
+export type DeliveredLeadStatus = 'NONE' | 'PENDING' | 'RETRYING' | 'SUCCESS' | 'FAILED';
+
+/** A lead and how its sending to the host's receivers went. */
+export interface DeliveredLead {
+  id: string;
+  sourceId: string;
+  sourceName: string;
+  platform: string;
+  formId: string | null;
+  formName: string | null;
+  name: string | null;
+  email: string | null;
+  phone: string | null;
+  isTest: boolean;
+  duplicateOf: string | null;
+  receivedAt: string;
+  /** The worst of the receivers in use; `NONE` = never sent. */
+  deliveryStatus: DeliveredLeadStatus;
+  lastAttemptAt: string | null;
+  lastError: string | null;
+  /** `sendAgain` would send something now. */
+  canResend: boolean;
+}
+
+/** One page of the delivered leads. `page` starts at 0. */
+export interface DeliveredLeadQuery {
+  page: number;
+  pageSize: number;
+  search?: string;
+  sort?: { id: string; desc: boolean } | null;
+  platforms: string[];
+  /** Each a source's id, or `<id>~<time>` for only its leads from then on. */
+  sourceIds: string[];
+  statuses: string[];
+  isTest?: boolean;
+  /** ISO times. */
+  receivedFrom?: string;
+  receivedTo?: string;
+}
+
+export interface DeliveredLeadCalls {
+  /** `signal` fires once nobody waits for the answer any more. */
+  list(query: DeliveredLeadQuery, signal?: AbortSignal): Promise<{ data: DeliveredLead[]; total: number }>;
+  sendAgain(leadId: string): Promise<DeliveredLead>;
+}
+
 /** Plain functions: the screens pass them around without the object. */
 export interface LeadCaptureAdapter {
   listSources(query: SourceQuery): Promise<{ data: LeadSource[]; total: number }>;
@@ -158,6 +204,8 @@ export interface LeadCaptureAdapter {
   channels?(): Promise<string[]>;
   /** Only for `LeadDelivery`. */
   receivers?: LeadReceiverCalls;
+  /** Only for `LeadDeliveries`. */
+  deliveredLeads?: DeliveredLeadCalls;
 }
 
 export interface KeyAdapterOptions {
@@ -246,6 +294,8 @@ export interface LeadFieldsProps extends LeadCaptureProps {
 export function LeadSources(props: LeadSourcesProps): JSX.Element;
 export function LeadFields(props: LeadFieldsProps): JSX.Element;
 export function LeadDelivery(props: LeadCaptureProps): JSX.Element;
+/** The leads the service sent, with their delivery state and "Send again". */
+export function LeadDeliveries(props: LeadCaptureProps): JSX.Element;
 
 /** The hosted setup page in a popup, for a host's own Connect button. */
 export function useLeadConnect(
@@ -471,4 +521,36 @@ export interface LeadCaptureMessages {
   leadsAddress: string;
   /** 'Copy leads address' */
   copyLeadsAddress: string;
+  /** 'Delivered leads' */
+  deliveredTitle: string;
+  /** 'Search leads' */
+  searchLeads: string;
+  /** 'Received' */
+  received: string;
+  /** 'Last sent' */
+  lastSent: string;
+  /** 'Reason' */
+  reason: string;
+  /** 'Test lead' */
+  testLead: string;
+  /** 'Yes' */
+  yes: string;
+  /** 'No' */
+  no: string;
+  /** 'Sending' */
+  deliverySending: string;
+  /** 'Retrying' */
+  deliveryRetrying: string;
+  /** 'Delivered' */
+  deliveryDelivered: string;
+  /** 'Failed' */
+  deliveryFailed: string;
+  /** 'Not sent' */
+  deliveryNotSent: string;
+  /** 'Send again' */
+  sendAgain: string;
+  /** 'Lead sent again.' */
+  leadSentAgain: string;
+  /** 'Could not send the lead again.' */
+  sendAgainFailed: string;
 }

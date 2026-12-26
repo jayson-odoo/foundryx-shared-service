@@ -519,6 +519,20 @@ class StaffLeadPage(BaseModel):
     total: int
 
 
+class DeliveredLeadItem(StaffLeadItem):
+    """A lead and how its sending went, on the gateway (``/delivered-leads``)."""
+
+    deliveryStatus: Literal["NONE", "PENDING", "RETRYING", "SUCCESS", "FAILED"]
+    lastAttemptAt: Optional[datetime] = None
+    lastError: Optional[str] = None
+    canResend: bool
+
+
+class DeliveredLeadPage(BaseModel):
+    data: List[DeliveredLeadItem]
+    total: int
+
+
 class DeliveryAttemptItem(DeliveryItem):
     endpointUrl: Optional[str] = None
     lastAttemptAt: Optional[datetime] = None

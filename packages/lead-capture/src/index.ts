@@ -1,6 +1,7 @@
 export { LeadSources } from './sources/lead-sources';
 export { LeadFields } from './fields/lead-fields';
 export { LeadDelivery } from './delivery/lead-delivery';
+export { LeadDeliveries } from './delivered/lead-deliveries';
 export { useLeadConnect } from './hooks/use-lead-connect';
 export { createKeyAdapter, type KeyAdapterOptions } from './key-adapter';
 export { LeadCaptureError } from './lib/errors';
@@ -8,6 +9,10 @@ export type { LeadCaptureMessages } from './messages';
 export type {
   ConnectInput,
   ConnectResult,
+  DeliveredLead,
+  DeliveredLeadCalls,
+  DeliveredLeadQuery,
+  DeliveredLeadStatus,
   HostSource,
   HostSourceKind,
   LeadCaptureAccess,

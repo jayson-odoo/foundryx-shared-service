@@ -9,7 +9,7 @@ from __future__ import annotations
 
 import logging
 from datetime import datetime, timedelta, timezone
-from typing import Any, Dict, List, Optional, Sequence
+from typing import Any, Dict, List, NamedTuple, Optional, Sequence, Tuple
 
 from sqlalchemy import and_, case, func, or_
 from sqlalchemy.orm import Session
@@ -27,7 +27,7 @@ from ..models import (
     LcWebhookEndpoint,
 )
 from .leadgen_service import lead_item
-from .read_service import ReadError, delivery_item, source_item
+from .read_service import ReadError, _bounded_utc, delivery_item, source_item
 
 logger = logging.getLogger(__name__)
 
@@ -140,10 +140,9 @@ def _parse_day(value: Optional[str], end: bool = False) -> Optional[datetime]:
         return None
     try:
         day = datetime.fromisoformat(value.replace("Z", "+00:00"))
-    except ValueError:
+        day = _bounded_utc(day if day.tzinfo else day.replace(tzinfo=timezone.utc))
+    except (ValueError, OverflowError):
         raise ReadError(422, "invalid_date", "Dates must look like 2026-11-15.") from None
-    if day.tzinfo is None:
-        day = day.replace(tzinfo=timezone.utc)
     if end and len(value) <= 10:
         day = day + timedelta(days=1)  # whole end day included
     return day
@@ -164,23 +163,161 @@ def _lead_name(lead: LcLead) -> Optional[str]:
     return None
 
 
-def _delivery_status(statuses: List[str]) -> Optional[str]:
-    if not statuses:
-        return None
-    if DELIVERY_FAILED in statuses:
-        return DELIVERY_FAILED
-    if DELIVERY_PENDING in statuses:
-        return DELIVERY_PENDING
-    return DELIVERY_SUCCESS
+class DeliveryState(NamedTuple):
+    """What a list needs of one delivery (never its body)."""
+
+    id: str
+    endpoint_id: str
+    event: str
+    status: str
+    next_at: Optional[datetime]
+    last_attempt_at: Optional[datetime]
+    last_error: Optional[str]
+    in_use: bool  # its receiver was not removed
 
 
-def list_leads(
+def deliveries_of(db: Session, tenant_id: str, lead_ids: Sequence[str]) -> Dict[str, List[DeliveryState]]:
+    by_lead: Dict[str, List[DeliveryState]] = {}
+    if not lead_ids:
+        return by_lead
+    rows = (
+        db.query(
+            LcDelivery.lead_id,
+            LcDelivery.id,
+            LcDelivery.endpoint_id,
+            LcDelivery.event,
+            LcDelivery.status,
+            LcDelivery.next_at,
+            LcDelivery.last_attempt_at,
+            LcDelivery.last_error,
+            func.coalesce(LcWebhookEndpoint.active, False),
+        )
+        .outerjoin(LcWebhookEndpoint, _receiver_of(tenant_id))
+        .filter(LcDelivery.tenant_id == tenant_id, LcDelivery.lead_id.in_(lead_ids))
+        .order_by(LcDelivery.last_error, LcDelivery.id)  # which reason ``last_try`` shows
+        .all()
+    )
+    for lead_id, *delivery in rows:
+        by_lead.setdefault(lead_id, []).append(DeliveryState(*delivery))
+    return by_lead
+
+
+def _receiver_of(tenant_id: str):
+    return and_(LcWebhookEndpoint.id == LcDelivery.endpoint_id, LcWebhookEndpoint.tenant_id == tenant_id)
+
+
+def counting(deliveries: Sequence[DeliveryState]) -> List[DeliveryState]:
+    """The deliveries that make up a lead's state: a removed receiver counts
+    only while no receiver in use has the lead. ``_state_rank`` = the same rule in SQL."""
+    return [d for d in deliveries if d.in_use] or list(deliveries)
+
+
+NOT_SENT = "NONE"
+RETRYING = "RETRYING"
+_RANK = {NOT_SENT: 0, DELIVERY_SUCCESS: 1, DELIVERY_PENDING: 2, RETRYING: 3, DELIVERY_FAILED: 4}
+
+
+def state_of(delivery: DeliveryState) -> str:
+    """Its status, with a pending one that failed before told apart: retrying."""
+    if delivery.status == DELIVERY_PENDING and delivery.last_error is not None:
+        return RETRYING
+    return delivery.status
+
+
+def delivery_status(deliveries: Sequence[DeliveryState]) -> str:
+    """The worst of the lead's deliveries (failed > retrying > pending > delivered > none)."""
+    return max((state_of(d) for d in counting(deliveries)), key=lambda s: _RANK[s], default=NOT_SENT)
+
+
+def last_try(deliveries: Sequence[DeliveryState]) -> Tuple[Optional[datetime], Optional[str]]:
+    """When the lead was last tried, and why its state is what it is: the first
+    reason, by its text, of the deliveries in that state. ``_last_try`` = the same in SQL."""
+    counted, status = counting(deliveries), delivery_status(deliveries)
+    return (
+        max((d.last_attempt_at for d in counted if d.last_attempt_at), default=None),
+        next((d.last_error for d in counted if d.last_error and state_of(d) == status), None),
+    )
+
+
+def _rank():
+    """``state_of`` one delivery as a number."""
+    return case(
+        (LcDelivery.status == DELIVERY_FAILED, _RANK[DELIVERY_FAILED]),
+        (and_(LcDelivery.status == DELIVERY_PENDING, LcDelivery.last_error.isnot(None)), _RANK[RETRYING]),
+        (LcDelivery.status == DELIVERY_PENDING, _RANK[DELIVERY_PENDING]),
+        else_=_RANK[DELIVERY_SUCCESS],
+    )
+
+
+def _state_rank(db: Session, tenant_id: str):
+    """``delivery_status`` per lead as a number, for the sort and the filter."""
+    rank = _rank()
+    in_use = func.max(case((LcWebhookEndpoint.active.is_(True), rank)))
+    return (
+        db.query(
+            LcDelivery.lead_id.label("lead_id"),
+            func.coalesce(in_use, func.max(rank)).label("rank"),
+            in_use.isnot(None).label("in_use"),  # a receiver in use has the lead
+        )
+        .outerjoin(LcWebhookEndpoint, _receiver_of(tenant_id))
+        .filter(LcDelivery.tenant_id == tenant_id)
+        .group_by(LcDelivery.lead_id)
+        .subquery()
+    )
+
+
+def _last_try(db: Session, tenant_id: str, ranks):
+    """``last_try`` per lead, for the sort; ``ranks`` = ``_state_rank``."""
+    reason = case((_rank() == ranks.c.rank, func.nullif(LcDelivery.last_error, "")))
+    return (
+        db.query(
+            LcDelivery.lead_id.label("lead_id"),
+            func.max(LcDelivery.last_attempt_at).label("lastAttemptAt"),
+            func.min(reason).label("lastError"),
+        )
+        .join(ranks, ranks.c.lead_id == LcDelivery.lead_id)
+        .outerjoin(LcWebhookEndpoint, _receiver_of(tenant_id))
+        .filter(LcDelivery.tenant_id == tenant_id)
+        .filter(or_(ranks.c.in_use.is_(False), LcWebhookEndpoint.active.is_(True)))
+        .group_by(LcDelivery.lead_id)
+        .subquery()
+    )
+
+
+class SourceScope(NamedTuple):
+    """One source a caller may see, whole or only its leads from ``since`` on."""
+
+    source_id: str
+    since: Optional[datetime] = None
+
+    def holds(self, lead: LcLead) -> bool:
+        return lead.source_id == self.source_id and (self.since is None or lead.received_at >= self.since)
+
+
+def _in_scope(sources: Sequence[SourceScope]):
+    """``SourceScope.holds`` for any of them, in SQL. None given = no lead."""
+    whole = [s.source_id for s in sources if s.since is None]
+    parts = [
+        and_(LcLead.source_id == s.source_id, LcLead.received_at >= s.since) for s in sources if s.since is not None
+    ]
+    return or_(LcLead.source_id.in_(whole), *parts)
+
+
+class LeadRow(NamedTuple):
+    lead: LcLead
+    source: LcSource
+    deliveries: List[DeliveryState]
+
+
+def lead_rows(
     db: Session,
     tenant_id: str,
     *,
     search: Optional[str] = None,
     source_ids: Optional[Sequence[str]] = None,
+    sources: Optional[Sequence[SourceScope]] = None,
     platforms: Optional[Sequence[str]] = None,
+    statuses: Optional[Sequence[str]] = None,
     is_test: Optional[bool] = None,
     received_from: Optional[str] = None,
     received_to: Optional[str] = None,
@@ -188,7 +325,9 @@ def list_leads(
     order: str = "desc",
     page: int = 0,
     page_size: int = 25,
-) -> schemas.StaffLeadPage:
+) -> Tuple[List[LeadRow], int]:
+    """One page of a company's leads and the total, for the signed-in list and
+    the gateway's delivered leads."""
     q = (
         db.query(LcLead, LcSource)
         .join(LcSource, and_(LcSource.id == LcLead.source_id, LcSource.tenant_id == tenant_id))
@@ -207,6 +346,8 @@ def list_leads(
     ids = _multi(source_ids)
     if ids:
         q = q.filter(LcLead.source_id.in_(ids))
+    if sources is not None:
+        q = q.filter(_in_scope(sources))
     platform_list = _multi(platforms)
     if platform_list:
         q = q.filter(LcLead.platform.in_(platform_list))
@@ -217,60 +358,62 @@ def list_leads(
         q = q.filter(LcLead.received_at >= start)
     if end is not None:
         q = q.filter(LcLead.received_at < end)
+    column = _LEAD_SORT.get(sort or "", LcLead.received_at)
+    by_try = sort in ("lastAttemptAt", "lastError")
+    if statuses or by_try or sort == "deliveryStatus":
+        ranks = _state_rank(db, tenant_id)
+        state = func.coalesce(ranks.c.rank, _RANK[NOT_SENT])
+        q = q.outerjoin(ranks, ranks.c.lead_id == LcLead.id)
+        if statuses:
+            q = q.filter(state.in_([_RANK[s] for s in statuses]))
+        if sort == "deliveryStatus":
+            column = state
+        if by_try:
+            tries = _last_try(db, tenant_id, ranks)
+            q = q.outerjoin(tries, tries.c.lead_id == LcLead.id)
+            column = tries.c[sort]
     total = q.count()
-    if sort == "deliveryStatus":
-        # The lead's worst delivery (Failed > Sending > Delivered > none),
-        # the same rule the column shows (_delivery_status).
-        rank = (
-            db.query(
-                LcDelivery.lead_id.label("lead_id"),
-                func.max(
-                    case(
-                        (LcDelivery.status == DELIVERY_FAILED, 3),
-                        (LcDelivery.status == DELIVERY_PENDING, 2),
-                        else_=1,
-                    )
-                ).label("rank"),
-            )
-            .filter(LcDelivery.tenant_id == tenant_id)
-            .group_by(LcDelivery.lead_id)
-            .subquery()
-        )
-        q = q.outerjoin(rank, rank.c.lead_id == LcLead.id)
-        column = func.coalesce(rank.c.rank, 0)
-    else:
-        column = _LEAD_SORT.get(sort or "", LcLead.received_at)
     primary = column.asc() if order == "asc" else column.desc()
+    if by_try:
+        primary = primary.nulls_last()  # nothing to show = last, both ways
     offset, size = _page(page, page_size)
     rows = q.order_by(primary, LcLead.id.asc()).offset(offset).limit(size).all()
-    lead_ids = [lead.id for lead, _ in rows]
-    by_lead: Dict[str, List[str]] = {}
-    if lead_ids:
-        for lead_id, status in (
-            db.query(LcDelivery.lead_id, LcDelivery.status)
-            .filter(LcDelivery.tenant_id == tenant_id, LcDelivery.lead_id.in_(lead_ids))
-            .all()
-        ):
-            by_lead.setdefault(lead_id, []).append(status)
-    data = [
-        schemas.StaffLeadItem(
-            id=lead.id,
-            sourceId=src.id,
-            sourceName=src.name,
-            platform=lead.platform,
-            formId=lead.form_id,
-            formName=lead.form_name,
-            name=_lead_name(lead),
-            email=lead.email,
-            phone=lead.phone_e164,
-            isTest=bool(lead.is_test),
-            duplicateOf=lead.duplicate_of,
-            receivedAt=lead.received_at,
-            deliveryStatus=_delivery_status(by_lead.get(lead.id, [])),
-        )
-        for lead, src in rows
-    ]
-    return schemas.StaffLeadPage(data=data, total=total)
+    deliveries = deliveries_of(db, tenant_id, [lead.id for lead, _ in rows])
+    return [LeadRow(lead, source, deliveries.get(lead.id, [])) for lead, source in rows], total
+
+
+def lead_values(row: LeadRow) -> Dict[str, Any]:
+    lead, source, deliveries = row
+    return {
+        "id": lead.id,
+        "sourceId": source.id,
+        "sourceName": source.name,
+        "platform": lead.platform,
+        "formId": lead.form_id,
+        "formName": lead.form_name,
+        "name": _lead_name(lead),
+        "email": lead.email,
+        "phone": lead.phone_e164,
+        "isTest": bool(lead.is_test),
+        "duplicateOf": lead.duplicate_of,
+        "receivedAt": lead.received_at,
+        "deliveryStatus": delivery_status(deliveries),
+    }
+
+
+# The signed-in list keeps its own three states.
+_STAFF_STATUS = {NOT_SENT: None, RETRYING: DELIVERY_PENDING}
+
+
+def _staff_values(row: LeadRow) -> Dict[str, Any]:
+    values = lead_values(row)
+    status = values["deliveryStatus"]
+    return {**values, "deliveryStatus": _STAFF_STATUS.get(status, status)}
+
+
+def list_leads(db: Session, tenant_id: str, **query: Any) -> schemas.StaffLeadPage:
+    rows, total = lead_rows(db, tenant_id, **query)
+    return schemas.StaffLeadPage(data=[schemas.StaffLeadItem(**_staff_values(r)) for r in rows], total=total)
 
 
 def lead_detail(db: Session, tenant_id: str, lead_id: str) -> schemas.StaffLeadDetail:

@@ -54,6 +54,52 @@ export interface LeadReceiverCalls {
   pullUrl: string;
 }
 
+export type DeliveredLeadStatus = 'NONE' | 'PENDING' | 'RETRYING' | 'SUCCESS' | 'FAILED';
+
+/** A lead and how its sending to the host's receivers went. */
+export interface DeliveredLead {
+  id: string;
+  sourceId: string;
+  sourceName: string;
+  platform: string;
+  formId: string | null;
+  formName: string | null;
+  name: string | null;
+  email: string | null;
+  phone: string | null;
+  isTest: boolean;
+  duplicateOf: string | null;
+  receivedAt: string;
+  /** The worst of the receivers in use; `NONE` = never sent. */
+  deliveryStatus: DeliveredLeadStatus;
+  lastAttemptAt: string | null;
+  lastError: string | null;
+  /** `sendAgain` would send something now. */
+  canResend: boolean;
+}
+
+/** One page of the delivered leads. `page` starts at 0. */
+export interface DeliveredLeadQuery {
+  page: number;
+  pageSize: number;
+  search?: string;
+  sort?: { id: string; desc: boolean } | null;
+  platforms: string[];
+  /** Each a source's id, or `<id>~<time>` for only its leads from then on. */
+  sourceIds: string[];
+  statuses: string[];
+  isTest?: boolean;
+  /** ISO times. */
+  receivedFrom?: string;
+  receivedTo?: string;
+}
+
+export interface DeliveredLeadCalls {
+  /** `signal` fires once nobody waits for the answer any more. */
+  list(query: DeliveredLeadQuery, signal?: AbortSignal): Promise<{ data: DeliveredLead[]; total: number }>;
+  sendAgain(leadId: string): Promise<DeliveredLead>;
+}
+
 /** The one object a host gives every screen (plain functions: the screens pass
  * them around without the object). `createKeyAdapter` builds it for a
  * host that forwards the shared service's public routes. */
@@ -78,6 +124,8 @@ export interface LeadCaptureAdapter {
   channels?(): Promise<string[]>;
   /** Only for `LeadDelivery`. */
   receivers?: LeadReceiverCalls;
+  /** Only for `LeadDeliveries`. */
+  deliveredLeads?: DeliveredLeadCalls;
 }
 
 export interface LeadCaptureAccess {
