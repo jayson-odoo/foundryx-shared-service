@@ -18,6 +18,7 @@ Release tag: `foundryx-lead-capture-v0.3.0`. 0.2.0 is the Google Forms release.
 - `LeadDeliveries`: the leads the service sent, by channel, source, delivery state, test lead and received time, with "Send again" on a row.
 - `LeadCaptureAdapter.deliveredLeads` (optional; `createKeyAdapter` has it): `GET /delivered-leads` and `POST /delivered-leads/{id}/send-again`, two more routes for the host to forward.
 - Types `DeliveredLead`, `DeliveredLeadCalls`, `DeliveredLeadQuery`, `DeliveredLeadStatus`, and the messages of the screen.
+- `DeliveredLeadCalls.list` gets an `AbortSignal` as its second value: pass it to your request to cancel one nobody waits for. An adapter may ignore it.
 
 ### Fixed
 - A text too long for its column no longer breaks the page on a host without its own tooltip provider (every screen, since 0.1.0).

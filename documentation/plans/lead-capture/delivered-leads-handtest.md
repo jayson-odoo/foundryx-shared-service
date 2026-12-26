@@ -11,7 +11,7 @@ crew test copy
 3. Clear it, choose Delivery, tick Failed, apply.
 4. Clear it, choose Received, pick today for both days, apply.
 5. Clear it and press the Received column title, then Asc.
-6. Press the Last sent column title, then Desc. Do the same with Reason, then reload the page.
+6. Press the Last sent column title, then Desc. Do the same with Reason, then reload the page, then leave it and open it again.
 7. Right-click the failed lead (long-press on a phone), or press its "...", and press Send again.
 8. Open the menu of the same lead again at once.
 9. Look at the lead without a delivery.
@@ -24,9 +24,9 @@ crew test copy
 - Step 3: only leads that say Failed.
 - Step 4: only leads received today.
 - Step 5: oldest first, also on page 2.
-- Step 6: the list follows that column, leads with nothing in it come last, and the reload keeps the order.
+- Step 6: the list follows that column, leads with nothing in it come last, and the order is kept after the reload and on the new visit.
 - Step 7: "Lead sent again.", and the lead says Sending or Delivered.
 - Step 8: there is no Send again while it says Sending, and until a minute after it says Delivered.
 - Step 9: it says Not sent, and it has no Send again.
 - Step 10: the same list, and no row has a menu.
-- Step 11: the same, with no sideways page scroll.
+- Step 11: the same, with no sideways page scroll, and every button is easy to hit with a thumb.

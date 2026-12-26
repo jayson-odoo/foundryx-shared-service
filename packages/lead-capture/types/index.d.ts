@@ -176,7 +176,8 @@ export interface DeliveredLeadQuery {
 }
 
 export interface DeliveredLeadCalls {
-  list(query: DeliveredLeadQuery): Promise<{ data: DeliveredLead[]; total: number }>;
+  /** `signal` fires once nobody waits for the answer any more. */
+  list(query: DeliveredLeadQuery, signal?: AbortSignal): Promise<{ data: DeliveredLead[]; total: number }>;
   sendAgain(leadId: string): Promise<DeliveredLead>;
 }
 

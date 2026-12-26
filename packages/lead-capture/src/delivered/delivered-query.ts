@@ -1,10 +1,32 @@
-import type { ListQuery } from '@/types/resource';
+import type { ListQuery, SortState } from '@/types/resource';
 import { conditionsOf, valuesOf } from '../sources/source-rows';
 import type { DeliveredLeadQuery } from '../types';
 
 const SORTS = new Set([
   'receivedAt', 'sourceName', 'platform', 'formName', 'email', 'phone', 'isTest', 'deliveryStatus', 'lastAttemptAt', 'lastError',
 ]);
+
+const SORT_KEY = 'foundryx-lead-capture:lead-capture.delivered-leads:sort';
+const NEWEST: SortState = { id: 'receivedAt', desc: true };
+
+/** The sort this person left the list on, kept in this browser as its column widths are. */
+export function rememberedSort(): SortState {
+  try {
+    const sort = JSON.parse(window.localStorage.getItem(SORT_KEY) ?? 'null') as Partial<SortState> | null;
+    return sort?.id && SORTS.has(sort.id) ? { id: sort.id, desc: sort.desc === true } : NEWEST;
+  } catch {
+    return NEWEST;
+  }
+}
+
+export function rememberSort(sort: SortState | null | undefined): void {
+  try {
+    if (sort) window.localStorage.setItem(SORT_KEY, JSON.stringify(sort));
+    else window.localStorage.removeItem(SORT_KEY);
+  } catch {
+    /* storage blocked: the sort lasts until the page closes */
+  }
+}
 
 /** The list shell's query as the adapter's plain one. Days arrive as exact
  * times already (`lib/date-filter.ts`). */

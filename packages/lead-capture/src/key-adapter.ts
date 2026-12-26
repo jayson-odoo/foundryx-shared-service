@@ -34,9 +34,9 @@ function deliveredLeadParams(query: DeliveredLeadQuery): URLSearchParams {
 export function createKeyAdapter({ leadsUrl, ...options }: KeyAdapterOptions): LeadCaptureAdapter {
   const transport = createTransport(options);
 
-  async function call<T>(method: string, route: string, body?: unknown): Promise<T> {
+  async function call<T>(method: string, route: string, body?: unknown, signal?: AbortSignal): Promise<T> {
     try {
-      return await transport.request<T>(method, route, { body });
+      return await transport.request<T>(method, route, { body, signal });
     } catch (err) {
       if (!(err instanceof SharedServiceError)) throw err;
       const error = (err.body as { error?: { code?: unknown; message?: unknown } } | undefined)?.error;
@@ -68,8 +68,10 @@ export function createKeyAdapter({ leadsUrl, ...options }: KeyAdapterOptions): L
     getFields: () => call<LeadFieldList>('GET', '/fields'),
     saveFields: (fields) => call<LeadFieldList>('PUT', '/fields', fields),
     deliveredLeads: {
-      list: (query) =>
-        call<{ data: DeliveredLead[]; total: number }>('GET', `/delivered-leads?${deliveredLeadParams(query)}`),
+      list: (query, signal) =>
+        call<{ data: DeliveredLead[]; total: number }>(
+          'GET', `/delivered-leads?${deliveredLeadParams(query)}`, undefined, signal,
+        ),
       sendAgain: (id) => call<DeliveredLead>('POST', `/delivered-leads/${encodeURIComponent(id)}/send-again`),
     },
     receivers: leadsUrl

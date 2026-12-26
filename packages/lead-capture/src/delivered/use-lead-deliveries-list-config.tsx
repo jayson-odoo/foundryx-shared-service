@@ -1,6 +1,6 @@
 'use client';
 
-import { useCallback, useMemo, type MouseEvent, type ReactNode } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, type MouseEvent, type ReactNode } from 'react';
 import type { ColumnDef } from '@tanstack/react-table';
 import { Send } from 'lucide-react';
 import { DataGridColumnHeader } from '@/components/ui/data-grid-column-header';
@@ -16,7 +16,7 @@ import { leadCaptureErrorMessage, useDeliveredLeadCalls, useLeadSources } from '
 import { deliveryStatuses } from '../lib/labels';
 import { PLATFORM_LABELS } from '../sources/source-status';
 import type { DeliveredLead } from '../types';
-import { toDeliveredLeadQuery } from './delivered-query';
+import { rememberedSort, rememberSort, toDeliveredLeadQuery } from './delivered-query';
 
 const stop = (e: MouseEvent) => e.stopPropagation();
 
@@ -46,10 +46,19 @@ export function useLeadDeliveriesListConfig(): ResourceListConfig<DeliveredLead>
   const { formatDmyDateTime } = useDatetime();
 
   // Its own identity: the list must not read again when the source names arrive.
+  // One request at a time: a newer one, or leaving the list, cancels the last.
+  const running = useRef<AbortController | null>(null);
+  useEffect(() => () => running.current?.abort(), []);
   const fetcher = useCallback(
-    async (query: ListQuery) => ({ ...(await list(toDeliveredLeadQuery(query))), page: query.page }),
+    async (query: ListQuery) => {
+      running.current?.abort();
+      const { signal } = (running.current = new AbortController());
+      rememberSort(query.sort);
+      return { ...(await list(toDeliveredLeadQuery(query), signal)), page: query.page };
+    },
     [list],
   );
+  const [defaultSort] = useState(rememberedSort);
 
   const statuses = useMemo(() => deliveryStatuses(words), [words]);
 
@@ -159,7 +168,7 @@ export function useLeadDeliveriesListConfig(): ResourceListConfig<DeliveredLead>
       urlState: true,
       actions,
       searchPlaceholder: words.searchLeads,
-      defaultSort: { id: 'receivedAt', desc: true },
+      defaultSort,
     };
-  }, [actions, columns, fetcher, sources, statuses, words]);
+  }, [actions, columns, defaultSort, fetcher, sources, statuses, words]);
 }

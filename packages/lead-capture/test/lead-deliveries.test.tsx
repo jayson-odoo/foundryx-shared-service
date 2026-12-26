@@ -86,6 +86,56 @@ describe('LeadDeliveries in a plain page', () => {
     expect(cell).toBeInTheDocument();
   });
 
+  it('opens on the sort the person left, also on a new visit', async () => {
+    const { adapter, params } = setUp();
+    const first = render(<LeadDeliveries adapter={adapter} access={manage} />);
+    await screen.findByText('lead@example.com');
+    await userEvent.click(within(screen.getByRole('columnheader', { name: 'Reason' })).getByText('Reason'));
+    await waitFor(() => expect(params().get('sort')).toBe('lastError'));
+    first.unmount();
+    window.history.replaceState(null, '', '/another-visit'); // the address holds nothing
+    render(<LeadDeliveries adapter={adapter} access={manage} />);
+    await screen.findByText('lead@example.com');
+    expect([params().get('sort'), params().get('order')]).toEqual(['lastError', 'asc']);
+  });
+
+  it('opens on the newest when what it remembered is of no use', async () => {
+    window.localStorage.setItem('foundryx-lead-capture:lead-capture.delivered-leads:sort', '{"id":"secret"');
+    const { adapter, params } = setUp();
+    render(<LeadDeliveries adapter={adapter} access={manage} />);
+    await screen.findByText('lead@example.com');
+    expect([params().get('sort'), params().get('order')]).toEqual(['receivedAt', 'desc']);
+  });
+
+  it('gives touch sizes to the list and to the menus it opens', async () => {
+    const { adapter } = setUp();
+    render(<LeadDeliveries adapter={adapter} access={manage} />);
+    await screen.findByText('lead@example.com');
+    let area: HTMLElement | null = screen.getAllByRole('table')[0];
+    while (area && !area.className.includes('pointer-coarse:[&_button]:min-h-11')) area = area.parentElement;
+    expect(area).not.toBeNull();
+    // The package's styles reach only what is below its root (scripts/package-css.mjs).
+    expect(area!.parentElement!.closest('.fx-lcp')).not.toBeNull();
+    await userEvent.click(screen.getByRole('button', { name: /actions/i }));
+    expect(area).toContainElement(await screen.findByRole('menuitem', { name: 'Send again' }));
+  });
+
+  it('cancels a list request nobody waits for any more', async () => {
+    const { fetch } = serviceFetch([SOURCE], undefined);
+    const signals: (AbortSignal | null | undefined)[] = [];
+    const watched: typeof fetch = (input, init) => {
+      if (String(input).includes('/delivered-leads?')) signals.push(init?.signal);
+      return fetch(input, init);
+    };
+    const page = render(<LeadDeliveries adapter={createKeyAdapter({ basePath: BASE, fetch: watched })} access={manage} />);
+    await screen.findByText('lead@example.com');
+    await userEvent.click(within(screen.getByRole('columnheader', { name: 'Reason' })).getByText('Reason'));
+    await waitFor(() => expect(signals).toHaveLength(2));
+    expect(signals.map((s) => s?.aborted)).toEqual([true, false]);
+    page.unmount();
+    expect(signals[1]?.aborted).toBe(true);
+  });
+
   it('says a lead that never went out was not sent', async () => {
     const { adapter } = setUp([{ ...LEAD, deliveryStatus: 'NONE', lastAttemptAt: null, lastError: null }]);
     render(<LeadDeliveries adapter={adapter} access={manage} />);
