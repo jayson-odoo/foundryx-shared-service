@@ -144,8 +144,8 @@ def _ids(client, shop, **params):
     return [r["id"] for r in _list(client, shop, **params)["data"]]
 
 
-def _again(client, shop, lead: str, status: int = 200):
-    res = client.post(f"{ROUTE}/{lead}/send-again", headers=shop.headers)
+def _again(client, shop, lead: str, status: int = 200, **params):
+    res = client.post(f"{ROUTE}/{lead}/send-again", headers=shop.headers, params=params)
     assert res.status_code == status, res.text
     return res.json()
 
@@ -164,7 +164,7 @@ def test_the_list_holds_only_the_calling_company(client, shop, other):
     body = _list(client, shop, tenantId=TENANT_B, tenant_id=TENANT_B)
     assert (body["total"], [r["id"] for r in body["data"]]) == (1, [mine])
     assert body["data"][0]["deliveryStatus"] == "SUCCESS"
-    assert _ids(client, shop, source=other.facebook) == []
+    assert _ids(client, shop, sourceIds=other.facebook) == []
     assert _ids(client, other) == [theirs]
 
 
@@ -184,7 +184,7 @@ def test_an_item_says_what_the_lead_is_and_how_it_was_sent(client, shop):
         "id": lead, "sourceId": shop.facebook, "sourceName": "Example Page", "platform": "facebook", "formId": "200",
         "formName": "Brochure", "name": SECRETS[2], "email": SECRETS[0], "phone": SECRETS[1], "isTest": False,
         "duplicateOf": None, "receivedAt": "2026-12-20T03:00:00Z", "deliveryStatus": "FAILED", "lastError": "HTTP 500",
-        "canSendAgain": True,
+        "canResend": True,
     }
 
 
@@ -193,8 +193,8 @@ def test_filters_by_channel_source_and_test_lead(client, shop):
     test = shop.lead(is_test=True)
     assert _ids(client, shop, platform="google") == [ads]
     assert set(_ids(client, shop, platform=["google", "facebook"])) == {fb, ads, test}
-    assert _ids(client, shop, source=shop.google) == [ads]
-    assert _ids(client, shop, source=shop.google, platform="facebook") == []
+    assert _ids(client, shop, sourceIds=shop.google) == [ads]
+    assert _ids(client, shop, sourceIds=shop.google, platform="facebook") == []
     assert _ids(client, shop, platform="google_forms") == []
     assert _ids(client, shop, isTest="true") == [test]
     assert _ids(client, shop, search="example ads") == [ads]
@@ -228,21 +228,25 @@ def test_the_state_filter_the_sort_and_the_shown_state_agree(client, shop):
     for state, pairs in (
         ("SUCCESS", [(a, DELIVERY_SUCCESS), (b, DELIVERY_SUCCESS)]),
         ("PENDING", [(a, DELIVERY_SUCCESS), (b, DELIVERY_PENDING)]),
-        ("FAILED", [(a, DELIVERY_FAILED), (b, DELIVERY_PENDING)]),
+        ("RETRYING", [(a, DELIVERY_PENDING), (b, "RETRYING")]),
+        ("FAILED", [(a, DELIVERY_FAILED), (b, "RETRYING")]),
         ("SUCCESS", [(a, DELIVERY_SUCCESS), (gone, DELIVERY_FAILED)]),  # that receiver is no longer in use
         ("FAILED", [(gone, DELIVERY_FAILED)]),
     ):
         lead = shop.lead()
         want[lead] = state
         for receiver, status in pairs:
-            shop.delivery(lead, receiver, status)
+            if status == "RETRYING":  # tried, and waiting for its next try
+                shop.delivery(lead, receiver, DELIVERY_PENDING, attempt=1, last_error="HTTP 500")
+            else:
+                shop.delivery(lead, receiver, status)
     shown = {r["id"]: r["deliveryStatus"] for r in _list(client, shop)["data"]}
     assert shown == want
-    for state in ("NONE", "SUCCESS", "PENDING", "FAILED"):
+    for state in ("NONE", "SUCCESS", "PENDING", "RETRYING", "FAILED"):
         assert set(_ids(client, shop, status=state)) == {lead for lead, s in want.items() if s == state}
     assert len(_ids(client, shop, status=["NONE", "FAILED"])) == 3
     order = [r["deliveryStatus"] for r in _list(client, shop, sort="deliveryStatus", order="desc")["data"]]
-    assert order == ["FAILED", "FAILED", "PENDING", "SUCCESS", "SUCCESS", "NONE"]
+    assert order == ["FAILED", "FAILED", "RETRYING", "PENDING", "SUCCESS", "SUCCESS", "NONE"]
 
 
 def test_pages_hold_every_lead_once_in_order(client, shop):
@@ -279,9 +283,10 @@ def test_the_signed_in_list_shows_the_same_state(lc, shop):  # noqa: F811
     lead = shop.lead()
     shop.delivery(lead, shop.receiver(), DELIVERY_SUCCESS)
     shop.delivery(lead, shop.receiver(active=False), DELIVERY_FAILED)
-    untouched = shop.lead()
+    untouched, waiting = shop.lead(), shop.lead()
+    shop.delivery(waiting, shop.receiver(), DELIVERY_PENDING, attempt=1, last_error="HTTP 500")
     page = shop.run(lambda db: staff_list_service.list_leads(db, DEFAULT_TENANT_ID))
-    assert {r.id: r.deliveryStatus for r in page.data} == {lead: "SUCCESS", untouched: None}
+    assert {r.id: r.deliveryStatus for r in page.data} == {lead: "SUCCESS", untouched: None, waiting: "PENDING"}
 
 
 # -- send again ----------------------------------------------------------------
@@ -303,7 +308,7 @@ def test_asking_twice_sends_once(client, shop, posts):  # noqa: F811
     lead = shop.lead()
     shop.delivery(lead, shop.receiver(), DELIVERY_FAILED)
     first = _again(client, shop, lead)
-    assert first["canSendAgain"] is False
+    assert first["canResend"] is False
     assert _again(client, shop, lead) == first
     assert len(posts) == 1
 
@@ -314,18 +319,31 @@ def test_a_lead_on_its_way_is_left_alone(client, shop, held):
     assert _again(client, shop, lead)["deliveryStatus"] == "PENDING"
     assert _again(client, shop, lead)["deliveryStatus"] == "PENDING"
     assert len(held) == 1
-    # An attempt in flight (its claim is a minute ahead) is never doubled.
-    flying = shop.lead()
-    shop.delivery(flying, shop.receiver(), DELIVERY_PENDING, attempt=1, next_at=_now() + timedelta(seconds=65))
-    # The first receiver has not had this lead, so only that one is new.
-    _again(client, shop, flying)
-    assert sorted(a for _i, _s, a in shop.deliveries(flying).values()) == [0, 1]
+    # A lead on its way goes nowhere else either.
+    shop.receiver()
+    assert _again(client, shop, lead)["canResend"] is False
+    assert len(held) == 1
 
 
-def test_a_lead_waiting_hours_for_its_next_try_goes_now(client, shop, posts):  # noqa: F811
+@pytest.mark.parametrize("error", [None, "HTTP 500"])
+def test_an_attempt_in_flight_is_never_doubled(client, shop, held, error):
+    started = _now() - timedelta(seconds=3)
+    claim = timedelta(seconds=delivery_service.DELIVERY_DEADLINE_SECONDS + delivery_service.CLAIM_MARGIN_SECONDS)
     lead = shop.lead()
-    shop.delivery(lead, shop.receiver(), DELIVERY_PENDING, attempt=5, next_at=_now() + timedelta(hours=6))
-    assert _list(client, shop)["data"][0]["canSendAgain"] is True
+    shop.delivery(lead, shop.receiver(), DELIVERY_PENDING, attempt=1, last_error=error, last_attempt_at=started, next_at=started + claim)
+    row = _again(client, shop, lead)
+    assert (row["deliveryStatus"], row["canResend"], held) == ("RETRYING" if error else "PENDING", False, [])
+
+
+@pytest.mark.parametrize("wait", [timedelta(seconds=55), timedelta(hours=6)])
+def test_a_retrying_lead_is_tried_at_once(client, shop, posts, wait):  # noqa: F811
+    lead = shop.lead()
+    shop.delivery(
+        lead, shop.receiver(), DELIVERY_PENDING, attempt=1, last_error="HTTP 500",
+        last_attempt_at=_now() - timedelta(seconds=5), next_at=_now() + wait,
+    )
+    [row] = _list(client, shop)["data"]
+    assert (row["deliveryStatus"], row["canResend"], row["lastError"]) == ("RETRYING", True, "HTTP 500")
     assert _again(client, shop, lead)["deliveryStatus"] == "SUCCESS"
     assert len(posts) == 1
 
@@ -340,15 +358,85 @@ def test_a_delivered_lead_can_go_again_after_a_minute(client, shop, posts):  # n
 def test_a_new_receiver_gets_a_lead_an_old_one_missed(client, shop, posts):  # noqa: F811
     lead = shop.lead()
     shop.delivery(lead, shop.receiver(active=False), DELIVERY_FAILED)
-    never = shop.lead()
     shop.receiver(events=("source.updated",))  # does not ask for leads
     receiver = shop.receiver()
-    for one in (lead, never):
-        assert _again(client, shop, one)["deliveryStatus"] == "SUCCESS"
-        assert shop.deliveries(one)[receiver][1] == DELIVERY_SUCCESS
-    bodies = [json.loads(p["body"]) for p in posts]
-    assert [b["data"]["id"] for b in bodies] == [lead, never]
-    assert (bodies[1]["type"], bodies[1]["data"]["fields"]["email"]) == ("lead.created", SECRETS[0])
+    assert _again(client, shop, lead)["deliveryStatus"] == "SUCCESS"
+    assert shop.deliveries(lead)[receiver][1] == DELIVERY_SUCCESS
+    [body] = [json.loads(p["body"]) for p in posts]
+    assert (body["type"], body["data"]["id"], body["data"]["fields"]["email"]) == ("lead.created", lead, SECRETS[0])
+
+
+def test_a_lead_never_sent_cannot_be_sent_again(client, shop, posts):  # noqa: F811
+    lead = shop.lead()
+    shop.receiver()
+    [row] = _list(client, shop)["data"]
+    assert (row["deliveryStatus"], row["canResend"]) == ("NONE", False)
+    assert _again(client, shop, lead, 409)["error"]["code"] == "never_sent"
+    assert posts == []
+
+
+# -- a source that moved to another company of the host -------------------------
+
+
+def _from(source: str, at: datetime) -> str:
+    return f"{source}~{at.strftime('%Y-%m-%dT%H:%M:%SZ')}"
+
+
+def test_a_source_with_a_time_counts_only_its_leads_since(client, shop):
+    before, at, after = (shop.lead(at=DAY + timedelta(seconds=n)) for n in (-1, 0, 1))
+    ads = shop.lead(shop.google, at=DAY - timedelta(days=9))
+    body = _list(client, shop, sourceIds=_from(shop.facebook, DAY))
+    assert (body["total"], {r["id"] for r in body["data"]}) == (2, {at, after})
+    # Another source without a time keeps all of its leads.
+    assert set(_ids(client, shop, sourceIds=[_from(shop.facebook, DAY), shop.google])) == {at, after, ads}
+    assert set(_ids(client, shop, sourceIds=f"{_from(shop.facebook, DAY)},{shop.google}")) == {at, after, ads}
+    # The other filters still apply, and an offset is the same moment.
+    assert _ids(client, shop, sourceIds=_from(shop.facebook, DAY), receivedTo="2026-12-20T03:00:01Z") == [at]
+    assert set(_ids(client, shop, sourceIds=f"{shop.facebook}~2026-12-20T11:00:00+08:00")) == {at, after}
+    assert before not in _ids(client, shop, sourceIds=_from(shop.facebook, DAY), status="NONE")
+
+
+def test_send_again_keeps_to_the_sources_and_their_time(client, shop, posts):  # noqa: F811
+    receiver = shop.receiver()
+    old, new = shop.lead(at=DAY - timedelta(seconds=1)), shop.lead(at=DAY)
+    for lead in (old, new):
+        shop.delivery(lead, receiver, DELIVERY_FAILED)
+    unknown = _again(client, shop, "nope", 404)
+    for sources in (_from(shop.facebook, DAY), shop.google, "", "someone-elses"):
+        assert _again(client, shop, old, 404, sourceIds=sources) == unknown
+    assert posts == [] and shop.deliveries(old)[receiver][1] == DELIVERY_FAILED
+    assert _again(client, shop, new, sourceIds=[shop.google, _from(shop.facebook, DAY)])["deliveryStatus"] == "SUCCESS"
+
+
+def test_no_source_at_all_is_not_every_source(client, shop, other):
+    shop.lead()
+    for sources in ("", ",", other.facebook, _from(other.facebook, DAY)):
+        assert _list(client, shop, sourceIds=sources) == {"data": [], "total": 0}
+
+
+@pytest.mark.parametrize(
+    "time", ["", "soon", "2026-12-26", "2026-12-26T02:15:00", "2026-13-26T02:15:00Z", "0001-01-01T00:00:00+14:00", "2026-12-26T02:15:00Z~x"]
+)
+def test_a_bad_source_time_is_refused_never_ignored(client, shop, posts, time):  # noqa: F811
+    lead = shop.lead()
+    shop.delivery(lead, shop.receiver(), DELIVERY_FAILED)
+    params = {"sourceIds": [shop.google, f"{shop.facebook}~{time}"]}
+    res = client.get(ROUTE, headers=shop.headers, params=params)
+    assert (res.status_code, res.json()["error"]["code"]) == (400, "invalid_source_time")
+    assert _again(client, shop, lead, 400, **params)["error"]["code"] == "invalid_source_time"
+    assert posts == []
+
+
+def test_at_most_100_sources(client, shop, posts):  # noqa: F811
+    lead = shop.lead()
+    shop.delivery(lead, shop.receiver(), DELIVERY_FAILED)
+    fine = [shop.facebook, *(f"s{i}" for i in range(99))]
+    assert _ids(client, shop, sourceIds=fine) == [lead]
+    for sources in ([*fine, "one-more"], ",".join([*fine, "one-more"])):
+        res = client.get(ROUTE, headers=shop.headers, params={"sourceIds": sources})
+        assert (res.status_code, res.json()["error"]["code"]) == (400, "too_many_sources")
+        assert _again(client, shop, lead, 400, sourceIds=sources)["error"]["code"] == "too_many_sources"
+    assert posts == []
 
 
 def test_what_cannot_be_sent_is_refused_and_not_offered(client, shop, other, posts):  # noqa: F811
@@ -357,12 +445,12 @@ def test_what_cannot_be_sent_is_refused_and_not_offered(client, shop, other, pos
     for lead in (theirs, "nope"):
         assert _again(client, shop, lead, 404)["error"]["code"] == "lead_not_found"
     lead = shop.lead()
-    assert _list(client, shop)["data"][0]["canSendAgain"] is False
+    assert _list(client, shop)["data"][0]["canResend"] is False
     assert _again(client, shop, lead, 409)["error"]["code"] == "no_receiver"
     cleaned = shop.lead(purged_at=_now())
     shop.delivery(cleaned, shop.receiver(), DELIVERY_FAILED)
     row = next(r for r in _list(client, shop)["data"] if r["id"] == cleaned)
-    assert row["canSendAgain"] is False and row["name"] is None
+    assert row["canResend"] is False and row["name"] is None
     assert _again(client, shop, cleaned, 409)["error"]["code"] == "lead_purged"
     assert posts == [] and other.deliveries(theirs).popitem()[1][1] == DELIVERY_FAILED
 
