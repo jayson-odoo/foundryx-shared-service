@@ -489,7 +489,7 @@ export interface LeadCaptureMessages {
   copyLeadsAddress: string;
   /** 'Delivered leads' */
   deliveredTitle: string;
-  /** 'Search email, phone, form or source' */
+  /** 'Search leads' */
   searchLeads: string;
   /** 'Received' */
   received: string;

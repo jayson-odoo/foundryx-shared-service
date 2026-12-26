@@ -110,7 +110,7 @@ export const DEFAULT_MESSAGES = {
   copyLeadsAddress: 'Copy leads address',
 
   deliveredTitle: 'Delivered leads',
-  searchLeads: 'Search email, phone, form or source',
+  searchLeads: 'Search leads',
   received: 'Received',
   lastSent: 'Last sent',
   reason: 'Reason',

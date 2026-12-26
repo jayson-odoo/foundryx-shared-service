@@ -101,17 +101,18 @@ export function useDeliveredLeadsListConfig(): ResourceListConfig<DeliveredLead>
     ];
 
     const columns: ColumnDef<DeliveredLead>[] = [
-      column('receivedAt', words.received, 180, (r) => formatDmyDateTime(r.receivedAt)),
-      column('platform', words.channel, 120, (r) => PLATFORM_LABELS[r.platform] ?? r.platform),
-      column('sourceName', words.source, 180, (r) => r.sourceName),
-      column('formName', words.form, 180, (r) => r.formName),
+      // First = the column a phone keeps in view beside the row's menu.
       column('name', words.fieldTypeName, 180, (r) => r.name, { sortable: false }),
-      column('email', words.fieldTypeEmail, 220, (r) => r.email),
-      column('phone', words.fieldTypePhone, 160, (r) => r.phone),
+      column('receivedAt', words.received, 200, (r) => formatDmyDateTime(r.receivedAt)),
       column('deliveryStatus', words.deliveryTitle, 130, (r) => r.deliveryStatus, {
         cell: (r) => <StatusBadge status={r.deliveryStatus} registry={statuses} />,
       }),
-      column('lastAttemptAt', words.lastSent, 180, (r) => (r.lastAttemptAt ? formatDmyDateTime(r.lastAttemptAt) : null), {
+      column('platform', words.channel, 120, (r) => PLATFORM_LABELS[r.platform] ?? r.platform),
+      column('sourceName', words.source, 180, (r) => r.sourceName),
+      column('formName', words.form, 180, (r) => r.formName),
+      column('email', words.fieldTypeEmail, 220, (r) => r.email),
+      column('phone', words.fieldTypePhone, 160, (r) => r.phone),
+      column('lastAttemptAt', words.lastSent, 200, (r) => (r.lastAttemptAt ? formatDmyDateTime(r.lastAttemptAt) : null), {
         sortable: false,
       }),
       column('lastError', words.reason, 220, (r) => r.lastError, { sortable: false }),

@@ -51,6 +51,15 @@ describe('LeadSources in a plain page', () => {
     expect(calls.some((c) => /c-[12]/.test(c.url + JSON.stringify(c.body ?? '')))).toBe(false);
   });
 
+  it('shows the whole of a name that does not fit, and stays up', async () => {
+    vi.spyOn(HTMLElement.prototype, 'scrollHeight', 'get').mockReturnValue(40);
+    const adapter = createKeyAdapter({ basePath: BASE, fetch: serviceFetch().fetch });
+    render(<LeadSources adapter={adapter} access={manage} />);
+    const [name] = await screen.findAllByText('Example Page');
+    await userEvent.hover(name);
+    expect((await screen.findByRole('tooltip', {}, { timeout: 2000 })).textContent).toBe('Example Page');
+  });
+
   it("uses the host's words", async () => {
     const adapter = createKeyAdapter({ basePath: BASE, fetch: serviceFetch().fetch });
     render(<LeadSources adapter={adapter} access={manage} messages={{ sourcesTitle: 'Sumber', create: 'Tambah' }} />);
