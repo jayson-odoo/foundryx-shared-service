@@ -29,7 +29,41 @@ import os
 # (pydantic-settings reads the process environment ahead of any .env file).
 os.environ["ENVIRONMENT"] = "development"
 
+import bcrypt
+
+# Password hashing at bcrypt's lowest work factor, set before the app is
+# imported so the login's dummy hash gets it too. The production factor (12) is
+# slow on purpose, ~0.3 s for every hash and every login, and was over a third
+# of the suite's CPU time. test_suite_speed.py pins the real factor.
+REAL_GENSALT = bcrypt.gensalt
+bcrypt.gensalt = lambda rounds=4, prefix=b"2b": REAL_GENSALT(4, prefix)
+
 import re
+import socket
+
+# Host names nobody can own (RFC 2606) get the answer DNS gives them, "no such
+# name", without asking DNS. The app checks the host before every outgoing call,
+# so a test on ``crm.example.test`` waited for a real lookup each time (one file
+# spent 31 of 33 s there). A test that wants an address still patches
+# ``socket.getaddrinfo`` itself.
+_NOBODYS_HOST_RE = re.compile(
+    r"(\.(test|example|invalid)|\.example\.(com|net|org))\.?$", re.IGNORECASE
+)
+_REAL_GETADDRINFO = socket.getaddrinfo
+
+
+def _getaddrinfo_without_reserved_names(host, *args, **kwargs):
+    name = host.decode("ascii", "replace") if isinstance(host, (bytes, bytearray)) else host
+    if (
+        isinstance(name, str)
+        and _NOBODYS_HOST_RE.search(name)
+        and not name.lower().startswith("www.example.")
+    ):
+        raise socket.gaierror(socket.EAI_NONAME, "Name or service not known")
+    return _REAL_GETADDRINFO(host, *args, **kwargs)
+
+
+socket.getaddrinfo = _getaddrinfo_without_reserved_names
 
 import httpx
 import pytest
@@ -95,6 +129,34 @@ INACTIVE_PASSWORD = "inactive1234"
 PLATFORM_EMAIL = PLATFORM_ADMIN_EMAIL
 # Test-only credential for the in-memory DB (seeding itself has no literals).
 PLATFORM_PASSWORD = "platform1234"
+
+
+# One SQLite dialect and one compiled-statement cache for every test engine of
+# this process. SQLAlchemy keys compiled SQL by dialect object, so a fresh
+# engine per test compiled the same statements again in each test (about a
+# fifth of the suite's time). Only SQL text is shared, never a connection or a
+# row: the schema names are filled in at execution time.
+_SHARED_SQL = create_engine("sqlite://", query_cache_size=3000)
+with _SHARED_SQL.connect():
+    pass  # a dialect learns the server version on its first connection
+
+
+def _new_test_engine(schema_translate_map):
+    """An empty private in-memory SQLite engine with one ATTACHed database per
+    schema name in ``schema_translate_map``."""
+    engine = create_engine(
+        "sqlite://",
+        connect_args={"check_same_thread": False},
+        poolclass=StaticPool,
+    )
+    engine.dialect = _SHARED_SQL.dialect
+    engine._compiled_cache = _SHARED_SQL._compiled_cache
+    engine = engine.execution_options(schema_translate_map=schema_translate_map)
+    with engine.connect() as conn:
+        for name in dict.fromkeys(schema_translate_map.values()):
+            conn.exec_driver_sql(f"ATTACH ':memory:' AS {name}")
+        conn.commit()
+    return engine
 
 
 def _capture_sqlite_databases(engine, names):
@@ -211,16 +273,7 @@ def _session_factory_template():
         PLANNER3D_SCHEMA: "connector",
         "app_dashboards": "connector",
     }
-    engine = create_engine(
-        "sqlite://",
-        connect_args={"check_same_thread": False},
-        poolclass=StaticPool,
-    ).execution_options(schema_translate_map=schema_translate_map)
-    with engine.connect() as conn:
-        conn.exec_driver_sql("ATTACH ':memory:' AS omni")
-        conn.exec_driver_sql("ATTACH ':memory:' AS meetings")
-        conn.exec_driver_sql("ATTACH ':memory:' AS connector")
-        conn.commit()
+    engine = _new_test_engine(schema_translate_map)
     Base.metadata.create_all(bind=engine)
     OmniBase.metadata.create_all(bind=engine)
     AutocountBase.metadata.create_all(bind=engine)
@@ -300,16 +353,7 @@ def _session_factory_template():
 @pytest.fixture
 def session_factory(_session_factory_template):
     blobs, schema_translate_map = _session_factory_template
-    engine = create_engine(
-        "sqlite://",
-        connect_args={"check_same_thread": False},
-        poolclass=StaticPool,
-    ).execution_options(schema_translate_map=schema_translate_map)
-    with engine.connect() as conn:
-        conn.exec_driver_sql("ATTACH ':memory:' AS omni")
-        conn.exec_driver_sql("ATTACH ':memory:' AS meetings")
-        conn.exec_driver_sql("ATTACH ':memory:' AS connector")
-        conn.commit()
+    engine = _new_test_engine(schema_translate_map)
     _restore_sqlite_databases(engine, blobs)
     TestingSessionLocal = sessionmaker(
         bind=engine, autoflush=False, autocommit=False
@@ -375,17 +419,7 @@ def _ideation_session_factory_template():
         PLANNER3D_SCHEMA: "connector",
         "app_dashboards": "connector",
     }
-    engine = create_engine(
-        "sqlite://",
-        connect_args={"check_same_thread": False},
-        poolclass=StaticPool,
-    ).execution_options(schema_translate_map=schema_translate_map)
-    with engine.connect() as conn:
-        conn.exec_driver_sql("ATTACH ':memory:' AS omni")
-        conn.exec_driver_sql("ATTACH ':memory:' AS ideation")
-        conn.exec_driver_sql("ATTACH ':memory:' AS meetings")
-        conn.exec_driver_sql("ATTACH ':memory:' AS connector")
-        conn.commit()
+    engine = _new_test_engine(schema_translate_map)
     Base.metadata.create_all(bind=engine)
     OmniBase.metadata.create_all(bind=engine)
     AutocountBase.metadata.create_all(bind=engine)
@@ -447,17 +481,7 @@ def _ideation_session_factory_template():
 @pytest.fixture
 def ideation_session_factory(_ideation_session_factory_template):
     blobs, schema_translate_map = _ideation_session_factory_template
-    engine = create_engine(
-        "sqlite://",
-        connect_args={"check_same_thread": False},
-        poolclass=StaticPool,
-    ).execution_options(schema_translate_map=schema_translate_map)
-    with engine.connect() as conn:
-        conn.exec_driver_sql("ATTACH ':memory:' AS omni")
-        conn.exec_driver_sql("ATTACH ':memory:' AS ideation")
-        conn.exec_driver_sql("ATTACH ':memory:' AS meetings")
-        conn.exec_driver_sql("ATTACH ':memory:' AS connector")
-        conn.commit()
+    engine = _new_test_engine(schema_translate_map)
     _restore_sqlite_databases(engine, blobs)
     TestingSessionLocal = sessionmaker(bind=engine, autoflush=False, autocommit=False)
 
@@ -770,17 +794,7 @@ def _meetings_session_factory_template():
         PLANNER3D_SCHEMA: "connector",
         "app_dashboards": "connector",
     }
-    engine = create_engine(
-        "sqlite://",
-        connect_args={"check_same_thread": False},
-        poolclass=StaticPool,
-    ).execution_options(schema_translate_map=schema_translate_map)
-    with engine.connect() as conn:
-        conn.exec_driver_sql("ATTACH ':memory:' AS omni")
-        conn.exec_driver_sql("ATTACH ':memory:' AS ideation")
-        conn.exec_driver_sql("ATTACH ':memory:' AS meetings")
-        conn.exec_driver_sql("ATTACH ':memory:' AS connector")
-        conn.commit()
+    engine = _new_test_engine(schema_translate_map)
     Base.metadata.create_all(bind=engine)
     OmniBase.metadata.create_all(bind=engine)
     AutocountBase.metadata.create_all(bind=engine)
@@ -838,17 +852,7 @@ def _meetings_session_factory_template():
 @pytest.fixture
 def meetings_session_factory(_meetings_session_factory_template):
     blobs, schema_translate_map = _meetings_session_factory_template
-    engine = create_engine(
-        "sqlite://",
-        connect_args={"check_same_thread": False},
-        poolclass=StaticPool,
-    ).execution_options(schema_translate_map=schema_translate_map)
-    with engine.connect() as conn:
-        conn.exec_driver_sql("ATTACH ':memory:' AS omni")
-        conn.exec_driver_sql("ATTACH ':memory:' AS ideation")
-        conn.exec_driver_sql("ATTACH ':memory:' AS meetings")
-        conn.exec_driver_sql("ATTACH ':memory:' AS connector")
-        conn.commit()
+    engine = _new_test_engine(schema_translate_map)
     _restore_sqlite_databases(engine, blobs)
     TestingSessionLocal = sessionmaker(bind=engine, autoflush=False, autocommit=False)
 
@@ -860,10 +864,11 @@ def meetings_session_factory(_meetings_session_factory_template):
 # --- Claude connector (plan sprint-4/19) -------------------------------------
 
 
-@pytest.fixture
-def connector_session_factory():
-    """SQLite session factory with the connector module mounted + installed for the
-    default tenant (mirrors ``ideation_session_factory``)."""
+@pytest.fixture(scope="session")
+def _connector_session_factory_template():
+    """Build the ``connector_session_factory`` seeded database exactly ONCE per
+    pytest session (module docstring): the connector module installed for the
+    default tenant, mirroring ``_ideation_session_factory_template``."""
     from modules.autocount.db import AUTOCOUNT_SCHEMA, AutocountBase
     from modules.connector.db import CONNECTOR_SCHEMA, ConnectorBase
     from modules.lead_capture.db import LEAD_CAPTURE_SCHEMA
@@ -873,29 +878,18 @@ def connector_session_factory():
     from modules.meetings.db import MEETINGS_SCHEMA, MeetingsBase
     from modules.omnichannel.db import OMNI_SCHEMA, OmniBase
 
-    engine = create_engine(
-        "sqlite://",
-        connect_args={"check_same_thread": False},
-        poolclass=StaticPool,
-    ).execution_options(
-        schema_translate_map={
-            OMNI_SCHEMA: "omni",
-            AUTOCOUNT_SCHEMA: "omni",
-            IDEATION_SCHEMA: "ideation",
-            MEETINGS_SCHEMA: "meetings",
-            CONNECTOR_SCHEMA: "connector",
-            LEAD_CAPTURE_SCHEMA: "connector",
-            HUB_CONNECTOR_SCHEMA: "connector",
-            PLANNER3D_SCHEMA: "connector",
-            "app_dashboards": "connector",
-        }
-    )
-    with engine.connect() as conn:
-        conn.exec_driver_sql("ATTACH ':memory:' AS omni")
-        conn.exec_driver_sql("ATTACH ':memory:' AS ideation")
-        conn.exec_driver_sql("ATTACH ':memory:' AS meetings")
-        conn.exec_driver_sql("ATTACH ':memory:' AS connector")
-        conn.commit()
+    schema_translate_map = {
+        OMNI_SCHEMA: "omni",
+        AUTOCOUNT_SCHEMA: "omni",
+        IDEATION_SCHEMA: "ideation",
+        MEETINGS_SCHEMA: "meetings",
+        CONNECTOR_SCHEMA: "connector",
+        LEAD_CAPTURE_SCHEMA: "connector",
+        HUB_CONNECTOR_SCHEMA: "connector",
+        PLANNER3D_SCHEMA: "connector",
+        "app_dashboards": "connector",
+    }
+    engine = _new_test_engine(schema_translate_map)
     Base.metadata.create_all(bind=engine)
     OmniBase.metadata.create_all(bind=engine)
     AutocountBase.metadata.create_all(bind=engine)
@@ -944,7 +938,23 @@ def connector_session_factory():
     AppStoreService(db).install(DEFAULT_TENANT_ID, "connector")
     db.close()
 
+    blobs = _capture_sqlite_databases(engine, ("main", "omni", "ideation", "meetings", "connector"))
+    engine.dispose()
+    return blobs, schema_translate_map
+
+
+@pytest.fixture
+def connector_session_factory(_connector_session_factory_template):
+    """SQLite session factory with the connector module mounted + installed for the
+    default tenant (mirrors ``ideation_session_factory``)."""
+    blobs, schema_translate_map = _connector_session_factory_template
+    engine = _new_test_engine(schema_translate_map)
+    _restore_sqlite_databases(engine, blobs)
+    TestingSessionLocal = sessionmaker(bind=engine, autoflush=False, autocommit=False)
+
     yield TestingSessionLocal
+
+    engine.dispose()
 
 
 @pytest.fixture
