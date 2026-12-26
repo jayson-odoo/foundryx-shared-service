@@ -44,7 +44,12 @@ case "$args" in
         echo "stub: studio override carries the derived secret" >> "$FAKE_LOG"
       fi
     done
+    [ -z "$FAKE_STUDIO_BREAKS" ] || touch "$FAKE_LOG.studio_died"
+    [ -n "$FAKE_STUDIO_CRASHES$FAKE_STUDIO_BREAKS" ] || touch "$FAKE_LOG.studio_up"
     exit 0 ;;
+  *"inspect --format={{.State.Status}} foundryx_ss_studio")
+    [ -n "$FAKE_STUDIO_WAS_UP" ] && [ ! -e "$FAKE_LOG.studio_died" ] || [ -e "$FAKE_LOG.studio_up" ] || { echo "Error: No such object" >&2; exit 1; }
+    echo running; exit 0 ;;
   *"compose up -d db pgbackups"*)
     if [ -n "$FAKE_DB_FAIL_MSG" ] && [ ! -e "$FAKE_LOG.db_failed" ]; then
       touch "$FAKE_LOG.db_failed"; echo "$FAKE_DB_FAIL_MSG" >&2; exit 1
@@ -137,8 +142,17 @@ def _run(tmp_path, dotenv=None, compose=None, **env_over):
     log = tmp_path / "calls.log"
     log.write_text("")
     _exe(bin_dir / "docker", FAKE_DOCKER)
-    # `sudo install` really copies (so a test can read the Caddy site file); nothing else runs.
-    _exe(bin_dir / "sudo", '#!/bin/sh\necho "sudo $*" >> "$FAKE_LOG"\nif [ "$1" = install ]; then shift; exec install "$@"; fi\nexit 0\n')
+    # `sudo install` really copies (so a test can read the Caddy site file); nothing else runs. The site
+    # as Caddy last loaded it is kept, and Caddy can refuse a site with the studio in it.
+    _exe(bin_dir / "sudo", '#!/bin/sh\necho "sudo $*" >> "$FAKE_LOG"\nif [ "$1" = install ]; then shift; exec install "$@"; fi\n'
+         'if [ "$2" = validate ] && [ -n "$FAKE_CADDY_REFUSES_STUDIO" ] && grep -q @studio "$CADDY_SITE_FILE"; then exit 1; fi\n'
+         'if [ "$2" = reload ]; then cp "$CADDY_SITE_FILE" "$CADDY_SITE_FILE.live"; grep -q @studio "$CADDY_SITE_FILE" && echo "stub: live [with studio]" >> "$FAKE_LOG" || echo "stub: live [without studio]" >> "$FAKE_LOG"; '
+         'if [ -n "$FAKE_RELOAD_FAILS_LATE" ] && grep -q @studio "$CADDY_SITE_FILE"; then exit 1; fi; fi\nexit 0\n')
+    # The studio's own health page, asked on the loopback port the site forwards to.
+    _exe(bin_dir / "curl", '#!/bin/sh\necho "curl $*" >> "$FAKE_LOG"\ncase "$*" in *http://127.0.0.1:3300/studio/api/health*) ;; *) exit 7 ;; esac\n'
+         '[ -n "$FAKE_STUDIO_SILENT" ] && exit 7\n'
+         'if [ -n "$FAKE_STUDIO_SLOW" ]; then n=$(cat "$FAKE_LOG.asked" 2>/dev/null || echo 0); n=$((n + 1)); echo $n > "$FAKE_LOG.asked"; [ $((n % 2)) = 0 ] || exit 28; fi\n'
+         '[ -e "$FAKE_LOG.studio_died" ] && exit 7\n[ -n "$FAKE_STUDIO_WAS_UP" ] || [ -e "$FAKE_LOG.studio_up" ] || exit 7\n')
     _exe(bin_dir / "sleep", "#!/bin/sh\nexit 0\n")
     _exe(bin_dir / "timeout", '#!/bin/sh\n[ -z "$FAKE_TIMEOUT_LOG" ] || echo "timeout $*" >> "$FAKE_LOG"\n[ "$1" != -k ] || shift 2\nshift\nexec "$@"\n')
     env = {
@@ -271,6 +285,64 @@ def test_without_a_pinned_image_no_studio_route_and_no_studio_container(tmp_path
     assert "--profile studio" not in calls and " studio\n" not in calls
 
 
+def _live(calls):
+    """What the site had each time Caddy loaded it."""
+    return [line.removeprefix("stub: live [").removesuffix("]") for line in calls.splitlines() if line.startswith("stub: live [")]
+
+
+def test_the_studio_is_routed_only_once_it_answers(tmp_path):
+    """Before its first start nothing listens on its port: /studio stays the platform's own not-found page."""
+    result, calls, _active = _run(tmp_path, compose=_studio_compose(STUDIO_PIN), **STUDIO)
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert _live(calls) == ["without studio", "with studio"]
+    assert _line_index(calls, "--profile studio up") < _line_index(calls, "/studio/api/health") < _line_index(calls, "stub: live [with studio]")
+
+
+def test_a_running_studio_keeps_its_route_through_the_whole_deploy(tmp_path):
+    result, calls, _active = _run(tmp_path, compose=_studio_compose(STUDIO_PIN), **STUDIO, FAKE_STUDIO_WAS_UP="1")
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert _live(calls) == ["with studio"]
+
+
+@pytest.mark.parametrize("over", [{"FAKE_STUDIO_LOGIN": ""}, {"FAKE_STUDIO_CRASHES": "1"}, {"FAKE_STUDIO_SILENT": "1"}])
+def test_a_studio_that_does_not_run_or_answer_gets_no_route(tmp_path, over):
+    result, calls, active = _run(tmp_path, compose=_studio_compose(STUDIO_PIN), **{**STUDIO, **over})
+    assert result.returncode == 0 and active == "green"
+    assert "studio" not in (tmp_path / "site.caddy").read_text() and _live(calls) == ["without studio"]
+    assert "::warning::" in result.stdout + result.stderr
+
+
+def test_a_studio_that_stops_answering_loses_its_route(tmp_path):
+    """It ran when the site was written, and the new image does not come up."""
+    result, calls, active = _run(tmp_path, compose=_studio_compose(STUDIO_PIN), **STUDIO, FAKE_STUDIO_WAS_UP="1", FAKE_STUDIO_BREAKS="1")
+    assert result.returncode == 0 and active == "green"
+    assert _live(calls) == ["with studio", "without studio"]
+
+
+def test_a_studio_route_that_caddy_refuses_leaves_the_release_and_the_old_site(tmp_path):
+    result, calls, active = _run(tmp_path, compose=_studio_compose(STUDIO_PIN), **STUDIO, FAKE_CADDY_REFUSES_STUDIO="1")
+    assert result.returncode == 0 and active == "green"
+    assert set(_live(calls)) == {"without studio"}
+    assert "studio" not in (tmp_path / "site.caddy").read_text()  # a later reload or restart of Caddy still works
+    assert "/studio is not routed" in result.stdout
+    assert "::warning::" in result.stdout + result.stderr
+
+
+def test_a_reload_that_fails_after_caddy_took_the_file_is_taken_back_in_both_places(tmp_path):
+    result, calls, active = _run(tmp_path, compose=_studio_compose(STUDIO_PIN), **STUDIO, FAKE_RELOAD_FAILS_LATE="1")
+    assert result.returncode == 0 and active == "green"
+    assert _live(calls) == ["without studio", "with studio", "without studio"]
+    assert (tmp_path / "site.caddy").read_text() == (tmp_path / "site.caddy.live").read_text()
+    assert "/studio is not routed" in result.stdout
+
+
+def test_a_running_studio_that_answers_slowly_keeps_its_route_when_the_sign_in_is_missing(tmp_path):
+    result, calls, active = _run(tmp_path, compose=_studio_compose(STUDIO_PIN), **{**STUDIO, "FAKE_STUDIO_LOGIN": ""},
+                                 FAKE_STUDIO_WAS_UP="1", FAKE_STUDIO_SLOW="1")
+    assert result.returncode == 0 and active == "green"
+    assert _live(calls) == ["with studio"]
+
+
 def test_a_pinned_image_adds_the_studio_route_and_starts_it_after_the_swap(tmp_path):
     result, calls, _active = _run(tmp_path, compose=_studio_compose(STUDIO_PIN), **STUDIO)
     assert result.returncode == 0, result.stdout + result.stderr
@@ -351,7 +423,7 @@ def test_the_studio_comes_after_everything_the_release_needs_and_every_step_has_
     first = _line_index(calls, "studio_adapter.image_registry")
     assert _line_index(calls, "--no-deps worker_workflow") < _line_index(calls, "stub: unauthenticated ping", last=True) < first
     limited = [line for line in calls.splitlines() if line.startswith("timeout ")]
-    for step in ("image_registry", " login ghcr.io ", f" pull {STUDIO_PIN}", "session_secret", "--profile studio up "):
+    for step in ("image_registry", " login ghcr.io ", f" pull {STUDIO_PIN}", "session_secret", "--profile studio up ", "/studio/api/health", "caddy validate", "caddy reload"):
         assert any(step in line for line in limited), step
     assert _line_index(calls, " logout ghcr.io") > _line_index(calls, f" pull {STUDIO_PIN}")
     # `timeout -k <grace> <limit> ...` (0 = no limit). A wait for the ssh port and the lock, the slowest release and the
@@ -359,7 +431,7 @@ def test_the_studio_comes_after_everything_the_release_needs_and_every_step_has_
     steps_with_limit = [line.split() for line in limited if line.split()[1] == "-k"]
     counts = [words for words in steps_with_limit if "modules.ideation.release_check" in words]  # before the swap
     studio = [words for words in steps_with_limit if words not in counts]
-    assert len(counts) == 1 and len(studio) == 6 and all(int(words[3]) > 0 for words in steps_with_limit)
+    assert len(counts) == 1 and len(studio) == 10 and all(int(words[3]) > 0 for words in steps_with_limit)
 
     def longest(steps):
         return sum(int(words[2]) + int(words[3]) for words in steps)
