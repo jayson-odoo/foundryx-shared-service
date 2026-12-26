@@ -817,8 +817,8 @@ users in through the planner3d studio adapter (`/be/planner3d/studio`,
 **Host it / update it.** `docker-compose.yml` `services.studio.image` pins the image, tag =
 the fork's commit sha. Change the tag in a pull request and deploy. `:unset` = not hosted.
 The package must stay private (it holds EcoHub's source build) and this repository gets no
-access to it. The deploy pulls it as a robot GitHub account: sign in on the operator's
-workspace, Settings > Integrations > "Designer image", enter the robot's user name and a
+access to it. The deploy pulls it as a robot GitHub account: sign in at `FRONTEND_URL` (that
+workspace, or the operator's, and no other), Settings > Integrations > "Designer image", enter the robot's user name and a
 classic token with `read:packages` only, and press Test connection. The token is stored
 encrypted and never shown again. With a pinned tag, `scripts/blue_green_deploy.sh`:
 - adds `/studio` and `/studio/*` to the Caddy site block before the frontend catch-all
