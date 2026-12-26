@@ -1,0 +1,135 @@
+import { render, screen, waitFor, within } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
+import { beforeEach, describe, expect, it } from 'vitest';
+import { createKeyAdapter, DeliveredLeads, type DeliveredLead, type LeadCaptureAdapter } from '../dist/index.js';
+import { BASE, LEAD, SOURCE, serviceFetch } from './helpers';
+
+const manage = { view: true, manage: true };
+const look = { view: true, manage: false };
+
+function setUp(leads?: DeliveredLead[]) {
+  const { fetch, calls } = serviceFetch([SOURCE], leads);
+  const lists = () => calls.filter((c) => c.url.includes('/delivered-leads?'));
+  return { adapter: createKeyAdapter({ basePath: BASE, fetch }), calls, lists, params: () => new URL(lists().at(-1)!.url, 'http://host').searchParams };
+}
+
+beforeEach(() => {
+  window.localStorage.clear();
+  window.history.replaceState(null, '', '/');
+});
+
+describe('DeliveredLeads in a plain page', () => {
+  it('shows each lead with its source, delivery state, last try and reason', async () => {
+    const { adapter, calls } = setUp();
+    render(<DeliveredLeads adapter={adapter} access={manage} timeZone="Asia/Kuala_Lumpur" />);
+    const row = (await screen.findByText('lead@example.com')).closest('tr')!;
+    for (const text of ['15/11/2026, 1:12 pm', 'Facebook', 'Example Page', 'Brochure', 'Example Person', '+15550100001', 'Failed', '16/11/2026, 9:48 pm', 'The receiver answered 500.', 'No'])
+      expect(within(row).getByText(text)).toBeInTheDocument();
+    expect(screen.getByRole('heading', { name: 'Delivered leads' })).toBeInTheDocument();
+    expect(calls.every((c) => c.url.startsWith(`${BASE}/`) && !c.headers.has('Authorization'))).toBe(true);
+  });
+
+  it('asks the server for the page, newest first', async () => {
+    const { adapter, params } = setUp();
+    render(<DeliveredLeads adapter={adapter} access={manage} company={{ id: 'c-1', name: 'Example' }} />);
+    await screen.findByText('lead@example.com');
+    expect(Object.fromEntries(params())).toMatchObject({ page: '0', sort: 'receivedAt', order: 'desc' });
+    expect(params().toString()).not.toContain('c-1');
+  });
+
+  it('says a lead that never went out was not sent', async () => {
+    const { adapter } = setUp([{ ...LEAD, deliveryStatus: 'NONE', lastAttemptAt: null, lastError: null }]);
+    render(<DeliveredLeads adapter={adapter} access={manage} />);
+    expect(await screen.findByText('Not sent')).toBeInTheDocument();
+  });
+
+  it('sends one lead again, says so and reads the list again', async () => {
+    const { adapter, calls, lists } = setUp();
+    render(<DeliveredLeads adapter={adapter} access={manage} />);
+    await screen.findByText('Failed');
+    const before = lists().length;
+    await userEvent.click(screen.getByRole('button', { name: /actions/i }));
+    await userEvent.click(await screen.findByRole('menuitem', { name: 'Send again' }));
+    expect(await screen.findByText('Lead sent again.')).toBeInTheDocument();
+    expect(await screen.findByText('Sending')).toBeInTheDocument();
+    expect(calls.filter((c) => c.method === 'POST').map((c) => c.url)).toEqual([`${BASE}/delivered-leads/lead-1/send-again`]);
+    expect(lists().length).toBeGreaterThan(before);
+  });
+
+  it("shows the service's own words when it refuses", async () => {
+    const { adapter } = setUp([{ ...LEAD, id: 'gone' }]);
+    render(<DeliveredLeads adapter={adapter} access={manage} />);
+    await screen.findByText('Failed');
+    await userEvent.click(screen.getByRole('button', { name: /actions/i }));
+    await userEvent.click(await screen.findByRole('menuitem', { name: 'Send again' }));
+    expect(await screen.findByText('Nothing here.')).toBeInTheDocument();
+  });
+
+  it('offers it only on a lead the service will send, and only to a person who may manage', async () => {
+    const first = setUp([{ ...LEAD, canSendAgain: false }]);
+    const { unmount } = render(<DeliveredLeads adapter={first.adapter} access={manage} />);
+    await screen.findByText('Failed');
+    expect(screen.queryByRole('button', { name: /actions/i })).not.toBeInTheDocument();
+    unmount();
+    render(<DeliveredLeads adapter={setUp().adapter} access={look} />);
+    await screen.findByText('Failed');
+    expect(screen.queryByRole('button', { name: /actions/i })).not.toBeInTheDocument();
+  });
+
+  it('filters on the server, and reads the list once at the start', async () => {
+    const { adapter, lists, params } = setUp();
+    render(<DeliveredLeads adapter={adapter} access={manage} />);
+    await screen.findByText('Failed');
+    expect(lists()).toHaveLength(1);
+    await userEvent.click(screen.getByRole('button', { name: /filter/i }));
+    await userEvent.click(await screen.findByRole('combobox', { name: 'Filter field' }));
+    for (const name of ['Channel', 'Delivery', 'Received', 'Test lead']) expect(await screen.findByRole('option', { name })).toBeInTheDocument();
+    await userEvent.click(screen.getByRole('option', { name: 'Test lead' }));
+    await userEvent.click(await screen.findByRole('button', { name: 'Apply' }));
+    await waitFor(() => expect(params().get('isTest')).toBe('true'));
+  });
+
+  it('reads nothing for a person without access, and an adapter without the calls lists nothing', async () => {
+    const { adapter, calls } = setUp();
+    const { unmount } = render(<DeliveredLeads adapter={adapter} access={{ view: false, manage: false }} />);
+    expect(screen.getByText("You don't have access to this page.")).toBeInTheDocument();
+    expect(calls).toHaveLength(0);
+    unmount();
+    const own: LeadCaptureAdapter = { ...adapter, deliveredLeads: undefined };
+    render(<DeliveredLeads adapter={own} access={manage} />);
+    await waitFor(() => expect(screen.queryByText('lead@example.com')).not.toBeInTheDocument());
+  });
+});
+
+describe('createKeyAdapter delivered leads', () => {
+  it('sends every filter by the name the service knows', async () => {
+    const { adapter, params } = setUp();
+    await adapter.deliveredLeads!.list({
+      page: 2,
+      pageSize: 50,
+      search: 'a&b',
+      sort: { id: 'deliveryStatus', desc: false },
+      platforms: ['facebook', 'google'],
+      sourceIds: ['src-1'],
+      statuses: ['FAILED', 'NONE'],
+      isTest: false,
+      receivedFrom: '2026-11-01T00:00:00.000Z',
+      receivedTo: '2026-11-30T23:59:59.999Z',
+    });
+    expect([...params()]).toEqual([
+      ['page', '2'],
+      ['pageSize', '50'],
+      ['search', 'a&b'],
+      ['sort', 'deliveryStatus'],
+      ['order', 'asc'],
+      ['platform', 'facebook'],
+      ['platform', 'google'],
+      ['source', 'src-1'],
+      ['status', 'FAILED'],
+      ['status', 'NONE'],
+      ['isTest', 'false'],
+      ['receivedFrom', '2026-11-01T00:00:00.000Z'],
+      ['receivedTo', '2026-11-30T23:59:59.999Z'],
+    ]);
+  });
+});

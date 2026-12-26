@@ -1,4 +1,4 @@
-import type { LeadField, LeadSource } from '../dist/index.js';
+import type { DeliveredLead, LeadField, LeadSource } from '../dist/index.js';
 
 export const BASE = '/api/lead-capture';
 
@@ -16,6 +16,25 @@ export const SOURCE: LeadSource = {
   createdAt: '2026-11-01T08:00:00Z',
 };
 
+export const LEAD: DeliveredLead = {
+  id: 'lead-1',
+  sourceId: 'src-1',
+  sourceName: 'Example Page',
+  platform: 'facebook',
+  formId: '200',
+  formName: 'Brochure',
+  name: 'Example Person',
+  email: 'lead@example.com',
+  phone: '+15550100001',
+  isTest: false,
+  duplicateOf: null,
+  receivedAt: '2026-11-15T05:12:00Z',
+  deliveryStatus: 'FAILED',
+  lastAttemptAt: '2026-11-16T13:48:00Z',
+  lastError: 'The receiver answered 500.',
+  canSendAgain: true,
+};
+
 const FIELDS: LeadField[] = [
   { key: 'name', label: 'Name', type: 'name' },
   { key: 'notes', label: 'Lead notes', type: 'notes' },
@@ -30,7 +49,7 @@ export interface Call {
 
 /** A fetch that answers the public routes the way a host's forwarding route
  * would, and records every call. */
-export function serviceFetch(sources: LeadSource[] = [SOURCE]) {
+export function serviceFetch(sources: LeadSource[] = [SOURCE], leads: DeliveredLead[] = [LEAD]) {
   const calls: Call[] = [];
   const json = (body: unknown, status = 200) =>
     new Response(status === 204 ? null : JSON.stringify(body), { status, headers: { 'Content-Type': 'application/json' } });
@@ -47,6 +66,11 @@ export function serviceFetch(sources: LeadSource[] = [SOURCE]) {
     if (route === 'PUT /fields') return json({ data: body, isDefault: false });
     if (route === 'GET /sources/src-1/forms')
       return json({ formsMode: 'all', formIds: [], tosAccepted: true, data: [{ id: '200', name: 'Brochure', status: 'ACTIVE', createdAt: null }] });
+    if (route.startsWith('GET /delivered-leads?')) return json({ data: leads, total: leads.length });
+    if (route === 'POST /delivered-leads/lead-1/send-again') {
+      leads = leads.map((l) => ({ ...l, deliveryStatus: 'PENDING', lastError: null, canSendAgain: false }));
+      return json(leads[0]);
+    }
     if (route === 'GET /webhooks') return json({ data: [] });
     return json({ error: { code: 'not_found', message: 'Nothing here.' } }, 404);
   };

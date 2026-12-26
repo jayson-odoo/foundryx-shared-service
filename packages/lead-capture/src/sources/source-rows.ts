@@ -4,7 +4,7 @@
  * list itself and nothing here runs.
  */
 import { applyClientQuery, type ClientListSpec } from '@/lib/client-list-query';
-import type { FilterGroup, ListQuery, ListResult } from '@/types/resource';
+import type { FilterCondition, FilterGroup, ListQuery, ListResult } from '@/types/resource';
 import type { HostSource, HostSourceKind, LeadCaptureAdapter, LeadSource, SourceQuery } from '../types';
 import { PLATFORM_LABELS } from './source-status';
 
@@ -32,13 +32,16 @@ function hostRow(kind: HostSourceKind, source: HostSource): SourceRow {
 export const channelLabel = (row: SourceRow): string =>
   row.host?.kind.label ?? PLATFORM_LABELS[row.platform] ?? row.platform;
 
-function valuesOf(group: FilterGroup | null | undefined, field: string): string[] {
+/** The conditions that all apply (an "any of" group has none here). */
+export function conditionsOf(group: FilterGroup | null | undefined): FilterCondition[] {
   if (!group || group.combinator !== 'and') return [];
-  return group.rules.flatMap((rule) => {
-    if (rule.kind === 'group') return valuesOf(rule, field);
-    if (rule.field !== field) return [];
-    return Array.isArray(rule.value) ? rule.value.map(String) : rule.value ? [String(rule.value)] : [];
-  });
+  return group.rules.flatMap((rule) => (rule.kind === 'group' ? conditionsOf(rule) : [rule]));
+}
+
+export function valuesOf(group: FilterGroup | null | undefined, field: string): string[] {
+  return conditionsOf(group)
+    .filter((rule) => rule.field === field)
+    .flatMap(({ value }) => (Array.isArray(value) ? value.map(String) : value ? [String(value)] : []));
 }
 
 /** The list shell's query as the adapter's plain one. */

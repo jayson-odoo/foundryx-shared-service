@@ -41,6 +41,40 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/lead-capture/delivered-leads": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Delivered Leads */
+        get: operations["delivered_leads_api_v1_lead_capture_delivered_leads_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/lead-capture/delivered-leads/{lead_id}/send-again": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Send Lead Again */
+        post: operations["send_lead_again_api_v1_lead_capture_delivered_leads__lead_id__send_again_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/lead-capture/deliveries/{delivery_id}/redeliver": {
         parameters: {
             query?: never;
@@ -828,6 +862,51 @@ export interface components {
              */
             isDefault: boolean;
         };
+        /**
+         * DeliveredLeadItem
+         * @description A lead and how its sending went, on the gateway (``/delivered-leads``).
+         */
+        DeliveredLeadItem: {
+            /** Cansendagain */
+            canSendAgain: unknown;
+            /** Deliverystatus */
+            deliveryStatus: unknown;
+            /** Duplicateof */
+            duplicateOf?: unknown;
+            /** Email */
+            email?: unknown;
+            /** Formid */
+            formId?: unknown;
+            /** Formname */
+            formName?: unknown;
+            /** Id */
+            id: unknown;
+            /** Istest */
+            isTest: unknown;
+            /** Lastattemptat */
+            lastAttemptAt?: unknown;
+            /** Lasterror */
+            lastError?: unknown;
+            /** Name */
+            name?: unknown;
+            /** Phone */
+            phone?: unknown;
+            /** Platform */
+            platform: unknown;
+            /** Receivedat */
+            receivedAt: unknown;
+            /** Sourceid */
+            sourceId: unknown;
+            /** Sourcename */
+            sourceName: unknown;
+        };
+        /** DeliveredLeadPage */
+        DeliveredLeadPage: {
+            /** Data */
+            data: components["schemas"]["DeliveredLeadItem"][];
+            /** Total */
+            total: number;
+        };
         /** FacebookLogin */
         FacebookLogin: {
             /** Expiresat */
@@ -1442,6 +1521,82 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["ConnectSessionCreated"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    delivered_leads_api_v1_lead_capture_delivered_leads_get: {
+        parameters: {
+            query?: {
+                search?: string | null;
+                source?: string[] | null;
+                platform?: string[] | null;
+                status?: ("NONE" | "PENDING" | "SUCCESS" | "FAILED")[] | null;
+                isTest?: boolean | null;
+                receivedFrom?: string | null;
+                receivedTo?: string | null;
+                sort?: "receivedAt" | "sourceName" | "platform" | "formName" | "email" | "phone" | "isTest" | "deliveryStatus";
+                order?: "asc" | "desc";
+                page?: number;
+                pageSize?: number;
+            };
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DeliveredLeadPage"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    send_lead_again_api_v1_lead_capture_delivered_leads__lead_id__send_again_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                lead_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DeliveredLeadItem"];
                 };
             };
             /** @description Validation Error */

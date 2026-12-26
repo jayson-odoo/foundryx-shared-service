@@ -1,5 +1,7 @@
 import type { StatusRegistry } from '@/components/platform/status-badge';
 import type { LeadCaptureMessages } from '../messages';
+import { DELIVERY_STATUS_REGISTRY } from '../sources/source-status';
+import type { DeliveredLeadStatus } from '../types';
 import type { LeadEvent, LeadFieldType } from '../types/lead-capture';
 import type { LeadSourceStatus } from '../types/lead-capture-wizard';
 
@@ -21,6 +23,16 @@ export function fieldTypeLabels(words: LeadCaptureMessages): Record<LeadFieldTyp
     email: words.fieldTypeEmail,
     notes: words.fieldTypeNotes,
     text: words.fieldTypeText,
+  };
+}
+
+/** Delivery state pill, worst first as the filter lists it. */
+export function deliveryStatuses(words: LeadCaptureMessages): StatusRegistry<DeliveredLeadStatus> {
+  return {
+    FAILED: { ...DELIVERY_STATUS_REGISTRY.FAILED, label: words.deliveryFailed },
+    PENDING: { ...DELIVERY_STATUS_REGISTRY.PENDING, label: words.deliverySending },
+    SUCCESS: { ...DELIVERY_STATUS_REGISTRY.SUCCESS, label: words.deliveryDelivered },
+    NONE: { label: words.deliveryNotSent, tone: 'secondary' },
   };
 }
 

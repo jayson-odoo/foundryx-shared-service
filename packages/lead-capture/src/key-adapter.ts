@@ -1,13 +1,29 @@
 import { createTransport, SharedServiceError, type TransportOptions } from '@foundryx/shared-service-client';
 import { LeadCaptureError } from './lib/errors';
 import { pageSources } from './sources/source-rows';
-import type { LeadCaptureAdapter, LeadSource } from './types';
+import type { DeliveredLead, DeliveredLeadQuery, LeadCaptureAdapter, LeadSource } from './types';
 import type { LeadFieldList, LeadFormList, LeadFormQuestions, LeadReceiverCreated, LeadReceiverItem } from './types/lead-capture';
 
 export interface KeyAdapterOptions extends TransportOptions {
   /** The shared service's leads address, shown on Delivery to a pull-only
    * product. Without it the adapter has no receiver calls. */
   leadsUrl?: string;
+}
+
+function deliveredLeadParams(query: DeliveredLeadQuery): URLSearchParams {
+  const params = new URLSearchParams({ page: String(query.page), pageSize: String(query.pageSize) });
+  if (query.search) params.set('search', query.search);
+  if (query.sort) {
+    params.set('sort', query.sort.id);
+    params.set('order', query.sort.desc ? 'desc' : 'asc');
+  }
+  query.platforms.forEach((v) => params.append('platform', v));
+  query.sourceIds.forEach((v) => params.append('source', v));
+  query.statuses.forEach((v) => params.append('status', v));
+  if (query.isTest !== undefined) params.set('isTest', String(query.isTest));
+  if (query.receivedFrom) params.set('receivedFrom', query.receivedFrom);
+  if (query.receivedTo) params.set('receivedTo', query.receivedTo);
+  return params;
 }
 
 /**
@@ -47,6 +63,11 @@ export function createKeyAdapter({ leadsUrl, ...options }: KeyAdapterOptions): L
     saveFieldMap: (id, formId, map) => call<LeadSource>('PUT', source(id, '/field-map'), { formId, map }),
     getFields: () => call<LeadFieldList>('GET', '/fields'),
     saveFields: (fields) => call<LeadFieldList>('PUT', '/fields', fields),
+    deliveredLeads: {
+      list: (query) =>
+        call<{ data: DeliveredLead[]; total: number }>('GET', `/delivered-leads?${deliveredLeadParams(query)}`),
+      sendAgain: (id) => call<DeliveredLead>('POST', `/delivered-leads/${encodeURIComponent(id)}/send-again`),
+    },
     receivers: leadsUrl
       ? {
           pullUrl: leadsUrl,

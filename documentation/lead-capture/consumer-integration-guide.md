@@ -399,7 +399,7 @@ into your CRM use `GET /leads` (section 6).
   {"id": "e3a1...", "sourceId": "9c1f...", "sourceName": "Example Page", "platform": "facebook",
    "formId": "200", "formName": "Brochure", "name": "Example Person", "email": "lead@example.com",
    "phone": "+15550100001", "isTest": false, "duplicateOf": null, "receivedAt": "2026-11-15T05:12:00Z",
-   "deliveryStatus": "FAILED", "lastAttemptAt": "2026-11-16T13:48:00Z", "lastError": "HTTP 500",
+   "deliveryStatus": "FAILED", "lastAttemptAt": "2026-11-16T13:48:00Z", "lastError": "Consumer returned 500.",
    "canSendAgain": true}
 ], "total": 1}
 ```

@@ -3,7 +3,7 @@
 import { useCallback, useEffect, useState } from 'react';
 import { useLeadCapture } from '../context';
 import { leadCaptureErrorMessage } from '../lib/errors';
-import type { LeadReceiverCalls } from '../types';
+import type { DeliveredLeadCalls, LeadReceiverCalls } from '../types';
 import type {
   LeadEvent,
   LeadField,
@@ -35,6 +35,16 @@ const NO_RECEIVERS: LeadReceiverCalls = {
 /** The adapter's receiver calls (`LeadDelivery` only). */
 export function useReceiverCalls(): LeadReceiverCalls {
   return useLeadCapture().adapter.receivers ?? NO_RECEIVERS;
+}
+
+const NO_DELIVERED_LEADS: DeliveredLeadCalls = {
+  list: async () => ({ data: [], total: 0 }),
+  sendAgain: () => Promise.reject(new Error('The adapter has no delivered leads.')),
+};
+
+/** The adapter's delivered lead calls (`DeliveredLeads` only). */
+export function useDeliveredLeadCalls(): DeliveredLeadCalls {
+  return useLeadCapture().adapter.deliveredLeads ?? NO_DELIVERED_LEADS;
 }
 
 /** Run one async call with a busy flag. */

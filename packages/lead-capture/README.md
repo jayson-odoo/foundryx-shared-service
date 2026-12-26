@@ -1,6 +1,6 @@
 # @foundryx/lead-capture
 
-The screens that set up lead capture, for any host that reaches the shared service: the sources (Facebook, Google Ads) with connect, reconnect and disconnect, the lead fields with each form's matching, and the delivery of leads. The shared service's own app uses the same source, so there is one copy.
+The screens that set up lead capture, for any host that reaches the shared service: the sources (Facebook, Google Ads) with connect, reconnect and disconnect, the lead fields with each form's matching, the delivery of leads, and the leads already sent. The shared service's own app uses the same source, so there is one copy.
 
 ## Install
 
@@ -24,7 +24,7 @@ Create the adapter once (module level or `useMemo`): a new adapter object reads 
 
 | Method and path | Right | Screen |
 | --- | --- | --- |
-| `GET /sources` | view | Sources, Fields |
+| `GET /sources` | view | Sources, Fields, Delivered leads |
 | `DELETE /sources/{id}` | manage | Sources, with `allowDisconnect` |
 | `POST /connect-sessions` | manage | Sources |
 | `GET /sources/{id}/forms` | view | Fields |
@@ -32,6 +32,8 @@ Create the adapter once (module level or `useMemo`): a new adapter object reads 
 | `PUT /sources/{id}/field-map` | manage | Fields |
 | `GET /fields` | view | Fields |
 | `PUT /fields` | manage | Fields, unless `hideFieldList` |
+| `GET /delivered-leads` | view | Delivered leads |
+| `POST /delivered-leads/{id}/send-again` | manage | Delivered leads |
 | `GET`, `POST /webhooks`, `DELETE /webhooks/{id}`, `POST /webhooks/{id}/test` | manage | Delivery only |
 
 Never forward `/keys`, `/settings`, `/facebook/*`, `/google/*` or `/leads` for this package. `POST /webhooks` answers a signing secret once: a host that manages its receiver on its own server mounts no `LeadDelivery` and forwards no `/webhooks`.
@@ -50,6 +52,8 @@ On every screen:
 | `className`, `hideHeader` | `dark` for dark mode; the host draws the title. |
 
 `LeadSources` also takes `onOpenSource` or `sourceHref`, `onMapFields` (where "Map fields" goes), `allowDisconnect` and `hostKinds`. Disconnect counts down ten seconds with a Cancel; leaving the page before that stops it. `LeadFields` takes `hideFieldList` and `initialSourceId`. Column choices are kept in the viewer's browser.
+
+`DeliveredLeads` takes only the options above. It shows names, emails and phones, so give `view` to people who may see leads. "Send again" is on a row only while the service would send something; the service records it under the key's name, so the host's server records which person asked. It also reads `GET /sources`, for the filter.
 
 ### The host's own kind of source
 
