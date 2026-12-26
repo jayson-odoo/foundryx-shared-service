@@ -102,6 +102,7 @@ export function useLeadDeliveriesListConfig(): ResourceListConfig<DeliveredLead>
 
     const columns: ColumnDef<DeliveredLead>[] = [
       // First = the column a phone keeps in view beside the row's menu.
+      // The one column that does not sort: the name is stored encrypted.
       column('name', words.fieldTypeName, 180, (r) => r.name, { sortable: false }),
       column('receivedAt', words.received, 200, (r) => formatDmyDateTime(r.receivedAt)),
       column('deliveryStatus', words.deliveryTitle, 130, (r) => r.deliveryStatus, {
@@ -112,10 +113,8 @@ export function useLeadDeliveriesListConfig(): ResourceListConfig<DeliveredLead>
       column('formName', words.form, 180, (r) => r.formName),
       column('email', words.fieldTypeEmail, 220, (r) => r.email),
       column('phone', words.fieldTypePhone, 160, (r) => r.phone),
-      column('lastAttemptAt', words.lastSent, 200, (r) => (r.lastAttemptAt ? formatDmyDateTime(r.lastAttemptAt) : null), {
-        sortable: false,
-      }),
-      column('lastError', words.reason, 220, (r) => r.lastError, { sortable: false }),
+      column('lastAttemptAt', words.lastSent, 200, (r) => (r.lastAttemptAt ? formatDmyDateTime(r.lastAttemptAt) : null)),
+      column('lastError', words.reason, 220, (r) => r.lastError),
       column('isTest', words.testLead, 110, (r) => (r.isTest ? words.yes : words.no)),
       {
         id: 'actions',

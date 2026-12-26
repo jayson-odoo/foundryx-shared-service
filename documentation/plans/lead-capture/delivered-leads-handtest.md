@@ -11,11 +11,12 @@ crew test copy
 3. Clear it, choose Delivery, tick Failed, apply.
 4. Clear it, choose Received, pick today for both days, apply.
 5. Clear it and press the Received column title twice.
-6. Open the menu of the failed lead and press Send again.
-7. Open the menu of the same lead again at once.
-8. Look at the lead without a delivery.
-9. Sign in as a person who may only view, and open the list.
-10. Repeat steps 1, 3 and 6 at phone width.
+6. Press the Last sent column title, then the Reason column title.
+7. Open the menu of the failed lead and press Send again.
+8. Open the menu of the same lead again at once.
+9. Look at the lead without a delivery.
+10. Sign in as a person who may only view, and open the list.
+11. Repeat steps 1, 3 and 7 at phone width.
 
 ## Expected
 - Step 1: every lead of this company only, newest first, each with channel, source, form, name, email, phone, delivery and last sent.
@@ -23,8 +24,9 @@ crew test copy
 - Step 3: only leads that say Failed.
 - Step 4: only leads received today.
 - Step 5: oldest first, also on page 2.
-- Step 6: "Lead sent again.", and the lead says Sending or Delivered.
-- Step 7: there is no Send again while it says Sending, and until a minute after it says Delivered.
-- Step 8: it says Not sent, and it has no Send again.
-- Step 9: the same list, and no row has a menu.
-- Step 10: the same, with no sideways page scroll.
+- Step 6: the list follows that column; leads with nothing in it come last.
+- Step 7: "Lead sent again.", and the lead says Sending or Delivered.
+- Step 8: there is no Send again while it says Sending, and until a minute after it says Delivered.
+- Step 9: it says Not sent, and it has no Send again.
+- Step 10: the same list, and no row has a menu.
+- Step 11: the same, with no sideways page scroll.

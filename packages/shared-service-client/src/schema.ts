@@ -1544,7 +1544,7 @@ export interface operations {
                 isTest?: boolean | null;
                 receivedFrom?: string | null;
                 receivedTo?: string | null;
-                sort?: "receivedAt" | "sourceName" | "platform" | "formName" | "email" | "phone" | "isTest" | "deliveryStatus";
+                sort?: "receivedAt" | "sourceName" | "platform" | "formName" | "email" | "phone" | "isTest" | "deliveryStatus" | "lastAttemptAt" | "lastError";
                 order?: "asc" | "desc";
                 page?: number;
                 pageSize?: number;

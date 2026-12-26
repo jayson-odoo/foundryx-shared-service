@@ -194,6 +194,7 @@ def deliveries_of(db: Session, tenant_id: str, lead_ids: Sequence[str]) -> Dict[
         )
         .outerjoin(LcWebhookEndpoint, _receiver_of(tenant_id))
         .filter(LcDelivery.tenant_id == tenant_id, LcDelivery.lead_id.in_(lead_ids))
+        .order_by(LcDelivery.last_error, LcDelivery.id)  # which reason ``last_try`` shows
         .all()
     )
     for lead_id, *delivery in rows:
@@ -228,19 +229,56 @@ def delivery_status(deliveries: Sequence[DeliveryState]) -> str:
     return max((state_of(d) for d in counting(deliveries)), key=lambda s: _RANK[s], default=NOT_SENT)
 
 
-def _state_rank(db: Session, tenant_id: str):
-    """``delivery_status`` per lead as a number, for the sort and the filter."""
-    rank = case(
+def last_try(deliveries: Sequence[DeliveryState]) -> Tuple[Optional[datetime], Optional[str]]:
+    """When the lead was last tried, and why its state is what it is: the first
+    reason, by its text, of the deliveries in that state. ``_last_try`` = the same in SQL."""
+    counted, status = counting(deliveries), delivery_status(deliveries)
+    return (
+        max((d.last_attempt_at for d in counted if d.last_attempt_at), default=None),
+        next((d.last_error for d in counted if d.last_error and state_of(d) == status), None),
+    )
+
+
+def _rank():
+    """``state_of`` one delivery as a number."""
+    return case(
         (LcDelivery.status == DELIVERY_FAILED, _RANK[DELIVERY_FAILED]),
         (and_(LcDelivery.status == DELIVERY_PENDING, LcDelivery.last_error.isnot(None)), _RANK[RETRYING]),
         (LcDelivery.status == DELIVERY_PENDING, _RANK[DELIVERY_PENDING]),
         else_=_RANK[DELIVERY_SUCCESS],
     )
+
+
+def _state_rank(db: Session, tenant_id: str):
+    """``delivery_status`` per lead as a number, for the sort and the filter."""
+    rank = _rank()
     in_use = func.max(case((LcWebhookEndpoint.active.is_(True), rank)))
     return (
-        db.query(LcDelivery.lead_id.label("lead_id"), func.coalesce(in_use, func.max(rank)).label("rank"))
+        db.query(
+            LcDelivery.lead_id.label("lead_id"),
+            func.coalesce(in_use, func.max(rank)).label("rank"),
+            in_use.isnot(None).label("in_use"),  # a receiver in use has the lead
+        )
         .outerjoin(LcWebhookEndpoint, _receiver_of(tenant_id))
         .filter(LcDelivery.tenant_id == tenant_id)
+        .group_by(LcDelivery.lead_id)
+        .subquery()
+    )
+
+
+def _last_try(db: Session, tenant_id: str, ranks):
+    """``last_try`` per lead, for the sort; ``ranks`` = ``_state_rank``."""
+    reason = case((_rank() == ranks.c.rank, func.nullif(LcDelivery.last_error, "")))
+    return (
+        db.query(
+            LcDelivery.lead_id.label("lead_id"),
+            func.max(LcDelivery.last_attempt_at).label("lastAttemptAt"),
+            func.min(reason).label("lastError"),
+        )
+        .join(ranks, ranks.c.lead_id == LcDelivery.lead_id)
+        .outerjoin(LcWebhookEndpoint, _receiver_of(tenant_id))
+        .filter(LcDelivery.tenant_id == tenant_id)
+        .filter(or_(ranks.c.in_use.is_(False), LcWebhookEndpoint.active.is_(True)))
         .group_by(LcDelivery.lead_id)
         .subquery()
     )
@@ -321,7 +359,8 @@ def lead_rows(
     if end is not None:
         q = q.filter(LcLead.received_at < end)
     column = _LEAD_SORT.get(sort or "", LcLead.received_at)
-    if statuses or sort == "deliveryStatus":
+    by_try = sort in ("lastAttemptAt", "lastError")
+    if statuses or by_try or sort == "deliveryStatus":
         ranks = _state_rank(db, tenant_id)
         state = func.coalesce(ranks.c.rank, _RANK[NOT_SENT])
         q = q.outerjoin(ranks, ranks.c.lead_id == LcLead.id)
@@ -329,8 +368,14 @@ def lead_rows(
             q = q.filter(state.in_([_RANK[s] for s in statuses]))
         if sort == "deliveryStatus":
             column = state
+        if by_try:
+            tries = _last_try(db, tenant_id, ranks)
+            q = q.outerjoin(tries, tries.c.lead_id == LcLead.id)
+            column = tries.c[sort]
     total = q.count()
     primary = column.asc() if order == "asc" else column.desc()
+    if by_try:
+        primary = primary.nulls_last()  # nothing to show = last, both ways
     offset, size = _page(page, page_size)
     rows = q.order_by(primary, LcLead.id.asc()).offset(offset).limit(size).all()
     deliveries = deliveries_of(db, tenant_id, [lead.id for lead, _ in rows])

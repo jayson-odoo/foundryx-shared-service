@@ -253,7 +253,8 @@ def delivered_leads(
     receivedFrom: Optional[str] = Query(default=None, max_length=40),
     receivedTo: Optional[str] = Query(default=None, max_length=40),
     sort: Literal[
-        "receivedAt", "sourceName", "platform", "formName", "email", "phone", "isTest", "deliveryStatus"
+        "receivedAt", "sourceName", "platform", "formName", "email", "phone", "isTest", "deliveryStatus",
+        "lastAttemptAt", "lastError",
     ] = Query(default="receivedAt"),
     order: Literal["asc", "desc"] = Query(default="desc"),
     page: int = Query(default=0, ge=0, le=100_000),

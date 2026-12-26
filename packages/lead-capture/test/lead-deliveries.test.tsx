@@ -42,11 +42,12 @@ describe('LeadDeliveries in a plain page', () => {
     render(<LeadDeliveries adapter={adapter} access={manage} />);
     await screen.findByText('lead@example.com');
     for (const [title, sort] of [['Last sent', 'lastAttemptAt'], ['Reason', 'lastError']]) {
-      await userEvent.click(within(screen.getByRole('columnheader', { name: title })).getByText(title));
+      await userEvent.click(within(await screen.findByRole('columnheader', { name: title })).getByText(title));
       await waitFor(() => expect(params().get('sort')).toBe(sort));
+      await userEvent.keyboard('{Escape}'); // the title opens its menu too
     }
     const before = lists().length;
-    await userEvent.click(within(screen.getByRole('columnheader', { name: 'Name' })).getByText('Name'));
+    await userEvent.click(within(await screen.findByRole('columnheader', { name: 'Name' })).getByText('Name'));
     expect(lists().length).toBe(before);
   });
 

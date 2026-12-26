@@ -2,7 +2,9 @@ import type { ListQuery } from '@/types/resource';
 import { conditionsOf, valuesOf } from '../sources/source-rows';
 import type { DeliveredLeadQuery } from '../types';
 
-const SORTS = new Set(['receivedAt', 'sourceName', 'platform', 'formName', 'email', 'phone', 'isTest', 'deliveryStatus']);
+const SORTS = new Set([
+  'receivedAt', 'sourceName', 'platform', 'formName', 'email', 'phone', 'isTest', 'deliveryStatus', 'lastAttemptAt', 'lastError',
+]);
 
 /** The list shell's query as the adapter's plain one. Days arrive as exact
  * times already (`lib/date-filter.ts`). */

@@ -87,12 +87,11 @@ def _receivers(db: Session, tenant_id: str) -> List[LcWebhookEndpoint]:
 
 def _item(row: LeadRow, receivers: Sequence[LcWebhookEndpoint], now: datetime) -> schemas.DeliveredLeadItem:
     values = staff_list_service.lead_values(row)
-    counted = staff_list_service.counting(row.deliveries)
-    worst = [d for d in counted if staff_list_service.state_of(d) == values["deliveryStatus"] and d.last_error]
+    last_attempt_at, last_error = staff_list_service.last_try(row.deliveries)
     return schemas.DeliveredLeadItem(
         **values,
-        lastAttemptAt=max((d.last_attempt_at for d in counted if d.last_attempt_at), default=None),
-        lastError=worst[0].last_error if worst else None,
+        lastAttemptAt=last_attempt_at,
+        lastError=last_error,
         canResend=row.lead.purged_at is None and any(_plan(row.deliveries, receivers, now)),
     )
 
