@@ -702,15 +702,16 @@ class DocumentService:
         sort_by: Optional[str],
         sort_dir: str,
     ) -> str:
+        # Ticked rows go in whatever the search says now: the screen keeps the ticks.
         rows, _ = self.list_types(
-            tenant_id, page=0, page_size=100_000, search=search,
+            tenant_id, page=0, page_size=100_000, search=None if ids else search,
             sort_by=sort_by, sort_dir=sort_dir,
         )
         labels = {
             "name": "Name",
             "description": "Description",
             "allowedExts": "Allowed types",
-            "maxMb": "Max MB",
+            "maxMb": "Max size",
             "fileCount": "Files",
         }
         return csv_text(
@@ -721,7 +722,7 @@ class DocumentService:
                 "name": t.name,
                 "description": t.description,
                 "allowedExts": ", ".join(t.allowed_exts) or "Any",
-                "maxMb": "Tenant default" if t.max_mb is None else t.max_mb,
+                "maxMb": "Tenant default" if t.max_mb is None else f"{t.max_mb} MB",
                 "fileCount": t.file_count,
             },
         )

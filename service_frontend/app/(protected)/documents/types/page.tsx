@@ -222,7 +222,7 @@ export default function DocumentTypesPage() {
         { id: 'name', label: 'Name' },
         { id: 'description', label: 'Description' },
         { id: 'allowedExts', label: 'Allowed types' },
-        { id: 'maxMb', label: 'Max MB' },
+        { id: 'maxMb', label: 'Max size' },
         { id: 'fileCount', label: 'Files' },
       ],
       actions,

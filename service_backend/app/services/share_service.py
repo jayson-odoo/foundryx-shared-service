@@ -403,8 +403,9 @@ class ShareService:
         time_zones: Tuple[Optional[str], ...] = (),
     ) -> str:
         """The rows as the screen words them; days in the first usable of ``time_zones``."""
+        # Ticked rows go in whatever the search says now: the screen keeps the ticks.
         rows, _ = self.list_shares(
-            tenant_id, page=0, page_size=100_000, search=search,
+            tenant_id, page=0, page_size=100_000, search=None if ids else search,
             sort_by=sort_by, sort_dir=sort_dir, disabled=disabled,
         )
         labels = {

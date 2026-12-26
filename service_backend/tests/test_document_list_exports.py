@@ -47,7 +47,7 @@ def test_types_file_holds_the_ticked_rows_and_columns(client, h):
     two = _type(client, h, "Zz two", allowedExts=["pdf", "docx"], maxMb=5)
     three = _type(client, h, "Zz three")
     assert _file(client, h, TYPES, columns="maxMb,name", ids=f"{two},{three}", sort_by="name", sort_dir="desc") == [
-        ["Max MB", "Name"], ["5", "Zz two"], ["Tenant default", "Zz three"],
+        ["Max size", "Name"], ["5 MB", "Zz two"], ["Tenant default", "Zz three"],
     ]
     assert _file(client, h, TYPES, columns="allowedExts,fileCount", ids=two) == [["Allowed types", "Files"], ["pdf, docx", "0"]]
 
@@ -96,11 +96,20 @@ def test_the_id_of_another_tenants_row_brings_nothing(client, h, session_factory
     db = session_factory()
     other = db.query(Tenant).filter(Tenant.slug == "platform").one()
     theirs = AttachmentType(tenant_id=other.id, name="Zz theirs", allowed_exts_json=[])
+    link = db.get(FileShare, _share(client, h, "Zz one"))
+    link.tenant_id = other.id
     db.add(theirs)
     db.commit()
     assert _file(client, h, TYPES, columns="name", ids=theirs.id) == [["Name"]]
+    assert _file(client, h, SHARES, columns="target", ids=link.id) == [["Target"]]
+
+
+def test_ticked_rows_stay_in_the_file_when_the_search_has_moved_on(client, h):
+    kept, link = _type(client, h, "Zz one"), _share(client, h, "Zz one")
+    assert _file(client, h, TYPES, columns="name", ids=kept, search="nothing like it") == [["Name"], ["Zz one"]]
+    assert _file(client, h, SHARES, columns="target", ids=link, search="nothing like it") == [["Target"], ["Zz one"]]
 
 
 def test_a_file_without_a_column_choice_holds_every_column(client, h):
-    assert _file(client, h, TYPES)[0] == ["Name", "Description", "Allowed types", "Max MB", "Files"]
+    assert _file(client, h, TYPES)[0] == ["Name", "Description", "Allowed types", "Max size", "Files"]
     assert _file(client, h, SHARES)[0] == ["Target", "General access", "Access", "Created by", "Expiry", "Created"]
