@@ -46,7 +46,6 @@ from modules.autocount.sinks import SINK_LOGGING
 from modules.autocount.sinks_sorento import (
     AR_KNOCKOFFS_CONTRACT_VERSION,
     CONTRACT_GATED_ENTITIES,
-    PUSH_REFUSES_LOGGING_FALLBACK,
     ContractVersion,
     SorentoContractInfo,
     SorentoSink,
@@ -91,7 +90,6 @@ def test_pushed_after_the_billing_documents_it_points_at():
 
 def test_no_deletions_door_and_never_the_logging_fallback():
     assert KO in NO_DELETION_ENTITY_TYPES
-    assert KO in PUSH_REFUSES_LOGGING_FALLBACK
 
 
 # ── G. registration ──────────────────────────────────────────────────────────

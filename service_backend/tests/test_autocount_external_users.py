@@ -51,7 +51,6 @@ from modules.autocount.services.sync_service import CANONICAL_MODELS
 from modules.autocount.sinks_sorento import (
     CONTRACT_GATED_ENTITIES,
     EXTERNAL_USERS_CONTRACT_VERSION,
-    PUSH_REFUSES_LOGGING_FALLBACK,
     ContractVersion,
     SorentoContractInfo,
     SorentoSink,
@@ -199,7 +198,6 @@ def test_the_door_needs_the_version_and_the_advertised_name(version, entities, o
 def test_the_gate_is_wired_everywhere():
     assert CONTRACT_GATED_ENTITIES[ENTITY_USER] == (EXTERNAL_USERS_CONTRACT_VERSION, "external_user")
     assert sorento_supports_entity(ENTITY_USER) is False
-    assert ENTITY_USER in PUSH_REFUSES_LOGGING_FALLBACK
     assert ENTITY_USER in NO_DELETION_ENTITY_TYPES
     assert (
         CompanyService._CONTRACT_GATE_REQUIRED_VERSIONS[ENTITY_USER]

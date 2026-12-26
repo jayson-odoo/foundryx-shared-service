@@ -341,7 +341,9 @@ Cancel SO (`XS`), Cancel PO (`XP`), Consignment (`Consignment`) and Consignment 
 - **Paths and gate:** `cancel_sales_orders`, `cancel_purchase_orders`, `consignments`,
   `consignment_returns`. Each needs contract >= 2.8 with its own name in `entities`
   (`CONTRACT_GATED_ENTITIES`). Below that gate `auto_push` and `approve()` refuse with
-  `CONTRACT_GATE`, and rows stay STAGED (`PUSH_REFUSES_LOGGING_FALLBACK`).
+  `CONTRACT_GATE`, and rows stay STAGED. This holds for every row of `CONTRACT_GATED_ENTITIES`: there is
+  no second list to keep (F1326, brand and branch were missing from it). A CRM that does not answer its
+  version is not "too old": the rows stay STAGED too, and the run says that Sorento did not answer.
 - **Body:** `{companyCode, book, records}`. `book` is the book of the company's own `delivery_orders`
   feed row, else its `goods_receive_notes` row (`http_source.book.linked_document_book`). It fails
   closed when the company has none.
@@ -416,8 +418,8 @@ matching CRM change is a review finding.
   null-safe with an `EInvoiceColumns` presence list, so a book without e-invoice keeps syncing. The
   link is a bearer link: never logged. Details: contract copy section 12.
 - **Gates.** `billing_documents` needs contract >= 2.6 and `billing_documents` advertised;
-  `ar_outstanding` needs >= `ContractVersion(2, 10)` and `ar_outstanding` advertised. All five are in
-  `PUSH_REFUSES_LOGGING_FALLBACK`.
+  `ar_outstanding` needs >= `ContractVersion(2, 10)` and `ar_outstanding` advertised. A shut
+  gate refuses the push, as for every gated entity.
   - **Contract versions compare as `(major, minor)` integers** (`ContractVersion`, BL-SS-289): the
     float literal `2.10` is 2.1. A new two-digit-minor threshold must be built as
     `ContractVersion(2, 10)`.
@@ -529,7 +531,7 @@ matching CRM change is a review finding.
     The fingerprint counts raw knock-off rows on purpose, not the grouped lines.
   - `AR_SNAPSHOT_ENTITY_TYPES` (`ar_outstanding`, `ar_knockoffs`, `ar_documents`) is the one list every "not an edit
     stream" check reads: hourly default cadence, no seconds cadence, not on the docs queue, not a fast
-    document. `ar_knockoffs` is in `NO_DELETION_ENTITY_TYPES` and `PUSH_REFUSES_LOGGING_FALLBACK`, and
+    document. `ar_knockoffs` is in `NO_DELETION_ENTITY_TYPES`, and
     `sweep_order_key` puts it after the credit and debit notes (2).
   - `from_date` 2026-01-01 (the earliest open target window). The first run of the task is the one-off
     history backfill through the regular paged run.
@@ -597,8 +599,8 @@ matching CRM change is a review finding.
     key sum so a new knock-off re-sends the month.
   - Line refs are NOT prefixed by the record ref: `EntityProfile.line_ref_marker` (`JE`) makes the mapped
     `{SourceKey}:{GLDtlKey}` into `{db}:JE:{SourceKey}:{GLDtlKey}` (contract 2.19).
-  - In `AR_SNAPSHOT_ENTITY_TYPES` (hourly, no seconds cadence, not on the docs queue), `NO_DELETION_ENTITY_TYPES`
-    and `PUSH_REFUSES_LOGGING_FALLBACK`. No prerequisites and no sweep order (a journal names no other record).
+  - In `AR_SNAPSHOT_ENTITY_TYPES` (hourly, no seconds cadence, not on the docs queue) and
+    `NO_DELETION_ENTITY_TYPES`. No prerequisites and no sweep order (a journal names no other record).
 - **GL accounts (`gl_accounts`, contract 2.20, lane GL-ACCOUNTS-SS).** Contract summary: plan 32 section 14c;
   plan 79; CRM copy of record `CONTRACT-gl-accounts-feed.md`. One record per book = the whole `GLMast` chart.
   - The key `Book` is the constant `GL`; `flat_source_ref` mints `{db}:GL` and refuses any other key. The line
@@ -608,5 +610,5 @@ matching CRM change is a review finding.
     delete; the fingerprint sweep reads the same aggregates. `source_modified_at` = the read time (mapping).
   - An account's line ref `{db}:GL:{AccNo}` (`line_ref_marker` `GL`) is staging identity only and is NOT on the
     wire; a duplicate `account_no` after trim is a named mapping error.
-  - Same sets as the journal lines: `AR_SNAPSHOT_ENTITY_TYPES`, `NO_DELETION_ENTITY_TYPES`,
-    `PUSH_REFUSES_LOGGING_FALLBACK`; no prerequisites. The GL journal 500 / 510 filter does not read it (yet).
+  - Same sets as the journal lines: `AR_SNAPSHOT_ENTITY_TYPES`,
+    `NO_DELETION_ENTITY_TYPES`; no prerequisites. The GL journal 500 / 510 filter does not read it (yet).
