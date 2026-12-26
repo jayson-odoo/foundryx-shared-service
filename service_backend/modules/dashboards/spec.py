@@ -40,11 +40,15 @@ FORBIDDEN_SEQUENCES = ("<", ">", "://", ";", "--", "/*")
 
 PERIODS = ("today", "yesterday", "this_week", "last_week", "this_month", "last_month",
            "this_quarter", "last_quarter", "this_year", "last_year")
+# Contract v5: periods that end today. Offered to the builder only by a product that draws `ranking` (it shipped both).
+PERIODS_TO_DATE = ("mtd", "qtd", "ytd", "last_1m", "last_3m", "last_6m", "last_12m")
+PERIODS_ALL = PERIODS + PERIODS_TO_DATE
+LAYOUTS = ("race", "podium")
 SHOWS_ALL = ("number", "kpi_target", "gauge", "line", "area", "bar", "stacked_bar", "combo", "pie",
-             "scatter", "heatmap", "table", "pivot", "map", "widget")
+             "scatter", "heatmap", "table", "pivot", "map", "widget", "ranking")
 # The charts whose shape rules SS checks (the rest are valid vocabulary; the product draws what it can).
-# Slice 2 adds pivot, pie and stacked_bar (pair plan sorento #3151 section 4); a ranking is a bar.
-SHOWS_NOW = ("number", "line", "bar", "table", "pivot", "pie", "stacked_bar")
+# Slice 2 adds pivot, pie and stacked_bar (pair plan sorento #3151 section 4). Contract v5 adds ranking.
+SHOWS_NOW = ("number", "line", "bar", "table", "pivot", "pie", "stacked_bar", "ranking")
 CALC_OPS = ("difference", "ratio", "percent_of_total", "percent_change", "running_total", "average_of",
             "sum_of", "percent_of_target")
 BUCKETS = ("day", "week", "month", "quarter", "year")
@@ -119,6 +123,7 @@ class _Display(_Strict):
     top_n: Optional[StrictInt] = Field(default=None, ge=1, le=50)
     other_bucket: Optional[StrictBool] = None
     horizontal: Optional[StrictBool] = None  # S2a: bars drawn sideways; bar and stacked_bar only
+    layout: Optional[Literal[LAYOUTS]] = None  # type: ignore[valid-type]  # v5: ranking only
 
 
 class _Size(_Strict):
@@ -244,8 +249,8 @@ def _date(v: Any) -> Optional[_dt.date]:
 
 def _check_period(period: Any, out: List[Problem]) -> None:
     if isinstance(period, str):
-        if period not in PERIODS:
-            out.append({"path": "period", "reason": "The period must be one of: " + ", ".join(PERIODS) + "."})
+        if period not in PERIODS_ALL:
+            out.append({"path": "period", "reason": "The period must be one of: " + ", ".join(PERIODS_ALL) + "."})
         return
     if not isinstance(period, dict):
         out.append({"path": "period", "reason": "The period must be a named period or a from and to date."})
@@ -340,6 +345,10 @@ def _check_query_rules(show: str, q: Dict[str, Any], base: str, out: List[Proble
     elif show == "stacked_bar":
         if len(groups) != 2 or len(aggs) != 1:
             out.append({"path": base, "reason": "A stacked bar needs two groupings and one total."})
+    elif show == "ranking":
+        part = _group_parts(groups[0]) if len(groups) == 1 else None
+        if len(groups) != 1 or (part is not None and part[1] is not None) or not 1 <= len(aggs) <= 4:
+            out.append({"path": base, "reason": "A ranking needs one grouping and one to four totals."})
     elif show == "table":
         if fields and (groups or aggs):
             out.append({"path": base, "reason": "A table shows either rows or groups, not both."})
@@ -352,6 +361,8 @@ def _check_tile_extras(tile: Dict[str, Any], base: str, out: List[Problem]) -> N
     display = tile.get("display")
     if isinstance(display, dict) and display.get("horizontal") is True and tile.get("show") not in ("bar", "stacked_bar"):
         out.append({"path": f"{base}.display.horizontal", "reason": "Only a bar chart can be drawn sideways."})
+    if isinstance(display, dict) and display.get("layout") is not None and tile.get("show") != "ranking":
+        out.append({"path": f"{base}.display.layout", "reason": "Only a ranking can use this layout."})
     if tile.get("target") is not None:
         target = tile["target"]
         if not isinstance(target, dict) or set(target) not in ({"value"}, {"source"}):

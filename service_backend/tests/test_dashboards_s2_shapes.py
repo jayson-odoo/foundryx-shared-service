@@ -75,7 +75,7 @@ def s2_catalogue():
 def test_shows_now_adds_the_three_and_keeps_slice_one():
     from modules.dashboards.spec import SHOWS_ALL, SHOWS_NOW
 
-    assert set(SHOWS_NOW) == {"number", "line", "bar", "table", *NEW}
+    assert set(SHOWS_NOW) == {"number", "line", "bar", "table", *NEW, "ranking"}
     assert set(SHOWS_NOW) <= set(SHOWS_ALL)
 
 
@@ -316,6 +316,69 @@ def test_builder_turn_keeps_a_horizontal_ranking(client, dash):
         res = turn(client, dash.sorento, OWNER, "top 5 customers", catalogue_=s2_catalogue(), draft=empty_draft())
     assert res.status_code == 200, res.text
     assert res.json()["draft"]["tiles"][0]["display"] == {"horizontal": True}
+
+
+# -- 9. contract v5: ranking, display.layout, periods that end today -------------------------------------------
+
+RANKING_REASON = "A ranking needs one grouping and one to four totals."
+LAYOUT_REASON = "Only a ranking can use this layout."
+TO_DATE = ["mtd", "qtd", "ytd", "last_1m", "last_3m", "last_6m", "last_12m"]
+
+
+def _v5_catalogue(ranking):
+    cat = s2_catalogue()
+    cat["draws"] = [d for d in cat["draws"] if d != "ranking"] + (["ranking"] if ranking else [])
+    return cat
+
+
+def _named_periods(schema):
+    op = next(b for b in schema["properties"]["operations"]["items"]["oneOf"]
+              if b["properties"]["op"]["const"] == "set_period")
+    return op["properties"]["period"]["anyOf"][0]["enum"]
+
+
+@pytest.mark.parametrize("totals", [1, 4])
+def test_ranking_takes_one_grouping_and_one_to_four_totals(totals):
+    assert vs(spec_with(tile("ranking", ["customer_name"], [SUM] * totals))) == []
+
+
+@pytest.mark.parametrize("group_by, totals", [([], 1), ([MONTH], 1), (["customer_name", MONTH], 1),
+                                              (["customer_name"], 0), (["customer_name"], 5)])
+def test_ranking_of_another_shape_is_refused_plainly(group_by, totals):
+    problems = vs(spec_with(tile("ranking", group_by, [SUM] * totals)))
+    assert_plain(problems)
+    assert RANKING_REASON in reasons(problems)
+
+
+@pytest.mark.parametrize("layout", ["race", "podium"])
+def test_layout_is_accepted_on_a_ranking_only(layout):
+    assert vs(spec_with(with_display(tile("ranking", ["customer_name"], [SUM]), layout=layout))) == []
+    problems = vs(spec_with(with_display(tile("bar", ["customer_name"], [SUM]), layout=layout)))
+    assert_plain(problems)
+    assert {"path": "tiles[0].display.layout", "reason": LAYOUT_REASON} in problems
+
+
+def test_an_unknown_layout_is_refused_plainly():
+    assert_plain(vs(spec_with(with_display(tile("ranking", ["customer_name"], [SUM]), layout="spiral"))))
+
+
+@pytest.mark.parametrize("op", ["add_tile", "change_tile"])
+def test_v5_words_are_offered_only_to_a_product_that_draws_a_ranking(op):
+    """SS ships first: a product still on v4 would refuse these words, so the builder must not offer them to it."""
+    from modules.dashboards.builder_schema import build_output_schema
+
+    old, new = build_output_schema(_v5_catalogue(False)), build_output_schema(_v5_catalogue(True))
+    assert "layout" not in _tile_schema(old, op)["properties"]["display"]["properties"]
+    assert _tile_schema(new, op)["properties"]["display"]["properties"]["layout"]["enum"] == ["race", "podium"]
+    assert "ranking" not in _tile_schema(old, op)["properties"]["show"]["enum"]
+    assert not set(TO_DATE) & set(_named_periods(old))
+    assert set(TO_DATE) <= set(_named_periods(new))
+
+
+def test_prompt_teaches_the_ranking_and_keeps_the_sideways_bar_for_an_older_product():
+    text = _prompt().EXAMPLES
+    assert '{"show": "ranking"' in text
+    assert "when catalogue.draws has no ranking" in text
 
 
 def test_no_reason_says_pivot_or_an_internal_show_word():
