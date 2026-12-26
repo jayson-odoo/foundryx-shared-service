@@ -54,6 +54,7 @@ describe('LeadDeliveries in a plain page', () => {
   it('keeps its sort after a reload of the page', async () => {
     const { adapter, params, lists } = setUp();
     const first = render(<LeadDeliveries adapter={adapter} access={manage} />);
+    await screen.findByText('lead@example.com'); // the titles wait for the first rows
     await userEvent.click(within(await screen.findByRole('columnheader', { name: 'Reason' })).getByText('Reason'));
     await waitFor(() => expect(params().get('sort')).toBe('lastError'));
     first.unmount();
@@ -67,13 +68,13 @@ describe('LeadDeliveries in a plain page', () => {
   it('says a lead that never went out was not sent', async () => {
     const { adapter } = setUp([{ ...LEAD, deliveryStatus: 'NONE', lastAttemptAt: null, lastError: null }]);
     render(<LeadDeliveries adapter={adapter} access={manage} />);
-    expect(await screen.findByText('Not sent')).toBeInTheDocument();
+    await waitFor(() => expect(screen.getByText('Not sent')).toBeInTheDocument());
   });
 
   it('says a lead that waits for its next try is retrying, and lets it go now', async () => {
     const { adapter } = setUp([{ ...LEAD, deliveryStatus: 'RETRYING' }]);
     render(<LeadDeliveries adapter={adapter} access={manage} />);
-    expect(await screen.findByText('Retrying')).toBeInTheDocument();
+    await waitFor(() => expect(screen.getByText('Retrying')).toBeInTheDocument());
     expect(screen.getByRole('button', { name: /actions/i })).toBeInTheDocument();
   });
 
