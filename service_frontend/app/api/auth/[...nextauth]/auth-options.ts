@@ -36,11 +36,19 @@ const authOptions: NextAuthOptions = {
         const host = (req?.headers?.host as string | undefined) ?? '';
         const tenantSlug = deriveTenantSlug(host);
 
+        // The backend counts wrong passwords per address. This server makes the
+        // call, so it passes on the visitor's address the proxy gave it (F348);
+        // without it, everyone who signs in shares one count.
+        const visitor = req?.headers?.['x-forwarded-for'] as string | undefined;
+
         let res: Response;
         try {
           res = await fetch(`${API_URL}/auth/login`, {
             method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
+            headers: {
+              'Content-Type': 'application/json',
+              ...(visitor ? { 'X-Forwarded-For': visitor } : {}),
+            },
             body: JSON.stringify({
               email: credentials.email,
               password: credentials.password,
