@@ -29,6 +29,8 @@ describe('toDeliveredLeadQuery', () => {
 
   it('sends only a sort the service knows', () => {
     expect(ask([], { sort: { id: 'email', desc: true } }).sort).toEqual({ id: 'email', desc: true });
-    expect(ask([], { sort: { id: 'lastError', desc: true } }).sort).toBeNull();
+    expect(ask([], { sort: { id: 'lastAttemptAt', desc: true } }).sort).toEqual({ id: 'lastAttemptAt', desc: true });
+    expect(ask([], { sort: { id: 'lastError', desc: false } }).sort).toEqual({ id: 'lastError', desc: false });
+    expect(ask([], { sort: { id: 'name', desc: true } }).sort).toBeNull(); // stored encrypted
   });
 });

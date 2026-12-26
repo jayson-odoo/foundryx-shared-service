@@ -249,6 +249,32 @@ def test_the_state_filter_the_sort_and_the_shown_state_agree(client, shop):
     assert order == ["FAILED", "FAILED", "RETRYING", "PENDING", "SUCCESS", "SUCCESS", "NONE"]
 
 
+@pytest.mark.parametrize("column", ["lastAttemptAt", "lastError"])
+def test_last_sent_and_reason_sort_by_what_they_show(client, shop, column):
+    a, b, gone = shop.receiver(), shop.receiver(), shop.receiver(active=False)
+    shop.lead()  # never sent
+    for deliveries in (
+        [(a, DELIVERY_SUCCESS, 1, None)],
+        [(a, DELIVERY_FAILED, 6, "HTTP 500"), (b, DELIVERY_FAILED, 5, "HTTP 404")],
+        [(a, DELIVERY_FAILED, 9, "HTTP 503"), (b, DELIVERY_PENDING, 2, "HTTP 400")],  # the failed one's reason
+        [(a, DELIVERY_SUCCESS, 8, None), (gone, DELIVERY_FAILED, 0, "Gone")],  # not in use: counts for nothing
+        [(a, DELIVERY_PENDING, None, None), (gone, DELIVERY_FAILED, 0, "Gone")],
+        [(gone, DELIVERY_FAILED, 4, "Refused")],  # nobody else has it
+    ):
+        lead = shop.lead()
+        for receiver, status, ago, error in deliveries:
+            at = None if ago is None else DAY - timedelta(hours=ago)
+            shop.delivery(lead, receiver, status, last_attempt_at=at, last_error=error)
+    shown = [r[column] for r in _list(client, shop)["data"]]
+    values = sorted(v for v in shown if v is not None)
+    assert len(values) == {"lastAttemptAt": 5, "lastError": 3}[column]
+    empty = [None] * (len(shown) - len(values))
+    for order, want in (("asc", values), ("desc", values[::-1])):  # nothing to show = last, both ways
+        pages = [_list(client, shop, sort=column, order=order, page=p, pageSize=2)["data"] for p in range(4)]
+        assert [r[column] for page in pages for r in page] == want + empty
+        assert len({r["id"] for page in pages for r in page}) == 7
+
+
 def test_pages_hold_every_lead_once_in_order(client, shop):
     leads = [shop.lead(at=DAY + timedelta(minutes=i // 2)) for i in range(7)]  # pairs share a time
     pages = [_list(client, shop, page=p, pageSize=3, sort="receivedAt", order="asc") for p in range(4)]

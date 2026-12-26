@@ -37,6 +37,19 @@ describe('LeadDeliveries in a plain page', () => {
     expect(params().toString()).not.toContain('c-1');
   });
 
+  it('sorts Last sent and Reason on the server; the name, stored encrypted, does not sort', async () => {
+    const { adapter, params, lists } = setUp();
+    render(<LeadDeliveries adapter={adapter} access={manage} />);
+    await screen.findByText('lead@example.com');
+    for (const [title, sort] of [['Last sent', 'lastAttemptAt'], ['Reason', 'lastError']]) {
+      await userEvent.click(within(screen.getByRole('columnheader', { name: title })).getByText(title));
+      await waitFor(() => expect(params().get('sort')).toBe(sort));
+    }
+    const before = lists().length;
+    await userEvent.click(within(screen.getByRole('columnheader', { name: 'Name' })).getByText('Name'));
+    expect(lists().length).toBe(before);
+  });
+
   it('says a lead that never went out was not sent', async () => {
     const { adapter } = setUp([{ ...LEAD, deliveryStatus: 'NONE', lastAttemptAt: null, lastError: null }]);
     render(<LeadDeliveries adapter={adapter} access={manage} />);
