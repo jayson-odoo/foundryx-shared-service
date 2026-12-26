@@ -16,5 +16,5 @@ export function LeadDeliveries(props: LeadCaptureProps) {
 }
 
 function Delivered() {
-  return <ResourceList config={useLeadDeliveriesListConfig()} hideHeader />;
+  return <ResourceList config={useLeadDeliveriesListConfig()} hideHeader restoreFromCtx />;
 }

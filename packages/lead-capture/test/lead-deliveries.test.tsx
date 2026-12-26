@@ -51,6 +51,19 @@ describe('LeadDeliveries in a plain page', () => {
     expect(lists().filter((c) => c.url.includes('sort=name'))).toEqual([]);
   });
 
+  it('keeps its sort after a reload of the page', async () => {
+    const { adapter, params, lists } = setUp();
+    const first = render(<LeadDeliveries adapter={adapter} access={manage} />);
+    await userEvent.click(within(await screen.findByRole('columnheader', { name: 'Reason' })).getByText('Reason'));
+    await waitFor(() => expect(params().get('sort')).toBe('lastError'));
+    first.unmount();
+    const before = lists().length;
+    render(<LeadDeliveries adapter={adapter} access={manage} />);
+    await screen.findByText('lead@example.com');
+    expect(lists().length).toBeGreaterThan(before);
+    expect(params().get('sort')).toBe('lastError');
+  });
+
   it('says a lead that never went out was not sent', async () => {
     const { adapter } = setUp([{ ...LEAD, deliveryStatus: 'NONE', lastAttemptAt: null, lastError: null }]);
     render(<LeadDeliveries adapter={adapter} access={manage} />);
