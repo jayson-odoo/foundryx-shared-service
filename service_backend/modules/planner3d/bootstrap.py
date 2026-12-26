@@ -41,7 +41,7 @@ def register_engine_entities() -> None:
     picture_service.register_job_handler()
     # The public planner's catalogue connection (PLANNER-3D-PUBLIC-S1).
     register_provider(PlannerCatalogueProvider())
-    # The designer image's registry sign-in: the operator's workspace only.
+    # The designer image's registry sign-in: the operator's and the home workspace only.
     register_provider(StudioImageRegistryProvider())
 
 

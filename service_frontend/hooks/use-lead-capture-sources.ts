@@ -42,11 +42,11 @@ export function useLeadDetail(id: string): UseLeadDetail {
     try {
       await leadCaptureSourcesService.redeliver(deliveryId);
       toast.success('Sent again.');
-      setVersion((v) => v + 1);
     } catch (e) {
       toast.error(e instanceof Error ? e.message : 'Could not send again.');
     } finally {
       setRedelivering(null);
+      setVersion((v) => v + 1); // refused too: the lead may have changed since the page loaded
     }
   }, []);
 

@@ -42,7 +42,7 @@ is contract-gated and the customer field is field-gated, so either side can land
   advertised_contract=...)` strips it unless the consumer is provably >= 2.14. Non-push callers (preview, row
   projection) pass nothing and keep it. `SorentoSink._customer_contract` probes `/contract` lazily, at most once
   per sink, only when a batch holds a customer carrying the field (no extra call for deletes or term-less batches;
-  a failed probe strips).
+  a failed probe holds the batch since F172, so no customer is marked sent without its terms).
 - **D6 Backfill + rollout**: `backfill_customer_display_term` (the DebtorType rules) via module Alembic 0043 and
   `update_tenant` from < 0.23.0; manifest and `USER_AGENT` 0.23.0. Data only, no column. The new row re-stages
   nothing by itself (change detection hashes the raw AutoCount row), and the push strips the key below 2.14, so

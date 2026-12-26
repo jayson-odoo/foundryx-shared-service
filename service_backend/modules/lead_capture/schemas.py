@@ -10,6 +10,9 @@ from pydantic import BaseModel, ConfigDict, Field
 
 from app.schemas.base import ApiModel
 
+CLEAN_UP_MIN_DAYS = 30
+CLEAN_UP_MAX_DAYS = 3650
+
 
 class ConnectFacebookRequest(BaseModel):
     """``systemUserToken`` (script / server path) OR ``loginId`` (from
@@ -116,6 +119,51 @@ class SettingsItem(ApiModel):
 
 class SettingsUpdate(BaseModel):
     allowSharedPages: bool
+
+
+class CleanUpItem(ApiModel):
+    """The lead clean-up's setting and what it means today. ``due`` = delivered
+    leads the next run deletes; ``undelivered`` = leads just as old that are
+    not delivered and never deleted."""
+
+    enabled: bool
+    days: int
+    due: int
+    undelivered: int
+
+
+class CleanUpUpdate(BaseModel):
+    enabled: bool
+    days: int = Field(ge=CLEAN_UP_MIN_DAYS, le=CLEAN_UP_MAX_DAYS)
+
+
+class CleanUpEventItem(ApiModel):
+    model_config = ConfigDict(populate_by_name=True)
+
+    id: str
+    at: datetime
+    who: str
+    onBehalfOf: Optional[str] = None
+    action: str
+    from_: Optional[str] = Field(default=None, alias="from")
+    to: Optional[str] = None
+
+
+class CleanUpEventList(BaseModel):
+    data: List[CleanUpEventItem]
+
+
+class ScheduledTask(ApiModel):
+    key: str
+    name: str
+    schedule: str
+    lastRunAt: Optional[datetime] = None
+    lastError: Optional[str] = None
+    canRun: bool = True
+
+
+class ScheduledTaskList(BaseModel):
+    data: List[ScheduledTask]
 
 
 class KeyCreate(BaseModel):
@@ -435,3 +483,4 @@ class DeliveryAttemptItem(DeliveryItem):
 class StaffLeadDetail(ApiModel):
     lead: Dict[str, Any]
     deliveries: List[DeliveryAttemptItem]
+    personalDataDeletedAt: Optional[datetime] = None  # cleaned: it cannot be sent again

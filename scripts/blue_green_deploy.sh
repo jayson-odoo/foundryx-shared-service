@@ -287,7 +287,8 @@ timeout -k 5 15 docker exec "$NEW_BACKEND_CID" python -m modules.ideation.releas
 
 # 4. Swap Caddy to the new color (rewrite fragment + graceful reload).
 echo "==> Swapping Caddy to ${NEW} (frontend:${NEW_FE_PORT} backend:${NEW_BE_PORT} under ${BACKEND_PATH})"
-# The studio keeps the /studio prefix (handle, not handle_path): its basePath is /studio.
+# The studio keeps the /studio prefix (handle, not handle_path): its basePath is /studio. The bare /studio is its home page.
+# It reads at most 40 MB of a request (a 30 MB plan file, or a 15 MB picture as text), so a larger body is refused here.
 # X-Studio-Client = the visitor's own address, for the public page's limits. Every request sets it (one of the two
 # matchers always fits), so a copy the visitor sends never gets through. Cloudflare's own servers (published at
 # https://www.cloudflare.com/ips/, read 2026-12-22) name the client in CF-Connecting-IP; anyone else is the client.
@@ -296,7 +297,11 @@ STUDIO_CADDY=""
 if [ "$STUDIO_ENABLED" = "1" ]; then
   STUDIO_CADDY=$(cat <<EOF
 	# Sorento designer studio.
-	handle /studio/* {
+	@studio path /studio /studio/*
+	handle @studio {
+		request_body {
+			max_size 40MiB
+		}
 		@cloudflare remote_ip ${CLOUDFLARE_RANGES}
 		@direct not remote_ip ${CLOUDFLARE_RANGES}
 		request_header @cloudflare X-Studio-Client {http.request.header.CF-Connecting-IP}
@@ -466,7 +471,7 @@ echo "    redis authenticated PING ok, unauthenticated refused"
 #     cost the studio. NOT health-gated, a studio problem never fails the release. Its cookie secret is derived from
 #     the master secret inside the new backend and reaches compose in a private file that is removed at once: never in
 #     .env, on a command line or in the log. The image is private: it is pulled as the robot account saved in the
-#     operator's Settings > Integrations ("Designer image"), under a throwaway docker config, never the host's own.
+#     Settings > Integrations ("Designer image", see DEPLOY.md), under a throwaway docker config, never the host's own.
 start_studio() (
   # A subshell, so the trap removes the folder on every way out, a killed deploy included. A deploy killed the hard
   # way (KILL, power) runs no trap: the next one, which holds the deploy lock, removes what it left.
@@ -481,7 +486,7 @@ start_studio() (
   mkdir "$work/docker" || exit 1
   login=$(within 20 docker exec "$NEW_BACKEND_CID" python -m modules.planner3d.studio_adapter.image_registry | tail -1)
   if ! [[ "$login" =~ ^[A-Za-z0-9-]+:[A-Za-z0-9_]+$ ]]; then
-    echo "::warning::no sign-in for the designer image - add \"Designer image\" in the operator's Settings > Integrations"
+    echo "::warning::no sign-in for the designer image - add \"Designer image\" in Settings > Integrations"
     exit 1
   fi
   printf '%s' "${login#*:}" | within 20 docker --config "$work/docker" login ghcr.io -u "${login%%:*}" --password-stdin >/dev/null || exit 1

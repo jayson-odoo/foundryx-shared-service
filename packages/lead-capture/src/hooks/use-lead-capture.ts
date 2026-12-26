@@ -38,7 +38,7 @@ export function useReceiverCalls(): LeadReceiverCalls {
 }
 
 /** Run one async call with a busy flag. */
-function useBusy<A extends unknown[], R>(fn: (...args: A) => Promise<R>) {
+export function useBusy<A extends unknown[], R>(fn: (...args: A) => Promise<R>) {
   const [busy, setBusy] = useState(false);
   const run = useCallback(
     async (...args: A): Promise<R> => {
@@ -79,7 +79,7 @@ export interface LoadState<T> {
   reload: () => void;
 }
 
-function useLoad<T>(load: () => Promise<T>, fallback: string): LoadState<T> {
+export function useLoad<T>(load: () => Promise<T>, fallback: string): LoadState<T> {
   const [data, setData] = useState<T | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);

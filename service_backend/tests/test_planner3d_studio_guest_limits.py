@@ -13,8 +13,8 @@ from app.models.auth_throttle import THROTTLE_SCOPE_PLANNER3D_STUDIO_START, Auth
 from app.services.throttle import DbThrottleStore
 from tests.conftest import DEFAULT_TENANT_ID
 from tests.planner3d_helpers import TENANT_B, p3, worker_token  # noqa: F401
-from tests.test_planner3d_studio_adapter import BASE, _h, crm, tok, world  # noqa: F401
-from tests.test_planner3d_studio_guest import _row, _start, guest, pub  # noqa: F401
+from tests.test_planner3d_studio_adapter import BASE, CODE, _h, crm, tok, world  # noqa: F401
+from tests.test_planner3d_studio_guest import _hourly, _row, _start, guest, pub  # noqa: F401
 from modules.planner3d.models import P3Settings, P3StudioDesign
 from modules.planner3d.studio_adapter import designs
 
@@ -85,6 +85,35 @@ def test_the_cap_counts_only_today_only_guests_and_only_this_workspace(client, p
     assert _start(client).status_code == 429
 
 
+def test_a_showroom_starts_thirty_designs_an_hour_from_one_connection_by_default(client, pub):
+    assert [_start(client).status_code for _ in range(31)] == [200] * 30 + [429]
+
+
+def test_the_hourly_starts_follow_the_setting_at_once_and_never_go_over_the_daily_ones(client, pub):
+    _hourly(pub, 1)
+    assert [_start(client).status_code for _ in range(2)] == [200, 429]
+    _hourly(pub, 3)
+    assert [_start(client).status_code for _ in range(3)] == [200, 200, 429]
+    _hourly(pub, 1000)
+    _cap(pub, 4)
+    assert _start(client).status_code == 200
+    assert _start(client).json() == {"detail": "Too many designs were started today. Try again tomorrow."}
+
+
+def test_codes_that_open_no_page_have_one_count_of_five_an_hour_and_then_every_code_answers_the_same(client, pub):
+    _hourly(pub, 1000)
+    assert [_start(client, company=f"NOPE{i}").status_code for i in range(5)] == [404] * 5
+    after = [_start(client, company=c) for c in ("NOPE9", CODE)]
+    assert [r.status_code for r in after] == [429, 429] and after[0].json() == after[1].json()
+    assert all("Retry-After" in r.headers for r in after)
+
+
+def test_starts_of_an_open_page_do_not_use_up_the_other_count(client, pub):
+    assert [_start(client).status_code for _ in range(8)] == [200] * 8
+    assert _start(client, company="NOPE").status_code == 404
+    assert _start(client).status_code == 200
+
+
 def test_a_start_is_counted_and_refused_in_one_step(client, pub, monkeypatch):
     """Starts sent at the same moment: each one sees the count the others already took."""
     monkeypatch.setattr(settings, "throttle_planner3d_studio_start_max_requests", 2)
@@ -96,6 +125,8 @@ def test_a_start_is_counted_and_refused_in_one_step(client, pub, monkeypatch):
         assert all(wait > 0 for wait in took[2:])
         assert store.take(THROTTLE_SCOPE_PLANNER3D_STUDIO_START, "b") is None
         assert db.query(AuthThrottle).filter(AuthThrottle.key == "a").one().fail_count == 2
+        assert store.take(THROTTLE_SCOPE_PLANNER3D_STUDIO_START, "a", limit=3) is None  # the caller's own limit
+        assert store.take(THROTTLE_SCOPE_PLANNER3D_STUDIO_START, "a", limit=3) > 0
     finally:
         db.close()
 
