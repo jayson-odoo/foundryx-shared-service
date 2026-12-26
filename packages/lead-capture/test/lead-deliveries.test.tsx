@@ -99,6 +99,18 @@ describe('LeadDeliveries in a plain page', () => {
     expect([params().get('sort'), params().get('order')]).toEqual(['lastError', 'asc']);
   });
 
+  it('keeps what was searched out of the address and the browser storage', async () => {
+    const { adapter, params } = setUp();
+    render(<LeadDeliveries adapter={adapter} access={manage} />);
+    await screen.findByText('lead@example.com');
+    await userEvent.type(screen.getByPlaceholderText('Search leads'), 'ana@example.com');
+    await waitFor(() => expect(params().get('search')).toBe('ana@example.com'));
+    const ctx = new URLSearchParams(window.location.search).get('ctx') ?? '';
+    const kept = window.atob(ctx.replace(/-/g, '+').replace(/_/g, '/'));
+    expect(kept).toContain('"page"'); // the rest of the list state is still there
+    expect(kept + JSON.stringify({ ...window.localStorage }) + JSON.stringify({ ...window.sessionStorage })).not.toContain('ana');
+  });
+
   it('opens on the newest when what it remembered is of no use', async () => {
     window.localStorage.setItem('foundryx-lead-capture:lead-capture.delivered-leads:sort', '{"id":"secret"');
     const { adapter, params } = setUp();

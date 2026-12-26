@@ -19,6 +19,10 @@ export function rememberedSort(): SortState {
   }
 }
 
+/** The list's last day ends at its last millisecond; the service leaves the
+ * time it is given out, so the day needs the next one. */
+const after = (end: string) => (end.endsWith('.999Z') ? new Date(Date.parse(end) + 1).toISOString() : end);
+
 export function rememberSort(sort: SortState | null | undefined): void {
   try {
     if (sort) window.localStorage.setItem(SORT_KEY, JSON.stringify(sort));
@@ -44,7 +48,7 @@ export function toDeliveredLeadQuery({ page, pageSize, search, sort, filter }: L
     if (field === 'isTest') query.isTest = operator === 'is_true';
     if (field !== 'receivedAt') continue;
     const [first, last] = Array.isArray(value) ? value : [String(value ?? '')];
-    if (operator === 'between') Object.assign(query, { receivedFrom: first || undefined, receivedTo: last || undefined });
+    if (operator === 'between') Object.assign(query, { receivedFrom: first || undefined, receivedTo: last ? after(last) : undefined });
     if (operator === 'after' && first) query.receivedFrom = first;
     if (operator === 'before' && first) query.receivedTo = first;
   }

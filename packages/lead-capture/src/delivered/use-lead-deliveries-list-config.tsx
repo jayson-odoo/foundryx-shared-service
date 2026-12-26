@@ -166,6 +166,7 @@ export function useLeadDeliveriesListConfig(): ResourceListConfig<DeliveredLead>
       exportColumns: [],
       enableStatusViews: false,
       urlState: true,
+      searchInAddress: false, // often an email or a phone
       actions,
       searchPlaceholder: words.searchLeads,
       defaultSort,

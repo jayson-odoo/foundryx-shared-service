@@ -125,6 +125,11 @@ def send_again(
     lead = leads.with_for_update().first()
     if lead is not None and sources is not None and not any(scope.holds(lead) for scope in sources):
         lead = None
+    # Its deliveries too, before the decision: the retry worker claims one without
+    # the lead's lock, and a try it just made must not be started over.
+    db.query(LcDelivery).filter(LcDelivery.tenant_id == tenant_id, LcDelivery.lead_id == lead_id).order_by(
+        LcDelivery.id
+    ).with_for_update().all()
     row = _load(db, tenant_id, lead)
     if row.lead.purged_at is not None:
         raise DeliveryError(409, "lead_purged", "This lead's personal data was deleted; it cannot be sent again.")

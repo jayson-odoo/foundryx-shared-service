@@ -306,7 +306,7 @@ Connecting the Page again revives the same source (see Source).
   `onBehalfOf` is the user's name when an admin acted while viewing as that user, else `null`.
 - `from` / `to`: the status before and after, or for `forms_changed` the forms choice before and after
   (`"All forms"`, `"Only <form name or id>, ..."`). `from` is `null` on `connected`. For `lead_sent_again`: the
-  delivery status before (`FAILED`, `PENDING`, `SUCCESS` or `NONE`) and the lead's id.
+  `deliveryStatus` before (`FAILED`, `RETRYING` or `SUCCESS`) and the lead's id.
 
 ### Form questions
 
@@ -425,13 +425,15 @@ into your CRM use `GET /leads` (section 6).
 - `deliveryStatus`: the worst of your endpoints in use, `FAILED`, then `RETRYING` (a try failed; the next one waits),
   then `PENDING` (on its way), then `SUCCESS`; `NONE` when the lead was never sent, for example while you only pull. A removed endpoint
   counts only while no endpoint in use has the lead.
-- `lastAttemptAt` and `lastError` belong to that status; `null` when there is none.
+- `lastAttemptAt`: the latest try of any of those endpoints, so it can be later than the failed one. `lastError`:
+  the reason of an endpoint in the shown status. `null` when there is none.
 - `canResend`: whether send again would send something now. Only ever `true` for `SUCCESS`, `RETRYING` and `FAILED`.
 
 `POST /delivered-leads/{lead_id}/send-again` sends the lead to every endpoint in use that misses it: the failed ones,
 those retrying (tried at once), and an endpoint added since. When all of them have it, it goes to all again. It answers
 the lead as above. Asking again while the lead is on its way, or within a minute of its arrival, sends nothing and
-answers `200` with the current state; a lead never sent answers `409 never_sent`. The body and the delivery id stay the same, only the signature is new, so create
+answers `200` with the current state; a lead never sent answers `409 never_sent`. A `%00` anywhere in either address
+answers `400 invalid_characters`. The body and the delivery id stay the same, only the signature is new, so create
 on `data.id` as in section 5. It is written to the source's history with the key's name; your own server knows which
 person asked, so record that there.
 
@@ -439,7 +441,8 @@ person asked, so record that there.
 (`9c1f...~2026-12-26T02:15:00Z`) means only its leads with `receivedAt` at or after that time, for a source that moved
 between companies on your side. It applies to `data`, to `total` and to send again, where any other lead answers the same
 `404 lead_not_found` as an unknown one. Percent-encode a `+` in an offset, or use `Z`. An empty `sourceIds` matches no
-lead; without the parameter every source of your key counts. Set it on your server, never from the browser alone.
+lead; without the parameter every source of your key counts, also when its name is misspelled. Repeated values add up
+(`A` and `A~<time>` together mean all of `A`), so set it on your server and replace what the browser sent, never add to it.
 
 ## 4. The lead
 

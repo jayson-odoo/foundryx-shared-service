@@ -1,6 +1,6 @@
 'use client';
 
-import { useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 import { useRouter } from 'next/navigation';
 import type { DragEndEvent } from '@dnd-kit/core';
 import { arrayMove, useSortable } from '@dnd-kit/sortable';
@@ -25,6 +25,7 @@ import {
   X,
 } from 'lucide-react';
 import { buildListNav, encodeListQuery } from '@/lib/list-context';
+import type { ListQuery } from '@/types/resource';
 import { keepListCtxOnSamePathClick, writeListUrlState } from '@/lib/list-url-state';
 import { cn } from '@/lib/utils';
 import { useCan } from '@/hooks/use-can';
@@ -189,10 +190,15 @@ function ResourceListLegacy<T extends object>({
   // still loading is never dropped) and remembered for a remount (#259).
   const urlState = Boolean(config.urlState) || restore;
   const viewKey = config.viewKey;
+  const keepSearch = config.searchInAddress !== false;
+  const encodeForAddress = useCallback(
+    (query: ListQuery) => encodeListQuery(keepSearch ? query : { ...query, search: undefined }),
+    [keepSearch],
+  );
   useEffect(() => {
     if (!urlState) return;
-    writeListUrlState(viewKey, encodeListQuery(list.query));
-  }, [urlState, viewKey, list.query]);
+    writeListUrlState(viewKey, encodeForAddress(list.query));
+  }, [urlState, viewKey, list.query, encodeForAddress]);
   // Its own sidebar link (same path) would drop `ctx` without a remount:
   // that click is kept from navigating (no timing involved).
   useEffect(() => {
@@ -397,7 +403,7 @@ function ResourceListLegacy<T extends object>({
       list.setSort(first ? { id: first.id, desc: first.desc } : null);
     },
     meta: {
-      resourceCtx: encodeListQuery(list.query),
+      resourceCtx: encodeForAddress(list.query),
       pageStartIndex: list.page * list.pageSize,
       reload: list.reload,
     },
@@ -419,7 +425,7 @@ function ResourceListLegacy<T extends object>({
   // `loadedQuery`'s page, not whatever page the user has already advanced
   // to. Indexing/encoding against the live query would silently mis-number
   // a row clicked during that window.
-  const ctx = encodeListQuery(list.loadedQuery);
+  const ctx = encodeForAddress(list.loadedQuery);
   // A row's position on the CURRENT page, O(1) (fix round 1, nit) - was
   // `list.data.indexOf(row)` on every call site (buildRowHref per row PER
   // COLUMN before the DataGrid-side fix above, and again in openRow), an

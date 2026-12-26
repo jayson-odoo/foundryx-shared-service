@@ -27,6 +27,10 @@ describe('toDeliveredLeadQuery', () => {
     expect(ask([rule('receivedAt', 'before', 'b')]).receivedTo).toBe('b');
   });
 
+  it('asks for the whole last day, its last millisecond included', () => {
+    expect(ask([rule('receivedAt', 'between', ['a', '2026-11-19T15:59:59.999Z'])]).receivedTo).toBe('2026-11-19T16:00:00.000Z');
+  });
+
   it('sends only a sort the service knows', () => {
     expect(ask([], { sort: { id: 'email', desc: true } }).sort).toEqual({ id: 'email', desc: true });
     expect(ask([], { sort: { id: 'lastAttemptAt', desc: true } }).sort).toEqual({ id: 'lastAttemptAt', desc: true });

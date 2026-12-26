@@ -9,7 +9,7 @@ from __future__ import annotations
 
 from typing import List, Literal, Optional
 
-from fastapi import APIRouter, Depends, Query, Response
+from fastapi import APIRouter, Depends, Query, Request, Response
 from sqlalchemy.orm import Session
 
 from app.api_errors import ApiError
@@ -53,6 +53,12 @@ def _key_admin_budget(db: Session, key: LeadGatewayKey) -> None:
         raise ApiError(429, "rate_limited", "Too many key changes. Try again later.").with_retry_after(
             exc.retry_after_seconds
         ) from None
+
+
+def _no_nul(request: Request) -> None:
+    """PostgreSQL refuses a NUL in any text: a bad request, not a 500."""
+    if "\x00" in request.scope["path"] or b"%00" in request.scope["query_string"]:
+        raise ApiError(400, "invalid_characters", "The request holds a character that is not allowed.")
 
 
 def _actor(key: LeadGatewayKey) -> source_service.Actor:
@@ -244,7 +250,7 @@ def redeliver(
     return read_service.delivery_item(row)
 
 
-@router.get("/delivered-leads", response_model=schemas.DeliveredLeadPage)
+@router.get("/delivered-leads", response_model=schemas.DeliveredLeadPage, dependencies=[Depends(_no_nul)])
 def delivered_leads(
     search: Optional[str] = Query(default=None, max_length=200),
     sourceIds: Optional[List[str]] = Query(default=None),
@@ -283,7 +289,11 @@ def delivered_leads(
         raise _api(exc)
 
 
-@router.post("/delivered-leads/{lead_id}/send-again", response_model=schemas.DeliveredLeadItem)
+@router.post(
+    "/delivered-leads/{lead_id}/send-again",
+    response_model=schemas.DeliveredLeadItem,
+    dependencies=[Depends(_no_nul)],
+)
 def send_lead_again(
     lead_id: str,
     sourceIds: Optional[List[str]] = Query(default=None),

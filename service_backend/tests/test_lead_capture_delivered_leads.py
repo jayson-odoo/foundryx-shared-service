@@ -8,6 +8,7 @@ from datetime import datetime, timedelta, timezone
 
 import pytest
 from sqlalchemy import event
+from sqlalchemy.orm import Session
 
 from app.models import DEFAULT_TENANT_ID
 from app.secrets import encrypt_secret
@@ -285,6 +286,18 @@ def test_pages_hold_every_lead_once_in_order(client, shop):
     assert times == sorted(times)
 
 
+@pytest.mark.parametrize("sort", ["receivedAt", "sourceName", "email", "deliveryStatus", "lastAttemptAt", "lastError"])
+def test_leads_with_the_same_value_have_one_fixed_order(client, shop, session_factory, sort):
+    """Else a page could repeat one lead and skip another. SQLite happens to
+    read by id, so the statement is what is checked."""
+    sent = []
+    event.listen(session_factory.kw["bind"], "before_cursor_execute", lambda c, cur, statement, *a: sent.append(statement))
+    _list(client, shop, sort=sort)
+    (paged,) = [q for q in sent if "LIMIT" in q and "ORDER BY" in q and "lc_lead" in q]
+    order = paged.rsplit("ORDER BY", 1)[1].split("LIMIT")[0]
+    assert order.strip().endswith("lc_lead.id ASC")
+
+
 def test_the_number_of_queries_does_not_grow_with_the_rows(client, shop, session_factory):
     receiver = shop.receiver()
     count = []
@@ -516,3 +529,52 @@ def test_the_access_log_never_holds_what_was_searched(caplog, path):
     assert "ana%40example.com" not in caplog.text
     assert f"{path}?page=0&search=***&sort=email" in caplog.text
     assert "search=kept" in caplog.text
+
+
+@pytest.mark.parametrize(
+    "address",
+    [
+        "/api/v1/lead-capture/delivered-leads?%73earch=ana%40example.com&page=0",
+        "/api/v1/lead%2Dcapture/delivered-leads?page=0&search=ana%40example.com",
+        "/api/v1/%6cead-capture/delivered-leads?page=0&s%65arch=ana%40example.com",
+        "/api/v1/lead-capture/delivered-leads?search=ana%40example.com&search=ana%40example.com",
+    ],
+)
+def test_an_encoded_address_does_not_get_a_search_into_the_log(address):
+    """The server logs the address as it came; the route reads it decoded."""
+    from modules.lead_capture.access_log import HideLeadSearch
+
+    record = logging.LogRecord("uvicorn.access", logging.INFO, "", 0, "%s %s", ("GET", address), None)
+    HideLeadSearch().filter(record)
+    assert "ana" not in record.getMessage() and "***" in record.getMessage()
+
+
+def test_send_again_locks_the_lead_and_its_deliveries_before_it_decides(client, shop, held):
+    """Else the retry worker can claim a delivery between the decision and the
+    new try, and the lead goes twice. SQLite has no row locks, so the order of
+    the statements is what is checked."""
+    lead = shop.lead()
+    shop.delivery(lead, shop.receiver(), DELIVERY_FAILED)
+    reads = []
+
+    def note(state):
+        if state.is_select and state.bind_mapper is not None:
+            reads.append((state.bind_mapper.class_, state.statement._for_update_arg is not None))
+
+    event.listen(Session, "do_orm_execute", note)
+    try:
+        assert client.post(f"{ROUTE}/{lead}/send-again", headers=shop.headers).status_code == 200
+    finally:
+        event.remove(Session, "do_orm_execute", note)
+    ours = [read for read in reads if read[0] in (LcLead, LcDelivery)]
+    assert ours[:2] == [(LcLead, True), (LcDelivery, True)]
+
+
+@pytest.mark.parametrize("query", ["search=a%00b", "sourceIds=%00", "platform=%00", "receivedFrom=%00"])
+def test_a_nul_character_is_a_bad_request(client, shop, query):
+    """PostgreSQL refuses it in any text, which would answer 500."""
+    assert client.get(f"{ROUTE}?{query}", headers=shop.headers).status_code == 400
+
+
+def test_a_nul_character_in_the_lead_id_is_a_bad_request(client, shop):
+    assert client.post(f"{ROUTE}/a%00b/send-again", headers=shop.headers).status_code == 400
