@@ -8,7 +8,12 @@ import type { FilterGroup, FilterRule, ListQuery, SortState, StatusView } from '
 /** URL-safe base64 of the query JSON. */
 export function encodeListQuery(query: ListQuery): string {
   try {
-    const json = JSON.stringify(query);
+    // `btoa` refuses anything beyond Latin-1 (a Chinese name in the search), so
+    // those characters go out as JSON escapes; decoding needs no change.
+    const json = JSON.stringify(query).replace(
+      /[^\x00-\x7f]/g,
+      (c) => `\\u${c.charCodeAt(0).toString(16).padStart(4, '0')}`,
+    );
     const b64 = typeof window === 'undefined' ? Buffer.from(json).toString('base64') : window.btoa(json);
     return b64.replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
   } catch {

@@ -48,6 +48,7 @@ import {
 } from '@tanstack/react-table';
 import { GripVertical, Info } from 'lucide-react';
 import { buildListNav, encodeListQuery } from '@/lib/list-context';
+import { writeListUrlState } from '@/lib/list-url-state';
 import { cn } from '@/lib/utils';
 import { useCan } from '@/hooks/use-can';
 import { useDatetime } from '@/hooks/use-datetime';
@@ -184,6 +185,7 @@ export function FxResourceList<T extends object>({
     defaultPageSize: pageRows,
     filterFields: config.filterFields,
     timeZone,
+    listKey: config.viewKey,
   });
 
   const [rowMenu, setRowMenu] = useState<{ row: T; x: number; y: number; n: number } | null>(null);
@@ -199,11 +201,8 @@ export function FxResourceList<T extends object>({
   // writes the record's own `ctx`.
   const writeUrl = Boolean(config.urlState) || restore;
   useEffect(() => {
-    if (!writeUrl || typeof window === 'undefined') return;
-    const url = new URL(window.location.href);
-    url.searchParams.set('ctx', encodeListQuery(list.query));
-    window.history.replaceState(window.history.state, '', `${url.pathname}${url.search}${url.hash}`);
-  }, [writeUrl, list.query]);
+    if (writeUrl) writeListUrlState(config.viewKey, encodeListQuery(list.query));
+  }, [writeUrl, config.viewKey, list.query]);
 
   const onFilterChange = config.onFilterChange;
   useEffect(() => {

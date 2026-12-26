@@ -27,11 +27,17 @@ export function writeListUrlState(listKey: string, ctx: string): void {
   lastWritten.set(listKey, { path: window.location.pathname, ctx });
 }
 
-/** This list's own last write, if the address bar still shows it on this path. */
-export function liveListCtx(listKey: string | undefined): string | null {
+/**
+ * This list's own last write, if the address bar still shows it on this path.
+ * `routerQuery` is what `useSearchParams()` says: Next changes the address bar
+ * only after the render, so when the two differ in more than `ctx` a navigation
+ * is under way (Leads: another source) and the old state is not this page's.
+ */
+export function liveListCtx(listKey: string | undefined, routerQuery: string): string | null {
   if (!listKey || typeof window === 'undefined') return null;
   const written = lastWritten.get(listKey);
   if (!written || written.path !== window.location.pathname) return null;
+  if (queryWithoutCtx(routerQuery) !== queryWithoutCtx(window.location.search)) return null;
   return new URLSearchParams(window.location.search).get('ctx') === written.ctx ? written.ctx : null;
 }
 
