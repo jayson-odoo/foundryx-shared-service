@@ -20,7 +20,7 @@ crew test copy
 
 ## Expected
 - Step 1: every lead of this company only, newest first, each with channel, source, form, name, email, phone, delivery and last sent.
-- Step 2: only Google Ads leads.
+- Step 2: the choices are Facebook, Google Ads and Google Forms; only Google Ads leads show.
 - Step 3: only leads that say Failed.
 - Step 4: only leads received today.
 - Step 5: oldest first, also on page 2.

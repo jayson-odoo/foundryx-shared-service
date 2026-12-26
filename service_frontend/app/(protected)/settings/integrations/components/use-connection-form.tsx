@@ -10,13 +10,13 @@ import { RECORD_ERROR_TOAST } from '@/lib/record-error-toast';
 import { toast } from '@/lib/toast';
 import { useFx } from '@/hooks/use-fx';
 import { useFxActor } from '@/components/fx/pages/w4-templates/use-fx-actor';
-import { RecordHistory } from '@/components/platform/record-history';
+import { PagedRecordHistory } from '@/components/platform/record-history';
 import type { ResourceFormConfig } from '@/components/platform/resource-form';
 import type { ListQuery } from '@/types/resource';
 import { integrationService } from '@/services/integration-service';
 import type { Connection, IntegrationProvider } from '@/types/integration';
 import { ConfigurationTab, HealthCard, type RefusedField } from './connection-form-fields';
-import { connectionHistoryRows } from './connection-history';
+import { connectionHistoryPage, HISTORY_ACTIONS } from './connection-history';
 import { NotListedServers } from './not-listed-servers';
 import { useConnectionActions } from './use-connection-actions';
 import { connectionFormHref, connectionFormPath, integrationsListPath } from './paths';
@@ -201,14 +201,21 @@ export function useConnectionForm(
   const onSave = async (ctx?: { setActiveTab: (id: string) => void }): Promise<boolean> => {
     refused.current.clear();
     const valid = await form.trigger();
-    if (!valid) return false;
+    if (!valid) {
+      const missing = (['provider', 'name'] as const).flatMap((path) => {
+        const message = form.getFieldState(path).error?.message;
+        return message ? [{ path, message }] : [];
+      });
+      if (missing.length) showFieldErrors(missing, ctx?.setActiveTab);
+      return false;
+    }
     const values = form.getValues();
     if (!provider) {
       form.setError('provider', { message: 'Pick a provider.' });
       return false;
     }
     // Per-provider required checks (dynamic fields sit outside the zod base).
-    const errors = requiredFieldErrors(provider, values, creating);
+    const errors = requiredFieldErrors(provider, values, creating, connection?.savedSecrets);
     if (errors.length) {
       showFieldErrors(errors, ctx?.setActiveTab);
       return false;
@@ -255,7 +262,7 @@ export function useConnectionForm(
   );
   const recordId = connection?.id;
   const loadHistory = useCallback(
-    () => (recordId ? connectionHistoryRows(recordId) : Promise.resolve([])),
+    (query: ListQuery) => connectionHistoryPage(recordId!, query),
     [recordId],
   );
   // Re-pull the record: a test flips its status, Allow adds to its list.
@@ -346,10 +353,11 @@ export function useConnectionForm(
                 label: 'History',
                 icon: History,
                 render: () => (
-                  <RecordHistory
+                  <PagedRecordHistory
                     key={`${connection.id}:${connection.updatedAt}`}
                     viewKey="integrations.connection.history"
-                    load={loadHistory}
+                    fetchPage={loadHistory}
+                    actions={HISTORY_ACTIONS}
                   />
                 ),
               },

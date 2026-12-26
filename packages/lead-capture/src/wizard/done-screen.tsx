@@ -8,6 +8,7 @@ import { CheckCircle2 } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { ClampedText } from '@/components/platform/clamped-text';
 import { useDatetime } from '@/hooks/use-datetime';
+import { PLATFORM_LABELS } from '../sources/source-status';
 import type { WizardDone } from '../types/lead-capture-wizard';
 
 function Row({ label, value }: { label: string; value: string }) {
@@ -33,12 +34,16 @@ export function DoneScreen({ done, onDone }: { done: WizardDone; onDone: () => v
         </h1>
       </div>
       <dl className="flex flex-col gap-2">
-        <Row label="Channel" value={source.platform === 'google' ? 'Google Ads' : 'Facebook'} />
+        <Row label="Channel" value={PLATFORM_LABELS[source.platform] ?? source.platform} />
         <Row label="Connected by" value={done.connectedBy ?? '-'} />
         {done.signedInAs ? <Row label="Signed in as" value={done.signedInAs} /> : null}
         <Row label="Connected on" value={done.connectedAt ? formatDmyDateTime(done.connectedAt) : '-'} />
-        <Row label="Test lead received" value={done.testLeadAt ? formatDmyDateTime(done.testLeadAt) : '-'} />
-        <Row label="Test lead form" value={done.testLeadFormName ?? '-'} />
+        {source.platform === 'google_forms' ? null : (
+          <>
+            <Row label="Test lead received" value={done.testLeadAt ? formatDmyDateTime(done.testLeadAt) : '-'} />
+            <Row label="Test lead form" value={done.testLeadFormName ?? '-'} />
+          </>
+        )}
         <Row label="Source" value={source.pageName ?? source.name} />
       </dl>
       {done.waitingForRealLead ? (

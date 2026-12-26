@@ -468,7 +468,7 @@ def test_the_not_listed_rows_and_allow(client, db, dns):
     assert row.config_json == {"hosts": f"{RELAY_HOST}\n{PRIVATE}:1433", "refuse": OFF}
     rows = client.get("/autocount/sql-hosts/not-listed", headers=h).json()
     assert [r["connectionName"] for r in rows] == ["Old books"]
-    history = client.get(f"{ENTRY}/{row.id}/history", headers=h).json()
+    history = client.get(f"{ENTRY}/{row.id}/history", headers=h).json()["data"]
     assert len(history) == 1 and history[0]["fields"] == ["Allowed servers"] and history[0]["who"]
     assert PRIVATE not in str(history)
 
@@ -513,7 +513,7 @@ def test_the_switch_cannot_go_on_while_a_connection_in_use_is_not_listed(client,
     assert '"Main books" (Example Trading)' in res.json()["detail"] and PRIVATE not in res.text
     db.refresh(row)
     assert policy_of(row.config_json).refuse is False
-    assert client.get(f"{ENTRY}/{row.id}/history", headers=h).json() == []
+    assert client.get(f"{ENTRY}/{row.id}/history", headers=h).json()["data"] == []
 
     _allow(client, h, conn.id)
     assert client.patch(f"{ENTRY}/{row.id}", json={"config": {"refuse": ON}}, headers=h).status_code == 200

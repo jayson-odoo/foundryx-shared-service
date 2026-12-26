@@ -11,6 +11,12 @@ export interface LeadFormNotice {
   unmappedCount: number;
 }
 
+/** A mapped question is no longer on the form. */
+export interface LeadSourceProblem {
+  code: string;
+  questionKeys: string[];
+}
+
 /** A connected source as `GET /sources` answers it. */
 export interface LeadSource {
   id: string;
@@ -25,6 +31,10 @@ export interface LeadSource {
   fieldMap: Record<string, Record<string, string>>;
   lastLeadAt: string | null;
   createdAt: string;
+  /** Who signed in at the platform, when it says so. */
+  accountEmail?: string | null;
+  /** Set until the question is mapped again or back on the form. */
+  problem?: LeadSourceProblem | null;
   /** Leads of the last 7 days, when the host can count them. */
   leads7d?: number;
 }
@@ -87,6 +97,8 @@ export interface LeadReceiverCreated extends LeadReceiverItem {
 
 // ---- How the screens reach the service --------------------------------------
 
+export type LeadChannel = 'facebook' | 'google' | 'google_forms';
+
 /** One page of the Sources list. `page` starts at 0. */
 export interface SourceQuery {
   page: number;
@@ -100,6 +112,11 @@ export interface SourceQuery {
 export interface ConnectInput {
   /** Reconnect this source, or map its fields. */
   sourceId?: string;
+  /** Opens on this channel's sign-in; the person chooses when omitted. */
+  channel?: LeadChannel;
+  /** `forms`: ends once the Page, account or form is chosen, for a host that
+   * maps the fields itself. */
+  stopAfter?: 'forms';
 }
 
 export interface ConnectResult {
@@ -177,6 +194,13 @@ export interface LeadCaptureAdapter {
   saveFields(fields: LeadField[]): Promise<LeadFieldList>;
   /** True when sources carry `leads7d`; the column shows only then. */
   countsLeads?: boolean;
+  /** Google Forms: bring in every answer sent before the form was connected.
+   * The menu item shows only when this is given. */
+  importExisting?(sourceId: string): Promise<void>;
+  /** The keys of the channels that are on now (`GET /channels`). A Google Form
+   * whose channel is off shows so and offers nothing the service refuses.
+   * Without it every channel counts as on. */
+  channels?(): Promise<string[]>;
   /** Only for `LeadDelivery`. */
   receivers?: LeadReceiverCalls;
   /** Only for `LeadDeliveries`. */
@@ -326,6 +350,14 @@ export interface LeadCaptureMessages {
   mapFields: string;
   /** 'Disconnect' */
   disconnect: string;
+  /** 'Import earlier answers' */
+  importExisting: string;
+  /** 'Earlier answers are on their way.' */
+  importStarted: string;
+  /** 'Question removed' */
+  questionRemoved: string;
+  /** 'Switched off' */
+  readingOff: string;
   /** 'Connect a channel' */
   connectChannel: string;
   /** 'Could not open the setup. Try again.' */

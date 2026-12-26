@@ -21,7 +21,7 @@ import { Label } from '@/components/ui/label';
 import { Skeleton } from '@/components/ui/skeleton';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { useEmbedConfig } from '@/hooks/use-embed-config';
-import { CopyField } from './copy-field';
+import { CopyField } from '@/components/platform/copy-field';
 import { OriginsEditor } from './origins-editor';
 import { SnippetCard } from './snippet-card';
 import { useFx } from '@/hooks/use-fx';

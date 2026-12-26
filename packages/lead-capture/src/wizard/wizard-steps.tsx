@@ -5,7 +5,7 @@
  * one question; data + actions come from `useLeadCaptureWizard` only.
  */
 import { useEffect, useMemo, useState } from 'react';
-import { AlertTriangle, Check, Copy, ExternalLink, Facebook, Loader2, LogIn, Megaphone } from 'lucide-react';
+import { AlertTriangle, Check, ClipboardList, Copy, ExternalLink, Facebook, Loader2, LogIn, Megaphone } from 'lucide-react';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Checkbox } from '@/components/ui/checkbox';
@@ -67,7 +67,11 @@ export function ChannelStep({ wizard }: StepProps) {
             </span>
           ) : (
             <span className="flex size-9 shrink-0 items-center justify-center rounded-md bg-muted text-foreground">
-              <Megaphone className="size-5" aria-hidden />
+              {channel.key === 'google_forms' ? (
+                <ClipboardList className="size-5" aria-hidden />
+              ) : (
+                <Megaphone className="size-5" aria-hidden />
+              )}
             </span>
           )}
           <span className="flex min-w-0 flex-col">
@@ -89,15 +93,17 @@ function GoogleSignInStep({ wizard }: StepProps) {
         {wizard.busy === 'signin' ? <Loader2 className="animate-spin" /> : <LogIn aria-hidden />}
         Continue with Google
       </Button>
-      <Button type="button" variant="ghost" onClick={wizard.switchToGuided} disabled={Boolean(wizard.busy)}>
-        Set up with a URL and key instead
-      </Button>
+      {wizard.state.channel === 'google' ? (
+        <Button type="button" variant="ghost" onClick={wizard.switchToGuided} disabled={Boolean(wizard.busy)}>
+          Set up with a URL and key instead
+        </Button>
+      ) : null}
     </div>
   );
 }
 
 export function SignInStep({ wizard }: StepProps) {
-  if (wizard.state.channel === 'google') return <GoogleSignInStep wizard={wizard} />;
+  if (wizard.state.channel === 'google' || wizard.state.channel === 'google_forms') return <GoogleSignInStep wizard={wizard} />;
   return (
     <Button
       type="button"
@@ -401,6 +407,38 @@ function CopyRow({
           {copied ? 'Copied' : 'Copy'}
         </Button>
       </div>
+    </div>
+  );
+}
+
+/** Google Forms: Google's own window picks the form; practice mode lists the
+ * sample forms here instead. */
+export function GoogleFormStep({ wizard }: StepProps) {
+  const [sample, setSample] = useState<string | null>(null);
+  const busy = wizard.busy === 'form' || wizard.busy === 'signin';
+  if (wizard.state.connectedForm !== null) {
+    return <ClampedText text={wizard.state.connectedForm} lines={1} className="text-sm text-foreground" />;
+  }
+  if (wizard.sampleForms.length === 0) {
+    return <StepAction label="Choose a form" onClick={() => void wizard.chooseGoogleForm()} busy={busy} />;
+  }
+  return (
+    <div className="flex flex-col gap-3">
+      <SearchSelect
+        options={wizard.sampleForms.map((f) => ({ label: f.name, value: f.id }))}
+        value={sample}
+        onChange={setSample}
+        placeholder="Pick a form"
+        searchPlaceholder="Search forms"
+        ariaLabel="Google Form"
+        className="w-full sm:max-w-sm"
+      />
+      <StepAction
+        label="Connect form"
+        onClick={() => sample && void wizard.connectGoogleForm(sample)}
+        reason={sample ? null : 'Pick a form.'}
+        busy={busy}
+      />
     </div>
   );
 }

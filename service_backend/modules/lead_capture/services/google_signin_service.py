@@ -234,6 +234,7 @@ def connect(
     source.account_ref = account["id"]
     source.account_name = account["name"][:200]
     source.name = account["name"][:200]
+    source.account_email = login.get("email")
     google_source_service.store_refresh_token(source, login.get("refreshToken"))
     if connected:
         source_service.record_event(

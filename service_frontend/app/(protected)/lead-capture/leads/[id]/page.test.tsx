@@ -1,7 +1,7 @@
 import { act, render, screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { expect, it, vi } from 'vitest';
-import type { StaffLeadDetail } from '@/types/lead-capture-sources';
+import type { StaffLeadDetail } from '@foundryx/lead-capture/types/lead-capture-sources';
 import LeadDetailPage from './page';
 
 /** SHARED-SERVICE-2 guard (F484): the phone fix leaves the four cards, what they say and the two columns as they were. */

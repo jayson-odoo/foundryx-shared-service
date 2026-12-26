@@ -81,6 +81,8 @@ def test_a_refusal_about_no_field_carries_none(client, h):
     ("respondio", {"baseUrl": "http://localhost"}, "baseUrl"),
     ("studio_image_registry", {"username": "a b"}, "username"),
     ("sorento", {"baseUrl": "ftp://x"}, "baseUrl"),
+    ("google_forms", {"switch": "maybe"}, "switch"),
+    ("google_forms", {"switch": "on", "clientId": "x"}, "clientId"),
     ("autocount", {"baseUrl": "ftp://x"}, "baseUrl"),
     ("autocount", {"baseUrl": "https://10.0.0.1"}, "baseUrl"),
     ("autocount", {"pageSize": "x"}, "pageSize"),
@@ -137,6 +139,6 @@ def test_no_provider_with_a_save_rule_is_left_out():
     """A new provider with a save rule belongs in the table above."""
     covered = {
         "smtp", "s3", "r2", "respondio", "studio_image_registry", "sorento", "autocount", "autocount_sql_hosts",
-        "sql_database",
+        "sql_database", "google_forms",
     }
     assert {p.provider for p in all_providers() if hasattr(p, "validate_config")} == covered

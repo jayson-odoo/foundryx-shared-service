@@ -16,6 +16,13 @@ CONNECTION_CONNECTED = "connected"
 CONNECTION_CHANGED = "changed"
 CONNECTION_SET_ACTIVE = "set_active"
 CONNECTION_DISCONNECTED = "disconnected"
+# As the History tab writes them, so a search finds what is on the screen.
+CONNECTION_ACTION_WORDS = {
+    CONNECTION_CONNECTED: "Connected",
+    CONNECTION_CHANGED: "Changed",
+    CONNECTION_SET_ACTIVE: "Set as active",
+    CONNECTION_DISCONNECTED: "Disconnected",
+}
 
 
 class ConnectionEvent(Base):

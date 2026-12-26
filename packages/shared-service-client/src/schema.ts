@@ -469,6 +469,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/lead-capture/sources/{source_id}/import-existing": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Import Existing
+         * @description Google Forms: bring in every answer sent before the form was connected.
+         */
+        post: operations["import_existing_api_v1_lead_capture_sources__source_id__import_existing_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/lead-capture/sources/{source_id}/rotate-key": {
         parameters: {
             query?: never;
@@ -825,10 +845,14 @@ export interface components {
         };
         /** ConnectSessionCreate */
         ConnectSessionCreate: {
+            /** Channel */
+            channel?: string | null;
             /** Returnorigin */
             returnOrigin?: string | null;
             /** Sourceid */
             sourceId?: string | null;
+            /** Stopafter */
+            stopAfter?: string | null;
         };
         /** ConnectSessionCreated */
         ConnectSessionCreated: {
@@ -1092,6 +1116,11 @@ export interface components {
             /** Detail */
             detail?: components["schemas"]["ValidationError"][];
         };
+        /** ImportAccepted */
+        ImportAccepted: {
+            /** Sourceid */
+            sourceId: string;
+        };
         /** KeyRotated */
         KeyRotated: {
             /** Key */
@@ -1276,6 +1305,8 @@ export interface components {
         };
         /** SourceItem */
         SourceItem: {
+            /** Accountemail */
+            accountEmail?: unknown;
             /** Backfilllasterror */
             backfillLastError?: unknown;
             /** Backfilllastrunat */
@@ -1302,6 +1333,7 @@ export interface components {
             pageName?: unknown;
             /** Platform */
             platform: unknown;
+            problem?: unknown;
             /** Status */
             status: unknown;
         };
@@ -2466,6 +2498,39 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["SourceEventList"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    import_existing_api_v1_lead_capture_sources__source_id__import_existing_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                source_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ImportAccepted"];
                 };
             };
             /** @description Validation Error */

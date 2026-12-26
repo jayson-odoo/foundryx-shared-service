@@ -17,6 +17,14 @@ Release tag: `foundryx-shared-service-client-v0.4.0`. 0.3.0 is the Google Forms 
 ### Added
 - `GET /api/v1/lead-capture/delivered-leads` and `POST /api/v1/lead-capture/delivered-leads/{lead_id}/send-again`, both with `sourceIds`.
 
+## [0.3.0] - 2026-12-22
+
+Release tag: `foundryx-shared-service-client-v0.3.0`.
+
+### Added
+- `POST /api/v1/lead-capture/sources/{source_id}/import-existing`.
+- A lead source's `accountEmail` and `problem`; a lead answer's `label`; `channel` and `stopAfter` on `POST /api/v1/lead-capture/connect-sessions`.
+
 ## [0.2.0] - 2026-12-22
 
 Release tag: `foundryx-shared-service-client-v0.2.0`.
