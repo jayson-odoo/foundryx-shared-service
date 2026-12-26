@@ -4,6 +4,7 @@ import type {
   WizardDone,
   WizardFormList,
   WizardGoogleConnect,
+  WizardGoogleFormsPicker,
   WizardGuidedSource,
   WizardPage,
   WizardQuestionList,
@@ -26,6 +27,10 @@ export interface WizardCalls {
   googleLogin(token: string, code: string, redirectUri?: string): Promise<WizardPage[]>;
   googleForms(token: string, accountId: string): Promise<WizardPage[]>;
   googleConnect(token: string, accountId: string, formIds: string[]): Promise<WizardGoogleConnect>;
+  /** Google Forms: exchange the code; the server keeps the sign-in. */
+  googleFormsLogin(token: string, code: string, redirectUri?: string): Promise<void>;
+  googleFormsPicker(token: string): Promise<WizardGoogleFormsPicker>;
+  googleFormsConnect(token: string, formId: string): Promise<WizardSource>;
   source(token: string, sourceId: string): Promise<WizardSource>;
   forms(token: string, sourceId: string): Promise<WizardFormList>;
   saveForms(token: string, sourceId: string, formsMode: 'all' | 'pick', formIds: string[]): Promise<WizardSource>;

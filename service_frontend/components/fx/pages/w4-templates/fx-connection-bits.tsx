@@ -10,6 +10,7 @@ import type { ComponentType, SVGProps } from 'react';
 import {
   Bot,
   Calendar,
+  ClipboardList,
   Cloud,
   CreditCard,
   Database,
@@ -80,6 +81,7 @@ const PROVIDER_ICONS: Record<string, ComponentType<SVGProps<SVGSVGElement>>> = {
   'credit-card': CreditCard,
   calendar: Calendar,
   video: Video,
+  'clipboard-list': ClipboardList,
 };
 
 /** The provider's own icon (its catalog key), a plug when it has none. */

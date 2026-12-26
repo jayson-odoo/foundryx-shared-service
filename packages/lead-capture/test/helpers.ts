@@ -30,7 +30,7 @@ export interface Call {
 
 /** A fetch that answers the public routes the way a host's forwarding route
  * would, and records every call. */
-export function serviceFetch(sources: LeadSource[] = [SOURCE]) {
+export function serviceFetch(sources: LeadSource[] = [SOURCE], channels?: string[]) {
   const calls: Call[] = [];
   const json = (body: unknown, status = 200) =>
     new Response(status === 204 ? null : JSON.stringify(body), { status, headers: { 'Content-Type': 'application/json' } });
@@ -41,6 +41,7 @@ export function serviceFetch(sources: LeadSource[] = [SOURCE]) {
     calls.push({ method, url, body, headers: new Headers(init?.headers) });
     const route = `${method} ${url.slice(BASE.length)}`;
     if (route === 'GET /sources') return json({ data: sources });
+    if (route === 'GET /channels' && channels) return json({ data: channels.map((key) => ({ key, label: key, setup: 'automatic' })) });
     if (route === 'DELETE /sources/src-1') return json(null, 204);
     if (route === 'POST /connect-sessions') return json({ url: 'https://setup.example.com/connect#s=once' }, 201);
     if (route === 'GET /fields') return json({ data: FIELDS, isDefault: false });

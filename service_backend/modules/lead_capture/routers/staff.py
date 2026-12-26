@@ -21,9 +21,11 @@ from ..services import (
     delivery_service,
     field_service,
     form_service,
+    google_forms_service,
     google_source_service,
     key_service,
     read_service,
+    scheduled_tasks as task_service,
     source_service,
 )
 
@@ -99,6 +101,12 @@ def list_sources(user: User = Depends(_VIEW), db: Session = Depends(get_db)) -> 
     return schemas.SourceList(data=[read_service.source_item(r) for r in rows])
 
 
+@router.get("/channels", response_model=schemas.ChannelList)
+def list_channels(user: User = Depends(_VIEW), db: Session = Depends(get_db)) -> schemas.ChannelList:
+    """The channels that are on now, as the gateway lists them."""
+    return schemas.ChannelList(data=[schemas.Channel(**c) for c in connect_session_service.channels(db)])
+
+
 @router.get("/settings", response_model=schemas.SettingsItem)
 def get_settings(user: User = Depends(_VIEW), db: Session = Depends(get_db)) -> schemas.SettingsItem:
     return read_service.settings_item(db, user.tenant_id)
@@ -142,7 +150,7 @@ def clean_up_history(user: User = Depends(_VIEW), db: Session = Depends(get_db))
 
 @router.get("/scheduled-tasks", response_model=schemas.ScheduledTaskList)
 def scheduled_tasks(user: User = Depends(_VIEW), db: Session = Depends(get_db)) -> schemas.ScheduledTaskList:
-    return schemas.ScheduledTaskList(data=clean_up_service.list_tasks(db, user.tenant_id))
+    return schemas.ScheduledTaskList(data=task_service.list_tasks(db, user.tenant_id))
 
 
 @router.post("/scheduled-tasks/{job}/run", response_model=schemas.ScheduledTaskList)
@@ -153,10 +161,10 @@ def run_scheduled_task(
     db: Session = Depends(get_db),
 ) -> schemas.ScheduledTaskList:
     try:
-        clean_up_service.run_now(db, user.tenant_id, job, user_id=actor_id, on_behalf_of=user.id)
-    except clean_up_service.CleanUpError as exc:
+        tasks = task_service.run_now(db, user.tenant_id, job, user_id=actor_id, on_behalf_of=user.id)
+    except (clean_up_service.CleanUpError, source_service.SourceError) as exc:
         raise _http(exc)
-    return schemas.ScheduledTaskList(data=clean_up_service.list_tasks(db, user.tenant_id))
+    return schemas.ScheduledTaskList(data=tasks)
 
 
 @router.post("/keys", response_model=schemas.KeyCreated, status_code=201)
@@ -338,6 +346,17 @@ def run_backfill(source_id: str, user: User = Depends(_MANAGE), db: Session = De
         raise _http(exc)
 
 
+@router.post("/sources/{source_id}/import-existing", response_model=schemas.ImportAccepted, status_code=202)
+def import_existing(
+    source_id: str, user: User = Depends(_MANAGE), db: Session = Depends(get_db)
+) -> schemas.ImportAccepted:
+    """Google Forms: bring in every answer sent before the form was connected."""
+    try:
+        return schemas.ImportAccepted(sourceId=google_forms_service.request_import(db, user.tenant_id, source_id))
+    except source_service.SourceError as exc:
+        raise _http(exc)
+
+
 @router.get("/sources/{source_id}/history", response_model=schemas.SourceEventList, response_model_by_alias=True)
 def source_history(source_id: str, user: User = Depends(_VIEW), db: Session = Depends(get_db)) -> schemas.SourceEventList:
     try:
@@ -373,7 +392,8 @@ def create_connect_session(
     """The staff door to the hosted wizard ("Connect a source", Reconnect)."""
     try:
         row, url = connect_session_service.create_session(
-            db, user.tenant_id, return_origin=body.returnOrigin, user_id=actor_id, source_id=body.sourceId
+            db, user.tenant_id, return_origin=body.returnOrigin, user_id=actor_id, source_id=body.sourceId,
+            channel=body.channel, stop_after=body.stopAfter,
         )
     except (connect_session_service.SessionError, source_service.SourceError) as exc:
         raise _http(exc)

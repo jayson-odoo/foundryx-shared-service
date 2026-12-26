@@ -84,7 +84,10 @@ class IntegrationProvider(Protocol):
     # ``check_change(db, before, after)`` returns why a new config may not be
     # saved (409), ``check_disconnect(config)`` why the connection may not go.
     # ``validate_config(config)`` returns why a config may not be saved (422).
-    # The two save checks return a ``FieldProblem`` whenever one field is wrong.
+    # The save checks return a ``FieldProblem`` whenever one field is wrong.
+    # ``validate_credentials(config, credentials)`` returns why the secrets
+    # may not be saved (422). It sees what WILL be stored at every save; a connection of such a
+    # provider also says which secrets are saved (``savedSecrets``, names only).
 
     def fields(self) -> List[Dict[str, Any]]:
         """Config schema rows (key/label/type/required/secret/…) for the

@@ -11,10 +11,12 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { copyText } from '@/lib/clipboard';
 import { launchMetaOAuth } from '@/lib/embedded-signup';
 import { launchGoogleOAuth } from '@/lib/google-oauth';
+import { pickGoogleForm } from '../lib/google-picker';
 import { postToOpener } from '../lib/lead-capture-post-message';
 import {
   INITIAL_WIZARD_STATE,
   autoPage,
+  endsByItself,
   errorScreenFor,
   isLeadsAccessMessage,
   withForms,
@@ -25,11 +27,13 @@ import {
 import { isAnswer } from '../lib/errors';
 import type { WizardCalls } from '../wizard/wizard-calls';
 import type {
+  LeadCaptureMessage,
   WizardConsumerField,
   WizardContext,
   WizardDone,
   WizardFormList,
   WizardGoogleFormResult,
+  WizardPage,
   WizardQuestionList,
   WizardSource,
   WizardTestLead,
@@ -101,6 +105,11 @@ export interface UseLeadCaptureWizard {
   googleResults: WizardGoogleFormResult[];
   pickAccount: (accountId: string) => void;
   chooseAccount: () => Promise<void>;
+  /** Google Forms: open Google's picker and connect the chosen form. */
+  chooseGoogleForm: () => Promise<void>;
+  /** Practice mode only: the sample forms to choose from. */
+  sampleForms: WizardPage[];
+  connectGoogleForm: (formId: string) => Promise<void>;
   connectGoogle: (formIds?: string[]) => Promise<void>;
   continueWithoutFailed: () => void;
   /** Google: set up by hand (URL + key) instead of signing in (G-D9). */
@@ -142,7 +151,9 @@ export function useLeadCaptureWizard(svc: WizardCalls): UseLeadCaptureWizard {
   const [testWaiting, setTestWaiting] = useState(false);
   const [done, setDone] = useState<WizardDone | null>(null);
   const [googleResults, setGoogleResults] = useState<WizardGoogleFormResult[]>([]);
+  const [sampleForms, setSampleForms] = useState<WizardPage[]>([]);
   const opened = useRef(false);
+  const ended = useRef(false);
   /** Google: the newest test lead when the URL + key were shown. A test lead
    * Google sends after that (even before Continue) passes the Test step. */
   const googleBaseline = useRef<string | null | undefined>(undefined);
@@ -178,15 +189,23 @@ export function useLeadCaptureWizard(svc: WizardCalls): UseLeadCaptureWizard {
         const ctx = await svc.context(grant.token);
         setToken(grant.token);
         setContext(ctx);
-        if (ctx.source) {
-          setSource(ctx.source);
-          // Reopened for an existing source (Reconnect / Map fields).
-          setState((s) => ({
-            ...s,
-            channel: ctx.source?.platform ?? 'facebook',
-            sourceId: ctx.source?.platform === 'google' ? (ctx.source?.id ?? null) : s.sourceId,
-          }));
-        }
+        if (ctx.source) setSource(ctx.source);
+        setState((s) => ({
+          ...s,
+          endAtForms: ctx.stopAfter === 'forms',
+          ...(ctx.source
+            ? {
+                // Reopened for an existing source (Reconnect / Map fields).
+                channel: ctx.source.platform,
+                sourceId: ctx.source.platform === 'google' ? ctx.source.id : s.sourceId,
+              }
+            : ctx.channel
+              ? {
+                  channel: ctx.channel,
+                  googleSignIn: ctx.channel === 'google' && Boolean(ctx.googleLogin?.available),
+                }
+              : {}),
+        }));
         setPhase('ready');
       } catch {
         writeStored(null);
@@ -298,9 +317,71 @@ export function useLeadCaptureWizard(svc: WizardCalls): UseLeadCaptureWizard {
     [svc, context],
   );
 
+  const connectForm = useCallback(
+    async (t: string, formId: string) => {
+      const connected = await svc.googleFormsConnect(t, formId);
+      setSource(connected);
+      setState((s) => ({ ...s, sourceId: connected.id, connectedForm: connected.pageName ?? connected.name }));
+    },
+    [svc],
+  );
+
+  const boundForm = context?.source?.platform === 'google_forms' ? context.source.pageId : null;
+  const pickAndConnect = useCallback(
+    async (t: string) => {
+      // Asked for each time and kept only inside this call: the page holds the
+      // token and the key no longer than the picker is open.
+      const picker = await svc.googleFormsPicker(t);
+      if (!picker.accessToken || !picker.pickerApiKey || !picker.projectNumber) {
+        setSampleForms(picker.forms);
+        return;
+      }
+      const chosen = await pickGoogleForm({
+        accessToken: picker.accessToken,
+        apiKey: picker.pickerApiKey,
+        projectNumber: picker.projectNumber,
+        formId: boundForm,
+      });
+      if (chosen) await connectForm(t, chosen);
+    },
+    [svc, boundForm, connectForm],
+  );
+
+  const chooseGoogleForm = useCallback(() => run('form', pickAndConnect), [run, pickAndConnect]);
+  const connectGoogleForm = useCallback(
+    (formId: string) => run('form', (t) => connectForm(t, formId)),
+    [run, connectForm],
+  );
+
+  const signInGoogleForms = useCallback(
+    async (t: string) => {
+      const login = context?.googleFormsLogin;
+      if (!login?.available) throw new Error('Google Forms is not available right now.');
+      let code = 'simulated';
+      let redirectUri: string | undefined;
+      if (!login.simulated) {
+        const result = await launchGoogleOAuth({
+          clientId: login.clientId ?? '',
+          scopes: login.scopes,
+          onlyTheseScopes: true,
+        });
+        code = result.code;
+        redirectUri = result.redirectUri;
+      }
+      await svc.googleFormsLogin(t, code, redirectUri);
+      setState((s) => ({ ...s, signedIn: true }));
+      await pickAndConnect(t);
+    },
+    [svc, context, pickAndConnect],
+  );
+
   const signIn = useCallback(
     () =>
       run('signin', async (t) => {
+        if (state.channel === 'google_forms') {
+          await signInGoogleForms(t);
+          return;
+        }
         if (state.channel === 'google') {
           await signInGoogle(t);
           return;
@@ -328,7 +409,7 @@ export function useLeadCaptureWizard(svc: WizardCalls): UseLeadCaptureWizard {
         const pick = bound && pages.some((p) => p.id === bound) ? bound : autoPage(pages);
         setState((s) => ({ ...s, signedIn: true, pages, pageId: pick ?? s.pageId }));
       }),
-    [svc, context, run, signInGoogle, state.channel],
+    [svc, context, run, signInGoogle, signInGoogleForms, state.channel],
   );
 
   const pickAccount = useCallback((accountId: string) => {
@@ -411,6 +492,10 @@ export function useLeadCaptureWizard(svc: WizardCalls): UseLeadCaptureWizard {
       run('forms', async (t) => {
         if (!state.sourceId || !state.formsMode) return;
         setSource(await svc.saveForms(t, state.sourceId, state.formsMode, state.formIds));
+        if (state.endAtForms) {
+          setState((s) => ({ ...s, formsSaved: true }));
+          return;
+        }
         const [consumer] = await Promise.all([svc.fields(t)]);
         setFields(consumer);
         const usable = state.formsMode === 'pick' ? state.formIds : (forms?.data.map((f) => f.id) ?? []);
@@ -422,7 +507,7 @@ export function useLeadCaptureWizard(svc: WizardCalls): UseLeadCaptureWizard {
         }
         setState((s) => ({ ...s, formsSaved: true }));
       }),
-    [svc, forms, run, state.formIds, state.formsMode, state.sourceId],
+    [svc, forms, run, state.endAtForms, state.formIds, state.formsMode, state.sourceId],
   );
 
   const saveFieldMap = useCallback(
@@ -503,25 +588,25 @@ export function useLeadCaptureWizard(svc: WizardCalls): UseLeadCaptureWizard {
         setGoogleResults((prev) => [...prev.filter((r) => !ids.includes(r.id)), ...res.forms]);
         const allOk = res.forms.every((r) => r.ok);
         setState((s) => ({ ...s, sourceId: res.source.id, formsSaved: allOk }));
-        if (allOk) {
+        if (allOk && !state.endAtForms) {
           const baseline = (await svc.lastTestLead(t, res.source.id)).leadId;
           polling.current = true;
           setTestWaiting(true);
           poll(t, res.source.id, baseline, GOOGLE_POLL_LIMIT);
         }
       }),
-    [svc, poll, run, state.accountId, state.formIds],
+    [svc, poll, run, state.accountId, state.endAtForms, state.formIds],
   );
 
   const continueWithoutFailed = useCallback(() => {
     setState((s) => ({ ...s, formsSaved: true }));
-    void waitForGoogleTest();
-  }, [waitForGoogleTest]);
+    if (!state.endAtForms) void waitForGoogleTest();
+  }, [waitForGoogleTest, state.endAtForms]);
 
   const confirmCopy = useCallback(async () => {
     setState((s) => ({ ...s, copyConfirmed: true }));
-    await waitForGoogleTest();
-  }, [waitForGoogleTest]);
+    if (!state.endAtForms) await waitForGoogleTest();
+  }, [waitForGoogleTest, state.endAtForms]);
 
   const sendTestLead = useCallback(
     () =>
@@ -543,27 +628,45 @@ export function useLeadCaptureWizard(svc: WizardCalls): UseLeadCaptureWizard {
 
   const returnOrigin = context?.returnOrigin ?? null;
 
+  const leave = useCallback(
+    (message: LeadCaptureMessage) => {
+      postToOpener(window.opener as Window | null, returnOrigin, message);
+      writeStored(null);
+      if (window.opener) window.close();
+    },
+    [returnOrigin],
+  );
+
   const finish = useCallback(
     () =>
       run('finish', async (t) => {
         const summary = await svc.finish(t);
         setDone(summary);
         setPhase('done');
+        // The opener goes on with the source: tell it now and give way.
+        if (state.endAtForms) leave({ type: 'lead-capture:done', sourceId: summary.source.id });
       }),
-    [svc, run],
+    [svc, run, leave, state.endAtForms],
   );
+
+  // Once only: a failed finish leaves its "Finish setup" button.
+  const endNow = phase === 'ready' && !busy && endsByItself(state);
+  useEffect(() => {
+    if (!endNow || ended.current) return;
+    ended.current = true;
+    void finish();
+  }, [endNow, finish]);
 
   const close = useCallback(() => {
     polling.current = false;
     if (pollTimer.current) window.clearTimeout(pollTimer.current);
     const sourceId = done?.source.id ?? state.sourceId ?? undefined;
-    const message = done
-      ? ({ type: 'lead-capture:done', sourceId: done.source.id } as const)
-      : ({ type: 'lead-capture:closed', ...(sourceId ? { sourceId } : {}) } as const);
-    postToOpener(window.opener as Window | null, returnOrigin, message);
-    writeStored(null);
-    if (window.opener) window.close();
-  }, [done, returnOrigin, state.sourceId]);
+    leave(
+      done
+        ? { type: 'lead-capture:done', sourceId: done.source.id }
+        : { type: 'lead-capture:closed', ...(sourceId ? { sourceId } : {}) },
+    );
+  }, [done, leave, state.sourceId]);
 
   return useMemo(
     () => ({
@@ -588,6 +691,9 @@ export function useLeadCaptureWizard(svc: WizardCalls): UseLeadCaptureWizard {
       googleResults,
       pickAccount,
       chooseAccount,
+      chooseGoogleForm,
+      sampleForms,
+      connectGoogleForm,
       connectGoogle,
       continueWithoutFailed,
       switchToGuided,
@@ -608,7 +714,7 @@ export function useLeadCaptureWizard(svc: WizardCalls): UseLeadCaptureWizard {
     [
       phase, context, state, busy, problem, forms, fields, questions, mapFormId, testFormId, testWaiting, done, source,
       chooseChannel, showGuided, copyGuided, confirmCopy, waitForGoogleTest, googleResults, pickAccount,
-      chooseAccount, connectGoogle, continueWithoutFailed, switchToGuided, signIn, pickPage, connectPage, setFormsChoice, saveForms, reloadForms, chooseMapForm,
+      chooseAccount, chooseGoogleForm, sampleForms, connectGoogleForm, connectGoogle, continueWithoutFailed, switchToGuided, signIn, pickPage, connectPage, setFormsChoice, saveForms, reloadForms, chooseMapForm,
       saveFieldMap, sendTestLead, finish, close,
     ],
   );

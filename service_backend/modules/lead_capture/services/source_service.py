@@ -38,6 +38,7 @@ from .. import schemas
 from ..meta_leads import MetaLeadClient, MetaLeadError
 from ..models import (
     PLATFORM_FACEBOOK,
+    PLATFORM_GOOGLE_FORMS,
     SOURCE_DISCONNECTED,
     SOURCE_LIVE,
     SOURCE_NEEDS_RECONNECT,
@@ -70,6 +71,9 @@ ACTION_RECONNECTED = "reconnected"
 ACTION_FORMS_CHANGED = "forms_changed"
 ACTION_NEEDS_RECONNECT = "needs_reconnect"
 ACTION_DISCONNECTED = "disconnected"
+CHANGE_QUESTIONS_CHANGED = "questions_changed"
+CHANGE_PROBLEM_CLEARED = "problem_cleared"
+PROBLEM_QUESTION_REMOVED = "question_removed"
 
 
 class SourceError(Exception):
@@ -115,6 +119,10 @@ def get_source(db: Session, tenant_id: str, source_id: str) -> LcSource:
     if row is None:
         raise SourceError(404, "source_not_found", "Source not found.")
     return row
+
+
+def _platform_of(db: Session, tenant_id: str, source_id: str) -> Optional[str]:
+    return db.query(LcSource.platform).filter(LcSource.id == source_id, LcSource.tenant_id == tenant_id).scalar()
 
 
 def locked_sources(db: Session, source_ids: Iterable[str]) -> List[LcSource]:
@@ -194,6 +202,12 @@ def list_forms(
     db: Session, tenant_id: str, source_id: str, *, client: Optional[MetaLeadClient] = None
 ) -> schemas.FormList:
     source = get_source(db, tenant_id, source_id)
+    if source.platform == PLATFORM_GOOGLE_FORMS:  # the source is the form
+        return schemas.FormList(
+            formsMode=forms_mode(source),
+            formIds=picked_forms(source),
+            data=[schemas.FormItem(id=source.account_ref or "", name=source.account_name)],
+        )
     meta = client or MetaLeadClient()
     creds = _usable_credentials(source, meta)
     dev = bool(creds.get("dev")) or not meta.configured
@@ -229,6 +243,8 @@ def _forms_label(source: LcSource, mode: str, ids: List[str]) -> str:
 def set_forms(
     db: Session, tenant_id: str, source_id: str, mode: str, form_ids: Optional[List[str]], actor: Actor
 ) -> LcSource:
+    if _platform_of(db, tenant_id, source_id) == PLATFORM_GOOGLE_FORMS:
+        raise SourceError(409, "not_supported", "A Google Forms source is one form. Connect another form instead.")
     if mode not in FORMS_MODES:
         raise SourceError(422, "invalid_forms_mode", 'formsMode must be "all" or "pick".')
     clean: List[str] = []
@@ -351,6 +367,37 @@ def emit_source_updated(db: Session, source: LcSource, change: str) -> List[str]
     return delivery_service.queue_event(db, source.tenant_id, EVENT_SOURCE_UPDATED, data)
 
 
+# ── a mapped question that is gone (Google Forms) ───────────────────────────
+
+def mapped_questions(source: LcSource) -> List[str]:
+    """The question keys this source's map uses, for its form and for every form."""
+    field_map = source.field_map_json or {}
+    return list(dict.fromkeys(k for f in ("*", source.account_ref) for k in (field_map.get(f) or {})))
+
+
+def set_question_problem(db: Session, source: LcSource, gone: List[str]) -> List[str]:
+    """Set or clear ``problem``. One event when a question goes missing and one
+    when none is missing any more, however many runs see the same. Flushes,
+    never commits; returns the delivery ids."""
+    before = (source.problem_json or {}).get("questionKeys") or []
+    if sorted(gone) == sorted(before):
+        return []
+    source.problem_json = {"code": PROBLEM_QUESTION_REMOVED, "questionKeys": gone} if gone else None
+    if not gone:
+        return emit_source_updated(db, source, CHANGE_PROBLEM_CLEARED)
+    return emit_source_updated(db, source, CHANGE_QUESTIONS_CHANGED) if set(gone) - set(before) else []
+
+
+def recheck_question_problem(db: Session, source: LcSource) -> List[str]:
+    """After a change to the map: a missing question no longer mapped is no
+    problem any more."""
+    before = (source.problem_json or {}).get("questionKeys") or []
+    if not before:
+        return []
+    mapped = set(mapped_questions(source))
+    return set_question_problem(db, source, [k for k in before if k in mapped])
+
+
 # ── token health (AC-64-29) ─────────────────────────────────────────────────
 
 def handle_meta_error(db: Session, source: LcSource, exc: MetaLeadError, *, dead_only: bool = False) -> bool:
@@ -365,10 +412,11 @@ def handle_meta_error(db: Session, source: LcSource, exc: MetaLeadError, *, dead
     return mark_needs_reconnect(db, source.id)
 
 
-def mark_needs_reconnect(db: Session, source_id: str) -> bool:
+def mark_needs_reconnect(db: Session, source_id: str, *, credentials: Optional[str] = None) -> bool:
     """Routing -> NEEDS_RECONNECT, once. The guarded UPDATE is the gate: only
     the caller whose update matched records History, queues the event and
-    sends the email."""
+    sends the email. ``credentials``: only while the source still holds this
+    encrypted sign-in, so a refusal never undoes a newer one."""
     db.rollback()
     source = db.get(LcSource, source_id)
     if source is None or source.status not in SOURCE_ROUTING_STATES:
@@ -376,7 +424,11 @@ def mark_needs_reconnect(db: Session, source_id: str) -> bool:
     before = source.status
     moved = (
         db.query(LcSource)
-        .filter(LcSource.id == source_id, LcSource.status == before)
+        .filter(
+            LcSource.id == source_id,
+            LcSource.status == before,
+            *([LcSource.credentials_encrypted == credentials] if credentials else []),
+        )
         .update({"status": SOURCE_NEEDS_RECONNECT}, synchronize_session=False)
     )
     if moved != 1:
@@ -413,13 +465,23 @@ def _notify_needs_reconnect(db: Session, source: LcSource) -> None:
         for user in UserRepository(db).users_with_permission(source.tenant_id, MANAGE_PERMISSION):
             if user.email:
                 recipients.setdefault(user.email.strip().lower(), user.email.strip())
-        page = _one_line(source.account_name or source.name or "") or "your Facebook Page"
-        subject = f"Reconnect the Facebook Page {page}"[:200]
-        text = (
-            f"Facebook no longer accepts the access for the Page {page}, so new leads from it "
-            "cannot be read. Open Lead Capture and connect the Page again. Leads sent in the "
-            "meantime are picked up after you reconnect."
-        )
+        name = _one_line(source.account_name or source.name or "")
+        if source.platform == PLATFORM_GOOGLE_FORMS:
+            form = name or "your Google Form"
+            subject = f"Reconnect the Google Form {form}"[:200]
+            text = (
+                f"Google no longer lets us read the form {form}, so new answers to it cannot be "
+                "read. Open your lead sources and connect the form again. Answers sent in the "
+                "meantime are picked up after you reconnect."
+            )
+        else:
+            page = name or "your Facebook Page"
+            subject = f"Reconnect the Facebook Page {page}"[:200]
+            text = (
+                f"Facebook no longer accepts the access for the Page {page}, so new leads from it "
+                "cannot be read. Open Lead Capture and connect the Page again. Leads sent in the "
+                "meantime are picked up after you reconnect."
+            )
         body = f"<p>{html.escape(text)}</p>"
     except Exception:  # noqa: BLE001
         logger.exception("reconnect email could not be composed for source %s", source.id)
@@ -474,6 +536,8 @@ def disconnect(db: Session, tenant_id: str, source_id: str, *, actor: Actor) -> 
     source.config_json = config
     source.status = SOURCE_DISCONNECTED
     source.credentials_encrypted = None
+    source.account_email = None
+    source.import_requested_at = source.import_started_at = None
     record_event(db, source, ACTION_DISCONNECTED, actor, before, SOURCE_DISCONNECTED)
     ids = emit_source_updated(db, source, ACTION_DISCONNECTED)
     # Decided and done while the Page lock is held, so a product connecting

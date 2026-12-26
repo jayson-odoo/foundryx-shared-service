@@ -28,7 +28,15 @@ from app.secrets import decrypt_secret, encrypt_secret
 
 from .. import mapping
 from ..meta_leads import MetaLeadClient, MetaLeadError
-from ..models import PLATFORM_FACEBOOK, SOURCE_LIVE, SOURCE_ROUTING_STATES, SOURCE_WAITING_FOR_TEST, LcLead, LcSource
+from ..models import (
+    PLATFORM_FACEBOOK,
+    PLATFORM_GOOGLE_FORMS,
+    SOURCE_LIVE,
+    SOURCE_ROUTING_STATES,
+    SOURCE_WAITING_FOR_TEST,
+    LcLead,
+    LcSource,
+)
 from . import delivery_service, field_service, source_service
 
 logger = logging.getLogger(__name__)
@@ -288,6 +296,7 @@ def store_for_sources(
     received_at: datetime,
     test_askers: Optional[set] = None,
     live_on_any_lead: bool = False,
+    is_backfill: bool = False,
 ) -> List[str]:
     """THE per-source store, shared by every platform (Meta webhook +
     backfill, Google receiver, card 68a R4): one ``lc_lead`` per source in
@@ -321,6 +330,7 @@ def store_for_sources(
             phone_e164=mapping.normalise_phone(mapping.typed_value(fields, targets, "phone")),
             email=mapping.normalise_email(mapping.typed_value(fields, targets, "email")),
             is_test=is_test,
+            is_backfill=is_backfill,
         )
         try:
             with db.begin_nested():
@@ -355,6 +365,7 @@ def store_for_sources(
             fields=fields,
             answers=answers,
             attribution=attribution,
+            is_backfill=is_backfill,
         )
         delivery_ids += delivery_service.queue_event(
             db, source.tenant_id, delivery_service.EVENT_LEAD_CREATED, body, lead_id=lead.id
@@ -451,7 +462,8 @@ def lead_item(lead: LcLead, source: LcSource) -> Dict[str, Any]:
         source_name=source.name,
         platform=lead.platform,
         platform_lead_id=lead.platform_lead_id,
-        page_id=attribution.get("pageId") or source.account_ref,
+        # A Google Form has no Page; its form id is ``formId``.
+        page_id=None if lead.platform == PLATFORM_GOOGLE_FORMS else attribution.get("pageId") or source.account_ref,
         form_id=lead.form_id,
         form_name=lead.form_name,
         received_at=lead.received_at,
@@ -461,4 +473,5 @@ def lead_item(lead: LcLead, source: LcSource) -> Dict[str, Any]:
         fields=fields,
         answers=answers,
         attribution=attribution,
+        is_backfill=bool(lead.is_backfill),
     )

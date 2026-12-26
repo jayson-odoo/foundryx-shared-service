@@ -22,7 +22,7 @@ import { Textarea } from '@/components/ui/textarea';
 import { FormRow } from '@/components/platform/resource-form';
 import { SearchSelect } from '@/components/platform/search-select';
 import { ActionMenu } from '@/components/platform/resource-actions/action-menu';
-import { CopyField } from '@/app/(protected)/omnichannel/settings/embed/copy-field';
+import { CopyField } from '@/components/platform/copy-field';
 import { SnippetCard } from '@/app/(protected)/omnichannel/settings/embed/snippet-card';
 import { useWebchatConfig } from '@/hooks/use-webchat-config';
 import { useFx } from '@/hooks/use-fx';

@@ -45,11 +45,12 @@ from app.repositories.module_repository import ModuleRepository
 from app.scoped_tokens import decode_scoped_token, mint_scoped_token
 from app.secrets import decrypt_secret, encrypt_secret
 
-from .. import meta_leads
+from .. import google_forms_app, meta_leads
 from ..meta_leads import LOGIN_SCOPES, MetaLeadClient, MetaLeadError
 from ..models import (
     PLATFORM_FACEBOOK,
     PLATFORM_GOOGLE,
+    PLATFORM_GOOGLE_FORMS,
     SESSION_KIND_LOGIN,
     SESSION_KIND_WIZARD,
     LcApiKey,
@@ -67,6 +68,7 @@ EMBED_TTL_MINUTES = 30
 LOGIN_TTL = timedelta(minutes=30)
 MAX_ORIGINS = 10
 REQUIRED_SCOPE = "leads_retrieval"
+STOP_AFTER_FORMS = "forms"
 WIZARD_PATH = "/public/lead-capture/connect"
 DEV_PAGES = meta_leads.DEV_PAGES
 _ORIGIN_HOST_RE = re.compile(r"^[a-z0-9.-]{1,253}$")
@@ -192,11 +194,15 @@ def create_session(
     key: Optional[LcApiKey] = None,
     user_id: Optional[str] = None,
     source_id: Optional[str] = None,
+    channel: Optional[str] = None,
+    stop_after: Optional[str] = None,
 ) -> Tuple[LcConnectSession, str]:
     """A single-use hosted-wizard URL (AC-64-06). Gateway: ``returnOrigin``
     must be on the key's allowed origins. Staff: optional, and only this
     app's own frontend. ``source_id`` (optional) reopens the wizard for one
-    of the tenant's sources (Reconnect, Map fields)."""
+    of the tenant's sources (Reconnect, Map fields). ``channel`` opens the
+    page on that channel's sign-in; ``stop_after`` ``"forms"`` ends it once
+    the source is chosen, with no Fields or Test step."""
     origin = normalize_origin(return_origin) if return_origin else None
     if key is not None:
         allowed = set(key.allowed_origins_json or [])
@@ -204,8 +210,14 @@ def create_session(
             raise SessionError(422, "ORIGIN_NOT_ALLOWED", "returnOrigin is not on this key's allowed origins.")
     elif return_origin and (origin is None or not _staff_origin_allowed(db, tenant_id, origin)):
         raise SessionError(422, "ORIGIN_NOT_ALLOWED", "returnOrigin is not this app's origin.")
+    if channel is not None and channel not in {c["key"] for c in channels(db)}:
+        raise SessionError(409, "channel_unavailable", "This channel is not available right now.")
+    if stop_after is not None and stop_after != STOP_AFTER_FORMS:
+        raise SessionError(422, "invalid_stop_after", 'stopAfter must be "forms".')
     if source_id:
-        source_service.get_source(db, tenant_id, source_id)  # 404 when not this tenant's
+        source = source_service.get_source(db, tenant_id, source_id)  # 404 when not this tenant's
+        if channel is not None and channel != source.platform:
+            raise SessionError(409, "wrong_channel", "This source is of another channel.")
     _prune(db, tenant_id)
     secret = secrets.token_urlsafe(32)
     row = LcConnectSession(
@@ -215,6 +227,8 @@ def create_session(
         user_id=user_id,
         return_origin=origin,
         source_id=source_id or None,
+        channel=channel,
+        stop_after=stop_after,
         token_hash=_hash(secret),
         expires_at=_now() + URL_TTL,
     )
@@ -343,7 +357,7 @@ def login_config() -> Dict[str, Any]:
     }
 
 
-def channels() -> List[Dict[str, Any]]:
+def channels(db: Session) -> List[Dict[str, Any]]:
     """Channels that work for this server right now (AC-64-13). Release 1 =
     Facebook only; a channel whose app is not configured is left out."""
     out: List[Dict[str, Any]] = []
@@ -351,6 +365,8 @@ def channels() -> List[Dict[str, Any]]:
         out.append({"key": PLATFORM_FACEBOOK, "label": "Facebook", "setup": "automatic"})
     # Google Ads lead forms (card 68a): guided, needs nothing on this server.
     out.append({"key": PLATFORM_GOOGLE, "label": "Google Ads", "setup": "guided"})
+    if google_forms_app.load(db) is not None:
+        out.append({"key": PLATFORM_GOOGLE_FORMS, "label": "Google Forms", "setup": "automatic"})
     return out
 
 
@@ -568,7 +584,7 @@ def finish(db: Session, principal: WizardPrincipal) -> Dict[str, Any]:
         "testLeadAt": test_lead.received_at if test_lead else None,
         "testLeadFormName": test_lead.form_name if test_lead else None,
         "waitingForRealLead": real_lead is None,
-        "signedInAs": _google_email(principal),
+        "signedInAs": source.account_email if source.platform == PLATFORM_GOOGLE_FORMS else _google_email(principal),
     }
 
 

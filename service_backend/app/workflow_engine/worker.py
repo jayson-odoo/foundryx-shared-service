@@ -114,6 +114,9 @@ celery_app.conf.beat_schedule = {
     # Lead Capture backfill (plan 64 AC-64-28) - re-reads every routing
     # source's forms for leads the webhook missed. Module-absence safe.
     "lead-capture-backfill-due": {"task": "lead_capture.backfill_due", "schedule": 900.0},
+    # Lead Capture Google Forms - one task per live form, reading its new
+    # answers. A no-op while the channel is switched off. Module-absence safe.
+    "lead-capture-google-forms-due": {"task": "lead_capture.google_forms_due", "schedule": 300.0},
     # Lead Capture clean-up - for companies that turned it on, deletes the
     # personal data of delivered leads older than their number of days. Once a
     # day at a quiet hour. Module-absence safe.
@@ -470,6 +473,45 @@ def lead_capture_backfill_due() -> dict:
         logger.exception("lead_capture backfill tick failed")
         db.rollback()
         return {"sources": 0}
+    finally:
+        db.close()
+
+
+@celery_app.task(name="lead_capture.google_forms_due")
+def lead_capture_google_forms_due() -> dict:
+    from app.database import SessionLocal
+
+    try:
+        from modules.lead_capture.services.google_forms_service import run_due
+    except ImportError:
+        return {"sources": 0}
+    db = SessionLocal()
+    try:
+        return {"sources": run_due(db)}
+    except Exception:  # noqa: BLE001 - a bad tick never kills the beat loop
+        logger.exception("lead_capture google forms tick failed")
+        db.rollback()
+        return {"sources": 0}
+    finally:
+        db.close()
+
+
+@celery_app.task(name="lead_capture.import_existing")
+def lead_capture_import_existing(source_id: str) -> dict:
+    """One pass of a Google Form's import of old answers."""
+    from app.database import SessionLocal
+
+    try:
+        from modules.lead_capture.services.google_forms_service import import_existing
+    except ImportError:
+        return {"leads": 0}
+    db = SessionLocal()
+    try:
+        return {"leads": import_existing(db, source_id)}
+    except Exception:  # noqa: BLE001 - ids only in the log
+        logger.exception("lead_capture import failed for source %s", source_id)
+        db.rollback()
+        return {"leads": 0, "error": "import failed"}
     finally:
         db.close()
 
