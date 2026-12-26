@@ -53,7 +53,7 @@ On every screen:
 
 `LeadSources` also takes `onOpenSource` or `sourceHref`, `onMapFields` (where "Map fields" goes), `allowDisconnect` and `hostKinds`. Disconnect counts down ten seconds with a Cancel; leaving the page before that stops it. `LeadFields` takes `hideFieldList` and `initialSourceId`. Column choices are kept in the viewer's browser.
 
-`DeliveredLeads` takes only the options above. It shows names, emails and phones, so give `view` to people who may see leads. "Send again" is on a row only while the service would send something; the service records it under the key's name, so the host's server records which person asked. It also reads `GET /sources`, for the filter.
+`DeliveredLeads` takes only the options above. It shows names, emails and phones, so give `view` to people who may see leads. "Send again" is on a row only while the service would send something; the service records it under the key's name, so the host's server records which person asked. A search is often an email or a phone and travels in the address: keep the value of `search` out of the host's own request log. It also reads `GET /sources`, for the filter.
 
 ### The host's own kind of source
 

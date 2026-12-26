@@ -43,6 +43,10 @@ def register_engine_entities() -> None:
 
     register_lead_capture_deferred_actions()
 
+    from .access_log import install as hide_lead_search
+
+    hide_lead_search()
+
 
 def create_schema_and_tables(engine: Engine) -> None:
     """Idempotent. Postgres: schema first; tables via create_all (the module

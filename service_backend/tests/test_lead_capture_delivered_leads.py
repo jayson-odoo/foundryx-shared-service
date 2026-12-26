@@ -383,3 +383,22 @@ def test_sending_again_is_recorded_without_personal_data(client, shop, posts, ca
     audits = shop.run(lambda db: [(a.route, a.status_code) for a in db.query(LcApiAudit)])
     assert audits.count(("/delivered-leads/{lead_id}/send-again", 200)) == 2
     assert shop.run(lambda db: db.query(LcSourceEvent).count()) == 1
+
+
+@pytest.mark.parametrize("path", ["/api/v1/lead-capture/delivered-leads", "/lead-capture/leads"])
+def test_the_access_log_never_holds_what_was_searched(caplog, path):
+    """A search is often an email or a phone, and the server logs every address (start.sh)."""
+    import app.main  # noqa: F401 - the server's own set-up
+
+    log = logging.getLogger("uvicorn.access")
+    line = '%s - "%s %s HTTP/%s" %d'
+    with caplog.at_level(logging.INFO, logger="uvicorn.access"):
+        log.addHandler(caplog.handler)
+        try:
+            log.info(line, "1.2.3.4:5", "GET", f"{path}?page=0&search=ana%40example.com&sort=email", "1.1", 200)
+            log.info(line, "1.2.3.4:5", "GET", "/omnichannel/contacts?search=kept", "1.1", 200)
+        finally:
+            log.removeHandler(caplog.handler)
+    assert "ana%40example.com" not in caplog.text
+    assert f"{path}?page=0&search=***&sort=email" in caplog.text
+    assert "search=kept" in caplog.text

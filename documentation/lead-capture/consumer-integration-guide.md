@@ -390,7 +390,7 @@ into your CRM use `GET /leads` (section 6).
 | `platform`, `source`, `status` | Channel key, source id, delivery status. Repeat one to match any of its values |
 | `isTest` | `true` or `false` |
 | `receivedFrom`, `receivedTo` | A day (`2026-11-15`, UTC, the last day included) or an ISO-8601 time (`receivedTo` itself excluded) |
-| `search` | Email, phone, form or source name (at most 200 characters) |
+| `search` | Email, phone, form or source name (at most 200 characters). Not kept in our request log; keep it out of yours |
 | `sort`, `order` | `receivedAt` (default), `sourceName`, `platform`, `formName`, `email`, `phone`, `isTest`, `deliveryStatus`; `asc` or `desc` (default) |
 | `page`, `pageSize` | `page` starts at 0; `pageSize` 1-200, default 25 |
 
