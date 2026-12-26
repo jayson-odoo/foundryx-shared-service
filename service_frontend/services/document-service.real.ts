@@ -8,7 +8,7 @@
  * boundary export to `realDocumentService` in Phase B (one line).
  */
 import { getSession } from 'next-auth/react';
-import { ApiError, apiFetch, apiFetchBlob } from '@/lib/api-client';
+import { ApiError, apiFetch, apiFetchBlob, apiFetchText } from '@/lib/api-client';
 import type { ListQuery } from '@/types/resource';
 import type {
   AttachmentTypeRow,
@@ -236,7 +236,7 @@ export const realDocumentService: DocumentService = {
     const p = listParams(query);
     p.set('columns', columns.join(','));
     if (ids?.length) p.set('ids', ids.join(','));
-    return apiFetch<string>(`/documents/types/export?${p.toString()}`);
+    return apiFetchText(`/documents/types/export?${p.toString()}`);
   },
 
   getType(id) {
@@ -316,11 +316,13 @@ export const realDocumentService: DocumentService = {
     return apiFetch(`/documents/shares?${p.toString()}`);
   },
 
-  exportShares(query, columns, segment) {
+  exportShares(query, columns, segment, ids, timeZone) {
     const p = listParams(query);
     p.set('segment', segment);
     p.set('columns', columns.join(','));
-    return apiFetch<string>(`/documents/shares/export?${p.toString()}`);
+    if (ids?.length) p.set('ids', ids.join(','));
+    if (timeZone) p.set('timezone', timeZone);
+    return apiFetchText(`/documents/shares/export?${p.toString()}`);
   },
 
   async resolveShareByToken(token, folderId) {

@@ -22,6 +22,7 @@ from typing import List, Optional, Tuple
 
 from sqlalchemy.orm import Session
 
+from app.csv_export import csv_text
 from app.db_errors import db_error_text, is_db_error
 from app.models.document import (
     DOWNLOAD_FAILED,
@@ -690,6 +691,41 @@ class DocumentService:
             sort_by=sort_by, sort_dir=sort_dir,
         )
         return [self._type_out(t) for t in rows], total
+
+    def export_types_csv(
+        self,
+        tenant_id: str,
+        columns: List[str],
+        *,
+        ids: List[str],
+        search: Optional[str],
+        sort_by: Optional[str],
+        sort_dir: str,
+    ) -> str:
+        # Ticked rows go in whatever the search says now: the screen keeps the ticks.
+        rows, _ = self.list_types(
+            tenant_id, page=0, page_size=100_000, search=None if ids else search,
+            sort_by=sort_by, sort_dir=sort_dir,
+        )
+        labels = {
+            "name": "Name",
+            "description": "Description",
+            "allowedExts": "Allowed types",
+            "maxMb": "Max size",
+            "fileCount": "Files",
+        }
+        return csv_text(
+            labels,
+            columns,
+            [t for t in rows if not ids or t.id in ids],
+            lambda t: {
+                "name": t.name,
+                "description": t.description,
+                "allowedExts": ", ".join(t.allowed_exts) or "Any",
+                "maxMb": "Tenant default" if t.max_mb is None else f"{t.max_mb} MB",
+                "fileCount": t.file_count,
+            },
+        )
 
     def get_type(self, tenant_id: str, type_id: str) -> AttachmentTypeOut:
         t = self.repo.get_type(tenant_id, type_id)
