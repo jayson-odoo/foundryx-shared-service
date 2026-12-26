@@ -1,7 +1,7 @@
 export { LeadSources } from './sources/lead-sources';
 export { LeadFields } from './fields/lead-fields';
 export { LeadDelivery } from './delivery/lead-delivery';
-export { DeliveredLeads } from './delivered/delivered-leads';
+export { LeadDeliveries } from './delivered/lead-deliveries';
 export { useLeadConnect } from './hooks/use-lead-connect';
 export { createKeyAdapter, type KeyAdapterOptions } from './key-adapter';
 export { LeadCaptureError } from './lib/errors';

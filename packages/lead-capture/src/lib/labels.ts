@@ -30,6 +30,7 @@ export function fieldTypeLabels(words: LeadCaptureMessages): Record<LeadFieldTyp
 export function deliveryStatuses(words: LeadCaptureMessages): StatusRegistry<DeliveredLeadStatus> {
   return {
     FAILED: { ...DELIVERY_STATUS_REGISTRY.FAILED, label: words.deliveryFailed },
+    RETRYING: { label: words.deliveryRetrying, tone: 'warning' },
     PENDING: { ...DELIVERY_STATUS_REGISTRY.PENDING, label: words.deliverySending },
     SUCCESS: { ...DELIVERY_STATUS_REGISTRY.SUCCESS, label: words.deliveryDelivered },
     NONE: { label: words.deliveryNotSent, tone: 'secondary' },

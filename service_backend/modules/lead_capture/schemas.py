@@ -477,10 +477,10 @@ class StaffLeadPage(BaseModel):
 class DeliveredLeadItem(StaffLeadItem):
     """A lead and how its sending went, on the gateway (``/delivered-leads``)."""
 
-    deliveryStatus: Literal["NONE", "PENDING", "SUCCESS", "FAILED"]
+    deliveryStatus: Literal["NONE", "PENDING", "RETRYING", "SUCCESS", "FAILED"]
     lastAttemptAt: Optional[datetime] = None
     lastError: Optional[str] = None
-    canSendAgain: bool
+    canResend: bool
 
 
 class DeliveredLeadPage(BaseModel):

@@ -13,7 +13,7 @@ crew test copy
 5. Clear it and press the Received column title twice.
 6. Open the menu of the failed lead and press Send again.
 7. Open the menu of the same lead again at once.
-8. Open the menu of the lead without a delivery and press Send again.
+8. Look at the lead without a delivery.
 9. Sign in as a person who may only view, and open the list.
 10. Repeat steps 1, 3 and 6 at phone width.
 
@@ -24,7 +24,7 @@ crew test copy
 - Step 4: only leads received today.
 - Step 5: oldest first, also on page 2.
 - Step 6: "Lead sent again.", and the lead says Sending or Delivered.
-- Step 7: there is no Send again until a minute after it arrived.
-- Step 8: the lead changes from Not sent to Sending or Delivered.
+- Step 7: there is no Send again while it says Sending, and until a minute after it says Delivered.
+- Step 8: it says Not sent, and it has no Send again.
 - Step 9: the same list, and no row has a menu.
 - Step 10: the same, with no sideways page scroll.

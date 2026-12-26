@@ -318,6 +318,18 @@ def _post(url: str, *, content: bytes, headers: Dict[str, str], timeout: float) 
     )
 
 
+# How far ahead a claim parks the next try: past the attempt's own deadline.
+CLAIM = timedelta(seconds=DELIVERY_DEADLINE_SECONDS + CLAIM_MARGIN_SECONDS)
+
+
+def in_flight(status: str, next_at: Optional[datetime], last_attempt_at: Optional[datetime], now: datetime) -> bool:
+    """An attempt is being sent now: ``dispatch`` claimed it and has not written
+    how it went (every outcome moves ``next_at`` off the claim)."""
+    if status != DELIVERY_PENDING or next_at is None or last_attempt_at is None:
+        return False
+    return next_at > now and next_at - last_attempt_at == CLAIM
+
+
 def dispatch(db: Session, delivery_id: str) -> str:
     """Run ONE attempt. Returns 'success' | 'retry' | 'dead' | 'skip'."""
     delivery = db.query(LcDelivery).filter(LcDelivery.id == delivery_id).first()
@@ -373,7 +385,7 @@ def dispatch(db: Session, delivery_id: str) -> str:
             {
                 "attempt": LcDelivery.attempt + 1,
                 "last_attempt_at": now,
-                "next_at": now + timedelta(seconds=DELIVERY_DEADLINE_SECONDS + CLAIM_MARGIN_SECONDS),
+                "next_at": now + CLAIM,
             },
             synchronize_session=False,
         )

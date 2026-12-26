@@ -39,7 +39,7 @@ function column(
   };
 }
 
-export function useDeliveredLeadsListConfig(): ResourceListConfig<DeliveredLead> {
+export function useLeadDeliveriesListConfig(): ResourceListConfig<DeliveredLead> {
   const { words } = useLeadCapture();
   const { list, sendAgain } = useDeliveredLeadCalls();
   const { data: sources } = useLeadSources();
@@ -61,7 +61,7 @@ export function useDeliveredLeadsListConfig(): ResourceListConfig<DeliveredLead>
         icon: Send,
         permission: 'lead_capture.manage',
         surfaces: { row: true },
-        isVisible: (rows) => rows.length === 1 && rows[0].canSendAgain,
+        isVisible: (rows) => rows.length === 1 && rows[0].canResend,
         run: async (rows, runtime) => {
           try {
             await sendAgain(rows[0].id);

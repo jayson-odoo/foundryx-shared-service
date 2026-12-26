@@ -867,8 +867,8 @@ export interface components {
          * @description A lead and how its sending went, on the gateway (``/delivered-leads``).
          */
         DeliveredLeadItem: {
-            /** Cansendagain */
-            canSendAgain: unknown;
+            /** Canresend */
+            canResend: unknown;
             /** Deliverystatus */
             deliveryStatus: unknown;
             /** Duplicateof */
@@ -1538,9 +1538,9 @@ export interface operations {
         parameters: {
             query?: {
                 search?: string | null;
-                source?: string[] | null;
+                sourceIds?: string[] | null;
                 platform?: string[] | null;
-                status?: ("NONE" | "PENDING" | "SUCCESS" | "FAILED")[] | null;
+                status?: ("NONE" | "PENDING" | "RETRYING" | "SUCCESS" | "FAILED")[] | null;
                 isTest?: boolean | null;
                 receivedFrom?: string | null;
                 receivedTo?: string | null;
@@ -1579,7 +1579,9 @@ export interface operations {
     };
     send_lead_again_api_v1_lead_capture_delivered_leads__lead_id__send_again_post: {
         parameters: {
-            query?: never;
+            query?: {
+                sourceIds?: string[] | null;
+            };
             header?: {
                 authorization?: string | null;
             };

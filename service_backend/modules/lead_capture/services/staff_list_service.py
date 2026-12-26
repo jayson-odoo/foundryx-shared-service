@@ -211,20 +211,28 @@ def counting(deliveries: Sequence[DeliveryState]) -> List[DeliveryState]:
     return [d for d in deliveries if d.in_use] or list(deliveries)
 
 
-def delivery_status(deliveries: Sequence[DeliveryState]) -> Optional[str]:
-    """The worst of the lead's deliveries (Failed > Sending > Delivered)."""
-    statuses = {d.status for d in counting(deliveries)}
-    return next((s for s in (DELIVERY_FAILED, DELIVERY_PENDING, DELIVERY_SUCCESS) if s in statuses), None)
-
-
 NOT_SENT = "NONE"
-_RANK = {NOT_SENT: 0, DELIVERY_SUCCESS: 1, DELIVERY_PENDING: 2, DELIVERY_FAILED: 3}
+RETRYING = "RETRYING"
+_RANK = {NOT_SENT: 0, DELIVERY_SUCCESS: 1, DELIVERY_PENDING: 2, RETRYING: 3, DELIVERY_FAILED: 4}
+
+
+def state_of(delivery: DeliveryState) -> str:
+    """Its status, with a pending one that failed before told apart: retrying."""
+    if delivery.status == DELIVERY_PENDING and delivery.last_error is not None:
+        return RETRYING
+    return delivery.status
+
+
+def delivery_status(deliveries: Sequence[DeliveryState]) -> str:
+    """The worst of the lead's deliveries (failed > retrying > pending > delivered > none)."""
+    return max((state_of(d) for d in counting(deliveries)), key=lambda s: _RANK[s], default=NOT_SENT)
 
 
 def _state_rank(db: Session, tenant_id: str):
     """``delivery_status`` per lead as a number, for the sort and the filter."""
     rank = case(
         (LcDelivery.status == DELIVERY_FAILED, _RANK[DELIVERY_FAILED]),
+        (and_(LcDelivery.status == DELIVERY_PENDING, LcDelivery.last_error.isnot(None)), _RANK[RETRYING]),
         (LcDelivery.status == DELIVERY_PENDING, _RANK[DELIVERY_PENDING]),
         else_=_RANK[DELIVERY_SUCCESS],
     )
@@ -236,6 +244,25 @@ def _state_rank(db: Session, tenant_id: str):
         .group_by(LcDelivery.lead_id)
         .subquery()
     )
+
+
+class SourceScope(NamedTuple):
+    """One source a caller may see, whole or only its leads from ``since`` on."""
+
+    source_id: str
+    since: Optional[datetime] = None
+
+    def holds(self, lead: LcLead) -> bool:
+        return lead.source_id == self.source_id and (self.since is None or lead.received_at >= self.since)
+
+
+def _in_scope(sources: Sequence[SourceScope]):
+    """``SourceScope.holds`` for any of them, in SQL. None given = no lead."""
+    whole = [s.source_id for s in sources if s.since is None]
+    parts = [
+        and_(LcLead.source_id == s.source_id, LcLead.received_at >= s.since) for s in sources if s.since is not None
+    ]
+    return or_(LcLead.source_id.in_(whole), *parts)
 
 
 class LeadRow(NamedTuple):
@@ -250,6 +277,7 @@ def lead_rows(
     *,
     search: Optional[str] = None,
     source_ids: Optional[Sequence[str]] = None,
+    sources: Optional[Sequence[SourceScope]] = None,
     platforms: Optional[Sequence[str]] = None,
     statuses: Optional[Sequence[str]] = None,
     is_test: Optional[bool] = None,
@@ -280,6 +308,8 @@ def lead_rows(
     ids = _multi(source_ids)
     if ids:
         q = q.filter(LcLead.source_id.in_(ids))
+    if sources is not None:
+        q = q.filter(_in_scope(sources))
     platform_list = _multi(platforms)
     if platform_list:
         q = q.filter(LcLead.platform.in_(platform_list))
@@ -326,9 +356,19 @@ def lead_values(row: LeadRow) -> Dict[str, Any]:
     }
 
 
+# The signed-in list keeps its own three states.
+_STAFF_STATUS = {NOT_SENT: None, RETRYING: DELIVERY_PENDING}
+
+
+def _staff_values(row: LeadRow) -> Dict[str, Any]:
+    values = lead_values(row)
+    status = values["deliveryStatus"]
+    return {**values, "deliveryStatus": _STAFF_STATUS.get(status, status)}
+
+
 def list_leads(db: Session, tenant_id: str, **query: Any) -> schemas.StaffLeadPage:
     rows, total = lead_rows(db, tenant_id, **query)
-    return schemas.StaffLeadPage(data=[schemas.StaffLeadItem(**lead_values(r)) for r in rows], total=total)
+    return schemas.StaffLeadPage(data=[schemas.StaffLeadItem(**_staff_values(r)) for r in rows], total=total)
 
 
 def lead_detail(db: Session, tenant_id: str, lead_id: str) -> schemas.StaffLeadDetail:

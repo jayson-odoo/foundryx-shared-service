@@ -15,7 +15,7 @@ Fulfils `delivered-leads-acceptance-criteria.md`.
 - `services/delivered_lead_service.py`: the page and `send_again`. `send_again` locks the lead (the clean-up and `redeliver` take the same lock), so two requests at once send once.
 - Two gateway routes. Both take the key only (`leads` is enough). `/delivered-leads` rather than `/leads/...`, so a host can keep its rule never to forward `/leads`.
 - Audit: `lc_api_audit` per call as for every route, and `lead_sent_again` in the source's History.
-- Package `@foundryx/lead-capture`: `DeliveredLeads`, `LeadCaptureAdapter.deliveredLeads` (optional). The channel filter reads the package's one channel list, so Google Forms joins it with #464.
+- Package `@foundryx/lead-capture`: `LeadDeliveries`, `LeadCaptureAdapter.deliveredLeads` (optional). The channel filter reads the package's one channel list, so Google Forms joins it with #464.
 
 ## Own form
 

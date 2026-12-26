@@ -1,7 +1,7 @@
 import { render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { beforeEach, describe, expect, it } from 'vitest';
-import { createKeyAdapter, DeliveredLeads, type DeliveredLead, type LeadCaptureAdapter } from '../dist/index.js';
+import { createKeyAdapter, LeadDeliveries, type DeliveredLead, type LeadCaptureAdapter } from '../dist/index.js';
 import { BASE, LEAD, SOURCE, serviceFetch } from './helpers';
 
 const manage = { view: true, manage: true };
@@ -18,10 +18,10 @@ beforeEach(() => {
   window.history.replaceState(null, '', '/');
 });
 
-describe('DeliveredLeads in a plain page', () => {
+describe('LeadDeliveries in a plain page', () => {
   it('shows each lead with its source, delivery state, last try and reason', async () => {
     const { adapter, calls } = setUp();
-    render(<DeliveredLeads adapter={adapter} access={manage} timeZone="Asia/Kuala_Lumpur" />);
+    render(<LeadDeliveries adapter={adapter} access={manage} timeZone="Asia/Kuala_Lumpur" />);
     const row = (await screen.findByText('lead@example.com')).closest('tr')!;
     for (const text of ['15/11/2026, 1:12 pm', 'Facebook', 'Example Page', 'Brochure', 'Example Person', '+15550100001', 'Failed', '16/11/2026, 9:48 pm', 'The receiver answered 500.', 'No'])
       expect(within(row).getByText(text)).toBeInTheDocument();
@@ -31,7 +31,7 @@ describe('DeliveredLeads in a plain page', () => {
 
   it('asks the server for the page, newest first', async () => {
     const { adapter, params } = setUp();
-    render(<DeliveredLeads adapter={adapter} access={manage} company={{ id: 'c-1', name: 'Example' }} />);
+    render(<LeadDeliveries adapter={adapter} access={manage} company={{ id: 'c-1', name: 'Example' }} />);
     await screen.findByText('lead@example.com');
     expect(Object.fromEntries(params())).toMatchObject({ page: '0', sort: 'receivedAt', order: 'desc' });
     expect(params().toString()).not.toContain('c-1');
@@ -39,13 +39,20 @@ describe('DeliveredLeads in a plain page', () => {
 
   it('says a lead that never went out was not sent', async () => {
     const { adapter } = setUp([{ ...LEAD, deliveryStatus: 'NONE', lastAttemptAt: null, lastError: null }]);
-    render(<DeliveredLeads adapter={adapter} access={manage} />);
+    render(<LeadDeliveries adapter={adapter} access={manage} />);
     expect(await screen.findByText('Not sent')).toBeInTheDocument();
+  });
+
+  it('says a lead that waits for its next try is retrying, and lets it go now', async () => {
+    const { adapter } = setUp([{ ...LEAD, deliveryStatus: 'RETRYING' }]);
+    render(<LeadDeliveries adapter={adapter} access={manage} />);
+    expect(await screen.findByText('Retrying')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /actions/i })).toBeInTheDocument();
   });
 
   it('sends one lead again, says so and reads the list again', async () => {
     const { adapter, calls, lists } = setUp();
-    render(<DeliveredLeads adapter={adapter} access={manage} />);
+    render(<LeadDeliveries adapter={adapter} access={manage} />);
     await screen.findByText('Failed');
     const before = lists().length;
     await userEvent.click(screen.getByRole('button', { name: /actions/i }));
@@ -58,7 +65,7 @@ describe('DeliveredLeads in a plain page', () => {
 
   it("shows the service's own words when it refuses", async () => {
     const { adapter } = setUp([{ ...LEAD, id: 'gone' }]);
-    render(<DeliveredLeads adapter={adapter} access={manage} />);
+    render(<LeadDeliveries adapter={adapter} access={manage} />);
     await screen.findByText('Failed');
     await userEvent.click(screen.getByRole('button', { name: /actions/i }));
     await userEvent.click(await screen.findByRole('menuitem', { name: 'Send again' }));
@@ -66,19 +73,19 @@ describe('DeliveredLeads in a plain page', () => {
   });
 
   it('offers it only on a lead the service will send, and only to a person who may manage', async () => {
-    const first = setUp([{ ...LEAD, canSendAgain: false }]);
-    const { unmount } = render(<DeliveredLeads adapter={first.adapter} access={manage} />);
+    const first = setUp([{ ...LEAD, canResend: false }]);
+    const { unmount } = render(<LeadDeliveries adapter={first.adapter} access={manage} />);
     await screen.findByText('Failed');
     expect(screen.queryByRole('button', { name: /actions/i })).not.toBeInTheDocument();
     unmount();
-    render(<DeliveredLeads adapter={setUp().adapter} access={look} />);
+    render(<LeadDeliveries adapter={setUp().adapter} access={look} />);
     await screen.findByText('Failed');
     expect(screen.queryByRole('button', { name: /actions/i })).not.toBeInTheDocument();
   });
 
   it('filters on the server, and reads the list once at the start', async () => {
     const { adapter, lists, params } = setUp();
-    render(<DeliveredLeads adapter={adapter} access={manage} />);
+    render(<LeadDeliveries adapter={adapter} access={manage} />);
     await screen.findByText('Failed');
     expect(lists()).toHaveLength(1);
     await userEvent.click(screen.getByRole('button', { name: /filter/i }));
@@ -91,12 +98,12 @@ describe('DeliveredLeads in a plain page', () => {
 
   it('reads nothing for a person without access, and an adapter without the calls lists nothing', async () => {
     const { adapter, calls } = setUp();
-    const { unmount } = render(<DeliveredLeads adapter={adapter} access={{ view: false, manage: false }} />);
+    const { unmount } = render(<LeadDeliveries adapter={adapter} access={{ view: false, manage: false }} />);
     expect(screen.getByText("You don't have access to this page.")).toBeInTheDocument();
     expect(calls).toHaveLength(0);
     unmount();
     const own: LeadCaptureAdapter = { ...adapter, deliveredLeads: undefined };
-    render(<DeliveredLeads adapter={own} access={manage} />);
+    render(<LeadDeliveries adapter={own} access={manage} />);
     await waitFor(() => expect(screen.queryByText('lead@example.com')).not.toBeInTheDocument());
   });
 });
@@ -124,7 +131,7 @@ describe('createKeyAdapter delivered leads', () => {
       ['order', 'asc'],
       ['platform', 'facebook'],
       ['platform', 'google'],
-      ['source', 'src-1'],
+      ['sourceIds', 'src-1'],
       ['status', 'FAILED'],
       ['status', 'NONE'],
       ['isTest', 'false'],

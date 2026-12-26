@@ -118,7 +118,7 @@ export interface LeadReceiverCalls {
   pullUrl: string;
 }
 
-export type DeliveredLeadStatus = 'NONE' | 'PENDING' | 'SUCCESS' | 'FAILED';
+export type DeliveredLeadStatus = 'NONE' | 'PENDING' | 'RETRYING' | 'SUCCESS' | 'FAILED';
 
 /** A lead and how its sending to the host's receivers went. */
 export interface DeliveredLead {
@@ -139,7 +139,7 @@ export interface DeliveredLead {
   lastAttemptAt: string | null;
   lastError: string | null;
   /** `sendAgain` would send something now. */
-  canSendAgain: boolean;
+  canResend: boolean;
 }
 
 /** One page of the delivered leads. `page` starts at 0. */
@@ -149,6 +149,7 @@ export interface DeliveredLeadQuery {
   search?: string;
   sort?: { id: string; desc: boolean } | null;
   platforms: string[];
+  /** Each a source's id, or `<id>~<time>` for only its leads from then on. */
   sourceIds: string[];
   statuses: string[];
   isTest?: boolean;
@@ -178,7 +179,7 @@ export interface LeadCaptureAdapter {
   countsLeads?: boolean;
   /** Only for `LeadDelivery`. */
   receivers?: LeadReceiverCalls;
-  /** Only for `DeliveredLeads`. */
+  /** Only for `LeadDeliveries`. */
   deliveredLeads?: DeliveredLeadCalls;
 }
 
@@ -269,7 +270,7 @@ export function LeadSources(props: LeadSourcesProps): JSX.Element;
 export function LeadFields(props: LeadFieldsProps): JSX.Element;
 export function LeadDelivery(props: LeadCaptureProps): JSX.Element;
 /** The leads the service sent, with their delivery state and "Send again". */
-export function DeliveredLeads(props: LeadCaptureProps): JSX.Element;
+export function LeadDeliveries(props: LeadCaptureProps): JSX.Element;
 
 /** The hosted setup page in a popup, for a host's own Connect button. */
 export function useLeadConnect(
@@ -505,6 +506,8 @@ export interface LeadCaptureMessages {
   no: string;
   /** 'Sending' */
   deliverySending: string;
+  /** 'Retrying' */
+  deliveryRetrying: string;
   /** 'Delivered' */
   deliveryDelivered: string;
   /** 'Failed' */

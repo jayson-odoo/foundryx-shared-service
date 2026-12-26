@@ -118,6 +118,7 @@ export const DEFAULT_MESSAGES = {
   yes: 'Yes',
   no: 'No',
   deliverySending: 'Sending',
+  deliveryRetrying: 'Retrying',
   deliveryDelivered: 'Delivered',
   deliveryFailed: 'Failed',
   deliveryNotSent: 'Not sent',

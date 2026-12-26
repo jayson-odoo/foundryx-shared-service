@@ -18,7 +18,7 @@ function deliveredLeadParams(query: DeliveredLeadQuery): URLSearchParams {
     params.set('order', query.sort.desc ? 'desc' : 'asc');
   }
   query.platforms.forEach((v) => params.append('platform', v));
-  query.sourceIds.forEach((v) => params.append('source', v));
+  query.sourceIds.forEach((v) => params.append('sourceIds', v));
   query.statuses.forEach((v) => params.append('status', v));
   if (query.isTest !== undefined) params.set('isTest', String(query.isTest));
   if (query.receivedFrom) params.set('receivedFrom', query.receivedFrom);

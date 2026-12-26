@@ -32,7 +32,7 @@ export const LEAD: DeliveredLead = {
   deliveryStatus: 'FAILED',
   lastAttemptAt: '2026-11-16T13:48:00Z',
   lastError: 'The receiver answered 500.',
-  canSendAgain: true,
+  canResend: true,
 };
 
 const FIELDS: LeadField[] = [
@@ -68,7 +68,7 @@ export function serviceFetch(sources: LeadSource[] = [SOURCE], leads: DeliveredL
       return json({ formsMode: 'all', formIds: [], tosAccepted: true, data: [{ id: '200', name: 'Brochure', status: 'ACTIVE', createdAt: null }] });
     if (route.startsWith('GET /delivered-leads?')) return json({ data: leads, total: leads.length });
     if (route === 'POST /delivered-leads/lead-1/send-again') {
-      leads = leads.map((l) => ({ ...l, deliveryStatus: 'PENDING', lastError: null, canSendAgain: false }));
+      leads = leads.map((l) => ({ ...l, deliveryStatus: 'PENDING', lastError: null, canResend: false }));
       return json(leads[0]);
     }
     if (route === 'GET /webhooks') return json({ data: [] });

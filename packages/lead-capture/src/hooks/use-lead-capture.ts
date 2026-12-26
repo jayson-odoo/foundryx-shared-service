@@ -42,7 +42,7 @@ const NO_DELIVERED_LEADS: DeliveredLeadCalls = {
   sendAgain: () => Promise.reject(new Error('The adapter has no delivered leads.')),
 };
 
-/** The adapter's delivered lead calls (`DeliveredLeads` only). */
+/** The adapter's delivered lead calls (`LeadDeliveries` only). */
 export function useDeliveredLeadCalls(): DeliveredLeadCalls {
   return useLeadCapture().adapter.deliveredLeads ?? NO_DELIVERED_LEADS;
 }

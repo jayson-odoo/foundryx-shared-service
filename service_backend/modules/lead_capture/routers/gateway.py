@@ -246,9 +246,9 @@ def redeliver(
 @router.get("/delivered-leads", response_model=schemas.DeliveredLeadPage)
 def delivered_leads(
     search: Optional[str] = Query(default=None, max_length=200),
-    source: Optional[List[str]] = Query(default=None),
+    sourceIds: Optional[List[str]] = Query(default=None),
     platform: Optional[List[str]] = Query(default=None),
-    status: Optional[List[Literal["NONE", "PENDING", "SUCCESS", "FAILED"]]] = Query(default=None),
+    status: Optional[List[Literal["NONE", "PENDING", "RETRYING", "SUCCESS", "FAILED"]]] = Query(default=None),
     isTest: Optional[bool] = Query(default=None),
     receivedFrom: Optional[str] = Query(default=None, max_length=40),
     receivedTo: Optional[str] = Query(default=None, max_length=40),
@@ -266,7 +266,7 @@ def delivered_leads(
             db,
             key.tenant_id,
             search=search,
-            source_ids=source,
+            sources=delivered_lead_service.parse_sources(sourceIds),
             platforms=platform,
             statuses=status,
             is_test=isTest,
@@ -283,11 +283,15 @@ def delivered_leads(
 
 @router.post("/delivered-leads/{lead_id}/send-again", response_model=schemas.DeliveredLeadItem)
 def send_lead_again(
-    lead_id: str, key: LeadGatewayKey = Depends(get_lead_gateway_key), db: Session = Depends(get_db)
+    lead_id: str,
+    sourceIds: Optional[List[str]] = Query(default=None),
+    key: LeadGatewayKey = Depends(get_lead_gateway_key),
+    db: Session = Depends(get_db),
 ) -> schemas.DeliveredLeadItem:
     try:
-        return delivered_lead_service.send_again(db, key.tenant_id, lead_id, _actor(key))
-    except delivery_service.DeliveryError as exc:
+        sources = delivered_lead_service.parse_sources(sourceIds)
+        return delivered_lead_service.send_again(db, key.tenant_id, lead_id, _actor(key), sources)
+    except (delivery_service.DeliveryError, read_service.ReadError) as exc:
         raise _api(exc)
 
 
