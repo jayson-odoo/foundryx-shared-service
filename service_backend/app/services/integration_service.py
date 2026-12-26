@@ -7,7 +7,6 @@ import logging
 import io
 from datetime import datetime, timezone
 from typing import Dict, List, Optional, Tuple
-from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from cryptography.fernet import InvalidToken
 from fastapi import HTTPException, status
@@ -15,6 +14,7 @@ from sqlalchemy import and_
 from sqlalchemy.orm import Session
 
 from app.api_errors import FieldRefusal
+from app.csv_export import dmy_time, first_zone
 from app.integrations import all_providers, get_provider
 from app.integrations.base import FieldProblem, IntegrationProvider, TestResult
 from app.models.connection import (
@@ -87,23 +87,6 @@ _STATUS_LABELS = {
     CONNECTION_STATUS_UNVERIFIED: "Unverified",
     CONNECTION_STATUS_ERROR: "Error",
 }
-
-
-def _zone(*names: Optional[str]) -> ZoneInfo:
-    """The first usable zone name, else UTC. Never a refusal: it only decides how a time is written."""
-    for name in names:
-        if name:
-            try:
-                return ZoneInfo(name)
-            except (ZoneInfoNotFoundError, ValueError, OSError):
-                continue
-    return ZoneInfo("UTC")
-
-
-def _dmy(value: datetime, zone: ZoneInfo) -> str:
-    """"05/11/2026, 3:04 pm", as ``formatDmyDateTime`` writes it on screen."""
-    at = value.astimezone(zone)
-    return f"{at:%d/%m/%Y}, {at.hour % 12 or 12}:{at:%M} {'am' if at.hour < 12 else 'pm'}"
 
 
 def _now() -> datetime:
@@ -340,7 +323,7 @@ class IntegrationService:
             id_set = set(ids)
             rows = [c for c in rows if c.id in id_set]
         titles = {p.provider: p.title for p in all_providers()}
-        zone = _zone(*time_zones)
+        zone = first_zone(*time_zones)
         labels = {
             "name": "Name",
             "provider": "Provider",
@@ -358,9 +341,9 @@ class IntegrationService:
                 "name": c.name,
                 "type": type_label(c.type),
                 "status": _STATUS_LABELS.get(c.status, c.status),
-                "lastTestedAt": _dmy(c.lastTestedAt, zone) if c.lastTestedAt else "Never",
+                "lastTestedAt": dmy_time(c.lastTestedAt, zone) if c.lastTestedAt else "Never",
                 "lastError": c.lastError,
-                "created": _dmy(c.createdAt, zone),
+                "created": dmy_time(c.createdAt, zone),
             }.get(col)
             return "" if value is None else str(value)
 

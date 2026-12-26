@@ -28,13 +28,13 @@ from fastapi import (
 from fastapi.responses import FileResponse, PlainTextResponse, RedirectResponse
 from sqlalchemy.orm import Session
 
+from app.csv_export import split_param
 from app.dependencies import (
     effective_permission_keys,
     get_current_user,
     get_db,
     require_permission,
 )
-from app.import_engine.sanitize import sanitize_row
 from app.models.user import User
 from app.services.throttle import (
     ThrottleService,
@@ -522,21 +522,18 @@ def list_types(
 
 @router.get("/types/export", response_class=PlainTextResponse)
 def export_types(
+    columns: Optional[str] = Query(None),
+    ids: Optional[str] = Query(None),
+    search: Optional[str] = Query(None),
+    sort_by: Optional[str] = Query(None),
+    sort_dir: str = Query("asc"),
     current_user: User = Depends(require_permission("documents.configure")),
     db: Session = Depends(get_db),
 ) -> str:
-    rows, _ = DocumentService(db).list_types(
-        current_user.tenant_id, page=0, page_size=10000, search=None,
-        sort_by="name", sort_dir="asc",
+    return DocumentService(db).export_types_csv(
+        current_user.tenant_id, split_param(columns), ids=split_param(ids),
+        search=search, sort_by=sort_by, sort_dir=sort_dir,
     )
-    lines = ["Name,Description,Allowed types,Max MB,Files"]
-    for t in rows:
-        cells = [
-            t.name, t.description or "", " ".join(t.allowed_exts),
-            str(t.max_mb or ""), str(t.file_count),
-        ]
-        lines.append(",".join(f'"{c.replace(chr(34), chr(34) * 2)}"' for c in sanitize_row(cells)))
-    return "\n".join(lines)
 
 
 @router.get("/types/{type_id}", response_model=AttachmentTypeOut)
@@ -707,23 +704,21 @@ def list_shares(
 
 @router.get("/shares/export", response_class=PlainTextResponse)
 def export_shares(
+    columns: Optional[str] = Query(None),
+    ids: Optional[str] = Query(None),
+    search: Optional[str] = Query(None),
+    sort_by: Optional[str] = Query(None),
+    sort_dir: str = Query("desc"),
     segment: str = Query("active"),
+    timezone: Optional[str] = Query(None, max_length=64),
     current_user: User = Depends(require_permission("documents.share")),
     db: Session = Depends(get_db),
 ) -> str:
-    rows, _ = ShareService(db).list_shares(
-        current_user.tenant_id, page=0, page_size=10000, search=None,
-        sort_by="createdAt", sort_dir="desc", disabled=(segment == "revoked"),
+    return ShareService(db).export_shares_csv(
+        current_user.tenant_id, split_param(columns), ids=split_param(ids),
+        search=search, sort_by=sort_by, sort_dir=sort_dir,
+        disabled=(segment == "revoked"), time_zones=(timezone, current_user.timezone),
     )
-    lines = ["Target,Kind,Access,Capability,Creator,Expiry,Created"]
-    for s in rows:
-        cells = [
-            s.target_name or "", s.target_kind, s.general_access, s.capability,
-            s.created_by_name or "", s.expires_at.isoformat() if s.expires_at else "",
-            s.created_at.isoformat(),
-        ]
-        lines.append(",".join(f'"{c.replace(chr(34), chr(34) * 2)}"' for c in sanitize_row(cells)))
-    return "\n".join(lines)
 
 
 @router.post("/shares/revoke", status_code=status.HTTP_204_NO_CONTENT)

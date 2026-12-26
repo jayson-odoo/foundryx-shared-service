@@ -40,7 +40,7 @@ const ACCESS_LABEL: Record<ShareRow['generalAccess'], string> = {
 };
 
 export default function DocumentSharesPage() {
-  const { formatDate } = useDatetime();
+  const { formatDate, timeZone } = useDatetime();
   // Foundryx UIUX (slice W3-DOCS): the playbook's words for the same actions.
   // With the switch off every value below is today's.
   const fx = useFx();
@@ -285,11 +285,13 @@ export default function DocumentSharesPage() {
           query,
           query.statusView === 'trashed' ? 'revoked' : 'active',
         ),
-      exporter: (query, columns) =>
+      exporter: (query, columns, ids) =>
         documentService.exportShares(
           query,
           columns,
           query.statusView === 'trashed' ? 'revoked' : 'active',
+          ids,
+          timeZone,
         ),
       searchPlaceholder: 'Search links…',
       searchHints: ['General access', 'Role'],
@@ -314,7 +316,7 @@ export default function DocumentSharesPage() {
         cardLines: [['target'], ['access', 'expiry']],
       },
     };
-  }, [actions, formatDate]);
+  }, [actions, formatDate, timeZone]);
 
   return (
     <RequirePermission permission="documents.share">

@@ -141,7 +141,13 @@ export interface DocumentService {
   listShareUsers(search?: string): Promise<ShareUser[]>;
   /** Oversight Resource list (Active|Revoked segments). */
   listShares(query: ListQuery, segment: 'active' | 'revoked'): Promise<ListResult<ShareRow>>;
-  exportShares(query: ListQuery, columns: string[], segment: 'active' | 'revoked'): Promise<string>;
+  exportShares(
+    query: ListQuery,
+    columns: string[],
+    segment: 'active' | 'revoked',
+    ids?: string[],
+    timeZone?: string,
+  ): Promise<string>;
 
   /**
    * Resolve a share as the AUTHENTICATED caller (internal/user tiers - opened

@@ -20,12 +20,13 @@ bucket + honeypot + sniff floor + quota + per-link caps + ``share:{share_id}`` a
 """
 import logging
 import secrets
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from typing import Dict, List, Optional, Tuple
 
 from sqlalchemy.orm import Session
 
 from app.config import settings
+from app.csv_export import csv_text, dmy, first_zone
 from app.link_tokens import LinkTokenUnreadable
 from app.models.document import (
     SHARE_ACCESS_LEVELS,
@@ -385,6 +386,54 @@ class ShareService:
             sort_by=sort_by, sort_dir=sort_dir, disabled=disabled,
         )
         return [self._share_out(s) for s in rows], total
+
+    def export_shares_csv(
+        self,
+        tenant_id: str,
+        columns: List[str],
+        *,
+        ids: List[str],
+        search: Optional[str],
+        sort_by: Optional[str],
+        sort_dir: str,
+        disabled: bool,
+        time_zones: Tuple[Optional[str], ...] = (),
+    ) -> str:
+        """The rows as the screen words them; days in the first usable of ``time_zones``."""
+        rows, _ = self.list_shares(
+            tenant_id, page=0, page_size=100_000, search=search,
+            sort_by=sort_by, sort_dir=sort_dir, disabled=disabled,
+        )
+        labels = {
+            "target": "Target",
+            "access": "General access",
+            "capability": "Access",
+            "creator": "Created by",
+            "expiry": "Expiry",
+            "createdAt": "Created",
+        }
+        zone = first_zone(*time_zones)
+
+        def expiry(s: ShareOut) -> str:
+            if s.expires_at is None:
+                return "Never"
+            # The link stops AT this instant, so its last day is the one just before.
+            day = dmy(s.expires_at - timedelta(milliseconds=1), zone)
+            return f"{day} (expired)" if s.is_expired else day
+
+        return csv_text(
+            labels,
+            columns,
+            [s for s in rows if not ids or s.id in ids],
+            lambda s: {
+                "target": "(deleted)" if s.target_name is None else s.target_name,
+                "access": s.general_access.capitalize(),
+                "capability": s.capability.capitalize(),
+                "creator": s.created_by_name,
+                "expiry": expiry(s),
+                "createdAt": dmy(s.created_at, zone),
+            },
+        )
 
     def revoke(self, tenant_id: str, share_ids: List[str]) -> None:
         for sid in share_ids:

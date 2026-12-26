@@ -316,10 +316,12 @@ export const realDocumentService: DocumentService = {
     return apiFetch(`/documents/shares?${p.toString()}`);
   },
 
-  exportShares(query, columns, segment) {
+  exportShares(query, columns, segment, ids, timeZone) {
     const p = listParams(query);
     p.set('segment', segment);
     p.set('columns', columns.join(','));
+    if (ids?.length) p.set('ids', ids.join(','));
+    if (timeZone) p.set('timezone', timeZone);
     return apiFetchText(`/documents/shares/export?${p.toString()}`);
   },
 

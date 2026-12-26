@@ -207,7 +207,7 @@ export default function DocumentTypesPage() {
       getRowId: (row) => row.id,
       rowHref: (row) => `${TYPES_PATH}?edit=${row.id}`,
       fetcher: (query) => documentService.listTypes(query),
-      exporter: (query, columns) => documentService.exportTypes(query, columns),
+      exporter: (query, columns, ids) => documentService.exportTypes(query, columns, ids),
       searchPlaceholder: 'Search types…',
       searchHints: ['Name', 'Description'],
       defaultSort: { id: 'name', desc: false },
