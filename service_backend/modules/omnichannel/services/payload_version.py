@@ -30,8 +30,9 @@ from pydantic import BaseModel, SerializerFunctionWrapHandler, model_serializer
 V1 = 1
 V2 = 2
 V3 = 3
-LATEST = V3
-VERSIONS = (V1, V2, V3)
+V4 = 4
+LATEST = V4
+VERSIONS = (V1, V2, V3, V4)
 
 # THE registry: shape (class name) -> {wire key: first version that shows it}.
 GATED_KEYS: Dict[str, Dict[str, int]] = {
@@ -49,6 +50,8 @@ GATED_KEYS: Dict[str, Dict[str, int]] = {
     "WindowRefusal": {"details": V2},
     # Meta ad-click referral: the contact.referral webhook body.
     "ContactReferralPayload": {"referral": V3},
+    # Which chat was closed or opened: hand-built `data` of contact.updated.
+    "ContactUpdatedData": {"statusChange": V4},
 }
 
 # Event types that exist only from a version: an endpoint below it is never
@@ -57,7 +60,7 @@ EVENT_MIN_VERSION: Dict[str, int] = {"contact.referral": V3}
 
 # Registry names above that are not Pydantic shapes: hand-built dicts read with
 # ``visible`` / ``strip``.
-HAND_BUILT = frozenset({"WindowRefusal"})
+HAND_BUILT = frozenset({"WindowRefusal", "ContactUpdatedData"})
 
 _current: ContextVar[int] = ContextVar("omnichannel_payload_version", default=V1)
 

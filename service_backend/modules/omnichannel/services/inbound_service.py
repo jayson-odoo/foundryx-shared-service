@@ -28,7 +28,7 @@ from ..schemas import ContactReferralPayload, ReferralItem
 from ..phone import digits_only
 from ..repositories.contact_repository import ContactRepository
 from ..security import signed_media_url
-from . import event_service, messaging_policy, realtime, statuses
+from . import event_service, messaging_policy, payload_version, realtime, statuses
 from .conversation_service import ConversationService
 
 logger = logging.getLogger(__name__)
@@ -305,6 +305,7 @@ class InboundService:
         # PREVIOUS status key before overwriting; an already-OPEN thread
         # writes no event (`new_status_id == contact.status_id` below).
         open_status_id = statuses.status_id_for(self.db, channel.tenant_id, "THREAD", "OPEN")
+        reopened = False
         if open_status_id != contact.status_id:
             prev_status_id = contact.status_id
             prev_key = self.conversations.status_keys(channel.tenant_id).get(prev_status_id)
@@ -313,6 +314,7 @@ class InboundService:
                 else "unsnoozed" if prev_key == "SNOOZED"
                 else None
             )
+            reopened = event_type == "reopened"
             if event_type:
                 event_service.record(
                     self.db, contact, event_type,
@@ -432,6 +434,20 @@ class InboundService:
                 "contact": thread.model_dump(mode="json"),
             },
         )
+        if reopened:
+            # A delivery version 4 added: older endpoints keep what they got.
+            self.conversations.forward_contact_updated(
+                contact,
+                thread,
+                channel.tenant_id,
+                status_change={
+                    "status": "OPEN",
+                    "channelId": channel.id,
+                    "source": "inbound",
+                    "runId": None,
+                },
+                min_version=payload_version.V4,
+            )
         return True
 
     # ── Inbound ad-click referral on an existing thread ──────────────────────
