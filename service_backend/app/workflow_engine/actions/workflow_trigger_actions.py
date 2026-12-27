@@ -10,7 +10,8 @@ through the registered `omnichannel_contact` `WorkflowEntity` (generic,
 guarded by the registry - core never imports the module directly).
 """
 import json
-from typing import Any, Dict, Optional
+import re
+from typing import Any, Callable, Dict, List, Optional
 
 from sqlalchemy.orm import Session
 
@@ -19,6 +20,55 @@ from app.workflow_engine.context import render_field
 
 class ActionError(Exception):
     """A node failed - halts the run (D14)."""
+
+
+MAX_VALUES = 20
+MAX_VALUE_LENGTH = 1000
+_VALUE_NAME = re.compile(r"[A-Za-z][A-Za-z0-9_]{0,39}")
+
+# A module may refuse a hand-over (raise ``ActionError``) and add `trigger.*`
+# keys the started run receives: (db, tenant_id, ctx, target_id, contact_id).
+HandOverFn = Callable[[Session, str, Dict[str, Any], str, str], Dict[str, Any]]
+_hand_overs: List[HandOverFn] = []
+
+
+def register_hand_over(fn: HandOverFn) -> None:
+    """Idempotent."""
+    if fn not in _hand_overs:
+        _hand_overs.append(fn)
+
+
+def _value_rows(config: Dict[str, Any]) -> List[Dict[str, Any]]:
+    rows = (config or {}).get("values")
+    return [
+        r
+        for r in (rows if isinstance(rows, list) else [])
+        if isinstance(r, dict) and str(r.get("key") or "").strip()
+    ]
+
+
+def hand_over_issues(label: str, config: Dict[str, Any]) -> List[str]:
+    """What stops the step's passed values from being published."""
+    rows = _value_rows(config)
+    issues = [
+        f'"{label}": "{r["key"]}" is not a value name (a letter, then letters, digits or underscores).'
+        for r in rows
+        if _VALUE_NAME.fullmatch(str(r["key"]).strip()) is None
+    ]
+    if len(rows) > MAX_VALUES:
+        issues.append(f'"{label}": at most {MAX_VALUES} values can be passed.')
+    return issues
+
+
+def _passed_values(config: Dict[str, Any], ctx: Dict[str, Any]) -> Dict[str, str]:
+    """The named values, merged now; the started run reads `trigger.input.<name>`."""
+    issues = hand_over_issues("Trigger another automation", config)
+    if issues:
+        raise ActionError(issues[0])
+    return {
+        str(r["key"]).strip(): render_field(r.get("value"), ctx)[:MAX_VALUE_LENGTH]
+        for r in _value_rows(config)
+    }
 
 
 def workflow_trigger(
@@ -45,32 +95,33 @@ def workflow_trigger(
     if parent_workflow_id and target_id == parent_workflow_id:
         raise ActionError("A workflow cannot trigger itself.")
 
+    # `contactId` default = the run's own customer when the author leaves it
+    # empty - the field is optional.
+    contact_id = render_field(config.get("contactId"), ctx).strip()
+    if not contact_id:
+        contact_id = str(ctx.get("trigger.record.id") or ctx.get("trigger.contact.id") or "").strip()
+
+    # Guards first: they decide what this run may learn about the target.
+    handed: Dict[str, Any] = {}
+    for hand_over in _hand_overs:
+        handed.update(hand_over(db, tenant_id, ctx, target_id, contact_id))
+
     # Same bar `WorkflowService.list_shortcuts`/`run_shortcut` hold a
     # triggerable workflow to (published + active + non-trashed, same tenant).
-    wf = (
-        db.query(Workflow)
-        .filter(
-            Workflow.id == target_id,
-            Workflow.tenant_id == tenant_id,
-            Workflow.is_active.is_(True),
-            Workflow.is_trashed.is_(False),
-            Workflow.current_version_id.isnot(None),
-        )
-        .first()
-    )
+    wf = db.query(Workflow).filter(Workflow.id == target_id, Workflow.tenant_id == tenant_id).first()
     if wf is None:
         raise ActionError("Workflow not found, not published, or archived.")
+    if wf.is_trashed:
+        raise ActionError(f'"{wf.name}" is archived.')
+    if wf.current_version_id is None:
+        raise ActionError(f'"{wf.name}" is not published.')
+    if not wf.is_active:
+        raise ActionError(f'"{wf.name}" is off.')
     # "accept entity omnichannel_contact (or be entity-less)" - a workflow
     # bound to some OTHER entity (e.g. `form.submitted`) makes no sense as a
     # `workflow.trigger` target; a contact id in its context would be inert.
     if wf.trigger_entity_type not in (None, "omnichannel_contact"):
         raise ActionError("Target workflow must be a manual or contact-based workflow.")
-
-    # `contactId` default = `trigger.record.id` (the generic entity-trigger
-    # convention) when the author leaves it empty - the field is optional.
-    contact_id = render_field(config.get("contactId"), ctx).strip()
-    if not contact_id:
-        contact_id = str(ctx.get("trigger.record.id") or "").strip()
 
     entity_type: Optional[str] = None
     record = None
@@ -125,6 +176,13 @@ def workflow_trigger(
         ),
     }
 
+    parent_name = (
+        db.query(Workflow.name)
+        .filter(Workflow.id == parent_workflow_id, Workflow.tenant_id == tenant_id)
+        .scalar()
+        if parent_workflow_id
+        else None
+    )
     try:
         run = create_run_for_event(
             db,
@@ -134,9 +192,13 @@ def workflow_trigger(
             extra_context={
                 "source": "workflow",
                 "parentRunId": parent_run_id,
+                "parentWorkflowId": parent_workflow_id,
+                "parentWorkflowName": parent_name,
                 "contactId": contact_id or None,
                 "payload": extra_payload,
+                **handed,  # a module may add to these, or blank one of them
             },
+            inputs=_passed_values(config, ctx),
         )
     except CodeNotAuthorized as exc:
         raise ActionError(
@@ -146,4 +208,4 @@ def workflow_trigger(
         raise ActionError(str(exc)) from exc
     if run is None:
         raise ActionError("Workflow not found, not published, or archived.")
-    return {"runId": run.id, "workflowId": wf.id}
+    return {"runId": run.id, "workflowId": wf.id, "workflowName": wf.name}

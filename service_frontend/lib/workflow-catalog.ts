@@ -167,6 +167,28 @@ export const TRIGGER_CATALOG: TriggerCatalogEntry[] = [
   },
   {
     kind: 'trigger',
+    type: 'omnichannel.automation_started',
+    label: 'Started by another automation',
+    description: 'Runs when another automation starts it for a contact.',
+    icon: 'Workflow',
+    category: 'Triggers',
+    module: 'omnichannel',
+    fields: [
+      { key: 'workspaceId', label: 'Workspace', type: 'omnichannelWorkspace' },
+      { key: 'inputs', label: 'Values it receives', type: 'inputs' },
+    ],
+    outputs: [
+      { key: 'trigger.contact.id', label: 'Contact · id' },
+      { key: 'trigger.contact.name', label: 'Contact · name' },
+      { key: 'trigger.contact.phone', label: 'Contact · phone' },
+      { key: 'trigger.conversationId', label: 'Conversation id' },
+      { key: 'trigger.workspaceId', label: 'Workspace id' },
+      { key: 'trigger.parentRunId', label: 'Started by run id' },
+      { key: 'trigger.parentWorkflowName', label: 'Started by automation' },
+    ],
+  },
+  {
+    kind: 'trigger',
     type: 'omnichannel.message_received',
     label: 'Incoming omnichannel message',
     description: 'Fires when a WhatsApp message arrives on a chosen channel (or any channel).',
@@ -1068,6 +1090,7 @@ export const ACTION_CATALOG: ActionCatalogEntry[] = [
     category: 'Actions',
     fields: [
       { key: 'workflowId', label: 'Workflow', type: 'workflowRef', required: true },
+      { key: 'values', label: 'Values to pass', type: 'keyValue', mergeable: true },
       {
         key: 'contactId',
         label: 'Contact',
@@ -1080,6 +1103,7 @@ export const ACTION_CATALOG: ActionCatalogEntry[] = [
     outputs: [
       { key: 'runId', label: 'Run id' },
       { key: 'workflowId', label: 'Workflow id' },
+      { key: 'workflowName', label: 'Workflow name' },
     ],
   },
   {

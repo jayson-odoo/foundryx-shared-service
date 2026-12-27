@@ -110,6 +110,7 @@ KEY_WORKFLOW_NODE_TYPES = frozenset(
         "omnichannel.contact_field_changed",
         "omnichannel.lifecycle_changed",
         "omnichannel.broadcast_completed",
+        "omnichannel.automation_started",
         "entity.shortcut",  # only with entityType == SHORTCUT_ENTITY
         # actions
         "omnichannel.get_contact",
@@ -127,6 +128,7 @@ KEY_WORKFLOW_NODE_TYPES = frozenset(
         "omnichannel.date_range",
         "omnichannel.host_call",
         "omnichannel.assign_to",
+        "workflow.trigger",  # only same-workspace targets (`hand_over.py`)
         "http.request",
         # built-in branch nodes
         "if",
@@ -134,6 +136,17 @@ KEY_WORKFLOW_NODE_TYPES = frozenset(
         "logic.jump",
     }
 )
+
+
+# Fields a key neither sees nor may set.
+_NOT_FOR_KEYS = {"workflow.trigger": ("contactId", "payload")}
+_KEY_WORDING = {
+    "workflow.trigger": (
+        "Trigger another automation",
+        "Start another automation for the same contact. This one continues at once.",
+    )
+}
+_KEY_FIELD_LABELS = {("workflow.trigger", "workflowId"): "Automation"}
 
 
 def actor_id_for_key(key_id: str) -> str:
@@ -341,6 +354,13 @@ def pinning_issues(
                     CloseReason.tenant_id == tenant_id,
                     CloseReason.workspace_id == workspace_id,
                 )
+            elif f.type == "workflowRef":
+                ok = exists(
+                    WorkflowOwner,
+                    WorkflowOwner.workflow_id == value,
+                    WorkflowOwner.tenant_id == tenant_id,
+                    WorkflowOwner.workspace_id == workspace_id,
+                )
             elif f.type == "omnichannelMember":
                 ok = exists(
                     WorkspaceMember,
@@ -371,6 +391,19 @@ def pinning_issues(
             if not ok:
                 outside(node, f.key)
     out += _host_call_issues(db, tenant_id, workspace_id, doc, key_id)
+    for node in doc.nodes:
+        if node.type != "workflow.trigger":
+            continue
+        for key in _NOT_FOR_KEYS["workflow.trigger"]:
+            if str(node.config.get(key) or "").strip():
+                out.append(
+                    DefinitionIssue(
+                        "invalid_definition",
+                        f'Node "{node.id}": {key} cannot be set; the same contact and the named values are passed.',
+                        node_id=node.id,
+                        field=key,
+                    )
+                )
     return out
 
 
@@ -625,12 +658,18 @@ def _node_item(kind: str, d: Any, members: List[Dict[str, str]]) -> Dict[str, An
             return members
         return None
 
+    label, description = _KEY_WORDING.get(d.key, (d.label, d.description))
+    hidden = _NOT_FOR_KEYS.get(d.key, ())
     return {
         "type": d.key,
         "kind": kind,
-        "label": d.label,
-        "description": d.description,
-        "fields": [_field_item(f, options_for(f)) for f in d.fields],
+        "label": label,
+        "description": description,
+        "fields": [
+            {**_field_item(f, options_for(f)), "label": _KEY_FIELD_LABELS.get((d.key, f.key), f.label)}
+            for f in d.fields
+            if f.key not in hidden
+        ],
         "outputs": [{"key": o.key, "label": o.label, "type": o.type} for o in d.outputs],
     }
 
@@ -943,6 +982,7 @@ class KeyWorkflowService:
             # `read_contact` is what a Condition asks on its own, not a step.
             "hostActions": [a for a in host_actions if a["key"] != READ_CONTACT],
             "conditionFacts": catalog_facts(self.db, tenant_id, workspace_id, entry, host_actions),
+            "automations": self.owners.startable(tenant_id, workspace_id),
         }
         return PublicCatalogResponse(workspaceId=workspace_id, nodes=nodes, options=options)
 

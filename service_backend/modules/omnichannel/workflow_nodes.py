@@ -11,6 +11,9 @@ from typing import Any, Dict, Optional
 
 from app.workflow_engine.registry import ActionDef, NodeField, NodeOutput, TriggerDef, register_action, register_trigger
 
+from app.workflow_engine.actions.workflow_trigger_actions import register_hand_over
+
+from .services.hand_over import hand_over
 from .services.date_range import date_range_issues, omnichannel_date_range
 from .services.condition_contact import PREFIX as CONTACT_FACTS_PREFIX, contact_condition_facts
 from .services.host_assign import LIST_MODES, MODES, omnichannel_assign_to
@@ -615,6 +618,28 @@ def register_omnichannel_workflow_nodes() -> None:
     """Idempotent (``register_trigger``/``register_action`` are dict-set)."""
     _register_contact_entity()
     _register_broadcast_entity()
+    register_hand_over(hand_over)
+    # No `event_action`: only the Trigger another automation step starts it.
+    register_trigger(
+        TriggerDef(
+            key="omnichannel.automation_started",
+            label="Started by another automation",
+            description="Runs when another automation starts it for a contact.",
+            icon="Workflow",
+            category="Triggers",
+            module=MODULE_NAME,
+            fields=[
+                NodeField(key="workspaceId", label="Workspace", type="omnichannelWorkspace"),
+                NodeField(key="inputs", label="Values it receives", type="inputs"),
+            ],
+            outputs=[
+                *_CONTACT_TRIGGER_OUTPUTS,
+                NodeOutput("trigger.parentRunId", "Started by run id"),
+                NodeOutput("trigger.parentWorkflowName", "Started by automation"),
+            ],
+            event_entity_type="omnichannel_contact",
+        )
+    )
     register_trigger(
         TriggerDef(
             key="omnichannel.message_received",

@@ -1971,7 +1971,13 @@ export function NodeConfigDrawer({
           rows={Array.isArray(value) ? (value as WorkflowKeyValue[]) : []}
           editing={editing}
           groups={groups}
-          keyPlaceholder={field.type === 'templateParams' ? 'placeholder' : 'header'}
+          keyPlaceholder={
+            field.type === 'templateParams'
+              ? 'placeholder'
+              : field.key === 'headers'
+                ? 'header'
+                : 'name'
+          }
           onChange={(next) => onConfigChange(node.id, { [field.key]: next })}
         />,
       );
@@ -2004,8 +2010,16 @@ export function NodeConfigDrawer({
           value={typeof value === 'string' && value ? value : null}
           onChange={(v) => onConfigChange(node.id, { [field.key]: v })}
           ariaLabel={field.label}
-          placeholder="Choose a workflow…"
-          searchPlaceholder="Search workflows…"
+          placeholder={
+            field.label === 'Automation'
+              ? 'Choose an automation…'
+              : 'Choose a workflow…'
+          }
+          searchPlaceholder={
+            field.label === 'Automation'
+              ? 'Search automations…'
+              : 'Search workflows…'
+          }
           disabled={!editing}
         />,
       );

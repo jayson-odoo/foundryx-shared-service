@@ -337,7 +337,10 @@ function defaultConfig(type: string): WorkflowNodeConfig {
     return { workspaceId: '', startAt: '', endAt: '' };
   }
   if (type === 'workflow.trigger')
-    return { workflowId: '', contactId: '', payload: '' };
+    return { workflowId: '', values: [], contactId: '', payload: '' };
+  if (type === 'omnichannel.automation_started') {
+    return { workspaceId: '', inputs: [] };
+  }
   if (type === 'http.request')
     return {
       method: 'GET',

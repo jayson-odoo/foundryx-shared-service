@@ -10,6 +10,7 @@ A pull request that changes an exported type file (`types/index.d.ts`, `src/type
 ## [Unreleased]
 
 ### Added
+- Trigger another automation step with a picker of the workspace's automations and named values to pass, and the Started by another automation trigger.
 - Date range step: Inside between two date and times (both minutes included), else Outside, in the Business hours time zone. New field type `dateTime`.
 - Jump to step: go back to an earlier step, 1 to 10 times (default 3), then continue on Limit reached.
 - Branch step: up to 10 named paths, each with its own rules, checked top to bottom, plus Else. Renaming or moving a path keeps its connections; removing a connected path asks first.

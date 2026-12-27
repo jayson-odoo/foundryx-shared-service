@@ -672,7 +672,7 @@ def _register_core() -> None:
     )
 
     # ---- workflow.trigger (sprint-4/31 S2, AC-WFP-33) ----
-    from app.workflow_engine.actions.workflow_trigger_actions import workflow_trigger
+    from app.workflow_engine.actions.workflow_trigger_actions import hand_over_issues, workflow_trigger
 
     register_action(
         ActionDef(
@@ -685,9 +685,15 @@ def _register_core() -> None:
             fields=[
                 NodeField(key="workflowId", label="Workflow", type="workflowRef", required=True),
                 NodeField(key="contactId", label="Contact", type="text", mergeable=True),
+                NodeField(key="values", label="Values to pass", type="keyValue", mergeable=True),
                 NodeField(key="payload", label="Payload (JSON)", type="textarea", mergeable=True),
             ],
-            outputs=[NodeOutput("runId", "Run id"), NodeOutput("workflowId", "Workflow id")],
+            outputs=[
+                NodeOutput("runId", "Run id"),
+                NodeOutput("workflowId", "Workflow id"),
+                NodeOutput("workflowName", "Workflow name"),
+            ],
+            config_issues=hand_over_issues,
         )
     )
 

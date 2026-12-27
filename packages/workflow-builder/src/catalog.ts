@@ -116,6 +116,7 @@ export function mapCatalog(server: ServerCatalog): MappedCatalog {
   const metadata: WorkflowMetadata = {
     entities: Array.from(entities.values()),
     contactFacts: opt('conditionFacts') as unknown as WorkflowContactFact[],
+    workflows: opt('automations') as { id: string; name: string }[],
     omnichannelChannels: opt('channels') as { id: string; name: string }[],
     omnichannelWorkspaces: [
       {

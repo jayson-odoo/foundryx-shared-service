@@ -129,6 +129,21 @@ class WorkflowOwnerRepository:
             or 0
         )
 
+    def startable(self, tenant_id: str, workspace_id: str) -> List[dict]:
+        """The automations another one can start now: published, on, and about
+        a contact."""
+        rows = (
+            self._owned(tenant_id, workspace_id)
+            .filter(
+                Workflow.is_active.is_(True),
+                Workflow.current_version_id.isnot(None),
+                Workflow.trigger_entity_type == "omnichannel_contact",
+            )
+            .order_by(Workflow.name)
+            .all()
+        )
+        return [{"id": w.id, "name": w.name} for w in rows]
+
     def add(
         self, tenant_id: str, workspace_id: str, workflow_id: str, created_by: str
     ) -> WorkflowOwner:
