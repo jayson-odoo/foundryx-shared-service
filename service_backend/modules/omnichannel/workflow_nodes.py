@@ -13,7 +13,7 @@ from app.workflow_engine.registry import ActionDef, NodeField, NodeOutput, Trigg
 
 from app.workflow_engine.actions.workflow_trigger_actions import register_hand_over
 
-from .services.hand_over import hand_over
+from .services.hand_over import hand_over, own_customer
 from .services.date_range import date_range_issues, omnichannel_date_range
 from .services.condition_contact import PREFIX as CONTACT_FACTS_PREFIX, contact_condition_facts
 from .services.host_assign import LIST_MODES, MODES, omnichannel_assign_to
@@ -618,7 +618,7 @@ def register_omnichannel_workflow_nodes() -> None:
     """Idempotent (``register_trigger``/``register_action`` are dict-set)."""
     _register_contact_entity()
     _register_broadcast_entity()
-    register_hand_over(hand_over)
+    register_hand_over(hand_over, own_customer)
     # No `event_action`: only the Trigger another automation step starts it.
     register_trigger(
         TriggerDef(

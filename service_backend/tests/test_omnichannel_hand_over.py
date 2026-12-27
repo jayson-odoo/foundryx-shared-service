@@ -110,7 +110,8 @@ def test_the_started_automation_gets_the_customer_and_the_value_and_runs_link(cl
         _start_step(child, values=[{"key": "reason", "value": "asked for {{ trigger.contact.id }}"}]),
     )
 
-    status, error, nodes, run_id = _start(session_factory, ws, caller, contact)
+    # A message event's record is the message, not the customer.
+    status, error, nodes, run_id = _start(session_factory, ws, caller, contact, record_id="a-message-id")
 
     assert status == RUN_SUCCESS, error
     assert nodes["go"][1]["workflowName"] == "Child"

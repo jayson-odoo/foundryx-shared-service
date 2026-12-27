@@ -31,11 +31,26 @@ _VALUE_NAME = re.compile(r"[A-Za-z][A-Za-z0-9_]{0,39}")
 HandOverFn = Callable[[Session, str, Dict[str, Any], str, str], Dict[str, Any]]
 _hand_overs: List[HandOverFn] = []
 
+# A module may name the run's own customer, for a step that names none:
+# (db, tenant_id, ctx) -> contact id, or None to leave the core default.
+ContactDefaultFn = Callable[[Session, str, Dict[str, Any]], Optional[str]]
+_contact_defaults: List[ContactDefaultFn] = []
 
-def register_hand_over(fn: HandOverFn) -> None:
+
+def register_hand_over(fn: HandOverFn, contact_default: Optional[ContactDefaultFn] = None) -> None:
     """Idempotent."""
     if fn not in _hand_overs:
         _hand_overs.append(fn)
+    if contact_default is not None and contact_default not in _contact_defaults:
+        _contact_defaults.append(contact_default)
+
+
+def _default_contact(db: Session, tenant_id: str, ctx: Dict[str, Any]) -> str:
+    for fn in _contact_defaults:
+        contact_id = fn(db, tenant_id, ctx)
+        if contact_id is not None:
+            return contact_id
+    return str(ctx.get("trigger.record.id") or "").strip()
 
 
 def _value_rows(config: Dict[str, Any]) -> List[Dict[str, Any]]:
@@ -99,7 +114,7 @@ def workflow_trigger(
     # empty - the field is optional.
     contact_id = render_field(config.get("contactId"), ctx).strip()
     if not contact_id:
-        contact_id = str(ctx.get("trigger.record.id") or ctx.get("trigger.contact.id") or "").strip()
+        contact_id = _default_contact(db, tenant_id, ctx)
 
     # Guards first: they decide what this run may learn about the target.
     handed: Dict[str, Any] = {}

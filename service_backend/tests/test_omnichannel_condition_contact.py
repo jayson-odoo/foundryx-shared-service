@@ -54,7 +54,7 @@ def _doc(*nodes, edges=None):
     return {"schemaVersion": 1, "nodes": list(nodes), "edges": edges}
 
 
-def _start(session_factory, ws, doc, contact_id, *, created_by="t", test=False, owned=True):
+def _start(session_factory, ws, doc, contact_id, *, created_by="t", test=False, owned=True, record_id=None):
     from modules.omnichannel.models import WorkflowOwner
 
     db = session_factory()
@@ -65,6 +65,8 @@ def _start(session_factory, ws, doc, contact_id, *, created_by="t", test=False, 
         db.add(WorkflowOwner(tenant_id=DEFAULT_TENANT_ID, workflow_id=wf.id, workspace_id=ws, created_by=created_by))
     omni = {"contactId": contact_id, "workspaceId": ws} if contact_id else {"workspaceId": ws}
     payload = {"triggeredBy": "event", "omnichannel": omni}
+    if record_id:
+        payload["recordId"] = record_id
     if test:
         payload["_workflowTest"] = {"sandboxOnly": True}
     run = WorkflowRun(

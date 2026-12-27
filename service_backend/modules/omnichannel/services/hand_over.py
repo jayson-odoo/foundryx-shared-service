@@ -2,7 +2,7 @@
 workspace-owned automation may only start one of the same workspace, for a
 contact of that workspace, and one chain may only grow so far. The started run
 gets the same customer: `trigger.contact.*`, conversation and channel."""
-from typing import Any, Dict, List
+from typing import Any, Dict, Optional
 
 from sqlalchemy.orm import Session
 
@@ -48,6 +48,14 @@ def _is_owned(db: Session, tenant_id: str, workflow_id: str) -> bool:
         .first()
         is not None
     )
+
+
+def own_customer(db: Session, tenant_id: str, ctx: Dict[str, Any]) -> Optional[str]:
+    """The customer of a workspace-owned run. A message event's record is the
+    message, so the contact is read first. Staff workflows keep the core default."""
+    if not _owner_workspace(db, tenant_id, ctx):
+        return None
+    return str(ctx.get("trigger.contact.id") or ctx.get("trigger.record.id") or "")
 
 
 def hand_over(
