@@ -74,7 +74,7 @@ describe('Trigger another automation', () => {
 
   it('offers the received values to the later steps', () => {
     const inputs: WorkflowManualInput[] = [
-      { key: 'reason', label: 'Reason', type: 'text' },
+      { key: 'reason', label: 'Reason', type: 'string' },
     ];
     const trigger = updateNodeConfig(START, 't', { inputs }).nodes[0];
 
