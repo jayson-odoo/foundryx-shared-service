@@ -495,6 +495,33 @@ export function setPositions(
   };
 }
 
+/** Where a step added from the palette goes: under the selected step, else
+ * under the lowest one, moved right past any step already there. */
+export function newNodePosition(
+  doc: WorkflowDefinition,
+  anchor: WorkflowNode | null,
+): { x: number; y: number } {
+  if (!doc.nodes.length) return { x: 80, y: 40 };
+  const from =
+    anchor ?? doc.nodes.reduce((low, n) => (n.position.y > low.position.y ? n : low));
+  const position = { x: from.position.x, y: from.position.y + 170 };
+  while (
+    doc.nodes.some(
+      (n) => Math.abs(n.position.x - position.x) < 240 && Math.abs(n.position.y - position.y) < 120,
+    )
+  ) {
+    position.x += 260;
+  }
+  return position;
+}
+
+/** The port a new step is wired from, or `null` where picking one would be a
+ * guess (True or False, Inside or Outside hours). */
+export function autoConnectPort(ports: readonly string[]): string | null {
+  if (ports.includes('out')) return 'out';
+  return ports.length === 1 ? ports[0] : null;
+}
+
 /** Would adding source→target create a cycle? (DAG invariant, D17.) */
 export function wouldCreateCycle(
   doc: WorkflowDefinition,

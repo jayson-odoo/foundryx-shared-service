@@ -151,7 +151,7 @@ function collectStale(group: DraftGroup, known: Set<string>): string[] {
   return group.rules.flatMap((r) =>
     r.kind === 'group'
       ? collectStale(r, known)
-      : known.has(r.fact)
+      : !r.fact || known.has(r.fact)
         ? []
         : [r.fact],
   );
@@ -165,6 +165,8 @@ export interface RuleBuilderProps {
   /** Fires on every edit with the serialized tree - null when empty. */
   onChange: (group: RuleGroup | null) => void;
   disabled?: boolean;
+  /** Shown while there are no facts, so no condition can be added. */
+  noFactsNote?: string;
 }
 
 export function RuleBuilder({
@@ -172,6 +174,7 @@ export function RuleBuilder({
   value,
   onChange,
   disabled = false,
+  noFactsNote,
 }: RuleBuilderProps) {
   const keyRef = useRef(0);
   const nextKey = () => `k${++keyRef.current}`;
@@ -238,6 +241,9 @@ export function RuleBuilder({
             remove them before saving.
           </span>
         </div>
+      )}
+      {!disabled && facts.length === 0 && noFactsNote && (
+        <p className="text-xs text-destructive">{noFactsNote}</p>
       )}
       <GroupEditor
         group={root}
@@ -321,7 +327,7 @@ function GroupEditor({
 
       {group.rules.length === 0 && depth === 0 && (
         <p className="text-xs text-muted-foreground">
-          No conditions - always allowed{disabled ? '.' : ' (add one below).'}
+          No conditions - always allowed{disabled || !facts.length ? '.' : ' (add one below).'}
         </p>
       )}
 
@@ -362,6 +368,7 @@ function GroupEditor({
             type="button"
             variant="outline"
             size="sm"
+            disabled={!facts.length}
             onClick={() =>
               onChange({ ...group, rules: [...group.rules, newCondition()] })
             }
@@ -373,6 +380,7 @@ function GroupEditor({
               type="button"
               variant="ghost"
               size="sm"
+              disabled={!facts.length}
               onClick={() =>
                 onChange({
                   ...group,
@@ -463,11 +471,12 @@ function ConditionRow({
 
   return (
     <div className="flex flex-wrap items-center gap-2">
-      {fact ? (
+      {fact || !condition.fact ? (
         <SearchSelect
           className="w-44"
           groups={factGroups}
-          value={condition.fact}
+          value={condition.fact || null}
+          placeholder="Choose a field…"
           onChange={changeFact}
           ariaLabel="Fact"
           searchPlaceholder="Search fields…"

@@ -16,6 +16,7 @@ A pull request that changes an exported type file (`types/index.d.ts`, `src/type
 - HTTP request headers can be secret (stored once, never shown, replaceable; new adapter option `secrets`, supplied by `createKeyAdapter`; the host's relay must forward `POST workflows/secrets` and `PUT workflows/secrets/<id>` and must not log their bodies). Form encoded and XML bodies, and HEAD.
 - One Update tags step adds and removes several tags (Add tag and Remove tag are no longer offered where the server has it; existing ones keep working). Update lifecycle offers Remove stage. Update contact field picks list and yes/no values and has number and date inputs; `contactFields.list()` items take optional `type` and `options`.
 - Changing a step's type renames it unless its name was typed by hand. The incoming message trigger names every channel.
+- A condition cannot be added before the step has fields. A step clicked in the palette goes under the selected step, is connected to it (never from a True or False branch) and is panned into view.
 
 ## [0.5.0] - 2026-12-27
 

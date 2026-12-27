@@ -2,9 +2,11 @@ import { describe, expect, it } from 'vitest';
 import {
   addEdge,
   addNode,
+  autoConnectPort,
   createBlankDefinition,
   createNode,
   hasTrigger,
+  newNodePosition,
   nodeDisplayName,
   removeEdge,
   removeEdges,
@@ -102,7 +104,7 @@ describe('replaceNodeType', () => {
     const step = (id: string, type: string, name?: string) => ({
       ...createNode(type, { x: 0, y: 0 }),
       id,
-      config: name === undefined ? {} : { name },
+      config: (name === undefined ? {} : { name }) as Record<string, string>,
     });
     const renamed = (name: string | undefined) => {
       let doc = createBlankDefinition();
@@ -314,5 +316,23 @@ describe('validateDefinition', () => {
     doc = addEdge(doc, { source: 'cond', target: 'yes', sourcePort: 'true' });
     doc = addEdge(doc, { source: 'cond', target: 'no', sourcePort: 'false' });
     expect(validateDefinition(doc).filter((i) => i.level === 'error')).toHaveLength(0);
+  });
+});
+
+describe('a step added from the palette (ecohub-nextjs#1433)', () => {
+  it('goes under the selected step, else under the lowest, never on top of one', () => {
+    const doc = manualEmailDoc();
+    const [trigger, action] = doc.nodes;
+    expect(newNodePosition(createBlankDefinition(), null)).toEqual({ x: 80, y: 40 });
+    expect(newNodePosition(doc, null)).toEqual({ x: 0, y: action.position.y + 170 });
+    // Under the trigger sits the action, so it moves right of it.
+    expect(newNodePosition(doc, { ...trigger, position: { x: 0, y: -70 } })).toEqual({ x: 260, y: 100 });
+  });
+
+  it('wires only from a port that is not a guess', () => {
+    expect(autoConnectPort(['out'])).toBe('out');
+    expect(autoConnectPort(['out', 'failed'])).toBe('out');
+    expect(autoConnectPort(['true', 'false'])).toBeNull();
+    expect(autoConnectPort(['answer', 'invalid', 'timeout', 'failed'])).toBeNull();
   });
 });
