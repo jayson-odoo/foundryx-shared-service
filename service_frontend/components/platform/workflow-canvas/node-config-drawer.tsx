@@ -49,6 +49,7 @@ import {
   isNodeTypeRegistered,
   isPermissionDenied,
   needsHostStaff,
+  REMOVE_STAGE,
   triggerCatalog,
 } from '@/lib/workflow-catalog';
 import {
@@ -82,6 +83,7 @@ import { CodeCapabilities, CodeEditor } from './code-editor';
 import { CodeInputsEditor } from './code-inputs-editor';
 import { CronBuilder } from './cron-builder';
 import { SendFileField } from './send-file-field';
+import { ContactFieldValue, HostContactFieldValue } from './contact-field-value';
 import { HttpHeadersEditor } from './http-headers-editor';
 import {
   DynamicContentField,
@@ -1308,6 +1310,7 @@ function HostStaffPicker({
  * (plan 31 S3 review nit) - a fresh `Set` per render bought nothing. */
 const WORKSPACE_SCOPED_TYPES = new Set<NodeFieldDef['type']>([
   'omnichannelTag',
+  'omnichannelTags',
   'omnichannelContactField',
   'omnichannelLifecycleStage',
   'omnichannelCloseReason',
@@ -1395,7 +1398,7 @@ export function NodeConfigDrawer({
   const changeWorkspace = (key: string, value: string) => {
     const patch: WorkflowNodeConfig = { [key]: value };
     for (const f of entry?.fields ?? []) {
-      if (WORKSPACE_SCOPED_TYPES.has(f.type)) patch[f.key] = '';
+      if (WORKSPACE_SCOPED_TYPES.has(f.type)) patch[f.key] = f.type === 'omnichannelTags' ? [] : '';
     }
     onConfigChange(node.id, patch);
   };
@@ -1417,6 +1420,16 @@ export function NodeConfigDrawer({
     }
     return patch;
   };
+
+  /** A picker's new value. Another contact field takes another kind of value,
+   * so Update contact field's old one goes with it. */
+  const pickPatch = (key: string, picked: string): WorkflowNodeConfig =>
+    node.type === 'omnichannel.update_field' &&
+    key === 'fieldKey' &&
+    picked !== node.config.fieldKey &&
+    node.config.value
+      ? { [key]: picked, value: '' }
+      : { [key]: picked };
 
   const renderField = (field: NodeFieldDef) => {
     const value = node.config[field.key];
@@ -1897,13 +1910,74 @@ export function NodeConfigDrawer({
       );
     }
 
+    if (field.type === 'omnichannelTags') {
+      const workspace = workspaceFor(node, metadata);
+      const picked = Array.isArray(value) ? (value as string[]) : [];
+      const other = node.config[field.key === 'addTagIds' ? 'removeTagIds' : 'addTagIds'];
+      const taken = new Set(Array.isArray(other) ? (other as string[]) : []);
+      const options = (workspace?.contactTags ?? [])
+        .filter((t) => !taken.has(t.id))
+        .map((t) => ({ value: t.id, label: t.name }));
+      if (workspace) {
+        for (const id of picked) {
+          if (!options.some((o) => o.value === id)) {
+            options.push({
+              value: id,
+              label: workspace.contactTags.find((t) => t.id === id)?.name ?? 'No longer listed',
+            });
+          }
+        }
+      }
+      return wrap(
+        <MultiSelect
+          options={options}
+          value={picked}
+          onChange={(next) => onConfigChange(node.id, { [field.key]: next })}
+          ariaLabel={field.label}
+          placeholder={workspace ? 'Choose tags…' : 'Choose a workspace first'}
+          searchPlaceholder="Search tags…"
+          emptyText="No tags match."
+          disabled={!editing || !workspace}
+        />,
+      );
+    }
+
+    if (node.type === 'omnichannel.update_field' && field.key === 'value') {
+      const fieldKey = typeof node.config.fieldKey === 'string' ? node.config.fieldKey : '';
+      const shared = {
+        key: `${node.id}:${fieldKey}`,
+        value: typeof value === 'string' ? value : '',
+        editing,
+        groups,
+        label: field.label,
+        onChange: (next: string) => onConfigChange(node.id, { [field.key]: next }),
+      };
+      const own = workspaceFor(node, metadata)?.contactFields.find((f) => f.key === fieldKey);
+      return wrap(
+        hostContactFields ? (
+          <HostContactFieldValue {...shared} key={shared.key} host={hostContactFields} fieldKey={fieldKey} />
+        ) : (
+          <ContactFieldValue
+            {...shared}
+            key={shared.key}
+            field={
+              own && {
+                type: own.type,
+                options: own.options?.map((o) => ({ value: o, label: o })),
+              }
+            }
+          />
+        ),
+      );
+    }
+
     if (field.type === 'omnichannelContactField' && hostContactFields) {
       return wrap(
         <HostContactFieldSelect
           host={hostContactFields}
           value={typeof value === 'string' && value ? value : null}
           noneLabel={ASK_NONE_LABELS[field.key]}
-          onChange={(v) => onConfigChange(node.id, { [field.key]: v })}
+          onChange={(v) => onConfigChange(node.id, pickPatch(field.key, v))}
           onError={notifyError}
           ariaLabel={field.label}
           disabled={!editing}
@@ -1944,13 +2018,19 @@ export function NodeConfigDrawer({
                 ? 'reason'
                 : 'member';
       const noneLabel = ASK_NONE_LABELS[field.key];
+      const removeStage =
+        node.type === 'omnichannel.update_lifecycle' && field.key === 'toStageId' && workspace
+          ? [{ value: REMOVE_STAGE, label: 'Remove stage' }]
+          : [];
       return wrap(
         <SearchSelect
           options={
-            noneLabel && workspace ? [{ value: NONE, label: noneLabel }, ...options] : options
+            noneLabel && workspace
+              ? [{ value: NONE, label: noneLabel }, ...options]
+              : [...removeStage, ...options]
           }
           value={typeof value === 'string' && value ? value : null}
-          onChange={(v) => onConfigChange(node.id, { [field.key]: v === NONE ? '' : v })}
+          onChange={(v) => onConfigChange(node.id, pickPatch(field.key, v === NONE ? '' : v))}
           ariaLabel={field.label}
           placeholder={
             !workspace

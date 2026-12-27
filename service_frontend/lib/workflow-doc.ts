@@ -315,6 +315,8 @@ function defaultConfig(type: string): WorkflowNodeConfig {
     return { contactId: '', workspaceId: '', mode: 'user', userId: '' };
   if (type === 'omnichannel.add_tag' || type === 'omnichannel.remove_tag')
     return { contactId: '', workspaceId: '', tagId: '' };
+  if (type === 'omnichannel.update_tags')
+    return { contactId: '', workspaceId: '', addTagIds: [], removeTagIds: [] };
   if (type === 'omnichannel.update_field')
     return { contactId: '', workspaceId: '', fieldKey: '', value: '', clear: false };
   if (type === 'omnichannel.update_lifecycle')
@@ -772,6 +774,16 @@ export function validateDefinition(
           message: `Code: ${message}`,
           nodeId: n.id,
         });
+      }
+    }
+    if (n.type === 'omnichannel.update_tags') {
+      const add = Array.isArray(n.config.addTagIds) ? (n.config.addTagIds as string[]) : [];
+      const remove = Array.isArray(n.config.removeTagIds) ? (n.config.removeTagIds as string[]) : [];
+      // Same words as the backend's `definition_issues`.
+      if (!add.length && !remove.length) {
+        issues.push({ level: 'error', message: `${entry.label}: choose a tag to add or remove.`, nodeId: n.id });
+      } else if (add.some((id) => remove.includes(id))) {
+        issues.push({ level: 'error', message: `${entry.label}: a tag cannot be both added and removed.`, nodeId: n.id });
       }
     }
     if (n.type === 'redis.command') {

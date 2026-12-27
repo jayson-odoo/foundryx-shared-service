@@ -661,6 +661,7 @@ export const ACTION_CATALOG: ActionCatalogEntry[] = [
   {
     kind: 'action',
     type: 'omnichannel.add_tag',
+    replacedBy: 'omnichannel.update_tags',
     label: 'Add tag',
     description: 'Add a tag to a contact.',
     icon: 'Tag',
@@ -686,6 +687,7 @@ export const ACTION_CATALOG: ActionCatalogEntry[] = [
   {
     kind: 'action',
     type: 'omnichannel.remove_tag',
+    replacedBy: 'omnichannel.update_tags',
     label: 'Remove tag',
     description: 'Remove a tag from a contact.',
     icon: 'Tag',
@@ -702,6 +704,32 @@ export const ACTION_CATALOG: ActionCatalogEntry[] = [
       },
       { key: 'workspaceId', label: 'Workspace', type: 'omnichannelWorkspace', required: true },
       { key: 'tagId', label: 'Tag', type: 'omnichannelTag', required: true },
+    ],
+    outputs: [
+      { key: 'tags', label: 'Tags' },
+      { key: 'changed', label: 'Changed' },
+    ],
+  },
+  {
+    kind: 'action',
+    type: 'omnichannel.update_tags',
+    label: 'Update tags',
+    description: 'Add and remove tags on a contact.',
+    icon: 'Tags',
+    category: 'Actions',
+    module: 'omnichannel',
+    fields: [
+      {
+        key: 'contactId',
+        label: 'Contact',
+        type: 'text',
+        required: true,
+        mergeable: true,
+        placeholder: '{{ trigger.contact.id }}',
+      },
+      { key: 'workspaceId', label: 'Workspace', type: 'omnichannelWorkspace', required: true },
+      { key: 'addTagIds', label: 'Add tags', type: 'omnichannelTags' },
+      { key: 'removeTagIds', label: 'Remove tags', type: 'omnichannelTags' },
     ],
     outputs: [
       { key: 'tags', label: 'Tags' },
@@ -1428,6 +1456,18 @@ export function isTriggerType(type: string): boolean {
  * metadata hasn't loaded yet) is treated as "nothing confirmed yet" -
  * same convention as `useInstalledModules().isActive` defaulting to false
  * pre-load - never show a node type before we know the backend can run it. */
+/** Update lifecycle's "Remove stage" choice; the backend's `REMOVE_STAGE`. */
+export const REMOVE_STAGE = '__no_stage__';
+
+/** A step another one replaced, where the server offers that one. */
+export function isRetiredNodeType(
+  entry: NodeCatalogEntry,
+  registeredNodeTypes: readonly string[] | undefined,
+): boolean {
+  if (entry.kind !== 'action' || !entry.replacedBy) return false;
+  return Boolean(registeredNodeTypes?.includes(entry.replacedBy));
+}
+
 /** A step that picks the host app's staff needs a host that lists them. */
 export function needsHostStaff(entry: NodeCatalogEntry): boolean {
   return entry.fields.some((f) => f.type === 'hostStaff' || f.type === 'hostStaffList');

@@ -54,7 +54,7 @@ AC_128_SET = {
     "omnichannel.contact_field_changed", "omnichannel.lifecycle_changed",
     "omnichannel.broadcast_completed", "entity.shortcut",
     "omnichannel.get_contact", "omnichannel.send_message", "omnichannel.add_tag",
-    "omnichannel.remove_tag", "omnichannel.update_field", "omnichannel.update_lifecycle",
+    "omnichannel.remove_tag", "omnichannel.update_tags", "omnichannel.update_field", "omnichannel.update_lifecycle",
     "omnichannel.open_conversation", "omnichannel.close_conversation",
     "omnichannel.add_comment", "omnichannel.ask_question", "omnichannel.wait",
     "omnichannel.business_hours", "omnichannel.host_call", "omnichannel.assign_to",
@@ -225,7 +225,7 @@ def test_ac_38_128_allow_list_is_exactly_the_set():
     from modules.omnichannel.services.key_workflows import KEY_WORKFLOW_NODE_TYPES
 
     assert set(KEY_WORKFLOW_NODE_TYPES) == AC_128_SET
-    assert len(set(KEY_WORKFLOW_NODE_TYPES)) == len(AC_128_SET) == 26
+    assert len(set(KEY_WORKFLOW_NODE_TYPES)) == len(AC_128_SET) == 27
     for banned in ("code.run", "ai_agent.run", "omnichannel.assign_conversation",
                    "manual", "schedule.cron"):
         assert banned not in KEY_WORKFLOW_NODE_TYPES

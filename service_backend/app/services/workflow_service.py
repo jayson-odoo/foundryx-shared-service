@@ -957,7 +957,8 @@ class WorkflowService:
         fields_by_ws: Dict[str, List[Any]] = {wid: [] for wid in ws_ids}
         for row in (
             self.db.query(
-                ContactField.key, ContactField.label, ContactField.type, ContactField.workspace_id
+                ContactField.key, ContactField.label, ContactField.type, ContactField.workspace_id,
+                ContactField.options_json,
             )
             .filter(ContactField.tenant_id == tenant_id, ContactField.workspace_id.in_(ws_ids))
             .order_by(ContactField.label)
@@ -1046,7 +1047,12 @@ class WorkflowService:
                         {"id": t.id, "name": t.name} for t in tags_by_ws[ws.id]
                     ],
                     "contactFields": [
-                        {"key": f.key, "label": f.label, "type": f.type}
+                        {
+                            "key": f.key,
+                            "label": f.label,
+                            "type": f.type,
+                            **({"options": f.options_json or []} if f.type == "list" else {}),
+                        }
                         for f in fields_by_ws[ws.id]
                     ],
                     # `name` (not `label`) matches every sibling array on this

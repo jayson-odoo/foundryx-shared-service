@@ -26,6 +26,7 @@ from .services.workflow_actions import (
     omnichannel_send_message,
     omnichannel_update_field,
     omnichannel_update_lifecycle,
+    omnichannel_update_tags,
     omnichannel_wait,
 )
 from .services.workflow_test_data import build_test_payload, test_metadata
@@ -1175,6 +1176,24 @@ def register_omnichannel_workflow_nodes() -> None:
                 NodeField(key="contactId", label="Contact", type="text", required=True, mergeable=True),
                 NodeField(key="workspaceId", label="Workspace", type="omnichannelWorkspace", required=True),
                 NodeField(key="tagId", label="Tag", type="omnichannelTag", required=True),
+            ],
+            outputs=[NodeOutput("tags", "Tags"), NodeOutput("changed", "Changed")],
+        )
+    )
+    register_action(
+        ActionDef(
+            key="omnichannel.update_tags",
+            label="Update tags",
+            description="Add and remove tags on a contact.",
+            icon="Tags",
+            category="Actions",
+            module=MODULE_NAME,
+            executor=omnichannel_update_tags,
+            fields=[
+                NodeField(key="contactId", label="Contact", type="text", required=True, mergeable=True),
+                NodeField(key="workspaceId", label="Workspace", type="omnichannelWorkspace", required=True),
+                NodeField(key="addTagIds", label="Add tags", type="omnichannelTags"),
+                NodeField(key="removeTagIds", label="Remove tags", type="omnichannelTags"),
             ],
             outputs=[NodeOutput("tags", "Tags"), NodeOutput("changed", "Changed")],
         )

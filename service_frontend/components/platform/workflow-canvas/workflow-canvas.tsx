@@ -60,6 +60,7 @@ import {
   catalogEntry,
   deniedNodePermissions,
   isNodeTypeRegistered,
+  isRetiredNodeType,
   needsHostStaff,
   isPermissionDenied,
   triggerCatalog,
@@ -495,6 +496,8 @@ export function WorkflowCanvas({
     (entry) =>
       !isPermissionDenied(entry, deniedPermissions) &&
       isNodeTypeRegistered(entry, metadata.registeredNodeTypes) &&
+      (entry.type === contextNode?.type ||
+        !isRetiredNodeType(entry, metadata.registeredNodeTypes)) &&
       (entry.type === contextNode?.type || Boolean(hostStaff) || !needsHostStaff(entry)),
   );
 

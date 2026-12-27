@@ -21,6 +21,7 @@ import {
   triggerCatalog,
   deniedNodePermissions,
   isNodeTypeRegistered,
+  isRetiredNodeType,
   needsHostStaff,
   isPermissionDenied,
 } from '@/lib/workflow-catalog';
@@ -142,7 +143,10 @@ export function NodePalette({
   // other branching/pausing primitive, not buried in the long Actions list.
   const sections: PaletteSection[] = useMemo(() => {
     const registered = <T extends NodeCatalogEntry>(entries: T[]) =>
-      entries.filter((e) => isNodeTypeRegistered(e, registeredNodeTypes));
+      entries.filter(
+        (e) =>
+          isNodeTypeRegistered(e, registeredNodeTypes) && !isRetiredNodeType(e, registeredNodeTypes),
+      );
     // A step that picks the host's staff is offered only by a host that lists them.
     const actions = registered(visibleEntries(actionCatalog(), isActive)).filter(
       (e) => staff || !needsHostStaff(e),

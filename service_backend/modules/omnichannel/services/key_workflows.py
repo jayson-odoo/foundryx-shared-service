@@ -115,6 +115,7 @@ KEY_WORKFLOW_NODE_TYPES = frozenset(
         "omnichannel.send_message",
         "omnichannel.add_tag",
         "omnichannel.remove_tag",
+        "omnichannel.update_tags",
         "omnichannel.update_field",
         "omnichannel.update_lifecycle",
         "omnichannel.open_conversation",

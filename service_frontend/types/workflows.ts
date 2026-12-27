@@ -166,6 +166,8 @@ export interface NodeFieldDef {
     // workspace is chosen).
     | 'omnichannelWorkspace'
     | 'omnichannelTag'
+    /** Several of the workspace's tags. */
+    | 'omnichannelTags'
     | 'omnichannelContactField'
     | 'omnichannelLifecycleStage'
     | 'omnichannelCloseReason'
@@ -236,6 +238,9 @@ export interface ActionCatalogEntry {
   destructiveWhen?: { field: string; values: string[] };
   /** Optional capability required to add or edit this action. */
   permission?: string;
+  /** The step that replaces this one: where the server offers it, this one is
+   * no longer offered (existing steps still show and run). */
+  replacedBy?: string;
   /** Owning module - see `TriggerCatalogEntry.module`. */
   module?: string;
   /** Non-empty = a branching action (Ask a question, Business hours) - the
@@ -320,7 +325,7 @@ export interface WorkflowOmnichannelWorkspace {
   // `ContactField.type` (plan 25) - NOT a rule-engine fact type (nothing
   // consumes this today, but the previous `RuleFactType` label was wrong
   // - plan 31 S3 review nit).
-  contactFields: { key: string; label: string; type: ContactFieldType }[];
+  contactFields: { key: string; label: string; type: ContactFieldType; options?: string[] }[];
   lifecycleStages: { id: string; name: string }[];
   // The backend already filters to active reasons
   // (`_omnichannel_workspace_options`) - the wire never carries `isActive`

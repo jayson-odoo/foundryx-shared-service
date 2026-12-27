@@ -53,6 +53,7 @@ from .conversation_service import (
     ThreadNotFound,
 )
 from .lifecycle_service import LifecycleStageNotFound
+from .lifecycle_service import clear as lifecycle_clear
 from .lifecycle_service import move as lifecycle_move
 from . import messaging_policy
 from .media_pipeline import MediaRejected
@@ -497,21 +498,18 @@ def omnichannel_assign_conversation(
 # ── omnichannel.add_tag / omnichannel.remove_tag (AC-WFP-25) ────────────────
 
 
-def _tag_action(
-    db: Session, tenant_id: str, config: Dict[str, Any], ctx: Dict[str, Any], *, add: bool
+def _apply_tags(
+    db: Session, tenant_id: str, contact: Contact, add: List[str], remove: List[str]
 ) -> Dict[str, Any]:
-    _require_module_active(db, tenant_id)
-    contact = _load_contact(db, tenant_id, config, ctx)
-    tag_id = str(config.get("tagId") or "").strip()
-    if not tag_id:
-        raise ActionError("Tag is not configured.")
+    """One write for every tag change, so automations start once; a tag already
+    in (or already out of) the contact changes nothing."""
     tags_svc = ContactTagService(db)
     try:
-        tags_svc.validate_tag_ids(contact.workspace_id, tenant_id, [tag_id])
+        tags_svc.validate_tag_ids(contact.workspace_id, tenant_id, add + remove)
     except TagValidationError as exc:
         raise ActionError(exc.message) from exc
     current = set(tags_svc.ids_for_contact(contact.id, tenant_id))
-    new_ids = (current | {tag_id}) if add else (current - {tag_id})
+    new_ids = (current | set(add)) - set(remove)
     changed = new_ids != current
     if changed:
         try:
@@ -526,12 +524,41 @@ def _tag_action(
     return {"tags": sorted(new_ids), "changed": changed}
 
 
+def _tag_action(
+    db: Session, tenant_id: str, config: Dict[str, Any], ctx: Dict[str, Any], *, add: bool
+) -> Dict[str, Any]:
+    _require_module_active(db, tenant_id)
+    contact = _load_contact(db, tenant_id, config, ctx)
+    tag_id = str(config.get("tagId") or "").strip()
+    if not tag_id:
+        raise ActionError("Tag is not configured.")
+    return _apply_tags(db, tenant_id, contact, [tag_id] if add else [], [] if add else [tag_id])
+
+
 def omnichannel_add_tag(db: Session, tenant_id: str, config: Dict[str, Any], ctx: Dict[str, Any]) -> Dict[str, Any]:
     return _tag_action(db, tenant_id, config, ctx, add=True)
 
 
 def omnichannel_remove_tag(db: Session, tenant_id: str, config: Dict[str, Any], ctx: Dict[str, Any]) -> Dict[str, Any]:
     return _tag_action(db, tenant_id, config, ctx, add=False)
+
+
+def _tag_ids(value: Any) -> List[str]:
+    values = value if isinstance(value, list) else []
+    return [v.strip() for v in values if isinstance(v, str) and v.strip()]
+
+
+def omnichannel_update_tags(
+    db: Session, tenant_id: str, config: Dict[str, Any], ctx: Dict[str, Any]
+) -> Dict[str, Any]:
+    _require_module_active(db, tenant_id)
+    contact = _load_contact(db, tenant_id, config, ctx)
+    add, remove = _tag_ids(config.get("addTagIds")), _tag_ids(config.get("removeTagIds"))
+    if not add and not remove:
+        raise ActionError("No tag is configured.")
+    if set(add) & set(remove):
+        raise ActionError("The same tag cannot be both added and removed.")
+    return _apply_tags(db, tenant_id, contact, add, remove)
 
 
 # ── omnichannel.update_field (AC-WFP-26) ────────────────────────────────────
@@ -618,6 +645,10 @@ def omnichannel_update_field(
 
 # ── omnichannel.update_lifecycle (AC-WFP-27) ────────────────────────────────
 
+# The stage picker's "Remove stage" choice (ecohub-nextjs #1487). Stage ids are
+# uuids, so it cannot name a real stage.
+REMOVE_STAGE = "__no_stage__"
+
 
 def omnichannel_update_lifecycle(
     db: Session, tenant_id: str, config: Dict[str, Any], ctx: Dict[str, Any]
@@ -627,6 +658,14 @@ def omnichannel_update_lifecycle(
     to_stage_id = str(config.get("toStageId") or "").strip()
     if not to_stage_id:
         raise ActionError("Target stage is not configured.")
+    if to_stage_id == REMOVE_STAGE:
+        from_stage_id = contact.lifecycle_status_id
+        if from_stage_id is not None:
+            lifecycle_clear(db, contact)
+            db.commit()
+            db.refresh(contact)
+            _fan_out_contact(db, contact, tenant_id)
+        return {"fromStageId": from_stage_id, "toStageId": None, "stageLabel": None}
     from app.services.status_machine import (
         TransitionConditionsNotMet,
         TransitionForbidden,
