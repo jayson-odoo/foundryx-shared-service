@@ -124,6 +124,10 @@ def _open_until_closed(client, wid, token, revoke, deadline=CLOSE_DEADLINE_SECON
     """Open a socket, revoke access, then read until the server closes it and
     return the close code. Fails if it is still open after `deadline` seconds.
 
+    Re-checks wait until `revoke` has returned. All test sessions share one
+    SQLite connection, so a re-check closing its session between revoke's
+    UPDATE and COMMIT would roll the change back.
+
     The test client's read has no timeout, so it runs in a thread. Leaving the
     socket's `with` block ends a read that is still waiting, and the thread is
     joined so that nothing is left for the next test."""
@@ -136,11 +140,21 @@ def _open_until_closed(client, wid, token, revoke, deadline=CLOSE_DEADLINE_SECON
             outcome.put((None, error))
 
     reader = threading.Thread(target=read, name=READER_NAME, daemon=True)
+    authorize = ws_module._authorize
+    revoked = threading.Event()
+
+    def authorize_after_revoke(*args, **kwargs):
+        if kwargs.get("stamp_presence") is False:  # a re-check, not the handshake
+            revoked.wait(CLOSE_DEADLINE_SECONDS)
+        return authorize(*args, **kwargs)
+
+    ws_module._authorize = authorize_after_revoke
     ws_module.set_reverify_seconds(0.05)
     try:
         with pytest.raises(WebSocketDisconnect) as exc:
             with client.websocket_connect(f"/omnichannel/ws?workspaceId={wid}&token={token}") as sock:
                 revoke()
+                revoked.set()
                 reader.start()
                 try:
                     _, error = outcome.get(timeout=deadline)
@@ -149,6 +163,8 @@ def _open_until_closed(client, wid, token, revoke, deadline=CLOSE_DEADLINE_SECON
                 if error is not None:
                     raise error
     finally:
+        revoked.set()  # release a waiting re-check if revoke raised
+        ws_module._authorize = authorize
         ws_module.set_reverify_seconds(60.0)
         if reader.ident is not None:  # started
             reader.join(timeout=5)
@@ -205,6 +221,31 @@ def test_a_recheck_slower_than_usual_still_closes_the_socket(
     test_a_staff_socket_closes_when_its_user_is_trashed(client, session_factory)
 
 
+def test_no_recheck_runs_while_access_is_being_revoked(client, session_factory):
+    opened = []
+
+    def counted_session():
+        opened.append(1)
+        return session_factory()
+
+    ws_module.set_session_factory(counted_session)
+    wid = _default_ws_id(session_factory)
+    token = _token(client)
+
+    def trash_slowly():
+        from app.models import User
+        from tests.conftest import ACTIVE_EMAIL
+
+        time.sleep(0.3)  # several re-check intervals
+        assert len(opened) == 1  # the handshake's session only
+        db = session_factory()
+        db.query(User).filter(User.email == ACTIVE_EMAIL).one().is_trashed = True
+        db.commit()
+        db.close()
+
+    assert _open_until_closed(client, wid, token, trash_slowly) == 4403
+
+
 def test_a_socket_that_stays_open_fails_and_leaves_nothing_behind(client, session_factory):
     """The helper must not hang or pass when the socket is never closed, and a
     failure must not leave its reader or a database session to the next test."""
@@ -229,6 +270,11 @@ def test_a_socket_that_stays_open_fails_and_leaves_nothing_behind(client, sessio
         _open_until_closed(client, wid, _token(client), lambda: None, deadline=1.0)
 
     assert not [t for t in threading.enumerate() if t.name == READER_NAME]
+    # Closing the socket cancels the re-check's task, not the thread running
+    # it, so a re-check under way at the deadline closes its session later.
+    give_up = time.monotonic() + 10
+    while open_sessions and time.monotonic() < give_up:
+        time.sleep(0.01)
     assert not open_sessions
 
 
