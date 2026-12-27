@@ -234,3 +234,11 @@ def test_erasing_the_contact_drops_the_stored_request(client, session_factory, w
     db = session_factory()
     assert db.query(IncomingWebhook).one().last_body_json is None
     db.close()
+
+
+def test_a_path_part_that_is_not_a_plain_number_reads_nothing():
+    """``"²".isdigit()`` is true and ``int("²")`` raises."""
+    from modules.omnichannel.services.incoming_webhooks import value_at
+
+    assert value_at({"a": ["x"]}, "a.0") == "x"
+    assert value_at({"a": ["x"]}, "a.²") is None
