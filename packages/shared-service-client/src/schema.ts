@@ -182,6 +182,46 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/omnichannel/workflows/{workflow_id}/incoming-webhook": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Incoming Webhook
+         * @description The automation's address and its last signed request. Never the secret.
+         */
+        get: operations["get_incoming_webhook_api_v1_omnichannel_workflows__workflow_id__incoming_webhook_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/omnichannel/workflows/{workflow_id}/incoming-webhook/secret": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * New Incoming Webhook Secret
+         * @description Make or replace the secret; this answer is the only time it is readable.
+         */
+        post: operations["new_incoming_webhook_secret_api_v1_omnichannel_workflows__workflow_id__incoming_webhook_secret_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/omnichannel/workflows/{workflow_id}/publish": {
         parameters: {
             query?: never;
@@ -280,6 +320,14 @@ export interface components {
             /** Workspaceid */
             workspaceId: unknown;
         };
+        /** PublicIncomingWebhookResponse */
+        PublicIncomingWebhookResponse: {
+            lastRequest?: unknown;
+            /** Secretset */
+            secretSet: unknown;
+            /** Url */
+            url?: unknown;
+        };
         /** PublicShortcutListResponse */
         PublicShortcutListResponse: {
             /** Data */
@@ -291,6 +339,13 @@ export interface components {
             issues: unknown;
             /** Valid */
             valid: unknown;
+        };
+        /** PublicWebhookSecretResponse */
+        PublicWebhookSecretResponse: {
+            /** Secret */
+            secret: unknown;
+            /** Url */
+            url: unknown;
         };
         /** PublicWorkflowItem */
         PublicWorkflowItem: {
@@ -909,6 +964,76 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["PublicWorkflowItem"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_incoming_webhook_api_v1_omnichannel_workflows__workflow_id__incoming_webhook_get: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Response payload version. Absent or `1` = the documented shapes as they are today. A higher version adds the keys introduced in it. */
+                "X-Fx-Api-Version"?: string | null;
+                authorization?: string | null;
+            };
+            path: {
+                workflow_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PublicIncomingWebhookResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    new_incoming_webhook_secret_api_v1_omnichannel_workflows__workflow_id__incoming_webhook_secret_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Response payload version. Absent or `1` = the documented shapes as they are today. A higher version adds the keys introduced in it. */
+                "X-Fx-Api-Version"?: string | null;
+                authorization?: string | null;
+            };
+            path: {
+                workflow_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PublicWebhookSecretResponse"];
                 };
             };
             /** @description Validation Error */
