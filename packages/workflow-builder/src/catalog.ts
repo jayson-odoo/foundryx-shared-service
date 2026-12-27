@@ -99,6 +99,7 @@ export function mapCatalog(server: ServerCatalog): MappedCatalog {
       const knownAction = known?.kind === 'action' ? (known as ActionCatalogEntry) : undefined;
       const action: ActionCatalogEntry = { kind: 'action', ...base };
       if (knownAction?.ports) action.ports = knownAction.ports;
+      if (knownAction?.replacedBy) action.replacedBy = knownAction.replacedBy;
       if (knownAction?.destructive) action.destructive = true;
       if (knownAction?.destructiveWhen) action.destructiveWhen = knownAction.destructiveWhen;
       if (knownAction?.requiresSerialized) action.requiresSerialized = true;

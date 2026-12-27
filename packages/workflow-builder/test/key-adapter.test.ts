@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { createKeyAdapter } from '../dist/index.js';
+import { createKeyAdapter, mapCatalog } from '../dist/index.js';
 import { BASE, REJECTED_NAME, RUN, WORKFLOW, serviceFetch } from './helpers';
 
 describe('key adapter', () => {
@@ -65,5 +65,20 @@ describe('key adapter', () => {
       status: 422,
       body: { error: { message: 'The definition is not valid.' } },
     });
+  });
+});
+
+describe('catalog mapping', () => {
+  // ecohub-nextjs #1487: a host must not keep offering the steps Update tags replaced.
+  it('marks a replaced step, so the palette leaves it out where the server has the new one', () => {
+    const node = (type: string) => ({ type, kind: 'action', label: type, description: '', fields: [], outputs: [] });
+    const { entries } = mapCatalog({
+      workspaceId: 'ws1',
+      nodes: [node('omnichannel.add_tag'), node('omnichannel.remove_tag'), node('omnichannel.update_tags')],
+      options: {},
+    } as never);
+
+    const replaced = (entries as { replacedBy?: string }[]).map((e) => e.replacedBy);
+    expect(replaced).toEqual(['omnichannel.update_tags', 'omnichannel.update_tags', undefined]);
   });
 });
