@@ -671,7 +671,7 @@ def register_omnichannel_workflow_nodes() -> None:
             ],
             outputs=[
                 *_CONTACT_TRIGGER_OUTPUTS,
-                NodeOutput("trigger.isReopen", "Is reopen"),
+                NodeOutput("trigger.isReopen", "Is reopen", "boolean"),
                 NodeOutput("trigger.channelId", "Channel id"),
             ],
             event_action="conversation_opened",
@@ -867,8 +867,8 @@ def register_omnichannel_workflow_nodes() -> None:
             outputs=[
                 NodeOutput("trigger.broadcastId", "Broadcast id"),
                 NodeOutput("trigger.broadcastName", "Broadcast name"),
-                NodeOutput("trigger.sent", "Sent count"),
-                NodeOutput("trigger.failed", "Failed count"),
+                NodeOutput("trigger.sent", "Sent count", "number"),
+                NodeOutput("trigger.failed", "Failed count", "number"),
             ],
             # Registered generically NOW (AC-WFP-07/22) even though plan 29
             # (A4) - the emitter - is not merged on this base: the registry
@@ -1061,7 +1061,7 @@ def register_omnichannel_workflow_nodes() -> None:
             outputs=[
                 NodeOutput("assignedUserId", "Assigned user id"),
                 NodeOutput("assignedTeamId", "Assigned team id"),
-                NodeOutput("assigned", "Assigned"),
+                NodeOutput("assigned", "Assigned", "boolean"),
             ],
         )
     )
@@ -1081,7 +1081,7 @@ def register_omnichannel_workflow_nodes() -> None:
                 NodeField(key="action", label="Action", type="text", required=True),
                 NodeField(key="inputs", label="Inputs", type="keyValue"),
             ],
-            outputs=[NodeOutput("ok", "Succeeded")],
+            outputs=[NodeOutput("ok", "Succeeded", "boolean")],
         )
     )
     # The host app assigns (`services/host_assign.py`); `hostStaff` and
@@ -1116,8 +1116,8 @@ def register_omnichannel_workflow_nodes() -> None:
             outputs=[
                 NodeOutput("staffId", "Person id"),
                 NodeOutput("staffName", "Person name"),
-                NodeOutput("assigned", "Was anyone assigned"),
-                NodeOutput("changed", "Changed"),
+                NodeOutput("assigned", "Was anyone assigned", "boolean"),
+                NodeOutput("changed", "Changed", "boolean"),
                 NodeOutput("skippedStaff", "Skipped people"),
             ],
         )
@@ -1136,7 +1136,7 @@ def register_omnichannel_workflow_nodes() -> None:
                 NodeField(key="workspaceId", label="Workspace", type="omnichannelWorkspace", required=True),
                 NodeField(key="tagId", label="Tag", type="omnichannelTag", required=True),
             ],
-            outputs=[NodeOutput("tags", "Tags"), NodeOutput("changed", "Changed")],
+            outputs=[NodeOutput("tags", "Tags"), NodeOutput("changed", "Changed", "boolean")],
         )
     )
     register_action(
@@ -1153,7 +1153,7 @@ def register_omnichannel_workflow_nodes() -> None:
                 NodeField(key="workspaceId", label="Workspace", type="omnichannelWorkspace", required=True),
                 NodeField(key="tagId", label="Tag", type="omnichannelTag", required=True),
             ],
-            outputs=[NodeOutput("tags", "Tags"), NodeOutput("changed", "Changed")],
+            outputs=[NodeOutput("tags", "Tags"), NodeOutput("changed", "Changed", "boolean")],
         )
     )
     register_action(
@@ -1212,7 +1212,7 @@ def register_omnichannel_workflow_nodes() -> None:
             fields=[
                 NodeField(key="contactId", label="Contact", type="text", required=True, mergeable=True),
             ],
-            outputs=[NodeOutput("status", "Status"), NodeOutput("changed", "Changed")],
+            outputs=[NodeOutput("status", "Status"), NodeOutput("changed", "Changed", "boolean")],
         )
     )
     register_action(
@@ -1342,7 +1342,7 @@ def register_omnichannel_workflow_nodes() -> None:
                 NodeOutput("answer", "Answer"),
                 NodeOutput("answerRaw", "Answer (raw message)"),
                 NodeOutput("answerKey", "Answer key"),
-                NodeOutput("timedOut", "Timed out"),
+                NodeOutput("timedOut", "Timed out", "boolean"),
                 NodeOutput("reason", "Reason"),
             ],
         )
@@ -1374,7 +1374,7 @@ def register_omnichannel_workflow_nodes() -> None:
                     ],
                 ),
             ],
-            outputs=[NodeOutput("resumedAt", "Resumed at")],
+            outputs=[NodeOutput("resumedAt", "Resumed at", "date")],
         )
     )
     # ── plan sprint-4/31 S5 (A5b business hours) ─────────────────────────────
@@ -1392,8 +1392,8 @@ def register_omnichannel_workflow_nodes() -> None:
                 NodeField(key="workspaceId", label="Workspace", type="omnichannelWorkspace", required=True),
             ],
             outputs=[
-                NodeOutput("isOpen", "Is open"),
-                NodeOutput("checkedAt", "Checked at"),
+                NodeOutput("isOpen", "Is open", "boolean"),
+                NodeOutput("checkedAt", "Checked at", "date"),
                 NodeOutput("timezone", "Timezone"),
             ],
         )

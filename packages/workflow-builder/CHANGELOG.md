@@ -9,6 +9,9 @@ A pull request that changes an exported type file (`types/index.d.ts`, `src/type
 
 ## [Unreleased]
 
+### Added
+- Condition offers the operators of each value's type, plus exists, does not exist, does not contain and "more than / less than … ago"; a negative operator is true for an empty value in a condition saved by this release.
+
 ## [0.5.0] - 2026-12-27
 
 Release tag: `foundryx-workflow-builder-v0.5.0`.

@@ -194,6 +194,8 @@ export interface NodeFieldDef {
 export interface NodeOutputDef {
   key: string;
   label: string;
+  /** Which operators a Condition offers for this value; text when absent. */
+  type?: RuleFactType;
 }
 
 export interface TriggerCatalogEntry {

@@ -363,14 +363,19 @@ function runContextFacts(
       for (const o of entry?.outputs ?? []) {
         if (listed.has(o.key)) continue;
         listed.add(o.key);
-        push(o.key, o.label, 'string', 'trigger', label);
+        push(o.key, o.label, o.type ?? 'string', 'trigger', label);
       }
     } else if (node.kind === 'action') {
       for (const o of entry?.outputs ?? []) {
+        // An Ask a question answer has the type the step asks for.
+        const numberAnswer =
+          node.type === 'omnichannel.ask_question' &&
+          o.key === 'answer' &&
+          node.config.answerType === 'number';
         push(
           `nodes.${node.id}.${o.key}`,
           o.label,
-          'string',
+          numberAnswer ? 'number' : (o.type ?? 'string'),
           `nodes.${node.id}`,
           label,
         );
@@ -2171,6 +2176,7 @@ export function NodeConfigDrawer({
             value={(node.config.conditions as RuleGroup | null) ?? null}
             onChange={(group) => onConfigChange(node.id, { conditions: group })}
             disabled={!editing}
+            emptyAware
           />
         </div>
       ) : (

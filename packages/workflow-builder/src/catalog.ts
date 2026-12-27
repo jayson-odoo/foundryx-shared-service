@@ -3,6 +3,7 @@ import type {
   ActionCatalogEntry,
   NodeCatalogEntry,
   NodeFieldDef,
+  NodeOutputDef,
   WorkflowDefinition,
   WorkflowMetadata,
   WorkflowTriggerableEntity,
@@ -77,8 +78,8 @@ export function mapCatalog(server: ServerCatalog): MappedCatalog {
     const fields = rawFields
       .filter((f) => !KEY_ONLY_FIELDS.has(str(f.key)))
       .map(mapField);
-    const outputs = (Array.isArray(raw.outputs) ? (raw.outputs as { key: string; label: string }[]) : []).map(
-      (o) => ({ key: o.key, label: o.label }),
+    const outputs = (Array.isArray(raw.outputs) ? (raw.outputs as NodeOutputDef[]) : []).map(
+      (o) => ({ key: o.key, label: o.label, type: o.type }),
     );
     const base = {
       type,

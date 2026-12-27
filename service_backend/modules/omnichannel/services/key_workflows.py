@@ -549,12 +549,20 @@ _IF_CONDITION_FORMAT: Dict[str, Any] = {
     "configKey": "conditions",
     "type": "group",
     "combinator": ["and", "or"],
-    "rule": {"kind": "condition", "field": "<merge path, e.g. trigger.message.text>", "operator": "<operator>", "value": "<value>"},
+    # True on the root group: a negative operator is True for an empty value.
+    "emptyAware": True,
+    "rule": {"kind": "condition", "fact": "<merge path, e.g. trigger.message.text>", "operator": "<operator>", "value": "<value>"},
+    "operators": [
+        "eq", "neq", "contains", "does_not_contain", "in", "not_in", "gt", "gte", "lt", "lte",
+        "between", "before", "after", "older_than", "newer_than", "is_true", "is_false",
+        "contains_any", "contains_all", "not_contains", "exists", "not_exists",
+    ],
     "example": {
         "kind": "group",
         "combinator": "and",
+        "emptyAware": True,
         "rules": [
-            {"kind": "condition", "field": "trigger.message.text", "operator": "contains", "value": "hello"}
+            {"kind": "condition", "fact": "trigger.message.text", "operator": "contains", "value": "hello"}
         ],
     },
     "ports": ["true", "false"],
@@ -595,7 +603,7 @@ def _node_item(kind: str, d: Any, members: List[Dict[str, str]]) -> Dict[str, An
         "label": d.label,
         "description": d.description,
         "fields": [_field_item(f, options_for(f)) for f in d.fields],
-        "outputs": [{"key": o.key, "label": o.label} for o in d.outputs],
+        "outputs": [{"key": o.key, "label": o.label, "type": o.type} for o in d.outputs],
     }
 
 

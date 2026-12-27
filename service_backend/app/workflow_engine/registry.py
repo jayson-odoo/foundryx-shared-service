@@ -71,6 +71,9 @@ def matches_show_when(
 class NodeOutput:
     key: str
     label: str
+    # string | number | boolean | date | list - which operators a Condition
+    # offers for this value (ecohub-nextjs #1473).
+    type: str = "string"
 
 
 # Module callbacks keep trigger-specific test discovery/validation out of core.
@@ -394,7 +397,7 @@ def _register_core() -> None:
             icon="CalendarClock",
             category="Triggers",
             fields=[NodeField(key="cron", label="Runs", type="cron", required=True)],
-            outputs=[NodeOutput("trigger.firedAt", "Fired at")],
+            outputs=[NodeOutput("trigger.firedAt", "Fired at", "date")],
         )
     )
     # slice sprint-3/02 - a form submission starts a workflow. The form is picked
@@ -495,7 +498,7 @@ def _register_core() -> None:
             requires_connection="storage",
             destructive=True,
             fields=[NodeField(key="key", label="Storage key", type="text", required=True, mergeable=True)],
-            outputs=[NodeOutput("deleted", "Deleted")],
+            outputs=[NodeOutput("deleted", "Deleted", "boolean")],
         )
     )
     # ---- entity actions (D8) ----
@@ -658,9 +661,9 @@ def _register_core() -> None:
             ],
             outputs=[
                 NodeOutput("value", "Value"),
-                NodeOutput("stored", "Stored"),
-                NodeOutput("deleted", "Deleted"),
-                NodeOutput("length", "Length"),
+                NodeOutput("stored", "Stored", "boolean"),
+                NodeOutput("deleted", "Deleted", "boolean"),
+                NodeOutput("length", "Length", "number"),
             ],
         )
     )
@@ -755,11 +758,11 @@ def _register_core() -> None:
                 ),
             ],
             outputs=[
-                NodeOutput("statusCode", "Status code"),
-                NodeOutput("ok", "Ok"),
+                NodeOutput("statusCode", "Status code", "number"),
+                NodeOutput("ok", "Ok", "boolean"),
                 NodeOutput("body", "Body"),
                 NodeOutput("json", "JSON (dotted path)"),
-                NodeOutput("durationMs", "Duration (ms)"),
+                NodeOutput("durationMs", "Duration (ms)", "number"),
             ],
         )
     )

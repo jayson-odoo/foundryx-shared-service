@@ -739,7 +739,7 @@ Lists the node types a key may use, with the pickers for your workspace only. `w
         { "key": "channelId", "label": "Channel", "type": "omnichannelChannel", "required": false,
           "options": null, "showWhen": null, "mergeable": false }
       ],
-      "outputs": [ { "key": "trigger.message.text", "label": "Message text" } ]
+      "outputs": [ { "key": "trigger.message.text", "label": "Message text", "type": "string" } ]
     },
     {
       "type": "if", "kind": "if", "label": "Condition",
@@ -747,9 +747,13 @@ Lists the node types a key may use, with the pickers for your workspace only. `w
       "fields": [], "outputs": [],
       "conditionFormat": {
         "configKey": "conditions", "type": "group", "combinator": ["and", "or"],
-        "rule": { "kind": "condition", "field": "<merge path, e.g. trigger.message.text>", "operator": "<operator>", "value": "<value>" },
-        "example": { "kind": "group", "combinator": "and",
-          "rules": [ { "kind": "condition", "field": "trigger.message.text", "operator": "contains", "value": "hello" } ] },
+        "emptyAware": true,
+        "rule": { "kind": "condition", "fact": "<merge path, e.g. trigger.message.text>", "operator": "<operator>", "value": "<value>" },
+        "operators": ["eq", "neq", "contains", "does_not_contain", "in", "not_in", "gt", "gte", "lt", "lte", "between",
+          "before", "after", "older_than", "newer_than", "is_true", "is_false", "contains_any", "contains_all",
+          "not_contains", "exists", "not_exists"],
+        "example": { "kind": "group", "combinator": "and", "emptyAware": true,
+          "rules": [ { "kind": "condition", "fact": "trigger.message.text", "operator": "contains", "value": "hello" } ] },
         "ports": ["true", "false"]
       }
     }
@@ -762,6 +766,8 @@ Lists the node types a key may use, with the pickers for your workspace only. `w
 ```
 
 * `kind` is `trigger`, `action` or `if`. A field's `showWhen` is `null` or `{ "field", "value" }`: show and use the field only when the named field holds that value. `mergeable: true` means the value may carry a `{{ … }}` merge token that is filled in at run time.
+* Each output has a `type` (`string`, `number`, `boolean`, `date` or `list`), which says what a condition can ask about it.
+* In a condition, `exists` and `does not exist` (`not_exists`) take no value. `older_than` and `newer_than` compare a date with a time ago: `value` is `{ "amount": 2, "unit": "minutes" | "hours" | "days" }`. With `emptyAware: true` on the root group (the builder writes it), `neq`, `not_in`, `not_contains` and `does_not_contain` are true when the value is empty; without it they are false, as every other operator is.
 * The `if` entry has no fields. Its `conditionFormat` describes the `conditions` group it reads from the node's config; its `true` and `false` ports are the edge handles.
 * The `entityType` field of the `entity.shortcut` trigger has one option, `omnichannel_contact`. A member field (for example an assignee filter) lists the members of your workspace as `{value, label}` options.
 * `options` lists the ids you may put in the fields above, for **your key's workspace only**: its active channels (`{id, name}`), contact tags, contact fields, lifecycle stages, close reasons and templates.
