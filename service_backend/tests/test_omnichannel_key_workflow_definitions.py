@@ -778,7 +778,10 @@ def test_ac_38_135_catalog_allowed_registered_workspace_options(client, session_
     assert by["omnichannel.message_received"]["kind"] == "trigger"
     assert by["omnichannel.add_comment"]["kind"] == "action"
     send = {f["key"]: f for f in by["omnichannel.send_message"]["fields"]}
-    assert set(send) == {"contactId", "mode", "message", "templateId", "templateVariables"}
+    assert set(send) == {
+        "contactId", "mode", "message", "templateId", "templateVariables",
+        "file", "caption", "channelId",  # ecohub-nextjs #1477
+    }
     assert send["contactId"]["mergeable"] is True and send["contactId"]["required"] is True
     assert send["message"]["showWhen"] == {"field": "mode", "value": "text"} \
         or send["message"]["showWhen"] == ["mode", "text"], "showWhen is camelCase data"

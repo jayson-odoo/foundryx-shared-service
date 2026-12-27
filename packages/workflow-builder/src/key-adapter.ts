@@ -166,6 +166,13 @@ export function createKeyAdapter(options: KeyAdapterOptions): WorkflowBuilderAda
       listContexts: async () => [],
       preview: async () => ({ subject: '', html: '', text: '' }),
     },
+    files: {
+      upload: (file) => {
+        const body = new FormData();
+        body.append('file', file);
+        return transport.request('POST', '/workflows/files' as never, { body });
+      },
+    },
     isModuleActive: (key) => (active ? active.includes(key) : true),
     formatDateTime: formatter(options.timeZone),
     catalog: () => transport.request<ServerCatalog>('GET', '/workflows/catalog' as never),

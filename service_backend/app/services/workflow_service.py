@@ -835,7 +835,7 @@ class WorkflowService:
         except ImportError:
             return []
         rows = (
-            self.db.query(Channel.id, Channel.name)
+            self.db.query(Channel.id, Channel.name, Channel.channel_type)
             .filter(
                 Channel.tenant_id == tenant_id,
                 Channel.is_trashed.is_(False),
@@ -844,7 +844,7 @@ class WorkflowService:
             .order_by(Channel.name)
             .all()
         )
-        return [{"id": r.id, "name": r.name} for r in rows]
+        return [{"id": r.id, "name": r.name, "channelType": r.channel_type} for r in rows]
 
     def _workflow_ref_options(self, tenant_id: str) -> List[Dict[str, Any]]:
         """Backs `workflow.trigger`'s `workflowId` picker (plan sprint-4/31 S2,

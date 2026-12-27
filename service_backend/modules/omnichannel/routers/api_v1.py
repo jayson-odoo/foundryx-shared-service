@@ -26,6 +26,7 @@ from app.database import get_db
 
 from ..api_auth import ApiWorkspace, get_api_workspace
 from ..schemas import (
+    WorkflowFileResponse,
     MessageItem,
     PublicContactListResponse,
     PublicMessageListResponse,
@@ -71,7 +72,7 @@ from ..schemas import (
     WebhookEndpointUpdateRequest,
     WebhookSecretResponse,
 )
-from ..services import host_connection_service, payload_version
+from ..services import host_connection_service, payload_version, workflow_files
 from ..services.business_hours import BusinessHoursService
 from ..services.key_workflows import KeyWorkflowService, put_business_hours
 from ..services.media_pipeline import META_CEILINGS
@@ -1008,6 +1009,44 @@ def _host_connection_item(row) -> PublicHostConnectionItem:
         actions=list(row.actions_json or []),
         updatedAt=row.updated_at,
     )
+
+
+@router.post(
+    "/workflows/files", response_model=WorkflowFileResponse, status_code=status.HTTP_201_CREATED
+)
+async def upload_workflow_file(
+    request: Request,
+    api_ws: ApiWorkspace = Depends(get_api_workspace),
+    db: Session = Depends(get_db),
+) -> WorkflowFileResponse:
+    """Store one file (multipart part ``file``) for a Send message step of this
+    key's workspace (ecohub-nextjs #1477)."""
+    unreadable = ApiError(
+        422, "invalid_request", "A multipart body with one file part is required.", {"field": "file"}
+    )
+    if not is_multipart(request.headers.get("content-type", "")):
+        raise unreadable
+    try:
+        form = await request.form(max_files=1, max_fields=1)
+    except StarletteHTTPException:
+        raise unreadable from None
+    upload = form.get("file")
+    if upload is None or isinstance(upload, str):
+        raise unreadable
+    content = await upload.read(workflow_files.MAX_FILE_BYTES + 1)
+    try:
+        row = await run_in_threadpool(
+            workflow_files.store_upload,
+            db,
+            api_ws.tenant_id,
+            api_ws.workspace_id,
+            content=content,
+            filename=upload.filename,
+            created_by=f"apikey:{api_ws.key_id}",
+        )
+    except workflow_files.WorkflowFileError as exc:
+        raise workflow_files.upload_error(exc) from None
+    return WorkflowFileResponse(**workflow_files.upload_response(row))
 
 
 @router.get("/workflows/catalog", response_model=PublicCatalogResponse)

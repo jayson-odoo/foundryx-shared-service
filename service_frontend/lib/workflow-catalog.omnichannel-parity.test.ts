@@ -86,7 +86,16 @@ describe('plan 31 catalog entries (AC-WFP-01)', () => {
   it('send message gains a template mode over the same action (extend, not a new type)', () => {
     const entry = catalogEntry('omnichannel.send_message');
     const keys = (entry?.fields ?? []).map((f) => f.key);
-    expect(keys).toEqual(['contactId', 'mode', 'message', 'templateId', 'templateVariables']);
+    expect(keys).toEqual([
+      'contactId',
+      'mode',
+      'message',
+      'templateId',
+      'templateVariables',
+      'file',
+      'caption',
+      'channelId',
+    ]);
     expect(entry?.fields.find((f) => f.key === 'templateId')).toMatchObject({
       type: 'whatsappTemplate',
       showWhen: { field: 'mode', value: 'template' },

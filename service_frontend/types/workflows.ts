@@ -143,6 +143,8 @@ export interface NodeFieldDef {
     // One / several of the host app's own staff (`BuilderAdapter.staff`).
     | 'hostStaff'
     | 'hostStaffList'
+    // A stored upload or an https link (`BuilderAdapter.files`).
+    | 'omnichannelFile'
     | 'aiAgent'
     | 'team'
     | 'outputSchema'
@@ -344,7 +346,7 @@ export interface WorkflowMetadata {
   forms?: WorkflowFormOption[];
   /** Tenant's active omnichannel channels - backs the omnichannel trigger's
    * channel picker (plan sprint-4/17). */
-  omnichannelChannels?: { id: string; name: string }[];
+  omnichannelChannels?: { id: string; name: string; channelType?: string }[];
   /** Tenant's omnichannel workspaces with their tags/fields/stages/reasons/
    * members/templates (plan 31 §5.7). S0: mocked behind the metadata service
    * boundary; S1/S3 wire the real `GET /workflows/metadata` addition. */
@@ -538,4 +540,13 @@ export interface WorkflowDebugRequest {
 export interface WorkflowDebugResult {
   /** Per-node outcomes for the nodes that (re-)executed this pass. */
   nodes: WorkflowRunNode[];
+}
+
+/** A stored workflow file, as the upload answers it. */
+export interface UploadedWorkflowFile {
+  fileId: string;
+  name: string;
+  mimeType: string;
+  sizeBytes: number;
+  kind: 'IMAGE' | 'VIDEO' | 'AUDIO' | 'DOCUMENT';
 }

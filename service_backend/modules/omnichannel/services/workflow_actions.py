@@ -53,7 +53,10 @@ from .conversation_service import (
 )
 from .lifecycle_service import LifecycleStageNotFound
 from .lifecycle_service import move as lifecycle_move
+from . import messaging_policy
+from .media_pipeline import MediaRejected
 from .message_service import MessageService, SendRejected
+from .send_runner import SANDBOX_ONLY_KEY, WORKFLOW_TEST_METADATA_KEY
 
 # plan 28 S3 (§5.5, AC-TEM-32) - the `mode` config value -> the exact
 # assignment shape passed to `ConversationService.patch_thread`. `round_robin`
@@ -218,8 +221,17 @@ def _send_configured_message(
     mode = str(config.get("mode") or "text")
     sandbox_only = ctx.get("_workflow.sandboxOnly") is True
     channel_override = str(ctx.get("trigger.channel.id") or "") or None
+    named = str(config.get("channelId") or "").strip()
+    if named:
+        _check_named_channel(db, tenant_id, ctx, contact_id, named, mode)
+        channel_override = named
     try:
-        if mode == "template":
+        if mode == "file":
+            item = _send_file(
+                db, tenant_id, config, ctx, contact_id=contact_id,
+                channel_override=channel_override, sandbox_only=sandbox_only,
+            )
+        elif mode == "template":
             template_id = str(config.get("templateId") or "").strip()
             if not template_id:
                 raise ActionError("Template is not configured.")
@@ -260,6 +272,84 @@ def _send_configured_message(
     except SendRejected as exc:
         raise ActionError(exc.message) from exc
     return item
+
+
+def _check_named_channel(
+    db: Session, tenant_id: str, ctx: Dict[str, Any], contact_id: str, channel_id: str, mode: str
+) -> None:
+    """A channel the author named: it must be a live channel of the contact's
+    own workspace, and free-form WhatsApp needs a window open ON THAT NUMBER
+    (the customer's window on another channel does not carry over)."""
+    contact = ContactRepository(db).get_by_id(contact_id, tenant_id)
+    if contact is None:
+        raise ActionError("Contact not found.")
+    _check_contact_workspace(db, tenant_id, ctx, contact)
+    channel = (
+        db.query(Channel)
+        .filter(
+            Channel.id == channel_id,
+            Channel.tenant_id == tenant_id,
+            Channel.workspace_id == contact.workspace_id,
+            Channel.is_active.is_(True),
+            Channel.is_trashed.is_(False),
+        )
+        .first()
+    )
+    if channel is None:
+        raise ActionError("Selected channel is unavailable for this contact.")
+    if mode == "template" or channel.channel_type != "WHATSAPP":
+        return  # the send path's own window rule already reads this channel
+    if channel_id == str(ctx.get("trigger.channel.id") or ""):
+        return
+    repo = ContactRepository(db)
+    identity = repo.find_identity_for_channel(contact.id, channel.id, tenant_id)
+    state = messaging_policy.window_state(identity, channel.channel_type, actor_is_human=False)
+    if not state.window_open:
+        raise ActionError(messaging_policy.closed_window_message(channel.channel_type))
+
+
+def _send_file(
+    db: Session,
+    tenant_id: str,
+    config: Dict[str, Any],
+    ctx: Dict[str, Any],
+    *,
+    contact_id: str,
+    channel_override: Optional[str],
+    sandbox_only: bool,
+) -> Any:
+    """``mode: file`` - a stored upload or an https link, sent as media."""
+    from . import workflow_files
+
+    ref = render_field(config.get("file"), ctx).strip()
+    if not ref:
+        raise ActionError("File is empty after merging.")
+    contact = ContactRepository(db).get_by_id(contact_id, tenant_id)
+    if contact is None:
+        raise ActionError("Contact not found.")
+    try:
+        kind, content, filename = workflow_files.load(
+            db, tenant_id, contact.workspace_id, ref,
+            own_only=bool(_owner_workspace(db, tenant_id, ctx)),
+        )
+        return MessageService(db).send_media(
+            contact_id,
+            tenant_id,
+            None,
+            kind=kind,
+            content=content,
+            filename=filename,
+            caption=render_field(config.get("caption"), ctx).strip() or None,
+            channel_id_override=channel_override,
+            metadata_extra=(
+                {WORKFLOW_TEST_METADATA_KEY: {SANDBOX_ONLY_KEY: True}} if sandbox_only else None
+            ),
+            actor_is_human=False,
+        )
+    except workflow_files.WorkflowFileError as exc:
+        raise ActionError(str(exc)) from exc
+    except MediaRejected as exc:
+        raise ActionError(exc.message) from exc
 
 
 def omnichannel_send_message(

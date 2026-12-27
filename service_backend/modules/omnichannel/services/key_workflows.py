@@ -79,7 +79,7 @@ from ..schemas import (
     PublicWorkflowVersionItem,
     PublicWorkflowVersionListResponse,
 )
-from . import host_connection_service, lifecycle_service
+from . import host_connection_service, lifecycle_service, messaging_policy, workflow_files
 from .host_assign import MAX_STAFF, staff_ids, supports_assign_to
 from .host_field_update import HOST_KEY_PREFIX
 from .business_hours import BusinessHoursService, BusinessHoursValidationError
@@ -304,6 +304,11 @@ def pinning_issues(
                     Channel.tenant_id == tenant_id,
                     Channel.workspace_id == workspace_id,
                 )
+            elif f.type == "omnichannelFile":
+                ok = workflow_files.is_link(value) or (
+                    workflow_files.find_file(db, tenant_id, workspace_id, value, own_only=True)
+                    is not None
+                )
             elif f.type == "omnichannelTag":
                 ok = exists(
                     ContactTag,
@@ -366,6 +371,39 @@ def pinning_issues(
             if not ok:
                 outside(node, f.key)
     out += _host_call_issues(db, tenant_id, workspace_id, doc, key_id)
+    out += _send_file_issues(db, tenant_id, workspace_id, doc)
+    return out
+
+
+def _send_file_issues(db: Session, tenant_id: str, workspace_id: str, doc: Any) -> List[DefinitionIssue]:
+    """A stored file whose type the step's named channel cannot carry."""
+    out: List[DefinitionIssue] = []
+    for node in doc.nodes:
+        if node.type != "omnichannel.send_message" or node.config.get("mode") != "file":
+            continue
+        file_id, channel_id = _literal(node.config, "file"), _literal(node.config, "channelId")
+        if file_id is None or channel_id is None:
+            continue
+        row = workflow_files.find_file(db, tenant_id, workspace_id, file_id, own_only=True)
+        channel_type = (
+            db.query(Channel.channel_type)
+            .filter(
+                Channel.id == channel_id,
+                Channel.tenant_id == tenant_id,
+                Channel.workspace_id == workspace_id,
+            )
+            .scalar()
+        )
+        if row is None or channel_type is None:
+            continue  # reported by the id checks above
+        try:
+            messaging_policy.assert_kind_supported(channel_type, row.kind)
+        except messaging_policy.PolicyRejected as exc:
+            out.append(
+                DefinitionIssue(
+                    "invalid_definition", f'Node "{node.id}": {exc.message}', node_id=node.id, field="file"
+                )
+            )
     return out
 
 
@@ -887,7 +925,7 @@ class KeyWorkflowService:
             }
         )
         channels = (
-            self.db.query(Channel.id, Channel.name)
+            self.db.query(Channel.id, Channel.name, Channel.channel_type)
             .filter(
                 Channel.tenant_id == tenant_id,
                 Channel.workspace_id == workspace_id,
@@ -898,7 +936,9 @@ class KeyWorkflowService:
             .all()
         )
         options = {
-            "channels": [{"id": c.id, "name": c.name} for c in channels],
+            "channels": [
+                {"id": c.id, "name": c.name, "channelType": c.channel_type} for c in channels
+            ],
             "contactTags": entry.get("contactTags", []),
             "contactFields": entry.get("contactFields", []),
             "lifecycleStages": entry.get("lifecycleStages", []),

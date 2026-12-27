@@ -14,7 +14,9 @@ export type {
   HostContactFields,
   HostStaff,
   HostStaffMember,
+  WorkflowFiles,
 } from '@/components/platform/workflow-canvas/builder-adapter';
+export type { UploadedWorkflowFile } from '@/types/workflows';
 export type {
   DefinitionIssue,
   PackageWorkflow,

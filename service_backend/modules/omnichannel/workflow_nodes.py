@@ -965,6 +965,7 @@ def register_omnichannel_workflow_nodes() -> None:
                     options=[
                         {"value": "text", "label": "Text message"},
                         {"value": "template", "label": "Approved template"},
+                        {"value": "file", "label": "File"},
                     ],
                 ),
                 NodeField(
@@ -988,6 +989,18 @@ def register_omnichannel_workflow_nodes() -> None:
                     type="templateParams",
                     show_when=("mode", "template"),
                 ),
+                # ecohub-nextjs #1477: a stored upload (`wff_...`) or an https
+                # link from an earlier step.
+                NodeField(
+                    key="file", label="File", type="omnichannelFile", required=True,
+                    mergeable=True, show_when=("mode", "file"),
+                ),
+                NodeField(
+                    key="caption", label="Caption", type="textarea", mergeable=True,
+                    show_when=("mode", "file"),
+                ),
+                # Empty = the channel the customer is on.
+                NodeField(key="channelId", label="Channel", type="omnichannelChannel"),
             ],
             outputs=[
                 NodeOutput("messageId", "Message id"),

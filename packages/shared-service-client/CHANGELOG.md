@@ -10,6 +10,10 @@ regenerate it, then describe what changed in the public routes.
 
 ## [Unreleased]
 
+### Added
+- A request body that is `FormData` is sent as it is (a file upload).
+- The workflow file upload route (`POST /workflows/files`).
+
 ### Changed
 - The catalog response type gained `workspaceId` (commit 2036b494, after tag `foundryx-shared-service-client-v0.1.0`; it shipped only inside `@foundryx/workflow-builder` 0.1.0, which bundles this client). The next release of this package carries it.
 

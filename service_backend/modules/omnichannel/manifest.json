@@ -18,6 +18,11 @@
   ],
   "storage_locations": [
     {
+      "model": "WorkflowFile",
+      "column": "storage_key",
+      "tenantColumn": "tenant_id"
+    },
+    {
       "model": "ConversationMessage",
       "column": "media_key",
       "tenantColumn": "tenant_id"
@@ -68,6 +73,10 @@
     {
       "name": "settings",
       "prefix": "/omnichannel/settings"
+    },
+    {
+      "name": "workflow_files",
+      "prefix": "/omnichannel/workflow-files"
     },
     {
       "name": "embed_config",

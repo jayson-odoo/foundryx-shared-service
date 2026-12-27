@@ -94,6 +94,22 @@ export interface WorkflowBuilderAdapter {
   /** The host's staff for the Assign to step. Omitted: the step is not
    * offered. */
   staff?: HostStaff;
+  /** Stores a file a Send message step sends. Omitted: the step takes a file
+   * link only. */
+  files?: WorkflowFiles;
+}
+
+/** A stored workflow file, as the upload answers it. */
+export interface UploadedWorkflowFile {
+  fileId: string;
+  name: string;
+  mimeType: string;
+  sizeBytes: number;
+  kind: 'IMAGE' | 'VIDEO' | 'AUDIO' | 'DOCUMENT';
+}
+
+export interface WorkflowFiles {
+  upload(file: File): Promise<UploadedWorkflowFile>;
 }
 
 /** One person the host lets an automation assign a chat to. */

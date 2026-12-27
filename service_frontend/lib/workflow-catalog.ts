@@ -610,6 +610,7 @@ export const ACTION_CATALOG: ActionCatalogEntry[] = [
         options: [
           { value: 'text', label: 'Text message' },
           { value: 'template', label: 'Approved template' },
+          { value: 'file', label: 'File' },
         ],
       },
       {
@@ -633,6 +634,22 @@ export const ACTION_CATALOG: ActionCatalogEntry[] = [
         type: 'templateParams',
         showWhen: { field: 'mode', value: 'template' },
       },
+      {
+        key: 'file',
+        label: 'File',
+        type: 'omnichannelFile',
+        required: true,
+        mergeable: true,
+        showWhen: { field: 'mode', value: 'file' },
+      },
+      {
+        key: 'caption',
+        label: 'Caption',
+        type: 'textarea',
+        mergeable: true,
+        showWhen: { field: 'mode', value: 'file' },
+      },
+      { key: 'channelId', label: 'Channel', type: 'omnichannelChannel' },
     ],
     outputs: [
       { key: 'messageId', label: 'Message id' },

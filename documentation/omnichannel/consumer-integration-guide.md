@@ -755,7 +755,7 @@ Lists the node types a key may use, with the pickers for your workspace only. `w
     }
   ],
   "options": {
-    "channels": [ { "id": "ch_example_1", "name": "Support line" } ],
+    "channels": [ { "id": "ch_example_1", "name": "Support line", "channelType": "WHATSAPP" } ],
     "contactTags": [], "contactFields": [], "lifecycleStages": [], "closeReasons": [], "templates": []
   }
 }
@@ -764,7 +764,23 @@ Lists the node types a key may use, with the pickers for your workspace only. `w
 * `kind` is `trigger`, `action` or `if`. A field's `showWhen` is `null` or `{ "field", "value" }`: show and use the field only when the named field holds that value. `mergeable: true` means the value may carry a `{{ … }}` merge token that is filled in at run time.
 * The `if` entry has no fields. Its `conditionFormat` describes the `conditions` group it reads from the node's config; its `true` and `false` ports are the edge handles.
 * The `entityType` field of the `entity.shortcut` trigger has one option, `omnichannel_contact`. A member field (for example an assignee filter) lists the members of your workspace as `{value, label}` options.
-* `options` lists the ids you may put in the fields above, for **your key's workspace only**: its active channels (`{id, name}`), contact tags, contact fields, lifecycle stages, close reasons and templates.
+* `options` lists the ids you may put in the fields above, for **your key's workspace only**: its active channels (`{id, name, channelType}`, `channelType` one of `WHATSAPP`, `FACEBOOK`, `INSTAGRAM`, `WEBCHAT`), contact tags, contact fields, lifecycle stages, close reasons and templates.
+
+### A file for Send message - `POST /api/v1/omnichannel/workflows/files`
+
+`multipart/form-data` with one part, `file`. The answer is `201`:
+
+```json
+{ "fileId": "wff_example", "name": "price-list.pdf", "mimeType": "application/pdf", "sizeBytes": 48211, "kind": "DOCUMENT" }
+```
+
+* `kind` (`IMAGE`, `VIDEO`, `AUDIO`, `DOCUMENT`) is decided from the file's bytes. At most 16 MB, less when the workspace's limit for that kind is lower. A type that cannot be sent, an empty file or one over the limit answers `422 invalid_request` with `details.field` `file`; a body over 17 MB answers `413 body_too_large`.
+* Each call stores a new file. A file no automation version names is removed after 7 days.
+* The file belongs to your workspace; another workspace's `fileId` is refused at save and at run.
+
+**Send message with a file** (`omnichannel.send_message`): `mode` `file`, `file` (a `fileId`, or an `https://` link, which may come from a merge token and is fetched under the same address rules as `http.request`), optional `caption`. Any mode may name `channelId`; without it the message goes on the channel the customer is on. A named channel needs its own open window and never falls back to another channel.
+
+**Failed path:** `omnichannel.send_message`, `omnichannel.ask_question` and `http.request` have an extra edge handle, `failed`. With an edge wired to it, a step that fails takes that edge and the run goes on; later steps read `{{ nodes.<id>.error }}`. With none wired, the run fails as before.
 
 ### Create, list, get, edit, delete
 
@@ -2139,6 +2155,7 @@ Filter by **source**, **status**, **time**, or **workspace**; search by request 
 | PATCH | `/api/v1/omnichannel/workflows/{id}` | Edit (`expectedUpdatedAt` -> `409 edit_conflict`) | workflow |
 | DELETE | `/api/v1/omnichannel/workflows/{id}` | Archive | `204` |
 | POST | `/api/v1/omnichannel/workflows/validate` | Check a definition, saves nothing | `{valid, issues[]}` |
+| POST | `/api/v1/omnichannel/workflows/files` | Store a file for a Send message step (multipart `file`) | `201 {fileId, name, mimeType, sizeBytes, kind}` |
 | POST | `/api/v1/omnichannel/workflows/{id}/publish` \| `/unpublish` | Publish the draft / take it down | workflow |
 | PUT | `/api/v1/omnichannel/workflows/{id}/active` | Turn on or off (`{isActive}`) | workflow |
 | GET | `/api/v1/omnichannel/workflows/{id}/versions` | Published versions (paged) | `{data[], nextCursor}` |

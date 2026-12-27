@@ -26,6 +26,10 @@ JSON_BODY_CAP = 256 * 1024
 # module code, so this is a core constant; tests keep it >= the module ceiling.
 MULTIPART_BODY_CAP = 100 * 1024 * 1024 + 1024 * 1024
 SEND_PATH = "/api/v1/omnichannel/messages"
+# A workflow step's file upload: 16 MiB of file (modules/omnichannel/services/
+# workflow_files.MAX_FILE_BYTES) plus framing. Refused with 413 body_too_large.
+WORKFLOW_FILES_PATH = "/api/v1/omnichannel/workflows/files"
+WORKFLOW_FILES_BODY_CAP = 17 * 1024 * 1024
 TOO_LARGE = "Request body is too large."
 
 # Dashboards gateway (`/api/v1/dashboards`): the builder turn carries up to 5 images (15 MB decoded, ~20 MB
@@ -97,12 +101,17 @@ class GatewayBodyCapMiddleware:
             await self.app(scope, receive, send)
             return
         style = "dashboards" if dashboards else "studio" if studio else "events" if events_cap is not None else "gateway"
+        upload = scope.get("method") == "POST" and path.rstrip("/") == WORKFLOW_FILES_PATH
+        if upload:
+            style = "events"  # the core envelope's 413 body_too_large
 
         # The multipart allowance is for the send route's file only; the client's
         # content type never raises the cap of any other route.
         is_send = scope.get("method") == "POST" and path.rstrip("/") == SEND_PATH
         multipart = is_send and is_multipart(_header(scope, b"content-type"))
         cap = MULTIPART_BODY_CAP if multipart else JSON_BODY_CAP
+        if upload and is_multipart(_header(scope, b"content-type")):
+            cap = WORKFLOW_FILES_BODY_CAP
         if dashboards:
             is_turn = scope.get("method") == "POST" and path.rstrip("/") == DASHBOARDS_TURN_PATH
             cap = DASHBOARDS_TURN_CAP if is_turn else DASHBOARDS_BODY_CAP

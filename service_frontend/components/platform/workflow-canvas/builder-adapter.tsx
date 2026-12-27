@@ -3,7 +3,7 @@
 import { createContext, useContext, type ReactNode } from 'react';
 import type { ListQuery, ListResult } from '@/types/resource';
 import type { Template, TemplateContext, TemplateDocument, TemplatePreview } from '@/types/templates';
-import type { WorkflowRunDetail, WorkflowRunListItem } from '@/types/workflows';
+import type { UploadedWorkflowFile, WorkflowRunDetail, WorkflowRunListItem } from '@/types/workflows';
 
 /**
  * Everything the workflow canvas, node drawer, palette and run screens ask of
@@ -39,6 +39,13 @@ export interface BuilderAdapter {
   /** The host's staff for the Assign to step. Omitted: the step is not
    * offered. */
   staff?: HostStaff;
+  /** Stores a file a Send message step sends. Omitted: the step takes a file
+   * link only. */
+  files?: WorkflowFiles;
+}
+
+export interface WorkflowFiles {
+  upload(file: File): Promise<UploadedWorkflowFile>;
 }
 
 /** One field a host lists for the Update contact field step. */

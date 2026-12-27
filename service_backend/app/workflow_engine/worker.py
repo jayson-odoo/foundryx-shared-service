@@ -696,6 +696,14 @@ def omnichannel_wait_sweep_task() -> dict:
     _ensure_module_nodes()
     db = SessionLocal()
     try:
+        try:
+            # Files no automation names any more (ecohub-nextjs #1477).
+            from modules.omnichannel.services.workflow_files import sweep_unused_files
+
+            sweep_unused_files(db)
+        except Exception:  # noqa: BLE001 - never holds up the wait sweep
+            logger.exception("workflow file sweep failed")
+            db.rollback()
         return sweep_due_waits(db)
     except Exception:  # noqa: BLE001 - a bad tick never kills the beat loop
         logger.exception("omnichannel wait sweep tick failed")

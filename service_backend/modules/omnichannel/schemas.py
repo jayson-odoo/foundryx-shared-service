@@ -2830,3 +2830,13 @@ class ContactReferralPayload(VersionedPayload, ApiModel):
 
     contact: dict
     referral: Optional[ReferralItem] = None
+
+
+class WorkflowFileResponse(BaseModel):
+    """A stored workflow file (ecohub-nextjs #1477)."""
+
+    fileId: str
+    name: str
+    mimeType: str
+    sizeBytes: int
+    kind: str

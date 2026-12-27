@@ -81,6 +81,7 @@ import { TemplateContentEditor } from '@/components/platform/template-preview/te
 import { CodeCapabilities, CodeEditor } from './code-editor';
 import { CodeInputsEditor } from './code-inputs-editor';
 import { CronBuilder } from './cron-builder';
+import { SendFileField } from './send-file-field';
 import {
   DynamicContentField,
   type DynamicContentGroup,
@@ -1316,6 +1317,7 @@ export function NodeConfigDrawer({
     templates: templateEngineService,
     contactFields: hostContactFields,
     staff: hostStaff,
+    files: workflowFiles,
     notifyError,
   } = useBuilderAdapter();
   const [emailDialogOpen, setEmailDialogOpen] = useState(false);
@@ -1488,8 +1490,13 @@ export function NodeConfigDrawer({
     if (field.type === 'omnichannelChannel') {
       // Explicit "All channels" option first (foolproof-UI: the unset state is
       // a real, visible choice - not an empty picker).
+      // Send message picks the one channel to send on; a trigger filters.
+      const unset =
+        node.type === 'omnichannel.send_message'
+          ? 'Same channel as the customer'
+          : 'All channels';
       const channelOptions = [
-        { value: '__all__', label: 'All channels' },
+        { value: '__all__', label: unset },
         ...(metadata.omnichannelChannels ?? []).map((c) => ({
           value: c.id,
           label: c.name,
@@ -1504,9 +1511,31 @@ export function NodeConfigDrawer({
             onConfigChange(node.id, { [field.key]: v === '__all__' ? null : v })
           }
           ariaLabel={field.label}
-          placeholder="All channels"
+          placeholder={unset}
           searchPlaceholder="Search channels…"
           disabled={!editing}
+        />,
+      );
+    }
+
+    if (field.type === 'omnichannelFile') {
+      const text = (key: string) =>
+        typeof node.config[key] === 'string' ? (node.config[key] as string) : '';
+      return wrap(
+        <SendFileField
+          key={node.id}
+          files={workflowFiles}
+          value={typeof value === 'string' ? value : ''}
+          fileName={text('fileName')}
+          fileKind={text('fileKind')}
+          channelType={
+            metadata.omnichannelChannels?.find((c) => c.id === node.config.channelId)
+              ?.channelType
+          }
+          groups={groups}
+          disabled={!editing}
+          onChange={(patch) => onConfigChange(node.id, patch)}
+          onError={notifyError}
         />,
       );
     }

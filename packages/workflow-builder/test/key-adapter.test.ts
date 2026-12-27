@@ -39,6 +39,17 @@ describe('key adapter', () => {
     expect(detail.definition.nodes).toHaveLength(1);
   });
 
+  it('uploads a step file as a multipart form to the host path', async () => {
+    const { fetch, calls } = serviceFetch();
+    const adapter = createKeyAdapter({ basePath: BASE, fetch });
+    const stored = await adapter.files!.upload(new File(['%PDF'], 'price-list.pdf'));
+    expect(stored).toMatchObject({ fileId: 'wff_1', kind: 'DOCUMENT' });
+    expect(`${calls[0].method} ${calls[0].url}`).toBe(`POST ${BASE}/workflows/files`);
+    expect(((calls[0].body as FormData).get('file') as File).name).toBe('price-list.pdf');
+    // fetch writes the multipart boundary itself.
+    expect(calls[0].headers.get('Content-Type')).toBeNull();
+  });
+
   it('reports a missing run as null and any other failure as a typed error', async () => {
     const { fetch } = serviceFetch();
     const adapter = createKeyAdapter({ basePath: BASE, fetch });
