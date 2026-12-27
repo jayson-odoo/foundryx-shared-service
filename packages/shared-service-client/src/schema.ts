@@ -381,6 +381,14 @@ export interface components {
         PublicWorkflowRunDetail: {
             /** Actorid */
             actorId?: unknown;
+            /** Channelid */
+            channelId?: unknown;
+            /** Channelname */
+            channelName?: unknown;
+            /** Contactid */
+            contactId?: unknown;
+            /** Contactname */
+            contactName?: unknown;
             /** Error */
             error?: unknown;
             /** Finishedat */
@@ -395,6 +403,8 @@ export interface components {
             startedByName?: unknown;
             /** Status */
             status: unknown;
+            /** Stopreason */
+            stopReason?: unknown;
             /** Triggeredby */
             triggeredBy: unknown;
             /** Workflowid */
@@ -404,6 +414,14 @@ export interface components {
         PublicWorkflowRunItem: {
             /** Actorid */
             actorId?: unknown;
+            /** Channelid */
+            channelId?: unknown;
+            /** Channelname */
+            channelName?: unknown;
+            /** Contactid */
+            contactId?: unknown;
+            /** Contactname */
+            contactName?: unknown;
             /** Error */
             error?: unknown;
             /** Finishedat */
@@ -416,6 +434,8 @@ export interface components {
             startedByName?: unknown;
             /** Status */
             status: unknown;
+            /** Stopreason */
+            stopReason?: unknown;
             /** Triggeredby */
             triggeredBy: unknown;
             /** Workflowid */
