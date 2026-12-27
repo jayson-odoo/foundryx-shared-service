@@ -62,6 +62,7 @@ import {
   type HostContactField,
   type HostContactFields,
   type HostStaff,
+  type ContactTagCreator,
   type HostStaffMember,
 } from './builder-adapter';
 import { Button } from '@/components/ui/button';
@@ -1105,6 +1106,63 @@ export function OutputParamsEditor({
   );
 }
 
+/** A tag picker that can also make the tag typed into its search. */
+function TagSelect({
+  creator,
+  options,
+  value,
+  onChange,
+  onCreated,
+  onError,
+  ariaLabel,
+  placeholder,
+  disabled,
+}: {
+  creator: ContactTagCreator;
+  options: { value: string; label: string }[];
+  value: string | null;
+  onChange: (value: string) => void;
+  onCreated: (tag: { value: string; label: string }) => void;
+  onError: (message: string) => void;
+  ariaLabel: string;
+  placeholder: string;
+  disabled: boolean;
+}) {
+  const [creating, setCreating] = useState(false);
+  const pick = async (picked: string) => {
+    if (options.some((o) => o.value === picked)) {
+      onChange(picked);
+      return;
+    }
+    const name = picked.trim();
+    if (!name) return;
+    setCreating(true);
+    try {
+      const tag = await creator.create(name);
+      onCreated({ value: tag.id, label: tag.name });
+      onChange(tag.id);
+    } catch {
+      onError(`Could not create the tag "${name}".`);
+    } finally {
+      setCreating(false);
+    }
+  };
+  return (
+    <SearchSelect
+      options={options}
+      value={value}
+      onChange={pick}
+      ariaLabel={ariaLabel}
+      placeholder={placeholder}
+      searchPlaceholder="Search tags…"
+      emptyText="No tags match."
+      allowCustom
+      customLabel={(q) => `Create tag "${q}"`}
+      disabled={disabled || creating}
+    />
+  );
+}
+
 /** The Update contact field dropdown over the host's own field list, read
  * when the drawer opens, with New custom field when the host can make one. */
 function HostContactFieldSelect({
@@ -1316,8 +1374,11 @@ export function NodeConfigDrawer({
     templates: templateEngineService,
     contactFields: hostContactFields,
     staff: hostStaff,
+    tags: tagCreator,
     notifyError,
   } = useBuilderAdapter();
+  // Tags made here are not in the loaded catalog yet.
+  const [createdTags, setCreatedTags] = useState<{ value: string; label: string }[]>([]);
   const [emailDialogOpen, setEmailDialogOpen] = useState(false);
   const [templatePreviewOpen, setTemplatePreviewOpen] = useState(false);
   if (!node) {
@@ -1870,6 +1931,22 @@ export function NodeConfigDrawer({
       field.type === 'omnichannelMember'
     ) {
       const workspace = workspaceFor(node, metadata);
+      if (field.type === 'omnichannelTag' && tagCreator && workspace) {
+        const listed = (workspace.contactTags ?? []).map((t) => ({ value: t.id, label: t.name }));
+        return wrap(
+          <TagSelect
+            creator={tagCreator}
+            options={[...listed, ...createdTags.filter((c) => !listed.some((t) => t.value === c.value))]}
+            value={typeof value === 'string' && value ? value : null}
+            onChange={(v) => onConfigChange(node.id, { [field.key]: v })}
+            onCreated={(tag) => setCreatedTags((prev) => [...prev, tag])}
+            onError={notifyError}
+            ariaLabel={field.label}
+            placeholder={field.required ? 'Choose a tag…' : 'Any tag'}
+            disabled={!editing}
+          />,
+        );
+      }
       const options =
         field.type === 'omnichannelTag'
           ? (workspace?.contactTags ?? []).map((t) => ({ value: t.id, label: t.name }))

@@ -39,6 +39,13 @@ export interface BuilderAdapter {
   /** The host's staff for the Assign to step. Omitted: the step is not
    * offered. */
   staff?: HostStaff;
+  /** Makes contact tags from the tag pickers. Omitted: only the listed tags. */
+  tags?: ContactTagCreator;
+}
+
+export interface ContactTagCreator {
+  /** Makes the tag, or answers the one that already has this name. */
+  create(name: string): Promise<{ id: string; name: string }>;
 }
 
 /** One field a host lists for the Update contact field step. */

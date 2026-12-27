@@ -887,6 +887,76 @@ class PublicGatewayService:
             raise ApiError(409, "lifecycle_move_not_allowed", exc.message) from exc
         return self._after_patch(tenant_id, contact.id, thread, fmt=fmt)
 
+    # ── tags and lifecycle stages ────────────────────────────────────────
+    def list_tags(self, tenant_id: str, workspace_id: str) -> list:
+        from .contact_tag_service import ContactTagService
+
+        return ContactTagService(self.db).list(workspace_id, tenant_id)
+
+    def create_tag(self, tenant_id: str, workspace_id: str, payload) -> tuple:
+        """``(tag, created)``. A name that exists, letter case ignored,
+        answers that tag."""
+        from .contact_tag_service import ContactTagService, TagValidationError
+
+        service = ContactTagService(self.db)
+        existing = service.find_by_name(workspace_id, tenant_id, payload.name or "")
+        if existing is not None:
+            return existing, False
+        try:
+            return service.create(workspace_id, tenant_id, payload), True
+        except TagValidationError as exc:
+            # Lost a race for the same new name: answer the winner.
+            existing = service.find_by_name(workspace_id, tenant_id, payload.name or "")
+            if existing is not None:
+                return existing, False
+            raise ApiError(422, "invalid_request", exc.message, {exc.field: exc.message}) from exc
+
+    def list_stages(self, tenant_id: str, workspace_id: str) -> list:
+        from .lifecycle_service import stages_for_workspace
+
+        return stages_for_workspace(self.db, tenant_id, workspace_id)
+
+    def change_contact_tags(
+        self,
+        tenant_id: str,
+        workspace_id: str,
+        identifier: str,
+        *,
+        add: list,
+        remove: list,
+        fmt: str = FORMAT_GUIDE,
+    ):
+        """Attach and detach tags by name, leaving the rest. The contact row is
+        locked while the set is read and written, so two callers adding
+        different tags both win. No change: nothing is written or sent."""
+        from .contact_tag_service import ContactTagService, TagValidationError
+        from .conversation_service import ConversationService
+
+        contact = self._resolve_contact(tenant_id, workspace_id, identifier)
+        tags = ContactTagService(self.db)
+        try:
+            add_ids = tags.resolve_or_create_by_name(workspace_id, tenant_id, add)
+        except TagValidationError as exc:
+            raise ApiError(422, "invalid_request", exc.message, {exc.field: exc.message}) from exc
+        remove_ids = {
+            found.id
+            for found in (tags.find_by_name(workspace_id, tenant_id, name) for name in remove)
+            if found is not None
+        }
+        self.db.query(Contact.id).filter(
+            Contact.id == contact.id, Contact.tenant_id == tenant_id
+        ).with_for_update().first()
+        current = tags.tag_ids_for_contact(tenant_id, contact.id)
+        wanted = [i for i in dict.fromkeys([*current, *add_ids]) if i not in remove_ids]
+        service = ConversationService(self.db)
+        if set(wanted) == set(current):
+            self.db.commit()
+            return self._after_patch(tenant_id, contact.id, service.thread_item(contact), fmt=fmt)
+        thread = service.patch_thread(
+            contact.id, tenant_id, tag_ids=wanted, actor=None, assignment_source="api"
+        )
+        return self._after_patch(tenant_id, contact.id, thread, fmt=fmt)
+
     def set_conversation_state(
         self, tenant_id: str, workspace_id: str, identifier: str, *, open_: bool,
         fmt: str = FORMAT_GUIDE,

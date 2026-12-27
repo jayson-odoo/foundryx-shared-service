@@ -94,9 +94,16 @@ export interface WorkflowBuilderAdapter {
   /** The host's staff for the Assign to step. Omitted: the step is not
    * offered. */
   staff?: HostStaff;
+  /** Makes contact tags from the tag pickers; `createKeyAdapter` sets it. */
+  tags?: ContactTagCreator;
 }
 
 /** One person the host lets an automation assign a chat to. */
+export interface ContactTagCreator {
+  /** Makes the tag, or answers the one that already has this name. */
+  create(name: string): Promise<{ id: string; name: string }>;
+}
+
 export interface HostStaffMember {
   /** Stored in the step's `staffId` or `staffIds`, and sent back to the host. */
   id: string;

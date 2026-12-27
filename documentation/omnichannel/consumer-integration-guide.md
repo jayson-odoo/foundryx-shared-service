@@ -10,6 +10,7 @@
 >
 > | Date | Change |
 > |----|----|
+> | **2026-12-28** | **Tags and lifecycle stages under the workspace key** (section 6a). New `GET`/`POST /contact-tags`, `GET /lifecycle-stages` and `POST /contacts/{identifier}/tags` (add and remove, leaving the rest). Additive. |
 > | **2026-12-27** | **Which chat was closed or opened, version 4** (sections 3b, 7). At payload version 4, `contact.updated` carries `statusChange {status, channelId, source, runId}` when a change moves the conversation into or out of closed, and a version 4 endpoint also gets a `contact.updated` when a customer message reopens a closed conversation. Versions 1 to 3 are unchanged. |
 > | **2026-12-27** | **Note event** (section 7). New opt-in webhook event `message.note`: a note saved by a workflow's Add comment step. Additive: an endpoint that does not subscribe sees no change. |
 > | **2026-12-27** | **Assign to step, and a test server's own host registration** (section 6c). New workflow step `omnichannel.assign_to`, offered once your app declares `assign_staff` with a `mode` input. New `GET` / `PUT` / `DELETE /host-connection/this-key`: the host calls of automations made with that key go to its own address. Nothing changes for an app that uses neither. |
@@ -597,6 +598,20 @@ Returns one `MessageItem` (§9.1), full fidelity. Not on this contact → `404 m
 * `POST /api/v1/omnichannel/contacts/{identifier}/conversation/close` → status `CLOSED`
 
 Both return the updated `ThreadItem`.
+
+### Tags and lifecycle stages
+
+| Call | Body | Success |
+|----|----|----|
+| `GET /api/v1/omnichannel/contact-tags` | - | `200 {"data":[{"id","name","color","emoji"}]}`, sorted by name |
+| `POST /api/v1/omnichannel/contact-tags` | `{"name","color"?,"emoji"?}` | `201` the new tag; `200` the existing one when the name exists, letter case ignored |
+| `GET /api/v1/omnichannel/lifecycle-stages` | - | `200 {"data":[{"id","key","label","color","sortOrder"}]}` |
+| `POST /api/v1/omnichannel/contacts/{identifier}/tags` | `{"add":["VIP"],"remove":["Cold"]}` (names, 20 each at most) | `200` the contact |
+
+* Use add and remove for one-at-a-time changes. `PATCH` with `tags` replaces the whole set, so it can drop a tag an automation added a moment ago.
+* An unknown name in `add` is created; one in `remove` is ignored. A call that changes nothing sends no event and starts no automation.
+* The stage is changed with `PATCH /contacts/{identifier}` `{"lifecycle":"<key>"}`, as before.
+* A change starts the workspace's tag and lifecycle automations once, and `contact.updated` carries `contact.tags` and `contact.lifecycle`.
 
 ### Add an internal comment (note) - `POST /api/v1/omnichannel/contacts/{identifier}/comments`
 

@@ -166,6 +166,9 @@ export function createKeyAdapter(options: KeyAdapterOptions): WorkflowBuilderAda
       listContexts: async () => [],
       preview: async () => ({ subject: '', html: '', text: '' }),
     },
+    tags: {
+      create: (name) => transport.request<{ id: string; name: string }>('POST', '/contact-tags' as never, { body: { name } }),
+    },
     isModuleActive: (key) => (active ? active.includes(key) : true),
     formatDateTime: formatter(options.timeZone),
     catalog: () => transport.request<ServerCatalog>('GET', '/workflows/catalog' as never),

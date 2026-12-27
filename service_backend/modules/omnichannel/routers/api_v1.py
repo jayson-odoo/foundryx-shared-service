@@ -31,6 +31,12 @@ from ..schemas import (
     PublicMessageListResponse,
     ContactEraseResponse,
     ContactReadResponse,
+    ContactTagCreate,
+    PublicContactTagsRequest,
+    PublicStageItem,
+    PublicStageListResponse,
+    PublicTagItem,
+    PublicTagListResponse,
     PublicCommentRequest,
     PublicContactUpdateRequest,
     PublicSendRequest,
@@ -552,6 +558,74 @@ def close_conversation(
     """Close the conversation. Echoes the contact in the requested shape."""
     item = PublicGatewayService(db).set_conversation_state(
         api_ws.tenant_id, api_ws.workspace_id, identifier, open_=False, fmt=fmt
+    )
+    return versioned_shape(item, fmt, version)
+
+
+# ── Tags and lifecycle stages ────────────────────────────────────────────────
+def _tag_item(tag) -> PublicTagItem:
+    return PublicTagItem(id=tag.id, name=tag.name, color=tag.color, emoji=tag.emoji)
+
+
+@router.get("/contact-tags", response_model=PublicTagListResponse)
+def list_contact_tags(
+    api_ws: ApiWorkspace = Depends(get_api_workspace),
+    db: Session = Depends(get_db),
+) -> PublicTagListResponse:
+    rows = PublicGatewayService(db).list_tags(api_ws.tenant_id, api_ws.workspace_id)
+    return PublicTagListResponse(data=[_tag_item(t) for t in rows])
+
+
+@router.post("/contact-tags", response_model=PublicTagItem, status_code=status.HTTP_201_CREATED)
+def create_contact_tag(
+    payload: ContactTagCreate,
+    response: Response,
+    api_ws: ApiWorkspace = Depends(get_api_workspace),
+    db: Session = Depends(get_db),
+) -> PublicTagItem:
+    """`201` a new tag; `200` the one that already has this name."""
+    tag, created = PublicGatewayService(db).create_tag(
+        api_ws.tenant_id, api_ws.workspace_id, payload
+    )
+    if not created:
+        response.status_code = status.HTTP_200_OK
+    return _tag_item(tag)
+
+
+@router.get("/lifecycle-stages", response_model=PublicStageListResponse)
+def list_lifecycle_stages(
+    api_ws: ApiWorkspace = Depends(get_api_workspace),
+    db: Session = Depends(get_db),
+) -> PublicStageListResponse:
+    rows = PublicGatewayService(db).list_stages(api_ws.tenant_id, api_ws.workspace_id)
+    return PublicStageListResponse(
+        data=[
+            PublicStageItem(
+                id=s.id, key=s.key, label=s.label, color=s.color, sortOrder=s.sort_order
+            )
+            for s in rows
+        ]
+    )
+
+
+@router.post(
+    "/contacts/{identifier}/tags",
+    response_model=None,
+    responses={200: {"model": Union[ThreadItem, RioContactItem]}},
+)
+def change_contact_tags(
+    identifier: str,
+    payload: PublicContactTagsRequest,
+    fmt: str = Depends(wire_format),
+    api_ws: ApiWorkspace = Depends(get_api_workspace),
+    db: Session = Depends(get_db),
+    version: int = Depends(api_version),
+):
+    """Add and remove tags by name; every other tag stays. An unknown name in
+    `add` is created, one in `remove` is ignored."""
+    item = PublicGatewayService(db).change_contact_tags(
+        api_ws.tenant_id, api_ws.workspace_id, identifier,
+        add=payload.add, remove=payload.remove, fmt=fmt,
     )
     return versioned_shape(item, fmt, version)
 

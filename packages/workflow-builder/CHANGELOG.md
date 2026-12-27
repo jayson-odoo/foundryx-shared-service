@@ -9,6 +9,9 @@ A pull request that changes an exported type file (`types/index.d.ts`, `src/type
 
 ## [Unreleased]
 
+### Added
+- "Create tag" in the tag pickers, with the `ContactTagCreator` type; `createKeyAdapter` makes tags through `POST <basePath>/contact-tags`.
+
 ## [0.5.0] - 2026-12-27
 
 Release tag: `foundryx-workflow-builder-v0.5.0`.

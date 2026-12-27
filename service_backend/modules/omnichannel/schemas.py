@@ -1902,6 +1902,37 @@ class PublicCommentRequest(ApiModel):
     body: str
 
 
+# ── Tags and lifecycle stages under a workspace key ─────────────────────────
+class PublicTagItem(ApiModel):
+    id: str
+    name: str
+    color: Optional[str] = None
+    emoji: Optional[str] = None
+
+
+class PublicTagListResponse(ApiModel):
+    data: List[PublicTagItem]
+
+
+class PublicStageItem(ApiModel):
+    id: str
+    key: str
+    label: str
+    color: Optional[str] = None
+    sortOrder: int
+
+
+class PublicStageListResponse(ApiModel):
+    data: List[PublicStageItem]
+
+
+class PublicContactTagsRequest(BaseModel):
+    """Tag names to attach and to detach; every other tag stays."""
+
+    add: List[str] = Field(default_factory=list, max_length=20)
+    remove: List[str] = Field(default_factory=list, max_length=20)
+
+
 class ReadReceiptItem(ApiModel):
     """One channel's outcome of ``POST /contacts/{identifier}/read``."""
 
