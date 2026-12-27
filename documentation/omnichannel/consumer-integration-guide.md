@@ -782,6 +782,13 @@ Lists the node types a key may use, with the pickers for your workspace only. `w
 
 **Failed path:** `omnichannel.send_message`, `omnichannel.ask_question` and `http.request` have an extra edge handle, `failed`. With an edge wired to it, a step that fails takes that edge and the run goes on; later steps read `{{ nodes.<id>.error }}`. With none wired, the run fails as before.
 
+**Ask a question** (`omnichannel.ask_question`):
+
+* `answerType`: `text`, `choice`, `number` (optional `minValue`, `maxValue`), `email`, `phone`, `date` (answered as `2027-01-31`; a customer may write it day first), `link`, `rating` (1 to 5) or `location` (a shared location, `lat,lng` or a map link).
+* `timeoutUnit` also takes `seconds` (at least 30).
+* Edge handles `answer`, `invalid`, `timeout`, `failed`. The last wrong answer takes `invalid` when an edge is wired to it, otherwise `timeout`.
+* `saveFieldKey` and `saveTagId` (with `workspaceId`) save a valid answer to a contact field, or add a tag, before the next step runs. An answer the field refuses fails the step.
+
 ### Create, list, get, edit, delete
 
 | Method | Path | Body | Returns |

@@ -897,7 +897,7 @@ export const ACTION_CATALOG: ActionCatalogEntry[] = [
     icon: 'HelpCircle',
     category: 'Actions',
     module: 'omnichannel',
-    ports: ['answer', 'timeout', 'failed'],
+    ports: ['answer', 'invalid', 'timeout', 'failed'],
     requiresSerialized: true,
     fields: [
       {
@@ -949,6 +949,10 @@ export const ACTION_CATALOG: ActionCatalogEntry[] = [
           { value: 'number', label: 'Number' },
           { value: 'email', label: 'Email' },
           { value: 'phone', label: 'Phone' },
+          { value: 'date', label: 'Date' },
+          { value: 'link', label: 'Link' },
+          { value: 'rating', label: 'Rating (1 to 5)' },
+          { value: 'location', label: 'Location' },
         ],
       },
       {
@@ -957,6 +961,18 @@ export const ACTION_CATALOG: ActionCatalogEntry[] = [
         type: 'choiceList',
         required: true,
         showWhen: { field: 'answerType', value: 'choice' },
+      },
+      {
+        key: 'minValue',
+        label: 'Lowest number',
+        type: 'text',
+        showWhen: { field: 'answerType', value: 'number' },
+      },
+      {
+        key: 'maxValue',
+        label: 'Highest number',
+        type: 'text',
+        showWhen: { field: 'answerType', value: 'number' },
       },
       {
         key: 'retryLimit',
@@ -977,11 +993,15 @@ export const ACTION_CATALOG: ActionCatalogEntry[] = [
         type: 'select',
         required: true,
         options: [
+          { value: 'seconds', label: 'Seconds' },
           { value: 'minutes', label: 'Minutes' },
           { value: 'hours', label: 'Hours' },
           { value: 'days', label: 'Days' },
         ],
       },
+      { key: 'workspaceId', label: 'Workspace', type: 'omnichannelWorkspace' },
+      { key: 'saveFieldKey', label: 'Save answer to', type: 'omnichannelContactField' },
+      { key: 'saveTagId', label: 'Add tag', type: 'omnichannelTag' },
     ],
     outputs: [
       { key: 'answer', label: 'Answer' },

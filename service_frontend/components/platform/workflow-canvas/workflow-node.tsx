@@ -33,6 +33,7 @@ const PORT_COLOR: Record<string, string> = {
   true: '!bg-green-500',
   false: '!bg-destructive',
   answer: '!bg-blue-500',
+  invalid: '!bg-orange-600',
   timeout: '!bg-amber-500',
   inside: '!bg-green-500',
   outside: '!bg-slate-400',
@@ -40,7 +41,13 @@ const PORT_COLOR: Record<string, string> = {
 };
 
 /** What a port is called on a card with a Failed port beside its `out` one. */
-const PORT_TITLE: Record<string, string> = { out: 'Next', failed: 'Failed' };
+const PORT_TITLE: Record<string, string> = {
+  out: 'Next',
+  failed: 'Failed',
+  answer: 'Answer',
+  invalid: 'Invalid',
+  timeout: 'Timeout',
+};
 
 /** Evenly-spaced left offsets for N source ports - 2 ports keep the IF node's
  * exact 30% / 70% split; N > 2 spreads evenly. */

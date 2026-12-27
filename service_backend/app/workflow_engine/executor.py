@@ -673,6 +673,8 @@ def run_workflow(db: Session, run_id: str) -> WorkflowRun:
                 ctx, active, completed_stateful, paused_index
             )
         else:
+            if resume_state and resume_state.get("abort"):
+                failed, run.error = True, resume_state["abort"]
             run.status = RUN_FAILED if failed else RUN_SUCCESS
             run.finished_at = _now()
             run.paused_node_id = None
@@ -700,6 +702,7 @@ def resume_run(
     node_id: str,
     output: Dict[str, Any],
     branch: Optional[str] = None,
+    failure: Optional[str] = None,
 ) -> Optional[WorkflowRun]:
     """Continue a parked run from ``node_id`` with that node's final ``output``
     (plan sprint-4/31 S4, D-A5-6, AC-WFP-42).
@@ -715,6 +718,9 @@ def resume_run(
     (Wait). The run returns to ``pending`` and is re-dispatched through the
     EXISTING ``dispatch_persisted_run``, so a serialized definition keeps its
     FIFO ordering and its Redis lease semantics unchanged.
+
+    ``failure`` says the parked step could not finish: it takes its Failed path
+    when one is wired, and ends the run as a failed step does otherwise.
 
     Returns ``None`` (never raises) when the run is gone or is no longer parked
     at that node - a duplicate resume (two inbound messages, a sweep racing a
@@ -743,13 +749,22 @@ def resume_run(
     if node is None:
         return None
 
+    if failure is not None:
+        output = {**output, "failed": True, "error": failure}
     set_node_output(ctx, node_id, output)
-    # Activate the taken port's targets - `_taken_port` reads the branching
-    # node's `ports`, so a caller only has to say WHICH port it resumed on.
-    _activate_targets(
-        node, {**output, "branch": branch} if branch is not None else output,
-        _out_edges(doc), active,
-    )
+    out_edges = _out_edges(doc)
+    abort = None
+    if failure is None:
+        # Activate the taken port's targets - `_taken_port` reads the branching
+        # node's `ports`, so a caller only has to say WHICH port it resumed on.
+        _activate_targets(
+            node, {**output, "branch": branch} if branch is not None else output,
+            out_edges, active,
+        )
+    elif any(port == FAILED_PORT for port, _ in out_edges.get(node_id, [])):
+        _activate_failed(node, out_edges, active)
+    else:
+        abort, active = f"Node failed: {failure}", set()
 
     # The parked node's trace row already exists (written SUCCESS + parked at
     # suspension) - complete it in place rather than adding a second row.
@@ -760,11 +775,13 @@ def resume_run(
     )
     if parked_row is not None:
         parked_row.output_json = output
-        parked_row.status = NODE_SUCCESS
+        parked_row.status = NODE_SUCCESS if failure is None else NODE_FAILED
+        parked_row.error = failure
         parked_row.finished_at = _now()
         db.add(parked_row)
 
-    run.resume_state_json = _park_state(ctx, active, completed_stateful, index)
+    state = _park_state(ctx, active, completed_stateful, index)
+    run.resume_state_json = {**state, "abort": abort} if abort else state
     run.paused_node_id = None
     run.status = RUN_PENDING
     run.error = None

@@ -713,6 +713,21 @@ def omnichannel_wait_sweep_task() -> dict:
         db.close()
 
 
+@celery_app.task(name="omnichannel.wait_deadline")
+def omnichannel_wait_deadline_task(wait_id: str, tenant_id: str) -> dict:
+    """One short wait's own timer, so it ends on time rather than at the next
+    sweep. Harmless when the wait is gone or not yet due."""
+    from app.database import SessionLocal
+    from modules.omnichannel.services.workflow_waits import sweep_due_waits
+
+    _ensure_module_nodes()
+    db = SessionLocal()
+    try:
+        return sweep_due_waits(db, only=(wait_id, tenant_id))
+    finally:
+        db.close()
+
+
 @celery_app.task(name="omnichannel.broadcasts_due")
 def broadcasts_due_task() -> dict:
     """Scheduled-broadcast beat tick (plan 29 S2b, AC-BRD-42). Failure-

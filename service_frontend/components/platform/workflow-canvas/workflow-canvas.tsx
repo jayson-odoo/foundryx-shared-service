@@ -135,6 +135,7 @@ const BRANCH_EDGE: Record<string, { label: string; stroke: string }> = {
   false: { label: 'False', stroke: 'var(--fx-branch-false, #dc2626)' },
   answer: { label: 'Answer', stroke: 'var(--fx-branch-answer, #2563eb)' },
   timeout: { label: 'Timeout', stroke: 'var(--fx-branch-timeout, #d97706)' },
+  invalid: { label: 'Invalid', stroke: 'var(--fx-branch-invalid, #ea580c)' },
   inside: { label: 'Inside hours', stroke: 'var(--fx-branch-inside, #16a34a)' },
   outside: { label: 'Outside hours', stroke: 'var(--fx-branch-outside, #64748b)' },
   failed: { label: 'Failed', stroke: 'var(--fx-branch-failed, #dc2626)' },

@@ -18,6 +18,7 @@ the run's end-of-loop commit - AC-WFP-32 documents that an already-committed
 step is never rolled back by a later node's failure.
 """
 import logging
+import math
 from datetime import datetime, timezone
 from typing import Any, Dict, List, Optional
 
@@ -861,11 +862,28 @@ def omnichannel_ask_question(
     if retry_limit < 0 or retry_limit > waits.MAX_RETRY_LIMIT:
         raise ActionError(f"Retry limit must be between 0 and {waits.MAX_RETRY_LIMIT}.")
 
+    limits: Dict[str, float] = {}
+    if answer_type == "number":
+        for key, label in (("minValue", "Lowest number"), ("maxValue", "Highest number")):
+            text = str(config.get(key) if config.get(key) is not None else "").strip()
+            if not text:
+                continue
+            try:
+                limits[key] = float(text)
+            except ValueError as exc:
+                raise ActionError(f"{label} must be a number.") from exc
+            if not math.isfinite(limits[key]):
+                raise ActionError(f"{label} must be a number.")
+        if limits.get("minValue", -math.inf) > limits.get("maxValue", math.inf):
+            raise ActionError("Lowest number is above the highest number.")
+
     # Deadline BEFORE the send: a misconfigured timeout must not leave the
     # contact holding a question nobody will ever resume.
-    deadline = datetime.now(timezone.utc) + waits.duration_to_delta(
-        config.get("timeoutValue"), config.get("timeoutUnit")
-    )
+    wait_for = waits.duration_to_delta(config.get("timeoutValue"), config.get("timeoutUnit"))
+    if wait_for.total_seconds() < waits.MIN_TIMEOUT_SECONDS:
+        if str(config.get("timeoutUnit") or "").strip().lower() == "seconds":
+            raise ActionError(f"Timeout must be at least {waits.MIN_TIMEOUT_SECONDS} seconds.")
+    deadline = datetime.now(timezone.utc) + wait_for
     # One open question per contact (D-A5-9) - checked BEFORE sending, so a
     # refused second Ask never messages the contact.
     if waits.find_open_question(db, tenant_id, contact.id, contact.workspace_id) is not None:
@@ -880,6 +898,9 @@ def omnichannel_ask_question(
         # The resume path has no run context - pin what a re-ask needs now.
         "channelId": str(ctx.get("trigger.channel.id") or "") or None,
         "sandboxOnly": ctx.get("_workflow.sandboxOnly") is True,
+        "saveFieldKey": str(config.get("saveFieldKey") or "").strip() or None,
+        "saveTagId": str(config.get("saveTagId") or "").strip() or None,
+        **limits,
     }
     sent_text = waits.question_text(spec)
 
@@ -927,6 +948,7 @@ def omnichannel_ask_question(
         )
         raise
     db.commit()
+    waits.schedule_wait_deadline(wait_row.id, tenant_id, deadline)
 
     raise WorkflowPaused(
         output={

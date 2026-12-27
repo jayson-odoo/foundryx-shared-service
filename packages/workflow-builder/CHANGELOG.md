@@ -12,6 +12,7 @@ A pull request that changes an exported type file (`types/index.d.ts`, `src/type
 ### Added
 - Send message, Ask a question and HTTP request have a Failed path, with the reason for later steps.
 - Send message can send a file (uploaded, or a link from an earlier step) and can name the channel. `createKeyAdapter` supplies the new adapter option `files`; the host's relay must forward `POST workflows/files`.
+- Ask a question has an Invalid path, can save a valid answer to a contact field and add a tag, takes date, link, rating and location answers, a lowest and highest number, and a timeout in seconds (at least 30).
 
 ## [0.5.0] - 2026-12-27
 

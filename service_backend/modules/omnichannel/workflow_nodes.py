@@ -1283,7 +1283,7 @@ def register_omnichannel_workflow_nodes() -> None:
             module=MODULE_NAME,
             destructive=True,
             executor=omnichannel_ask_question,
-            ports=("answer", "timeout"),
+            ports=("answer", "invalid", "timeout"),
             failed_path=True,
             # D-A5-7: two runs answering the same contact would race the single
             # wait row, so publish REFUSES a non-serialized graph carrying this
@@ -1323,11 +1323,23 @@ def register_omnichannel_workflow_nodes() -> None:
                         {"value": "number", "label": "Number"},
                         {"value": "email", "label": "Email"},
                         {"value": "phone", "label": "Phone"},
+                        {"value": "date", "label": "Date"},
+                        {"value": "link", "label": "Link"},
+                        {"value": "rating", "label": "Rating (1 to 5)"},
+                        {"value": "location", "label": "Location"},
                     ],
                 ),
                 NodeField(
                     key="choices", label="Choices", type="choiceList", required=True,
                     show_when=("answerType", "choice"),
+                ),
+                NodeField(
+                    key="minValue", label="Lowest number", type="text",
+                    show_when=("answerType", "number"),
+                ),
+                NodeField(
+                    key="maxValue", label="Highest number", type="text",
+                    show_when=("answerType", "number"),
                 ),
                 NodeField(
                     key="retryLimit",
@@ -1348,11 +1360,17 @@ def register_omnichannel_workflow_nodes() -> None:
                     type="select",
                     required=True,
                     options=[
+                        {"value": "seconds", "label": "Seconds"},
                         {"value": "minutes", "label": "Minutes"},
                         {"value": "hours", "label": "Hours"},
                         {"value": "days", "label": "Days"},
                     ],
                 ),
+                # Where a valid answer is saved, before the next step
+                # (ecohub-nextjs #1485). The workspace scopes the two pickers.
+                NodeField(key="workspaceId", label="Workspace", type="omnichannelWorkspace"),
+                NodeField(key="saveFieldKey", label="Save answer to", type="omnichannelContactField"),
+                NodeField(key="saveTagId", label="Add tag", type="omnichannelTag"),
             ],
             outputs=[
                 NodeOutput("answer", "Answer"),

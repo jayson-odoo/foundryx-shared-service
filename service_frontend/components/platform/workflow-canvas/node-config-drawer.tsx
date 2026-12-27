@@ -1108,6 +1108,15 @@ export function OutputParamsEditor({
 
 /** The Update contact field dropdown over the host's own field list, read
  * when the drawer opens, with New custom field when the host can make one. */
+/** The unset choice of an optional picker. */
+const NONE = '__none__';
+
+/** What leaving each of Ask a question's save pickers unset is called. */
+const ASK_NONE_LABELS: Record<string, string> = {
+  saveFieldKey: 'Do not save',
+  saveTagId: 'No tag',
+};
+
 function HostContactFieldSelect({
   host,
   value,
@@ -1115,9 +1124,12 @@ function HostContactFieldSelect({
   onError,
   ariaLabel,
   disabled,
+  noneLabel,
 }: {
   host: HostContactFields;
   value: string | null;
+  /** An optional field: the choice that leaves it unset. */
+  noneLabel?: string;
   onChange: (key: string) => void;
   onError: (message: string) => void;
   ariaLabel: string;
@@ -1155,8 +1167,13 @@ function HostContactFieldSelect({
     else groups.push({ label, options: [option] });
   }
   const create = host.onAddField;
+  if (noneLabel) groups.unshift({ label: '', options: [{ value: NONE, label: noneLabel }] });
 
   const pick = (picked: string) => {
+    if (picked === NONE) {
+      onChange('');
+      return;
+    }
     if (list.some((f) => f.key === picked)) {
       onChange(picked);
       return;
@@ -1883,6 +1900,7 @@ export function NodeConfigDrawer({
         <HostContactFieldSelect
           host={hostContactFields}
           value={typeof value === 'string' && value ? value : null}
+          noneLabel={ASK_NONE_LABELS[field.key]}
           onChange={(v) => onConfigChange(node.id, { [field.key]: v })}
           onError={notifyError}
           ariaLabel={field.label}
@@ -1923,11 +1941,14 @@ export function NodeConfigDrawer({
               : field.type === 'omnichannelCloseReason'
                 ? 'reason'
                 : 'member';
+      const noneLabel = ASK_NONE_LABELS[field.key];
       return wrap(
         <SearchSelect
-          options={options}
+          options={
+            noneLabel && workspace ? [{ value: NONE, label: noneLabel }, ...options] : options
+          }
           value={typeof value === 'string' && value ? value : null}
-          onChange={(v) => onConfigChange(node.id, { [field.key]: v })}
+          onChange={(v) => onConfigChange(node.id, { [field.key]: v === NONE ? '' : v })}
           ariaLabel={field.label}
           placeholder={
             !workspace
