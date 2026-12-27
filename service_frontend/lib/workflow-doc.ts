@@ -4,6 +4,7 @@
  * doc) so undo/redo can keep a history of snapshots, exactly like the email
  * editor's block-doc helpers.
  */
+import { BRANCH_TYPE, branchIssues, branchPorts } from '@/lib/workflow-branch';
 import type {
   WorkflowAiOutputParam,
   WorkflowDefinition,
@@ -275,6 +276,9 @@ function defaultConfig(type: string): WorkflowNodeConfig {
   if (type === 'form.submitted') return { formId: '' };
   if (type === 'schedule.cron') return { cron: '0 9 * * *', timezone: '' };
   if (type === 'if') return { conditions: null };
+  if (type === BRANCH_TYPE) {
+    return { paths: [{ id: newId('p'), name: 'Path 1', conditions: null }] };
+  }
   // Omnichannel + AI Agent nodes (plan sprint-4/17).
   if (type === 'omnichannel.message_received') return { channelId: null };
   if (type === 'omnichannel.get_contact') return { contactId: '' };
@@ -421,10 +425,22 @@ export function updateNodeConfig(
   nodeId: string,
   patch: WorkflowNodeConfig,
 ): WorkflowDefinition {
-  return {
+  const next = {
     ...doc,
     nodes: doc.nodes.map((n) =>
       n.id === nodeId ? { ...n, config: { ...n.config, ...patch } } : n,
+    ),
+  };
+  const branch = next.nodes.find(
+    (n) => n.id === nodeId && n.type === BRANCH_TYPE,
+  );
+  if (!branch || !('paths' in patch)) return next;
+  // A removed path takes its connection with it.
+  const ports = new Set(branchPorts(branch.config));
+  return {
+    ...next,
+    edges: next.edges.filter(
+      (e) => e.source !== nodeId || ports.has(e.sourcePort ?? 'out'),
     ),
   };
 }
@@ -772,6 +788,12 @@ export function validateDefinition(
           message: `Code: ${message}`,
           nodeId: n.id,
         });
+      }
+    }
+    if (n.type === BRANCH_TYPE) {
+      const label = nodeDisplayName(n, catalogEntry(n.type)?.label ?? n.type);
+      for (const message of branchIssues(label, n.config)) {
+        issues.push({ level: 'error', message, nodeId: n.id });
       }
     }
     if (n.type === 'redis.command') {

@@ -278,6 +278,10 @@ def definition_issues(
                     issues.append(
                         "Read Agent State must reference a stateful AI Agent in this workflow."
                     )
+        if n.type == "logic.branch":
+            from app.workflow_engine.actions.branch_actions import branch_config_issues
+
+            issues.extend(branch_config_issues(_node_label(n), n.config))
         if n.type == "redis.command":
             from app.workflow_engine.actions.redis_actions import literal_config_issues
 

@@ -79,6 +79,7 @@ import {
   validateDefinition,
   wouldCreateCycle,
 } from '@/lib/workflow-doc';
+import { BRANCH_TYPE, branchPortLabel } from '@/lib/workflow-branch';
 import { Alert, AlertIcon, AlertTitle } from '@/components/ui/alert';
 import { Button } from '@/components/ui/button';
 import { PRESSED_CLASS } from '@/components/ui/primitive-classes';
@@ -275,7 +276,14 @@ export function WorkflowCanvas({
     );
     setEdges(
       doc.edges.map((edge) => {
-        const branch = BRANCH_EDGE[edge.sourcePort ?? ''];
+        const source = doc.nodes.find((n) => n.id === edge.source);
+        const branch =
+          source?.type === BRANCH_TYPE
+            ? {
+                label: branchPortLabel(source.config, edge.sourcePort ?? ''),
+                stroke: 'var(--fx-branch-outside, #64748b)',
+              }
+            : BRANCH_EDGE[edge.sourcePort ?? ''];
         return {
           id: edge.id,
           source: edge.source,
@@ -418,7 +426,7 @@ export function WorkflowCanvas({
           id: n.id,
           width: measured?.width ?? 200,
           height: measured?.height ?? 90,
-          ports: sourcePorts(n.kind, catalogEntry(n.type)),
+          ports: sourcePorts(n.kind, catalogEntry(n.type), n.config),
         };
       }),
       doc.edges,
@@ -493,7 +501,10 @@ export function WorkflowCanvas({
     (entry) =>
       !isPermissionDenied(entry, deniedPermissions) &&
       isNodeTypeRegistered(entry, metadata.registeredNodeTypes) &&
-      (entry.type === contextNode?.type || Boolean(hostStaff) || !needsHostStaff(entry)),
+      (entry.type === contextNode?.type || Boolean(hostStaff) || !needsHostStaff(entry)) &&
+      // Branch is never swapped in or out: its ports are its own paths.
+      entry.type !== BRANCH_TYPE &&
+      contextNode?.type !== BRANCH_TYPE,
   );
 
   return (

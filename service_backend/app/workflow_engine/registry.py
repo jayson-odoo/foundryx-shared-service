@@ -688,6 +688,23 @@ def _register_core() -> None:
         )
     )
 
+    # ---- logic.branch (ecohub-nextjs #1476) ----
+    from app.workflow_engine.actions.branch_actions import BRANCH_TYPE, ELSE_PORT, branch
+
+    register_action(
+        ActionDef(
+            key=BRANCH_TYPE,
+            label="Branch",
+            description="Follow the first named path whose rules match, else Else.",
+            icon="GitBranch",
+            category="Logic",
+            executor=branch,
+            outputs=[NodeOutput("path", "Path taken")],
+            # The other ports are the step's own path ids.
+            ports=(ELSE_PORT,),
+        )
+    )
+
     # ---- http.request (plan sprint-4/31 S5, AC-WFP-57..62, gated workflows.http) ----
     from app.workflow_engine.actions.http_actions import http_request
 

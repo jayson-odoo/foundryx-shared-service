@@ -44,6 +44,7 @@ from app.workflow_engine.registry import (
     list_actions,
     list_triggers,
 )
+from app.workflow_engine.actions.branch_actions import BRANCH_TYPE, branch_paths
 from app.workflow_engine.schemas import definition_issues, parse_definition
 
 from ..models import (
@@ -126,8 +127,9 @@ KEY_WORKFLOW_NODE_TYPES = frozenset(
         "omnichannel.host_call",
         "omnichannel.assign_to",
         "http.request",
-        # built-in branch node
+        # built-in branch nodes
         "if",
+        "logic.branch",
     }
 )
 
@@ -372,10 +374,13 @@ def pinning_issues(
 
 def _condition_trees(node: Any) -> List[Dict[str, Any]]:
     """The rule trees a branching step holds."""
-    if node.kind != "if":
+    if node.kind == "if":
+        trees = [node.config.get("conditions")]
+    elif node.type == BRANCH_TYPE:
+        trees = [path.get("conditions") for path in branch_paths(node.config)]
+    else:
         return []
-    tree = node.config.get("conditions")
-    return [tree] if isinstance(tree, dict) else []
+    return [tree for tree in trees if isinstance(tree, dict)]
 
 
 def _host_call_issues(
@@ -403,10 +408,11 @@ def _host_call_issues(
 
     for node in nodes:
         if _condition_trees(node):
+            field = "paths" if node.type == BRANCH_TYPE else "conditions"
             if refused:
-                bad(node, "conditions", refused)
+                bad(node, field, refused)
             elif not declares_read_contact(actions):
-                bad(node, "conditions", "the host does not offer the assignee and its fields.")
+                bad(node, field, "the host does not offer the assignee and its fields.")
             continue
         if refused:
             bad(node, "action", refused)

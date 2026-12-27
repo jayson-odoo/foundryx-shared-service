@@ -10,6 +10,7 @@ A pull request that changes an exported type file (`types/index.d.ts`, `src/type
 ## [Unreleased]
 
 ### Added
+- Branch step: up to 10 named paths, each with its own rules, checked top to bottom, plus Else. Renaming or moving a path keeps its connections; removing a connected path asks first.
 - Condition has a Contact group, read when the step runs: tags, lifecycle stage, open or closed, channel, last message times, custom fields, and, when your host answers `read_contact`, assigned, assignee and your own fields. `contactFields.list()` items may carry `type` and `options` so Condition offers the right comparisons.
 - Condition offers the operators of each value's type, plus exists, does not exist, does not contain and "more than / less than … ago"; a negative operator is true for an empty value in a condition saved by this release.
 

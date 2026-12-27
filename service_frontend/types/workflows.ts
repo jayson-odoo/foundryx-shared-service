@@ -6,6 +6,7 @@
  * strings (ApiModel); render via `useDatetime`.
  */
 
+import type { BranchPath } from '@/lib/workflow-branch';
 import type { ContactFieldType } from './omnichannel';
 import type { RuleFactType, RuleGroup } from './rules';
 import type { TemplateDocument } from './templates';
@@ -39,6 +40,7 @@ export type WorkflowNodeConfig = Record<
   | WorkflowCodeInput[]
   | WorkflowCodeOutputParam[]
   | RuleGroup
+  | BranchPath[]
   // A copied template block document (email.send per-use design).
   | TemplateDocument
 >;

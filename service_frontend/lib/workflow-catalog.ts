@@ -999,6 +999,18 @@ export const ACTION_CATALOG: ActionCatalogEntry[] = [
   },
   {
     kind: 'action',
+    type: 'logic.branch',
+    label: 'Branch',
+    description: 'Follow the first named path whose rules match, else Else.',
+    icon: 'GitBranch',
+    category: 'Logic',
+    // The other ports are the step's own path ids.
+    ports: ['else'],
+    fields: [],
+    outputs: [{ key: 'path', label: 'Path taken' }],
+  },
+  {
+    kind: 'action',
     type: 'omnichannel.business_hours',
     label: 'Business hours',
     description: "Branch the flow by whether a workspace is inside its business hours.",

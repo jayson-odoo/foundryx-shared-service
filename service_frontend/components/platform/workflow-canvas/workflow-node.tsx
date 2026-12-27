@@ -8,10 +8,21 @@
  *
  * In the read-only run replay the node is tinted by its execution status (D16).
  */
-import { Handle, Position, type NodeProps } from '@xyflow/react';
+import { useEffect } from 'react';
+import {
+  Handle,
+  Position,
+  useUpdateNodeInternals,
+  type NodeProps,
+} from '@xyflow/react';
 import { Zap } from 'lucide-react';
 import { cn } from '@/lib/utils';
 import { describeCron } from '@/lib/cron';
+import {
+  BRANCH_TYPE,
+  branchPortLabel,
+  branchPorts,
+} from '@/lib/workflow-branch';
 import { nodeDisplayName } from '@/lib/workflow-doc';
 import type { NodeCatalogEntry, WorkflowNode, WorkflowNodeRunStatus } from '@/types/workflows';
 import { WORKFLOW_NODE_ICONS } from './workflow-icons';
@@ -52,8 +63,11 @@ function portLeft(index: number, total: number): string {
 export function sourcePorts(
   kind: WorkflowNode['kind'],
   catalog: NodeCatalogEntry | undefined,
+  config: WorkflowNode['config'] = {},
 ): readonly string[] {
   if (kind === 'if') return ['true', 'false'];
+  // Branch's ports are its own paths, then Else.
+  if (catalog?.type === BRANCH_TYPE) return branchPorts(config);
   if (catalog?.kind === 'action' && catalog.ports?.length) return catalog.ports;
   return ['out'];
 }
@@ -69,6 +83,13 @@ const RUN_RING: Record<WorkflowNodeRunStatus, string> = {
 
 export function WorkflowFlowNode({ data, selected }: NodeProps & { data: WorkflowNodeData }) {
   const { node, catalog, runStatus } = data;
+  const isBranch = node.type === BRANCH_TYPE;
+  // React Flow measures handles once; a path added or moved needs a re-read.
+  const updateNodeInternals = useUpdateNodeInternals();
+  const branchKey = isBranch ? branchPorts(node.config).join('|') : '';
+  useEffect(() => {
+    if (branchKey) updateNodeInternals(node.id);
+  }, [branchKey, node.id, updateNodeInternals]);
   const Icon = ICONS[catalog?.icon ?? ''] ?? Zap;
   const isTrigger = node.kind === 'trigger';
   const isIf = node.kind === 'if';
@@ -121,7 +142,30 @@ export function WorkflowFlowNode({ data, selected }: NodeProps & { data: Workflo
         </div>
       </div>
 
+      {isBranch && (
+        <ul className="-mx-3.5 mt-2 border-t border-border">
+          {branchPorts(node.config).map((port) => (
+            <li
+              key={port}
+              className="relative flex justify-end px-3.5 py-1 text-xs text-foreground"
+            >
+              <span className="max-w-56 break-words text-end">
+                {branchPortLabel(node.config, port)}
+              </span>
+              <Handle
+                id={port}
+                type="source"
+                data-testid={`source-handle-${port}`}
+                position={Position.Right}
+                className="!size-2.5 !bg-primary"
+              />
+            </li>
+          ))}
+        </ul>
+      )}
+
       {(() => {
+        if (isBranch) return null;
         const ports = sourcePorts(node.kind, catalog);
         if (ports.length === 1 && ports[0] === 'out') {
           return (

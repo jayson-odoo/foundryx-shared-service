@@ -64,6 +64,8 @@ import {
   type HostStaff,
   type HostStaffMember,
 } from './builder-adapter';
+import { BRANCH_TYPE } from '@/lib/workflow-branch';
+import { BranchPaths } from './branch-paths';
 import { ConditionRules } from './condition-rules';
 import { Button } from '@/components/ui/button';
 import {
@@ -1362,7 +1364,8 @@ export function NodeConfigDrawer({
       (e) =>
         !isPermissionDenied(e, denied) &&
         isNodeTypeRegistered(e, metadata.registeredNodeTypes) &&
-        (e.type === node.type || Boolean(hostStaff) || !needsHostStaff(e)),
+        (e.type === node.type || Boolean(hostStaff) || !needsHostStaff(e)) &&
+        e.type !== BRANCH_TYPE,
     )
     .map((e) => ({ value: e.type, label: e.label }));
 
@@ -2079,7 +2082,10 @@ export function NodeConfigDrawer({
             Another node already uses this name - names must be unique.
           </p>
         )}
-        {editing && onReplaceNode && node.kind !== 'if' && (
+        {editing &&
+          onReplaceNode &&
+          node.kind !== 'if' &&
+          node.type !== BRANCH_TYPE && (
           <div className="mt-1 flex flex-col gap-1">
             <Label className="text-2xs font-medium uppercase tracking-wide text-muted-foreground">
               {node.kind === 'trigger' ? 'Trigger type' : 'Action type'}
@@ -2165,7 +2171,17 @@ export function NodeConfigDrawer({
         </div>
       )}
 
-      {node.kind === 'if' ? (
+      {node.type === BRANCH_TYPE ? (
+        <BranchPaths
+          key={node.id}
+          node={node}
+          doc={doc}
+          metadata={metadata}
+          runFacts={runContextFacts(doc, node.id, metadata)}
+          onChange={(paths) => onConfigChange(node.id, { paths })}
+          disabled={!editing}
+        />
+      ) : node.kind === 'if' ? (
         <div className="flex flex-col gap-1.5" data-testid="if-conditions">
           <Label className="text-xs font-medium text-foreground">
             Conditions
