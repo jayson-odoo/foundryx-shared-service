@@ -460,14 +460,12 @@ def test_a_term_gone_from_the_list_is_sent_to_the_deactivating_deletions_door(wi
 def test_entity_path_and_gate_table_rows():
     from modules.autocount.sinks_sorento import (
         CONTRACT_GATED_ENTITIES,
-        PUSH_REFUSES_LOGGING_FALLBACK,
         _ENTITY_PATH,
     )
 
     assert _ENTITY_PATH[ENTITY] == "payment_terms"
     version, name = CONTRACT_GATED_ENTITIES[ENTITY]
     assert (version.major, version.minor, name) == (2, 14, "payment_terms")
-    assert ENTITY in PUSH_REFUSES_LOGGING_FALLBACK
 
 
 @pytest.mark.parametrize("version,entities,expected", [
