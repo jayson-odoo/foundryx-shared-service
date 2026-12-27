@@ -123,6 +123,8 @@ export interface WorkflowDefinition {
 export interface NodeFieldDef {
   key: string;
   label: string;
+  /** Written into a new node's config (the server catalog's default). */
+  default?: boolean;
   /** `text`/`textarea` accept merge fields (dynamic-content picker). */
   type:
     | 'text'

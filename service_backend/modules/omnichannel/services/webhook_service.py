@@ -56,6 +56,8 @@ EVENT_TYPES = (
     "contact.referral",
     # A note saved by a workflow's Add comment step (not staff or API notes).
     "message.note",
+    # A workflow run in a chat paused, or a paused one ended (`run_stops.py`).
+    "automation.run",
     # Never fanned out: the signed call a workflow makes to the host app for a
     # host-owned field (`host_field_update.py`). Only an endpoint that lists
     # it is called.

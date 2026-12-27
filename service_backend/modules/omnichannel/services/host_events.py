@@ -21,6 +21,7 @@ from app.workflow_engine.entity_events import clear_run_origin, emit_entity_even
 
 from ..models import HostEvent
 from ..repositories.workflow_owner_repository import WorkflowOwnerRepository
+from . import run_stops
 from .public_gateway_service import PublicGatewayService
 
 ASSIGNED = "conversation.assigned"
@@ -71,12 +72,25 @@ def accept(db: Session, tenant_id: str, workspace_id: str, identifier: str, even
             return False
         set_run_origin(db, run_id=origin.id, workflow_id=origin.workflow_id, depth=origin.depth or 0)
     try:
+        _stop_runs(db, contact, event, own_run=origin.id if origin is not None else None)
         _emit(db, tenant_id, contact, event)
         db.commit()
     finally:
         if origin is not None:
             clear_run_origin(db)
     return False
+
+
+def _stop_runs(db: Session, contact, event, *, own_run) -> None:
+    """A colleague assigning the chat stops what has "Stop when" assigned (#1479)."""
+    if event.type != ASSIGNED or event.source != "user":
+        return
+    assignee, _ = _staff(event.assignee)
+    previous, _ = _staff(event.previousAssignee)
+    if assignee is None or assignee == previous:
+        return
+    name = (event.actor.name if event.actor is not None else "") or "a colleague"
+    run_stops.on_assigned(db, contact, name, own_run=own_run)
 
 
 def _emit(db: Session, tenant_id: str, contact, event) -> None:

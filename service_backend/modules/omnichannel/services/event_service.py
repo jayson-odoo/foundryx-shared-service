@@ -121,6 +121,7 @@ def record(
     db.add(row)
     db.flush()
     if not suppress_workflow_event:
+        _stop_runs(db, contact, event_type, actor, external_agent_id)
         _emit_workflow_event(
             db, contact, event_type,
             actor=actor, actor_id=actor_id,
@@ -140,6 +141,29 @@ def record(
 # `updated` emission - this function must never grow into a second general
 # entity-event bus.
 _OPENED_LIKE_EVENT_TYPES = {"opened", "reopened", "unsnoozed"}
+
+
+def _stop_runs(
+    db: Session,
+    contact: Contact,
+    event_type: str,
+    actor: Optional[User],
+    external_agent_id: Optional[str],
+) -> None:
+    """Stop when (ecohub-nextjs #1479). A close stops whoever did it (never its
+    own run); an assignment only when a person made it."""
+    from app.workflow_engine.entity_events import current_origin
+
+    from . import run_stops
+
+    named = db.info.get(run_stops.ACTOR_NAME) or (
+        (actor.name or actor.email) if actor is not None else None
+    )
+    if event_type == "closed":
+        run_stops.on_closed(db, contact, named)
+    elif event_type == "assigned" and current_origin(db) is None:
+        if actor is not None or external_agent_id:
+            run_stops.on_assigned(db, contact, named or "a colleague")
 
 
 def _close_reason_label(db: Session, tenant_id: str, close_reason_id: Optional[str]) -> Optional[str]:

@@ -98,6 +98,11 @@ def set_run_origin(db: Session, *, run_id: str, workflow_id: str, depth: int) ->
     db.info[_ORIGIN] = {"run_id": run_id, "workflow_id": workflow_id, "depth": depth}
 
 
+def current_origin(db: Session) -> Optional[Dict[str, Any]]:
+    """The run whose work this session is doing, if any."""
+    return db.info.get(_ORIGIN)
+
+
 def clear_run_origin(db: Session) -> None:
     db.info.pop(_ORIGIN, None)
 

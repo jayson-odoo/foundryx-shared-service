@@ -352,6 +352,15 @@ function defaultConfig(type: string): WorkflowNodeConfig {
   return {};
 }
 
+/** A new node's config: ours, plus the defaults the catalog declares. */
+function newNodeConfig(type: string): WorkflowNodeConfig {
+  const config = defaultConfig(type);
+  for (const field of catalogEntry(type)?.fields ?? []) {
+    if (field.default !== undefined) config[field.key] = field.default;
+  }
+  return config;
+}
+
 export function createNode(
   type: string,
   position: { x: number; y: number },
@@ -363,7 +372,7 @@ export function createNode(
     id: newId(kind === 'trigger' ? 'trg' : kind === 'action' ? 'act' : 'if'),
     kind,
     type,
-    config: defaultConfig(type),
+    config: newNodeConfig(type),
     position,
   };
 }
@@ -448,7 +457,7 @@ export function replaceNodeType(
             ...n,
             type: newType,
             kind,
-            config: { ...defaultConfig(newType), name: n.config.name },
+            config: { ...newNodeConfig(newType), name: n.config.name },
           }
         : n,
     ),

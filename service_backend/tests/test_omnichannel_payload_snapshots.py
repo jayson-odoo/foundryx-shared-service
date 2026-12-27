@@ -58,7 +58,9 @@ V1_EVENT_TYPES = (
     "contact.erased",
 )
 # Track A S9; Meta ad referral (version 3 only); workflow notes (ecohub-nextjs #1472).
-OPT_IN_SINCE_SNAPSHOT = {"channel.updated", "contact.referral", "host.action", "message.note"}
+OPT_IN_SINCE_SNAPSHOT = {
+    "channel.updated", "contact.referral", "host.action", "message.note", "automation.run",
+}
 
 _UUID = re.compile(r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}")
 _TS = re.compile(r"\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|[+-]\d{2}:\d{2})?")

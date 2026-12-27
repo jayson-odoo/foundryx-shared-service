@@ -34,6 +34,10 @@ from ..schemas import (
     ContactTagCreate,
     PublicContactEventRequest,
     PublicContactEventResponse,
+    PublicContactRunsResponse,
+    PublicConversationStateRequest,
+    PublicStopRunRequest,
+    PublicStopRunResponse,
     PublicContactTagsRequest,
     PublicStageItem,
     PublicStageListResponse,
@@ -79,7 +83,7 @@ from ..schemas import (
     WebhookEndpointUpdateRequest,
     WebhookSecretResponse,
 )
-from ..services import host_connection_service, host_events, payload_version
+from ..services import host_connection_service, host_events, payload_version, run_stops
 from ..services.business_hours import BusinessHoursService
 from ..services.key_workflows import KeyWorkflowService, put_business_hours
 from ..services.media_pipeline import META_CEILINGS
@@ -533,6 +537,7 @@ def get_contact_message(
 )
 def open_conversation(
     identifier: str,
+    payload: Optional[PublicConversationStateRequest] = None,
     fmt: str = Depends(wire_format),
     api_ws: ApiWorkspace = Depends(get_api_workspace),
     db: Session = Depends(get_db),
@@ -540,7 +545,8 @@ def open_conversation(
 ):
     """Reopen the conversation. Echoes the contact in the requested shape."""
     item = PublicGatewayService(db).set_conversation_state(
-        api_ws.tenant_id, api_ws.workspace_id, identifier, open_=True, fmt=fmt
+        api_ws.tenant_id, api_ws.workspace_id, identifier, open_=True, fmt=fmt,
+        actor=payload.actor if payload is not None else None,
     )
     return versioned_shape(item, fmt, version)
 
@@ -552,6 +558,7 @@ def open_conversation(
 )
 def close_conversation(
     identifier: str,
+    payload: Optional[PublicConversationStateRequest] = None,
     fmt: str = Depends(wire_format),
     api_ws: ApiWorkspace = Depends(get_api_workspace),
     db: Session = Depends(get_db),
@@ -559,7 +566,8 @@ def close_conversation(
 ):
     """Close the conversation. Echoes the contact in the requested shape."""
     item = PublicGatewayService(db).set_conversation_state(
-        api_ws.tenant_id, api_ws.workspace_id, identifier, open_=False, fmt=fmt
+        api_ws.tenant_id, api_ws.workspace_id, identifier, open_=False, fmt=fmt,
+        actor=payload.actor if payload is not None else None,
     )
     return versioned_shape(item, fmt, version)
 
@@ -650,6 +658,36 @@ def add_contact_event(
         db, api_ws.tenant_id, api_ws.workspace_id, identifier, payload
     )
     return PublicContactEventResponse(accepted=True, duplicate=duplicate)
+
+
+# ── Automations running in a chat ────────────────────────────────────────────
+@router.get("/contacts/{identifier}/runs", response_model=PublicContactRunsResponse)
+def list_contact_runs(
+    identifier: str,
+    api_ws: ApiWorkspace = Depends(get_api_workspace),
+    db: Session = Depends(get_db),
+) -> PublicContactRunsResponse:
+    """The chat's unfinished runs, oldest first."""
+    return PublicContactRunsResponse(
+        data=run_stops.chat_runs(db, api_ws.tenant_id, api_ws.workspace_id, identifier)
+    )
+
+
+@router.post("/contacts/{identifier}/runs/{run_id}/stop", response_model=PublicStopRunResponse)
+def stop_contact_run(
+    identifier: str,
+    run_id: str,
+    payload: PublicStopRunRequest,
+    api_ws: ApiWorkspace = Depends(get_api_workspace),
+    db: Session = Depends(get_db),
+) -> PublicStopRunResponse:
+    """A colleague pressed Stop. A finished run answers with its own status."""
+    result = run_stops.stop_from_chat(
+        db, api_ws.tenant_id, api_ws.workspace_id, identifier, run_id, payload.staffName
+    )
+    if result is None:
+        raise ApiError(404, "not_found", "Run not found.")
+    return PublicStopRunResponse(runId=run_id, status=result)
 
 
 # ── Comments (internal notes - never sent to the customer) ────────────────────

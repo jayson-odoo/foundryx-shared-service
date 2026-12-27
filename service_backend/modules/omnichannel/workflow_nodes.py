@@ -929,6 +929,9 @@ def register_omnichannel_workflow_nodes() -> None:
     from .services.workflow_waits import delete_for_run as delete_waits_for_run
 
     register_wait_cleanup(delete_waits_for_run)
+    from .services.run_stops import register_run_stops
+
+    register_run_stops()
 
     register_action(
         ActionDef(

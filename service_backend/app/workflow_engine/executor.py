@@ -27,6 +27,7 @@ from app.models.workflow import (
     NODE_SKIPPED,
     NODE_SUCCESS,
     RUN_FAILED,
+    RUN_CANCELLED,
     RUN_PENDING,
     RUN_RUNNING,
     RUN_SUCCESS,
@@ -83,6 +84,31 @@ def unregister_run_guard(fn: RunGuardFn) -> None:
 def _apply_run_guards(db: Session, run: WorkflowRun, doc: Any) -> None:
     for fn in list(_run_guards):
         fn(db, run, doc)
+
+
+class RunStopped(Exception):
+    """A registered step guard asked for the run to stop between steps."""
+
+
+# A step guard is ``fn(db, run) -> Optional[str]``: a reason ends the run as
+# cancelled before its next node. Asked before every node and before a park.
+StepGuardFn = Callable[[Session, WorkflowRun], Optional[str]]
+
+_step_guards: List[StepGuardFn] = []
+
+
+def register_step_guard(fn: StepGuardFn) -> None:
+    """Register a step guard. Idempotent."""
+    if fn not in _step_guards:
+        _step_guards.append(fn)
+
+
+def _stop_reason(db: Session, run: WorkflowRun) -> Optional[str]:
+    for fn in list(_step_guards):
+        reason = fn(db, run)
+        if reason:
+            return reason
+    return None
 
 
 def _failure_text(exc: BaseException, what: str) -> str:
@@ -436,6 +462,9 @@ def _walk(
             rn.status = NODE_SKIPPED
             db.add(rn)
             continue
+        reason = _stop_reason(db, run)
+        if reason:
+            raise RunStopped(reason)
         rn.started_at = _now()
         try:
             rn.input_json = _node_input_json(node, ctx)
@@ -611,10 +640,24 @@ def run_workflow(db: Session, run_id: str) -> WorkflowRun:
     ctx["_workflow.statefulAgentIds"] = stateful_agent_ids
 
     try:
-        failed, paused_index = _walk(
-            db, run, doc, ctx, active, start_index, completed_stateful, done_node_ids
-        )
-        if paused_index is not None:
+        stopped: Optional[str] = None
+        failed, paused_index = False, None
+        try:
+            failed, paused_index = _walk(
+                db, run, doc, ctx, active, start_index, completed_stateful, done_node_ids
+            )
+            if paused_index is not None:
+                stopped = _stop_reason(db, run)
+        except RunStopped as stop:
+            stopped = str(stop)
+        if stopped is not None:
+            run.status = RUN_CANCELLED
+            run.error = stopped
+            run.finished_at = _now()
+            run.paused_node_id = None
+            run.resume_state_json = None
+            run_wait_cleanup(db, run)
+        elif paused_index is not None:
             # Parked (AC-WFP-41): downstream nodes are NOT marked skipped, the
             # run leaves no lease behind (`waiting` is not `running`), and the
             # walk snapshot is what a later `resume_run` re-enters.

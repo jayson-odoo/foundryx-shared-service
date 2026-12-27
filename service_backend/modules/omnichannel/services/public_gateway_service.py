@@ -153,6 +153,13 @@ def _window_refusal(
     return err
 
 
+def _colleague(sender) -> Optional[str]:
+    """The person a send names, unless the caller says it was automatic."""
+    if sender is None or sender.automated:
+        return None
+    return sender.displayName
+
+
 def _attribution(sender) -> Optional[dict]:
     """`metadata_extra` for a send that names its consumer-side author
     (Track A S3); None leaves the send exactly as before."""
@@ -959,11 +966,14 @@ class PublicGatewayService:
 
     def set_conversation_state(
         self, tenant_id: str, workspace_id: str, identifier: str, *, open_: bool,
-        fmt: str = FORMAT_GUIDE,
+        fmt: str = FORMAT_GUIDE, actor=None,
     ):
         from .conversation_service import ConversationService, InvalidPatch
+        from .run_stops import ACTOR_NAME
 
         contact = self._resolve_contact(tenant_id, workspace_id, identifier)
+        if actor is not None and actor.type == "user" and actor.name:
+            self.db.info[ACTOR_NAME] = actor.name
         try:
             thread = ConversationService(self.db).patch_thread(
                 contact.id, tenant_id, status="OPEN" if open_ else "CLOSED",
@@ -971,6 +981,8 @@ class PublicGatewayService:
             )
         except InvalidPatch as exc:
             raise ApiError(422, "invalid_request", str(exc)) from exc
+        finally:
+            self.db.info.pop(ACTOR_NAME, None)
         return self._after_patch(tenant_id, contact.id, thread, fmt=fmt)
 
     def _after_patch(self, tenant_id: str, contact_id: str, thread, *, fmt: str = FORMAT_GUIDE):
@@ -1227,6 +1239,7 @@ class PublicGatewayService:
                 return claimed, True  # completed → replay the stored id
 
         self.messages.stored_message_id = None
+        self.messages.colleague_reply = _colleague(req.sender)
         try:
             message_id = self._do_send(tenant_id, workspace_id, key_id, req)
         except Exception as exc:
@@ -1664,6 +1677,7 @@ class PublicGatewayService:
                     )
                 return claimed, True
         self.messages.stored_message_id = None
+        self.messages.colleague_reply = _colleague(sender)
         try:
             # After the replay check, as the JSON path does; a refusal releases the key.
             channel = self._workspace_channel(tenant_id, workspace_id, channel_id=channel_id)

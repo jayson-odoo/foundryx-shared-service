@@ -162,6 +162,7 @@ class ContactEraseService:
         repo.delete_identities(contact_id, tenant_id)
         repo.delete_tag_links(contact_id, tenant_id)
         repo.delete_host_events(contact_id, tenant_id)
+        repo.delete_contact_runs(contact_id, tenant_id)
         repo.delete_waits(contact_id, tenant_id)
         repo.delete_fires(contact_id, tenant_id)
         repo.delete_recipients(contact_id, tenant_id)

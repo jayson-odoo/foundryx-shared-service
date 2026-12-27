@@ -1016,6 +1016,28 @@ class HostConnection(OmniBase):
     )
 
 
+class ContactRun(OmniBase):
+    """Which chat a key-built workflow's run belongs to (ecohub-nextjs #1479),
+    for the chat's running list and for stopping it. ``run_id`` and
+    ``workflow_id`` are core row ids held as plain columns, resolved with the
+    tenant; ``contact_id`` is a soft ref and a contact erase removes the rows."""
+
+    __tablename__ = "contact_runs"
+
+    id = Column(String, primary_key=True, default=_uuid)
+    tenant_id = Column(String, nullable=False)
+    workspace_id = Column(String, ForeignKey("workspaces.id"), nullable=False)
+    contact_id = Column(String, nullable=False)
+    run_id = Column(String, nullable=False, unique=True)
+    workflow_id = Column(String, nullable=False)
+    stop_reason = Column(Text, nullable=True)
+    # True from the run's first pause until its end is reported.
+    paused = Column(Boolean, nullable=False, default=False)
+    created_at = Column(UTCDateTime(), server_default=func.now(), nullable=False)
+
+    __table_args__ = (Index("ix_contact_runs_contact", "tenant_id", "contact_id"),)
+
+
 class HostEvent(OmniBase):
     """A change the host app reported (ecohub-nextjs #1480), kept so a repeat of
     its ``event_id`` does nothing. ``contact_id`` is a soft ref; a contact

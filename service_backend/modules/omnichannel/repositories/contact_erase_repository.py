@@ -15,6 +15,7 @@ from ..models import (
     BroadcastRecipient,
     Contact,
     ContactChannelIdentity,
+    ContactRun,
     ContactTagLink,
     HostEvent,
     ConversationEvent,
@@ -279,6 +280,11 @@ class ContactEraseRepository:
         self.db.query(ContactChannelIdentity).filter(
             ContactChannelIdentity.tenant_id == tenant_id,
             ContactChannelIdentity.contact_id == contact_id,
+        ).delete(synchronize_session=False)
+
+    def delete_contact_runs(self, contact_id: str, tenant_id: str) -> None:
+        self.db.query(ContactRun).filter(
+            ContactRun.tenant_id == tenant_id, ContactRun.contact_id == contact_id
         ).delete(synchronize_session=False)
 
     def delete_host_events(self, contact_id: str, tenant_id: str) -> None:

@@ -1630,6 +1630,9 @@ class PublicSenderAttribution(ApiModel):
     externalId: str
     displayName: str
     avatarUrl: Optional[str] = None
+    # True for an AI or automatic send: it is not a colleague's reply, so it
+    # does not stop automations (ecohub-nextjs #1479). Not stored.
+    automated: bool = False
 
     @field_validator("externalId")
     @classmethod
@@ -1966,6 +1969,41 @@ class PublicContactEventRequest(BaseModel):
         if self.source == "automation" and self.causedBy is None:
             raise ValueError("causedBy.runId is required for an automation's change")
         return self
+
+
+class PublicConversationActor(BaseModel):
+    type: Literal["user", "automation", "customer"]
+    staffId: Optional[str] = Field(default=None, max_length=128)
+    name: Optional[str] = Field(default=None, max_length=200)
+
+
+class PublicConversationStateRequest(BaseModel):
+    """Optional body of open and close: who did it."""
+
+    actor: Optional[PublicConversationActor] = None
+
+
+class PublicContactRunItem(ApiModel):
+    runId: str
+    workflowId: str
+    workflowName: str
+    status: str
+    startedAt: datetime
+    waitingOn: Optional[Literal["wait", "question"]] = None
+
+
+class PublicContactRunsResponse(ApiModel):
+    data: List[PublicContactRunItem]
+
+
+class PublicStopRunRequest(BaseModel):
+    staffId: str = Field(min_length=1, max_length=128)
+    staffName: str = Field(min_length=1, max_length=200)
+
+
+class PublicStopRunResponse(ApiModel):
+    runId: str
+    status: str
 
 
 class PublicContactEventResponse(ApiModel):

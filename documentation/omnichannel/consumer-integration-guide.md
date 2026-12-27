@@ -10,6 +10,7 @@
 >
 > | Date | Change |
 > |----|----|
+> | **2026-12-28** | **Stop when and running automations** (section 6a). `sender.automated` on `POST /messages`, optional `actor` on conversation open/close, `GET /contacts/{identifier}/runs`, Stop, and the opt-in `automation.run` webhook. Additive. |
 > | **2026-12-28** | **Changes your app made** (section 6a). New `POST /contacts/{identifier}/events` for assignment and field changes: it starts Conversation assigned and Contact field updated automations. Additive. |
 > | **2026-12-28** | **Tags and lifecycle stages under the workspace key** (section 6a). New `GET`/`POST /contact-tags`, `GET /lifecycle-stages` and `POST /contacts/{identifier}/tags` (add and remove, leaving the rest). Additive. |
 > | **2026-12-27** | **Which chat was closed or opened, version 4** (sections 3b, 7). At payload version 4, `contact.updated` carries `statusChange {status, channelId, source, runId}` when a change moves the conversation into or out of closed, and a version 4 endpoint also gets a `contact.updated` when a customer message reopens a closed conversation. Versions 1 to 3 are unchanged. |
@@ -634,6 +635,18 @@ For a host app that keeps the assignee and its own contact fields itself. Send o
 * `assignee: null` means unassigned. `fields`: 1 to 50; `from` and `to` are text or `null`.
 * `202 {"accepted":true,"duplicate":false}`. A repeated `eventId` answers `duplicate: true`. `404` for a contact outside your workspace, `422` for an incomplete body. Do not retry a `4xx`; retry `5xx`, `429` and timeouts.
 * Conversation assigned gives `trigger.assigneeStaffId`, `.assigneeStaffName`, `.previousAssigneeStaffId`, `.previousAssigneeStaffName`, and is filtered by your staff. Contact field updated gives `trigger.fieldKey`, `.fromValue`, `.toValue`.
+
+### Stop when, and automations running in a chat
+
+An automation can be set to stop its waiting runs when a colleague replies, when a colleague assigns the chat, or when the chat is closed. Tell us who acted:
+
+* `POST /messages`: a send with `sender` is a colleague's reply. Send `sender.automated: true` on every AI or automatic send. A send without `sender` is never a reply.
+* `POST /contacts/{identifier}/conversation/open` and `/close` take an optional body `{"actor":{"type":"user|automation|customer","staffId":"...","name":"..."}}`.
+* Assignment comes from your `conversation.assigned` events with `source: "user"`.
+
+`GET /contacts/{identifier}/runs` lists the chat's unfinished runs: `{"data":[{"runId","workflowId","workflowName","status","startedAt","waitingOn"}]}` (`waitingOn` = `wait`, `question` or `null`). `POST /contacts/{identifier}/runs/{runId}/stop` with `{"staffId","staffName"}` answers `{"runId","status":"cancelled"}`; a finished run answers with its own status; a run of another chat or workspace is `404`.
+
+Subscribe an endpoint to `automation.run` to follow without polling. `data.run` = `{id, workflowId, workflowName, contactId, state, waitingOn, status, reason}`; `state` is `waiting` when a run first pauses and `ended` when a paused run finishes or is stopped. The envelope `id` is `<runId>:<state>`.
 
 ### Add an internal comment (note) - `POST /api/v1/omnichannel/contacts/{identifier}/comments`
 

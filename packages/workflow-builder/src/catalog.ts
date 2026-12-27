@@ -39,6 +39,7 @@ function mapField(raw: Record<string, unknown>): NodeFieldDef {
     mergeable: raw.mergeable === true ? true : undefined,
     options,
     showWhen,
+    default: typeof raw.default === 'boolean' ? raw.default : undefined,
   };
 }
 

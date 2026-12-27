@@ -9,6 +9,9 @@ A pull request that changes an exported type file (`types/index.d.ts`, `src/type
 
 ## [Unreleased]
 
+### Added
+- Stop when: the server's triggers carry three switches, ticked on a new node (catalog field `default`).
+
 ### Changed
 - An optional staff field (Conversation assigned, "Assignee") offers Anyone, and no longer makes a node need `staff`.
 

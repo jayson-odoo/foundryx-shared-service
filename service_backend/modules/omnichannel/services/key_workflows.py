@@ -600,6 +600,28 @@ def _node_item(kind: str, d: Any, members: List[Dict[str, str]]) -> Dict[str, An
     }
 
 
+_STOP_WHEN = (
+    ("stopOnReply", "Stop when a colleague replies"),
+    ("stopOnAssign", "Stop when a colleague assigns the chat"),
+    ("stopOnClose", "Stop when the chat is closed"),
+)
+
+
+def _offer_stop_when(nodes: List[Dict[str, Any]]) -> None:
+    """Every trigger that starts in one chat carries "Stop when" (#1479), on for
+    a new node. A saved definition without the keys keeps running as before."""
+    for node in nodes:
+        if node["kind"] != "trigger" or node["type"] == "omnichannel.broadcast_completed":
+            continue
+        node["fields"] = node["fields"] + [
+            {
+                **_field_item(NodeField(key=key, label=label, type="boolean")),
+                "default": True,
+            }
+            for key, label in _STOP_WHEN
+        ]
+
+
 def _filter_by_host_staff(nodes: List[Dict[str, Any]]) -> None:
     """A host that assigns chats reports its own staff, so Conversation assigned
     filters by them in place of our workspace members."""
@@ -899,6 +921,7 @@ class KeyWorkflowService:
         )
         if supports_assign_to(host_actions):
             _filter_by_host_staff(nodes)
+        _offer_stop_when(nodes)
         channels = (
             self.db.query(Channel.id, Channel.name)
             .filter(
