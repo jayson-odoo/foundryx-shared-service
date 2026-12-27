@@ -6,6 +6,10 @@ that parked run, plus the answer spec and retry counters. Core never imports
 this file: the module registers `delete_for_run` as a core parked-run cleanup
 and calls `executor.resume_run(...)` itself.
 
+A wait row is written and committed before its run is parked. So a claim acts
+only on a parked run, and deletes the row in the same commit that resumes it: a
+run is never left waiting with no row to wake it.
+
 Every query here is tenant-scoped. `run_id`/`workflow_id` are core `public` row
 ids stored in a module table (BL-030, plain columns) - resolved tenant-scoped at
 use time, never with a bare `get_by_id` (the polymorphic stored-id house rule).
@@ -15,8 +19,17 @@ import re
 from datetime import datetime, timedelta, timezone
 from typing import Any, Dict, List, Optional, Tuple
 
+from sqlalchemy import and_, exists
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
+
+from app.models.workflow import (
+    RUN_PENDING,
+    RUN_RUNNING,
+    RUN_WAITING,
+    WorkflowRun,
+    WorkflowRunNode,
+)
 
 from ..models import Contact, WorkflowWait
 
@@ -36,6 +49,15 @@ ANSWER_TYPES = ("text", "choice", "number", "email", "phone")
 # Ports the Ask node branches on (mirrors the catalog entry's `ports`).
 PORT_ANSWER = "answer"
 PORT_TIMEOUT = "timeout"
+
+# The steps that park a run on a wait row.
+PARKING_NODE_TYPES = ("omnichannel.ask_question", "omnichannel.wait")
+LOST_WAIT_REASON = "The run lost the record it was waiting on and could not be resumed."
+
+# Where a wait's run stands (`_run_state`).
+_PARKED = "parked"  # waiting at the wait's step: it can be resumed
+_PARKING = "parking"  # still being walked: leave the row for later
+_GONE = "gone"  # finished, deleted or parked elsewhere: the row is stale
 
 _EMAIL_RE = re.compile(r"^[^@\s]+@[^@\s.]+\.[^@\s]+$")
 
@@ -123,6 +145,9 @@ def open_wait(
         retry_count=0,
         deadline_at=deadline_at,
         is_test=is_test,
+        # Set here, on the clock an inbound message's arrival is read from
+        # (the column default is the transaction's start).
+        created_at=_now(),
     )
     try:
         with db.begin_nested():
@@ -215,6 +240,7 @@ def _snapshot(wait: WorkflowWait) -> Dict[str, Any]:
         "is_test": bool(wait.is_test),
         "retry_count": int(wait.retry_count or 0),
         "spec": dict(wait.answer_spec_json or {}),
+        "created_at": wait.created_at,
     }
 
 
@@ -229,6 +255,47 @@ def _claim_delete(db: Session, snap: Dict[str, Any]) -> bool:
     )
     db.commit()
     return bool(deleted)
+
+
+def _run_state(db: Session, snap: Dict[str, Any]) -> str:
+    row = (
+        db.query(WorkflowRun.status, WorkflowRun.paused_node_id)
+        .filter(WorkflowRun.id == snap["run_id"], WorkflowRun.tenant_id == snap["tenant_id"])
+        .first()
+    )
+    if row is None:
+        return _GONE
+    status, paused_node_id = row
+    if status == RUN_WAITING and paused_node_id == snap["node_id"]:
+        return _PARKED
+    return _PARKING if status in (RUN_PENDING, RUN_RUNNING) else _GONE
+
+
+def _claim_and_resume(
+    db: Session, snap: Dict[str, Any], *, branch: Optional[str], output: Dict[str, Any]
+) -> bool:
+    """Claim a parked run's wait and resume it in ONE commit (`resume_run`
+    commits the delete together with the run's new status). Nothing resumed, or
+    a failure on the way, keeps the row. Only the caller whose DELETE matched
+    may resume, so two claimers never both resume (AC-WFP-49)."""
+    from app.workflow_engine.executor import resume_run
+
+    try:
+        deleted = (
+            db.query(WorkflowWait)
+            .filter(WorkflowWait.id == snap["id"], WorkflowWait.tenant_id == snap["tenant_id"])
+            .delete(synchronize_session=False)
+        )
+        resumed = bool(deleted) and resume_run(
+            db, snap["run_id"], snap["tenant_id"],
+            node_id=snap["node_id"], output=output, branch=branch,
+        ) is not None
+    except Exception:
+        db.rollback()
+        raise
+    if not resumed:
+        db.rollback()
+    return resumed
 
 
 def _claim_retry(db: Session, snap: Dict[str, Any], seen: int) -> bool:
@@ -280,35 +347,40 @@ def _send(db: Session, snap: Dict[str, Any], body: str) -> None:
         logger.exception("workflow wait %s: re-ask send failed", snap["id"])
 
 
-def _resume(db: Session, snap: Dict[str, Any], *, branch: Optional[str], output: Dict[str, Any]) -> None:
-    from app.workflow_engine.executor import resume_run
-
-    resume_run(
-        db, snap["run_id"], snap["tenant_id"],
-        node_id=snap["node_id"], output=output, branch=branch,
-    )
-
-
 def resume_from_inbound(
-    db: Session, *, contact: Contact, tenant_id: str, text: Optional[str]
+    db: Session,
+    *,
+    contact: Contact,
+    tenant_id: str,
+    text: Optional[str],
+    arrived_at: Optional[datetime] = None,
 ) -> bool:
     """The inbound hook (AC-WFP-45/46/47). Returns True when the message was
     CONSUMED by an open question - the caller then skips its
     `omnichannel.message_received` dispatch entirely (D-A5-8 / F2).
 
-    A message that is not an answer (no open wait) returns False and flows on
-    unchanged."""
+    A message that is not an answer returns False and flows on unchanged: no
+    open wait, a question opened after the message arrived (``arrived_at``), or
+    a run that is not parked on its question yet."""
     wait = find_open_question(db, tenant_id, contact.id, contact.workspace_id)
     if wait is None:
         return False
     snap = _snapshot(wait)
+    if arrived_at is not None and snap["created_at"] > arrived_at:
+        return False
+    state = _run_state(db, snap)
+    if state == _PARKING:
+        return False
+    if state == _GONE:
+        _claim_delete(db, snap)  # a stale row would block the next question
+        return False
     spec = snap["spec"]
     ok, output = validate_answer(spec, text)
     if ok:
-        if not _claim_delete(db, snap):
-            return False  # lost the race - another worker resumed it
-        _resume(db, snap, branch=PORT_ANSWER, output={**output, "timedOut": False, "reason": ""})
-        return True
+        # False = lost the race, another worker resumed it.
+        return _claim_and_resume(
+            db, snap, branch=PORT_ANSWER, output={**output, "timedOut": False, "reason": ""}
+        )
 
     retry_limit = int(spec.get("retryLimit") or 0)
     seen = snap["retry_count"]
@@ -319,9 +391,7 @@ def resume_from_inbound(
         return True
 
     # Retry cap reached - close the wait and take the timeout port.
-    if not _claim_delete(db, snap):
-        return False
-    _resume(
+    return _claim_and_resume(
         db,
         snap,
         branch=PORT_TIMEOUT,
@@ -333,7 +403,40 @@ def resume_from_inbound(
             "reason": "invalid",
         },
     )
-    return True
+
+
+def _cancel_runs_without_wait(db: Session, limit: int) -> int:
+    """A run parked on one of our steps with no wait row can never be woken:
+    cancel it. Nothing is sent."""
+    from app.workflow_engine.parking import cancel_parked_run
+
+    has_wait = exists().where(
+        WorkflowWait.tenant_id == WorkflowRun.tenant_id, WorkflowWait.run_id == WorkflowRun.id
+    )
+    rows = (
+        db.query(WorkflowRun.id, WorkflowRun.tenant_id)
+        .join(
+            WorkflowRunNode,
+            and_(
+                WorkflowRunNode.run_id == WorkflowRun.id,
+                WorkflowRunNode.node_id == WorkflowRun.paused_node_id,
+            ),
+        )
+        .filter(
+            WorkflowRun.status == RUN_WAITING,
+            WorkflowRunNode.node_type.in_(PARKING_NODE_TYPES),
+            ~has_wait,
+        )
+        .limit(limit)
+        .all()
+    )
+    cancelled = 0
+    for run_id, tenant_id in rows:
+        if cancel_parked_run(db, run_id, tenant_id, reason=LOST_WAIT_REASON) is not None:
+            db.commit()
+            logger.warning("workflow run %s had no wait row and was cancelled", run_id)
+            cancelled += 1
+    return cancelled
 
 
 def sweep_due_waits(
@@ -341,14 +444,16 @@ def sweep_due_waits(
 ) -> Dict[str, int]:
     """Beat sweep (AC-WFP-49/50, D-A5-10). Idempotent, bounded, tenant-scoped
     per row: a question times out on its `timeout` port, a plain wait resumes on
-    its single out port. A row whose run is gone (or is no longer parked) is
-    discarded with a log - never resumed twice."""
+    its single out port. A row whose run is not parked yet is left for the next
+    tick; a row whose run is gone is discarded with a log. A parked run that
+    has no row is cancelled."""
     current = now or _now()
+    batch = max(1, min(limit, SWEEP_BATCH))
     rows = (
         db.query(WorkflowWait)
         .filter(WorkflowWait.deadline_at <= current)
         .order_by(WorkflowWait.deadline_at.asc())
-        .limit(max(1, min(limit, SWEEP_BATCH)))
+        .limit(batch)
         .all()
     )
     # Snapshot EVERY row up front (plan 31 review S2), before any claim commits.
@@ -363,40 +468,26 @@ def sweep_due_waits(
     resumed = 0
     discarded = 0
     for snap in snaps:
-        kind = snap["kind"]
-        run_id = snap["run_id"]
-        node_id = snap["node_id"]
-        tenant_id = snap["tenant_id"]
-        if not _claim_delete(db, snap):
-            continue
         try:
-            from app.models.workflow import RUN_WAITING, WorkflowRun
-            from app.workflow_engine.executor import resume_run
-
-            run = (
-                db.query(WorkflowRun)
-                .filter(
-                    WorkflowRun.id == run_id,
-                    WorkflowRun.tenant_id == tenant_id,
-                    WorkflowRun.status == RUN_WAITING,
-                )
-                .first()
-            )
-            if run is None:
-                logger.info(
-                    "workflow wait for run %s discarded: run missing or no longer parked", run_id
-                )
-                discarded += 1
+            state = _run_state(db, snap)
+            if state == _PARKING:
                 continue
-            if kind == KIND_DELAY:
-                resume_run(
-                    db, run_id, tenant_id, node_id=node_id,
+            if state == _GONE:
+                if _claim_delete(db, snap):
+                    logger.info(
+                        "workflow wait for run %s discarded: run missing or no longer parked",
+                        snap["run_id"],
+                    )
+                    discarded += 1
+                continue
+            if snap["kind"] == KIND_DELAY:
+                done = _claim_and_resume(
+                    db, snap, branch=None,
                     output={"resumedAt": current.isoformat().replace("+00:00", "Z")},
-                    branch=None,
                 )
             else:
-                resume_run(
-                    db, run_id, tenant_id, node_id=node_id,
+                done = _claim_and_resume(
+                    db, snap, branch=PORT_TIMEOUT,
                     output={
                         "answer": None,
                         "answerRaw": "",
@@ -404,13 +495,18 @@ def sweep_due_waits(
                         "timedOut": True,
                         "reason": "timeout",
                     },
-                    branch=PORT_TIMEOUT,
                 )
-            resumed += 1
+            resumed += int(done)
         except Exception:  # noqa: BLE001 - one bad row never kills the sweep
-            logger.exception("workflow wait sweep failed for run %s", run_id)
+            logger.exception("workflow wait sweep failed for run %s", snap["run_id"])
             db.rollback()
-    return {"resumed": resumed, "discarded": discarded}
+    cancelled = 0
+    try:
+        cancelled = _cancel_runs_without_wait(db, batch)
+    except Exception:  # noqa: BLE001 - the recovery never breaks the sweep
+        logger.exception("workflow wait recovery failed")
+        db.rollback()
+    return {"resumed": resumed, "discarded": discarded, "cancelled": cancelled}
 
 
 # ── lifecycle cleanup ───────────────────────────────────────────────────────
