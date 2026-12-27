@@ -1507,6 +1507,7 @@ function HostStaffPicker({
   if (multiple) {
     return (
       <MultiSelect
+        named
         options={options}
         value={picked}
         onChange={onChange}
@@ -2218,6 +2219,7 @@ export function NodeConfigDrawer({
       }
       return wrap(
         <MultiSelect
+          named
           options={options}
           value={picked}
           onChange={(next) => onConfigChange(node.id, { [field.key]: next })}
@@ -2283,6 +2285,7 @@ export function NodeConfigDrawer({
           : [];
       return wrap(
         <MultiSelect
+          named
           options={[
             ...(field.options ?? []),
             ...(workspace?.lifecycleStages ?? []).map((s) => ({ value: s.id, label: s.name })),

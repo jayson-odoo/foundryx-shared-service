@@ -41,7 +41,7 @@ function SecretInput({
         className="min-w-0 flex-1"
       />
       <Button type="button" size="sm" disabled={busy || !value} onClick={() => onSave(value)}>
-        Save
+        Save value
       </Button>
       {onCancel && (
         <Button type="button" variant="ghost" size="sm" onClick={onCancel}>

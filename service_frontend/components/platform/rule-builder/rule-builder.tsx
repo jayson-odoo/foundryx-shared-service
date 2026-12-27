@@ -279,6 +279,7 @@ export function RuleBuilder({
         disabled={disabled}
         onChange={update}
         operatorTable={operatorTable}
+        addBlocked={Boolean(noFactsNote) && facts.length === 0}
       />
     </div>
   );
@@ -297,6 +298,8 @@ interface GroupEditorProps {
   onChange: (group: DraftGroup) => void;
   /** Removes THIS group from its parent - absent on the root. */
   onRemove?: () => void;
+  /** There is nothing to compare yet, and a note already says why. */
+  addBlocked?: boolean;
 }
 
 function GroupEditor({
@@ -311,6 +314,7 @@ function GroupEditor({
   onChange,
   onRemove,
   operatorTable,
+  addBlocked = false,
 }: GroupEditorProps) {
   function updateRule(key: string, next: DraftRule | null) {
     onChange({
@@ -354,7 +358,7 @@ function GroupEditor({
       {group.rules.length === 0 && depth === 0 && (
         <p className="text-xs text-muted-foreground">
           No conditions - always allowed
-          {disabled || !facts.length ? '.' : ' (add one below).'}
+          {disabled || addBlocked ? '.' : ' (add one below).'}
         </p>
       )}
 
@@ -397,7 +401,7 @@ function GroupEditor({
             type="button"
             variant="outline"
             size="sm"
-            disabled={!facts.length}
+            disabled={addBlocked}
             onClick={() =>
               onChange({ ...group, rules: [...group.rules, newCondition()] })
             }
@@ -409,7 +413,7 @@ function GroupEditor({
               type="button"
               variant="ghost"
               size="sm"
-              disabled={!facts.length}
+              disabled={addBlocked}
               onClick={() =>
                 onChange({
                   ...group,

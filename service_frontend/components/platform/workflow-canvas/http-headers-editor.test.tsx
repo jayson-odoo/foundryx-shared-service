@@ -51,7 +51,7 @@ describe('HttpHeadersEditor', () => {
     expect(screen.queryByLabelText('Value 1')).toBeNull();
     fireEvent.click(screen.getByRole('button', { name: 'Replace' }));
     fireEvent.change(screen.getByLabelText('Secret 1'), { target: { value: 'next' } });
-    fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Save value' }));
     await waitFor(() =>
       expect(secrets.replace).toHaveBeenCalledWith('sec_1', { value: 'next', host: 'api.example.com' }),
     );
@@ -61,7 +61,7 @@ describe('HttpHeadersEditor', () => {
     const { secrets } = setup([SAVED], 'https://other.example.net/v1');
     expect(screen.getByText(/Enter it again for other.example.net/)).toBeInTheDocument();
     fireEvent.change(screen.getByLabelText('Secret 1'), { target: { value: 'next' } });
-    fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Save value' }));
     await waitFor(() =>
       expect(secrets.create).toHaveBeenCalledWith({ value: 'next', host: 'other.example.net' }),
     );
