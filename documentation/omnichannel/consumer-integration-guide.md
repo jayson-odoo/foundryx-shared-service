@@ -10,6 +10,7 @@
 >
 > | Date | Change |
 > |----|----|
+> | **2026-12-27** | **Note event** (section 7). New opt-in webhook event `message.note`: a note saved by a workflow's Add comment step. Additive: an endpoint that does not subscribe sees no change. |
 > | **2026-12-22** | **Ad referral, version 3** (sections 3b, 6e, 7, 9.1). When a customer starts or resumes a chat from a Meta Click to WhatsApp, Click to Messenger or Click to Instagram ad, Foundryx now keeps the ad's identifiers. At payload version 3 (`X-Fx-Api-Version: 3`, or an endpoint with `payloadVersion: 3`) `MessageItem` gains `referral` (null when the message did not come from an ad), and a new `contact.referral` event reports an ad click on an existing thread that carried no message. Versions 1 and 2 are unchanged byte for byte, and an endpoint below version 3 is never sent `contact.referral`. Past messages have no referral: Meta did not send it to us before. |
 > | **2026-12-22** | **All runs and run retention under the API key** (section 6c). New `GET /workflows/runs` (every run of every workflow your workspace owns, newest first, filters `workflow_id`, `status`, `from`, `to`) and `GET` / `PUT /workflows/settings` (`runRetentionDays`, 1 to 3650, default 30). Additive and not breaking: no existing route, field or code changes. |
 > | **2026-12-21** | **Embed assertion `exp` is enforced** (section 12.2). An embed assertion must carry `exp`, at most 15 minutes ahead (60 s clock-skew allowance); otherwise `POST /embed/session` answers `401 invalid_assertion` with "Assertion must carry an exp claim." or "Assertion exp must be at most 15 minutes ahead." The guide already documented `exp = iat + 900`, so an assertion minted as documented is unaffected. |
@@ -1120,6 +1121,7 @@ Foundryx POSTs a **signed JSON envelope** to each callback URL you registered fo
 | `message.outbound` | Foundryx sends a message on your channel (your API call, a workflow, an inbox agent or a broadcast). **Opt-in**: you receive nothing new unless you subscribe to it |
 | `message.status` | A message you sent changes state (SENT/DELIVERED/READ/FAILED). `SENT` fires when Meta accepts the send and `FAILED` fires on a synchronous send failure, as well as on the later delivery receipts |
 | `message.reaction` | A reaction is added/removed on a message |
+| `message.note` | A workflow's **Add comment** step saved an internal note. **Opt-in**: you receive nothing unless you subscribe to it. Staff notes and notes added with `POST /contacts/{identifier}/comments` are not sent |
 | `contact.erased` | A contact was erased with `DELETE /contacts/{identifier}`. **Opt-in** (§6a). `data` is `{ "contactId", "erasedAt" }` and nothing else |
 | `contact.referral` | A contact tapped a Meta ad and opened an existing thread without sending a message (Messenger or Instagram `referral`). **Opt-in, version 3 only**: an endpoint on version 1 or 2 never receives it. `data` is `{ "contact": { ThreadItem }, "referral": { … } }`, the referral shaped as in §9.1 |
 | `host.action` | **Opt-in, a request rather than a notification.** A workflow's "Update contact field" step with a host field key (`ecohub:...`) POSTs this event, signed as every other event, to the workspace's ACTIVE all-channels endpoint that lists it, and waits up to 15 seconds for the answer. `data` is `{ "action": "update_field", "contactId", "conversationId", "fieldKey", "value", "clear", "runId" }`: `value` is the merge-rendered text (`null` when `clear` is true). Answer `200 {"ok": true}` once the field is written. Any other status, or `{"ok": false}`, fails the run; the run shows your `message` (a string in the JSON body) when you send one. There is no retry: `X-Fx-Event-Id` is `{runId}:{nodeId}`, stable for the step, so you can recognise a repeat. It is never sent for a test run |
@@ -1166,6 +1168,16 @@ Foundryx POSTs a **signed JSON envelope** to each callback URL you registered fo
   Unlike an inbound message, an outbound message has a sender, so `message.senderType`, `message.senderId` and `message.senderName` can be filled on `message.outbound`. For a send made with your API key, `senderId` is an `apikey:<id>` value (the key's id, not a person); for an inbox agent it is that user's id; for an embedded-UI agent `senderId` can be `null` and `senderExternalAgentId` carries the agent; for a workflow or broadcast both can be `null`. Do not assume a user id. For a voice message `mimeType` is `audio/ogg`, the type that is actually sent, and `GET` messages reports the same.
 
   One event per new outbound message. It does **not** fire for internal notes, reactions (those stay `message.reaction`), inbound messages, migrated/imported history, or workflow test sandbox sends. An idempotent `POST /messages` replay creates no new message and so no second event. A problem enqueueing this event never fails or undoes the send.
+* `**message.note**` - `id` = `{messageId}:note` (the same on every delivery attempt: dedupe on it).
+
+  ```json
+  { "message": { /* MessageItem (§9.1), senderType SYSTEM, channelId null */ },
+    "source": "workflow",
+    "workflow": { "id": "wf_1", "name": "Site visit follow up", "runId": "run_1" } }
+  ```
+
+  There is no `contact` object on purpose: a note must not move your last message, unread count or reply window. The envelope `channelId` is the channel of the message or conversation that started the run, or `null` when the run had none (a tag or field trigger). A note is internal: never send it to the customer. Workflow test sandbox runs send nothing.
+
 * `**message.status**` - `id` = `{messageId}:{deliveryStatus}` (one per transition).
 
   ```json

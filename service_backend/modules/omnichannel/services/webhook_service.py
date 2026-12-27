@@ -54,6 +54,8 @@ EVENT_TYPES = (
     # Meta ad click on an existing thread; only payload version 3 endpoints
     # are sent it (`payload_version.EVENT_MIN_VERSION`).
     "contact.referral",
+    # A note saved by a workflow's Add comment step (not staff or API notes).
+    "message.note",
     # Never fanned out: the signed call a workflow makes to the host app for a
     # host-owned field (`host_field_update.py`). Only an endpoint that lists
     # it is called.

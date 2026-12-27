@@ -17,6 +17,7 @@ immediately (matching the UI's synchronous commit) rather than deferring to
 the run's end-of-loop commit - AC-WFP-32 documents that an already-committed
 step is never rolled back by a later node's failure.
 """
+import logging
 from datetime import datetime, timezone
 from typing import Any, Dict, List, Optional
 
@@ -25,11 +26,20 @@ from sqlalchemy.orm import Session
 from app.repositories.module_repository import ModuleRepository
 from app.workflow_engine.context import render_field
 
-from ..models import Channel, Contact, Status, WorkflowOwner, Workspace, WorkspaceMember
+from ..models import (
+    Channel,
+    Contact,
+    ConversationMessage,
+    Status,
+    WorkflowOwner,
+    Workspace,
+    WorkspaceMember,
+)
 from app.models.status import Status as CoreStatus
 from app.models.user import User
+from app.models.workflow import Workflow
 from ..repositories.contact_repository import ContactRepository
-from ..schemas import SendMessageRequest
+from ..schemas import MessageItem, SendMessageRequest
 from .close_reason_service import CloseReasonInactive, CloseReasonNotFound
 from .contact_field_service import ContactFieldService
 from .contact_profile_service import ContactProfileService, ProfilePatchError
@@ -51,6 +61,9 @@ from .message_service import MessageService, SendRejected
 # workspace roster (orthogonal to `team`'s own round_robin/least_open
 # STRATEGY, which only applies once a team is selected).
 ASSIGN_MODES = ("user", "team", "round_robin", "unassign")
+
+
+logger = logging.getLogger(__name__)
 
 
 class ActionError(Exception):
@@ -601,7 +614,78 @@ def omnichannel_add_comment(
         raise ActionError("Contact not found.") from exc
     except SendRejected as exc:
         raise ActionError(exc.message) from exc
+    _forward_note(db, tenant_id, contact, item, ctx)
     return {"messageId": item.id}
+
+
+def _forward_note(
+    db: Session, tenant_id: str, contact: Contact, item: MessageItem, ctx: Dict[str, Any]
+) -> None:
+    """Send `message.note` to the subscribed webhook endpoints. The envelope id
+    is the note's own id, the same on every delivery attempt. No contact thread:
+    a note moves no last message, unread count or reply window. The note is
+    already saved, so nothing here fails the step."""
+    if ctx.get("_workflow.sandboxOnly") is True:
+        return
+    message_id = item.id
+    try:
+        from .webhook_delivery import (
+            consumer_message_payload,
+            enqueue_event,
+            enqueue_workspace_event,
+        )
+
+        workflow_id = str(ctx.get("_workflow.workflowId") or "") or None
+        workflow_name = (
+            db.query(Workflow.name)
+            .filter(Workflow.id == workflow_id, Workflow.tenant_id == tenant_id)
+            .scalar()
+        )
+        workflow = {
+            "id": workflow_id,
+            "name": workflow_name,
+            "runId": str(ctx.get("_workflow.runId") or "") or None,
+        }
+        # The channel of the message or conversation that started the run, when
+        # this contact started it and the channel is in their workspace.
+        channel = None
+        started_by = str(ctx.get("trigger.contact.id") or "")
+        channel_id = str(ctx.get("trigger.channel.id") or ctx.get("trigger.channelId") or "")
+        if channel_id and started_by in ("", contact.id):
+            channel = (
+                db.query(Channel)
+                .filter(
+                    Channel.id == channel_id,
+                    Channel.tenant_id == tenant_id,
+                    Channel.workspace_id == contact.workspace_id,
+                )
+                .first()
+            )
+        row = (
+            db.query(ConversationMessage)
+            .filter(
+                ConversationMessage.id == message_id, ConversationMessage.tenant_id == tenant_id
+            )
+            .one()
+        )
+
+        def data():  # built per endpoint payload version
+            return {
+                "message": consumer_message_payload(item, row),
+                "source": "workflow",
+                "workflow": workflow,
+            }
+
+        event_id = f"{message_id}:note"
+        if channel is not None:
+            enqueue_event(db, channel, "message.note", event_id, data)
+        else:
+            enqueue_workspace_event(
+                db, tenant_id, contact.workspace_id, "message.note", event_id, data
+            )
+    except Exception:  # noqa: BLE001 - forwarding never fails the step
+        db.rollback()
+        logger.exception("message.note forwarding failed for %s", message_id)
 
 
 # ── omnichannel.ask_question / omnichannel.wait (AC-WFP-43/44/50/53) ────────
