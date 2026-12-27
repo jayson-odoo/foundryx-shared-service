@@ -95,9 +95,13 @@ loopback port range below (dreamz owns 8000/8010/3001/3011).
 |---|---|---|---|
 | backend (API) | `:8200` | `:8210` | gunicorn/UvicornWorker, `/health` |
 | frontend (Next standalone) | `:3200` | `:3210` | `node server.js` |
-| db / redis / pgbackups | - | - | infra, not blue/green; db host port `5433` |
+| db / redis | - | - | infra, not blue/green; db host port `5433` |
 | worker_workflow / worker_jobs / worker_jobs_docs / worker_omni / beat | - | - | Celery; recreated in place each deploy |
 | code_runner | - | - | sandboxed workflow Code action; own stdlib-only image, internal-only network, recreated each deploy |
+
+**Database backups** run from root cron on the host, not from compose: every night to
+Google Drive, nothing kept on the prod disk (`scripts/ops/backup-db.sh`). Setup and the
+one-time switch: `documentation/ops/database-backups.md`.
 
 **Networks.** `foundryx_ss_network` (pinned subnet `172.21.0.0/16`, gateway
 `172.21.0.1`, relied on by host-side services: never change it) carries db,
