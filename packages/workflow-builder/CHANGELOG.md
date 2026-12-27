@@ -9,6 +9,10 @@ A pull request that changes an exported type file (`types/index.d.ts`, `src/type
 
 ## [Unreleased]
 
+## [0.6.0] - 2026-12-28
+
+Release tag: `foundryx-workflow-builder-v0.6.0`.
+
 ### Added
 - Source filter on Conversation opened and closed; Lifecycle updated takes several stages and Stage cleared (catalog field type `omnichannelLifecycleStages`).
 - Run history shows each run's customer, channel, who started it and why it was stopped, and numbers a step that ran again.
