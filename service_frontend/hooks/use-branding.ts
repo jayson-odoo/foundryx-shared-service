@@ -1,6 +1,13 @@
 'use client';
 
-import { useCallback, useEffect, useState, useSyncExternalStore } from 'react';
+import {
+  createContext,
+  useCallback,
+  useContext,
+  useEffect,
+  useState,
+  useSyncExternalStore,
+} from 'react';
 import type {
   BrandingAssetKind,
   PublicBranding,
@@ -96,8 +103,17 @@ const getSnapshot = (): PublicState => publicState;
 const SERVER_SNAPSHOT: PublicState = { branding: null };
 const getServerSnapshot = (): PublicState => SERVER_SNAPSHOT;
 
+/**
+ * The branding the SERVER resolved for this request: what every reader shows
+ * until the browser's own request succeeds (#520). It travels by context and
+ * must never be written into the module-level store above, which one server
+ * process shares across all requests (cross-tenant leak).
+ */
+const ServerBrandingContext = createContext<PublicBranding | null>(null);
+export const ServerBrandingProvider = ServerBrandingContext.Provider;
+
 export interface UseTenantBrandingResult {
-  /** Resolved branding - Foundryx defaults while loading / when unbranded. */
+  /** The browser's answer, else the server's, else the Foundryx defaults. */
   branding: PublicBranding;
   /** True once a request succeeded (gate flash-sensitive swaps on this). */
   isResolved: boolean;
@@ -105,8 +121,9 @@ export interface UseTenantBrandingResult {
 
 export function useTenantBranding(): UseTenantBrandingResult {
   const state = useSyncExternalStore(subscribe, getSnapshot, getServerSnapshot);
+  const serverBranding = useContext(ServerBrandingContext);
   return {
-    branding: state.branding ?? UNBRANDED,
+    branding: state.branding ?? serverBranding ?? UNBRANDED,
     isResolved: state.branding !== null,
   };
 }
