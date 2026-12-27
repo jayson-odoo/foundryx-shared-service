@@ -9,6 +9,13 @@ A pull request that changes an exported type file (`types/index.d.ts`, `src/type
 
 ## [Unreleased]
 
+## [0.5.0] - 2026-12-27
+
+Release tag: `foundryx-workflow-builder-v0.5.0`.
+
+### Added
+- Adapter option `staff` (`list()`), with the `HostStaff` and `HostStaffMember` types: the Assign to step is then offered and picks one or several of the host's staff. Without it the step is not offered.
+
 ## [0.4.0] - 2026-12-24
 
 Release tag: `foundryx-workflow-builder-v0.4.0`.

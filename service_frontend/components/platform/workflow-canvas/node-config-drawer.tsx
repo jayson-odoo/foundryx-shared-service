@@ -48,6 +48,7 @@ import {
   deniedNodePermissions,
   isNodeTypeRegistered,
   isPermissionDenied,
+  needsHostStaff,
   triggerCatalog,
 } from '@/lib/workflow-catalog';
 import {
@@ -60,6 +61,8 @@ import {
   useBuilderAdapter,
   type HostContactField,
   type HostContactFields,
+  type HostStaff,
+  type HostStaffMember,
 } from './builder-adapter';
 import { Button } from '@/components/ui/button';
 import {
@@ -71,6 +74,7 @@ import {
 } from '@/components/ui/dialog';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
+import { MultiSelect } from '@/components/platform/multi-select';
 import { RuleBuilder } from '@/components/platform/rule-builder';
 import { SearchSelect } from '@/components/platform/search-select';
 import { TemplateContentEditor } from '@/components/platform/template-preview/template-content-editor';
@@ -1199,6 +1203,86 @@ function HostContactFieldSelect({
   );
 }
 
+/** The Assign to pickers over the host's own staff, read when the drawer
+ * opens. A stored person the host no longer lists stays visible, so it can be
+ * taken out. */
+function HostStaffPicker({
+  host,
+  multiple,
+  value,
+  onChange,
+  onError,
+  ariaLabel,
+  disabled,
+}: {
+  host: HostStaff | undefined;
+  multiple: boolean;
+  value: unknown;
+  onChange: (value: string | string[]) => void;
+  onError: (message: string) => void;
+  ariaLabel: string;
+  disabled: boolean;
+}) {
+  const [staff, setStaff] = useState<HostStaffMember[] | null>(null);
+  useEffect(() => {
+    let current = true;
+    (host ? host.list() : Promise.resolve([])).then(
+      (list) => {
+        if (current) setStaff(list);
+      },
+      () => {
+        if (current) {
+          setStaff([]);
+          onError('The staff list could not be loaded.');
+        }
+      },
+    );
+    return () => {
+      current = false;
+    };
+    // `onError` is a fresh function per render; the list is read once per host.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [host]);
+
+  const picked = (Array.isArray(value) ? value : [value]).filter(
+    (id): id is string => typeof id === 'string' && id !== '',
+  );
+  const options = (staff ?? []).map((s) => ({ value: s.id, label: s.name }));
+  if (staff !== null) {
+    for (const id of picked) {
+      if (!options.some((o) => o.value === id)) options.push({ value: id, label: 'No longer listed' });
+    }
+  }
+  const off = disabled || staff === null;
+
+  if (multiple) {
+    return (
+      <MultiSelect
+        options={options}
+        value={picked}
+        onChange={onChange}
+        ariaLabel={ariaLabel}
+        placeholder={staff === null ? 'Loading staff…' : 'Choose people…'}
+        searchPlaceholder="Search staff…"
+        emptyText="No staff match."
+        disabled={off}
+      />
+    );
+  }
+  return (
+    <SearchSelect
+      options={options}
+      value={staff === null ? null : (picked[0] ?? null)}
+      onChange={onChange}
+      ariaLabel={ariaLabel}
+      placeholder={staff === null ? 'Loading staff…' : 'Choose a person…'}
+      searchPlaceholder="Search staff…"
+      emptyText="No staff match."
+      disabled={off}
+    />
+  );
+}
+
 /** Field types whose options come from the chosen workspace (plan 31 §5.7) -
  * changing the workspace invalidates any of them already selected
  * (AC-WFP-03: never leave a stale pick from the old workspace). Module-scope
@@ -1231,6 +1315,7 @@ export function NodeConfigDrawer({
   const {
     templates: templateEngineService,
     contactFields: hostContactFields,
+    staff: hostStaff,
     notifyError,
   } = useBuilderAdapter();
   const [emailDialogOpen, setEmailDialogOpen] = useState(false);
@@ -1271,7 +1356,8 @@ export function NodeConfigDrawer({
     .filter(
       (e) =>
         !isPermissionDenied(e, denied) &&
-        isNodeTypeRegistered(e, metadata.registeredNodeTypes),
+        isNodeTypeRegistered(e, metadata.registeredNodeTypes) &&
+        (e.type === node.type || Boolean(hostStaff) || !needsHostStaff(e)),
     )
     .map((e) => ({ value: e.type, label: e.label }));
 
@@ -1742,6 +1828,22 @@ export function NodeConfigDrawer({
           ariaLabel={field.label}
           placeholder="Choose a workspace…"
           searchPlaceholder="Search workspaces…"
+          disabled={!editing}
+        />,
+      );
+    }
+
+    if (field.type === 'hostStaff' || field.type === 'hostStaffList') {
+      return wrap(
+        <HostStaffPicker
+          // One picker per step: a list is never shown against another step's value.
+          key={`${node.id}:${field.key}`}
+          host={hostStaff}
+          multiple={field.type === 'hostStaffList'}
+          value={value}
+          onChange={(v) => onConfigChange(node.id, { [field.key]: v })}
+          onError={notifyError}
+          ariaLabel={field.label}
           disabled={!editing}
         />,
       );

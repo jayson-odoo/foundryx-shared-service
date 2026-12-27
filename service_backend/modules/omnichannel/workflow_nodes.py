@@ -11,6 +11,7 @@ from typing import Any, Dict, Optional
 
 from app.workflow_engine.registry import ActionDef, NodeField, NodeOutput, TriggerDef, register_action, register_trigger
 
+from .services.host_assign import LIST_MODES, MODES, omnichannel_assign_to
 from .services.host_call import omnichannel_host_call
 from .services.workflow_actions import (
     omnichannel_add_comment,
@@ -1081,6 +1082,44 @@ def register_omnichannel_workflow_nodes() -> None:
                 NodeField(key="inputs", label="Inputs", type="keyValue"),
             ],
             outputs=[NodeOutput("ok", "Succeeded")],
+        )
+    )
+    # The host app assigns (`services/host_assign.py`); `hostStaff` and
+    # `hostStaffList` are picked from the host's own staff in its editor.
+    register_action(
+        ActionDef(
+            key="omnichannel.assign_to",
+            label="Assign to",
+            description="Ask the host app to assign the chat to a person, or to clear the assignee.",
+            icon="UserCheck",
+            category="Actions",
+            module=MODULE_NAME,
+            executor=omnichannel_assign_to,
+            fields=[
+                NodeField(key="contactId", label="Contact", type="text", required=True, mergeable=True),
+                NodeField(
+                    key="mode",
+                    label="Assign to",
+                    type="select",
+                    required=True,
+                    options=[{"value": value, "label": label} for value, label in MODES],
+                ),
+                NodeField(
+                    key="staffId", label="Person", type="hostStaff", required=True,
+                    show_when=("mode", "user"),
+                ),
+                NodeField(
+                    key="staffIds", label="People", type="hostStaffList", required=True,
+                    show_when=("mode", LIST_MODES),
+                ),
+            ],
+            outputs=[
+                NodeOutput("staffId", "Person id"),
+                NodeOutput("staffName", "Person name"),
+                NodeOutput("assigned", "Was anyone assigned"),
+                NodeOutput("changed", "Changed"),
+                NodeOutput("skippedStaff", "Skipped people"),
+            ],
         )
     )
     register_action(

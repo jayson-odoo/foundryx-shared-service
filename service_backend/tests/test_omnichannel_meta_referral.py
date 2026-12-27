@@ -358,7 +358,9 @@ def test_migration_is_the_single_head_and_the_column_is_nullable():
     mod = importlib.import_module("modules.omnichannel.alembic.versions.0035_omni_msg_referral")
     merge = importlib.import_module("modules.omnichannel.alembic.versions.20261222_1258_omni_merge_heads")
     manifest = {**json.loads((Path(mod.__file__).parents[2] / "manifest.json").read_text()), "_dir": "omnichannel"}
-    assert module_code_head(manifest) == merge.revision == "20261222_1258_omni_merge_heads"
+    later = importlib.import_module("modules.omnichannel.alembic.versions.20261227_1400_omni_host_keys")
+    assert module_code_head(manifest) == later.revision == "20261227_1400_omni_host_keys"
+    assert later.down_revision == merge.revision == "20261222_1258_omni_merge_heads"
     assert len(merge.revision) <= 32
     assert mod.revision == "0035_omni_msg_referral"
     assert mod.down_revision == "0034_omni_run_retention"

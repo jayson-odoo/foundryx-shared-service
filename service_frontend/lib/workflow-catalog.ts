@@ -795,6 +795,61 @@ export const ACTION_CATALOG: ActionCatalogEntry[] = [
     ],
   },
   {
+    // The host app assigns (ecohub-nextjs #1471); offered only where the host
+    // lists its staff (`BuilderAdapter.staff`). Mirrors the server catalog.
+    kind: 'action',
+    type: 'omnichannel.assign_to',
+    label: 'Assign to',
+    description: 'Ask the host app to assign the chat to a person, or to clear the assignee.',
+    icon: 'UserCheck',
+    category: 'Actions',
+    module: 'omnichannel',
+    fields: [
+      {
+        key: 'contactId',
+        label: 'Contact',
+        type: 'text',
+        required: true,
+        mergeable: true,
+        placeholder: '{{ trigger.contact.id }}',
+      },
+      {
+        key: 'mode',
+        label: 'Assign to',
+        type: 'select',
+        required: true,
+        options: [
+          { value: 'user', label: 'A named person' },
+          { value: 'round_robin', label: 'Take turns' },
+          { value: 'least_open', label: 'Fewest open chats' },
+          { value: 'lead_owner', label: 'Lead owner' },
+          { value: 'unassign', label: 'Unassign' },
+        ],
+      },
+      {
+        key: 'staffId',
+        label: 'Person',
+        type: 'hostStaff',
+        required: true,
+        showWhen: { field: 'mode', value: 'user' },
+      },
+      {
+        key: 'staffIds',
+        label: 'People',
+        type: 'hostStaffList',
+        required: true,
+        showWhen: { field: 'mode', value: ['round_robin', 'least_open'] },
+      },
+    ],
+    outputs: [
+      { key: 'staffId', label: 'Person id' },
+      { key: 'staffName', label: 'Person name' },
+      { key: 'assigned', label: 'Was anyone assigned' },
+      { key: 'changed', label: 'Changed' },
+      { key: 'skippedStaff', label: 'Skipped people' },
+    ],
+  },
+  {
     kind: 'action',
     type: 'omnichannel.add_comment',
     label: 'Add comment',
@@ -1322,6 +1377,11 @@ export function isTriggerType(type: string): boolean {
  * metadata hasn't loaded yet) is treated as "nothing confirmed yet" -
  * same convention as `useInstalledModules().isActive` defaulting to false
  * pre-load - never show a node type before we know the backend can run it. */
+/** A step that picks the host app's staff needs a host that lists them. */
+export function needsHostStaff(entry: NodeCatalogEntry): boolean {
+  return entry.fields.some((f) => f.type === 'hostStaff' || f.type === 'hostStaffList');
+}
+
 export function isNodeTypeRegistered(
   entry: NodeCatalogEntry | undefined,
   registeredNodeTypes: readonly string[] | undefined,

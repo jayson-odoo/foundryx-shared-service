@@ -954,6 +954,53 @@ def delete_host_connection(
     return Response(status_code=status.HTTP_204_NO_CONTENT)
 
 
+# The same, for the calling key only: a test server takes over the calls of the
+# automations made with its own key and leaves the workspace's address alone.
+@router.get("/host-connection/this-key", response_model=PublicHostConnectionItem)
+def get_key_host_connection(
+    api_ws: ApiWorkspace = Depends(get_api_workspace),
+    db: Session = Depends(get_db),
+) -> PublicHostConnectionItem:
+    row = host_connection_service.get_key_connection(
+        db, api_ws.tenant_id, api_ws.workspace_id, api_ws.key_id
+    )
+    if row is None:
+        raise ApiError(404, "not_found", "No host app is connected.")
+    return _host_connection_item(row)
+
+
+@router.put("/host-connection/this-key", response_model=PublicHostConnectionItem)
+async def put_key_host_connection(
+    request: Request,
+    api_ws: ApiWorkspace = Depends(get_api_workspace),
+    db: Session = Depends(get_db),
+) -> PublicHostConnectionItem:
+    payload = _validated(PublicHostConnectionRequest, await _read_workflow_body(request))
+    row = await run_in_threadpool(
+        host_connection_service.upsert_key_connection,
+        db,
+        api_ws.tenant_id,
+        api_ws.workspace_id,
+        api_ws.key_id,
+        url=payload.url,
+        secret=payload.secret,
+        actions=payload.actions,
+    )
+    return _host_connection_item(row)
+
+
+@router.delete("/host-connection/this-key", status_code=status.HTTP_204_NO_CONTENT)
+def delete_key_host_connection(
+    api_ws: ApiWorkspace = Depends(get_api_workspace),
+    db: Session = Depends(get_db),
+) -> Response:
+    if not host_connection_service.remove_key_connection(
+        db, api_ws.tenant_id, api_ws.workspace_id, api_ws.key_id
+    ):
+        raise ApiError(404, "not_found", "No host app is connected.")
+    return Response(status_code=status.HTTP_204_NO_CONTENT)
+
+
 def _host_connection_item(row) -> PublicHostConnectionItem:
     return PublicHostConnectionItem(
         workspaceId=row.workspace_id,
@@ -968,7 +1015,7 @@ def workflow_catalog(
     api_ws: ApiWorkspace = Depends(get_api_workspace),
     db: Session = Depends(get_db),
 ) -> PublicCatalogResponse:
-    return KeyWorkflowService(db).catalog(api_ws.tenant_id, api_ws.workspace_id)
+    return KeyWorkflowService(db).catalog(api_ws.tenant_id, api_ws.workspace_id, api_ws.key_id)
 
 
 @router.post("/workflows/validate", response_model=PublicValidateResponse)
@@ -982,6 +1029,7 @@ async def validate_workflow(
         KeyWorkflowService(db).validate,
         api_ws.tenant_id,
         api_ws.workspace_id,
+        api_ws.key_id,
         payload.draftDefinition,
     )
 

@@ -12,6 +12,8 @@ export { mapCatalog } from './catalog';
 export type {
   HostContactField,
   HostContactFields,
+  HostStaff,
+  HostStaffMember,
 } from '@/components/platform/workflow-canvas/builder-adapter';
 export type {
   DefinitionIssue,
