@@ -57,6 +57,27 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/omnichannel/workflows/files": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Upload Workflow File
+         * @description Store one file (multipart part ``file``) for a Send message step of this
+         *     key's workspace (ecohub-nextjs #1477).
+         */
+        post: operations["upload_workflow_file_api_v1_omnichannel_workflows_files_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/omnichannel/workflows/runs": {
         parameters: {
             query?: never;
@@ -371,6 +392,22 @@ export interface components {
             /** Error Type */
             type: string;
         };
+        /**
+         * WorkflowFileResponse
+         * @description A stored workflow file (ecohub-nextjs #1477).
+         */
+        WorkflowFileResponse: {
+            /** Fileid */
+            fileId: string;
+            /** Kind */
+            kind: string;
+            /** Mimetype */
+            mimeType: string;
+            /** Name */
+            name: string;
+            /** Sizebytes */
+            sizeBytes: number;
+        };
     };
     responses: never;
     parameters: never;
@@ -535,6 +572,39 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["PublicCatalogResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    upload_workflow_file_api_v1_omnichannel_workflows_files_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Response payload version. Absent or `1` = the documented shapes as they are today. A higher version adds the keys introduced in it. */
+                "X-Fx-Api-Version"?: string | null;
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WorkflowFileResponse"];
                 };
             };
             /** @description Validation Error */
