@@ -169,7 +169,7 @@ export const TRIGGER_CATALOG: TriggerCatalogEntry[] = [
     kind: 'trigger',
     type: 'omnichannel.message_received',
     label: 'Incoming omnichannel message',
-    description: 'Fires when a WhatsApp message arrives on a chosen channel (or any channel).',
+    description: 'Fires when a message arrives on WhatsApp, Messenger, Instagram or web chat (a chosen channel, or any).',
     icon: 'MessageCircle',
     category: 'Triggers',
     module: 'omnichannel',

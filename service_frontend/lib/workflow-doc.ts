@@ -431,9 +431,24 @@ export function updateNodeConfig(
   };
 }
 
+/** Whether a node still carries the name the editor gave it: none, its type's
+ * label, or that label with the number `uniqueNodeName` added. */
+function hasDefaultName(node: WorkflowNode): boolean {
+  const label = catalogEntry(node.type)?.label ?? node.type;
+  const name = nodeDisplayName(node, label);
+  return name === label || (name.startsWith(`${label} `) && /^\d+$/.test(name.slice(label.length + 1)));
+}
+
+/** A replaced node's name: a typed one stays, a default one follows the type. */
+function nameAfterReplace(doc: WorkflowDefinition, node: WorkflowNode, newType: string) {
+  if (!hasDefaultName(node)) return node.config.name;
+  const others = { ...doc, nodes: doc.nodes.filter((n) => n.id !== node.id) };
+  return uniqueNodeName(others, catalogEntry(newType)?.label ?? newType);
+}
+
 /** Swap a node's catalog type in place (quick replace / change trigger) -
  * resets config to the new type's defaults but keeps the node id, position,
- * name and (same-kind) edges. */
+ * a hand-typed name and (same-kind) edges. */
 export function replaceNodeType(
   doc: WorkflowDefinition,
   nodeId: string,
@@ -450,7 +465,7 @@ export function replaceNodeType(
             ...n,
             type: newType,
             kind,
-            config: { ...defaultConfig(newType), name: n.config.name },
+            config: { ...defaultConfig(newType), name: nameAfterReplace(doc, n, newType) },
           }
         : n,
     ),

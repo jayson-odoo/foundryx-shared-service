@@ -15,6 +15,7 @@ A pull request that changes an exported type file (`types/index.d.ts`, `src/type
 - Ask a question has an Invalid path, can save a valid answer to a contact field and add a tag, takes date, link, rating and location answers, a lowest and highest number, and a timeout in seconds (at least 30).
 - HTTP request headers can be secret (stored once, never shown, replaceable; new adapter option `secrets`, supplied by `createKeyAdapter`; the host's relay must forward `POST workflows/secrets` and `PUT workflows/secrets/<id>` and must not log their bodies). Form encoded and XML bodies, and HEAD.
 - One Update tags step adds and removes several tags (Add tag and Remove tag are no longer offered where the server has it; existing ones keep working). Update lifecycle offers Remove stage. Update contact field picks list and yes/no values and has number and date inputs; `contactFields.list()` items take optional `type` and `options`.
+- Changing a step's type renames it unless its name was typed by hand. The incoming message trigger names every channel.
 
 ## [0.5.0] - 2026-12-27
 

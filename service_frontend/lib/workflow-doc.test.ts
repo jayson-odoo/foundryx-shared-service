@@ -97,6 +97,38 @@ describe('replaceNodeType', () => {
     expect(n.config.cron).toBe('0 9 * * *'); // reset to new defaults
     expect(n.config.entityType).toBeUndefined();
   });
+
+  it('gives a default name the new type’s name, without repeating another step’s', () => {
+    const step = (id: string, type: string, name?: string) => ({
+      ...createNode(type, { x: 0, y: 0 }),
+      id,
+      config: name === undefined ? {} : { name },
+    });
+    const renamed = (name: string | undefined) => {
+      let doc = createBlankDefinition();
+      doc = addNode(doc, step('a', 'omnichannel.add_comment', name));
+      doc = addNode(doc, step('b', 'omnichannel.send_message', 'Send Message'));
+      doc = replaceNodeType(doc, 'a', 'omnichannel.send_message');
+      return doc.nodes.find((n) => n.id === 'a')!.config.name;
+    };
+    expect(renamed('Add comment')).toBe('Send Message 2');
+    expect(renamed('Add comment 3')).toBe('Send Message 2');
+    expect(renamed('')).toBe('Send Message 2');
+    expect(renamed(undefined)).toBe('Send Message 2');
+    expect(renamed('Tell the team')).toBe('Tell the team');
+    expect(renamed('Add comment about VIP')).toBe('Add comment about VIP');
+  });
+
+  it('renames a default trigger name', () => {
+    let doc = createBlankDefinition();
+    doc = addNode(doc, {
+      ...createNode('omnichannel.conversation_opened', { x: 0, y: 0 }),
+      id: 'trg',
+      config: { name: 'Conversation opened' },
+    });
+    doc = replaceNodeType(doc, 'trg', 'omnichannel.message_received');
+    expect(doc.nodes[0].config.name).toBe('Incoming omnichannel message');
+  });
 });
 
 describe('hasTrigger', () => {

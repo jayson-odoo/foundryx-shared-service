@@ -618,7 +618,7 @@ def register_omnichannel_workflow_nodes() -> None:
         TriggerDef(
             key="omnichannel.message_received",
             label="Incoming omnichannel message",
-            description="Fires when a WhatsApp message arrives on a chosen channel (or any channel).",
+            description="Fires when a message arrives on WhatsApp, Messenger, Instagram or web chat (a chosen channel, or any).",
             icon="MessageCircle",
             category="Triggers",
             module=MODULE_NAME,
