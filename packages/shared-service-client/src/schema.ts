@@ -112,6 +112,44 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/omnichannel/workflows/secrets": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Create Workflow Secret
+         * @description Store a secret header value of this key's workspace (ecohub-nextjs
+         *     #1486). No route returns it.
+         */
+        post: operations["create_workflow_secret_api_v1_omnichannel_workflows_secrets_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/omnichannel/workflows/secrets/{secret_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /** Replace Workflow Secret */
+        put: operations["replace_workflow_secret_api_v1_omnichannel_workflows_secrets__secret_id__put"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/omnichannel/workflows/settings": {
         parameters: {
             query?: never;
@@ -408,6 +446,16 @@ export interface components {
             /** Sizebytes */
             sizeBytes: number;
         };
+        /**
+         * WorkflowSecretOut
+         * @description A secret header's reference. There is no field for its value.
+         */
+        WorkflowSecretOut: {
+            /** Host */
+            host: string;
+            /** Secretid */
+            secretId: string;
+        };
     };
     responses: never;
     parameters: never;
@@ -680,6 +728,82 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["PublicWorkflowRunDetail"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    create_workflow_secret_api_v1_omnichannel_workflows_secrets_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Response payload version. Absent or `1` = the documented shapes as they are today. A higher version adds the keys introduced in it. */
+                "X-Fx-Api-Version"?: string | null;
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: {
+            content: {
+                "application/json": unknown;
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WorkflowSecretOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    replace_workflow_secret_api_v1_omnichannel_workflows_secrets__secret_id__put: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Response payload version. Absent or `1` = the documented shapes as they are today. A higher version adds the keys introduced in it. */
+                "X-Fx-Api-Version"?: string | null;
+                authorization?: string | null;
+            };
+            path: {
+                secret_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: {
+            content: {
+                "application/json": unknown;
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WorkflowSecretOut"];
                 };
             };
             /** @description Validation Error */
