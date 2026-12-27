@@ -10,6 +10,7 @@
 >
 > | Date | Change |
 > |----|----|
+> | **2026-12-27** | **Which chat was closed or opened, version 4** (sections 3b, 7). At payload version 4, `contact.updated` carries `statusChange {status, channelId, source, runId}` when a change moves the conversation into or out of closed, and a version 4 endpoint also gets a `contact.updated` when a customer message reopens a closed conversation. Versions 1 to 3 are unchanged. |
 > | **2026-12-22** | **Ad referral, version 3** (sections 3b, 6e, 7, 9.1). When a customer starts or resumes a chat from a Meta Click to WhatsApp, Click to Messenger or Click to Instagram ad, Foundryx now keeps the ad's identifiers. At payload version 3 (`X-Fx-Api-Version: 3`, or an endpoint with `payloadVersion: 3`) `MessageItem` gains `referral` (null when the message did not come from an ad), and a new `contact.referral` event reports an ad click on an existing thread that carried no message. Versions 1 and 2 are unchanged byte for byte, and an endpoint below version 3 is never sent `contact.referral`. Past messages have no referral: Meta did not send it to us before. |
 > | **2026-12-22** | **All runs and run retention under the API key** (section 6c). New `GET /workflows/runs` (every run of every workflow your workspace owns, newest first, filters `workflow_id`, `status`, `from`, `to`) and `GET` / `PUT /workflows/settings` (`runRetentionDays`, 1 to 3650, default 30). Additive and not breaking: no existing route, field or code changes. |
 > | **2026-12-21** | **Embed assertion `exp` is enforced** (section 12.2). An embed assertion must carry `exp`, at most 15 minutes ahead (60 s clock-skew allowance); otherwise `POST /embed/session` answers `401 invalid_assertion` with "Assertion must carry an exp claim." or "Assertion exp must be at most 15 minutes ahead." The guide already documented `exp = iat + 900`, so an assertion minted as documented is unaffected. |
@@ -179,7 +180,7 @@ Every webhook body and every response shape has a **payload version**. **The def
 
 * **Responses, per request:** send `X-Fx-Api-Version: 2` on any `/api/v1/omnichannel/*` call. No header, or `1`, is version 1.
 * **Webhooks, per endpoint:** register or update the endpoint with `"payloadVersion": 2` (§7). Every delivery to that endpoint uses version 2; an endpoint without it gets version 1. Two endpoints on different versions each receive their own body for the same event, each signed over its own bytes (same event `id` and `occurredAt`).
-* An unknown version (a value that is not a supported integer, such as `4`, `0`, `abc`) answers `422 invalid_request` and nothing is done; it never falls back silently.
+* An unknown version (a value that is not a supported integer, such as `5`, `0`, `abc`) answers `422 invalid_request` and nothing is done; it never falls back silently.
 * `?format=rio` shapes (§6b) are the same at every version.
 
 | Version | Adds |
@@ -190,7 +191,8 @@ Every webhook body and every response shape has a **payload version**. **The def
 | 2 | `connectionState` on each `GET /channels` item and on the `channel.updated` event's `channel` (§5a, §7). |
 | 2 | `sender` on `MessageItem` (§9.1, also `data.message` in `message.inbound` / `message.outbound`). |
 | 3 | `referral` on `MessageItem` (§9.1, also `data.message` in `message.inbound`): the Meta ad the message came from, or null. |
-| 3 | The `contact.referral` event (§7): sent only to endpoints on version 3. |
+| 3 | The `contact.referral` event (§7): sent only to endpoints on version 3 and up. |
+| 4 | `statusChange` on the `contact.updated` event, and that event when a customer message reopens a closed conversation (§7). |
 | 2 | Window state on `ThreadItem` (§9.1, also the `contact` in webhooks): `windowOpen`, `allowedSendTypes`, `windowReason`, `windows[]`. `window` on the message history (§6). `details` on the window refusals (§10). |
 
 ## 4. Sending messages
@@ -1121,7 +1123,7 @@ Foundryx POSTs a **signed JSON envelope** to each callback URL you registered fo
 | `message.status` | A message you sent changes state (SENT/DELIVERED/READ/FAILED). `SENT` fires when Meta accepts the send and `FAILED` fires on a synchronous send failure, as well as on the later delivery receipts |
 | `message.reaction` | A reaction is added/removed on a message |
 | `contact.erased` | A contact was erased with `DELETE /contacts/{identifier}`. **Opt-in** (§6a). `data` is `{ "contactId", "erasedAt" }` and nothing else |
-| `contact.referral` | A contact tapped a Meta ad and opened an existing thread without sending a message (Messenger or Instagram `referral`). **Opt-in, version 3 only**: an endpoint on version 1 or 2 never receives it. `data` is `{ "contact": { ThreadItem }, "referral": { … } }`, the referral shaped as in §9.1 |
+| `contact.referral` | A contact tapped a Meta ad and opened an existing thread without sending a message (Messenger or Instagram `referral`). **Opt-in, version 3 and up**: an endpoint on version 1 or 2 never receives it. `data` is `{ "contact": { ThreadItem }, "referral": { … } }`, the referral shaped as in §9.1 |
 | `host.action` | **Opt-in, a request rather than a notification.** A workflow's "Update contact field" step with a host field key (`ecohub:...`) POSTs this event, signed as every other event, to the workspace's ACTIVE all-channels endpoint that lists it, and waits up to 15 seconds for the answer. `data` is `{ "action": "update_field", "contactId", "conversationId", "fieldKey", "value", "clear", "runId" }`: `value` is the merge-rendered text (`null` when `clear` is true). Answer `200 {"ok": true}` once the field is written. Any other status, or `{"ok": false}`, fails the run; the run shows your `message` (a string in the JSON body) when you send one. There is no retry: `X-Fx-Event-Id` is `{runId}:{nodeId}`, stable for the step, so you can recognise a repeat. It is never sent for a test run |
 | `contact.updated` | A thread is assigned (to a user and/or a **team**) / status / priority changes, or its fields / tags / lifecycle stage change |
 | `channel.updated` | A channel of your workspace was connected, paused or resumed, disconnected or restored, or its token stopped or started working again (the `ERROR` status). **Opt-in**: you receive nothing new unless you subscribe to it. `data` is `{ "channel": … }`, the same object as one `GET /channels` item (§5a), including disconnected channels; register the endpoint with `payloadVersion: 2` to also get `connectionState` |
@@ -1192,6 +1194,24 @@ Foundryx POSTs a **signed JSON envelope** to each callback URL you registered fo
   ```json
   { "contact": { /* ThreadItem (§9.1) */ } }
   ```
+
+  **`statusChange` (payload version 4, §3b)** says which chat was closed or opened:
+
+  ```json
+  { "contact": { /* ThreadItem (§9.1) */ },
+    "statusChange": { "status": "CLOSED", "channelId": "ch_1", "source": "workflow", "runId": "run_1" } }
+  ```
+
+  It is present only when the change moved the conversation into closed (`status` `CLOSED`) or out of closed (`status` `OPEN`, also when it was snoozed from closed). Open to snoozed, snoozed to open, the same status sent again and every other change leave it out.
+
+  | `source` | Means | `channelId` | `runId` |
+  |----|----|----|----|
+  | `workflow` | An Open or Close conversation step | The channel of the message or conversation that started the run, when it is this contact's; else `null` | The run |
+  | `api` | `POST /contacts/{identifier}/conversation/open` or `/close` | `null` | `null` |
+  | `user` | A person in the Foundryx dashboard or embedded inbox | `null` | `null` |
+  | `inbound` | A customer message reopened a closed conversation | The channel the message came in on | `null` |
+
+  Pick the chat with `statusChange.channelId`: the envelope `channelId` and `contact.channelId` stay the contact's latest channel, which can be another number. Endpoints below version 4 are sent nothing when a customer message reopens a conversation. That delivery is separate from `message.inbound` and the order is not guaranteed. After a retry, deliveries can arrive out of order: apply a `statusChange` only when its `occurredAt` is newer than the last one you applied.
 
 ### Headers on every webhook POST
 
@@ -1298,7 +1318,7 @@ curl -X POST https://YOUR-FOUNDRYX-HOST/api/v1/omnichannel/webhooks \
 
 Each endpoint reads `status` (`ACTIVE`, `DISABLED` or `AUTO_DISABLED`), `consecutiveFailures` (the current run of failed events) and `disabledReason` (why it is not `ACTIVE`, `null` otherwise).
 
-**Payload version (§3b).** `POST` and `PATCH` accept an optional `payloadVersion` (a JSON integer, `1`, `2` or `3`) that chooses the body shape of this endpoint's deliveries. Left out on `POST`, the endpoint gets version 1; left out or `null` on `PATCH`, it stays as it is. Any other value answers `422 invalid_request` and nothing changes. Endpoints registered before 2026-11-18 stay on version 1. The endpoint item shows `payloadVersion` only when you call with `X-Fx-Api-Version: 2`; a version 1 endpoint then reads `1`.
+**Payload version (§3b).** `POST` and `PATCH` accept an optional `payloadVersion` (a JSON integer, `1` to `4`) that chooses the body shape of this endpoint's deliveries. Left out on `POST`, the endpoint gets version 1; left out or `null` on `PATCH`, it stays as it is. Any other value answers `422 invalid_request` and nothing changes. Endpoints registered before 2026-11-18 stay on version 1. The endpoint item shows `payloadVersion` only when you call with `X-Fx-Api-Version: 2`; a version 1 endpoint then reads `1`.
 
 > **`signingSecret` is shown once.** Store it before you close the response - there is no endpoint that returns it again, only `/rotate`, which invalidates the old one immediately. Deploy the new secret **before** rotating or you will reject your own deliveries.
 
@@ -1422,7 +1442,7 @@ The default message shape: `GET /contacts/{identifier}/messages` (inside `data[]
     "externalId": "ecohub:user-42", "displayName": "Aisyah Lim", "avatarUrl": null,  // API: your `sender` (§4 "Who wrote it"), else null
     "userId": null              // AGENT: the staff user id (an inbox agent); embed agents show only displayName/avatarUrl
   },
-  // Payload version 3 only (§3b) - absent at versions 1 and 2:
+  // Payload version 3 and up (§3b) - absent at versions 1 and 2:
   "referral": {                 // the Meta ad this message came from; null for any other message. Every key but `platform` is null when Meta did not send it
     "platform": "whatsapp",     // whatsapp | messenger | instagram
     "sourceType": "ad",         // ad | post

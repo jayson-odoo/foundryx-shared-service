@@ -896,7 +896,8 @@ class PublicGatewayService:
         contact = self._resolve_contact(tenant_id, workspace_id, identifier)
         try:
             thread = ConversationService(self.db).patch_thread(
-                contact.id, tenant_id, status="OPEN" if open_ else "CLOSED"
+                contact.id, tenant_id, status="OPEN" if open_ else "CLOSED",
+                status_origin={"source": "api"},
             )
         except InvalidPatch as exc:
             raise ApiError(422, "invalid_request", str(exc)) from exc

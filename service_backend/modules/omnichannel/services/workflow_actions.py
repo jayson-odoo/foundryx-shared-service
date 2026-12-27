@@ -549,6 +549,36 @@ def omnichannel_update_lifecycle(
 # ── omnichannel.open_conversation / close_conversation (AC-WFP-28/29) ──────
 
 
+def _trigger_channel_id(
+    db: Session, tenant_id: str, contact: Contact, ctx: Dict[str, Any]
+) -> Optional[str]:
+    """The channel of the message or conversation that started the run, when the
+    run was started by ``contact`` and the channel is in their workspace."""
+    started_by = str(ctx.get("trigger.contact.id") or "")
+    channel_id = str(ctx.get("trigger.channel.id") or ctx.get("trigger.channelId") or "")
+    if not channel_id or (started_by and started_by != contact.id):
+        return None
+    return (
+        db.query(Channel.id)
+        .filter(
+            Channel.id == channel_id,
+            Channel.tenant_id == tenant_id,
+            Channel.workspace_id == contact.workspace_id,
+        )
+        .scalar()
+    )
+
+
+def _status_origin(
+    db: Session, tenant_id: str, contact: Contact, ctx: Dict[str, Any]
+) -> Dict[str, Optional[str]]:
+    return {
+        "source": "workflow",
+        "channelId": _trigger_channel_id(db, tenant_id, contact, ctx),
+        "runId": str(ctx.get("_workflow.runId") or "") or None,
+    }
+
+
 def omnichannel_open_conversation(
     db: Session, tenant_id: str, config: Dict[str, Any], ctx: Dict[str, Any]
 ) -> Dict[str, Any]:
@@ -558,7 +588,10 @@ def omnichannel_open_conversation(
     current_key = conv.status_keys(tenant_id).get(contact.status_id)
     if current_key == "OPEN":
         return {"status": "OPEN", "changed": False}
-    item = conv.patch_thread(contact.id, tenant_id, status="OPEN", actor=None)
+    item = conv.patch_thread(
+        contact.id, tenant_id, status="OPEN", actor=None,
+        status_origin=_status_origin(db, tenant_id, contact, ctx),
+    )
     return {"status": item.status, "changed": True}
 
 
@@ -574,6 +607,7 @@ def omnichannel_close_conversation(
     try:
         item = ConversationService(db).close_thread(
             contact.id, tenant_id, close_reason_id=close_reason_id, note=note, actor=None,
+            status_origin=_status_origin(db, tenant_id, contact, ctx),
         )
     except ThreadAlreadyClosed as exc:
         raise ActionError("This conversation is already closed.") from exc
