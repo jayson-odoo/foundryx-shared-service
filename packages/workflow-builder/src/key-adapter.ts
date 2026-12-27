@@ -27,6 +27,9 @@ interface PublicRun {
   actorId: string | null;
   /** Version 4: the colleague who ran it from a chat. */
   startedByName?: string | null;
+  contactName?: string | null;
+  channelName?: string | null;
+  stopReason?: string | null;
   error: string | null;
   startedAt: string | null;
   finishedAt: string | null;
@@ -37,6 +40,7 @@ interface PublicRun {
     input: Record<string, unknown> | null;
     output: Record<string, unknown> | null;
     error: string | null;
+    visit?: number;
   }>;
 }
 
@@ -57,6 +61,10 @@ function mapRun(run: PublicRun): WorkflowRunListItem {
     error: run.error,
     createdAt: run.startedAt ?? '',
     pausedNodeId: null,
+    contactName: run.contactName ?? null,
+    channelName: run.channelName ?? null,
+    startedByName: run.startedByName ?? null,
+    stopReason: run.stopReason ?? null,
   };
 }
 
@@ -134,6 +142,7 @@ export function createKeyAdapter(options: KeyAdapterOptions): WorkflowBuilderAda
         inputJson: n.input,
         outputJson: n.output,
         error: n.error,
+        visit: n.visit,
         startedAt: null,
         finishedAt: null,
       })),

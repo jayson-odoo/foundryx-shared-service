@@ -502,9 +502,17 @@ export interface WorkflowRunListItem {
   /** The node id this run is parked at while `status === 'waiting'`, else
    * null (plan 31 S6, AC-WFP-65). */
   pausedNodeId: string | null;
+  /** The customer and channel the run is about, the colleague who started it
+   * from a chat and why it was stopped, where the host's API reports them. */
+  contactName?: string | null;
+  channelName?: string | null;
+  startedByName?: string | null;
+  stopReason?: string | null;
 }
 
 export interface WorkflowRunNode {
+  /** 1, 2, ... when a step runs again. */
+  visit?: number;
   nodeId: string;
   nodeType: string;
   status: WorkflowNodeRunStatus;

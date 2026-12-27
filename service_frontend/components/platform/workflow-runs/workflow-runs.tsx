@@ -166,6 +166,24 @@ export function WorkflowRuns({
                 </span>
                 {run.isTest && <FlaskConical className="size-3" />}
               </div>
+              {(run.contactName || run.channelName) && (
+                <div className="text-xs text-foreground" data-testid="run-row-contact">
+                  <ClampedText
+                    text={[run.contactName, run.channelName].filter(Boolean).join(' · ')}
+                    lines={1}
+                  />
+                </div>
+              )}
+              {run.startedByName && (
+                <div className="text-2xs text-muted-foreground">
+                  <ClampedText text={`Started by ${run.startedByName}`} lines={1} />
+                </div>
+              )}
+              {run.stopReason && (
+                <div className="text-2xs text-muted-foreground">
+                  <ClampedText text={run.stopReason} lines={2} />
+                </div>
+              )}
               {run.correlationKey && (
                 <div className="font-mono text-2xs text-muted-foreground">
                   <ClampedText text={run.correlationKey} lines={1} />
