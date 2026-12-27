@@ -37,6 +37,13 @@ describe('BrandingPreview - branded tenants', () => {
     expect(container.querySelector('img')).toBeNull();
   });
 
+  it('counts a tenant with only a browser-tab icon as branded', () => {
+    render(<BrandingPreview {...UNBRANDED} faviconUrl="/branding/acme.ico" />);
+    expect(
+      screen.queryByRole('img', { name: 'Foundryx' }),
+    ).not.toBeInTheDocument();
+  });
+
   it('shows the tenant logo and illustration as given', () => {
     const { container } = render(
       <BrandingPreview
