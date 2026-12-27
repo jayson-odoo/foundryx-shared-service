@@ -2885,7 +2885,7 @@ class PublicWorkflowVersionListResponse(ApiModel):
     nextCursor: Optional[str] = None
 
 
-class PublicWorkflowRunItem(ApiModel):
+class PublicWorkflowRunItem(VersionedPayload, ApiModel):
     id: str
     workflowId: str
     status: str
@@ -2894,6 +2894,8 @@ class PublicWorkflowRunItem(ApiModel):
     error: Optional[str] = None
     startedAt: Optional[datetime] = None
     finishedAt: Optional[datetime] = None
+    # Version 4: the colleague who started it from a chat.
+    startedByName: Optional[str] = None
 
 
 class PublicWorkflowRunNode(ApiModel):
@@ -2930,6 +2932,29 @@ class PublicWorkflowActiveRequest(BaseModel):
 class PublicWorkflowRunRequest(BaseModel):
     contact: str = Field(min_length=1, max_length=200)
     inputs: Optional[Any] = None
+    startedBy: Optional["PublicHostStaffRef"] = None
+    # A repeat for the same workflow answers the first run.
+    requestId: Optional[str] = Field(default=None, min_length=1, max_length=64)
+
+
+class PublicShortcutField(ApiModel):
+    key: str
+    label: str
+    type: Literal["text", "number", "date", "boolean", "list"]
+    required: bool
+    options: List[str]
+
+
+class PublicShortcutItem(ApiModel):
+    workflowId: str
+    name: str
+    icon: str
+    description: str
+    fields: List[PublicShortcutField]
+
+
+class PublicShortcutListResponse(ApiModel):
+    data: List[PublicShortcutItem]
 
 
 class PublicBusinessHoursResponse(ApiModel):

@@ -10,6 +10,7 @@ A pull request that changes an exported type file (`types/index.d.ts`, `src/type
 ## [Unreleased]
 
 ### Added
+- Shortcut trigger: icon, description and the values it asks for (field type `shortcutForm`); run history shows who started a run.
 - Stop when: the server's triggers carry three switches, ticked on a new node (catalog field `default`).
 
 ### Changed

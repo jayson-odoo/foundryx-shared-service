@@ -569,6 +569,97 @@ function ManualInputsEditor({
   );
 }
 
+const SHORTCUT_VALUE_TYPES: { value: WorkflowManualInput['type']; label: string }[] = [
+  { value: 'text', label: 'Text' },
+  { value: 'number', label: 'Number' },
+  { value: 'date', label: 'Date' },
+  { value: 'boolean', label: 'Yes or no' },
+  { value: 'list', label: 'List' },
+];
+const MAX_SHORTCUT_VALUES = 20;
+
+/** The form a shortcut shows in a chat. A row's key is fixed when it is added,
+ * so renaming it never breaks a step that already uses the value. */
+function ShortcutFormEditor({
+  inputs,
+  editing,
+  onChange,
+}: {
+  inputs: WorkflowManualInput[];
+  editing: boolean;
+  onChange: (next: WorkflowManualInput[]) => void;
+}) {
+  const update = (i: number, patch: Partial<WorkflowManualInput>) =>
+    onChange(inputs.map((row, idx) => (idx === i ? { ...row, ...patch } : row)));
+  const add = () => {
+    let n = 1;
+    while (inputs.some((row) => row.key === `field${n}`)) n += 1;
+    onChange([...inputs, { key: `field${n}`, label: '', type: 'text', required: false }]);
+  };
+  return (
+    <div className="flex flex-col gap-2" data-testid="shortcut-form-editor">
+      {inputs.map((row, i) => (
+        <div key={row.key} className="flex flex-col gap-2 rounded-md border border-border p-2">
+          <div className="flex items-center gap-1.5">
+            <Input
+              value={row.label}
+              disabled={!editing}
+              placeholder="Name"
+              aria-label={`Value ${i + 1} name`}
+              onChange={(e) => update(i, { label: e.target.value })}
+              className="flex-1"
+            />
+            {editing && (
+              <Button
+                type="button"
+                variant="ghost"
+                size="icon"
+                className="size-8 shrink-0 text-destructive"
+                aria-label={`Remove value ${i + 1}`}
+                onClick={() => onChange(inputs.filter((_, idx) => idx !== i))}
+              >
+                <Trash2 className="size-3.5" />
+              </Button>
+            )}
+          </div>
+          <SearchSelect
+            options={SHORTCUT_VALUE_TYPES}
+            value={row.type === 'string' ? 'text' : row.type}
+            onChange={(type) => update(i, { type: type as WorkflowManualInput['type'] })}
+            ariaLabel={`Value ${i + 1} type`}
+            disabled={!editing}
+          />
+          <label className="flex items-center gap-2 text-xs font-medium text-foreground">
+            <input
+              type="checkbox"
+              checked={row.required === true}
+              disabled={!editing}
+              aria-label={`Value ${i + 1} required`}
+              onChange={(e) => update(i, { required: e.target.checked })}
+            />
+            Required
+          </label>
+          {row.type === 'list' && (
+            <ChoiceListEditor
+              choices={row.options ?? []}
+              editing={editing}
+              onChange={(options) => update(i, { options })}
+            />
+          )}
+        </div>
+      ))}
+      {editing && inputs.length < MAX_SHORTCUT_VALUES && (
+        <Button type="button" variant="outline" size="sm" data-testid="add-shortcut-value" onClick={add}>
+          <Plus className="size-3.5" /> Add value
+        </Button>
+      )}
+      {!inputs.length && !editing && (
+        <p className="text-xs text-muted-foreground">No values.</p>
+      )}
+    </div>
+  );
+}
+
 /** field ← value rows for the entity.update action (D8). */
 function AssignmentsEditor({
   assignments,
@@ -1484,6 +1575,16 @@ export function NodeConfigDrawer({
     if (field.type === 'inputs') {
       return wrap(
         <ManualInputsEditor
+          inputs={Array.isArray(value) ? (value as WorkflowManualInput[]) : []}
+          editing={editing}
+          onChange={(next) => onConfigChange(node.id, { [field.key]: next })}
+        />,
+      );
+    }
+
+    if (field.type === 'shortcutForm') {
+      return wrap(
+        <ShortcutFormEditor
           inputs={Array.isArray(value) ? (value as WorkflowManualInput[]) : []}
           editing={editing}
           onChange={(next) => onConfigChange(node.id, { [field.key]: next })}

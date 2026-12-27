@@ -36,6 +36,7 @@ from ..schemas import (
     PublicContactEventResponse,
     PublicContactRunsResponse,
     PublicConversationStateRequest,
+    PublicShortcutListResponse,
     PublicStopRunRequest,
     PublicStopRunResponse,
     PublicContactTagsRequest,
@@ -1178,16 +1179,20 @@ def list_all_workflow_runs(
     to: Optional[datetime] = Query(default=None),
     api_ws: ApiWorkspace = Depends(get_api_workspace),
     db: Session = Depends(get_db),
+    version: int = Depends(api_version),
 ) -> PublicWorkflowRunListResponse:
-    return KeyWorkflowService(db).list_all_runs(
-        api_ws.tenant_id,
-        api_ws.workspace_id,
-        limit=limit,
-        cursor=cursor,
-        workflow_id=workflow_id,
-        status=run_status,
-        created_from=from_,
-        created_to=to,
+    return versioned(
+        KeyWorkflowService(db).list_all_runs(
+            api_ws.tenant_id,
+            api_ws.workspace_id,
+            limit=limit,
+            cursor=cursor,
+            workflow_id=workflow_id,
+            status=run_status,
+            created_from=from_,
+            created_to=to,
+        ),
+        version,
     )
 
 
@@ -1214,13 +1219,26 @@ async def put_workflow_settings(
     )
 
 
+@router.get("/workflows/shortcuts", response_model=PublicShortcutListResponse)
+def list_workflow_shortcuts(
+    api_ws: ApiWorkspace = Depends(get_api_workspace),
+    db: Session = Depends(get_db),
+) -> PublicShortcutListResponse:
+    """Published, switched-on shortcuts, for a chat's Shortcuts button."""
+    return KeyWorkflowService(db).list_shortcuts(api_ws.tenant_id, api_ws.workspace_id)
+
+
 @router.get("/workflows/runs/{run_id}", response_model=PublicWorkflowRunDetail)
 def get_workflow_run(
     run_id: str,
     api_ws: ApiWorkspace = Depends(get_api_workspace),
     db: Session = Depends(get_db),
+    version: int = Depends(api_version),
 ) -> PublicWorkflowRunDetail:
-    return KeyWorkflowService(db).run_detail(api_ws.tenant_id, api_ws.workspace_id, run_id)
+    return versioned(
+        KeyWorkflowService(db).run_detail(api_ws.tenant_id, api_ws.workspace_id, run_id),
+        version,
+    )
 
 
 @router.get("/workflows/{workflow_id}", response_model=PublicWorkflowItem)
@@ -1309,9 +1327,13 @@ def list_workflow_runs(
     cursor: Optional[str] = Query(default=None),
     api_ws: ApiWorkspace = Depends(get_api_workspace),
     db: Session = Depends(get_db),
+    version: int = Depends(api_version),
 ) -> PublicWorkflowRunListResponse:
-    return KeyWorkflowService(db).list_runs(
-        api_ws.tenant_id, api_ws.workspace_id, workflow_id, limit=limit, cursor=cursor
+    return versioned(
+        KeyWorkflowService(db).list_runs(
+            api_ws.tenant_id, api_ws.workspace_id, workflow_id, limit=limit, cursor=cursor
+        ),
+        version,
     )
 
 
@@ -1325,9 +1347,10 @@ async def run_workflow_for_contact(
     request: Request,
     api_ws: ApiWorkspace = Depends(get_api_workspace),
     db: Session = Depends(get_db),
+    version: int = Depends(api_version),
 ) -> PublicWorkflowRunItem:
     payload = _validated(PublicWorkflowRunRequest, await _read_workflow_body(request))
-    return await run_in_threadpool(
+    item = await run_in_threadpool(
         KeyWorkflowService(db).run_for_contact,
         api_ws.tenant_id,
         api_ws.workspace_id,
@@ -1335,7 +1358,10 @@ async def run_workflow_for_contact(
         workflow_id,
         contact=payload.contact,
         inputs=payload.inputs,
+        started_by=payload.startedBy,
+        request_id=payload.requestId,
     )
+    return versioned(item, version, status_code=status.HTTP_202_ACCEPTED)
 
 
 @router.delete("/workflows/{workflow_id}", status_code=status.HTTP_204_NO_CONTENT)

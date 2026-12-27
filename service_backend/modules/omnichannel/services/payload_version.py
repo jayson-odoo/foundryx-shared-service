@@ -52,6 +52,8 @@ GATED_KEYS: Dict[str, Dict[str, int]] = {
     "ContactReferralPayload": {"referral": V3},
     # Which chat was closed or opened: hand-built `data` of contact.updated.
     "ContactUpdatedData": {"statusChange": V4},
+    # Who started a run from a chat.
+    "PublicWorkflowRunItem": {"startedByName": V4},
 }
 
 # Event types that exist only from a version: an endpoint below it is never

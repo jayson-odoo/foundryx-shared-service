@@ -84,6 +84,7 @@ def _index_new_run(mapper, connection, run: WorkflowRun) -> None:
             contact_id=contact_id,
             run_id=run.id,
             workflow_id=run.workflow_id,
+            request_id=(payload.get("eventData") or {}).get("shortcutRequestId"),
             paused=False,
         )
     )

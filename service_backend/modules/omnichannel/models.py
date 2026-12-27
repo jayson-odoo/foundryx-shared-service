@@ -1031,11 +1031,16 @@ class ContactRun(OmniBase):
     run_id = Column(String, nullable=False, unique=True)
     workflow_id = Column(String, nullable=False)
     stop_reason = Column(Text, nullable=True)
+    # A shortcut's `requestId`: unique, so a repeated press starts nothing.
+    request_id = Column(String(64), nullable=True)
     # True from the run's first pause until its end is reported.
     paused = Column(Boolean, nullable=False, default=False)
     created_at = Column(UTCDateTime(), server_default=func.now(), nullable=False)
 
-    __table_args__ = (Index("ix_contact_runs_contact", "tenant_id", "contact_id"),)
+    __table_args__ = (
+        Index("ix_contact_runs_contact", "tenant_id", "contact_id"),
+        UniqueConstraint("tenant_id", "workflow_id", "request_id", name="uq_contact_runs_request"),
+    )
 
 
 class HostEvent(OmniBase):

@@ -25,6 +25,8 @@ interface PublicRun {
   status: WorkflowRunStatus;
   triggeredBy: string;
   actorId: string | null;
+  /** Version 4: the colleague who ran it from a chat. */
+  startedByName?: string | null;
   error: string | null;
   startedAt: string | null;
   finishedAt: string | null;
@@ -46,7 +48,7 @@ function mapRun(run: PublicRun): WorkflowRunListItem {
     status: run.status,
     triggeredBy: (TRIGGERS.includes(run.triggeredBy) ? run.triggeredBy : 'event') as WorkflowRunTrigger,
     isTest: false,
-    actorName: run.actorId ?? '',
+    actorName: run.startedByName ?? run.actorId ?? '',
     startedAt: run.startedAt,
     finishedAt: run.finishedAt,
     durationMs: Number.isFinite(started) && Number.isFinite(finished) ? finished - started : null,

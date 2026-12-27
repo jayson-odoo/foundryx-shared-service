@@ -10,6 +10,7 @@
 >
 > | Date | Change |
 > |----|----|
+> | **2026-12-28** | **Shortcuts from a chat** (section 6a). `GET /workflows/shortcuts`; `POST /workflows/{id}/runs` takes `startedBy` and `requestId` and checks the form's values; version 4 runs carry `startedByName`. |
 > | **2026-12-28** | **Stop when and running automations** (section 6a). `sender.automated` on `POST /messages`, optional `actor` on conversation open/close, `GET /contacts/{identifier}/runs`, Stop, and the opt-in `automation.run` webhook. Additive. |
 > | **2026-12-28** | **Changes your app made** (section 6a). New `POST /contacts/{identifier}/events` for assignment and field changes: it starts Conversation assigned and Contact field updated automations. Additive. |
 > | **2026-12-28** | **Tags and lifecycle stages under the workspace key** (section 6a). New `GET`/`POST /contact-tags`, `GET /lifecycle-stages` and `POST /contacts/{identifier}/tags` (add and remove, leaving the rest). Additive. |
@@ -647,6 +648,12 @@ An automation can be set to stop its waiting runs when a colleague replies, when
 `GET /contacts/{identifier}/runs` lists the chat's unfinished runs: `{"data":[{"runId","workflowId","workflowName","status","startedAt","waitingOn"}]}` (`waitingOn` = `wait`, `question` or `null`). `POST /contacts/{identifier}/runs/{runId}/stop` with `{"staffId","staffName"}` answers `{"runId","status":"cancelled"}`; a finished run answers with its own status; a run of another chat or workspace is `404`.
 
 Subscribe an endpoint to `automation.run` to follow without polling. `data.run` = `{id, workflowId, workflowName, contactId, state, waitingOn, status, reason}`; `state` is `waiting` when a run first pauses and `ended` when a paused run finishes or is stopped. The envelope `id` is `<runId>:<state>`.
+
+### Shortcuts from a chat
+
+`GET /workflows/shortcuts` lists the published, switched-on shortcuts, by name: `{"data":[{"workflowId","name","icon","description","fields":[{"key","label","type","required","options"}]}]}`. `type` is `text`, `number`, `date`, `boolean` or `list`; `icon` is a lucide name or `""`.
+
+Run one with `POST /workflows/{workflowId}/runs`: `{"contact":"id:...","inputs":{"field1":"1200"},"startedBy":{"staffId","name"},"requestId":"..."}`. Values are text (`"2026-12-31"`, `"true"`). A required value left empty or a value of the wrong kind is `422` with `details.field` = its key, and nothing runs. A repeated `requestId` for the same workflow answers the first run. With `X-Fx-Api-Version: 4` a run also has `startedByName`.
 
 ### Add an internal comment (note) - `POST /api/v1/omnichannel/contacts/{identifier}/comments`
 

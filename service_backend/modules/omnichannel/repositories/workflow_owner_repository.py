@@ -109,6 +109,20 @@ class WorkflowOwnerRepository:
         last = page[-1]
         return page, (last.created_at, last.id)
 
+    def shortcuts(self, tenant_id: str, workspace_id: str, entity_type: str) -> List[Workflow]:
+        """Published, switched-on, not archived shortcut workflows, by name."""
+        return (
+            self._owned(tenant_id, workspace_id)
+            .filter(
+                Workflow.is_active.is_(True),
+                Workflow.current_version_id.isnot(None),
+                Workflow.trigger_type == "entity.shortcut",
+                Workflow.trigger_entity_type == entity_type,
+            )
+            .order_by(Workflow.name, Workflow.id)
+            .all()
+        )
+
     def count_owned(self, tenant_id: str, workspace_id: str) -> int:
         return (
             self.db.query(func.count(Workflow.id))

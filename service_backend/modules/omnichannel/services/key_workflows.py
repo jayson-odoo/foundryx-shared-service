@@ -11,11 +11,12 @@ import math
 import re
 import uuid
 from dataclasses import dataclass
-from datetime import datetime, timezone
+from datetime import date, datetime, timezone
 from typing import Any, Dict, List, Optional
 
 from pydantic import ValidationError
 from sqlalchemy import event, select
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from app.api_errors import ApiError
@@ -28,6 +29,8 @@ from app.models.workflow import (
     RUN_SUCCESS,
     RUN_WAITING,
     Workflow,
+    WorkflowRun,
+    WorkflowVersion,
 )
 from app.services.workflow_service import (
     ShortcutCodeNotAuthorized,
@@ -52,6 +55,7 @@ from ..models import (
     CloseReason,
     Contact,
     ContactField,
+    ContactRun,
     ContactTag,
     WhatsappTemplate,
     WorkflowOwner,
@@ -69,6 +73,8 @@ from ..repositories.workflow_owner_repository import (
 )
 from ..schemas import (
     PublicCatalogResponse,
+    PublicShortcutItem,
+    PublicShortcutListResponse,
     PublicValidateResponse,
     PublicWorkflowItem,
     PublicWorkflowListResponse,
@@ -511,6 +517,7 @@ def run_item(run: Any) -> PublicWorkflowRunItem:
         error=run.error,
         startedAt=run.started_at,
         finishedAt=run.finished_at,
+        startedByName=((run.trigger_payload_json or {}).get("eventData") or {}).get("startedByName"),
     )
 
 
@@ -533,6 +540,111 @@ def check_run_inputs(inputs: Any) -> Dict[str, str]:
         if not isinstance(value, str) or len(value) > MAX_RUN_INPUT_VALUE:
             raise bad(f"An inputs value must be text of at most {MAX_RUN_INPUT_VALUE} characters.")
     return dict(inputs)
+
+
+# ── the shortcut form (ecohub-nextjs #1481) ─────────────────────────────────
+
+SHORTCUT_FIELD_TYPES = ("text", "number", "date", "boolean", "list")
+_NUMBER_RE = re.compile(r"-?\d+(\.\d+)?")
+
+
+def _is_shortcut_trigger(node: Dict[str, Any]) -> bool:
+    return node.get("kind") == "trigger" and node.get("type") == "entity.shortcut"
+
+
+def shortcut_trigger(definition: Any) -> Dict[str, Any]:
+    """The shortcut trigger's config, else an empty dict."""
+    for node in (definition or {}).get("nodes") or []:
+        if isinstance(node, dict) and _is_shortcut_trigger(node):
+            return node.get("config") or {}
+    return {}
+
+
+def shortcut_form(definition: Any) -> List[Dict[str, Any]]:
+    """The values a shortcut asks for, as the chat renders them. Rows that
+    cannot be rendered are left out."""
+    rows = shortcut_trigger(definition).get("inputs")
+    form: List[Dict[str, Any]] = []
+    for row in rows if isinstance(rows, list) else []:
+        if not isinstance(row, dict) or not str(row.get("key") or "").strip():
+            continue
+        kind = row.get("type") if row.get("type") in SHORTCUT_FIELD_TYPES else "text"
+        options = row.get("options") if kind == "list" else []
+        form.append(
+            {
+                "key": str(row["key"]),
+                "label": str(row.get("label") or "").strip() or str(row["key"]),
+                "type": kind,
+                "required": row.get("required") is True,
+                "options": [str(o) for o in options if str(o).strip()] if isinstance(options, list) else [],
+            }
+        )
+    return form
+
+
+def shortcut_form_issues(doc: Any) -> List[DefinitionIssue]:
+    """What stops a shortcut's form from being published."""
+    out: List[DefinitionIssue] = []
+    for node in doc.nodes:
+        if node.kind != "trigger" or node.type != "entity.shortcut":
+            continue
+        rows = node.config.get("inputs") or []
+        if not isinstance(rows, list) or len(rows) > MAX_RUN_INPUTS:
+            out.append(_form_issue(node, f"A shortcut asks for at most {MAX_RUN_INPUTS} values."))
+            continue
+        seen: set = set()
+        for index, row in enumerate(rows, start=1):
+            row = row if isinstance(row, dict) else {}
+            key = str(row.get("key") or "")
+            name = str(row.get("label") or "").strip()
+            if not name:
+                out.append(_form_issue(node, f"Value {index} needs a name."))
+                continue
+            if _INPUT_KEY_RE.fullmatch(key) is None or key in seen:
+                out.append(_form_issue(node, f'"{name}" has no usable key. Remove it and add it again.'))
+            seen.add(key)
+            options = row.get("options")
+            if row.get("type") == "list" and not (
+                isinstance(options, list) and any(str(o).strip() for o in options)
+            ):
+                out.append(_form_issue(node, f'"{name}" needs at least one choice.'))
+    return out
+
+
+def _form_issue(node: Any, message: str) -> DefinitionIssue:
+    return DefinitionIssue(
+        "invalid_definition", message, node_id=node.id, node_type=node.type, field="inputs"
+    )
+
+
+def check_form_values(form: List[Dict[str, Any]], values: Dict[str, str]) -> None:
+    """The published form's rules, again on the server. A 422 names the key."""
+    for field in form:
+        key, label, kind = field["key"], field["label"], field["type"]
+        value = values.get(key, "").strip()
+
+        def bad(message: str) -> ApiError:
+            return ApiError(422, "invalid_request", message, {"field": key})
+
+        if not value:
+            if field["required"]:
+                raise bad(f"{label} is required.")
+            continue
+        if kind == "number" and _NUMBER_RE.fullmatch(value) is None:
+            raise bad(f"{label} must be a number.")
+        if kind == "date" and not _is_date(value):
+            raise bad(f"{label} must be a date (YYYY-MM-DD).")
+        if kind == "boolean" and value not in ("true", "false"):
+            raise bad(f"{label} must be true or false.")
+        if kind == "list" and value not in field["options"]:
+            raise bad(f"{label} must be one of the listed choices.")
+
+
+def _is_date(value: str) -> bool:
+    try:
+        return date.fromisoformat(value).isoformat() == value
+    except ValueError:
+        return False
 
 
 def _not_runnable(reason: str) -> ApiError:
@@ -619,6 +731,25 @@ def _offer_stop_when(nodes: List[Dict[str, Any]]) -> None:
                 "default": True,
             }
             for key, label in _STOP_WHEN
+        ]
+
+
+_SHORTCUT_ICONS = (
+    "Zap", "Send", "FileText", "Calendar", "Phone", "Star", "Tag", "Gift",
+    "CreditCard", "Truck", "Wrench", "CircleHelp",
+)
+
+
+def _offer_shortcut_form(nodes: List[Dict[str, Any]]) -> None:
+    """A shortcut's icon, description and the values it asks for (#1481)."""
+    for node in nodes:
+        if node["type"] != "entity.shortcut":
+            continue
+        icons = [{"value": name, "label": name} for name in _SHORTCUT_ICONS]
+        node["fields"] = node["fields"] + [
+            _field_item(NodeField(key="icon", label="Icon", type="select"), icons),
+            _field_item(NodeField(key="description", label="Description", type="text")),
+            _field_item(NodeField(key="inputs", label="Ask before running", type="shortcutForm")),
         ]
 
 
@@ -857,6 +988,7 @@ class KeyWorkflowService:
         stamped_doc = _parse(stamped)
         issues += pinning_issues(self.db, tenant_id, workspace_id, stamped_doc, key_id)
         issues += header_issues(stamped_doc)
+        issues += shortcut_form_issues(stamped_doc)
         issues += _gate_issues(stamped_doc)
         return self._validate_response(issues)
 
@@ -883,6 +1015,7 @@ class KeyWorkflowService:
             host_connection_service.creator_key_id(self.db, tenant_id, wf.id),
         )
         issues += header_issues(doc)
+        issues += shortcut_form_issues(doc)
         issues += _gate_issues(doc, workflow_id=wf.id)
         if issues:
             raise issues[0].to_error()
@@ -922,6 +1055,7 @@ class KeyWorkflowService:
         if supports_assign_to(host_actions):
             _filter_by_host_staff(nodes)
         _offer_stop_when(nodes)
+        _offer_shortcut_form(nodes)
         channels = (
             self.db.query(Channel.id, Channel.name)
             .filter(
@@ -1088,6 +1222,48 @@ class KeyWorkflowService:
             ],
         )
 
+    def _requested_run(self, tenant_id: str, workflow_id: str, request_id: Optional[str]):
+        if not request_id:
+            return None
+        return (
+            self.db.query(WorkflowRun)
+            .join(
+                ContactRun,
+                (ContactRun.run_id == WorkflowRun.id) & (ContactRun.tenant_id == WorkflowRun.tenant_id),
+            )
+            .filter(
+                ContactRun.tenant_id == tenant_id,
+                ContactRun.workflow_id == workflow_id,
+                ContactRun.request_id == request_id,
+            )
+            .first()
+        )
+
+    def _published_definition(self, wf: Workflow) -> Dict[str, Any]:
+        version = (
+            self.db.query(WorkflowVersion)
+            .filter(WorkflowVersion.id == wf.current_version_id, WorkflowVersion.workflow_id == wf.id)
+            .first()
+        )
+        return version.definition_json if version is not None else {}
+
+    def list_shortcuts(self, tenant_id: str, workspace_id: str) -> PublicShortcutListResponse:
+        """The workspace's published, switched-on shortcuts, by name."""
+        items = []
+        for wf in self.owners.shortcuts(tenant_id, workspace_id, SHORTCUT_ENTITY):
+            definition = self._published_definition(wf)
+            config = shortcut_trigger(definition)
+            items.append(
+                PublicShortcutItem(
+                    workflowId=wf.id,
+                    name=wf.name,
+                    icon=str(config.get("icon") or ""),
+                    description=str(config.get("description") or ""),
+                    fields=shortcut_form(definition),
+                )
+            )
+        return PublicShortcutListResponse(data=items)
+
     def run_for_contact(
         self,
         tenant_id: str,
@@ -1097,6 +1273,8 @@ class KeyWorkflowService:
         *,
         contact: str,
         inputs: Any,
+        started_by: Any = None,
+        request_id: Optional[str] = None,
     ) -> PublicWorkflowRunItem:
         """Start the published version of an owned shortcut workflow for one
         contact of the key's workspace. Order: owned, inputs, contact, runnable."""
@@ -1110,11 +1288,28 @@ class KeyWorkflowService:
             raise _not_runnable("inactive")
         if wf.trigger_type != "entity.shortcut" or wf.trigger_entity_type != SHORTCUT_ENTITY:
             raise _not_runnable("trigger")
+        first = self._requested_run(tenant_id, wf.id, request_id)
+        if first is not None:
+            return run_item(first)
+        check_form_values(shortcut_form(self._published_definition(wf)), clean_inputs)
+        context: Dict[str, Any] = {}
+        if started_by is not None:
+            context.update(startedByName=started_by.name, startedById=started_by.staffId)
+        if request_id:
+            context["shortcutRequestId"] = request_id
         try:
             run = self.workflows.run_shortcut(
                 tenant_id, wf.id, SHORTCUT_ENTITY, found, None,
                 inputs=clean_inputs or None, actor_id=actor_id_for_key(key_id),
+                extra_context=context or None,
             )
+        except IntegrityError:
+            # Another press of the same form got there first.
+            self.db.rollback()
+            first = self._requested_run(tenant_id, workflow_id, request_id)
+            if first is None:
+                raise
+            return run_item(first)
         except ShortcutNotFound:
             raise _not_runnable("unpublished")
         except ShortcutSerializationConflict:

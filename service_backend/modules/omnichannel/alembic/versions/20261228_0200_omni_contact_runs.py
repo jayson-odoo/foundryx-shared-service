@@ -39,9 +39,11 @@ def upgrade() -> None:
         sa.Column("run_id", sa.String(), nullable=False),
         sa.Column("workflow_id", sa.String(), nullable=False),
         sa.Column("stop_reason", sa.Text(), nullable=True),
+        sa.Column("request_id", sa.String(64), nullable=True),
         sa.Column("paused", sa.Boolean(), nullable=False, server_default=sa.false()),
         sa.Column("created_at", sa.DateTime(timezone=True), server_default=sa.func.now(), nullable=False),
         sa.UniqueConstraint("run_id", name="uq_contact_runs_run_id"),
+        sa.UniqueConstraint("tenant_id", "workflow_id", "request_id", name="uq_contact_runs_request"),
         schema=SCHEMA,
     )
     op.create_index("ix_contact_runs_contact", TABLE, ["tenant_id", "contact_id"], schema=SCHEMA)

@@ -47,7 +47,11 @@ export type WorkflowNodeConfig = Record<
 export interface WorkflowManualInput {
   key: string;
   label: string;
-  type: 'string' | 'number' | 'boolean';
+  type: 'string' | 'number' | 'boolean' | 'text' | 'date' | 'list';
+  /** Shortcut form only. */
+  required?: boolean;
+  /** Shortcut form only, for `list`. */
+  options?: string[];
 }
 
 /** One `field ← value` assignment on the `entity.update` action (D8). */
@@ -132,6 +136,8 @@ export interface NodeFieldDef {
     | 'select'
     | 'template'
     | 'inputs'
+    // What a shortcut asks a person for before it runs (config `inputs`).
+    | 'shortcutForm'
     | 'entity'
     | 'status'
     | 'field'
