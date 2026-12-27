@@ -47,6 +47,7 @@ from app.workflow_engine.registry import (
     list_actions,
     list_triggers,
 )
+from app.workflow_engine.actions.branch_actions import BRANCH_TYPE, branch_paths
 from app.workflow_engine.schemas import definition_issues, parse_definition
 
 from ..models import (
@@ -85,6 +86,7 @@ from ..schemas import (
     PublicWorkflowVersionListResponse,
 )
 from . import host_connection_service, incoming_webhooks, lifecycle_service, run_stops
+from .condition_contact import ACTION_KEY as READ_CONTACT, catalog_facts, declares_read_contact, reads_host
 from .host_assign import MAX_STAFF, staff_ids, supports_assign_to
 from .host_field_update import HOST_KEY_PREFIX
 from .business_hours import BusinessHoursService, BusinessHoursValidationError
@@ -113,6 +115,7 @@ KEY_WORKFLOW_NODE_TYPES = frozenset(
         "omnichannel.contact_field_changed",
         "omnichannel.lifecycle_changed",
         "omnichannel.broadcast_completed",
+        "omnichannel.automation_started",
         "entity.shortcut",  # only with entityType == SHORTCUT_ENTITY
         "omnichannel.incoming_webhook",
         # actions
@@ -128,13 +131,28 @@ KEY_WORKFLOW_NODE_TYPES = frozenset(
         "omnichannel.ask_question",
         "omnichannel.wait",
         "omnichannel.business_hours",
+        "omnichannel.date_range",
         "omnichannel.host_call",
         "omnichannel.assign_to",
+        "workflow.trigger",  # only same-workspace targets (`hand_over.py`)
         "http.request",
-        # built-in branch node
+        # built-in branch nodes
         "if",
+        "logic.branch",
+        "logic.jump",
     }
 )
+
+
+# Fields a key neither sees nor may set.
+_NOT_FOR_KEYS = {"workflow.trigger": ("contactId", "payload")}
+_KEY_WORDING = {
+    "workflow.trigger": (
+        "Trigger another automation",
+        "Start another automation for the same contact. This one continues at once.",
+    )
+}
+_KEY_FIELD_LABELS = {("workflow.trigger", "workflowId"): "Automation"}
 
 
 def actor_id_for_key(key_id: str) -> str:
@@ -362,6 +380,13 @@ def pinning_issues(
                     CloseReason.tenant_id == tenant_id,
                     CloseReason.workspace_id == workspace_id,
                 )
+            elif f.type == "workflowRef":
+                ok = exists(
+                    WorkflowOwner,
+                    WorkflowOwner.workflow_id == value,
+                    WorkflowOwner.tenant_id == tenant_id,
+                    WorkflowOwner.workspace_id == workspace_id,
+                )
             elif f.type == "omnichannelMember":
                 ok = exists(
                     WorkspaceMember,
@@ -392,7 +417,31 @@ def pinning_issues(
             if not ok:
                 outside(node, f.key)
     out += _host_call_issues(db, tenant_id, workspace_id, doc, key_id)
+    for node in doc.nodes:
+        if node.type != "workflow.trigger":
+            continue
+        for key in _NOT_FOR_KEYS["workflow.trigger"]:
+            if str(node.config.get(key) or "").strip():
+                out.append(
+                    DefinitionIssue(
+                        "invalid_definition",
+                        f'Node "{node.id}": {key} cannot be set; the same contact and the named values are passed.',
+                        node_id=node.id,
+                        field=key,
+                    )
+                )
     return out
+
+
+def _condition_trees(node: Any) -> List[Dict[str, Any]]:
+    """The rule trees a branching step holds."""
+    if node.kind == "if":
+        trees = [node.config.get("conditions")]
+    elif node.type == BRANCH_TYPE:
+        trees = [path.get("conditions") for path in branch_paths(node.config)]
+    else:
+        return []
+    return [tree for tree in trees if isinstance(tree, dict)]
 
 
 def _host_call_issues(
@@ -402,7 +451,12 @@ def _host_call_issues(
     input that action marks required and no input it does not know; an Assign to
     step needs a host that declares it. ``key_id`` is the key that made the
     automation: its host is the one the steps will call."""
-    nodes = [n for n in doc.nodes if n.type in ("omnichannel.host_call", "omnichannel.assign_to")]
+    nodes = [
+        n
+        for n in doc.nodes
+        if n.type in ("omnichannel.host_call", "omnichannel.assign_to")
+        or any(reads_host(tree) for tree in _condition_trees(n))
+    ]
     if not nodes:
         return []
     connection, refused = host_connection_service.resolve_host(db, tenant_id, workspace_id, key_id)
@@ -414,6 +468,13 @@ def _host_call_issues(
         out.append(DefinitionIssue("invalid_definition", f'Node "{node.id}": {message}', node_id=node.id, field=field))
 
     for node in nodes:
+        if _condition_trees(node):
+            field = "paths" if node.type == BRANCH_TYPE else "conditions"
+            if refused:
+                bad(node, field, refused)
+            elif not declares_read_contact(actions):
+                bad(node, field, "the host does not offer the assignee and its fields.")
+            continue
         if refused:
             bad(node, "action", refused)
             continue
@@ -703,12 +764,20 @@ _IF_CONDITION_FORMAT: Dict[str, Any] = {
     "configKey": "conditions",
     "type": "group",
     "combinator": ["and", "or"],
-    "rule": {"kind": "condition", "field": "<merge path, e.g. trigger.message.text>", "operator": "<operator>", "value": "<value>"},
+    # True on the root group: a negative operator is True for an empty value.
+    "emptyAware": True,
+    "rule": {"kind": "condition", "fact": "<merge path, e.g. trigger.message.text>", "operator": "<operator>", "value": "<value>"},
+    "operators": [
+        "eq", "neq", "contains", "does_not_contain", "in", "not_in", "gt", "gte", "lt", "lte",
+        "between", "before", "after", "older_than", "newer_than", "is_true", "is_false",
+        "contains_any", "contains_all", "not_contains", "exists", "not_exists",
+    ],
     "example": {
         "kind": "group",
         "combinator": "and",
+        "emptyAware": True,
         "rules": [
-            {"kind": "condition", "field": "trigger.message.text", "operator": "contains", "value": "hello"}
+            {"kind": "condition", "fact": "trigger.message.text", "operator": "contains", "value": "hello"}
         ],
     },
     "ports": ["true", "false"],
@@ -743,13 +812,19 @@ def _node_item(kind: str, d: Any, members: List[Dict[str, str]]) -> Dict[str, An
             return members
         return None
 
+    label, description = _KEY_WORDING.get(d.key, (d.label, d.description))
+    hidden = _NOT_FOR_KEYS.get(d.key, ())
     return {
         "type": d.key,
         "kind": kind,
-        "label": d.label,
-        "description": d.description,
-        "fields": [_field_item(f, options_for(f)) for f in d.fields],
-        "outputs": [{"key": o.key, "label": o.label} for o in d.outputs],
+        "label": label,
+        "description": description,
+        "fields": [
+            {**_field_item(f, options_for(f)), "label": _KEY_FIELD_LABELS.get((d.key, f.key), f.label)}
+            for f in d.fields
+            if f.key not in hidden
+        ],
+        "outputs": [{"key": o.key, "label": o.label, "type": o.type} for o in d.outputs],
     }
 
 
@@ -1130,7 +1205,10 @@ class KeyWorkflowService:
             "lifecycleStages": entry.get("lifecycleStages", []),
             "closeReasons": entry.get("closeReasons", []),
             "templates": entry.get("templates", []),
-            "hostActions": host_actions,
+            # `read_contact` is what a Condition asks on its own, not a step.
+            "hostActions": [a for a in host_actions if a["key"] != READ_CONTACT],
+            "conditionFacts": catalog_facts(self.db, tenant_id, workspace_id, entry, host_actions),
+            "automations": self.owners.startable(tenant_id, workspace_id),
         }
         return PublicCatalogResponse(workspaceId=workspace_id, nodes=nodes, options=options)
 

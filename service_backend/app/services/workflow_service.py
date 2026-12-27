@@ -31,6 +31,7 @@ from app.schemas.workflow import (
     WorkflowRunItemOut,
     WorkflowRunNodeOut,
     WorkflowVersionSummaryOut,
+    run_node_items,
 )
 from app.services.filter_translator import translate_filter
 from app.workflow_engine import (
@@ -635,7 +636,7 @@ class WorkflowService:
             **base.model_dump(),
             definition=run.definition_snapshot_json,
             trigger_payload=run.trigger_payload_json,
-            nodes=[WorkflowRunNodeOut.from_row(n) for n in run.nodes],
+            nodes=run_node_items(run.nodes),
         )
 
     def cancel_run(self, run_id: str, tenant_id: str) -> WorkflowRunItemOut:

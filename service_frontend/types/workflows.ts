@@ -6,6 +6,7 @@
  * strings (ApiModel); render via `useDatetime`.
  */
 
+import type { BranchPath } from '@/lib/workflow-branch';
 import type { ContactFieldType } from './omnichannel';
 import type { RuleFactType, RuleGroup } from './rules';
 import type { TemplateDocument } from './templates';
@@ -39,6 +40,7 @@ export type WorkflowNodeConfig = Record<
   | WorkflowCodeInput[]
   | WorkflowCodeOutputParam[]
   | RuleGroup
+  | BranchPath[]
   // A copied template block document (email.send per-use design).
   | TemplateDocument
 >;
@@ -180,6 +182,9 @@ export interface NodeFieldDef {
     | 'omnichannelLifecycleStages'
     | 'omnichannelCloseReason'
     | 'omnichannelMember'
+    /** A wall-clock date and time, `YYYY-MM-DDTHH:MM`; the server reads it in
+     * the zone the step names. */
+    | 'dateTime'
     /** Approved WhatsApp template picker (send/ask template mode). */
     | 'whatsappTemplate'
     /** Per-placeholder mergeable values for a chosen WhatsApp template. */
@@ -210,6 +215,8 @@ export interface NodeFieldDef {
 export interface NodeOutputDef {
   key: string;
   label: string;
+  /** Which operators a Condition offers for this value; text when absent. */
+  type?: RuleFactType;
 }
 
 export interface TriggerCatalogEntry {
@@ -351,8 +358,19 @@ export interface WorkflowRefOption {
 
 /** Tenant-resolved metadata the editor needs to configure slice-09 nodes -
  * `GET /workflow-metadata` in Phase B (mock in Phase A). */
+/** A customer value a Condition reads when its step runs. */
+export interface WorkflowContactFact {
+  key: string;
+  label: string;
+  type: RuleFactType;
+  options?: { value: string; label: string }[];
+}
+
 export interface WorkflowMetadata {
   entities: WorkflowTriggerableEntity[];
+  /** The values Condition lists under Contact. Absent: this surface offers
+   * none. */
+  contactFacts?: WorkflowContactFact[];
   /** Whether a usable connection exists per type (drives the "no connection"
    * warning on email/storage actions). Absent until metadata loads. */
   connections?: { email: boolean; storage: boolean };

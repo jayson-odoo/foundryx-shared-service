@@ -23,7 +23,9 @@ import {
   CROSS_FACT_OPERATORS,
   RULE_MAX_DEPTH,
   RULE_OPERATORS,
+  WORKFLOW_RULE_OPERATORS,
   type RuleCondition,
+  type RuleDuration,
   type RuleFact,
   type RuleGroup,
   type RuleOperator,
@@ -107,10 +109,17 @@ interface DraftGroup {
 type DraftRule = DraftCondition | DraftGroup;
 
 /** Which value widget an operator needs - value resets when the shape changes. */
-type ValueShape = 'none' | 'single' | 'pair' | 'multi';
+type ValueShape = 'none' | 'single' | 'pair' | 'multi' | 'duration';
 
 function shapeFor(operator: RuleOperator): ValueShape {
-  if (operator === 'is_true' || operator === 'is_false') return 'none';
+  if (
+    operator === 'is_true' ||
+    operator === 'is_false' ||
+    operator === 'exists' ||
+    operator === 'not_exists'
+  )
+    return 'none';
+  if (operator === 'older_than' || operator === 'newer_than') return 'duration';
   if (operator === 'between') return 'pair';
   if (
     operator === 'in' ||
@@ -127,8 +136,15 @@ function emptyValue(shape: ValueShape): unknown {
   if (shape === 'none') return null;
   if (shape === 'pair') return ['', ''];
   if (shape === 'multi') return [];
+  if (shape === 'duration') return { amount: 1, unit: 'hours' };
   return '';
 }
+
+const DURATION_UNITS = [
+  { value: 'minutes', label: 'minutes' },
+  { value: 'hours', label: 'hours' },
+  { value: 'days', label: 'days' },
+];
 
 function toWire(rule: DraftRule): RuleGroup | RuleCondition {
   if (rule.kind === 'group') {
@@ -165,6 +181,9 @@ export interface RuleBuilderProps {
   /** Fires on every edit with the serialized tree - null when empty. */
   onChange: (group: RuleGroup | null) => void;
   disabled?: boolean;
+  /** A workflow condition: offers exists / does not exist / does not contain
+   * and the "time ago" operators, and marks the edited tree `emptyAware`. */
+  emptyAware?: boolean;
 }
 
 export function RuleBuilder({
@@ -172,7 +191,9 @@ export function RuleBuilder({
   value,
   onChange,
   disabled = false,
+  emptyAware = false,
 }: RuleBuilderProps) {
+  const operatorTable = emptyAware ? WORKFLOW_RULE_OPERATORS : RULE_OPERATORS;
   const keyRef = useRef(0);
   const nextKey = () => `k${++keyRef.current}`;
 
@@ -212,7 +233,7 @@ export function RuleBuilder({
 
   const newCondition = (): DraftCondition => {
     const first = facts[0];
-    const operator = RULE_OPERATORS[first?.type ?? 'string'][0].value;
+    const operator = operatorTable[first?.type ?? 'string'][0].value;
     return {
       key: nextKey(),
       kind: 'condition',
@@ -225,7 +246,9 @@ export function RuleBuilder({
 
   const update = (next: DraftGroup) => {
     setRoot(next);
-    onChange(next.rules.length === 0 ? null : (toWire(next) as RuleGroup));
+    if (next.rules.length === 0) return onChange(null);
+    const tree = toWire(next) as RuleGroup;
+    onChange(emptyAware ? { ...tree, emptyAware: true } : tree);
   };
 
   return (
@@ -249,6 +272,7 @@ export function RuleBuilder({
         nextKey={nextKey}
         disabled={disabled}
         onChange={update}
+        operatorTable={operatorTable}
       />
     </div>
   );
@@ -263,6 +287,7 @@ interface GroupEditorProps {
   newCondition: () => DraftCondition;
   nextKey: () => string;
   disabled: boolean;
+  operatorTable: typeof RULE_OPERATORS;
   onChange: (group: DraftGroup) => void;
   /** Removes THIS group from its parent - absent on the root. */
   onRemove?: () => void;
@@ -279,6 +304,7 @@ function GroupEditor({
   disabled,
   onChange,
   onRemove,
+  operatorTable,
 }: GroupEditorProps) {
   function updateRule(key: string, next: DraftRule | null) {
     onChange({
@@ -335,6 +361,7 @@ function GroupEditor({
               factByKey={factByKey}
               factGroups={factGroups}
               disabled={disabled}
+              operatorTable={operatorTable}
               onChange={(next) => updateRule(rule.key, next)}
               onRemove={() => updateRule(rule.key, null)}
             />
@@ -349,6 +376,7 @@ function GroupEditor({
               newCondition={newCondition}
               nextKey={nextKey}
               disabled={disabled}
+              operatorTable={operatorTable}
               onChange={(next) => updateRule(rule.key, next)}
               onRemove={() => updateRule(rule.key, null)}
             />
@@ -415,6 +443,7 @@ interface ConditionRowProps {
   factByKey: Map<string, RuleFact>;
   factGroups: SearchSelectGroup[];
   disabled: boolean;
+  operatorTable: typeof RULE_OPERATORS;
   onChange: (next: DraftCondition) => void;
   onRemove: () => void;
 }
@@ -427,15 +456,22 @@ function ConditionRow({
   disabled,
   onChange,
   onRemove,
+  operatorTable,
 }: ConditionRowProps) {
   const fact = factByKey.get(condition.fact);
   const type = fact?.type ?? 'string';
-  const operators = RULE_OPERATORS[type];
+  // A saved operator the value's type does not list (the value used to be
+  // read as text) stays shown and editable as text, never silently dropped.
+  const typed = operatorTable[type];
+  const legacy = typed.some((o) => o.value === condition.operator)
+    ? undefined
+    : operatorTable.string.find((o) => o.value === condition.operator);
+  const operators = legacy ? [...typed, legacy] : typed;
   const crossable = CROSS_FACT_OPERATORS.has(condition.operator);
 
   const changeFact = (key: string) => {
     const next = factByKey.get(key);
-    const operator = RULE_OPERATORS[next?.type ?? 'string'][0].value;
+    const operator = operatorTable[next?.type ?? 'string'][0].value;
     onChange({
       ...condition,
       fact: key,
@@ -508,7 +544,7 @@ function ConditionRow({
         fact && (
           <ConditionValue
             condition={condition}
-            fact={fact}
+            fact={legacy ? { ...fact, type: 'string' } : fact}
             disabled={disabled}
             onChange={onChange}
           />
@@ -610,6 +646,46 @@ function ConditionValue({
           onChange={(e) =>
             onChange({ ...condition, value: [v[0] ?? '', e.target.value] })
           }
+        />
+      </div>
+    );
+  }
+
+  if (shape === 'duration') {
+    const duration = (
+      typeof condition.value === 'object' && condition.value
+        ? condition.value
+        : { amount: '', unit: 'hours' }
+    ) as RuleDuration;
+    return (
+      <div className="flex items-center gap-1">
+        <Input
+          type="number"
+          min={1}
+          className="h-8 w-20"
+          aria-label="Amount"
+          value={duration.amount}
+          disabled={disabled}
+          onChange={(e) =>
+            onChange({
+              ...condition,
+              value: {
+                ...duration,
+                amount: e.target.value === '' ? '' : Number(e.target.value),
+              },
+            })
+          }
+        />
+        <SearchSelect
+          className="w-28"
+          options={DURATION_UNITS}
+          value={duration.unit}
+          onChange={(unit) =>
+            onChange({ ...condition, value: { ...duration, unit } })
+          }
+          ariaLabel="Time unit"
+          searchPlaceholder="Search units…"
+          disabled={disabled}
         />
       </div>
     );

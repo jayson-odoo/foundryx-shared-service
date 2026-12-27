@@ -66,6 +66,11 @@ import {
   type ContactTagCreator,
   type HostStaffMember,
 } from './builder-adapter';
+import { BRANCH_TYPE, ownsPorts } from '@/lib/workflow-branch';
+import { JUMP_TYPE } from '@/lib/workflow-jump';
+import { BranchPaths } from './branch-paths';
+import { JumpTo } from './jump-to';
+import { ConditionRules } from './condition-rules';
 import { Button } from '@/components/ui/button';
 import {
   Dialog,
@@ -77,7 +82,6 @@ import {
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { MultiSelect } from '@/components/platform/multi-select';
-import { RuleBuilder } from '@/components/platform/rule-builder';
 import { SearchSelect } from '@/components/platform/search-select';
 import { TemplateContentEditor } from '@/components/platform/template-preview/template-content-editor';
 import { CodeCapabilities, CodeEditor } from './code-editor';
@@ -365,14 +369,19 @@ function runContextFacts(
       for (const o of entry?.outputs ?? []) {
         if (listed.has(o.key)) continue;
         listed.add(o.key);
-        push(o.key, o.label, 'string', 'trigger', label);
+        push(o.key, o.label, o.type ?? 'string', 'trigger', label);
       }
     } else if (node.kind === 'action') {
       for (const o of entry?.outputs ?? []) {
+        // An Ask a question answer has the type the step asks for.
+        const numberAnswer =
+          node.type === 'omnichannel.ask_question' &&
+          o.key === 'answer' &&
+          node.config.answerType === 'number';
         push(
           `nodes.${node.id}.${o.key}`,
           o.label,
-          'string',
+          numberAnswer ? 'number' : (o.type ?? 'string'),
           `nodes.${node.id}`,
           label,
         );
@@ -1580,7 +1589,8 @@ export function NodeConfigDrawer({
       (e) =>
         !isPermissionDenied(e, denied) &&
         isNodeTypeRegistered(e, metadata.registeredNodeTypes) &&
-        (e.type === node.type || Boolean(hostStaff) || !needsHostStaff(e)),
+        (e.type === node.type || Boolean(hostStaff) || !needsHostStaff(e)) &&
+        !ownsPorts(e.type),
     )
     .map((e) => ({ value: e.type, label: e.label }));
 
@@ -2064,6 +2074,34 @@ export function NodeConfigDrawer({
       );
     }
 
+    if (field.type === 'dateTime') {
+      const { startAt, endAt } = node.config;
+      const backwards =
+        field.key === 'endAt' &&
+        Boolean(startAt) &&
+        Boolean(endAt) &&
+        String(endAt) < String(startAt);
+      return wrap(
+        <>
+          <Input
+            type="datetime-local"
+            aria-label={field.label}
+            aria-invalid={backwards || undefined}
+            value={typeof value === 'string' ? value : ''}
+            disabled={!editing}
+            onChange={(e) =>
+              onConfigChange(node.id, { [field.key]: e.target.value })
+            }
+          />
+          {backwards && (
+            <p className="text-2xs text-destructive">
+              The end is before the start.
+            </p>
+          )}
+        </>,
+      );
+    }
+
     if (field.type === 'omnichannelWorkspace') {
       const options = (metadata.omnichannelWorkspaces ?? []).map((w) => ({
         value: w.id,
@@ -2223,7 +2261,13 @@ export function NodeConfigDrawer({
           rows={Array.isArray(value) ? (value as WorkflowKeyValue[]) : []}
           editing={editing}
           groups={groups}
-          keyPlaceholder={field.type === 'templateParams' ? 'placeholder' : 'header'}
+          keyPlaceholder={
+            field.type === 'templateParams'
+              ? 'placeholder'
+              : field.key === 'headers'
+                ? 'header'
+                : 'name'
+          }
           onChange={(next) => onConfigChange(node.id, { [field.key]: next })}
         />,
       );
@@ -2256,8 +2300,16 @@ export function NodeConfigDrawer({
           value={typeof value === 'string' && value ? value : null}
           onChange={(v) => onConfigChange(node.id, { [field.key]: v })}
           ariaLabel={field.label}
-          placeholder="Choose a workflow…"
-          searchPlaceholder="Search workflows…"
+          placeholder={
+            field.label === 'Automation'
+              ? 'Choose an automation…'
+              : 'Choose a workflow…'
+          }
+          searchPlaceholder={
+            field.label === 'Automation'
+              ? 'Search automations…'
+              : 'Search workflows…'
+          }
           disabled={!editing}
         />,
       );
@@ -2365,7 +2417,10 @@ export function NodeConfigDrawer({
             Another node already uses this name - names must be unique.
           </p>
         )}
-        {editing && onReplaceNode && node.kind !== 'if' && (
+        {editing &&
+          onReplaceNode &&
+          node.kind !== 'if' &&
+          !ownsPorts(node.type) && (
           <div className="mt-1 flex flex-col gap-1">
             <Label className="text-2xs font-medium uppercase tracking-wide text-muted-foreground">
               {node.kind === 'trigger' ? 'Trigger type' : 'Action type'}
@@ -2451,14 +2506,33 @@ export function NodeConfigDrawer({
         </div>
       )}
 
-      {node.kind === 'if' ? (
+      {node.type === BRANCH_TYPE ? (
+        <BranchPaths
+          key={node.id}
+          node={node}
+          doc={doc}
+          metadata={metadata}
+          runFacts={runContextFacts(doc, node.id, metadata)}
+          onChange={(paths) => onConfigChange(node.id, { paths })}
+          disabled={!editing}
+        />
+      ) : node.type === JUMP_TYPE ? (
+        <JumpTo
+          node={node}
+          doc={doc}
+          onChange={(patch) => onConfigChange(node.id, patch)}
+          disabled={!editing}
+        />
+      ) : node.kind === 'if' ? (
         <div className="flex flex-col gap-1.5" data-testid="if-conditions">
           <Label className="text-xs font-medium text-foreground">
             Conditions
           </Label>
-          <RuleBuilder
+          <ConditionRules
             key={node.id}
-            facts={runContextFacts(doc, node.id, metadata)}
+            runFacts={runContextFacts(doc, node.id, metadata)}
+            doc={doc}
+            metadata={metadata}
             value={(node.config.conditions as RuleGroup | null) ?? null}
             onChange={(group) => onConfigChange(node.id, { conditions: group })}
             disabled={!editing}

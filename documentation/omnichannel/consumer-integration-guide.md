@@ -836,7 +836,7 @@ Lists the node types a key may use, with the pickers for your workspace only. `w
         { "key": "channelId", "label": "Channel", "type": "omnichannelChannel", "required": false,
           "options": null, "showWhen": null, "mergeable": false }
       ],
-      "outputs": [ { "key": "trigger.message.text", "label": "Message text" } ]
+      "outputs": [ { "key": "trigger.message.text", "label": "Message text", "type": "string" } ]
     },
     {
       "type": "if", "kind": "if", "label": "Condition",
@@ -844,24 +844,39 @@ Lists the node types a key may use, with the pickers for your workspace only. `w
       "fields": [], "outputs": [],
       "conditionFormat": {
         "configKey": "conditions", "type": "group", "combinator": ["and", "or"],
-        "rule": { "kind": "condition", "field": "<merge path, e.g. trigger.message.text>", "operator": "<operator>", "value": "<value>" },
-        "example": { "kind": "group", "combinator": "and",
-          "rules": [ { "kind": "condition", "field": "trigger.message.text", "operator": "contains", "value": "hello" } ] },
+        "emptyAware": true,
+        "rule": { "kind": "condition", "fact": "<merge path, e.g. trigger.message.text>", "operator": "<operator>", "value": "<value>" },
+        "operators": ["eq", "neq", "contains", "does_not_contain", "in", "not_in", "gt", "gte", "lt", "lte", "between",
+          "before", "after", "older_than", "newer_than", "is_true", "is_false", "contains_any", "contains_all",
+          "not_contains", "exists", "not_exists"],
+        "example": { "kind": "group", "combinator": "and", "emptyAware": true,
+          "rules": [ { "kind": "condition", "fact": "trigger.message.text", "operator": "contains", "value": "hello" } ] },
         "ports": ["true", "false"]
       }
     }
   ],
   "options": {
     "channels": [ { "id": "ch_example_1", "name": "Support line" } ],
-    "contactTags": [], "contactFields": [], "lifecycleStages": [], "closeReasons": [], "templates": []
+    "contactTags": [], "contactFields": [], "lifecycleStages": [], "closeReasons": [], "templates": [],
+    "conditionFacts": [ { "key": "contact.tags", "label": "Tags", "type": "list", "options": [] } ],
+    "automations": [ { "id": "wf_example_1", "name": "Send the price list" } ]
   }
 }
 ```
 
 * `kind` is `trigger`, `action` or `if`. A field's `showWhen` is `null` or `{ "field", "value" }`: show and use the field only when the named field holds that value. `mergeable: true` means the value may carry a `{{ … }}` merge token that is filled in at run time.
+* Each output has a `type` (`string`, `number`, `boolean`, `date` or `list`), which says what a condition can ask about it.
+* In a condition, `exists` and `does not exist` (`not_exists`) take no value. `older_than` and `newer_than` compare a date with a time ago: `value` is `{ "amount": 2, "unit": "minutes" | "hours" | "days" }`. With `emptyAware: true` on the root group (the builder writes it), `neq`, `not_in`, `not_contains` and `does_not_contain` are true when the value is empty; without it they are false, as every other operator is.
 * The `if` entry has no fields. Its `conditionFormat` describes the `conditions` group it reads from the node's config; its `true` and `false` ports are the edge handles.
+* `logic.branch` (**Branch**, `kind` `action`) has no fields. Its config is `{ "paths": [ { "id": "p1", "name": "VIP", "conditions": <group> } ] }`, 1 to 10 paths, each `conditions` in the same format as `if`. Paths are checked top to bottom and the first match wins. An edge leaves a path through `sourcePort` = the path's `id`, or `else` when none matched, so renaming or reordering a path keeps its edges. Publish refuses a path with no name or no rule. The step's output `path` is the name of the path taken.
+* `omnichannel.date_range` (**Date range**) takes `workspaceId`, `startAt` and `endAt` (field type `dateTime`: `YYYY-MM-DDTHH:MM`, no zone). It follows the edge with `sourcePort` `inside` from the first to the last minute, both included, else `outside`, reading the times in the Business hours time zone. Publish refuses an end before the start; a run with no time zone set fails.
+* `workflow.trigger` (**Trigger another automation**) takes `workflowId` (one of `options.automations`; field type `workflowRef`) and `values`, up to 20 `{ "key", "value" }` rows (`key`: a letter, then letters, digits or underscores; `value` may carry merge tokens, 1000 characters at most). It starts that workflow for the same contact and channel and continues at once, without waiting. The started workflow reads each value as `{{ trigger.input.<key> }}`. `contactId` and `payload` cannot be set with a key. A workflow of another workspace is refused at save, publish and run (`record_not_in_workspace`); one that is off, unpublished or archived fails the step with that reason. A chain stops after 5 hand-overs, and at 25 runs in all. The step's outputs are `runId`, `workflowId` and `workflowName`.
+* `omnichannel.automation_started` (**Started by another automation**, a trigger) takes `inputs`, the values it expects (`{ "key", "label" }` rows), and runs only when `workflow.trigger` starts it. Its outputs include `trigger.parentRunId` and `trigger.parentWorkflowName`.
+* `logic.jump` (**Jump to**, `kind` `action`) has no fields. Its config is `{ "targetNodeId": "act_1", "maxJumps": 3 }`: `maxJumps` 1 to 10, default 3; the target is an earlier step on the way to this one, never the trigger. It goes back to the target and runs from there again; once it has jumped `maxJumps` times it follows the edge with `sourcePort` `limit`. A run of an automation that holds a Jump to stops with an error at 500 steps. A run's trace then lists a step once per visit, in order, and a step that calls your app sends `X-Fx-Idempotency-Key` `{runId}:{nodeId}:{visit}` from the second visit (`{runId}:{nodeId}` on the first).
 * The `entityType` field of the `entity.shortcut` trigger has one option, `omnichannel_contact`. A member field (for example an assignee filter) lists the members of your workspace as `{value, label}` options.
 * `options` lists the ids you may put in the fields above, for **your key's workspace only**: its active channels (`{id, name}`), contact tags, contact fields, lifecycle stages, close reasons and templates.
+* `options.conditionFacts` lists the customer values a condition can read **when its step runs** (keys starting `contact.`): tags, lifecycle stage, open or closed, channel, the last message times, custom fields, and, when your host declares the action `read_contact`, assigned and assignee. Your own host fields are `contact.field.<your field key>`. A condition on the assignee or a host field calls `read_contact` once per step run; if your host does not answer, the run fails. `read_contact` is not listed in `hostActions`.
+* `options.automations` lists the workflows of your workspace that `workflow.trigger` can start now: published, switched on and about a contact.
 
 ### Create, list, get, edit, delete
 
@@ -959,9 +974,9 @@ Starts the **published** version of an owned, active workflow whose trigger is t
 
 Only these node types. Anything else is refused with `422 node_not_allowed`, naming the node id and `nodeType`, on create, edit, validate and publish. The check also runs when a run starts, whoever published the version, so a run with a node outside this list fails before any node executes.
 
-* **Triggers:** `omnichannel.message_received`, `omnichannel.conversation_opened`, `omnichannel.conversation_closed`, `omnichannel.conversation_assigned`, `omnichannel.contact_tag_added`, `omnichannel.contact_tag_removed`, `omnichannel.contact_field_changed`, `omnichannel.lifecycle_changed`, `omnichannel.broadcast_completed`, `omnichannel.incoming_webhook`, and `entity.shortcut` with `entityType` `omnichannel_contact` only.
-* **Actions:** `omnichannel.get_contact`, `omnichannel.send_message`, `omnichannel.add_tag`, `omnichannel.remove_tag`, `omnichannel.update_field`, `omnichannel.update_lifecycle`, `omnichannel.open_conversation`, `omnichannel.close_conversation`, `omnichannel.add_comment`, `omnichannel.ask_question`, `omnichannel.wait`, `omnichannel.business_hours`, `omnichannel.host_call`, `omnichannel.assign_to`, `http.request`.
-* **Branch:** `if`.
+* **Triggers:** `omnichannel.message_received`, `omnichannel.conversation_opened`, `omnichannel.conversation_closed`, `omnichannel.conversation_assigned`, `omnichannel.contact_tag_added`, `omnichannel.contact_tag_removed`, `omnichannel.contact_field_changed`, `omnichannel.lifecycle_changed`, `omnichannel.broadcast_completed`, `omnichannel.automation_started`, `omnichannel.incoming_webhook`, and `entity.shortcut` with `entityType` `omnichannel_contact` only.
+* **Actions:** `omnichannel.get_contact`, `omnichannel.send_message`, `omnichannel.add_tag`, `omnichannel.remove_tag`, `omnichannel.update_field`, `omnichannel.update_lifecycle`, `omnichannel.open_conversation`, `omnichannel.close_conversation`, `omnichannel.add_comment`, `omnichannel.ask_question`, `omnichannel.wait`, `omnichannel.business_hours`, `omnichannel.date_range`, `omnichannel.host_call`, `omnichannel.assign_to`, `workflow.trigger`, `http.request`.
+* **Branch:** `if`, `logic.branch`, `logic.jump`.
 
 Trigger filters and values:
 
@@ -977,7 +992,7 @@ A definition must have `schemaVersion` `1` (`422 invalid_definition` with `detai
 
 A workflow stays inside its owner workspace.
 
-* **At save, publish and validate:** every literal id in a node's config (channel, tag, contact field, lifecycle stage, close reason, template, contact, member) must belong to your workspace, else `422 invalid_definition` with `details.nodeId` and `details.field`. The workspace of a trigger is set by the server to your workspace.
+* **At save, publish and validate:** every literal id in a node's config (channel, tag, contact field, lifecycle stage, close reason, template, contact, member, workflow) must belong to your workspace, else `422 invalid_definition` with `details.nodeId` and `details.field`. The workspace of a trigger is set by the server to your workspace.
 * **At run:** an id that arrives through a merge token or a record is checked when the node runs. A record outside the workspace fails that node with an error starting `record_not_in_workspace`, and nothing is sent or written. A run whose trigger contact, or whose trigger event, belongs to another workspace is refused before any node executes with the run `error` `record_not_in_workspace: …`; this includes a test run started by staff with another workspace's event.
 * **Events:** an owned workflow fires only on events of its own workspace.
 

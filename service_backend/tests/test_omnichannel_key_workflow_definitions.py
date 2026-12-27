@@ -58,7 +58,8 @@ AC_128_SET = {
     "omnichannel.open_conversation", "omnichannel.close_conversation",
     "omnichannel.add_comment", "omnichannel.ask_question", "omnichannel.wait",
     "omnichannel.business_hours", "omnichannel.host_call", "omnichannel.assign_to",
-    "http.request", "if", "omnichannel.incoming_webhook",
+    "http.request", "if", "logic.branch", "logic.jump", "omnichannel.date_range",
+    "omnichannel.automation_started", "workflow.trigger", "omnichannel.incoming_webhook",
 }
 
 
@@ -225,7 +226,7 @@ def test_ac_38_128_allow_list_is_exactly_the_set():
     from modules.omnichannel.services.key_workflows import KEY_WORKFLOW_NODE_TYPES
 
     assert set(KEY_WORKFLOW_NODE_TYPES) == AC_128_SET
-    assert len(set(KEY_WORKFLOW_NODE_TYPES)) == len(AC_128_SET) == 27
+    assert len(set(KEY_WORKFLOW_NODE_TYPES)) == len(AC_128_SET) == 32
     for banned in ("code.run", "ai_agent.run", "omnichannel.assign_conversation",
                    "manual", "schedule.cron"):
         assert banned not in KEY_WORKFLOW_NODE_TYPES
@@ -786,7 +787,7 @@ def test_ac_38_135_catalog_allowed_registered_workspace_options(client, session_
 
     opts = body["options"]
     assert set(opts) == {"channels", "contactTags", "contactFields", "lifecycleStages",
-                         "closeReasons", "templates", "hostActions"}
+                         "closeReasons", "templates", "hostActions", "conditionFacts", "automations"}
     assert opts["hostActions"] == [], "no host connected in this world"
     assert {c["id"] for c in opts["channels"]} == {w["ch1"]}
     assert {t["id"] for t in opts["contactTags"]} == {w["tag1"]}

@@ -4,6 +4,8 @@
  * doc) so undo/redo can keep a history of snapshots, exactly like the email
  * editor's block-doc helpers.
  */
+import { BRANCH_TYPE, branchIssues, branchPorts } from '@/lib/workflow-branch';
+import { DEFAULT_JUMPS, JUMP_TYPE, jumpIssues } from '@/lib/workflow-jump';
 import type {
   WorkflowAiOutputParam,
   WorkflowDefinition,
@@ -275,6 +277,12 @@ function defaultConfig(type: string): WorkflowNodeConfig {
   if (type === 'form.submitted') return { formId: '' };
   if (type === 'schedule.cron') return { cron: '0 9 * * *', timezone: '' };
   if (type === 'if') return { conditions: null };
+  if (type === JUMP_TYPE) {
+    return { targetNodeId: '', maxJumps: DEFAULT_JUMPS };
+  }
+  if (type === BRANCH_TYPE) {
+    return { paths: [{ id: newId('p'), name: 'Path 1', conditions: null }] };
+  }
   // Omnichannel + AI Agent nodes (plan sprint-4/17).
   if (type === 'omnichannel.message_received') return { channelId: null };
   if (type === 'omnichannel.get_contact') return { contactId: '' };
@@ -325,8 +333,14 @@ function defaultConfig(type: string): WorkflowNodeConfig {
   if (type === 'omnichannel.add_comment') return { contactId: '', body: '' };
   if (type === 'omnichannel.wait') return { waitValue: '5', waitUnit: 'minutes' };
   if (type === 'omnichannel.business_hours') return { workspaceId: '' };
+  if (type === 'omnichannel.date_range') {
+    return { workspaceId: '', startAt: '', endAt: '' };
+  }
   if (type === 'workflow.trigger')
-    return { workflowId: '', contactId: '', payload: '' };
+    return { workflowId: '', values: [], contactId: '', payload: '' };
+  if (type === 'omnichannel.automation_started') {
+    return { workspaceId: '', inputs: [] };
+  }
   if (type === 'http.request')
     return {
       method: 'GET',
@@ -430,10 +444,22 @@ export function updateNodeConfig(
   nodeId: string,
   patch: WorkflowNodeConfig,
 ): WorkflowDefinition {
-  return {
+  const next = {
     ...doc,
     nodes: doc.nodes.map((n) =>
       n.id === nodeId ? { ...n, config: { ...n.config, ...patch } } : n,
+    ),
+  };
+  const branch = next.nodes.find(
+    (n) => n.id === nodeId && n.type === BRANCH_TYPE,
+  );
+  if (!branch || !('paths' in patch)) return next;
+  // A removed path takes its connection with it.
+  const ports = new Set(branchPorts(branch.config));
+  return {
+    ...next,
+    edges: next.edges.filter(
+      (e) => e.source !== nodeId || ports.has(e.sourcePort ?? 'out'),
     ),
   };
 }
@@ -781,6 +807,28 @@ export function validateDefinition(
           message: `Code: ${message}`,
           nodeId: n.id,
         });
+      }
+    }
+    if (n.type === BRANCH_TYPE) {
+      const label = nodeDisplayName(n, catalogEntry(n.type)?.label ?? n.type);
+      for (const message of branchIssues(label, n.config)) {
+        issues.push({ level: 'error', message, nodeId: n.id });
+      }
+    }
+    if (n.type === 'omnichannel.date_range') {
+      const { startAt, endAt } = n.config;
+      if (startAt && endAt && String(endAt) < String(startAt)) {
+        issues.push({
+          level: 'error',
+          message: `"${nodeDisplayName(n, 'Date range')}": the end is before the start.`,
+          nodeId: n.id,
+        });
+      }
+    }
+    if (n.type === JUMP_TYPE) {
+      const label = nodeDisplayName(n, catalogEntry(n.type)?.label ?? n.type);
+      for (const message of jumpIssues(label, doc, n)) {
+        issues.push({ level: 'error', message, nodeId: n.id });
       }
     }
     if (n.type === 'redis.command') {

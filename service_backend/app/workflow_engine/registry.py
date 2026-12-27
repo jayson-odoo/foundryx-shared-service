@@ -71,6 +71,9 @@ def matches_show_when(
 class NodeOutput:
     key: str
     label: str
+    # string | number | boolean | date | list - which operators a Condition
+    # offers for this value (ecohub-nextjs #1473).
+    type: str = "string"
 
 
 # Module callbacks keep trigger-specific test discovery/validation out of core.
@@ -169,6 +172,9 @@ class ActionDef:
     # rule stateful AI outputs already carry, expressed on the registry instead
     # of a hardcoded node-type check in `definition_issues`.
     requires_serialized: bool = False
+    # (label, config) -> what stops this step from being published, beyond its
+    # required fields.
+    config_issues: Optional[Callable[[str, Dict[str, Any]], List[str]]] = None
 
 
 _TRIGGERS: Dict[str, TriggerDef] = {}
@@ -397,7 +403,7 @@ def _register_core() -> None:
             icon="CalendarClock",
             category="Triggers",
             fields=[NodeField(key="cron", label="Runs", type="cron", required=True)],
-            outputs=[NodeOutput("trigger.firedAt", "Fired at")],
+            outputs=[NodeOutput("trigger.firedAt", "Fired at", "date")],
         )
     )
     # slice sprint-3/02 - a form submission starts a workflow. The form is picked
@@ -498,7 +504,7 @@ def _register_core() -> None:
             requires_connection="storage",
             destructive=True,
             fields=[NodeField(key="key", label="Storage key", type="text", required=True, mergeable=True)],
-            outputs=[NodeOutput("deleted", "Deleted")],
+            outputs=[NodeOutput("deleted", "Deleted", "boolean")],
         )
     )
     # ---- entity actions (D8) ----
@@ -661,15 +667,15 @@ def _register_core() -> None:
             ],
             outputs=[
                 NodeOutput("value", "Value"),
-                NodeOutput("stored", "Stored"),
-                NodeOutput("deleted", "Deleted"),
-                NodeOutput("length", "Length"),
+                NodeOutput("stored", "Stored", "boolean"),
+                NodeOutput("deleted", "Deleted", "boolean"),
+                NodeOutput("length", "Length", "number"),
             ],
         )
     )
 
     # ---- workflow.trigger (sprint-4/31 S2, AC-WFP-33) ----
-    from app.workflow_engine.actions.workflow_trigger_actions import workflow_trigger
+    from app.workflow_engine.actions.workflow_trigger_actions import hand_over_issues, workflow_trigger
 
     register_action(
         ActionDef(
@@ -682,9 +688,49 @@ def _register_core() -> None:
             fields=[
                 NodeField(key="workflowId", label="Workflow", type="workflowRef", required=True),
                 NodeField(key="contactId", label="Contact", type="text", mergeable=True),
+                NodeField(key="values", label="Values to pass", type="keyValue", mergeable=True),
                 NodeField(key="payload", label="Payload (JSON)", type="textarea", mergeable=True),
             ],
-            outputs=[NodeOutput("runId", "Run id"), NodeOutput("workflowId", "Workflow id")],
+            outputs=[
+                NodeOutput("runId", "Run id"),
+                NodeOutput("workflowId", "Workflow id"),
+                NodeOutput("workflowName", "Workflow name"),
+            ],
+            config_issues=hand_over_issues,
+        )
+    )
+
+    # ---- logic.branch (ecohub-nextjs #1476) ----
+    from app.workflow_engine.actions.branch_actions import BRANCH_TYPE, ELSE_PORT, branch
+
+    register_action(
+        ActionDef(
+            key=BRANCH_TYPE,
+            label="Branch",
+            description="Follow the first named path whose rules match, else Else.",
+            icon="GitBranch",
+            category="Logic",
+            executor=branch,
+            outputs=[NodeOutput("path", "Path taken")],
+            # The other ports are the step's own path ids.
+            ports=(ELSE_PORT,),
+        )
+    )
+
+    # ---- logic.jump (ecohub-nextjs #1484) ----
+    from app.workflow_engine.actions.jump_actions import JUMP_TYPE, LIMIT_PORT, jump
+
+    register_action(
+        ActionDef(
+            key=JUMP_TYPE,
+            label="Jump to",
+            description="Go back to an earlier step a set number of times, then continue.",
+            icon="CornerUpLeft",
+            category="Logic",
+            executor=jump,
+            outputs=[NodeOutput("jumps", "Jumps made", "number")],
+            # Going back is the step's config, not an edge.
+            ports=(LIMIT_PORT,),
         )
     )
 
@@ -758,11 +804,11 @@ def _register_core() -> None:
                 ),
             ],
             outputs=[
-                NodeOutput("statusCode", "Status code"),
-                NodeOutput("ok", "Ok"),
+                NodeOutput("statusCode", "Status code", "number"),
+                NodeOutput("ok", "Ok", "boolean"),
                 NodeOutput("body", "Body"),
                 NodeOutput("json", "JSON (dotted path)"),
-                NodeOutput("durationMs", "Duration (ms)"),
+                NodeOutput("durationMs", "Duration (ms)", "number"),
             ],
         )
     )

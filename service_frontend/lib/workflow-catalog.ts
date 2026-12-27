@@ -148,7 +148,7 @@ export const TRIGGER_CATALOG: TriggerCatalogEntry[] = [
     icon: 'CalendarClock',
     category: 'Triggers',
     fields: [{ key: 'cron', label: 'Runs', type: 'cron', required: true }],
-    outputs: [{ key: 'trigger.firedAt', label: 'Fired at' }],
+    outputs: [{ key: 'trigger.firedAt', label: 'Fired at', type: 'date' }],
   },
   {
     kind: 'trigger',
@@ -163,6 +163,28 @@ export const TRIGGER_CATALOG: TriggerCatalogEntry[] = [
     outputs: [
       { key: 'trigger.formId', label: 'Form id' },
       { key: 'trigger.submissionId', label: 'Submission id' },
+    ],
+  },
+  {
+    kind: 'trigger',
+    type: 'omnichannel.automation_started',
+    label: 'Started by another automation',
+    description: 'Runs when another automation starts it for a contact.',
+    icon: 'Workflow',
+    category: 'Triggers',
+    module: 'omnichannel',
+    fields: [
+      { key: 'workspaceId', label: 'Workspace', type: 'omnichannelWorkspace' },
+      { key: 'inputs', label: 'Values it receives', type: 'inputs' },
+    ],
+    outputs: [
+      { key: 'trigger.contact.id', label: 'Contact · id' },
+      { key: 'trigger.contact.name', label: 'Contact · name' },
+      { key: 'trigger.contact.phone', label: 'Contact · phone' },
+      { key: 'trigger.conversationId', label: 'Conversation id' },
+      { key: 'trigger.workspaceId', label: 'Workspace id' },
+      { key: 'trigger.parentRunId', label: 'Started by run id' },
+      { key: 'trigger.parentWorkflowName', label: 'Started by automation' },
     ],
   },
   {
@@ -211,7 +233,7 @@ export const TRIGGER_CATALOG: TriggerCatalogEntry[] = [
     ],
     outputs: [
       ...OMNICHANNEL_CONTACT_TRIGGER_OUTPUTS,
-      { key: 'trigger.isReopen', label: 'Is reopen' },
+      { key: 'trigger.isReopen', label: 'Is reopen', type: 'boolean' },
       { key: 'trigger.channelId', label: 'Channel id' },
     ],
   },
@@ -348,8 +370,8 @@ export const TRIGGER_CATALOG: TriggerCatalogEntry[] = [
     outputs: [
       { key: 'trigger.broadcastId', label: 'Broadcast id' },
       { key: 'trigger.broadcastName', label: 'Broadcast name' },
-      { key: 'trigger.sent', label: 'Sent count' },
-      { key: 'trigger.failed', label: 'Failed count' },
+      { key: 'trigger.sent', label: 'Sent count', type: 'number' },
+      { key: 'trigger.failed', label: 'Failed count', type: 'number' },
     ],
   },
 ];
@@ -472,7 +494,7 @@ export const ACTION_CATALOG: ActionCatalogEntry[] = [
     fields: [
       { key: 'key', label: 'Storage key', type: 'text', required: true, mergeable: true },
     ],
-    outputs: [{ key: 'deleted', label: 'Deleted' }],
+    outputs: [{ key: 'deleted', label: 'Deleted', type: 'boolean' }],
   },
   {
     kind: 'action',
@@ -661,7 +683,7 @@ export const ACTION_CATALOG: ActionCatalogEntry[] = [
     ],
     outputs: [
       { key: 'tags', label: 'Tags' },
-      { key: 'changed', label: 'Changed' },
+      { key: 'changed', label: 'Changed', type: 'boolean' },
     ],
   },
   {
@@ -686,7 +708,7 @@ export const ACTION_CATALOG: ActionCatalogEntry[] = [
     ],
     outputs: [
       { key: 'tags', label: 'Tags' },
-      { key: 'changed', label: 'Changed' },
+      { key: 'changed', label: 'Changed', type: 'boolean' },
     ],
   },
   {
@@ -764,7 +786,7 @@ export const ACTION_CATALOG: ActionCatalogEntry[] = [
     ],
     outputs: [
       { key: 'status', label: 'Status' },
-      { key: 'changed', label: 'Changed' },
+      { key: 'changed', label: 'Changed', type: 'boolean' },
     ],
   },
   {
@@ -844,8 +866,8 @@ export const ACTION_CATALOG: ActionCatalogEntry[] = [
     outputs: [
       { key: 'staffId', label: 'Person id' },
       { key: 'staffName', label: 'Person name' },
-      { key: 'assigned', label: 'Was anyone assigned' },
-      { key: 'changed', label: 'Changed' },
+      { key: 'assigned', label: 'Was anyone assigned', type: 'boolean' },
+      { key: 'changed', label: 'Changed', type: 'boolean' },
       { key: 'skippedStaff', label: 'Skipped people' },
     ],
   },
@@ -968,7 +990,7 @@ export const ACTION_CATALOG: ActionCatalogEntry[] = [
       { key: 'answer', label: 'Answer' },
       { key: 'answerRaw', label: 'Answer (raw message)' },
       { key: 'answerKey', label: 'Answer key' },
-      { key: 'timedOut', label: 'Timed out' },
+      { key: 'timedOut', label: 'Timed out', type: 'boolean' },
       { key: 'reason', label: 'Reason' },
     ],
   },
@@ -995,7 +1017,53 @@ export const ACTION_CATALOG: ActionCatalogEntry[] = [
         ],
       },
     ],
-    outputs: [{ key: 'resumedAt', label: 'Resumed at' }],
+    outputs: [{ key: 'resumedAt', label: 'Resumed at', type: 'date' }],
+  },
+  {
+    kind: 'action',
+    type: 'logic.branch',
+    label: 'Branch',
+    description: 'Follow the first named path whose rules match, else Else.',
+    icon: 'GitBranch',
+    category: 'Logic',
+    // The other ports are the step's own path ids.
+    ports: ['else'],
+    fields: [],
+    outputs: [{ key: 'path', label: 'Path taken' }],
+  },
+  {
+    kind: 'action',
+    type: 'logic.jump',
+    label: 'Jump to',
+    description:
+      'Go back to an earlier step a set number of times, then continue.',
+    icon: 'CornerUpLeft',
+    category: 'Logic',
+    // Going back is the step's config, not an edge.
+    ports: ['limit'],
+    fields: [],
+    outputs: [{ key: 'jumps', label: 'Jumps made', type: 'number' }],
+  },
+  {
+    kind: 'action',
+    type: 'omnichannel.date_range',
+    label: 'Date range',
+    description:
+      'Branch by whether now is between two dates, in the Business hours time zone.',
+    icon: 'CalendarClock',
+    category: 'Logic',
+    module: 'omnichannel',
+    ports: ['inside', 'outside'],
+    fields: [
+      { key: 'workspaceId', label: 'Workspace', type: 'omnichannelWorkspace', required: true },
+      { key: 'startAt', label: 'Start', type: 'dateTime', required: true },
+      { key: 'endAt', label: 'End', type: 'dateTime', required: true },
+    ],
+    outputs: [
+      { key: 'isInside', label: 'Is inside', type: 'boolean' },
+      { key: 'checkedAt', label: 'Checked at', type: 'date' },
+      { key: 'timezone', label: 'Timezone' },
+    ],
   },
   {
     kind: 'action',
@@ -1008,8 +1076,8 @@ export const ACTION_CATALOG: ActionCatalogEntry[] = [
     ports: ['inside', 'outside'],
     fields: [{ key: 'workspaceId', label: 'Workspace', type: 'omnichannelWorkspace', required: true }],
     outputs: [
-      { key: 'isOpen', label: 'Is open' },
-      { key: 'checkedAt', label: 'Checked at' },
+      { key: 'isOpen', label: 'Is open', type: 'boolean' },
+      { key: 'checkedAt', label: 'Checked at', type: 'date' },
       { key: 'timezone', label: 'Timezone' },
     ],
   },
@@ -1022,6 +1090,7 @@ export const ACTION_CATALOG: ActionCatalogEntry[] = [
     category: 'Actions',
     fields: [
       { key: 'workflowId', label: 'Workflow', type: 'workflowRef', required: true },
+      { key: 'values', label: 'Values to pass', type: 'keyValue', mergeable: true },
       {
         key: 'contactId',
         label: 'Contact',
@@ -1034,6 +1103,7 @@ export const ACTION_CATALOG: ActionCatalogEntry[] = [
     outputs: [
       { key: 'runId', label: 'Run id' },
       { key: 'workflowId', label: 'Workflow id' },
+      { key: 'workflowName', label: 'Workflow name' },
     ],
   },
   {
@@ -1090,11 +1160,11 @@ export const ACTION_CATALOG: ActionCatalogEntry[] = [
       },
     ],
     outputs: [
-      { key: 'statusCode', label: 'Status code' },
-      { key: 'ok', label: 'Ok' },
+      { key: 'statusCode', label: 'Status code', type: 'number' },
+      { key: 'ok', label: 'Ok', type: 'boolean' },
       { key: 'body', label: 'Body' },
       { key: 'json', label: 'JSON (dotted path)' },
-      { key: 'durationMs', label: 'Duration (ms)' },
+      { key: 'durationMs', label: 'Duration (ms)', type: 'number' },
     ],
   },
   {
@@ -1158,7 +1228,7 @@ export const ACTION_CATALOG: ActionCatalogEntry[] = [
     outputs: [
       { key: 'assignedUserId', label: 'Assigned user id' },
       { key: 'assignedTeamId', label: 'Assigned team id' },
-      { key: 'assigned', label: 'Assigned' },
+      { key: 'assigned', label: 'Assigned', type: 'boolean' },
     ],
   },
   {
@@ -1265,7 +1335,7 @@ export const ACTION_CATALOG: ActionCatalogEntry[] = [
       },
       { key: 'ttlSeconds', label: 'TTL seconds', type: 'text', mergeable: true, showWhen: { field: 'operation', value: 'set' } },
     ],
-    outputs: [{ key: 'value', label: 'Value' }, { key: 'deleted', label: 'Deleted' }, { key: 'length', label: 'Length' }],
+    outputs: [{ key: 'value', label: 'Value' }, { key: 'deleted', label: 'Deleted', type: 'boolean' }, { key: 'length', label: 'Length', type: 'number' }],
   },
   {
     kind: 'action',

@@ -3,6 +3,8 @@ import type {
   ActionCatalogEntry,
   NodeCatalogEntry,
   NodeFieldDef,
+  NodeOutputDef,
+  WorkflowContactFact,
   WorkflowDefinition,
   WorkflowMetadata,
   WorkflowTriggerableEntity,
@@ -79,8 +81,8 @@ export function mapCatalog(server: ServerCatalog): MappedCatalog {
     const fields = rawFields
       .filter((f) => !KEY_ONLY_FIELDS.has(str(f.key)))
       .map(mapField);
-    const outputs = (Array.isArray(raw.outputs) ? (raw.outputs as { key: string; label: string }[]) : []).map(
-      (o) => ({ key: o.key, label: o.label }),
+    const outputs = (Array.isArray(raw.outputs) ? (raw.outputs as NodeOutputDef[]) : []).map(
+      (o) => ({ key: o.key, label: o.label, type: o.type }),
     );
     const base = {
       type,
@@ -115,6 +117,8 @@ export function mapCatalog(server: ServerCatalog): MappedCatalog {
   }
   const metadata: WorkflowMetadata = {
     entities: Array.from(entities.values()),
+    contactFacts: opt('conditionFacts') as unknown as WorkflowContactFact[],
+    workflows: opt('automations') as { id: string; name: string }[],
     omnichannelChannels: opt('channels') as { id: string; name: string }[],
     omnichannelWorkspaces: [
       {

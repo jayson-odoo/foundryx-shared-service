@@ -15,12 +15,16 @@ A pull request that changes an exported type file (`types/index.d.ts`, `src/type
 - Incoming webhook trigger: named values from the posted JSON, and a panel with the address, the secret (shown once), a copyable example request and the last request. Catalog field types `webhookValues` and `incomingWebhook`, adapter `incomingWebhook`; `createKeyAdapter` calls `<basePath>/workflows/{id}/incoming-webhook`, which the host forwards. A catalog field's `default` may be a string.
 - Shortcut trigger: icon, description and the values it asks for (field type `shortcutForm`); run history shows who started a run.
 - Stop when: the server's triggers carry three switches, ticked on a new node (catalog field `default`).
+- "Create tag" in the tag pickers, with the `ContactTagCreator` type; `createKeyAdapter` makes tags through `POST <basePath>/contact-tags`.
+- Trigger another automation step with a picker of the workspace's automations and named values to pass, and the Started by another automation trigger.
+- Date range step: Inside between two date and times (both minutes included), else Outside, in the Business hours time zone. New field type `dateTime`.
+- Jump to step: go back to an earlier step, 1 to 10 times (default 3), then continue on Limit reached.
+- Branch step: up to 10 named paths, each with its own rules, checked top to bottom, plus Else. Renaming or moving a path keeps its connections; removing a connected path asks first.
+- Condition has a Contact group, read when the step runs: tags, lifecycle stage, open or closed, channel, last message times, custom fields, and, when your host answers `read_contact`, assigned, assignee and your own fields. `contactFields.list()` items may carry `type` and `options` so Condition offers the right comparisons.
+- Condition offers the operators of each value's type, plus exists, does not exist, does not contain and "more than / less than … ago"; a negative operator is true for an empty value in a condition saved by this release.
 
 ### Changed
 - An optional staff field (Conversation assigned, "Assignee") offers Anyone, and no longer makes a node need `staff`.
-
-### Added
-- "Create tag" in the tag pickers, with the `ContactTagCreator` type; `createKeyAdapter` makes tags through `POST <basePath>/contact-tags`.
 
 ## [0.5.0] - 2026-12-27
 

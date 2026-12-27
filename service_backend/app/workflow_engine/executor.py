@@ -36,6 +36,8 @@ from app.models.workflow import (
     WorkflowRun,
     WorkflowRunNode,
 )
+from app.workflow_engine.actions.jump_actions import JUMP_TYPE, JUMPED, descendants
+from app.workflow_engine.condition_facts import condition_facts
 from app.workflow_engine.context import build_initial_context, render_field, set_node_output
 from app.workflow_engine.parking import (  # re-exported (plan 31 §5.6)
     WorkflowPaused,
@@ -119,6 +121,9 @@ def _failure_text(exc: BaseException, what: str) -> str:
         return db_error_text(exc, what)
     return str(exc)
 
+
+# A run with a Jump to step stops here, whatever its jumps allow.
+MAX_RUN_STEPS = 500
 
 def _now() -> datetime:
     return datetime.now(timezone.utc)
@@ -306,7 +311,8 @@ def _execute_node(
 
         # The condition tree's fact keys ARE the flat context's dotted keys
         # (trigger.record.*, trigger.actor.*, nodes.<id>.*) - pass ctx straight.
-        passed = bool(evaluate(node.config.get("conditions"), ctx))
+        tree = node.config.get("conditions")
+        passed = bool(evaluate(tree, condition_facts(db, tenant_id, ctx, [tree])))
         output = {"passed": passed}
         set_node_output(ctx, node.id, output)
         return output
@@ -417,12 +423,15 @@ def _activate_targets(
     out_edges: Dict[str, List],
     active: set,
     taken_pred: Optional[Dict[str, List[str]]] = None,
+    taken_edges: Optional[list] = None,
 ) -> None:
     branch = _taken_port(node, output)
     for port, target in out_edges.get(node.id, []):
         if branch is not None and port != branch:
             continue
         active.add(target)
+        if taken_edges is not None:
+            taken_edges.append([node.id, target])
         if taken_pred is not None:
             taken_pred.setdefault(target, []).append(node.id)
 
@@ -449,31 +458,53 @@ def _walk(
     and never get a second trace row."""
     ordered = topo_order(doc)
     out_edges = _out_edges(doc)
-    done = done_node_ids or set()
+    done = set(done_node_ids or ())
     failed = False
-    for index, node in enumerate(ordered):
-        if index < start_index or node.id in done:
+    # A graph with a Jump to step also keeps, across a park: the edges it took,
+    # which nodes this pass has handled and how often it has gone back.
+    loops = any(n.type == JUMP_TYPE for n in doc.nodes)
+    taken_edges = ctx.setdefault("_workflow.taken", []) if loops else None
+    recorded = {rn.node_id for rn in run.nodes} if loops else set()
+    index = start_index
+    while index < len(ordered):
+        position, node = index, ordered[index]
+        index += 1
+        if node.id in done:
             continue
         _prepare_node_context(ctx, run, node, completed_stateful)
+        passes = int(ctx.get("_workflow.jumpPasses") or 0)
         rn = WorkflowRunNode(
-            run_id=run.id, node_id=node.id, node_type=node.type, order_index=index
+            run_id=run.id, node_id=node.id, node_type=node.type,
+            order_index=passes * len(ordered) + position,
         )
+        if loops:
+            done.add(node.id)
+            ctx["_workflow.done"] = sorted(done)
         if failed or node.id not in active:
             rn.status = NODE_SKIPPED
-            db.add(rn)
+            # A later pass adds no second "skipped" line for the same step.
+            if node.id not in recorded:
+                db.add(rn)
+                recorded.add(node.id)
             continue
+        recorded.add(node.id)
         reason = _stop_reason(db, run)
         if reason:
             raise RunStopped(reason)
         rn.started_at = _now()
         try:
+            if loops:
+                _count_step(ctx, node.id)
             rn.input_json = _node_input_json(node, ctx)
             output = _execute_node(db, run.tenant_id, node, ctx)
             rn.output_json = output
             rn.status = NODE_SUCCESS
-            _activate_targets(node, output, out_edges, active)
+            _activate_targets(node, output, out_edges, active, taken_edges=taken_edges)
             if _stateful_agent(node):
                 completed_stateful.add(node.id)
+            if node.type == JUMP_TYPE and output.get("branch") == JUMPED:
+                index = _go_back(doc, ordered, str(output["target"]), ctx, active, done)
+                taken_edges = ctx["_workflow.taken"]
         except WorkflowPaused as paused:
             # Control flow, never a failure: record the park on THIS node and
             # hand the suspension decision back to `run_workflow`.
@@ -481,7 +512,7 @@ def _walk(
             rn.status = NODE_SUCCESS
             rn.finished_at = _now()
             db.add(rn)
-            return False, index
+            return False, position
         except Exception as exc:  # noqa: BLE001 - a node failure halts the run (D14)
             rn.status = NODE_FAILED
             node_error = _failure_text(exc, "The step could not be completed")
@@ -496,6 +527,36 @@ def _walk(
         rn.finished_at = _now()
         db.add(rn)
     return failed, None
+
+
+def _count_step(ctx: Dict[str, Any], node_id: str) -> None:
+    """Count a looping run's executed steps and this step's visits. Several
+    jumps together can never run a run without end."""
+    steps = int(ctx.get("_workflow.steps") or 0) + 1
+    if steps > MAX_RUN_STEPS:
+        raise RuntimeError(f"The run reached the limit of {MAX_RUN_STEPS} steps.")
+    ctx["_workflow.steps"] = steps
+    visits = dict(ctx.get("_workflow.visits") or {})
+    visits[node_id] = int(visits.get(node_id) or 0) + 1
+    ctx["_workflow.visits"] = visits
+    ctx["_workflow.visit"] = visits[node_id]
+
+
+def _go_back(doc, ordered, target: str, ctx: Dict[str, Any], active: set, done: set) -> int:
+    """Forget the target and everything after it, so the walk runs them again;
+    answers the target's place in the order."""
+    again = descendants(doc, target) | {target}
+    for key in [k for k in ctx if k.startswith("nodes.") and k.split(".", 2)[1] in again]:
+        del ctx[key]
+    # A step fed from outside the loop as well stays reached by that edge.
+    kept = {t for s, t in ctx["_workflow.taken"] if t in again and s not in again}
+    active.difference_update(again)
+    active.update(kept | {target})
+    ctx["_workflow.taken"] = [e for e in ctx["_workflow.taken"] if e[0] not in again]
+    done.difference_update(again)
+    ctx["_workflow.done"] = sorted(done)
+    ctx["_workflow.jumpPasses"] = int(ctx.get("_workflow.jumpPasses") or 0) + 1
+    return next(i for i, n in enumerate(ordered) if n.id == target)
 
 
 def _park_state(
@@ -633,6 +694,9 @@ def run_workflow(db: Session, run_id: str) -> WorkflowRun:
         for rn in run.nodes
         if rn.status in (NODE_SUCCESS, NODE_FAILED, NODE_SKIPPED)
     }
+    # After a Jump to, an earlier visit's row does not mean this pass ran it.
+    if "_workflow.done" in ctx:
+        done_node_ids = set(ctx["_workflow.done"])
     # Structural set of stateful AI Agent node ids in the snapshot graph - the
     # read-state node validates against this (order-independent, unlike the
     # executed-this-pass reachableStatefulAgentIds the clear node uses).
@@ -742,7 +806,7 @@ def resume_run(
     # node's `ports`, so a caller only has to say WHICH port it resumed on.
     _activate_targets(
         node, {**output, "branch": branch} if branch is not None else output,
-        _out_edges(doc), active,
+        _out_edges(doc), active, taken_edges=ctx.get("_workflow.taken"),
     )
 
     # The parked node's trace row already exists (written SUCCESS + parked at
@@ -750,6 +814,8 @@ def resume_run(
     parked_row = (
         db.query(WorkflowRunNode)
         .filter(WorkflowRunNode.run_id == run.id, WorkflowRunNode.node_id == node_id)
+        # The latest visit is the one parked.
+        .order_by(WorkflowRunNode.order_index.desc())
         .first()
     )
     if parked_row is not None:

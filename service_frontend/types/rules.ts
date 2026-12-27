@@ -35,7 +35,19 @@ export type RuleOperator =
   // list
   | 'contains_any'
   | 'contains_all'
-  | 'not_contains';
+  | 'not_contains'
+  // workflow conditions only (`WORKFLOW_RULE_OPERATORS`)
+  | 'exists'
+  | 'not_exists'
+  | 'does_not_contain'
+  | 'older_than'
+  | 'newer_than';
+
+/** The value of `older_than` / `newer_than`: a time before now. */
+export interface RuleDuration {
+  amount: number | string;
+  unit: 'minutes' | 'hours' | 'days';
+}
 
 /**
  * Operators offered per fact type (plan D3 - nothing more, no regex).
@@ -83,6 +95,38 @@ export const RULE_OPERATORS: Record<
     { value: 'contains_all', label: 'contains all of' },
     { value: 'not_contains', label: 'contains none of' },
   ],
+};
+
+const EXISTS_OPERATORS: { value: RuleOperator; label: string }[] = [
+  { value: 'exists', label: 'exists' },
+  { value: 'not_exists', label: 'does not exist' },
+];
+
+/**
+ * What a workflow condition offers (ecohub-nextjs #1473): the operators above
+ * plus the ones only the workflow engine's trees use. Kept in step with the
+ * backend evaluator (`app/rule_engine/evaluator.py`).
+ */
+export const WORKFLOW_RULE_OPERATORS: Record<
+  RuleFactType,
+  { value: RuleOperator; label: string }[]
+> = {
+  string: [
+    ...RULE_OPERATORS.string.slice(0, 3),
+    { value: 'does_not_contain', label: 'does not contain' },
+    ...RULE_OPERATORS.string.slice(3),
+    ...EXISTS_OPERATORS,
+  ],
+  number: [...RULE_OPERATORS.number, ...EXISTS_OPERATORS],
+  boolean: [...RULE_OPERATORS.boolean, ...EXISTS_OPERATORS],
+  date: [
+    ...RULE_OPERATORS.date,
+    { value: 'older_than', label: 'more than … ago' },
+    { value: 'newer_than', label: 'less than … ago' },
+    ...EXISTS_OPERATORS,
+  ],
+  enum: [...RULE_OPERATORS.enum, ...EXISTS_OPERATORS],
+  list: [...RULE_OPERATORS.list, ...EXISTS_OPERATORS],
 };
 
 /**
@@ -138,6 +182,10 @@ export interface RuleGroup {
   kind: 'group';
   combinator: 'and' | 'or';
   rules: (RuleCondition | RuleGroup)[];
+  /** Root group of a workflow condition only: a negative operator ("is not",
+   * "does not contain") is true for an empty value. A tree saved without it
+   * keeps answering false. */
+  emptyAware?: boolean;
 }
 
 /** One row on the read-only Rules observability list (D12). */
