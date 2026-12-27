@@ -16,6 +16,7 @@ import {
 } from '@/components/ui/alert-dialog';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
+import { Skeleton } from '@/components/ui/skeleton';
 import { useCopyToClipboard } from '@/hooks/use-copy-to-clipboard';
 import type { WorkflowManualInput, WorkflowNodeConfig } from '@/types/workflows';
 
@@ -120,7 +121,7 @@ export function IncomingWebhookPanel({
   if (!workflowId) {
     return <p className="text-xs text-muted-foreground">Save the automation to get its address.</p>;
   }
-  if (!settings) return <p className="text-xs text-muted-foreground">Loading…</p>;
+  if (!settings) return <Skeleton className="h-20 w-full" />;
 
   const make = async () => {
     setBusy(true);
