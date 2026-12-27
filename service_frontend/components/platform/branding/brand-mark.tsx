@@ -23,6 +23,7 @@
 import { useState } from 'react';
 import Image from 'next/image';
 import type { PublicBranding } from '@/types/branding';
+import { cn } from '@/lib/utils';
 
 export function FoundryxWordmark({ className = 'h-7' }: { className?: string }) {
   return (
@@ -30,7 +31,7 @@ export function FoundryxWordmark({ className = 'h-7' }: { className?: string }) 
       role="img"
       aria-label="Foundryx"
       viewBox="0 0 132 28"
-      className={`${className} w-auto text-primary`}
+      className={cn('w-auto text-primary', className)}
     >
       <text
         x="0"
