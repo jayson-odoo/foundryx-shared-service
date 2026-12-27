@@ -40,9 +40,10 @@ from sqlalchemy.orm import Session
 
 from app.services.url_guard import GuardedTransport, UrlGuardError, assert_deliverable, call_within
 from app.workflow_engine.context import render_field
+from app.workflow_engine.registry import StepFailed
 
 
-class ActionError(Exception):
+class ActionError(StepFailed):
     pass
 
 
@@ -409,5 +410,5 @@ def perform_request(
     if not ok and fail_on_status:
         # AC-WFP-60: a non-2xx response fails the node (with the status code
         # in the message) - the run FAILS and downstream nodes skip.
-        raise ActionError(f"Request returned status {status_code}.")
+        raise ActionError(f"Request returned status {status_code}.", output=output)
     return output

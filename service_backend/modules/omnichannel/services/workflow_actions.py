@@ -25,6 +25,7 @@ from sqlalchemy.orm import Session
 
 from app.repositories.module_repository import ModuleRepository
 from app.workflow_engine.context import render_field
+from app.workflow_engine.registry import StepFailed
 
 from ..models import (
     Channel,
@@ -66,8 +67,8 @@ ASSIGN_MODES = ("user", "team", "round_robin", "unassign")
 logger = logging.getLogger(__name__)
 
 
-class ActionError(Exception):
-    """A node failed - halts the run (D14)."""
+class ActionError(StepFailed):
+    """A node failed - halts the run (D14), unless the step has a Failed path."""
 
 
 def _require_module_active(db: Session, tenant_id: str) -> None:

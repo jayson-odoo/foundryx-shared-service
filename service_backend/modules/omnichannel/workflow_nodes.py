@@ -944,6 +944,7 @@ def register_omnichannel_workflow_nodes() -> None:
             category="Actions",
             module=MODULE_NAME,
             destructive=True,
+            failed_path=True,
             executor=omnichannel_send_message,
             fields=[
                 NodeField(
@@ -991,6 +992,7 @@ def register_omnichannel_workflow_nodes() -> None:
             outputs=[
                 NodeOutput("messageId", "Message id"),
                 NodeOutput("status", "Send status"),
+                NodeOutput("error", "Failure reason"),
             ],
         )
     )
@@ -1269,6 +1271,7 @@ def register_omnichannel_workflow_nodes() -> None:
             destructive=True,
             executor=omnichannel_ask_question,
             ports=("answer", "timeout"),
+            failed_path=True,
             # D-A5-7: two runs answering the same contact would race the single
             # wait row, so publish REFUSES a non-serialized graph carrying this
             # node (parity with the frontend `validateDefinition`).
@@ -1344,6 +1347,7 @@ def register_omnichannel_workflow_nodes() -> None:
                 NodeOutput("answerKey", "Answer key"),
                 NodeOutput("timedOut", "Timed out"),
                 NodeOutput("reason", "Reason"),
+                NodeOutput("error", "Failure reason"),
             ],
         )
     )

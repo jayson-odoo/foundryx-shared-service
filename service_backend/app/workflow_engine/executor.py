@@ -40,7 +40,12 @@ from app.workflow_engine.parking import (  # re-exported (plan 31 §5.6)
     WorkflowPaused,
     run_wait_cleanup,
 )
-from app.workflow_engine.registry import get_action, matches_show_when
+from app.workflow_engine.registry import (
+    FAILED_PORT,
+    StepFailed,
+    get_action,
+    matches_show_when,
+)
 from app.workflow_engine.schemas import (
     WorkflowNodeModel,
     parse_definition,
@@ -385,6 +390,37 @@ def _taken_port(node: WorkflowNodeModel, output: Dict[str, Any]) -> Optional[str
     return None
 
 
+def _has_failed_path(node: WorkflowNodeModel) -> bool:
+    action = get_action(node.type) if node.kind == "action" else None
+    return action is not None and action.failed_path
+
+
+def _failed_output(
+    node: WorkflowNodeModel, exc: Exception, out_edges: Dict[str, List]
+) -> Optional[Dict[str, Any]]:
+    """The output of a refused step that goes down its Failed path, or ``None``
+    when the failure ends the run: not a refusal, a database error (the session
+    is unusable), no Failed path on this step, or nothing wired to it."""
+    if not isinstance(exc, StepFailed) or is_db_error(exc) or not _has_failed_path(node):
+        return None
+    if not any(port == FAILED_PORT for port, _ in out_edges.get(node.id, [])):
+        return None
+    return {**exc.output, "failed": True, "error": str(exc)}
+
+
+def _activate_failed(
+    node: WorkflowNodeModel,
+    out_edges: Dict[str, List],
+    active: set,
+    taken_pred: Optional[Dict[str, List[str]]] = None,
+) -> None:
+    for port, target in out_edges.get(node.id, []):
+        if port == FAILED_PORT:
+            active.add(target)
+            if taken_pred is not None:
+                taken_pred.setdefault(target, []).append(node.id)
+
+
 def _activate_targets(
     node: WorkflowNodeModel,
     output: Dict[str, Any],
@@ -393,8 +429,11 @@ def _activate_targets(
     taken_pred: Optional[Dict[str, List[str]]] = None,
 ) -> None:
     branch = _taken_port(node, output)
+    skip_failed = _has_failed_path(node)
     for port, target in out_edges.get(node.id, []):
         if branch is not None and port != branch:
+            continue
+        if skip_failed and port == FAILED_PORT:
             continue
         active.add(target)
         if taken_pred is not None:
@@ -457,6 +496,16 @@ def _walk(
             rn.status = NODE_FAILED
             node_error = _failure_text(exc, "The step could not be completed")
             rn.error = node_error
+            handled = _failed_output(node, exc, out_edges)
+            if handled is not None:
+                # The step stays marked failed in the trace; the run goes on
+                # down the Failed path only. It is never run again.
+                rn.output_json = handled
+                set_node_output(ctx, node.id, handled)
+                _activate_failed(node, out_edges, active)
+                rn.finished_at = _now()
+                db.add(rn)
+                continue
             runtime = getattr(exc, "runtime", None)
             if isinstance(runtime, dict):
                 # Keep the bounded console/termination of a failed Code
@@ -812,6 +861,25 @@ def debug_execute(
                 output = _execute_node(db, run.tenant_id, node, ctx)
             except Exception as exc:  # noqa: BLE001 - mirror run_workflow: a node
                 # failure halts the pass here (D14), never a 500 (AC-ASR-11).
+                handled = _failed_output(node, exc, out_edges)
+                if handled is not None:
+                    set_node_output(ctx, node.id, handled)
+                    recomputed.add(node.id)
+                    touched.append(
+                        {
+                            "nodeId": node.id,
+                            "nodeType": node.type,
+                            "status": NODE_FAILED,
+                            "inputJson": _node_input_json(node, ctx),
+                            "outputJson": handled,
+                            "error": str(exc),
+                        }
+                    )
+                    if is_target:
+                        break
+                    if reached:
+                        _activate_failed(node, out_edges, active, taken_pred)
+                    continue
                 runtime = getattr(exc, "runtime", None)
                 input_json = _node_input_json(node, ctx)
                 if isinstance(runtime, dict):

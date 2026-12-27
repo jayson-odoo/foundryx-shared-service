@@ -9,6 +9,9 @@ A pull request that changes an exported type file (`types/index.d.ts`, `src/type
 
 ## [Unreleased]
 
+### Added
+- Send message, Ask a question and HTTP request have a Failed path, with the reason for later steps.
+
 ## [0.5.0] - 2026-12-27
 
 Release tag: `foundryx-workflow-builder-v0.5.0`.

@@ -101,7 +101,7 @@ describe('plan 31 catalog entries (AC-WFP-01)', () => {
   it('Ask a question and Business hours declare branching ports like the IF node', () => {
     const ask = catalogEntry('omnichannel.ask_question');
     const hours = catalogEntry('omnichannel.business_hours');
-    expect(ask && 'ports' in ask ? ask.ports : undefined).toEqual(['answer', 'timeout']);
+    expect(ask && 'ports' in ask ? ask.ports : undefined).toEqual(['answer', 'timeout', 'failed']);
     expect(hours && 'ports' in hours ? hours.ports : undefined).toEqual(['inside', 'outside']);
     // The Wait step is a single-port pause, not a branch (D-A5-14 contrasts
     // it with Business hours) - no `ports` declared.

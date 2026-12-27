@@ -52,6 +52,12 @@ describe('WorkflowFlowNode - generic ports', () => {
     expect(screen.getByTestId('source-handle-outside')).toBeInTheDocument();
   });
 
+  it.each(['omnichannel.send_message', 'http.request'])('gives %s a Failed handle beside out', (type) => {
+    renderNode(type);
+    expect(screen.getByTestId('source-handle-out')).toBeInTheDocument();
+    expect(screen.getByTestId('source-handle-failed')).toHaveAttribute('title', 'Failed');
+  });
+
   it('keeps the single `out` handle for a non-branching action', () => {
     renderNode('omnichannel.wait');
     expect(screen.getByTestId('source-handle')).toBeInTheDocument();

@@ -137,6 +137,7 @@ const BRANCH_EDGE: Record<string, { label: string; stroke: string }> = {
   timeout: { label: 'Timeout', stroke: 'var(--fx-branch-timeout, #d97706)' },
   inside: { label: 'Inside hours', stroke: 'var(--fx-branch-inside, #16a34a)' },
   outside: { label: 'Outside hours', stroke: 'var(--fx-branch-outside, #64748b)' },
+  failed: { label: 'Failed', stroke: 'var(--fx-branch-failed, #dc2626)' },
 };
 
 function CanvasDropZone({ children }: { children: React.ReactNode }) {

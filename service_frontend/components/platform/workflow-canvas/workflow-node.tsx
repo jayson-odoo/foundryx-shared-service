@@ -36,7 +36,11 @@ const PORT_COLOR: Record<string, string> = {
   timeout: '!bg-amber-500',
   inside: '!bg-green-500',
   outside: '!bg-slate-400',
+  failed: '!bg-destructive',
 };
+
+/** What a port is called on a card with a Failed port beside its `out` one. */
+const PORT_TITLE: Record<string, string> = { out: 'Next', failed: 'Failed' };
 
 /** Evenly-spaced left offsets for N source ports - 2 ports keep the IF node's
  * exact 30% / 70% split; N > 2 spreads evenly. */
@@ -142,6 +146,7 @@ export function WorkflowFlowNode({ data, selected }: NodeProps & { data: Workflo
                 id={port}
                 type="source"
                 data-testid={`source-handle-${port}`}
+                title={PORT_TITLE[port]}
                 position={Position.Bottom}
                 style={{ left: portLeft(i, ports.length) }}
                 className={cn('!size-2.5', PORT_COLOR[port] ?? '!bg-primary')}

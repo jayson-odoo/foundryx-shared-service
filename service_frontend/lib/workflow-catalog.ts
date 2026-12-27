@@ -593,6 +593,7 @@ export const ACTION_CATALOG: ActionCatalogEntry[] = [
     icon: 'Send',
     category: 'Actions',
     module: 'omnichannel',
+    ports: ['out', 'failed'],
     fields: [
       {
         key: 'contactId',
@@ -636,6 +637,7 @@ export const ACTION_CATALOG: ActionCatalogEntry[] = [
     outputs: [
       { key: 'messageId', label: 'Message id' },
       { key: 'status', label: 'Send status' },
+      { key: 'error', label: 'Failure reason' },
     ],
   },
   // ---- plan 31 (omnichannel workflow parity) - simple steps ----
@@ -878,7 +880,7 @@ export const ACTION_CATALOG: ActionCatalogEntry[] = [
     icon: 'HelpCircle',
     category: 'Actions',
     module: 'omnichannel',
-    ports: ['answer', 'timeout'],
+    ports: ['answer', 'timeout', 'failed'],
     requiresSerialized: true,
     fields: [
       {
@@ -970,6 +972,7 @@ export const ACTION_CATALOG: ActionCatalogEntry[] = [
       { key: 'answerKey', label: 'Answer key' },
       { key: 'timedOut', label: 'Timed out' },
       { key: 'reason', label: 'Reason' },
+      { key: 'error', label: 'Failure reason' },
     ],
   },
   {
@@ -1044,6 +1047,7 @@ export const ACTION_CATALOG: ActionCatalogEntry[] = [
     icon: 'Globe',
     category: 'Actions',
     permission: 'workflows.http',
+    ports: ['out', 'failed'],
     fields: [
       {
         key: 'method',
@@ -1095,6 +1099,7 @@ export const ACTION_CATALOG: ActionCatalogEntry[] = [
       { key: 'body', label: 'Body' },
       { key: 'json', label: 'JSON (dotted path)' },
       { key: 'durationMs', label: 'Duration (ms)' },
+      { key: 'error', label: 'Failure reason' },
     ],
   },
   {
