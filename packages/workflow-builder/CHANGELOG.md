@@ -10,6 +10,7 @@ A pull request that changes an exported type file (`types/index.d.ts`, `src/type
 ## [Unreleased]
 
 ### Added
+- Source filter on Conversation opened and closed; Lifecycle updated takes several stages and Stage cleared (catalog field type `omnichannelLifecycleStages`).
 - Run history shows each run's customer, channel, who started it and why it was stopped, and numbers a step that ran again.
 - Incoming webhook trigger: named values from the posted JSON, and a panel with the address, the secret (shown once), a copyable example request and the last request. Catalog field types `webhookValues` and `incomingWebhook`, adapter `incomingWebhook`; `createKeyAdapter` calls `<basePath>/workflows/{id}/incoming-webhook`, which the host forwards. A catalog field's `default` may be a string.
 - Shortcut trigger: icon, description and the values it asks for (field type `shortcutForm`); run history shows who started a run.

@@ -1510,6 +1510,7 @@ const WORKSPACE_SCOPED_TYPES = new Set<NodeFieldDef['type']>([
   'omnichannelTag',
   'omnichannelContactField',
   'omnichannelLifecycleStage',
+  'omnichannelLifecycleStages',
   'omnichannelCloseReason',
   'omnichannelMember',
 ]);
@@ -2111,6 +2112,30 @@ export function NodeConfigDrawer({
       );
     }
 
+    if (field.type === 'omnichannelLifecycleStages') {
+      const workspace = workspaceFor(node, metadata);
+      // A published automation holds one stage id as text.
+      const picked = Array.isArray(value)
+        ? (value as string[])
+        : typeof value === 'string' && value
+          ? [value]
+          : [];
+      return wrap(
+        <MultiSelect
+          options={[
+            ...(field.options ?? []),
+            ...(workspace?.lifecycleStages ?? []).map((s) => ({ value: s.id, label: s.name })),
+          ]}
+          value={picked}
+          onChange={(next) => onConfigChange(node.id, { [field.key]: next })}
+          ariaLabel={field.label}
+          placeholder={workspace ? 'Any stage' : 'Choose a workspace first'}
+          searchPlaceholder="Search stages…"
+          disabled={!editing || !workspace}
+        />,
+      );
+    }
+
     if (
       field.type === 'omnichannelTag' ||
       field.type === 'omnichannelContactField' ||
@@ -2263,7 +2288,8 @@ export function NodeConfigDrawer({
             onConfigChange(node.id, patch);
           }}
           ariaLabel={field.label}
-          placeholder="Select…"
+          // An "any" choice is what an unset filter already means.
+          placeholder={field.options?.find((o) => o.value === 'any')?.label ?? 'Select…'}
           searchPlaceholder="Search…"
           disabled={!editing}
         />,

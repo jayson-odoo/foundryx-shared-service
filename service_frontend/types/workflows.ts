@@ -176,6 +176,8 @@ export interface NodeFieldDef {
     | 'omnichannelTag'
     | 'omnichannelContactField'
     | 'omnichannelLifecycleStage'
+    // Several stages (Lifecycle updated); a stored single id reads as one.
+    | 'omnichannelLifecycleStages'
     | 'omnichannelCloseReason'
     | 'omnichannelMember'
     /** Approved WhatsApp template picker (send/ask template mode). */
