@@ -2937,6 +2937,30 @@ class PublicWorkflowRunRequest(BaseModel):
     requestId: Optional[str] = Field(default=None, min_length=1, max_length=64)
 
 
+class PublicWebhookLastRequest(ApiModel):
+    receivedAt: datetime
+    outcome: str
+    body: Optional[Dict[str, Any]] = None
+    runId: Optional[str] = None
+
+
+class PublicIncomingWebhookResponse(ApiModel):
+    url: Optional[str] = None
+    secretSet: bool
+    lastRequest: Optional[PublicWebhookLastRequest] = None
+
+
+class PublicWebhookSecretResponse(ApiModel):
+    url: str
+    # Readable only in this answer.
+    secret: str
+
+
+class PublicHookAccepted(ApiModel):
+    accepted: bool
+    duplicate: bool
+
+
 class PublicShortcutField(ApiModel):
     key: str
     label: str

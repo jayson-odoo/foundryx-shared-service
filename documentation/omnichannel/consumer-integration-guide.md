@@ -10,6 +10,7 @@
 >
 > | Date | Change |
 > |----|----|
+> | **2026-12-28** | **Incoming webhook** (section 6a). A new trigger `omnichannel.incoming_webhook`, `GET /workflows/{id}/incoming-webhook`, `POST /workflows/{id}/incoming-webhook/secret` and the signed public route `POST /hooks/{hookId}`. Additive. |
 > | **2026-12-28** | **Shortcuts from a chat** (section 6a). `GET /workflows/shortcuts`; `POST /workflows/{id}/runs` takes `startedBy` and `requestId` and checks the form's values; version 4 runs carry `startedByName`. |
 > | **2026-12-28** | **Stop when and running automations** (section 6a). `sender.automated` on `POST /messages`, optional `actor` on conversation open/close, `GET /contacts/{identifier}/runs`, Stop, and the opt-in `automation.run` webhook. Additive. |
 > | **2026-12-28** | **Changes your app made** (section 6a). New `POST /contacts/{identifier}/events` for assignment and field changes: it starts Conversation assigned and Contact field updated automations. Additive. |
@@ -655,6 +656,43 @@ Subscribe an endpoint to `automation.run` to follow without polling. `data.run` 
 
 Run one with `POST /workflows/{workflowId}/runs`: `{"contact":"id:...","inputs":{"field1":"1200"},"startedBy":{"staffId","name"},"requestId":"..."}`. Values are text (`"2026-12-31"`, `"true"`). A required value left empty or a value of the wrong kind is `422` with `details.field` = its key, and nothing runs. A repeated `requestId` for the same workflow answers the first run. With `X-Fx-Api-Version: 4` a run also has `startedByName`.
 
+### Incoming webhook: another system starts an automation
+
+An automation whose trigger is `omnichannel.incoming_webhook` has one address. The trigger names how the customer is matched (`contactBy`: `phone`, `email` or `contactId`), where that value is in the posted JSON (`contactPath`, a dot path such as `order.customer.phone` or `items.0.id`) and up to 20 named values for later steps (`inputs`: `{key, label, path}`, read as `{{ trigger.input.<key> }}`).
+
+With your key:
+
+* `GET /workflows/{id}/incoming-webhook` answers `{"url","secretSet","lastRequest":{"receivedAt","outcome","body","runId"}}`. Before a secret is made, `url` and `lastRequest` are `null`. The secret is never returned here.
+* `POST /workflows/{id}/incoming-webhook/secret` makes the address and secret, or replaces the secret: `{"url","secret":"whsec_..."}`. This is the only answer that carries the secret. The old one stops working at once; the address stays.
+
+The other system sends, with no API key, `POST {url}` with a JSON object of at most 64 KB and:
+
+| Header | Value |
+|---|---|
+| `X-Fx-Timestamp` | unix seconds, at most 5 minutes from now |
+| `X-Fx-Signature` | `sha256=` + hex HMAC-SHA256, keyed with the secret, of the timestamp, a `.`, and the raw body |
+| `X-Fx-Event-Id` | 1 to 128 characters; one id starts one run |
+
+```bash
+SECRET='whsec_...'
+BODY='{"order":{"customer":{"phone":"+60123456789"}}}'
+TS=$(date +%s)
+SIG=$(printf '%s.%s' "$TS" "$BODY" | openssl dgst -sha256 -hmac "$SECRET" | sed 's/^.*= *//')
+curl -X POST "$URL" -H 'Content-Type: application/json' \
+  -H "X-Fx-Timestamp: $TS" -H "X-Fx-Signature: sha256=$SIG" \
+  -H "X-Fx-Event-Id: order-1001" --data-raw "$BODY"
+```
+
+| Answer | When |
+|---|---|
+| `202 {"accepted":true,"duplicate":false}` | a run started; `duplicate: true` when this event id already started one |
+| `404 not_found` | unknown address, automation off or unpublished, no secret, or a missing, wrong or old signature. The answers do not differ. |
+| `422 contact_not_found` | no single customer of the workspace matches; no customer is made |
+| `422 invalid_request` | the body is not a JSON object, or there is no event id |
+| `413`, `429` | over 64 KB, or over 60 requests a minute for the address |
+
+The event id is not covered by the signature, so keep requests on TLS and do not log them with their headers: a captured request can be sent again under a new id until its timestamp is 5 minutes old.
+
 ### Add an internal comment (note) - `POST /api/v1/omnichannel/contacts/{identifier}/comments`
 
 An internal note on the thread - **never sent to the customer** (visible to your agents / in history).
@@ -917,7 +955,7 @@ Starts the **published** version of an owned, active workflow whose trigger is t
 
 Only these node types. Anything else is refused with `422 node_not_allowed`, naming the node id and `nodeType`, on create, edit, validate and publish. The check also runs when a run starts, whoever published the version, so a run with a node outside this list fails before any node executes.
 
-* **Triggers:** `omnichannel.message_received`, `omnichannel.conversation_opened`, `omnichannel.conversation_closed`, `omnichannel.conversation_assigned`, `omnichannel.contact_tag_added`, `omnichannel.contact_tag_removed`, `omnichannel.contact_field_changed`, `omnichannel.lifecycle_changed`, `omnichannel.broadcast_completed`, and `entity.shortcut` with `entityType` `omnichannel_contact` only.
+* **Triggers:** `omnichannel.message_received`, `omnichannel.conversation_opened`, `omnichannel.conversation_closed`, `omnichannel.conversation_assigned`, `omnichannel.contact_tag_added`, `omnichannel.contact_tag_removed`, `omnichannel.contact_field_changed`, `omnichannel.lifecycle_changed`, `omnichannel.broadcast_completed`, `omnichannel.incoming_webhook`, and `entity.shortcut` with `entityType` `omnichannel_contact` only.
 * **Actions:** `omnichannel.get_contact`, `omnichannel.send_message`, `omnichannel.add_tag`, `omnichannel.remove_tag`, `omnichannel.update_field`, `omnichannel.update_lifecycle`, `omnichannel.open_conversation`, `omnichannel.close_conversation`, `omnichannel.add_comment`, `omnichannel.ask_question`, `omnichannel.wait`, `omnichannel.business_hours`, `omnichannel.host_call`, `omnichannel.assign_to`, `http.request`.
 * **Branch:** `if`.
 

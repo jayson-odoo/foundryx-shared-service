@@ -1044,6 +1044,31 @@ class ContactRun(OmniBase):
     )
 
 
+class IncomingWebhook(OmniBase):
+    """One key-built workflow's address for another system (ecohub-nextjs
+    #1483). The secret is Fernet-encrypted and never read back out. The last
+    signed request is kept for the editor; a contact erase clears it."""
+
+    __tablename__ = "incoming_webhooks"
+
+    id = Column(String, primary_key=True, default=_uuid)
+    tenant_id = Column(String, nullable=False)
+    workspace_id = Column(String, ForeignKey("workspaces.id"), nullable=False)
+    workflow_id = Column(String, nullable=False)
+    hook_id = Column(String(64), nullable=False, unique=True)
+    secret_encrypted = Column(Text, nullable=False)
+    last_received_at = Column(UTCDateTime(), nullable=True)
+    last_outcome = Column(String(32), nullable=True)
+    last_body_json = Column(JSON(none_as_null=True), nullable=True)
+    last_run_id = Column(String, nullable=True)
+    last_contact_id = Column(String, nullable=True)
+    created_at = Column(UTCDateTime(), server_default=func.now(), nullable=False)
+
+    __table_args__ = (
+        UniqueConstraint("tenant_id", "workflow_id", name="uq_incoming_webhooks_workflow"),
+    )
+
+
 class HostEvent(OmniBase):
     """A change the host app reported (ecohub-nextjs #1480), kept so a repeat of
     its ``event_id`` does nothing. ``contact_id`` is a soft ref; a contact

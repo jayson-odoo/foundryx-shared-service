@@ -84,7 +84,7 @@ from ..schemas import (
     PublicWorkflowVersionItem,
     PublicWorkflowVersionListResponse,
 )
-from . import host_connection_service, lifecycle_service, run_stops
+from . import host_connection_service, incoming_webhooks, lifecycle_service, run_stops
 from .host_assign import MAX_STAFF, staff_ids, supports_assign_to
 from .host_field_update import HOST_KEY_PREFIX
 from .business_hours import BusinessHoursService, BusinessHoursValidationError
@@ -114,6 +114,7 @@ KEY_WORKFLOW_NODE_TYPES = frozenset(
         "omnichannel.lifecycle_changed",
         "omnichannel.broadcast_completed",
         "entity.shortcut",  # only with entityType == SHORTCUT_ENTITY
+        "omnichannel.incoming_webhook",
         # actions
         "omnichannel.get_contact",
         "omnichannel.send_message",
@@ -609,6 +610,15 @@ def shortcut_form_issues(doc: Any) -> List[DefinitionIssue]:
     return out
 
 
+def webhook_trigger_issues(doc: Any) -> List[DefinitionIssue]:
+    return [
+        _form_issue(node, message)
+        for node in doc.nodes
+        if node.kind == "trigger" and node.type == incoming_webhooks.TRIGGER
+        for message in incoming_webhooks.trigger_issues(node.config, _INPUT_KEY_RE)
+    ]
+
+
 def _form_issue(node: Any, message: str) -> DefinitionIssue:
     return DefinitionIssue(
         "invalid_definition", message, node_id=node.id, node_type=node.type, field="inputs"
@@ -749,6 +759,18 @@ def _offer_shortcut_form(nodes: List[Dict[str, Any]]) -> None:
             _field_item(NodeField(key="description", label="Description", type="text")),
             _field_item(NodeField(key="inputs", label="Ask before running", type="shortcutForm")),
         ]
+
+
+def _offer_webhook_address(nodes: List[Dict[str, Any]]) -> None:
+    """The key builder also shows the address, secret and last request (#1483)."""
+    for node in nodes:
+        if node["type"] != incoming_webhooks.TRIGGER:
+            continue
+        address = _field_item(NodeField(key="address", label="Address", type="incomingWebhook"))
+        node["fields"] = [
+            {**field, "default": "phone"} if field["key"] == "contactBy" else field
+            for field in node["fields"]
+        ] + [address]
 
 
 def _filter_by_host_staff(nodes: List[Dict[str, Any]]) -> None:
@@ -987,6 +1009,7 @@ class KeyWorkflowService:
         issues += pinning_issues(self.db, tenant_id, workspace_id, stamped_doc, key_id)
         issues += header_issues(stamped_doc)
         issues += shortcut_form_issues(stamped_doc)
+        issues += webhook_trigger_issues(stamped_doc)
         issues += _gate_issues(stamped_doc)
         return self._validate_response(issues)
 
@@ -1014,6 +1037,7 @@ class KeyWorkflowService:
         )
         issues += header_issues(doc)
         issues += shortcut_form_issues(doc)
+        issues += webhook_trigger_issues(doc)
         issues += _gate_issues(doc, workflow_id=wf.id)
         if issues:
             raise issues[0].to_error()
@@ -1054,6 +1078,7 @@ class KeyWorkflowService:
             _filter_by_host_staff(nodes)
         _offer_stop_when(nodes)
         _offer_shortcut_form(nodes)
+        _offer_webhook_address(nodes)
         channels = (
             self.db.query(Channel.id, Channel.name)
             .filter(
@@ -1227,6 +1252,14 @@ class KeyWorkflowService:
             .first()
         )
         return version.definition_json if version is not None else {}
+
+    def incoming_webhook(self, tenant_id: str, workspace_id: str, workflow_id: str) -> Dict[str, Any]:
+        wf = self._owned_or_404(tenant_id, workspace_id, workflow_id)
+        return incoming_webhooks.settings_view(self.db, tenant_id, wf.id)
+
+    def new_webhook_secret(self, tenant_id: str, workspace_id: str, workflow_id: str) -> Dict[str, str]:
+        wf = self._owned_or_404(tenant_id, workspace_id, workflow_id)
+        return incoming_webhooks.new_secret(self.db, tenant_id, workspace_id, wf.id)
 
     def list_shortcuts(self, tenant_id: str, workspace_id: str) -> PublicShortcutListResponse:
         """The workspace's published, switched-on shortcuts, by name."""

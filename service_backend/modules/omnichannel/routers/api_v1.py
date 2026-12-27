@@ -36,7 +36,10 @@ from ..schemas import (
     PublicContactEventResponse,
     PublicContactRunsResponse,
     PublicConversationStateRequest,
+    PublicHookAccepted,
+    PublicIncomingWebhookResponse,
     PublicShortcutListResponse,
+    PublicWebhookSecretResponse,
     PublicStopRunRequest,
     PublicStopRunResponse,
     PublicContactTagsRequest,
@@ -84,7 +87,13 @@ from ..schemas import (
     WebhookEndpointUpdateRequest,
     WebhookSecretResponse,
 )
-from ..services import host_connection_service, host_events, payload_version, run_stops
+from ..services import (
+    host_connection_service,
+    host_events,
+    incoming_webhooks,
+    payload_version,
+    run_stops,
+)
 from ..services.business_hours import BusinessHoursService
 from ..services.key_workflows import KeyWorkflowService, put_business_hours
 from ..services.media_pipeline import META_CEILINGS
@@ -661,6 +670,31 @@ def add_contact_event(
     return PublicContactEventResponse(accepted=True, duplicate=duplicate)
 
 
+# ── Incoming webhook: another system starts an automation ───────────────────
+# No API key: the address and the signature are the authority.
+@router.post(
+    "/hooks/{hook_id}", response_model=PublicHookAccepted, status_code=status.HTTP_202_ACCEPTED
+)
+async def receive_incoming_webhook(
+    hook_id: str, request: Request, db: Session = Depends(get_db)
+) -> PublicHookAccepted:
+    raw = bytearray()
+    async for chunk in request.stream():
+        raw += chunk
+        if len(raw) > incoming_webhooks.MAX_BODY_BYTES:
+            raise ApiError(413, "payload_too_large", "The body is over 64 KB.")
+    duplicate = await run_in_threadpool(
+        incoming_webhooks.receive,
+        db,
+        hook_id[:64],
+        bytes(raw),
+        timestamp=request.headers.get("x-fx-timestamp", ""),
+        signature=request.headers.get("x-fx-signature", ""),
+        event_id=request.headers.get("x-fx-event-id", ""),
+    )
+    return PublicHookAccepted(accepted=True, duplicate=duplicate)
+
+
 # ── Automations running in a chat ────────────────────────────────────────────
 @router.get("/contacts/{identifier}/runs", response_model=PublicContactRunsResponse)
 def list_contact_runs(
@@ -1226,6 +1260,36 @@ def list_workflow_shortcuts(
 ) -> PublicShortcutListResponse:
     """Published, switched-on shortcuts, for a chat's Shortcuts button."""
     return KeyWorkflowService(db).list_shortcuts(api_ws.tenant_id, api_ws.workspace_id)
+
+
+@router.get(
+    "/workflows/{workflow_id}/incoming-webhook", response_model=PublicIncomingWebhookResponse
+)
+def get_incoming_webhook(
+    workflow_id: str,
+    api_ws: ApiWorkspace = Depends(get_api_workspace),
+    db: Session = Depends(get_db),
+) -> PublicIncomingWebhookResponse:
+    """The automation's address and its last signed request. Never the secret."""
+    return PublicIncomingWebhookResponse(
+        **KeyWorkflowService(db).incoming_webhook(api_ws.tenant_id, api_ws.workspace_id, workflow_id)
+    )
+
+
+@router.post(
+    "/workflows/{workflow_id}/incoming-webhook/secret", response_model=PublicWebhookSecretResponse
+)
+def new_incoming_webhook_secret(
+    workflow_id: str,
+    api_ws: ApiWorkspace = Depends(get_api_workspace),
+    db: Session = Depends(get_db),
+) -> PublicWebhookSecretResponse:
+    """Make or replace the secret; this answer is the only time it is readable."""
+    return PublicWebhookSecretResponse(
+        **KeyWorkflowService(db).new_webhook_secret(
+            api_ws.tenant_id, api_ws.workspace_id, workflow_id
+        )
+    )
 
 
 @router.get("/workflows/runs/{run_id}", response_model=PublicWorkflowRunDetail)

@@ -628,6 +628,10 @@ _CONTACT_TRIGGER_OUTPUTS = [
 ]
 
 
+def _webhook_context(config: Dict[str, Any], ev: Dict[str, Any]) -> Dict[str, Any]:
+    return _contact_base_context(ev)
+
+
 def register_omnichannel_workflow_nodes() -> None:
     """Idempotent (``register_trigger``/``register_action`` are dict-set)."""
     _register_contact_entity()
@@ -672,6 +676,35 @@ def register_omnichannel_workflow_nodes() -> None:
             refine=_message_received_refine,
             fire_guard=_once_per_contact_fire_guard_from_extra,
             fire_release=_once_per_contact_fire_release_from_extra,
+        )
+    )
+    register_trigger(
+        TriggerDef(
+            key="omnichannel.incoming_webhook",
+            label="Incoming webhook",
+            description="Fires when another system sends a signed request to this automation.",
+            icon="Webhook",
+            category="Triggers",
+            module=MODULE_NAME,
+            fields=[
+                NodeField(
+                    key="contactBy",
+                    label="Match the customer by",
+                    type="select",
+                    required=True,
+                    options=[
+                        {"value": "phone", "label": "Phone number"},
+                        {"value": "email", "label": "Email"},
+                        {"value": "contactId", "label": "Contact id"},
+                    ],
+                ),
+                NodeField(
+                    key="contactPath", label="Field holding the customer", type="text", required=True
+                ),
+                NodeField(key="inputs", label="Values for later steps", type="webhookValues"),
+            ],
+            outputs=list(_CONTACT_TRIGGER_OUTPUTS),
+            context_extra=_webhook_context,
         )
     )
     register_trigger(
