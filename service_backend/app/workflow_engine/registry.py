@@ -726,6 +726,7 @@ def _register_core() -> None:
                     required=True,
                     options=[
                         {"value": "GET", "label": "GET"},
+                        {"value": "HEAD", "label": "HEAD"},
                         {"value": "POST", "label": "POST"},
                         {"value": "PUT", "label": "PUT"},
                         {"value": "PATCH", "label": "PATCH"},
@@ -752,6 +753,8 @@ def _register_core() -> None:
                         {"value": "none", "label": "No body"},
                         {"value": "json", "label": "JSON"},
                         {"value": "text", "label": "Text"},
+                        {"value": "form", "label": "Form encoded"},
+                        {"value": "xml", "label": "XML"},
                     ],
                 ),
                 NodeField(
@@ -759,7 +762,13 @@ def _register_core() -> None:
                     label="Body content",
                     type="textarea",
                     mergeable=True,
-                    show_when=("bodyMode", ("json", "text")),
+                    show_when=("bodyMode", ("json", "text", "xml")),
+                ),
+                NodeField(
+                    key="formFields",
+                    label="Form fields",
+                    type="keyValue",
+                    show_when=("bodyMode", "form"),
                 ),
                 NodeField(
                     key="timeoutSeconds",

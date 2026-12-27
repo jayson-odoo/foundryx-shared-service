@@ -789,6 +789,15 @@ Lists the node types a key may use, with the pickers for your workspace only. `w
 * Edge handles `answer`, `invalid`, `timeout`, `failed`. The last wrong answer takes `invalid` when an edge is wired to it, otherwise `timeout`.
 * `saveFieldKey` and `saveTagId` (with `workspaceId`) save a valid answer to a contact field, or add a tag, before the next step runs. An answer the field refuses fails the step.
 
+### Secret headers - `POST /api/v1/omnichannel/workflows/secrets`
+
+`{ "value": "Bearer ...", "host": "api.example.com" }` answers `201 { "secretId": "sec_...", "host": "api.example.com" }`. `PUT /api/v1/omnichannel/workflows/secrets/{secretId}` with the same body replaces the value from the next run, no publish needed. No route returns a value.
+
+* In an `http.request` node a header row `{ "key": "Authorization", "value": "", "secretId": "sec_..." }` sends the stored value.
+* A secret belongs to your workspace and is sent only to the host it was saved for. Another workspace's `secretId`, or a URL on another host, is refused at save, publish and run.
+* The value is plain printable text on one line, at most 8000 characters; `422 invalid_request` names `details.field` `value` or `host`; an unknown `secretId` answers `404 not_found`. Do not log these request bodies.
+* `http.request` also takes method `HEAD`, and `bodyMode` `form` (rows in `formFields`) or `xml` (merged values are escaped).
+
 ### Create, list, get, edit, delete
 
 | Method | Path | Body | Returns |
@@ -2162,6 +2171,8 @@ Filter by **source**, **status**, **time**, or **workspace**; search by request 
 | PATCH | `/api/v1/omnichannel/workflows/{id}` | Edit (`expectedUpdatedAt` -> `409 edit_conflict`) | workflow |
 | DELETE | `/api/v1/omnichannel/workflows/{id}` | Archive | `204` |
 | POST | `/api/v1/omnichannel/workflows/validate` | Check a definition, saves nothing | `{valid, issues[]}` |
+| POST | `/api/v1/omnichannel/workflows/secrets` | Store a secret header value (write-only) | `201 {secretId, host}` |
+| PUT | `/api/v1/omnichannel/workflows/secrets/{secretId}` | Replace it | `{secretId, host}` |
 | POST | `/api/v1/omnichannel/workflows/files` | Store a file for a Send message step (multipart `file`) | `201 {fileId, name, mimeType, sizeBytes, kind}` |
 | POST | `/api/v1/omnichannel/workflows/{id}/publish` \| `/unpublish` | Publish the draft / take it down | workflow |
 | PUT | `/api/v1/omnichannel/workflows/{id}/active` | Turn on or off (`{isActive}`) | workflow |

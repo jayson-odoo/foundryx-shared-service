@@ -906,6 +906,14 @@ def register_omnichannel_workflow_nodes() -> None:
 
     register_wait_cleanup(delete_waits_for_run)
 
+    # A secret header belongs to the workspace that owns the workflow
+    # (ecohub-nextjs #1486).
+    from app.workflow_engine import secret_headers
+
+    from .services.key_workflows import owner_workspace_of
+
+    secret_headers.register_scope_resolver(owner_workspace_of)
+
     register_action(
         ActionDef(
             key="omnichannel.get_contact",

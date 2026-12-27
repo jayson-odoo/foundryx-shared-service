@@ -82,6 +82,7 @@ import { CodeCapabilities, CodeEditor } from './code-editor';
 import { CodeInputsEditor } from './code-inputs-editor';
 import { CronBuilder } from './cron-builder';
 import { SendFileField } from './send-file-field';
+import { HttpHeadersEditor } from './http-headers-editor';
 import {
   DynamicContentField,
   type DynamicContentGroup,
@@ -1335,6 +1336,7 @@ export function NodeConfigDrawer({
     contactFields: hostContactFields,
     staff: hostStaff,
     files: workflowFiles,
+    secrets: workflowSecrets,
     notifyError,
   } = useBuilderAdapter();
   const [emailDialogOpen, setEmailDialogOpen] = useState(false);
@@ -1973,6 +1975,22 @@ export function NodeConfigDrawer({
           placeholder="Choose a template…"
           searchPlaceholder="Search templates…"
           disabled={!editing}
+        />,
+      );
+    }
+
+    if (node.type === 'http.request' && field.key === 'headers') {
+      return wrap(
+        <HttpHeadersEditor
+          key={node.id}
+          rows={Array.isArray(value) ? (value as WorkflowKeyValue[]) : []}
+          url={typeof node.config.url === 'string' ? node.config.url : ''}
+          secrets={workflowSecrets}
+          editing={editing}
+          groups={groups}
+          currentWorkflowId={currentWorkflowId}
+          onChange={(next) => onConfigChange(node.id, { [field.key]: next })}
+          onError={notifyError}
         />,
       );
     }

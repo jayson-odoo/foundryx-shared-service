@@ -145,7 +145,7 @@ describe('plan 31 show_when matrices (AC-WFP-04)', () => {
   it('HTTP request body content shows for BOTH json and text body modes', () => {
     const entry = catalogEntry('http.request');
     const body = entry?.fields.find((f) => f.key === 'body');
-    expect(body?.showWhen).toEqual({ field: 'bodyMode', value: ['json', 'text'] });
+    expect(body?.showWhen).toEqual({ field: 'bodyMode', value: ['json', 'text', 'xml'] });
   });
 
   it('assign_conversation user picker shows only in user mode', () => {

@@ -37,6 +37,8 @@ from app.workflow_engine import (
     get_trigger,
     parse_definition,
     TriggerTestDataError,
+    WorkflowValidationError,
+    secret_headers,
     validate_definition,
 )
 from app.workflow_engine.entity_events import emit_entity_event
@@ -276,6 +278,7 @@ class WorkflowService:
     def create(self, tenant_id: str, *, name: str, description: str, draft: Dict[str, Any], actor_id: str, actor: Optional[User] = None) -> Workflow:
         parse_definition(draft)  # shape gate (422 on malformed)
         self.assert_node_permissions(actor, draft)
+        self._assert_secret_refs(actor, tenant_id, draft, None)
         wf = Workflow(
             tenant_id=tenant_id,
             name=name.strip(),
@@ -294,6 +297,7 @@ class WorkflowService:
         wf = self.get(workflow_id, tenant_id)
         parse_definition(draft)
         self.assert_node_permissions(actor, draft)
+        self._assert_secret_refs(actor, tenant_id, draft, workflow_id)
         changes: Dict[str, Any] = {}
         if wf.name != name.strip():
             changes["name"] = {"from": wf.name, "to": name.strip()}
@@ -312,6 +316,35 @@ class WorkflowService:
         emit_entity_event(self.db, "workflow", "deleted", wf, tenant_id=tenant_id)
         self.repo.delete(wf)
         self.db.commit()
+
+    def readable_token_holders(self, tenant_id: str) -> List[Tuple[str, str]]:
+        """``(id, name)`` of the tenant's automations whose draft holds a
+        header token in plain text."""
+        rows = (
+            self.db.query(Workflow.id, Workflow.name, Workflow.draft_definition_json)
+            .filter(Workflow.tenant_id == tenant_id, Workflow.is_trashed.is_(False))
+            .order_by(Workflow.name)
+            .all()
+        )
+        return [
+            (row.id, row.name)
+            for row in rows
+            if secret_headers.holds_readable_token(row.draft_definition_json)
+        ]
+
+    def _assert_secret_refs(
+        self, actor: Optional[User], tenant_id: str, definition: Any, workflow_id: Optional[str]
+    ) -> None:
+        """A dashboard save may only reference a secret this workflow can read.
+        A key save has no ``actor`` here: its own gate knows the workspace."""
+        if actor is None:
+            return
+        scope = secret_headers.scope_of(self.db, tenant_id, workflow_id)
+        issues = secret_headers.reference_issues(
+            self.db, tenant_id, scope, parse_definition(definition)
+        )
+        if issues:
+            raise WorkflowValidationError([message for _, message in issues])
 
     def duplicate(self, workflow_id: str, tenant_id: str, actor_id: str) -> Workflow:
         wf = self.get(workflow_id, tenant_id)
@@ -432,6 +465,7 @@ class WorkflowService:
         """Execute the draft manually or with registered synthetic trigger data."""
         wf = self.get(workflow_id, tenant_id)
         self.assert_node_permissions(actor, wf.draft_definition_json)
+        self._assert_secret_refs(actor, tenant_id, wf.draft_definition_json, wf.id)
         version_id = wf.current_version_id
         current = self.repo.get_version(version_id) if version_id else None
         version_number = current.version_number if current else 0

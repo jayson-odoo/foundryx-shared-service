@@ -1093,6 +1093,7 @@ export const ACTION_CATALOG: ActionCatalogEntry[] = [
         required: true,
         options: [
           { value: 'GET', label: 'GET' },
+          { value: 'HEAD', label: 'HEAD' },
           { value: 'POST', label: 'POST' },
           { value: 'PUT', label: 'PUT' },
           { value: 'PATCH', label: 'PATCH' },
@@ -1109,6 +1110,8 @@ export const ACTION_CATALOG: ActionCatalogEntry[] = [
           { value: 'none', label: 'No body' },
           { value: 'json', label: 'JSON' },
           { value: 'text', label: 'Text' },
+          { value: 'form', label: 'Form encoded' },
+          { value: 'xml', label: 'XML' },
         ],
       },
       {
@@ -1116,7 +1119,13 @@ export const ACTION_CATALOG: ActionCatalogEntry[] = [
         label: 'Body content',
         type: 'textarea',
         mergeable: true,
-        showWhen: { field: 'bodyMode', value: ['json', 'text'] },
+        showWhen: { field: 'bodyMode', value: ['json', 'text', 'xml'] },
+      },
+      {
+        key: 'formFields',
+        label: 'Form fields',
+        type: 'keyValue',
+        showWhen: { field: 'bodyMode', value: 'form' },
       },
       {
         key: 'timeoutSeconds',

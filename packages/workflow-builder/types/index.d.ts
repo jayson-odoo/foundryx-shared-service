@@ -97,6 +97,22 @@ export interface WorkflowBuilderAdapter {
   /** Stores a file a Send message step sends. Omitted: the step takes a file
    * link only. */
   files?: WorkflowFiles;
+  /** Secret headers of the HTTP request step. Omitted: headers cannot be
+   * marked secret. */
+  secrets?: WorkflowSecrets;
+}
+
+/** A stored secret header's reference; its value is never returned. */
+export interface SavedWorkflowSecret {
+  secretId: string;
+  host: string;
+}
+
+export interface WorkflowSecrets {
+  create(input: { value: string; host: string }): Promise<SavedWorkflowSecret>;
+  replace(secretId: string, input: { value: string; host: string }): Promise<SavedWorkflowSecret>;
+  /** The automations that still hold a token anyone can read. */
+  readableTokens(): Promise<{ id: string; name: string }[]>;
 }
 
 /** A stored workflow file, as the upload answers it. */

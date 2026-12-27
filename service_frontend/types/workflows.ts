@@ -61,6 +61,10 @@ export interface WorkflowFieldAssignment {
  * Send message / Ask a question template-variable editors (plan 31 §5.3). */
 export interface WorkflowKeyValue {
   key: string;
+  /** A secret header: the reference to the stored value, and the host it was
+   * saved for. `value` is then empty. */
+  secretId?: string;
+  secretHost?: string;
   /** Merge-templated literal. */
   value: string;
 }
@@ -549,4 +553,10 @@ export interface UploadedWorkflowFile {
   mimeType: string;
   sizeBytes: number;
   kind: 'IMAGE' | 'VIDEO' | 'AUDIO' | 'DOCUMENT';
+}
+
+/** A stored secret header's reference; its value is never returned. */
+export interface SavedWorkflowSecret {
+  secretId: string;
+  host: string;
 }

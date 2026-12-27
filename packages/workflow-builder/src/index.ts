@@ -15,8 +15,9 @@ export type {
   HostStaff,
   HostStaffMember,
   WorkflowFiles,
+  WorkflowSecrets,
 } from '@/components/platform/workflow-canvas/builder-adapter';
-export type { UploadedWorkflowFile } from '@/types/workflows';
+export type { SavedWorkflowSecret, UploadedWorkflowFile } from '@/types/workflows';
 export type {
   DefinitionIssue,
   PackageWorkflow,

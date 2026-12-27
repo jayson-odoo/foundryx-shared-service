@@ -6,6 +6,7 @@ import { useDatetime } from '@/hooks/use-datetime';
 import { useInstalledModules } from '@/hooks/use-app-store';
 import { templateEngineService } from '@/services/template-service';
 import { workflowFileService } from '@/services/workflow-file-service';
+import { workflowSecretService } from '@/services/workflow-secret-service';
 import { workflowService } from '@/services/workflow-service';
 import { BuilderAdapterProvider, type BuilderAdapter } from './builder-adapter';
 
@@ -19,6 +20,7 @@ export function DashboardBuilderAdapter({ children }: { children: ReactNode }) {
       workflows: workflowService,
       templates: templateEngineService,
       files: workflowFileService,
+      secrets: workflowSecretService,
       isModuleActive: isActive,
       notifyError: (message) => {
         toast.error(message);

@@ -46,6 +46,7 @@ from app.workflow_engine.registry import (
 )
 from app.workflow_engine.schemas import definition_issues, parse_definition
 
+from app.workflow_engine import secret_headers
 from ..models import (
     Channel,
     CloseReason,
@@ -477,6 +478,25 @@ def header_issues(doc: Any) -> List[DefinitionIssue]:
     return out
 
 
+def owner_workspace_of(db: Session, tenant_id: str, workflow_id: str) -> Optional[str]:
+    """The workspace of a key-owned workflow, ``None`` for a dashboard one."""
+    return (
+        db.query(WorkflowOwner.workspace_id)
+        .filter(WorkflowOwner.tenant_id == tenant_id, WorkflowOwner.workflow_id == workflow_id)
+        .scalar()
+    )
+
+
+def secret_issues(db: Session, tenant_id: str, workspace_id: str, doc: Any) -> List[DefinitionIssue]:
+    """A secret header must be this workspace's own, for the URL's host."""
+    return [
+        DefinitionIssue(
+            "invalid_definition", f'Node "{node_id}": {message}', node_id=node_id, field="headers"
+        )
+        for node_id, message in secret_headers.reference_issues(db, tenant_id, workspace_id, doc)
+    ]
+
+
 def _gate_issues(doc: Any, workflow_id: Optional[str] = None) -> List[DefinitionIssue]:
     return [
         DefinitionIssue("invalid_definition", message)
@@ -533,6 +553,7 @@ def check_for_save(
     stamped_doc = _parse(stamped)
     issues = pinning_issues(db, tenant_id, workspace_id, stamped_doc, key_id)
     issues += header_issues(stamped_doc)
+    issues += secret_issues(db, tenant_id, workspace_id, stamped_doc)
     if issues:
         raise issues[0].to_error()
     return stamped
@@ -862,6 +883,7 @@ class KeyWorkflowService:
         stamped_doc = _parse(stamped)
         issues += pinning_issues(self.db, tenant_id, workspace_id, stamped_doc, key_id)
         issues += header_issues(stamped_doc)
+        issues += secret_issues(self.db, tenant_id, workspace_id, stamped_doc)
         issues += _gate_issues(stamped_doc)
         return self._validate_response(issues)
 
@@ -888,6 +910,7 @@ class KeyWorkflowService:
             host_connection_service.creator_key_id(self.db, tenant_id, wf.id),
         )
         issues += header_issues(doc)
+        issues += secret_issues(self.db, tenant_id, workspace_id, doc)
         issues += _gate_issues(doc, workflow_id=wf.id)
         if issues:
             raise issues[0].to_error()

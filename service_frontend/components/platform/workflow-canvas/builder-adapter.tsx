@@ -3,7 +3,12 @@
 import { createContext, useContext, type ReactNode } from 'react';
 import type { ListQuery, ListResult } from '@/types/resource';
 import type { Template, TemplateContext, TemplateDocument, TemplatePreview } from '@/types/templates';
-import type { UploadedWorkflowFile, WorkflowRunDetail, WorkflowRunListItem } from '@/types/workflows';
+import type {
+  SavedWorkflowSecret,
+  UploadedWorkflowFile,
+  WorkflowRunDetail,
+  WorkflowRunListItem,
+} from '@/types/workflows';
 
 /**
  * Everything the workflow canvas, node drawer, palette and run screens ask of
@@ -42,6 +47,16 @@ export interface BuilderAdapter {
   /** Stores a file a Send message step sends. Omitted: the step takes a file
    * link only. */
   files?: WorkflowFiles;
+  /** Secret headers of the HTTP request step. Omitted: headers cannot be
+   * marked secret. */
+  secrets?: WorkflowSecrets;
+}
+
+export interface WorkflowSecrets {
+  create(input: { value: string; host: string }): Promise<SavedWorkflowSecret>;
+  replace(secretId: string, input: { value: string; host: string }): Promise<SavedWorkflowSecret>;
+  /** The automations that still hold a token anyone can read. */
+  readableTokens(): Promise<{ id: string; name: string }[]>;
 }
 
 export interface WorkflowFiles {
