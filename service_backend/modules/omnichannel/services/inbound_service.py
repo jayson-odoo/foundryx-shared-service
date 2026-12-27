@@ -323,7 +323,7 @@ class InboundService:
                 event_service.record(
                     self.db, contact, event_type,
                     from_value=prev_status_id, to_value=open_status_id,
-                    channel_id=channel.id,
+                    channel_id=channel.id, source="customer",
                 )
         contact.status_id = open_status_id
         # `contacts.csw_expires_at`/`last_incoming_message_at` are a WhatsApp-
@@ -597,7 +597,8 @@ class InboundService:
             # `opened` event (plan 27 A3, AC-IVE-03) - exactly one per new
             # thread, `to_value` = the OPEN status just assigned above.
             event_service.record(
-                self.db, contact, "opened", to_value=contact.status_id, channel_id=channel.id
+                self.db, contact, "opened", to_value=contact.status_id, channel_id=channel.id,
+                source="customer",
             )
 
         new_identity = ContactChannelIdentity(

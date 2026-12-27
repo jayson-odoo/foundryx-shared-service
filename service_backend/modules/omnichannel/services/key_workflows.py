@@ -297,6 +297,26 @@ def pinning_issues(
         if definition is None:
             continue
         for f in definition.fields:
+            if f.type == "omnichannelLifecycleStages":
+                stages = node.config.get(f.key)
+                stages = stages if isinstance(stages, list) else [stages] if stages else []
+                offered = {option["value"] for option in f.options or []}
+                if not all(
+                    isinstance(stage, str)
+                    and (
+                        stage in offered
+                        or exists(
+                            CoreStatus,
+                            CoreStatus.id == stage,
+                            CoreStatus.tenant_id == tenant_id,
+                            CoreStatus.entity_type == lifecycle_service.ENTITY_TYPE,
+                            CoreStatus.scope_id == workspace_id,
+                        )
+                    )
+                    for stage in stages
+                ):
+                    outside(node, f.key)
+                continue
             value = _literal(node.config, f.key)
             if value is None:
                 continue

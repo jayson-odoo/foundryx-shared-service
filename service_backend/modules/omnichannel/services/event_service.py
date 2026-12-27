@@ -64,6 +64,7 @@ def record(
     created_at: Optional[datetime] = None,
     channel_id: Optional[str] = None,
     suppress_workflow_event: bool = False,
+    source: Optional[str] = None,
 ) -> ConversationEvent:
     """Write one event row for `contact`. Adds to `db` and flushes (so the row
     has an id + is visible to later queries in the SAME transaction) but never
@@ -128,6 +129,7 @@ def record(
             from_value=from_value, to_value=to_value,
             close_reason_id=close_reason_id, note=note,
             channel_id=channel_id, payload=payload,
+            row=row, external_agent_id=external_agent_id, source=source,
         )
     return row
 
@@ -211,6 +213,9 @@ def _emit_workflow_event(
     note: Optional[str],
     channel_id: Optional[str],
     payload: Optional[dict],
+    row: ConversationEvent,
+    external_agent_id: Optional[str],
+    source: Optional[str],
 ) -> None:
     """AC-WFP-08/09/10: buffers `omnichannel_contact` `conversation_opened` /
     `_closed` / `_assigned` for the three (previously silent) conversation-
@@ -218,21 +223,33 @@ def _emit_workflow_event(
     dispatched here - the caller's own commit drains it through the existing
     after-commit hook (AC-WFP-17), so a slow/broken workflow can never break
     the request that called `record()`."""
+    from . import conversation_facts
+
     action: Optional[str] = None
     extra: dict = {}
+    by_person = actor is not None or bool(actor_id) or bool(external_agent_id)
     if event_type in _OPENED_LIKE_EVENT_TYPES:
         action = "conversation_opened"
         resolved_channel_id = (
             channel_id if channel_id is not None else _resolve_active_channel_id(db, contact)
         )
-        extra = {"isReopen": event_type != "opened", "channelId": resolved_channel_id}
+        extra = {
+            "isReopen": event_type != "opened",
+            "channelId": resolved_channel_id,
+            "source": conversation_facts.event_source(db, source, by_person=by_person),
+        }
     elif event_type == "closed":
         action = "conversation_closed"
         extra = {
             "closeReasonId": close_reason_id,
             "closeReasonLabel": _close_reason_label(db, contact.tenant_id, close_reason_id),
             "note": note,
+            "source": conversation_facts.event_source(db, source, by_person=by_person),
         }
+        try:
+            extra.update(conversation_facts.close_facts(db, contact, row))
+        except Exception:  # noqa: BLE001 - AC-WFP-17: never break the triggering request
+            logger.exception("close facts failed for contact %s", contact.id)
     elif event_type in ("assigned", "unassigned"):
         action = "conversation_assigned"
         p = payload or {}

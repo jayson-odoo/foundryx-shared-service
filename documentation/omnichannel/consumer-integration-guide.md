@@ -10,6 +10,7 @@
 >
 > | Date | Change |
 > |----|----|
+> | **2026-12-28** | **Trigger filters and close values** (section 6c). Conversation opened and closed take `source`; Lifecycle updated takes several stages; a close gives later steps its times, message counts and assignee. Additive: a stored single stage id keeps working. |
 > | **2026-12-28** | **Run details** (section 6c). With `X-Fx-Api-Version: 4` a run has `contactId`, `contactName`, `channelId`, `channelName` and `stopReason`, and a run node has `visit`. |
 > | **2026-12-28** | **Incoming webhook** (section 6a). A new trigger `omnichannel.incoming_webhook`, `GET /workflows/{id}/incoming-webhook`, `POST /workflows/{id}/incoming-webhook/secret` and the signed public route `POST /hooks/{hookId}`. Additive. |
 > | **2026-12-28** | **Shortcuts from a chat** (section 6a). `GET /workflows/shortcuts`; `POST /workflows/{id}/runs` takes `startedBy` and `requestId` and checks the form's values; version 4 runs carry `startedByName`. |
@@ -961,6 +962,12 @@ Only these node types. Anything else is refused with `422 node_not_allowed`, nam
 * **Triggers:** `omnichannel.message_received`, `omnichannel.conversation_opened`, `omnichannel.conversation_closed`, `omnichannel.conversation_assigned`, `omnichannel.contact_tag_added`, `omnichannel.contact_tag_removed`, `omnichannel.contact_field_changed`, `omnichannel.lifecycle_changed`, `omnichannel.broadcast_completed`, `omnichannel.incoming_webhook`, and `entity.shortcut` with `entityType` `omnichannel_contact` only.
 * **Actions:** `omnichannel.get_contact`, `omnichannel.send_message`, `omnichannel.add_tag`, `omnichannel.remove_tag`, `omnichannel.update_field`, `omnichannel.update_lifecycle`, `omnichannel.open_conversation`, `omnichannel.close_conversation`, `omnichannel.add_comment`, `omnichannel.ask_question`, `omnichannel.wait`, `omnichannel.business_hours`, `omnichannel.host_call`, `omnichannel.assign_to`, `http.request`.
 * **Branch:** `if`.
+
+Trigger filters and values:
+
+* `omnichannel.conversation_opened` and `omnichannel.conversation_closed` take `source`: `any` (the default), `customer`, `user` (a colleague) or `automation`. An inbound message is the customer; a running automation is `automation`; your open and close calls are what `actor.type` says, and with no `actor` they match only `any`.
+* `omnichannel.lifecycle_changed` takes `fromStageId` and `toStageId` as one stage id or a list of them. `toStageId` may include `__none__`, the stage being removed.
+* `omnichannel.conversation_closed` gives `trigger.source`, `.openedAt`, `.closedAt`, `.timeToCloseSeconds`, `.firstResponseSeconds` (from the customer's latest message to the first reply, as in reports), `.incomingMessages`, `.outgoingMessages`, `.assigneeId` and `.assigneeName`. They cover the chat since the close before this one; the assignee is your latest `conversation.assigned` event where you send them.
 
 A node's `position` (`{ "x": 0, "y": 0 }`, finite numbers) is optional. On create, edit and validate, a node with no valid position is given one: `x` `0`, one row of 120 per node in definition order, starting 120 below the largest `y` you gave (or at `y` `0` when none), so the dashboard editor can draw it. Positions you gave that are valid are kept. The stored draft and every published version carry the positions.
 

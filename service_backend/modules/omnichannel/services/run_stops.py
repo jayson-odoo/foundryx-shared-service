@@ -49,6 +49,8 @@ _ENDED = (RUN_SUCCESS, RUN_FAILED, RUN_CANCELLED)
 _CHANGED = "omni_run_states"
 # ``db.info`` key: who a key caller says is acting, for the stop reason.
 ACTOR_NAME = "omni_actor_name"
+# Who the host says caused an open or close (`actor.type`), for trigger filters.
+ACTOR_SOURCE = "omni_actor_source"
 
 
 # ── the run index ────────────────────────────────────────────────────────────

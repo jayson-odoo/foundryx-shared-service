@@ -969,9 +969,11 @@ class PublicGatewayService:
         fmt: str = FORMAT_GUIDE, actor=None,
     ):
         from .conversation_service import ConversationService, InvalidPatch
-        from .run_stops import ACTOR_NAME
+        from .run_stops import ACTOR_NAME, ACTOR_SOURCE
 
         contact = self._resolve_contact(tenant_id, workspace_id, identifier)
+        if actor is not None:
+            self.db.info[ACTOR_SOURCE] = actor.type
         if actor is not None and actor.type == "user" and actor.name:
             self.db.info[ACTOR_NAME] = actor.name
         try:
@@ -983,6 +985,7 @@ class PublicGatewayService:
             raise ApiError(422, "invalid_request", str(exc)) from exc
         finally:
             self.db.info.pop(ACTOR_NAME, None)
+            self.db.info.pop(ACTOR_SOURCE, None)
         return self._after_patch(tenant_id, contact.id, thread, fmt=fmt)
 
     def _after_patch(self, tenant_id: str, contact_id: str, thread, *, fmt: str = FORMAT_GUIDE):

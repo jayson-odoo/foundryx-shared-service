@@ -203,7 +203,12 @@ def _opened_refine(config: Dict[str, Any], ev: Dict[str, Any]) -> bool:
         return False
     if config.get("reopenOnly") and not extra.get("isReopen"):
         return False
-    return True
+    return _source_ok(config, extra)
+
+
+def _source_ok(config: Dict[str, Any], extra: Dict[str, Any]) -> bool:
+    wanted = config.get("source")
+    return wanted in (None, "", "any") or wanted == extra.get("source")
 
 
 def _opened_context(config: Dict[str, Any], ev: Dict[str, Any]) -> Dict[str, Any]:
@@ -212,19 +217,44 @@ def _opened_context(config: Dict[str, Any], ev: Dict[str, Any]) -> Dict[str, Any
         **_contact_base_context(ev),
         "isReopen": extra.get("isReopen"),
         "channelId": extra.get("channelId"),
+        "source": extra.get("source"),
     }
 
 
 # ── conversation_closed ──────────────────────────────────────────────────────
 
+# `conversation_facts.close_facts` plus who caused it, as the step picker names them.
+_CLOSE_FACTS = [
+    ("source", "Source"),
+    ("openedAt", "Opened at"),
+    ("closedAt", "Closed at"),
+    ("timeToCloseSeconds", "Seconds open until closed"),
+    ("firstResponseSeconds", "Seconds to first reply"),
+    ("incomingMessages", "Messages received"),
+    ("outgoingMessages", "Messages sent"),
+    ("assigneeId", "Assignee id"),
+    ("assigneeName", "Assignee name"),
+]
+
+_SOURCE_FIELD = NodeField(
+    key="source",
+    label="Source",
+    type="select",
+    options=[
+        {"value": "any", "label": "Any source"},
+        {"value": "customer", "label": "Customer"},
+        {"value": "user", "label": "Colleague"},
+        {"value": "automation", "label": "Automation"},
+    ],
+)
+
 
 def _closed_refine(config: Dict[str, Any], ev: Dict[str, Any]) -> bool:
-    if not _workspace_ok(config, ev):
+    extra = ev.get("extra") or {}
+    if not _workspace_ok(config, ev) or not _source_ok(config, extra):
         return False
     wanted_reason = config.get("closeReasonId")
-    if not wanted_reason:
-        return True
-    return wanted_reason == (ev.get("extra") or {}).get("closeReasonId")
+    return not wanted_reason or wanted_reason == extra.get("closeReasonId")
 
 
 def _closed_context(config: Dict[str, Any], ev: Dict[str, Any]) -> Dict[str, Any]:
@@ -234,6 +264,7 @@ def _closed_context(config: Dict[str, Any], ev: Dict[str, Any]) -> Dict[str, Any
         "closeReasonId": extra.get("closeReasonId"),
         "closeReasonLabel": extra.get("closeReasonLabel"),
         "note": extra.get("note"),
+        **{key: extra.get(key) for key, _ in _CLOSE_FACTS},
     }
 
 
@@ -354,9 +385,19 @@ def _lifecycle_refine(config: Dict[str, Any], ev: Dict[str, Any]) -> bool:
     if not _workspace_ok(config, ev):
         return False
     extra = ev.get("extra") or {}
-    from_ok = not config.get("fromStageId") or config.get("fromStageId") == extra.get("from_status_id")
-    to_ok = not config.get("toStageId") or config.get("toStageId") == extra.get("to_status_id")
-    return from_ok and to_ok
+    return _stage_ok(config.get("fromStageId"), extra.get("from_status_id")) and _stage_ok(
+        config.get("toStageId"), extra.get("to_status_id")
+    )
+
+
+# The stage of a contact that has none, as "Stage cleared" stores it.
+NO_STAGE = "__none__"
+
+
+def _stage_ok(wanted: Any, actual: Optional[str]) -> bool:
+    """``wanted`` is one stage id, as published automations hold it, or a list."""
+    stages = wanted if isinstance(wanted, list) else [wanted] if wanted else []
+    return not stages or (actual or NO_STAGE) in stages
 
 
 def _lifecycle_context(config: Dict[str, Any], ev: Dict[str, Any]) -> Dict[str, Any]:
@@ -719,10 +760,12 @@ def register_omnichannel_workflow_nodes() -> None:
                 NodeField(key="workspaceId", label="Workspace", type="omnichannelWorkspace"),
                 NodeField(key="channelId", label="Channel", type="omnichannelChannel"),
                 NodeField(key="reopenOnly", label="Only on reopen", type="boolean"),
+                _SOURCE_FIELD,
                 _TRIGGER_ONCE_PER_CONTACT_FIELD,
             ],
             outputs=[
                 *_CONTACT_TRIGGER_OUTPUTS,
+                NodeOutput("trigger.source", "Source"),
                 NodeOutput("trigger.isReopen", "Is reopen"),
                 NodeOutput("trigger.channelId", "Channel id"),
             ],
@@ -745,6 +788,7 @@ def register_omnichannel_workflow_nodes() -> None:
             fields=[
                 NodeField(key="workspaceId", label="Workspace", type="omnichannelWorkspace"),
                 NodeField(key="closeReasonId", label="Close reason", type="omnichannelCloseReason"),
+                _SOURCE_FIELD,
                 _TRIGGER_ONCE_PER_CONTACT_FIELD,
             ],
             outputs=[
@@ -752,6 +796,7 @@ def register_omnichannel_workflow_nodes() -> None:
                 NodeOutput("trigger.closeReasonId", "Close reason id"),
                 NodeOutput("trigger.closeReasonLabel", "Close reason"),
                 NodeOutput("trigger.note", "Note"),
+                *[NodeOutput(f"trigger.{key}", label) for key, label in _CLOSE_FACTS],
             ],
             event_action="conversation_closed",
             event_entity_type="omnichannel_contact",
@@ -886,8 +931,13 @@ def register_omnichannel_workflow_nodes() -> None:
             module=MODULE_NAME,
             fields=[
                 NodeField(key="workspaceId", label="Workspace", type="omnichannelWorkspace"),
-                NodeField(key="fromStageId", label="From stage", type="omnichannelLifecycleStage"),
-                NodeField(key="toStageId", label="To stage", type="omnichannelLifecycleStage"),
+                NodeField(key="fromStageId", label="From stage", type="omnichannelLifecycleStages"),
+                NodeField(
+                    key="toStageId",
+                    label="To stage",
+                    type="omnichannelLifecycleStages",
+                    options=[{"value": NO_STAGE, "label": "Stage cleared"}],
+                ),
                 _TRIGGER_ONCE_PER_CONTACT_FIELD,
             ],
             outputs=[
