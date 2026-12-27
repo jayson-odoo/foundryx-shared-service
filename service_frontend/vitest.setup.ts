@@ -5,6 +5,11 @@ import { afterEach, vi } from 'vitest';
 
 afterEach(() => {
   cleanup();
+  // A list keeps its state in the address (`ctx`): like a fresh page, the next
+  // test must not open with the last one's.
+  if (typeof window !== 'undefined' && window.location.search.includes('ctx=')) {
+    window.history.replaceState(null, '', window.location.pathname);
+  }
 });
 
 // T3 (AC-DLA-20): Dialog/AlertDialog/Sheet/Popover/DropdownMenu/ContextMenu/

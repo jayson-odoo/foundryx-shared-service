@@ -615,29 +615,20 @@ def test_payment_terms_code_cap_matches_the_term_code_cap():
         CanonicalCustomer(source_ref="DB:1", code="300-A", name="A", payment_terms_code="T" * 101)
 
 
-def test_a_failed_contract_probe_is_made_once_per_sink_not_per_chunk():
-    """AC-60-23: the lazy probe runs at most once per sink. A down `/contract`
-    (None) strips the field and must not be re-probed for every chunk."""
-    import httpx
+def test_a_failed_contract_read_is_not_repeated_by_the_same_sink(monkeypatch):
+    """AC-60-23: a CRM that stays unreadable is asked for one read (with its
+    retries) per sink, not again for every batch. Since F172 the batch is held,
+    it does not go out without its terms."""
+    from modules.autocount.sinks_sorento import SorentoSinkError
 
-    from modules.autocount.sinks_sorento import SorentoSink, sorento_sink_from_connection
-
-    posts = []
-    sink = sorento_sink_from_connection(
-        {"baseUrl": "https://sorento.example.com"}, {"apiKey": "k" * 12},
-        entity_type=ENTITY_CUSTOMER, company_code="SRT",
-        transport=httpx.MockTransport(_crm_customer_posts(posts)),
-    )
-    probes = []
-    sink.fetch_contract_detail = lambda: probes.append(1)  # returns None: unreachable
-    assert isinstance(sink, SorentoSink)
-    batch = [CanonicalCustomer(source_ref="DB:1", code="300-A001", name="A", payment_terms_code="C.O.D.")]
-    sink.write_batch(batch, request_id="t1")
-    sink.write_batch(batch, request_id="t2")
-    assert len(probes) == 1
-    for post in posts:
-        for record in json.loads(post.content.decode("utf-8"))["records"]:
-            assert "payment_terms_code" not in record
+    sink, posts, reads = _customer_sink(monkeypatch, [502])
+    after = 0
+    for request_id in ("t1", "t2"):
+        with pytest.raises(SorentoSinkError):
+            sink.write_batch(_customers(), request_id=request_id)
+        after = after or len(reads)
+    assert len(reads) == after
+    assert posts == []
 
 
 def test_a_batch_without_the_field_never_probes_the_contract():
@@ -655,3 +646,76 @@ def test_a_batch_without_the_field_never_probes_the_contract():
     sink.fetch_contract_detail = lambda: probes.append(1)
     sink.write_batch([CanonicalCustomer(source_ref="DB:1", code="300-A001", name="A")], request_id="t")
     assert probes == []
+
+
+# ── F172: a version that cannot be read holds the customer ──────────────────
+
+
+def _customer_sink(monkeypatch, answers):
+    """A real customer sink; ``answers`` = what each contract read answers
+    (an HTTP status, or a version). Returns ``(sink, posts, reads)``."""
+    import httpx
+
+    from modules.autocount import sinks_sorento
+
+    monkeypatch.setattr(sinks_sorento.time, "sleep", lambda _s: None)
+    posts, reads = [], []
+    ingest = _crm_customer_posts(posts)
+
+    def handler(request):
+        if request.url.path.endswith("/external/contract"):
+            answer = answers[min(len(reads), len(answers) - 1)]
+            reads.append(answer)
+            if isinstance(answer, int):
+                return httpx.Response(answer)
+            return httpx.Response(200, json={"version": answer, "entities": ["customers"]})
+        return ingest(request)
+
+    sink = sinks_sorento.sorento_sink_from_connection(
+        {"baseUrl": "https://sorento.example.com"}, {"apiKey": "k" * 12},
+        entity_type=ENTITY_CUSTOMER, company_code="SRT", transport=httpx.MockTransport(handler),
+    )
+    return sink, posts, reads
+
+
+def _customers(count=1, **fields):
+    fields = fields or {"payment_terms_code": "C.O.D."}
+    return [CanonicalCustomer(source_ref=f"DB:{n}", code=f"300-A{n:03}", name="A", **fields)
+            for n in range(count)]
+
+
+@pytest.mark.parametrize("fields", [{"payment_terms_code": "C.O.D."}, {"credit_limit": 0}])
+def test_an_unreadable_version_sends_no_customer(monkeypatch, fields):
+    from modules.autocount.sinks_sorento import SorentoSinkError
+
+    sink, posts, _reads = _customer_sink(monkeypatch, [502])
+    with pytest.raises(SorentoSinkError, match="did not answer its contract version"):
+        sink.write_batch(_customers(**fields), request_id="t")
+    assert posts == []
+
+
+def test_an_unreadable_version_is_known_before_the_first_portion_goes(monkeypatch):
+    """The customer with terms sits in the LAST portion: the first must not
+    have gone out by the time the version turns out to be unreadable."""
+    from modules.autocount.sinks_sorento import SorentoSinkError
+
+    sink, posts, _reads = _customer_sink(monkeypatch, [502])
+    sink.batch_size = 1
+    batch = [CanonicalCustomer(source_ref="DB:x", code="300-X", name="X"), *_customers()]
+    with pytest.raises(SorentoSinkError):
+        sink.write_batch(batch, request_id="t")
+    assert posts == []
+
+
+def test_one_passing_fault_is_read_again_and_the_terms_go(monkeypatch):
+    sink, posts, reads = _customer_sink(monkeypatch, [502, "2.25"])
+    sink.write_batch(_customers(), request_id="t")
+    assert reads == [502, "2.25"]
+    record = json.loads(posts[0].content.decode("utf-8"))["records"][0]
+    assert record["payment_terms_code"] == "C.O.D."
+
+
+def test_a_customer_with_nothing_gated_still_goes_without_a_version(monkeypatch):
+    sink, posts, reads = _customer_sink(monkeypatch, [502])
+    sink.write_batch([CanonicalCustomer(source_ref="DB:1", code="300-A001", name="A")], request_id="t")
+    assert len(posts) == 1 and reads == []

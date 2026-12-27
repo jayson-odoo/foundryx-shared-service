@@ -1,13 +1,17 @@
 """The designer image's registry sign-in (DESIGNER-3D-FINISH, plan planner3d-studio s5, AC-7): a robot GitHub account
-that can only read the private image, kept on the operator's own Integrations page and read by the deploy."""
+that can only read the private image, kept on the Integrations page of the operator or of the home workspace (the one that
+signs in at the platform's own address) and read by the deploy."""
 from __future__ import annotations
 
 import httpx
 import pytest
 
-from app.models.tenant import PLATFORM_TENANT_ID
+from app.config import settings
+from app.models.connection import Connection
+from app.models.tenant import DEFAULT_TENANT_ID, PLATFORM_TENANT_ID, Tenant
 from modules.planner3d.studio_adapter import image_registry as reg
-from tests.test_integrations import _demo_headers, _platform_headers
+from tests.conftest import ACTIVE_EMAIL, ACTIVE_PASSWORD
+from tests.test_integrations import _headers, _login, _platform_headers
 
 TOKEN = "ghp_zztmadeup0000000000000000000000000000"
 BODY = {"provider": reg.PROVIDER, "name": "Designer image", "config": {"username": "zzt-robot"}, "credentials": {"token": TOKEN}}
@@ -33,15 +37,91 @@ def _create(client, headers, **over):
     return client.post("/integrations/connections", json={**BODY, **over}, headers=headers)
 
 
-def test_only_the_operator_sees_and_makes_it(client):
-    def offered(headers):
-        return {p["provider"] for p in client.get("/integrations/providers", headers=headers).json()}
+def _offered(client, headers):
+    return {p["provider"] for p in client.get("/integrations/providers", headers=headers).json()}
 
-    operator, tenant = _platform_headers(client), _demo_headers(client)
-    assert reg.PROVIDER in offered(operator) and reg.PROVIDER not in offered(tenant)
-    assert "smtp" in offered(tenant)  # control: a tenant still sees the others
-    assert _create(client, tenant).status_code == 422
-    assert _create(client, operator).status_code == 201
+
+@pytest.fixture
+def home(session_factory, monkeypatch):
+    """``home("https://chat.example.test")``: the platform's own address, and the workspace that signs in there."""
+    def at(url, slug=None):
+        monkeypatch.setattr(settings, "frontend_url", url)
+        if slug:
+            with session_factory() as db:
+                db.get(Tenant, DEFAULT_TENANT_ID).slug = slug
+                db.commit()
+    return at
+
+
+def _chat_headers(client):
+    return _headers(_login(client, ACTIVE_EMAIL, ACTIVE_PASSWORD, "chat"))
+
+
+def test_the_operator_and_the_home_workspace_see_and_make_it(client, home):
+    home("https://chat.example.test", slug="chat")
+    for headers in (_platform_headers(client), _chat_headers(client)):
+        assert reg.PROVIDER in _offered(client, headers)
+        made = _create(client, headers)
+        assert made.status_code == 201 and TOKEN not in made.text
+
+
+@pytest.mark.parametrize("url", ["https://chat.example.test", "https://other.example.test", "https://platform.example.test", ""])
+def test_no_other_workspace_sees_or_makes_it(client, home, url):
+    home(url, slug="customer")
+    headers = _headers(_login(client, ACTIVE_EMAIL, ACTIVE_PASSWORD, "customer"))
+    assert reg.PROVIDER not in _offered(client, headers)
+    assert "smtp" in _offered(client, headers)  # control: it still sees the others
+    assert _create(client, headers).status_code == 422
+
+
+@pytest.mark.parametrize("url, slug", [
+    ("https://chat.example.test", "chat"), ("https://CHAT.example.test:8443/x", "chat"), ("http://acme.localhost:3001", "acme"),
+    ("https://platform.example.test", "platform"), ("https://example.test", "default"), ("http://localhost:3001", "default"),
+    ("http://10.0.0.5:3001", "default"), ("https://www.example.test", "default"), ("https://app.example.test", "default"),
+    ("", None), ("not an address", None),
+])
+def test_the_home_workspace_follows_the_sign_in_page(url, slug):
+    """The same rule as ``deriveTenantSlug`` (service_frontend/lib/tenant.ts); no address = no workspace."""
+    assert reg.home_slug(url) == slug
+
+
+def test_the_deploy_reads_the_home_workspaces_sign_in(client, home, session_factory):
+    home("https://chat.example.test", slug="chat")
+    assert _create(client, _chat_headers(client)).status_code == 201
+    with session_factory() as db:
+        assert reg.sign_in(db) == f"zzt-robot:{TOKEN}"
+    # Another workspace's row is never the host's sign-in, however it got there.
+    home("https://elsewhere.example.test")
+    with session_factory() as db:
+        assert reg.sign_in(db) is None
+
+
+def test_the_home_workspaces_sign_in_wins_and_the_operators_stands_in(client, home, session_factory):
+    home("https://chat.example.test", slug="chat")
+    assert _create(client, _platform_headers(client), config={"username": "operator-robot"}).status_code == 201
+    with session_factory() as db:
+        assert reg.sign_in(db) == f"operator-robot:{TOKEN}"
+    cid = _create(client, _chat_headers(client)).json()["id"]
+    with session_factory() as db:
+        assert reg.sign_in(db) == f"zzt-robot:{TOKEN}"
+        db.get(Connection, cid).credentials_json = "not-readable"
+        db.commit()
+        assert reg.sign_in(db) == f"operator-robot:{TOKEN}"
+
+
+def test_an_admin_replaces_the_token_and_never_reads_it(client, home, session_factory):
+    home("https://chat.example.test", slug="chat")
+    headers = _chat_headers(client)
+    cid = _create(client, headers).json()["id"]
+    new = TOKEN.replace("zzt", "zzu")
+    changed = client.patch(f"/integrations/connections/{cid}", json={"credentials": {"token": new}}, headers=headers)
+    assert changed.status_code == 200, changed.text
+    with session_factory() as db:
+        assert reg.sign_in(db) == f"zzt-robot:{new}"
+    reads = [changed] + [client.get(f"/integrations/connections{path}", headers=headers) for path in ("", f"/{cid}", f"/{cid}/history", "/export?columns=name,provider,type,status")]
+    for r in reads:
+        assert r.status_code == 200, r.text
+        assert TOKEN not in r.text and new not in r.text
 
 
 def test_the_operator_never_reads_the_raw_type_name(client):
@@ -101,8 +181,6 @@ def test_the_deploy_reads_the_operators_sign_in_only(client, session_factory):
     assert _create(client, _platform_headers(client)).status_code == 201
     with session_factory() as db:
         assert reg.sign_in(db) == f"zzt-robot:{TOKEN}"
-        from app.models.connection import Connection
-
         row = db.query(Connection).filter(Connection.provider == reg.PROVIDER).one()
         assert row.tenant_id == PLATFORM_TENANT_ID and TOKEN not in row.credentials_json
         row.credentials_json = "not-readable"

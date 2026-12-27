@@ -2,7 +2,7 @@
 
 import { useMemo } from 'react';
 import type { ColumnDef } from '@tanstack/react-table';
-import { KeyRound, Link2, RefreshCw, Unplug } from 'lucide-react';
+import { History, KeyRound, Link2, RefreshCw, Unplug } from 'lucide-react';
 import { DataGridColumnHeader } from '@/components/ui/data-grid-column-header';
 import { ActionMenu } from '@/components/platform/resource-actions/action-menu';
 import { ClampedText } from '@/components/platform/clamped-text';
@@ -11,6 +11,7 @@ import type { ResourceAction, ResourceListConfig } from '@/components/platform/r
 import { useDatetime } from '@/hooks/use-datetime';
 import { toast } from '@/lib/toast';
 import { useLeadCapture } from '../context';
+import { leadCaptureErrorMessage } from '../lib/errors';
 import { sourceStatuses } from '../lib/labels';
 import { fill, type LeadCaptureMessages } from '../messages';
 import type { HostSourceKind, LeadSourcesProps } from '../types';
@@ -43,7 +44,15 @@ const filterFields = (words: LeadCaptureMessages, hostKinds: HostSourceKind[]): 
 /** Parked by the published package (`host/pending-actions.ts`). */
 export const DISCONNECT_ACTION = 'lead_capture_sources.disconnect';
 
+/** Google Ads leads arrive by key, so only these can lose their sign-in. */
+const SIGN_IN_AGAIN = new Set(['facebook', 'google_forms']);
 const ROUTING = new Set(['WAITING_FOR_TEST', 'LIVE']);
+
+/** One badge per row: what a person must know wins over "Live". */
+function shownStatus(r: SourceRow) {
+  if (r.channelOff && ROUTING.has(r.status)) return 'READING_OFF';
+  return r.problem ? 'QUESTION_REMOVED' : r.status;
+}
 
 export interface SourcesListOptions
   extends Pick<LeadSourcesProps, 'onOpenSource' | 'sourceHref' | 'onMapFields' | 'allowDisconnect'> {
@@ -93,7 +102,7 @@ export function useSourcesListConfig({
         icon: RefreshCw,
         surfaces: { row: true },
         permission: 'lead_capture.manage',
-        isVisible: (rows) => rows.every((r) => r.platform === 'facebook' && !ROUTING.has(r.status)),
+        isVisible: (rows) => rows.every((r) => SIGN_IN_AGAIN.has(r.platform) && !ROUTING.has(r.status) && !r.channelOff),
         run: (rows) => openWizard(rows[0].id),
       },
       {
@@ -113,9 +122,37 @@ export function useSourcesListConfig({
         surfaces: { row: true },
         permission: 'lead_capture.manage',
         isVisible: (rows) =>
-          rows.every((r) => r.platform === 'facebook' && ROUTING.has(r.status) && r.needsMapping.length > 0),
+          rows.every(
+            (r) =>
+              // The setup page has no fields step for a Google Form.
+              (r.platform === 'facebook' || (r.platform === 'google_forms' && onMapFields !== undefined)) &&
+              ROUTING.has(r.status) &&
+              !r.channelOff &&
+              r.needsMapping.length > 0,
+          ),
         run: (rows) => (onMapFields ?? openWizard)(rows[0].id),
       },
+      ...(adapter.importExisting
+        ? [
+            {
+              id: 'import-existing',
+              label: words.importExisting,
+              icon: History,
+              surfaces: { row: true },
+              permission: 'lead_capture.manage',
+              isVisible: (rows: SourceRow[]) =>
+                rows.every((r) => r.platform === 'google_forms' && r.status === 'LIVE' && !r.channelOff),
+              run: async (rows: SourceRow[]) => {
+                try {
+                  await adapter.importExisting!(rows[0].id);
+                  toast.success(words.importStarted);
+                } catch (err) {
+                  toast.error(leadCaptureErrorMessage(err, words.actionFailed));
+                }
+              },
+            },
+          ]
+        : []),
       ...(allowDisconnect
         ? [
             {
@@ -133,7 +170,11 @@ export function useSourcesListConfig({
         : []),
       ...hostActions(hostKinds, words.actionFailed),
     ];
-    const statuses = sourceStatuses(words);
+    const shown = {
+      ...sourceStatuses(words),
+      READING_OFF: { label: words.readingOff, tone: 'warning' as const },
+      QUESTION_REMOVED: { label: words.questionRemoved, tone: 'destructive' as const },
+    };
 
     const leads7d: ColumnDef<SourceRow> = {
       id: 'leads7d',
@@ -171,7 +212,14 @@ export function useSourcesListConfig({
         accessorFn: (r) => r.pageName,
         meta: { headerTitle: words.account },
         header: ({ column }) => <DataGridColumnHeader title={words.account} column={column} />,
-        cell: ({ row }) => <ClampedText text={row.original.pageName ?? '-'} lines={1} className="text-sm" />,
+        // A form's title is its name already: say whose sign-in reads it.
+        cell: ({ row: { original: r } }) => (
+          <ClampedText
+            text={(r.platform === 'google_forms' && r.accountEmail) || (r.pageName ?? '-')}
+            lines={1}
+            className="text-sm"
+          />
+        ),
         size: 220,
         enableSorting: true,
       },
@@ -180,7 +228,9 @@ export function useSourcesListConfig({
         accessorFn: (r) => r.status,
         meta: { headerTitle: words.status },
         header: ({ column }) => <DataGridColumnHeader title={words.status} column={column} />,
-        cell: ({ row }) => <StatusBadge status={row.original.status} registry={statuses} />,
+        cell: ({ row }) => (
+          <StatusBadge status={shownStatus(row.original)} registry={shown} />
+        ),
         // "Waiting for test" must fit at 1280 px without being cut (crew pass 3208a91e).
         size: 190,
         minSize: 190,
@@ -267,7 +317,7 @@ export function useSourcesListConfig({
     formatDmyDateTime,
     hostKinds,
     onCreate,
-      onMapFields,
+    onMapFields,
     onOpenSource,
     openWizard,
     sourceHref,

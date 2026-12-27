@@ -1,7 +1,7 @@
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { LeadDelivery, LeadFields, LeadSources, createKeyAdapter, type HostSourceKind } from '../dist/index.js';
+import { LeadDelivery, LeadFields, LeadSources, createKeyAdapter, type HostSourceKind, type LeadSource } from '../dist/index.js';
 import { BASE, SOURCE, serviceFetch } from './helpers';
 
 const manage = { view: true, manage: true };
@@ -105,6 +105,32 @@ describe('LeadSources in a plain page', () => {
     render(<LeadSources adapter={adapter} access={manage} hostKinds={kinds} />);
     expect((await screen.findAllByText('Example Page')).length).toBeGreaterThan(0);
     expect(await screen.findByText('Could not load Own form.')).toBeInTheDocument();
+  });
+
+  describe('a Google Form while its channel is switched off', () => {
+    const form = { ...SOURCE, platform: 'google_forms', name: 'Enquiry form', needsMapping: [] };
+    const show = async (status: LeadSource['status'], channels?: string[]) => {
+      const { fetch, calls } = serviceFetch([{ ...form, status }], channels);
+      render(<LeadSources adapter={createKeyAdapter({ basePath: BASE, fetch })} access={manage} allowDisconnect />);
+      await screen.findAllByText('Enquiry form');
+      await userEvent.click(screen.getByRole('button', { name: /actions/i }));
+      const items = (await screen.findAllByRole('menuitem')).map((i) => i.textContent);
+      return { items, calls };
+    };
+
+    it('says so and offers only what the service accepts', async () => {
+      expect((await show('LIVE', ['facebook', 'google'])).items).toEqual(['Disconnect']);
+      expect(screen.getByText('Switched off')).toBeTruthy();
+    });
+
+    it('offers no reconnect either', async () => {
+      expect((await show('NEEDS_RECONNECT', ['facebook'])).items).toEqual(['Disconnect']);
+    });
+
+    it.each([[['google_forms']], [undefined]])('is as usual when the channel is on or not known (%s)', async (channels) => {
+      expect((await show('LIVE', channels)).items).toEqual(['Import earlier answers', 'Disconnect']);
+      expect(screen.queryByText('Switched off')).toBeNull();
+    });
   });
 
   describe('Disconnect', () => {

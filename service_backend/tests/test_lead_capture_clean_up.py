@@ -676,6 +676,7 @@ def test_the_daily_run_is_on_the_scheduled_tasks_list(client, db):
         "lastRunAt": None,
         "lastError": None,
         "canRun": True,
+        "running": False,
     }
     clean_up_service.run_due(db, now=NOW)
     [task] = _tasks(client, headers)

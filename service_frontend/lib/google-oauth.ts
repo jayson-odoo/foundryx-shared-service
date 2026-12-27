@@ -12,6 +12,8 @@ export interface GoogleOAuthOptions {
   clientId: string;
   scopes: string[];
   windowName?: string;
+  /** The token holds only `scopes`, none this person granted before. */
+  onlyTheseScopes?: boolean;
 }
 
 /** The dialog URL: code flow, offline access + consent so a refresh token is issued. */
@@ -23,7 +25,7 @@ export function googleDialogUrl(opts: GoogleOAuthOptions, redirectUri: string, s
     scope: opts.scopes.join(' '),
     access_type: 'offline',
     prompt: 'consent',
-    include_granted_scopes: 'true',
+    include_granted_scopes: opts.onlyTheseScopes ? 'false' : 'true',
     state,
   });
   return `${GOOGLE_AUTH_URL}?${params.toString()}`;

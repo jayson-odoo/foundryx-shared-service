@@ -9,9 +9,10 @@ So the database never stores the URL value:
 - ``token_enc`` (only for links shown again later, such as a share dialog or a
   re-sent board link) = the token sealed with Fernet (``app/secrets.py``). The
   key lives outside the database, so a dump alone still yields nothing.
-- the old plaintext column stays readable (links issued before the migration
-  were backfilled with their hash and keep working) and is never written
-  again. Nulling it is a follow-up release (plan
+- the old plaintext column is never written again. ``seal_legacy_link_tokens``
+  (dispatcher housekeeping, F50) moves what links from before the migration
+  left there into the sealed copy. Dropping the column is a later release: the
+  previous release still selects it while a deploy swaps (plan
   ``documentation/plans/security/foss-27-token-hardening.md``).
 
 ``LinkToken`` is the one descriptor every model uses, so call sites keep their
@@ -29,17 +30,21 @@ attribute name (``row.token``, ``idea.status_token``):
 from __future__ import annotations
 
 import hashlib
+import logging
 import re
 import secrets
-from typing import Any, Optional
+from typing import Any, List, Optional
 
 from cryptography.fernet import InvalidToken
-from sqlalchemy import false
+from sqlalchemy import false, inspect, update
+from sqlalchemy.orm import Session
 
 from app.config import settings
 from app.secrets import decrypt_secret, encrypt_secret
 
 _SEAL_KEY = "t"
+
+logger = logging.getLogger(__name__)
 
 
 def new_token(nbytes: int = 32) -> str:
@@ -136,6 +141,10 @@ def unseal(sealed: Optional[str]) -> Optional[str]:
     return value
 
 
+# Every descriptor whose link is shown again, modules' own included.
+_RESHOWN: List["LinkToken"] = []
+
+
 class LinkToken:
     """Model descriptor for a hashed-at-rest link token (see module docstring)."""
 
@@ -149,6 +158,8 @@ class LinkToken:
     def __set_name__(self, owner: Any, name: str) -> None:
         self.owner = owner
         self.cache = f"_{name}_raw"
+        if self.enc_attr:
+            _RESHOWN.append(self)
 
     def __get__(self, obj: Any, owner: Any = None) -> Any:
         if obj is None:
@@ -180,3 +191,46 @@ class LinkToken:
         if not raw:
             return false()
         return column == hash_token(raw)
+
+
+def seal_legacy_link_tokens(db: Session, batch: int = 500) -> int:
+    """F50: a link made before FOSS-27 keeps its plaintext beside the hash, so a
+    leaked backup still holds a working link. Seal it, then clear it: the link
+    keeps working (lookup by hash) and is still shown (from the sealed copy).
+
+    Core UPDATEs, so a row's "last changed" does not move and no change event
+    fires. Without a key nothing is touched: clearing would lose the link.
+    Returns the number of rows changed."""
+    if not settings.fernet_key:
+        return 0
+    done = 0
+    for link in _RESHOWN:
+        table = link.owner.__table__
+        mapper = inspect(link.owner)
+        plain = mapper.attrs[link.legacy_attr].columns[0]
+        hashed = mapper.attrs[link.hash_attr].columns[0]
+        sealed = mapper.attrs[link.enc_attr].columns[0]
+        keep = {c: c for c in table.columns if c.onupdate is not None}
+        try:
+            while True:
+                rows = (
+                    db.query(table.c.id, plain)
+                    .filter(plain.isnot(None))
+                    .limit(batch)
+                    .with_for_update(skip_locked=True)
+                    .all()
+                )
+                for row_id, raw in rows:
+                    db.execute(
+                        update(table)
+                        .where(table.c.id == row_id)
+                        .values({**keep, hashed: hash_token(raw), sealed: seal(raw), plain: None})
+                    )
+                db.commit()
+                done += len(rows)
+                if len(rows) < batch:
+                    break
+        except Exception:  # noqa: BLE001 - one table must not stop the others
+            db.rollback()
+            logger.exception("could not seal the old links of %s", table.name)
+    return done

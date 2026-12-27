@@ -158,13 +158,14 @@ function ResourceListLegacy<T extends object>({
   const { openImport } = useImportActivity();
   // Day filters on moments go out as the user's own local days.
   const { timeZone } = useDatetime();
+  const restore = restoreFromCtx ?? !hideHeader;
   const list = useResourceList<T>({
     fetcher: config.fetcher,
     defaultSort: config.defaultSort,
     defaultSegment: config.segments
       ? (config.defaultSegment ?? config.segments[0]?.id)
       : undefined,
-    restoreFromCtx: restoreFromCtx ?? !hideHeader,
+    restoreFromCtx: restore,
     filterFields: config.filterFields,
     timeZone,
     listKey: config.viewKey,
@@ -181,11 +182,12 @@ function ResourceListLegacy<T extends object>({
     [pageCommitted],
   );
 
-  // Opt-in (config.urlState): mirror the live query into the address bar's
-  // `ctx` so reload / a shared link restores the exact view.
+  // Mirror the live query into the address bar's `ctx` so reload / a shared
+  // link restores the exact view: every list that owns its page (F309, as the
+  // new look does), or an embedded one that asks for it (config.urlState).
   // Written as the router's own entry (no router action, so a click that is
   // still loading is never dropped) and remembered for a remount (#259).
-  const urlState = config.urlState;
+  const urlState = Boolean(config.urlState) || restore;
   const viewKey = config.viewKey;
   useEffect(() => {
     if (!urlState) return;

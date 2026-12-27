@@ -27,7 +27,7 @@ Plan: `60-autocount-payment-terms.md`.
 | AC-60-20 | [BE][T] | A `/debtorbypage` (or vendor Debtor) row's `DisplayTerm` maps to `payment_terms_code`, trimmed; blank or absent is omitted, never null. |
 | AC-60-21 | [BE][T] | The vendor default customer mapping, the `/debtorbypage` preset and the customer source catalog carry `DisplayTerm`; suppliers never carry `payment_terms_code`. |
 | AC-60-22 | [BE][T] | Existing customer tasks get the row via `backfill_customer_display_term` (module Alembic 0043 + `update_tenant` from < 0.23.0), tenant-scoped, idempotent, tasks without rows skipped. |
-| AC-60-23 | [BE][T] | The push sends `payment_terms_code` only to a CRM that advertises >= 2.14; below 2.14 or on an unprovable contract it is stripped. The contract is probed at most once per sink and only for a batch that carries the field. |
+| AC-60-23 | [BE][T] | The push sends `payment_terms_code` only to a CRM that advertises >= 2.14; below 2.14 it is stripped. When the contract cannot be read the customers are held with the reason and go out on the next run (F172; before, they went out without the terms). The contract is probed at most once per sink and only for a batch that carries the field. |
 
 ## Security
 

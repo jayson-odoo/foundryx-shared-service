@@ -1,7 +1,8 @@
 """The sign-in that pulls the designer studio's private image (plan planner3d-studio s5, AC-7).
 
-A robot GitHub account with a ``read:packages`` token, kept as an ordinary integration connection of the PLATFORM
-tenant: the image serves the whole host, so no other workspace sees or makes this connection (``platform_only``).
+A robot GitHub account with a ``read:packages`` token, kept as an ordinary integration connection. The image serves the
+whole host, so only two workspaces are offered it: the platform tenant and the home workspace, the one that signs in at
+the platform's own address (``FRONTEND_URL``). Its admins replace the token and never read it back.
 ``scripts/blue_green_deploy.sh`` runs this module in the new backend container and hands the answer to
 ``docker login`` on a pipe; it is printed to that pipe only. The token goes to ghcr.io and nowhere else.
 """
@@ -9,12 +10,14 @@ from __future__ import annotations
 
 import re
 from typing import Any, Dict, List, Optional
+from urllib.parse import urlsplit
 
 import httpx
 from sqlalchemy.orm import Session
 
+from app.config import settings
 from app.integrations.base import FieldProblem, TestResult
-from app.models.tenant import PLATFORM_TENANT_ID
+from app.models.tenant import DEFAULT_TENANT_SLUG, PLATFORM_TENANT_ID, RESERVED_TENANT_SLUGS, Tenant, is_valid_tenant_slug
 from app.repositories.connection_repository import ConnectionRepository
 from app.secrets import decrypt_secret
 
@@ -27,6 +30,25 @@ USERNAME = re.compile(r"[A-Za-z0-9](?:[A-Za-z0-9-]{0,38})")  # GitHub's own rule
 TRANSPORT: Optional[httpx.BaseTransport] = None
 
 
+def home_slug(url: str) -> Optional[str]:
+    """The workspace that signs in at ``url``: ``deriveTenantSlug`` of the sign-in page (service_frontend/lib/tenant.ts)."""
+    host = urlsplit(url).hostname
+    if not host:
+        return None
+    labels = host.split(".")
+    if len(labels) < 3 and not (len(labels) == 2 and labels[1] == "localhost"):
+        return DEFAULT_TENANT_SLUG
+    infra = labels[0] in RESERVED_TENANT_SLUGS - {"platform", DEFAULT_TENANT_SLUG}
+    if infra or all(x.isdigit() for x in labels) or not is_valid_tenant_slug(labels[0]):
+        return DEFAULT_TENANT_SLUG
+    return labels[0]
+
+
+def home_tenant_id(db: Session) -> Optional[str]:
+    slug = home_slug(settings.frontend_url)
+    return db.query(Tenant.id).filter(Tenant.slug == slug).scalar() if slug else None
+
+
 class StudioImageRegistryProvider:
     provider = PROVIDER
     type = "image_registry"
@@ -36,6 +58,9 @@ class StudioImageRegistryProvider:
     test_label = "Test connection"
     test_target = None
     platform_only = True
+
+    def also_offered_to(self, db: Session, tenant_id: str) -> bool:
+        return tenant_id == home_tenant_id(db)
 
     def fields(self) -> List[Dict[str, Any]]:
         return [
@@ -71,8 +96,16 @@ class StudioImageRegistryProvider:
 
 
 def sign_in(db: Session) -> Optional[str]:
-    """``user:token`` of the operator's connection, or None when there is none that can be read."""
-    row = ConnectionRepository(db).get_by_provider(PLATFORM_TENANT_ID, PROVIDER)
+    """``user:token`` of the home workspace's connection, else the operator's; None when neither can be read."""
+    for tenant_id in (home_tenant_id(db), PLATFORM_TENANT_ID):
+        found = _sign_in_of(db, tenant_id) if tenant_id else None
+        if found:
+            return found
+    return None
+
+
+def _sign_in_of(db: Session, tenant_id: str) -> Optional[str]:
+    row = ConnectionRepository(db).get_by_provider(tenant_id, PROVIDER)
     if row is None:
         return None
     try:

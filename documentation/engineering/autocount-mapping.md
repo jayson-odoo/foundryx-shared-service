@@ -282,7 +282,8 @@ sends its own AutoCount login (no merging across books). No new query, row or mi
 release that advertises 2.24, press Repush on each SO task so every SO is re-sent once with `created_by`.
 
 `CompanyService.sink_for_company` reads the CRM's version for every entity in `CONTRACT_FIELD_ENTITIES`
-(SO, PO, SPO: open door, version-gated fields). A version that cannot be read, or an answer that names
+(SO, PO, SPO: open door, version-gated fields) and in `CONTRACT_GATED_ENTITIES` (the door itself needs a
+version). A version that cannot be read, or an answer that names
 none, holds the push: rows stay staged, the run shows the error, approve and preview answer 503. A new
 version-gated field on another entity adds that entity to the list; a test enforces it.
 
@@ -299,8 +300,8 @@ CRM contract 2.25. The customer feed carries two optional amounts, read only:
 
 - The empty = 0 rule is `mapping.limit_amount`, applied only to `CanonicalCustomer.LIMIT_FIELDS`. Every
   other master field still leaves an empty value out.
-- Gate: `CUSTOMER_LIMITS_MIN_CONTRACT` (2, 25). Below it, or when the contract cannot be read, the push
-  leaves both keys out and the customer feed goes on as before.
+- Gate: `CUSTOMER_LIMITS_MIN_CONTRACT` (2, 25). Below it the push leaves both keys out. When the
+  contract cannot be read, the customers wait instead (F172): nothing goes out and nothing is marked sent.
 - The `/debtorbypage` preset maps both rows (`decimal`, enabled). The vendor default mapping does not.
 - Module migration `0067_autocount_customer_limits` gives every existing open-API customer task both rows,
   and turns a `CreditLimit` row that `0013` switched off on again. When the task has a stored column list,

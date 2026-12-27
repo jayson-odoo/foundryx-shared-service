@@ -51,6 +51,15 @@ def _missing_permission(action_def, actor: User) -> Optional[str]:
     return None
 
 
+def _reason(exc: Exception) -> str:
+    """What the person reads when an action was refused: the handler's own
+    sentence, without the status number ``str(HTTPException)`` puts in front (F331)."""
+    if not isinstance(exc, HTTPException):
+        return str(exc)
+    detail = exc.detail.get("message") if isinstance(exc.detail, dict) else exc.detail
+    return detail if isinstance(detail, str) and detail else "The action could not be completed"
+
+
 class DeferredActionServiceError(Exception):
     """Base for deferred-action service errors."""
 
@@ -464,7 +473,7 @@ class PendingActionService:
             fresh.error_text = (
                 db_error_text(exc, "The action could not be completed")
                 if is_db_error(exc)
-                else str(exc)
+                else _reason(exc)
             )[:2000]
             fresh.ended_at = _now()
             db.commit()

@@ -590,36 +590,6 @@ CONTRACT_FIELD_ENTITIES: Tuple[str, ...] = (
     ENTITY_SALES_ORDER, ENTITY_PURCHASE_ORDER, ENTITY_SHIPPING_ORDER,
 )
 
-# Gated entities that must NEVER be "delivered" through the logging-sink
-# fallback while their gate is shut: the fallback marks staged rows PUSHED
-# though nothing reached the consumer, and changed-only staging would then
-# never offer them again - a silent, permanent loss. ``auto_push`` refuses a
-# run for these with ``errorCode == "CONTRACT_GATE"`` and leaves every row
-# STAGED (stock's AC-13-06 rule, generalised).
-# Plan 37 - `item_class` is a full list with no watermark: rows marked PUSHED
-# by the fallback would never be offered again after the CRM upgrades.
-PUSH_REFUSES_LOGGING_FALLBACK: Tuple[str, ...] = (
-    ENTITY_STOCK_BALANCE,
-) + LINKED_DOCUMENT_ENTITY_TYPES + BILLING_DOCUMENT_ENTITY_TYPES + (
-    ENTITY_AR_OUTSTANDING,
-    # SS-AR-KNOCKOFFS - a fallback "push" would mark the document delivered and
-    # its Paid on would never reach the CRM until a knock-off changed again.
-    ENTITY_AR_KNOCKOFFS,
-    # AR-DOCS-FEED-SS - a fallback "push" would mark the document delivered.
-    ENTITY_AR_DOCUMENTS,
-    # SS-GL-JOURNALS - a fallback "push" would mark the month delivered.
-    ENTITY_GL_JOURNAL_LINES,
-    # GL-ACCOUNTS-SS - a fallback "push" would mark the chart delivered and an
-    # unchanged chart would never be offered again after the CRM upgrades.
-    ENTITY_GL_ACCOUNTS,
-    ENTITY_ITEM_CLASS,
-    # Plan 60 - a full list with no watermark, the item class reason.
-    ENTITY_PAYMENT_TERM,
-    # AUTOCOUNT-USERS-SS - a full list with no watermark, the same reason.
-    ENTITY_USER,
-)
-
-
 # ``SorentoSink.read_contract_detail`` stops retrying past this.
 CONTRACT_READ_RETRY_SECONDS = 30.0
 
@@ -647,8 +617,7 @@ def sorento_supports_entity(
     consumer's LIVE contract version >= its own required version AND its
     own entity name advertised in ``GET /external/contract``'s ``entities``
     list. ``contract_version``/``contract_entities`` unknown (the plain
-    1-arg call every OTHER caller still makes) reads as "not yet provable" -
-    the SAME logging-sink fallback a too-old consumer gets, never a 422.
+    1-arg call every OTHER caller still makes) reads as "not yet provable".
     Every other entity's signature/behaviour is BYTE-IDENTICAL to before
     this kwarg pair existed.
     """
@@ -870,6 +839,20 @@ class SorentoSinkError(Exception):
         self.body = body
 
 
+CONTRACT_VERSION_UNREADABLE_MESSAGE = (
+    "Sorento did not answer its contract version, so nothing was pushed. "
+    "Every record is still waiting. Try again once Sorento answers."
+)
+
+
+class SinkContractUnreadable(SorentoSinkError):
+    """The consumer did not answer its contract version, so nothing was sent
+    (F172). Not a refusal: its own sentence is what the operator reads."""
+
+    def __init__(self) -> None:
+        super().__init__(CONTRACT_VERSION_UNREADABLE_MESSAGE)
+
+
 class SinkAnchorError(SorentoSinkError):
     """Sorento could not resolve the company anchor (Appendix A6/A7).
 
@@ -1002,9 +985,9 @@ class SorentoSink:
         # (`further_description_rtf`) off the wire whatever the CRM accepts.
         # Set by ``sink_for_company`` from ``settings.autocount_sink_line_notes``.
         self.omit_line_notes = False
-        # Plan 60 - set once `_customer_contract` has probed for the customer
-        # `payment_terms_code` field gate, so a sink probes at most once.
-        self._customer_contract_probed = False
+        # F172 - set once `_customer_contract` could not read the version, so
+        # this sink does not ask again.
+        self._customer_contract_unreadable = False
         self.batch_size = max(1, min(int(batch_size), SORENTO_MAX_BATCH))
         # The Sorento company this sink delivers INTO (Appendix A6). Sent as the
         # top-level ``companyCode`` on every call; a blank one is deliberately
@@ -1099,14 +1082,17 @@ class SorentoSink:
         """The consumer contract that decides the customer field gates:
         ``payment_terms_code`` (>= 2.14, plan 60) and the two limits (>= 2.25).
 
-        Probed LAZILY, only when this batch holds a customer that actually
+        Read LAZILY, only when this batch holds a customer that actually
         carries a gated field (a limit of 0 counts), and at most once per
         sink: a customer feed without any, a delete, or any other entity makes no extra
         ``/contract`` call. An already-known advertised version (set by the
-        factory or the write-back stager) is reused. A failed probe is None,
-        which strips the field: it is never sent to a consumer that cannot be
-        shown to accept it."""
-        if self.advertised_contract_version is not None or self._customer_contract_probed:
+        factory or the write-back stager) is reused.
+
+        F172 - a version that cannot be read (after the retries of
+        ``read_contract_detail``) holds the batch, the sales order rule: a
+        customer sent without its terms is marked as sent and never offered
+        again, so the CRM keeps the old terms."""
+        if self.advertised_contract_version is not None:
             return self.advertised_contract_version
         if not any(
             isinstance(r, CanonicalCustomer)
@@ -1114,9 +1100,11 @@ class SorentoSink:
             for r in records
         ):
             return None
-        self._customer_contract_probed = True
-        info = self.fetch_contract_detail()
-        self.advertised_contract_version = info.version if info else None
+        info = None if self._customer_contract_unreadable else self.read_contract_detail()
+        if info is None:
+            self._customer_contract_unreadable = True
+            raise SinkContractUnreadable()
+        self.advertised_contract_version = info.version
         return self.advertised_contract_version
 
     def _to_records(self, records: Sequence[CanonicalRecord]) -> List[Dict[str, Any]]:
@@ -1891,6 +1879,7 @@ class SorentoSink:
         # a concurrent push can never deliver earlier chunks (unmarked) and
         # then stop on a later one. `_to_records` re-checks per chunk.
         self._refuse_contract_1_line_drop(record_list)
+        self._customer_contract(record_list)  # F172 - the same reason: before any POST
         chunks = chunk_for_entity(self.entity_type, record_list, self.batch_size)
         if not chunks:
             return []

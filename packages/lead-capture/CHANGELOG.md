@@ -10,6 +10,18 @@ checks it.
 
 ## [Unreleased]
 
+## [0.2.0] - 2026-12-22
+
+Release tag: `foundryx-lead-capture-v0.2.0`.
+
+### Added
+- Google Forms as a channel: its name in the list and filter, `Reconnect`, who signed in, and a mark while a mapped question is gone from the form.
+- `ConnectInput.channel` and `ConnectInput.stopAfter`: `useLeadConnect` can open on one channel's sign-in and end once the Page, account or form is chosen.
+- `LeadSource.accountEmail` and `LeadSource.problem` (both optional).
+- `LeadCaptureAdapter.importExisting` (optional; `createKeyAdapter` has it): "Import earlier answers" on a live Google Form.
+- `LeadCaptureAdapter.channels` (optional; `createKeyAdapter` reads `GET /channels`): while Google Forms is switched off its sources say so and offer no action the service refuses.
+- Messages `importExisting`, `importStarted`, `questionRemoved` and `readingOff`.
+
 ## [0.1.0] - 2026-12-22
 
 Release tag: `foundryx-lead-capture-v0.1.0`.
