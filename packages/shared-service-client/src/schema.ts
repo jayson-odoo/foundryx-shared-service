@@ -109,6 +109,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/omnichannel/workflows/shortcuts": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List Workflow Shortcuts
+         * @description Published, switched-on shortcuts, for a chat's Shortcuts button.
+         */
+        get: operations["list_workflow_shortcuts_api_v1_omnichannel_workflows_shortcuts_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/omnichannel/workflows/validate": {
         parameters: {
             query?: never;
@@ -260,6 +280,11 @@ export interface components {
             /** Workspaceid */
             workspaceId: unknown;
         };
+        /** PublicShortcutListResponse */
+        PublicShortcutListResponse: {
+            /** Data */
+            data: unknown;
+        };
         /** PublicValidateResponse */
         PublicValidateResponse: {
             /** Issues */
@@ -311,6 +336,8 @@ export interface components {
             nodes: unknown;
             /** Startedat */
             startedAt?: unknown;
+            /** Startedbyname */
+            startedByName?: unknown;
             /** Status */
             status: unknown;
             /** Triggeredby */
@@ -330,6 +357,8 @@ export interface components {
             id: unknown;
             /** Startedat */
             startedAt?: unknown;
+            /** Startedbyname */
+            startedByName?: unknown;
             /** Status */
             status: unknown;
             /** Triggeredby */
@@ -676,6 +705,39 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["PublicWorkflowSettings"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    list_workflow_shortcuts_api_v1_omnichannel_workflows_shortcuts_get: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Response payload version. Absent or `1` = the documented shapes as they are today. A higher version adds the keys introduced in it. */
+                "X-Fx-Api-Version"?: string | null;
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PublicShortcutListResponse"];
                 };
             };
             /** @description Validation Error */
