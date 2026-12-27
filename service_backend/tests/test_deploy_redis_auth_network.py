@@ -84,7 +84,7 @@ def test_only_redis_clients_and_infra_share_a_network_with_redis(compose):
     non_clients = {
         name for name in neighbours if "REDIS_URL" not in (services[name].get("environment") or {})
     }
-    assert non_clients == {"db", "pgbackups"}, non_clients
+    assert non_clients == {"db"}, non_clients
     assert not (neighbours & FRONTENDS), neighbours & FRONTENDS
 
 

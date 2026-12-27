@@ -30,7 +30,6 @@ CELERY_WORKERS = (
 OBSERVED_MIB = {
     "db": 1942,
     "redis": 737,
-    "pgbackups": 9,
     "beat": 122,
     "worker_workflow": 2730,
     "worker_jobs": 708,

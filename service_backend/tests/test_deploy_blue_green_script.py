@@ -45,7 +45,7 @@ case "$args" in
       fi
     done
     exit 0 ;;
-  *"compose up -d db pgbackups"*)
+  *"compose up -d db"*)
     if [ -n "$FAKE_DB_FAIL_MSG" ] && [ ! -e "$FAKE_LOG.db_failed" ]; then
       touch "$FAKE_LOG.db_failed"; echo "$FAKE_DB_FAIL_MSG" >&2; exit 1
     fi
@@ -556,7 +556,7 @@ def test_x6_x8_infra_failure_with_signature_takes_the_network_recreate_fallback(
     assert active == "green"
 
 
-def test_x7_db_pgbackups_failure_with_signature_also_enters_the_fallback(tmp_path):
+def test_x7_db_failure_with_signature_also_enters_the_fallback(tmp_path):
     # `a && b` -> `a ; b` would swallow the first failure: redis would start,
     # the group would succeed and `down` would never run.
     result, calls, active = _run(tmp_path, FAKE_DB_FAIL_MSG=SIGNATURE_MSG)

@@ -175,7 +175,7 @@ echo "==> Pulling images"
 docker compose --profile "${NEW}" pull "backend_${NEW}" "frontend_${NEW}"
 docker compose pull worker_workflow worker_jobs worker_jobs_docs worker_omni worker_planner3d beat planner3d_runner
 
-# 1b. Ensure shared infra is up (db/redis/pgbackups are profile-less, NOT
+# 1b. Ensure shared infra is up (db/redis are profile-less, NOT
 #     blue/green). The color is started with --no-deps below, so its depends_on
 #     does NOT auto-start these - without this the API container waits on `db`
 #     forever ("db not ready"). Idempotent: already-running = no-op.
@@ -184,7 +184,7 @@ docker compose pull worker_workflow worker_jobs worker_jobs_docs worker_omni wor
 #     Sorento SQL relay, 2026-09-04) makes compose recreate
 #     foundryx_ss_network, which is impossible while the live color, the
 #     workers or a stale orphan still hold endpoints on it: `up -d` STOPS
-#     db/redis/pgbackups first, then dies on "has active endpoints", and the
+#     db/redis first, then dies on "has active endpoints", and the
 #     retry finds redis "not connected to the network" - production left
 #     without its database (run 34011403918, 2026-09-06). So: try the normal
 #     no-op path; if it fails with the network-recreate signature, take the
@@ -196,15 +196,15 @@ docker compose pull worker_workflow worker_jobs worker_jobs_docs worker_omni wor
 #
 #     Redis is started with --no-recreate: a running redis is left exactly as it
 #     is until the clients have moved to the password URL (steps 2-7); it is then
-#     recreated with its password in step 7b. db and pgbackups behave as before.
-echo "==> Ensuring infra (db/redis/pgbackups) is up"
+#     recreated with its password in step 7b. db behaves as before.
+echo "==> Ensuring infra (db/redis) is up"
 NETWORK_RECREATE_SIGNATURE='has active endpoints|is not connected to the network|needs to be recreated'
-if ! infra_out=$({ docker compose up -d db pgbackups && docker compose up -d --no-recreate redis; } 2>&1); then
+if ! infra_out=$({ docker compose up -d db && docker compose up -d --no-recreate redis; } 2>&1); then
   echo "$infra_out"
   if grep -qE "$NETWORK_RECREATE_SIGNATURE" <<<"$infra_out"; then
     echo "==> Network recreate pending: taking the whole stack down once (brief full outage)"
     docker compose --profile blue --profile green down --remove-orphans
-    docker compose up -d db pgbackups
+    docker compose up -d db
     docker compose up -d --no-recreate redis
   else
     echo "::error::infra up failed for a reason other than a pending network recreate - aborting before touching any color"
