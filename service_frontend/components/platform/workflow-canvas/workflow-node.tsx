@@ -235,6 +235,12 @@ function nodeSummary(node: WorkflowNode, jumpTarget?: string): string {
       return str('key') || 'no key set';
     case 'if':
       return node.config.conditions ? 'conditional' : 'always true';
+    case 'omnichannel.date_range': {
+      const [start, end] = [str('startAt'), str('endAt')].map((v) =>
+        v.replace('T', ' '),
+      );
+      return start && end ? `${start} to ${end}` : 'no dates set';
+    }
     case JUMP_TYPE: {
       const times = Number(node.config.maxJumps ?? DEFAULT_JUMPS);
       return jumpTarget

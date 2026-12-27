@@ -169,6 +169,9 @@ class ActionDef:
     # rule stateful AI outputs already carry, expressed on the registry instead
     # of a hardcoded node-type check in `definition_issues`.
     requires_serialized: bool = False
+    # (label, config) -> what stops this step from being published, beyond its
+    # required fields.
+    config_issues: Optional[Callable[[str, Dict[str, Any]], List[str]]] = None
 
 
 _TRIGGERS: Dict[str, TriggerDef] = {}

@@ -333,6 +333,9 @@ function defaultConfig(type: string): WorkflowNodeConfig {
   if (type === 'omnichannel.add_comment') return { contactId: '', body: '' };
   if (type === 'omnichannel.wait') return { waitValue: '5', waitUnit: 'minutes' };
   if (type === 'omnichannel.business_hours') return { workspaceId: '' };
+  if (type === 'omnichannel.date_range') {
+    return { workspaceId: '', startAt: '', endAt: '' };
+  }
   if (type === 'workflow.trigger')
     return { workflowId: '', contactId: '', payload: '' };
   if (type === 'http.request')
@@ -798,6 +801,16 @@ export function validateDefinition(
       const label = nodeDisplayName(n, catalogEntry(n.type)?.label ?? n.type);
       for (const message of branchIssues(label, n.config)) {
         issues.push({ level: 'error', message, nodeId: n.id });
+      }
+    }
+    if (n.type === 'omnichannel.date_range') {
+      const { startAt, endAt } = n.config;
+      if (startAt && endAt && String(endAt) < String(startAt)) {
+        issues.push({
+          level: 'error',
+          message: `"${nodeDisplayName(n, 'Date range')}": the end is before the start.`,
+          nodeId: n.id,
+        });
       }
     }
     if (n.type === JUMP_TYPE) {

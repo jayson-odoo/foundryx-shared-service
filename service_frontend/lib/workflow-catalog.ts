@@ -1024,6 +1024,27 @@ export const ACTION_CATALOG: ActionCatalogEntry[] = [
   },
   {
     kind: 'action',
+    type: 'omnichannel.date_range',
+    label: 'Date range',
+    description:
+      'Branch by whether now is between two dates, in the Business hours time zone.',
+    icon: 'CalendarClock',
+    category: 'Logic',
+    module: 'omnichannel',
+    ports: ['inside', 'outside'],
+    fields: [
+      { key: 'workspaceId', label: 'Workspace', type: 'omnichannelWorkspace', required: true },
+      { key: 'startAt', label: 'Start', type: 'dateTime', required: true },
+      { key: 'endAt', label: 'End', type: 'dateTime', required: true },
+    ],
+    outputs: [
+      { key: 'isInside', label: 'Is inside', type: 'boolean' },
+      { key: 'checkedAt', label: 'Checked at', type: 'date' },
+      { key: 'timezone', label: 'Timezone' },
+    ],
+  },
+  {
+    kind: 'action',
     type: 'omnichannel.business_hours',
     label: 'Business hours',
     description: "Branch the flow by whether a workspace is inside its business hours.",

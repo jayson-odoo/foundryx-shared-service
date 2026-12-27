@@ -1825,6 +1825,34 @@ export function NodeConfigDrawer({
       );
     }
 
+    if (field.type === 'dateTime') {
+      const { startAt, endAt } = node.config;
+      const backwards =
+        field.key === 'endAt' &&
+        Boolean(startAt) &&
+        Boolean(endAt) &&
+        String(endAt) < String(startAt);
+      return wrap(
+        <>
+          <Input
+            type="datetime-local"
+            aria-label={field.label}
+            aria-invalid={backwards || undefined}
+            value={typeof value === 'string' ? value : ''}
+            disabled={!editing}
+            onChange={(e) =>
+              onConfigChange(node.id, { [field.key]: e.target.value })
+            }
+          />
+          {backwards && (
+            <p className="text-2xs text-destructive">
+              The end is before the start.
+            </p>
+          )}
+        </>,
+      );
+    }
+
     if (field.type === 'omnichannelWorkspace') {
       const options = (metadata.omnichannelWorkspaces ?? []).map((w) => ({
         value: w.id,

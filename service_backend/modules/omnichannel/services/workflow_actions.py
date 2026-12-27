@@ -894,16 +894,11 @@ def omnichannel_wait(
 # ── omnichannel.business_hours (plan sprint-4/31 S5, AC-WFP-56) ─────────────
 
 
-def omnichannel_business_hours(
+def _step_workspace(
     db: Session, tenant_id: str, config: Dict[str, Any], ctx: Dict[str, Any]
-) -> Dict[str, Any]:
-    """Branch by whether "now" falls inside the workspace's configured
-    business hours (workspace row -> tenant default -> fails loudly rather
-    than guessing, AC-WFP-56). A registry-driven BRANCHING action (D-A5-14) -
-    the executor's generic `ports`/`branch` seam, no special case here."""
-    from .business_hours import MissingBusinessHours, evaluate
-
-    _require_module_active(db, tenant_id)
+) -> str:
+    """The live workspace a time step names: this tenant's, and the workflow
+    owner's when a workspace key owns the workflow."""
     workspace_id = render_field(config.get("workspaceId"), ctx).strip()
     if not workspace_id:
         raise ActionError("Workspace is empty after merging.")
@@ -921,6 +916,20 @@ def omnichannel_business_hours(
     )
     if workspace is None:
         raise ActionError("Workspace not found.")
+    return workspace_id
+
+
+def omnichannel_business_hours(
+    db: Session, tenant_id: str, config: Dict[str, Any], ctx: Dict[str, Any]
+) -> Dict[str, Any]:
+    """Branch by whether "now" falls inside the workspace's configured
+    business hours (workspace row -> tenant default -> fails loudly rather
+    than guessing, AC-WFP-56). A registry-driven BRANCHING action (D-A5-14) -
+    the executor's generic `ports`/`branch` seam, no special case here."""
+    from .business_hours import MissingBusinessHours, evaluate
+
+    _require_module_active(db, tenant_id)
+    workspace_id = _step_workspace(db, tenant_id, config, ctx)
     try:
         is_open, tzname, checked_at = evaluate(db, tenant_id, workspace_id)
     except MissingBusinessHours as exc:

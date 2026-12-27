@@ -11,6 +11,7 @@ from typing import Any, Dict, Optional
 
 from app.workflow_engine.registry import ActionDef, NodeField, NodeOutput, TriggerDef, register_action, register_trigger
 
+from .services.date_range import date_range_issues, omnichannel_date_range
 from .services.condition_contact import PREFIX as CONTACT_FACTS_PREFIX, contact_condition_facts
 from .services.host_assign import LIST_MODES, MODES, omnichannel_assign_to
 from .services.host_call import omnichannel_host_call
@@ -1384,6 +1385,30 @@ def register_omnichannel_workflow_nodes() -> None:
         )
     )
     # ── plan sprint-4/31 S5 (A5b business hours) ─────────────────────────────
+    register_action(
+        ActionDef(
+            key="omnichannel.date_range",
+            label="Date range",
+            description="Branch by whether now is between two dates, in the Business hours time zone.",
+            icon="CalendarClock",
+            category="Logic",
+            module=MODULE_NAME,
+            executor=omnichannel_date_range,
+            ports=("inside", "outside"),
+            fields=[
+                NodeField(key="workspaceId", label="Workspace", type="omnichannelWorkspace", required=True),
+                NodeField(key="startAt", label="Start", type="dateTime", required=True),
+                NodeField(key="endAt", label="End", type="dateTime", required=True),
+            ],
+            outputs=[
+                NodeOutput("isInside", "Is inside", "boolean"),
+                NodeOutput("checkedAt", "Checked at", "date"),
+                NodeOutput("timezone", "Timezone"),
+            ],
+            config_issues=date_range_issues,
+        )
+    )
+
     register_action(
         ActionDef(
             key="omnichannel.business_hours",

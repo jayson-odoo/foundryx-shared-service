@@ -166,6 +166,9 @@ export interface NodeFieldDef {
     | 'omnichannelLifecycleStage'
     | 'omnichannelCloseReason'
     | 'omnichannelMember'
+    /** A wall-clock date and time, `YYYY-MM-DDTHH:MM`; the server reads it in
+     * the zone the step names. */
+    | 'dateTime'
     /** Approved WhatsApp template picker (send/ask template mode). */
     | 'whatsappTemplate'
     /** Per-placeholder mergeable values for a chosen WhatsApp template. */

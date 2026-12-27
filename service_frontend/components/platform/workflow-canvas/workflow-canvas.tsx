@@ -300,7 +300,13 @@ export function WorkflowCanvas({
                 label: branchPortLabel(source.config, edge.sourcePort ?? ''),
                 stroke: 'var(--fx-branch-outside, #64748b)',
               }
-            : BRANCH_EDGE[edge.sourcePort ?? ''];
+            : source?.type === 'omnichannel.date_range' &&
+                BRANCH_EDGE[edge.sourcePort ?? '']
+              ? {
+                  ...BRANCH_EDGE[edge.sourcePort ?? ''],
+                  label: edge.sourcePort === 'inside' ? 'Inside' : 'Outside',
+                }
+              : BRANCH_EDGE[edge.sourcePort ?? ''];
         return {
           id: edge.id,
           source: edge.source,

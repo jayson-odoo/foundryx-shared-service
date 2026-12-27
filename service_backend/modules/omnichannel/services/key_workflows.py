@@ -124,6 +124,7 @@ KEY_WORKFLOW_NODE_TYPES = frozenset(
         "omnichannel.ask_question",
         "omnichannel.wait",
         "omnichannel.business_hours",
+        "omnichannel.date_range",
         "omnichannel.host_call",
         "omnichannel.assign_to",
         "http.request",
