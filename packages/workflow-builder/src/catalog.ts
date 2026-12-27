@@ -4,6 +4,7 @@ import type {
   NodeCatalogEntry,
   NodeFieldDef,
   NodeOutputDef,
+  WorkflowContactFact,
   WorkflowDefinition,
   WorkflowMetadata,
   WorkflowTriggerableEntity,
@@ -114,6 +115,7 @@ export function mapCatalog(server: ServerCatalog): MappedCatalog {
   }
   const metadata: WorkflowMetadata = {
     entities: Array.from(entities.values()),
+    contactFacts: opt('conditionFacts') as unknown as WorkflowContactFact[],
     omnichannelChannels: opt('channels') as { id: string; name: string }[],
     omnichannelWorkspaces: [
       {

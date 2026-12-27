@@ -106,3 +106,19 @@ def test_a_broken_duration_fails_closed(operand):
     ago = (now() - timedelta(days=3)).isoformat()
     assert not evaluate(marked(cond("a", "older_than", operand)), {"a": ago})
     assert not evaluate(marked(cond("a", "older_than", operand)), {"a": None})
+
+
+@pytest.mark.parametrize(
+    "operator, operand, expected",
+    [
+        ("eq", "b", True),
+        ("eq", "z", False),
+        ("neq", "b", False),
+        ("neq", "z", True),
+        ("in", ["z", "a"], True),
+        ("not_in", ["z", "a"], False),
+    ],
+)
+def test_a_value_holding_several_choices_compares_by_membership(operator, operand, expected):
+    tree = marked(cond("x", operator, operand))
+    assert evaluate(tree, {"x": ["a", "b"]}) is expected

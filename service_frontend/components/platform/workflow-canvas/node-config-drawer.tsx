@@ -64,6 +64,7 @@ import {
   type HostStaff,
   type HostStaffMember,
 } from './builder-adapter';
+import { ConditionRules } from './condition-rules';
 import { Button } from '@/components/ui/button';
 import {
   Dialog,
@@ -75,7 +76,6 @@ import {
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { MultiSelect } from '@/components/platform/multi-select';
-import { RuleBuilder } from '@/components/platform/rule-builder';
 import { SearchSelect } from '@/components/platform/search-select';
 import { TemplateContentEditor } from '@/components/platform/template-preview/template-content-editor';
 import { CodeCapabilities, CodeEditor } from './code-editor';
@@ -2170,13 +2170,14 @@ export function NodeConfigDrawer({
           <Label className="text-xs font-medium text-foreground">
             Conditions
           </Label>
-          <RuleBuilder
+          <ConditionRules
             key={node.id}
-            facts={runContextFacts(doc, node.id, metadata)}
+            runFacts={runContextFacts(doc, node.id, metadata)}
+            doc={doc}
+            metadata={metadata}
             value={(node.config.conditions as RuleGroup | null) ?? null}
             onChange={(group) => onConfigChange(node.id, { conditions: group })}
             disabled={!editing}
-            emptyAware
           />
         </div>
       ) : (

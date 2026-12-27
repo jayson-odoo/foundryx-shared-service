@@ -337,8 +337,19 @@ export interface WorkflowRefOption {
 
 /** Tenant-resolved metadata the editor needs to configure slice-09 nodes -
  * `GET /workflow-metadata` in Phase B (mock in Phase A). */
+/** A customer value a Condition reads when its step runs. */
+export interface WorkflowContactFact {
+  key: string;
+  label: string;
+  type: RuleFactType;
+  options?: { value: string; label: string }[];
+}
+
 export interface WorkflowMetadata {
   entities: WorkflowTriggerableEntity[];
+  /** The values Condition lists under Contact. Absent: this surface offers
+   * none. */
+  contactFacts?: WorkflowContactFact[];
   /** Whether a usable connection exists per type (drives the "no connection"
    * warning on email/storage actions). Absent until metadata loads. */
   connections?: { email: boolean; storage: boolean };

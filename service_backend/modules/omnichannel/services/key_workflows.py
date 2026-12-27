@@ -80,6 +80,7 @@ from ..schemas import (
     PublicWorkflowVersionListResponse,
 )
 from . import host_connection_service, lifecycle_service
+from .condition_contact import ACTION_KEY as READ_CONTACT, catalog_facts, declares_read_contact, reads_host
 from .host_assign import MAX_STAFF, staff_ids, supports_assign_to
 from .host_field_update import HOST_KEY_PREFIX
 from .business_hours import BusinessHoursService, BusinessHoursValidationError
@@ -369,6 +370,14 @@ def pinning_issues(
     return out
 
 
+def _condition_trees(node: Any) -> List[Dict[str, Any]]:
+    """The rule trees a branching step holds."""
+    if node.kind != "if":
+        return []
+    tree = node.config.get("conditions")
+    return [tree] if isinstance(tree, dict) else []
+
+
 def _host_call_issues(
     db: Session, tenant_id: str, workspace_id: str, doc: Any, key_id: Optional[str]
 ) -> List[DefinitionIssue]:
@@ -376,7 +385,12 @@ def _host_call_issues(
     input that action marks required and no input it does not know; an Assign to
     step needs a host that declares it. ``key_id`` is the key that made the
     automation: its host is the one the steps will call."""
-    nodes = [n for n in doc.nodes if n.type in ("omnichannel.host_call", "omnichannel.assign_to")]
+    nodes = [
+        n
+        for n in doc.nodes
+        if n.type in ("omnichannel.host_call", "omnichannel.assign_to")
+        or any(reads_host(tree) for tree in _condition_trees(n))
+    ]
     if not nodes:
         return []
     connection, refused = host_connection_service.resolve_host(db, tenant_id, workspace_id, key_id)
@@ -388,6 +402,12 @@ def _host_call_issues(
         out.append(DefinitionIssue("invalid_definition", f'Node "{node.id}": {message}', node_id=node.id, field=field))
 
     for node in nodes:
+        if _condition_trees(node):
+            if refused:
+                bad(node, "conditions", refused)
+            elif not declares_read_contact(actions):
+                bad(node, "conditions", "the host does not offer the assignee and its fields.")
+            continue
         if refused:
             bad(node, "action", refused)
             continue
@@ -912,7 +932,9 @@ class KeyWorkflowService:
             "lifecycleStages": entry.get("lifecycleStages", []),
             "closeReasons": entry.get("closeReasons", []),
             "templates": entry.get("templates", []),
-            "hostActions": host_actions,
+            # `read_contact` is what a Condition asks on its own, not a step.
+            "hostActions": [a for a in host_actions if a["key"] != READ_CONTACT],
+            "conditionFacts": catalog_facts(self.db, tenant_id, workspace_id, entry, host_actions),
         }
         return PublicCatalogResponse(workspaceId=workspace_id, nodes=nodes, options=options)
 

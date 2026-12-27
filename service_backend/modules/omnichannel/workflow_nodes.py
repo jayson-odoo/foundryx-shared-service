@@ -11,6 +11,7 @@ from typing import Any, Dict, Optional
 
 from app.workflow_engine.registry import ActionDef, NodeField, NodeOutput, TriggerDef, register_action, register_trigger
 
+from .services.condition_contact import PREFIX as CONTACT_FACTS_PREFIX, contact_condition_facts
 from .services.host_assign import LIST_MODES, MODES, omnichannel_assign_to
 from .services.host_call import omnichannel_host_call
 from .services.workflow_actions import (
@@ -893,6 +894,11 @@ def register_omnichannel_workflow_nodes() -> None:
     from app.workflow_engine.entity_events import register_event_subscriber
 
     register_event_subscriber(_delete_fires_on_workflow_deleted)
+
+    # Values a Condition reads live, when its step runs (ecohub-nextjs #1475).
+    from app.workflow_engine.condition_facts import register_condition_facts
+
+    register_condition_facts(CONTACT_FACTS_PREFIX, contact_condition_facts)
 
     from .services.key_workflows import register_key_workflow_run_guard
 

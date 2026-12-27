@@ -760,7 +760,8 @@ Lists the node types a key may use, with the pickers for your workspace only. `w
   ],
   "options": {
     "channels": [ { "id": "ch_example_1", "name": "Support line" } ],
-    "contactTags": [], "contactFields": [], "lifecycleStages": [], "closeReasons": [], "templates": []
+    "contactTags": [], "contactFields": [], "lifecycleStages": [], "closeReasons": [], "templates": [],
+    "conditionFacts": [ { "key": "contact.tags", "label": "Tags", "type": "list", "options": [] } ]
   }
 }
 ```
@@ -771,6 +772,7 @@ Lists the node types a key may use, with the pickers for your workspace only. `w
 * The `if` entry has no fields. Its `conditionFormat` describes the `conditions` group it reads from the node's config; its `true` and `false` ports are the edge handles.
 * The `entityType` field of the `entity.shortcut` trigger has one option, `omnichannel_contact`. A member field (for example an assignee filter) lists the members of your workspace as `{value, label}` options.
 * `options` lists the ids you may put in the fields above, for **your key's workspace only**: its active channels (`{id, name}`), contact tags, contact fields, lifecycle stages, close reasons and templates.
+* `options.conditionFacts` lists the customer values a condition can read **when its step runs** (keys starting `contact.`): tags, lifecycle stage, open or closed, channel, the last message times, custom fields, and, when your host declares the action `read_contact`, assigned and assignee. Your own host fields are `contact.field.<your field key>`. A condition on the assignee or a host field calls `read_contact` once per step run; if your host does not answer, the run fails. `read_contact` is not listed in `hostActions`.
 
 ### Create, list, get, edit, delete
 

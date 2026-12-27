@@ -786,7 +786,7 @@ def test_ac_38_135_catalog_allowed_registered_workspace_options(client, session_
 
     opts = body["options"]
     assert set(opts) == {"channels", "contactTags", "contactFields", "lifecycleStages",
-                         "closeReasons", "templates", "hostActions"}
+                         "closeReasons", "templates", "hostActions", "conditionFacts"}
     assert opts["hostActions"] == [], "no host connected in this world"
     assert {c["id"] for c in opts["channels"]} == {w["ch1"]}
     assert {t["id"] for t in opts["contactTags"]} == {w["tag1"]}

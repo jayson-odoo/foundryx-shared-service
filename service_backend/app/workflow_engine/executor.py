@@ -35,6 +35,7 @@ from app.models.workflow import (
     WorkflowRun,
     WorkflowRunNode,
 )
+from app.workflow_engine.condition_facts import condition_facts
 from app.workflow_engine.context import build_initial_context, render_field, set_node_output
 from app.workflow_engine.parking import (  # re-exported (plan 31 §5.6)
     WorkflowPaused,
@@ -280,7 +281,8 @@ def _execute_node(
 
         # The condition tree's fact keys ARE the flat context's dotted keys
         # (trigger.record.*, trigger.actor.*, nodes.<id>.*) - pass ctx straight.
-        passed = bool(evaluate(node.config.get("conditions"), ctx))
+        tree = node.config.get("conditions")
+        passed = bool(evaluate(tree, condition_facts(db, tenant_id, ctx, [tree])))
         output = {"passed": passed}
         set_node_output(ctx, node.id, output)
         return output

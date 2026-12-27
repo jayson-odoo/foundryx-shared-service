@@ -131,6 +131,12 @@ def _eval_condition(node: Dict[str, Any], facts: Dict[str, Any], empty_aware: bo
             return operator in NEGATIVE_OPERATORS
         if value is None:
             return False  # D5 - uniformly, including negative operators
+        if empty_aware and isinstance(value, list) and operator in ("eq", "neq", "in", "not_in"):
+            # A field holding several choices: "is" means one of them is it.
+            wanted = node.get("value")
+            wanted = _as_list(wanted) if operator in ("in", "not_in") else [wanted]
+            hit = bool(_str_set(value) & _str_set(wanted))
+            return hit if operator in ("eq", "in") else not hit
 
         operand = node.get("value")
         if node.get("valueKind") == "fact":

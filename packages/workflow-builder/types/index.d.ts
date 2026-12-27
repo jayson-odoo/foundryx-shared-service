@@ -117,6 +117,11 @@ export interface HostContactField {
   /** The heading the field is listed under, such as Contact, Lead or Custom
    * fields. */
   group?: string;
+  /** The field's value type, for the comparisons Condition offers. Omitted:
+   * text. */
+  type?: 'text' | 'number' | 'date' | 'boolean' | 'list';
+  /** A list field's choices. */
+  options?: { value: string; label: string }[];
 }
 
 export interface HostContactFields {
