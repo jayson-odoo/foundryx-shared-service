@@ -209,6 +209,10 @@ class InboundService:
         if self.repo.get_message_by_external_id(external_id, channel.tenant_id):
             return False
 
+        # Taken before the contact is resolved: that step starts the
+        # `conversation_opened` runs, and a question one of them asks is not
+        # answered by this message.
+        arrived_at = datetime.now(timezone.utc)
         contact, identity = self._resolve_contact(channel, event)
 
         # Reply context → quoted metadata (mirrors the outbound shape).
@@ -360,7 +364,11 @@ class InboundService:
             from .workflow_waits import resume_from_inbound
 
             consumed_by_wait = resume_from_inbound(
-                self.db, contact=contact, tenant_id=channel.tenant_id, text=row.body
+                self.db,
+                contact=contact,
+                tenant_id=channel.tenant_id,
+                text=row.body,
+                arrived_at=arrived_at,
             )
         except Exception:  # noqa: BLE001 - a broken wait never drops a message
             logger.exception("workflow wait resume failed for inbound message %s", row.id)
