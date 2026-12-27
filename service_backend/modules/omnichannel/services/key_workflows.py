@@ -12,7 +12,7 @@ import re
 import uuid
 from dataclasses import dataclass
 from datetime import date, datetime, timezone
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, List, Optional, Tuple
 
 from pydantic import ValidationError
 from sqlalchemy import event, select
@@ -506,7 +506,19 @@ def check_for_save(
     return stamped
 
 
-def run_item(run: Any) -> PublicWorkflowRunItem:
+def run_refs(run: Any) -> Tuple[List[str], Optional[str]]:
+    """What a run's trigger says it was about: possible contact ids, and the
+    channel id. A message run carries both under ``omnichannel``; the contact
+    triggers put theirs under ``recordId`` and ``eventData``."""
+    payload = run.trigger_payload_json or {}
+    message = payload.get("omnichannel") if isinstance(payload.get("omnichannel"), dict) else {}
+    event = payload.get("eventData") or {}
+    contacts = [str(c) for c in (message.get("contactId"), payload.get("recordId")) if c]
+    channel = message.get("channelId") or event.get("channelId")
+    return contacts, str(channel) if channel else None
+
+
+def run_item(run: Any, **details: Optional[str]) -> PublicWorkflowRunItem:
     return PublicWorkflowRunItem(
         id=run.id,
         workflowId=run.workflow_id,
@@ -517,6 +529,7 @@ def run_item(run: Any) -> PublicWorkflowRunItem:
         startedAt=run.started_at,
         finishedAt=run.finished_at,
         startedByName=((run.trigger_payload_json or {}).get("eventData") or {}).get("startedByName"),
+        **details,
     )
 
 
@@ -1137,6 +1150,39 @@ class KeyWorkflowService:
             nextCursor=encode_number_cursor(nxt) if nxt is not None else None,
         )
 
+    def _run_items(
+        self, tenant_id: str, workspace_id: str, runs: List[Any]
+    ) -> List[PublicWorkflowRunItem]:
+        """Runs with their contact, channel and stop reason, looked up once for
+        the page and only inside the workspace."""
+        refs = {run.id: run_refs(run) for run in runs}
+        rows = {r.run_id: r for r in self.owners.contact_runs(tenant_id, list(refs))}
+        for run_id, row in rows.items():
+            refs[run_id][0].insert(0, row.contact_id)
+        contact_ids = sorted({c for ids, _ in refs.values() for c in ids})
+        channel_ids = sorted({channel for _, channel in refs.values() if channel})
+        contacts = {c.id: c for c in self.owners.contacts_by_id(tenant_id, workspace_id, contact_ids)}
+        channels = dict(self.owners.channel_names(tenant_id, workspace_id, channel_ids))
+        items = []
+        for run in runs:
+            ids, channel_id = refs[run.id]
+            contact = next((contacts[c] for c in ids if c in contacts), None)
+            name = None
+            if contact is not None:
+                name = " ".join(filter(None, [contact.first_name, contact.last_name])) or contact.phone
+            stopped = run.id in rows and run.status == RUN_CANCELLED
+            items.append(
+                run_item(
+                    run,
+                    contactId=contact.id if contact else None,
+                    contactName=name,
+                    channelId=channel_id if channel_id in channels else None,
+                    channelName=channels.get(channel_id),
+                    stopReason=rows[run.id].stop_reason if stopped else None,
+                )
+            )
+        return items
+
     def list_runs(
         self, tenant_id: str, workspace_id: str, workflow_id: str, *, limit: int, cursor: Optional[str]
     ) -> PublicWorkflowRunListResponse:
@@ -1149,7 +1195,7 @@ class KeyWorkflowService:
                 raise ApiError(422, "invalid_request", "cursor is not valid.")
         rows, nxt = self.owners.list_runs(tenant_id, wf.id, limit=limit, cursor=position)
         return PublicWorkflowRunListResponse(
-            data=[run_item(r) for r in rows],
+            data=self._run_items(tenant_id, workspace_id, rows),
             nextCursor=encode_cursor(*nxt) if nxt else None,
         )
 
@@ -1196,7 +1242,7 @@ class KeyWorkflowService:
             created_to=created_to,
         )
         return PublicWorkflowRunListResponse(
-            data=[run_item(r) for r in rows],
+            data=self._run_items(tenant_id, workspace_id, rows),
             nextCursor=encode_cursor(*nxt) if nxt else None,
         )
 
@@ -1230,10 +1276,17 @@ class KeyWorkflowService:
             raise workflow_not_found()
         # Node input and output are the stored trace rows, which the executor
         # already masked when it wrote them.
+        seen: Dict[str, int] = {}
+        visits: Dict[str, int] = {}
+        # A step runs again after a Jump: number its rows in the order they ran.
+        for n in sorted(run.nodes, key=lambda n: (n.started_at is None, n.started_at or 0, n.order_index)):
+            seen[n.node_id] = visits[n.id] = seen.get(n.node_id, 0) + 1
+        item = self._run_items(tenant_id, workspace_id, [run])[0]
         return PublicWorkflowRunDetail(
-            **run_item(run).model_dump(),
+            **dict(item),
             nodes=[
                 PublicWorkflowRunNode(
+                    visit=visits[n.id],
                     nodeId=n.node_id,
                     nodeType=n.node_type,
                     status=n.status,
@@ -1304,7 +1357,7 @@ class KeyWorkflowService:
             raise _not_runnable("trigger")
         first = run_stops.requested_run(self.db, tenant_id, wf.id, request_id)
         if first is not None:
-            return run_item(first)
+            return self._run_items(tenant_id, workspace_id, [first])[0]
         check_form_values(shortcut_form(self._published_definition(wf)), clean_inputs)
         context: Dict[str, Any] = {}
         if started_by is not None:
@@ -1323,7 +1376,7 @@ class KeyWorkflowService:
             first = run_stops.requested_run(self.db, tenant_id, workflow_id, request_id)
             if first is None:
                 raise
-            return run_item(first)
+            return self._run_items(tenant_id, workspace_id, [first])[0]
         except ShortcutNotFound:
             raise _not_runnable("unpublished")
         except ShortcutSerializationConflict:
@@ -1339,7 +1392,7 @@ class KeyWorkflowService:
             )
         self.db.commit()
         self.db.refresh(run)
-        return run_item(run)
+        return self._run_items(tenant_id, workspace_id, [run])[0]
 
 
 def put_business_hours(

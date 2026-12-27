@@ -2894,11 +2894,19 @@ class PublicWorkflowRunItem(VersionedPayload, ApiModel):
     error: Optional[str] = None
     startedAt: Optional[datetime] = None
     finishedAt: Optional[datetime] = None
-    # Version 4: the colleague who started it from a chat.
+    # Version 4: the colleague who started it from a chat, the chat it is
+    # about and why it was stopped.
     startedByName: Optional[str] = None
+    contactId: Optional[str] = None
+    contactName: Optional[str] = None
+    channelId: Optional[str] = None
+    channelName: Optional[str] = None
+    stopReason: Optional[str] = None
 
 
-class PublicWorkflowRunNode(ApiModel):
+class PublicWorkflowRunNode(VersionedPayload, ApiModel):
+    # Version 4: 1, 2, ... when a step runs again.
+    visit: int = 1
     nodeId: str
     nodeType: str
     status: str

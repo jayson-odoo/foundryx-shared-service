@@ -15,7 +15,7 @@ from sqlalchemy.orm import Session
 
 from app.models.workflow import Workflow, WorkflowRun, WorkflowVersion
 
-from ..models import WorkflowOwner
+from ..models import Channel, Contact, ContactRun, WorkflowOwner
 
 
 class InvalidCursor(ValueError):
@@ -108,6 +108,35 @@ class WorkflowOwnerRepository:
         page = rows[:limit]
         last = page[-1]
         return page, (last.created_at, last.id)
+
+    def contact_runs(self, tenant_id: str, run_ids: List[str]) -> List[ContactRun]:
+        return (
+            self.db.query(ContactRun)
+            .filter(ContactRun.tenant_id == tenant_id, ContactRun.run_id.in_(run_ids))
+            .all()
+        )
+
+    def contacts_by_id(self, tenant_id: str, workspace_id: str, ids: List[str]) -> List[Contact]:
+        return (
+            self.db.query(Contact)
+            .filter(
+                Contact.tenant_id == tenant_id,
+                Contact.workspace_id == workspace_id,
+                Contact.id.in_(ids),
+            )
+            .all()
+        )
+
+    def channel_names(self, tenant_id: str, workspace_id: str, ids: List[str]) -> List[Tuple[str, str]]:
+        return (
+            self.db.query(Channel.id, Channel.name)
+            .filter(
+                Channel.tenant_id == tenant_id,
+                Channel.workspace_id == workspace_id,
+                Channel.id.in_(ids),
+            )
+            .all()
+        )
 
     def shortcuts(self, tenant_id: str, workspace_id: str, entity_type: str) -> List[Workflow]:
         """Published, switched-on, not archived shortcut workflows, by name."""
