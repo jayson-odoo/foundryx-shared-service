@@ -10,6 +10,7 @@
 >
 > | Date | Change |
 > |----|----|
+> | **2026-12-28** | **Changes your app made** (section 6a). New `POST /contacts/{identifier}/events` for assignment and field changes: it starts Conversation assigned and Contact field updated automations. Additive. |
 > | **2026-12-28** | **Tags and lifecycle stages under the workspace key** (section 6a). New `GET`/`POST /contact-tags`, `GET /lifecycle-stages` and `POST /contacts/{identifier}/tags` (add and remove, leaving the rest). Additive. |
 > | **2026-12-27** | **Which chat was closed or opened, version 4** (sections 3b, 7). At payload version 4, `contact.updated` carries `statusChange {status, channelId, source, runId}` when a change moves the conversation into or out of closed, and a version 4 endpoint also gets a `contact.updated` when a customer message reopens a closed conversation. Versions 1 to 3 are unchanged. |
 > | **2026-12-27** | **Note event** (section 7). New opt-in webhook event `message.note`: a note saved by a workflow's Add comment step. Additive: an endpoint that does not subscribe sees no change. |
@@ -612,6 +613,27 @@ Both return the updated `ThreadItem`.
 * An unknown name in `add` is created; one in `remove` is ignored. A call that changes nothing sends no event and starts no automation.
 * The stage is changed with `PATCH /contacts/{identifier}` `{"lifecycle":"<key>"}`, as before.
 * A change starts the workspace's tag and lifecycle automations once, and `contact.updated` carries `contact.tags` and `contact.lifecycle`.
+
+### Changes your app made - `POST /api/v1/omnichannel/contacts/{identifier}/events`
+
+For a host app that keeps the assignee and its own contact fields itself. Send one event after a change is saved, only when the value really changed.
+
+```json
+{ "eventId": "0f9b7c1e-...", "type": "conversation.assigned", "occurredAt": "2026-12-28T03:15:09Z",
+  "source": "user", "actor": { "staffId": "user_x", "name": "Mei Tan" },
+  "assignee": { "staffId": "user_a", "name": "Daniel Lim" }, "previousAssignee": null }
+```
+
+```json
+{ "eventId": "7c2a...", "type": "contact.field_changed", "occurredAt": "2026-12-28T03:16:00Z",
+  "source": "automation", "causedBy": { "runId": "run_1" },
+  "fields": [ { "key": "ecohub:contact.city", "from": "KL", "to": "Penang" } ] }
+```
+
+* `source`: `user`, `automation` or `system`. A change an automation asked you for is `automation` with `causedBy.runId`, the `runId` of that host call: without it the same automation can start itself. A `runId` that is not one of your runs starts nothing.
+* `assignee: null` means unassigned. `fields`: 1 to 50; `from` and `to` are text or `null`.
+* `202 {"accepted":true,"duplicate":false}`. A repeated `eventId` answers `duplicate: true`. `404` for a contact outside your workspace, `422` for an incomplete body. Do not retry a `4xx`; retry `5xx`, `429` and timeouts.
+* Conversation assigned gives `trigger.assigneeStaffId`, `.assigneeStaffName`, `.previousAssigneeStaffId`, `.previousAssigneeStaffName`, and is filtered by your staff. Contact field updated gives `trigger.fieldKey`, `.fromValue`, `.toValue`.
 
 ### Add an internal comment (note) - `POST /api/v1/omnichannel/contacts/{identifier}/comments`
 

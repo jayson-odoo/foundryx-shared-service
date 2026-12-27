@@ -1016,6 +1016,28 @@ class HostConnection(OmniBase):
     )
 
 
+class HostEvent(OmniBase):
+    """A change the host app reported (ecohub-nextjs #1480), kept so a repeat of
+    its ``event_id`` does nothing. ``contact_id`` is a soft ref; a contact
+    erase removes its rows."""
+
+    __tablename__ = "host_events"
+
+    id = Column(String, primary_key=True, default=_uuid)
+    tenant_id = Column(String, nullable=False)
+    workspace_id = Column(String, ForeignKey("workspaces.id"), nullable=False)
+    event_id = Column(String(64), nullable=False)
+    contact_id = Column(String, nullable=False, index=True)
+    type = Column(String(32), nullable=False)
+    payload_json = Column(JSON(none_as_null=True), nullable=True)
+    occurred_at = Column(UTCDateTime(), nullable=False)
+    created_at = Column(UTCDateTime(), server_default=func.now(), nullable=False)
+
+    __table_args__ = (
+        UniqueConstraint("tenant_id", "workspace_id", "event_id", name="uq_host_events_event"),
+    )
+
+
 class HostKeyConnection(OmniBase):
     """A host connection that one workspace API key registered for itself, so a
     test server can receive the calls of the automations made with its key

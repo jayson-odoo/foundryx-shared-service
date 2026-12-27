@@ -311,7 +311,7 @@ def _trigger_types_for(action: str) -> List[str]:
 
     types = list(_CORE_ACTION_TRIGGER_TYPES.get(action, []))
     for trig in list_triggers():
-        if trig.event_action == action and trig.key not in types:
+        if (trig.event_action == action or action in trig.also_on) and trig.key not in types:
             types.append(trig.key)
     return types
 

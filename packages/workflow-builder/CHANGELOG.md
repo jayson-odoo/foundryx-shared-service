@@ -9,6 +9,9 @@ A pull request that changes an exported type file (`types/index.d.ts`, `src/type
 
 ## [Unreleased]
 
+### Changed
+- An optional staff field (Conversation assigned, "Assignee") offers Anyone, and no longer makes a node need `staff`.
+
 ### Added
 - "Create tag" in the tag pickers, with the `ContactTagCreator` type; `createKeyAdapter` makes tags through `POST <basePath>/contact-tags`.
 

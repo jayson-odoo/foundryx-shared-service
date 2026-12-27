@@ -39,6 +39,7 @@ from app.workflow_engine.actions.http_actions import is_forbidden_header_name
 from app.workflow_engine.executor import RunRefused, register_run_guard
 from app.workflow_engine.scheduler import register_retention_scope_provider
 from app.workflow_engine.registry import (
+    NodeField,
     get_action,
     get_trigger,
     list_actions,
@@ -599,6 +600,16 @@ def _node_item(kind: str, d: Any, members: List[Dict[str, str]]) -> Dict[str, An
     }
 
 
+def _filter_by_host_staff(nodes: List[Dict[str, Any]]) -> None:
+    """A host that assigns chats reports its own staff, so Conversation assigned
+    filters by them in place of our workspace members."""
+    for node in nodes:
+        if node["type"] != "omnichannel.conversation_assigned":
+            continue
+        staff = _field_item(NodeField(key="assigneeStaffId", label="Assignee", type="hostStaff"))
+        node["fields"] = [staff if f["key"] == "assigneeUserId" else f for f in node["fields"]]
+
+
 def workspace_retention_scopes(db: Session) -> List[Any]:
     """The nightly prune's per-workspace windows: each workspace that set its
     own days is pruned by them over the workflows it owns, and those workflows
@@ -886,6 +897,8 @@ class KeyWorkflowService:
                 "conditionFormat": _IF_CONDITION_FORMAT,
             }
         )
+        if supports_assign_to(host_actions):
+            _filter_by_host_staff(nodes)
         channels = (
             self.db.query(Channel.id, Channel.name)
             .filter(

@@ -116,6 +116,9 @@ class TriggerDef:
     # The domain-event ``action`` this trigger listens to (``emit_entity_event``/
     # ``notify_entity_event``'s second arg) - drives ``_trigger_types_for``.
     event_action: Optional[str] = None
+    # Further event actions that start this trigger, for events no generic
+    # trigger of the same entity may match.
+    also_on: Tuple[str, ...] = ()
     # Denormalized ``Workflow.trigger_entity_type`` at publish (only needed when
     # it is a FIXED constant, not the author-picked ``config.entityType`` the
     # generic ``entity.*`` triggers already use).

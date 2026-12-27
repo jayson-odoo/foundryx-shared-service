@@ -1379,7 +1379,10 @@ export function isTriggerType(type: string): boolean {
  * pre-load - never show a node type before we know the backend can run it. */
 /** A step that picks the host app's staff needs a host that lists them. */
 export function needsHostStaff(entry: NodeCatalogEntry): boolean {
-  return entry.fields.some((f) => f.type === 'hostStaff' || f.type === 'hostStaffList');
+  // An optional staff filter (a trigger's "Assignee") does not make the node need one.
+  return entry.fields.some(
+    (f) => f.required && (f.type === 'hostStaff' || f.type === 'hostStaffList'),
+  );
 }
 
 export function isNodeTypeRegistered(

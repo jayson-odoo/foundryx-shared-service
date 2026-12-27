@@ -150,6 +150,9 @@ def _with_owner_check(inner):
         owner = _owner_workspace_for(db, wf)
         if owner and _event_workspace_id(ev) != owner:
             return False
+        # What the host app reported starts only that workspace's automations.
+        if not owner and (ev.get("extra") or {}).get("hostEvent"):
+            return False
         return inner(db, wf, config, ev) if inner is not None else True
 
     return guard
@@ -241,12 +244,19 @@ def _assigned_refine(config: Dict[str, Any], ev: Dict[str, Any]) -> bool:
     if not _workspace_ok(config, ev):
         return False
     extra = ev.get("extra") or {}
+    # A host app's staff and our users are two separate lists, so a filter on
+    # one never matches an assignment made in the other.
+    key, other = "assigneeUserId", "assigneeStaffId"
+    if extra.get("hostEvent"):
+        key, other = other, key
     if config.get("onUnassign"):
-        return extra.get("assigneeUserId") is None
-    wanted = config.get("assigneeUserId")
+        return extra.get(key) is None
+    if config.get(other):
+        return False
+    wanted = config.get(key)
     if not wanted:
         return True
-    return wanted == extra.get("assigneeUserId")
+    return wanted == extra.get(key)
 
 
 def _assigned_context(config: Dict[str, Any], ev: Dict[str, Any]) -> Dict[str, Any]:
@@ -256,6 +266,15 @@ def _assigned_context(config: Dict[str, Any], ev: Dict[str, Any]) -> Dict[str, A
         "assigneeUserId": extra.get("assigneeUserId"),
         "previousAssigneeUserId": extra.get("previousAssigneeUserId"),
         "assignedVia": extra.get("assignedVia"),
+        **{
+            key: extra.get(key)
+            for key in (
+                "assigneeStaffId",
+                "assigneeStaffName",
+                "previousAssigneeStaffId",
+                "previousAssigneeStaffName",
+            )
+        },
     }
 
 
@@ -728,6 +747,10 @@ def register_omnichannel_workflow_nodes() -> None:
                 NodeOutput("trigger.assigneeUserId", "Assignee id"),
                 NodeOutput("trigger.previousAssigneeUserId", "Previous assignee id"),
                 NodeOutput("trigger.assignedVia", "Assigned via"),
+                NodeOutput("trigger.assigneeStaffId", "Person id"),
+                NodeOutput("trigger.assigneeStaffName", "Person name"),
+                NodeOutput("trigger.previousAssigneeStaffId", "Previous person id"),
+                NodeOutput("trigger.previousAssigneeStaffName", "Previous person name"),
             ],
             event_action="conversation_assigned",
             event_entity_type="omnichannel_contact",
@@ -812,6 +835,7 @@ def register_omnichannel_workflow_nodes() -> None:
                 NodeOutput("trigger.toValue", "To value"),
             ],
             event_action="updated",
+            also_on=("host_field_changed",),
             event_entity_type="omnichannel_contact",
             refine=_field_changed_refine,
             fire_guard=_once_per_contact_fire_guard,

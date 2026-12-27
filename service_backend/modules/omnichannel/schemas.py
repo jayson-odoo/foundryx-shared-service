@@ -6,7 +6,7 @@ import re
 from datetime import datetime
 from typing import Annotated, Any, Dict, List, Literal, Optional, Union
 
-from pydantic import BaseModel, ConfigDict, Field, StrictBool, StrictInt, field_validator
+from pydantic import BaseModel, ConfigDict, Field, StrictBool, StrictInt, field_validator, model_validator
 
 from app.schemas.base import ApiModel
 from app.schemas.filters import FilterGroup
@@ -1924,6 +1924,53 @@ class PublicStageItem(ApiModel):
 
 class PublicStageListResponse(ApiModel):
     data: List[PublicStageItem]
+
+
+class PublicHostStaffRef(BaseModel):
+    staffId: str = Field(min_length=1, max_length=128)
+    name: str = Field(default="", max_length=200)
+
+
+class PublicHostCause(BaseModel):
+    runId: str = Field(min_length=1, max_length=64)
+
+
+class PublicHostFieldChange(BaseModel):
+    model_config = ConfigDict(populate_by_name=True)
+
+    key: str = Field(min_length=1, max_length=200)
+    from_value: Optional[str] = Field(default=None, alias="from", max_length=2000)
+    to: Optional[str] = Field(default=None, max_length=2000)
+
+
+class PublicContactEventRequest(BaseModel):
+    """A change the host app made to a contact's chat."""
+
+    eventId: str = Field(min_length=1, max_length=64)
+    type: Literal["conversation.assigned", "contact.field_changed"]
+    occurredAt: datetime
+    channelId: Optional[str] = Field(default=None, max_length=64)
+    source: Literal["user", "automation", "system"]
+    actor: Optional[PublicHostStaffRef] = None
+    causedBy: Optional[PublicHostCause] = None
+    assignee: Optional[PublicHostStaffRef] = None
+    previousAssignee: Optional[PublicHostStaffRef] = None
+    fields: Optional[List[PublicHostFieldChange]] = Field(default=None, max_length=50)
+
+    @model_validator(mode="after")
+    def _complete(self):
+        if self.type == "conversation.assigned" and "assignee" not in self.model_fields_set:
+            raise ValueError("assignee is required (null when unassigned)")
+        if self.type == "contact.field_changed" and not self.fields:
+            raise ValueError("fields is required")
+        if self.source == "automation" and self.causedBy is None:
+            raise ValueError("causedBy.runId is required for an automation's change")
+        return self
+
+
+class PublicContactEventResponse(ApiModel):
+    accepted: bool
+    duplicate: bool
 
 
 class PublicContactTagsRequest(BaseModel):

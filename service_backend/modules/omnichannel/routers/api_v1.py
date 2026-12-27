@@ -32,6 +32,8 @@ from ..schemas import (
     ContactEraseResponse,
     ContactReadResponse,
     ContactTagCreate,
+    PublicContactEventRequest,
+    PublicContactEventResponse,
     PublicContactTagsRequest,
     PublicStageItem,
     PublicStageListResponse,
@@ -77,7 +79,7 @@ from ..schemas import (
     WebhookEndpointUpdateRequest,
     WebhookSecretResponse,
 )
-from ..services import host_connection_service, payload_version
+from ..services import host_connection_service, host_events, payload_version
 from ..services.business_hours import BusinessHoursService
 from ..services.key_workflows import KeyWorkflowService, put_business_hours
 from ..services.media_pipeline import META_CEILINGS
@@ -628,6 +630,26 @@ def change_contact_tags(
         add=payload.add, remove=payload.remove, fmt=fmt,
     )
     return versioned_shape(item, fmt, version)
+
+
+# ── Changes the host app made (assignee, its own fields) ─────────────────────
+@router.post(
+    "/contacts/{identifier}/events",
+    response_model=PublicContactEventResponse,
+    status_code=status.HTTP_202_ACCEPTED,
+)
+def add_contact_event(
+    identifier: str,
+    payload: PublicContactEventRequest,
+    api_ws: ApiWorkspace = Depends(get_api_workspace),
+    db: Session = Depends(get_db),
+) -> PublicContactEventResponse:
+    """Starts the workspace's assignment and field automations. A repeated
+    `eventId` answers `duplicate: true` and starts nothing."""
+    duplicate = host_events.accept(
+        db, api_ws.tenant_id, api_ws.workspace_id, identifier, payload
+    )
+    return PublicContactEventResponse(accepted=True, duplicate=duplicate)
 
 
 # ── Comments (internal notes - never sent to the customer) ────────────────────

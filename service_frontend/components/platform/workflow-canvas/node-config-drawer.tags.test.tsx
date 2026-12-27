@@ -6,7 +6,9 @@ import { useState } from 'react';
 import { screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { describe, expect, it, vi } from 'vitest';
+import { needsHostStaff } from '@/lib/workflow-catalog';
 import type {
+  NodeCatalogEntry,
   WorkflowDefinition,
   WorkflowMetadata,
   WorkflowNodeConfig,
@@ -111,5 +113,18 @@ describe('Tag pickers', () => {
     await user.type(screen.getByPlaceholderText('Search tags…'), 'VIP');
 
     expect(screen.queryByText('Create tag "VIP"')).not.toBeInTheDocument();
+  });
+});
+
+describe('Staff fields and the palette', () => {
+  const entry = (required: boolean) =>
+    ({
+      type: 'omnichannel.conversation_assigned',
+      fields: [{ key: 'assigneeStaffId', type: 'hostStaff', required }],
+    }) as unknown as NodeCatalogEntry;
+
+  it('needs a staff list only for a required staff field', () => {
+    expect(needsHostStaff(entry(true))).toBe(true);
+    expect(needsHostStaff(entry(false))).toBe(false);
   });
 });

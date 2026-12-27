@@ -1264,9 +1264,13 @@ function HostContactFieldSelect({
 /** The Assign to pickers over the host's own staff, read when the drawer
  * opens. A stored person the host no longer lists stays visible, so it can be
  * taken out. */
+/** The list entry that clears an optional staff filter. */
+const ANYONE = '__anyone__';
+
 function HostStaffPicker({
   host,
   multiple,
+  optional = false,
   value,
   onChange,
   onError,
@@ -1275,6 +1279,7 @@ function HostStaffPicker({
 }: {
   host: HostStaff | undefined;
   multiple: boolean;
+  optional?: boolean;
   value: unknown;
   onChange: (value: string | string[]) => void;
   onError: (message: string) => void;
@@ -1329,11 +1334,11 @@ function HostStaffPicker({
   }
   return (
     <SearchSelect
-      options={options}
+      options={optional ? [{ value: ANYONE, label: 'Anyone' }, ...options] : options}
       value={staff === null ? null : (picked[0] ?? null)}
-      onChange={onChange}
+      onChange={(v) => onChange(v === ANYONE ? '' : v)}
       ariaLabel={ariaLabel}
-      placeholder={staff === null ? 'Loading staff…' : 'Choose a person…'}
+      placeholder={staff === null ? 'Loading staff…' : optional ? 'Anyone' : 'Choose a person…'}
       searchPlaceholder="Search staff…"
       emptyText="No staff match."
       disabled={off}
@@ -1901,6 +1906,7 @@ export function NodeConfigDrawer({
           key={`${node.id}:${field.key}`}
           host={hostStaff}
           multiple={field.type === 'hostStaffList'}
+          optional={!field.required}
           value={value}
           onChange={(v) => onConfigChange(node.id, { [field.key]: v })}
           onError={notifyError}
