@@ -10,10 +10,12 @@ from app.models.workflow import (
     WorkflowRun,
     WorkflowRunNode,
 )
+from modules.omnichannel.models import Channel, Contact
 from tests.test_omnichannel_api_gateway import _default_workspace_id
 from tests.test_omnichannel_condition_contact import BASE, _start
 from tests.test_omnichannel_conversations import _seed_thread
 from tests.test_omnichannel_key_workflows import _key, _new_workspace
+from tests.test_omnichannel_workflow_waits import _inbound
 
 
 def _contact(session_factory, ws):
@@ -255,3 +257,59 @@ def test_a_staff_workflow_is_not_held_to_a_workspace_or_a_chain_limit(client, se
     assert len(runs) == 30
     # The workspace key that reads these runs never learns a staff automation's name.
     assert not _outputs(session_factory, runs[0].id)["t"][1].get("parentWorkflowName")
+
+
+def test_a_real_incoming_message_branches_then_hands_over_and_jumps(client, session_factory):
+    """The whole path with a real inbound message: Branch on its text, start
+    another automation with a value, and repeat it once with Jump to."""
+    from modules.omnichannel.models import ConversationMessage
+
+    ws, hdr, _ = _setup(client, session_factory)
+    child = _create(client, hdr, _doc(_started_by(ws), _note()), name="Child")
+    message = "{{ trigger.message.text }}"
+    paths = [
+        {
+            "id": "p1",
+            "name": "Price",
+            "conditions": {
+                "kind": "group",
+                "combinator": "and",
+                "emptyAware": True,
+                "rules": [
+                    {"kind": "condition", "fact": "trigger.message.text", "operator": "contains",
+                     "valueKind": "literal", "value": "price"}
+                ],
+            },
+        }
+    ]
+    caller = {
+        "schemaVersion": 1,
+        "nodes": [
+            _node("t", "omnichannel.message_received", kind="trigger"),
+            _node("b", "logic.branch", {"paths": paths}),
+            _start_step(child, values=[{"key": "reason", "value": message}]),
+            _node("j", "logic.jump", {"targetNodeId": "go", "maxJumps": 1}),
+        ],
+        "edges": [
+            {"id": "1", "source": "t", "target": "b"},
+            {"id": "2", "source": "b", "target": "go", "sourcePort": "p1"},
+            {"id": "3", "source": "go", "target": "j"},
+        ],
+    }
+    mine = _create(client, hdr, caller, name="Caller")
+    db = session_factory()
+    channel_id = db.query(Channel).filter(Channel.workspace_id == ws).first().id
+    db.close()
+
+    _inbound(session_factory, channel_id, wamid="wamid.hand-over", phone="60155500011", text="what is the price?")
+
+    (run,) = _runs(session_factory, mine)
+    assert run.status == RUN_SUCCESS, run.error
+    children = _runs(session_factory, child)
+    assert [r.status for r in children] == [RUN_SUCCESS, RUN_SUCCESS], [r.error for r in children]
+    db = session_factory()
+    contact = db.query(Contact).filter(Contact.phone == "+60155500011").one().id
+    bodies = [m.body for m in db.query(ConversationMessage).filter(ConversationMessage.contact_id == contact).all()]
+    db.close()
+    assert bodies.count("Because what is the price?") == 2, bodies
+    assert _outputs(session_factory, children[0].id)["t"][1]["channel"]["id"] == channel_id
