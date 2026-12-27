@@ -1031,7 +1031,8 @@ class ContactRun(OmniBase):
     run_id = Column(String, nullable=False, unique=True)
     workflow_id = Column(String, nullable=False)
     stop_reason = Column(Text, nullable=True)
-    # A shortcut's `requestId`: unique, so a repeated press starts nothing.
+    # A shortcut's `requestId` or a webhook event id's hash: unique, so a
+    # repeat starts nothing.
     request_id = Column(String(64), nullable=True)
     # True from the run's first pause until its end is reported.
     paused = Column(Boolean, nullable=False, default=False)

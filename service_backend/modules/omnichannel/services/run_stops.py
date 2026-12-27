@@ -84,7 +84,7 @@ def _index_new_run(mapper, connection, run: WorkflowRun) -> None:
             contact_id=contact_id,
             run_id=run.id,
             workflow_id=run.workflow_id,
-            request_id=(payload.get("eventData") or {}).get("shortcutRequestId"),
+            request_id=(payload.get("eventData") or {}).get("requestKey"),
             paused=False,
         )
     )
@@ -98,6 +98,35 @@ def _note_state(mapper, connection, run: WorkflowRun) -> None:
     session = object_session(run)
     if session is not None:
         session.info.setdefault(_CHANGED, {})[run.id] = run.tenant_id
+
+
+def requested_run(
+    db: Session, tenant_id: str, workflow_id: str, request_id: Optional[str]
+) -> Optional[WorkflowRun]:
+    """The run this request key already started. A row whose run retention has
+    removed is dropped, so its key is free again."""
+    if not request_id:
+        return None
+    row = (
+        db.query(ContactRun)
+        .filter(
+            ContactRun.tenant_id == tenant_id,
+            ContactRun.workflow_id == workflow_id,
+            ContactRun.request_id == request_id,
+        )
+        .first()
+    )
+    if row is None:
+        return None
+    run = (
+        db.query(WorkflowRun)
+        .filter(WorkflowRun.id == row.run_id, WorkflowRun.tenant_id == tenant_id)
+        .first()
+    )
+    if run is None:
+        db.delete(row)
+        db.flush()
+    return run
 
 
 # ── stopping ─────────────────────────────────────────────────────────────────

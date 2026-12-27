@@ -136,17 +136,17 @@ def test_another_workspace_sees_and_runs_nothing(client, session_factory, world)
 
 def test_two_presses_at_once_start_one_run(client, session_factory, world, monkeypatch):
     """The second press passes the look-up before the first has committed."""
-    from modules.omnichannel.services.key_workflows import KeyWorkflowService
+    from modules.omnichannel.services import run_stops
 
     wf = _shortcut(client, world)
     first = _run(client, world, wf, {"field1": "1"}, requestId="r-9")
-    real, calls = KeyWorkflowService._requested_run, []
+    real, calls = run_stops.requested_run, []
 
-    def late(self, *args):
+    def late(*args):
         calls.append(1)
-        return None if len(calls) == 1 else real(self, *args)
+        return None if len(calls) == 1 else real(*args)
 
-    monkeypatch.setattr(KeyWorkflowService, "_requested_run", late)
+    monkeypatch.setattr(run_stops, "requested_run", late)
     second = _run(client, world, wf, {"field1": "1"}, requestId="r-9")
     assert second.status_code == 202, second.text
     assert second.json()["id"] == first.json()["id"] and len(calls) == 2

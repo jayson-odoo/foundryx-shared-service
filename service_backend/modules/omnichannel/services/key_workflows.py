@@ -29,7 +29,6 @@ from app.models.workflow import (
     RUN_SUCCESS,
     RUN_WAITING,
     Workflow,
-    WorkflowRun,
     WorkflowVersion,
 )
 from app.services.workflow_service import (
@@ -55,7 +54,6 @@ from ..models import (
     CloseReason,
     Contact,
     ContactField,
-    ContactRun,
     ContactTag,
     WhatsappTemplate,
     WorkflowOwner,
@@ -86,7 +84,7 @@ from ..schemas import (
     PublicWorkflowVersionItem,
     PublicWorkflowVersionListResponse,
 )
-from . import host_connection_service, lifecycle_service
+from . import host_connection_service, lifecycle_service, run_stops
 from .host_assign import MAX_STAFF, staff_ids, supports_assign_to
 from .host_field_update import HOST_KEY_PREFIX
 from .business_hours import BusinessHoursService, BusinessHoursValidationError
@@ -1222,23 +1220,6 @@ class KeyWorkflowService:
             ],
         )
 
-    def _requested_run(self, tenant_id: str, workflow_id: str, request_id: Optional[str]):
-        if not request_id:
-            return None
-        return (
-            self.db.query(WorkflowRun)
-            .join(
-                ContactRun,
-                (ContactRun.run_id == WorkflowRun.id) & (ContactRun.tenant_id == WorkflowRun.tenant_id),
-            )
-            .filter(
-                ContactRun.tenant_id == tenant_id,
-                ContactRun.workflow_id == workflow_id,
-                ContactRun.request_id == request_id,
-            )
-            .first()
-        )
-
     def _published_definition(self, wf: Workflow) -> Dict[str, Any]:
         version = (
             self.db.query(WorkflowVersion)
@@ -1288,7 +1269,7 @@ class KeyWorkflowService:
             raise _not_runnable("inactive")
         if wf.trigger_type != "entity.shortcut" or wf.trigger_entity_type != SHORTCUT_ENTITY:
             raise _not_runnable("trigger")
-        first = self._requested_run(tenant_id, wf.id, request_id)
+        first = run_stops.requested_run(self.db, tenant_id, wf.id, request_id)
         if first is not None:
             return run_item(first)
         check_form_values(shortcut_form(self._published_definition(wf)), clean_inputs)
@@ -1296,7 +1277,7 @@ class KeyWorkflowService:
         if started_by is not None:
             context.update(startedByName=started_by.name, startedById=started_by.staffId)
         if request_id:
-            context["shortcutRequestId"] = request_id
+            context["requestKey"] = request_id
         try:
             run = self.workflows.run_shortcut(
                 tenant_id, wf.id, SHORTCUT_ENTITY, found, None,
@@ -1306,7 +1287,7 @@ class KeyWorkflowService:
         except IntegrityError:
             # Another press of the same form got there first.
             self.db.rollback()
-            first = self._requested_run(tenant_id, workflow_id, request_id)
+            first = run_stops.requested_run(self.db, tenant_id, workflow_id, request_id)
             if first is None:
                 raise
             return run_item(first)
