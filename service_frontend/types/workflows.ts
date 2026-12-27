@@ -69,6 +69,10 @@ export interface WorkflowFieldAssignment {
  * Send message / Ask a question template-variable editors (plan 31 §5.3). */
 export interface WorkflowKeyValue {
   key: string;
+  /** A secret header: the reference to the stored value, and the host it was
+   * saved for. `value` is then empty. */
+  secretId?: string;
+  secretHost?: string;
   /** Merge-templated literal. */
   value: string;
 }
@@ -159,6 +163,8 @@ export interface NodeFieldDef {
     // One / several of the host app's own staff (`BuilderAdapter.staff`).
     | 'hostStaff'
     | 'hostStaffList'
+    // A stored upload or an https link (`BuilderAdapter.files`).
+    | 'omnichannelFile'
     | 'aiAgent'
     | 'team'
     | 'outputSchema'
@@ -176,6 +182,8 @@ export interface NodeFieldDef {
     // workspace is chosen).
     | 'omnichannelWorkspace'
     | 'omnichannelTag'
+    /** Several of the workspace's tags. */
+    | 'omnichannelTags'
     | 'omnichannelContactField'
     | 'omnichannelLifecycleStage'
     // Several stages (Lifecycle updated); a stored single id reads as one.
@@ -253,6 +261,9 @@ export interface ActionCatalogEntry {
   destructiveWhen?: { field: string; values: string[] };
   /** Optional capability required to add or edit this action. */
   permission?: string;
+  /** The step that replaces this one: where the server offers it, this one is
+   * no longer offered (existing steps still show and run). */
+  replacedBy?: string;
   /** Owning module - see `TriggerCatalogEntry.module`. */
   module?: string;
   /** Non-empty = a branching action (Ask a question, Business hours) - the
@@ -337,7 +348,7 @@ export interface WorkflowOmnichannelWorkspace {
   // `ContactField.type` (plan 25) - NOT a rule-engine fact type (nothing
   // consumes this today, but the previous `RuleFactType` label was wrong
   // - plan 31 S3 review nit).
-  contactFields: { key: string; label: string; type: ContactFieldType }[];
+  contactFields: { key: string; label: string; type: ContactFieldType; options?: string[] }[];
   lifecycleStages: { id: string; name: string }[];
   // The backend already filters to active reasons
   // (`_omnichannel_workspace_options`) - the wire never carries `isActive`
@@ -378,7 +389,7 @@ export interface WorkflowMetadata {
   forms?: WorkflowFormOption[];
   /** Tenant's active omnichannel channels - backs the omnichannel trigger's
    * channel picker (plan sprint-4/17). */
-  omnichannelChannels?: { id: string; name: string }[];
+  omnichannelChannels?: { id: string; name: string; channelType?: string }[];
   /** Tenant's omnichannel workspaces with their tags/fields/stages/reasons/
    * members/templates (plan 31 §5.7). S0: mocked behind the metadata service
    * boundary; S1/S3 wire the real `GET /workflows/metadata` addition. */
@@ -580,4 +591,19 @@ export interface WorkflowDebugRequest {
 export interface WorkflowDebugResult {
   /** Per-node outcomes for the nodes that (re-)executed this pass. */
   nodes: WorkflowRunNode[];
+}
+
+/** A stored workflow file, as the upload answers it. */
+export interface UploadedWorkflowFile {
+  fileId: string;
+  name: string;
+  mimeType: string;
+  sizeBytes: number;
+  kind: 'IMAGE' | 'VIDEO' | 'AUDIO' | 'DOCUMENT';
+}
+
+/** A stored secret header's reference; its value is never returned. */
+export interface SavedWorkflowSecret {
+  secretId: string;
+  host: string;
 }

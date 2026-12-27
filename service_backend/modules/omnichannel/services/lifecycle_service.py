@@ -315,6 +315,34 @@ def move(
     return result
 
 
+def clear(db: Session, contact: Contact) -> None:
+    """Take the contact out of every stage. No stage is not a status, so no edge
+    leads there; the same history event and ``entity.status_changed`` emission
+    as a move are written. ``commit=False``, like ``move``."""
+    from app.workflow_engine.entity_events import emit_entity_event
+
+    from . import event_service
+
+    from_status_id = contact.lifecycle_status_id
+    contact.lifecycle_status_id = None
+    event_service.record(
+        db, contact, "lifecycle_changed", actor_id=None,
+        from_value=from_status_id, to_value=None,
+    )
+    emit_entity_event(
+        db,
+        # The record's own workflow entity, as status_machine.transition
+        # emits it (``_register_contact_entity``).
+        "omnichannel_contact",
+        "status_changed",
+        contact,
+        tenant_id=contact.tenant_id,
+        actor=None,
+        changes={"status": {"from": from_status_id, "to": None}},
+        extra={"from_status_id": from_status_id, "to_status_id": None, "to_status_label": None},
+    )
+
+
 def fireable_moves(
     db: Session, contact: Contact, actor: Optional[User] = None
 ) -> List[StatusTransition]:

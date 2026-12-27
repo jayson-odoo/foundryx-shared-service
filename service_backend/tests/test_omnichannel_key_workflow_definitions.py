@@ -54,7 +54,8 @@ AC_128_SET = {
     "omnichannel.contact_field_changed", "omnichannel.lifecycle_changed",
     "omnichannel.broadcast_completed", "entity.shortcut",
     "omnichannel.get_contact", "omnichannel.send_message", "omnichannel.add_tag",
-    "omnichannel.remove_tag", "omnichannel.update_field", "omnichannel.update_lifecycle",
+    "omnichannel.remove_tag", "omnichannel.update_tags", "omnichannel.update_field",
+    "omnichannel.update_lifecycle",
     "omnichannel.open_conversation", "omnichannel.close_conversation",
     "omnichannel.add_comment", "omnichannel.ask_question", "omnichannel.wait",
     "omnichannel.business_hours", "omnichannel.host_call", "omnichannel.assign_to",
@@ -226,7 +227,7 @@ def test_ac_38_128_allow_list_is_exactly_the_set():
     from modules.omnichannel.services.key_workflows import KEY_WORKFLOW_NODE_TYPES
 
     assert set(KEY_WORKFLOW_NODE_TYPES) == AC_128_SET
-    assert len(set(KEY_WORKFLOW_NODE_TYPES)) == len(AC_128_SET) == 32
+    assert len(set(KEY_WORKFLOW_NODE_TYPES)) == len(AC_128_SET) == 33
     for banned in ("code.run", "ai_agent.run", "omnichannel.assign_conversation",
                    "manual", "schedule.cron"):
         assert banned not in KEY_WORKFLOW_NODE_TYPES
@@ -779,7 +780,10 @@ def test_ac_38_135_catalog_allowed_registered_workspace_options(client, session_
     assert by["omnichannel.message_received"]["kind"] == "trigger"
     assert by["omnichannel.add_comment"]["kind"] == "action"
     send = {f["key"]: f for f in by["omnichannel.send_message"]["fields"]}
-    assert set(send) == {"contactId", "mode", "message", "templateId", "templateVariables"}
+    assert set(send) == {
+        "contactId", "mode", "message", "templateId", "templateVariables",
+        "file", "caption", "channelId",  # ecohub-nextjs #1477
+    }
     assert send["contactId"]["mergeable"] is True and send["contactId"]["required"] is True
     assert send["message"]["showWhen"] == {"field": "mode", "value": "text"} \
         or send["message"]["showWhen"] == ["mode", "text"], "showWhen is camelCase data"

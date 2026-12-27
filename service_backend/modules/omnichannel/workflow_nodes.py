@@ -19,6 +19,7 @@ from .services.condition_contact import PREFIX as CONTACT_FACTS_PREFIX, contact_
 from .services.host_assign import LIST_MODES, MODES, omnichannel_assign_to
 from .services.host_call import omnichannel_host_call
 from .services.workflow_actions import (
+    REMOVE_STAGE,
     omnichannel_add_comment,
     omnichannel_add_tag,
     omnichannel_ask_question,
@@ -31,6 +32,7 @@ from .services.workflow_actions import (
     omnichannel_send_message,
     omnichannel_update_field,
     omnichannel_update_lifecycle,
+    omnichannel_update_tags,
     omnichannel_wait,
 )
 from .services.workflow_test_data import build_test_payload, test_metadata
@@ -395,14 +397,10 @@ def _lifecycle_refine(config: Dict[str, Any], ev: Dict[str, Any]) -> bool:
     )
 
 
-# The stage of a contact that has none, as "Stage cleared" stores it.
-NO_STAGE = "__none__"
-
-
 def _stage_ok(wanted: Any, actual: Optional[str]) -> bool:
     """``wanted`` is one stage id, as published automations hold it, or a list."""
     stages = wanted if isinstance(wanted, list) else [wanted] if wanted else []
-    return not stages or (actual or NO_STAGE) in stages
+    return not stages or (actual or REMOVE_STAGE) in stages
 
 
 def _lifecycle_context(config: Dict[str, Any], ev: Dict[str, Any]) -> Dict[str, Any]:
@@ -708,7 +706,7 @@ def register_omnichannel_workflow_nodes() -> None:
         TriggerDef(
             key="omnichannel.message_received",
             label="Incoming omnichannel message",
-            description="Fires when a WhatsApp message arrives on a chosen channel (or any channel).",
+            description="Fires when a message arrives on WhatsApp, Messenger, Instagram or web chat (a chosen channel, or any).",
             icon="MessageCircle",
             category="Triggers",
             module=MODULE_NAME,
@@ -963,7 +961,7 @@ def register_omnichannel_workflow_nodes() -> None:
                     key="toStageId",
                     label="To stage",
                     type="omnichannelLifecycleStages",
-                    options=[{"value": NO_STAGE, "label": "Stage cleared"}],
+                    options=[{"value": REMOVE_STAGE, "label": "Stage cleared"}],
                 ),
                 _TRIGGER_ONCE_PER_CONTACT_FIELD,
             ],
@@ -1048,6 +1046,14 @@ def register_omnichannel_workflow_nodes() -> None:
 
     register_run_stops()
 
+    # A secret header belongs to the workspace that owns the workflow
+    # (ecohub-nextjs #1486).
+    from app.workflow_engine import secret_headers
+
+    from .services.key_workflows import owner_workspace_of
+
+    secret_headers.register_scope_resolver(owner_workspace_of)
+
     register_action(
         ActionDef(
             key="omnichannel.get_contact",
@@ -1086,6 +1092,7 @@ def register_omnichannel_workflow_nodes() -> None:
             category="Actions",
             module=MODULE_NAME,
             destructive=True,
+            failed_path=True,
             executor=omnichannel_send_message,
             fields=[
                 NodeField(
@@ -1106,6 +1113,7 @@ def register_omnichannel_workflow_nodes() -> None:
                     options=[
                         {"value": "text", "label": "Text message"},
                         {"value": "template", "label": "Approved template"},
+                        {"value": "file", "label": "File"},
                     ],
                 ),
                 NodeField(
@@ -1129,10 +1137,23 @@ def register_omnichannel_workflow_nodes() -> None:
                     type="templateParams",
                     show_when=("mode", "template"),
                 ),
+                # ecohub-nextjs #1477: a stored upload (`wff_...`) or an https
+                # link from an earlier step.
+                NodeField(
+                    key="file", label="File", type="omnichannelFile", required=True,
+                    mergeable=True, show_when=("mode", "file"),
+                ),
+                NodeField(
+                    key="caption", label="Caption", type="textarea", mergeable=True,
+                    show_when=("mode", "file"),
+                ),
+                # Empty = the channel the customer is on.
+                NodeField(key="channelId", label="Channel", type="omnichannelChannel"),
             ],
             outputs=[
                 NodeOutput("messageId", "Message id"),
                 NodeOutput("status", "Send status"),
+                NodeOutput("error", "Failure reason"),
             ],
         )
     )
@@ -1300,6 +1321,24 @@ def register_omnichannel_workflow_nodes() -> None:
     )
     register_action(
         ActionDef(
+            key="omnichannel.update_tags",
+            label="Update tags",
+            description="Add and remove tags on a contact.",
+            icon="Tags",
+            category="Actions",
+            module=MODULE_NAME,
+            executor=omnichannel_update_tags,
+            fields=[
+                NodeField(key="contactId", label="Contact", type="text", required=True, mergeable=True),
+                NodeField(key="workspaceId", label="Workspace", type="omnichannelWorkspace", required=True),
+                NodeField(key="addTagIds", label="Add tags", type="omnichannelTags"),
+                NodeField(key="removeTagIds", label="Remove tags", type="omnichannelTags"),
+            ],
+            outputs=[NodeOutput("tags", "Tags"), NodeOutput("changed", "Changed")],
+        )
+    )
+    register_action(
+        ActionDef(
             key="omnichannel.update_field",
             label="Update contact field",
             description="Set or clear a registered custom field on a contact.",
@@ -1410,7 +1449,8 @@ def register_omnichannel_workflow_nodes() -> None:
             module=MODULE_NAME,
             destructive=True,
             executor=omnichannel_ask_question,
-            ports=("answer", "timeout"),
+            ports=("answer", "invalid", "timeout"),
+            failed_path=True,
             # D-A5-7: two runs answering the same contact would race the single
             # wait row, so publish REFUSES a non-serialized graph carrying this
             # node (parity with the frontend `validateDefinition`).
@@ -1449,11 +1489,23 @@ def register_omnichannel_workflow_nodes() -> None:
                         {"value": "number", "label": "Number"},
                         {"value": "email", "label": "Email"},
                         {"value": "phone", "label": "Phone"},
+                        {"value": "date", "label": "Date"},
+                        {"value": "link", "label": "Link"},
+                        {"value": "rating", "label": "Rating (1 to 5)"},
+                        {"value": "location", "label": "Location"},
                     ],
                 ),
                 NodeField(
                     key="choices", label="Choices", type="choiceList", required=True,
                     show_when=("answerType", "choice"),
+                ),
+                NodeField(
+                    key="minValue", label="Lowest number", type="text",
+                    show_when=("answerType", "number"),
+                ),
+                NodeField(
+                    key="maxValue", label="Highest number", type="text",
+                    show_when=("answerType", "number"),
                 ),
                 NodeField(
                     key="retryLimit",
@@ -1474,11 +1526,17 @@ def register_omnichannel_workflow_nodes() -> None:
                     type="select",
                     required=True,
                     options=[
+                        {"value": "seconds", "label": "Seconds"},
                         {"value": "minutes", "label": "Minutes"},
                         {"value": "hours", "label": "Hours"},
                         {"value": "days", "label": "Days"},
                     ],
                 ),
+                # Where a valid answer is saved, before the next step
+                # (ecohub-nextjs #1485). The workspace scopes the two pickers.
+                NodeField(key="workspaceId", label="Workspace", type="omnichannelWorkspace"),
+                NodeField(key="saveFieldKey", label="Save answer to", type="omnichannelContactField"),
+                NodeField(key="saveTagId", label="Add tag", type="omnichannelTag"),
             ],
             outputs=[
                 NodeOutput("answer", "Answer"),
@@ -1486,6 +1544,7 @@ def register_omnichannel_workflow_nodes() -> None:
                 NodeOutput("answerKey", "Answer key"),
                 NodeOutput("timedOut", "Timed out", "boolean"),
                 NodeOutput("reason", "Reason"),
+                NodeOutput("error", "Failure reason"),
             ],
         )
     )

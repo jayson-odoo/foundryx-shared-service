@@ -323,6 +323,8 @@ function defaultConfig(type: string): WorkflowNodeConfig {
     return { contactId: '', workspaceId: '', mode: 'user', userId: '' };
   if (type === 'omnichannel.add_tag' || type === 'omnichannel.remove_tag')
     return { contactId: '', workspaceId: '', tagId: '' };
+  if (type === 'omnichannel.update_tags')
+    return { contactId: '', workspaceId: '', addTagIds: [], removeTagIds: [] };
   if (type === 'omnichannel.update_field')
     return { contactId: '', workspaceId: '', fieldKey: '', value: '', clear: false };
   if (type === 'omnichannel.update_lifecycle')
@@ -464,9 +466,24 @@ export function updateNodeConfig(
   };
 }
 
+/** Whether a node still carries the name the editor gave it: none, its type's
+ * label, or that label with the number `uniqueNodeName` added. */
+function hasDefaultName(node: WorkflowNode): boolean {
+  const label = catalogEntry(node.type)?.label ?? node.type;
+  const name = nodeDisplayName(node, label);
+  return name === label || (name.startsWith(`${label} `) && /^\d+$/.test(name.slice(label.length + 1)));
+}
+
+/** A replaced node's name: a typed one stays, a default one follows the type. */
+function nameAfterReplace(doc: WorkflowDefinition, node: WorkflowNode, newType: string) {
+  if (!hasDefaultName(node)) return node.config.name;
+  const others = { ...doc, nodes: doc.nodes.filter((n) => n.id !== node.id) };
+  return uniqueNodeName(others, catalogEntry(newType)?.label ?? newType);
+}
+
 /** Swap a node's catalog type in place (quick replace / change trigger) -
  * resets config to the new type's defaults but keeps the node id, position,
- * name and (same-kind) edges. */
+ * a hand-typed name and (same-kind) edges. */
 export function replaceNodeType(
   doc: WorkflowDefinition,
   nodeId: string,
@@ -483,7 +500,7 @@ export function replaceNodeType(
             ...n,
             type: newType,
             kind,
-            config: { ...newNodeConfig(newType), name: n.config.name },
+            config: { ...newNodeConfig(newType), name: nameAfterReplace(doc, n, newType) },
           }
         : n,
     ),
@@ -511,6 +528,33 @@ export function setPositions(
       positions[n.id] ? { ...n, position: positions[n.id] } : n,
     ),
   };
+}
+
+/** Where a step added from the palette goes: under the selected step, else
+ * under the lowest one, moved right past any step already there. */
+export function newNodePosition(
+  doc: WorkflowDefinition,
+  anchor: WorkflowNode | null,
+): { x: number; y: number } {
+  if (!doc.nodes.length) return { x: 80, y: 40 };
+  const from =
+    anchor ?? doc.nodes.reduce((low, n) => (n.position.y > low.position.y ? n : low));
+  const position = { x: from.position.x, y: from.position.y + 170 };
+  while (
+    doc.nodes.some(
+      (n) => Math.abs(n.position.x - position.x) < 240 && Math.abs(n.position.y - position.y) < 120,
+    )
+  ) {
+    position.x += 260;
+  }
+  return position;
+}
+
+/** The port a new step is wired from, or `null` where picking one would be a
+ * guess (True or False, Inside or Outside hours). */
+export function autoConnectPort(ports: readonly string[]): string | null {
+  if (ports.includes('out')) return 'out';
+  return ports.length === 1 ? ports[0] : null;
 }
 
 /** Would adding source→target create a cycle? (DAG invariant, D17.) */
@@ -829,6 +873,16 @@ export function validateDefinition(
       const label = nodeDisplayName(n, catalogEntry(n.type)?.label ?? n.type);
       for (const message of jumpIssues(label, doc, n)) {
         issues.push({ level: 'error', message, nodeId: n.id });
+      }
+    }
+    if (n.type === 'omnichannel.update_tags') {
+      const add = Array.isArray(n.config.addTagIds) ? (n.config.addTagIds as string[]) : [];
+      const remove = Array.isArray(n.config.removeTagIds) ? (n.config.removeTagIds as string[]) : [];
+      // Same words as the backend's `definition_issues`.
+      if (!add.length && !remove.length) {
+        issues.push({ level: 'error', message: `${entry.label}: choose a tag to add or remove.`, nodeId: n.id });
+      } else if (add.some((id) => remove.includes(id))) {
+        issues.push({ level: 'error', message: `${entry.label}: a tag cannot be both added and removed.`, nodeId: n.id });
       }
     }
     if (n.type === 'redis.command') {

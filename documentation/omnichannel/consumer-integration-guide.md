@@ -856,7 +856,7 @@ Lists the node types a key may use, with the pickers for your workspace only. `w
     }
   ],
   "options": {
-    "channels": [ { "id": "ch_example_1", "name": "Support line" } ],
+    "channels": [ { "id": "ch_example_1", "name": "Support line", "channelType": "WHATSAPP" } ],
     "contactTags": [], "contactFields": [], "lifecycleStages": [], "closeReasons": [], "templates": [],
     "conditionFacts": [ { "key": "contact.tags", "label": "Tags", "type": "list", "options": [] } ],
     "automations": [ { "id": "wf_example_1", "name": "Send the price list" } ]
@@ -874,9 +874,41 @@ Lists the node types a key may use, with the pickers for your workspace only. `w
 * `omnichannel.automation_started` (**Started by another automation**, a trigger) takes `inputs`, the values it expects (`{ "key", "label" }` rows), and runs only when `workflow.trigger` starts it. Its outputs include `trigger.parentRunId` and `trigger.parentWorkflowName`.
 * `logic.jump` (**Jump to**, `kind` `action`) has no fields. Its config is `{ "targetNodeId": "act_1", "maxJumps": 3 }`: `maxJumps` 1 to 10, default 3; the target is an earlier step on the way to this one, never the trigger. It goes back to the target and runs from there again; once it has jumped `maxJumps` times it follows the edge with `sourcePort` `limit`. A run of an automation that holds a Jump to stops with an error at 500 steps. A run's trace then lists a step once per visit, in order, and a step that calls your app sends `X-Fx-Idempotency-Key` `{runId}:{nodeId}:{visit}` from the second visit (`{runId}:{nodeId}` on the first).
 * The `entityType` field of the `entity.shortcut` trigger has one option, `omnichannel_contact`. A member field (for example an assignee filter) lists the members of your workspace as `{value, label}` options.
-* `options` lists the ids you may put in the fields above, for **your key's workspace only**: its active channels (`{id, name}`), contact tags, contact fields, lifecycle stages, close reasons and templates.
+* `options` lists the ids you may put in the fields above, for **your key's workspace only**: its active channels (`{id, name, channelType}`, `channelType` one of `WHATSAPP`, `FACEBOOK`, `INSTAGRAM`, `WEBCHAT`), contact tags, contact fields, lifecycle stages, close reasons and templates.
 * `options.conditionFacts` lists the customer values a condition can read **when its step runs** (keys starting `contact.`): tags, lifecycle stage, open or closed, channel, the last message times, custom fields, and, when your host declares the action `read_contact`, assigned and assignee. Your own host fields are `contact.field.<your field key>`. A condition on the assignee or a host field calls `read_contact` once per step run; if your host does not answer, the run fails. `read_contact` is not listed in `hostActions`.
 * `options.automations` lists the workflows of your workspace that `workflow.trigger` can start now: published, switched on and about a contact.
+
+### A file for Send message - `POST /api/v1/omnichannel/workflows/files`
+
+`multipart/form-data` with one part, `file`. The answer is `201`:
+
+```json
+{ "fileId": "wff_example", "name": "price-list.pdf", "mimeType": "application/pdf", "sizeBytes": 48211, "kind": "DOCUMENT" }
+```
+
+* `kind` (`IMAGE`, `VIDEO`, `AUDIO`, `DOCUMENT`) is decided from the file's bytes. At most 16 MB, less when the workspace's limit for that kind is lower. A type that cannot be sent, an empty file or one over the limit answers `422 invalid_request` with `details.field` `file`; a body over 17 MB answers `413 body_too_large`.
+* Each call stores a new file. A file no automation version names is removed after 7 days.
+* The file belongs to your workspace; another workspace's `fileId` is refused at save and at run.
+
+**Send message with a file** (`omnichannel.send_message`): `mode` `file`, `file` (a `fileId`, or an `https://` link, which may come from a merge token and is fetched under the same address rules as `http.request`), optional `caption`. Any mode may name `channelId`; without it the message goes on the channel the customer is on. A named channel needs its own open window and never falls back to another channel.
+
+**Failed path:** `omnichannel.send_message`, `omnichannel.ask_question` and `http.request` have an extra edge handle, `failed`. With an edge wired to it, a step that fails takes that edge and the run goes on; later steps read `{{ nodes.<id>.error }}`. With none wired, the run fails as before.
+
+**Ask a question** (`omnichannel.ask_question`):
+
+* `answerType`: `text`, `choice`, `number` (optional `minValue`, `maxValue`), `email`, `phone`, `date` (answered as `2027-01-31`; a customer may write it day first), `link`, `rating` (1 to 5) or `location` (a shared location, `lat,lng` or a map link).
+* `timeoutUnit` also takes `seconds` (at least 30).
+* Edge handles `answer`, `invalid`, `timeout`, `failed`. The last wrong answer takes `invalid` when an edge is wired to it, otherwise `timeout`.
+* `saveFieldKey` and `saveTagId` (with `workspaceId`) save a valid answer to a contact field, or add a tag, before the next step runs. An answer the field refuses fails the step.
+
+### Secret headers - `POST /api/v1/omnichannel/workflows/secrets`
+
+`{ "value": "Bearer ...", "host": "api.example.com" }` answers `201 { "secretId": "sec_...", "host": "api.example.com" }`. `PUT /api/v1/omnichannel/workflows/secrets/{secretId}` with the same body replaces the value from the next run, no publish needed. No route returns a value.
+
+* In an `http.request` node a header row `{ "key": "Authorization", "value": "", "secretId": "sec_..." }` sends the stored value.
+* A secret belongs to your workspace and is sent only to the host it was saved for. Another workspace's `secretId`, or a URL on another host, is refused at save, publish and run.
+* The value is plain printable text on one line, at most 8000 characters; `422 invalid_request` names `details.field` `value` or `host`; an unknown `secretId` answers `404 not_found`. Do not log these request bodies.
+* `http.request` also takes method `HEAD`, and `bodyMode` `form` (rows in `formFields`) or `xml` (merged values are escaped).
 
 ### Create, list, get, edit, delete
 
@@ -975,14 +1007,15 @@ Starts the **published** version of an owned, active workflow whose trigger is t
 Only these node types. Anything else is refused with `422 node_not_allowed`, naming the node id and `nodeType`, on create, edit, validate and publish. The check also runs when a run starts, whoever published the version, so a run with a node outside this list fails before any node executes.
 
 * **Triggers:** `omnichannel.message_received`, `omnichannel.conversation_opened`, `omnichannel.conversation_closed`, `omnichannel.conversation_assigned`, `omnichannel.contact_tag_added`, `omnichannel.contact_tag_removed`, `omnichannel.contact_field_changed`, `omnichannel.lifecycle_changed`, `omnichannel.broadcast_completed`, `omnichannel.automation_started`, `omnichannel.incoming_webhook`, and `entity.shortcut` with `entityType` `omnichannel_contact` only.
-* **Actions:** `omnichannel.get_contact`, `omnichannel.send_message`, `omnichannel.add_tag`, `omnichannel.remove_tag`, `omnichannel.update_field`, `omnichannel.update_lifecycle`, `omnichannel.open_conversation`, `omnichannel.close_conversation`, `omnichannel.add_comment`, `omnichannel.ask_question`, `omnichannel.wait`, `omnichannel.business_hours`, `omnichannel.date_range`, `omnichannel.host_call`, `omnichannel.assign_to`, `workflow.trigger`, `http.request`.
+* **Actions:** `omnichannel.get_contact`, `omnichannel.send_message`, `omnichannel.add_tag`, `omnichannel.remove_tag`, `omnichannel.update_tags`, `omnichannel.update_field`, `omnichannel.update_lifecycle`, `omnichannel.open_conversation`, `omnichannel.close_conversation`, `omnichannel.add_comment`, `omnichannel.ask_question`, `omnichannel.wait`, `omnichannel.business_hours`, `omnichannel.date_range`, `omnichannel.host_call`, `omnichannel.assign_to`, `workflow.trigger`, `http.request`.
 * **Branch:** `if`, `logic.branch`, `logic.jump`.
 
 Trigger filters and values:
 
 * `omnichannel.conversation_opened` and `omnichannel.conversation_closed` take `source`: `any` (the default), `customer`, `user` (a colleague) or `automation`. An inbound message is the customer; a running automation is `automation`; your open and close calls are what `actor.type` says, and with no `actor` they match only `any`.
-* `omnichannel.lifecycle_changed` takes `fromStageId` and `toStageId` as one stage id or a list of them. `toStageId` may include `__none__`, the stage being removed.
+* `omnichannel.lifecycle_changed` takes `fromStageId` and `toStageId` as one stage id or a list of them. `toStageId` may include `__no_stage__`, the stage being removed.
 * `omnichannel.conversation_closed` gives `trigger.source`, `.openedAt`, `.closedAt`, `.timeToCloseSeconds`, `.firstResponseSeconds` (from the customer's latest message to the first reply, as in reports), `.incomingMessages`, `.outgoingMessages`, `.assigneeId` and `.assigneeName`. They cover the chat since the close before this one; the assignee is your latest `conversation.assigned` event where you send them.
+* `omnichannel.update_tags` takes `addTagIds` and `removeTagIds` (tag ids, at least one, never the same id in both) and starts the tag automations once. `omnichannel.update_lifecycle` with `toStageId: "__no_stage__"` removes the stage. A `list` contact field in the catalog carries its `options`.
 
 A node's `position` (`{ "x": 0, "y": 0 }`, finite numbers) is optional. On create, edit and validate, a node with no valid position is given one: `x` `0`, one row of 120 per node in definition order, starting 120 below the largest `y` you gave (or at `y` `0` when none), so the dashboard editor can draw it. Positions you gave that are valid are kept. The stored draft and every published version carry the positions.
 
@@ -2259,6 +2292,9 @@ Filter by **source**, **status**, **time**, or **workspace**; search by request 
 | PATCH | `/api/v1/omnichannel/workflows/{id}` | Edit (`expectedUpdatedAt` -> `409 edit_conflict`) | workflow |
 | DELETE | `/api/v1/omnichannel/workflows/{id}` | Archive | `204` |
 | POST | `/api/v1/omnichannel/workflows/validate` | Check a definition, saves nothing | `{valid, issues[]}` |
+| POST | `/api/v1/omnichannel/workflows/secrets` | Store a secret header value (write-only) | `201 {secretId, host}` |
+| PUT | `/api/v1/omnichannel/workflows/secrets/{secretId}` | Replace it | `{secretId, host}` |
+| POST | `/api/v1/omnichannel/workflows/files` | Store a file for a Send message step (multipart `file`) | `201 {fileId, name, mimeType, sizeBytes, kind}` |
 | POST | `/api/v1/omnichannel/workflows/{id}/publish` \| `/unpublish` | Publish the draft / take it down | workflow |
 | PUT | `/api/v1/omnichannel/workflows/{id}/active` | Turn on or off (`{isActive}`) | workflow |
 | GET | `/api/v1/omnichannel/workflows/{id}/versions` | Published versions (paged) | `{data[], nextCursor}` |

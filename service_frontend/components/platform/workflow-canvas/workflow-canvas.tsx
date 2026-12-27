@@ -61,6 +61,7 @@ import {
   catalogEntry,
   deniedNodePermissions,
   isNodeTypeRegistered,
+  isRetiredNodeType,
   needsHostStaff,
   isPermissionDenied,
   triggerCatalog,
@@ -68,10 +69,12 @@ import {
 import {
   addEdge as addDocEdge,
   addNode as addDocNode,
+  autoConnectPort,
   createNode,
   hasTrigger,
   moveNode,
   nodeDisplayName,
+  newNodePosition,
   removeEdges as removeDocEdges,
   removeNode as removeDocNode,
   replaceNodeType,
@@ -139,9 +142,11 @@ const BRANCH_EDGE: Record<string, { label: string; stroke: string }> = {
   false: { label: 'False', stroke: 'var(--fx-branch-false, #dc2626)' },
   answer: { label: 'Answer', stroke: 'var(--fx-branch-answer, #2563eb)' },
   timeout: { label: 'Timeout', stroke: 'var(--fx-branch-timeout, #d97706)' },
+  invalid: { label: 'Invalid', stroke: 'var(--fx-branch-invalid, #ea580c)' },
   inside: { label: 'Inside hours', stroke: 'var(--fx-branch-inside, #16a34a)' },
   outside: { label: 'Outside hours', stroke: 'var(--fx-branch-outside, #64748b)' },
   limit: { label: 'Limit reached', stroke: 'var(--fx-branch-timeout, #d97706)' },
+  failed: { label: 'Failed', stroke: 'var(--fx-branch-failed, #dc2626)' },
 };
 
 /** The name of the step a Jump to step goes back to, for its card. */
@@ -156,10 +161,22 @@ function jumpTargetName(
     : undefined;
 }
 
-function CanvasDropZone({ children }: { children: React.ReactNode }) {
+function CanvasDropZone({
+  children,
+  zoneRef,
+}: {
+  children: React.ReactNode;
+  zoneRef: React.MutableRefObject<HTMLDivElement | null>;
+}) {
   const { setNodeRef } = useDroppable({ id: 'workflow-canvas-drop' });
   return (
-    <div ref={setNodeRef} className="relative w-full min-w-0 flex-1">
+    <div
+      ref={(element) => {
+        setNodeRef(element);
+        zoneRef.current = element;
+      }}
+      className="relative w-full min-w-0 flex-1"
+    >
       {children}
     </div>
   );
@@ -217,6 +234,21 @@ export function WorkflowCanvas({
   const [edges, setEdges] = useState<Edge[]>([]);
   const [flowInstance, setFlowInstance] = useState<ReactFlowInstance | null>(
     null,
+  );
+
+  const zoneRef = useRef<HTMLDivElement | null>(null);
+  /** Pans to a step placed outside what is on screen. */
+  const showPosition = useCallback(
+    ({ x, y }: { x: number; y: number }) => {
+      const rect = zoneRef.current?.getBoundingClientRect();
+      if (!rect || !flowInstance) return;
+      const from = flowInstance.screenToFlowPosition({ x: rect.left, y: rect.top });
+      const to = flowInstance.screenToFlowPosition({ x: rect.right, y: rect.bottom });
+      // A step card is about 220 by 100.
+      if (x >= from.x && y >= from.y && x + 220 <= to.x && y + 100 <= to.y) return;
+      void flowInstance.setCenter(x + 110, y + 50, { zoom: flowInstance.getZoom(), duration: 200 });
+    },
+    [flowInstance],
   );
 
   // ---- undo/redo over the whole draft doc (shared hook, closes BL-064) ----
@@ -394,26 +426,39 @@ export function WorkflowCanvas({
         notifyError('A workflow can have only one trigger.');
         return;
       }
-      const pos =
-        position ??
-        (() => {
-          if (!doc.nodes.length) return { x: 80, y: 40 };
-          const maxY = Math.max(...doc.nodes.map((n) => n.position.y));
-          const anchor = doc.nodes.find((n) => n.position.y === maxY);
-          return { x: anchor?.position.x ?? 80, y: maxY + 170 };
-        })();
+      // A step clicked in the palette follows the selected one; a dragged one
+      // lands, unwired, where it was dropped.
+      const selected = position ? null : (doc.nodes.find((n) => n.id === selectedNodeId) ?? null);
+      const pos = position ?? newNodePosition(doc, selected);
       const created = createNode(type, pos);
       // Seed a unique display name (n8n) so two same-type nodes are tellable
       // apart in the dynamic-content picker.
       const name = uniqueNodeName(doc, entry?.label ?? type);
       const node = { ...created, config: { ...created.config, name } };
-      // No auto-connect - the node drops unwired so the author chooses which
-      // edge/branch it belongs to (auto-deriving forced wrong edges, esp. on
-      // IF false-branches; user feedback).
-      emit(addDocNode(doc, node));
+      // Wired only where the port is not a guess: never a True/False branch
+      // (auto-deriving forced wrong edges there; user feedback).
+      const port =
+        selected && node.kind !== 'trigger'
+          ? autoConnectPort(sourcePorts(selected.kind, catalogEntry(selected.type)))
+          : null;
+      const added = addDocNode(doc, node);
+      emit(
+        selected && port
+          ? addDocEdge(added, { source: selected.id, target: node.id, sourcePort: port })
+          : added,
+      );
       setSelectedNodeId(node.id);
+      if (!position) showPosition(pos);
     },
-    [deniedPermissions, doc, emit, metadata.registeredNodeTypes, notifyError],
+    [
+      deniedPermissions,
+      doc,
+      emit,
+      metadata.registeredNodeTypes,
+      notifyError,
+      selectedNodeId,
+      showPosition,
+    ],
   );
 
   const sensors = useSensors(
@@ -524,6 +569,8 @@ export function WorkflowCanvas({
     (entry) =>
       !isPermissionDenied(entry, deniedPermissions) &&
       isNodeTypeRegistered(entry, metadata.registeredNodeTypes) &&
+      (entry.type === contextNode?.type ||
+        !isRetiredNodeType(entry, metadata.registeredNodeTypes)) &&
       (entry.type === contextNode?.type || Boolean(hostStaff) || !needsHostStaff(entry)) &&
       // Branch and Jump to are never swapped in or out: their ports are theirs.
       !ownsPorts(entry.type) &&
@@ -567,7 +614,7 @@ export function WorkflowCanvas({
             )}
           </aside>
 
-          <CanvasDropZone>
+          <CanvasDropZone zoneRef={zoneRef}>
             {editing && (
               <div className="absolute right-2 top-2 z-30 flex items-center gap-1 rounded-md border border-input bg-background p-0.5 shadow-sm">
                 <Button

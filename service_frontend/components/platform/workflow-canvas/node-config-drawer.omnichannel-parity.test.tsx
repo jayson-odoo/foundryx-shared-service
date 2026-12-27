@@ -384,3 +384,38 @@ describe('NodeConfigDrawer - absent controlling key defaults to the first option
     expect(screen.queryByLabelText('Template')).not.toBeInTheDocument();
   });
 });
+
+describe('Ask a question saves the answer (ecohub-nextjs #1485)', () => {
+  const drawer = (config: WorkflowNodeConfig, onConfigChange = vi.fn()) => {
+    const { doc, node } = docWith('omnichannel.ask_question', config);
+    renderWithAdapter(
+      <NodeConfigDrawer
+        node={node}
+        doc={doc}
+        editing
+        templateOptions={[]}
+        metadata={METADATA}
+        onConfigChange={onConfigChange}
+        onDelete={vi.fn()}
+      />,
+    );
+    return onConfigChange;
+  };
+
+  it('can leave the saved field and tag unset again', async () => {
+    const user = userEvent.setup();
+    const onConfigChange = drawer({ workspaceId: 'ws-1', saveFieldKey: 'company', saveTagId: 'tag-1' });
+    await user.click(screen.getByLabelText('Save answer to'));
+    await user.click(screen.getByText('Do not save'));
+    expect(onConfigChange).toHaveBeenLastCalledWith('n1', { saveFieldKey: '' });
+    await user.click(screen.getByLabelText('Add tag'));
+    await user.click(screen.getByText('No tag'));
+    expect(onConfigChange).toHaveBeenLastCalledWith('n1', { saveTagId: '' });
+  });
+
+  it('shows the number limits only for a number answer', () => {
+    drawer({ answerType: 'number' });
+    expect(screen.getByLabelText('Lowest number')).toBeInTheDocument();
+    expect(screen.getByLabelText('Highest number')).toBeInTheDocument();
+  });
+});

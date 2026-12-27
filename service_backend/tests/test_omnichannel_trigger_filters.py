@@ -144,7 +144,7 @@ def test_stages_match_one_several_or_cleared():
     assert _lifecycle_refine({"toStageId": ["x", "b"], "fromStageId": ["a"]}, ev)
     assert not _lifecycle_refine({"toStageId": ["x"]}, ev)
     assert not _lifecycle_refine({"toStageId": ["b"]}, cleared)
-    assert _lifecycle_refine({"toStageId": ["__none__"]}, cleared)
+    assert _lifecycle_refine({"toStageId": ["__no_stage__"]}, cleared)
     assert _lifecycle_refine({}, cleared)
 
 
@@ -155,7 +155,7 @@ def test_a_stage_of_another_workspace_is_refused(client, session_factory, world)
     ).first()
     stage_id = stage.id
     db.close()
-    for stages, expected in (([stage_id, "__none__"], 201), ([stage_id, "other"], 422)):
+    for stages, expected in (([stage_id, "__no_stage__"], 201), ([stage_id, "other"], 422)):
         res = _create(
             client, world["hdr"], name=f"s{expected}",
             draftDefinition=_doc("omnichannel.lifecycle_changed", {"toStageId": stages}),

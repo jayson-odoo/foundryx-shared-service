@@ -68,6 +68,9 @@ _GATEWAY_PREFIX = "/api/v1/omnichannel"
 # {"truncated": true}. A body is NEVER buffered unbounded.
 _BODY_CAP = 16 * 1024
 _ERASED_SEGMENT = "phone:<erased>"
+# The request body of these routes IS a secret (ecohub-nextjs #1486): never
+# copied, whatever its keys are called.
+_UNCAPTURED_PREFIXES = (f"{_GATEWAY_PREFIX}/workflows/secrets",)
 
 
 def _masked_path(method: str, path: str) -> str:
@@ -190,7 +193,8 @@ class GatewayActivityMiddleware:
         started = time.monotonic()
 
         req_ct = _scope_header(scope, b"content-type")
-        req_tee = _BodyTee(capture=_is_json(req_ct))
+        secret_body = scope.get("path", "").startswith(_UNCAPTURED_PREFIXES)
+        req_tee = _BodyTee(capture=_is_json(req_ct) and not secret_body)
         # Wrap receive: copy inbound-body chunks, pass every message through UNCHANGED.
         async def wrapped_receive() -> Message:
             message = await receive()

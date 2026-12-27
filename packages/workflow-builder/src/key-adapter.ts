@@ -1,5 +1,6 @@
 import { createTransport, SharedServiceError, type TransportOptions } from '@foundryx/shared-service-client';
 import type { ListQuery } from '@/types/resource';
+import { holdsReadableToken } from '@/lib/secret-headers';
 import type {
   WorkflowDefinition,
   WorkflowRunDetail,
@@ -183,6 +184,36 @@ export function createKeyAdapter(options: KeyAdapterOptions): WorkflowBuilderAda
     incomingWebhook: {
       get: (wid) => transport.request('GET', `/workflows/${id(wid)}/incoming-webhook` as never),
       newSecret: (wid) => transport.request('POST', `/workflows/${id(wid)}/incoming-webhook/secret` as never),
+    },
+    files: {
+      upload: (file) => {
+        const body = new FormData();
+        body.append('file', file);
+        return transport.request('POST', '/workflows/files' as never, { body });
+      },
+    },
+    secrets: {
+      create: (input) => transport.request('POST', '/workflows/secrets' as never, { body: input }),
+      replace: (secretId, input) =>
+        transport.request('PUT', `/workflows/secrets/${encodeURIComponent(secretId)}` as never, {
+          body: input,
+        }),
+      // The list already carries each definition; no other route is needed.
+      readableTokens: async () => {
+        const found: { id: string; name: string }[] = [];
+        let cursor: string | undefined;
+        do {
+          const page = await transport.request<{
+            data: { id: string; name: string; draftDefinition: WorkflowDefinition }[];
+            nextCursor: string | null;
+          }>('GET', '/workflows', { query: { limit: 50, cursor } });
+          for (const w of page.data) {
+            if (holdsReadableToken(w.draftDefinition)) found.push({ id: w.id, name: w.name });
+          }
+          cursor = page.nextCursor ?? undefined;
+        } while (cursor);
+        return found;
+      },
     },
     isModuleActive: (key) => (active ? active.includes(key) : true),
     formatDateTime: formatter(options.timeZone),

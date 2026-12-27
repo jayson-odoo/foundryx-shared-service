@@ -99,6 +99,12 @@ export interface WorkflowBuilderAdapter {
   /** The Incoming webhook trigger's address and secret; `createKeyAdapter`
    * sets it. The host forwards both calls with its key. */
   incomingWebhook?: IncomingWebhooks;
+  /** Stores a file a Send message step sends. Omitted: the step takes a file
+   * link only. */
+  files?: WorkflowFiles;
+  /** Secret headers of the HTTP request step. Omitted: headers cannot be
+   * marked secret. */
+  secrets?: WorkflowSecrets;
 }
 
 export interface IncomingWebhookSettings {
@@ -116,6 +122,32 @@ export interface IncomingWebhooks {
   get(workflowId: string): Promise<IncomingWebhookSettings>;
   /** Makes or replaces the secret; the only time it is readable. */
   newSecret(workflowId: string): Promise<{ url: string; secret: string }>;
+}
+
+/** A stored secret header's reference; its value is never returned. */
+export interface SavedWorkflowSecret {
+  secretId: string;
+  host: string;
+}
+
+export interface WorkflowSecrets {
+  create(input: { value: string; host: string }): Promise<SavedWorkflowSecret>;
+  replace(secretId: string, input: { value: string; host: string }): Promise<SavedWorkflowSecret>;
+  /** The automations that still hold a token anyone can read. */
+  readableTokens(): Promise<{ id: string; name: string }[]>;
+}
+
+/** A stored workflow file, as the upload answers it. */
+export interface UploadedWorkflowFile {
+  fileId: string;
+  name: string;
+  mimeType: string;
+  sizeBytes: number;
+  kind: 'IMAGE' | 'VIDEO' | 'AUDIO' | 'DOCUMENT';
+}
+
+export interface WorkflowFiles {
+  upload(file: File): Promise<UploadedWorkflowFile>;
 }
 
 /** One person the host lets an automation assign a chat to. */
@@ -144,10 +176,9 @@ export interface HostContactField {
   /** The heading the field is listed under, such as Contact, Lead or Custom
    * fields. */
   group?: string;
-  /** The field's value type, for the comparisons Condition offers. Omitted:
-   * text. */
+  /** The value's kind; omitted: text. */
   type?: 'text' | 'number' | 'date' | 'boolean' | 'list';
-  /** A list field's choices. */
+  /** `list` only: the values that can be picked. */
   options?: { value: string; label: string }[];
 }
 

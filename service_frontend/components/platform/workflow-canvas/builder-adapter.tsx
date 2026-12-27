@@ -3,7 +3,12 @@
 import { createContext, useContext, type ReactNode } from 'react';
 import type { ListQuery, ListResult } from '@/types/resource';
 import type { Template, TemplateContext, TemplateDocument, TemplatePreview } from '@/types/templates';
-import type { WorkflowRunDetail, WorkflowRunListItem } from '@/types/workflows';
+import type {
+  SavedWorkflowSecret,
+  UploadedWorkflowFile,
+  WorkflowRunDetail,
+  WorkflowRunListItem,
+} from '@/types/workflows';
 
 /**
  * Everything the workflow canvas, node drawer, palette and run screens ask of
@@ -44,6 +49,12 @@ export interface BuilderAdapter {
   /** The Incoming webhook trigger's address and secret. Omitted: the panel is
    * not shown. */
   incomingWebhook?: IncomingWebhooks;
+  /** Stores a file a Send message step sends. Omitted: the step takes a file
+   * link only. */
+  files?: WorkflowFiles;
+  /** Secret headers of the HTTP request step. Omitted: headers cannot be
+   * marked secret. */
+  secrets?: WorkflowSecrets;
 }
 
 export interface IncomingWebhookSettings {
@@ -68,6 +79,17 @@ export interface ContactTagCreator {
   create(name: string): Promise<{ id: string; name: string }>;
 }
 
+export interface WorkflowSecrets {
+  create(input: { value: string; host: string }): Promise<SavedWorkflowSecret>;
+  replace(secretId: string, input: { value: string; host: string }): Promise<SavedWorkflowSecret>;
+  /** The automations that still hold a token anyone can read. */
+  readableTokens(): Promise<{ id: string; name: string }[]>;
+}
+
+export interface WorkflowFiles {
+  upload(file: File): Promise<UploadedWorkflowFile>;
+}
+
 /** One field a host lists for the Update contact field step. */
 export interface HostContactField {
   /** Stored in the step's `fieldKey`. */
@@ -76,10 +98,9 @@ export interface HostContactField {
   /** The heading the field is listed under, such as Contact, Lead or Custom
    * fields. */
   group?: string;
-  /** The field's value type, for the comparisons Condition offers. Omitted:
-   * text. */
+  /** The value's kind; omitted: text. */
   type?: 'text' | 'number' | 'date' | 'boolean' | 'list';
-  /** A list field's choices. */
+  /** `list` only: the values that can be picked. */
   options?: { value: string; label: string }[];
 }
 

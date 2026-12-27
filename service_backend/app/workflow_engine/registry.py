@@ -139,6 +139,21 @@ class TriggerDef:
     context_extra: Optional[ContextExtraFn] = None
 
 
+# The port a `failed_path` step leaves by when it is refused.
+FAILED_PORT = "failed"
+
+
+class StepFailed(Exception):
+    """A step was refused for a reason its author can act on. A ``failed_path``
+    step with something wired to its Failed port takes that port, and ``output``
+    (plus the reason) is readable by later steps; otherwise the run fails as
+    for any error."""
+
+    def __init__(self, message: str, *, output: Optional[Dict[str, Any]] = None):
+        super().__init__(message)
+        self.output: Dict[str, Any] = dict(output or {})
+
+
 # An action executor: (db, tenant_id, config, ctx) -> output dict. ``ctx`` is the
 # flat run-context (trigger.*, nodes.<id>.*); ``config`` is the node's raw config
 # (the executor merge-renders its own string fields against ``ctx``).
@@ -162,6 +177,9 @@ class ActionDef:
     # activates only the outgoing edges whose ``sourcePort`` matches the
     # executor output's ``branch`` key (plan sprint-4/31 S2+, D-A5-14).
     ports: Tuple[str, ...] = ()
+    # True = the step also has a Failed port, taken on `StepFailed` when
+    # something is wired to it.
+    failed_path: bool = False
     # Optional extra permission gate beyond ``workflows.manage`` (e.g.
     # ``workflows.http``), checked at publish like ``workflows.code``.
     permission: Optional[str] = None
@@ -748,6 +766,7 @@ def _register_core() -> None:
             # D-A5-12: an API-key-free outbound HTTP call is the same blast
             # radius as a Code node - gated the same way (`workflows.code`).
             permission="workflows.http",
+            failed_path=True,
             fields=[
                 NodeField(
                     key="method",
@@ -756,6 +775,7 @@ def _register_core() -> None:
                     required=True,
                     options=[
                         {"value": "GET", "label": "GET"},
+                        {"value": "HEAD", "label": "HEAD"},
                         {"value": "POST", "label": "POST"},
                         {"value": "PUT", "label": "PUT"},
                         {"value": "PATCH", "label": "PATCH"},
@@ -782,6 +802,8 @@ def _register_core() -> None:
                         {"value": "none", "label": "No body"},
                         {"value": "json", "label": "JSON"},
                         {"value": "text", "label": "Text"},
+                        {"value": "form", "label": "Form encoded"},
+                        {"value": "xml", "label": "XML"},
                     ],
                 ),
                 NodeField(
@@ -789,7 +811,13 @@ def _register_core() -> None:
                     label="Body content",
                     type="textarea",
                     mergeable=True,
-                    show_when=("bodyMode", ("json", "text")),
+                    show_when=("bodyMode", ("json", "text", "xml")),
+                ),
+                NodeField(
+                    key="formFields",
+                    label="Form fields",
+                    type="keyValue",
+                    show_when=("bodyMode", "form"),
                 ),
                 NodeField(
                     key="timeoutSeconds",
@@ -809,6 +837,7 @@ def _register_core() -> None:
                 NodeOutput("body", "Body"),
                 NodeOutput("json", "JSON (dotted path)"),
                 NodeOutput("durationMs", "Duration (ms)", "number"),
+                NodeOutput("error", "Failure reason"),
             ],
         )
     )

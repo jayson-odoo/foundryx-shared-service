@@ -240,3 +240,15 @@ class WorkflowDebugRequest(BaseModel):
     targetNodeId: str
     scratch: Dict[str, Dict[str, Any]] = Field(default_factory=dict)
     staleNodeIds: List[str] = Field(default_factory=list)
+
+
+class WorkflowSecretOut(BaseModel):
+    """A secret header's reference. There is no field for its value."""
+
+    secretId: str
+    host: str
+
+
+class WorkflowNameOut(BaseModel):
+    id: str
+    name: str

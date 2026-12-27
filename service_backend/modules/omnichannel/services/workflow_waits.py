@@ -15,6 +15,7 @@ ids stored in a module table (BL-030, plain columns) - resolved tenant-scoped at
 use time, never with a bare `get_by_id` (the polymorphic stored-id house rule).
 """
 import logging
+import math
 import re
 from datetime import datetime, timedelta, timezone
 from typing import Any, Dict, List, Optional, Tuple
@@ -44,11 +45,19 @@ SWEEP_BATCH = 200
 KIND_QUESTION = "question"
 KIND_DELAY = "delay"
 
-ANSWER_TYPES = ("text", "choice", "number", "email", "phone")
+ANSWER_TYPES = ("text", "choice", "number", "email", "phone", "date", "link", "rating", "location")
+# A question's timeout in seconds is at least this.
+MIN_TIMEOUT_SECONDS = 30
+# A question due this soon gets its own timer; a longer one is left to the
+# minute sweep (a broker redelivers a task held longer than its visibility
+# timeout).
+OWN_TIMER_MAX = timedelta(hours=1)
 
 # Ports the Ask node branches on (mirrors the catalog entry's `ports`).
 PORT_ANSWER = "answer"
 PORT_TIMEOUT = "timeout"
+# After the last wrong answer, when wired; otherwise ``timeout`` as before.
+PORT_INVALID = "invalid"
 
 # The steps that park a run on a wait row.
 PARKING_NODE_TYPES = ("omnichannel.ask_question", "omnichannel.wait")
@@ -60,6 +69,15 @@ _PARKING = "parking"  # still being walked: leave the row for later
 _GONE = "gone"  # finished, deleted or parked elsewhere: the row is stale
 
 _EMAIL_RE = re.compile(r"^[^@\s]+@[^@\s.]+\.[^@\s]+$")
+_LINK_RE = re.compile(r"^(https?://)?([^\s/?#@:]+\.[^\s/?#@:.0-9]{2,})(:\d{1,5})?([/?#]\S*)?$", re.I)
+_COORDS_RE = re.compile(r"^(-?\d{1,3}(?:\.\d+)?)\s*,\s*(-?\d{1,3}(?:\.\d+)?)$")
+_MAP_LINK_RE = re.compile(
+    r"^https://(maps\.app\.goo\.gl|goo\.gl/maps|maps\.google\.[a-z.]+|(www\.)?google\.[a-z.]+/maps"
+    r"|(www\.)?waze\.com|maps\.apple\.com)[/?]\S+$",
+    re.I,
+)
+# Day first, as written in Malaysia; ISO is year first.
+_DATE_FORMATS = ("%Y-%m-%d", "%d/%m/%Y", "%d-%m-%Y", "%d.%m.%Y", "%d %b %Y", "%d %B %Y")
 
 
 class WaitError(Exception):
@@ -165,7 +183,19 @@ def _choice_labels(spec: Dict[str, Any]) -> List[str]:
     return [str(c) for c in (spec.get("choices") or []) if str(c).strip()]
 
 
-def validate_answer(spec: Dict[str, Any], text: Optional[str]) -> Tuple[bool, Dict[str, Any]]:
+def _coords(lat: Any, lng: Any) -> Optional[str]:
+    try:
+        latitude, longitude = float(lat), float(lng)
+    except (TypeError, ValueError):
+        return None
+    if not (-90 <= latitude <= 90 and -180 <= longitude <= 180):
+        return None
+    return f"{latitude},{longitude}"
+
+
+def validate_answer(
+    spec: Dict[str, Any], text: Optional[str], location: Optional[Dict[str, Any]] = None
+) -> Tuple[bool, Dict[str, Any]]:
     """Normalize an inbound message against the wait's answer spec.
 
     Returns ``(ok, output)`` where ``output`` carries ``answer`` (the normalized
@@ -173,8 +203,38 @@ def validate_answer(spec: Dict[str, Any], text: Optional[str]) -> Tuple[bool, Di
     (the matched choice's 1-based position as a string)."""
     raw = (text or "").strip()
     answer_type = str(spec.get("answerType") or "text").lower()
+    if answer_type == "location" and location:
+        # A shared location often has no text of its own.
+        point = _coords(location.get("lat"), location.get("lng"))
+        if point is None:
+            return False, {}
+        return True, {"answer": point, "answerRaw": raw or point}
     if not raw:
         return False, {}
+    if answer_type == "location":
+        match = _COORDS_RE.match(raw)
+        point = _coords(*match.groups()) if match else (raw if _MAP_LINK_RE.match(raw) else None)
+        return (True, {"answer": point, "answerRaw": raw}) if point else (False, {})
+    if answer_type == "date":
+        cleaned = " ".join(raw.split())
+        for pattern in _DATE_FORMATS:
+            try:
+                day = datetime.strptime(cleaned, pattern)
+            except ValueError:
+                continue
+            if day.year < 1900:
+                break
+            return True, {"answer": day.strftime("%Y-%m-%d"), "answerRaw": raw}
+        return False, {}
+    if answer_type == "link":
+        match = _LINK_RE.match(raw)
+        if match is None or (not match.group(1) and not raw.lower().startswith("www.")):
+            return False, {}
+        return True, {"answer": raw if match.group(1) else f"https://{raw}", "answerRaw": raw}
+    if answer_type == "rating":
+        if raw not in ("1", "2", "3", "4", "5"):
+            return False, {}
+        return True, {"answer": int(raw), "answerRaw": raw}
     if answer_type == "choice":
         labels = _choice_labels(spec)
         folded = raw.casefold()
@@ -190,6 +250,11 @@ def validate_answer(spec: Dict[str, Any], text: Optional[str]) -> Tuple[bool, Di
         try:
             value = float(raw.replace(",", ""))
         except ValueError:
+            return False, {}
+        if not math.isfinite(value):
+            return False, {}
+        low, high = spec.get("minValue"), spec.get("maxValue")
+        if (low is not None and value < low) or (high is not None and value > high):
             return False, {}
         normalized: Any = int(value) if value.is_integer() else value
         return True, {"answer": normalized, "answerRaw": raw}
@@ -272,7 +337,12 @@ def _run_state(db: Session, snap: Dict[str, Any]) -> str:
 
 
 def _claim_and_resume(
-    db: Session, snap: Dict[str, Any], *, branch: Optional[str], output: Dict[str, Any]
+    db: Session,
+    snap: Dict[str, Any],
+    *,
+    branch: Optional[str],
+    output: Dict[str, Any],
+    failure: Optional[str] = None,
 ) -> bool:
     """Claim a parked run's wait and resume it in ONE commit (`resume_run`
     commits the delete together with the run's new status). Nothing resumed, or
@@ -288,7 +358,7 @@ def _claim_and_resume(
         )
         resumed = bool(deleted) and resume_run(
             db, snap["run_id"], snap["tenant_id"],
-            node_id=snap["node_id"], output=output, branch=branch,
+            node_id=snap["node_id"], output=output, branch=branch, failure=failure,
         ) is not None
     except Exception:
         db.rollback()
@@ -347,6 +417,86 @@ def _send(db: Session, snap: Dict[str, Any], body: str) -> None:
         logger.exception("workflow wait %s: re-ask send failed", snap["id"])
 
 
+def _invalid_is_wired(db: Session, snap: Dict[str, Any]) -> bool:
+    """Whether the run's own graph has an edge on the question's Invalid path."""
+    definition = (
+        db.query(WorkflowRun.definition_snapshot_json)
+        .filter(WorkflowRun.id == snap["run_id"], WorkflowRun.tenant_id == snap["tenant_id"])
+        .scalar()
+    )
+    from app.workflow_engine.schemas import parse_definition
+
+    return any(
+        edge.source == snap["node_id"] and edge.sourcePort == PORT_INVALID
+        for edge in parse_definition(definition).edges
+    )
+
+
+def _save_answer(db: Session, snap: Dict[str, Any], value: Any) -> Optional[str]:
+    """Put a valid answer on the contact (field, tag) before the run goes on,
+    through the same actions the Update contact field and Add tag steps use.
+    Returns why it could not be saved, or ``None``."""
+    spec = snap["spec"]
+    field_key, tag_id = spec.get("saveFieldKey"), spec.get("saveTagId")
+    if not (field_key or tag_id):
+        return None
+    from app.workflow_engine.entity_events import set_origin
+
+    from . import workflow_actions as actions
+
+    run = (
+        db.query(WorkflowRun)
+        .filter(WorkflowRun.id == snap["run_id"], WorkflowRun.tenant_id == snap["tenant_id"])
+        .first()
+    )
+    ctx = dict((run.resume_state_json or {}).get("ctx") or {})
+    # The answer is the contact's own text: it goes in as a value, never as a
+    # template that could name other run values.
+    ctx["_answer.value"] = str(value)
+    contact_id = snap["contact_id"]
+    previous = set_origin(
+        db, {"run_id": run.id, "workflow_id": run.workflow_id, "depth": run.depth or 0}
+    )
+    try:
+        if field_key:
+            actions.omnichannel_update_field(
+                db, snap["tenant_id"],
+                {"contactId": contact_id, "fieldKey": field_key, "value": "{{ _answer.value }}"},
+                ctx,
+            )
+        if tag_id:
+            actions.omnichannel_add_tag(
+                db, snap["tenant_id"], {"contactId": contact_id, "tagId": tag_id}, ctx
+            )
+    except actions.ActionError as exc:
+        db.rollback()
+        return str(exc)
+    except Exception:  # noqa: BLE001 - the run must not stay waiting on a fault
+        logger.exception("workflow wait %s: saving the answer failed", snap["id"])
+        db.rollback()
+        return "The answer could not be saved."
+    finally:
+        set_origin(db, previous)
+    return None
+
+
+def schedule_wait_deadline(wait_id: str, tenant_id: str, deadline_at: datetime) -> None:
+    """Give a short wait its own timer. Best-effort: the sweep still covers it."""
+    if deadline_at - _now() > OWN_TIMER_MAX:
+        return
+    from app.config import settings
+    from app.workflow_engine.worker import omnichannel_wait_deadline_task
+
+    if settings.celery_task_always_eager:
+        return  # an eager call would run now, long before the deadline
+    try:
+        omnichannel_wait_deadline_task.apply_async(
+            args=[wait_id, tenant_id], eta=deadline_at + timedelta(milliseconds=500)
+        )
+    except Exception:  # noqa: BLE001 - a broker fault never fails the step
+        logger.exception("workflow wait %s: its timer was not queued", wait_id)
+
+
 def resume_from_inbound(
     db: Session,
     *,
@@ -354,6 +504,7 @@ def resume_from_inbound(
     tenant_id: str,
     text: Optional[str],
     arrived_at: Optional[datetime] = None,
+    location: Optional[Dict[str, Any]] = None,
 ) -> bool:
     """The inbound hook (AC-WFP-45/46/47). Returns True when the message was
     CONSUMED by an open question - the caller then skips its
@@ -375,11 +526,18 @@ def resume_from_inbound(
         _claim_delete(db, snap)  # a stale row would block the next question
         return False
     spec = snap["spec"]
-    ok, output = validate_answer(spec, text)
+    ok, output = validate_answer(spec, text, location)
     if ok:
+        failure = None
+        if spec.get("saveFieldKey") or spec.get("saveTagId"):
+            # One message saves: the same slot claim a re-ask takes.
+            if not _claim_retry(db, snap, snap["retry_count"]):
+                return True
+            failure = _save_answer(db, snap, output["answer"])
         # False = lost the race, another worker resumed it.
         return _claim_and_resume(
-            db, snap, branch=PORT_ANSWER, output={**output, "timedOut": False, "reason": ""}
+            db, snap, branch=PORT_ANSWER, output={**output, "timedOut": False, "reason": ""},
+            failure=failure,
         )
 
     retry_limit = int(spec.get("retryLimit") or 0)
@@ -390,16 +548,18 @@ def resume_from_inbound(
         _send(db, snap, str(spec.get("retryMessage") or "").strip() or question_text(spec))
         return True
 
-    # Retry cap reached - close the wait and take the timeout port.
+    # Retry cap reached - close the wait: the Invalid path when wired,
+    # otherwise the timeout port.
+    invalid = _invalid_is_wired(db, snap)
     return _claim_and_resume(
         db,
         snap,
-        branch=PORT_TIMEOUT,
+        branch=PORT_INVALID if invalid else PORT_TIMEOUT,
         output={
             "answer": None,
             "answerRaw": (text or "").strip(),
             "answerKey": None,
-            "timedOut": True,
+            "timedOut": not invalid,
             "reason": "invalid",
         },
     )
@@ -440,19 +600,25 @@ def _cancel_runs_without_wait(db: Session, limit: int) -> int:
 
 
 def sweep_due_waits(
-    db: Session, *, now: Optional[datetime] = None, limit: int = SWEEP_BATCH
+    db: Session,
+    *,
+    now: Optional[datetime] = None,
+    limit: int = SWEEP_BATCH,
+    only: Optional[Tuple[str, str]] = None,
 ) -> Dict[str, int]:
     """Beat sweep (AC-WFP-49/50, D-A5-10). Idempotent, bounded, tenant-scoped
     per row: a question times out on its `timeout` port, a plain wait resumes on
     its single out port. A row whose run is not parked yet is left for the next
     tick; a row whose run is gone is discarded with a log. A parked run that
-    has no row is cancelled."""
+    has no row is cancelled. ``only`` = ``(wait_id, tenant_id)`` is one wait's
+    own timer: that row, if due, and nothing else."""
     current = now or _now()
     batch = max(1, min(limit, SWEEP_BATCH))
+    due = db.query(WorkflowWait).filter(WorkflowWait.deadline_at <= current)
+    if only is not None:
+        due = due.filter(WorkflowWait.id == only[0], WorkflowWait.tenant_id == only[1])
     rows = (
-        db.query(WorkflowWait)
-        .filter(WorkflowWait.deadline_at <= current)
-        .order_by(WorkflowWait.deadline_at.asc())
+        due.order_by(WorkflowWait.deadline_at.asc())
         .limit(batch)
         .all()
     )
@@ -501,6 +667,8 @@ def sweep_due_waits(
             logger.exception("workflow wait sweep failed for run %s", snap["run_id"])
             db.rollback()
     cancelled = 0
+    if only is not None:
+        return {"resumed": resumed, "discarded": discarded, "cancelled": cancelled}
     try:
         cancelled = _cancel_runs_without_wait(db, batch)
     except Exception:  # noqa: BLE001 - the recovery never breaks the sweep

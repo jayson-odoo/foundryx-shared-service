@@ -43,7 +43,12 @@ from app.workflow_engine.parking import (  # re-exported (plan 31 §5.6)
     WorkflowPaused,
     run_wait_cleanup,
 )
-from app.workflow_engine.registry import get_action, matches_show_when
+from app.workflow_engine.registry import (
+    FAILED_PORT,
+    StepFailed,
+    get_action,
+    matches_show_when,
+)
 from app.workflow_engine.schemas import (
     WorkflowNodeModel,
     parse_definition,
@@ -417,6 +422,40 @@ def _taken_port(node: WorkflowNodeModel, output: Dict[str, Any]) -> Optional[str
     return None
 
 
+def _has_failed_path(node: WorkflowNodeModel) -> bool:
+    action = get_action(node.type) if node.kind == "action" else None
+    return action is not None and action.failed_path
+
+
+def _failed_output(
+    node: WorkflowNodeModel, exc: Exception, out_edges: Dict[str, List]
+) -> Optional[Dict[str, Any]]:
+    """The output of a refused step that goes down its Failed path, or ``None``
+    when the failure ends the run: not a refusal, a database error (the session
+    is unusable), no Failed path on this step, or nothing wired to it."""
+    if not isinstance(exc, StepFailed) or is_db_error(exc) or not _has_failed_path(node):
+        return None
+    if not any(port == FAILED_PORT for port, _ in out_edges.get(node.id, [])):
+        return None
+    return {**exc.output, "failed": True, "error": str(exc)}
+
+
+def _activate_failed(
+    node: WorkflowNodeModel,
+    out_edges: Dict[str, List],
+    active: set,
+    taken_pred: Optional[Dict[str, List[str]]] = None,
+    taken_edges: Optional[list] = None,
+) -> None:
+    for port, target in out_edges.get(node.id, []):
+        if port == FAILED_PORT:
+            active.add(target)
+            if taken_edges is not None:
+                taken_edges.append([node.id, target])
+            if taken_pred is not None:
+                taken_pred.setdefault(target, []).append(node.id)
+
+
 def _activate_targets(
     node: WorkflowNodeModel,
     output: Dict[str, Any],
@@ -426,8 +465,11 @@ def _activate_targets(
     taken_edges: Optional[list] = None,
 ) -> None:
     branch = _taken_port(node, output)
+    skip_failed = _has_failed_path(node)
     for port, target in out_edges.get(node.id, []):
         if branch is not None and port != branch:
+            continue
+        if skip_failed and port == FAILED_PORT:
             continue
         active.add(target)
         if taken_edges is not None:
@@ -517,6 +559,16 @@ def _walk(
             rn.status = NODE_FAILED
             node_error = _failure_text(exc, "The step could not be completed")
             rn.error = node_error
+            handled = _failed_output(node, exc, out_edges)
+            if handled is not None:
+                # The step stays marked failed in the trace; the run goes on
+                # down the Failed path only. It is never run again.
+                rn.output_json = handled
+                set_node_output(ctx, node.id, handled)
+                _activate_failed(node, out_edges, active, taken_edges=taken_edges)
+                rn.finished_at = _now()
+                db.add(rn)
+                continue
             runtime = getattr(exc, "runtime", None)
             if isinstance(runtime, dict):
                 # Keep the bounded console/termination of a failed Code
@@ -731,6 +783,8 @@ def run_workflow(db: Session, run_id: str) -> WorkflowRun:
                 ctx, active, completed_stateful, paused_index
             )
         else:
+            if resume_state and resume_state.get("abort"):
+                failed, run.error = True, resume_state["abort"]
             run.status = RUN_FAILED if failed else RUN_SUCCESS
             run.finished_at = _now()
             run.paused_node_id = None
@@ -758,6 +812,7 @@ def resume_run(
     node_id: str,
     output: Dict[str, Any],
     branch: Optional[str] = None,
+    failure: Optional[str] = None,
 ) -> Optional[WorkflowRun]:
     """Continue a parked run from ``node_id`` with that node's final ``output``
     (plan sprint-4/31 S4, D-A5-6, AC-WFP-42).
@@ -773,6 +828,9 @@ def resume_run(
     (Wait). The run returns to ``pending`` and is re-dispatched through the
     EXISTING ``dispatch_persisted_run``, so a serialized definition keeps its
     FIFO ordering and its Redis lease semantics unchanged.
+
+    ``failure`` says the parked step could not finish: it takes its Failed path
+    when one is wired, and ends the run as a failed step does otherwise.
 
     Returns ``None`` (never raises) when the run is gone or is no longer parked
     at that node - a duplicate resume (two inbound messages, a sweep racing a
@@ -801,13 +859,22 @@ def resume_run(
     if node is None:
         return None
 
+    if failure is not None:
+        output = {**output, "failed": True, "error": failure}
     set_node_output(ctx, node_id, output)
-    # Activate the taken port's targets - `_taken_port` reads the branching
-    # node's `ports`, so a caller only has to say WHICH port it resumed on.
-    _activate_targets(
-        node, {**output, "branch": branch} if branch is not None else output,
-        _out_edges(doc), active, taken_edges=ctx.get("_workflow.taken"),
-    )
+    out_edges = _out_edges(doc)
+    abort = None
+    if failure is None:
+        # Activate the taken port's targets - `_taken_port` reads the branching
+        # node's `ports`, so a caller only has to say WHICH port it resumed on.
+        _activate_targets(
+            node, {**output, "branch": branch} if branch is not None else output,
+            out_edges, active, taken_edges=ctx.get("_workflow.taken"),
+        )
+    elif any(port == FAILED_PORT for port, _ in out_edges.get(node_id, [])):
+        _activate_failed(node, out_edges, active, taken_edges=ctx.get("_workflow.taken"))
+    else:
+        abort, active = f"Node failed: {failure}", set()
 
     # The parked node's trace row already exists (written SUCCESS + parked at
     # suspension) - complete it in place rather than adding a second row.
@@ -820,11 +887,13 @@ def resume_run(
     )
     if parked_row is not None:
         parked_row.output_json = output
-        parked_row.status = NODE_SUCCESS
+        parked_row.status = NODE_SUCCESS if failure is None else NODE_FAILED
+        parked_row.error = failure
         parked_row.finished_at = _now()
         db.add(parked_row)
 
-    run.resume_state_json = _park_state(ctx, active, completed_stateful, index)
+    state = _park_state(ctx, active, completed_stateful, index)
+    run.resume_state_json = {**state, "abort": abort} if abort else state
     run.paused_node_id = None
     run.status = RUN_PENDING
     run.error = None
@@ -921,6 +990,25 @@ def debug_execute(
                 output = _execute_node(db, run.tenant_id, node, ctx)
             except Exception as exc:  # noqa: BLE001 - mirror run_workflow: a node
                 # failure halts the pass here (D14), never a 500 (AC-ASR-11).
+                handled = _failed_output(node, exc, out_edges)
+                if handled is not None:
+                    set_node_output(ctx, node.id, handled)
+                    recomputed.add(node.id)
+                    touched.append(
+                        {
+                            "nodeId": node.id,
+                            "nodeType": node.type,
+                            "status": NODE_FAILED,
+                            "inputJson": _node_input_json(node, ctx),
+                            "outputJson": handled,
+                            "error": str(exc),
+                        }
+                    )
+                    if is_target:
+                        break
+                    if reached:
+                        _activate_failed(node, out_edges, active, taken_pred)
+                    continue
                 runtime = getattr(exc, "runtime", None)
                 input_json = _node_input_json(node, ctx)
                 if isinstance(runtime, dict):

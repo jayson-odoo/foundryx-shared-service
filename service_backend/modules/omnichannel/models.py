@@ -993,6 +993,25 @@ class WorkflowOwner(OmniBase):
     created_at = Column(UTCDateTime(), server_default=func.now(), nullable=False)
 
 
+class WorkflowFile(OmniBase):
+    """A file uploaded for a Send message step (ecohub-nextjs #1477). A NULL
+    ``workspace_id`` is a dashboard upload, usable across the organisation."""
+
+    __tablename__ = "workflow_files"
+
+    id = Column(String, primary_key=True)
+    tenant_id = Column(String, nullable=False, index=True)
+    workspace_id = Column(String, nullable=True, index=True)
+    storage_key = Column(String, nullable=False)
+    name = Column(String, nullable=False)
+    mime_type = Column(String, nullable=False)
+    size_bytes = Column(Integer, nullable=False)
+    kind = Column(String, nullable=False)
+    created_by = Column(String, nullable=True)
+    created_at = Column(UTCDateTime(), server_default=func.now(), nullable=False)
+    checked_at = Column(UTCDateTime(), nullable=True)
+
+
 class HostConnection(OmniBase):
     """The host app a workspace's workflows may call (the signed host step).
 

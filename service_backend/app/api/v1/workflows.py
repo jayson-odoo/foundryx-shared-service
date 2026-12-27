@@ -1,9 +1,9 @@
 """Workflow engine endpoints (plan sprint-2/08) - gated workflows.read /
 .manage / .run. Tenant-scoped: a tenant only ever sees/acts on its own
 workflows (scope = the authed user's tenant)."""
-from typing import List, Optional
+from typing import Any, List, Optional
 
-from fastapi import APIRouter, Depends, HTTPException, Query, status
+from fastapi import APIRouter, Body, Depends, HTTPException, Query, status
 from pydantic import ValidationError
 from sqlalchemy.orm import Session
 
@@ -23,6 +23,8 @@ from app.schemas.workflow import (
     WorkflowRunListResponse,
     WorkflowRunRequest,
     WorkflowListResponse,
+    WorkflowNameOut,
+    WorkflowSecretOut,
     WorkflowSettingsOut,
     WorkflowSettingsUpdate,
     WorkflowUpdateRequest,
@@ -37,7 +39,7 @@ from app.services.workflow_service import (
     WorkflowPermissionError,
     WorkflowService,
 )
-from app.workflow_engine import WorkflowValidationError
+from app.workflow_engine import WorkflowValidationError, secret_headers
 from app.workflow_engine.registry import TriggerTestDataError
 
 router = APIRouter()
@@ -131,6 +133,53 @@ def workflow_metadata(
     )
 
 
+# ---- secret headers (ecohub-nextjs #1486): write-only ----
+# `Any` bodies: a validation error would echo the value back.
+
+
+@router.post("/secrets", response_model=WorkflowSecretOut, status_code=status.HTTP_201_CREATED)
+def create_secret(
+    payload: Any = Body(None),
+    current_user: User = Depends(require_permission("workflows.http")),
+    db: Session = Depends(get_db),
+) -> WorkflowSecretOut:
+    try:
+        row = secret_headers.create(
+            db, current_user.tenant_id, None, payload, created_by=current_user.id
+        )
+    except secret_headers.SecretError as exc:
+        raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY, str(exc)) from None
+    return WorkflowSecretOut(secretId=row.id, host=row.host)
+
+
+@router.put("/secrets/{secret_id}", response_model=WorkflowSecretOut)
+def replace_secret(
+    secret_id: str,
+    payload: Any = Body(None),
+    current_user: User = Depends(require_permission("workflows.http")),
+    db: Session = Depends(get_db),
+) -> WorkflowSecretOut:
+    try:
+        row = secret_headers.replace(db, current_user.tenant_id, None, secret_id, payload)
+    except secret_headers.SecretError as exc:
+        raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY, str(exc)) from None
+    if row is None:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "Secret not found.")
+    return WorkflowSecretOut(secretId=row.id, host=row.host)
+
+
+@router.get("/readable-tokens", response_model=List[WorkflowNameOut])
+def readable_tokens(
+    current_user: User = Depends(require_permission("workflows.read")),
+    db: Session = Depends(get_db),
+) -> List[WorkflowNameOut]:
+    """The automations whose draft still holds a readable header token."""
+    return [
+        WorkflowNameOut(id=row_id, name=name)
+        for row_id, name in WorkflowService(db).readable_token_holders(current_user.tenant_id)
+    ]
+
+
 @router.get("/settings", response_model=WorkflowSettingsOut)
 def get_workflow_settings(
     current_user: User = Depends(require_permission("workflows.manage")),
@@ -216,6 +265,8 @@ def create_workflow(
         )
     except WorkflowPermissionError as exc:
         raise HTTPException(status.HTTP_403_FORBIDDEN, str(exc))
+    except WorkflowValidationError as exc:
+        raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY, "; ".join(exc.issues))
     return service.to_detail(wf)
 
 
@@ -240,6 +291,8 @@ def update_workflow(
         raise HTTPException(status.HTTP_404_NOT_FOUND, "Workflow not found.")
     except WorkflowPermissionError as exc:
         raise HTTPException(status.HTTP_403_FORBIDDEN, str(exc))
+    except WorkflowValidationError as exc:
+        raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY, "; ".join(exc.issues))
     return service.to_detail(wf)
 
 

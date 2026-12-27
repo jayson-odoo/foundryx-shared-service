@@ -9,9 +9,9 @@ JWT `require_module` gate - service-active is re-checked inside the dependency.
 import json
 import re
 from datetime import datetime
-from typing import Optional, Union
+from typing import Any, Optional, Union
 
-from fastapi import APIRouter, Depends, Header, Query, Request, Response, status
+from fastapi import APIRouter, Body, Depends, Header, Query, Request, Response, status
 from fastapi.concurrency import run_in_threadpool
 from fastapi.encoders import jsonable_encoder
 from fastapi.exceptions import RequestValidationError
@@ -22,10 +22,13 @@ from sqlalchemy.orm import Session
 
 from app.api_errors import ApiError
 from app.gateway_body_cap import is_multipart
+from app.workflow_engine import secret_headers
+from app.schemas.workflow import WorkflowSecretOut
 from app.database import get_db
 
 from ..api_auth import ApiWorkspace, get_api_workspace
 from ..schemas import (
+    WorkflowFileResponse,
     MessageItem,
     PublicContactListResponse,
     PublicMessageListResponse,
@@ -93,6 +96,7 @@ from ..services import (
     incoming_webhooks,
     payload_version,
     run_stops,
+    workflow_files,
 )
 from ..services.business_hours import BusinessHoursService
 from ..services.key_workflows import KeyWorkflowService, put_business_hours
@@ -1176,6 +1180,86 @@ def _host_connection_item(row) -> PublicHostConnectionItem:
         url=row.url,
         actions=list(row.actions_json or []),
         updatedAt=row.updated_at,
+    )
+
+
+@router.post(
+    "/workflows/files", response_model=WorkflowFileResponse, status_code=status.HTTP_201_CREATED
+)
+async def upload_workflow_file(
+    request: Request,
+    api_ws: ApiWorkspace = Depends(get_api_workspace),
+    db: Session = Depends(get_db),
+) -> WorkflowFileResponse:
+    """Store one file (multipart part ``file``) for a Send message step of this
+    key's workspace (ecohub-nextjs #1477)."""
+    unreadable = ApiError(
+        422, "invalid_request", "A multipart body with one file part is required.", {"field": "file"}
+    )
+    if not is_multipart(request.headers.get("content-type", "")):
+        raise unreadable
+    try:
+        form = await request.form(max_files=1, max_fields=1)
+    except StarletteHTTPException:
+        raise unreadable from None
+    upload = form.get("file")
+    if upload is None or isinstance(upload, str):
+        raise unreadable
+    content = await upload.read(workflow_files.MAX_FILE_BYTES + 1)
+    try:
+        row = await run_in_threadpool(
+            workflow_files.store_upload,
+            db,
+            api_ws.tenant_id,
+            api_ws.workspace_id,
+            content=content,
+            filename=upload.filename,
+            created_by=f"apikey:{api_ws.key_id}",
+        )
+    except workflow_files.WorkflowFileError as exc:
+        raise workflow_files.upload_error(exc) from None
+    return WorkflowFileResponse(**workflow_files.upload_response(row))
+
+
+def _secret_response(call) -> WorkflowSecretOut:
+    try:
+        row = call()
+    except secret_headers.SecretError as exc:
+        raise ApiError(422, "invalid_request", str(exc), {"field": exc.field}) from None
+    if row is None:
+        raise ApiError(404, "not_found", "Secret not found.")
+    return WorkflowSecretOut(secretId=row.id, host=row.host)
+
+
+@router.post(
+    "/workflows/secrets", response_model=WorkflowSecretOut, status_code=status.HTTP_201_CREATED
+)
+def create_workflow_secret(
+    payload: Any = Body(None),  # `Any`: a validation error would echo the value
+    api_ws: ApiWorkspace = Depends(get_api_workspace),
+    db: Session = Depends(get_db),
+) -> WorkflowSecretOut:
+    """Store a secret header value of this key's workspace (ecohub-nextjs
+    #1486). No route returns it."""
+    return _secret_response(
+        lambda: secret_headers.create(
+            db, api_ws.tenant_id, api_ws.workspace_id, payload,
+            created_by=f"apikey:{api_ws.key_id}",
+        )
+    )
+
+
+@router.put("/workflows/secrets/{secret_id}", response_model=WorkflowSecretOut)
+def replace_workflow_secret(
+    secret_id: str,
+    payload: Any = Body(None),
+    api_ws: ApiWorkspace = Depends(get_api_workspace),
+    db: Session = Depends(get_db),
+) -> WorkflowSecretOut:
+    return _secret_response(
+        lambda: secret_headers.replace(
+            db, api_ws.tenant_id, api_ws.workspace_id, secret_id, payload
+        )
     )
 
 

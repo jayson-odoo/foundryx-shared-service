@@ -50,6 +50,7 @@ from app.workflow_engine.registry import (
 from app.workflow_engine.actions.branch_actions import BRANCH_TYPE, branch_paths
 from app.workflow_engine.schemas import definition_issues, parse_definition
 
+from app.workflow_engine import secret_headers
 from ..models import (
     Channel,
     CloseReason,
@@ -85,7 +86,14 @@ from ..schemas import (
     PublicWorkflowVersionItem,
     PublicWorkflowVersionListResponse,
 )
-from . import host_connection_service, incoming_webhooks, lifecycle_service, run_stops
+from . import (
+    host_connection_service,
+    incoming_webhooks,
+    lifecycle_service,
+    messaging_policy,
+    run_stops,
+    workflow_files,
+)
 from .condition_contact import ACTION_KEY as READ_CONTACT, catalog_facts, declares_read_contact, reads_host
 from .host_assign import MAX_STAFF, staff_ids, supports_assign_to
 from .host_field_update import HOST_KEY_PREFIX
@@ -123,6 +131,7 @@ KEY_WORKFLOW_NODE_TYPES = frozenset(
         "omnichannel.send_message",
         "omnichannel.add_tag",
         "omnichannel.remove_tag",
+        "omnichannel.update_tags",
         "omnichannel.update_field",
         "omnichannel.update_lifecycle",
         "omnichannel.open_conversation",
@@ -348,6 +357,11 @@ def pinning_issues(
                     Channel.tenant_id == tenant_id,
                     Channel.workspace_id == workspace_id,
                 )
+            elif f.type == "omnichannelFile":
+                ok = workflow_files.is_link(value) or (
+                    workflow_files.find_file(db, tenant_id, workspace_id, value, own_only=True)
+                    is not None
+                )
             elif f.type == "omnichannelTag":
                 ok = exists(
                     ContactTag,
@@ -430,6 +444,39 @@ def pinning_issues(
                         field=key,
                     )
                 )
+    out += _send_file_issues(db, tenant_id, workspace_id, doc)
+    return out
+
+
+def _send_file_issues(db: Session, tenant_id: str, workspace_id: str, doc: Any) -> List[DefinitionIssue]:
+    """A stored file whose type the step's named channel cannot carry."""
+    out: List[DefinitionIssue] = []
+    for node in doc.nodes:
+        if node.type != "omnichannel.send_message" or node.config.get("mode") != "file":
+            continue
+        file_id, channel_id = _literal(node.config, "file"), _literal(node.config, "channelId")
+        if file_id is None or channel_id is None:
+            continue
+        row = workflow_files.find_file(db, tenant_id, workspace_id, file_id, own_only=True)
+        channel_type = (
+            db.query(Channel.channel_type)
+            .filter(
+                Channel.id == channel_id,
+                Channel.tenant_id == tenant_id,
+                Channel.workspace_id == workspace_id,
+            )
+            .scalar()
+        )
+        if row is None or channel_type is None:
+            continue  # reported by the id checks above
+        try:
+            messaging_policy.assert_kind_supported(channel_type, row.kind)
+        except messaging_policy.PolicyRejected as exc:
+            out.append(
+                DefinitionIssue(
+                    "invalid_definition", f'Node "{node.id}": {exc.message}', node_id=node.id, field="file"
+                )
+            )
     return out
 
 
@@ -526,6 +573,25 @@ def header_issues(doc: Any) -> List[DefinitionIssue]:
     return out
 
 
+def owner_workspace_of(db: Session, tenant_id: str, workflow_id: str) -> Optional[str]:
+    """The workspace of a key-owned workflow, ``None`` for a dashboard one."""
+    return (
+        db.query(WorkflowOwner.workspace_id)
+        .filter(WorkflowOwner.tenant_id == tenant_id, WorkflowOwner.workflow_id == workflow_id)
+        .scalar()
+    )
+
+
+def secret_issues(db: Session, tenant_id: str, workspace_id: str, doc: Any) -> List[DefinitionIssue]:
+    """A secret header must be this workspace's own, for the URL's host."""
+    return [
+        DefinitionIssue(
+            "invalid_definition", f'Node "{node_id}": {message}', node_id=node_id, field="headers"
+        )
+        for node_id, message in secret_headers.reference_issues(db, tenant_id, workspace_id, doc)
+    ]
+
+
 def _gate_issues(doc: Any, workflow_id: Optional[str] = None) -> List[DefinitionIssue]:
     return [
         DefinitionIssue("invalid_definition", message)
@@ -582,6 +648,7 @@ def check_for_save(
     stamped_doc = _parse(stamped)
     issues = pinning_issues(db, tenant_id, workspace_id, stamped_doc, key_id)
     issues += header_issues(stamped_doc)
+    issues += secret_issues(db, tenant_id, workspace_id, stamped_doc)
     if issues:
         raise issues[0].to_error()
     return stamped
@@ -1118,6 +1185,7 @@ class KeyWorkflowService:
         issues += header_issues(stamped_doc)
         issues += shortcut_form_issues(stamped_doc)
         issues += webhook_trigger_issues(stamped_doc)
+        issues += secret_issues(self.db, tenant_id, workspace_id, stamped_doc)
         issues += _gate_issues(stamped_doc)
         return self._validate_response(issues)
 
@@ -1146,6 +1214,7 @@ class KeyWorkflowService:
         issues += header_issues(doc)
         issues += shortcut_form_issues(doc)
         issues += webhook_trigger_issues(doc)
+        issues += secret_issues(self.db, tenant_id, workspace_id, doc)
         issues += _gate_issues(doc, workflow_id=wf.id)
         if issues:
             raise issues[0].to_error()
@@ -1188,7 +1257,7 @@ class KeyWorkflowService:
         _offer_shortcut_form(nodes)
         _offer_webhook_address(nodes)
         channels = (
-            self.db.query(Channel.id, Channel.name)
+            self.db.query(Channel.id, Channel.name, Channel.channel_type)
             .filter(
                 Channel.tenant_id == tenant_id,
                 Channel.workspace_id == workspace_id,
@@ -1199,7 +1268,9 @@ class KeyWorkflowService:
             .all()
         )
         options = {
-            "channels": [{"id": c.id, "name": c.name} for c in channels],
+            "channels": [
+                {"id": c.id, "name": c.name, "channelType": c.channel_type} for c in channels
+            ],
             "contactTags": entry.get("contactTags", []),
             "contactFields": entry.get("contactFields", []),
             "lifecycleStages": entry.get("lifecycleStages", []),

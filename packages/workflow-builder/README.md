@@ -58,6 +58,8 @@ Branch lines on the canvas (always on; the fallback is the colour they always ha
 | `--fx-branch-timeout` | Ask a question: Timeout | `#d97706` |
 | `--fx-branch-inside` | Business hours: Inside hours | `#16a34a` |
 | `--fx-branch-outside` | Business hours: Outside hours | `#64748b` |
+| `--fx-branch-failed` | Send message, Ask a question, HTTP request: Failed | `#dc2626` |
+| `--fx-branch-invalid` | Ask a question: Invalid | `#ea580c` |
 
 Foundryx palette (only while the palette switch is on, see below):
 

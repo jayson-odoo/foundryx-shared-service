@@ -18,7 +18,7 @@ const entry = {
       key: 'toStageId',
       label: 'To stage',
       type: 'omnichannelLifecycleStages',
-      options: [{ value: '__none__', label: 'Stage cleared' }],
+      options: [{ value: '__no_stage__', label: 'Stage cleared' }],
     },
   ],
 } as NodeCatalogEntry;
@@ -59,6 +59,6 @@ describe('Lifecycle stages field', () => {
     );
     fireEvent.click(screen.getByRole('combobox', { name: 'To stage' }));
     fireEvent.click(await screen.findByText('Stage cleared'));
-    expect(onConfigChange).toHaveBeenLastCalledWith('t', { toStageId: ['s1', '__none__'] });
+    expect(onConfigChange).toHaveBeenLastCalledWith('t', { toStageId: ['s1', '__no_stage__'] });
   });
 });
