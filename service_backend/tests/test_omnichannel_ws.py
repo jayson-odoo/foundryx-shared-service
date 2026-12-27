@@ -5,6 +5,9 @@ relay: a realtime.publish on the workspace room reaches a connected socket.
 Sync publisher + async WS consumer share one fakeredis FakeServer.
 """
 import json
+import queue
+import threading
+import time
 
 import fakeredis
 import fakeredis.aioredis
@@ -112,22 +115,44 @@ def test_jittered_interval_is_computed_once_per_socket_not_per_tick(monkeypatch)
 # so a staff or embed socket kept streaming after its access ended.
 
 
-def _open_until_closed(client, wid, token, revoke):
-    """Open a socket, revoke access, then publish a frame well after the next
-    check. A socket that was re-verified is closed by then (4403); one that
-    was not receives the frame."""
-    import time
+# Only a failing test waits this long. A passing one returns on the close.
+CLOSE_DEADLINE_SECONDS = 30.0
+READER_NAME = "ws-close-reader"
 
+
+def _open_until_closed(client, wid, token, revoke, deadline=CLOSE_DEADLINE_SECONDS):
+    """Open a socket, revoke access, then read until the server closes it and
+    return the close code. Fails if it is still open after `deadline` seconds.
+
+    The test client's read has no timeout, so it runs in a thread. Leaving the
+    socket's `with` block ends a read that is still waiting, and the thread is
+    joined so that nothing is left for the next test."""
+    outcome = queue.Queue()
+
+    def read():
+        try:
+            outcome.put((sock.receive_text(), None))
+        except BaseException as error:  # handed to the test's own thread
+            outcome.put((None, error))
+
+    reader = threading.Thread(target=read, name=READER_NAME, daemon=True)
     ws_module.set_reverify_seconds(0.05)
     try:
         with pytest.raises(WebSocketDisconnect) as exc:
             with client.websocket_connect(f"/omnichannel/ws?workspaceId={wid}&token={token}") as sock:
                 revoke()
-                time.sleep(0.3)
-                realtime.publish(wid, {"type": "message.status", "messageId": "after-revoke"})
-                sock.receive_text()
+                reader.start()
+                try:
+                    _, error = outcome.get(timeout=deadline)
+                except queue.Empty:
+                    pytest.fail(f"socket still open {deadline} s after access ended")
+                if error is not None:
+                    raise error
     finally:
         ws_module.set_reverify_seconds(60.0)
+        if reader.ident is not None:  # started
+            reader.join(timeout=5)
+            assert not reader.is_alive(), "the socket reader outlived its socket"
     return exc.value.code
 
 
@@ -164,6 +189,49 @@ def test_a_staff_socket_closes_when_its_user_is_trashed(client, session_factory)
     assert _open_until_closed(client, wid, _token(client), trash) == 4403
 
 
+def test_a_recheck_slower_than_usual_still_closes_the_socket(
+    client, session_factory, monkeypatch
+):
+    """A busy machine can delay the re-check: the close is waited for, not
+    assumed to have happened after a fixed time."""
+    authorize = ws_module._authorize
+
+    def slow_authorize(*args, **kwargs):
+        if kwargs.get("stamp_presence") is False:  # the re-check, not the handshake
+            time.sleep(0.5)
+        return authorize(*args, **kwargs)
+
+    monkeypatch.setattr(ws_module, "_authorize", slow_authorize)
+    test_a_staff_socket_closes_when_its_user_is_trashed(client, session_factory)
+
+
+def test_a_socket_that_stays_open_fails_and_leaves_nothing_behind(client, session_factory):
+    """The helper must not hang or pass when the socket is never closed, and a
+    failure must not leave its reader or a database session to the next test."""
+    open_sessions = set()
+
+    def tracked_session():
+        db = session_factory()
+        close = db.close
+
+        def tracked_close():
+            open_sessions.discard(db)
+            close()
+
+        db.close = tracked_close
+        open_sessions.add(db)
+        return db
+
+    ws_module.set_session_factory(tracked_session)
+    wid = _default_ws_id(session_factory)
+
+    with pytest.raises(pytest.fail.Exception, match="still open"):
+        _open_until_closed(client, wid, _token(client), lambda: None, deadline=1.0)
+
+    assert not [t for t in threading.enumerate() if t.name == READER_NAME]
+    assert not open_sessions
+
+
 def test_an_embed_socket_closes_when_its_workspace_is_trashed(client, session_factory):
     from modules.omnichannel.models import Workspace
     from tests.test_omnichannel_embed import _assertion, _exchange, _make_connection
@@ -185,7 +253,6 @@ def test_an_embed_socket_closes_once_its_token_expires(client, session_factory):
     """Security review of the pen-test fixes: rotating the embed secret stops new
     sessions, so an open embed socket must end with its token, as the REST calls
     do, or it would stream the workspace forever."""
-    import time
     from datetime import datetime, timedelta, timezone
 
     from jose import jwt
@@ -213,7 +280,6 @@ def test_an_embed_socket_closes_once_its_token_expires(client, session_factory):
 def test_an_open_staff_socket_outlives_its_token_expiry(client, session_factory):
     """The staff client takes a fresh token only when it reconnects, so expiry
     alone must not close an open staff socket; revocation does (above)."""
-    import time
     from datetime import datetime, timedelta, timezone
 
     from jose import jwt
