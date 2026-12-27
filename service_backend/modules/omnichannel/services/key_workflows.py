@@ -80,6 +80,7 @@ from ..schemas import (
     PublicWorkflowVersionListResponse,
 )
 from . import host_connection_service, lifecycle_service
+from .host_assign import MAX_STAFF, staff_ids, supports_assign_to
 from .host_field_update import HOST_KEY_PREFIX
 from .business_hours import BusinessHoursService, BusinessHoursValidationError
 from .public_gateway_service import PublicGatewayService
@@ -122,6 +123,7 @@ KEY_WORKFLOW_NODE_TYPES = frozenset(
         "omnichannel.wait",
         "omnichannel.business_hours",
         "omnichannel.host_call",
+        "omnichannel.assign_to",
         "http.request",
         # built-in branch node
         "if",
@@ -265,7 +267,7 @@ def lay_out_nodes(definition: Dict[str, Any]) -> Dict[str, Any]:
 
 
 def pinning_issues(
-    db: Session, tenant_id: str, workspace_id: str, doc: Any
+    db: Session, tenant_id: str, workspace_id: str, doc: Any, key_id: Optional[str] = None
 ) -> List[DefinitionIssue]:
     """Every literal id in a node config must belong to the key's workspace.
     Every lookup carries the tenant and the workspace."""
@@ -363,23 +365,38 @@ def pinning_issues(
                 )
             if not ok:
                 outside(node, f.key)
-    out += _host_call_issues(db, tenant_id, workspace_id, doc)
+    out += _host_call_issues(db, tenant_id, workspace_id, doc, key_id)
     return out
 
 
-def _host_call_issues(db: Session, tenant_id: str, workspace_id: str, doc: Any) -> List[DefinitionIssue]:
-    """A host-call step must name an action the workspace's host declares, and
-    give every input that action marks required and no input it does not know."""
-    nodes = [n for n in doc.nodes if n.type == "omnichannel.host_call"]
+def _host_call_issues(
+    db: Session, tenant_id: str, workspace_id: str, doc: Any, key_id: Optional[str]
+) -> List[DefinitionIssue]:
+    """A host-call step must name an action the host declares, and give every
+    input that action marks required and no input it does not know; an Assign to
+    step needs a host that declares it. ``key_id`` is the key that made the
+    automation: its host is the one the steps will call."""
+    nodes = [n for n in doc.nodes if n.type in ("omnichannel.host_call", "omnichannel.assign_to")]
     if not nodes:
         return []
-    declared = {a["key"]: a for a in host_connection_service.declared_actions(db, tenant_id, workspace_id)}
+    connection, refused = host_connection_service.resolve_host(db, tenant_id, workspace_id, key_id)
+    actions = list(connection.actions_json or []) if connection is not None else []
+    declared = {a["key"]: a for a in actions}
     out: List[DefinitionIssue] = []
 
     def bad(node: Any, field: str, message: str) -> None:
         out.append(DefinitionIssue("invalid_definition", f'Node "{node.id}": {message}', node_id=node.id, field=field))
 
     for node in nodes:
+        if refused:
+            bad(node, "action", refused)
+            continue
+        if node.type == "omnichannel.assign_to":
+            if not supports_assign_to(actions):
+                bad(node, "mode", "the host does not support the Assign to step.")
+            elif len(staff_ids(node.config.get("staffIds"))) > MAX_STAFF:
+                bad(node, "staffIds", f"pick at most {MAX_STAFF} people.")
+            continue
         key = str(node.config.get("action") or "").strip()
         action = declared.get(key)
         if action is None:
@@ -456,7 +473,11 @@ def _parse(definition: Dict[str, Any]) -> Any:
 
 
 def check_for_save(
-    db: Session, tenant_id: str, workspace_id: str, definition: Dict[str, Any]
+    db: Session,
+    tenant_id: str,
+    workspace_id: str,
+    definition: Dict[str, Any],
+    key_id: Optional[str] = None,
 ) -> Dict[str, Any]:
     """The save gate (create, update): shape, schemaVersion, node cap,
     allow-list, pinning. Returns the definition with the trigger workspace
@@ -472,7 +493,7 @@ def check_for_save(
         raise issues[0].to_error()
     stamped = stamp_trigger_workspace(definition, workspace_id)
     stamped_doc = _parse(stamped)
-    issues = pinning_issues(db, tenant_id, workspace_id, stamped_doc)
+    issues = pinning_issues(db, tenant_id, workspace_id, stamped_doc, key_id)
     issues += header_issues(stamped_doc)
     if issues:
         raise issues[0].to_error()
@@ -682,7 +703,7 @@ class KeyWorkflowService:
         description: str,
         definition: Dict[str, Any],
     ) -> PublicWorkflowItem:
-        definition = check_for_save(self.db, tenant_id, workspace_id, definition)
+        definition = check_for_save(self.db, tenant_id, workspace_id, definition, key_id)
         actor_id = actor_id_for_key(key_id)
         # Serialise creates in this workspace so the count below stays true.
         # The lock is held until the commit inside the core create, and the
@@ -750,7 +771,10 @@ class KeyWorkflowService:
     ) -> PublicWorkflowItem:
         wf = self._owned_or_404(tenant_id, workspace_id, workflow_id)
         if definition is not None:
-            definition = check_for_save(self.db, tenant_id, workspace_id, definition)
+            definition = check_for_save(
+                self.db, tenant_id, workspace_id, definition,
+                host_connection_service.creator_key_id(self.db, tenant_id, wf.id),
+            )
         # Lock the row so the stamp comparison and the write are one unit.
         locked = (
             self.db.query(Workflow)
@@ -784,7 +808,7 @@ class KeyWorkflowService:
 
     # ── validate, publish, catalog ───────────────────────────────────────────
     def validate(
-        self, tenant_id: str, workspace_id: str, definition: Dict[str, Any]
+        self, tenant_id: str, workspace_id: str, key_id: str, definition: Dict[str, Any]
     ) -> PublicValidateResponse:
         """Every problem a save or publish would raise, saving nothing."""
         if isinstance(definition, dict):
@@ -798,7 +822,7 @@ class KeyWorkflowService:
         issues += allow_list_issues(doc)
         stamped = stamp_trigger_workspace(definition, workspace_id)
         stamped_doc = _parse(stamped)
-        issues += pinning_issues(self.db, tenant_id, workspace_id, stamped_doc)
+        issues += pinning_issues(self.db, tenant_id, workspace_id, stamped_doc, key_id)
         issues += header_issues(stamped_doc)
         issues += _gate_issues(stamped_doc)
         return self._validate_response(issues)
@@ -821,7 +845,10 @@ class KeyWorkflowService:
         # The allow-list runs before any core call: the core publish has no
         # user here, so it would not gate node types itself.
         issues = allow_list_issues(doc)
-        issues += pinning_issues(self.db, tenant_id, workspace_id, doc)
+        issues += pinning_issues(
+            self.db, tenant_id, workspace_id, doc,
+            host_connection_service.creator_key_id(self.db, tenant_id, wf.id),
+        )
         issues += header_issues(doc)
         issues += _gate_issues(doc, workflow_id=wf.id)
         if issues:
@@ -829,18 +856,24 @@ class KeyWorkflowService:
         published = self.workflows.publish(wf.id, tenant_id, actor_id_for_key(key_id), actor=None)
         return public_workflow_item(published)
 
-    def catalog(self, tenant_id: str, workspace_id: str) -> PublicCatalogResponse:
+    def catalog(self, tenant_id: str, workspace_id: str, key_id: str) -> PublicCatalogResponse:
         # The same per-workspace pickers the dashboard editor reads, built for
         # the key's own workspace only.
         entries = self.workflows._omnichannel_workspace_options(tenant_id, workspace_id=workspace_id)
         entry = entries[0] if entries else {}
         members = [{"value": m["id"], "label": m["name"]} for m in entry.get("members", [])]
+        host_actions = host_connection_service.declared_actions(
+            self.db, tenant_id, workspace_id, key_id
+        )
+        offered = set(KEY_WORKFLOW_NODE_TYPES)
+        if not supports_assign_to(host_actions):
+            offered.discard("omnichannel.assign_to")
         nodes: List[Dict[str, Any]] = []
         for t in list_triggers():
             if t.key in KEY_WORKFLOW_NODE_TYPES:
                 nodes.append(_node_item("trigger", t, members))
         for a in list_actions():
-            if a.key in KEY_WORKFLOW_NODE_TYPES:
+            if a.key in offered:
                 nodes.append(_node_item("action", a, members))
         nodes.append(
             {
@@ -871,7 +904,7 @@ class KeyWorkflowService:
             "lifecycleStages": entry.get("lifecycleStages", []),
             "closeReasons": entry.get("closeReasons", []),
             "templates": entry.get("templates", []),
-            "hostActions": host_connection_service.declared_actions(self.db, tenant_id, workspace_id),
+            "hostActions": host_actions,
         }
         return PublicCatalogResponse(workspaceId=workspace_id, nodes=nodes, options=options)
 

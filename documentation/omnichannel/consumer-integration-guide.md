@@ -10,6 +10,7 @@
 >
 > | Date | Change |
 > |----|----|
+> | **2026-12-27** | **Assign to step, and a test server's own host registration** (section 6c). New workflow step `omnichannel.assign_to`, offered once your app declares `assign_staff` with a `mode` input. New `GET` / `PUT` / `DELETE /host-connection/this-key`: the host calls of automations made with that key go to its own address. Nothing changes for an app that uses neither. |
 > | **2026-12-22** | **Ad referral, version 3** (sections 3b, 6e, 7, 9.1). When a customer starts or resumes a chat from a Meta Click to WhatsApp, Click to Messenger or Click to Instagram ad, Foundryx now keeps the ad's identifiers. At payload version 3 (`X-Fx-Api-Version: 3`, or an endpoint with `payloadVersion: 3`) `MessageItem` gains `referral` (null when the message did not come from an ad), and a new `contact.referral` event reports an ad click on an existing thread that carried no message. Versions 1 and 2 are unchanged byte for byte, and an endpoint below version 3 is never sent `contact.referral`. Past messages have no referral: Meta did not send it to us before. |
 > | **2026-12-22** | **All runs and run retention under the API key** (section 6c). New `GET /workflows/runs` (every run of every workflow your workspace owns, newest first, filters `workflow_id`, `status`, `from`, `to`) and `GET` / `PUT /workflows/settings` (`runRetentionDays`, 1 to 3650, default 30). Additive and not breaking: no existing route, field or code changes. |
 > | **2026-12-21** | **Embed assertion `exp` is enforced** (section 12.2). An embed assertion must carry `exp`, at most 15 minutes ahead (60 s clock-skew allowance); otherwise `POST /embed/session` answers `401 invalid_assertion` with "Assertion must carry an exp claim." or "Assertion exp must be at most 15 minutes ahead." The guide already documented `exp = iat + 900`, so an assertion minted as documented is unaffected. |
@@ -857,7 +858,7 @@ Starts the **published** version of an owned, active workflow whose trigger is t
 Only these node types. Anything else is refused with `422 node_not_allowed`, naming the node id and `nodeType`, on create, edit, validate and publish. The check also runs when a run starts, whoever published the version, so a run with a node outside this list fails before any node executes.
 
 * **Triggers:** `omnichannel.message_received`, `omnichannel.conversation_opened`, `omnichannel.conversation_closed`, `omnichannel.conversation_assigned`, `omnichannel.contact_tag_added`, `omnichannel.contact_tag_removed`, `omnichannel.contact_field_changed`, `omnichannel.lifecycle_changed`, `omnichannel.broadcast_completed`, and `entity.shortcut` with `entityType` `omnichannel_contact` only.
-* **Actions:** `omnichannel.get_contact`, `omnichannel.send_message`, `omnichannel.add_tag`, `omnichannel.remove_tag`, `omnichannel.update_field`, `omnichannel.update_lifecycle`, `omnichannel.open_conversation`, `omnichannel.close_conversation`, `omnichannel.add_comment`, `omnichannel.ask_question`, `omnichannel.wait`, `omnichannel.business_hours`, `omnichannel.host_call`, `http.request`.
+* **Actions:** `omnichannel.get_contact`, `omnichannel.send_message`, `omnichannel.add_tag`, `omnichannel.remove_tag`, `omnichannel.update_field`, `omnichannel.update_lifecycle`, `omnichannel.open_conversation`, `omnichannel.close_conversation`, `omnichannel.add_comment`, `omnichannel.ask_question`, `omnichannel.wait`, `omnichannel.business_hours`, `omnichannel.host_call`, `omnichannel.assign_to`, `http.request`.
 * **Branch:** `if`.
 
 A node's `position` (`{ "x": 0, "y": 0 }`, finite numbers) is optional. On create, edit and validate, a node with no valid position is given one: `x` `0`, one row of 120 per node in definition order, starting 120 below the largest `y` you gave (or at `y` `0` when none), so the dashboard editor can draw it. Positions you gave that are valid are kept. The stored draft and every published version carry the positions.
@@ -903,6 +904,52 @@ Each run step sends one `POST` to `url` with a JSON body `{ "action", "workspace
 * `X-Fx-Idempotency-Key`: `{runId}:{nodeId}`. A retry of the same step repeats it.
 
 Answer `2xx` with `{ "result": { "<output key>": value } }` holding every declared output with its declared type. Any other status, a missing output or a wrong type fails the node. Later steps read an output as `nodes.<nodeId>.result.<key>`. A test or sandbox run does not call your app; the node succeeds with `skipped` true and no result.
+
+### Assigning a chat - `omnichannel.assign_to`
+
+The step asks your app to assign the chat. Your app owns the staff, the turn order and who may be assigned. To support it, declare an action `assign_staff` with an input `mode` (`{ "key": "mode", "label": "Mode", "type": "text", "required": false }`) and register again. Only then does the catalog list the step and publish accept it; otherwise save, validate and publish answer `422 invalid_definition` (`details.field` `mode`), and a run of an already published step fails.
+
+A node config is `{ "contactId", "mode", "staffId" | "staffIds" }`. Each run step sends the signed `POST` described above with `action` `assign_staff` and this `input`:
+
+| `mode` | Also sent | Your app |
+| --- | --- | --- |
+| `user` | `staff`: one of your staff ids | Assigns that person |
+| `round_robin` | `staffIds`: 1 to 50 ids | Assigns the next person in turn among those still eligible |
+| `least_open` | `staffIds`: 1 to 50 ids | Assigns the eligible person with the fewest open chats |
+| `lead_owner` | nothing | Assigns the owner of the lead linked to the chat |
+| `unassign` | nothing | Clears the assignee |
+
+`input` also holds `contactId`, and `channelId` when the run has one (the channel of the message or chat that started it). The declared inputs of `assign_staff` are not checked for this step, so `staff` may stay required for your Call Host App steps.
+
+Answer `200` with:
+
+```json
+{ "result": { "staffId": "user_b", "staffName": "Aisyah Rahman", "assigned": true, "changed": true,
+              "skipped": [ { "staffId": "user_a", "staffName": "Daniel Lim" } ] } }
+```
+
+`staffId` must be a string. When nobody can be assigned answer `200` with `"staffId": ""` and `"assigned": false`, and leave the chat as it was. `skipped` is optional. A non-2xx answer (put your code in `detail`), no answer within 15 seconds or an answer with no `result.staffId` fails the step; it is not retried. A repeat of one `X-Fx-Idempotency-Key` must answer what the first call answered and must not move the turn order again. Keep one turn order per `(workflowId, nodeId)`.
+
+Later steps read `nodes.<nodeId>.staffId`, `.staffName`, `.assigned`, `.changed` and `.skippedStaff` (names, comma separated). These come straight from `result`; your declared outputs do not filter them. A test or sandbox run does not call your app.
+
+In the builder package the step picks people from the staff list your frontend passes as `adapter.staff` (package 0.5.0 or later); without it the step is not offered.
+
+### A test server's own address - `/host-connection/this-key`
+
+`PUT /api/v1/omnichannel/host-connection/this-key` takes the same body and gives the same answer and errors as `PUT /host-connection`, but registers the address for the calling key only. `GET` (`404 not_found` when none) and `DELETE` (`204`) exist too. Give a test server its own workspace key and register it here; do not use it in production, whose key rotation would stop its automations.
+
+Host calls (`omnichannel.assign_to` and `omnichannel.host_call`) of a workflow are decided by **the key that created the workflow**, read when the step runs:
+
+| The creating key | Where the call goes |
+| --- | --- |
+| Never registered on `this-key` | The workspace's address |
+| Registered, and the key is live | The address it registered |
+| Registered, then revoked | Nowhere: the step fails |
+| Registered, then `DELETE`d | Nowhere: the step fails |
+
+There is never a switch to the workspace's address. Save, validate and publish of such a workflow are refused (`422 invalid_definition`) with the same reason, and the catalog of a key whose registration was deleted lists no host actions. A new `PUT` with that key (with a `secret`) brings it back. A new key does not take over workflows made with an old one.
+
+Register right after the test server gets its key: until a key has registered once it behaves like any other key. This covers host calls only; a test workflow still runs on the workspace's real chats, sends real messages and raises the same webhooks.
 
 ---
 

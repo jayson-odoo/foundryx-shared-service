@@ -74,6 +74,8 @@ function MultiSelectLegacy({
   className,
   disabled = false,
   onQueryChange,
+  ariaLabel,
+  id,
 }: MultiSelectProps) {
   const [open, setOpen] = useState(false);
   const [query, setQuery] = useState('');
@@ -100,6 +102,8 @@ function MultiSelectLegacy({
           variant="outline"
           size={size === 'sm' ? 'sm' : 'md'}
           role="combobox"
+          id={id}
+          aria-label={ariaLabel}
           aria-expanded={open}
           disabled={disabled}
           className={cn(

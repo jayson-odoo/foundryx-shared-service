@@ -1016,6 +1016,33 @@ class HostConnection(OmniBase):
     )
 
 
+class HostKeyConnection(OmniBase):
+    """A host connection that one workspace API key registered for itself, so a
+    test server can receive the calls of the automations made with its key
+    without taking over the workspace's ``host_connections`` row.
+
+    Removing it keeps the row (``removed_at``) with the address and secret wiped:
+    the automations that key made must then call nothing, never the workspace's
+    address. One row per key; ``api_key_id`` is a soft ref to
+    ``workspace_api_keys.id``.
+    """
+
+    __tablename__ = "host_key_connections"
+
+    id = Column(String, primary_key=True, default=_uuid)
+    tenant_id = Column(String, nullable=False, index=True)
+    workspace_id = Column(String, ForeignKey("workspaces.id"), nullable=False, index=True)
+    api_key_id = Column(String, nullable=False, unique=True)
+    url = Column(String, nullable=True)
+    secret_encrypted = Column(Text, nullable=True)
+    actions_json = Column(JSON(none_as_null=True), nullable=True)
+    removed_at = Column(UTCDateTime(), nullable=True)
+    created_at = Column(UTCDateTime(), server_default=func.now(), nullable=False)
+    updated_at = Column(
+        UTCDateTime(), server_default=func.now(), onupdate=func.now(), nullable=False
+    )
+
+
 class WorkspaceWorkflowSettings(OmniBase):
     """Run retention of the workflows one workspace owns, set through its API key.
 

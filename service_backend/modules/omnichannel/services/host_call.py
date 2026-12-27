@@ -21,7 +21,7 @@ from app.services.url_guard import UrlGuardError, assert_deliverable, call_withi
 from app.workflow_engine.actions.http_actions import perform_request
 from app.workflow_engine.context import render_field
 
-from .host_connection_service import connection_secret, get_connection
+from .host_connection_service import connection_secret, creator_key_id, resolve_host
 from .webhook_delivery import sign_body
 from .workflow_actions import ActionError, _owner_workspace, _require_module_active
 
@@ -93,24 +93,29 @@ def _result_from(action: Dict[str, Any], reply: Dict[str, Any]) -> Dict[str, Any
     return out
 
 
-def omnichannel_host_call(
-    db: Session, tenant_id: str, config: Dict[str, Any], ctx: Dict[str, Any]
-) -> Dict[str, Any]:
-    _require_module_active(db, tenant_id)
-    workspace_id = _owner_workspace(db, tenant_id, ctx)
-    if not workspace_id:
-        raise ActionError("This step can only run in a workflow built through a workspace key.")
-    connection = get_connection(db, tenant_id, workspace_id)
+def host_for_run(db: Session, tenant_id: str, workspace_id: str, ctx: Dict[str, Any]) -> Any:
+    """The connection this run's steps call: decided by the key that made the
+    automation. Fails the step when nothing may be called."""
+    key_id = creator_key_id(db, tenant_id, str(ctx.get("_workflow.workflowId") or ""))
+    connection, refused = resolve_host(db, tenant_id, workspace_id, key_id)
+    if refused:
+        raise ActionError(refused)
     if connection is None:
         raise ActionError("No host app is connected to this workspace.")
-    action_key = str(config.get("action") or "").strip()
-    action = next((a for a in connection.actions_json or [] if a["key"] == action_key), None)
-    if action is None:
-        raise ActionError(f'The host does not declare the action "{action_key}".')
-    inputs = _rendered_inputs(action, config, ctx)
-    if ctx.get("_workflow.sandboxOnly") is True or ctx.get("_workflow.isTest") is True:
-        return {"ok": True, "skipped": True}
+    return connection
 
+
+def send_signed(
+    connection: Any,
+    action_key: str,
+    workspace_id: str,
+    inputs: Dict[str, Any],
+    ctx: Dict[str, Any],
+    *,
+    fail_on_status: bool = True,
+) -> Dict[str, Any]:
+    """POST one signed action call to the connection's host and return the
+    reply of the shared request reader."""
     run_id = str(ctx.get("_workflow.runId") or "")
     node_id = str(ctx.get("_workflow.nodeId") or "")
     body = json.dumps(
@@ -141,7 +146,29 @@ def omnichannel_host_call(
         raise ActionError(f"URL refused: {exc}") from exc
     except TimeoutError as exc:
         raise ActionError("Request timed out.") from exc
-    reply = perform_request("POST", url, headers, body, "application/json", TIMEOUT_SECONDS, started)
+    return perform_request(
+        "POST", url, headers, body, "application/json", TIMEOUT_SECONDS, started,
+        fail_on_status=fail_on_status,
+    )
+
+
+def omnichannel_host_call(
+    db: Session, tenant_id: str, config: Dict[str, Any], ctx: Dict[str, Any]
+) -> Dict[str, Any]:
+    _require_module_active(db, tenant_id)
+    workspace_id = _owner_workspace(db, tenant_id, ctx)
+    if not workspace_id:
+        raise ActionError("This step can only run in a workflow built through a workspace key.")
+    connection = host_for_run(db, tenant_id, workspace_id, ctx)
+    action_key = str(config.get("action") or "").strip()
+    action = next((a for a in connection.actions_json or [] if a["key"] == action_key), None)
+    if action is None:
+        raise ActionError(f'The host does not declare the action "{action_key}".')
+    inputs = _rendered_inputs(action, config, ctx)
+    if ctx.get("_workflow.sandboxOnly") is True or ctx.get("_workflow.isTest") is True:
+        return {"ok": True, "skipped": True}
+
+    reply = send_signed(connection, action_key, workspace_id, inputs, ctx)
     out = {"ok": True}
     out.update(_result_from(action, reply))
     return out

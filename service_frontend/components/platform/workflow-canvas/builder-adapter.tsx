@@ -36,6 +36,9 @@ export interface BuilderAdapter {
    * in place of the workspace's registered fields. Omitted: the workspace's
    * fields. */
   contactFields?: HostContactFields;
+  /** The host's staff for the Assign to step. Omitted: the step is not
+   * offered. */
+  staff?: HostStaff;
 }
 
 /** One field a host lists for the Update contact field step. */
@@ -55,6 +58,19 @@ export interface HostContactFields {
    * when present, the field dropdown offers New custom field for a name it
    * does not list. */
   onAddField?(label: string): Promise<HostContactField>;
+}
+
+/** One person the host lets an automation assign a chat to. */
+export interface HostStaffMember {
+  /** Stored in the step's `staffId` or `staffIds`, and sent back to the host. */
+  id: string;
+  name: string;
+}
+
+export interface HostStaff {
+  /** The active staff who may be assigned. Read each time the step's drawer
+   * opens. */
+  list(): Promise<HostStaffMember[]>;
 }
 
 const BuilderAdapterContext = createContext<BuilderAdapter | null>(null);

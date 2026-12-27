@@ -60,6 +60,7 @@ import {
   catalogEntry,
   deniedNodePermissions,
   isNodeTypeRegistered,
+  needsHostStaff,
   isPermissionDenied,
   triggerCatalog,
 } from '@/lib/workflow-catalog';
@@ -159,7 +160,7 @@ export function WorkflowCanvas({
   currentWorkflowId,
   catalogStatus = 'ready',
 }: WorkflowCanvasProps) {
-  const { notifyError } = useBuilderAdapter();
+  const { notifyError, staff: hostStaff } = useBuilderAdapter();
   const deniedPermissions = useMemo(
     () => deniedNodePermissions({ code: canCode, http: canHttp }),
     [canCode, canHttp],
@@ -491,7 +492,8 @@ export function WorkflowCanvas({
   ).filter(
     (entry) =>
       !isPermissionDenied(entry, deniedPermissions) &&
-      isNodeTypeRegistered(entry, metadata.registeredNodeTypes),
+      isNodeTypeRegistered(entry, metadata.registeredNodeTypes) &&
+      (entry.type === contextNode?.type || Boolean(hostStaff) || !needsHostStaff(entry)),
   );
 
   return (

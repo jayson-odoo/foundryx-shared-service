@@ -140,6 +140,9 @@ export interface NodeFieldDef {
     // Plan 32 / A7a S6 (AC-CHN-58) - the static WHATSAPP|FACEBOOK|INSTAGRAM
     // vocabulary, rendered as a SearchSelect with an explicit "All types".
     | 'omnichannelChannelType'
+    // One / several of the host app's own staff (`BuilderAdapter.staff`).
+    | 'hostStaff'
+    | 'hostStaffList'
     | 'aiAgent'
     | 'team'
     | 'outputSchema'
