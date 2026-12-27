@@ -23,6 +23,7 @@ import {
   branchPortLabel,
   branchPorts,
 } from '@/lib/workflow-branch';
+import { DEFAULT_JUMPS, JUMP_TYPE } from '@/lib/workflow-jump';
 import { nodeDisplayName } from '@/lib/workflow-doc';
 import type { NodeCatalogEntry, WorkflowNode, WorkflowNodeRunStatus } from '@/types/workflows';
 import { WORKFLOW_NODE_ICONS } from './workflow-icons';
@@ -34,6 +35,8 @@ export interface WorkflowNodeData {
   catalog?: NodeCatalogEntry;
   /** Run-replay tint (D16) - omitted in the editor. */
   runStatus?: WorkflowNodeRunStatus;
+  /** A Jump to step's target, by name. */
+  jumpTarget?: string;
   [key: string]: unknown;
 }
 
@@ -47,6 +50,7 @@ const PORT_COLOR: Record<string, string> = {
   timeout: '!bg-amber-500',
   inside: '!bg-green-500',
   outside: '!bg-slate-400',
+  limit: '!bg-amber-500',
 };
 
 /** Evenly-spaced left offsets for N source ports - 2 ports keep the IF node's
@@ -95,7 +99,7 @@ export function WorkflowFlowNode({ data, selected }: NodeProps & { data: Workflo
   const isIf = node.kind === 'if';
   const typeLabel = catalog?.label ?? node.type;
   const label = nodeDisplayName(node, typeLabel);
-  const baseSummary = nodeSummary(node);
+  const baseSummary = nodeSummary(node, data.jumpTarget);
   // When the node carries a CUSTOM name (≠ its type label), surface the actual
   // type in the subtitle so a name like "Record created" can never masquerade
   // as a different trigger type (foolproof-UI - the card states what it IS).
@@ -199,7 +203,7 @@ export function WorkflowFlowNode({ data, selected }: NodeProps & { data: Workflo
 }
 
 /** A one-line gist of the node's config for the card. */
-function nodeSummary(node: WorkflowNode): string {
+function nodeSummary(node: WorkflowNode, jumpTarget?: string): string {
   const str = (k: string): string => {
     const v = node.config[k];
     return typeof v === 'string' ? v : '';
@@ -231,6 +235,12 @@ function nodeSummary(node: WorkflowNode): string {
       return str('key') || 'no key set';
     case 'if':
       return node.config.conditions ? 'conditional' : 'always true';
+    case JUMP_TYPE: {
+      const times = Number(node.config.maxJumps ?? DEFAULT_JUMPS);
+      return jumpTarget
+        ? `back to ${jumpTarget} · up to ${times}`
+        : 'no step chosen';
+    }
     case 'ai_agent.run': {
       const outputs = node.config.outputParams;
       const count = Array.isArray(outputs) ? outputs.length : 0;

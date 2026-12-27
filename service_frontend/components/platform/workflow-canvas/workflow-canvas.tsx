@@ -52,6 +52,7 @@ import type {
   WorkflowCatalogStatus,
   WorkflowDefinition,
   WorkflowMetadata,
+  WorkflowNode,
   WorkflowNodeConfig,
   WorkflowRunNode,
 } from '@/types/workflows';
@@ -70,6 +71,7 @@ import {
   createNode,
   hasTrigger,
   moveNode,
+  nodeDisplayName,
   removeEdges as removeDocEdges,
   removeNode as removeDocNode,
   replaceNodeType,
@@ -79,7 +81,8 @@ import {
   validateDefinition,
   wouldCreateCycle,
 } from '@/lib/workflow-doc';
-import { BRANCH_TYPE, branchPortLabel } from '@/lib/workflow-branch';
+import { BRANCH_TYPE, branchPortLabel, ownsPorts } from '@/lib/workflow-branch';
+import { JUMP_TYPE } from '@/lib/workflow-jump';
 import { Alert, AlertIcon, AlertTitle } from '@/components/ui/alert';
 import { Button } from '@/components/ui/button';
 import { PRESSED_CLASS } from '@/components/ui/primitive-classes';
@@ -138,7 +141,20 @@ const BRANCH_EDGE: Record<string, { label: string; stroke: string }> = {
   timeout: { label: 'Timeout', stroke: 'var(--fx-branch-timeout, #d97706)' },
   inside: { label: 'Inside hours', stroke: 'var(--fx-branch-inside, #16a34a)' },
   outside: { label: 'Outside hours', stroke: 'var(--fx-branch-outside, #64748b)' },
+  limit: { label: 'Limit reached', stroke: 'var(--fx-branch-timeout, #d97706)' },
 };
+
+/** The name of the step a Jump to step goes back to, for its card. */
+function jumpTargetName(
+  doc: WorkflowDefinition,
+  node: WorkflowNode,
+): string | undefined {
+  if (node.type !== JUMP_TYPE) return undefined;
+  const target = doc.nodes.find((n) => n.id === node.config.targetNodeId);
+  return target
+    ? nodeDisplayName(target, catalogEntry(target.type)?.label ?? target.type)
+    : undefined;
+}
 
 function CanvasDropZone({ children }: { children: React.ReactNode }) {
   const { setNodeRef } = useDroppable({ id: 'workflow-canvas-drop' });
@@ -269,6 +285,7 @@ export function WorkflowCanvas({
           node,
           catalog: catalogEntry(node.type),
           runStatus: debug?.data[node.id]?.status,
+          jumpTarget: jumpTargetName(doc, node),
         } satisfies WorkflowNodeData,
         deletable: false, // nodes delete via the drawer
         selected: node.id === selectedNodeId,
@@ -502,9 +519,9 @@ export function WorkflowCanvas({
       !isPermissionDenied(entry, deniedPermissions) &&
       isNodeTypeRegistered(entry, metadata.registeredNodeTypes) &&
       (entry.type === contextNode?.type || Boolean(hostStaff) || !needsHostStaff(entry)) &&
-      // Branch is never swapped in or out: its ports are its own paths.
-      entry.type !== BRANCH_TYPE &&
-      contextNode?.type !== BRANCH_TYPE,
+      // Branch and Jump to are never swapped in or out: their ports are theirs.
+      !ownsPorts(entry.type) &&
+      !ownsPorts(contextNode?.type),
   );
 
   return (

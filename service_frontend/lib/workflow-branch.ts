@@ -11,6 +11,12 @@ export const ELSE_LABEL = 'Else';
 export const MAX_BRANCH_PATHS = 10;
 export const MAX_PATH_NAME = 60;
 
+/** Steps whose outgoing ports are their own: never offered as a swap for, or
+ * of, another step, which would strand the connections. */
+export function ownsPorts(type: string | undefined): boolean {
+  return type === BRANCH_TYPE || type === 'logic.jump';
+}
+
 export interface BranchPath {
   id: string;
   name: string;

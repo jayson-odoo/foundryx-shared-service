@@ -5,6 +5,7 @@
  * editor's block-doc helpers.
  */
 import { BRANCH_TYPE, branchIssues, branchPorts } from '@/lib/workflow-branch';
+import { DEFAULT_JUMPS, JUMP_TYPE, jumpIssues } from '@/lib/workflow-jump';
 import type {
   WorkflowAiOutputParam,
   WorkflowDefinition,
@@ -276,6 +277,9 @@ function defaultConfig(type: string): WorkflowNodeConfig {
   if (type === 'form.submitted') return { formId: '' };
   if (type === 'schedule.cron') return { cron: '0 9 * * *', timezone: '' };
   if (type === 'if') return { conditions: null };
+  if (type === JUMP_TYPE) {
+    return { targetNodeId: '', maxJumps: DEFAULT_JUMPS };
+  }
   if (type === BRANCH_TYPE) {
     return { paths: [{ id: newId('p'), name: 'Path 1', conditions: null }] };
   }
@@ -793,6 +797,12 @@ export function validateDefinition(
     if (n.type === BRANCH_TYPE) {
       const label = nodeDisplayName(n, catalogEntry(n.type)?.label ?? n.type);
       for (const message of branchIssues(label, n.config)) {
+        issues.push({ level: 'error', message, nodeId: n.id });
+      }
+    }
+    if (n.type === JUMP_TYPE) {
+      const label = nodeDisplayName(n, catalogEntry(n.type)?.label ?? n.type);
+      for (const message of jumpIssues(label, doc, n)) {
         issues.push({ level: 'error', message, nodeId: n.id });
       }
     }

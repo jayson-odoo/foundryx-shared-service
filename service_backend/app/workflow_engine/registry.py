@@ -705,6 +705,23 @@ def _register_core() -> None:
         )
     )
 
+    # ---- logic.jump (ecohub-nextjs #1484) ----
+    from app.workflow_engine.actions.jump_actions import JUMP_TYPE, LIMIT_PORT, jump
+
+    register_action(
+        ActionDef(
+            key=JUMP_TYPE,
+            label="Jump to",
+            description="Go back to an earlier step a set number of times, then continue.",
+            icon="CornerUpLeft",
+            category="Logic",
+            executor=jump,
+            outputs=[NodeOutput("jumps", "Jumps made", "number")],
+            # Going back is the step's config, not an edge.
+            ports=(LIMIT_PORT,),
+        )
+    )
+
     # ---- http.request (plan sprint-4/31 S5, AC-WFP-57..62, gated workflows.http) ----
     from app.workflow_engine.actions.http_actions import http_request
 

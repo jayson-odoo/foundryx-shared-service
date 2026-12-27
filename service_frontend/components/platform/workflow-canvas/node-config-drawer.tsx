@@ -64,8 +64,10 @@ import {
   type HostStaff,
   type HostStaffMember,
 } from './builder-adapter';
-import { BRANCH_TYPE } from '@/lib/workflow-branch';
+import { BRANCH_TYPE, ownsPorts } from '@/lib/workflow-branch';
+import { JUMP_TYPE } from '@/lib/workflow-jump';
 import { BranchPaths } from './branch-paths';
+import { JumpTo } from './jump-to';
 import { ConditionRules } from './condition-rules';
 import { Button } from '@/components/ui/button';
 import {
@@ -1365,7 +1367,7 @@ export function NodeConfigDrawer({
         !isPermissionDenied(e, denied) &&
         isNodeTypeRegistered(e, metadata.registeredNodeTypes) &&
         (e.type === node.type || Boolean(hostStaff) || !needsHostStaff(e)) &&
-        e.type !== BRANCH_TYPE,
+        !ownsPorts(e.type),
     )
     .map((e) => ({ value: e.type, label: e.label }));
 
@@ -2085,7 +2087,7 @@ export function NodeConfigDrawer({
         {editing &&
           onReplaceNode &&
           node.kind !== 'if' &&
-          node.type !== BRANCH_TYPE && (
+          !ownsPorts(node.type) && (
           <div className="mt-1 flex flex-col gap-1">
             <Label className="text-2xs font-medium uppercase tracking-wide text-muted-foreground">
               {node.kind === 'trigger' ? 'Trigger type' : 'Action type'}
@@ -2179,6 +2181,13 @@ export function NodeConfigDrawer({
           metadata={metadata}
           runFacts={runContextFacts(doc, node.id, metadata)}
           onChange={(paths) => onConfigChange(node.id, { paths })}
+          disabled={!editing}
+        />
+      ) : node.type === JUMP_TYPE ? (
+        <JumpTo
+          node={node}
+          doc={doc}
+          onChange={(patch) => onConfigChange(node.id, patch)}
           disabled={!editing}
         />
       ) : node.kind === 'if' ? (

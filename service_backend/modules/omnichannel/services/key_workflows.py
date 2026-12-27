@@ -130,6 +130,7 @@ KEY_WORKFLOW_NODE_TYPES = frozenset(
         # built-in branch nodes
         "if",
         "logic.branch",
+        "logic.jump",
     }
 )
 

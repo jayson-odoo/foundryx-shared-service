@@ -19,7 +19,7 @@ from sqlalchemy.orm import Session
 
 from app.services.url_guard import UrlGuardError, assert_deliverable, call_within
 from app.workflow_engine.actions.http_actions import perform_request
-from app.workflow_engine.context import render_field
+from app.workflow_engine.context import render_field, step_key
 
 from .host_connection_service import connection_secret, creator_key_id, resolve_host
 from .webhook_delivery import sign_body
@@ -136,7 +136,7 @@ def send_signed(
         "X-Fx-Content-Sha256": hashlib.sha256(body).hexdigest(),
         "X-Fx-Signature": sign_body(connection_secret(connection), timestamp, body),
         # The same run and step always carry the same key, so a retry is recognisable.
-        "X-Fx-Idempotency-Key": f"{run_id}:{node_id}",
+        "X-Fx-Idempotency-Key": step_key(ctx),
     }
     url = connection.url
     started = time.monotonic()

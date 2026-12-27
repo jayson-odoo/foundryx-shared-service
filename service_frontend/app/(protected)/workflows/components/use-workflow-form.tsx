@@ -26,7 +26,7 @@ import {
   topoOrder,
   validateDefinition,
 } from '@/lib/workflow-doc';
-import { BRANCH_TYPE } from '@/lib/workflow-branch';
+import { ownsPorts } from '@/lib/workflow-branch';
 import { workflowPublishIssue } from '@/lib/workflow-validation';
 import { workflowMetadataService } from '@/services/workflow-metadata-service';
 import { workflowService } from '@/services/workflow-service';
@@ -97,8 +97,9 @@ function takenDescendants(
     outEdges.set(e.source, list);
   }
   const kindById = new Map(doc.nodes.map((n) => [n.id, n.kind]));
+  // Branch and Jump to say which port they took.
   const branchIds = new Set(
-    doc.nodes.filter((n) => n.type === BRANCH_TYPE).map((n) => n.id),
+    doc.nodes.filter((n) => ownsPorts(n.type)).map((n) => n.id),
   );
   const result = new Set<string>(startIds);
   const queue = [...startIds];

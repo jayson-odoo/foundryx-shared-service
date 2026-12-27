@@ -1011,6 +1011,19 @@ export const ACTION_CATALOG: ActionCatalogEntry[] = [
   },
   {
     kind: 'action',
+    type: 'logic.jump',
+    label: 'Jump to',
+    description:
+      'Go back to an earlier step a set number of times, then continue.',
+    icon: 'CornerUpLeft',
+    category: 'Logic',
+    // Going back is the step's config, not an edge.
+    ports: ['limit'],
+    fields: [],
+    outputs: [{ key: 'jumps', label: 'Jumps made', type: 'number' }],
+  },
+  {
+    kind: 'action',
     type: 'omnichannel.business_hours',
     label: 'Business hours',
     description: "Branch the flow by whether a workspace is inside its business hours.",

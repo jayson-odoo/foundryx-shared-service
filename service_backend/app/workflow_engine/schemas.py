@@ -282,6 +282,10 @@ def definition_issues(
             from app.workflow_engine.actions.branch_actions import branch_config_issues
 
             issues.extend(branch_config_issues(_node_label(n), n.config))
+        if n.type == "logic.jump":
+            from app.workflow_engine.actions.jump_actions import jump_config_issues
+
+            issues.extend(jump_config_issues(_node_label(n), doc, n.id))
         if n.type == "redis.command":
             from app.workflow_engine.actions.redis_actions import literal_config_issues
 
