@@ -2687,7 +2687,6 @@ export function NodeConfigDrawer({
             value={(node.config.conditions as RuleGroup | null) ?? null}
             onChange={(group) => onConfigChange(node.id, { conditions: group })}
             disabled={!editing}
-            noFactsNote="Connect this step to the trigger first."
           />
         </div>
       ) : (

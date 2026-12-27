@@ -141,6 +141,7 @@ export function ConditionRules({
       onChange={onChange}
       disabled={disabled}
       emptyAware
+      noFactsNote="Connect this step to the trigger first."
     />
   );
 }

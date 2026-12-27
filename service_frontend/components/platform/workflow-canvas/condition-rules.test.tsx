@@ -54,10 +54,12 @@ function drawer(
     trigger = 'omnichannel.message_received',
     conditions,
     overrides,
+    connected = true,
   }: {
     trigger?: string;
     conditions?: RuleGroup;
     overrides?: Partial<BuilderAdapter>;
+    connected?: boolean;
   } = {},
 ) {
   const doc: WorkflowDefinition = {
@@ -72,7 +74,7 @@ function drawer(
         position: { x: 0, y: 0 },
       },
     ],
-    edges: [{ id: 'e', source: 't', target: 'if1' }],
+    edges: connected ? [{ id: 'e', source: 't', target: 'if1' }] : [],
   };
   const metadata: WorkflowMetadata = { entities: [], contactFacts };
   return renderWithAdapter(
@@ -141,6 +143,15 @@ describe('Condition - the Contact group', () => {
 
     await waitFor(() => expect(screen.getByLabelText('Value')).toHaveTextContent('Aina'));
     expect(screen.queryByText(/Unknown field/)).not.toBeInTheDocument();
+  });
+
+  it('says why nothing can be added while there is nothing to compare', async () => {
+    drawer([], { connected: false });
+
+    expect(
+      await screen.findByText('Connect this step to the trigger first.'),
+    ).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /add condition/i })).toBeDisabled();
   });
 
   it('has no Contact group after a finished broadcast', async () => {
