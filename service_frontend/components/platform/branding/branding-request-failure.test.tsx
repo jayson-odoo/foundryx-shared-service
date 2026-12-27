@@ -21,6 +21,9 @@ vi.mock('@/services/branding-service', () => ({
     },
   },
 }));
+vi.mock('@/providers/settings-provider', () => ({
+  useSettings: () => ({ settings: { container: 'fluid' } }),
+}));
 vi.mock('next-themes', () => ({
   useTheme: () => ({ resolvedTheme: 'light' }),
 }));
@@ -165,5 +168,90 @@ describe('#520 AC3 - a later successful request wins', () => {
 
     expect(screen.queryByText('Acme Trading')).not.toBeInTheDocument();
     expect(screen.getByText(TAGLINE)).toBeInTheDocument();
+  });
+});
+
+describe('#520 - a request that always fails does not loop', () => {
+  const quiet = () =>
+    act(() => new Promise<void>((resolve) => setTimeout(resolve, 300)));
+
+  it('makes one call while the page stays open, one more per later mount', async () => {
+    api.answer = requestFails;
+    const { useTenantBranding } = await import('@/hooks/use-branding');
+    let renders = 0;
+    function Reader() {
+      useTenantBranding();
+      renders += 1;
+      return null;
+    }
+    const page = (late: boolean) => (
+      <>
+        <Reader />
+        <Reader />
+        {late && <Reader />}
+      </>
+    );
+
+    const view = render(page(false));
+    await quiet();
+    expect(api.calls).toBe(1);
+    expect(renders).toBe(2);
+
+    view.rerender(page(true));
+    await quiet();
+    expect(api.calls).toBe(2);
+  });
+});
+
+// The readers that wait for `isResolved`, which now stays false after a
+// failure: with nothing to show they must look like the default, not wait.
+describe('#520 - readers of isResolved after a failed request', () => {
+  beforeEach(() => {
+    api.answer = requestFails;
+    document.title = 'Page title';
+    document.documentElement.removeAttribute('style');
+  });
+
+  it('portal header inside the public shell shows the default mark', async () => {
+    vi.doMock('@/hooks/use-idea-portal', () => ({
+      useIdeaPortal: () => ({
+        mode: 'portal',
+        paths: { roadmap: '/r', feedback: '/f', changelog: '/c' },
+        principal: { name: 'Sam', role: 'staff', brand: null },
+        signOut: () => {},
+      }),
+    }));
+    const { PublicBrandedShell } =
+      await import('@/app/(public)/public-branded-shell');
+    const { PortalShell } =
+      await import('@/components/platform/idea-portal/portal-shell');
+    render(
+      <PublicBrandedShell initialBranding={null}>
+        <PortalShell>
+          <span />
+        </PortalShell>
+      </PublicBrandedShell>,
+    );
+    await requestSettled();
+
+    expect(screen.getAllByRole('img', { name: 'Foundryx' })).not.toHaveLength(
+      0,
+    );
+  });
+
+  it('footer shows no name, and the provider leaves title and colours', async () => {
+    const { BrandingProvider } = await import('@/providers/branding-provider');
+    const { Footer } =
+      await import('@/app/components/layouts/demo1/components/footer');
+    const { container } = render(
+      <BrandingProvider>
+        <Footer />
+      </BrandingProvider>,
+    );
+    await requestSettled();
+
+    expect(container.textContent).toBe('');
+    expect(document.title).toBe('Page title');
+    expect(document.documentElement.getAttribute('style')).toBeNull();
   });
 });

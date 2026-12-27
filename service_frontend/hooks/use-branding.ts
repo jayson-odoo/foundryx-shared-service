@@ -38,7 +38,7 @@ const UNBRANDED: PublicBranding = {
 };
 
 type PublicState = {
-  /** null until the first fetch resolves (avoids a Foundryx→tenant flash where possible). */
+  /** null until a request succeeds (a failed one writes nothing). */
   branding: PublicBranding | null;
 };
 
@@ -63,8 +63,9 @@ function fetchPublicBranding(): Promise<void> {
       publicState = { branding };
     })
     .catch(() => {
-      // Consumption surfaces degrade to Foundryx defaults - never block render.
-      publicState = { branding: publicState.branding ?? UNBRANDED };
+      // A failed request says nothing about the branding (#520): keep what is
+      // there, the last good answer or none yet. Only an answer may change it.
+      // Render is never blocked, and the next component to mount tries again.
     })
     .finally(() => {
       publicPromise = null;
@@ -98,7 +99,7 @@ const getServerSnapshot = (): PublicState => SERVER_SNAPSHOT;
 export interface UseTenantBrandingResult {
   /** Resolved branding - Foundryx defaults while loading / when unbranded. */
   branding: PublicBranding;
-  /** True once the first fetch resolved (gate flash-sensitive swaps on this). */
+  /** True once a request succeeded (gate flash-sensitive swaps on this). */
   isResolved: boolean;
 }
 
