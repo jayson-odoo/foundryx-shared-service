@@ -52,6 +52,8 @@ export interface WorkflowManualInput {
   required?: boolean;
   /** Shortcut form only, for `list`. */
   options?: string[];
+  /** Incoming webhook only: where the value is in the posted JSON. */
+  path?: string;
 }
 
 /** One `field ← value` assignment on the `entity.update` action (D8). */
@@ -128,7 +130,7 @@ export interface NodeFieldDef {
   key: string;
   label: string;
   /** Written into a new node's config (the server catalog's default). */
-  default?: boolean;
+  default?: boolean | string;
   /** `text`/`textarea` accept merge fields (dynamic-content picker). */
   type:
     | 'text'
@@ -138,6 +140,10 @@ export interface NodeFieldDef {
     | 'inputs'
     // What a shortcut asks a person for before it runs (config `inputs`).
     | 'shortcutForm'
+    // Incoming webhook: named values from the posted JSON (config `inputs`),
+    // and the address panel.
+    | 'webhookValues'
+    | 'incomingWebhook'
     | 'entity'
     | 'status'
     | 'field'

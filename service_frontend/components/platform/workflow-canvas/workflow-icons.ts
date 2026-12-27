@@ -17,6 +17,7 @@ import {
   FilePlus2,
   FileX,
   FolderOpen,
+  Webhook,
   FolderX,
   GitBranch,
   Globe,
@@ -69,6 +70,7 @@ export const WORKFLOW_NODE_ICONS: Record<string, LucideIcon> = {
   Sparkles,
   // plan 31 (omnichannel workflow parity)
   FolderOpen,
+  Webhook,
   FolderX,
   UserCheck,
   Tag,

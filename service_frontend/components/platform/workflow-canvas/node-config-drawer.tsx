@@ -40,6 +40,7 @@ import type {
   WorkflowRunNode,
   WorkflowTriggerableEntity,
 } from '@/types/workflows';
+import { IncomingWebhookPanel } from '@/components/platform/workflow-canvas/incoming-webhook-panel';
 import { CHANNEL_TYPES, channelCapabilities } from '@/lib/channel-capabilities';
 import { cn } from '@/lib/utils';
 import {
@@ -650,6 +651,70 @@ function ShortcutFormEditor({
       ))}
       {editing && inputs.length < MAX_SHORTCUT_VALUES && (
         <Button type="button" variant="outline" size="sm" data-testid="add-shortcut-value" onClick={add}>
+          <Plus className="size-3.5" /> Add value
+        </Button>
+      )}
+      {!inputs.length && !editing && (
+        <p className="text-xs text-muted-foreground">No values.</p>
+      )}
+    </div>
+  );
+}
+
+/** Named values picked out of an incoming webhook's JSON. A row's key is fixed
+ * when it is added, so renaming it never breaks a step. */
+function WebhookValuesEditor({
+  inputs,
+  editing,
+  onChange,
+}: {
+  inputs: WorkflowManualInput[];
+  editing: boolean;
+  onChange: (next: WorkflowManualInput[]) => void;
+}) {
+  const update = (i: number, patch: Partial<WorkflowManualInput>) =>
+    onChange(inputs.map((row, idx) => (idx === i ? { ...row, ...patch } : row)));
+  const add = () => {
+    let n = 1;
+    while (inputs.some((row) => row.key === `field${n}`)) n += 1;
+    onChange([...inputs, { key: `field${n}`, label: '', type: 'text', path: '' }]);
+  };
+  return (
+    <div className="flex flex-col gap-2" data-testid="webhook-values-editor">
+      {inputs.map((row, i) => (
+        <div key={row.key} className="flex items-center gap-1.5">
+          <Input
+            value={row.label}
+            disabled={!editing}
+            placeholder="Name"
+            aria-label={`Value ${i + 1} name`}
+            onChange={(e) => update(i, { label: e.target.value })}
+            className="min-w-0 flex-1"
+          />
+          <Input
+            value={row.path ?? ''}
+            disabled={!editing}
+            placeholder="order.total"
+            aria-label={`Value ${i + 1} field`}
+            onChange={(e) => update(i, { path: e.target.value })}
+            className="min-w-0 flex-1 font-mono text-xs"
+          />
+          {editing && (
+            <Button
+              type="button"
+              variant="ghost"
+              size="icon"
+              className="size-8 shrink-0 text-destructive"
+              aria-label={`Remove value ${i + 1}`}
+              onClick={() => onChange(inputs.filter((_, idx) => idx !== i))}
+            >
+              <Trash2 className="size-3.5" />
+            </Button>
+          )}
+        </div>
+      ))}
+      {editing && inputs.length < MAX_SHORTCUT_VALUES && (
+        <Button type="button" variant="outline" size="sm" data-testid="add-webhook-value" onClick={add}>
           <Plus className="size-3.5" /> Add value
         </Button>
       )}
@@ -1589,6 +1654,22 @@ export function NodeConfigDrawer({
           editing={editing}
           onChange={(next) => onConfigChange(node.id, { [field.key]: next })}
         />,
+      );
+    }
+
+    if (field.type === 'webhookValues') {
+      return wrap(
+        <WebhookValuesEditor
+          inputs={Array.isArray(value) ? (value as WorkflowManualInput[]) : []}
+          editing={editing}
+          onChange={(next) => onConfigChange(node.id, { [field.key]: next })}
+        />,
+      );
+    }
+
+    if (field.type === 'incomingWebhook') {
+      return wrap(
+        <IncomingWebhookPanel workflowId={currentWorkflowId} config={node.config} editing={editing} />,
       );
     }
 

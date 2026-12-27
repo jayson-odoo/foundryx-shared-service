@@ -15,6 +15,8 @@ export type {
   ContactTagCreator,
   HostStaff,
   HostStaffMember,
+  IncomingWebhooks,
+  IncomingWebhookSettings,
 } from '@/components/platform/workflow-canvas/builder-adapter';
 export type {
   DefinitionIssue,

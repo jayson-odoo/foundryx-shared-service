@@ -96,6 +96,26 @@ export interface WorkflowBuilderAdapter {
   staff?: HostStaff;
   /** Makes contact tags from the tag pickers; `createKeyAdapter` sets it. */
   tags?: ContactTagCreator;
+  /** The Incoming webhook trigger's address and secret; `createKeyAdapter`
+   * sets it. The host forwards both calls with its key. */
+  incomingWebhook?: IncomingWebhooks;
+}
+
+export interface IncomingWebhookSettings {
+  url: string | null;
+  secretSet: boolean;
+  lastRequest: {
+    receivedAt: string;
+    outcome: string;
+    body: Record<string, unknown> | null;
+    runId: string | null;
+  } | null;
+}
+
+export interface IncomingWebhooks {
+  get(workflowId: string): Promise<IncomingWebhookSettings>;
+  /** Makes or replaces the secret; the only time it is readable. */
+  newSecret(workflowId: string): Promise<{ url: string; secret: string }>;
 }
 
 /** One person the host lets an automation assign a chat to. */

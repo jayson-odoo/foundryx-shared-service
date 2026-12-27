@@ -171,6 +171,10 @@ export function createKeyAdapter(options: KeyAdapterOptions): WorkflowBuilderAda
     tags: {
       create: (name) => transport.request<{ id: string; name: string }>('POST', '/contact-tags' as never, { body: { name } }),
     },
+    incomingWebhook: {
+      get: (wid) => transport.request('GET', `/workflows/${id(wid)}/incoming-webhook` as never),
+      newSecret: (wid) => transport.request('POST', `/workflows/${id(wid)}/incoming-webhook/secret` as never),
+    },
     isModuleActive: (key) => (active ? active.includes(key) : true),
     formatDateTime: formatter(options.timeZone),
     catalog: () => transport.request<ServerCatalog>('GET', '/workflows/catalog' as never),
