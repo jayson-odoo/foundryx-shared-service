@@ -28,6 +28,9 @@ Per source:
 6. ``backfill_last_run_at`` / ``backfill_last_error`` record the outcome
    (Scheduled Tasks rule: last run, last error, Run now).
 
+A Google Forms source has its own reader and its own 5-minute tick
+(``google_forms_service``); the claim and "Run now" are these.
+
 No token or lead data in logs.
 """
 from __future__ import annotations
@@ -43,7 +46,7 @@ from sqlalchemy.orm import Session
 from .. import meta_leads
 from ..mapping import parse_meta_time
 from ..meta_leads import MetaLeadClient, MetaLeadError
-from ..models import PLATFORM_FACEBOOK, SOURCE_ROUTING_STATES, LcSource
+from ..models import PLATFORM_FACEBOOK, PLATFORM_GOOGLE_FORMS, SOURCE_ROUTING_STATES, LcSource
 from . import leadgen_service, source_service
 
 logger = logging.getLogger(__name__)
@@ -82,7 +85,9 @@ def request_backfill(db: Session, tenant_id: str, source_id: str) -> str:
     source = source_service.get_source(db, tenant_id, source_id)
     if source.status not in SOURCE_ROUTING_STATES:
         raise source_service.SourceError(
-            409, "source_not_connected", "This source is not receiving leads. Reconnect the Page."
+            409,
+            "source_not_connected",
+            f"This source is not receiving leads. Reconnect the {'form' if source.platform == PLATFORM_GOOGLE_FORMS else 'Page'}.",
         )
     now = datetime.now(timezone.utc)
     last = _aware(source.backfill_last_run_at)
@@ -251,6 +256,10 @@ def backfill_source(db: Session, source_id: str, *, client: Optional[MetaLeadCli
     """One backfill run for one source (worker side, resolved by id). Returns
     the number of new leads for this source."""
     source = db.get(LcSource, source_id)
+    if source is not None and source.platform == PLATFORM_GOOGLE_FORMS:
+        from .google_forms_service import read_source
+
+        return read_source(db, source_id)
     if (
         source is None
         or source.status not in SOURCE_ROUTING_STATES

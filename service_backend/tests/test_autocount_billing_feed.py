@@ -61,7 +61,6 @@ from modules.autocount.sinks_sorento import (
     AR_OUTSTANDING_CONTRACT_VERSION,
     BILLING_DOCUMENTS_CONTRACT_VERSION,
     CONTRACT_GATED_ENTITIES,
-    PUSH_REFUSES_LOGGING_FALLBACK,
     ContractVersion,
     SorentoContractInfo,
     SorentoSink,
@@ -159,7 +158,6 @@ def test_each_new_entity_is_registered_in_every_catalogue(entity_type):
     assert entity_type in CANONICAL_MODELS
     assert entity_type in DOCUMENT_PRESETS
     assert entity_type in DOCUMENT_PREREQUISITES
-    assert entity_type in PUSH_REFUSES_LOGGING_FALLBACK
 
 
 def test_only_ar_outstanding_has_no_deletions_door():

@@ -18,7 +18,7 @@ export function WizardProblem({ wizard }: { wizard: UseLeadCaptureWizard }) {
   let action: { label: string; run: () => void } = { label: 'Try again', run: wizard.dismissProblem };
   let guide = false;
 
-  const google = wizard.state.channel === 'google';
+  const google = wizard.state.channel === 'google' || wizard.state.channel === 'google_forms';
   switch (problem.screen) {
     case 'permission-declined': // E1
       if (google) {
@@ -48,6 +48,9 @@ export function WizardProblem({ wizard }: { wizard: UseLeadCaptureWizard }) {
       }
       text = 'Facebook stopped sharing leads for this Page. Sign in again to reconnect it.';
       action = { label: 'Sign in again', run: () => void wizard.signIn() };
+      break;
+    case 'form-refused': // the server names Google's reason
+      action = { label: 'Choose the form again', run: () => void wizard.chooseGoogleForm() };
       break;
     default:
       break;

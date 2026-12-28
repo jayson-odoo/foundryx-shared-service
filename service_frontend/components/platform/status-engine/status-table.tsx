@@ -24,6 +24,7 @@ import { Card, CardTable } from '@/components/ui/card';
 import { DataGrid } from '@/components/ui/data-grid';
 import { DataGridTableDndRowHandle, DataGridTableDndRows } from '@/components/ui/data-grid-table-dnd-rows';
 import { StatusBadge, colorToHex, colorToTone } from '@/components/platform/status-badge';
+import { toCsv } from '@/lib/csv';
 import type { StatusNodeData } from '@/types/status-engine';
 
 export interface StatusTableProps {
@@ -54,9 +55,7 @@ function exportCsv(statuses: StatusNodeData[], entityLabel: string) {
     String(s.recordCount),
     s.isSystem ? 'yes' : 'no',
   ]);
-  const csv = [header, ...rows]
-    .map((row) => row.map((cell) => `"${cell.replaceAll('"', '""')}"`).join(','))
-    .join('\n');
+  const csv = toCsv(header, rows);
   const link = document.createElement('a');
   link.href = URL.createObjectURL(new Blob([csv], { type: 'text/csv' }));
   link.download = `${entityLabel.toLowerCase()}-statuses.csv`;
