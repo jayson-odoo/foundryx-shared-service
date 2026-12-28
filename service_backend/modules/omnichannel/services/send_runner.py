@@ -514,7 +514,7 @@ def _run_send(
             content = _read_media(db, row.tenant_id, row.media_key)
             mime = row.media_mime or "application/octet-stream"
             if row.message_type == "VOICE":
-                content = transcode_voice(content)  # webm/opus → ogg/opus
+                content = transcode_voice(content)  # webm or mp4 → ogg/opus
                 mime = "audio/ogg"
                 # The stored blob is now ogg - keep media_key/mime consistent so
                 # agent playback + the media endpoint serve the correct type.

@@ -35,7 +35,7 @@ from app.models.workflow import (
 from app.services.url_guard import GuardedTransport, UrlGuardError, assert_deliverable, call_within
 
 from ..models import WorkflowFile
-from .media_pipeline import ACCEPTED_MIMES, detect_media_mime
+from .media_pipeline import ACCEPTED_MIMES, detect_media_mime, mp4_audio_refusal
 from .media_settings_service import MediaSettingsService
 
 logger = logging.getLogger(__name__)
@@ -60,6 +60,11 @@ def kind_for(content: bytes, filename: Optional[str]) -> Tuple[str, str]:
     if not content:
         raise WorkflowFileError("The file is empty.")
     mime = detect_media_mime(content, filename)
+    refusal = (
+        mp4_audio_refusal(content, voice_possible=False) if mime == "audio/mp4" else None
+    )
+    if refusal:
+        raise WorkflowFileError(refusal)
     for kind in _KINDS:
         if mime in ACCEPTED_MIMES[kind]:
             return kind, mime
@@ -163,9 +168,10 @@ def load(
             raise WorkflowFileError("The file was not found in this workspace.")
         from app.services.storage import storage_for_tenant
 
-        kind, key, name = row.kind, row.storage_key, row.name
-        content, _mime = storage_for_tenant(db, tenant_id).fetch(key)
-        _checked(db, tenant_id, workspace_id, content, name)
+        name = row.name
+        content, _stored = storage_for_tenant(db, tenant_id).fetch(row.storage_key)
+        # The kind comes from the bytes: a row stored as VIDEO may hold only sound.
+        kind, _mime = _checked(db, tenant_id, workspace_id, content, name)
         return kind, content, name
     if not is_link(ref):
         raise WorkflowFileError("A file link must start with https://.")
