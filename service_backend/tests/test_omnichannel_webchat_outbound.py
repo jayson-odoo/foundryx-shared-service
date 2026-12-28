@@ -10,6 +10,7 @@ isolation, staff-PII exclusion), and `last_seen_at`/`visitorLastSeenAt`
 presence stamped on session start / message post / WS connect.
 """
 import json
+import threading
 import time
 from urllib.parse import urlsplit
 
@@ -485,7 +486,7 @@ def test_ws_visitor_socket_closes_when_the_epoch_is_bumped_while_open(
 
 
 def test_ws_staff_socket_stays_open_while_its_user_keeps_access(
-    client, session_factory, _fake_redis
+    client, session_factory, _fake_redis, monkeypatch
 ):
     """Every principal re-verifies on the timer now; a staff user who still
     has access keeps receiving frames across several checks."""
@@ -494,17 +495,35 @@ def test_ws_staff_socket_stays_open_while_its_user_keeps_access(
     )
     h = _auth(client)
     staff_token = h["Authorization"].split(" ", 1)[1]
+    # The suite has ONE database connection for all sessions, so a check that
+    # closes its session mid-request rolls the request back. The checks wait
+    # while the message is sent.
+    checks: list = []
+    one_at_a_time = threading.Lock()
+    authorize = ws_module._authorize
+
+    def _counted(*args, **kwargs):
+        with one_at_a_time:
+            result = authorize(*args, **kwargs)
+        checks.append(result)
+        return result
+
+    monkeypatch.setattr(ws_module, "_authorize", _counted)
     ws_module.set_reverify_seconds(0.05)
     try:
         with client.websocket_connect(
             f"/omnichannel/ws?workspaceId={workspace_id}&token={staff_token}"
         ) as sock:
-            time.sleep(0.3)  # several checks at ~0.05 s
-            client.post(
-                f"/omnichannel/contacts/{contact_id}/messages",
-                headers=h,
-                json={"body": "still connected"},
-            )
+            deadline = time.monotonic() + 10
+            while len(checks) < 4 and time.monotonic() < deadline:
+                time.sleep(0.01)
+            assert len(checks) >= 4 and all(checks)  # the handshake and three checks
+            with one_at_a_time:
+                client.post(
+                    f"/omnichannel/contacts/{contact_id}/messages",
+                    headers=h,
+                    json={"body": "still connected"},
+                )
             frame = json.loads(sock.receive_text())
             assert frame["type"] == "message.created"
     finally:

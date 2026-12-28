@@ -54,10 +54,14 @@ from .models import (
 from .repositories import SyncJobRepository, SyncRunRepository, WatermarkRepository
 from .services.etl_service import EtlService, in_quiet_hours, quiet_hours_end
 from .bootstrap import MODULE_NAME as AUTOCOUNT_MODULE_NAME
-from . import office_hours
+from . import office_hours, repush_progress
 from .canonical.masters import ENTITY_STOCK_BALANCE
 
 logger = logging.getLogger("foundryx.autocount")
+
+# How often a re-push's lost full read is tried again between the daily ones.
+FULL_READ_TRIES = 2
+FULL_READ_RETRY_WINDOW = timedelta(hours=1)
 
 # The run-history ``skip_reason`` of a reconcile deferred by the overlap guard
 # (SS-RECONCILE-SKIP-FIX) - also the prefix the one-row-per-slot dedupe reads.
@@ -127,8 +131,11 @@ def sweep_order_key(entity_type: str) -> int:
     quotation time, so correctness never depends on it).
     SS-AR-KNOCKOFFS - the knock-off record last, after the credit and debit
     notes, so every billing document it names reaches the CRM first (the CRM
-    skips a knock-off whose document it does not hold yet)."""
+    skips a knock-off whose document it does not hold yet).
+    AR-DOCS-FEED-SS - the receivable documents last too: the CRM stores one
+    whose paid document it does not hold, but warns."""
     from .canonical.documents import (
+        ENTITY_AR_DOCUMENTS,
         ENTITY_AR_KNOCKOFFS,
         ENTITY_CREDIT_NOTE,
         ENTITY_DEBIT_NOTE,
@@ -139,7 +146,7 @@ def sweep_order_key(entity_type: str) -> int:
         return -2
     if entity_type == ENTITY_PAYMENT_TERM:
         return -1
-    if entity_type == ENTITY_AR_KNOCKOFFS:
+    if entity_type in (ENTITY_AR_KNOCKOFFS, ENTITY_AR_DOCUMENTS):
         return 2
     return 1 if entity_type in (ENTITY_CREDIT_NOTE, ENTITY_DEBIT_NOTE) else 0
 
@@ -287,9 +294,11 @@ def _sweep_one(db: Session, config: AcEntityConfig, *, now: datetime) -> str:
     watermark = WatermarkRepository(db).get(
         config.tenant_id, config.company_id, config.entity_type
     )
+    pass_open = False
     if watermark is not None and isinstance(watermark.cursor_json, dict):
         pass_state = watermark.cursor_json.get("pass")
         if isinstance(pass_state, dict) and not pass_state.get("complete", False):
+            pass_open = True
             open_kind = pass_state.get("kind")
             #     !!  A SCHEDULER TICK NEVER RECORDS mode='manual' (NIT,
             #         review round 3).  !!
@@ -366,6 +375,27 @@ def _sweep_one(db: Session, config: AcEntityConfig, *, now: datetime) -> str:
             )
             db.commit()
         return "quiet"
+
+    #     !!  A RE-PUSH WHOSE FULL READ WAS LOST READS AGAIN (SS-REPUSH-ALL).  !!
+    # The read failed, its worker was killed before the first page, or "Run
+    # now" replaced it: this ordinary tick takes it over instead of leaving it
+    # to the next daily one. Never twice in a row, and not when two failed
+    # within the hour, so a full read that keeps failing neither holds back new
+    # changes nor loads AutoCount all day. No tick comes earlier for it.
+    if (
+        mode == RUN_MODE_INCREMENTAL
+        and not pass_open
+        and watermark is not None
+        and repush_progress.is_reading(watermark.cursor_json)
+        and SyncRunRepository(db).last_mode(
+            config.tenant_id, config.company_id, config.entity_type
+        ) != RUN_MODE_RECONCILE
+        and SyncRunRepository(db).count_failed_since(
+            config.tenant_id, config.company_id, config.entity_type,
+            mode=RUN_MODE_RECONCILE, since=now - FULL_READ_RETRY_WINDOW,
+        ) < FULL_READ_TRIES
+    ):
+        mode = RUN_MODE_RECONCILE
 
     next_incremental, next_reconcile = EtlService.next_run_times(
         source_config, now=now

@@ -44,6 +44,8 @@ SOURCE_ROUTING_STATES = (SOURCE_WAITING_FOR_TEST, SOURCE_LIVE)
 PLATFORM_FACEBOOK = "facebook"
 # Google Ads lead form, guided path (card 68a): Google POSTs to our inbound URL.
 PLATFORM_GOOGLE = "google"
+# One Google Form (its answers are read every few minutes).
+PLATFORM_GOOGLE_FORMS = "google_forms"
 MODE_GUIDED = "guided"
 
 DELIVERY_PENDING = "PENDING"
@@ -108,6 +110,13 @@ class LcSource(LeadCaptureBase):
     # Claim of a run in flight (cleared at the end; a claim older than the
     # stale limit is taken over, so a crashed worker never blocks for good).
     backfill_started_at = Column(UTCDateTime(), nullable=True)
+    # Migration 0008. Who signed in (null = not known for this platform).
+    account_email = Column(String(254), nullable=True)
+    # {"code", "questionKeys"}: still receives leads, but needs a person.
+    problem_json = Column(_JSON, nullable=True)
+    # An import of old answers: asked for (null = none open) and its claim.
+    import_requested_at = Column(UTCDateTime(), nullable=True)
+    import_started_at = Column(UTCDateTime(), nullable=True)
 
 
 class LcSourceEvent(LeadCaptureBase):
@@ -135,10 +144,41 @@ class LcSettings(LeadCaptureBase):
 
     tenant_id = Column(String, primary_key=True)
     allow_shared_pages = Column(Boolean, nullable=False, default=False)
+    # Lead clean-up (clean_up_service): off until a person turns it on.
+    clean_up_enabled = Column(Boolean, nullable=False, default=False, server_default=text("false"))
+    clean_up_days = Column(Integer, nullable=False, default=90, server_default=text("90"))
     updated_by = Column(String, nullable=True)
     updated_at = Column(
         UTCDateTime(), server_default=func.now(), onupdate=func.now(), nullable=False
     )
+
+
+class LcCleanUpEvent(LeadCaptureBase):
+    """History of the lead clean-up's setting, and of each Run now: who, on
+    behalf of whom, when, old -> new. Counts only, never personal data."""
+
+    __tablename__ = "lc_clean_up_event"
+    __table_args__ = (Index("ix_lc_clean_up_event_tenant", "tenant_id", "created_at"),)
+
+    id = Column(String, primary_key=True, default=_uuid)
+    tenant_id = Column(String, nullable=False)
+    action = Column(String(32), nullable=False)
+    actor_id = Column(String, nullable=True)
+    on_behalf_of_id = Column(String, nullable=True)  # impersonated user, when any
+    from_value = Column(String(100), nullable=True)
+    to_value = Column(String(100), nullable=True)
+    created_at = _created()
+
+
+class LcJobRun(LeadCaptureBase):
+    """A scheduled task's last run for one company (the Scheduled tasks list)."""
+
+    __tablename__ = "lc_job_run"
+
+    tenant_id = Column(String, primary_key=True)
+    job = Column(String(64), primary_key=True)
+    last_run_at = Column(UTCDateTime(), nullable=False)
+    last_error = Column(String(500), nullable=True)
 
 
 class LcLead(LeadCaptureBase):
@@ -150,6 +190,15 @@ class LcLead(LeadCaptureBase):
         Index("ix_lc_lead_tenant_received", "tenant_id", "received_at", "id"),
         Index("ix_lc_lead_tenant_phone", "tenant_id", "phone_e164"),
         Index("ix_lc_lead_tenant_email", "tenant_id", "email"),
+        # The clean-up's due query (migration 20261223_0320).
+        Index(
+            "ix_lc_lead_tenant_kept",
+            "tenant_id",
+            "received_at",
+            "id",
+            postgresql_where=text("purged_at IS NULL"),
+            sqlite_where=text("purged_at IS NULL"),
+        ),
     )
 
     id = Column(String, primary_key=True, default=_uuid)
@@ -168,7 +217,9 @@ class LcLead(LeadCaptureBase):
     email = Column(String(320), nullable=True)
     duplicate_of = Column(String, nullable=True)
     is_test = Column(Boolean, nullable=False, default=False)
-    purged_at = Column(UTCDateTime(), nullable=True)
+    # Brought in by "import existing" (migration 0008).
+    is_backfill = Column(Boolean, nullable=False, default=False, server_default=text("false"))
+    purged_at = Column(UTCDateTime(), nullable=True)  # personal data deleted (clean_up_service)
 
 
 class LcConsumerField(LeadCaptureBase):
@@ -248,6 +299,11 @@ class LcApiKey(LeadCaptureBase):
     # Origins a connect session may post back to (AC-64-06, migration 0005):
     # ["https://crm.example.com", ...]; NULL or [] = no connect sessions.
     allowed_origins_json = Column(_JSON, nullable=True)
+    # FOSS-28 (migration 0007): "manage" = every gateway route (owner ruling
+    # D13: keys, settings); "leads" = every route except /keys and /settings
+    # (it still runs sources, fields and webhooks). NULL (a row
+    # written before 0007's backfill) reads as "manage".
+    scope = Column(String(16), nullable=True, default="manage")
 
 
 class LcApiAudit(LeadCaptureBase):
@@ -307,4 +363,10 @@ class LcConnectSession(LeadCaptureBase):
     # Google sign-in (plan 68): Fernet {refreshToken, accessToken, email, dev}.
     google_encrypted = Column(Text, nullable=True)
     google_expires_at = Column(UTCDateTime(), nullable=True)
+    # Migration 0008: the channel the page opens on, where it ends, and the
+    # Google Forms sign-in (Fernet {refreshToken, accessToken, email, dev}).
+    channel = Column(String(32), nullable=True)
+    stop_after = Column(String(16), nullable=True)
+    google_forms_encrypted = Column(Text, nullable=True)
+    google_forms_expires_at = Column(UTCDateTime(), nullable=True)
     created_at = _created()

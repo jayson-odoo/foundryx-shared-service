@@ -2,6 +2,7 @@
 
 import * as React from 'react';
 import { cn } from '@/lib/utils';
+import { usePortalContainer } from '@/components/ui/portal-container';
 import * as HoverCardPrimitive from '@radix-ui/react-hover-card';
 import { AnimatePresence, motion } from 'motion/react';
 import {
@@ -42,6 +43,7 @@ function HoverCardContent({
   ...props
 }: React.ComponentProps<typeof HoverCardPrimitive.Content>) {
   const open = React.useContext(HoverCardOpenContext);
+  const portalContainer = usePortalContainer();
   const prefersReducedMotion = useReducedMotion();
   const variants = surfaceVariants(prefersReducedMotion);
   const transition = surfaceTransition(prefersReducedMotion, 'menu');
@@ -53,7 +55,7 @@ function HoverCardContent({
   return (
     <AnimatePresence>
       {open && (
-        <HoverCardPrimitive.Portal forceMount data-slot="hover-card-portal">
+        <HoverCardPrimitive.Portal forceMount container={portalContainer} data-slot="hover-card-portal">
           <HoverCardPrimitive.Content
             forceMount
             data-slot="hover-card-content"

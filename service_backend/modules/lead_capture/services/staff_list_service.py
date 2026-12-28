@@ -306,4 +306,6 @@ def lead_detail(db: Session, tenant_id: str, lead_id: str) -> schemas.StaffLeadD
                 createdAt=delivery.created_at,
             )
         )
-    return schemas.StaffLeadDetail(lead=lead_item(lead, source), deliveries=items)
+    return schemas.StaffLeadDetail(
+        lead=lead_item(lead, source), deliveries=items, personalDataDeletedAt=lead.purged_at
+    )

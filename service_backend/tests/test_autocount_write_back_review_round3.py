@@ -21,6 +21,7 @@ from sqlalchemy.exc import OperationalError
 
 from app.main import app  # noqa: F401
 from modules.autocount.models import AcApiCallLog, AcWriteOperation
+from tests.autocount_create_age import age_creates
 from tests.test_autocount_write_back_create_lookup import (
     URL, MYT, body, first_attempt_landed, lookups, posts, shift,
 )
@@ -145,6 +146,7 @@ def test_r3_3_a_document_owned_by_another_done_create_is_never_adopted(client, h
     assert r.json()["outcome"] == "done" and r.json()["docNo"] == d1  # K1 adopts D1
     h.vendor.fail_next("POST", "NewPurchaseOrder")
     assert client.post(URL, json=body(), headers=gw.hdr("own-2")).json()["outcome"] == "vendor_error"
+    age_creates(h.db)  # AutoCount had time to finish the first save
     r2 = client.post(URL, json=body(), headers=gw.hdr("own-2"))  # identical body, inside the same window
     assert r2.json()["docNo"] != d1, "adopted a document another create already owns"
     assert r2.json()["outcome"] == "done" and len(h.vendor.docs["PO"]) == 2

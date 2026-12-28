@@ -1421,6 +1421,7 @@ class HttpApiSource:
             # attribute.
             changed_refs=changed_refs,
             walk_verified=walk_verified,
+            hashes=None if self.persist_hashes else hashes,
         )
 
     # ── observability ──────────────────────────────────────────────────────

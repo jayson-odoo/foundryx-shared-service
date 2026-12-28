@@ -379,8 +379,10 @@ def test_connections_are_tenant_scoped(client):
     dh = _demo_headers(client)
     ph = _platform_headers(client)
     _create(client, dh)
-    # Platform tenant sees ITS OWN (empty) list, not the default tenant's.
-    assert client.get("/integrations/connections", headers=ph).json()["data"] == []
+    # Platform tenant sees ITS OWN list (the seeded AutoCount server list), not
+    # the default tenant's.
+    listed = client.get("/integrations/connections", headers=ph).json()["data"]
+    assert [c["provider"] for c in listed] == ["autocount_sql_hosts"]
     # Cross-tenant access by id → 404.
     created = client.get("/integrations/connections", headers=dh).json()["data"][0]
     res = client.post(

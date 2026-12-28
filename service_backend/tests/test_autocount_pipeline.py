@@ -2680,7 +2680,7 @@ def test_every_field_we_send_is_one_sorento_defines():
     }
     sorento_customer = {
         "source_ref", "source_doc_no", "code", "name", "email", "phone_number",
-        "registration_number", "tax_id", "credit_limit", "payment_terms_days",
+        "registration_number", "tax_id", "credit_limit", "overdue_limit", "payment_terms_days",
         "payment_terms_code", "country", "is_active",
         # SS-DEBTOR-AGENT - declared by the partner sorento lane
         # CUSTOMER-SALES-AGENT (`CanonicalCustomer.sales_agent_code`).
@@ -2737,10 +2737,10 @@ def test_a_debtor_row_maps_to_a_canonical_customer_with_its_extra_fields():
     assert record.source_ref == "AED_VSOFT:9"
     assert record.phone_number == "+60123456789"
     assert record.tax_id == "IG12345678900"
-    # Sorento contract 2.1 (sprint-5/04): ``credit_limit`` is gone from the
-    # seed, the accepted targets AND the model - a dead attribute must not
-    # creep back as a place for a stale mapping row to land.
-    assert not hasattr(record, "credit_limit")
+    # The vendor seed maps no limit row (only the `/debtorbypage` preset does,
+    # AR-CREDIT-LIMIT-SS), so nothing is read and nothing is sent.
+    assert record.credit_limit is None
+    assert "credit_limit" not in record.sink_payload()
 
 
 def test_a_master_record_has_no_lines_attribute_to_half_fill():
@@ -3613,6 +3613,37 @@ def test_approve_via_sorento_delivers_and_marks_pushed(db, transports, sorento_s
     assert fresh.status == JOB_DONE
 
 
+def test_approving_customers_names_the_unread_version_not_a_refusal(
+    db, transports, sorento_sink, monkeypatch
+):
+    """F172: the CRM refused nothing, it did not answer. The person approving reads that."""
+    from modules.autocount import sinks_sorento
+    from modules.autocount.canonical.masters import ENTITY_CUSTOMER, CanonicalCustomer
+
+    monkeypatch.setattr(sinks_sorento.SorentoSink, "read_contract_detail", lambda self: None)
+    company = _company(db, transports)
+    _point_at_sorento(db, company, _sorento_connection(db))
+    job = _staged_supplier_job(db, company)
+    job.payload_json = {"companyId": company.id, "entityType": ENTITY_CUSTOMER}
+    row = db.query(AcStagedRecord).filter(AcStagedRecord.job_id == job.id).one()
+    row.entity_type = ENTITY_CUSTOMER
+    row.canonical_json = CanonicalCustomer(
+        source_ref=row.source_ref, source_doc_no="300-1", code="300-1", name="ZZT",
+        payment_terms_code="Net 30 days",
+    ).comparable()
+    db.commit()
+
+    with pytest.raises(PushFailed) as failed:
+        SyncService(db).approve(DEFAULT_TENANT_ID, job.id)
+
+    assert str(failed.value) == sinks_sorento.CONTRACT_VERSION_UNREADABLE_MESSAGE
+    assert sorento_sink.requests == []
+    db.refresh(row)
+    assert row.status == STAGED
+    db.refresh(job)
+    assert job.status == JOB_NEEDS_REVIEW
+
+
 def test_a_batch_error_releases_to_review_and_pushes_nothing(db, transports, sorento_sink):
     company = _company(db, transports)
     _point_at_sorento(db, company, _sorento_connection(db))
@@ -3928,9 +3959,8 @@ def test_mapping_view_customer_offers_the_extra_master_fields(db, transports):
     view = CompanyService(db).mapping_view(DEFAULT_TENANT_ID, company.id, ENTITY_CUSTOMER)
     accepted = {f.field for f in view.sorento_fields}
     assert {"phone_number", "tax_id"} <= accepted
-    # Sorento 2.1 rejects customers.credit_limit (extra="forbid") - it must
-    # not be offered as a mapping target either.
-    assert "credit_limit" not in accepted
+    # Contract 2.25 takes the limits back (AR-CREDIT-LIMIT-SS).
+    assert {"credit_limit", "overdue_limit"} <= accepted
 
 
 def test_mapping_view_unknown_entity_is_a_clean_not_found(db, transports):
@@ -4449,8 +4479,8 @@ def test_a_formula_output_is_coerced_to_the_target_type():
 def test_a_formula_decimal_output_reaches_a_decimal_field():
     """A number-producing formula lands as a Decimal on a decimal canonical
     field (coerce_output routes it through t_decimal). The product's
-    ``list_price`` is the decimal master field that still exists - the
-    customer's ``credit_limit`` left the model under Sorento contract 2.1."""
+    ``list_price`` is the plain decimal master field (the customer limits add
+    their own rule, `test_autocount_customer_limits.py`)."""
     from decimal import Decimal
 
     from modules.autocount.canonical.masters import ENTITY_PRODUCT, CanonicalProduct

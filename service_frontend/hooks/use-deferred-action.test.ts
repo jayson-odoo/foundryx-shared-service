@@ -339,9 +339,40 @@ describe('useDeferredAction', () => {
 
     expect(result.current.state.status).toBe('failed');
     expect(onFailed).toHaveBeenCalledTimes(1);
-    expect(onFailed).toHaveBeenCalledWith('widget no longer exists');
+    expect(onFailed).toHaveBeenCalledWith('widget no longer exists', {
+      failedEntityIds: ['fl1'],
+      total: 1,
+    });
     expect(onCommitted).not.toHaveBeenCalled();
 
+    currentSpy.mockRestore();
+  });
+
+  it('a bulk commit where only some rows fail names the failed rows (X6)', async () => {
+    const onFailed = vi.fn();
+    const { result } = renderHook(() => useDeferredAction({ onFailed }));
+    await act(async () => {
+      await result.current.start('users.trash', [
+        { entityType: 'user', entityId: 'px1' },
+        { entityType: 'user', entityId: 'px2' },
+      ]);
+    });
+    const ended = new Date().toISOString();
+    const currentSpy = vi
+      .spyOn(mockPendingActionsService, 'current')
+      .mockImplementation(async (_type: string, id: string) => ({
+        pending: null,
+        lastOutcome:
+          id === 'px2'
+            ? { id: 'pa-2', actionKey: 'users.trash', status: 'failed', errorText: 'refused', endedAt: ended }
+            : { id: 'pa-1', actionKey: 'users.trash', status: 'committed', errorText: null, endedAt: ended },
+      }));
+
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(1000);
+    });
+
+    expect(onFailed).toHaveBeenCalledWith('refused', { failedEntityIds: ['px2'], total: 2 });
     currentSpy.mockRestore();
   });
 

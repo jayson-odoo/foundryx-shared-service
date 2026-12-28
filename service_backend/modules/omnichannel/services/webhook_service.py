@@ -51,6 +51,13 @@ EVENT_TYPES = (
     # Track A S9, opt-in like every type here (no wildcard subscription):
     # only endpoints that list it receive it.
     "channel.updated",
+    # Meta ad click on an existing thread; only payload version 3 endpoints
+    # are sent it (`payload_version.EVENT_MIN_VERSION`).
+    "contact.referral",
+    # Never fanned out: the signed call a workflow makes to the host app for a
+    # host-owned field (`host_field_update.py`). Only an endpoint that lists
+    # it is called.
+    "host.action",
 )
 
 # Auto-disable after this many consecutive dead-lettered deliveries.

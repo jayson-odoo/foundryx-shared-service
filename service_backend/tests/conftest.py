@@ -22,8 +22,16 @@ which is why it (not ``backup()``) drives this pattern. Isolation is
 unchanged: every test still gets a private, pristine, fully-seeded SQLite
 database - just built by copying bytes instead of executing SQL.
 """
+import os
+
+# FOSS-29: Settings defaults ENVIRONMENT to "production". The suite runs as a
+# development host, set explicitly here before app.config is first imported
+# (pydantic-settings reads the process environment ahead of any .env file).
+os.environ["ENVIRONMENT"] = "development"
+
 import re
 
+import httpx
 import pytest
 from fastapi.testclient import TestClient
 from sqlalchemy import create_engine
@@ -319,8 +327,15 @@ def session_factory(_session_factory_template):
     _webchat_visitor.set_preflight_session_factory(TestingSessionLocal)
     _webchat_visitor.reset_origins_cache()
 
+    # The AutoCount SQL guard reads its server list in a session of its own
+    # (a driver thread has no `get_db`): same seam, same reason.
+    from modules.autocount.sql_source import host_list as _sql_host_list
+
+    _sql_host_list.set_session_factory(TestingSessionLocal)
+
     yield TestingSessionLocal
 
+    _sql_host_list.set_session_factory(None)
     _webchat_visitor.set_preflight_session_factory(None)
     _webchat_visitor.reset_origins_cache()
     engine.dispose()
@@ -479,6 +494,21 @@ def _release_fastapi_callable_caches():
     """Per test: drop the previous test's dependency callables (see above)."""
     yield
     _clear_fastapi_callable_caches()
+
+
+def _refuse_google(request):
+    raise AssertionError(f"a test called {request.url.host}: give gemini_provider.TRANSPORT a fake")
+
+
+GOOGLE_BLOCKED = httpx.MockTransport(_refuse_google)
+
+
+@pytest.fixture(autouse=True)
+def _no_paid_image_calls(monkeypatch):
+    """No test reaches Google's paid picture call; a test that needs an answer sets its own fake transport."""
+    from app.integrations import gemini_provider
+
+    monkeypatch.setattr(gemini_provider, "TRANSPORT", GOOGLE_BLOCKED)
 
 
 @pytest.fixture(autouse=True)
@@ -695,6 +725,16 @@ def client(session_factory):
     with TestClient(app) as c:
         yield c
     app.dependency_overrides.clear()
+
+
+@pytest.fixture(autouse=True)
+def _restore_dependency_overrides():
+    """A test that replaces a service on ``app`` never leaves it behind: the
+    next file would get a service on a closed test database."""
+    before = dict(app.dependency_overrides)
+    yield
+    app.dependency_overrides.clear()
+    app.dependency_overrides.update(before)
 
 
 @pytest.fixture(scope="session")

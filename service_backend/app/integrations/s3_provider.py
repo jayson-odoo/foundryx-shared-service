@@ -15,7 +15,7 @@ import uuid
 from typing import Any, Dict, List, Optional, Tuple
 
 from app.config import settings
-from app.integrations.base import TestResult
+from app.integrations.base import FieldProblem, TestResult
 from app.services.storage import StorageUnavailable
 
 PRESIGN_TTL_SECONDS = 3600  # resolved per request - never persisted (D4)
@@ -301,7 +301,7 @@ def _storage_url_error(
     if provider == "r2":
         account_id = str(config.get("accountId", "")).strip()
         if account_id and not R2_ACCOUNT_ID.match(account_id):
-            return "Account ID may contain only letters, digits and hyphens."
+            return FieldProblem("accountId", "Account ID may contain only letters, digits and hyphens.")
     else:
         checks.append(("endpointUrl", "Endpoint URL"))
     for key, label in checks:
@@ -309,19 +309,19 @@ def _storage_url_error(
         if not value:
             continue
         if not storage_url_is_plain(value):
-            return f"{label} must be a valid address."
+            return FieldProblem(key, f"{label} must be a valid address.")
         if key == "endpointUrl" and ("?" in value or "#" in value):
-            return f"{label} must be a valid address."
+            return FieldProblem(key, f"{label} must be a valid address.")
         if operator_owned:
             if not value.startswith(("http://", "https://")):
-                return f"{label} must start with http:// or https://."
+                return FieldProblem(key, f"{label} must start with http:// or https://.")
             continue
         try:
             validate_public_https_url(value, strict_dns=False, subject=label)
         except UrlGuardError as exc:
-            return str(exc)
+            return FieldProblem(key, str(exc))
         except ValueError:
-            return f"{label} must be a valid address."
+            return FieldProblem(key, f"{label} must be a valid address.")
     return None
 
 

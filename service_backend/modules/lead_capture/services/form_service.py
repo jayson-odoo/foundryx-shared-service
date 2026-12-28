@@ -20,7 +20,7 @@ import logging
 import re
 import secrets
 from datetime import datetime, timezone
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, List, Optional, Tuple
 
 from sqlalchemy.orm import Session
 
@@ -28,7 +28,14 @@ from app.config import settings
 from app.secrets import decrypt_secret
 
 from ..meta_leads import SUBCODE_TEST_LEAD_EXISTS, MetaLeadClient, MetaLeadError
-from ..models import PLATFORM_FACEBOOK, PLATFORM_GOOGLE, SOURCE_ROUTING_STATES, LcSource
+from ..models import (
+    PLATFORM_FACEBOOK,
+    PLATFORM_GOOGLE,
+    PLATFORM_GOOGLE_FORMS,
+    SOURCE_ROUTING_STATES,
+    LcLead,
+    LcSource,
+)
 from . import source_service
 
 logger = logging.getLogger(__name__)
@@ -36,6 +43,8 @@ logger = logging.getLogger(__name__)
 _FORM_ID_RE = re.compile(r"^[0-9]{1,32}$")
 _LEAD_ID_RE = re.compile(r"^[0-9]{1,32}$")
 SEND_ATTEMPTS = 2
+# config_json key: {formId: {"at", "questions": [{"key", "label"}]}} kept by the lead clean-up.
+FORM_QUESTIONS_KEY = "formQuestions"
 # L-A gap (a): one test-lead request per source + form per minute. Each call
 # costs 3-8 Graph calls (list, delete, re-read, create); the minute also
 # covers the time Meta takes to deliver the lead it just made.
@@ -80,6 +89,28 @@ def _source(db: Session, tenant_id: str, source_id: str) -> LcSource:
     return row
 
 
+def _google_form_source(db: Session, tenant_id: str, source_id: str) -> Optional[LcSource]:
+    """The source when it is this tenant's Google Form, else None (the other
+    platforms keep their own checks, in their own order)."""
+    return (
+        db.query(LcSource)
+        .filter(
+            LcSource.id == source_id, LcSource.tenant_id == tenant_id, LcSource.platform == PLATFORM_GOOGLE_FORMS
+        )
+        .first()
+    )
+
+
+def _google_form_questions(db: Session, source: LcSource, form_id: str) -> Dict[str, Any]:
+    """A Google Form's ids are letters, digits, ``_`` and ``-``."""
+    from . import google_forms_service
+
+    try:
+        return google_forms_service.form_questions(db, source, (form_id or "").strip())
+    except source_service.SourceError as exc:
+        raise FormError(exc.status_code, exc.code, exc.message) from None
+
+
 def _page_token(source: LcSource, meta: MetaLeadClient) -> Dict[str, Any]:
     """``{"pageToken", "dev"}`` of a Facebook source, or ``token_invalid``."""
     if source.platform != PLATFORM_FACEBOOK or not source.credentials_encrypted:
@@ -98,6 +129,9 @@ def form_questions(
     db: Session, tenant_id: str, source_id: str, form_id: str, *, client: Optional[MetaLeadClient] = None
 ) -> Dict[str, Any]:
     """``{"formId", "formName", "data": [{key, label, type, options}]}``."""
+    google_form = _google_form_source(db, tenant_id, source_id)
+    if google_form is not None:
+        return _google_form_questions(db, google_form, form_id)
     form_id = _check_form_id(form_id)
     source = _source(db, tenant_id, source_id)
     if source.platform == PLATFORM_GOOGLE:
@@ -113,37 +147,59 @@ def form_questions(
     return {"formId": form_id, "formName": read.get("formName"), "data": read.get("questions") or []}
 
 
-def _google_questions(db: Session, source: LcSource, form_id: str) -> Dict[str, Any]:
-    """Google has no form read on the guided path (card 68a R7): the questions
-    are the columns of the newest lead Google sent for this form, with Google's
-    own labels. No lead yet = an empty list."""
-    from ..models import LcLead
+def google_lead_questions(raw_encrypted: Optional[str]) -> List[Dict[str, str]]:
+    """``[{"key", "label"}]`` of the columns Google sent with one lead, with
+    Google's own labels; no answer. Unreadable = an empty list, never a 500."""
     from .google_source_service import answers_from_google
 
+    if not raw_encrypted:
+        return []
+    try:
+        columns = (decrypt_secret(raw_encrypted).get("raw") or {}).get("user_column_data")
+    except Exception:  # noqa: BLE001 - undecryptable
+        return []
+    if not isinstance(columns, list):  # the receiver stores whatever a valid key sends
+        return []
+    labels = {
+        str(c.get("column_id") or c.get("column_name")): str(c.get("column_name") or c.get("column_id"))
+        for c in columns
+        if isinstance(c, dict)
+    }
+    keys = dict.fromkeys(ans["key"] for ans in answers_from_google(columns))
+    return [{"key": key, "label": labels.get(key, key)} for key in keys]
+
+
+def kept_questions(source: LcSource, form_id: str) -> Tuple[List[Dict[str, str]], Optional[datetime]]:
+    """The questions the lead clean-up kept for a form, and when the lead they
+    came from arrived. ``([], None)`` = none kept."""
+    kept = ((source.config_json or {}).get(FORM_QUESTIONS_KEY) or {}).get(form_id)
+    return (kept["questions"], datetime.fromisoformat(kept["at"])) if kept else ([], None)
+
+
+def _google_questions(db: Session, source: LcSource, form_id: str) -> Dict[str, Any]:
+    """Google has no form read on the guided path (card 68a R7): the questions
+    are the columns of the newest lead Google sent for this form, or, when that
+    lead was cleaned, the list the clean-up kept on the source.
+    No lead yet = an empty list."""
     lead = (
         db.query(LcLead)
-        .filter(LcLead.tenant_id == source.tenant_id, LcLead.source_id == source.id, LcLead.form_id == form_id)
+        .filter(
+            LcLead.tenant_id == source.tenant_id,
+            LcLead.source_id == source.id,
+            LcLead.form_id == form_id,
+            LcLead.purged_at.is_(None),
+        )
         .order_by(LcLead.received_at.desc(), LcLead.id.desc())
         .first()
     )
-    out: List[Dict[str, Any]] = []
-    if lead is not None and lead.raw_encrypted:
-        try:
-            columns = (decrypt_secret(lead.raw_encrypted).get("raw") or {}).get("user_column_data")
-        except Exception:  # noqa: BLE001 - undecryptable: no questions, never a 500
-            columns = None
-        labels = {
-            str(c.get("column_id") or c.get("column_name")): str(c.get("column_name") or c.get("column_id"))
-            for c in columns or []
-            if isinstance(c, dict)
-        }
-        seen = set()
-        for ans in answers_from_google(columns):
-            if ans["key"] in seen:
-                continue
-            seen.add(ans["key"])
-            out.append({"key": ans["key"], "label": labels.get(ans["key"], ans["key"]), "type": "text", "options": []})
-    return {"formId": form_id, "formName": lead.form_name if lead else None, "data": out}
+    questions, kept_at = kept_questions(source, form_id)
+    if lead is not None and (kept_at is None or lead.received_at >= kept_at):
+        questions = google_lead_questions(lead.raw_encrypted)
+    return {
+        "formId": form_id,
+        "formName": lead.form_name if lead else None,
+        "data": [{**q, "type": "text", "options": []} for q in questions],
+    }
 
 
 def _clear_test_leads(meta: MetaLeadClient, token: str, form_id: str) -> None:
@@ -169,6 +225,8 @@ def send_test_lead(
 ) -> Dict[str, str]:
     """Ask Meta for a fresh test lead on the form. Answers ``{"formId"}``; the
     lead arrives later through the webhook."""
+    if _google_form_source(db, tenant_id, source_id) is not None:
+        raise FormError(409, "not_supported", "A Google Form needs no test lead.")
     form_id = _check_form_id(form_id)
     source = _source(db, tenant_id, source_id)
     if source.status not in SOURCE_ROUTING_STATES:

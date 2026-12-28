@@ -113,6 +113,8 @@ const DOCUMENT_ENTITY_TYPES = new Set([
   'ar_outstanding',
   // SS-AR-KNOCKOFFS (2.17) - a record's lines are its paying documents.
   'ar_knockoffs',
+  // AR-DOCS-FEED-SS (2.26) - a record's lines are its payment lines and matches.
+  'ar_documents',
   // SS-GL-JOURNALS (2.19) - a record's lines are its month's journal lines.
   'gl_journal_lines',
   // GL-ACCOUNTS-SS (2.20) - a record's lines are its book's accounts.
@@ -123,6 +125,12 @@ const DOCUMENT_ENTITY_TYPES = new Set([
  * tenant-editable key. */
 export function isDocumentEntity(entityType: string): boolean {
   return DOCUMENT_ENTITY_TYPES.has(entityType);
+}
+
+/** True for an entity whose Source tab offers a SQL "Use preset" pick: every
+ * document, plus AutoCount's user list (the backend's `SQL_MASTER_PRESETS`). */
+export function hasSqlPreset(entityType: string): boolean {
+  return isDocumentEntity(entityType) || entityType === 'external_user';
 }
 
 /** Display label per dialect (the only three the provider offers). */
@@ -354,6 +362,7 @@ export function itemClassContractBanner(
 const CONTRACT_BANNER_NOUNS: Record<string, string> = {
   item_class: 'item classes',
   payment_term: 'payment terms',
+  external_user: 'users',
 };
 
 /**
@@ -396,6 +405,11 @@ export function mergeTaskEcho(
     return { ...next, pushGate: previous.pushGate };
   }
   return next;
+}
+
+/** Whether the page has to read the task again by itself. */
+export function isSending(task: Pick<AutocountEtlTask, 'waitingToSend' | 'repush'>): boolean {
+  return (task.waitingToSend ?? 0) > 0 || (task.repush != null && task.repush.state !== 'done');
 }
 
 /**
@@ -888,6 +902,9 @@ export const HTTP_PRESETS: Record<string, HttpPreset> = {
       { sourcePath: 'DisplayTerm', transform: 'string', canonicalField: 'payment_terms_code' },
       // SS-DEBTOR-AREA-REGION - mirrors `CUSTOMER_HTTP_PRESET`'s `AreaCode -> region` row.
       { sourcePath: 'AreaCode', transform: 'string', canonicalField: 'region' },
+      // AR-CREDIT-LIMIT-SS - mirrors `CUSTOMER_HTTP_PRESET`'s two limit rows.
+      { sourcePath: 'CreditLimit', transform: 'decimal', canonicalField: 'credit_limit' },
+      { sourcePath: 'OverdueLimit', transform: 'decimal', canonicalField: 'overdue_limit' },
       { sourcePath: 'IsActive', transform: 't_f_bool', canonicalField: 'is_active', required: true },
     ],
   },

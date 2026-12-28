@@ -2,6 +2,7 @@
 
 import * as React from 'react';
 import { cn } from '@/lib/utils';
+import { usePortalContainer } from '@/components/ui/portal-container';
 import { Check, ChevronRight, Circle } from 'lucide-react';
 import { DropdownMenu as DropdownMenuPrimitive } from 'radix-ui';
 import { AnimatePresence, motion } from 'motion/react';
@@ -33,7 +34,8 @@ function DropdownMenu({
 }
 
 function DropdownMenuPortal({ ...props }: React.ComponentProps<typeof DropdownMenuPrimitive.Portal>) {
-  return <DropdownMenuPrimitive.Portal data-slot="dropdown-menu-portal" {...props} />;
+  const container = usePortalContainer();
+  return <DropdownMenuPrimitive.Portal data-slot="dropdown-menu-portal" container={container} {...props} />;
 }
 
 function DropdownMenuTrigger({ ...props }: React.ComponentProps<typeof DropdownMenuPrimitive.Trigger>) {
@@ -113,6 +115,7 @@ function DropdownMenuContent({
   ...props
 }: React.ComponentProps<typeof DropdownMenuPrimitive.Content>) {
   const open = React.useContext(DropdownMenuOpenContext);
+  const portalContainer = usePortalContainer();
   const prefersReducedMotion = useReducedMotion();
   const variants = surfaceVariants(prefersReducedMotion);
   const transition = surfaceTransition(prefersReducedMotion, 'menu');
@@ -124,7 +127,7 @@ function DropdownMenuContent({
   return (
     <AnimatePresence>
       {open && (
-        <DropdownMenuPrimitive.Portal forceMount>
+        <DropdownMenuPrimitive.Portal forceMount container={portalContainer}>
           <DropdownMenuPrimitive.Content
             forceMount
             data-slot="dropdown-menu-content"

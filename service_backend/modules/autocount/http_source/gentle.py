@@ -27,6 +27,8 @@ import time
 from dataclasses import dataclass
 from typing import Any, Callable, Dict, List, Optional, Tuple
 
+from app.integrations.base import FieldProblem
+
 PAGE_PAUSE_FIELD_DEFAULT = 0.0
 PAGE_PAUSE_FIELD_MIN = 0.0
 # Crew 27 Nov: capped at 90 s so a ~70-page stock run stays under the 2 h job
@@ -234,12 +236,12 @@ def validate_gentle_config(config: Optional[Dict[str, Any]]) -> Optional[str]:
         try:
             pause = float(pause_raw)
         except ValueError:
-            return PAGE_PAUSE_INVALID_MESSAGE
+            return FieldProblem("pagePauseSeconds", PAGE_PAUSE_INVALID_MESSAGE)
         if not (math.isfinite(pause) and PAGE_PAUSE_FIELD_MIN <= pause <= PAGE_PAUSE_FIELD_MAX):
-            return PAGE_PAUSE_INVALID_MESSAGE
+            return FieldProblem("pagePauseSeconds", PAGE_PAUSE_INVALID_MESSAGE)
     one = str(cfg.get("oneRequestAtATime") if cfg.get("oneRequestAtATime") is not None else "").strip().lower()
     if one and one not in (ONE_AT_A_TIME_YES, ONE_AT_A_TIME_NO):
-        return "One request at a time per server must be Yes or No."
+        return FieldProblem("oneRequestAtATime", "One request at a time per server must be Yes or No.")
     slow_raw = str(cfg.get("slowPageSeconds") if cfg.get("slowPageSeconds") is not None else "").strip()
     if slow_raw:
         try:
@@ -247,7 +249,7 @@ def validate_gentle_config(config: Optional[Dict[str, Any]]) -> Optional[str]:
         except ValueError:
             slow = -1.0
         if not (math.isfinite(slow) and SLOW_PAGE_FIELD_MIN <= slow <= SLOW_PAGE_FIELD_MAX):
-            return "Slow page must be a number from 0 to 300 seconds (0 = off)."
+            return FieldProblem("slowPageSeconds", "Slow page must be a number from 0 to 300 seconds (0 = off).")
     for key, low, high in (
         ("lookupCacheMinutes", LOOKUP_CACHE_FIELD_MIN, LOOKUP_CACHE_FIELD_MAX),
         ("stockPageSize", STOCK_PAGE_SIZE_FIELD_MIN, STOCK_PAGE_SIZE_FIELD_MAX),
@@ -260,9 +262,9 @@ def validate_gentle_config(config: Optional[Dict[str, Any]]) -> Optional[str]:
         try:
             value = int(raw)
         except ValueError:
-            return f"{_FIELD_LABELS.get(key, key)} must be a whole number."
+            return FieldProblem(key, f"{_FIELD_LABELS.get(key, key)} must be a whole number.")
         if not (low <= value <= high):
-            return f"{_FIELD_LABELS.get(key, key)} must be between {low} and {high}."
+            return FieldProblem(key, f"{_FIELD_LABELS.get(key, key)} must be between {low} and {high}.")
     return None
 
 

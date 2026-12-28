@@ -88,7 +88,7 @@ function Card({
   className,
   variant = 'default',
   ...props
-}: React.HTMLAttributes<HTMLDivElement> & VariantProps<typeof cardVariants>) {
+}: React.ComponentProps<'div'> & VariantProps<typeof cardVariants>) {
   return (
     <CardContext.Provider value={{ variant: variant || 'default' }}>
       <div data-slot="card" className={cn(cardVariants({ variant }), className)} {...props} />

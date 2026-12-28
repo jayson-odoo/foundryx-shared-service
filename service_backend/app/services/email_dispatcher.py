@@ -50,10 +50,12 @@ from app.link_tokens import (
     link_token_of,
     mask_body_tokens,
     seal,
+    seal_legacy_link_tokens,
     show_token,
     unseal,
 )
 from app.secrets import decrypt_secret
+from app.services.share_service import hide_share_tokens_in_runs
 from app.services.throttle import prune_stale as prune_stale_throttle_rows
 from app.services.email_service import EMAIL_PROVIDER, LINK_TEMPLATE_KEYS
 
@@ -350,6 +352,8 @@ def _run() -> None:
                 passes += 1
                 if passes == 1 or passes % _PRUNE_EVERY == 0:
                     hide_stored_link_tokens(db)
+                    seal_legacy_link_tokens(db)
+                    hide_share_tokens_in_runs(db)
                 if passes % _PRUNE_EVERY == 0:
                     prune_sent(db)
                     # Auth-throttle stale rows ride the same housekeeping

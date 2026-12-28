@@ -14,15 +14,18 @@ from app.models.user import User
 from .. import schemas
 from ..services import (
     backfill_service,
+    clean_up_service,
     connect_service,
     connect_session_service,
     staff_list_service,
     delivery_service,
     field_service,
     form_service,
+    google_forms_service,
     google_source_service,
     key_service,
     read_service,
+    scheduled_tasks as task_service,
     source_service,
 )
 
@@ -98,6 +101,12 @@ def list_sources(user: User = Depends(_VIEW), db: Session = Depends(get_db)) -> 
     return schemas.SourceList(data=[read_service.source_item(r) for r in rows])
 
 
+@router.get("/channels", response_model=schemas.ChannelList)
+def list_channels(user: User = Depends(_VIEW), db: Session = Depends(get_db)) -> schemas.ChannelList:
+    """The channels that are on now, as the gateway lists them."""
+    return schemas.ChannelList(data=[schemas.Channel(**c) for c in connect_session_service.channels(db)])
+
+
 @router.get("/settings", response_model=schemas.SettingsItem)
 def get_settings(user: User = Depends(_VIEW), db: Session = Depends(get_db)) -> schemas.SettingsItem:
     return read_service.settings_item(db, user.tenant_id)
@@ -114,6 +123,50 @@ def put_settings(
     return read_service.settings_item(db, user.tenant_id)
 
 
+@router.get("/clean-up", response_model=schemas.CleanUpItem)
+def get_clean_up(user: User = Depends(_VIEW), db: Session = Depends(get_db)) -> schemas.CleanUpItem:
+    return clean_up_service.setting_item(db, user.tenant_id)
+
+
+@router.put("/clean-up", response_model=schemas.CleanUpItem)
+def put_clean_up(
+    body: schemas.CleanUpUpdate,
+    user: User = Depends(_MANAGE),
+    actor_id: str = Depends(get_actor_user_id),
+    db: Session = Depends(get_db),
+) -> schemas.CleanUpItem:
+    clean_up_service.save_setting(
+        db, user.tenant_id, enabled=body.enabled, days=body.days, user_id=actor_id, on_behalf_of=user.id
+    )
+    return clean_up_service.setting_item(db, user.tenant_id)
+
+
+@router.get("/clean-up/history", response_model=schemas.CleanUpEventList, response_model_by_alias=True)
+def clean_up_history(user: User = Depends(_VIEW), db: Session = Depends(get_db)) -> schemas.CleanUpEventList:
+    return clean_up_service.history(db, user.tenant_id)
+
+
+# -- scheduled tasks (owner standing rule: last run, last error, Run now) ------
+
+@router.get("/scheduled-tasks", response_model=schemas.ScheduledTaskList)
+def scheduled_tasks(user: User = Depends(_VIEW), db: Session = Depends(get_db)) -> schemas.ScheduledTaskList:
+    return schemas.ScheduledTaskList(data=task_service.list_tasks(db, user.tenant_id))
+
+
+@router.post("/scheduled-tasks/{job}/run", response_model=schemas.ScheduledTaskList)
+def run_scheduled_task(
+    job: str,
+    user: User = Depends(_MANAGE),
+    actor_id: str = Depends(get_actor_user_id),
+    db: Session = Depends(get_db),
+) -> schemas.ScheduledTaskList:
+    try:
+        tasks = task_service.run_now(db, user.tenant_id, job, user_id=actor_id, on_behalf_of=user.id)
+    except (clean_up_service.CleanUpError, source_service.SourceError) as exc:
+        raise _http(exc)
+    return schemas.ScheduledTaskList(data=tasks)
+
+
 @router.post("/keys", response_model=schemas.KeyCreated, status_code=201)
 def create_key(
     body: schemas.KeyCreate,
@@ -125,7 +178,9 @@ def create_key(
         origins = connect_session_service.clean_origins(body.allowedOrigins)
     except connect_session_service.SessionError as exc:
         raise _http(exc)
-    row, full_key = key_service.issue(db, user.tenant_id, name=body.name, created_by=actor_id)
+    row, full_key = key_service.issue(
+        db, user.tenant_id, name=body.name, created_by=actor_id, scope=body.scope or key_service.SCOPE_MANAGE
+    )
     if origins:
         row = connect_session_service.set_key_origins(db, user.tenant_id, row.id, origins)
     return schemas.KeyCreated(**read_service.key_item(row).model_dump(), key=full_key)
@@ -291,6 +346,17 @@ def run_backfill(source_id: str, user: User = Depends(_MANAGE), db: Session = De
         raise _http(exc)
 
 
+@router.post("/sources/{source_id}/import-existing", response_model=schemas.ImportAccepted, status_code=202)
+def import_existing(
+    source_id: str, user: User = Depends(_MANAGE), db: Session = Depends(get_db)
+) -> schemas.ImportAccepted:
+    """Google Forms: bring in every answer sent before the form was connected."""
+    try:
+        return schemas.ImportAccepted(sourceId=google_forms_service.request_import(db, user.tenant_id, source_id))
+    except source_service.SourceError as exc:
+        raise _http(exc)
+
+
 @router.get("/sources/{source_id}/history", response_model=schemas.SourceEventList, response_model_by_alias=True)
 def source_history(source_id: str, user: User = Depends(_VIEW), db: Session = Depends(get_db)) -> schemas.SourceEventList:
     try:
@@ -326,7 +392,8 @@ def create_connect_session(
     """The staff door to the hosted wizard ("Connect a source", Reconnect)."""
     try:
         row, url = connect_session_service.create_session(
-            db, user.tenant_id, return_origin=body.returnOrigin, user_id=actor_id, source_id=body.sourceId
+            db, user.tenant_id, return_origin=body.returnOrigin, user_id=actor_id, source_id=body.sourceId,
+            channel=body.channel, stop_after=body.stopAfter,
         )
     except (connect_session_service.SessionError, source_service.SourceError) as exc:
         raise _http(exc)

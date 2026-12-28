@@ -10,7 +10,7 @@
  * IF nodes render a `<RuleBuilder>` over the upstream run-context facts.
  * Read-only unless the form's Edit toggle is on.
  */
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import {
   ArrowDown,
   ArrowUp,
@@ -56,7 +56,11 @@ import {
   nodeDisplayName,
   validAiOutputParams,
 } from '@/lib/workflow-doc';
-import { useBuilderAdapter } from './builder-adapter';
+import {
+  useBuilderAdapter,
+  type HostContactField,
+  type HostContactFields,
+} from './builder-adapter';
 import { Button } from '@/components/ui/button';
 import {
   Dialog,
@@ -347,6 +351,15 @@ function runContextFacts(
             'Run input',
           );
         }
+      }
+      // What the trigger itself says it sends (an omnichannel trigger's
+      // contact, conversation and channel): without these a trigger with no
+      // entity record offered only the two actor fields.
+      const listed = new Set(facts.map((f) => f.key));
+      for (const o of entry?.outputs ?? []) {
+        if (listed.has(o.key)) continue;
+        listed.add(o.key);
+        push(o.key, o.label, 'string', 'trigger', label);
       }
     } else if (node.kind === 'action') {
       for (const o of entry?.outputs ?? []) {
@@ -1088,6 +1101,104 @@ export function OutputParamsEditor({
   );
 }
 
+/** The Update contact field dropdown over the host's own field list, read
+ * when the drawer opens, with New custom field when the host can make one. */
+function HostContactFieldSelect({
+  host,
+  value,
+  onChange,
+  onError,
+  ariaLabel,
+  disabled,
+}: {
+  host: HostContactFields;
+  value: string | null;
+  onChange: (key: string) => void;
+  onError: (message: string) => void;
+  ariaLabel: string;
+  disabled: boolean;
+}) {
+  const [fields, setFields] = useState<HostContactField[] | null>(null);
+  const [creating, setCreating] = useState(false);
+  useEffect(() => {
+    let current = true;
+    host.list().then(
+      (list) => {
+        if (current) setFields(list);
+      },
+      () => {
+        if (current) {
+          setFields([]);
+          onError('The contact fields could not be loaded.');
+        }
+      },
+    );
+    return () => {
+      current = false;
+    };
+    // `onError` is a fresh function per render; the list is read once per host.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [host]);
+
+  const list = fields ?? [];
+  const groups: { label: string; options: { value: string; label: string }[] }[] = [];
+  for (const f of list) {
+    const label = f.group ?? 'Fields';
+    const option = { value: f.key, label: f.label };
+    const group = groups.find((g) => g.label === label);
+    if (group) group.options.push(option);
+    else groups.push({ label, options: [option] });
+  }
+  const create = host.onAddField;
+
+  const pick = (picked: string) => {
+    if (list.some((f) => f.key === picked)) {
+      onChange(picked);
+      return;
+    }
+    // A value the list does not hold is the typed name of a new field.
+    if (!create) return;
+    setCreating(true);
+    create(picked).then(
+      (made) => {
+        setFields((prev) => [...(prev ?? []), made]);
+        onChange(made.key);
+        setCreating(false);
+      },
+      (err: unknown) => {
+        setCreating(false);
+        onError(
+          err instanceof Error && err.message
+            ? err.message
+            : `The field "${picked}" could not be made.`,
+        );
+      },
+    );
+  };
+
+  const known = value ? list.find((f) => f.key === value) : undefined;
+  return (
+    <SearchSelect
+      groups={groups}
+      value={known ? known.key : null}
+      onChange={pick}
+      ariaLabel={ariaLabel}
+      placeholder={
+        fields === null
+          ? 'Loading fields…'
+          : value && !known
+            ? value
+            : 'Choose a field…'
+      }
+      searchPlaceholder="Search fields…"
+      emptyText="No fields match."
+      allowCustom={Boolean(create)}
+      customLabel={(q) => `New custom field "${q}"`}
+      disabled={disabled || fields === null || creating}
+    />
+  );
+}
+
 /** Field types whose options come from the chosen workspace (plan 31 §5.7) -
  * changing the workspace invalidates any of them already selected
  * (AC-WFP-03: never leave a stale pick from the old workspace). Module-scope
@@ -1117,7 +1228,11 @@ export function NodeConfigDrawer({
   canHttp = true,
   currentWorkflowId,
 }: NodeConfigDrawerProps) {
-  const { templates: templateEngineService } = useBuilderAdapter();
+  const {
+    templates: templateEngineService,
+    contactFields: hostContactFields,
+    notifyError,
+  } = useBuilderAdapter();
   const [emailDialogOpen, setEmailDialogOpen] = useState(false);
   const [templatePreviewOpen, setTemplatePreviewOpen] = useState(false);
   if (!node) {
@@ -1632,6 +1747,19 @@ export function NodeConfigDrawer({
       );
     }
 
+    if (field.type === 'omnichannelContactField' && hostContactFields) {
+      return wrap(
+        <HostContactFieldSelect
+          host={hostContactFields}
+          value={typeof value === 'string' && value ? value : null}
+          onChange={(v) => onConfigChange(node.id, { [field.key]: v })}
+          onError={notifyError}
+          ariaLabel={field.label}
+          disabled={!editing}
+        />,
+      );
+    }
+
     if (
       field.type === 'omnichannelTag' ||
       field.type === 'omnichannelContactField' ||
@@ -1814,7 +1942,15 @@ export function NodeConfigDrawer({
         </div>
         {editing ? (
           <Input
-            value={displayName}
+            // The typed text, not the trimmed display name: trimming the
+            // value as it is typed swallowed every space at the end of the
+            // name, so a second word could never be started.
+            value={
+              typeof node.config.name === 'string'
+                ? node.config.name
+                : displayName
+            }
+            placeholder={entry?.label ?? node.type}
             aria-label="Node name"
             data-testid="node-name"
             className={cn(

@@ -50,7 +50,7 @@ def _day_start() -> datetime:
     return datetime.now(timezone.utc).replace(hour=0, minute=0, second=0, microsecond=0)
 
 
-def _check_budgets(db: Session, tenant_id: str, design_id: str) -> None:
+def check_budgets(db: Session, tenant_id: str, design_id: str) -> None:
     per_design = (
         db.query(func.count(P3Job.id))
         .filter(P3Job.tenant_id == tenant_id, P3Job.kind == KIND_RENDER, P3Job.design_id == design_id)
@@ -90,7 +90,7 @@ def start(db: Session, planner: PublicPlanner, design_id: str, token: Optional[s
     # Count and insert under the design row's lock, so two renders at once cannot both pass
     # the last place of the budget (SQLite ignores the lock; Postgres holds it to the commit).
     design_service.lock_design(db, planner.tenant_id, design.id)
-    _check_budgets(db, planner.tenant_id, design.id)
+    check_budgets(db, planner.tenant_id, design.id)
     out = job_service._create_with_inputs(
         db,
         planner.tenant_id,

@@ -318,6 +318,13 @@ class AcEntityConfig(AutocountBase):
     created_at = Column(UTCDateTime(), server_default=func.now(), nullable=False)
     updated_at = Column(UTCDateTime(), server_default=func.now(), onupdate=func.now())
 
+    @property
+    def reads_whole_table(self) -> bool:
+        """A database task without a change column: every run reads the whole
+        table and stores only what its row hashes say is new or changed."""
+        column = (self.source_config or {}).get("watermarkColumn")
+        return self.source_impl == SOURCE_IMPL_SQL_DB and not str(column or "").strip()
+
 
 class AcRowHash(AutocountBase):
     """Reconcile state (plan 22 §2.4/2.5, AC-22-16): ONE row per source

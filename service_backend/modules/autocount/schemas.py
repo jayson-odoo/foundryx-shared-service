@@ -925,6 +925,17 @@ class EtlTaskUpdate(ApiModel):
     alertEmails: Optional[List[str]] = None
 
 
+class RepushProgress(ApiModel):
+    """The last "Re-push all" (``repush_progress.state_of``). ``refused`` =
+    records the consumer refused or that could not be mapped; they do not wait
+    and are not sent again by themselves."""
+
+    state: Literal["reading", "sending", "done"]
+    startedAt: Optional[datetime] = Field(None, validation_alias="started_at")
+    finishedAt: Optional[datetime] = Field(None, validation_alias="finished_at")
+    refused: int = 0
+
+
 class EtlTaskResponse(ApiModel):
     """``GET/PUT .../etl-task`` - one per-(company, entity) DB extraction task,
     anchored on ``ac_entity_config`` (decision Q13).
@@ -961,6 +972,13 @@ class EtlTaskResponse(ApiModel):
     # with errors (N of M sends failed)", never a bare "Last run failed".
     lastRunRequests: Optional[int] = None
     lastRunRequestsFailed: Optional[int] = None
+    # SS-REPUSH-ALL - records that still wait to be sent (all of them, no
+    # limit), the last re-push, when sending goes on while it is held back (off
+    # hours), and the last run's error when it sent none although some wait.
+    waitingToSend: int = 0
+    repush: Optional[RepushProgress] = None
+    sendResumesAt: Optional[datetime] = None
+    sendError: Optional[str] = None
     # AUTOCOUNT-LOAD-STRATEGY s6 - the run-time hint under the task's own
     # "Pause between pages" (``services/page_pause_hint.task_page_run_hint``).
     pageRunHint: Optional[Dict[str, Any]] = None

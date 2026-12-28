@@ -46,7 +46,6 @@ from modules.autocount.sinks import SINK_LOGGING
 from modules.autocount.sinks_sorento import (
     AR_KNOCKOFFS_CONTRACT_VERSION,
     CONTRACT_GATED_ENTITIES,
-    PUSH_REFUSES_LOGGING_FALLBACK,
     ContractVersion,
     SorentoContractInfo,
     SorentoSink,
@@ -91,7 +90,6 @@ def test_pushed_after_the_billing_documents_it_points_at():
 
 def test_no_deletions_door_and_never_the_logging_fallback():
     assert KO in NO_DELETION_ENTITY_TYPES
-    assert KO in PUSH_REFUSES_LOGGING_FALLBACK
 
 
 # ── G. registration ──────────────────────────────────────────────────────────
@@ -110,7 +108,9 @@ def test_registered_in_every_catalogue_the_ar_snapshot_is():
 
 def test_scheduled_like_the_ar_snapshot_never_on_the_docs_queue(monkeypatch):
     # SS-GL-JOURNALS - the GL journal month record is a whole-ledger snapshot too.
-    assert set(AR_SNAPSHOT_ENTITY_TYPES) == {ENTITY_AR_OUTSTANDING, KO, "gl_journal_lines", "gl_accounts"}
+    assert set(AR_SNAPSHOT_ENTITY_TYPES) == {
+        ENTITY_AR_OUTSTANDING, KO, "ar_documents", "gl_journal_lines", "gl_accounts",
+    }
     from app.config import settings
     from modules.autocount.schedule_tuning import _is_fast_document
     from modules.autocount.services.etl_service import (

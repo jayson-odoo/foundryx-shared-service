@@ -42,6 +42,7 @@ from ..models import (
     KIND_CONVERT,
     KIND_MODEL,
     KIND_RENDER,
+    ENGINE_GEMINI,
     LEGACY_ENGINE_GPU,
     P3Delivery,
     P3Job,
@@ -254,6 +255,8 @@ def queue_job_event(db: Session, job: P3Job) -> List[str]:
     """Queue the final-state event of a model or convert job to every receiver of its
     tenant that asked for it, then hand the deliveries to the worker. Never raises:
     a delivery problem must not undo the job's own final state."""
+    if job.engine == ENGINE_GEMINI:  # a studio picture is read in the studio; no receiver knows that design
+        return []
     event = EVENT_FOR_KIND.get(job.kind)
     if event is None:
         return []

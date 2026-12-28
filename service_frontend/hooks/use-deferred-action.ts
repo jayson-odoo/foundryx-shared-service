@@ -36,6 +36,12 @@ export type DeferredActionState =
   | { status: 'done'; count: number }
   | { status: 'failed'; error: string };
 
+/** Which entities of a bulk park failed at commit (the others committed). */
+export interface DeferredFailureDetail {
+  failedEntityIds: string[];
+  total: number;
+}
+
 export interface UseDeferredActionOptions {
   /**
    * Poll `current` from mount (not just after a click) - a record page does,
@@ -54,7 +60,7 @@ export interface UseDeferredActionOptions {
    * Fix round 1 item 2: distinct from `onCommitted` (success) and silent
    * cancellation (below) - a failure must not be mistaken for a success.
    */
-  onFailed?: (error: string) => void;
+  onFailed?: (error: string, detail?: DeferredFailureDetail) => void;
   /**
    * Called when `current` reports the action was CANCELLED - by this same
    * tab's own `cancel()` (which already resolves synchronously and does not
@@ -151,7 +157,7 @@ export function useDeferredAction(
   }, []);
 
   const settle = useCallback(
-    (status: 'done' | 'failed', count: number, error?: string) => {
+    (status: 'done' | 'failed', count: number, error?: string, detail?: DeferredFailureDetail) => {
       stopPolling();
       parkedRef.current = null;
       setState(
@@ -160,6 +166,7 @@ export function useDeferredAction(
           : { status: 'failed', error: error ?? 'The action failed.' },
       );
       if (status === 'done') onCommittedRef.current?.();
+      else if (detail) onFailedRef.current?.(error ?? 'The action failed.', detail);
       else onFailedRef.current?.(error ?? 'The action failed.');
     },
     [stopPolling],
@@ -235,7 +242,15 @@ export function useDeferredAction(
     setState({ status: 'committing', count: parked.entities.length });
     const failed = results.find((r) => r!.lastOutcome?.status === 'failed');
     if (failed) {
-      settle('failed', parked.entities.length, failed.lastOutcome!.errorText ?? 'The action failed.');
+      // A bulk park commits row by row: name the rows that failed so the
+      // caller can say which ones went through (X6).
+      const failedEntityIds = parked.entities
+        .filter((_, i) => results[i]!.lastOutcome?.status === 'failed')
+        .map((e) => e.entityId);
+      settle('failed', parked.entities.length, failed.lastOutcome!.errorText ?? 'The action failed.', {
+        failedEntityIds,
+        total: parked.entities.length,
+      });
     } else {
       settle('done', parked.entities.length);
     }

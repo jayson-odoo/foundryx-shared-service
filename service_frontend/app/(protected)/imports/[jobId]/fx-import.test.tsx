@@ -17,6 +17,7 @@ import type { ImportConfig, ImportJob, ImportPreview } from '@/types/import';
 const h = vi.hoisted(() => ({
   calls: [] as unknown[],
   gets: [] as unknown[],
+  previewError: null as Error | null,
 }));
 
 vi.mock('@/lib/toast', () => {
@@ -140,6 +141,7 @@ vi.mock('@/services/import-service', () => ({
     },
     preview: (...args: unknown[]) => {
       h.calls.push(['import.preview', ...args]);
+      if (h.previewError) return Promise.reject(h.previewError);
       return Promise.resolve(PREVIEW);
     },
     get: (...args: unknown[]) => {
@@ -193,6 +195,7 @@ function calls(): unknown[] {
 beforeEach(() => {
   h.calls.length = 0;
   h.gets = [importJob()];
+  h.previewError = null;
   resetPageActionsForTests();
   URL.createObjectURL = vi.fn(() => 'blob:x');
   URL.revokeObjectURL = vi.fn();
@@ -414,5 +417,25 @@ describe('import page: Check always before Import (approved change)', () => {
     expect(screen.queryByRole('button', { name: /Check the users|Import \d/ })).toBeNull();
     expect(screen.getByRole('button', { name: 'Back' })).toBeInTheDocument();
     expect(screen.getByText('1 added, 2 with problems')).toBeInTheDocument();
+  });
+});
+
+describe('a job the caller may not open (FOSS-28 crew pass, step 5)', () => {
+  it.each([false, true])('fx=%s: shows the refusal and a Back button, not an endless skeleton', async (fx) => {
+    h.previewError = new Error('Import job not found.');
+    const params = Promise.resolve({ jobId: 'imp-other' });
+    await act(async () => {
+      render(
+        <Wrap fx={fx}>
+          <Suspense fallback={null}>
+            <ImportPage params={params} />
+          </Suspense>
+        </Wrap>,
+      );
+    });
+    expect(await screen.findByRole('alert')).toHaveTextContent('Import job not found.');
+    h.calls.length = 0;
+    fireEvent.click(screen.getByRole('button', { name: 'Back' }));
+    expect(calls()).toContainEqual(['router.push', '/user-management/users']);
   });
 });

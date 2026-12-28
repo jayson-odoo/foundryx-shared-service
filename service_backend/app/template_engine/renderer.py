@@ -17,6 +17,8 @@ from pathlib import Path
 from typing import Any, Dict, Optional
 from urllib.parse import urlparse
 
+import httpx
+
 from sqlalchemy.orm import Session
 
 from app.config import settings
@@ -211,10 +213,52 @@ def make_url_fetcher(db: Session, tenant_id):
         # (169.254.169.254 metadata, localhost services, RFC1918). Block
         # non-http(s) schemes + any host resolving to a private/loopback IP.
         if _is_blocked_fetch_url(url):
-            raise ValueError(f"blocked non-public url: {url}")
-        return default_url_fetcher(url, timeout=10)
+            raise ValueError("blocked non-public url")
+        if urlparse(url).scheme == "data":
+            return default_url_fetcher(url, timeout=10)  # inline, no network
+        # FOSS-29: the network fetch goes through the shared egress guard
+        # (url_guard.GuardedTransport): the name is resolved once and the TCP
+        # connection opens only to a checked address (no rebinding), redirects
+        # are not followed, and the body is capped.
+        return _fetch_external_image(url)
 
     return fetch
+
+
+# FOSS-29: a remote image of a PDF render (an <img src> in a tenant template).
+IMAGE_FETCH_TIMEOUT_SECONDS = 10.0
+IMAGE_FETCH_MAX_BYTES = 10 * 1024 * 1024
+
+
+def _image_transport() -> httpx.BaseTransport:
+    """The guarded transport of the image fetch (tests swap it)."""
+    from app.services.url_guard import GuardedTransport
+
+    return GuardedTransport(subject="Image URL", budget=IMAGE_FETCH_TIMEOUT_SECONDS)
+
+
+def _fetch_external_image(url: str) -> Dict[str, Any]:
+    """GET ``url`` through the guarded transport. Raises on a refused
+    address, a non-200 answer (a redirect included) or a body over
+    ``IMAGE_FETCH_MAX_BYTES``; WeasyPrint then leaves the image out."""
+    with httpx.Client(
+        transport=_image_transport(), timeout=IMAGE_FETCH_TIMEOUT_SECONDS, follow_redirects=False,
+    ) as client:
+        with client.stream("GET", url) as response:
+            if response.status_code != 200:
+                raise ValueError(f"image fetch answered {response.status_code}")
+            chunks = []
+            size = 0
+            for chunk in response.iter_bytes():
+                size += len(chunk)
+                if size > IMAGE_FETCH_MAX_BYTES:
+                    raise ValueError("image too large")
+                chunks.append(chunk)
+            mime = (response.headers.get("content-type") or "").split(";", 1)[0].strip() or None
+    fetched = {"string": b"".join(chunks), "redirected_url": url}
+    if mime:
+        fetched["mime_type"] = mime
+    return fetched
 
 
 def _is_blocked_fetch_url(url: str) -> bool:
@@ -233,23 +277,20 @@ def _is_blocked_fetch_url(url: str) -> bool:
     host = parsed.hostname
     if not host:
         return True
+    from app.services.url_guard import _is_blocked_ip
+
     try:
         infos = socket.getaddrinfo(host, None)
-    except socket.gaierror:
+    except (socket.gaierror, UnicodeError):
         return True
     for info in infos:
         try:
-            ip = ipaddress.ip_address(info[4][0])
+            ip = ipaddress.ip_address(str(info[4][0]).split("%", 1)[0])
         except ValueError:
             return True
-        if (
-            ip.is_private
-            or ip.is_loopback
-            or ip.is_link_local
-            or ip.is_reserved
-            or ip.is_multicast
-            or ip.is_unspecified
-        ):
+        # FOSS-29: the ONE block rule of the HTTP clients (shared address
+        # space, IPv4-mapped IPv6 and the rest), so the two cannot drift.
+        if _is_blocked_ip(ip):
             return True
     return False
 

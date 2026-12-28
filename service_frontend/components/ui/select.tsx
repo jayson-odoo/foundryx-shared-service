@@ -3,6 +3,7 @@
 import * as React from 'react';
 import { isValidElement, ReactNode } from 'react';
 import { cn } from '@/lib/utils';
+import { usePortalContainer } from '@/components/ui/portal-container';
 import { cva, VariantProps } from 'class-variance-authority';
 import { Check, ChevronDown, ChevronUp } from 'lucide-react';
 import { Select as SelectPrimitive } from 'radix-ui';
@@ -134,6 +135,7 @@ function SelectContentLegacy({
   position = 'popper',
   ...props
 }: React.ComponentProps<typeof SelectPrimitive.Content>) {
+  const portalContainer = usePortalContainer();
   // Radix Select's `Content` has no `forceMount` escape hatch (unlike
   // Dialog/Popover/DropdownMenu/HoverCard/ContextMenu/Menubar's own Content
   // primitives) - it fully unmounts the instant the Root closes, so there is
@@ -148,7 +150,7 @@ function SelectContentLegacy({
   // No zoom - `origin-(--radix-select-content-transform-origin)` stays for
   // whichever future entrance needs it, but a fade needs no explicit origin.
   return (
-    <SelectPrimitive.Portal>
+    <SelectPrimitive.Portal container={portalContainer}>
       <SelectPrimitive.Content
         data-slot="select-content"
         className={cn(

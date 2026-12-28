@@ -11,11 +11,16 @@ import { ApiError } from '@/lib/api-client';
 import { useUserForm } from './use-user-form';
 
 const userServiceGet = vi.fn();
+const userServiceUpdate = vi.fn();
+const toastError = vi.fn();
+vi.mock('@/lib/toast', () => ({
+  toast: { success: vi.fn(), error: (...a: unknown[]) => toastError(...a), fxDone: vi.fn() },
+}));
 vi.mock('@/services/user-service', () => ({
   userService: {
     get: (...args: unknown[]) => userServiceGet(...args),
     create: vi.fn(),
-    update: vi.fn(),
+    update: (...args: unknown[]) => userServiceUpdate(...args),
     getAt: vi.fn(),
   },
 }));
@@ -114,5 +119,38 @@ describe('useUserForm - the discard guard sees typed values (owner check, FX-26)
     // Read inside the config memo without being in its deps, it stayed false,
     // so Cancel and Back left without asking (both looks).
     await waitFor(() => expect(result.current.config?.isDirty).toBe(true));
+  });
+});
+
+describe('useUserForm - a refused save shows the reason (FOSS-25 crew pass, steps 1 and 2)', () => {
+  it.each([
+    [403, 'You can only change users whose permissions you also have.'],
+    [409, 'A tenant needs at least one active Admin.'],
+  ])('a %s on update toasts the server message and keeps the form open', async (code, message) => {
+    userServiceGet.mockResolvedValueOnce({
+      id: 'user-admin',
+      tenantId: 't1',
+      name: 'Admin User',
+      email: 'admin@example.com',
+      status: 'ACTIVE',
+      avatar: null,
+      roles: [],
+      createdAt: new Date().toISOString(),
+      lastSignInAt: null,
+      emailVerifiedAt: null,
+      isTrashed: false,
+    });
+    userServiceUpdate.mockRejectedValueOnce(new ApiError(message, code));
+    toastError.mockClear();
+    const { result } = renderHook(() => useUserForm('user-admin', false));
+    await waitFor(() => expect(result.current.config).not.toBeNull());
+
+    let ok: boolean | undefined;
+    await act(async () => {
+      ok = await result.current.config!.onSave();
+    });
+
+    expect(ok).toBe(false);
+    expect(toastError).toHaveBeenCalledWith(message);
   });
 });

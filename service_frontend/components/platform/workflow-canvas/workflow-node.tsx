@@ -46,6 +46,18 @@ function portLeft(index: number, total: number): string {
   return `${Math.round((100 / (total + 1)) * (index + 1))}%`;
 }
 
+/** A node's source ports, left to right as its card draws them. IF's
+ * true/false are built-in ports; a branching action (Ask a question, Business
+ * hours - D-A5-14) declares `ports` the same way; anything else has `out`. */
+export function sourcePorts(
+  kind: WorkflowNode['kind'],
+  catalog: NodeCatalogEntry | undefined,
+): readonly string[] {
+  if (kind === 'if') return ['true', 'false'];
+  if (catalog?.kind === 'action' && catalog.ports?.length) return catalog.ports;
+  return ['out'];
+}
+
 const RUN_RING: Record<WorkflowNodeRunStatus, string> = {
   success: 'ring-2 ring-green-500',
   failed: 'ring-2 ring-destructive',
@@ -110,14 +122,8 @@ export function WorkflowFlowNode({ data, selected }: NodeProps & { data: Workflo
       </div>
 
       {(() => {
-        // IF's true/false are built-in ports; a branching action (Ask a
-        // question, Business hours - D-A5-14) declares `ports` the same way.
-        const ports = isIf
-          ? ['true', 'false']
-          : catalog?.kind === 'action' && catalog.ports?.length
-            ? catalog.ports
-            : [];
-        if (!ports.length) {
+        const ports = sourcePorts(node.kind, catalog);
+        if (ports.length === 1 && ports[0] === 'out') {
           return (
             <Handle
               id="out"

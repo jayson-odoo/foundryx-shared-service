@@ -15,10 +15,11 @@ from fastapi.responses import JSONResponse, Response
 from sqlalchemy.orm import Session
 
 from app.database import get_db
-from app.services.throttle import Throttled, ThrottleService, client_ip
+from app.services.throttle import Throttled, ThrottleService
 
+from ..services.capture_service import PART_MAX_BYTES
 from ..services.errors import P3Error
-from ..studio_adapter import auth, designs, guest, leads, pricing, products, renders, suggest_layout, symbols
+from ..studio_adapter import auth, contact, designs, guest, leads, pricing, products, quotations, renders, suggest_layout, symbols, visitor
 
 router = APIRouter()
 
@@ -59,15 +60,17 @@ def _too_many(exc: Throttled) -> JSONResponse:
                         headers={"Retry-After": str(int(exc.retry_after_seconds))})
 
 
-def _signed_in(db: Session, request: Request, work: Callable[[auth.StudioUser], Any], guest_scope: Any = None) -> Callable[[], Any]:
+def _signed_in(db: Session, request: Request, work: Callable[[auth.StudioUser], Any], guest_scope: Any = None,
+               *, returning: bool = False) -> Callable[[], Any]:
     """``guest_scope`` = what a guest token may reach here (G5): None (403), ``auth.GUEST_CATALOGUE``, or the
     design id of a design route (403 unless it is the guest's own design)."""
 
     def call() -> Any:
-        user = auth.resolve(db, request.headers.get("authorization"), guest_scope)
+        user = auth.resolve(db, request.headers.get("authorization"), guest_scope, returning=returning)
         if user.guest:
             throttle = ThrottleService(db)
-            ip = client_ip(request)
+            # Per guest, not per address: every call comes from the studio server (``visitor``).
+            ip = user.user_ref
             try:
                 throttle.enforce_planner3d_studio_guest(ip=ip)
             except Throttled as exc:
@@ -100,28 +103,39 @@ async def launch(request: Request, db: Session = Depends(get_db)):
 
 @router.post("/v1/sorento/public/start")
 async def public_start(request: Request, db: Session = Depends(get_db)):
-    """G3: a public guest's first call. No bearer; every start counts in its own per-IP bucket, keyed by
-    ``client_ip`` (X-Forwarded-For only from a trusted proxy, SS-118)."""
+    """G3: a public guest's first call. No bearer; every start counts in the visitor's own bucket
+    (``visitor.address``: the address the studio signed; unsigned starts share one)."""
     body = await _body(request)
-    ip = client_ip(request)
+    ip = visitor.address(request)
 
     def work():
-        throttle = ThrottleService(db)
         try:
-            throttle.enforce_planner3d_studio_start(ip=ip)
+            throttle = ThrottleService(db)
+            throttle.enforce_planner3d_studio_no_page(ip=ip)
+            limit = guest.hourly_limit(db, body)
+            if limit is None:
+                throttle.take_planner3d_studio_no_page(ip=ip)
+            else:
+                throttle.take_planner3d_studio_start(ip=ip, limit=limit)
         except Throttled as exc:
             return _too_many(exc)
-        throttle.record_planner3d_studio_start(ip=ip)
         return guest.start(db, body)
 
     return await _run(work)
 
 
+@router.post("/v1/sorento/public/resume")
+async def public_resume(request: Request, db: Session = Depends(get_db)):
+    """The visitor's own token, ended or not, for a new one on the same design (``guest.resume``)."""
+    return await _run(_signed_in(db, request, lambda u: guest.resume(db, u), returning=True))
+
+
 @router.get("/v1/auth/me")
 async def me(request: Request, db: Session = Depends(get_db)):
     def work(u: auth.StudioUser):
+        extra = {"consentText": contact.consent_text(db, u), "detailsSent": contact.details_sent(db, u)} if u.guest else {}
         return {"user": {
-            "id": u.user_ref, "name": u.name, "email": None, "role": u.role, "organization_id": u.company_code,
+            **extra, "id": u.user_ref, "name": u.name, "email": None, "role": u.role, "organization_id": u.company_code,
             "organization_count": 1, "studio_access": True, "can_view_cost_price": False, "mask_cost_price": True,
             "guest": u.guest,
         }}
@@ -185,7 +199,7 @@ for _name in _EMPTY:
 
 @router.get("/v1/studio/render-providers")
 async def render_providers(request: Request, db: Session = Depends(get_db)):
-    return await _run(_signed_in(db, request, lambda u: renders.providers(), auth.GUEST_CATALOGUE))
+    return await _run(_signed_in(db, request, lambda u: renders.providers(db, u), auth.GUEST_CATALOGUE))
 
 
 # ── MEP ─────────────────────────────────────────────────────────────────────
@@ -283,23 +297,55 @@ async def suggest_layout_route(design_id: str, request: Request, db: Session = D
     return await _run(_signed_in(db, request, lambda u: suggest_layout.run(db, u, design_id, body), design_id))
 
 
+@router.post("/v1/studio/designs/{design_id}/contact")
+async def send_contact(design_id: str, request: Request, db: Session = Depends(get_db)):
+    body = await _body(request)
+    return await _run(_signed_in(db, request, lambda u: contact.send(db, u, design_id, body), design_id))
+
+
 @router.get("/v1/studio/designs/{design_id}/quotation")
 async def quotation(design_id: str, request: Request, db: Session = Depends(get_db)):
-    def work(u: auth.StudioUser):
-        row = designs.get_row(db, u, design_id)
-        return {"designId": row.id, "exists": False, "editable": False, "engineVersion": "", "quotationId": "",
-                "quotationNumber": "", "status": "", "syncCount": 0, "syncedAt": "", "total": "0.00", "version": 0}
-
-    return await _run(_signed_in(db, request, work, design_id))
+    return await _run(_signed_in(db, request, lambda u: quotations.link(db, u, design_id), design_id))
 
 
 @router.post("/v1/studio/designs/{design_id}/sync-quotation")
 async def sync_quotation(design_id: str, request: Request, db: Session = Depends(get_db)):
-    def work(u: auth.StudioUser):
-        designs.get_row(db, u, design_id)
-        raise P3Error(409, "not_available", "Sending a quotation to the CRM is not available yet.")
+    body = await _body(request)
+    return await _run(_signed_in(db, request, lambda u: quotations.send(db, u, design_id, body), design_id))
 
-    return await _run(_signed_in(db, request, work, design_id))
+
+# ── AI room pictures (contract 3.10 G6): staff only, a guest token is 403 ──
+
+async def _picture_form(request: Request):
+    """``(payload, scene, mask)`` of the multipart body; the body cap already bounds it (gateway_body_cap)."""
+    try:
+        form = await request.form(max_files=2, max_fields=1, max_part_size=1024)
+        raw, scene, mask = form.get("payload"), form.get("scene"), form.get("mask")
+        payload = json.loads(raw) if isinstance(raw, str) else None
+        files = [await f.read(PART_MAX_BYTES + 1) if hasattr(f, "read") else None for f in (scene, mask)]
+    except Exception:  # noqa: BLE001 - an unreadable form is the 422 of the missing parts
+        return None, None, None
+    return payload, files[0], files[1]
+
+
+@router.post("/v1/studio/designs/{design_id}/renders")
+async def start_picture(design_id: str, request: Request, db: Session = Depends(get_db)):
+    # Sign-in first: nobody without a staff token gets a 10 MB form parsed.
+    refused = await _run(_signed_in(db, request, lambda u: db.rollback()))  # no transaction held during the upload
+    if refused.status_code != 200:
+        return refused
+    payload, scene, mask = await _picture_form(request)
+    return await _run(_signed_in(db, request, lambda u: renders.start(db, u, design_id, payload, scene, mask)), status=202)
+
+
+@router.get("/v1/studio/designs/{design_id}/renders")
+async def list_pictures(design_id: str, request: Request, db: Session = Depends(get_db)):
+    return await _run(_signed_in(db, request, lambda u: renders.list_(db, u, design_id)))
+
+
+@router.get("/v1/studio/designs/{design_id}/renders/{job_id}")
+async def get_picture(design_id: str, job_id: str, request: Request, db: Session = Depends(get_db)):
+    return await _run(_signed_in(db, request, lambda u: renders.read(db, u, design_id, job_id)))
 
 
 # ── reads EDS needs in a shape, never the catch-all's bare [] ──────────────
@@ -316,7 +362,7 @@ def _not_found(u: auth.StudioUser):
 
 @router.get("/v1/studio/designs/{design_id}/quotation/parity-report")
 async def parity_report(design_id: str, request: Request, db: Session = Depends(get_db)):
-    # 404 = "never synced" for EDS (lib/design-quotation-sync.ts): quotation sync is slice 3.
+    # 404 = "never synced" for EDS (lib/design-quotation-sync.ts): no parity report is offered.
     return await _run(_signed_in(db, request, _not_found, design_id))
 
 

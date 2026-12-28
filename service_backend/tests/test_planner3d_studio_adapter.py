@@ -21,7 +21,7 @@ from app.secrets import encrypt_secret
 from tests.conftest import ACTIVE_EMAIL, ACTIVE_PASSWORD, DEFAULT_TENANT_ID
 from tests.planner3d_helpers import TENANT_B, glb_bytes, login, p3, worker_token  # noqa: F401
 
-from modules.planner3d.models import P3Company, P3StudioDesign, P3StudioTicket
+from modules.planner3d.models import P3Company, P3Settings, P3StudioDesign, P3StudioTicket
 from modules.planner3d.services import catalogue_service, key_service
 from modules.planner3d.studio_adapter import auth as studio_auth
 from modules.planner3d.studio_adapter import products as studio_products
@@ -38,6 +38,21 @@ def _company(sf, tenant_id=DEFAULT_TENANT_ID, code=CODE, active=True):
     db = sf()
     try:
         db.add(P3Company(tenant_id=tenant_id, code=code, code_lookup=code.lower(), display_name="Sorento", active=active))
+        db.commit()
+    finally:
+        db.close()
+
+
+def _studio_switches(sf, tenant_id=DEFAULT_TENANT_ID, **on):
+    """``staff`` / ``public``: the two designer switches in 3D Planner settings (both OFF without a row)."""
+    db = sf()
+    try:
+        row = db.get(P3Settings, tenant_id)
+        if row is None:
+            row = P3Settings(tenant_id=tenant_id)
+            db.add(row)
+        for name, value in on.items():
+            setattr(row, f"studio_{name}_enabled", value)
         db.commit()
     finally:
         db.close()
@@ -111,6 +126,7 @@ def crm(monkeypatch):
 
 @pytest.fixture
 def world(p3):
+    _studio_switches(p3, staff=True)
     _company(p3)
     _connection(p3)
     return p3
@@ -325,6 +341,7 @@ def sandbox(client, p3, monkeypatch):
     monkeypatch.setattr(settings, "planner3d_sample_catalogue", True)
     monkeypatch.setattr(settings, "environment", "development")
     _company(p3)
+    _studio_switches(p3, staff=True)
     return _token(client, p3)
 
 
@@ -473,12 +490,10 @@ def test_ac15_price_preview_prices_mep_points(client, tok, crm):
     assert body["lines"] == [] and body["total"] == "4520.00" and body["currency"] == "MYR"
 
 
-def test_ac16_quotation_is_slice_3(client, tok):
+def test_ac16_no_quotation_yet(client, tok):
     d = _design(client, tok)
     q = client.get(f"{BASE}/v1/studio/designs/{d['id']}/quotation", headers=_h(tok))
     assert q.status_code == 200 and q.json()["exists"] is False
-    s = client.post(f"{BASE}/v1/studio/designs/{d['id']}/sync-quotation", json={}, headers=_h(tok))
-    assert s.status_code == 409 and isinstance(s.json()["detail"], str)
 
 
 def test_ac14_version_read_is_the_frozen_document(client, tok):

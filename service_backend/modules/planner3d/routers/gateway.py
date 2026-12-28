@@ -28,7 +28,8 @@ router = APIRouter(route_class=AuditedRoute)
 
 
 def _api(exc: P3Error) -> ApiError:
-    return ApiError(exc.status_code, exc.code, exc.message, getattr(exc, "details", None))
+    err = ApiError(exc.status_code, exc.code, exc.message, getattr(exc, "details", None))
+    return err if exc.retry_after is None else err.with_retry_after(exc.retry_after)
 
 
 async def _read_file_part(request: Request) -> bytes:

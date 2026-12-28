@@ -37,7 +37,9 @@ from sqlalchemy.orm import Session
 from modules.autocount.alerts import _safe_subject, alert_recipients
 from modules.autocount.models import AcCompany, AcSpoPoLink, AcWriteAction, AcWriteOperation
 from modules.autocount.repositories import CompanyRepository
-from modules.autocount.write_back import call_log as cl, capabilities, frame, guard, payloads, print_door, simulate
+from modules.autocount.write_back import (
+    call_log as cl, capabilities, frame, guard, payloads, print_door, simulate, timeout_readback,
+)
 from modules.autocount.write_back.guard import WriteConnectionError
 from modules.autocount.write_back.constants import EDIT_PO_PATH
 from modules.autocount.write_back.frame import (
@@ -70,6 +72,7 @@ from modules.autocount.write_back.primitives import (
     VENDOR_TIMEOUT_MESSAGE,
     PrimitiveResult,
     PrimitiveService,
+    is_vendor_timeout,
 )
 from modules.autocount.write_back.reader import DocReadError
 from modules.autocount.write_back.repository import (
@@ -107,7 +110,9 @@ OWNED_ACTIONS = "actionsCarryOperation"  # snapshot_json marker: this row's acti
 # vendor's write timeout. A fresh run before then could write twice. Stays under the busy window, so a row the
 # crash sweep flipped is always settled.
 VENDOR_WRITE_TIMEOUT_SECONDS = 90  # = AutoCountWriteClient's default timeout
-LOOKUP_SETTLE_SECONDS = int(frame.ACTION_DEADLINE_SECONDS) + VENDOR_WRITE_TIMEOUT_SECONDS + 60
+LAND_MARGIN_SECONDS = 60  # how long after the client gave up a save may still commit
+LOOKUP_SETTLE_SECONDS = int(frame.ACTION_DEADLINE_SECONDS) + VENDOR_WRITE_TIMEOUT_SECONDS + LAND_MARGIN_SECONDS
+CREATE_SETTLING_MESSAGE = "AutoCount is still being checked. Press again in a few minutes."
 LEGACY_MATCH_SLACK_SECONDS = 5  # app clock vs database clock, for rows written before actions carried them
 NOT_CHECKABLE_MESSAGE = ("This change could not be checked automatically. Check the document in AutoCount "
                          "before changing it again.")
@@ -386,6 +391,17 @@ class _LookupFailed(Exception):
 
 # The till-order layer sets this in the create params it builds (never read from a caller's body).
 MATCH_REF = "matchRef"
+EARLIER_SEND_OPEN = "earlierSendOpen"  # snapshot_json of a create: ``PrimitiveResult.earlier_send_open``
+
+
+def create_may_still_land(first_sent: datetime, ended: Optional[str] = None) -> bool:
+    """SS-CREATE-WAIT-BEFORE-RESEND: a create of unknown outcome first sent at ``first_sent`` may still be saving
+    in AutoCount, so "not there" proves nothing yet (the wait an edit keeps, ``LOOKUP_SETTLE_SECONDS``). A call
+    that ran longer than that (it queued, or sent again) keeps the same last margin after it ``ended``."""
+    now = datetime.now(timezone.utc)
+    if (now - first_sent).total_seconds() < LOOKUP_SETTLE_SECONDS:
+        return True
+    return bool(ended) and (now - datetime.fromisoformat(str(ended))).total_seconds() < LAND_MARGIN_SECONDS
 
 
 def _create_info(kind: str, params: Dict[str, Any], started: datetime) -> Dict[str, Any]:
@@ -3238,6 +3254,7 @@ class OperationService:
                 return replay(raced)
             return primitive_answer(PrimitiveResult(None, OUTCOME_REFUSED, DOC_BUSY), doc_key)
         vendor_class: Optional[str] = None
+        earlier_open = False
         status, code = PENDING, INTERNAL_ERROR
         answer = primitive_answer(PrimitiveResult(None, OUTCOME_PENDING, INTERNAL_ERROR), doc_key)
         try:
@@ -3248,7 +3265,7 @@ class OperationService:
                 result = call()
             answer = primitive_answer(result, doc_key)
             status, code = result.outcome, result.error_code
-            vendor_class = result.vendor_class
+            vendor_class, earlier_open = result.vendor_class, result.earlier_send_open
         except Exception:  # noqa: BLE001 - the in_progress lock must never be stranded
             logger.exception("autocount primitive call failed (%s)", row.id)
             self.db.rollback()
@@ -3260,7 +3277,7 @@ class OperationService:
                 row.status, row.error_code, row.result_json = status, code, _json_safe(answer)
                 if info is not None:  # what a resend needs to look the document up (class name only)
                     row.snapshot_json = dict(info, end=datetime.now(timezone.utc).isoformat(),
-                                             vendorClass=vendor_class)
+                                             vendorClass=vendor_class, **{EARLIER_SEND_OPEN: earlier_open})
             self.db.commit()
         return answer
 
@@ -3355,14 +3372,30 @@ class OperationService:
         """The answer for a resent create, or None when the key was released and the create must run.
         A stored refusal and a refusal AutoCount raised before saving release at once; any other
         stored failure or pending outcome looks the document up first: found -> done (locked),
-        several -> needs attention (locked), none -> released."""
+        several -> needs attention (locked), none -> released. None while the first save may still land
+        (``create_may_still_land``) -> ``pending_verification``, the key and its first attempt kept: a post now
+        could make a second document. A stale ``in_progress`` create (its worker died) is unknown, not running: it
+        is flipped to ``pending_verification`` first, as ``_look_up_primitive`` does."""
+        if existing.status == IN_PROGRESS:
+            window = datetime.now(timezone.utc) - timedelta(seconds=BUSY_WINDOW_SECONDS)
+            if not self.ops.expire_stale_operation(tenant_id, company_id, existing.id, window):
+                return replay(existing)  # a live run: in progress
+            self.db.commit()
+            self.db.refresh(existing)
+        if existing.status == OUTCOME_PENDING and not existing.result_json:
+            # that run stored no answer, which a replay would read as still in progress
+            existing.error_code = existing.error_code or INTERNAL_ERROR
+            existing.result_json = _json_safe(primitive_answer(
+                PrimitiveResult(None, OUTCOME_PENDING, existing.error_code, LOOKUP_FAILED_MESSAGE)))
         info = existing.snapshot_json or {}
-        if existing.status == OUTCOME_REFUSED or (
+        earlier_open = bool(info.get(EARLIER_SEND_OPEN))  # the refusal answered a retry, not the send before it
+        if not earlier_open and (existing.status == OUTCOME_REFUSED or (
             existing.status == OUTCOME_VENDOR_ERROR and info.get("vendorClass") in PRE_SAVE_REFUSALS
-        ):
+        )):
             self._release_key(existing)
             return None
-        if existing.status not in (OUTCOME_VENDOR_ERROR, OUTCOME_PENDING):
+        if existing.status not in (OUTCOME_VENDOR_ERROR, OUTCOME_PENDING) and not (
+                earlier_open and existing.status == OUTCOME_REFUSED):
             return replay(existing)
         company = CompanyRepository(self.db).get(tenant_id, company_id)
         if company is None:
@@ -3380,6 +3413,13 @@ class OperationService:
         except _LookupFailed:
             return replay(existing)  # cannot prove nothing was saved: the stored answer stands
         if found is None:
+            if (earlier_open or not self._create_answered(existing)) and create_may_still_land(
+                    datetime.fromisoformat(info["start"]), info.get("end")):
+                logger.info("autocount create %s waits: nothing found yet and the first save may still land", existing.id)
+                answer = self._unconfirmed(existing, replay, CREATE_SETTLING_MESSAGE)
+                if answer["errorCode"] in (VENDOR_REFUSED, VENDOR_ERROR):  # unknown, never read as a refusal
+                    answer["errorCode"] = timeout_readback.WRITE_TIMEOUT
+                return answer
             self._release_key(existing)
             return None
         existing.status, existing.error_code = OUTCOME_DONE, None
@@ -3388,6 +3428,14 @@ class OperationService:
             doc_key=found.get("DocKey"), doc_no=found.get("DocNo")), None))
         self.db.commit()
         return replay(existing)
+
+    @staticmethod
+    def _create_answered(existing: AcWriteOperation) -> bool:
+        """AutoCount refused the create with a reason: its save is over, nothing can land later. Its own SQL
+        timeout text is no such answer, nor is a bare failure page."""
+        return (existing.status == OUTCOME_VENDOR_ERROR and existing.error_code == VENDOR_REFUSED
+                and not is_vendor_timeout(str((existing.result_json or {}).get("message") or ""),
+                                          (existing.snapshot_json or {}).get("vendorClass")))
 
     def find_created_doc(self, company: AcCompany, kind: str, info: Dict[str, Any], *,
                          key_id: Optional[str] = None, operation_id: Optional[str] = None) -> Optional[Dict[str, Any]]:
@@ -3408,7 +3456,10 @@ class OperationService:
         reader = self.prims._reader_for(base_url, self.prims.new_call_log(
             company, kind=kind, key_id=key_id, operation_id=operation_id))
         start_at = datetime.fromisoformat(info["start"])
-        end_at = datetime.fromisoformat(info["end"]) if info.get("end") else datetime.now(timezone.utc)
+        # a run that died stored no end: its save cannot land later than the settle time, so a later document is
+        # never taken for ours
+        end_at = datetime.fromisoformat(info["end"]) if info.get("end") else min(
+            datetime.now(timezone.utc), start_at + timedelta(seconds=LOOKUP_SETTLE_SECONDS))
         owned_keys, owned_numbers = self.ops.created_documents(
             company.tenant_id, company.id, operation_id or "",
             start_at - timedelta(seconds=LOOKUP_WINDOW_SECONDS), end_at + timedelta(seconds=LOOKUP_WINDOW_SECONDS))

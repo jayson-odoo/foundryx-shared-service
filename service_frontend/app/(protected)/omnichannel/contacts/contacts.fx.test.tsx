@@ -15,6 +15,8 @@ import { ConfirmActionDialog } from '@/components/platform/resource-actions/conf
 import type { ResourceListConfig } from '@/components/platform/resource-list';
 import { resetPageActionsForTests, usePageActions } from '@/components/fx/actions/page-actions-context';
 import { fxListStateText } from '@/components/fx/list/fx-list-state';
+import { FxBranchPicker, resetBranchPickerForTests } from '@/components/fx/shell/branch-picker';
+import { fxStatusColumnIds } from '@/components/fx/list/list-logic';
 import { fxCardLayout } from '@/components/fx/list/fx-phone-cards';
 import type { ContactListItem, ContactSegment, ContactTag, WorkspaceMember } from '@/types/omnichannel';
 
@@ -197,8 +199,12 @@ beforeEach(() => {
   h.permissions = new Set(['contacts.read', 'contacts.manage', 'segments.manage', 'contacts.import', 'contacts.erase']);
   h.workspaces = [];
   resetPageActionsForTests();
+  resetBranchPickerForTests();
 });
-afterEach(() => resetPageActionsForTests());
+afterEach(() => {
+  resetPageActionsForTests();
+  resetBranchPickerForTests();
+});
 
 describe('erase: typed confirm with the contact name', () => {
   it('asks for the name, else phone, email, or ERASE', () => {
@@ -326,7 +332,7 @@ describe('list config under the switch', () => {
       primaryId: 'name',
       structural: new Set(['select', 'actions']),
       phoneHidden: new Set(),
-      statusIds: new Set(['lifecycle']),
+      statusIds: fxStatusColumnIds({}, CONTACTS_FX.columnKind),
       cardLines: CONTACTS_FX.cardLines,
     });
     expect(layout).toEqual({
@@ -352,13 +358,16 @@ describe('list config under the switch', () => {
 });
 
 describe('page header under the switch', () => {
-  it('red Add contact, More holding Save as segment and Manage segments, workspace as branch picker', async () => {
+  it('red Add contact, More holding Save as segment and Manage segments, workspace as branch picker in the top bar', async () => {
     h.workspaces = [
       { id: 'wsp-1', name: 'Kedai Bunga HQ' },
       { id: 'wsp-2', name: 'Kedai Bunga Penang' },
     ];
     render(
       <Fx>
+        <header data-testid="top-bar">
+          <FxBranchPicker />
+        </header>
         <HeaderProbe />
         <ContactsPage />
       </Fx>,
@@ -377,9 +386,11 @@ describe('page header under the switch', () => {
     const items = await screen.findAllByRole('menuitem');
     expect(items.map((i) => i.textContent)).toEqual(['Save as segment', 'Manage segments']);
 
-    const picker = document.querySelector('[data-fx-branch-picker]');
-    expect(picker).not.toBeNull();
-    expect(picker?.textContent).toContain('Workspace');
+    // FX-18: the workspace picker sits in the top bar, not the page header.
+    const pickers = document.querySelectorAll('[data-fx-branch-picker]');
+    expect(pickers).toHaveLength(1);
+    expect(screen.getByTestId('top-bar').contains(pickers[0])).toBe(true);
+    expect(pickers[0].textContent).toContain('Workspace');
   });
 
   it('no Add contact without contacts.manage', async () => {

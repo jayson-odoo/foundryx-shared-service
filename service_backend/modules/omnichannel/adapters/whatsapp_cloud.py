@@ -15,6 +15,7 @@ import httpx
 
 from app.config import settings
 from .base import CodeExchangeError, ConnectionStatus, SendError, UnexpectedSendError
+from .referral import normalise_whatsapp_referral
 # Shared Meta Graph plumbing (plan 32 / A7a, D-A7-1/D-A7-9): GraphCall/
 # GraphRecorder/_meta_error_detail/MetaGraphMixin moved OUT to meta_graph.py
 # verbatim; re-imported here so every existing import site of these names off
@@ -53,6 +54,12 @@ def _scrub_credential(text: str, token: str) -> str:
     for piece in [token] + [p for p in token.split() if len(p) >= 4]:
         out = out.replace(piece, "")
     return out
+
+
+# Numbers asked for per WABA in one call (Meta pages ``/phone_numbers``): a
+# WABA past the default page would otherwise hide its later numbers from the
+# ownership check (FOSS-21).
+PHONE_NUMBERS_PAGE = 100
 
 
 class WhatsAppCloudAdapter(MetaGraphMixin):
@@ -215,7 +222,7 @@ class WhatsAppCloudAdapter(MetaGraphMixin):
                 try:
                     pr = client.get(
                         f"{self._base}/{waba_id}/phone_numbers",
-                        params={"fields": "id,display_phone_number,verified_name"},
+                        params={"fields": "id,display_phone_number,verified_name", "limit": PHONE_NUMBERS_PAGE},
                         headers={"Authorization": f"Bearer {token}"},
                     )
                 except httpx.HTTPError:
@@ -363,7 +370,7 @@ class WhatsAppCloudAdapter(MetaGraphMixin):
         try:
             resp = client.get(
                 f"{self._base}/{waba_id}/phone_numbers",
-                params={"fields": "id,display_phone_number,verified_name"},
+                params={"fields": "id,display_phone_number,verified_name", "limit": PHONE_NUMBERS_PAGE},
                 headers={"Authorization": f"Bearer {credentials.get('access_token', '')}"},
             )
             return _dict_items(_list_field(_json_obj(resp), "data")) if resp.status_code == 200 else []
@@ -1046,6 +1053,7 @@ class WhatsAppCloudAdapter(MetaGraphMixin):
                             "voice": voice,
                             "reply_to_external_id": (m.get("context") or {}).get("id"),
                             "timestamp": m.get("timestamp"),
+                            "referral": normalise_whatsapp_referral(m.get("referral")),
                         }
                     )
                 for s in value.get("statuses") or []:

@@ -88,14 +88,15 @@ function DataGridColumnHeaderLegacy<TData, TValue>({
     }
   };
 
+  // A `reorderable: false` column keeps its place: it cannot move, and no
+  // neighbour can take its slot (the list puts both back).
+  const isFixed = (col?: Column<TData, unknown>) => col?.columnDef.meta?.reorderable === false;
+  const movable = !!props.tableLayout?.columnsMovable && !isFixed(column);
+
   const canMove = (direction: 'left' | 'right'): boolean => {
     const currentOrder = table.getState().columnOrder;
-    const currentIndex = currentOrder.indexOf(column.id);
-    if (direction === 'left') {
-      return currentIndex > 0;
-    } else {
-      return currentIndex < currentOrder.length - 1;
-    }
+    const neighbour = currentOrder[currentOrder.indexOf(column.id) + (direction === 'left' ? -1 : 1)];
+    return neighbour !== undefined && !isFixed(table.getColumn(neighbour));
   };
 
   const headerLabel = () => {
@@ -212,7 +213,7 @@ function DataGridColumnHeaderLegacy<TData, TValue>({
               </>
             )}
 
-            {(filter || column.getCanSort()) && (column.getCanSort() || column.getCanPin() || visibility) && (
+            {(filter || column.getCanSort()) && (movable || column.getCanPin() || visibility) && (
               <DropdownMenuSeparator />
             )}
 
@@ -231,7 +232,7 @@ function DataGridColumnHeaderLegacy<TData, TValue>({
               </>
             )}
 
-            {props.tableLayout?.columnsMovable && (
+            {movable && (
               <>
                 <DropdownMenuSeparator />
                 <DropdownMenuItem

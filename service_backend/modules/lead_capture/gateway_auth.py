@@ -35,6 +35,7 @@ MODULE_NAME = "lead_capture"
 class LeadGatewayKey:
     tenant_id: str
     key_id: str
+    scope: str = "manage"
 
 
 def _bearer(authorization: Optional[str]) -> Optional[str]:
@@ -70,7 +71,7 @@ def get_lead_gateway_key(
     if row is None:
         throttle.record_lead_gateway_failure(ip=ip)
         raise ApiError(401, "invalid_api_key", "Missing, malformed, unknown or revoked key.")
-    key = LeadGatewayKey(tenant_id=row.tenant_id, key_id=row.id)
+    key = LeadGatewayKey(tenant_id=row.tenant_id, key_id=row.id, scope=key_service.scope_of(row))
     request.state.lead_gateway_key = key
     if not _enabled(db, row.tenant_id):
         raise ApiError(403, "service_not_enabled", "Lead Capture is not enabled for this tenant.")
@@ -82,6 +83,14 @@ def get_lead_gateway_key(
         )
     throttle.record_lead_gateway_key_request(key_id=row.id)
     key_service.mark_used(db, row)
+    return key
+
+
+def require_manage_scope(key: LeadGatewayKey = Depends(get_lead_gateway_key)) -> LeadGatewayKey:
+    """FOSS-28: key management and settings (owner ruling D13) need a
+    ``manage`` key; a ``leads`` key gets 403 ``insufficient_scope``."""
+    if key.scope != key_service.SCOPE_MANAGE:
+        raise ApiError(403, "insufficient_scope", "This key can't manage keys or settings.")
     return key
 
 

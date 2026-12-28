@@ -9,7 +9,7 @@ const { getSession, signOut } = vi.hoisted(() => ({
 
 vi.mock('next-auth/react', () => ({ getSession, signOut }));
 
-import { ApiError, apiFetch } from './api-client';
+import { ApiError, apiFetch, refusedFields } from './api-client';
 
 function jsonResponse(status: number, body: unknown, headers: Record<string, string> = {}) {
   return new Response(JSON.stringify(body), {
@@ -17,6 +17,21 @@ function jsonResponse(status: number, body: unknown, headers: Record<string, str
     headers: { 'Content-Type': 'application/json', ...headers },
   });
 }
+
+describe('refusedFields', () => {
+  it('reads the fields a refused save names, and nothing else', async () => {
+    getSession.mockResolvedValue(null);
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue(
+      jsonResponse(422, { detail: 'No.', fieldErrors: { 'config.host': 'No.' } }),
+    ));
+    const refused = await apiFetch('/x').catch((e: unknown) => e);
+    vi.unstubAllGlobals();
+    expect((refused as ApiError).message).toBe('No.');
+    expect(refusedFields(refused)).toEqual([['config.host', 'No.']]);
+    expect(refusedFields(new ApiError('No.', 422))).toEqual([]);
+    expect(refusedFields(new Error('No.'))).toEqual([]);
+  });
+});
 
 describe('apiFetch', () => {
   beforeEach(() => {

@@ -12,7 +12,7 @@ from __future__ import annotations
 from datetime import datetime, timedelta, timezone
 
 import pytest
-from jose import jwt
+import jwt
 
 from app.config import settings
 from tests.conftest import DEFAULT_TENANT_ID
@@ -31,7 +31,7 @@ def _switch(sf, on=True, tenant_id=DEFAULT_TENANT_ID):
         if row is None:
             row = P3Settings(tenant_id=tenant_id)
             db.add(row)
-        row.public_planner_enabled = on
+        row.studio_public_enabled = on
         db.commit()
     finally:
         db.close()
@@ -41,6 +41,16 @@ def _switch(sf, on=True, tenant_id=DEFAULT_TENANT_ID):
 def pub(world):
     _switch(world)
     return world
+
+
+def _hourly(sf, n):
+    """3D Planner settings, "Public designs per hour, per connection"."""
+    db = sf()
+    try:
+        db.query(P3Settings).filter(P3Settings.tenant_id == DEFAULT_TENANT_ID).update({"studio_hourly_starts": n})
+        db.commit()
+    finally:
+        db.close()
 
 
 def _start(client, company=CODE, **extra):
@@ -59,6 +69,16 @@ def _row(sf, design_id):
     db = sf()
     try:
         return db.get(P3StudioDesign, design_id)
+    finally:
+        db.close()
+
+
+def _hand_over(sf, design_id, lead):
+    """What "Open designer" on the customer's lead does (``contact.take_over``)."""
+    db = sf()
+    try:
+        studio_designs.hand_over(db, db.get(P3StudioDesign, design_id), lead)
+        db.commit()
     finally:
         db.close()
 
@@ -133,17 +153,17 @@ def test_g3_bad_body_is_422(client, pub, body):
 def test_g3_needs_no_bearer_and_ignores_one(client, pub, tok):
     res = client.post(START, json={"company": CODE}, headers=_h(tok))
     assert res.status_code == 200
-    claims = jwt.get_unverified_claims(res.json()["access_token"])
+    claims = _unverified_claims(res.json()["access_token"])
     assert claims["guest"] is True
 
 
-def test_g3_start_is_rate_limited_per_ip(client, pub, monkeypatch):
-    monkeypatch.setattr(settings, "throttle_planner3d_studio_start_max_requests", 3)
+def test_g3_start_is_rate_limited_per_ip(client, pub):
+    _hourly(pub, 3)
     codes = [_start(client).status_code for _ in range(3)]
     assert codes == [200, 200, 200]
     res = _start(client)
     assert res.status_code == 429 and "Retry-After" in res.headers
-    assert _start(client, company="NOPE").status_code == 429  # per IP, not per company
+    assert _start(client, company="NOPE").status_code == 404  # codes that open no page have a count of their own
 
 
 def test_g3_refused_starts_count_too(client, world, monkeypatch):
@@ -152,9 +172,9 @@ def test_g3_refused_starts_count_too(client, world, monkeypatch):
     assert _start(client, company="NOPE").status_code == 429
 
 
-def test_g3_client_written_forwarded_for_does_not_mint_a_new_bucket(client, pub, monkeypatch):
+def test_g3_client_written_forwarded_for_does_not_mint_a_new_bucket(client, pub):
     """SS-118: without a trusted proxy the X-Forwarded-For header is the client's own text."""
-    monkeypatch.setattr(settings, "throttle_planner3d_studio_start_max_requests", 2)
+    _hourly(pub, 2)
     for i in range(2):
         assert client.post(START, json={"company": CODE}, headers={"X-Forwarded-For": f"203.0.113.{i}"}).status_code == 200
     res = client.post(START, json={"company": CODE}, headers={"X-Forwarded-For": "203.0.113.99"})
@@ -310,8 +330,8 @@ def test_g5_guest_design_is_403_for_a_guest_of_a_made_up_design_id(client, guest
     assert res.status_code == 403
 
 
-def test_g5_crm_user_still_reaches_everything(client, tok, guest, crm):
-    """The guest's design is a normal company design to the CRM user (they will pick it up as a lead)."""
+def test_g5_crm_user_reaches_everything_and_a_guests_design_once_its_lead_opened_it(client, pub, tok, guest, crm):
+    _hand_over(pub, guest["designId"], "L-1001")
     assert client.get(f"{BASE}/v1/studio/designs/{guest['designId']}", headers=_h(tok)).status_code == 200
     assert client.get(f"{BASE}/v1/studio/designs", headers=_h(tok)).status_code == 200
     assert client.get(f"{BASE}/v1/leads", headers=_h(tok)).status_code == 200
@@ -397,8 +417,8 @@ def test_sr1_guest_rename_never_links_a_lead(client, pub, guest):
 
 def test_sr1_guest_never_sees_a_linked_lead(client, pub, guest, tok):
     _remember_lead(pub)
-    client.patch(f"{BASE}/v1/studio/designs/{guest['designId']}", json={"leadId": "L-1001"}, headers=_h(tok))
-    assert _row(pub, guest["designId"]).lead_ref == "L-1001"  # a CRM user may link it
+    _hand_over(pub, guest["designId"], "L-1001")
+    assert _row(pub, guest["designId"]).lead_ref == "L-1001"
     res = client.get(f"{BASE}/v1/studio/designs/{guest['designId']}", headers=_h(guest["access_token"]))
     assert res.json()["leadId"] is None and res.json()["leadName"] is None and "Customer One" not in res.text
 
@@ -421,7 +441,7 @@ def test_sr1_crm_user_versions_are_not_capped(client, tok, monkeypatch):
     assert codes == [201, 201, 201]
 
 
-def test_sr1_guest_requests_are_rate_limited_per_ip(client, guest, crm, monkeypatch):
+def test_sr1_guest_requests_are_rate_limited_per_guest(client, guest, crm, monkeypatch):
     monkeypatch.setattr(settings, "throttle_planner3d_studio_guest_max_requests", 3)
     h = _h(guest["access_token"])
     codes = [client.get(f"{BASE}/v1/studio/designs/{guest['designId']}", headers=h).status_code for _ in range(4)]
@@ -440,7 +460,7 @@ def test_sr1_guest_designs_stay_out_of_the_crm_list_until_linked(client, pub, gu
     _design(client, tok, name="Staff design")
     names = [d["id"] for d in client.get(f"{BASE}/v1/studio/designs", headers=_h(tok)).json()]
     assert guest["designId"] not in names and len(names) == 1
-    client.patch(f"{BASE}/v1/studio/designs/{guest['designId']}", json={"leadId": "L-1001"}, headers=_h(tok))
+    _hand_over(pub, guest["designId"], "L-1001")
     names = [d["id"] for d in client.get(f"{BASE}/v1/studio/designs", headers=_h(tok)).json()]
     assert guest["designId"] in names
 
@@ -476,3 +496,10 @@ def test_sr2_client_written_forwarded_for_does_not_mint_a_guest_bucket(client, g
 def test_sr2_guest_designs_stay_out_of_the_unlinked_view(client, guest, tok):
     rows = client.get(f"{BASE}/v1/studio/designs?unlinked=1", headers=_h(tok)).json()
     assert guest["designId"] not in [d["id"] for d in rows]
+
+
+def _unverified_claims(token: str) -> dict:
+    """A token's claims without checking its signature (test inspection only)."""
+    import jwt
+
+    return jwt.decode(token, options={"verify_signature": False})

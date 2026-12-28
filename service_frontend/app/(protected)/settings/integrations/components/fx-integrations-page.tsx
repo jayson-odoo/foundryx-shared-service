@@ -16,7 +16,8 @@ import { ResourceList } from '@/components/platform/resource-list';
 import { useCan } from '@/hooks/use-can';
 import { integrationService } from '@/services/integration-service';
 import type { IntegrationProvider } from '@/types/integration';
-import { FX_TYPE_LABELS, useConnectionsListConfig } from './use-connections-list-config';
+import { connectionTypeLabel } from './connection-types';
+import { useConnectionsListConfig } from './use-connections-list-config';
 import { FxIntegrationServices } from './fx-integration-services';
 import { connectionNewPath } from './paths';
 
@@ -71,7 +72,7 @@ export function FxIntegrationsPage() {
         <FxIntegrationServices
           providers={providers}
           counts={counts}
-          typeLabel={(type) => FX_TYPE_LABELS[type] ?? type}
+          typeLabel={connectionTypeLabel}
           canConnect={can('integrations.manage')}
           onConnect={(p) => router.push(`${connectionNewPath}?provider=${encodeURIComponent(p.provider)}`)}
         />

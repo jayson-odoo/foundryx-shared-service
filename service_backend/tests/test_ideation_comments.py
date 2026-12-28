@@ -404,7 +404,7 @@ def test_ac_19_10_embed_author_id_is_voter_id(emb):
 def test_ac_19_10_embed_author_name_falls_back_to_portal_user(ideation_client):
     from datetime import datetime, timedelta, timezone
 
-    from jose import jwt
+    import jwt
 
     from app.config import settings
     from tests.test_ideation_embed_writes import AUD, CONNECTION_ID, SIGNING_SECRET

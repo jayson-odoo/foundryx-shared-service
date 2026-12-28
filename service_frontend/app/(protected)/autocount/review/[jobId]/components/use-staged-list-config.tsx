@@ -120,17 +120,21 @@ export function useStagedListConfig({
         accessorFn: (row) => row.hasChanges,
         meta: { headerTitle: 'Change' },
         header: ({ column }) => <DataGridColumnHeader title="Change" column={column} />,
-        cell: ({ row }) => (
-          <div className="flex items-start">
-            <Badge
-              variant={row.original.hasChanges ? 'info' : 'secondary'}
-              appearance="light"
-              size="sm"
-            >
-              {row.original.hasChanges ? 'Changed' : 'No change'}
-            </Badge>
-          </div>
-        ),
+        // A failed record was never compared, so it is neither.
+        cell: ({ row }) =>
+          row.original.status === 'FAILED' ? (
+            <span className="text-sm text-muted-foreground">-</span>
+          ) : (
+            <div className="flex items-start">
+              <Badge
+                variant={row.original.hasChanges ? 'info' : 'secondary'}
+                appearance="light"
+                size="sm"
+              >
+                {row.original.hasChanges ? 'Changed' : 'No change'}
+              </Badge>
+            </div>
+          ),
         size: 120,
         enableSorting: false,
       },

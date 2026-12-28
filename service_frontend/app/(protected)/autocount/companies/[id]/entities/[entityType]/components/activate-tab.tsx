@@ -14,6 +14,7 @@ import {
 import { Alert, AlertDescription, AlertIcon, AlertTitle } from '@/components/ui/alert';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
+import { COARSE_HIT_TARGET_CLASS } from '@/components/ui/primitive-classes';
 import { Card, CardContent, CardHeader, CardHeading, CardTitle } from '@/components/ui/card';
 import { DeferredCountdown } from '@/components/platform/resource-actions/deferred-action-button';
 import { JobProgress } from '@/components/platform/autocount/job-progress';
@@ -37,7 +38,12 @@ import {
 } from '@/lib/autocount-etl';
 import { toast } from '@/lib/toast';
 import { useFx } from '@/hooks/use-fx';
-import type { AutocountCompany, AutocountEntityConfig, AutocountEtlTask } from '@/types/autocount';
+import type {
+  AutocountCompany,
+  AutocountEntityConfig,
+  AutocountEtlRunStart,
+  AutocountEtlTask,
+} from '@/types/autocount';
 import {
   AC_COMPANIES_MANAGE,
   AC_SYNC_RUN,
@@ -61,7 +67,8 @@ export interface ActivateTabProps {
   preview: UseEtlTaskPreviewResult;
   lifecycle: UseEtlTaskLifecycleResult;
   /** A manual run finished - the Runs tab should reload. */
-  onRan: () => void;
+  /** After Run now (with the started run) or a re-push: read the history again. */
+  onRan: (started?: AutocountEtlRunStart) => void;
   /** The company's already-fetched entity list (plan 22 S4, AC-22-23) - lets
    * this tab derive the product/category/UOM dependency heads-up with no
    * extra request. Optional so existing callers are unaffected. */
@@ -79,6 +86,8 @@ export interface ActivateTabProps {
    * unaffected.
    */
   reloadTask?: () => void;
+  /** Opens the Runs tab; null/absent when the viewer has none. */
+  onViewRuns?: (() => void) | null;
 }
 
 /**
@@ -98,6 +107,7 @@ export function ActivateTab({
   onRan,
   entities = [],
   reloadTask = () => {},
+  onViewRuns = null,
 }: ActivateTabProps) {
   const { formatDateTime } = useDatetime();
   const { can } = useCan();
@@ -205,6 +215,13 @@ export function ActivateTab({
   const repushPending = repush.state.status === 'pending' ? repush.state : null;
   const repushCommitting = repush.state.status === 'committing';
 
+  // "All sent" never stands beside a waiting number, also not when what waits
+  // came in after the re-push.
+  const repushDone =
+    !isPull && task.repush?.state === 'done' && (task.waitingToSend ?? 0) === 0
+      ? task.repush
+      : null;
+
   function startRepush() {
     if (!repushEntityId) return;
     repush
@@ -249,8 +266,8 @@ export function ActivateTab({
     pullOnlyEntity && previewBlock !== null && previewBlock.previewable === false;
 
   async function runNow() {
-    const runId = await lifecycle.runNow();
-    if (runId) onRan();
+    const started = await lifecycle.runNow();
+    if (started) onRan(started);
   }
 
   return (
@@ -521,6 +538,32 @@ export function ActivateTab({
               Re-push all
             </Button>
           ))}
+
+        {repushDone && (
+          <div className="flex flex-wrap items-center gap-2" data-testid="etl-repush-done">
+            <Badge variant="success" appearance="light" size="sm">
+              {repushDone.finishedAt
+                ? `Re-push finished ${formatDateTime(repushDone.finishedAt)}, all sent`
+                : 'Re-push finished, all sent'}
+            </Badge>
+            {repushDone.refused > 0 &&
+              (onViewRuns ? (
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  className={COARSE_HIT_TARGET_CLASS}
+                  onClick={onViewRuns}
+                >
+                  {`${repushDone.refused.toLocaleString('en-US')} refused`}
+                </Button>
+              ) : (
+                <Badge variant="warning" appearance="light" size="sm">
+                  {`${repushDone.refused.toLocaleString('en-US')} refused`}
+                </Badge>
+              ))}
+          </div>
+        )}
 
         <div className="flex flex-wrap items-center gap-2 sm:ms-auto">
           {task.lastPreviewAt && (

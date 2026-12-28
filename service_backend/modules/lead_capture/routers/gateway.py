@@ -16,7 +16,7 @@ from app.api_errors import ApiError
 from app.database import get_db
 
 from .. import schemas
-from ..gateway_auth import AuditedRoute, LeadGatewayKey, get_lead_gateway_key
+from ..gateway_auth import AuditedRoute, LeadGatewayKey, get_lead_gateway_key, require_manage_scope
 from ..services import (
     backfill_service,
     connect_service,
@@ -24,6 +24,7 @@ from ..services import (
     delivery_service,
     field_service,
     form_service,
+    google_forms_service,
     google_signin_service,
     google_source_service,
     key_service,
@@ -38,6 +39,19 @@ def _api(exc) -> ApiError:
     err = ApiError(exc.status_code, exc.code, exc.message)
     retry_after = getattr(exc, "retry_after", None)
     return err.with_retry_after(retry_after) if retry_after else err
+
+
+def _key_admin_budget(db: Session, key: LeadGatewayKey) -> None:
+    """FOSS-28: key create / revoke through the gateway have their own
+    per-tenant budget (a manage key can mint keys)."""
+    from app.services.throttle import Throttled, ThrottleService
+
+    try:
+        ThrottleService(db).enforce_lead_key_admin(tenant_id=key.tenant_id)
+    except Throttled as exc:
+        raise ApiError(429, "rate_limited", "Too many key changes. Try again later.").with_retry_after(
+            exc.retry_after_seconds
+        ) from None
 
 
 def _actor(key: LeadGatewayKey) -> source_service.Actor:
@@ -108,14 +122,14 @@ def list_sources(key: LeadGatewayKey = Depends(get_lead_gateway_key), db: Sessio
 
 
 @router.get("/settings", response_model=schemas.SettingsItem)
-def get_settings(key: LeadGatewayKey = Depends(get_lead_gateway_key), db: Session = Depends(get_db)) -> schemas.SettingsItem:
+def get_settings(key: LeadGatewayKey = Depends(require_manage_scope), db: Session = Depends(get_db)) -> schemas.SettingsItem:
     return read_service.settings_item(db, key.tenant_id)
 
 
 @router.put("/settings", response_model=schemas.SettingsItem)
 def put_settings(
     body: schemas.SettingsUpdate,
-    key: LeadGatewayKey = Depends(get_lead_gateway_key),
+    key: LeadGatewayKey = Depends(require_manage_scope),
     db: Session = Depends(get_db),
 ) -> schemas.SettingsItem:
     connect_service.set_allow_shared_pages(db, key.tenant_id, body.allowSharedPages, None)
@@ -123,24 +137,36 @@ def put_settings(
 
 
 @router.get("/keys", response_model=schemas.KeyList)
-def list_keys(key: LeadGatewayKey = Depends(get_lead_gateway_key), db: Session = Depends(get_db)) -> schemas.KeyList:
+def list_keys(key: LeadGatewayKey = Depends(require_manage_scope), db: Session = Depends(get_db)) -> schemas.KeyList:
     return schemas.KeyList(data=[read_service.key_item(r) for r in key_service.list_keys(db, key.tenant_id)])
 
 
 @router.post("/keys", response_model=schemas.KeyCreated, status_code=201)
 def create_key(
     body: schemas.KeyCreate,
-    key: LeadGatewayKey = Depends(get_lead_gateway_key),
+    key: LeadGatewayKey = Depends(require_manage_scope),
     db: Session = Depends(get_db),
 ) -> schemas.KeyCreated:
-    row, full_key = key_service.issue(db, key.tenant_id, name=body.name, created_by=None)
+    _key_admin_budget(db, key)
+    try:
+        row, full_key = key_service.issue(
+            db,
+            key.tenant_id,
+            name=body.name,
+            created_by=None,
+            scope=body.scope or key.scope,
+            caller_scope=key.scope,
+        )
+    except key_service.ScopeTooWide:
+        raise ApiError(403, "insufficient_scope", "A key can't create a key wider than its own scope.") from None
     return schemas.KeyCreated(**read_service.key_item(row).model_dump(), key=full_key)
 
 
 @router.delete("/keys/{key_id}", status_code=204)
 def revoke_key(
-    key_id: str, key: LeadGatewayKey = Depends(get_lead_gateway_key), db: Session = Depends(get_db)
+    key_id: str, key: LeadGatewayKey = Depends(require_manage_scope), db: Session = Depends(get_db)
 ) -> Response:
+    _key_admin_budget(db, key)
     try:
         key_service.revoke(db, key.tenant_id, key_id, calling_key_id=key.key_id)
     except key_service.KeyNotFound:
@@ -311,6 +337,17 @@ def run_backfill(
         raise _api(exc)
 
 
+@router.post("/sources/{source_id}/import-existing", response_model=schemas.ImportAccepted, status_code=202)
+def import_existing(
+    source_id: str, key: LeadGatewayKey = Depends(get_lead_gateway_key), db: Session = Depends(get_db)
+) -> schemas.ImportAccepted:
+    """Google Forms: bring in every answer sent before the form was connected."""
+    try:
+        return schemas.ImportAccepted(sourceId=google_forms_service.request_import(db, key.tenant_id, source_id))
+    except source_service.SourceError as exc:
+        raise _api(exc)
+
+
 @router.get("/sources/{source_id}/history", response_model=schemas.SourceEventList, response_model_by_alias=True)
 def source_history(
     source_id: str, key: LeadGatewayKey = Depends(get_lead_gateway_key), db: Session = Depends(get_db)
@@ -347,7 +384,8 @@ def create_connect_session(
         raise ApiError(401, "invalid_api_key", "Missing, malformed, unknown or revoked key.")
     try:
         row, url = connect_session_service.create_session(
-            db, key.tenant_id, return_origin=body.returnOrigin, key=row_key, source_id=body.sourceId
+            db, key.tenant_id, return_origin=body.returnOrigin, key=row_key, source_id=body.sourceId,
+            channel=body.channel, stop_after=body.stopAfter,
         )
     except connect_session_service.SessionError as exc:
         raise _api(exc)
@@ -357,8 +395,10 @@ def create_connect_session(
 
 
 @router.get("/channels", response_model=schemas.ChannelList)
-def list_channels(key: LeadGatewayKey = Depends(get_lead_gateway_key)) -> schemas.ChannelList:
-    return schemas.ChannelList(data=[schemas.Channel(**c) for c in connect_session_service.channels()])
+def list_channels(
+    key: LeadGatewayKey = Depends(get_lead_gateway_key), db: Session = Depends(get_db)
+) -> schemas.ChannelList:
+    return schemas.ChannelList(data=[schemas.Channel(**c) for c in connect_session_service.channels(db)])
 
 
 @router.get("/google/login-config", response_model=schemas.GoogleLoginConfig)

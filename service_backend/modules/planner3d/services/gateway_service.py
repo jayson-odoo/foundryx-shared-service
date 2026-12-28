@@ -28,7 +28,9 @@ from ..models import (
     KIND_MODEL,
     KIND_RENDER,
     STATUS_CANCELLED,
+    STATUS_FAILED,
     STATUS_QUEUED,
+    STATUS_RUNNING,
     STATUS_SUCCEEDED,
     P3Job,
     P3JobFile,
@@ -49,6 +51,21 @@ MAX_PHOTOS = 3
 # decompression bomb there. A 48 MP phone photo (8064 px) still passes.
 MAX_PHOTO_SIDE_PX = 8192
 MAX_PHOTO_PIXELS = 50_000_000
+
+# The caller's four words for ``status`` (contract 3.1). A cancelled job is a failed
+# one to the caller; ``error.code`` says why.
+STATES = {
+    STATUS_QUEUED: "queued",
+    STATUS_RUNNING: "started",
+    STATUS_SUCCEEDED: "done",
+    STATUS_FAILED: "failed",
+    STATUS_CANCELLED: "failed",
+}
+# Retry-After of a full queue: waiting jobs x typical job time, inside these bounds. A
+# place comes free with every started job, so half an hour is long enough to stay away.
+DEFAULT_JOB_SECONDS = 900
+MIN_RETRY_SECONDS = 30
+MAX_RETRY_SECONDS = 1800
 
 
 def _now() -> datetime:
@@ -174,6 +191,12 @@ def _replay(job: P3Job, request_hash: str) -> P3Job:
     return job
 
 
+def _retry_after(db: Session, tenant_id: str, queued: int) -> int:
+    recent = repo.recent_model_seconds(db, tenant_id)
+    typical = sum(recent) / len(recent) if recent else DEFAULT_JOB_SECONDS
+    return int(min(max(queued * typical, MIN_RETRY_SECONDS), MAX_RETRY_SECONDS))
+
+
 def create_model(
     db: Session,
     tenant_id: str,
@@ -216,15 +239,22 @@ def create_model(
         if row is None or expires < now:
             raise _bad("An upload id is unknown or has expired.", "uploadIds")
 
-    queued = db.query(P3Job).filter(P3Job.tenant_id == tenant_id, P3Job.status == STATUS_QUEUED).count()
+    engine = settings_service.engine_for(KIND_MODEL)
+    queued = repo.count_queued(db, tenant_id)
     if queued >= int(getattr(settings, "planner3d_max_queued_jobs", 20) or 20):
-        raise P3Error(429, "queue_full", "Too many jobs are already waiting. Try again later.")
+        raise P3Error(
+            429,
+            "queue_full",
+            "Too many jobs are already waiting. Try again later.",
+            details={"queued": queued, "queuePosition": repo.queue_position(db, KIND_MODEL, engine)},
+            retry_after=_retry_after(db, tenant_id, queued),
+        )
 
     job = P3Job(
         tenant_id=tenant_id,
         kind=KIND_MODEL,
         status=STATUS_QUEUED,
-        engine=settings_service.engine_for(KIND_MODEL),
+        engine=engine,
         params_json=body,
         api_key_id=key_id,
         idempotency_ref=idempotency_key or None,
@@ -329,13 +359,17 @@ def _wire_role(kind: str, name: str, stored: str) -> str:
 
 def present(db: Session, job: P3Job) -> Dict[str, Any]:
     params = job.params_json or {}
+    waiting = job.status == STATUS_QUEUED
     return {
         "id": job.id,
         "kind": job.kind,
         "status": job.status,
+        "state": STATES[job.status],
+        "queuePosition": repo.queue_position(db, job.kind, job.engine, job) if waiting else None,
         "engine": job.engine,
         "createdAt": _z(job.created_at),
-        "startedAt": _z(job.started_at),
+        # a job requeued after a lost worker still carries that attempt's start
+        "startedAt": None if waiting else _z(job.started_at),
         "finishedAt": _z(job.finished_at),
         "progress": job.progress or 0,
         "input": {

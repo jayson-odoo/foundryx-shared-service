@@ -13,7 +13,7 @@ from datetime import datetime, timedelta, timezone
 
 import pytest
 from fastapi.testclient import TestClient
-from jose import jwt
+import jwt
 
 from app.config import settings
 from app.database import get_db
@@ -245,7 +245,7 @@ def test_embed_create_rejected_without_product_scope(ideation_client):
 
 
 def test_embed_create_requires_token(ideation_client):
-    _seed_connection(ideation_client._factory, product_id="p")
+    _seed_connection(ideation_client._factory)
     res = ideation_client.post("/embed/ideas", json={"problem": "x"})
     assert res.status_code == 401
 

@@ -14,6 +14,7 @@ import type {
   Planner3dSettings,
   Planner3dSettingsUpdate,
 } from '@/types/planner3d';
+import type { HistoryEntry } from '@/types/record-history';
 import type { ListQuery } from '@/types/resource';
 
 /**
@@ -211,10 +212,15 @@ export function usePlanner3dSettings(): UsePlanner3dSettings {
   return { settings, loading, error, reload, saving, save };
 }
 
+/** The settings' history, for the shared History view (one stable function: a new one reloads it). */
+export const loadPlanner3dSettingsHistory = (): Promise<HistoryEntry[]> => planner3dService.settingsHistory();
+
 /** 3D Planner scheduled tasks (Claude 3D models, webhook retries) for the shared Scheduled tasks dialog. */
 export const PLANNER3D_TASK_SOURCE: ScheduledTaskSource = {
   viewKey: 'planner3d.scheduled-tasks',
-  managePermission: 'planner3d.settings.manage',
+  // FOSS-28: both ticks are platform-wide, so Run now is a platform operator
+  // right (a platform key, never held by a tenant user): tenants see the list only.
+  managePermission: 'tenants.manage_modules',
   list: () => planner3dService.listScheduledTasks(),
   run: (key) => planner3dService.runScheduledTask(key),
   errorMessage: planner3dErrorMessage,

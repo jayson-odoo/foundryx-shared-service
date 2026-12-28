@@ -8,6 +8,7 @@ import { pathToFileURL } from 'node:url';
 // The files that make up each package's public API (what its index.d.ts ships).
 export const PACKAGES = {
   'packages/workflow-builder': ['types/index.d.ts', 'src/types.ts', 'src/index.ts', 'src/key-adapter.ts'],
+  'packages/lead-capture': ['types/index.d.ts', 'src/types.ts', 'src/index.ts', 'src/key-adapter.ts', 'src/messages.ts'],
   'packages/shared-service-client': ['src/schema.ts', 'src/transport.ts', 'src/index.ts'],
 };
 

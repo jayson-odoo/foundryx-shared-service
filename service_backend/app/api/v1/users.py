@@ -10,6 +10,12 @@ from sqlalchemy.orm import Session
 
 from app.database import get_db
 from app.dependencies import effective_permission_keys, get_actor_user_id, require_permission
+from app.services.admin_guards import (
+    LAST_ADMIN_DETAIL,
+    TARGET_OUTRANKS_CALLER_DETAIL,
+    LastAdminRemoval,
+    TargetOutranksCaller,
+)
 from app.services.grant_ceiling import GRANT_EXCEEDS_CALLER_DETAIL, GrantExceedsCaller
 from app.models.user import User
 from app.schemas.account import AvatarOut
@@ -133,7 +139,16 @@ def trash_users(
     current_user: User = Depends(require_permission("users.delete")),
     db: Session = Depends(get_db),
 ) -> Response:
-    UserService(db).trash(payload.ids, current_user.tenant_id)
+    try:
+        UserService(db).trash(
+            payload.ids,
+            current_user.tenant_id,
+            caller_keys=effective_permission_keys(current_user),
+        )
+    except TargetOutranksCaller:
+        raise HTTPException(status.HTTP_403_FORBIDDEN, TARGET_OUTRANKS_CALLER_DETAIL)
+    except LastAdminRemoval:
+        raise HTTPException(status.HTTP_409_CONFLICT, LAST_ADMIN_DETAIL)
     return Response(status_code=status.HTTP_204_NO_CONTENT)
 
 
@@ -219,8 +234,12 @@ def update_user(
             actor_id=actor_id,
             caller_keys=effective_permission_keys(current_user),
         )
+    except TargetOutranksCaller:
+        raise HTTPException(status.HTTP_403_FORBIDDEN, TARGET_OUTRANKS_CALLER_DETAIL)
     except GrantExceedsCaller:
         raise HTTPException(status.HTTP_403_FORBIDDEN, GRANT_EXCEEDS_CALLER_DETAIL)
+    except LastAdminRemoval:
+        raise HTTPException(status.HTTP_409_CONFLICT, LAST_ADMIN_DETAIL)
     except UserNotFound:
         raise HTTPException(status.HTTP_404_NOT_FOUND, "User not found.")
     except SelfEmailChange:

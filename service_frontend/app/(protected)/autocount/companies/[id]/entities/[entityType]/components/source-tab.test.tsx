@@ -235,6 +235,46 @@ describe('SourceTab - Filter formula + presets (sprint-5/02)', () => {
     expect(onUsePreset).toHaveBeenCalledWith(preset);
   });
 
+  it('offers "Use preset" on the AutoCount user list, a master with a SQL preset', () => {
+    const preset: AutocountMappingPreset = {
+      entityType: 'external_user',
+      label: 'AutoCount Users',
+      headerQuery: 'SELECT u.UserID FROM BOOK_ONE.dbo.Users AS u',
+      lineQuery: null,
+      keyColumns: ['UserID'],
+      watermarkColumn: null,
+      docDateColumn: null,
+      fromDate: null,
+      filterFormula: null,
+    };
+    const { onUsePreset } = renderSourceTab({
+      entityType: 'external_user',
+      cfg: config({ query: '', lineQuery: null, keyColumns: [] }),
+      presets: [preset],
+    });
+    fireEvent.click(screen.getByRole('combobox', { name: 'Use preset' }));
+    fireEvent.click(screen.getByRole('option', { name: 'AutoCount Users' }));
+    expect(onUsePreset).toHaveBeenCalledWith(preset);
+  });
+
+  it('gives the connection its own row on a phone, so the picker never covers it', () => {
+    const lockedConnection = { id: 'conn-sql-1', label: 'AutoCount DB (AED_2024)' };
+    const preset: AutocountMappingPreset = {
+      entityType: 'external_user',
+      label: 'AutoCount Users',
+      headerQuery: 'SELECT u.UserID FROM AED_2024.dbo.Users AS u',
+      lineQuery: null,
+      keyColumns: ['UserID'],
+      watermarkColumn: null,
+      docDateColumn: null,
+      fromDate: null,
+      filterFormula: null,
+    };
+    renderSourceTab({ lockedConnection, presets: [preset] });
+    const block = screen.getByTestId('locked-connection').parentElement;
+    expect(block).toHaveClass('basis-full', 'sm:basis-56');
+  });
+
   it('hides "Use preset" entirely when there is none (foolproof-UI)', () => {
     renderSourceTab({ presets: [] });
     expect(screen.queryByRole('combobox', { name: 'Use preset' })).not.toBeInTheDocument();

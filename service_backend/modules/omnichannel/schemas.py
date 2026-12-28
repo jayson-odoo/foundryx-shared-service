@@ -662,6 +662,31 @@ class MessagePricingItem(ApiModel):
     type: Optional[str] = None
 
 
+class ReferralItem(ApiModel):
+    """The Meta ad a contact tapped to start or resume a chat, normalised the
+    same on every channel (`adapters/referral.py`). Every key but `platform`
+    is null when Meta did not send it: a WhatsApp Status ad has no
+    `ctwaClid`, a post has `postId` and no `adId`."""
+
+    platform: str  # whatsapp | messenger | instagram
+    sourceType: Optional[str] = None  # ad | post
+    adId: Optional[str] = None
+    postId: Optional[str] = None
+    ctwaClid: Optional[str] = None
+    ref: Optional[str] = None
+    source: Optional[str] = None
+    type: Optional[str] = None
+    sourceUrl: Optional[str] = None
+    headline: Optional[str] = None
+    body: Optional[str] = None
+    adTitle: Optional[str] = None
+    mediaType: Optional[str] = None
+    imageUrl: Optional[str] = None
+    videoUrl: Optional[str] = None
+    photoUrl: Optional[str] = None
+    thumbnailUrl: Optional[str] = None
+
+
 class MessageItem(VersionedPayload, ApiModel):
     id: str
     contactId: str
@@ -709,6 +734,8 @@ class MessageItem(VersionedPayload, ApiModel):
     # Payload version 2 and up only (services/payload_version.py GATED_KEYS).
     # `senderName` / `senderAvatarUrl` / `senderType` above are unchanged.
     sender: Optional[MessageSenderItem] = None
+    # Payload version 3 and up only: the Meta ad this first message came from.
+    referral: Optional[ReferralItem] = None
 
 
 class ChannelWindowItem(ApiModel):
@@ -2771,6 +2798,15 @@ class PublicWorkflowRunListResponse(ApiModel):
     nextCursor: Optional[str] = None
 
 
+class PublicWorkflowSettings(ApiModel):
+    runRetentionDays: int
+    isDefault: bool
+
+
+class PublicWorkflowSettingsUpdate(BaseModel):
+    runRetentionDays: StrictInt = Field(ge=1, le=3650)
+
+
 class PublicWorkflowActiveRequest(BaseModel):
     isActive: StrictBool
 
@@ -2785,3 +2821,12 @@ class PublicBusinessHoursResponse(ApiModel):
     timezone: Optional[str] = None
     windows: Dict[str, Any]
     source: str  # workspace | tenant | none
+
+
+class ContactReferralPayload(VersionedPayload, ApiModel):
+    """Body of the `contact.referral` webhook: an ad click on an existing
+    thread, with no message. The event is only sent to version 3 endpoints
+    (`payload_version.EVENT_MIN_VERSION`)."""
+
+    contact: dict
+    referral: Optional[ReferralItem] = None

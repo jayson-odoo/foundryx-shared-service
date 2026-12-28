@@ -14,6 +14,9 @@ const Toaster = ({ ...props }: ToasterProps) => {
       theme={theme as ToasterProps['theme']}
       position="top-center"
       closeButton
+      // On a phone the toast is as wide as the screen: it stands below the bar,
+      // so an error that stays never covers the menu button (F666).
+      mobileOffset={{ top: 'calc(var(--header-height, 0px) + var(--shell-top-offset, 0px) + 0.5rem)' }}
       className="group toaster [&_[data-type=success]>[data-icon]]:text-success [&_[data-type=success]_[data-title]]:text-success [&_[data-type=info]_[data-title]]:text-info [&_[data-type=error]>[data-icon]]:text-destructive [&_[data-type=error]_[data-title]]:text-destructive"
       toastOptions={{
         classNames: {

@@ -2,11 +2,8 @@
 
 Delivery + guard gaps the first review found in the ``credit_limit`` removal:
 
-1. **Delivery path (kill test M4 survived).** ``update_tenant`` calls
-   ``backfill_disable_credit_limit_mapping_rows`` but no test reached the
-   sweep THROUGH ``update_tenant`` - the call could be deleted and the suite
-   stayed green. A saved ENABLED customer row targeting ``credit_limit`` must
-   come back disabled from the version upgrade itself.
+1. **Delivery path.** Module Alembic 0013 alone runs the sweep. It left
+   ``update_tenant`` when contract 2.25 took ``credit_limit`` back.
 2. **Migration delivery.** A Postgres host that never runs ``update_tenant``
    (module Alembic is the only path there) needs revision ``0013`` chaining
    onto ``0012_autocount_disable_stale`` plus a manifest bump past ``0.4.0``
@@ -14,8 +11,8 @@ Delivery + guard gaps the first review found in the ``credit_limit`` removal:
    invisible to the SQLite suite, so this is structural.
 3. **Seed + catalog.** ``DEFAULT_CUSTOMER_MAPPING`` must stop seeding a
    ``credit_limit`` row (every NEW company would otherwise be born with a
-   row the sweep then disables) and ``mapping_catalog`` must stop suggesting
-   ``CreditLimit`` as a master source column.
+   row the sweep then disables). Since 2.25 ``mapping_catalog`` suggests
+   ``CreditLimit`` again, on customers only.
 4. **Required means ENABLED.** ``missing_required`` in the save gate counts a
    DISABLED row as covering its target, so a draft carrying ``is_active`` only
    as ``isEnabled: false`` saves fine, the engine drops the disabled row, and
@@ -71,25 +68,24 @@ def _credit_limit_row(entity_type: str, *, enabled: bool = True) -> AcFieldMappi
     )
 
 
-# ── (1) the sweep is DELIVERED by update_tenant, not just defined ────────────
+# ── (1) the sweep is the 0013 revision's alone ──────────────────────────────
 
 
-def test_update_tenant_disables_a_saved_enabled_customer_credit_limit_row(db):
-    """The one path an existing ``init_db``/``create_all`` host actually runs
-    on a version bump. Fails if the ``backfill_disable_credit_limit_mapping_
-    rows`` call is removed from ``update_tenant`` (kill test M4)."""
+def test_update_tenant_leaves_a_customer_credit_limit_row_as_it_is(db):
+    """Contract 2.25 took the field back (AR-CREDIT-LIMIT-SS), so the sweep
+    no longer runs on a module update: it would switch a live row off."""
     from modules.autocount.bootstrap import update_tenant
 
-    stale = _credit_limit_row(ENTITY_CUSTOMER)
-    db.add(stale)
+    row = _credit_limit_row(ENTITY_CUSTOMER)
+    db.add(row)
     db.commit()
-    stale_id = stale.id
+    row_id = row.id
 
     update_tenant(db, DEFAULT_TENANT_ID, "0.4.0")
     db.commit()
     db.expire_all()
 
-    assert db.get(AcFieldMapping, stale_id).is_enabled is False
+    assert db.get(AcFieldMapping, row_id).is_enabled is True
 
 
 # ── (2) module Alembic revision + manifest bump ─────────────────────────────
@@ -163,7 +159,7 @@ def test_module_migration_history_has_a_single_head_reaching_back_through_0013()
     assert revisions[thirteen[0]] == PREVIOUS_REVISION
 
 
-# ── (3) seed + source catalog no longer carry credit_limit ─────────────────
+# ── (3) the vendor seed does not carry credit_limit ─────────────────
 
 
 def test_default_customer_mapping_does_not_seed_a_credit_limit_row():
@@ -172,11 +168,12 @@ def test_default_customer_mapping_does_not_seed_a_credit_limit_row():
     assert "credit_limit" not in {row.canonical_field for row in DEFAULT_CUSTOMER_MAPPING}
 
 
-@pytest.mark.parametrize("entity_type", [ENTITY_CUSTOMER, ENTITY_SUPPLIER])
-def test_source_catalog_does_not_suggest_credit_limit_for_masters(entity_type):
+def test_source_catalog_suggests_credit_limit_for_customers_only():
+    """Contract 2.25 takes the key back, on customers only."""
     from modules.autocount.mapping_catalog import AC_SOURCE_FIELDS
 
-    assert "CreditLimit" not in AC_SOURCE_FIELDS[entity_type]
+    assert "CreditLimit" in AC_SOURCE_FIELDS[ENTITY_CUSTOMER]
+    assert "CreditLimit" not in AC_SOURCE_FIELDS[ENTITY_SUPPLIER]
 
 
 # ── (4) a required target covered only by a DISABLED row is not covered ────

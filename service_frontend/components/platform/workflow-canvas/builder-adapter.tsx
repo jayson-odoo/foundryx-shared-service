@@ -32,6 +32,29 @@ export interface BuilderAdapter {
   notifyError(message: string): void;
   /** Formats a backend timestamp in the viewer's time zone. */
   formatDateTime(iso: string | null | undefined): string;
+  /** The host's own contact fields for the Update contact field step, listed
+   * in place of the workspace's registered fields. Omitted: the workspace's
+   * fields. */
+  contactFields?: HostContactFields;
+}
+
+/** One field a host lists for the Update contact field step. */
+export interface HostContactField {
+  /** Stored in the step's `fieldKey`. */
+  key: string;
+  label: string;
+  /** The heading the field is listed under, such as Contact, Lead or Custom
+   * fields. */
+  group?: string;
+}
+
+export interface HostContactFields {
+  /** Read each time the step's drawer opens, so a field made elsewhere shows. */
+  list(): Promise<HostContactField[]>;
+  /** Makes a custom field with the typed name and answers the new field;
+   * when present, the field dropdown offers New custom field for a name it
+   * does not list. */
+  onAddField?(label: string): Promise<HostContactField>;
 }
 
 const BuilderAdapterContext = createContext<BuilderAdapter | null>(null);

@@ -20,6 +20,10 @@ export interface ScheduledTask {
   schedule: string;
   lastRunAt: string | null;
   lastError: string | null;
+  /** False while the task cannot run (its feature is off): no Run now. */
+  canRun?: boolean;
+  /** Run now only started it: last run and last error are still the run before. */
+  running?: boolean;
 }
 
 /** Where a module's tasks come from: its own service calls + the permission that may run one. */
@@ -60,12 +64,13 @@ export function makeRunTaskAction(source: ScheduledTaskSource): ResourceAction<S
     icon: Play,
     permission: source.managePermission,
     surfaces: { row: true },
-    isVisible: (rows) => rows.length === 1,
+    isVisible: (rows) => rows.length === 1 && rows[0].canRun !== false,
     run: async (rows, runtime) => {
       try {
         const list = await source.run(rows[0].key);
         const after = list.find((t) => t.key === rows[0].key);
-        if (after?.lastError) toast.error(after.lastError);
+        if (after?.running) toast.success(`${rows[0].name} started.`);
+        else if (after?.lastError) toast.error(after.lastError);
         else toast.success(`${rows[0].name} ran.`);
       } catch (err) {
         toast.error(source.errorMessage(err, 'Could not run the task. Please try again.'));

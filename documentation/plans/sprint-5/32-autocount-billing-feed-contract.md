@@ -1,4 +1,4 @@
-# 32 - Contract copy: billing documents (2.6) + ar_outstanding (2.10) + ar_knockoffs (2.17) + gl_accounts (2.20)
+# 32 - Contract copy: billing documents (2.6) + ar_outstanding (2.10) + ar_knockoffs (2.17) + gl_accounts (2.20) + ar_documents (2.26)
 
 Copied 20 Oct 2026 from the CRM repo (`documentation/plans/autocount/PLAN-autocount-cross-repo-contract.md`
 sections 12 and 14, and `documentation/plans/finance/REF-autocount-billing-schema.md`) so the review sits
@@ -382,6 +382,40 @@ No read door and no deletions door. Pushed only when the CRM advertises `"versio
 
 **Step 2 (2.21, not built):** the CRM exposes the accounts it marks (Sales / Sales adjustment / Return) and the
 GL journal preset reads them instead of the 500 / 510 prefixes; built only after the CRM page is live.
+
+## 14d. ar_documents (contract 2.26)
+
+Lane AR-DOCS-FEED-SS. The CRM copy stays the contract of record. Values below are made up.
+
+| Call | Slug | Body |
+| --- | --- | --- |
+| `POST /api/v1/external/ingest/ar_documents` (`?dry_run=true` optional) | `finance.billing_documents.edit` | `{"companyCode": "ABC", "records": [...]}` |
+
+No read door and no deletions door: a cancelled document is resent, flagged. Pushed only when the CRM advertises
+`"version": "2.26"` or later AND lists `ar_documents`; otherwise the rows stay STAGED with `CONTRACT_GATE`.
+
+```json
+{
+  "source_ref": "BOOK:OR:5001", "kind": "receipt", "doc_no": "OR-05001", "doc_date": "2026-11-12",
+  "debtor_code": "CUST-001", "description": "Payment", "cancelled": false,
+  "debit": 0.00, "credit": 10000.00, "unapplied": 4000.00,
+  "source_modified_at": "2026-11-12T09:00:00+08:00", "as_of": "2026-11-12T10:00:00+08:00",
+  "payments": [{"line_ref": "50011", "amount": 10000.00, "cheque_no": "000123", "post_dated_on": null,
+                "returned_on": null, "returned": false}],
+  "matches": [{"line_ref": "9001", "target_ref": "BOOK:IV:88213", "target_kind": "invoice",
+               "target_doc_no": "IV-00001", "target_date": "2026-11-12", "target_agent_code": "AGENT1",
+               "matched_on": "2026-11-12", "cash": 6000.00, "discount": 0.00}]
+}
+```
+
+- `kind`: `invoice`, `debit_note`, `credit_note`, `receipt`, `refund`, `contra`. Ref codes: `IV`, `CS`, `DN`, `CN` = the
+  billing document's own ref; `RI`, `RD`, `RC` = the receivable key of one with no billing document; `OR`, `RF`, `CT`.
+- `matches` is the whole list each time and replaces the stored one. `cash` and `discount` are two figures, never added.
+- `target_agent_code` is the salesperson on the paid document, never the customer's.
+- A match AutoCount holds with no amount is sent with `cash` 0, as in `ar_knockoffs`.
+- `post_dated_on` is always `null`: AutoCount keeps no such date.
+- Scope: every document from 1 July 2024, plus the older ones still open that day; an older one already
+  sent is sent again when it closes. Receipts and refunds go first.
 
 ## REF (schema reference, summary of what the presets rely on)
 

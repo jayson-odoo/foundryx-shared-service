@@ -21,8 +21,8 @@ import { StatusBadge } from '@/components/platform/status-badge';
 import { useCan } from '@/hooks/use-can';
 import { useDatetime } from '@/hooks/use-datetime';
 import { useLeadDetail, useLeadRecordNav } from '@/hooks/use-lead-capture-sources';
-import type { LeadBody } from '@/types/lead-capture-sources';
-import { DELIVERY_STATUS_REGISTRY, PLATFORM_LABELS } from '../../sources/components/source-status';
+import type { LeadBody } from '@foundryx/lead-capture/types/lead-capture-sources';
+import { DELIVERY_STATUS_REGISTRY, PLATFORM_LABELS } from '@foundryx/lead-capture/sources/source-status';
 
 function leadTitle(lead: LeadBody): string {
   return lead.fields.name || lead.fields.email || lead.fields.phone || lead.formName || 'Lead';
@@ -108,7 +108,7 @@ export default function LeadDetailPage({ params }: { params: Promise<{ id: strin
             </div>
           ) : detail ? (
             <>
-              <div className="grid gap-4 lg:grid-cols-2">
+              <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
                 <Card>
                   <CardHeader>
                     <CardTitle>Lead</CardTitle>
@@ -116,6 +116,9 @@ export default function LeadDetailPage({ params }: { params: Promise<{ id: strin
                   <CardContent>
                     <dl className="divide-y divide-border">
                       <Row label="Received" value={formatDmyDateTime(detail.lead.receivedAt)} />
+                      {detail.personalDataDeletedAt ? (
+                        <Row label="Personal data deleted" value={formatDmyDateTime(detail.personalDataDeletedAt)} />
+                      ) : null}
                       <Row label="Source" value={detail.lead.sourceName} />
                       <Row label="Channel" value={PLATFORM_LABELS[detail.lead.platform] ?? detail.lead.platform} />
                       <Row label="Form" value={detail.lead.formName ?? '-'} />
@@ -133,7 +136,7 @@ export default function LeadDetailPage({ params }: { params: Promise<{ id: strin
                     <dl className="divide-y divide-border">
                       {detail.lead.answers.length === 0 ? <Row label="Answers" value="-" /> : null}
                       {detail.lead.answers.map((a, i) => (
-                        <Row key={`${a.key}-${i}`} label={humanize(a.key)} value={a.values?.join(', ') || '-'} />
+                        <Row key={`${a.key}-${i}`} label={a.label ?? humanize(a.key)} value={a.values?.join(', ') || '-'} />
                       ))}
                     </dl>
                   </CardContent>
@@ -165,7 +168,7 @@ export default function LeadDetailPage({ params }: { params: Promise<{ id: strin
                       <div key={d.id} className="flex flex-col gap-2 rounded-lg border border-border p-3">
                         <div className="flex items-center justify-between gap-2">
                           <StatusBadge status={d.status} registry={DELIVERY_STATUS_REGISTRY} />
-                          {can('lead_capture.manage') ? (
+                          {can('lead_capture.manage') && !detail.personalDataDeletedAt ? (
                             <Button
                               type="button"
                               variant="outline"

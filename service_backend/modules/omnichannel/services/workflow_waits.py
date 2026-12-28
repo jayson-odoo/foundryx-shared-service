@@ -58,14 +58,16 @@ def duration_to_delta(value: Any, unit: Any) -> timedelta:
     if amount <= 0:
         raise WaitError("Duration must be greater than zero.")
     unit_key = str(unit or "minutes").strip().lower()
-    if unit_key == "minutes":
+    if unit_key == "seconds":
+        delta = timedelta(seconds=amount)
+    elif unit_key == "minutes":
         delta = timedelta(minutes=amount)
     elif unit_key == "hours":
         delta = timedelta(hours=amount)
     elif unit_key == "days":
         delta = timedelta(days=amount)
     else:
-        raise WaitError("Duration unit must be minutes, hours or days.")
+        raise WaitError("Duration unit must be seconds, minutes, hours or days.")
     if delta > timedelta(days=MAX_WAIT_DAYS):
         raise WaitError(f"Duration cannot exceed {MAX_WAIT_DAYS} days.")
     return delta

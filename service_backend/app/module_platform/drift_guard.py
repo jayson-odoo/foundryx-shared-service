@@ -139,15 +139,24 @@ def module_db_version(engine, manifest: dict) -> Optional[str]:
     return ",".join(versions) if versions else None
 
 
-# Module revision ids carry a sortable numeric prefix: ``00NN_`` or ``00NNa_``
-# (pinned for every module by tests/test_deploy_module_bootstrap_wiring.py).
+# Module revision ids carry a sortable prefix: ``00NN_`` or ``00NNa_`` (the
+# numbered convention), or a GMT+8 timestamp ``YYYYMMDD_HHMM_`` for new
+# revisions (captain's ruling, 22 Dec). Pinned for every module by
+# tests/test_deploy_module_bootstrap_wiring.py.
 _REVISION_PREFIX = re.compile(r"^(\d{4})([a-z]?)_")
+_TIMESTAMP_PREFIX = re.compile(r"^(\d{8})_(\d{4})_")
 
 
 def revision_order(revision: str) -> Optional[Tuple[int, str]]:
     """``(number, letter)`` of a module revision id, or ``None`` when the id
-    does not follow the ``00NN_`` / ``00NNa_`` convention."""
-    m = _REVISION_PREFIX.match(revision or "")
+    follows neither convention. A timestamp id reads as its digits, so it
+    orders after every numbered id (at most 9999) and chronologically among
+    the timestamps."""
+    rev = revision or ""
+    t = _TIMESTAMP_PREFIX.match(rev)
+    if t:
+        return (int(t.group(1) + t.group(2)), "")
+    m = _REVISION_PREFIX.match(rev)
     return (int(m.group(1)), m.group(2)) if m else None
 
 

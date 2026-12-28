@@ -259,6 +259,7 @@ def perform_request(
     default_content_type: str,
     timeout: int,
     started: float,
+    fail_on_status: bool = True,
 ) -> Dict[str, Any]:
     """Send an already-built request through the guarded transport and read the
     capped response. ``started`` is the monotonic start of the whole node: the
@@ -404,7 +405,7 @@ def perform_request(
         size_text = f"{MAX_RESPONSE_BYTES // 1024} KB+" if truncated else f"{total} bytes"
         output["body"] = f"[{content_type or 'binary'}, {size_text}]"
 
-    if not ok:
+    if not ok and fail_on_status:
         # AC-WFP-60: a non-2xx response fails the node (with the status code
         # in the message) - the run FAILS and downstream nodes skip.
         raise ActionError(f"Request returned status {status_code}.")

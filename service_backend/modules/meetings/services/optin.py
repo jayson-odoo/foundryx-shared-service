@@ -42,11 +42,22 @@ def enabled_calendar_email_index(opt_ins: List[UserOptIn]) -> Dict[str, str]:
     Filtering on ``enabled`` here rather than only at the caller means a
     caller that mixes enabled and disabled rows can never accidentally
     resurrect a toggled-off user."""
-    return {
-        (row.calendar_email or "").strip().lower(): row.user_id
-        for row in opt_ins
-        if row.enabled and row.calendar_email
-    }
+    index: Dict[str, str] = {}
+    ambiguous: set = set()
+    for row in opt_ins:
+        if not (row.enabled and row.calendar_email):
+            continue
+        address = row.calendar_email.strip().lower()
+        if address in index and index[address] != row.user_id:
+            ambiguous.add(address)
+        index[address] = row.user_id
+    # FOSS-30 / #445 section 4: there is no unique index on (tenant_id,
+    # lower(calendar_email)) and rows saved before the write rule can repeat an
+    # address. An address two users claim matches NOBODY rather than whichever
+    # row came last, so one user's meeting is never put on another's account.
+    for address in ambiguous:
+        del index[address]
+    return index
 
 
 def opted_in_calendars(db: Optional[Session], tenant_id: Optional[str]) -> List[str]:

@@ -7,7 +7,7 @@
  */
 import { render, screen } from '@testing-library/react';
 import { describe, expect, it } from 'vitest';
-import { CommandDialog, CommandInput, CommandList } from './command';
+import { Command, CommandDialog, CommandInput, CommandList } from './command';
 
 describe('CommandDialog defaults to motion={false} (AC-DLA-22)', () => {
   it('renders its DialogContent with data-motion="off" when no motion prop is passed', () => {
@@ -62,5 +62,16 @@ describe('CommandInput leading icon (T6 fix round 1 item 8)', () => {
     );
     expect(document.querySelector('[cmdk-input-wrapper] svg.lucide-search')).toBeInTheDocument();
     expect(screen.queryByTestId('command-input-settling')).not.toBeInTheDocument();
+  });
+});
+
+describe('CommandInput on a touch screen', () => {
+  it('is 16px, so a phone does not zoom in on focus (M1)', () => {
+    render(
+      <Command>
+        <CommandInput placeholder="Find" />
+      </Command>,
+    );
+    expect(screen.getByPlaceholderText('Find').className).toContain('pointer-coarse:text-base');
   });
 });

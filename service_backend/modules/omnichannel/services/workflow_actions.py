@@ -461,6 +461,25 @@ def omnichannel_update_field(
     field_key = str(config.get("fieldKey") or "").strip()
     if not field_key:
         raise ActionError("Field is not configured.")
+    from .host_field_update import call_host_update_field, is_host_key
+
+    if is_host_key(field_key):
+        # A host-owned field: the host app writes it, never this workspace's
+        # contact fields.
+        clear = config.get("clear") is True
+        if ctx.get("_workflow.sandboxOnly") is True or ctx.get("_workflow.isTest") is True:
+            return {"fieldKey": field_key, "value": None}
+        return call_host_update_field(
+            db,
+            tenant_id,
+            action_error=ActionError,
+            workspace_id=contact.workspace_id,
+            contact_id=contact.id,
+            field_key=field_key,
+            value=None if clear else render_field(config.get("value"), ctx),
+            clear=clear,
+            ctx=ctx,
+        )
     fields_svc = ContactFieldService(db)
     field = next(
         (f for f in fields_svc.list(contact.workspace_id, tenant_id) if f.key == field_key), None

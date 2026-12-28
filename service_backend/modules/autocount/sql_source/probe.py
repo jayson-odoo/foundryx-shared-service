@@ -58,11 +58,11 @@ def _scalar(
             return conn.exec_driver_sql(sql).scalar()
     except SqlSourceError as exc:
         # ``build_url``/``open_readonly`` already speak operator language.
-        raise SqlProbeFailed(exc.message) from exc
+        raise SqlProbeFailed(exc.message) from None
     except Exception as exc:  # noqa: BLE001 - every driver has its own class
         raise SqlProbeFailed(
             "The database probe failed: " + sanitize_error(exc, secrets=secrets)
-        ) from exc
+        ) from None
 
 
 def probe_current_database(

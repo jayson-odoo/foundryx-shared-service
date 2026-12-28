@@ -3,6 +3,7 @@
  * (`service_backend/modules/planner3d/routers/staff.py`).
  */
 import { ApiError, apiFetch, apiFetchBlob } from '@/lib/api-client';
+import type { HistoryEntry } from '@/types/record-history';
 import type { ListQuery, ListResult } from '@/types/resource';
 import type {
   Planner3dFileLink,
@@ -89,12 +90,17 @@ export const realPlanner3dService: Planner3dService = {
   getSettings() {
     return apiFetch<Planner3dSettings>(`${BASE}/settings`);
   },
+  settingsHistory() {
+    return apiFetch<HistoryEntry[]>(`${BASE}/settings/history`);
+  },
   async listScheduledTasks() {
     return (await apiFetch<{ data: ScheduledTask[] }>(`${BASE}/scheduled-tasks`)).data;
   },
   async runScheduledTask(key) {
+    // FOSS-28: the ticks are platform-wide, so Run now is the platform route
+    // (offered only to holders of the platform key, see PLANNER3D_TASK_SOURCE).
     const res = await apiFetch<{ data: ScheduledTask[] }>(
-      `${BASE}/scheduled-tasks/${encodeURIComponent(key)}/run`,
+      `/platform/planner3d/scheduled-tasks/${encodeURIComponent(key)}/run`,
       { method: 'POST' },
     );
     return res.data;

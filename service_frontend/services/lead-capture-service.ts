@@ -10,18 +10,22 @@ import type {
   LeadFormList,
   LeadFormQuestions,
   LeadKeyCreated,
+  LeadKeyScope,
   LeadKeyItem,
   LeadReceiverCreated,
   LeadReceiverItem,
   LeadSourceItem,
-} from '@/types/lead-capture';
+} from '@foundryx/lead-capture/types/lead-capture';
+import type { ScheduledTask } from '@/components/platform/scheduled-tasks';
+import type { LeadCleanUp } from '@/types/lead-clean-up';
+import type { HistoryEntry } from '@/types/record-history';
 import { BASE_URL } from '@/lib/api-client';
 import { realLeadCaptureService } from './lead-capture-service.real';
 
 export interface LeadCaptureService {
   listKeys(): Promise<LeadKeyItem[]>;
   /** Returns the full key ONCE. */
-  createKey(name: string): Promise<LeadKeyCreated>;
+  createKey(name: string, scope: LeadKeyScope): Promise<LeadKeyCreated>;
 
   listReceivers(): Promise<LeadReceiverItem[]>;
   /** Returns the signing secret ONCE. */
@@ -34,6 +38,14 @@ export interface LeadCaptureService {
   getFields(): Promise<LeadFieldList>;
   /** Replace the product's field list; `[]` = back to the defaults. */
   saveFields(fields: LeadField[]): Promise<LeadFieldList>;
+
+  getCleanUp(): Promise<LeadCleanUp>;
+  saveCleanUp(enabled: boolean, days: number): Promise<LeadCleanUp>;
+  getCleanUpHistory(): Promise<HistoryEntry[]>;
+
+  listScheduledTasks(): Promise<ScheduledTask[]>;
+  /** Runs one task now; answers the list after the run. */
+  runScheduledTask(key: string): Promise<ScheduledTask[]>;
 
   listSources(): Promise<LeadSourceItem[]>;
   /** The Page's Instant Forms, read from Meta. */

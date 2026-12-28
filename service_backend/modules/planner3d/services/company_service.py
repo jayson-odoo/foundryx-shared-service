@@ -9,7 +9,7 @@ from __future__ import annotations
 
 import re
 from dataclasses import dataclass
-from typing import List, Optional
+from typing import Callable, List, Optional
 
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
@@ -41,6 +41,16 @@ def valid_code(code: Optional[str]) -> bool:
 
 
 def resolve_public(db: Session, code: str) -> Optional[PublicPlanner]:
+    """The public bathroom planner's company, or None (one same miss for every reason)."""
+    return _resolve(db, code, settings_service.public_planner_enabled)
+
+
+def resolve_studio_public(db: Session, code: str) -> Optional[PublicPlanner]:
+    """The public designer page's company: the same gate on its own switch."""
+    return _resolve(db, code, settings_service.studio_public_enabled)
+
+
+def _resolve(db: Session, code: str, switch: Callable[[Session, str], bool]) -> Optional[PublicPlanner]:
     if not valid_code(code):
         return None
     company = db.query(P3Company).filter(P3Company.code_lookup == lookup_form(code)).first()
@@ -48,7 +58,7 @@ def resolve_public(db: Session, code: str) -> Optional[PublicPlanner]:
         return None
     if not module_enabled(db, company.tenant_id):
         return None
-    if not settings_service.public_planner_enabled(db, company.tenant_id):
+    if not switch(db, company.tenant_id):
         return None
     tenant = db.get(Tenant, company.tenant_id)
     name = (company.display_name or "").strip() or (tenant.name if tenant else "")

@@ -29,7 +29,9 @@ from app.models.user import User
 
 from ..models import EmbedConnection
 from ..services.embed import (
+    EMBED_PRODUCT_NOT_FOUND_DETAIL,
     EmbedConnectionTaken,
+    EmbedProductNotFound,
     delete_connection,
     rotate_secret,
     update_connection_fields,
@@ -132,6 +134,8 @@ def create_embed_connection(
         )
     except EmbedConnectionTaken:
         raise HTTPException(status_code=409, detail="This connection id is already in use.")
+    except EmbedProductNotFound:
+        raise HTTPException(status_code=422, detail=EMBED_PRODUCT_NOT_FOUND_DETAIL)
     return _serialize(row)
 
 
@@ -145,12 +149,15 @@ def update_embed_connection(
     """Enable/disable, re-scope, or edit the origin allow-list WITHOUT re-supplying
     the secret. 404 when the connection is not in the caller's tenant."""
     supplied = body.model_dump(exclude_unset=True)
-    row = update_connection_fields(
-        db,
-        connection_id=connection_id,
-        tenant_id=current_user.tenant_id,
-        **supplied,
-    )
+    try:
+        row = update_connection_fields(
+            db,
+            connection_id=connection_id,
+            tenant_id=current_user.tenant_id,
+            **supplied,
+        )
+    except EmbedProductNotFound:
+        raise HTTPException(status_code=422, detail=EMBED_PRODUCT_NOT_FOUND_DETAIL)
     if row is None:
         raise HTTPException(status_code=404, detail="Embed connection not found.")
     return _serialize(row)

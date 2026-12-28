@@ -44,9 +44,14 @@ def open_design(db: Session, launch: Launch) -> Optional[str]:
     """The design a lead launch opens: the lead's newest design in that company, or a new empty one."""
     if not launch.lead:
         return None
+    from .contact import take_over
     from .designs import DEFAULT_NAME, ID_PREFIX, empty_draft
 
     lead = remember(db, launch.tenant_id, launch.company_id, launch.lead)
+    taken = take_over(db, launch.tenant_id, launch.company_id, lead.lead_id, launch.lead.get("designId"))
+    if taken is not None:
+        db.commit()
+        return taken.id
     row = (
         db.query(P3StudioDesign)
         .filter(P3StudioDesign.company_id == launch.company_id, P3StudioDesign.lead_ref == lead.lead_id)

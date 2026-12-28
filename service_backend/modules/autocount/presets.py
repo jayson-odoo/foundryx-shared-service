@@ -21,6 +21,7 @@ never two copies to drift apart.
 """
 from __future__ import annotations
 
+import re
 from dataclasses import dataclass
 from typing import Any, Dict, List, Optional, Sequence, Tuple
 
@@ -35,6 +36,7 @@ from .canonical.documents import (
     ENTITY_SALES_ORDER,
     ENTITY_SHIPPING_ORDER,
     ENTITY_AR_OUTSTANDING,
+    ENTITY_AR_DOCUMENTS,
     ENTITY_AR_KNOCKOFFS,
     ENTITY_GL_ACCOUNTS,
     ENTITY_GL_JOURNAL_LINES,
@@ -53,8 +55,10 @@ from .canonical.masters import (
     ENTITY_PRODUCT,
     ENTITY_PRODUCT_CATEGORY,
     ENTITY_STOCK_BALANCE,
+    ENTITY_USER,
     ENTITY_UNIT_OF_MEASURE,
     ENTITY_WAREHOUSE,
+    USER_SOURCE_COLUMNS,
 )
 from .mapping import DEFAULT_STATUS_FORMULA, SCOPE_HEADER, SCOPE_LINE
 from .mapping_catalog import (
@@ -118,6 +122,9 @@ class DocumentPreset:
     # before `from_date` when its key is here, header-only, so the AR
     # outstanding push can point at it (`SqlDbSource`, "open below the floor").
     open_query: str = ""
+    # AR-DOCS-FEED-SS - one number (bound `:from_date`): the documents this feed
+    # leaves out on purpose. A run reads it once and names it in its result.
+    left_out_query: str = ""
 
 
 # ``LineCount`` fingerprint mismatch guard (S2, review round 4) - a plain
@@ -1449,6 +1456,354 @@ AR_KNOCKOFFS_PRESET = DocumentPreset(
     fingerprint_query=_KO_FINGERPRINT_QUERY,
 )
 
+# ── AR-DOCS-FEED-SS - receivable documents feed (CRM contract 2.26) ─────────
+AR_DOCUMENTS_FROM_DATE = "2024-07-01"
+#
+# One record per receivable document, both sides of a collection: six kinds,
+# each with its own figures and the WHOLE list of matches it makes. Columns
+# confirmed by crew on 24 Dec. Read-only.
+# * `DocRef` is the record's ref without the book: the billing document's own
+#   (`SourceType` + `SourceKey`, the link the GL feed already reads), so an
+#   invoice, cash sale, debit note or credit note carries the ref its billing
+#   push uses; an AR row with none behind it keeps its receivable key (`RI` /
+#   `RD` / `RC`), and so does one whose billing document the book no longer
+#   holds. AutoCount marks no opening balance, so nothing detects one: it goes
+#   out as that receivable row, under its own number.
+# * `KnockOffDocType` names the paid document: `RI` invoice, `RD` debit note,
+#   `RC` credit note, `RP` receipt (the last two only from a refund). A match
+#   is dated by `GainLossDate`; only a receipt's carries a discount.
+# * Figures are AutoCount's own ringgit columns. `Outstanding`, `KnockOffAmt`
+#   and a match's `Amount` have no ringgit twin, so for a document in another
+#   currency they are NULL here and the record is refused by name.
+# * Which documents: dated from 1 July 2024, plus every older one still open
+#   that day. `ScopeDate` is what the date floor reads: an older document gets
+#   the floor itself when it is open now, or was matched on or after that day,
+#   or was cancelled since; `DocDate` stays the document's own.
+# * A match moves no `LastModified`, so the fingerprint counts, sums and dates
+#   the matches, sums their keys (a match moved to another document for the
+#   same money) and takes the paid documents' latest change (a new salesperson
+#   there re-sends the receipt). It has no date floor: see the query.
+# * A cancelled document is SENT, flagged. A draft is not a document yet.
+_AD_START = f"CAST('{AR_DOCUMENTS_FROM_DATE}' AS datetime)"
+
+
+def _ad_ref(alias: str, ar_code: str, *billing: str) -> str:
+    """`{code}:{DocKey}` of an AR row; NULL when a LEFT JOIN found no row.
+    `billing` names the joined billing documents (alias = the code in lower
+    case): one the book no longer holds is not a ref any billing push used."""
+    linked = "".join(
+        f"WHEN {code.lower()}.DocKey IS NOT NULL THEN CONCAT('{code}:', {code.lower()}.DocKey) "
+        for code in billing
+    )
+    return f"CASE {linked}WHEN {alias}.DocKey IS NOT NULL THEN CONCAT('{ar_code}:', {alias}.DocKey) END"
+
+
+def _ad_agent(column: str) -> str:
+    return f"NULLIF(LTRIM(RTRIM({column})), '')"
+
+
+def _ad_ringgit(open_amount: str, total: str, local: str) -> str:
+    """An amount held in the document's own currency, as ringgit: itself when
+    the document is in ringgit, 0 when it is 0, else NULL (never a wrong one)."""
+    return f"CASE WHEN {local} = {total} OR {open_amount} = 0 THEN {open_amount} END"
+
+
+_AD_RI_REF = _ad_ref("ri", "RI", "IV", "CS")
+_AD_RD_REF = _ad_ref("rd", "RD", "DN")
+_AD_RC_REF = _ad_ref("rc", "RC", "CN")
+# The salesperson ON the document (owner R25): the billing document's, else the
+# receivable row's own.
+_AD_RI_AGENT = _ad_agent(
+    "CASE WHEN iv.DocKey IS NOT NULL THEN iv.SalesAgent "
+    "WHEN cs.DocKey IS NOT NULL THEN cs.SalesAgent ELSE ri.SalesAgent END"
+)
+_AD_RI_BILLS = (
+    "LEFT JOIN {database}.dbo.IV AS iv ON ri.SourceType = 'IV' AND iv.DocKey = ri.SourceKey "
+    "LEFT JOIN {database}.dbo.CS AS cs ON ri.SourceType = 'CS' AND cs.DocKey = ri.SourceKey "
+)
+_AD_RD_BILL = "LEFT JOIN {database}.dbo.DN AS dn ON rd.SourceType = 'DN' AND dn.DocKey = rd.SourceKey "
+_AD_RC_BILL = "LEFT JOIN {database}.dbo.CN AS cn ON rc.SourceType = 'CN' AND cn.DocKey = rc.SourceKey "
+
+_AD_RC_LEFT = "rc.NetTotal - COALESCE(rc.KnockOffAmt, 0) - COALESCE(rc.RefundAmt, 0)"
+_AD_RF_LEFT = "rf.PaymentAmt - COALESCE(rf.KnockOffAmt, 0)"
+_AD_CT_LEFT = "ct.NetTotal - COALESCE(ct.ARKnockOffAmt, 0)"
+
+# `ArCode` + `ArDocKey` are how a match names a document. `BillModified` is the
+# change date of the document holding the salesperson.
+_AD_DOCUMENTS = (
+    f"SELECT 'RI' AS ArCode, ri.DocKey AS ArDocKey, {_AD_RI_REF} AS DocRef, 'invoice' AS Kind, "
+    "ri.DocNo AS DocNo, ri.DocDate AS DocDate, ri.DebtorCode AS DebtorCode, "
+    "ri.Description AS Description, COALESCE(ri.Cancelled, 'F') AS Cancelled, "
+    "ri.LocalNetTotal AS Debit, 0 AS Credit, "
+    f"{_ad_ringgit('ri.Outstanding', 'ri.NetTotal', 'ri.LocalNetTotal')} AS Unapplied, "
+    "ri.Outstanding AS OpenAmount, ri.LastModified AS SourceModified, "
+    "COALESCE(iv.LastModified, cs.LastModified, ri.LastModified) AS BillModified "
+    f"FROM {{database}}.dbo.ARInvoice AS ri {_AD_RI_BILLS}"
+    "WHERE COALESCE(ri.DocStatus, '') <> 'D' "
+    f"UNION ALL SELECT 'RD', rd.DocKey, {_AD_RD_REF}, 'debit_note', rd.DocNo, rd.DocDate, "
+    "rd.DebtorCode, rd.Description, COALESCE(rd.Cancelled, 'F'), rd.LocalNetTotal, 0, "
+    f"{_ad_ringgit('rd.Outstanding', 'rd.NetTotal', 'rd.LocalNetTotal')}, "
+    "rd.Outstanding, rd.LastModified, rd.LastModified "
+    f"FROM {{database}}.dbo.ARDN AS rd {_AD_RD_BILL}"
+    "WHERE COALESCE(rd.DocStatus, '') <> 'D' "
+    f"UNION ALL SELECT 'RC', rc.DocKey, {_AD_RC_REF}, 'credit_note', rc.DocNo, rc.DocDate, "
+    "rc.DebtorCode, rc.Description, COALESCE(rc.Cancelled, 'F'), 0, rc.LocalNetTotal, "
+    f"{_ad_ringgit(_AD_RC_LEFT, 'rc.NetTotal', 'rc.LocalNetTotal')}, "
+    f"{_AD_RC_LEFT}, rc.LastModified, COALESCE(cn.LastModified, rc.LastModified) "
+    f"FROM {{database}}.dbo.ARCN AS rc {_AD_RC_BILL}"
+    "WHERE COALESCE(rc.DocStatus, '') <> 'D' "
+    "UNION ALL SELECT 'RP', rp.DocKey, CONCAT('OR:', rp.DocKey), 'receipt', rp.DocNo, rp.DocDate, "
+    "rp.DebtorCode, rp.Description, COALESCE(rp.Cancelled, 'F'), 0, rp.LocalPaymentAmt, "
+    "rp.LocalUnappliedAmount, rp.LocalUnappliedAmount, rp.LastModified, rp.LastModified "
+    "FROM {database}.dbo.ARPayment AS rp WHERE COALESCE(rp.DocStatus, '') <> 'D' "
+    "UNION ALL SELECT 'RF', rf.DocKey, CONCAT('RF:', rf.DocKey), 'refund', rf.DocNo, rf.DocDate, "
+    "rf.DebtorCode, rf.Description, COALESCE(rf.Cancelled, 'F'), rf.LocalPaymentAmt, 0, "
+    f"{_ad_ringgit(_AD_RF_LEFT, 'rf.PaymentAmt', 'rf.LocalPaymentAmt')}, "
+    f"{_AD_RF_LEFT}, rf.LastModified, rf.LastModified "
+    "FROM {database}.dbo.ARRefund AS rf WHERE COALESCE(rf.DocStatus, '') <> 'D' "
+    "UNION ALL SELECT 'CT', ct.DocKey, CONCAT('CT:', ct.DocKey), 'contra', ct.DocNo, ct.DocDate, "
+    "ct.DebtorCode, ct.Description, COALESCE(ct.Cancelled, 'F'), 0, ct.ARLocalNetTotal, "
+    f"{_ad_ringgit(_AD_CT_LEFT, 'ct.NetTotal', 'ct.ARLocalNetTotal')}, "
+    f"{_AD_CT_LEFT}, ct.LastModified, ct.LastModified "
+    "FROM {database}.dbo.ARAPContra AS ct WHERE COALESCE(ct.DocStatus, '') <> 'D'"
+)
+
+
+def _ad_matches(pay_code: str, table: str, discount: str = "0") -> str:
+    return (
+        f"SELECT '{pay_code}' AS PayCode, k.DocKey AS PayKey, k.KnockOffKey AS MatchKey, "
+        "k.KnockOffDocType AS PaidCode, k.KnockOffDocKey AS PaidKey, "
+        f"COALESCE(k.Amount, 0) AS Amount, {discount} AS Discount, k.GainLossDate AS MatchedOn "
+        f"FROM {{database}}.dbo.{table} AS k"
+    )
+
+
+_AD_MATCHES = " UNION ALL ".join((
+    _ad_matches("RP", "ARPaymentKnockOff", "COALESCE(k.DiscountAmt, 0)"),
+    _ad_matches("RF", "ARRefundKnockOff"),
+    _ad_matches("RC", "ARCNKnockOff"),
+    _ad_matches("CT", "ARContraKnockOff"),
+))
+
+# The matches a document makes. `PaidKeys` tells the paid document AND its type
+# apart (`RI` 5 is not `RD` 5). Plain sums miss two matches trading places, so
+# each match's cash, paid document and day are also summed weighted by its key
+# (cut to 5 digits, so no sum can overflow a decimal(38)).
+_AD_WEIGHT = "CAST(a.MatchKey % 99991 AS decimal(5, 0))"
+_AD_PAID_KEY = (
+    "(CAST(a.PaidKey AS decimal(20, 0)) * 2 "
+    "+ CASE WHEN a.PaidCode IN ('RD', 'RP') THEN 1 ELSE 0 END)"
+)
+_AD_MADE = (
+    "SELECT a.PayCode AS PayCode, a.PayKey AS PayKey, COUNT(*) AS MatchCount, "
+    "SUM(a.Amount) AS MatchCash, SUM(a.Discount) AS MatchDiscount, "
+    "SUM(CAST(a.MatchKey AS decimal(38, 0))) AS MatchKeys, "
+    f"SUM({_AD_PAID_KEY}) AS PaidKeys, "
+    f"SUM({_AD_WEIGHT} * CAST(a.Amount AS decimal(18, 2))) AS CashMix, "
+    f"SUM({_AD_WEIGHT} * {_AD_PAID_KEY}) AS PaidMix, "
+    f"SUM({_AD_WEIGHT} * DATEDIFF(day, '2000-01-01', a.MatchedOn)) AS DayMix, "
+    "MIN(a.MatchedOn) AS FirstMatchedOn, MAX(a.MatchedOn) AS LastMatchedOn, "
+    "MAX(d.BillModified) AS PaidModified "
+    f"FROM ({_AD_MATCHES}) AS a LEFT JOIN ({_AD_DOCUMENTS}) AS d "
+    "ON d.ArCode = a.PaidCode AND d.ArDocKey = a.PaidKey "
+    "GROUP BY a.PayCode, a.PayKey"
+)
+_AD_TAKEN = (
+    "SELECT b.PaidCode AS PaidCode, b.PaidKey AS PaidKey, MAX(b.MatchedOn) AS LastTakenOn "
+    f"FROM ({_AD_MATCHES}) AS b GROUP BY b.PaidCode, b.PaidKey"
+)
+_AD_PAYMENT_LINES = (
+    "SELECT 'RP' AS PayCode, l.DocKey AS PayKey, l.DtlKey AS LineKey, l.LocalPaymentAmt AS Amount, "
+    "l.ChequeNo AS ChequeNo, COALESCE(l.IsRCHQ, 'F') AS Returned, l.RCHQDate AS ReturnedOn "
+    "FROM {database}.dbo.ARPaymentDTL AS l "
+    "UNION ALL SELECT 'RF', l.DocKey, l.DtlKey, l.LocalPaymentAmt, l.ChequeNo, "
+    "COALESCE(l.IsRCHQ, 'F'), l.RCHQDate FROM {database}.dbo.ARRefundDTL AS l"
+)
+_AD_PAID_IN = (
+    "SELECT p.PayCode AS PayCode, p.PayKey AS PayKey, COUNT(*) AS PaymentCount, "
+    "SUM(p.Amount) AS PaymentAmount, "
+    "SUM(CASE WHEN p.Returned = 'T' THEN 1 ELSE 0 END) AS ReturnedCount, "
+    "SUM(CASE WHEN p.Returned = 'T' THEN CAST(p.LineKey AS decimal(38, 0)) ELSE 0 END) "
+    "AS ReturnedKeys, MAX(p.ReturnedOn) AS LastReturnedOn "
+    f"FROM ({_AD_PAYMENT_LINES}) AS p GROUP BY p.PayCode, p.PayKey"
+)
+
+_AD_SCOPED = (
+    "SELECT d.DocRef AS DocRef, d.Kind AS Kind, d.DocNo AS DocNo, d.DocDate AS DocDate, "
+    f"CASE WHEN d.DocDate >= {_AD_START} THEN d.DocDate "
+    f"WHEN d.Cancelled = 'T' AND d.SourceModified >= {_AD_START} THEN {_AD_START} "
+    "WHEN d.Cancelled <> 'T' AND (d.OpenAmount <> 0 "
+    f"OR m.LastMatchedOn >= {_AD_START} OR t.LastTakenOn >= {_AD_START}) THEN {_AD_START} "
+    "ELSE d.DocDate END AS ScopeDate, "
+    "d.DebtorCode AS DebtorCode, d.Description AS Description, d.Cancelled AS Cancelled, "
+    "d.Debit AS Debit, d.Credit AS Credit, d.Unapplied AS Unapplied, "
+    "d.SourceModified AS SourceModified, "
+    "COALESCE(m.MatchCount, 0) AS MatchCount, COALESCE(m.MatchCash, 0) AS MatchCash, "
+    "COALESCE(m.MatchDiscount, 0) AS MatchDiscount, COALESCE(m.MatchKeys, 0) AS MatchKeys, "
+    "COALESCE(m.PaidKeys, 0) AS PaidKeys, COALESCE(m.CashMix, 0) AS CashMix, "
+    "COALESCE(m.PaidMix, 0) AS PaidMix, COALESCE(m.DayMix, 0) AS DayMix, m.FirstMatchedOn AS FirstMatchedOn, "
+    "m.LastMatchedOn AS LastMatchedOn, m.PaidModified AS PaidModified, "
+    "COALESCE(l.PaymentCount, 0) AS PaymentCount, COALESCE(l.PaymentAmount, 0) AS PaymentAmount, "
+    "COALESCE(l.ReturnedCount, 0) AS ReturnedCount, "
+    "COALESCE(l.ReturnedKeys, 0) AS ReturnedKeys, l.LastReturnedOn AS LastReturnedOn, "
+    f"COALESCE(d.SourceModified, {_AR_NO_MODIFIED}) AS LastModified "
+    f"FROM ({_AD_DOCUMENTS}) AS d "
+    f"LEFT JOIN ({_AD_MADE}) AS m ON m.PayCode = d.ArCode AND m.PayKey = d.ArDocKey "
+    f"LEFT JOIN ({_AD_TAKEN}) AS t ON t.PaidCode = d.ArCode AND t.PaidKey = d.ArDocKey "
+    f"LEFT JOIN ({_AD_PAID_IN}) AS l ON l.PayCode = d.ArCode AND l.PayKey = d.ArDocKey"
+)
+
+_AD_MATCH_COLUMNS = (
+    "MatchCount", "MatchCash", "MatchDiscount", "MatchKeys", "PaidKeys", "CashMix", "PaidMix",
+    "DayMix", "FirstMatchedOn", "LastMatchedOn", "PaidModified",
+)
+_AD_WATCHED_COLUMNS = (
+    "Cancelled", "Debit", "Credit", "Unapplied", *_AD_MATCH_COLUMNS,
+    "PaymentCount", "PaymentAmount", "ReturnedCount", "ReturnedKeys", "LastReturnedOn",
+)
+_AD_HEADER_COLUMNS = (
+    "DocRef", "Kind", "DocNo", "DocDate", "ScopeDate", "DebtorCode", "Description",
+    "SourceModified", *_AD_WATCHED_COLUMNS, "LastModified",
+)
+_AD_HEADER_QUERY = (
+    f"SELECT {', '.join(f'x.{c} AS {c}' for c in _AD_HEADER_COLUMNS)} FROM ({_AD_SCOPED}) AS x"
+)
+# First column aliased `DocKey` (`SqlDbSource.fetch_fingerprints` reads that
+# exact name); its value is the `DocRef` key. No date floor, unlike every other
+# fingerprint: an older document leaves the July 2024 scope the moment it closes,
+# and the CRM must hear of that last change. The sweep acts only on documents
+# already sent, so an older one never sent stays unsent.
+_AD_FINGERPRINT_QUERY = (
+    f"SELECT x.DocRef AS DocKey, {', '.join(f'x.{c} AS Fp{c}' for c in _AD_WATCHED_COLUMNS)} "
+    f"FROM ({_AD_SCOPED}) AS x"
+)
+
+
+# One document's lines, found by its key (typed and digit-checked as in the
+# knock-off line query above), so no document reads a whole table of matches.
+def _ad_paying(code: str) -> str:
+    return f"LEFT({_KO_KEY}, 3) = '{code}:' AND "
+
+
+def _ad_payment_lines(code: str, table: str) -> str:
+    return (
+        "SELECT 'payment' AS LineType, l.DtlKey AS LineKey, l.LocalPaymentAmt AS Amount, "
+        "l.ChequeNo AS ChequeNo, COALESCE(l.IsRCHQ, 'F') AS Returned, l.RCHQDate AS ReturnedOn, "
+        "NULL AS PaidCode, NULL AS PaidKey, NULL AS Cash, NULL AS Discount, NULL AS MatchedOn, "
+        f"1 AS InRinggit FROM {{database}}.dbo.{table} AS l "
+        f"WHERE {_ad_paying(code)}l.DocKey = {_KO_KEY_NUMBER}"
+    )
+
+
+def _ad_match_lines(table: str, payer: str, total: str, local: str, where: str, discount: str = "0") -> str:
+    return (
+        "SELECT 'match', k.KnockOffKey, NULL, NULL, 'F', NULL, k.KnockOffDocType, k.KnockOffDocKey, "
+        f"COALESCE(k.Amount, 0), {discount}, k.GainLossDate, "
+        f"CASE WHEN h.{local} = h.{total} THEN 1 ELSE 0 END "
+        f"FROM {{database}}.dbo.{payer} AS h JOIN {{database}}.dbo.{table} AS k ON k.DocKey = h.DocKey "
+        f"WHERE {where} = {_KO_KEY_NUMBER}"
+    )
+
+
+_AD_HAS_CN = (
+    "COALESCE(h.SourceType, '') = 'CN' "
+    "AND EXISTS (SELECT 1 FROM {database}.dbo.CN AS b WHERE b.DocKey = h.SourceKey)"
+)
+_AD_ONE_DOCUMENT = " UNION ALL ".join((
+    _ad_payment_lines("OR", "ARPaymentDTL"),
+    _ad_payment_lines("RF", "ARRefundDTL"),
+    _ad_match_lines("ARPaymentKnockOff", "ARPayment", "PaymentAmt", "LocalPaymentAmt",
+                    f"{_ad_paying('OR')}h.DocKey", "COALESCE(k.DiscountAmt, 0)"),
+    _ad_match_lines("ARRefundKnockOff", "ARRefund", "PaymentAmt", "LocalPaymentAmt",
+                    f"{_ad_paying('RF')}h.DocKey"),
+    _ad_match_lines("ARCNKnockOff", "ARCN", "NetTotal", "LocalNetTotal",
+                    f"{_ad_paying('CN')}{_AD_HAS_CN} AND h.SourceKey"),
+    _ad_match_lines("ARCNKnockOff", "ARCN", "NetTotal", "LocalNetTotal",
+                    f"{_ad_paying('RC')}NOT ({_AD_HAS_CN}) AND h.DocKey"),
+    _ad_match_lines("ARContraKnockOff", "ARAPContra", "NetTotal", "ARLocalNetTotal",
+                    f"{_ad_paying('CT')}h.DocKey"),
+))
+
+_AD_LINE_QUERY = (
+    "SELECT CONCAT(CASE x.LineType WHEN 'match' THEN 'M:' ELSE 'P:' END, x.LineKey) AS LineRef, "
+    "x.LineType AS LineType, x.LineKey AS LineKey, x.Amount AS Amount, x.ChequeNo AS ChequeNo, "
+    # No AutoCount table holds a post-dated cheque's date (crew, 24 Dec).
+    "CAST(NULL AS datetime) AS PostDatedOn, "
+    "x.ReturnedOn AS ReturnedOn, x.Returned AS Returned, "
+    f"CASE x.PaidCode WHEN 'RI' THEN {_AD_RI_REF} WHEN 'RD' THEN {_AD_RD_REF} "
+    f"WHEN 'RC' THEN {_AD_RC_REF} "
+    "WHEN 'RP' THEN CASE WHEN rp.DocKey IS NOT NULL THEN CONCAT('OR:', rp.DocKey) END END AS TargetKey, "
+    "CASE x.PaidCode WHEN 'RI' THEN 'invoice' WHEN 'RD' THEN 'debit_note' "
+    "WHEN 'RC' THEN 'credit_note' WHEN 'RP' THEN 'receipt' END AS TargetKind, "
+    "COALESCE(ri.DocNo, rd.DocNo, rc.DocNo, rp.DocNo) AS TargetDocNo, "
+    "COALESCE(ri.DocDate, rd.DocDate, rc.DocDate, rp.DocDate) AS TargetDate, "
+    f"CASE x.PaidCode WHEN 'RI' THEN {_AD_RI_AGENT} WHEN 'RD' THEN {_ad_agent('rd.SalesAgent')} "
+    f"WHEN 'RC' THEN {_ad_agent('cn.SalesAgent')} END AS TargetAgentCode, "
+    "x.MatchedOn AS MatchedOn, "
+    # Unknown paid document: the cash stays, so the failure names the document.
+    "CASE WHEN x.InRinggit = 1 AND COALESCE(ri.LocalNetTotal, rd.LocalNetTotal, rc.LocalNetTotal, "
+    "rp.LocalPaymentAmt, 0) = COALESCE(ri.NetTotal, rd.NetTotal, rc.NetTotal, rp.PaymentAmt, 0) "
+    "THEN x.Cash END AS Cash, x.Discount AS Discount "
+    f"FROM ({_AD_ONE_DOCUMENT}) AS x "
+    "LEFT JOIN {database}.dbo.ARInvoice AS ri ON x.PaidCode = 'RI' AND ri.DocKey = x.PaidKey "
+    f"{_AD_RI_BILLS}"
+    "LEFT JOIN {database}.dbo.ARDN AS rd ON x.PaidCode = 'RD' AND rd.DocKey = x.PaidKey "
+    f"{_AD_RD_BILL}"
+    "LEFT JOIN {database}.dbo.ARCN AS rc ON x.PaidCode = 'RC' AND rc.DocKey = x.PaidKey "
+    f"{_AD_RC_BILL}"
+    "LEFT JOIN {database}.dbo.ARPayment AS rp ON x.PaidCode = 'RP' AND rp.DocKey = x.PaidKey "
+    "ORDER BY x.LineType, x.LineKey"
+)
+
+# A cash sale carries its own payment, which no receivable table holds. Every
+# one not cancelled is counted, whatever its payment columns say.
+_AD_LEFT_OUT_QUERY = (
+    "SELECT COUNT(*) AS CashSales FROM {database}.dbo.CS AS c "
+    "WHERE COALESCE(c.Cancelled, 'F') <> 'T' AND c.DocDate >= :from_date"
+)
+AR_DOCUMENTS_PRESET = DocumentPreset(
+    label="AutoCount AR Documents",
+    header_query=_AD_HEADER_QUERY,
+    line_query=_AD_LINE_QUERY,
+    key_columns=("DocRef",),
+    watermark_column="LastModified",
+    doc_date_column="ScopeDate",
+    from_date=AR_DOCUMENTS_FROM_DATE,
+    filter_formula=None,
+    header=(
+        PresetField("Kind", "kind", "string", required=True),
+        PresetField("DocNo", "doc_no", "string", required=True),
+        PresetField("DocDate", "doc_date", "date", required=True),
+        PresetField("DebtorCode", "debtor_code", "string", required=True),
+        PresetField("Description", "description", "string"),
+        PresetField("Cancelled", "cancelled", "bool", required=True),
+        PresetField("Debit", "debit", "decimal", required=True),
+        PresetField("Credit", "credit", "decimal", required=True),
+        PresetField("Unapplied", "unapplied", "decimal", required=True),
+        PresetField("SourceModified", "source_modified_at", "datetime"),
+    ),
+    line=(
+        PresetField("LineRef", "source_ref", "string", required=True),
+        PresetField("LineType", "line_type", "string", required=True),
+        PresetField("LineKey", "line_ref", "string", required=True),
+        PresetField("Amount", "amount", "decimal"),
+        PresetField("ChequeNo", "cheque_no", "string"),
+        PresetField("PostDatedOn", "post_dated_on", "date"),
+        PresetField("ReturnedOn", "returned_on", "date"),
+        PresetField("Returned", "returned", "bool"),
+        PresetField("TargetKey", "target_key", "string"),
+        PresetField("TargetKind", "target_kind", "string"),
+        PresetField("TargetDocNo", "target_doc_no", "string"),
+        PresetField("TargetDate", "target_date", "date"),
+        PresetField("TargetAgentCode", "target_agent_code", "string"),
+        PresetField("MatchedOn", "matched_on", "date"),
+        PresetField("Cash", "cash", "decimal"),
+        PresetField("Discount", "discount", "decimal"),
+    ),
+    fingerprint_query=_AD_FINGERPRINT_QUERY,
+    left_out_query=_AD_LEFT_OUT_QUERY,
+)
+
 # ── SS-GL-JOURNALS - GL journal lines feed (CRM contract 2.19) ──────────────
 #
 # FETCH ONLY (owner 6 Dec): every `GLDTL` row with `SourceType` `JE`, one
@@ -1695,9 +2050,75 @@ DOCUMENT_PRESETS: Dict[str, DocumentPreset] = {
     ENTITY_DEBIT_NOTE: DEBIT_NOTE_PRESET,
     ENTITY_AR_OUTSTANDING: AR_OUTSTANDING_PRESET,
     ENTITY_AR_KNOCKOFFS: AR_KNOCKOFFS_PRESET,
+    ENTITY_AR_DOCUMENTS: AR_DOCUMENTS_PRESET,
     ENTITY_GL_JOURNAL_LINES: GL_JOURNAL_LINES_PRESET,
     ENTITY_GL_ACCOUNTS: GL_ACCOUNTS_PRESET,
 }
+
+
+@dataclass(frozen=True)
+class SqlMasterPreset:
+    """A flat master read by ONE query (no lines, no from-date)."""
+
+    label: str
+    query: str
+    key_columns: Tuple[str, ...]
+    rows: Tuple[PresetField, ...]
+
+
+# AUTOCOUNT-USERS-SS - AutoCount's `Users` table. The columns are NAMED, never
+# `*`: the table also holds passwords and signatures. No LastModified exists,
+# so every run reads the whole (small) list, inactive users included.
+USER_SQL_PRESET = SqlMasterPreset(
+    label="AutoCount Users",
+    query=(
+        "SELECT " + ", ".join(f"u.{column}" for column in USER_SOURCE_COLUMNS)
+        + " FROM {database}.dbo.Users AS u"
+    ),
+    key_columns=("UserID",),
+    rows=(
+        PresetField("UserID", "login", "string", required=True),
+        PresetField("UserName", "display_name", "string"),
+        PresetField("Department", "department", "string"),
+        PresetField("EmailAddress", "email", "string"),
+        PresetField("IsActive", "is_active", "t_f_bool", required=True),
+        PresetField("Guid", "external_guid", "string"),
+    ),
+)
+
+
+def is_plain_users_query(query: str, database_name: str) -> bool:
+    """Whether ``query`` only reads known columns of this book's ``Users``.
+
+    Checked on the TEXT, before anything runs: a check on the result's column
+    names alone would let ``Passwd AS UserName`` through. No alias, function,
+    subquery or WHERE is accepted, so every user arrives and no secret does.
+    """
+    book = re.escape(database_name)
+    column = rf"(?:u\.)?(?:{'|'.join(USER_SOURCE_COLUMNS)})"
+    return re.fullmatch(
+        rf"\s*SELECT\s+{column}(?:\s*,\s*{column})*"
+        rf"\s+FROM\s+(?:(?:{book}|\[{book}\])\.dbo\.)?Users(?:\s+AS\s+u)?\s*",
+        query, re.IGNORECASE,
+    ) is not None
+
+
+def users_task_errors(
+    *, query: str, key_columns: Sequence[str], watermark_column: Optional[str], database_name: str,
+) -> Dict[str, str]:
+    """What is wrong with a users task, by field. Used at save AND at run time."""
+    errors: Dict[str, str] = {}
+    if query and not is_plain_users_query(query, database_name):
+        errors["query"] = "Use the preset query. Only its columns may be read."
+    if key_columns and list(key_columns) != list(USER_SQL_PRESET.key_columns):
+        # Another key would give a renamed user a new reference.
+        errors["keyColumns"] = "Use UserID as the only key."
+    if watermark_column:
+        errors["watermarkColumn"] = "Leave this empty. The whole user list is read."
+    return errors
+
+
+SQL_MASTER_PRESETS: Dict[str, SqlMasterPreset] = {ENTITY_USER: USER_SQL_PRESET}
 
 
 # sprint-5/12 (AC-12-12/15, UAC amendment 2026-09-22) - the TWO distinct
@@ -1906,6 +2327,27 @@ def seed_document_mapping(
     return created
 
 
+def seed_sql_master_mapping(
+    db: Session,
+    tenant_id: str,
+    company_id: str,
+    entity_type: str,
+    *,
+    columns: Optional[Sequence[str]],
+) -> int:
+    """Seed a SQL master's preset mapping rows on its first clean save - the
+    SAME seed-if-absent contract as ``seed_document_mapping``. Returns the
+    count created (0 when no preset is registered)."""
+    preset = SQL_MASTER_PRESETS.get(entity_type)
+    if preset is None:
+        return 0
+    created = _seed_rows(
+        db, tenant_id, company_id, entity_type, SCOPE_HEADER, preset.rows, columns
+    )
+    db.flush()
+    return created
+
+
 def list_mapping_presets(entity_type: str, database_name: str) -> List[Dict[str, object]]:
     """The mapping editor's "Use preset" action (sprint-5/02 S3, AC-02-16) -
     a READ-ONLY, database-substituted view of the SAME registry
@@ -1932,6 +2374,22 @@ def list_mapping_presets(entity_type: str, database_name: str) -> List[Dict[str,
                     preset.fingerprint_query.replace("{database}", database_name)
                     if preset.fingerprint_query else None
                 ),
+            }
+        ]
+    sql_master = SQL_MASTER_PRESETS.get(entity_type)
+    if sql_master is not None:
+        return [
+            {
+                "entityType": entity_type,
+                "label": sql_master.label,
+                "headerQuery": sql_master.query.replace("{database}", database_name),
+                "lineQuery": None,
+                "keyColumns": list(sql_master.key_columns),
+                "watermarkColumn": None,
+                "docDateColumn": None,
+                "fromDate": None,
+                "filterFormula": None,
+                "fingerprintQuery": None,
             }
         ]
     # S7 (sprint-5/08 review round 1, AC-08-16 second clause) - this endpoint
@@ -2112,6 +2570,11 @@ CUSTOMER_HTTP_PRESET = HttpPreset(
         # `AreaCode`; existing tasks get this row from
         # `backfill_customer_area_region` (module Alembic 0054).
         PresetField("AreaCode", "region", "string"),
+        # AR-CREDIT-LIMIT-SS (contract 2.25) - a row without the key sends
+        # nothing; existing tasks get both from `backfill_customer_limits`
+        # (module Alembic 0067). The push strips them below 2.25.
+        PresetField("CreditLimit", "credit_limit", "decimal"),
+        PresetField("OverdueLimit", "overdue_limit", "decimal"),
         PresetField("IsActive", "is_active", "t_f_bool"),
     ),
 )
@@ -2366,7 +2829,8 @@ def resolve_preset_rows(
     presets (product/customer/warehouse/product_category/brand/
     unit_of_measure/stock_balance) and the DOCUMENT presets (sales_order/
     purchase_order/shipping_order, HEADER scope only - a reset never touches
-    a line row, AC-12-13/27).
+    a line row, AC-12-13/27). AUTOCOUNT-USERS-SS adds a third, the SQL master
+    presets (``SQL_MASTER_PRESETS``: external_user).
 
     Everything else answers ``None`` - the route turns that into a 422 and
     ``MappingViewResponse.hasPreset`` into ``False``, so the UI never has to
@@ -2389,6 +2853,9 @@ def resolve_preset_rows(
     if config.source_impl == SOURCE_IMPL_AUTOCOUNT_HTTP:
         http_preset = HTTP_PRESETS.get(config.entity_type)
         return (http_preset.label, http_preset.rows) if http_preset else None
+    sql_master = SQL_MASTER_PRESETS.get(config.entity_type)
+    if sql_master is not None:
+        return sql_master.label, sql_master.rows
     document_preset = DOCUMENT_PRESETS.get(config.entity_type)
     return (document_preset.label, document_preset.header) if document_preset else None
 

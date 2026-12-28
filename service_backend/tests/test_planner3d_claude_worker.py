@@ -775,11 +775,11 @@ def test_a_node_tree_that_reuses_a_node_is_refused():
 
 # ── scheduled tasks (standing rule: last run, last error, Run now) ──────────
 
-def test_scheduled_tasks_list_both_ticks(client, staff, p3):
+def test_scheduled_tasks_list_every_tick(client, staff, p3):
     res = client.get("/planner3d/scheduled-tasks", headers=staff)
     assert res.status_code == 200, res.text
     rows = {t["key"]: t for t in res.json()["data"]}
-    assert set(rows) == {"claude-models", "deliveries"}
+    assert set(rows) == {"claude-models", "deliveries", "guest-designs"}
     assert rows["claude-models"]["schedule"] == "Every 30 seconds"
     assert rows["claude-models"]["lastRunAt"] is None and rows["claude-models"]["lastError"] is None
 
@@ -807,16 +807,28 @@ def test_a_failed_tick_shows_a_plain_last_error(client, staff, p3, monkeypatch):
     assert row["lastError"] == "The task stopped with an error. It runs again on its next turn."
 
 
-def test_run_now_runs_the_task_and_needs_the_settings_permission(client, staff, claude_tenant, fakes, p3):
+def test_run_now_is_platform_only(client, staff, claude_tenant, fakes, p3):
+    """FOSS-28: both ticks are platform-wide (every tenant's queue), so a tenant
+    (even holding planner3d.settings.manage) cannot start them; the platform
+    operator can (platform tenant + tenants.manage_modules)."""
+    from tests.conftest import PLATFORM_EMAIL, PLATFORM_PASSWORD
+
     fakes.client = FakeClient([reply(box("v1")), reply(box("v2")), reply(box("v3"))])
     job_id = submit_model(client, staff).json()["id"]
     nobody = login(client, NONE_EMAIL)
-    assert client.post("/planner3d/scheduled-tasks/claude-models/run", headers=nobody).status_code == 403
-    res = client.post("/planner3d/scheduled-tasks/claude-models/run", headers=staff)  # eager in tests
+    # The tenant route is gone: nothing under /planner3d starts a tick.
+    assert client.post("/planner3d/scheduled-tasks/claude-models/run", headers=nobody).status_code in (404, 405)
+    assert client.post("/planner3d/scheduled-tasks/claude-models/run", headers=staff).status_code in (404, 405)
+    assert _job(p3, job_id).status != "succeeded"
+    # A tenant user calling the platform route is refused too.
+    assert client.post("/platform/planner3d/scheduled-tasks/claude-models/run", headers=staff).status_code == 403
+    op = login(client, PLATFORM_EMAIL, PLATFORM_PASSWORD, slug="platform")
+    assert client.get("/platform/planner3d/scheduled-tasks", headers=op).status_code == 200
+    res = client.post("/platform/planner3d/scheduled-tasks/claude-models/run", headers=op)  # eager in tests
     assert res.status_code == 200, res.text
     assert {t["key"]: t for t in res.json()["data"]}["claude-models"]["lastRunAt"]
     assert _job(p3, job_id).status == "succeeded"
-    assert client.post("/planner3d/scheduled-tasks/nope/run", headers=staff).status_code == 404
+    assert client.post("/platform/planner3d/scheduled-tasks/nope/run", headers=op).status_code == 404
 
 
 

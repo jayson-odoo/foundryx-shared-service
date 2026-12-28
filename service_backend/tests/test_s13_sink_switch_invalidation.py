@@ -17,6 +17,8 @@ from datetime import datetime, timezone
 from app.models import DEFAULT_TENANT_ID
 from app.models.connection import Connection
 from app.secrets import encrypt_secret
+import pytest
+
 from modules.autocount.canonical.masters import ENTITY_PRODUCT
 from modules.autocount.models import (
     SINK_IMPL_LOGGING,
@@ -76,11 +78,13 @@ def _http_task(db, company_id, entity_type=ENTITY_PRODUCT):
     return config
 
 
-def _sql_task(db, company_id, entity_type="customer"):
+def _sql_task(db, company_id, entity_type="customer", watermark_column="LastModified"):
     config = AcEntityConfig(
         tenant_id=DEFAULT_TENANT_ID, company_id=company_id, entity_type=entity_type,
         source_impl="sql_db",
-        source_config={"query": "SELECT 1 AS code", "keyColumns": ["code"]},
+        source_config={
+            "query": "SELECT 1 AS code", "keyColumns": ["code"], "watermarkColumn": watermark_column,
+        },
     )
     db.add(config)
     db.commit()
@@ -257,16 +261,17 @@ def test_resaving_the_same_company_code_with_different_case_never_invalidates(se
     assert rows["AED_SORENTO:A1"] == "real-hash-a1"
 
 
-def test_a_sink_switch_never_touches_a_sql_db_tasks_hashes(session_factory):
-    """S3's own scope: `autocount_http` tasks only (D6, changed-only
-    staging, applies to HTTP tasks) - a `sql_db` task's hashes are its
-    OWN, pre-plan-13 reconcile-diff baseline and must be untouched."""
+@pytest.mark.parametrize("watermark_column, resets", [("LastModified", False), (None, True), (" ", True)])
+def test_a_sink_switch_resets_only_the_database_tasks_that_store_what_changed(
+    session_factory, watermark_column, resets
+):
+    """A task without a change column stores only what changed (SHARED-SERVICE-2), so
+    it needs the reset as an open API task does. The hashes of one with a change
+    column are the baseline of its full read and stay."""
     db = session_factory()
-    api_conn = _api_connection(db)
-    company = _company(db, api_conn.id)
-    _sql_task(db, company.id, "customer")
+    company = _company(db, _api_connection(db).id)
+    _sql_task(db, company.id, "customer", watermark_column)
     sorento = _sorento_connection(db)
-
     RowHashRepository(db).upsert_many(
         DEFAULT_TENANT_ID, company.id, "customer",
         {"AED_SORENTO:C1": "real-hash-c1"}, seen_at=NOW,
@@ -280,7 +285,7 @@ def test_a_sink_switch_never_touches_a_sql_db_tasks_hashes(session_factory):
     )
 
     rows = RowHashRepository(db).all_hashes(DEFAULT_TENANT_ID, company.id, "customer")
-    assert rows["AED_SORENTO:C1"] == "real-hash-c1"
+    assert (rows["AED_SORENTO:C1"] != "real-hash-c1") is resets
 
 
 def test_switching_back_to_logging_also_invalidates(session_factory):

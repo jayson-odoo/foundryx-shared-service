@@ -238,16 +238,14 @@ describe('useEtlTaskLifecycle (AC-22-18/19)', () => {
     expect(result.current.error).toBeNull();
   });
 
-  it('Run now resolves to the run id and adopts the refreshed task', async () => {
+  it('Run now resolves to the started run and adopts the refreshed task', async () => {
     const refreshed = task({ etlStatus: 'active', lastRunAt: '2026-08-30T07:00:00Z' });
     runEtlTaskNow.mockResolvedValue({ runId: 'run-9', jobId: 'job-9', status: 'done', task: refreshed });
     const onTask = vi.fn();
     const { result } = renderHook(() => useEtlTaskLifecycle('c1', 'customer', onTask));
-    let runId: string | null = null;
     await act(async () => {
-      runId = await result.current.runNow();
+      expect(await result.current.runNow()).toMatchObject({ runId: 'run-9', jobId: 'job-9' });
     });
-    expect(runId).toBe('run-9');
     expect(onTask).toHaveBeenCalledWith(refreshed);
   });
 

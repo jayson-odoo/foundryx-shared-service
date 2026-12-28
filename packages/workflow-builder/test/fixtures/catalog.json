@@ -1557,6 +1557,10 @@
           "mergeable": false,
           "options": [
             {
+              "label": "Seconds",
+              "value": "seconds"
+            },
+            {
               "label": "Minutes",
               "value": "minutes"
             },

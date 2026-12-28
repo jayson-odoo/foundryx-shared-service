@@ -67,6 +67,7 @@ from ..doc_feed.constants import FEED_DELIVERY_ORDERS
 from ..canonical.documents import (
     BILLING_DOCUMENT_ENTITY_TYPES,
     BILLING_DO_LINKED_ENTITY_TYPES,
+    ENTITY_AR_DOCUMENTS,
     ENTITY_AR_KNOCKOFFS,
     ENTITY_AR_OUTSTANDING,
     ENTITY_GL_ACCOUNTS,
@@ -89,6 +90,7 @@ from ..mapping_catalog import (
     sorento_field_for,
 )
 from ..models import (
+    DELIVERY_MODE_PULL,
     DELIVERY_MODE_PUSH,
     ETL_STATUS_ACTIVE,
     ETL_STATUS_DRAFT,
@@ -111,7 +113,7 @@ from ..models import (
 SOURCE_IMPLS = (SOURCE_IMPL_AUTOCOUNT_READ, SOURCE_IMPL_SQL_DB, SOURCE_IMPL_AUTOCOUNT_HTTP)
 from ..http_client import OpenProbeError, probe_open_connection
 from ..write_back.auth import MESSAGE as AUTH_INVALID_MESSAGE, AuthConfigInvalid, read_headers as auth_read_headers
-from .. import presets
+from .. import presets, repush_progress
 from ..presets import HTTP_ENTITY_TYPES as _PRESET_HTTP_ENTITY_TYPES
 from ..provider import PROVIDER_KEY, auth_mode, client_from_connection, is_open_connection
 from ..repositories import (
@@ -126,11 +128,14 @@ from ..repositories import (
 from ..sinks import EntitySink, UnknownSinkImpl, sink_for
 from ..sinks_sorento import (
     BRAND_REQUIRED_CONTRACT_VERSION,
+    EXTERNAL_USERS_CONTRACT_VERSION,
     CONTRACT_FIELD_ENTITIES,
+    CONTRACT_VERSION_UNREADABLE_MESSAGE,
     CONTRACT_GATED_ENTITIES,
     DOC_FEED_CONTRACT_VERSION,
     doc_feed_contract_version,
     LINKED_DOCUMENTS_CONTRACT_VERSION,
+    AR_DOCUMENTS_CONTRACT_VERSION,
     AR_KNOCKOFFS_CONTRACT_VERSION,
     GL_ACCOUNTS_CONTRACT_VERSION,
     GL_JOURNAL_LINES_CONTRACT_VERSION,
@@ -175,6 +180,7 @@ from ..canonical.masters import (  # noqa: E402
     ENTITY_CUSTOMER,
     ENTITY_ITEM_CLASS,
     ENTITY_PAYMENT_TERM,
+    ENTITY_USER,
     ENTITY_PRODUCT,
     ENTITY_SUPPLIER,
 )
@@ -241,6 +247,9 @@ DOCUMENT_PREREQUISITES: Dict[str, Tuple[str, ...]] = {
     # SS-AR-KNOCKOFFS - a knock-off names an invoice / debit note the CRM must
     # already hold (an unknown ref is skipped by the CRM, never held).
     ENTITY_AR_KNOCKOFFS: (ENTITY_INVOICE, ENTITY_DEBIT_NOTE),
+    # AR-DOCS-FEED-SS - a match names the billing documents it pays (the CRM
+    # stores an unknown one, with a warning).
+    ENTITY_AR_DOCUMENTS: (ENTITY_CUSTOMER,) + BILLING_DOCUMENT_ENTITY_TYPES,
     # SS-GL-JOURNALS - a journal line names no master or document.
     ENTITY_GL_JOURNAL_LINES: (),
     # GL-ACCOUNTS-SS - the chart names no master or document.
@@ -350,15 +359,10 @@ class SinkTargetValidationError(AutocountServiceError):
         self.field_errors = field_errors
 
 
-CONTRACT_VERSION_UNREADABLE_MESSAGE = (
-    "Sorento did not answer its contract version, so nothing was pushed. "
-    "Every record is still waiting. Try again once Sorento answers."
-)
-
-
 class ContractVersionUnreadable(AutocountServiceError):
     """The consumer's contract version could not be read for an entity in
-    ``CONTRACT_FIELD_ENTITIES`` (SS-SO-CREATED-BY)."""
+    ``CONTRACT_FIELD_ENTITIES`` (SS-SO-CREATED-BY) or ``CONTRACT_GATED_ENTITIES``
+    (F1326)."""
 
 
 class EntityConfigNotFound(AutocountServiceError):
@@ -867,11 +871,12 @@ class CompanyService:
             )
         mark = self.watermarks.get(tenant_id, company_id, entity_type)
         if mark is not None:
+            self.watermarks.lock(mark)
             # Clear the delta position and the failure bookkeeping - the next run
             # starts clean. cursor_json (a mid-window resume point) goes too.
             mark.last_modified_at = None
             mark.last_success_at = None
-            mark.cursor_json = None
+            mark.cursor_json = repush_progress.carry(mark.cursor_json, None)
             mark.consecutive_failures = 0
             mark.last_error = None
         self.db.commit()
@@ -1004,32 +1009,28 @@ class CompanyService:
                 # kwarg is only passed for a branch.
                 **self._book_kwargs(tenant_id, company, entity_type),
             )
-            if gated:
-                contract = sink.fetch_contract_detail()
-                supported = sorento_supports_entity(
-                    entity_type,
-                    contract_version=(contract.version if contract else None),
-                    contract_entities=(contract.entities if contract else None),
-                )
-                if not supported:
-                    # AC-08-33/AC-13-06 - never a 422 from Sorento; a
-                    # too-old or unreachable consumer falls back to the
-                    # logging sink, exactly the "deliverability" story every
-                    # other not-yet-built entity already gets. (Stock's OWN
-                    # push-time refusal - never delivering through this
-                    # fallback - lives in ``SyncService.auto_push``, D4.)
-                    return sink_for(SINK_IMPL_LOGGING)
-                # AC-CONSIGN-PULL - the probe just made decides the contract-
-                # gated line columns too (consignment `TransferedQty` from
-                # 2.9), so the payload never needs a second probe.
-                sink.advertised_contract_version = contract.version if contract else None
-            elif entity_type in CONTRACT_FIELD_ENTITIES:
-                # SS-SO-CREATED-BY - unreadable is a failed run, never a push
-                # with `created_by` / `branch_code` silently missing.
+            if gated or entity_type in CONTRACT_FIELD_ENTITIES:
+                # SS-SO-CREATED-BY, F1326 - no answer is a failed run, never "too
+                # old": nothing goes out, and nothing is marked sent.
                 contract = sink.read_contract_detail()
                 if contract is None:
                     raise ContractVersionUnreadable(CONTRACT_VERSION_UNREADABLE_MESSAGE)
                 sink.advertised_contract_version = contract.version
+            if gated:
+                supported = sorento_supports_entity(
+                    entity_type,
+                    contract_version=contract.version,
+                    contract_entities=contract.entities,
+                )
+                if not supported:
+                    # AC-08-33/AC-13-06 - never a 422 from Sorento; a
+                    # too-old consumer falls back to the
+                    # logging sink, exactly the "deliverability" story every
+                    # other not-yet-built entity already gets. That sink is for
+                    # previews only: both delivery paths refuse it for every
+                    # gated entity (``sync_service._contract_gate_refusal``, F1326).
+                    return sink_for(SINK_IMPL_LOGGING)
+            elif entity_type in CONTRACT_FIELD_ENTITIES:
                 sink.omit_line_notes = not settings.autocount_sink_line_notes
             if entity_type in LINKED_DOCUMENT_ENTITY_TYPES and not getattr(sink, "book", None):
                 raise AutocountServiceError(LINKED_DOCUMENT_NO_BOOK_MESSAGE)
@@ -1179,6 +1180,8 @@ class CompanyService:
         ENTITY_AR_OUTSTANDING: AR_OUTSTANDING_CONTRACT_VERSION,
         # SS-AR-KNOCKOFFS (2.17).
         ENTITY_AR_KNOCKOFFS: AR_KNOCKOFFS_CONTRACT_VERSION,
+        # AR-DOCS-FEED-SS (2.26).
+        ENTITY_AR_DOCUMENTS: AR_DOCUMENTS_CONTRACT_VERSION,
         # SS-GL-JOURNALS (2.19).
         ENTITY_GL_JOURNAL_LINES: GL_JOURNAL_LINES_CONTRACT_VERSION,
         # GL-ACCOUNTS-SS (2.20).
@@ -1187,6 +1190,8 @@ class CompanyService:
         ENTITY_ITEM_CLASS: ITEM_CLASSES_CONTRACT_VERSION,
         # Plan 60 - payment terms (2.14).
         ENTITY_PAYMENT_TERM: PAYMENT_TERMS_CONTRACT_VERSION,
+        # AUTOCOUNT-USERS-SS.
+        ENTITY_USER: EXTERNAL_USERS_CONTRACT_VERSION,
     }
 
     def contract_gate(
@@ -1201,9 +1206,8 @@ class CompanyService:
         "the gateway genuinely cannot see the consumer's contract" is itself
         the thing worth surfacing for an entity whose PUSH-mode activation
         this gate can refuse (AC-10-69's own third bullet); `brand` keeps
-        its existing "nothing to warn about" `None` in that case (no push
-        refusal exists for it, so a banner with no consumer to name would
-        be noise).
+        its existing "nothing to warn about" `None` in that case (a
+        banner with no consumer to name would be noise).
         """
         required = self._CONTRACT_GATE_REQUIRED_VERSIONS.get(entity_type)
         if required is None:
@@ -1236,6 +1240,13 @@ class CompanyService:
         else:
             version = contract.version if contract else None
             supported = version is not None and version >= required
+            if entity_type == ENTITY_USER:
+                # The push also needs the advertised name, so warn on that too.
+                supported = sorento_supports_entity(
+                    entity_type,
+                    contract_version=version,
+                    contract_entities=(contract.entities if contract else None),
+                )
             result = (
                 None
                 if supported
@@ -1535,11 +1546,9 @@ class CompanyService:
         # never a delete: every ref stays KNOWN, so a genuine delete is
         # still correctly derived) every `autocount_http` task's hashes on
         # a genuine `sink_impl`/`sink_connection_id` change forces the
-        # next run to re-offer everything to the new target. A brand task
-        # still below contract 2.3 keeps its existing logging fallback
-        # (plan-08 behaviour, out of scope here) - a LATER contract
-        # upgrade is not auto-detected by this method at all (no sink
-        # field changed); the runbook step below covers it.
+        # next run to re-offer everything to the new target. A record
+        # held back by a shut contract gate stays STAGED, so the first run
+        # after the consumer's upgrade sends it (F1326).
         #
         # plan 13 round-2 review fixes (F2) - a changed `sorento_company_
         # code` ALSO counts as a sink-target change, not only `sink_impl`/
@@ -1558,10 +1567,29 @@ class CompanyService:
             or current_sorento_company_code != previous_sorento_company_code
         )
         if sink_target_changed:
-            stamp = f"repush:{datetime.now(timezone.utc).isoformat()}"
+            now = datetime.now(timezone.utc)
+            stamp = f"repush:{now.isoformat()}"
             hashes_repo = RowHashRepository(self.db)
             for task in self.configs.list_for_company(tenant_id, company_id):
-                if task.source_impl == SOURCE_IMPL_AUTOCOUNT_HTTP:
+                # An open API task, and a database task without a change column,
+                # stores only what changed: its hashes are reset so that the
+                # new target gets every record.
+                sends_all_again = (
+                    task.source_impl == SOURCE_IMPL_AUTOCOUNT_HTTP or task.reads_whole_table
+                )
+                mark = self.watermarks.get(tenant_id, company_id, task.entity_type)
+                if mark is not None:
+                    if sends_all_again and task.delivery_mode != DELIVERY_MODE_PULL:
+                        # A push task that has run sends everything again, so
+                        # its page says so - and an earlier "all sent", which
+                        # was about the old target, goes.
+                        mark.cursor_json = repush_progress.start(mark.cursor_json, now=now)
+                    elif task.source_impl == SOURCE_IMPL_SQL_DB:
+                        # Nothing is sent again here, so an "all sent" about
+                        # the old target has to go.
+                        mark.cursor_json = repush_progress.forget(mark.cursor_json)
+                if sends_all_again:
+                    self.db.flush()  # before the hashes, as a run locks them
                     hashes_repo.invalidate_all(
                         tenant_id, company_id, task.entity_type, stamp=stamp
                     )

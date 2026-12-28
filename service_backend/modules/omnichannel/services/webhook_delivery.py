@@ -161,6 +161,8 @@ def _fan_out(
                 if ep.id not in seen:
                     seen.add(ep.id)
                     endpoints.append(ep)
+        floor = payload_version.EVENT_MIN_VERSION.get(event_type, payload_version.V1)
+        endpoints = [ep for ep in endpoints if payload_version.effective(ep.payload_version) >= floor]
         if not endpoints:
             return 0
         # Same state check as the key routes; an error here is logged below.

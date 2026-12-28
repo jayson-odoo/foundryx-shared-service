@@ -484,6 +484,21 @@ class EmbedConnection(IdeationBase):
     )
 
 
+class FeedbackUninstall(IdeationBase):
+    """The trace a Feedback uninstall leaves for a tenant: bootstrap's backfill
+    (``bootstrap.tenant_has_data``) never reinstalls Feedback for a tenant
+    listed here, whatever use (an idea, an embed connection, a live workspace
+    key) shows up later. Installing Feedback again removes the row.
+
+    Keyed by ``tenant_id`` and deliberately excluded from ``uninstall_tenant``'s
+    per-tenant wipe."""
+
+    __tablename__ = "feedback_uninstalls"
+
+    tenant_id = Column(String, primary_key=True)
+    uninstalled_at = Column(UTCDateTime(), nullable=False)
+
+
 # ── Business Requirement entity (Phase B-i slice 2, AC-BI-15..19) ─────────────
 
 

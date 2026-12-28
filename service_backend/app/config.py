@@ -150,6 +150,9 @@ class Settings(BaseSettings):
     throttle_lead_gateway_window_minutes: int = 15
     throttle_lead_gateway_key_max_requests: int = 600
     throttle_lead_gateway_key_window_minutes: int = 5
+    # FOSS-28: gateway key create + revoke per tenant (a key can mint keys).
+    throttle_lead_key_admin_max: int = 30
+    throttle_lead_key_admin_window_minutes: int = 60
     # Hub Connector hub read API: bad keys per IP, then requests per key.
     throttle_hub_api_max_fails: int = 30
     throttle_hub_api_window_minutes: int = 15
@@ -174,7 +177,8 @@ class Settings(BaseSettings):
     # Public planner render (PLANNER-3D-PUB-S5, contract 7.3): every render request counts.
     throttle_planner3d_render_max_requests: int = 5
     throttle_planner3d_render_window_minutes: int = 60
-    # Designer studio guest start (SS-STUDIO-ADAPTER-S4 G3): each start makes a design, 5 per IP per hour.
+    # Designer studio guest start (SS-STUDIO-ADAPTER-S4 G3): an open page has its own number per hour and
+    # connection in 3D Planner settings (studio_hourly_starts). These two are the count for codes that open no page.
     throttle_planner3d_studio_start_max_requests: int = 5
     throttle_planner3d_studio_start_window_minutes: int = 60
     # Every studio guest request (editor reads, draft saves, prices), per IP.
@@ -187,6 +191,10 @@ class Settings(BaseSettings):
     # Omnichannel replace-token attempts per channel (plan 42).
     throttle_channel_token_max: int = 10
     throttle_channel_token_window_minutes: int = 10
+    # Public payment webhook (FOSS-23): rejected deliveries per client IP;
+    # window-throttle (no permanent lock), valid signed deliveries never count.
+    throttle_payment_webhook_max_fails: int = 30
+    throttle_payment_webhook_window_minutes: int = 15
     # Profile Portal email one-time-code TTL (short - emailed login fallback).
     profile_otp_ttl_minutes: int = 10
     # Form upload caps (D12). Per-file hard ceiling (DoS guard - capped reads
@@ -268,8 +276,11 @@ class Settings(BaseSettings):
     # AUTOCOUNT_WRITE_TIMEOUT_RETRIES); AutoCount itself governs whether a repeat applies.
     autocount_write_timeout_retries: int = 1
 
-    # Environment
-    environment: str = "development"
+    # Environment. FOSS-29: "production" when ENVIRONMENT is unset, so a host
+    # started without it runs no development relaxation (unsigned webhooks, the
+    # AI stub, loopback hosts, open API docs ...). Dev boxes, CI, the test suite
+    # (tests/conftest.py) and crew test copies (scripts/test-copy.sh) set it.
+    environment: str = "production"
     debug: bool = False
     # Demo/operator login accounts are created at boot ONLY when this explicit
     # non-prod flag is set (default off) and never when environment is

@@ -1324,7 +1324,11 @@ def register_omnichannel_workflow_nodes() -> None:
                     label="Duration unit",
                     type="select",
                     required=True,
+                    # The run resumes on the wait sweep's 60 s tick, so a
+                    # seconds wait ends between its deadline and one minute
+                    # after it.
                     options=[
+                        {"value": "seconds", "label": "Seconds"},
                         {"value": "minutes", "label": "Minutes"},
                         {"value": "hours", "label": "Hours"},
                         {"value": "days", "label": "Days"},

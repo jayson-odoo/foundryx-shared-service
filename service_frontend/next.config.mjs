@@ -1,3 +1,4 @@
+import { join } from 'node:path';
 import { FEEDBACK_REDIRECTS } from './lib/feedback-redirects.mjs';
 
 /** @type {import('next').NextConfig} */
@@ -7,6 +8,14 @@ const nextConfig = {
   output: 'standalone',
   // For local development, basePath is '/'
   // This file will be overwritten during deployment with the appropriate basePath
+  // The lead capture screens are the source of the @foundryx/lead-capture
+  // package: one copy, compiled here with this app's own node_modules.
+  experimental: { externalDir: true },
+  webpack(config, { dir }) {
+    // Its npm imports: that folder has no node_modules of its own in the image.
+    config.resolve.modules = [...(config.resolve.modules ?? ['node_modules']), join(dir, 'node_modules')];
+    return config;
+  },
   images: {},
   // Dev-only: allow the Cloudflare quick tunnel (Meta Embedded Signup needs a
   // public HTTPS origin - see plan 04 runbook) to hit the dev server's assets.

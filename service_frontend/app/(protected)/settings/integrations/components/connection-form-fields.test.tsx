@@ -13,11 +13,18 @@ vi.mock('@/components/platform/search-select', () => ({
     value,
     onChange,
     ariaLabel,
+    groups,
   }: {
     value: string | null;
     onChange: (v: string) => void;
     ariaLabel?: string;
-  }) => <input aria-label={ariaLabel} value={value ?? ''} onChange={(e) => onChange(e.target.value)} />,
+    groups?: { label: string }[];
+  }) => (
+    <>
+      <input aria-label={ariaLabel} value={value ?? ''} onChange={(e) => onChange(e.target.value)} />
+      {groups?.map((g) => <span key={g.label}>{g.label}</span>)}
+    </>
+  ),
 }));
 
 /**
@@ -66,7 +73,15 @@ const PROVIDER: IntegrationProvider = {
   ],
 };
 
-function Wrapper({ editing, defaultAuth = 'basic' }: { editing: boolean; defaultAuth?: string }) {
+function Wrapper({
+  editing,
+  defaultAuth = 'basic',
+  provider = PROVIDER,
+}: {
+  editing: boolean;
+  defaultAuth?: string;
+  provider?: IntegrationProvider;
+}) {
   const form = useForm<ConnectionFormValues>({
     defaultValues: { ...defaultsForProvider(PROVIDER), config: { auth: defaultAuth, baseUrl: '', appId: '' } },
   });
@@ -77,7 +92,7 @@ function Wrapper({ editing, defaultAuth = 'basic' }: { editing: boolean; default
         editing={editing}
         creating
         providers={[PROVIDER]}
-        provider={PROVIDER}
+        provider={provider}
         onProviderChange={vi.fn()}
         connection={null}
       />
@@ -178,5 +193,124 @@ describe('ConfigurationTab - field hint (SS-STOCK-PAGE-PAUSE-CONFIG)', () => {
       <PauseWrapper editing connection={{ ...PAUSE_CONNECTION, fieldHints: {} }} />,
     );
     expect(container.querySelector('[data-field-hint]')).toBeNull();
+  });
+});
+
+describe('ConfigurationTab - copyValues', () => {
+  const ORIGIN = 'https://app.example.com';
+
+  it.each([true, false])('shows the addresses to copy (editing: %s)', (editing) => {
+    render(<Wrapper editing={editing} provider={{ ...PROVIDER, copyValues: [{ label: 'Origin', value: ORIGIN }] }} />);
+    // Text that wraps, not a one-line box that cuts a long address on a phone.
+    expect(screen.getByRole('textbox', { name: 'Origin' })).toHaveTextContent(ORIGIN);
+    expect(screen.getByRole('button', { name: 'Copy Origin' })).toBeInTheDocument();
+  });
+
+  it('shows none for a provider that has none', () => {
+    render(<Wrapper editing />);
+    expect(screen.queryByRole('button', { name: /^Copy / })).not.toBeInTheDocument();
+  });
+});
+
+describe('ConfigurationTab - a secret that was never saved', () => {
+  const SECRET = { ...PAUSE_PROVIDER, fields: [{ key: 'token', label: 'Token', type: 'password' as const, required: true, secret: true }] };
+  function View({ savedSecrets }: { savedSecrets?: string[] | null }) {
+    const form = useForm<ConnectionFormValues>({ defaultValues: defaultsForProvider(SECRET) });
+    return (
+      <Form {...form}>
+        <ConfigurationTab
+          form={form}
+          editing={false}
+          creating={false}
+          providers={[SECRET]}
+          provider={SECRET}
+          onProviderChange={vi.fn()}
+          connection={{ ...PAUSE_CONNECTION, savedSecrets }}
+        />
+      </Form>
+    );
+  }
+
+  it.each([
+    [[], 0],
+    [['token'], 1],
+    [null, 1],
+  ])('shows dots only for a saved one (%s)', (savedSecrets, dots) => {
+    render(<View savedSecrets={savedSecrets} />);
+    expect(screen.queryAllByText('••••••••')).toHaveLength(dots);
+  });
+});
+
+describe('a textarea field', () => {
+  const LIST: IntegrationProvider = {
+    ...PROVIDER,
+    fields: [{ key: 'hosts', label: 'Allowed servers', type: 'textarea', required: false, defaultValue: 'a\nb:1' }],
+  };
+
+  function Host({ editing }: { editing: boolean }) {
+    const form = useForm<ConnectionFormValues>({ defaultValues: defaultsForProvider(LIST) });
+    const saved = { type: 'erp', provider: 'fixture', name: 'x', config: { hosts: 'a\nb:1' } } as unknown as Connection;
+    return (
+      <Form {...form}>
+        <ConfigurationTab
+          form={form}
+          editing={editing}
+          creating={false}
+          providers={[LIST]}
+          provider={LIST}
+          onProviderChange={vi.fn()}
+          connection={saved}
+        />
+      </Form>
+    );
+  }
+
+  it('keeps one line per entry, in edit and in read mode', () => {
+    const { unmount } = render(<Host editing />);
+    const box = document.querySelector('textarea');
+    expect(box?.value).toBe('a\nb:1');
+    unmount();
+    render(<Host editing={false} />);
+    expect(screen.getByText((_t, el) => el?.textContent === 'a\nb:1' && el.tagName === 'SPAN')).toHaveClass('whitespace-pre-line');
+  });
+});
+
+describe('ConfigurationTab - the designer image connection type has a plain name', () => {
+  const IMAGE: IntegrationProvider = {
+    ...PROVIDER,
+    provider: 'studio_image_registry',
+    type: 'image_registry',
+    title: 'Designer image',
+    fields: [],
+  };
+
+  function Tab({ creating }: { creating: boolean }) {
+    const form = useForm<ConnectionFormValues>({ defaultValues: defaultsForProvider(IMAGE) });
+    return (
+      <Form {...form}>
+        <ConfigurationTab
+          form={form}
+          editing={creating}
+          creating={creating}
+          providers={[IMAGE]}
+          provider={IMAGE}
+          onProviderChange={vi.fn()}
+          connection={
+            creating
+              ? null
+              : ({ provider: IMAGE.provider, type: IMAGE.type, name: 'Robot', config: {} } as Connection)
+          }
+        />
+      </Form>
+    );
+  }
+
+  it.each([
+    ['provider picker heading', true],
+    ['line under the provider', false],
+  ])('%s', (_name, creating) => {
+    render(<Tab creating={creating} />);
+    expect(screen.getByText('App image')).toBeInTheDocument();
+    expect(screen.queryByText('image_registry')).not.toBeInTheDocument();
   });
 });

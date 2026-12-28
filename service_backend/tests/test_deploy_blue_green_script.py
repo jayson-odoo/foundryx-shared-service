@@ -9,13 +9,16 @@ Caddy). Pins the sorento-crm safeguards adopted here:
   gated on Celery's positive `celery@<host> ready.` line;
 - `SKIP_MIGRATIONS=1` is announced.
 """
+import ipaddress
 import os
+import re
 import shutil
 import stat
 import subprocess
 from pathlib import Path
 
 import pytest
+import yaml
 
 REPO = Path(__file__).resolve().parents[2]
 SCRIPT = REPO / "scripts" / "blue_green_deploy.sh"
@@ -24,6 +27,29 @@ FAKE_DOCKER = r"""#!/usr/bin/env bash
 echo "docker $*" >> "$FAKE_LOG"
 args="$*"
 case "$args" in
+  *"studio_adapter.image_registry"*)
+    [ -n "$FAKE_STUDIO_LOGIN" ] && echo "$FAKE_STUDIO_LOGIN"; exit 0 ;;
+  "--config "*" login ghcr.io "*)
+    [ "$(cat)" = "${FAKE_STUDIO_LOGIN#*:}" ] && echo "stub: registry token came on stdin" >> "$FAKE_LOG"
+    [ -d "$2" ] || echo "stub: no private docker config" >> "$FAKE_LOG"
+    echo "$FAKE_STUDIO_LOGIN" > "$2/config.json"
+    [ -z "$FAKE_LOGIN_REFUSED" ] || { echo "Error response from daemon: denied" >&2; exit 1; }
+    exit 0 ;;
+  *"studio_adapter.session_secret"*)
+    [ -n "$FAKE_STUDIO_SECRET" ] && echo "$FAKE_STUDIO_SECRET"; exit 0 ;;
+  *"--profile studio up "*)
+    # The cookie secret reaches compose in an override FILE, never on the command line.
+    for a in "$@"; do
+      if [ -f "$a" ] && [ -n "$FAKE_STUDIO_SECRET" ] && grep -q "AUTH_SECRET: .*$FAKE_STUDIO_SECRET" "$a"; then
+        echo "stub: studio override carries the derived secret" >> "$FAKE_LOG"
+      fi
+    done
+    [ -z "$FAKE_STUDIO_BREAKS" ] || touch "$FAKE_LOG.studio_died"
+    [ -n "$FAKE_STUDIO_CRASHES$FAKE_STUDIO_BREAKS" ] || touch "$FAKE_LOG.studio_up"
+    exit 0 ;;
+  *"inspect --format={{.State.Status}} foundryx_ss_studio")
+    [ -n "$FAKE_STUDIO_WAS_UP" ] && [ ! -e "$FAKE_LOG.studio_died" ] || [ -e "$FAKE_LOG.studio_up" ] || { echo "Error: No such object" >&2; exit 1; }
+    echo running; exit 0 ;;
   *"compose up -d db pgbackups"*)
     if [ -n "$FAKE_DB_FAIL_MSG" ] && [ ! -e "$FAKE_LOG.db_failed" ]; then
       touch "$FAKE_LOG.db_failed"; echo "$FAKE_DB_FAIL_MSG" >&2; exit 1
@@ -100,7 +126,7 @@ def _exe(path: Path, body: str) -> None:
 FAKE_REDIS_PW = "deadbeef" * 8  # obvious fake (64 hex chars, valid form), never a real secret
 
 
-def _run(tmp_path, dotenv=None, **env_over):
+def _run(tmp_path, dotenv=None, compose=None, **env_over):
     if shutil.which("bash") is None:
         pytest.skip("bash not available")
     root = tmp_path / "deploy"
@@ -109,14 +135,26 @@ def _run(tmp_path, dotenv=None, **env_over):
     (root / ".env").write_text(
         f"REDIS_PASSWORD={FAKE_REDIS_PW}\n" if dotenv is None else dotenv
     )
+    if compose is not None:
+        (root / "docker-compose.yml").write_text(compose)
     bin_dir = tmp_path / "bin"
     bin_dir.mkdir()
     log = tmp_path / "calls.log"
     log.write_text("")
     _exe(bin_dir / "docker", FAKE_DOCKER)
-    # `sudo install` really copies (so a test can read the Caddy site file); nothing else runs.
-    _exe(bin_dir / "sudo", '#!/bin/sh\necho "sudo $*" >> "$FAKE_LOG"\nif [ "$1" = install ]; then shift; exec install "$@"; fi\nexit 0\n')
+    # `sudo install` really copies (so a test can read the Caddy site file); nothing else runs. The site
+    # as Caddy last loaded it is kept, and Caddy can refuse a site with the studio in it.
+    _exe(bin_dir / "sudo", '#!/bin/sh\necho "sudo $*" >> "$FAKE_LOG"\nif [ "$1" = install ]; then shift; exec install "$@"; fi\n'
+         'if [ "$2" = validate ] && [ -n "$FAKE_CADDY_REFUSES_STUDIO" ] && grep -q @studio "$CADDY_SITE_FILE"; then exit 1; fi\n'
+         'if [ "$2" = reload ]; then cp "$CADDY_SITE_FILE" "$CADDY_SITE_FILE.live"; grep -q @studio "$CADDY_SITE_FILE" && echo "stub: live [with studio]" >> "$FAKE_LOG" || echo "stub: live [without studio]" >> "$FAKE_LOG"; '
+         'if [ -n "$FAKE_RELOAD_FAILS_LATE" ] && grep -q @studio "$CADDY_SITE_FILE"; then exit 1; fi; fi\nexit 0\n')
+    # The studio's own health page, asked on the loopback port the site forwards to.
+    _exe(bin_dir / "curl", '#!/bin/sh\necho "curl $*" >> "$FAKE_LOG"\ncase "$*" in *http://127.0.0.1:3300/studio/api/health*) ;; *) exit 7 ;; esac\n'
+         '[ -n "$FAKE_STUDIO_SILENT" ] && exit 7\n'
+         'if [ -n "$FAKE_STUDIO_SLOW" ]; then n=$(cat "$FAKE_LOG.asked" 2>/dev/null || echo 0); n=$((n + 1)); echo $n > "$FAKE_LOG.asked"; [ $((n % 2)) = 0 ] || exit 28; fi\n'
+         '[ -e "$FAKE_LOG.studio_died" ] && exit 7\n[ -n "$FAKE_STUDIO_WAS_UP" ] || [ -e "$FAKE_LOG.studio_up" ] || exit 7\n')
     _exe(bin_dir / "sleep", "#!/bin/sh\nexit 0\n")
+    _exe(bin_dir / "timeout", '#!/bin/sh\n[ -z "$FAKE_TIMEOUT_LOG" ] || echo "timeout $*" >> "$FAKE_LOG"\n[ "$1" != -k ] || shift 2\nshift\nexec "$@"\n')
     env = {
         "PATH": f"{bin_dir}:{os.environ.get('PATH', '')}",
         "HOME": str(tmp_path),
@@ -228,38 +266,227 @@ def test_bootstrap_attempts_fit_the_health_budget():
     assert "BOOTSTRAP_ATTEMPTS: ${BOOTSTRAP_ATTEMPTS:-4}" in (REPO / "docker-compose.yml").read_text()
 
 
-# ── Sorento designer studio (ECOHUB-DESIGNER-FORK slice 3): opt-in, off unless STUDIO_IMAGE is set ──
+# ── Sorento designer studio: hosted once its image is pinned in docker-compose.yml ──
 
-def test_without_studio_image_no_studio_route_and_no_studio_container(tmp_path):
-    result, calls, _active = _run(tmp_path)
+STUDIO_PIN = "ghcr.io/example/private-studio:0123abc"
+STUDIO_TOKEN = "ghp_zztmadeup0000000000000000000000000000"
+STUDIO = {"FAKE_STUDIO_SECRET": "ab" * 32, "FAKE_STUDIO_LOGIN": f"zzt-robot:{STUDIO_TOKEN}"}
+
+
+def _studio_compose(image):
+    return f"services:\n  web:\n    image: example/web:1\n  studio:\n    container_name: x\n    image: {image}\n"
+
+
+@pytest.mark.parametrize("compose", [None, _studio_compose("example/private-studio:unset"), _studio_compose('"example/private-studio:unset"')])
+def test_without_a_pinned_image_no_studio_route_and_no_studio_container(tmp_path, compose):
+    result, calls, _active = _run(tmp_path, compose=compose)
     assert result.returncode == 0, result.stdout + result.stderr
     assert "/studio" not in (tmp_path / "site.caddy").read_text()
     assert "--profile studio" not in calls and " studio\n" not in calls
 
 
-def test_studio_image_adds_the_studio_route_and_starts_it_after_the_swap(tmp_path):
-    result, calls, _active = _run(
-        tmp_path, dotenv=f"REDIS_PASSWORD={FAKE_REDIS_PW}\nSTUDIO_IMAGE=ghcr.io/example/studio:abc\n"
-    )
+def _live(calls):
+    """What the site had each time Caddy loaded it."""
+    return [line.removeprefix("stub: live [").removesuffix("]") for line in calls.splitlines() if line.startswith("stub: live [")]
+
+
+def test_the_studio_is_routed_only_once_it_answers(tmp_path):
+    """Before its first start nothing listens on its port: /studio stays the platform's own not-found page."""
+    result, calls, _active = _run(tmp_path, compose=_studio_compose(STUDIO_PIN), **STUDIO)
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert _live(calls) == ["without studio", "with studio"]
+    assert _line_index(calls, "--profile studio up") < _line_index(calls, "/studio/api/health") < _line_index(calls, "stub: live [with studio]")
+
+
+def test_a_running_studio_keeps_its_route_through_the_whole_deploy(tmp_path):
+    result, calls, _active = _run(tmp_path, compose=_studio_compose(STUDIO_PIN), **STUDIO, FAKE_STUDIO_WAS_UP="1")
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert _live(calls) == ["with studio"]
+
+
+@pytest.mark.parametrize("over", [{"FAKE_STUDIO_LOGIN": ""}, {"FAKE_STUDIO_CRASHES": "1"}, {"FAKE_STUDIO_SILENT": "1"}])
+def test_a_studio_that_does_not_run_or_answer_gets_no_route(tmp_path, over):
+    result, calls, active = _run(tmp_path, compose=_studio_compose(STUDIO_PIN), **{**STUDIO, **over})
+    assert result.returncode == 0 and active == "green"
+    assert "studio" not in (tmp_path / "site.caddy").read_text() and _live(calls) == ["without studio"]
+    assert "::warning::" in result.stdout + result.stderr
+
+
+def test_a_studio_that_stops_answering_loses_its_route(tmp_path):
+    """It ran when the site was written, and the new image does not come up."""
+    result, calls, active = _run(tmp_path, compose=_studio_compose(STUDIO_PIN), **STUDIO, FAKE_STUDIO_WAS_UP="1", FAKE_STUDIO_BREAKS="1")
+    assert result.returncode == 0 and active == "green"
+    assert _live(calls) == ["with studio", "without studio"]
+
+
+def test_a_studio_route_that_caddy_refuses_leaves_the_release_and_the_old_site(tmp_path):
+    result, calls, active = _run(tmp_path, compose=_studio_compose(STUDIO_PIN), **STUDIO, FAKE_CADDY_REFUSES_STUDIO="1")
+    assert result.returncode == 0 and active == "green"
+    assert set(_live(calls)) == {"without studio"}
+    assert "studio" not in (tmp_path / "site.caddy").read_text()  # a later reload or restart of Caddy still works
+    assert "/studio is not routed" in result.stdout
+    assert "::warning::" in result.stdout + result.stderr
+
+
+def test_a_reload_that_fails_after_caddy_took_the_file_is_taken_back_in_both_places(tmp_path):
+    result, calls, active = _run(tmp_path, compose=_studio_compose(STUDIO_PIN), **STUDIO, FAKE_RELOAD_FAILS_LATE="1")
+    assert result.returncode == 0 and active == "green"
+    assert _live(calls) == ["without studio", "with studio", "without studio"]
+    assert (tmp_path / "site.caddy").read_text() == (tmp_path / "site.caddy.live").read_text()
+    assert "/studio is not routed" in result.stdout
+
+
+def test_a_running_studio_that_answers_slowly_keeps_its_route_when_the_sign_in_is_missing(tmp_path):
+    result, calls, active = _run(tmp_path, compose=_studio_compose(STUDIO_PIN), **{**STUDIO, "FAKE_STUDIO_LOGIN": ""},
+                                 FAKE_STUDIO_WAS_UP="1", FAKE_STUDIO_SLOW="1")
+    assert result.returncode == 0 and active == "green"
+    assert _live(calls) == ["with studio"]
+
+
+def test_a_pinned_image_adds_the_studio_route_and_starts_it_after_the_swap(tmp_path):
+    result, calls, _active = _run(tmp_path, compose=_studio_compose(STUDIO_PIN), **STUDIO)
     assert result.returncode == 0, result.stdout + result.stderr
     site = (tmp_path / "site.caddy").read_text()
     # handle (not handle_path): the app's basePath is /studio, so the prefix must reach it.
-    assert "\thandle /studio/* {\n\t\treverse_proxy 127.0.0.1:3300 {" in site
-    assert site.index("handle /studio/*") < site.index("\thandle {\n")
-    assert calls.index("sudo caddy reload") < calls.index("compose --profile studio up -d --no-deps studio")
-    assert "compose --profile studio pull studio" in calls
+    assert "\t@studio path /studio /studio/*\n\thandle @studio {\n" in site and "\t\treverse_proxy 127.0.0.1:3300 {\n" in site
+    assert site.index("handle @studio") < site.index("\thandle {\n")
+    assert calls.index("sudo caddy reload") < calls.index("--profile studio up -d --no-deps studio")
+    assert f" pull {STUDIO_PIN}\n" in calls
 
 
-def test_compose_studio_service_is_opt_in_and_loopback_only():
+def test_the_studio_refuses_a_body_larger_than_it_reads(tmp_path):
+    """The studio reads at most 40 MB of a request (its next.config.ts), so a larger one is refused before it."""
+    _run(tmp_path, compose=_studio_compose(STUDIO_PIN), **STUDIO)
+    site = (tmp_path / "site.caddy").read_text()
+    block = site[site.index("handle @studio"):site.index("# Everything else")]
+    assert "\t\trequest_body {\n\t\t\tmax_size 40MiB\n\t\t}\n" in block
+    assert site.count("max_size") == 1  # nothing else on the site is limited here
+
+
+def test_the_studio_is_told_the_visitors_own_address_and_never_one_the_visitor_wrote(tmp_path):
+    """Every request sets the header: Cloudflare's client address from Cloudflare's own servers, else the connection's."""
+    _run(tmp_path, compose=_studio_compose(STUDIO_PIN), **STUDIO)
+    site = (tmp_path / "site.caddy").read_text()
+    block = site[site.index("handle @studio"):site.index("# Everything else")]
+    [ranges] = re.findall(r"^\t\t@cloudflare remote_ip (.+)$", block, re.M)
+    [others] = re.findall(r"^\t\t@direct not remote_ip (.+)$", block, re.M)
+    assert ranges == others and {"173.245.48.0/20", "2606:4700::/32"} <= set(ranges.split())
+    assert all(ipaddress.ip_network(r).is_global for r in ranges.split())
+    assert "\t\trequest_header @cloudflare X-Studio-Client {http.request.header.CF-Connecting-IP}\n" in block
+    assert "\t\trequest_header @direct X-Studio-Client {remote_host}\n" in block
+    assert block.index("X-Studio-Client") < block.index("reverse_proxy")
+
+
+def test_the_studio_gets_a_derived_cookie_secret_that_never_shows(tmp_path):
+    secret = "ab" * 32
+    result, calls, _active = _run(tmp_path, compose=_studio_compose(STUDIO_PIN), **STUDIO)
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert "exec cid_backend_green python -m modules.planner3d.studio_adapter.session_secret" in calls
+    assert "stub: studio override carries the derived secret" in calls
+    assert secret not in calls and secret not in result.stdout + result.stderr
+    # The image is pulled before the secret exists on disk, and the file goes even when the deploy is killed.
+    assert calls.index(f" pull {STUDIO_PIN}") < calls.index("studio_adapter.session_secret")
+    assert "trap cleanup EXIT" in SCRIPT.read_text()
+    assert not [p for p in (tmp_path / "deploy").rglob("*") if p.is_file() and secret in p.read_text(errors="ignore")]
+
+
+def test_no_cookie_secret_means_a_warning_not_a_failed_release_or_an_open_studio(tmp_path):
+    result, calls, active = _run(tmp_path, compose=_studio_compose(STUDIO_PIN), **{**STUDIO, "FAKE_STUDIO_SECRET": ""})
+    assert result.returncode == 0 and active == "green"
+    assert "--profile studio up" not in calls
+    assert "::warning::studio did not start" in result.stdout + result.stderr
+
+
+def test_the_image_is_pulled_as_the_robot_and_its_token_never_shows(tmp_path):
+    scratch = tmp_path / "scratch"
+    scratch.mkdir()
+    result, calls, _active = _run(tmp_path, compose=_studio_compose(STUDIO_PIN), **STUDIO, TMPDIR=str(scratch))
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert "exec cid_backend_green python -m modules.planner3d.studio_adapter.image_registry" in calls
+    assert "stub: registry token came on stdin" in calls and "stub: no private docker config" not in calls
+    login = next(line for line in calls.splitlines() if line.startswith("docker ") and " login ghcr.io " in line)
+    pull = next(line for line in calls.splitlines() if line.startswith("docker ") and line.endswith(f" pull {STUDIO_PIN}"))
+    config = login.split()[2]
+    assert login == f"docker --config {config} login ghcr.io -u zzt-robot --password-stdin"
+    assert pull == f"docker --config {config} pull {STUDIO_PIN}"
+    # Never the host's own docker sign-in, and nothing is left behind.
+    assert config.startswith(str(scratch)) and list(scratch.iterdir()) == []
+    assert STUDIO_TOKEN not in calls and STUDIO_TOKEN not in result.stdout + result.stderr
+
+
+def test_the_studio_comes_after_everything_the_release_needs_and_every_step_has_a_time_limit(tmp_path):
+    """A registry that never answers must not hold the workers, the active color or the deploy lock."""
+    scratch = tmp_path / "scratch"
+    (scratch / "foundryx-studio.killed").mkdir(parents=True)  # left by a deploy killed the hard way
+    result, calls, _active = _run(tmp_path, compose=_studio_compose(STUDIO_PIN), **STUDIO, TMPDIR=str(scratch), FAKE_TIMEOUT_LOG="1")
+    assert result.returncode == 0, result.stdout + result.stderr
+    first = _line_index(calls, "studio_adapter.image_registry")
+    assert _line_index(calls, "--no-deps worker_workflow") < _line_index(calls, "stub: unauthenticated ping", last=True) < first
+    limited = [line for line in calls.splitlines() if line.startswith("timeout ")]
+    for step in ("image_registry", " login ghcr.io ", f" pull {STUDIO_PIN}", "session_secret", "--profile studio up ", "/studio/api/health", "caddy validate", "caddy reload"):
+        assert any(step in line for line in limited), step
+    assert _line_index(calls, " logout ghcr.io") > _line_index(calls, f" pull {STUDIO_PIN}")
+    # `timeout -k <grace> <limit> ...` (0 = no limit). A wait for the ssh port and the lock, the slowest release and the
+    # slowest studio together fit the CI step, or a stalled download turns a finished release red.
+    steps_with_limit = [line.split() for line in limited if line.split()[1] == "-k"]
+    counts = [words for words in steps_with_limit if "modules.ideation.release_check" in words]  # before the swap
+    studio = [words for words in steps_with_limit if words not in counts]
+    assert len(counts) == 1 and len(studio) == 10 and all(int(words[3]) > 0 for words in steps_with_limit)
+
+    def longest(steps):
+        return sum(int(words[2]) + int(words[3]) for words in steps)
+
+    slowest = longest(studio)
+    text = SCRIPT.read_text()
+
+    def default(name):
+        return int(re.search(name + r":-(\d+)", text)[1])
+
+    def waited_for(first):  # how many containers the loop that starts with `first` waits for, one after the other
+        return len(re.search(rf"^for svc in ({first} [^;]+); do", text, re.M)[1].split())
+
+    lock_wait, tick = default("DEPLOY_LOCK_TIMEOUT_SECONDS"), int(re.search(r"^TICK_SECONDS=(\d+)", text, re.M)[1])
+    release = longest(counts) + default("DRAIN_SECONDS") + tick * (
+        waited_for("backend") * default("HEALTH_WAIT_TICKS") + waited_for("worker_workflow") * default("WORKER_WAIT_TICKS"))
+    assert slowest <= lock_wait  # so a CI retry gets the lock from a first attempt that is still at the studio
+    steps = [s for job in yaml.safe_load((REPO / ".github/workflows/deploy.yml").read_text())["jobs"].values() for s in job.get("steps", [])]
+    [step] = [s for s in steps if "scripts/blue_green_deploy.sh" in str(s.get("with", {}).get("command", "")) and "IMAGE_TAG" in s["with"]["command"]]
+    assert int(step["with"]["timeout_minutes"]) * 60 >= 120 + lock_wait + release + slowest
+    assert list(scratch.iterdir()) == []
+
+
+@pytest.mark.parametrize("over", [{"FAKE_STUDIO_LOGIN": ""}, {"FAKE_STUDIO_LOGIN": "Traceback: boom"}, {"FAKE_LOGIN_REFUSED": "1"}])
+def test_no_sign_in_or_a_refused_one_keeps_the_running_studio_and_the_release(tmp_path, over):
+    scratch = tmp_path / "scratch"
+    scratch.mkdir()
+    result, calls, active = _run(tmp_path, compose=_studio_compose(STUDIO_PIN), **{**STUDIO, **over}, TMPDIR=str(scratch))
+    assert result.returncode == 0 and active == "green"
+    assert "::warning::studio did not start" in result.stdout + result.stderr
+    assert f"pull {STUDIO_PIN}" not in calls and "--profile studio up" not in calls and "rm -f studio" not in calls
+    assert list(scratch.iterdir()) == [] and STUDIO_TOKEN not in calls + result.stdout + result.stderr
+
+
+def test_compose_studio_service_is_loopback_only_and_takes_nothing_from_env():
     import yaml
     svc = yaml.safe_load((REPO / "docker-compose.yml").read_text())["services"]["studio"]
-    assert svc["profiles"] == ["studio"]
-    assert svc["ports"] == ["127.0.0.1:${STUDIO_HOST_PORT:-3300}:4620"]
-    env = svc["environment"]
-    assert env["AUTH_SECRET"] == "${STUDIO_AUTH_SECRET:-}"
-    assert env["STUDIO_BACKEND_URL"].endswith("/planner3d/studio}")
-    assert env["EN_URL"] == ""
+    assert svc["profiles"] == ["studio"] and "env_file" not in svc
+    assert svc["ports"] == ["127.0.0.1:3300:4620"]
+    # The image is pinned here, never in env, and never under a public repository.
+    assert svc["image"].startswith("ghcr.io/jayson-odoo/sorento-designer:")
+    assert "$" not in svc["image"] and "foundryx-shared-service" not in svc["image"] and "jayden" not in svc["image"]
+    assert "AUTH_SECRET" not in svc["environment"]  # blue_green_deploy.sh adds the derived one
+    # Never empty: an empty URL would put the studio on its mock data.
+    assert svc["environment"]["STUDIO_BACKEND_URL"] == "https://${APP_DOMAIN:-localhost}${BACKEND_PATH:-/be}/planner3d/studio"
+    assert svc["environment"]["EN_URL"] == ""
     assert "mem_limit" in svc and svc["networks"] == ["foundryx_ss_web"]
+
+
+def test_no_studio_setting_is_read_from_env_anywhere():
+    import re
+    for name in ("docker-compose.yml", ".env.example", "scripts/blue_green_deploy.sh", ".github/workflows/deploy.yml", "DEPLOY.md"):
+        text = (REPO / name).read_text()
+        for key in ("STUDIO_IMAGE", "STUDIO_AUTH_SECRET", "STUDIO_EN_ORIGINS", "STUDIO_HOST_PORT"):
+            assert not re.search(rf"\b{key}\b", text), f"{name} still names {key}"
 
 
 # ── Plan 39: Redis password step (7a-7c) ─────────────────────────────────────

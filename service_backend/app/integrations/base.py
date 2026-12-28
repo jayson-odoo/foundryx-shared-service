@@ -10,6 +10,18 @@ from decimal import Decimal
 from typing import Any, Dict, List, Optional, Protocol
 
 
+class FieldProblem(str):
+    """Why a config may not be saved, plus the config key it is about, so the
+    form can say it beside that field. A plain string to every other reader."""
+
+    field: str
+
+    def __new__(cls, field: str, message: str) -> "FieldProblem":
+        problem = super().__new__(cls, message)
+        problem.field = field
+        return problem
+
+
 @dataclass
 class TestResult:
     ok: bool
@@ -64,12 +76,25 @@ class IntegrationProvider(Protocol):
     # Only a test that must READ the tenant's own rows should opt in.
     test_needs_context: bool
 
+    # Optional (absent = off): ``platform_only = True`` marks something of ours
+    # (our own app at a vendor). Only the platform tenant is offered it, plus a
+    # tenant for which ``also_offered_to(db, tenant_id)`` is true.
+    # ``copy_values()`` returns [{"label", "value"}] to copy into the vendor's
+    # console, shown on the connection's page.
+    # ``check_change(db, before, after)`` returns why a new config may not be
+    # saved (409), ``check_disconnect(config)`` why the connection may not go.
+    # ``validate_config(config)`` returns why a config may not be saved (422).
+    # The save checks return a ``FieldProblem`` whenever one field is wrong.
+    # ``validate_credentials(config, credentials)`` returns why the secrets
+    # may not be saved (422). It sees what WILL be stored at every save; a connection of such a
+    # provider also says which secrets are saved (``savedSecrets``, names only).
+
     def fields(self) -> List[Dict[str, Any]]:
         """Config schema rows (key/label/type/required/secret/…) for the
         wizard. Every row is a plain dict (no typed schema class - the
         wire IS the contract); the keys the frontend form understands:
 
-        * ``key``/``label``/``type`` (``text``/``password``/``select``/…)/
+        * ``key``/``label``/``type`` (``text``/``textarea``/``password``/``select``/…)/
           ``required``/``secret``/``placeholder``/``default`` - the base
           shape every field carries.
         * ``options`` - ``[{"value", "label"}, ...]`` for a ``select`` field.
@@ -128,6 +153,16 @@ class LLMResult:
     def __post_init__(self) -> None:
         if (self.text is None) == (self.structured is None):
             raise ValueError("LLMResult carries exactly one of text | structured.")
+
+
+@dataclass
+class ImageResult:
+    """One generated picture. The bytes are the vendor's: the caller checks type and size before use."""
+
+    data: bytes
+    tokens_in: int = 0
+    image_tokens: int = 0
+    other_tokens: int = 0
 
 
 class LLMError(Exception):

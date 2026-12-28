@@ -31,6 +31,7 @@
 @import './components/rating.css';
 @import './components/image-input.css';
 @import './components/scrollable.css';
+@import './components/lead-capture.css';
 
 /* Demos */
 @import './demos/demo1.css';

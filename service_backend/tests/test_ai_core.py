@@ -354,7 +354,9 @@ def test_storage_one_per_type_invariant_unchanged(client):
         headers=headers,
     )
     assert second.status_code == 409, second.text
-    assert "storage" in second.json()["detail"]
+    assert second.json()["detail"] == (
+        'A Storage connection ("Bucket A") already exists for this workspace - disconnect it first.'
+    )
 
 
 # ── AC-BI-07: skill versions are immutable; rollback is a label move ─────

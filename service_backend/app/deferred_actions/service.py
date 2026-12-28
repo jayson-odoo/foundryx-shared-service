@@ -11,6 +11,7 @@ import logging
 from datetime import datetime, timedelta, timezone
 from typing import Optional
 
+from fastapi import HTTPException
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
@@ -48,6 +49,15 @@ def _missing_permission(action_def, actor: User) -> Optional[str]:
         if key not in held:
             return key
     return None
+
+
+def _reason(exc: Exception) -> str:
+    """What the person reads when an action was refused: the handler's own
+    sentence, without the status number ``str(HTTPException)`` puts in front (F331)."""
+    if not isinstance(exc, HTTPException):
+        return str(exc)
+    detail = exc.detail.get("message") if isinstance(exc.detail, dict) else exc.detail
+    return detail if isinstance(detail, str) and detail else "The action could not be completed"
 
 
 class DeferredActionServiceError(Exception):
@@ -450,7 +460,11 @@ class PendingActionService:
                 row.requested_by_id or "",
             )
         except Exception as exc:  # noqa: BLE001 - never propagate a handler failure
-            logger.exception("Deferred action %s failed to commit", row_id)
+            if isinstance(exc, HTTPException) and exc.status_code < 500:
+                # The handler said no, as it should: the person reads why.
+                logger.info("Deferred action %s was refused (%s)", row_id, exc.status_code)
+            else:
+                logger.exception("Deferred action %s failed to commit", row_id)
             db.rollback()
             fresh = db.get(PendingAction, row_id)
             if fresh is None:
@@ -459,7 +473,7 @@ class PendingActionService:
             fresh.error_text = (
                 db_error_text(exc, "The action could not be completed")
                 if is_db_error(exc)
-                else str(exc)
+                else _reason(exc)
             )[:2000]
             fresh.ended_at = _now()
             db.commit()

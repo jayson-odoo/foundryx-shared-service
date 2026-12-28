@@ -25,7 +25,8 @@ export class ApiError extends Error {
    * (e.g. `ORIGIN_NOT_ALLOWED`, `SESSION_EXPIRED`); null when none. */
   code: string | null;
   /** `details` of the `{"error": {code, message, details}}` envelope (e.g. the public
-   * planner's 422 `{fields}` / `{unavailableCodes}`); undefined when none. */
+   * planner's 422 `{fields}` / `{unavailableCodes}`), or `{fieldErrors}` (see `refusedFields`);
+   * undefined when none. */
   details: unknown;
   constructor(
     message: string,
@@ -43,6 +44,16 @@ export class ApiError extends Error {
     this.code = code;
     this.details = details;
   }
+}
+
+/** The fields a refused save is about, by form field name (`{"detail", "fieldErrors": {"config.host": "..."}}`);
+ * empty when the refusal names none. */
+export function refusedFields(error: unknown): [field: string, message: string][] {
+  const details = error instanceof ApiError ? error.details : null;
+  const fields = details && typeof details === 'object' ? (details as { fieldErrors?: unknown }).fieldErrors : null;
+  return fields && typeof fields === 'object'
+    ? Object.entries(fields).filter((entry): entry is [string, string] => typeof entry[1] === 'string')
+    : [];
 }
 
 interface ErrorBody {
@@ -73,7 +84,7 @@ async function readErrorBody(res: Response): Promise<ErrorBody> {
       message;
     const rawCode = data.error?.code ?? objDetail?.code;
     code = typeof rawCode === 'string' ? rawCode : null;
-    details = data.error?.details;
+    details = data.error?.details ?? (data.fieldErrors ? { fieldErrors: data.fieldErrors } : undefined);
   } catch {
     // non-JSON error body (proxy HTML, network blip)
   }
@@ -191,9 +202,9 @@ async function apiFetchOnce<T>(
         return apiFetchOnce<T>(path, init, false); // retry once, no further re-mint
       }
     }
-    const { message, detail, code } = await readErrorBody(res);
+    const { message, detail, code, details } = await readErrorBody(res);
     await endSessionOn401(signOutOn401, res.status);
-    throw new ApiError(message, res.status, retryAfterSecondsOf(res), detail, code);
+    throw new ApiError(message, res.status, retryAfterSecondsOf(res), detail, code, details);
   }
 
   if (res.status === 204) return undefined as T;

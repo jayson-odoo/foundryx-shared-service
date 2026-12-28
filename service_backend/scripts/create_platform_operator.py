@@ -82,11 +82,13 @@ def main(
     db = session_factory()
     try:
         # Lock the platform tenant row so two concurrent runs can't both pass
-        # the "no operator yet" check (no-op on SQLite).
+        # the "no operator yet" check (no-op on SQLite). ``of=Tenant``: the
+        # joined-eager ``Tenant.status`` makes this a LEFT OUTER JOIN, and
+        # Postgres refuses a bare FOR UPDATE on the nullable side of it.
         tenant = (
             db.query(Tenant)
             .filter(Tenant.id == PLATFORM_TENANT_ID)
-            .with_for_update()
+            .with_for_update(of=Tenant)
             .one_or_none()
         )
         if tenant is None:

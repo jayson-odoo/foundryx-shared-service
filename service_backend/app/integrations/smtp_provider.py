@@ -18,7 +18,7 @@ from email.utils import formataddr
 from typing import Any, Dict, List, Optional
 
 from app.config import settings
-from app.integrations.base import TestResult
+from app.integrations.base import FieldProblem, TestResult
 from app.services.url_guard import UrlGuardError, public_addresses
 
 _HOST_SUBJECT = "The SMTP host"
@@ -60,7 +60,7 @@ def host_error(config: Dict[str, Any]) -> Optional[str]:
     try:
         public_addresses(host, 0, subject=_HOST_SUBJECT)
     except UrlGuardError as exc:
-        return str(exc)
+        return FieldProblem("host", str(exc))
     except OSError:
         return None
     return None

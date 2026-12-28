@@ -42,7 +42,7 @@ import httpx
 
 from app.config import settings
 from app.database import release_read_transactions
-from app.integrations.base import TestResult
+from app.integrations.base import FieldProblem, TestResult
 from app.services.url_guard import UrlGuardError
 
 from .http_client import OpenProbeError, assert_autocount_base_url_deliverable, guarded_client_for
@@ -165,7 +165,7 @@ class SorentoProvider:
         try:
             assert_autocount_base_url_deliverable(base_url)
         except OpenProbeError as exc:
-            return exc.message
+            return FieldProblem("baseUrl", exc.message)
         return None
 
     def test(

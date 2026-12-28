@@ -132,7 +132,7 @@ function lifecycle(over: Partial<UseEtlTaskLifecycleResult> = {}): UseEtlTaskLif
     activate: vi.fn().mockResolvedValue(true),
     pause: vi.fn().mockResolvedValue(true),
     resume: vi.fn().mockResolvedValue(true),
-    runNow: vi.fn().mockResolvedValue('run-1'),
+    runNow: vi.fn().mockResolvedValue({ runId: 'run-1', jobId: 'job-1', status: 'done' }),
     clearError: vi.fn(),
     ...over,
   };
@@ -538,8 +538,8 @@ describe('ActivateTab (plan 22 S2, AC-22-18/19, Appendix A6)', () => {
     expect(screen.getByTestId('activate-brand-contract-gate')).toHaveTextContent(
       'Consumer contract 2.2 - brands land when 2.3 is deployed',
     );
-    // A warning, never a block - the task still activates (falls back to
-    // logging for brand until the consumer deploys the entity).
+    // A warning, never a block - the task still activates (its brands
+    // wait until the consumer deploys the entity).
     expect(screen.getByTestId('etl-activate')).toBeEnabled();
   });
 

@@ -5,6 +5,7 @@ set ``CELERY_TASK_ALWAYS_EAGER=true`` → inline, zero extra process.
     celery -A app.workflow_engine.worker worker --loglevel info
 """
 import logging
+from typing import Optional
 from datetime import datetime, timezone
 
 from celery import Celery
@@ -113,6 +114,13 @@ celery_app.conf.beat_schedule = {
     # Lead Capture backfill (plan 64 AC-64-28) - re-reads every routing
     # source's forms for leads the webhook missed. Module-absence safe.
     "lead-capture-backfill-due": {"task": "lead_capture.backfill_due", "schedule": 900.0},
+    # Lead Capture Google Forms - one task per live form, reading its new
+    # answers. A no-op while the channel is switched off. Module-absence safe.
+    "lead-capture-google-forms-due": {"task": "lead_capture.google_forms_due", "schedule": 300.0},
+    # Lead Capture clean-up - for companies that turned it on, deletes the
+    # personal data of delivered leads older than their number of days. Once a
+    # day at a quiet hour. Module-absence safe.
+    "lead-capture-clean-up": {"task": "lead_capture.clean_up_due", "schedule": crontab(minute=20, hour=19)},
     # Hub Connector availability webhooks (AC-18) - re-drives PENDING rows
     # whose retry time passed (a lost self-reschedule). Module-absence safe.
     "hub-connector-deliveries-due": {"task": "hub_connector.deliveries_due", "schedule": 60.0},
@@ -128,6 +136,8 @@ celery_app.conf.beat_schedule = {
     # event deliveries whose retry time passed and removes uploads no job used
     # once they expired. Module-absence safe.
     "planner3d-deliveries-due": {"task": "planner3d.deliveries_due", "schedule": 60.0},
+    # Public designer page: abandoned guest designs go 30 days after their last change or visit. 19:00 UTC = 03:00 in Malaysia.
+    "planner3d-guest-designs": {"task": "planner3d.guest_designs", "schedule": crontab(minute=0, hour=19)},
     # Planner 3D Claude engine in Shared Service (SS-PLANNER3D-CLAUDE-WORKER) - every
     # 30 s, run the next queued `engine=claude` model job on the `planner3d` queue. A
     # tick that waited behind a running job expires (it would only find the queue the
@@ -467,6 +477,69 @@ def lead_capture_backfill_due() -> dict:
         db.close()
 
 
+@celery_app.task(name="lead_capture.google_forms_due")
+def lead_capture_google_forms_due() -> dict:
+    from app.database import SessionLocal
+
+    try:
+        from modules.lead_capture.services.google_forms_service import run_due
+    except ImportError:
+        return {"sources": 0}
+    db = SessionLocal()
+    try:
+        return {"sources": run_due(db)}
+    except Exception:  # noqa: BLE001 - a bad tick never kills the beat loop
+        logger.exception("lead_capture google forms tick failed")
+        db.rollback()
+        return {"sources": 0}
+    finally:
+        db.close()
+
+
+@celery_app.task(name="lead_capture.import_existing")
+def lead_capture_import_existing(source_id: str) -> dict:
+    """One pass of a Google Form's import of old answers."""
+    from app.database import SessionLocal
+
+    try:
+        from modules.lead_capture.services.google_forms_service import import_existing
+    except ImportError:
+        return {"leads": 0}
+    db = SessionLocal()
+    try:
+        return {"leads": import_existing(db, source_id)}
+    except Exception:  # noqa: BLE001 - ids only in the log
+        logger.exception("lead_capture import failed for source %s", source_id)
+        db.rollback()
+        return {"leads": 0, "error": "import failed"}
+    finally:
+        db.close()
+
+
+@celery_app.task(name="lead_capture.clean_up_due")
+def lead_capture_clean_up_due(tenant_id: Optional[str] = None) -> dict:
+    """One clean-up run, of every company or of one (the rest of a Run now);
+    out of time with leads still due, it queues itself again."""
+    from app.database import SessionLocal
+
+    try:
+        from modules.lead_capture.services.clean_up_service import run_due
+    except ImportError:
+        return {"leads": 0, "deliveries": 0}
+    db = SessionLocal()
+    try:
+        result = run_due(db, tenant_id=tenant_id)
+        if result.more and not settings.celery_task_always_eager:
+            lead_capture_clean_up_due.apply_async(kwargs={"tenant_id": tenant_id}, countdown=5)
+        return {"leads": result.leads, "deliveries": result.deliveries, "failed": result.failed}
+    except Exception as exc:  # noqa: BLE001 - type only: a database error's text can hold row values
+        logger.error("lead_capture clean-up failed (%s)", type(exc).__name__)
+        db.rollback()
+        return {"leads": 0, "deliveries": 0, "failed": 1}
+    finally:
+        db.close()
+
+
 @celery_app.task(name="lead_capture.deliveries_due")
 def lead_capture_deliveries_due() -> dict:
     from app.database import SessionLocal
@@ -616,6 +689,7 @@ def planner3d_deliveries_due() -> dict:
         from modules.planner3d.services import tasks_service
         from modules.planner3d.services.events_service import run_due
         from modules.planner3d.services.gateway_service import purge_unused_uploads
+        from modules.planner3d.services.picture_service import sweep_lost
     except ImportError:
         return {"redriven": 0, "purged": 0}
     db = SessionLocal()
@@ -634,10 +708,40 @@ def planner3d_deliveries_due() -> dict:
         db.rollback()
         failed = True
     try:
+        sweep_lost(db)
+    except Exception:  # noqa: BLE001
+        logger.exception("planner3d picture sweep failed")
+        db.rollback()
+        failed = True
+    try:
         tasks_service.stamp(db, tasks_service.JOB_DELIVERIES, tasks_service.FAILED if failed else None)
     finally:
         db.close()
     return out
+
+
+@celery_app.task(name="planner3d.guest_designs")
+def planner3d_guest_designs() -> dict:
+    """Remove abandoned designs of the public designer page. Failure-isolated; stamped for the Scheduled tasks list."""
+    from app.database import SessionLocal
+
+    try:
+        from modules.planner3d.services import tasks_service
+        from modules.planner3d.studio_adapter import guest_cleanup
+    except ImportError:
+        return {"removed": 0}
+    db = SessionLocal()
+    try:
+        removed = guest_cleanup.remove(db)
+        tasks_service.stamp(db, tasks_service.JOB_GUEST_DESIGNS)
+        return {"removed": removed}
+    except Exception:  # noqa: BLE001 - a bad tick never kills the beat loop
+        logger.exception("planner3d guest design clean-up failed")
+        db.rollback()
+        tasks_service.stamp(db, tasks_service.JOB_GUEST_DESIGNS, tasks_service.FAILED)
+        return {"removed": 0}
+    finally:
+        db.close()
 
 
 @celery_app.task(name="planner3d.claude_run", soft_time_limit=3900, time_limit=4000)
@@ -1045,3 +1149,5 @@ import app.jobs.worker  # noqa: E402,F401 - registers the `jobs.run` Celery task
 import app.storage_migration.service  # noqa: E402,F401 - module-level register_storage_migration_handler()
 import modules.autocount.sync  # noqa: E402,F401 - registers the `autocount_sync` AND `autocount_pull_snapshot` job handlers, AND (via its own import chain) the `sql_db` and `autocount_http` EntitySource factories - anything the module install hook registers API-process-only must also land here for the worker to run the task
 import modules.meetings.jobs  # noqa: E402,F401 - registers the `meetings.calendar_sync` handler
+import app.import_engine.worker  # noqa: E402,F401 - registers `imports.validate` / `imports.commit`
+import app.services.payment_worker  # noqa: E402,F401 - registers `payments.process_webhook`

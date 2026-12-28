@@ -515,3 +515,10 @@ Per-entity ingest tests for the new fields, back-create paths, `shipping_orders`
   >= 2.24 (`CREATED_BY_MIN_CONTRACT` / `sinks_sorento.CREATED_BY_CONTRACT_VERSION`); always present
   for such a CRM (null when unknown). `modified_by` unchanged. No query, row or migration change (the
   header query selects `CreatedUserID` since 0057); a Repush re-sends it for every SO.
+- 2026-12-24 (AR-CREDIT-LIMIT-SS, partner of the CRM lane AR-CREDIT-COLLECTION, contract 2.25): `customers`
+  takes `credit_limit` back (removed under 2.1, above) and gains `overdue_limit`: optional amounts >= 0, sent
+  as a string with 2 decimals, from AutoCount Debtor `CreditLimit` / `OverdueLimit`. `"0"` = no limit (the
+  source key is there, empty or 0); absent = the source row has no such key, keep the stored value; never
+  `null`. Sent only to a CRM advertising >= 2.25 (`CUSTOMER_LIMITS_MIN_CONTRACT` /
+  `sinks_sorento.CUSTOMER_LIMITS_CONTRACT_VERSION`). Suppliers never carry either. Backfill
+  `backfill_customer_limits` + module Alembic 0067; manifest 0.38.0. Details: `autocount-mapping.md` section 11.

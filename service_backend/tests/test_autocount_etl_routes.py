@@ -413,6 +413,11 @@ def test_get_etl_task_returns_draft_defaults_for_a_configured_entity(client, ses
         "companyId": company.id,
         "entityType": "customer",
         "etlStatus": "draft",
+        # SS-REPUSH-ALL - what still waits, and the last "Re-push all".
+        "waitingToSend": 0,
+        "repush": None,
+        "sendResumesAt": None,
+        "sendError": None,
         "activatedAt": None,
         # sprint-5/08 (AC-08-30) - which fetch implementation this task
         # saves as; `customer` is one of the vendor-API seeded entities

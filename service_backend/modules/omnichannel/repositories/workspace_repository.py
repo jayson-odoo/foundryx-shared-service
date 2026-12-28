@@ -11,6 +11,12 @@ from ..models import Channel, Workspace, WorkspaceMember
 
 _SORT = {"name": Workspace.name, "created": Workspace.created_at}
 
+# FOSS-30 / #445 section 4: ``workspace_members`` rows written before a3078f11
+# may name a user of ANOTHER tenant. Every membership read joins the user and
+# keeps only rows whose user lives in the row's own tenant, so such a row never
+# counts as membership (no destructive cleanup needed).
+_SAME_TENANT_USER = (User.id == WorkspaceMember.user_id) & (User.tenant_id == WorkspaceMember.tenant_id)
+
 
 class WorkspaceRepository:
     def __init__(self, db: Session):
@@ -136,6 +142,7 @@ class WorkspaceRepository:
             return {}
         rows = (
             self.db.query(WorkspaceMember.workspace_id, func.count())
+            .join(User, _SAME_TENANT_USER)
             .filter(WorkspaceMember.workspace_id.in_(ws_ids))
             .group_by(WorkspaceMember.workspace_id)
             .all()
@@ -180,6 +187,7 @@ class WorkspaceRepository:
     def member_exists(self, workspace_id: str, user_id: str) -> bool:
         return (
             self.db.query(WorkspaceMember.id)
+            .join(User, _SAME_TENANT_USER)
             .filter(
                 WorkspaceMember.workspace_id == workspace_id,
                 WorkspaceMember.user_id == user_id,
@@ -197,6 +205,7 @@ class WorkspaceRepository:
             return set()
         rows = (
             self.db.query(WorkspaceMember.user_id)
+            .join(User, _SAME_TENANT_USER)
             .filter(
                 WorkspaceMember.workspace_id == workspace_id,
                 WorkspaceMember.user_id.in_(user_ids),

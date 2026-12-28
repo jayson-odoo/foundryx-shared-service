@@ -11,7 +11,9 @@ from fastapi import APIRouter, Depends, status
 from sqlalchemy.orm import Session
 
 from app.database import get_db
-from modules.omnichannel.api_auth import ApiWorkspace, get_api_workspace
+from modules.omnichannel.api_auth import ApiWorkspace
+
+from ..tenant_gate import require_ideation_api_workspace
 
 from ..schemas import CreateIdeaIn, OneShotIdeaIn, SimilarOwnIn
 from ..services.intake import IntakeService
@@ -22,7 +24,7 @@ router = APIRouter()
 @router.post("/create-idea")
 def create_idea(
     body: CreateIdeaIn,
-    api_ws: ApiWorkspace = Depends(get_api_workspace),
+    api_ws: ApiWorkspace = Depends(require_ideation_api_workspace),
     db: Session = Depends(get_db),
 ) -> dict:
     """Deterministic conversational-intake turn (§5.1, S1). Returns the full
@@ -56,7 +58,7 @@ def create_idea(
 @router.post("/ideas", status_code=status.HTTP_201_CREATED)
 def create_idea_one_shot(
     body: OneShotIdeaIn,
-    api_ws: ApiWorkspace = Depends(get_api_workspace),
+    api_ws: ApiWorkspace = Depends(require_ideation_api_workspace),
     db: Session = Depends(get_db),
 ) -> dict:
     """One-shot chatbot create (SS-IDEATION-OWN). The host has already collected
@@ -96,7 +98,7 @@ def create_idea_one_shot(
 @router.post("/ideas/similar-own")
 def similar_own_ideas(
     body: SimilarOwnIn,
-    api_ws: ApiWorkspace = Depends(get_api_workspace),
+    api_ws: ApiWorkspace = Depends(require_ideation_api_workspace),
     db: Session = Depends(get_db),
 ) -> dict:
     """The sender's OWN live ideas similar to ``text`` (SS-IDEATION-OWN): same

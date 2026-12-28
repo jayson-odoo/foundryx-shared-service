@@ -6,11 +6,12 @@
 import { apiFetch, apiFetchText } from '@/lib/api-client';
 import type {
   Connection,
+  ConnectionHistoryItem,
   ConnectionInput,
   IntegrationProvider,
   TestConnectionResult,
 } from '@/types/integration';
-import type { ListQuery } from '@/types/resource';
+import type { ListQuery, ListResult } from '@/types/resource';
 import type { IntegrationService } from './integration-service';
 
 function queryParams(query: ListQuery, index?: number): URLSearchParams {
@@ -43,10 +44,11 @@ export const realIntegrationService: IntegrationService = {
   getAt(query, index) {
     return apiFetch(`/integrations/connections/at?${queryParams(query, index).toString()}`);
   },
-  exportCsv(query, columns, ids) {
+  exportCsv(query, columns, ids, timeZone) {
     const p = queryParams(query);
     p.set('columns', columns.join(','));
     if (ids?.length) p.set('ids', ids.join(','));
+    if (timeZone) p.set('timezone', timeZone);
     return apiFetchText(`/integrations/connections/export?${p.toString()}`);
   },
   create(input: ConnectionInput) {
@@ -74,5 +76,10 @@ export const realIntegrationService: IntegrationService = {
     return apiFetch<Connection>(`/integrations/connections/${id}/activate`, {
       method: 'POST',
     });
+  },
+  history(id, query) {
+    return apiFetch<ListResult<ConnectionHistoryItem>>(
+      `/integrations/connections/${id}/history?${queryParams(query).toString()}`,
+    );
   },
 };

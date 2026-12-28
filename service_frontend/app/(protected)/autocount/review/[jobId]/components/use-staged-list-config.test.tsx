@@ -1,4 +1,5 @@
-import { renderHook } from '@testing-library/react';
+import type { ReactNode } from 'react';
+import { render, renderHook } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { ListQuery } from '@/types/resource';
 
@@ -80,5 +81,17 @@ describe('staged list config (AC-15-10)', () => {
   it('offers a Status filter (a real Filters control, AC-15-10)', () => {
     const c = build(true);
     expect(c.filterFields.some((f) => f.field === 'status')).toBe(true);
+  });
+
+  it.each([
+    ['STAGED', true, 'Changed'],
+    ['STAGED', false, 'No change'],
+    ['FAILED', false, '-'],
+  ])('shows a %s record with hasChanges=%s as "%s"', (status, hasChanges, shown) => {
+    const cell = build(true).columns.find((col) => col.id === 'change')?.cell as unknown as (
+      ctx: { row: { original: { status: string; hasChanges: boolean } } },
+    ) => ReactNode;
+    const { container } = render(<>{cell({ row: { original: { status, hasChanges } } })}</>);
+    expect(container.textContent).toBe(shown);
   });
 });

@@ -1524,6 +1524,8 @@ const DOCUMENT_PREREQUISITES: Record<string, string[]> = {
   ar_outstanding: ['customer'],
   // SS-AR-KNOCKOFFS - the invoices and debit notes it names.
   ar_knockoffs: ['invoice', 'debit_note'],
+  // AR-DOCS-FEED-SS - the customer and the billing documents it names.
+  ar_documents: ['customer', 'invoice', 'cash_sale', 'credit_note', 'debit_note'],
   // SS-GL-JOURNALS - a journal line names no master or document.
   gl_journal_lines: [],
   // GL-ACCOUNTS-SS - the chart names no master or document.
@@ -1552,6 +1554,7 @@ const DB_ENTITY_ORDER = [
   'debit_note',
   'ar_outstanding',
   'ar_knockoffs',
+  'ar_documents',
   'gl_journal_lines',
   'gl_accounts',
 ];
@@ -3909,6 +3912,13 @@ function masterMappingView(entityType: string): AutocountMappingView {
       ...(entityType === 'customer' ? [{ field: 'payment_terms_code', required: false }] : []),
       // SS-DEBTOR-AREA-REGION - customer-only (`Debtor.AreaCode`).
       ...(entityType === 'customer' ? [{ field: 'region', required: false }] : []),
+      // AR-CREDIT-LIMIT-SS - customer-only (`Debtor.CreditLimit` / `OverdueLimit`).
+      ...(entityType === 'customer'
+        ? [
+            { field: 'credit_limit', required: false },
+            { field: 'overdue_limit', required: false },
+          ]
+        : []),
     ],
     acFields: [
       'AccNo',
@@ -3917,7 +3927,7 @@ function masterMappingView(entityType: string): AutocountMappingView {
       'IsActive',
       'Mobile',
       'TIN',
-      ...(entityType === 'customer' ? ['SalesAgent', 'DebtorType', 'DisplayTerm', 'AreaCode'] : []),
+      ...(entityType === 'customer' ? ['SalesAgent', 'DebtorType', 'DisplayTerm', 'AreaCode', 'CreditLimit', 'OverdueLimit'] : []),
       'Data.0.AutoKey',
       'Data.0.LastModified',
     ],
@@ -4316,6 +4326,58 @@ const AR_KNOCKOFFS_PRESET: DocumentPresetSpec = {
   ],
 };
 
+/** AR-DOCS-FEED-SS - one record per receivable document (contract 2.26). Mirrors the
+ *  backend's `AR_DOCUMENTS_PRESET`; the SQL text here is abbreviated (mock only). */
+const AR_DOCUMENTS_PRESET: DocumentPresetSpec = {
+  label: 'AutoCount AR Documents',
+  headerQuery:
+    'SELECT x.DocRef AS DocRef, x.Kind AS Kind, x.DocNo AS DocNo, x.DocDate AS DocDate, x.DebtorCode ' +
+    'AS DebtorCode, x.Description AS Description, x.Cancelled AS Cancelled, x.Debit AS Debit, ' +
+    'x.Credit AS Credit, x.Unapplied AS Unapplied, x.SourceModified AS SourceModified, x.ScopeDate ' +
+    'AS ScopeDate, x.LastModified AS LastModified FROM ar_documents AS x',
+  lineQuery:
+    'SELECT x.LineRef AS LineRef, x.LineType AS LineType, x.LineKey AS LineKey, x.Amount AS Amount, ' +
+    'x.ChequeNo AS ChequeNo, x.PostDatedOn AS PostDatedOn, x.ReturnedOn AS ReturnedOn, x.Returned AS ' +
+    'Returned, x.TargetKey AS TargetKey, x.TargetKind AS TargetKind, x.TargetDocNo AS TargetDocNo, ' +
+    'x.TargetDate AS TargetDate, x.TargetAgentCode AS TargetAgentCode, x.MatchedOn AS MatchedOn, ' +
+    'x.Cash AS Cash, x.Discount AS Discount FROM ar_document_rows AS x WHERE x.DocRef = :doc_key',
+  keyColumns: ['DocRef'],
+  watermarkColumn: 'LastModified',
+  docDateColumn: 'ScopeDate',
+  fromDate: '2024-07-01',
+  filterFormula: null,
+  header: [
+    { sourcePath: 'Kind', sorentoField: 'kind', transform: 'string', required: true },
+    { sourcePath: 'DocNo', sorentoField: 'doc_no', transform: 'string', required: true },
+    { sourcePath: 'DocDate', sorentoField: 'doc_date', transform: 'date', required: true },
+    { sourcePath: 'DebtorCode', sorentoField: 'debtor_code', transform: 'string', required: true },
+    { sourcePath: 'Description', sorentoField: 'description', transform: 'string' },
+    { sourcePath: 'Cancelled', sorentoField: 'cancelled', transform: 'bool', required: true },
+    { sourcePath: 'Debit', sorentoField: 'debit', transform: 'decimal', required: true },
+    { sourcePath: 'Credit', sorentoField: 'credit', transform: 'decimal', required: true },
+    { sourcePath: 'Unapplied', sorentoField: 'unapplied', transform: 'decimal', required: true },
+    { sourcePath: 'SourceModified', sorentoField: 'source_modified_at', transform: 'datetime' },
+  ],
+  line: [
+    { sourcePath: 'LineRef', sorentoField: 'source_ref', transform: 'string', required: true },
+    { sourcePath: 'LineType', sorentoField: 'line_type', transform: 'string', required: true },
+    { sourcePath: 'LineKey', sorentoField: 'line_ref', transform: 'string', required: true },
+    { sourcePath: 'Amount', sorentoField: 'amount', transform: 'decimal' },
+    { sourcePath: 'ChequeNo', sorentoField: 'cheque_no', transform: 'string' },
+    { sourcePath: 'PostDatedOn', sorentoField: 'post_dated_on', transform: 'date' },
+    { sourcePath: 'ReturnedOn', sorentoField: 'returned_on', transform: 'date' },
+    { sourcePath: 'Returned', sorentoField: 'returned', transform: 'bool' },
+    { sourcePath: 'TargetKey', sorentoField: 'target_key', transform: 'string' },
+    { sourcePath: 'TargetKind', sorentoField: 'target_kind', transform: 'string' },
+    { sourcePath: 'TargetDocNo', sorentoField: 'target_doc_no', transform: 'string' },
+    { sourcePath: 'TargetDate', sorentoField: 'target_date', transform: 'date' },
+    { sourcePath: 'TargetAgentCode', sorentoField: 'target_agent_code', transform: 'string' },
+    { sourcePath: 'MatchedOn', sorentoField: 'matched_on', transform: 'date' },
+    { sourcePath: 'Cash', sorentoField: 'cash', transform: 'decimal' },
+    { sourcePath: 'Discount', sorentoField: 'discount', transform: 'decimal' },
+  ],
+};
+
 /** SS-GL-JOURNALS - the per-month GL journal lines record (contract 2.19). Mirrors
  *  the backend's `GL_JOURNAL_LINES_PRESET`; the SQL text here is abbreviated (mock only). */
 const GL_JOURNAL_LINES_PRESET: DocumentPresetSpec = {
@@ -4390,6 +4452,7 @@ const DOCUMENT_PRESETS: Record<string, DocumentPresetSpec> = {
   debit_note: billingDocumentPreset('AutoCount Debit Note', 'DN', 'DNDTL', [], true),
   ar_outstanding: AR_OUTSTANDING_PRESET,
   ar_knockoffs: AR_KNOCKOFFS_PRESET,
+  ar_documents: AR_DOCUMENTS_PRESET,
   gl_journal_lines: GL_JOURNAL_LINES_PRESET,
   gl_accounts: GL_ACCOUNTS_PRESET,
 };
@@ -4655,6 +4718,9 @@ const MAPPING_RESET_PRESETS: Record<string, MappingResetPreset> = {
       { sourcePath: 'DisplayTerm', canonicalField: 'payment_terms_code', transform: 'string', formula: null, required: false, enabled: true },
       // SS-DEBTOR-AREA-REGION - mirrors `CUSTOMER_HTTP_PRESET`'s `AreaCode -> region` row.
       { sourcePath: 'AreaCode', canonicalField: 'region', transform: 'string', formula: null, required: false, enabled: true },
+      // AR-CREDIT-LIMIT-SS - mirrors `CUSTOMER_HTTP_PRESET`'s two limit rows.
+      { sourcePath: 'CreditLimit', canonicalField: 'credit_limit', transform: 'decimal', formula: null, required: false, enabled: true },
+      { sourcePath: 'OverdueLimit', canonicalField: 'overdue_limit', transform: 'decimal', formula: null, required: false, enabled: true },
       { sourcePath: 'IsActive', canonicalField: 'is_active', transform: 't_f_bool', formula: null, required: true, enabled: true },
     ],
   },

@@ -19,6 +19,7 @@ from modules.autocount.write_back import till_orders
 from modules.autocount.write_back.primitives import PrimitiveService
 from tests.test_autocount_write_back_gateway import _hdr, _key
 from tests.test_autocount_write_back_service import DB1
+from tests.autocount_create_age import age_creates
 from tests.test_autocount_write_back_gateway_qtso import PREFIX, Gw, code, no_secret
 from tests.test_autocount_write_back_operations import OpHarness, db, h  # noqa: F401
 from tests.write_back_host_pin import pin_test_write_host  # noqa: F401
@@ -175,6 +176,7 @@ def test_a_look_alike_so_without_our_ref_is_not_ours(client, h, gw):
     h.vendor.apply_then_500_next("POST", "NewSalesOrder")
     create(client, gw)
     h.vendor.docs["SO"][0]["Ref"] = "SOMEONE-ELSE"  # same party + lines, typed by a person
+    age_creates(h.db)
     r = create(client, gw)
     assert r.json()["result"] == "recovered", r.text  # the fresh create under the same key
     assert len(posts(h)) == 2 and len(h.vendor.docs["SO"]) == 2
@@ -185,6 +187,7 @@ def test_nothing_created_posts_once_more(client, h, gw, mode):
     getattr(h.vendor, f"{mode}_next")("POST", "NewSalesOrder")
     create(client, gw)
     assert h.vendor.docs["SO"] == []
+    age_creates(h.db)  # AutoCount had time to finish the first save
     r = create(client, gw)
     assert r.status_code == 200 and r.json()["docNo"], r.text
     assert len(posts(h)) == 2 and len(h.vendor.docs["SO"]) == 1
@@ -270,6 +273,7 @@ def test_cancel_after_an_unknown_create_that_never_landed_never_creates_an_so(cl
     getattr(h.vendor, f"{mode}_next")("POST", "NewSalesOrder")
     create(client, gw)
     assert ledger(db).status == "unknown" and h.vendor.docs["SO"] == []
+    age_creates(h.db)
     r = cancel(client, gw)
     assert r.status_code == 200 and r.json()["result"] == "not_found", r.text
     assert len(posts(h)) == 1 and cancels(h) == [] and h.vendor.docs["SO"] == []

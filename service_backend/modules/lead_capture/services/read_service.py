@@ -13,7 +13,7 @@ from sqlalchemy.orm import Session
 
 from .. import schemas
 from ..mapping import parse_meta_time
-from ..models import LcApiKey, LcDelivery, LcLead, LcSource, LcWebhookEndpoint
+from ..models import SOURCE_ROUTING_STATES, LcApiKey, LcDelivery, LcLead, LcSource, LcWebhookEndpoint
 from . import key_service
 from .connect_service import get_settings
 from .leadgen_service import lead_item
@@ -52,6 +52,10 @@ def source_item(row: LcSource) -> schemas.SourceItem:
         lastLeadAt=row.last_lead_at,
         backfillLastRunAt=row.backfill_last_run_at,
         backfillLastError=row.backfill_last_error,
+        accountEmail=row.account_email,
+        problem=schemas.SourceProblem(**row.problem_json)
+        if row.problem_json and row.status in SOURCE_ROUTING_STATES
+        else None,
         createdAt=row.created_at,
     )
 
@@ -79,6 +83,7 @@ def key_item(row: LcApiKey) -> schemas.KeyItem:
         id=row.id,
         name=row.name,
         keyMasked=key_service.masked(row),
+        scope=key_service.scope_of(row),
         allowedOrigins=list(row.allowed_origins_json or []),
         createdAt=row.created_at,
         lastUsedAt=row.last_used_at,
@@ -160,11 +165,12 @@ def pull_leads(
     limit: int = 50,
 ) -> schemas.LeadPage:
     """Leads in (received_at, id) order. ``cursor`` (from the previous page)
-    wins over ``since``. Each item has the webhook ``data`` shape."""
+    wins over ``since``. Each item has the webhook ``data`` shape. A cleaned
+    lead is left out."""
     limit = max(1, min(int(limit or 50), MAX_PAGE))
     q = db.query(LcLead, LcSource).join(
         LcSource, and_(LcSource.id == LcLead.source_id, LcSource.tenant_id == tenant_id)
-    ).filter(LcLead.tenant_id == tenant_id)
+    ).filter(LcLead.tenant_id == tenant_id, LcLead.purged_at.is_(None))
     q = q.filter(LcLead.received_at <= datetime.now(timezone.utc) - timedelta(seconds=PULL_SETTLE_SECONDS))
     if source_id:
         q = q.filter(LcLead.source_id == source_id)

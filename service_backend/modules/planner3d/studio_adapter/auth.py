@@ -3,7 +3,8 @@
 The CRM asks for a ticket with its planner3d gateway key; the EDS copy trades it once, within 60 s, for a
 studio token. The token is an HS256 JWT on a key DERIVED from ``jwt_secret`` (label ``planner3d-studio``),
 so it can never pass as an SS user token and an SS user token never passes here. Each request re-checks
-that the tenant may sign in, planner3d is active and the company code is active.
+that the tenant may sign in, planner3d is active, the company code is active and the studio's switch
+(staff or public, 3D Planner settings) is on.
 
 Tickets and tokens are never logged; only a ticket's sha256 is stored.
 """
@@ -16,7 +17,8 @@ from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 from typing import Any, Dict, Optional, Tuple
 
-from jose import JWTError, jwt
+import jwt
+from jwt import PyJWTError
 from sqlalchemy.orm import Session
 
 from app.config import settings
@@ -25,6 +27,7 @@ from ..gateway_auth import module_enabled
 from ..models import P3Company, P3StudioTicket
 from ..services import settings_service
 from ..services.errors import P3Error
+from .guest_cleanup import KEEP_DAYS
 
 TICKET_SECONDS = 60
 TOKEN_HOURS = 8
@@ -75,14 +78,15 @@ _GUEST_DENIED = "Not available as a guest."
 # ── tickets ─────────────────────────────────────────────────────────────────
 
 def _lead(raw: Any) -> Optional[Dict[str, Optional[str]]]:
-    """The optional CRM lead on a ticket (slice 3 D1): ``{id, code, customer}``, or 422."""
+    """The optional CRM lead on a ticket (slice 3 D1): ``{id, code, customer, designId}``, or 422.
+    ``designId`` is the design the CRM holds for the lead: a customer's own, to be opened (``contact.take_over``)."""
     if raw is None:
         return None
-    bad = P3Error(422, "invalid_request", "lead needs an id (up to 64 characters), with an optional code and customer.")
+    bad = P3Error(422, "invalid_request", "lead needs an id (up to 64 characters), with an optional code, customer and designId.")
     if not isinstance(raw, dict):
         raise bad
     out: Dict[str, Optional[str]] = {}
-    for field, limit, required in (("id", 64, True), ("code", 64, False), ("customer", 200, False)):
+    for field, limit, required in (("id", 64, True), ("code", 64, False), ("customer", 200, False), ("designId", 64, False)):
         value = raw.get(field)
         if value is None and not required:
             out[field] = None
@@ -105,6 +109,8 @@ def issue_ticket(db: Session, tenant_id: str, company: Any, user: Any, lead: Any
         )
     if row is None or not row.active:
         raise P3Error(404, "not_found", "No active company with this code for this key.")
+    if not settings_service.studio_staff_enabled(db, tenant_id):
+        raise P3Error(409, "designer_off", "The designer is not set up.")
     u = user if isinstance(user, dict) else {}
     ref, name, role = _text(u.get("id"), 100), _text(u.get("name"), 200), u.get("role")
     if not ref or not name or role not in ROLES:
@@ -150,6 +156,8 @@ def redeem(db: Session, ticket: Any) -> Optional[Launch]:
     company = db.get(P3Company, row.company_id)
     if company is None or not company.active or not module_enabled(db, row.tenant_id):
         return None
+    if not settings_service.studio_staff_enabled(db, row.tenant_id):
+        return None
     expires = now + timedelta(hours=TOKEN_HOURS)
     claims = {
         "aud": AUDIENCE, "iat": int(now.timestamp()), "exp": int(expires.timestamp()),
@@ -181,18 +189,20 @@ def bearer(authorization: Optional[str]) -> Optional[str]:
     return token.strip()
 
 
-def resolve(db: Session, authorization: Optional[str], guest_scope: Any = None) -> StudioUser:
+def resolve(db: Session, authorization: Optional[str], guest_scope: Any = None, *, returning: bool = False) -> StudioUser:
     """The studio user of the request. 401 = no usable token, 403 = tenant/module/company off, or a guest
-    outside ``guest_scope`` (None = no guest; ``GUEST_CATALOGUE``; or the design id the route acts on)."""
+    outside ``guest_scope`` (None = no guest; ``GUEST_CATALOGUE``; or the design id the route acts on).
+    ``returning`` is for ``guest.resume`` only: a visitor's token counts for ``KEEP_DAYS`` from its issue, although it has
+    ended, and nobody else's does."""
     token = bearer(authorization)
     if token is None:
         raise P3Error(401, "unauthorized", "Sign in again from the CRM.")
     try:
-        claims = jwt.decode(token, _key(), algorithms=[_ALG], audience=AUDIENCE, options={"verify_exp": False})
-    except JWTError:
+        claims = jwt.decode(token, _key(), algorithms=[_ALG], audience=AUDIENCE, options={"verify_exp": False, "verify_iat": False})
+    except PyJWTError:
         raise P3Error(401, "unauthorized", "Sign in again from the CRM.") from None
     exp = claims.get("exp")
-    if not isinstance(exp, (int, float)) or exp <= _now().timestamp():
+    if not isinstance(exp, (int, float)) or (not returning and exp <= _now().timestamp()):
         raise P3Error(401, "unauthorized", "Sign in again from the CRM.")
     tid, cid, sub, name, role = (claims.get(k) for k in ("tid", "cid", "sub", "name", "role"))
     if not all(isinstance(v, str) and v for v in (tid, cid, sub, name)) or role not in ROLES:
@@ -204,12 +214,15 @@ def resolve(db: Session, authorization: Optional[str], guest_scope: Any = None) 
                 or len(did) > 64 or not isinstance(iat, (int, float)) or exp - iat > GUEST_HOURS * 3600):
             raise P3Error(401, "unauthorized", "Sign in again from the CRM.")
         guest = True
+    if returning and (not guest or claims["iat"] + KEEP_DAYS * 86400 <= _now().timestamp()):
+        raise P3Error(401, "unauthorized", "Open the designer again from the link.")
     company = db.get(P3Company, cid)
     if company is None or company.tenant_id != tid or not company.active or not module_enabled(db, tid):
         raise P3Error(403, "forbidden", "The designer studio is not available for this company now.")
-    if guest:
-        if not settings_service.public_planner_enabled(db, tid):
-            raise P3Error(403, "forbidden", "The designer studio is not available for this company now.")
+    switch = settings_service.studio_public_enabled if guest else settings_service.studio_staff_enabled
+    if not switch(db, tid):
+        raise P3Error(403, "forbidden", "The designer studio is not available for this company now.")
+    if guest and not returning:
         if guest_scope is None or (guest_scope is not GUEST_CATALOGUE and guest_scope != did):
             raise P3Error(403, "forbidden", _GUEST_DENIED)
     return StudioUser(tid, cid, company.code, sub, name, role, guest=guest, design_id=did)

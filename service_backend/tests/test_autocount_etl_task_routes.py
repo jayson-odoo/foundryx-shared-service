@@ -611,8 +611,9 @@ def test_a_source_connect_failure_at_preview_fails_the_job_cleanly(client, sessi
     company_id, sql_id = rig
     db = session_factory()
     conn = db.get(Connection, sql_id)
-    # Port 1 is closed - refused immediately, no network wait needed (the
-    # same fixture the SQL-source runtime tests use).
+    # A host that cannot be reached: FOSS-22 refuses 127.0.0.1 before any
+    # socket opens, so the failure is the host guard's operator sentence.
+    # Either way the job must fail cleanly with no credential in the error.
     conn.config_json = {**conn.config_json, "host": "127.0.0.1", "port": "1"}
     db.commit()
     db.close()

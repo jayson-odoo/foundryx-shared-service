@@ -4,6 +4,7 @@ import { PRESETS, TRANSFORM_PRESET } from '@/lib/autocount-formula';
 import type {
   AutocountDeliveryMode,
   AutocountEtlStatus,
+  AutocountEtlTask,
   AutocountJobStatus,
   AutocountPullSnapshotStatus,
   AutocountRunMode,
@@ -213,10 +214,14 @@ export const AC_SQL_DB_ENTITY_TYPES: string[] = [
   'ar_outstanding',
   // SS-AR-KNOCKOFFS - the per-document knock-off record (contract 2.17).
   'ar_knockoffs',
+  // AR-DOCS-FEED-SS - every receivable document and its matches (contract 2.26).
+  'ar_documents',
   // SS-GL-JOURNALS - the per-month GL journal lines record (contract 2.19).
   'gl_journal_lines',
   // GL-ACCOUNTS-SS - one book's whole chart of accounts (contract 2.20).
   'gl_accounts',
+  // AUTOCOUNT-USERS-SS - AutoCount's own user list, a sql_db-only master.
+  'external_user',
 ];
 
 /**
@@ -486,6 +491,45 @@ export function applyPreset(key: string): { transform: string; formula: string |
  */
 export function entityLabel(entityType: string): string {
   return humanizeFieldKey(entityType);
+}
+
+/** "sales orders", "categories": the entity label for more than one of them. */
+export function entityLabelMany(entityType: string): string {
+  const label = entityLabel(entityType);
+  // An acronym keeps its capitals ("AR knock-offs").
+  const one = /^[A-Z]{2}/.test(label) ? label : label.charAt(0).toLowerCase() + label.slice(1);
+  if (one.endsWith('s')) return one;
+  if (/[^aeiou]y$/.test(one)) return `${one.slice(0, -1)}ies`;
+  return /(ch|sh|x)$/.test(one) ? `${one}es` : `${one}s`;
+}
+
+/** What the task page says while a re-push is on or something waits after a
+ * run; null = nothing to say. The states come from the server
+ * (`task.repush.state`), this only words them. */
+export function sendStatusLine(
+  task: Pick<
+    AutocountEtlTask,
+    'entityType' | 'etlStatus' | 'lastRunAt' | 'waitingToSend' | 'repush' | 'sendResumesAt'
+  >,
+  formatResume: (iso: string) => string,
+): string | null {
+  const waiting = task.waitingToSend ?? 0;
+  const on = task.repush != null && task.repush.state !== 'done';
+  if (!on && (waiting === 0 || !task.lastRunAt)) return null;
+  const count = waiting.toLocaleString('en-US');
+  if (task.etlStatus === 'paused') {
+    return waiting > 0 ? `Paused, ${count} waiting to be sent` : 'Re-push: paused';
+  }
+  if (task.sendResumesAt && waiting > 0) {
+    return `${count} waiting, goes on at ${formatResume(task.sendResumesAt)}`;
+  }
+  const parts = [
+    ...(task.repush?.state === 'reading' ? [`reading ${entityLabelMany(task.entityType)}`] : []),
+    ...(waiting > 0 ? [`${count} waiting to be sent`] : []),
+    // The last answer is in; the next run writes the time, then it is done.
+    ...(task.repush?.state === 'sending' && waiting === 0 ? ['finishing'] : []),
+  ];
+  return `${on ? 'Re-push: ' : ''}${parts.join(', ')}`;
 }
 
 export function syncModeLabel(mode: string): string {

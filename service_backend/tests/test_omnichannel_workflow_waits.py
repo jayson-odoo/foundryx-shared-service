@@ -611,6 +611,34 @@ def test_wait_duration_is_validated_and_capped(session_factory):
         db.close()
 
 
+def test_wait_step_takes_seconds_as_its_unit(session_factory):
+    """The Wait step offers seconds beside minutes, hours and days (asked for
+    in the workflow builder feedback of 23 Dec 2026), and a seconds wait parks
+    on a deadline that many seconds ahead."""
+    from app.workflow_engine.registry import get_action
+    from app.workflow_engine.parking import WorkflowPaused
+
+    unit = next(f for f in get_action("omnichannel.wait").fields if f.key == "waitUnit")
+    assert [o["value"] for o in unit.options] == ["seconds", "minutes", "hours", "days"]
+
+    db = session_factory()
+    try:
+        ctx = {
+            "_workflow.runId": "r",
+            "_workflow.workflowId": "w",
+            "_workflow.nodeId": "n",
+            "_workflow.canPark": True,
+        }
+        before = _now()
+        with pytest.raises(WorkflowPaused):
+            omnichannel_wait(db, DEFAULT_TENANT_ID, {"waitValue": "30", "waitUnit": "seconds"}, ctx)
+        after = _now()
+        (deadline,) = [w.deadline_at for w in _wait_rows(db)]
+        assert before + timedelta(seconds=30) <= deadline <= after + timedelta(seconds=30)
+    finally:
+        db.close()
+
+
 # ── AC-WFP-51: publish refuses a non-serialized Ask graph ───────────────────
 def test_publish_refuses_an_ask_graph_without_serialized_execution(session_factory):
     db = session_factory()

@@ -26,12 +26,12 @@ cd "$(dirname "$0")/.."   # repo root containing docker-compose.yml
 : "${APP_DOMAIN:?must be set (the single domain, e.g. icp-demo.foundryx.my)}"
 : "${TLS_EMAIL:?must be set (Caddy ACME email)}"
 BACKEND_PATH="${BACKEND_PATH:-/be}"   # path prefix the backend is served under
-# Sorento designer studio (ECOHUB-DESIGNER-FORK): OPT-IN. Only with STUDIO_IMAGE
-# set (env or .env) is it pulled, started after the swap and routed at /studio/*.
+# Sorento designer studio: hosted once its image is pinned in docker-compose.yml (services.studio.image;
+# the tag "unset" = not hosted). Then it is pulled, started after the swap and routed at /studio/*.
+# Who may open it is data: the two switches in 3D Planner settings.
+STUDIO_PIN=$(awk '/^  studio:/{s=1;next} s&&/^  [^ ]/{exit} s&&$1=="image:"{gsub(/["\047]/,"",$2);print $2;exit}' docker-compose.yml 2>/dev/null || true)
 STUDIO_ENABLED=0
-if [ -n "${STUDIO_IMAGE:-}" ] || grep -qE '^STUDIO_IMAGE=.+' .env 2>/dev/null; then STUDIO_ENABLED=1; fi
-STUDIO_HOST_PORT="${STUDIO_HOST_PORT:-$(sed -n 's/^STUDIO_HOST_PORT=//p' .env 2>/dev/null | tail -1)}"
-STUDIO_HOST_PORT="${STUDIO_HOST_PORT:-3300}"
+case "$STUDIO_PIN" in ""|*:unset) ;; *) STUDIO_ENABLED=1 ;; esac
 export IMAGE_TAG
 
 # REDIS_PASSWORD: ONE reader used by the pre-flight check below and by the Redis
@@ -96,9 +96,11 @@ TICK_SECONDS=2
 # remotely. Taken BEFORE .active_color is read. The kernel drops the lock when
 # this process exits, however it exits (no stale-lock cleanup needed).
 DEPLOY_LOCK_FILE="${DEPLOY_LOCK_FILE:-.blue_green_deploy.lock}"
-# 5 min: a full deploy itself can take ~11 min worst case (4 min health + drain
-# + 4 x 90s worker gates), and wait + deploy must fit the CI step's 18 min.
-DEPLOY_LOCK_TIMEOUT_SECONDS="${DEPLOY_LOCK_TIMEOUT_SECONDS:-300}"
+# 6 min: a full deploy itself can wait 18 min worst case (2 x 4 min health +
+# release counts + drain + 6 x 90s worker gates), the designer studio after it at most 6 min (step
+# 7d), and ssh port + lock + deploy + studio must fit the CI step's 35 min, with
+# the rest left for the image pulls.
+DEPLOY_LOCK_TIMEOUT_SECONDS="${DEPLOY_LOCK_TIMEOUT_SECONDS:-360}"
 if ! command -v flock >/dev/null 2>&1; then
   echo "::error::DEPLOY ABORTED (flock not found - install util-linux). Refusing to deploy without the deploy lock." >&2
   exit 1
@@ -277,16 +279,54 @@ NEW_BACKEND_CID=$(docker compose ps -q "backend_${NEW}")
 docker exec "$NEW_BACKEND_CID" python -m modules.autocount.write_back.admin check-line-notes \
   || abort_new_color backend "AutoCount line notes check failed"
 
+# 3c. Report only: count of embed connections and Feedback tenants to check before the next releases. Two lines of
+#     numbers (public logs). timeout ends the docker client; the counts set their own statement and lock timeouts in
+#     the container. A failure or a count out of time prints "unknown"; it never stops the deploy.
+echo "==> Counting embed connections and Feedback tenants"
+timeout -k 5 15 docker exec "$NEW_BACKEND_CID" python -m modules.ideation.release_check 2>/dev/null || { echo "EMBED_PRODUCT_OTHER_TENANT unknown"; echo "FEEDBACK_WILL_BE_ADDED unknown"; }
+
+# `within <seconds> <command>`: the command with a time limit, killed 2 s after it.
+within() { if command -v timeout >/dev/null 2>&1; then timeout -k 2 "$@"; else shift; "$@"; fi; }
+# `studio_answers <seconds> <tries>`: the designer studio's container runs and its own health page answers.
+studio_answers() {
+  within "$1" bash -c 'for i in $(seq 1 "$1"); do [ "$i" = 1 ] || sleep 2; [ "$(docker inspect --format="{{.State.Status}}" "$2" 2>/dev/null)" = running ] && curl -fsS -o /dev/null --max-time 2 "$3" 2>/dev/null && exit 0; done; exit 1' \
+    _ "$2" foundryx_ss_studio http://127.0.0.1:3300/studio/api/health
+}
+
 # 4. Swap Caddy to the new color (rewrite fragment + graceful reload).
 echo "==> Swapping Caddy to ${NEW} (frontend:${NEW_FE_PORT} backend:${NEW_BE_PORT} under ${BACKEND_PATH})"
-# The studio keeps the /studio prefix (handle, not handle_path): its basePath is /studio.
-STUDIO_CADDY=""
-if [ "$STUDIO_ENABLED" = "1" ]; then
-  STUDIO_CADDY=$(printf '\t# Sorento designer studio (opt-in, STUDIO_IMAGE).\n\thandle /studio/* {\n\t\treverse_proxy 127.0.0.1:%s {\n\t\t\theader_up Host {host}\n\t\t}\n\t}\n_' "$STUDIO_HOST_PORT")
-  STUDIO_CADDY="${STUDIO_CADDY%_}"
-fi
-TMP_CADDY=$(mktemp)
-cat > "$TMP_CADDY" <<EOF
+# The studio keeps the /studio prefix (handle, not handle_path): its basePath is /studio. The bare /studio is its home page.
+# It reads at most 40 MB of a request (a 30 MB plan file, or a 15 MB picture as text), so a larger body is refused here.
+# X-Studio-Client = the visitor's own address, for the public page's limits. Every request sets it (one of the two
+# matchers always fits), so a copy the visitor sends never gets through. Cloudflare's own servers (published at
+# https://www.cloudflare.com/ips/, read 2026-12-22) name the client in CF-Connecting-IP; anyone else is the client.
+CLOUDFLARE_RANGES="173.245.48.0/20 103.21.244.0/22 103.22.200.0/22 103.31.4.0/22 141.101.64.0/18 108.162.192.0/18 190.93.240.0/20 188.114.96.0/20 197.234.240.0/22 198.41.128.0/17 162.158.0.0/15 104.16.0.0/13 104.24.0.0/14 172.64.0.0/13 131.0.72.0/22 2400:cb00::/32 2606:4700::/32 2803:f800::/32 2405:b500::/32 2405:8100::/32 2a06:98c0::/29 2c0f:f248::/32"
+STUDIO_CADDY=$(cat <<EOF
+	# Sorento designer studio.
+	@studio path /studio /studio/*
+	handle @studio {
+		request_body {
+			max_size 40MiB
+		}
+		@cloudflare remote_ip ${CLOUDFLARE_RANGES}
+		@direct not remote_ip ${CLOUDFLARE_RANGES}
+		request_header @cloudflare X-Studio-Client {http.request.header.CF-Connecting-IP}
+		request_header @direct X-Studio-Client {remote_host}
+		reverse_proxy 127.0.0.1:3300 {
+			header_up Host {host}
+		}
+	}
+_
+EOF
+)
+STUDIO_CADDY="${STUDIO_CADDY%_}"
+# `write_site <0|1>`: the site file, with the studio's route or without it. /studio is routed only while the studio
+# answers; without the route it is the platform's own not-found page.
+write_site() {
+  local tmp studio=""
+  [ "$1" = 0 ] || studio="$STUDIO_CADDY"
+  tmp=$(mktemp) || return 1
+  cat > "$tmp" <<EOF || { rm -f "$tmp"; return 1; }
 # Managed by blue_green_deploy.sh - do not edit by hand. Active color: ${NEW}.
 ${APP_DOMAIN} {
 	# Claude connector OAuth discovery (RFC 9728 / RFC 8414 path insertion): for
@@ -308,7 +348,7 @@ ${APP_DOMAIN} {
 			header_up Host {host}
 		}
 	}
-${STUDIO_CADDY}	# Everything else -> frontend (Next pages + /api/auth NextAuth).
+${studio}	# Everything else -> frontend (Next pages + /api/auth NextAuth).
 	handle {
 		reverse_proxy 127.0.0.1:${NEW_FE_PORT} {
 			header_up Host {host}
@@ -323,8 +363,12 @@ ${STUDIO_CADDY}	# Everything else -> frontend (Next pages + /api/auth NextAuth).
 	tls ${TLS_EMAIL}
 }
 EOF
-sudo install -m 0644 "$TMP_CADDY" "$CADDY_SITE_FILE"
-rm -f "$TMP_CADDY"
+  sudo install -m 0644 "$tmp" "$CADDY_SITE_FILE" || { rm -f "$tmp"; return 1; }
+  rm -f "$tmp"
+}
+STUDIO_ROUTED=0
+if [ "$STUDIO_ENABLED" = "1" ] && studio_answers 10 3; then STUDIO_ROUTED=1; fi
+write_site "$STUDIO_ROUTED"
 sudo caddy validate --config "$CADDY_CONFIG" --adapter caddyfile
 sudo caddy reload --config "$CADDY_CONFIG" --adapter caddyfile
 
@@ -342,11 +386,6 @@ echo "==> Recreating Celery workers + beat on new image"
 # The Planner 3D script runner first (no db/redis/env; NOT health-gated: a runner
 # problem only fails Claude 3D jobs with a plain message, never the release).
 docker compose up -d --force-recreate --no-deps planner3d_runner || echo "::warning::planner3d_runner did not start - Claude 3D jobs will fail until it does"
-# The designer studio (opt-in): NOT health-gated, a studio problem never fails the release.
-if [ "$STUDIO_ENABLED" = "1" ]; then
-  { docker compose --profile studio pull studio && docker compose --profile studio up -d --no-deps studio; } \
-    || echo "::warning::studio did not start - the designer studio at /studio is down until it does"
-fi
 docker compose up -d --force-recreate --no-deps worker_workflow worker_jobs worker_jobs_docs worker_omni worker_planner3d beat
 
 # 6b. Health-gate the celery containers (sorento-crm pattern: a positive
@@ -441,6 +480,64 @@ if ! grep -q 'NOAUTH' <<<"$noauth_reply"; then
   exit 1
 fi
 echo "    redis authenticated PING ok, unauthenticated refused"
+
+# 7d. The designer studio, last: everything the release itself needs is done, so a slow or refusing registry can only
+#     cost the studio. NOT health-gated, a studio problem never fails the release. Its cookie secret is derived from
+#     the master secret inside the new backend and reaches compose in a private file that is removed at once: never in
+#     .env, on a command line or in the log. The image is private: it is pulled as the robot account saved in the
+#     Settings > Integrations ("Designer image", see DEPLOY.md), under a throwaway docker config, never the host's own.
+start_studio() (
+  # A subshell, so the trap removes the folder on every way out, a killed deploy included. A deploy killed the hard
+  # way (KILL, power) runs no trap: the next one, which holds the deploy lock, removes what it left.
+  rm -rf "${TMPDIR:-/tmp}"/foundryx-studio.* || true
+  work=$(mktemp -d "${TMPDIR:-/tmp}/foundryx-studio.XXXXXX") || exit 1
+  # These limits and route_studio's add up to less than the lock wait above: a CI retry then gets the lock.
+  # Signed out too: a host with its own credential store keeps the token there, not in the folder.
+  cleanup() { within 8 docker --config "$work/docker" logout ghcr.io >/dev/null 2>&1; rm -rf "$work"; }
+  trap cleanup EXIT
+  trap 'exit 1' HUP INT TERM
+  mkdir "$work/docker" || exit 1
+  login=$(within 20 docker exec "$NEW_BACKEND_CID" python -m modules.planner3d.studio_adapter.image_registry | tail -1)
+  if ! [[ "$login" =~ ^[A-Za-z0-9-]+:[A-Za-z0-9_]+$ ]]; then
+    echo "::warning::no sign-in for the designer image - add \"Designer image\" in Settings > Integrations"
+    exit 1
+  fi
+  printf '%s' "${login#*:}" | within 20 docker --config "$work/docker" login ghcr.io -u "${login%%:*}" --password-stdin >/dev/null || exit 1
+  within 160 docker --config "$work/docker" pull "$STUDIO_PIN" || exit 1
+  secret=$(within 20 docker exec "$NEW_BACKEND_CID" python -m modules.planner3d.studio_adapter.session_secret | tail -1)
+  [[ "$secret" =~ ^[0-9a-f]{64}$ ]] || exit 1
+  override="$work/override.yml"
+  printf 'services:\n  studio:\n    environment:\n      AUTH_SECRET: "%s"\n' "$secret" > "$override" || exit 1
+  within 60 docker compose -f docker-compose.yml -f "$override" --profile studio up -d --no-deps studio
+)
+# The route follows the studio: written once it answers, taken out when it no longer does. When Caddy refuses the new
+# file, or the reload does not end well, the old one goes back and is loaded again: the file is always what Caddy runs.
+route_studio() (
+  old=$(mktemp) || exit 1
+  trap 'rm -f "$old"' EXIT
+  cat "$CADDY_SITE_FILE" > "$old" || exit 1
+  write_site "$1" && within 5 sudo caddy validate --config "$CADDY_CONFIG" --adapter caddyfile \
+    && within 5 sudo caddy reload --config "$CADDY_CONFIG" --adapter caddyfile && exit 0
+  sudo install -m 0644 "$old" "$CADDY_SITE_FILE"
+  within 5 sudo caddy reload --config "$CADDY_CONFIG" --adapter caddyfile
+  exit 1
+)
+if [ "$STUDIO_ENABLED" = "1" ]; then
+  echo "==> Starting the designer studio"
+  started=1
+  start_studio || { started=0; echo "::warning::studio did not start - the release itself is complete; check foundryx_ss_studio on the host, then deploy again"; }
+  answers=0
+  if studio_answers 25 "$([ "$started" = 1 ] && echo 12 || echo 3)"; then answers=1; fi
+  if [ "$answers" = 0 ] && [ "$started" = 1 ]; then echo "::warning::the studio was started but does not answer - check foundryx_ss_studio on the host"; fi
+  if [ "$answers" != "$STUDIO_ROUTED" ]; then
+    if route_studio "$answers"; then STUDIO_ROUTED=$answers; else echo "::warning::the studio route was not changed - the release itself is complete; run caddy validate on the host"; fi
+  fi
+  case "$STUDIO_ROUTED$answers" in
+    11) echo "    /studio is served by the studio" ;;
+    10) echo "    /studio is still routed, but the studio does not answer" ;;
+    *) echo "    /studio is not routed" ;;
+  esac
+fi
 
 # 8. Prune dangling images.
 docker image prune -f >/dev/null || true

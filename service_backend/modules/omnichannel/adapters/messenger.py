@@ -58,6 +58,8 @@ import httpx
 
 from app.services.url_guard import GuardedTransport, UrlGuardError, assert_deliverable
 from app.integrations.meta.pages import MetaPagesMixin, register_page_fields
+
+from .referral import normalise_meta_referral
 from .base import ConnectionStatus, SendError
 from .meta_graph import (
     _meta_error_detail,
@@ -87,7 +89,11 @@ class _TransientFetchError(Exception):
 # completes in plan 32 S5 - `parse_inbound` already normalizes them (S1), so
 # subscribing early costs nothing and avoids a second Meta App Review pass.
 # Source: https://developers.facebook.com/docs/messenger-platform/webhooks
-_SUBSCRIBED_FIELDS = "messages,messaging_postbacks,message_reads,message_deliveries,message_reactions"
+# `messaging_referrals` delivers the referral of an ad click on an EXISTING
+# thread (no message); a first message carries it inline on `message.referral`.
+_SUBSCRIBED_FIELDS = (
+    "messages,messaging_postbacks,messaging_referrals,message_reads,message_deliveries,message_reactions"
+)
 # Declared to core so a subscribe whose current-set read fails still keeps
 # omnichannel's fields (plan 64 D15 fallback).
 register_page_fields("omnichannel", _SUBSCRIBED_FIELDS)
@@ -539,10 +545,46 @@ class MessengerAdapter(MetaPagesMixin):
                 for item in entry.get("messaging") or []:
                     event = self._parse_one(item, page_id)
                     if event is not None:
+                        self._attach_referral(event, item)
                         events.append(event)
+                        continue
+                    standalone = self._parse_standalone_referral(item)
+                    if standalone is not None:
+                        events.append(standalone)
         except (AttributeError, TypeError):
             return []
         return events
+
+    def _referral_platform(self) -> str:
+        return "instagram" if self.channel_type == "INSTAGRAM" else "messenger"
+
+    def _attach_referral(self, event: Dict[str, Any], item: Dict[str, Any]) -> None:
+        """Carry ``message.referral`` / ``postback.referral`` onto the parsed
+        message event as ``referral`` (normalised); a malformed one is dropped
+        and the message still lands."""
+        if event.get("kind") != "message":
+            return
+        holder = item.get("message") if isinstance(item.get("message"), dict) else None
+        if holder is None or "referral" not in holder:
+            holder = item.get("postback") if isinstance(item.get("postback"), dict) else None
+        raw = holder.get("referral") if holder is not None else None
+        referral = normalise_meta_referral(raw, self._referral_platform())
+        if referral is not None:
+            event["referral"] = referral
+
+    def _parse_standalone_referral(self, item: Dict[str, Any]) -> Optional[Dict[str, Any]]:
+        """A ``messaging_referrals`` item: ``messaging[].referral`` with no
+        message, postback or receipt - an ad click on an existing thread."""
+        sender = (item.get("sender") or {}).get("id") if isinstance(item.get("sender"), dict) else None
+        referral = normalise_meta_referral(item.get("referral"), self._referral_platform())
+        if not sender or referral is None:
+            return None
+        return {
+            "kind": "referral",
+            "from": sender,
+            "referral": referral,
+            "timestamp": item.get("timestamp"),
+        }
 
     def _parse_one(self, item: Dict[str, Any], page_id: Optional[str]) -> Optional[Dict[str, Any]]:
         sender = (item.get("sender") or {}).get("id")

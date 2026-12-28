@@ -7,7 +7,7 @@ with a stable, machine-readable ``code`` (plan sprint-1/01 AC-01-36). Internal
 import logging
 from typing import Any, Optional
 
-from fastapi import FastAPI, Request, status
+from fastapi import FastAPI, HTTPException, Request, status
 from fastapi.encoders import jsonable_encoder
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
@@ -48,6 +48,16 @@ class ApiError(Exception):
         if self.details is not None:
             err["details"] = self.details
         return {"error": err}
+
+
+class FieldRefusal(HTTPException):
+    """A refused save on an internal endpoint that knows which form field is
+    wrong: ``detail`` stays the plain sentence, ``fieldErrors`` sits beside it
+    (``{"config.host": "..."}``, the form's own field names)."""
+
+    def __init__(self, status_code: int, field: str, message: str):
+        super().__init__(status_code, message)
+        self.field_errors = {field: message}
 
 
 def _scrub_secrets(errors: Any) -> Any:
@@ -115,6 +125,13 @@ def install_api_error_handler(app: FastAPI) -> None:
             status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
             content={"detail": BUSY_MESSAGE},
             headers=headers,
+        )
+
+    @app.exception_handler(FieldRefusal)
+    async def _handle_field_refusal(_: Request, exc: FieldRefusal) -> JSONResponse:  # noqa: ANN202
+        return JSONResponse(
+            status_code=exc.status_code,
+            content={"detail": exc.detail, "fieldErrors": exc.field_errors},
         )
 
     @app.exception_handler(ApiError)

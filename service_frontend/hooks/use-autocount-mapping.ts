@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useState } from 'react';
 import { ApiError } from '@/lib/api-client';
-import { isDocumentEntity } from '@/lib/autocount-etl';
+import { hasSqlPreset } from '@/lib/autocount-etl';
 import { autocountService } from '@/services/autocount-service';
 import type {
   AutocountFormulaTestResult,
@@ -153,7 +153,7 @@ export interface UseAutocountMappingPresetsResult {
 
 /**
  * The AutoCount SQL-pack preset(s) for a document entity's Query tab "Use
- * preset" picker (sprint-5/02, AC-02-16/17). A master/GRN entity never
+ * preset" picker (sprint-5/02, AC-02-16/17). An entity without one never
  * fetches - always `[]`, so the picker is simply absent (foolproof-UI).
  */
 export function useAutocountMappingPresets(
@@ -161,10 +161,10 @@ export function useAutocountMappingPresets(
   entityType: string,
 ): UseAutocountMappingPresetsResult {
   const [presets, setPresets] = useState<AutocountMappingPreset[]>([]);
-  const [isLoading, setIsLoading] = useState(isDocumentEntity(entityType));
+  const [isLoading, setIsLoading] = useState(hasSqlPreset(entityType));
 
   useEffect(() => {
-    if (!isDocumentEntity(entityType)) {
+    if (!hasSqlPreset(entityType)) {
       setPresets([]);
       setIsLoading(false);
       return;

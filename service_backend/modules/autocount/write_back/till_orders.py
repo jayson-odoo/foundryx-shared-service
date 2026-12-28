@@ -60,6 +60,7 @@ from modules.autocount.write_back.operations import (
     MATCH_REF,
     NEEDS_ATTENTION,
     OPERATION_IN_PROGRESS,
+    EARLIER_SEND_OPEN,
     PRE_SAVE_REFUSALS,
     OperationService,
 )
@@ -306,8 +307,8 @@ class TillOrderService:
             row.status = TILL_NEEDS_ATTENTION
             return RESULT_NEEDS_ATTENTION
         snapshot = op.snapshot_json if op is not None and isinstance(op.snapshot_json, dict) else {}
-        if outcome == OUTCOME_REFUSED or (
-                outcome == OUTCOME_VENDOR_ERROR and snapshot.get("vendorClass") in PRE_SAVE_REFUSALS):
+        if not snapshot.get(EARLIER_SEND_OPEN) and (outcome == OUTCOME_REFUSED or (
+                outcome == OUTCOME_VENDOR_ERROR and snapshot.get("vendorClass") in PRE_SAVE_REFUSALS)):
             # only what provably saved nothing (the gateway's own release rule); any other vendor refusal may
             # have landed and stays unknown, so the next create or cancel looks it up
             row.status = TILL_FAILED

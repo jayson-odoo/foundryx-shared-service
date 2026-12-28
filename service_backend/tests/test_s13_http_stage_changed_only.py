@@ -298,17 +298,14 @@ def test_c2_after_repush_a_pair_already_dropped_still_stages_a_delete(rig):
     assert deletes[0].source_ref.endswith(":A2")
 
 
-# ── (f) control: a sql_db task's staging is untouched ───────────────────────
+# ── (f) a sql_db task without a change column follows the same rule ───────────────────────
 
 
-def test_f_control_a_sql_db_task_stages_every_record_every_run(session_factory):
-    """AC-13-11(f) - the SQL source reports no changed set at all
-    (`FetchResult.changed_refs` stays ``None`` for every non-HTTP source),
-    so `_stage_documents` must keep staging every mapped record on every
-    run for it, byte-identical to before. This one is a CONTROL: it should
-    already pass today (nothing here is new for the SQL path) and must
-    KEEP passing once AC-13-11 ships - proving the changed-only rule never
-    leaks onto a source that cannot support it."""
+def test_f_a_sql_db_task_without_a_change_column_stages_only_what_changed(session_factory):
+    """SHARED-SERVICE-2 (F633) reverses AC-13-11(f), which kept the SQL path
+    storing every record on every run: above one push portion (5,000 records)
+    such a task never reached zero. It reports its changed set now, so an
+    unchanged, delivered record is not stored again."""
     import sqlalchemy as sa
     from sqlalchemy.pool import StaticPool
 
@@ -413,12 +410,7 @@ def test_f_control_a_sql_db_task_stages_every_record_every_run(session_factory):
         )
         .all()
     )
-    assert len(rows2) == 2, (
-        "control: an unchanged SQL row stages AGAIN every run today (no "
-        "hash comparison at all for the SQL path pre-reconcile) - this "
-        "must stay true, never accidentally narrowed by AC-13-11's HTTP-"
-        "only change"
-    )
+    assert len(rows2) == 1, "an unchanged, delivered SQL row must not be stored again"
     db.close()
     RUNTIME.dispose_all()
 
