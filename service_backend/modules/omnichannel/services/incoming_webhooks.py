@@ -359,6 +359,17 @@ def receive(db: Session, hook_id: str, raw: bytes, *, timestamp: str, signature:
     return False
 
 
+def sweep_requests(db: Session, *, now: Optional[datetime] = None) -> int:
+    """Remove the requests whose time window has passed. Returns how many."""
+    removed = (
+        db.query(IncomingWebhookRequest)
+        .filter(IncomingWebhookRequest.expires_at < (now or datetime.now(timezone.utc)))
+        .delete(synchronize_session=False)
+    )
+    db.commit()
+    return removed
+
+
 def trigger_issues(config: Dict[str, Any], key_pattern) -> List[str]:
     """What stops an Incoming webhook trigger from being published."""
     out: List[str] = []
