@@ -15,7 +15,8 @@ from modules.omnichannel.models import ConversationMessage, WhatsappTemplate
 from modules.omnichannel.services import workflow_waits as waits
 from modules.omnichannel.services.message_service import MessageService
 from tests.test_omnichannel_api_gateway import _now, _seed_open_contact
-from tests.test_omnichannel_assign_to import _answer
+from tests.test_omnichannel_assign_to import _answer, _declared
+from tests.test_omnichannel_condition_contact import READ_CONTACT
 from tests.test_omnichannel_host_call import _json_reply, host_stream  # noqa: F401 - fixture
 from tests.test_omnichannel_host_call_channel import (  # noqa: F401 - fixture
     HOUR,
@@ -25,11 +26,12 @@ from tests.test_omnichannel_host_call_channel import (  # noqa: F401 - fixture
     _inputs,
     _message,
     _pending_run,
+    _register,
     _steps,
     _work,
     world,
 )
-from tests.test_omnichannel_host_field_update_call import KEY
+from tests.test_omnichannel_host_field_update_call import KEY, UPDATE
 from tests.test_omnichannel_webhooks import _process, _wa_payload
 
 TAG = "omnichannel.contact_tag_added"
@@ -292,3 +294,77 @@ def test_asking_again_counts_as_a_send(session_factory, chat, host_stream):
     _sweep(session_factory)
     assert _status(session_factory, run_id) == (RUN_SUCCESS, None)
     assert _channels(calls) == {"assign_staff": chat["old"]}
+
+
+# -- Call Host App ---------------------------------------------------------------
+def _input(key, **extra):
+    return {"key": key, "label": key, "type": "text", "required": False, **extra}
+
+
+def _lead(*inputs):
+    return {"key": "create_lead", "label": "Create lead", "inputs": [_input("name"), *inputs], "outputs": []}
+
+
+def _call(*rows):
+    return _action("lead", "omnichannel.host_call", action="create_lead",
+                   inputs=[{"key": "name", "value": "Sam"}, *rows])
+
+
+def _create_lead(client, session_factory, chat, state, inputs, rows=(), before=(), **event):
+    _register(client, chat["hdr"], *_declared(), UPDATE, READ_CONTACT, _lead(*inputs))
+    state["responses"] = [_json_reply({"result": {}})]
+    run_id = _pending_run(session_factory, chat, _doc(TAG, *before, _call(*rows)), **event)
+    assert _work(session_factory, run_id) == (RUN_SUCCESS, None)
+
+
+@pytest.mark.parametrize("rows", [[], [{"key": "channelId", "value": " "}]], ids=["absent", "blank"])
+def test_an_empty_declared_channel_is_filled(client, session_factory, chat, host_stream, rows):
+    calls, state = host_stream
+    _create_lead(client, session_factory, chat, state, [_input("channelId")], rows)
+    assert _inputs(calls)["create_lead"] == {"name": "Sam", "channelId": chat["old"]}
+
+
+def test_a_filled_channel_follows_the_runs_own_message(client, session_factory, chat, host_stream):
+    calls, state = host_stream
+    _create_lead(client, session_factory, chat, state, [_input("channelId")], before=[_send(chat)])
+    assert _channels(calls) == {"create_lead": chat["new"]}
+
+
+def test_a_filled_channel_is_the_triggers_when_it_names_one(client, session_factory, chat, host_stream):
+    calls, state = host_stream
+    _create_lead(client, session_factory, chat, state, [_input("channelId")], **{"channel.id": chat["new"]})
+    assert _channels(calls) == {"create_lead": chat["new"]}
+
+
+def test_the_channel_is_of_the_contact_the_author_names(client, session_factory, chat, host_stream):
+    calls, state = host_stream
+    someone = _seed_open_contact(session_factory, chat["ws"], phone="+60129999999")
+    _message(session_factory, chat, chat["new"], _now() - HOUR, contact=someone)
+    _create_lead(client, session_factory, chat, state, [_input("contactId"), _input("channelId")],
+                 [{"key": "contactId", "value": someone}])
+    assert _channels(calls) == {"create_lead": chat["new"]}
+
+
+@pytest.mark.parametrize(
+    "value,sent", [("my-own", "my-own"), ("{{ trigger.nothing }}", None)], ids=["text", "a value that came out empty"]
+)
+def test_the_authors_own_channel_wins(client, session_factory, chat, host_stream, value, sent):
+    calls, state = host_stream
+    _create_lead(client, session_factory, chat, state, [_input("channelId")], [{"key": "channelId", "value": value}])
+    assert _channels(calls) == {"create_lead": sent}
+
+
+@pytest.mark.parametrize(
+    "inputs", [[], [_input("channelId", type="number")]], ids=["not declared", "not a text"]
+)
+def test_an_action_without_a_channel_input_gets_nothing(client, session_factory, chat, host_stream, inputs):
+    calls, state = host_stream
+    _create_lead(client, session_factory, chat, state, inputs)
+    assert _inputs(calls)["create_lead"] == {"name": "Sam"}
+
+
+def test_a_contact_without_a_message_fills_nothing(client, session_factory, chat, host_stream):
+    calls, state = host_stream
+    someone = _seed_open_contact(session_factory, chat["ws"], phone="+60129999999")
+    _create_lead(client, session_factory, chat, state, [_input("channelId")], **{"contact.id": someone})
+    assert _inputs(calls)["create_lead"] == {"name": "Sam"}
