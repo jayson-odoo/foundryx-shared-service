@@ -21,6 +21,7 @@ from app.services.url_guard import UrlGuardError, assert_deliverable, call_withi
 from app.workflow_engine.actions.http_actions import perform_request
 from app.workflow_engine.context import render_field, step_key
 
+from ..models import Contact
 from .host_connection_service import connection_secret, creator_key_id, resolve_host
 from .webhook_delivery import sign_body
 from .workflow_actions import ActionError, _owner_workspace, _require_module_active
@@ -73,6 +74,42 @@ def _rendered_inputs(action: Dict[str, Any], config: Dict[str, Any], ctx: Dict[s
             continue
         out[key] = _coerce(raw, field["type"], field["label"])
     return out
+
+
+def _fill_channel(
+    db: Session, tenant_id: str, workspace_id: str, action: Dict[str, Any], config: Dict[str, Any],
+    inputs: Dict[str, Any], ctx: Dict[str, Any],
+) -> None:
+    """Fill the optional text input ``channelId`` the author left empty, by the
+    rule of the other host calls (`host_assign._trigger_channel`, #540), for the
+    contact the ``contactId`` input names, else the run's own. What the author
+    wrote is never replaced, also when it came out empty."""
+    from .host_assign import _trigger_channel  # it imports this module
+
+    declared = next((f for f in action["inputs"] if f["key"] == "channelId"), None)
+    if declared is None or declared["required"] or declared["type"] != "text":
+        return
+    rows = config.get("inputs")
+    for row in rows if isinstance(rows, list) else []:
+        if (
+            isinstance(row, dict)
+            and str(row.get("key") or "").strip() == "channelId"
+            and str(row.get("value") or "").strip()
+        ):
+            return
+    contact_id = str(
+        inputs.get("contactId") or ctx.get("trigger.contact.id") or ctx.get("trigger.record.id") or ""
+    )
+    contact = (
+        db.query(Contact)
+        .filter(
+            Contact.id == contact_id, Contact.tenant_id == tenant_id, Contact.workspace_id == workspace_id
+        )
+        .first()
+    )
+    channel_id = _trigger_channel(db, tenant_id, contact, ctx) if contact is not None else None
+    if channel_id:
+        inputs["channelId"] = channel_id
 
 
 def _result_from(action: Dict[str, Any], reply: Dict[str, Any]) -> Dict[str, Any]:
@@ -167,6 +204,7 @@ def omnichannel_host_call(
     inputs = _rendered_inputs(action, config, ctx)
     if ctx.get("_workflow.sandboxOnly") is True or ctx.get("_workflow.isTest") is True:
         return {"ok": True, "skipped": True}
+    _fill_channel(db, tenant_id, workspace_id, action, config, inputs, ctx)
 
     reply = send_signed(connection, action_key, workspace_id, inputs, ctx)
     out = {"ok": True}

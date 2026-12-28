@@ -11,9 +11,18 @@ from typing import Any, Dict, List, Optional
 
 from sqlalchemy.orm import Session
 
+from app.models.workflow import WorkflowRun
+
 from ..models import Channel, Contact
+from .event_service import _resolve_active_channel_id
 from .host_call import host_for_run, send_signed
-from .workflow_actions import ActionError, _load_contact, _owner_workspace, _require_module_active
+from .workflow_actions import (
+    OWN_MESSAGES,
+    ActionError,
+    _load_contact,
+    _owner_workspace,
+    _require_module_active,
+)
 
 ACTION_KEY = "assign_staff"
 MODES = (
@@ -43,11 +52,32 @@ def staff_ids(value: Any) -> List[str]:
 
 
 def _trigger_channel(db: Session, tenant_id: str, contact: Contact, ctx: Dict[str, Any]) -> Optional[str]:
-    """The channel of the message or conversation that started the run, when
-    this contact started it and the channel is in their workspace."""
+    """The channel a signed host call names, when it is in the contact's
+    workspace: the one of the message or conversation that started the run, when
+    this contact started it. Otherwise (a tag, a close, a field, a stage) the
+    one of the run's own latest message with this contact (`OWN_MESSAGES`), else
+    the one of the contact's latest message when the run was created (#540).
+
+    Both are stored on the run: a second try, and a step after a wait, name the
+    same conversation as the first, even when the customer has since written on
+    another channel."""
     started_by = str(ctx.get("trigger.contact.id") or "")
-    channel_id = str(ctx.get("trigger.channel.id") or ctx.get("trigger.channelId") or "")
-    if not channel_id or started_by not in ("", contact.id):
+    trigger_channel = str(ctx.get("trigger.channel.id") or ctx.get("trigger.channelId") or "")
+    channel_id: Optional[str] = trigger_channel if started_by in ("", contact.id) else None
+    own = ctx.get(OWN_MESSAGES)
+    if not channel_id and own:
+        channel_id = _resolve_active_channel_id(db, contact, only=own)
+    if not channel_id and not trigger_channel:
+        run_created_at = (
+            db.query(WorkflowRun.created_at)
+            .filter(
+                WorkflowRun.id == str(ctx.get("_workflow.runId") or ""),
+                WorkflowRun.tenant_id == tenant_id,
+            )
+            .scalar()
+        )
+        channel_id = _resolve_active_channel_id(db, contact, at=run_created_at)
+    if not channel_id:
         return None
     return (
         db.query(Channel.id)

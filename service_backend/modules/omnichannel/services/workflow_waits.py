@@ -32,7 +32,7 @@ from app.models.workflow import (
     WorkflowRunNode,
 )
 
-from ..models import Contact, WorkflowWait
+from ..models import Contact, ConversationMessage, WorkflowWait
 
 logger = logging.getLogger(__name__)
 
@@ -336,12 +336,43 @@ def _run_state(db: Session, snap: Dict[str, Any]) -> str:
     return _PARKING if status in (RUN_PENDING, RUN_RUNNING) else _GONE
 
 
+def own_messages(
+    db: Session, snap: Dict[str, Any], reply_id: Optional[str] = None
+) -> Dict[str, List[str]]:
+    """The run's own messages (`OWN_MESSAGES`) as its next steps read them: the
+    ones that failed since are dropped, and the question asked again and the
+    reply that ends the wait are added. Settled here, once, and saved with the
+    resume, so a repeated step reads the same."""
+    from .workflow_actions import OWN_MESSAGES
+
+    state = (
+        db.query(WorkflowRun.resume_state_json)
+        .filter(WorkflowRun.id == snap["run_id"], WorkflowRun.tenant_id == snap["tenant_id"])
+        .scalar()
+    ) or {}
+    ids = [*((state.get("ctx") or {}).get(OWN_MESSAGES) or []), *(snap["spec"].get("askedAgain") or [])]
+    if reply_id:
+        ids.append(reply_id)
+    if not ids:
+        return {}
+    failed = {
+        row[0]
+        for row in db.query(ConversationMessage.id).filter(
+            ConversationMessage.tenant_id == snap["tenant_id"],
+            ConversationMessage.id.in_(ids),
+            ConversationMessage.delivery_status == "FAILED",
+        )
+    }
+    return {OWN_MESSAGES: [i for i in ids if i not in failed]}
+
+
 def _claim_and_resume(
     db: Session,
     snap: Dict[str, Any],
     *,
     branch: Optional[str],
     output: Dict[str, Any],
+    context: Dict[str, Any],
     failure: Optional[str] = None,
 ) -> bool:
     """Claim a parked run's wait and resume it in ONE commit (`resume_run`
@@ -359,6 +390,7 @@ def _claim_and_resume(
         resumed = bool(deleted) and resume_run(
             db, snap["run_id"], snap["tenant_id"],
             node_id=snap["node_id"], output=output, branch=branch, failure=failure,
+            context=context,
         ) is not None
     except Exception:
         db.rollback()
@@ -402,7 +434,7 @@ def _send(db: Session, snap: Dict[str, Any], body: str) -> None:
 
     spec = snap["spec"]
     try:
-        MessageService(db).send_message(
+        item = MessageService(db).send_message(
             snap["contact_id"],
             snap["tenant_id"],
             actor_user_id=None,
@@ -413,6 +445,16 @@ def _send(db: Session, snap: Dict[str, Any], body: str) -> None:
             # (D-A7-6).
             actor_is_human=False,
         )
+        # The run is parked, so its context cannot be written: kept on the wait.
+        db.query(WorkflowWait).filter(
+            WorkflowWait.id == snap["id"], WorkflowWait.tenant_id == snap["tenant_id"]
+        ).update(
+            {WorkflowWait.answer_spec_json: {
+                **spec, "askedAgain": [*(spec.get("askedAgain") or []), item.id]
+            }},
+            synchronize_session=False,
+        )
+        db.commit()
     except Exception:  # noqa: BLE001 - a failed re-ask never breaks the pipeline
         logger.exception("workflow wait %s: re-ask send failed", snap["id"])
 
@@ -432,7 +474,9 @@ def _invalid_is_wired(db: Session, snap: Dict[str, Any]) -> bool:
     )
 
 
-def _save_answer(db: Session, snap: Dict[str, Any], value: Any) -> Optional[str]:
+def _save_answer(
+    db: Session, snap: Dict[str, Any], value: Any, context: Dict[str, Any]
+) -> Optional[str]:
     """Put a valid answer on the contact (field, tag) before the run goes on,
     through the same actions the Update contact field and Add tag steps use.
     Returns why it could not be saved, or ``None``."""
@@ -449,7 +493,7 @@ def _save_answer(db: Session, snap: Dict[str, Any], value: Any) -> Optional[str]
         .filter(WorkflowRun.id == snap["run_id"], WorkflowRun.tenant_id == snap["tenant_id"])
         .first()
     )
-    ctx = dict((run.resume_state_json or {}).get("ctx") or {})
+    ctx = {**((run.resume_state_json or {}).get("ctx") or {}), **context}
     # The answer is the contact's own text: it goes in as a value, never as a
     # template that could name other run values.
     ctx["_answer.value"] = str(value)
@@ -505,6 +549,7 @@ def resume_from_inbound(
     text: Optional[str],
     arrived_at: Optional[datetime] = None,
     location: Optional[Dict[str, Any]] = None,
+    message_id: Optional[str] = None,
 ) -> bool:
     """The inbound hook (AC-WFP-45/46/47). Returns True when the message was
     CONSUMED by an open question - the caller then skips its
@@ -529,15 +574,16 @@ def resume_from_inbound(
     ok, output = validate_answer(spec, text, location)
     if ok:
         failure = None
+        context = own_messages(db, snap, message_id)
         if spec.get("saveFieldKey") or spec.get("saveTagId"):
             # One message saves: the same slot claim a re-ask takes.
             if not _claim_retry(db, snap, snap["retry_count"]):
                 return True
-            failure = _save_answer(db, snap, output["answer"])
+            failure = _save_answer(db, snap, output["answer"], context)
         # False = lost the race, another worker resumed it.
         return _claim_and_resume(
             db, snap, branch=PORT_ANSWER, output={**output, "timedOut": False, "reason": ""},
-            failure=failure,
+            context=context, failure=failure,
         )
 
     retry_limit = int(spec.get("retryLimit") or 0)
@@ -555,6 +601,7 @@ def resume_from_inbound(
         db,
         snap,
         branch=PORT_INVALID if invalid else PORT_TIMEOUT,
+        context=own_messages(db, snap, message_id),
         output={
             "answer": None,
             "answerRaw": (text or "").strip(),
@@ -648,12 +695,12 @@ def sweep_due_waits(
                 continue
             if snap["kind"] == KIND_DELAY:
                 done = _claim_and_resume(
-                    db, snap, branch=None,
+                    db, snap, branch=None, context=own_messages(db, snap),
                     output={"resumedAt": current.isoformat().replace("+00:00", "Z")},
                 )
             else:
                 done = _claim_and_resume(
-                    db, snap, branch=PORT_TIMEOUT,
+                    db, snap, branch=PORT_TIMEOUT, context=own_messages(db, snap),
                     output={
                         "answer": None,
                         "answerRaw": "",
