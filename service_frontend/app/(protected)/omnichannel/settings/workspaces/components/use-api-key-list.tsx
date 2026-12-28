@@ -74,14 +74,14 @@ export interface UseApiKeyListResult {
  * Resource shell embedded in the workspace detail. The key set per workspace is
  * small, so the fetcher pulls it whole and applies search/filter/sort/paginate
  * client-side (mirrors the terminology list adapter). No detail page (`rowHref`
- * '#'); Mint = the create action, Revoke = a row action. Revoke on a key that
- * registered webhook endpoints hands over to `onRevokeWithEndpoints` (a dialog
- * with the pause choice); a key with none parks straight away.
+ * '#'); Mint = the create action, Revoke = a row action. It hands
+ * over to `onRevoke`, which asks about the items made with the key when there
+ * are any, and then parks.
  */
 export function useApiKeyList(
   workspaceId: string,
   onMint: () => void,
-  onRevokeWithEndpoints: (key: ApiKeyItem, park: RevokePark) => void,
+  onRevoke: (key: ApiKeyItem, park: RevokePark) => void,
 ): UseApiKeyListResult {
   const { formatDate, formatDateTime } = useDatetime();
 
@@ -99,23 +99,22 @@ export function useApiKeyList(
         // 15) - no confirm, no `run` (the registered `api_keys.revoke`
         // handler commits it server-side - it resolves the owning workspace
         // from the key row itself, so `entityId` stays the bare key id).
-        // `intercept` hands a key that registered endpoints to the pause
-        // dialog, which parks with `pauseEndpoints`; a key with none parks
-        // straight away.
+        // `intercept` hands the key to `onRevoke`, which parks with the choice
+        // made for the items, or without one when there are none.
         deferred: {
           actionKey: 'api_keys.revoke',
           entityType: 'api_key',
           fxName: (rows) => (rows.length === 1 ? rows[0].name : undefined),
           intercept: (rows, park) => {
             const [key] = rows;
-            if (!key || key.webhookEndpointCount === 0) return false;
-            onRevokeWithEndpoints(key, park);
+            if (!key) return false;
+            onRevoke(key, park);
             return true;
           },
         },
       },
     ],
-    [onRevokeWithEndpoints],
+    [onRevoke],
   );
 
   const config = useMemo<ResourceListConfig<ApiKeyItem>>(() => {

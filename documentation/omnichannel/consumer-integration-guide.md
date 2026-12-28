@@ -10,10 +10,13 @@
 >
 > | Date | Change |
 > |----|----|
+> | **2026-12-28** | **The channel of a host call** (section 6c). `assign_staff`, `update_field` and `read_contact` now also carry `channelId` when the trigger names no channel (a tag, a closed conversation, a field, a lifecycle stage): the channel of the contact's latest message when the run started, or the one the run itself wrote on. A trigger that names a channel keeps it. A Call Host App action that declares an optional `channelId` input gets it too when the author left it empty. The `host.action` event does not change. Additive. |
 > | **2026-12-28** | **A changed host address needs the secret** (section 6c). `PUT /host-connection` and `PUT /host-connection/this-key` answer `422 invalid_request` when `url` changes and `secret` is missing; send the current secret or a new one. A PUT with the same `url` still needs no secret. |
 > | **2026-12-28** | **Trigger filters and close values** (section 6c). Conversation opened and closed take `source`; Lifecycle updated takes several stages; a close gives later steps its times, message counts and assignee. Additive: a stored single stage id keeps working. |
 > | **2026-12-28** | **Run details** (section 6c). With `X-Fx-Api-Version: 4` a run has `contactId`, `contactName`, `channelId`, `channelName` and `stopReason`, and a run node has `visit`. |
+> | **2026-12-28** | **Revoking a key can switch off what was made with it** (sections 6a, 6e, 7). The partner revoke accepts an optional body `{"switchOff": true}`, which also switches off the incoming webhooks and automations made with the key. Without a body it does what it did before, and the answer is unchanged. After an incoming webhook is switched off, `secretSet` is `false` until a new secret is made. Additive. |
 > | **2026-12-28** | **Incoming webhook: how repeats are handled** (section 6a). A signed request starts at most one run: the same timestamp and body sent again answer `duplicate: true`, as a repeated event id does. The signature, headers and answers do not change. |
+> | **2026-12-28** | **Update contact field over the host connection** (sections 6c, 7). Declare the action `update_field` and a workflow's change to one of your own fields comes as a signed host call to the address of the key that made the workflow, instead of the `host.action` event. For the workspace's own registration nothing changes until you declare it. A key with a registration of its own (a test server) no longer uses the event: declare the action there first. |
 > | **2026-12-28** | **Incoming webhook** (section 6a). A new trigger `omnichannel.incoming_webhook`, `GET /workflows/{id}/incoming-webhook`, `POST /workflows/{id}/incoming-webhook/secret` and the signed public route `POST /hooks/{hookId}`. Additive. |
 > | **2026-12-28** | **Shortcuts from a chat** (section 6a). `GET /workflows/shortcuts`; `POST /workflows/{id}/runs` takes `startedBy` and `requestId` and checks the form's values; version 4 runs carry `startedByName`. |
 > | **2026-12-28** | **Stop when and running automations** (section 6a). `sender.automated` on `POST /messages`, optional `actor` on conversation open/close, `GET /contacts/{identifier}/runs`, Stop, and the opt-in `automation.run` webhook. Additive. |
@@ -666,8 +669,8 @@ An automation whose trigger is `omnichannel.incoming_webhook` has one address. T
 
 With your key:
 
-* `GET /workflows/{id}/incoming-webhook` answers `{"url","secretSet","lastRequest":{"receivedAt","outcome","body","runId"}}`. Before a secret is made, `url` and `lastRequest` are `null`. The secret is never returned here.
-* `POST /workflows/{id}/incoming-webhook/secret` makes the address and secret, or replaces the secret: `{"url","secret":"whsec_..."}`. This is the only answer that carries the secret. The old one stops working at once; the address stays.
+* `GET /workflows/{id}/incoming-webhook` answers `{"url","secretSet","lastRequest":{"receivedAt","outcome","body","runId"}}`. Before a secret is made, `url` and `lastRequest` are `null`. The secret is never returned here. An address that was switched off when a key was revoked keeps its `url` and answers `secretSet: false`.
+* `POST /workflows/{id}/incoming-webhook/secret` makes the address and secret, or replaces the secret: `{"url","secret":"whsec_..."}`. This is the only answer that carries the secret. The old one stops working at once; the address stays, and is switched on again if it was off. The address belongs to the key that last made its secret.
 
 The other system sends, with no API key, `POST {url}` with a JSON object of at most 64 KB and:
 
@@ -884,7 +887,7 @@ Lists the node types a key may use, with the pickers for your workspace only. `w
 * `logic.jump` (**Jump to**, `kind` `action`) has no fields. Its config is `{ "targetNodeId": "act_1", "maxJumps": 3 }`: `maxJumps` 1 to 10, default 3; the target is an earlier step on the way to this one, never the trigger. It goes back to the target and runs from there again; once it has jumped `maxJumps` times it follows the edge with `sourcePort` `limit`. A run of an automation that holds a Jump to stops with an error at 500 steps. A run's trace then lists a step once per visit, in order, and a step that calls your app sends `X-Fx-Idempotency-Key` `{runId}:{nodeId}:{visit}` from the second visit (`{runId}:{nodeId}` on the first).
 * The `entityType` field of the `entity.shortcut` trigger has one option, `omnichannel_contact`. A member field (for example an assignee filter) lists the members of your workspace as `{value, label}` options.
 * `options` lists the ids you may put in the fields above, for **your key's workspace only**: its active channels (`{id, name, channelType}`, `channelType` one of `WHATSAPP`, `FACEBOOK`, `INSTAGRAM`, `WEBCHAT`), contact tags, contact fields, lifecycle stages, close reasons and templates.
-* `options.conditionFacts` lists the customer values a condition can read **when its step runs** (keys starting `contact.`): tags, lifecycle stage, open or closed, channel, the last message times, custom fields, and, when your host declares the action `read_contact`, assigned and assignee. Your own host fields are `contact.field.<your field key>`. A condition on the assignee or a host field calls `read_contact` once per step run; if your host does not answer, the run fails. `read_contact` is not listed in `hostActions`.
+* `options.conditionFacts` lists the customer values a condition can read **when its step runs** (keys starting `contact.`): tags, lifecycle stage, open or closed, channel, the last message times, custom fields, and, when your host declares the action `read_contact`, assigned and assignee. Your own host fields are `contact.field.<your field key>`. A condition on the assignee or a host field calls `read_contact` once per step run; if your host does not answer, the run fails. `read_contact` and `update_field` are not listed in `hostActions`.
 * `options.automations` lists the workflows of your workspace that `workflow.trigger` can start now: published, switched on and about a contact.
 
 ### A file for Send message - `POST /api/v1/omnichannel/workflows/files`
@@ -1086,7 +1089,7 @@ A node config is `{ "contactId", "mode", "staffId" | "staffIds" }`. Each run ste
 | `lead_owner` | nothing | Assigns the owner of the lead linked to the chat |
 | `unassign` | nothing | Clears the assignee |
 
-`input` also holds `contactId`, and `channelId` when the run has one (the channel of the message or chat that started it). The declared inputs of `assign_staff` are not checked for this step, so `staff` may stay required for your Call Host App steps.
+`input` also holds `contactId`, and `channelId` when there is one; see "The channel of a call" below. The declared inputs of `assign_staff` are not checked for this step, so `staff` may stay required for your Call Host App steps.
 
 Answer `200` with:
 
@@ -1101,11 +1104,41 @@ Later steps read `nodes.<nodeId>.staffId`, `.staffName`, `.assigned`, `.changed`
 
 In the builder package the step picks people from the staff list your frontend passes as `adapter.staff` (package 0.5.0 or later); without it the step is not offered.
 
+### The channel of a call
+
+The signed calls `assign_staff`, `update_field` and `read_contact` name the conversation they mean with `channelId`:
+
+* When the trigger names a channel (message received, conversation opened), it is that channel for the whole run, also after the run itself writes on another one.
+* When it names none (for example a tag, a field or a lifecycle stage), it is the channel of the contact's latest message when the run started, incoming or sent by your side.
+* When such a run itself writes to the contact, later calls name the channel it wrote on: that of the latest message it sent, or of the reply that ended its Ask a question step, whichever is last. A message that was refused or failed does not count, nor does one to another contact. A failure that is reported after the step counts from the next waiting step or question on.
+* Any other message that arrives during the run does not change the channel, and every repeat of a call names the same one.
+* The key is absent when the contact had no message by then, or when the channel is not in the workflow's workspace.
+
+A shortcut and a closed conversation do not say their own channel yet, so their runs follow the rule for a trigger that names none. That can be another channel than the one the shortcut was used on or the conversation was closed on.
+
+An `omnichannel.host_call` action gets the same value when it declares an optional `text` input `channelId` and the workflow's author left that input empty. It is the channel of the contact in the action's `contactId` input, when it has one, else of the contact the run is about. A value the author wrote is never replaced. An action that does not declare the input gets nothing.
+
+You may get a `channelId` whose conversation you have not received yet. Do not use another conversation of the contact in its place.
+
+### Updating one of your own fields - `update_field`
+
+The Update contact field step, and an Ask a question step that saves its answer, can name a field your app owns (`ecohub:...`). Declare an action `update_field` (`{ "key": "update_field", "label": "Update a field", "inputs": [], "outputs": [] }`) and register again: from the next run on, workflows already published included, a workflow made with a workspace key sends the signed `POST` described above with `action` `update_field` and this `input`:
+
+```json
+{ "contactId": "<contact id>", "channelId": "<channel id>", "fieldKey": "ecohub:lead.budget", "value": "12000", "clear": false }
+```
+
+`channelId` is there when there is one; see "The channel of a call" above. `value` is always text, and `null` when `clear` is true. The declared inputs and outputs are not checked for this step, and the action is not listed in `options.hostActions`.
+
+Answer `200` with `{ "result": {} }` once the field is written. A non-2xx answer, `"ok": false`, no answer within 15 seconds or an answer with no `result` object fails the step; the run shows your `message`, else your `detail`. It is not retried, and the `host.action` event is not sent instead.
+
+Without the declared action, the step of a workflow that follows the workspace's own registration sends the `host.action` event (section 7), and so does a workflow made in the dashboard. A workflow made with a key that has a registration of its own never sends it, because the webhook may be another server: the step fails with the reason.
+
 ### A test server's own address - `/host-connection/this-key`
 
 `PUT /api/v1/omnichannel/host-connection/this-key` takes the same body and gives the same answer and errors as `PUT /host-connection` (a changed `url` needs `secret` here too), but registers the address for the calling key only. `GET` (`404 not_found` when none) and `DELETE` (`204`) exist too. Give a test server its own workspace key and register it here; do not use it in production, whose key rotation would stop its automations.
 
-Host calls (`omnichannel.assign_to` and `omnichannel.host_call`) of a workflow are decided by **the key that created the workflow**, read when the step runs:
+Host calls (`omnichannel.assign_to`, `omnichannel.host_call` and `update_field`) of a workflow are decided by **the key that created the workflow**, read when the step runs:
 
 | The creating key | Where the call goes |
 | --- | --- |
@@ -1115,6 +1148,8 @@ Host calls (`omnichannel.assign_to` and `omnichannel.host_call`) of a workflow a
 | Registered, then `DELETE`d | Nowhere: the step fails |
 
 There is never a switch to the workspace's address. Save, validate and publish of such a workflow are refused (`422 invalid_definition`) with the same reason, and the catalog of a key whose registration was deleted lists no host actions. A new `PUT` with that key (with a `secret`) brings it back. A new key does not take over workflows made with an old one.
+
+Updating one of your own fields follows the same rule when the step runs. The difference: save, validate and publish do not check it.
 
 Register right after the test server gets its key: until a key has registered once it behaves like any other key. This covers host calls only; a test workflow still runs on the workspace's real chats, sends real messages and raises the same webhooks.
 
@@ -1227,7 +1262,7 @@ Your partner key does not send messages. For each organisation, mint one ordinar
 
 `fullKey` is shown **once**; store it encrypted. The key also appears in the dashboard's key list for that workspace.
 
-**`GET /api/v1/omnichannel/partner/workspaces/{workspaceId}/api-keys`** lists the workspace's keys (`{ "data": [key...] }`, never the full key). **`POST /api/v1/omnichannel/partner/workspaces/{workspaceId}/api-keys/{keyId}/revoke`** revokes one and answers the key with `status: "REVOKED"`; repeating it changes nothing. As with a dashboard revoke, the webhook endpoints the key owns are paused (section 7); resume them with another live key. An unknown key id, or one of another workspace, answers `404 api_key_not_found`; a workspace outside your client app answers `404 workspace_not_found`.
+**`GET /api/v1/omnichannel/partner/workspaces/{workspaceId}/api-keys`** lists the workspace's keys (`{ "data": [key...] }`, never the full key). **`POST /api/v1/omnichannel/partner/workspaces/{workspaceId}/api-keys/{keyId}/revoke`** revokes one and answers the key with `status: "REVOKED"`; repeating it changes nothing. As with a dashboard revoke, the webhook endpoints the key owns are paused (section 7); resume them with another live key. The body is optional: `{"switchOff": true}` also switches off the incoming webhooks and automations made with the key, and `{"switchOff": false}` keeps everything on, webhook endpoints included. `"switchOffUnknown": true` also switches off the workspace's webhooks that store no key. To switch an item on again with another live key: `PUT /workflows/{id}/active` for an automation, a new secret for an incoming webhook (section 6a). Runs already started continue. An unknown key id, or one of another workspace, answers `404 api_key_not_found`; a workspace outside your client app answers `404 workspace_not_found`.
 
 ### Connecting WhatsApp numbers (hosted connect sessions)
 
@@ -1337,7 +1372,7 @@ Foundryx POSTs a **signed JSON envelope** to each callback URL you registered fo
 | `message.note` | A workflow's **Add comment** step saved an internal note. **Opt-in**: you receive nothing unless you subscribe to it. Staff notes and notes added with `POST /contacts/{identifier}/comments` are not sent |
 | `contact.erased` | A contact was erased with `DELETE /contacts/{identifier}`. **Opt-in** (§6a). `data` is `{ "contactId", "erasedAt" }` and nothing else |
 | `contact.referral` | A contact tapped a Meta ad and opened an existing thread without sending a message (Messenger or Instagram `referral`). **Opt-in, version 3 and up**: an endpoint on version 1 or 2 never receives it. `data` is `{ "contact": { ThreadItem }, "referral": { … } }`, the referral shaped as in §9.1 |
-| `host.action` | **Opt-in, a request rather than a notification.** A workflow's "Update contact field" step with a host field key (`ecohub:...`) POSTs this event, signed as every other event, to the workspace's ACTIVE all-channels endpoint that lists it, and waits up to 15 seconds for the answer. `data` is `{ "action": "update_field", "contactId", "conversationId", "fieldKey", "value", "clear", "runId" }`: `value` is the merge-rendered text (`null` when `clear` is true). Answer `200 {"ok": true}` once the field is written. Any other status, or `{"ok": false}`, fails the run; the run shows your `message` (a string in the JSON body) when you send one. There is no retry: `X-Fx-Event-Id` is `{runId}:{nodeId}`, stable for the step, so you can recognise a repeat. It is never sent for a test run |
+| `host.action` | **Opt-in, a request rather than a notification.** Sent only for a workflow that follows the workspace's own registration, when that does not declare `update_field`, or that was made in the dashboard (section 6c). A workflow's "Update contact field" step with a host field key (`ecohub:...`) POSTs this event, signed as every other event, to the workspace's ACTIVE all-channels endpoint that lists it, and waits up to 15 seconds for the answer. `data` is `{ "action": "update_field", "contactId", "conversationId", "fieldKey", "value", "clear", "runId" }`: `value` is the merge-rendered text (`null` when `clear` is true). Answer `200 {"ok": true}` once the field is written. Any other status, or `{"ok": false}`, fails the run; the run shows your `message` (a string in the JSON body) when you send one. There is no retry: `X-Fx-Event-Id` is `{runId}:{nodeId}`, stable for the step, so you can recognise a repeat. It is never sent for a test run |
 | `contact.updated` | A thread is assigned (to a user and/or a **team**) / status / priority changes, or its fields / tags / lifecycle stage change |
 | `channel.updated` | A channel of your workspace was connected, paused or resumed, disconnected or restored, or its token stopped or started working again (the `ERROR` status). **Opt-in**: you receive nothing new unless you subscribe to it. `data` is `{ "channel": … }`, the same object as one `GET /channels` item (§5a), including disconnected channels; register the endpoint with `payloadVersion: 2` to also get `connectionState` |
 
@@ -1553,7 +1588,7 @@ The URL is validated at registration: **https only**, no `localhost`, no private
 
 **Which key owns an endpoint.** The key that last changed an endpoint owns it: registering, a PATCH with a real change, a rotation, or enabling a paused one makes that key the owner. A disable, a delete and every action by staff leave the owner alone, and a request that changes nothing moves nothing.
 
-**When a key is revoked.** When staff revoke a key they may also pause the endpoints it owns, and `disabledReason` on each paused endpoint says the API key that registered it was revoked. Resume one with `POST /webhooks/{id}/enable` using another live key, and resume only the endpoints you recognise. After a rotation, do this with the new key. A key's own disable can be resumed by a key, except on an endpoint disabled before 2026-11-02, which reads as a staff pause. A pause set by staff cannot be undone with a key: enable, PATCH, rotate and DELETE answer `409 endpoint_paused_by_staff`, and only staff resume it. Registering, or a PATCH, rotate, enable or disable, made with a key that is revoked meanwhile answers `401` and changes nothing; a DELETE under way may still land.
+**When a key is revoked.** When staff revoke a key they may also pause the endpoints it owns and switch off the incoming webhooks and automations made with it, or keep them all. `disabledReason` on each paused endpoint says the API key that registered it was revoked. Resume one with `POST /webhooks/{id}/enable` using another live key, and resume only the endpoints you recognise. After a rotation, do this with the new key. A key's own disable can be resumed by a key, except on an endpoint disabled before 2026-11-02, which reads as a staff pause. A pause set by staff cannot be undone with a key: enable, PATCH, rotate and DELETE answer `409 endpoint_paused_by_staff`, and only staff resume it. Registering, or a PATCH, rotate, enable or disable, made with a key that is revoked meanwhile answers `401` and changes nothing; a DELETE under way may still land.
 
 #### Delivery history - `GET /api/v1/omnichannel/webhooks/{id}/deliveries`
 

@@ -43,6 +43,19 @@ export const mockApiKeysService: ApiKeysService = {
     return delay([...rows].sort((a, b) => b.createdAt.localeCompare(a.createdAt)), 200);
   },
 
+  async madeItems() {
+    // The mock store holds keys only, so a mock key has made nothing.
+    return delay(
+      {
+        outgoingWebhooks: [],
+        incomingWebhooks: [],
+        automations: [],
+        unknownKey: { outgoingWebhooks: [], incomingWebhooks: [] },
+      },
+      200,
+    );
+  },
+
   async mint(workspaceId, name) {
     counter += 1;
     const prefix = randomToken(PREFIX_LEN);

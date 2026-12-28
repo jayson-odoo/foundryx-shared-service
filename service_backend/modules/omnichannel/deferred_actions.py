@@ -232,14 +232,18 @@ def _api_key_exists(db: Session, tenant_id: str, entity_id: str) -> bool:
 
 
 def _api_keys_revoke(db: Session, tenant_id: str, entity_id: str, payload: dict, actor_user_id: str) -> None:
-    from .services.api_key_service import ApiKeyService
+    from .services.api_key_service import ApiKeyService, RevokeActor, RevokeChoice
 
     row = _api_key_row(db, tenant_id, entity_id)
     if row is None:
         raise ValueError("API key no longer exists.")
-    # Pauses the key's webhook endpoints unless the payload says exactly `false`.
-    pause = (payload or {}).get("pauseEndpoints") is not False
-    ApiKeyService(db).revoke(entity_id, tenant_id, row.workspace_id, pause)
+    ApiKeyService(db).revoke(
+        entity_id,
+        tenant_id,
+        row.workspace_id,
+        RevokeChoice.parse(payload),
+        RevokeActor("staff", actor_user_id or None),
+    )
 
 
 API_KEYS_REVOKE = DeferredActionDef(

@@ -1371,7 +1371,7 @@ def new_incoming_webhook_secret(
     """Make or replace the secret; this answer is the only time it is readable."""
     return PublicWebhookSecretResponse(
         **KeyWorkflowService(db).new_webhook_secret(
-            api_ws.tenant_id, api_ws.workspace_id, workflow_id
+            api_ws.tenant_id, api_ws.workspace_id, api_ws.key_id, workflow_id
         )
     )
 
@@ -1450,6 +1450,7 @@ async def set_workflow_active(
         KeyWorkflowService(db).set_active,
         api_ws.tenant_id,
         api_ws.workspace_id,
+        api_ws.key_id,
         workflow_id,
         payload.isActive,
     )

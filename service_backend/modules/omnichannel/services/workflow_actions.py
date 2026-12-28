@@ -83,6 +83,12 @@ def _require_module_active(db: Session, tenant_id: str) -> None:
 
 _OWNER_CTX_KEY = "_workflow.ownerWorkspaceId"
 
+# Run context: the ids of the messages this run sent, and of the replies that
+# answered its questions. A host call names the channel of the latest one with
+# its contact (`host_assign._trigger_channel`, #540). Kept as the context is,
+# through a wait; `workflow_waits.own_messages` then drops the failed ones.
+OWN_MESSAGES = "_omnichannel.ownMessages"
+
 
 def _owner_workspace(db: Session, tenant_id: str, ctx: Dict[str, Any]) -> str:
     """Plan 38 gap 7: the workspace that owns this run's workflow, or "" for a
@@ -273,6 +279,8 @@ def _send_configured_message(
         raise ActionError("Contact not found.") from exc
     except SendRejected as exc:
         raise ActionError(exc.message) from exc
+    if item.deliveryStatus != "FAILED":
+        ctx[OWN_MESSAGES] = [*(ctx.get(OWN_MESSAGES) or []), item.id]
     return item
 
 
@@ -605,8 +613,7 @@ def omnichannel_update_field(
             db,
             tenant_id,
             action_error=ActionError,
-            workspace_id=contact.workspace_id,
-            contact_id=contact.id,
+            contact=contact,
             field_key=field_key,
             value=None if clear else render_field(config.get("value"), ctx),
             clear=clear,
