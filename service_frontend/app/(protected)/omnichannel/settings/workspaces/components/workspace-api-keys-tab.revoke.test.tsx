@@ -1,8 +1,8 @@
 /**
  * AC-43-40: the API Keys tab shows each key's webhook endpoint count. Revoke on
- * a key with endpoints opens a dialog naming the count with "Also pause them"
- * (on by default); confirm parks `api_keys.revoke` with the choice. A key with
- * none parks directly, as before.
+ * a key with endpoints opens a dialog naming the count with "Also switch them
+ * off" (on by default); confirm parks `api_keys.revoke` with the choice. A key
+ * with none parks directly, as before.
  */
 import { render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
@@ -22,6 +22,7 @@ const park = vi.fn();
 vi.mock('@/services/api-keys-service', () => ({
   apiKeysService: {
     list: (...a: unknown[]) => list(...a),
+    madeItems: async (_ws: string, keyId: string) => (keyId === 'key-with' ? MADE : NO_ITEMS),
     mint: vi.fn(),
     revoke: vi.fn(),
   },
@@ -69,6 +70,17 @@ function key(over: Partial<KeyRow>): KeyRow {
     ...over,
   };
 }
+
+const NO_ITEMS = {
+  outgoingWebhooks: [],
+  incomingWebhooks: [],
+  automations: [],
+  unknownKey: { outgoingWebhooks: [], incomingWebhooks: [] },
+};
+const MADE = {
+  ...NO_ITEMS,
+  outgoingWebhooks: [1, 2, 3].map((n) => ({ id: `e${n}`, name: `Orders ${n}`, isOn: true })),
+};
 
 const WITH = key({ id: 'key-with', name: 'Order sync', webhookEndpointCount: 3 });
 const NONE = key({ id: 'key-none', name: 'Reports', webhookEndpointCount: 0 });
@@ -131,12 +143,12 @@ describe('AC-43-40 revoke on a key with no endpoints', () => {
 });
 
 describe('AC-43-40 revoke on a key with 3 endpoints', () => {
-  it('AC-43-40: opens a dialog naming 3 with "Also pause them" on, and parks nothing yet', async () => {
+  it('AC-43-40: opens a dialog naming 3 with "Also switch them off" on, and parks nothing yet', async () => {
     renderTab();
     await clickRevoke('Order sync');
     const dialog = await screen.findByRole('dialog');
-    expect(within(dialog).getByText(/\b3\b/)).toBeInTheDocument();
-    expect(within(dialog).getByLabelText(/also pause them/i)).toBeChecked();
+    expect(within(dialog).getByText('3 items made with this key')).toBeInTheDocument();
+    expect(within(dialog).getByLabelText(/also switch them off/i)).toBeChecked();
     expect(park).not.toHaveBeenCalled();
   });
 
@@ -154,11 +166,11 @@ describe('AC-43-40 revoke on a key with 3 endpoints', () => {
     );
   });
 
-  it('AC-43-40: switching "Also pause them" off then confirming parks pauseEndpoints false', async () => {
+  it('AC-43-40: switching "Also switch them off" off then confirming parks pauseEndpoints false', async () => {
     renderTab();
     await clickRevoke('Order sync');
     const dialog = await screen.findByRole('dialog');
-    const toggle = within(dialog).getByLabelText(/also pause them/i);
+    const toggle = within(dialog).getByLabelText(/also switch them off/i);
     await userEvent.click(toggle);
     expect(toggle).not.toBeChecked();
     await userEvent.click(within(dialog).getByRole('button', { name: /revoke/i }));

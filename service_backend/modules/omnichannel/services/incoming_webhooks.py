@@ -83,7 +83,8 @@ def _row(db: Session, tenant_id: str, workflow_id: str) -> Optional[IncomingWebh
 
 def settings_view(db: Session, tenant_id: str, workflow_id: str) -> Dict[str, Any]:
     """The address and the last signed request. Never the secret. The caller
-    has already checked that the workflow is the workspace's."""
+    has already checked that the workflow is the workspace's. A switched-off
+    address reads as having no secret: a new one switches it on."""
     row = _row(db, tenant_id, workflow_id)
     if row is None:
         return {"url": None, "secretSet": False, "lastRequest": None}
@@ -95,14 +96,26 @@ def settings_view(db: Session, tenant_id: str, workflow_id: str) -> Dict[str, An
             "body": row.last_body_json,
             "runId": row.last_run_id,
         }
-    return {"url": public_url(row.hook_id), "secretSet": True, "lastRequest": last}
+    return {
+        "url": public_url(row.hook_id), "secretSet": row.disabled_at is None, "lastRequest": last
+    }
 
 
-def new_secret(db: Session, tenant_id: str, workspace_id: str, workflow_id: str) -> Dict[str, str]:
+def new_secret(
+    db: Session, tenant_id: str, workspace_id: str, workflow_id: str, created_by: str
+) -> Dict[str, str]:
     """Make (or replace) the secret. The old one stops working at once; the
-    address stays."""
+    address stays, and is on again if it was switched off. ``created_by`` owns
+    the address from now on."""
     secret = _SECRET_PREFIX + secrets.token_urlsafe(32)
-    row = _row(db, tenant_id, workflow_id)
+    # Locked and read again: a revoke may be switching this address off.
+    row = (
+        db.query(IncomingWebhook)
+        .filter(IncomingWebhook.tenant_id == tenant_id, IncomingWebhook.workflow_id == workflow_id)
+        .with_for_update()
+        .populate_existing()
+        .first()
+    )
     if row is None:
         row = IncomingWebhook(
             tenant_id=tenant_id,
@@ -112,6 +125,8 @@ def new_secret(db: Session, tenant_id: str, workspace_id: str, workflow_id: str)
         )
         db.add(row)
     row.secret_encrypted = encrypt_secret({"secret": secret})
+    row.created_by = created_by
+    row.disabled_at = None
     db.commit()
     return {"url": public_url(row.hook_id), "secret": secret}
 
@@ -293,7 +308,7 @@ def receive(db: Session, hook_id: str, raw: bytes, *, timestamp: str, signature:
         .first()
     )
     config = _published_config(db, wf) if wf is not None else None
-    if config is None or not gateway_key_enabled(db, tenant_id, workspace_id):
+    if config is None or row.disabled_at is not None or not gateway_key_enabled(db, tenant_id, workspace_id):
         raise not_found()
 
     body = parse_body(raw)
