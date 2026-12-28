@@ -10,6 +10,7 @@
 >
 > | Date | Change |
 > |----|----|
+> | **2026-12-28** | **A changed host address needs the secret** (section 6c). `PUT /host-connection` and `PUT /host-connection/this-key` answer `422 invalid_request` when `url` changes and `secret` is missing; send the current secret or a new one. A PUT with the same `url` still needs no secret. |
 > | **2026-12-28** | **Trigger filters and close values** (section 6c). Conversation opened and closed take `source`; Lifecycle updated takes several stages; a close gives later steps its times, message counts and assignee. Additive: a stored single stage id keeps working. |
 > | **2026-12-28** | **Run details** (section 6c). With `X-Fx-Api-Version: 4` a run has `contactId`, `contactName`, `channelId`, `channelName` and `stopReason`, and a run node has `visit`. |
 > | **2026-12-28** | **Incoming webhook: how repeats are handled** (section 6a). A signed request starts at most one run: the same timestamp and body sent again answer `duplicate: true`, as a repeated event id does. The signature, headers and answers do not change. |
@@ -1054,9 +1055,11 @@ The `http.request` node calls a URL you control. The rule is the one the consume
 
 The `omnichannel.host_call` node calls your own app, signed, and hands the result to later steps. Connect your app once per workspace, with the workspace key.
 
-* `PUT /api/v1/omnichannel/host-connection` body `{ "url", "secret", "actions" }`. `url` is an `https://` address (same address rule as `http.request`). `secret` is 32 to 200 characters you choose; it is stored encrypted, never returned, and may be left out on a later PUT to keep it. `actions` lists what your app declares: `{ "key", "label", "inputs": [{ "key", "label", "type", "required" }], "outputs": [{ "key", "label", "type" }] }`, with `type` one of `text`, `number`, `boolean`, up to 50 actions and 20 fields each.
+* `PUT /api/v1/omnichannel/host-connection` body `{ "url", "secret", "actions" }`. `url` is an `https://` address (same address rule as `http.request`). `secret` is 32 to 200 characters you choose; it is stored encrypted and never returned. It is required on the first PUT and when `url` changes; see "Changing the address" below. On a later PUT with the same `url` you may leave it out to keep the stored one. `actions` lists what your app declares: `{ "key", "label", "inputs": [{ "key", "label", "type", "required" }], "outputs": [{ "key", "label", "type" }] }`, with `type` one of `text`, `number`, `boolean`, up to 50 actions and 20 fields each.
 * `GET /api/v1/omnichannel/host-connection` returns `{ workspaceId, url, actions, updatedAt }` (404 until connected). `DELETE` removes it (204).
 * `GET /workflows/catalog` lists the declared actions under `options.hostActions`.
+
+**Changing the address.** A PUT whose `url` differs from the stored one must carry `secret`: the current one or a new one, which then replaces it. Without it the answer is `422 invalid_request` and nothing is saved. A PUT with the same `url` needs no `secret`, also when `actions` change. The letter case of `https` and of the host does not matter, no port is the same as `:443`, and `https://host` is the same as `https://host/`. Every other difference is a change: another host or port, and any difference in the path (its letter case and a final slash included), query, fragment or user info.
 
 A node config is `{ "action": "<key>", "inputs": [{ "key", "value" }] }`; each value may hold merge tokens. At save, validate and publish the action must be declared and every required input given, else `422 invalid_definition` (`details.field` `action` or `inputs`). At run the inputs are typed as declared; an empty required input fails the node.
 
@@ -1100,7 +1103,7 @@ In the builder package the step picks people from the staff list your frontend p
 
 ### A test server's own address - `/host-connection/this-key`
 
-`PUT /api/v1/omnichannel/host-connection/this-key` takes the same body and gives the same answer and errors as `PUT /host-connection`, but registers the address for the calling key only. `GET` (`404 not_found` when none) and `DELETE` (`204`) exist too. Give a test server its own workspace key and register it here; do not use it in production, whose key rotation would stop its automations.
+`PUT /api/v1/omnichannel/host-connection/this-key` takes the same body and gives the same answer and errors as `PUT /host-connection` (a changed `url` needs `secret` here too), but registers the address for the calling key only. `GET` (`404 not_found` when none) and `DELETE` (`204`) exist too. Give a test server its own workspace key and register it here; do not use it in production, whose key rotation would stop its automations.
 
 Host calls (`omnichannel.assign_to` and `omnichannel.host_call`) of a workflow are decided by **the key that created the workflow**, read when the step runs:
 
