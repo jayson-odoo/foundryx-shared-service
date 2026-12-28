@@ -12,6 +12,8 @@ and never again: it is not part of the workflow definition, a run, a log or the
 catalog.
 
 ``X-Fx-Event-Id`` starts one run: its hash is the run's unique request key.
+A signed request starts at most one run too (#526): each accepted one is kept
+in ``incoming_webhook_requests`` until its time window has passed.
 The contact is looked up, never created.
 """
 import hashlib
@@ -21,7 +23,7 @@ import logging
 import re
 import secrets
 import time
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from types import SimpleNamespace
 from typing import Any, Dict, List, Optional
 
@@ -42,7 +44,7 @@ from app.workflow_engine.entity_events import (
 from app.workflow_engine.serialization import CorrelationKeyUnresolved
 
 from ..api_auth import gateway_key_enabled
-from ..models import Contact, IncomingWebhook, WorkflowOwner
+from ..models import Contact, IncomingWebhook, IncomingWebhookRequest, WorkflowOwner
 from . import key_limits, run_stops
 
 logger = logging.getLogger(__name__)
@@ -51,6 +53,8 @@ TRIGGER = "omnichannel.incoming_webhook"
 CONTACT_BY = ("phone", "email", "contactId")
 MAX_BODY_BYTES = 64 * 1024
 MAX_AGE_SECONDS = 300
+# Servers whose clocks differ a little still agree on what is remembered.
+_CLOCK_MARGIN_SECONDS = 60
 REQUESTS_PER_MINUTE = 60
 _MAX_VALUE = 1000
 _MAX_EVENT_ID = 128
@@ -218,6 +222,38 @@ def _find_contact(db: Session, tenant_id: str, workspace_id: str, by: str, value
     return found[0] if len(found) == 1 else None
 
 
+def _accepted_key(db: Session, webhook_id: str, request_hash: str) -> Optional[str]:
+    """The request key kept with this signed request, ``None`` when it is new."""
+    return (
+        db.query(IncomingWebhookRequest.request_key)
+        .filter(
+            IncomingWebhookRequest.webhook_id == webhook_id,
+            IncomingWebhookRequest.request_hash == request_hash,
+        )
+        .scalar()
+    )
+
+
+def _remember(db: Session, row: IncomingWebhook, request_hash: str, request_key: str, timestamp: str) -> bool:
+    """Keep this signed request; the caller commits. ``False`` when it is
+    already kept. The unique key makes a second worker wait for the first."""
+    signed_at = datetime.fromtimestamp(int(timestamp), timezone.utc)
+    try:
+        with db.begin_nested():
+            db.add(
+                IncomingWebhookRequest(
+                    tenant_id=row.tenant_id,
+                    webhook_id=row.id,
+                    request_hash=request_hash,
+                    request_key=request_key,
+                    expires_at=signed_at + timedelta(seconds=MAX_AGE_SECONDS + _CLOCK_MARGIN_SECONDS),
+                )
+            )
+    except IntegrityError:
+        return False
+    return True
+
+
 def _record(db: Session, row: IncomingWebhook, outcome: str, body: Any, *, run_id=None, contact_id=None) -> None:
     row.last_received_at = datetime.now(timezone.utc)
     row.last_outcome = outcome
@@ -273,13 +309,19 @@ def receive(db: Session, hook_id: str, raw: bytes, *, timestamp: str, signature:
     # Every stored copy that names a contact carries their id, so an erase finds it.
     named = contact.id if contact is not None else None
     request_key = hashlib.sha256(event_id.encode("utf-8", "replace")).hexdigest()
+    request_hash = hashlib.sha256(signature.encode()).hexdigest()
     first = run_stops.requested_run(db, tenant_id, wf.id, request_key)
-    if first is not None:
-        _record(db, row, "duplicate", body, run_id=first.id, contact_id=named)
-        return True
-    if contact is None:
+    accepted_key = _accepted_key(db, row.id, request_hash)
+    if contact is None and first is None and accepted_key is None:
         _record(db, row, "contact_not_found", body)
         raise ApiError(422, "contact_not_found", "No contact of this workspace matches.")
+    if accepted_key is None and not _remember(db, row, request_hash, request_key, timestamp):
+        # The same signed request arrived twice at once.
+        accepted_key = _accepted_key(db, row.id, request_hash)
+    if first is not None or accepted_key is not None:
+        first = first or run_stops.requested_run(db, tenant_id, wf.id, accepted_key)
+        _record(db, row, "duplicate", body, run_id=first.id if first else None, contact_id=named)
+        return True
 
     values = {
         str(item["key"]): _text(value_at(body, item.get("path")))
@@ -305,7 +347,9 @@ def receive(db: Session, hook_id: str, raw: bytes, *, timestamp: str, signature:
         first = run_stops.requested_run(db, tenant_id, workflow_id, request_key)
         if first is None:
             raise
-        _record(db, db.get(IncomingWebhook, row_id), "duplicate", body, run_id=first.id, contact_id=contact_id)
+        row = db.get(IncomingWebhook, row_id)
+        _remember(db, row, request_hash, request_key, timestamp)
+        _record(db, row, "duplicate", body, run_id=first.id, contact_id=contact_id)
         return True
     except (CodeNotAuthorized, CorrelationKeyUnresolved):
         raise not_found()
@@ -313,6 +357,17 @@ def receive(db: Session, hook_id: str, raw: bytes, *, timestamp: str, signature:
         raise not_found()
     _record(db, db.get(IncomingWebhook, row_id), "started", body, run_id=run.id, contact_id=contact_id)
     return False
+
+
+def sweep_requests(db: Session, *, now: Optional[datetime] = None) -> int:
+    """Remove the requests whose time window has passed. Returns how many."""
+    removed = (
+        db.query(IncomingWebhookRequest)
+        .filter(IncomingWebhookRequest.expires_at < (now or datetime.now(timezone.utc)))
+        .delete(synchronize_session=False)
+    )
+    db.commit()
+    return removed
 
 
 def trigger_issues(config: Dict[str, Any], key_pattern) -> List[str]:
