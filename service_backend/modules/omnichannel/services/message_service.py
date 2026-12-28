@@ -9,7 +9,9 @@ import re
 from datetime import datetime, timezone
 from typing import Any, Dict, List, Optional, Tuple
 
+from sqlalchemy import func, or_
 from sqlalchemy import inspect as sa_inspect
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from app.config import settings
@@ -1133,6 +1135,41 @@ class MessageService:
         )
         return [self._quick_reply_item(r) for r in rows]
 
+    def page_quick_replies(
+        self, workspace_id: str, tenant_id: str, *, search: Optional[str], page: int, page_size: int
+    ) -> Tuple[List[QuickReply], int]:
+        """One page and the total. ``search`` is plain text looked for in the
+        shortcut and the text, letter case ignored."""
+        q = self.db.query(QuickReply).filter(
+            QuickReply.tenant_id == tenant_id, QuickReply.workspace_id == workspace_id
+        )
+        term = (search or "").strip()
+        if "\x00" in term:  # Postgres text never holds it
+            return [], 0
+        if term:
+            q = q.filter(
+                or_(
+                    QuickReply.shortcut.icontains(term, autoescape=True),
+                    QuickReply.body.icontains(term, autoescape=True),
+                )
+            )
+        total = q.count()
+        rows = (
+            q.order_by(
+                QuickReply.shortcut.asc().nullslast(), QuickReply.created_at.asc(), QuickReply.id.asc()
+            )
+            .offset(page * page_size)
+            .limit(page_size)
+            .all()
+        )
+        return rows, total
+
+    def get_quick_reply(self, quick_reply_id: str, workspace_id: str, tenant_id: str) -> QuickReply:
+        row = self._quick_reply_row(quick_reply_id, workspace_id, tenant_id)
+        if row is None:
+            raise QuickReplyNotFound()
+        return row
+
     def _quick_reply_item(self, r: QuickReply) -> QuickReplyItem:
         return QuickReplyItem(
             id=r.id, workspaceId=r.workspace_id, shortcut=r.shortcut, body=r.body
@@ -1148,17 +1185,18 @@ class MessageService:
             raise WorkspaceNotFound()
 
     def _quick_reply_row(
-        self, quick_reply_id: str, workspace_id: str, tenant_id: str
+        self, quick_reply_id: str, workspace_id: str, tenant_id: str, *, lock: bool = False
     ) -> Optional[QuickReply]:
-        return (
-            self.db.query(QuickReply)
-            .filter(
-                QuickReply.id == quick_reply_id,
-                QuickReply.tenant_id == tenant_id,
-                QuickReply.workspace_id == workspace_id,
-            )
-            .first()
+        if "\x00" in quick_reply_id:
+            return None
+        q = self.db.query(QuickReply).filter(
+            QuickReply.id == quick_reply_id,
+            QuickReply.tenant_id == tenant_id,
+            QuickReply.workspace_id == workspace_id,
         )
+        # Locked for a write: a change and a delete at the same moment run one
+        # after the other.
+        return (q.with_for_update() if lock else q).first()
 
     def _shortcut_taken(
         self,
@@ -1168,12 +1206,13 @@ class MessageService:
         *,
         exclude_id: Optional[str] = None,
     ) -> bool:
+        """Letter case ignored, duplicates from before the unique index included."""
         if not shortcut:
             return False
         q = self.db.query(QuickReply.id).filter(
             QuickReply.tenant_id == tenant_id,
             QuickReply.workspace_id == workspace_id,
-            QuickReply.shortcut == shortcut,
+            func.lower(QuickReply.shortcut) == func.lower(shortcut),
         )
         if exclude_id is not None:
             q = q.filter(QuickReply.id != exclude_id)
@@ -1187,20 +1226,46 @@ class MessageService:
         *,
         actor_user_id: Optional[str] = None,
     ) -> QuickReplyItem:
+        return self._quick_reply_item(
+            self.add_quick_reply(
+                workspace_id, tenant_id, payload.shortcut, payload.body, created_by=actor_user_id
+            )
+        )
+
+    def add_quick_reply(
+        self,
+        workspace_id: str,
+        tenant_id: str,
+        shortcut: Optional[str],
+        body: str,
+        *,
+        created_by: Optional[str] = None,
+        created_by_ref: Optional[str] = None,
+    ) -> QuickReply:
         self._require_workspace(workspace_id, tenant_id)
-        if self._shortcut_taken(workspace_id, tenant_id, payload.shortcut):
+        if self._shortcut_taken(workspace_id, tenant_id, shortcut):
             raise ShortcutConflict()
         row = QuickReply(
             tenant_id=tenant_id,
             workspace_id=workspace_id,
-            shortcut=payload.shortcut,
-            body=payload.body,
-            created_by=actor_user_id,
+            shortcut=shortcut,
+            body=body,
+            created_by=created_by,
+            created_by_ref=created_by_ref,
         )
         self.db.add(row)
-        self.db.commit()
+        self._commit_shortcut()
         self.db.refresh(row)
-        return self._quick_reply_item(row)
+        return row
+
+    def _commit_shortcut(self) -> None:
+        """Another request took the shortcut after the check: the unique index
+        `uq_quick_replies_workspace_shortcut` refuses this row."""
+        try:
+            self.db.commit()
+        except IntegrityError as exc:
+            self.db.rollback()
+            raise ShortcutConflict() from exc
 
     def update_quick_reply(
         self,
@@ -1209,28 +1274,39 @@ class MessageService:
         tenant_id: str,
         payload: QuickReplyUpdate,
     ) -> QuickReplyItem:
+        return self._quick_reply_item(
+            self.change_quick_reply(
+                quick_reply_id, workspace_id, tenant_id, payload.model_dump(exclude_unset=True)
+            )
+        )
+
+    def change_quick_reply(
+        self, quick_reply_id: str, workspace_id: str, tenant_id: str, sent: Dict[str, Any]
+    ) -> QuickReply:
+        """Write the sent fields. A shortcut sent as it is stored is no change,
+        so a duplicate from before the unique index can still be edited."""
         self._require_workspace(workspace_id, tenant_id)
-        row = self._quick_reply_row(quick_reply_id, workspace_id, tenant_id)
+        row = self._quick_reply_row(quick_reply_id, workspace_id, tenant_id, lock=True)
         if row is None:
             raise QuickReplyNotFound()
-        fields = payload.model_fields_set
-        if "shortcut" in fields and self._shortcut_taken(
-            workspace_id, tenant_id, payload.shortcut, exclude_id=quick_reply_id
-        ):
-            raise ShortcutConflict()
-        if "shortcut" in fields:
-            row.shortcut = payload.shortcut
-        if "body" in fields and payload.body is not None:
-            row.body = payload.body
-        self.db.commit()
+        if "shortcut" in sent and sent["shortcut"] != row.shortcut:
+            if self._shortcut_taken(
+                workspace_id, tenant_id, sent["shortcut"], exclude_id=quick_reply_id
+            ):
+                raise ShortcutConflict()
+            row.shortcut = sent["shortcut"]
+            row.shortcut_duplicate = False
+        if sent.get("body") is not None:
+            row.body = sent["body"]
+        self._commit_shortcut()
         self.db.refresh(row)
-        return self._quick_reply_item(row)
+        return row
 
     def delete_quick_reply(
         self, quick_reply_id: str, workspace_id: str, tenant_id: str
     ) -> None:
         self._require_workspace(workspace_id, tenant_id)
-        row = self._quick_reply_row(quick_reply_id, workspace_id, tenant_id)
+        row = self._quick_reply_row(quick_reply_id, workspace_id, tenant_id, lock=True)
         if row is None:
             raise QuickReplyNotFound()
         self.db.delete(row)
