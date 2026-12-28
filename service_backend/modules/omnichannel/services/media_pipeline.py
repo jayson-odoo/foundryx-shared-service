@@ -61,6 +61,9 @@ _ISO_VIDEO_HANDLERS = {b"vide", b"auxv", b"pict"}
 # MPEG-4 AAC and the three MPEG-2 AAC profiles (ISO/IEC 14496-1 object types).
 _AAC_OBJECT_TYPES = {0x40, 0x66, 0x67, 0x68}
 
+# The most time one voice conversion may take.
+TRANSCODE_TIMEOUT_SECONDS = 120
+
 
 class MediaRejected(Exception):
     """Sniff / cap / transcode rejection. ``code`` is the stable machine code the
@@ -352,8 +355,13 @@ def transcode_voice(content: bytes) -> bytes:
                 [_ffmpeg_exe(), "-y", "-i", src, "-vn", "-c:a", "libopus", "-b:a", "32k", dst],
                 capture_output=True,
                 check=True,
+                timeout=TRANSCODE_TIMEOUT_SECONDS,
             )
-        except (FileNotFoundError, subprocess.CalledProcessError) as exc:
+        except (
+            FileNotFoundError,
+            subprocess.CalledProcessError,
+            subprocess.TimeoutExpired,
+        ) as exc:
             raise MediaRejected(
                 "transcode_failed", "Could not process the voice recording."
             ) from exc
