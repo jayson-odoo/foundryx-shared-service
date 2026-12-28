@@ -13,6 +13,7 @@
 > | **2026-12-28** | **A changed host address needs the secret** (section 6c). `PUT /host-connection` and `PUT /host-connection/this-key` answer `422 invalid_request` when `url` changes and `secret` is missing; send the current secret or a new one. A PUT with the same `url` still needs no secret. |
 > | **2026-12-28** | **Trigger filters and close values** (section 6c). Conversation opened and closed take `source`; Lifecycle updated takes several stages; a close gives later steps its times, message counts and assignee. Additive: a stored single stage id keeps working. |
 > | **2026-12-28** | **Run details** (section 6c). With `X-Fx-Api-Version: 4` a run has `contactId`, `contactName`, `channelId`, `channelName` and `stopReason`, and a run node has `visit`. |
+> | **2026-12-28** | **Revoking a key can switch off what was made with it** (sections 6a, 6e, 7). The partner revoke accepts an optional body `{"switchOff": true}`, which also switches off the incoming webhooks and automations made with the key. Without a body it does what it did before, and the answer is unchanged. After an incoming webhook is switched off, `secretSet` is `false` until a new secret is made. Additive. |
 > | **2026-12-28** | **Incoming webhook: how repeats are handled** (section 6a). A signed request starts at most one run: the same timestamp and body sent again answer `duplicate: true`, as a repeated event id does. The signature, headers and answers do not change. |
 > | **2026-12-28** | **Incoming webhook** (section 6a). A new trigger `omnichannel.incoming_webhook`, `GET /workflows/{id}/incoming-webhook`, `POST /workflows/{id}/incoming-webhook/secret` and the signed public route `POST /hooks/{hookId}`. Additive. |
 > | **2026-12-28** | **Shortcuts from a chat** (section 6a). `GET /workflows/shortcuts`; `POST /workflows/{id}/runs` takes `startedBy` and `requestId` and checks the form's values; version 4 runs carry `startedByName`. |
@@ -666,8 +667,8 @@ An automation whose trigger is `omnichannel.incoming_webhook` has one address. T
 
 With your key:
 
-* `GET /workflows/{id}/incoming-webhook` answers `{"url","secretSet","lastRequest":{"receivedAt","outcome","body","runId"}}`. Before a secret is made, `url` and `lastRequest` are `null`. The secret is never returned here.
-* `POST /workflows/{id}/incoming-webhook/secret` makes the address and secret, or replaces the secret: `{"url","secret":"whsec_..."}`. This is the only answer that carries the secret. The old one stops working at once; the address stays.
+* `GET /workflows/{id}/incoming-webhook` answers `{"url","secretSet","lastRequest":{"receivedAt","outcome","body","runId"}}`. Before a secret is made, `url` and `lastRequest` are `null`. The secret is never returned here. An address that was switched off when a key was revoked keeps its `url` and answers `secretSet: false`.
+* `POST /workflows/{id}/incoming-webhook/secret` makes the address and secret, or replaces the secret: `{"url","secret":"whsec_..."}`. This is the only answer that carries the secret. The old one stops working at once; the address stays, and is switched on again if it was off. The address belongs to the key that last made its secret.
 
 The other system sends, with no API key, `POST {url}` with a JSON object of at most 64 KB and:
 
@@ -1227,7 +1228,7 @@ Your partner key does not send messages. For each organisation, mint one ordinar
 
 `fullKey` is shown **once**; store it encrypted. The key also appears in the dashboard's key list for that workspace.
 
-**`GET /api/v1/omnichannel/partner/workspaces/{workspaceId}/api-keys`** lists the workspace's keys (`{ "data": [key...] }`, never the full key). **`POST /api/v1/omnichannel/partner/workspaces/{workspaceId}/api-keys/{keyId}/revoke`** revokes one and answers the key with `status: "REVOKED"`; repeating it changes nothing. As with a dashboard revoke, the webhook endpoints the key owns are paused (section 7); resume them with another live key. An unknown key id, or one of another workspace, answers `404 api_key_not_found`; a workspace outside your client app answers `404 workspace_not_found`.
+**`GET /api/v1/omnichannel/partner/workspaces/{workspaceId}/api-keys`** lists the workspace's keys (`{ "data": [key...] }`, never the full key). **`POST /api/v1/omnichannel/partner/workspaces/{workspaceId}/api-keys/{keyId}/revoke`** revokes one and answers the key with `status: "REVOKED"`; repeating it changes nothing. As with a dashboard revoke, the webhook endpoints the key owns are paused (section 7); resume them with another live key. The body is optional: `{"switchOff": true}` also switches off the incoming webhooks and automations made with the key, and `{"switchOff": false}` keeps everything on, webhook endpoints included. `"switchOffUnknown": true` also switches off the workspace's webhooks that store no key. To switch an item on again with another live key: `PUT /workflows/{id}/active` for an automation, a new secret for an incoming webhook (section 6a). Runs already started continue. An unknown key id, or one of another workspace, answers `404 api_key_not_found`; a workspace outside your client app answers `404 workspace_not_found`.
 
 ### Connecting WhatsApp numbers (hosted connect sessions)
 
@@ -1553,7 +1554,7 @@ The URL is validated at registration: **https only**, no `localhost`, no private
 
 **Which key owns an endpoint.** The key that last changed an endpoint owns it: registering, a PATCH with a real change, a rotation, or enabling a paused one makes that key the owner. A disable, a delete and every action by staff leave the owner alone, and a request that changes nothing moves nothing.
 
-**When a key is revoked.** When staff revoke a key they may also pause the endpoints it owns, and `disabledReason` on each paused endpoint says the API key that registered it was revoked. Resume one with `POST /webhooks/{id}/enable` using another live key, and resume only the endpoints you recognise. After a rotation, do this with the new key. A key's own disable can be resumed by a key, except on an endpoint disabled before 2026-11-02, which reads as a staff pause. A pause set by staff cannot be undone with a key: enable, PATCH, rotate and DELETE answer `409 endpoint_paused_by_staff`, and only staff resume it. Registering, or a PATCH, rotate, enable or disable, made with a key that is revoked meanwhile answers `401` and changes nothing; a DELETE under way may still land.
+**When a key is revoked.** When staff revoke a key they may also pause the endpoints it owns and switch off the incoming webhooks and automations made with it, or keep them all. `disabledReason` on each paused endpoint says the API key that registered it was revoked. Resume one with `POST /webhooks/{id}/enable` using another live key, and resume only the endpoints you recognise. After a rotation, do this with the new key. A key's own disable can be resumed by a key, except on an endpoint disabled before 2026-11-02, which reads as a staff pause. A pause set by staff cannot be undone with a key: enable, PATCH, rotate and DELETE answer `409 endpoint_paused_by_staff`, and only staff resume it. Registering, or a PATCH, rotate, enable or disable, made with a key that is revoked meanwhile answers `401` and changes nothing; a DELETE under way may still land.
 
 #### Delivery history - `GET /api/v1/omnichannel/webhooks/{id}/deliveries`
 

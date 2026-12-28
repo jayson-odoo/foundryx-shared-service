@@ -9,9 +9,9 @@ dependency. Every query is scoped to the key's tenant and client app (the
 key's own, or the tenant's default for a key with no parent); a disabled
 client app gets ``403 client_app_disabled`` from the dependency.
 """
-from typing import Optional
+from typing import Any, Dict, Optional
 
-from fastapi import APIRouter, Depends, Path, Query
+from fastapi import APIRouter, Depends, Path, Query, Request
 from sqlalchemy.orm import Session
 
 from app.api_errors import ApiError
@@ -34,7 +34,7 @@ from ..schemas import (
     PartnerWorkspacePutRequest,
     PublicChannelListResponse,
 )
-from ..services.api_key_service import ApiKeyService
+from ..services.api_key_service import ApiKeyService, RevokeActor, RevokeChoice
 from ..services.partner_connect_service import (
     ConnectNotConfigured,
     ConnectSessionNotAuthorized,
@@ -196,18 +196,37 @@ def mint_workspace_key(
     return ApiKeyMintResponse(key=api_key_item(row), fullKey=full_key)
 
 
+async def _revoke_options(request: Request) -> Dict[str, Any]:
+    """The optional JSON object of a revoke. This route took no body before, so
+    anything else counts as no options instead of an error."""
+    try:
+        body = await request.json()
+    except (ValueError, RecursionError):
+        return {}
+    if not isinstance(body, dict):
+        return {}
+    return {k: body[k] for k in ("switchOff", "switchOffUnknown") if k in body}
+
+
 @router.post("/workspaces/{workspace_id}/api-keys/{key_id}/revoke", response_model=ApiKeyItem)
 def revoke_workspace_key(
     workspace_id: str,
     key_id: str,
     partner: PartnerTenant = Depends(get_partner_tenant),
     db: Session = Depends(get_db),
+    options: Dict[str, Any] = Depends(_revoke_options),
 ) -> ApiKeyItem:
     ws = _require(db, partner, workspace_id)
     service = ApiKeyService(db)
     try:
-        # Same behaviour as the dashboard revoke: the key's webhook endpoints pause.
-        row = service.revoke(key_id, partner.tenant_id, ws.id, pause_endpoints=True)
+        # Without options the key's webhook endpoints pause and the rest stays.
+        row = service.revoke(
+            key_id,
+            partner.tenant_id,
+            ws.id,
+            RevokeChoice.parse(options),
+            RevokeActor("partner_key", partner.key_id),
+        )
     except ValueError:
         raise _key_not_found()
     counts = service.active_endpoint_counts(partner.tenant_id, ws.id)

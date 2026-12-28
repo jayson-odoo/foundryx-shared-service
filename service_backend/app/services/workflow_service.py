@@ -368,6 +368,13 @@ class WorkflowService:
         self.db.refresh(wf)
         return wf
 
+    def switch_off(self, workflow_ids: List[str], tenant_id: str) -> None:
+        """Set several workflows inactive. Does not commit: the caller commits
+        it together with its own change."""
+        self.db.query(Workflow).filter(
+            Workflow.tenant_id == tenant_id, Workflow.id.in_(workflow_ids)
+        ).update({Workflow.is_active: False}, synchronize_session=False)
+
     def archive(self, workflow_id: str, tenant_id: str) -> Workflow:
         wf = self.get(workflow_id, tenant_id)
         wf.is_trashed = True

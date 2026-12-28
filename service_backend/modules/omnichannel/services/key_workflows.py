@@ -99,6 +99,7 @@ from .host_assign import MAX_STAFF, staff_ids, supports_assign_to
 from .host_field_update import HOST_KEY_PREFIX
 from .business_hours import BusinessHoursService, BusinessHoursValidationError
 from .public_gateway_service import PublicGatewayService
+from .webhook_service import WebhookKeyRevoked, hold_live_key
 
 RUN_STATUSES = frozenset({RUN_PENDING, RUN_RUNNING, RUN_WAITING, RUN_SUCCESS, RUN_FAILED, RUN_CANCELLED})
 MAX_OWNED_WORKFLOWS = 200
@@ -1023,6 +1024,14 @@ class KeyWorkflowService:
         self.owners = WorkflowOwnerRepository(db)
         self.workflows = WorkflowService(db)
 
+    def _hold_key(self, tenant_id: str, workspace_id: str, key_id: str) -> None:
+        """Order this write and a revoke of its key: the write commits first and
+        the revoke sees its row, or the key no longer works."""
+        try:
+            hold_live_key(self.db, tenant_id, workspace_id, key_id)
+        except WebhookKeyRevoked as exc:
+            raise ApiError(401, "invalid_api_key", "Invalid API key.") from exc
+
     def _owned_or_404(self, tenant_id: str, workspace_id: str, workflow_id: str) -> Workflow:
         wf = self.owners.get_owned(tenant_id, workspace_id, workflow_id)
         if wf is None:
@@ -1064,6 +1073,7 @@ class KeyWorkflowService:
     ) -> PublicWorkflowItem:
         definition = check_for_save(self.db, tenant_id, workspace_id, definition, key_id)
         actor_id = actor_id_for_key(key_id)
+        self._hold_key(tenant_id, workspace_id, key_id)
         # Serialise creates in this workspace so the count below stays true.
         # The lock is held until the commit inside the core create, and the
         # owner row is written in that same flush, so count and insert are one
@@ -1289,8 +1299,10 @@ class KeyWorkflowService:
         return public_workflow_item(self.workflows.unpublish(wf.id, tenant_id))
 
     def set_active(
-        self, tenant_id: str, workspace_id: str, workflow_id: str, is_active: bool
+        self, tenant_id: str, workspace_id: str, key_id: str, workflow_id: str, is_active: bool
     ) -> PublicWorkflowItem:
+        if is_active:
+            self._hold_key(tenant_id, workspace_id, key_id)
         wf = self._owned_or_404(tenant_id, workspace_id, workflow_id)
         return public_workflow_item(self.workflows.set_active(wf.id, tenant_id, is_active))
 
@@ -1479,9 +1491,14 @@ class KeyWorkflowService:
         wf = self._owned_or_404(tenant_id, workspace_id, workflow_id)
         return incoming_webhooks.settings_view(self.db, tenant_id, wf.id)
 
-    def new_webhook_secret(self, tenant_id: str, workspace_id: str, workflow_id: str) -> Dict[str, str]:
+    def new_webhook_secret(
+        self, tenant_id: str, workspace_id: str, key_id: str, workflow_id: str
+    ) -> Dict[str, str]:
+        self._hold_key(tenant_id, workspace_id, key_id)
         wf = self._owned_or_404(tenant_id, workspace_id, workflow_id)
-        return incoming_webhooks.new_secret(self.db, tenant_id, workspace_id, wf.id)
+        return incoming_webhooks.new_secret(
+            self.db, tenant_id, workspace_id, wf.id, actor_id_for_key(key_id)
+        )
 
     def list_shortcuts(self, tenant_id: str, workspace_id: str) -> PublicShortcutListResponse:
         """The workspace's published, switched-on shortcuts, by name."""
