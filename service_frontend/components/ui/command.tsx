@@ -63,17 +63,29 @@ function CommandInput({ className, ...props }: React.ComponentProps<typeof Comma
       data-slot="command-input"
     >
       <Search className="me-2 h-4 w-4 shrink-0 opacity-50" />
-      <CommandPrimitive.Input
-        className={cn(
-          // `outline-hidden!`: the unlayered Foundryx focus rule would draw a
-          // ring round the text. Touch sizes are fixed px, so the Foundryx
-          // root scale cannot shrink them below 44 and 16; a minimum height also
-          // holds under `CommandDialog`'s own input height.
-          'flex h-8.5 w-full rounded-md bg-transparent py-1.5 text-sm outline-hidden! text-foreground placeholder:text-muted-foreground disabled:cursor-not-allowed disabled:opacity-50 pointer-coarse:min-h-[44px] pointer-coarse:text-touch',
-          className,
+      <div className="relative min-w-0 flex-1">
+        <CommandPrimitive.Input
+          className={cn(
+            // `outline-hidden!`: the unlayered Foundryx focus rule would draw a
+            // ring round the text. Touch sizes are fixed px, so the Foundryx
+            // root scale cannot shrink them below 44 and 16; a minimum height also
+            // holds under `CommandDialog`'s own input height.
+            'peer flex h-8.5 w-full rounded-md bg-transparent py-1.5 text-sm outline-hidden! text-foreground placeholder:text-transparent! disabled:cursor-not-allowed disabled:opacity-50 pointer-coarse:min-h-[44px] pointer-coarse:text-touch',
+            className,
+          )}
+          {...props}
+        />
+        {/* Chromium draws no ellipsis in a focused input, so this draws the
+            placeholder; the input keeps the attribute for screen readers. */}
+        {props.placeholder && (
+          <span
+            aria-hidden="true"
+            className="pointer-events-none absolute inset-x-0 top-1/2 hidden -translate-y-1/2 truncate text-sm text-(--fx-ink-3,var(--muted-foreground)) peer-placeholder-shown:block peer-disabled:opacity-50 pointer-coarse:text-touch"
+          >
+            {props.placeholder}
+          </span>
         )}
-        {...props}
-      />
+      </div>
     </div>
   );
 }
