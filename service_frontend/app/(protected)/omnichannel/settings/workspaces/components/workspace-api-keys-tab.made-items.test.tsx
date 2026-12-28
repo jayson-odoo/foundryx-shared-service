@@ -3,10 +3,11 @@
  * it. "Also switch them off" is ticked; items without a recorded key are listed
  * apart as "Unknown key", unticked. A key with none parks straight away.
  */
-import { render, screen, waitFor, within } from '@testing-library/react';
+import { act, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { toast } from '@/lib/toast';
+import { RevokeApiKeyDialog } from './revoke-api-key-dialog';
 import { ApiKeysTab } from './workspace-api-keys-tab';
 
 const madeItems = vi.fn();
@@ -22,19 +23,20 @@ vi.mock('@/hooks/use-fx', async (orig) => ({
 vi.mock('@/services/api-keys-service', () => ({
   apiKeysService: {
     list: vi.fn().mockResolvedValue([
-      {
-        id: 'key-1',
-        workspaceId: 'wsp-001',
-        name: 'Order sync',
-        keyPrefix: 'abcdefgh',
-        maskedKey: 'fxw_live_abcdefgh....',
-        status: 'ACTIVE',
-        lastUsedAt: null,
-        revokedAt: null,
-        createdAt: '2026-07-04T00:00:00Z',
-        webhookEndpointCount: 0,
-      },
-    ]),
+      ['key-1', 'Order sync'],
+      ['key-2', 'Reports'],
+    ].map(([id, name]) => ({
+      id,
+      workspaceId: 'wsp-001',
+      name,
+      keyPrefix: 'abcdefgh',
+      maskedKey: 'fxw_live_abcdefgh....',
+      status: 'ACTIVE',
+      lastUsedAt: null,
+      revokedAt: null,
+      createdAt: '2026-07-04T00:00:00Z',
+      webhookEndpointCount: 0,
+    }))),
     madeItems: (...a: unknown[]) => madeItems(...a),
     mint: vi.fn(),
     revoke: vi.fn(),
@@ -100,8 +102,12 @@ beforeEach(() => {
 
 async function clickRevoke() {
   render(<ApiKeysTab workspaceId="wsp-001" creating={false} />);
+  await clickRevokeOf('Order sync');
+}
+
+async function clickRevokeOf(name: string) {
   // The Foundryx look also draws a card with the same name: take the table row.
-  const row = (await screen.findAllByText('Order sync'))
+  const row = (await screen.findAllByText(name))
     .map((el) => el.closest('tr'))
     .find((tr) => tr !== null) as HTMLElement;
   await userEvent.click(within(row).getByRole('button', { name: /actions/i }));
@@ -169,6 +175,50 @@ describe('#527 items made with the key, on revoke', () => {
     expect(within(dialog).getByText('Draft reply')).toBeInTheDocument();
     expect(within(dialog).getByText('Off')).toBeInTheDocument();
     expect(within(dialog).queryByRole('checkbox')).not.toBeInTheDocument();
+  });
+
+  it.each(['a list', 'nothing', 'an error'])(
+    'shows the key clicked last when the first answer comes later with %s',
+    async (late) => {
+      let answer = () => {};
+      madeItems.mockImplementation((_ws: string, id: string) =>
+        id === 'key-2'
+          ? Promise.resolve(MADE)
+          : new Promise((resolve, reject) => {
+              answer = () => {
+                if (late === 'an error') reject(new Error('offline'));
+                else resolve(late === 'nothing' ? NONE : UNKNOWN);
+              };
+            }),
+      );
+      await clickRevoke();
+      await clickRevokeOf('Reports');
+      const dialog = await screen.findByRole('dialog', { name: /revoke reports/i });
+      await act(async () => answer());
+      expect(screen.getByRole('dialog')).toBe(dialog);
+      expect(dialog).toHaveAccessibleName(/revoke reports/i);
+      expect(toast.error).not.toHaveBeenCalled();
+      expect(park).not.toHaveBeenCalled();
+      await confirm(dialog);
+      expect(park.mock.calls[0]).toContain('key-2');
+    },
+  );
+
+  it.each([
+    ['dialog', false],
+    ['alertdialog', true],
+  ])('starts with fresh ticks for another key (%s)', async (role, on) => {
+    fx.on = on;
+    const props = { items: UNKNOWN, onConfirm: vi.fn(), onCancel: vi.fn() };
+    const { rerender } = render(<RevokeApiKeyDialog keyId="key-1" keyName="Same" {...props} />);
+    const ticks = () => within(screen.getByRole(role)).getAllByRole('checkbox');
+    await userEvent.click(ticks()[0]);
+    await userEvent.click(ticks()[1]);
+    expect(ticks()[0]).not.toBeChecked();
+    expect(ticks()[1]).toBeChecked();
+    rerender(<RevokeApiKeyDialog keyId="key-2" keyName="Same" {...props} />);
+    expect(ticks()[0]).toBeChecked();
+    expect(ticks()[1]).not.toBeChecked();
   });
 
   it('says so and does not revoke when the items cannot be loaded', async () => {

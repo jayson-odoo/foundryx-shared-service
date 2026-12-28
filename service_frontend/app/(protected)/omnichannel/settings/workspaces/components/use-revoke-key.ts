@@ -1,6 +1,6 @@
 'use client';
 
-import { useCallback, useState } from 'react';
+import { useCallback, useRef, useState } from 'react';
 import { toast } from '@/lib/toast';
 import { apiKeysService } from '@/services/api-keys-service';
 import type { ApiKeyItem, KeyMadeItems, RevokeKeyChoice } from '@/types/api-keys';
@@ -25,16 +25,21 @@ interface Revoking {
  */
 export function useRevokeKey(workspaceId: string) {
   const [revoking, setRevoking] = useState<Revoking | null>(null);
+  const latest = useRef(0);
 
   const start = useCallback(
     async (key: ApiKeyItem, park: RevokePark) => {
+      // Only the answer for the latest click counts.
+      const click = ++latest.current;
       let items: KeyMadeItems;
       try {
         items = await apiKeysService.madeItems(workspaceId, key.id);
       } catch {
+        if (click !== latest.current) return;
         toast.error('The key was not revoked. Its webhooks and automations could not be loaded.');
         return;
       }
+      if (click !== latest.current) return;
       if (hasItems(items)) setRevoking({ key, items, park });
       else await park();
     },

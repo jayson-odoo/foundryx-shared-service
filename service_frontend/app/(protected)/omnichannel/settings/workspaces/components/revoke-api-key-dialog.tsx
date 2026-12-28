@@ -17,7 +17,8 @@ import { FxRevokeApiKeyDialog } from './fx-revoke-api-key-dialog';
 import { DEFAULT_REVOKE_CHOICE, KeyMadeItemsChoice, madeItemsLine } from './key-made-items';
 
 export interface RevokeApiKeyDialogProps {
-  /** The key being revoked; null while closed. */
+  /** The key being revoked; null while closed. Another key starts with fresh ticks. */
+  keyId: string | null;
   keyName: string | null;
   /** What was made with it; null while closed. */
   items: KeyMadeItems | null;
@@ -34,17 +35,18 @@ export function RevokeApiKeyDialog(props: RevokeApiKeyDialogProps) {
 }
 
 function RevokeApiKeyDialogLegacy({
+  keyId,
   keyName,
   items,
   onConfirm,
   onCancel,
 }: RevokeApiKeyDialogProps) {
   const [choice, setChoice] = useState(DEFAULT_REVOKE_CHOICE);
-  const open = keyName !== null;
+  const open = keyId !== null;
 
   useEffect(() => {
-    if (open) setChoice(DEFAULT_REVOKE_CHOICE);
-  }, [open]);
+    if (keyId !== null) setChoice(DEFAULT_REVOKE_CHOICE);
+  }, [keyId]);
 
   return (
     <Dialog open={open} onOpenChange={(o) => !o && onCancel()}>

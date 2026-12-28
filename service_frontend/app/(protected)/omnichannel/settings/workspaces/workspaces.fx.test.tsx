@@ -320,6 +320,7 @@ describe('revoke a key with endpoints: the same choice in both looks', () => {
     const onConfirm = vi.fn();
     const view = render(
       <RevokeApiKeyDialog
+        keyId="key-1"
         keyName="Order sync"
         items={MADE}
         onConfirm={onConfirm}
@@ -350,6 +351,7 @@ describe('revoke a key with endpoints: the same choice in both looks', () => {
   it('reads as a playbook confirm with the safe button focused', async () => {
     render(
       <RevokeApiKeyDialog
+        keyId="key-1"
         keyName="Order sync"
         items={MADE}
         onConfirm={vi.fn()}

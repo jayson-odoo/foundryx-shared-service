@@ -30,12 +30,13 @@ export function fxRevokeLine(items: KeyMadeItems): string {
 }
 
 export function FxRevokeApiKeyDialog({
+  keyId,
   keyName,
   items,
   onConfirm,
   onCancel,
 }: RevokeApiKeyDialogProps) {
-  const open = keyName !== null;
+  const open = keyId !== null;
   const [choice, setChoice] = useState(DEFAULT_REVOKE_CHOICE);
   const [said, setSaid] = useState('');
   const keepRef = useRef<HTMLButtonElement>(null);
@@ -44,11 +45,11 @@ export function FxRevokeApiKeyDialog({
   useHideMainAction(open);
 
   useEffect(() => {
-    if (open) {
+    if (keyId !== null) {
       setChoice(DEFAULT_REVOKE_CHOICE);
       setSaid('');
     }
-  }, [open]);
+  }, [keyId]);
 
   return (
     <Dialog open={open} onOpenChange={(o) => !o && onCancel()}>

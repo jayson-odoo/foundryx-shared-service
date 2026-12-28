@@ -45,6 +45,7 @@ export function ApiKeysTab({
     <div className="flex flex-col gap-3">
       <ResourceList key={reloadKey} config={config} hideHeader />
       <RevokeApiKeyDialog
+        keyId={revoke.revoking?.key.id ?? null}
         keyName={revoke.revoking?.key.name ?? null}
         items={revoke.revoking?.items ?? null}
         onCancel={revoke.cancel}

@@ -179,7 +179,7 @@ describe('parity (switch off): revoke dialog', () => {
   };
 
   it('a key with endpoints', () => {
-    render(<RevokeApiKeyDialog keyName="Order sync" items={MADE} onConfirm={vi.fn()} onCancel={vi.fn()} />);
+    render(<RevokeApiKeyDialog keyId="key-1" keyName="Order sync" items={MADE} onConfirm={vi.fn()} onCancel={vi.fn()} />);
     expect(stable(document.body)).toMatchSnapshot();
   });
 });
