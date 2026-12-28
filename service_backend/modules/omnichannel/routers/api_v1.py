@@ -662,7 +662,7 @@ def change_contact_tags(
 @router.get("/quick-replies", response_model=PublicQuickReplyListResponse)
 def list_quick_replies(
     search: Optional[str] = Query(default=None, description="Text in the shortcut or the body."),
-    page: int = Query(0, ge=0),
+    page: int = Query(0, ge=0, le=1_000_000),
     page_size: int = Query(50, ge=1, le=100, alias="pageSize"),
     api_ws: ApiWorkspace = Depends(get_api_workspace),
     db: Session = Depends(get_db),

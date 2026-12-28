@@ -227,7 +227,8 @@ def test_pages(client, world):
     assert _bodies(client, world["hdr"], page=1, pageSize=4) == ["b4", "no shortcut comes last"]
     assert _bodies(client, world["hdr"], page=2, pageSize=4) == []
     assert client.get(URL, params={"pageSize": 100}, headers=world["hdr"]).status_code == 200
-    for bad in ({"pageSize": 101}, {"pageSize": 0}, {"page": -1}):
+    assert _bodies(client, world["hdr"], page=1_000_000, pageSize=100) == []
+    for bad in ({"pageSize": 101}, {"pageSize": 0}, {"page": -1}, {"page": 1_000_001}, {"page": 10**18}):
         _error(client.get(URL, params=bad, headers=world["hdr"]), 422, "invalid_request")
 
 
