@@ -184,15 +184,20 @@ def connection_secret(row: Connection) -> str:
     return decrypt_secret(row.secret_encrypted)
 
 
-def _address_parts(url: str) -> Tuple[Any, ...]:
+def _address_parts(url: str) -> Optional[Tuple[Any, ...]]:
     """What makes two https addresses the same one: letter case counts in all
-    but the host, no port means 443, and a bare host is its root path."""
-    parts = urlsplit(url)
+    but the host, no port means 443, and a bare host is its root path. None
+    when the address cannot be read, such as a port above 65535."""
+    try:
+        parts = urlsplit(url)
+        port = parts.port
+    except ValueError:
+        return None
     return (
         parts.username,
         parts.password,
         (parts.hostname or "").lower(),
-        443 if parts.port is None else parts.port,
+        443 if port is None else port,
         parts.path or "/",
         parts.query,
         parts.fragment,
@@ -212,11 +217,14 @@ def _checked(
         assert_deliverable(url, subject="Host URL")
     except UrlGuardError as exc:
         raise _bad(str(exc))
+    address = _address_parts(url)
+    if address is None:
+        raise _bad("Host URL is not a valid URL.")
     cleaned = clean_actions(actions)
     if secret is None:
         if stored_url is None:
             raise _bad("secret is required the first time a host is connected.")
-        if _address_parts(url) != _address_parts(stored_url):
+        if address != _address_parts(stored_url):
             raise _bad("secret is required when the url changes. Send the current secret or a new one.")
     elif not (MIN_SECRET_LENGTH <= len(secret) <= MAX_SECRET_LENGTH):
         raise _bad(f"secret must be {MIN_SECRET_LENGTH} to {MAX_SECRET_LENGTH} characters.")

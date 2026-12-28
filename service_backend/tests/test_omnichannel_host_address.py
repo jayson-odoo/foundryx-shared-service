@@ -88,3 +88,30 @@ def test_a_bare_host_and_its_root_path_are_the_same_address(host):
     assert put("https://host.example.com", secret=SECRET).status_code == 200
     assert put("https://host.example.com/").status_code == 200
     assert stored()[1] == SECRET
+
+
+@pytest.mark.parametrize("secret", [{}, {"secret": NEW_SECRET}], ids=["left-out", "sent"])
+def test_an_address_with_an_unreadable_port_is_refused(host, secret):
+    put, stored = host
+    res = put("https://host.example.com:70000/hooks/Live", NEW_ACTIONS, **secret)
+    assert res.status_code == 422, res.text
+    assert res.json()["error"]["code"] == "invalid_request"
+    assert stored() == (URL, SECRET, ["create_lead"])
+
+
+def test_an_unreadable_stored_address_counts_as_another_one(host, session_factory):
+    put, stored = host
+    unreadable = "https://host.example.com:70000/hooks/Live"
+    db = session_factory()
+    for model in ROUTES.values():
+        db.query(model).update({"url": unreadable})
+    db.commit()
+    db.close()
+
+    res = put(URL)
+    assert res.status_code == 422, res.text
+    assert "secret" in res.json()["error"]["message"]
+    assert stored() == (unreadable, SECRET, ["create_lead"])
+
+    assert put(URL, secret=NEW_SECRET).status_code == 200
+    assert stored() == (URL, NEW_SECRET, ["create_lead"])
