@@ -125,6 +125,18 @@ class WorkflowValidationError(Exception):
         self.issues = issues
 
 
+def _tag_list_issues(config: Dict[str, Any]) -> List[str]:
+    add, remove = (
+        value if isinstance(value, list) else []
+        for value in (config.get("addTagIds"), config.get("removeTagIds"))
+    )
+    if not add and not remove:
+        return ["choose a tag to add or remove."]
+    if set(map(str, add)) & set(map(str, remove)):
+        return ["a tag cannot be both added and removed."]
+    return []
+
+
 def definition_issues(
     doc: WorkflowDefinitionModel, *, workflow_id: Optional[str] = None
 ) -> List[str]:
@@ -240,6 +252,10 @@ def definition_issues(
                         issues.extend(output_param_issues(value))
                 elif value is None or value == "" or value == []:
                     issues.append(f'{entry.label}: "{field.label}" is required.')
+        if n.type == "omnichannel.update_tags":
+            issues.extend(
+                f"{entry.label}: {message}" for message in _tag_list_issues(n.config)
+            )
         if n.type == "ai_agent.run":
             params = n.config.get("outputParams")
             if isinstance(params, list) and any(
@@ -278,6 +294,17 @@ def definition_issues(
                     issues.append(
                         "Read Agent State must reference a stateful AI Agent in this workflow."
                     )
+        if n.type == "logic.branch":
+            from app.workflow_engine.actions.branch_actions import branch_config_issues
+
+            issues.extend(branch_config_issues(_node_label(n), n.config))
+        if n.type == "logic.jump":
+            from app.workflow_engine.actions.jump_actions import jump_config_issues
+
+            issues.extend(jump_config_issues(_node_label(n), doc, n.id))
+        check = getattr(entry, "config_issues", None)
+        if check is not None:
+            issues.extend(check(_node_label(n), n.config))
         if n.type == "redis.command":
             from app.workflow_engine.actions.redis_actions import literal_config_issues
 

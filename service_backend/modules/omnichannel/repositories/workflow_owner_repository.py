@@ -15,7 +15,7 @@ from sqlalchemy.orm import Session
 
 from app.models.workflow import Workflow, WorkflowRun, WorkflowVersion
 
-from ..models import WorkflowOwner
+from ..models import Channel, Contact, ContactRun, WorkflowOwner
 
 
 class InvalidCursor(ValueError):
@@ -109,6 +109,49 @@ class WorkflowOwnerRepository:
         last = page[-1]
         return page, (last.created_at, last.id)
 
+    def contact_runs(self, tenant_id: str, run_ids: List[str]) -> List[ContactRun]:
+        return (
+            self.db.query(ContactRun)
+            .filter(ContactRun.tenant_id == tenant_id, ContactRun.run_id.in_(run_ids))
+            .all()
+        )
+
+    def contacts_by_id(self, tenant_id: str, workspace_id: str, ids: List[str]) -> List[Contact]:
+        return (
+            self.db.query(Contact)
+            .filter(
+                Contact.tenant_id == tenant_id,
+                Contact.workspace_id == workspace_id,
+                Contact.id.in_(ids),
+            )
+            .all()
+        )
+
+    def channel_names(self, tenant_id: str, workspace_id: str, ids: List[str]) -> List[Tuple[str, str]]:
+        return (
+            self.db.query(Channel.id, Channel.name)
+            .filter(
+                Channel.tenant_id == tenant_id,
+                Channel.workspace_id == workspace_id,
+                Channel.id.in_(ids),
+            )
+            .all()
+        )
+
+    def shortcuts(self, tenant_id: str, workspace_id: str, entity_type: str) -> List[Workflow]:
+        """Published, switched-on, not archived shortcut workflows, by name."""
+        return (
+            self._owned(tenant_id, workspace_id)
+            .filter(
+                Workflow.is_active.is_(True),
+                Workflow.current_version_id.isnot(None),
+                Workflow.trigger_type == "entity.shortcut",
+                Workflow.trigger_entity_type == entity_type,
+            )
+            .order_by(Workflow.name, Workflow.id)
+            .all()
+        )
+
     def count_owned(self, tenant_id: str, workspace_id: str) -> int:
         return (
             self.db.query(func.count(Workflow.id))
@@ -128,6 +171,21 @@ class WorkflowOwnerRepository:
             .scalar()
             or 0
         )
+
+    def startable(self, tenant_id: str, workspace_id: str) -> List[dict]:
+        """The automations another one can start now: published, on, and about
+        a contact."""
+        rows = (
+            self._owned(tenant_id, workspace_id)
+            .filter(
+                Workflow.is_active.is_(True),
+                Workflow.current_version_id.isnot(None),
+                Workflow.trigger_entity_type == "omnichannel_contact",
+            )
+            .order_by(Workflow.name)
+            .all()
+        )
+        return [{"id": w.id, "name": w.name} for w in rows]
 
     def add(
         self, tenant_id: str, workspace_id: str, workflow_id: str, created_by: str

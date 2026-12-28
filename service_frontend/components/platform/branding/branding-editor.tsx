@@ -196,6 +196,7 @@ export function BrandingEditor({ tenantId, canManage }: BrandingEditorProps) {
         appName={appName.trim() || null}
         logoUrl={branding.logoUrl}
         illustrationUrl={branding.illustrationUrl}
+        faviconUrl={branding.faviconUrl}
         tokens={tokens}
       />
 

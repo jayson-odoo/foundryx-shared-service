@@ -54,6 +54,9 @@ export function eventLine(event: ConversationEvent): string {
     case 'first_agent_reply':
       return `${actor} sent the first reply`;
     case 'lifecycle_changed':
+      if (event.fromLabel && !event.toValue) {
+        return `${actor} removed the lifecycle stage ${event.fromLabel}`;
+      }
       return event.fromLabel && event.toLabel
         ? `${actor} moved the lifecycle from ${event.fromLabel} to ${event.toLabel}`
         : `${actor} moved the lifecycle`;

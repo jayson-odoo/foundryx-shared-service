@@ -71,6 +71,9 @@ def matches_show_when(
 class NodeOutput:
     key: str
     label: str
+    # string | number | boolean | date | list - which operators a Condition
+    # offers for this value (ecohub-nextjs #1473).
+    type: str = "string"
 
 
 # Module callbacks keep trigger-specific test discovery/validation out of core.
@@ -116,6 +119,9 @@ class TriggerDef:
     # The domain-event ``action`` this trigger listens to (``emit_entity_event``/
     # ``notify_entity_event``'s second arg) - drives ``_trigger_types_for``.
     event_action: Optional[str] = None
+    # Further event actions that start this trigger, for events no generic
+    # trigger of the same entity may match.
+    also_on: Tuple[str, ...] = ()
     # Denormalized ``Workflow.trigger_entity_type`` at publish (only needed when
     # it is a FIXED constant, not the author-picked ``config.entityType`` the
     # generic ``entity.*`` triggers already use).
@@ -131,6 +137,21 @@ class TriggerDef:
     # marker permanently with no run ever produced.
     fire_release: Optional[FireGuardFn] = None
     context_extra: Optional[ContextExtraFn] = None
+
+
+# The port a `failed_path` step leaves by when it is refused.
+FAILED_PORT = "failed"
+
+
+class StepFailed(Exception):
+    """A step was refused for a reason its author can act on. A ``failed_path``
+    step with something wired to its Failed port takes that port, and ``output``
+    (plus the reason) is readable by later steps; otherwise the run fails as
+    for any error."""
+
+    def __init__(self, message: str, *, output: Optional[Dict[str, Any]] = None):
+        super().__init__(message)
+        self.output: Dict[str, Any] = dict(output or {})
 
 
 # An action executor: (db, tenant_id, config, ctx) -> output dict. ``ctx`` is the
@@ -156,6 +177,9 @@ class ActionDef:
     # activates only the outgoing edges whose ``sourcePort`` matches the
     # executor output's ``branch`` key (plan sprint-4/31 S2+, D-A5-14).
     ports: Tuple[str, ...] = ()
+    # True = the step also has a Failed port, taken on `StepFailed` when
+    # something is wired to it.
+    failed_path: bool = False
     # Optional extra permission gate beyond ``workflows.manage`` (e.g.
     # ``workflows.http``), checked at publish like ``workflows.code``.
     permission: Optional[str] = None
@@ -166,6 +190,9 @@ class ActionDef:
     # rule stateful AI outputs already carry, expressed on the registry instead
     # of a hardcoded node-type check in `definition_issues`.
     requires_serialized: bool = False
+    # (label, config) -> what stops this step from being published, beyond its
+    # required fields.
+    config_issues: Optional[Callable[[str, Dict[str, Any]], List[str]]] = None
 
 
 _TRIGGERS: Dict[str, TriggerDef] = {}
@@ -394,7 +421,7 @@ def _register_core() -> None:
             icon="CalendarClock",
             category="Triggers",
             fields=[NodeField(key="cron", label="Runs", type="cron", required=True)],
-            outputs=[NodeOutput("trigger.firedAt", "Fired at")],
+            outputs=[NodeOutput("trigger.firedAt", "Fired at", "date")],
         )
     )
     # slice sprint-3/02 - a form submission starts a workflow. The form is picked
@@ -495,7 +522,7 @@ def _register_core() -> None:
             requires_connection="storage",
             destructive=True,
             fields=[NodeField(key="key", label="Storage key", type="text", required=True, mergeable=True)],
-            outputs=[NodeOutput("deleted", "Deleted")],
+            outputs=[NodeOutput("deleted", "Deleted", "boolean")],
         )
     )
     # ---- entity actions (D8) ----
@@ -658,15 +685,15 @@ def _register_core() -> None:
             ],
             outputs=[
                 NodeOutput("value", "Value"),
-                NodeOutput("stored", "Stored"),
-                NodeOutput("deleted", "Deleted"),
-                NodeOutput("length", "Length"),
+                NodeOutput("stored", "Stored", "boolean"),
+                NodeOutput("deleted", "Deleted", "boolean"),
+                NodeOutput("length", "Length", "number"),
             ],
         )
     )
 
     # ---- workflow.trigger (sprint-4/31 S2, AC-WFP-33) ----
-    from app.workflow_engine.actions.workflow_trigger_actions import workflow_trigger
+    from app.workflow_engine.actions.workflow_trigger_actions import hand_over_issues, workflow_trigger
 
     register_action(
         ActionDef(
@@ -679,9 +706,49 @@ def _register_core() -> None:
             fields=[
                 NodeField(key="workflowId", label="Workflow", type="workflowRef", required=True),
                 NodeField(key="contactId", label="Contact", type="text", mergeable=True),
+                NodeField(key="values", label="Values to pass", type="keyValue", mergeable=True),
                 NodeField(key="payload", label="Payload (JSON)", type="textarea", mergeable=True),
             ],
-            outputs=[NodeOutput("runId", "Run id"), NodeOutput("workflowId", "Workflow id")],
+            outputs=[
+                NodeOutput("runId", "Run id"),
+                NodeOutput("workflowId", "Workflow id"),
+                NodeOutput("workflowName", "Workflow name"),
+            ],
+            config_issues=hand_over_issues,
+        )
+    )
+
+    # ---- logic.branch (ecohub-nextjs #1476) ----
+    from app.workflow_engine.actions.branch_actions import BRANCH_TYPE, ELSE_PORT, branch
+
+    register_action(
+        ActionDef(
+            key=BRANCH_TYPE,
+            label="Branch",
+            description="Follow the first named path whose rules match, else Else.",
+            icon="GitBranch",
+            category="Logic",
+            executor=branch,
+            outputs=[NodeOutput("path", "Path taken")],
+            # The other ports are the step's own path ids.
+            ports=(ELSE_PORT,),
+        )
+    )
+
+    # ---- logic.jump (ecohub-nextjs #1484) ----
+    from app.workflow_engine.actions.jump_actions import JUMP_TYPE, LIMIT_PORT, jump
+
+    register_action(
+        ActionDef(
+            key=JUMP_TYPE,
+            label="Jump to",
+            description="Go back to an earlier step a set number of times, then continue.",
+            icon="CornerUpLeft",
+            category="Logic",
+            executor=jump,
+            outputs=[NodeOutput("jumps", "Jumps made", "number")],
+            # Going back is the step's config, not an edge.
+            ports=(LIMIT_PORT,),
         )
     )
 
@@ -699,6 +766,7 @@ def _register_core() -> None:
             # D-A5-12: an API-key-free outbound HTTP call is the same blast
             # radius as a Code node - gated the same way (`workflows.code`).
             permission="workflows.http",
+            failed_path=True,
             fields=[
                 NodeField(
                     key="method",
@@ -707,6 +775,7 @@ def _register_core() -> None:
                     required=True,
                     options=[
                         {"value": "GET", "label": "GET"},
+                        {"value": "HEAD", "label": "HEAD"},
                         {"value": "POST", "label": "POST"},
                         {"value": "PUT", "label": "PUT"},
                         {"value": "PATCH", "label": "PATCH"},
@@ -733,6 +802,8 @@ def _register_core() -> None:
                         {"value": "none", "label": "No body"},
                         {"value": "json", "label": "JSON"},
                         {"value": "text", "label": "Text"},
+                        {"value": "form", "label": "Form encoded"},
+                        {"value": "xml", "label": "XML"},
                     ],
                 ),
                 NodeField(
@@ -740,7 +811,13 @@ def _register_core() -> None:
                     label="Body content",
                     type="textarea",
                     mergeable=True,
-                    show_when=("bodyMode", ("json", "text")),
+                    show_when=("bodyMode", ("json", "text", "xml")),
+                ),
+                NodeField(
+                    key="formFields",
+                    label="Form fields",
+                    type="keyValue",
+                    show_when=("bodyMode", "form"),
                 ),
                 NodeField(
                     key="timeoutSeconds",
@@ -755,11 +832,12 @@ def _register_core() -> None:
                 ),
             ],
             outputs=[
-                NodeOutput("statusCode", "Status code"),
-                NodeOutput("ok", "Ok"),
+                NodeOutput("statusCode", "Status code", "number"),
+                NodeOutput("ok", "Ok", "boolean"),
                 NodeOutput("body", "Body"),
                 NodeOutput("json", "JSON (dotted path)"),
-                NodeOutput("durationMs", "Duration (ms)"),
+                NodeOutput("durationMs", "Duration (ms)", "number"),
+                NodeOutput("error", "Failure reason"),
             ],
         )
     )

@@ -26,6 +26,7 @@ import {
   topoOrder,
   validateDefinition,
 } from '@/lib/workflow-doc';
+import { ownsPorts } from '@/lib/workflow-branch';
 import { workflowPublishIssue } from '@/lib/workflow-validation';
 import { workflowMetadataService } from '@/services/workflow-metadata-service';
 import { workflowService } from '@/services/workflow-service';
@@ -96,6 +97,10 @@ function takenDescendants(
     outEdges.set(e.source, list);
   }
   const kindById = new Map(doc.nodes.map((n) => [n.id, n.kind]));
+  // Branch and Jump to say which port they took.
+  const branchIds = new Set(
+    doc.nodes.filter((n) => ownsPorts(n.type)).map((n) => n.id),
+  );
   const result = new Set<string>(startIds);
   const queue = [...startIds];
   while (queue.length) {
@@ -105,9 +110,12 @@ function takenDescendants(
       ? (cache[id]?.outputJson as { passed?: boolean } | undefined)?.passed
         ? 'true'
         : 'false'
-      : null;
+      : branchIds.has(id)
+        ? ((cache[id]?.outputJson as { branch?: string } | undefined)?.branch ??
+          '')
+        : null;
     for (const { port, target } of outEdges.get(id) ?? []) {
-      if (isIf && port !== takenPort) continue;
+      if (takenPort !== null && port !== takenPort) continue;
       if (!result.has(target)) {
         result.add(target);
         queue.push(target);

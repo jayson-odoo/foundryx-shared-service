@@ -86,7 +86,16 @@ describe('plan 31 catalog entries (AC-WFP-01)', () => {
   it('send message gains a template mode over the same action (extend, not a new type)', () => {
     const entry = catalogEntry('omnichannel.send_message');
     const keys = (entry?.fields ?? []).map((f) => f.key);
-    expect(keys).toEqual(['contactId', 'mode', 'message', 'templateId', 'templateVariables']);
+    expect(keys).toEqual([
+      'contactId',
+      'mode',
+      'message',
+      'templateId',
+      'templateVariables',
+      'file',
+      'caption',
+      'channelId',
+    ]);
     expect(entry?.fields.find((f) => f.key === 'templateId')).toMatchObject({
       type: 'whatsappTemplate',
       showWhen: { field: 'mode', value: 'template' },
@@ -101,7 +110,7 @@ describe('plan 31 catalog entries (AC-WFP-01)', () => {
   it('Ask a question and Business hours declare branching ports like the IF node', () => {
     const ask = catalogEntry('omnichannel.ask_question');
     const hours = catalogEntry('omnichannel.business_hours');
-    expect(ask && 'ports' in ask ? ask.ports : undefined).toEqual(['answer', 'timeout']);
+    expect(ask && 'ports' in ask ? ask.ports : undefined).toEqual(['answer', 'invalid', 'timeout', 'failed']);
     expect(hours && 'ports' in hours ? hours.ports : undefined).toEqual(['inside', 'outside']);
     // The Wait step is a single-port pause, not a branch (D-A5-14 contrasts
     // it with Business hours) - no `ports` declared.
@@ -136,7 +145,7 @@ describe('plan 31 show_when matrices (AC-WFP-04)', () => {
   it('HTTP request body content shows for BOTH json and text body modes', () => {
     const entry = catalogEntry('http.request');
     const body = entry?.fields.find((f) => f.key === 'body');
-    expect(body?.showWhen).toEqual({ field: 'bodyMode', value: ['json', 'text'] });
+    expect(body?.showWhen).toEqual({ field: 'bodyMode', value: ['json', 'text', 'xml'] });
   });
 
   it('assign_conversation user picker shows only in user mode', () => {
