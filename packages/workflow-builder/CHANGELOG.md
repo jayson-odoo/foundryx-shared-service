@@ -39,7 +39,7 @@ Release tag: `foundryx-workflow-builder-v0.6.0`.
 
 ## [0.5.0] - 2026-12-27
 
-Release tag: `foundryx-workflow-builder-v0.5.0`.
+Not released on its own: these changes ship in the 0.6.0 release.
 
 ### Added
 - Adapter option `staff` (`list()`), with the `HostStaff` and `HostStaffMember` types: the Assign to step is then offered and picks one or several of the host's staff. Without it the step is not offered.
