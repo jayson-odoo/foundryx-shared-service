@@ -188,6 +188,11 @@ def _validate_payload_version(version: Optional[int]) -> Optional[int]:
     raise WebhookError(f"Unknown payloadVersion '{version}'. Use one of: {known}.")
 
 
+def hold_live_key(db: Session, tenant_id: str, workspace_id: str, key_id: str) -> None:
+    """``WebhookService._hold_live_key`` for the other rows a key writes."""
+    WebhookService(db)._hold_live_key(tenant_id, workspace_id, key_id)
+
+
 class WebhookService:
     def __init__(self, db: Session):
         self.db = db
