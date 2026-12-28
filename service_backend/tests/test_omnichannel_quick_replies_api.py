@@ -3,6 +3,7 @@
 A host system lists, creates, changes and deletes the quick replies of its own
 workspace. The rows are the ones the screens and the embed read use.
 """
+import json
 import os
 import threading
 import uuid
@@ -18,7 +19,7 @@ from tests.test_omnichannel_quick_replies import _auth
 
 URL = "/api/v1/omnichannel/quick-replies"
 ITEM_KEYS = {"id", "shortcut", "body", "createdByRef", "createdAt", "updatedAt"}
-TEXT_MAX = 4096
+LIMITS = {"body": 4096, "shortcut": 100}
 
 
 @pytest.fixture
@@ -158,14 +159,16 @@ def test_every_route_refuses_a_key_whose_service_is_off(client, session_factory,
 
 
 # ── limits ───────────────────────────────────────────────────────────────────
-@pytest.mark.parametrize("field", ["body", "shortcut"])
-def test_text_limits(client, world, field):
-    ok = {"body": "text", field: "x" * TEXT_MAX}
+@pytest.mark.parametrize("field, limit", LIMITS.items())
+def test_text_limits(client, world, field, limit):
+    ok = {"body": "text", field: "x" * limit}
     item = _create(client, world["hdr"], **ok)
     url = f"{URL}/{item['id']}"
-    for bad in ("", "   ", "x" * (TEXT_MAX + 1), "a\x00b"):
-        _error(client.post(URL, json={"body": "text", field: bad}, headers=world["hdr"]), 422, "invalid_request")
-        _error(client.patch(url, json={field: bad}, headers=world["hdr"]), 422, "invalid_request")
+    for bad in ("", "   ", "x" * (limit + 1), "a\x00b", "\ud83d"):
+        # Written by hand: the client cannot encode half of a surrogate pair.
+        new, change = json.dumps({"body": "text", field: bad}), json.dumps({field: bad})
+        _error(client.post(URL, content=new, headers=world["hdr"]), 422, "invalid_request")
+        _error(client.patch(url, content=change, headers=world["hdr"]), 422, "invalid_request")
     assert client.get(url, headers=world["hdr"]).json() == item
 
 
@@ -181,16 +184,20 @@ def test_reference_limit(client, world):
         _error(client.post(URL, json={"body": "t", "createdByRef": bad}, headers=world["hdr"]), 422, "invalid_request")
 
 
-def test_a_present_long_row_is_read_and_its_shortcut_changed(client, session_factory, world):
+def test_a_present_long_row_is_read_and_its_other_field_changed(client, session_factory, world):
     from modules.omnichannel.models import QuickReply
 
     db = session_factory()
-    db.add(QuickReply(id="long", tenant_id=DEFAULT_TENANT_ID, workspace_id=world["ws"], body="b" * 6000))
+    for qid, shortcut, body in (("long", "/a", "b" * 6000), ("wide", "s" * 300, "text")):
+        db.add(QuickReply(
+            id=qid, tenant_id=DEFAULT_TENANT_ID, workspace_id=world["ws"], shortcut=shortcut, body=body))
     db.commit()
     db.close()
-    assert _bodies(client, world["hdr"]) == ["b" * 6000]
+    assert _bodies(client, world["hdr"]) == ["b" * 6000, "text"]
     res = client.patch(f"{URL}/long", json={"shortcut": "/long"}, headers=world["hdr"])
     assert res.status_code == 200 and res.json()["body"] == "b" * 6000
+    res = client.patch(f"{URL}/wide", json={"body": "changed"}, headers=world["hdr"])
+    assert res.status_code == 200 and res.json()["shortcut"] == "s" * 300
 
 
 # ── search and pages ─────────────────────────────────────────────────────────
@@ -204,6 +211,7 @@ def test_search_reads_shortcut_and_text_and_takes_wildcards_as_text(client, worl
     assert _bodies(client, world["hdr"], search="SALE") == ["50% off"]
     assert _bodies(client, world["hdr"], search="your ORDER") == ["Your order"]
     assert _bodies(client, world["hdr"], search="nothing") == []
+    assert _bodies(client, world["hdr"], search="\x00") == []
     assert len(_bodies(client, world["hdr"], search="  ")) == 3
 
 
@@ -214,6 +222,7 @@ def test_pages(client, world):
     first = client.get(URL, params={"pageSize": 4}, headers=world["hdr"]).json()
     assert set(first) == {"items", "total", "page", "pageSize"}
     assert (first["total"], first["page"], first["pageSize"]) == (6, 0, 4)
+    assert client.get(URL, headers=world["hdr"]).json()["pageSize"] == 50
     assert [i["body"] for i in first["items"]] == ["b0", "b1", "b2", "b3"]
     assert _bodies(client, world["hdr"], page=1, pageSize=4) == ["b4", "no shortcut comes last"]
     assert _bodies(client, world["hdr"], page=2, pageSize=4) == []
@@ -380,6 +389,45 @@ def test_the_migration_keeps_every_present_row_and_then_refuses_new_duplicates(p
     db.close()
     with pytest.raises(IntegrityError):
         _old_insert(pg, "j", "w1", "/FREE")
+
+
+@needs_pg
+def test_a_database_built_without_migrations_has_the_same_rule(pg):
+    """The install hook marks duplicates once, and may run at every start."""
+    from sqlalchemy import text
+
+    from app.module_platform.migrations import run_module_migrations
+    from modules.omnichannel.bootstrap import create_schema_and_tables
+
+    def shape():
+        with pg.connect() as c:
+            index = c.execute(text(
+                "SELECT indexdef FROM pg_indexes WHERE indexname = 'uq_quick_replies_workspace_shortcut'")).scalar()
+            marked = [r[0] for r in c.execute(text(
+                "SELECT id FROM app_omnichannel.quick_replies WHERE shortcut_duplicate ORDER BY id"))]
+            columns = [tuple(r) for r in c.execute(text(
+                "SELECT column_name, data_type, character_maximum_length, is_nullable, column_default"
+                " FROM information_schema.columns WHERE table_schema = 'app_omnichannel'"
+                " AND table_name = 'quick_replies' ORDER BY column_name"))]
+        return index, marked, columns
+
+    _old_insert(pg, "a", "w1", "/Hi", 1)
+    _old_insert(pg, "b", "w1", "/hi", 2)
+    create_schema_and_tables(pg)
+    built = shape()
+    assert built[0] and built[1] == ["b"]
+    create_schema_and_tables(pg)
+    assert shape() == built
+    run_module_migrations(pg, "omnichannel")
+    assert shape() == built
+
+    with pg.begin() as c:
+        c.execute(text("DROP INDEX app_omnichannel.uq_quick_replies_workspace_shortcut"))
+        c.execute(text(
+            "ALTER TABLE app_omnichannel.quick_replies DROP COLUMN created_by_ref, DROP COLUMN shortcut_duplicate"))
+        c.execute(text(f"UPDATE app_omnichannel.alembic_version_omnichannel SET version_num = '{BEFORE}'"))
+    run_module_migrations(pg, "omnichannel")
+    assert shape() == built
 
 
 @needs_pg

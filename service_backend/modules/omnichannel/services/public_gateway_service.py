@@ -54,7 +54,9 @@ from .message_service import (
     CSW_CLOSED_MESSAGE,
     MessageService,
     MetaRateLimited,
+    QuickReplyNotFound,
     SendRejected,
+    ShortcutConflict,
     template_body_text,
     template_variable_count,
 )
@@ -77,6 +79,17 @@ MEDIA_FETCH_MAX_PER_TENANT = 2
 _FETCH_FAILED_TEXT = "The media url could not be fetched."
 _REPLY_ID_SHAPE = re.compile(r"[A-Za-z0-9_-]{1,64}")
 _REPLY_NOT_FOUND_TEXT = "The message you are replying to was not found."
+
+
+@contextlib.contextmanager
+def _quick_reply_errors():
+    """The quick reply service's refusals in this API's error shape."""
+    try:
+        yield
+    except QuickReplyNotFound as exc:
+        raise ApiError(404, "not_found", "Quick reply not found.") from exc
+    except ShortcutConflict as exc:
+        raise ApiError(409, "shortcut_in_use", "That shortcut is already in use.") from exc
 
 
 class _FetchGate:
@@ -917,6 +930,35 @@ class PublicGatewayService:
             if existing is not None:
                 return existing, False
             raise ApiError(422, "invalid_request", exc.message, {exc.field: exc.message}) from exc
+
+    # ── quick replies ────────────────────────────────────────────────────
+    def list_quick_replies(
+        self, tenant_id: str, workspace_id: str, *, search: Optional[str], page: int, page_size: int
+    ) -> tuple:
+        return MessageService(self.db).page_quick_replies(
+            workspace_id, tenant_id, search=search, page=page, page_size=page_size
+        )
+
+    def get_quick_reply(self, tenant_id: str, workspace_id: str, quick_reply_id: str):
+        with _quick_reply_errors():
+            return MessageService(self.db).get_quick_reply(quick_reply_id, workspace_id, tenant_id)
+
+    def create_quick_reply(self, tenant_id: str, workspace_id: str, payload):
+        with _quick_reply_errors():
+            return MessageService(self.db).add_quick_reply(
+                workspace_id, tenant_id, payload.shortcut, payload.body,
+                created_by_ref=payload.createdByRef,
+            )
+
+    def update_quick_reply(self, tenant_id: str, workspace_id: str, quick_reply_id: str, payload):
+        with _quick_reply_errors():
+            return MessageService(self.db).change_quick_reply(
+                quick_reply_id, workspace_id, tenant_id, payload.model_dump(exclude_unset=True)
+            )
+
+    def delete_quick_reply(self, tenant_id: str, workspace_id: str, quick_reply_id: str) -> None:
+        with _quick_reply_errors():
+            MessageService(self.db).delete_quick_reply(quick_reply_id, workspace_id, tenant_id)
 
     def list_stages(self, tenant_id: str, workspace_id: str) -> list:
         from .lifecycle_service import stages_for_workspace
