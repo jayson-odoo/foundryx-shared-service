@@ -109,7 +109,7 @@ export default async function RootLayout({
             <AuthProvider>
               <SettingsProvider>
                 <ThemeProvider>
-                  <BrandingProvider>
+                  <BrandingProvider initialBranding={branding}>
                     <I18nProvider>
                       <TooltipsProvider>
                         <ModulesProvider>
