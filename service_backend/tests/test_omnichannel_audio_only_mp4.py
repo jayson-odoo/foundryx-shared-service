@@ -125,6 +125,28 @@ def test_opus_only_is_refused_as_audio_with_the_reason(name):
     assert "AAC" in message and "voice" in message
 
 
+def test_alac_is_refused_as_audio_and_works_as_voice():
+    content = _make(codec="alac", brand=None, fmt="ipod")
+    assert "AAC" in _refusal("AUDIO", content).message
+    assert sniff_and_validate("VOICE", content, filename="a.m4a", max_bytes=CAP).mime == "audio/mp4"
+    assert "Audio: opus" in _probe(transcode_voice(content))
+
+
+def test_amr_in_3gp_is_refused_as_audio_and_works_as_voice(tmp_path):
+    # ffmpeg has no AMR encoder of its own: 50 frames (one second) of empty 12.2 kbit/s sound.
+    raw, out = tmp_path / "a.amr", tmp_path / "a.3gp"
+    raw.write_bytes(b"#!AMR\n" + (b"\x3c" + b"\x00" * 31) * 50)
+    subprocess.run(
+        [media_pipeline._ffmpeg_exe(), "-nostdin", "-loglevel", "error", "-i", str(raw),
+         "-c", "copy", "-f", "3gp", str(out)],
+        check=True,
+    )
+    content = out.read_bytes()
+    assert "AAC" in _refusal("AUDIO", content).message
+    assert sniff_and_validate("VOICE", content, filename="a.3gp", max_bytes=CAP).mime == "audio/mp4"
+    assert "Audio: opus" in _probe(transcode_voice(content))
+
+
 def test_mp3_in_mp4_is_refused_as_audio():
     assert "AAC" in _refusal("AUDIO", _make(codec="libmp3lame")).message
 
@@ -238,6 +260,15 @@ def test_transcode_voice_leaves_out_a_cover_picture(tmp_path):
     assert "Audio: opus" in report and "Video:" not in report
 
 
+def test_the_conversion_has_a_time_limit(monkeypatch):
+    assert media_pipeline.TRANSCODE_TIMEOUT_SECONDS == 120
+    content = _make()
+    monkeypatch.setattr(media_pipeline, "TRANSCODE_TIMEOUT_SECONDS", 0.0001)
+    with pytest.raises(MediaRejected) as caught:
+        transcode_voice(content)
+    assert caught.value.code == "transcode_failed"
+
+
 # ── Through the send ─────────────────────────────────────────────────────────
 def _thread(session_factory):
     ws = _default_workspace_id(session_factory)
@@ -328,8 +359,9 @@ def test_workflow_file_kinds():
 
     assert kind_for(_make(video=True), "a.mp4") == ("VIDEO", "video/mp4")
     assert kind_for(_make(), "a.mp4") == ("AUDIO", "audio/mp4")
-    with pytest.raises(WorkflowFileError, match="AAC"):
+    with pytest.raises(WorkflowFileError, match="convert it to AAC first") as caught:
         kind_for(_make(**OPUS_FILES["isom"]), "a.mp4")
+    assert "voice" not in str(caught.value)  # a workflow file has no voice kind
 
 
 def test_a_workflow_file_stored_as_video_loads_as_sound(session_factory):
