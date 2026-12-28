@@ -56,7 +56,24 @@ describe('useConnectionsListConfig - the designer image connection type', () => 
 
   it('is no Type filter option in a workspace that cannot connect it', async () => {
     const values = optionsOf(await configFor([SMTP]), 'type').map((o) => o.value);
-    expect(values).toEqual(['email', 'storage', 'llm', 'erp']);
+    expect(values).toEqual(['email']);
+  });
+
+  it('every type the workspace can connect is a Type filter option, once and in words (F1009)', async () => {
+    const more = [
+      { provider: 'stripe', type: 'payment', title: 'Stripe' },
+      { provider: 'billplz', type: 'payment', title: 'Billplz' },
+      { provider: 'google', type: 'calendar', title: 'Google Calendar' },
+      { provider: 'github', type: 'scm', title: 'GitHub' },
+      { provider: 'later', type: 'brand_new', title: 'Later' },
+    ];
+    expect(optionsOf(await configFor([SMTP, ...more]), 'type')).toEqual([
+      { label: 'Brand new', value: 'brand_new' },
+      { label: 'Calendar', value: 'calendar' },
+      { label: 'Email', value: 'email' },
+      { label: 'Payment', value: 'payment' },
+      { label: 'Source control', value: 'scm' },
+    ]);
   });
 
   it('asks for the file in the time zone the list shows', async () => {

@@ -45,7 +45,7 @@ import sqlalchemy as sa
 from sqlalchemy.engine import Engine
 
 from .errors import SqlQueryError
-from .guard import assert_select_only, mask_quoted, top_level_words
+from .guard import assert_select_only, assert_typed_query, mask_quoted, top_level_words
 from .runtime import PREVIEW_ROW_LIMIT, QUERY_TIMEOUT_SECONDS, open_readonly, sanitize_error
 
 __all__ = [
@@ -356,6 +356,7 @@ def run_preview(
     ``params`` (plan 22 S5) binds a ``:doc_key``-style placeholder for a
     document's line-query preview - see ``_execute_preview_unguarded``.
     """
+    assert_typed_query(sql)
     wrapped = wrap_preview(sql, engine.dialect.name, limit)
     return _execute_preview_unguarded(
         engine, wrapped, limit=limit, timeout_s=timeout_s, secrets=secrets, params=params

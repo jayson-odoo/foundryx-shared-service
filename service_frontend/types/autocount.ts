@@ -1373,6 +1373,8 @@ export interface AutocountContractGate {
   entity: string;
   version: number | null;
   requiredVersion: number;
+  /** New enough, but the CRM does not list this entity. */
+  reason?: 'not_accepted' | null;
 }
 
 /** `AutocountEtlTask.pushGate` (sprint-5/13, AC-13-30). `reason` is present
@@ -1883,6 +1885,8 @@ export interface DocFeedRunSummary {
 /** `GET /autocount/doc-feeds/{companyId}/runs` row (`ac_doc_feed_run`). */
 export interface DocFeedRun {
   id: string;
+  /** The job Run now answered; null on a run no job made. */
+  jobId?: string | null;
   feed: DocFeedKey;
   kind: DocFeedRunKind;
   dryRun: boolean;

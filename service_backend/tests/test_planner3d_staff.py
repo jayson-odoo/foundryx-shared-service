@@ -287,6 +287,23 @@ def test_ac13_cancel_queued_job_and_it_is_never_claimed(client, staff, p3):
     assert claim(client).status_code == 204
 
 
+def test_cancel_job_from_the_screens_waits_out_the_countdown(client, staff, staff_b, p3):
+    """SHARED-SERVICE-3 F980: the row and page action, same right and tenant rule as the route."""
+    from tests.test_planner3d_gateway import _park_and_lapse
+
+    job_id = submit_model(client, staff).json()["id"]
+    body = {"actionKey": "planner3d_jobs.cancel", "entityType": "planner3d_job", "entityId": job_id}
+    assert client.post("/api/v1/pending-actions", json=body, headers=staff_b).status_code == 404
+    db = p3()
+    try:
+        assert _park_and_lapse(db, "planner3d_jobs.cancel", "planner3d_job", job_id).status == "committed"
+    finally:
+        db.close()
+    assert client.get(f"/planner3d/jobs/{job_id}", headers=staff).json()["status"] == "cancelled"
+    again = client.post("/api/v1/pending-actions", json=body, headers=staff)
+    assert again.status_code == 404 and again.json()["detail"] == "This job has already finished."
+
+
 def test_ac13_cancel_finished_job_is_409(client, staff, p3):
     job_id, _ = finished_model_job(client, staff)
     assert client.post(f"/planner3d/jobs/{job_id}/cancel", headers=staff).status_code == 409

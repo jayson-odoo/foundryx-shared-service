@@ -99,6 +99,14 @@ describe('LeadSources in a plain page', () => {
     await waitFor(() => expect(list).toHaveBeenCalledTimes(2));
   });
 
+  // The columns are 1310 px wide: unpinned, the "..." leaves a 1280 px screen.
+  it('keeps the row menu at the right edge, however wide the columns are', async () => {
+    const adapter = createKeyAdapter({ basePath: BASE, fetch: serviceFetch().fetch });
+    render(<LeadSources adapter={adapter} access={manage} allowDisconnect />);
+    const menu = await screen.findByRole('button', { name: /actions/i });
+    expect(menu.closest('td')).toHaveAttribute('data-pinned', 'right');
+  });
+
   it('keeps the other sources when the host kind cannot load, and says so', async () => {
     const adapter = createKeyAdapter({ basePath: BASE, fetch: serviceFetch().fetch });
     const kinds = [ownForms({ open: () => {} }, () => Promise.reject(new Error('down')))];
