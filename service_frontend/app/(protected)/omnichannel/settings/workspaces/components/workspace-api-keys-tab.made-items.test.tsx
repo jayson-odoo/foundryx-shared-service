@@ -1,0 +1,160 @@
+/**
+ * #527: revoking a key lists, by name, the webhooks and automations made with
+ * it. "Also switch them off" is ticked; items without a recorded key are listed
+ * apart as "Unknown key", unticked. A key with none parks straight away.
+ */
+import { render, screen, waitFor, within } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { ApiKeysTab } from './workspace-api-keys-tab';
+
+const madeItems = vi.fn();
+const park = vi.fn();
+const fx = vi.hoisted(() => ({ on: false }));
+
+vi.mock('@/hooks/use-fx', async (orig) => ({
+  ...(await orig<typeof import('@/hooks/use-fx')>()),
+  useFx: () => fx.on,
+  useFxSetting: (id: string) => (id === 'hold' ? false : undefined),
+}));
+
+vi.mock('@/services/api-keys-service', () => ({
+  apiKeysService: {
+    list: vi.fn().mockResolvedValue([
+      {
+        id: 'key-1',
+        workspaceId: 'wsp-001',
+        name: 'Order sync',
+        keyPrefix: 'abcdefgh',
+        maskedKey: 'fxw_live_abcdefgh....',
+        status: 'ACTIVE',
+        lastUsedAt: null,
+        revokedAt: null,
+        createdAt: '2026-07-04T00:00:00Z',
+        webhookEndpointCount: 0,
+      },
+    ]),
+    madeItems: (...a: unknown[]) => madeItems(...a),
+    mint: vi.fn(),
+    revoke: vi.fn(),
+  },
+}));
+
+vi.mock('@/services/pending-actions-service', () => ({
+  pendingActionsService: {
+    park: (...a: unknown[]) => park(...a),
+    cancel: vi.fn(),
+    current: vi.fn().mockResolvedValue({ pending: null }),
+  },
+}));
+
+vi.mock('@/hooks/use-can', () => ({
+  useCan: () => ({ can: () => true, ready: true, permissions: new Set<string>() }),
+}));
+
+vi.mock('@/lib/toast', () => ({
+  toast: { success: vi.fn(), error: vi.fn(), info: vi.fn(), dismiss: vi.fn() },
+}));
+
+vi.mock('next-auth/react', () => ({
+  useSession: () => ({ data: { user: { permissions: [] } }, status: 'authenticated' }),
+  getSession: vi.fn().mockResolvedValue(null),
+  signOut: vi.fn(),
+}));
+
+vi.mock('@/hooks/use-datetime', () => ({
+  useDatetime: () => ({ formatDate: () => 'Jul', formatDateTime: () => 'Jul' }),
+}));
+
+const NONE = {
+  outgoingWebhooks: [],
+  incomingWebhooks: [],
+  automations: [],
+  unknownKey: { outgoingWebhooks: [], incomingWebhooks: [] },
+};
+const MADE = {
+  ...NONE,
+  outgoingWebhooks: [{ id: 'e1', name: 'Orders out', isOn: true }],
+  incomingWebhooks: [{ id: 'h1', name: 'Website form', isOn: true }],
+  automations: [{ id: 'a1', name: 'Welcome reply', isOn: true }],
+};
+const UNKNOWN = {
+  ...MADE,
+  unknownKey: {
+    outgoingWebhooks: [],
+    incomingWebhooks: [{ id: 'h2', name: 'Older form', isOn: true }],
+  },
+};
+
+beforeEach(() => {
+  vi.clearAllMocks();
+  fx.on = false;
+  park.mockResolvedValue({
+    id: 'pa-1',
+    status: 'pending',
+    commitAt: new Date(Date.now() + 10_000).toISOString(),
+    windowSeconds: 10,
+  });
+});
+
+async function clickRevoke() {
+  render(<ApiKeysTab workspaceId="wsp-001" creating={false} />);
+  // The Foundryx look also draws a card with the same name: take the table row.
+  const row = (await screen.findAllByText('Order sync'))
+    .map((el) => el.closest('tr'))
+    .find((tr) => tr !== null) as HTMLElement;
+  await userEvent.click(within(row).getByRole('button', { name: /actions/i }));
+  await userEvent.click(await screen.findByRole('menuitem', { name: 'Revoke' }));
+}
+
+async function confirm(dialog: HTMLElement) {
+  await userEvent.click(within(dialog).getByRole('button', { name: /^revoke/i }));
+  await waitFor(() => expect(park).toHaveBeenCalledTimes(1));
+  return park.mock.calls[0][3];
+}
+
+describe('#527 items made with the key, on revoke', () => {
+  it.each([
+    ['dialog', false],
+    ['alertdialog', true],
+  ])('lists every item by name with switch off ticked (%s)', async (role, on) => {
+    fx.on = on;
+    madeItems.mockResolvedValue(MADE);
+    await clickRevoke();
+    const dialog = await screen.findByRole(role);
+    for (const name of ['Orders out', 'Website form', 'Welcome reply']) {
+      expect(within(dialog).getByText(name)).toBeInTheDocument();
+    }
+    expect(within(dialog).getByLabelText(/switch them off/i)).toBeChecked();
+    expect(within(dialog).queryByText(/unknown key/i)).not.toBeInTheDocument();
+    expect(await confirm(dialog)).toMatchObject({ switchOff: true, switchOffUnknown: false });
+  });
+
+  it('keeps them when the tick is removed', async () => {
+    madeItems.mockResolvedValue(MADE);
+    await clickRevoke();
+    const dialog = await screen.findByRole('dialog');
+    await userEvent.click(within(dialog).getByLabelText(/switch them off/i));
+    expect(await confirm(dialog)).toMatchObject({ switchOff: false, switchOffUnknown: false });
+  });
+
+  it('names items without a recorded key "Unknown key", not ticked', async () => {
+    madeItems.mockResolvedValue(UNKNOWN);
+    await clickRevoke();
+    const dialog = await screen.findByRole('dialog');
+    const unknown = within(dialog).getByRole('group', { name: /unknown key/i });
+    expect(within(unknown).getByText('Older form')).toBeInTheDocument();
+    const tick = within(unknown).getByRole('checkbox');
+    expect(tick).not.toBeChecked();
+    await userEvent.click(tick);
+    expect(await confirm(dialog)).toMatchObject({ switchOff: true, switchOffUnknown: true });
+  });
+
+  it('a key with none shows no list and parks straight away', async () => {
+    madeItems.mockResolvedValue(NONE);
+    await clickRevoke();
+    await waitFor(() => expect(park).toHaveBeenCalledTimes(1));
+    expect(madeItems).toHaveBeenCalledWith('wsp-001', 'key-1');
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+  });
+});
