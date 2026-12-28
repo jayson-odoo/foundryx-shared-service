@@ -181,8 +181,8 @@ def _ffmpeg_exe() -> str:
 def transcode_voice(content: bytes) -> bytes:
     """Transcode a browser voice recording (webm/opus) → ogg/opus via ffmpeg so
     WhatsApp treats it as a true voice note (AC-12-04). A failure raises
-    ``MediaRejected('transcode_failed')`` - never a silent no-op. Tests monkey-
-    patch this."""
+    ``MediaRejected('transcode_failed')`` - never a silent no-op. ``-vn`` leaves
+    out the cover picture an M4A can carry. Tests monkeypatch this."""
     with tempfile.TemporaryDirectory() as tmp:
         src = os.path.join(tmp, "in")
         dst = os.path.join(tmp, "out.ogg")
@@ -190,7 +190,7 @@ def transcode_voice(content: bytes) -> bytes:
             fh.write(content)
         try:
             subprocess.run(
-                [_ffmpeg_exe(), "-y", "-i", src, "-c:a", "libopus", "-b:a", "32k", dst],
+                [_ffmpeg_exe(), "-y", "-i", src, "-vn", "-c:a", "libopus", "-b:a", "32k", dst],
                 capture_output=True,
                 check=True,
             )
