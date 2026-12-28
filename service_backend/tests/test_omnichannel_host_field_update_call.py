@@ -232,34 +232,26 @@ def test_the_test_servers_automation_updates_the_field_on_the_test_server(
 
 
 @pytest.mark.parametrize("declared", [True, False], ids=["declared", "undeclared"])
-def test_a_revoked_test_key(client, session_factory, world, host_stream, declared):
-    """Its host declared the action: the update never moves to the webhook, which
-    is another server. Its host did not: the event goes out as before."""
-    calls, state = host_stream
+@pytest.mark.parametrize("gone", ["revoked", "removed", "does not take field updates"])
+def test_a_key_with_its_own_host_never_uses_the_webhook(
+    client, session_factory, world, host_stream, declared, gone
+):
+    """The webhook is another server, so the step fails with the reason."""
+    calls, _ = host_stream
+    _register(client, world["live"], UPDATE)
     _register(client, world["test"], UPDATE if declared else OTHER, this_key=True)
     wf_id = _live(client, world["test"], _doc(world["ws"]))
-    _revoke(client, world, world["test_key_id"])
-    state["responses"] = [_json_reply({"ok": True})]
+    if gone == "revoked":
+        _revoke(client, world, world["test_key_id"])
+    elif gone.startswith("does not"):
+        _register(client, world["test"], OTHER, this_key=True)
+    else:
+        res = client.delete(f"{BASE}/host-connection/this-key", headers=world["test"])
+        assert res.status_code == 204
     _say(session_factory, world["channel"], "wamid.f1")
     status, _, nodes, _ = _last_run(session_factory, wf_id)
-    if declared:
-        assert status == RUN_FAILED and "revoked" in nodes["set"][2]
-        assert calls == []
-    else:
-        assert status == RUN_SUCCESS
-        assert [c["url"] for c in calls] == [HOOK_URL]
-
-
-def test_a_removed_registration_sends_the_event(client, session_factory, world, host_stream):
-    """Its actions are gone from the database, so nothing is declared any more."""
-    calls, state = host_stream
-    _register(client, world["test"], UPDATE, this_key=True)
-    wf_id = _live(client, world["test"], _doc(world["ws"]))
-    assert client.delete(f"{BASE}/host-connection/this-key", headers=world["test"]).status_code == 204
-    state["responses"] = [_json_reply({"ok": True})]
-    _say(session_factory, world["channel"], "wamid.f1")
-    assert _last_run(session_factory, wf_id)[0] == RUN_SUCCESS
-    assert [c["url"] for c in calls] == [HOOK_URL]
+    assert status == RUN_FAILED and gone in nodes["set"][2]
+    assert calls == []
 
 
 @pytest.mark.parametrize(

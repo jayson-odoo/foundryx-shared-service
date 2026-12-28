@@ -2,8 +2,10 @@
 owned by the host app, so the Shared Service asks the host to write it.
 
 When the host connection of the run declares the action ``update_field``, the
-host is asked over the same signed call as Assign to (``_ask_host``, #537). In
-every other case the webhook event below is sent. A step makes one of the two
+host is asked over the same signed call as Assign to (``_ask_host``, #537). A key
+with a host of its own (a test server) never uses the webhook, which is another
+server: when that host is revoked, removed or does not declare the action, the
+step fails. In every other case the webhook event below is sent. A step makes one of the two
 calls, never both.
 
 The event is one signed POST to the workspace's registered webhook endpoint (an
@@ -32,11 +34,11 @@ from app.services.url_guard import UrlGuardError, call_within
 from app.workflow_engine.actions.http_actions import ActionError as RequestError, perform_request
 from app.workflow_engine.context import step_key
 
-from ..models import Contact, WebhookEndpoint
+from ..models import Contact, HostKeyConnection, WebhookEndpoint
 from ..security import decrypt_secret
 from .host_assign import _trigger_channel
 from .host_call import send_signed
-from .host_connection_service import creator_key_id, get_key_connection, resolve_host
+from .host_connection_service import creator_key_id, resolve_host
 from .webhook_delivery import build_envelope, sign_body
 from .webhook_service import assert_deliverable
 from .workflow_actions import _owner_workspace
@@ -47,6 +49,10 @@ ACTION_KEY = "update_field"
 TIMEOUT_SECONDS = 15
 USER_AGENT = "Foundryx-Webhooks/1.0"
 GENERIC_FAILURE = "The host app could not update this field."
+NOT_DECLARED = (
+    "The test server this automation was made on does not take field updates yet, "
+    "so nothing was updated."
+)
 
 
 def is_host_key(field_key: str) -> bool:
@@ -91,15 +97,16 @@ def _declaring_host(db: Session, tenant_id: str, ctx: Dict[str, Any], action_err
     key_id = creator_key_id(db, tenant_id, str(ctx.get("_workflow.workflowId") or ""))
     connection, refused = resolve_host(db, tenant_id, workspace_id, key_id)
     if refused:
-        # A revoked key's host took this field itself: the webhook may be
-        # another server, so the update must not move there.
-        own = get_key_connection(db, tenant_id, workspace_id, key_id)
-        if own is not None and declares_update_field(own.actions_json):
-            raise action_error(refused)
+        # The key has, or had, its own server. The webhook may be another one,
+        # so the update must not move there. Assign to refuses the same.
+        raise action_error(refused)
+    if connection is None:
         return None
-    if connection is None or not declares_update_field(connection.actions_json):
-        return None
-    return connection
+    if declares_update_field(connection.actions_json):
+        return connection
+    if isinstance(connection, HostKeyConnection):
+        raise action_error(NOT_DECLARED)
+    return None
 
 
 def _ask_host(
