@@ -361,7 +361,8 @@ class SinkTargetValidationError(AutocountServiceError):
 
 class ContractVersionUnreadable(AutocountServiceError):
     """The consumer's contract version could not be read for an entity in
-    ``CONTRACT_FIELD_ENTITIES`` (SS-SO-CREATED-BY)."""
+    ``CONTRACT_FIELD_ENTITIES`` (SS-SO-CREATED-BY) or ``CONTRACT_GATED_ENTITIES``
+    (F1326)."""
 
 
 class EntityConfigNotFound(AutocountServiceError):
@@ -1008,32 +1009,28 @@ class CompanyService:
                 # kwarg is only passed for a branch.
                 **self._book_kwargs(tenant_id, company, entity_type),
             )
-            if gated:
-                contract = sink.fetch_contract_detail()
-                supported = sorento_supports_entity(
-                    entity_type,
-                    contract_version=(contract.version if contract else None),
-                    contract_entities=(contract.entities if contract else None),
-                )
-                if not supported:
-                    # AC-08-33/AC-13-06 - never a 422 from Sorento; a
-                    # too-old or unreachable consumer falls back to the
-                    # logging sink, exactly the "deliverability" story every
-                    # other not-yet-built entity already gets. (Stock's OWN
-                    # push-time refusal - never delivering through this
-                    # fallback - lives in ``SyncService.auto_push``, D4.)
-                    return sink_for(SINK_IMPL_LOGGING)
-                # AC-CONSIGN-PULL - the probe just made decides the contract-
-                # gated line columns too (consignment `TransferedQty` from
-                # 2.9), so the payload never needs a second probe.
-                sink.advertised_contract_version = contract.version if contract else None
-            elif entity_type in CONTRACT_FIELD_ENTITIES:
-                # SS-SO-CREATED-BY - unreadable is a failed run, never a push
-                # with `created_by` / `branch_code` silently missing.
+            if gated or entity_type in CONTRACT_FIELD_ENTITIES:
+                # SS-SO-CREATED-BY, F1326 - no answer is a failed run, never "too
+                # old": nothing goes out, and nothing is marked sent.
                 contract = sink.read_contract_detail()
                 if contract is None:
                     raise ContractVersionUnreadable(CONTRACT_VERSION_UNREADABLE_MESSAGE)
                 sink.advertised_contract_version = contract.version
+            if gated:
+                supported = sorento_supports_entity(
+                    entity_type,
+                    contract_version=contract.version,
+                    contract_entities=contract.entities,
+                )
+                if not supported:
+                    # AC-08-33/AC-13-06 - never a 422 from Sorento; a
+                    # too-old consumer falls back to the
+                    # logging sink, exactly the "deliverability" story every
+                    # other not-yet-built entity already gets. That sink is for
+                    # previews only: both delivery paths refuse it for every
+                    # gated entity (``sync_service._contract_gate_refusal``, F1326).
+                    return sink_for(SINK_IMPL_LOGGING)
+            elif entity_type in CONTRACT_FIELD_ENTITIES:
                 sink.omit_line_notes = not settings.autocount_sink_line_notes
             if entity_type in LINKED_DOCUMENT_ENTITY_TYPES and not getattr(sink, "book", None):
                 raise AutocountServiceError(LINKED_DOCUMENT_NO_BOOK_MESSAGE)
@@ -1209,9 +1206,8 @@ class CompanyService:
         "the gateway genuinely cannot see the consumer's contract" is itself
         the thing worth surfacing for an entity whose PUSH-mode activation
         this gate can refuse (AC-10-69's own third bullet); `brand` keeps
-        its existing "nothing to warn about" `None` in that case (no push
-        refusal exists for it, so a banner with no consumer to name would
-        be noise).
+        its existing "nothing to warn about" `None` in that case (a
+        banner with no consumer to name would be noise).
         """
         required = self._CONTRACT_GATE_REQUIRED_VERSIONS.get(entity_type)
         if required is None:
@@ -1550,11 +1546,9 @@ class CompanyService:
         # never a delete: every ref stays KNOWN, so a genuine delete is
         # still correctly derived) every `autocount_http` task's hashes on
         # a genuine `sink_impl`/`sink_connection_id` change forces the
-        # next run to re-offer everything to the new target. A brand task
-        # still below contract 2.3 keeps its existing logging fallback
-        # (plan-08 behaviour, out of scope here) - a LATER contract
-        # upgrade is not auto-detected by this method at all (no sink
-        # field changed); the runbook step below covers it.
+        # next run to re-offer everything to the new target. A record
+        # held back by a shut contract gate stays STAGED, so the first run
+        # after the consumer's upgrade sends it (F1326).
         #
         # plan 13 round-2 review fixes (F2) - a changed `sorento_company_
         # code` ALSO counts as a sink-target change, not only `sink_impl`/
