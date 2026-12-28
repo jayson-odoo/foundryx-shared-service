@@ -1,5 +1,6 @@
 import { createTransport, SharedServiceError, type TransportOptions } from '@foundryx/shared-service-client';
 import type { ListQuery } from '@/types/resource';
+import { holdsReadableToken } from '@/lib/secret-headers';
 import type {
   WorkflowDefinition,
   WorkflowRunDetail,
@@ -25,6 +26,11 @@ interface PublicRun {
   status: WorkflowRunStatus;
   triggeredBy: string;
   actorId: string | null;
+  /** Version 4: the colleague who ran it from a chat. */
+  startedByName?: string | null;
+  contactName?: string | null;
+  channelName?: string | null;
+  stopReason?: string | null;
   error: string | null;
   startedAt: string | null;
   finishedAt: string | null;
@@ -35,6 +41,7 @@ interface PublicRun {
     input: Record<string, unknown> | null;
     output: Record<string, unknown> | null;
     error: string | null;
+    visit?: number;
   }>;
 }
 
@@ -46,7 +53,7 @@ function mapRun(run: PublicRun): WorkflowRunListItem {
     status: run.status,
     triggeredBy: (TRIGGERS.includes(run.triggeredBy) ? run.triggeredBy : 'event') as WorkflowRunTrigger,
     isTest: false,
-    actorName: run.actorId ?? '',
+    actorName: run.startedByName ?? run.actorId ?? '',
     startedAt: run.startedAt,
     finishedAt: run.finishedAt,
     durationMs: Number.isFinite(started) && Number.isFinite(finished) ? finished - started : null,
@@ -55,6 +62,10 @@ function mapRun(run: PublicRun): WorkflowRunListItem {
     error: run.error,
     createdAt: run.startedAt ?? '',
     pausedNodeId: null,
+    contactName: run.contactName ?? null,
+    channelName: run.channelName ?? null,
+    startedByName: run.startedByName ?? null,
+    stopReason: run.stopReason ?? null,
   };
 }
 
@@ -132,6 +143,7 @@ export function createKeyAdapter(options: KeyAdapterOptions): WorkflowBuilderAda
         inputJson: n.input,
         outputJson: n.output,
         error: n.error,
+        visit: n.visit,
         startedAt: null,
         finishedAt: null,
       })),
@@ -165,6 +177,43 @@ export function createKeyAdapter(options: KeyAdapterOptions): WorkflowBuilderAda
       getTemplate: async () => null,
       listContexts: async () => [],
       preview: async () => ({ subject: '', html: '', text: '' }),
+    },
+    tags: {
+      create: (name) => transport.request<{ id: string; name: string }>('POST', '/contact-tags' as never, { body: { name } }),
+    },
+    incomingWebhook: {
+      get: (wid) => transport.request('GET', `/workflows/${id(wid)}/incoming-webhook` as never),
+      newSecret: (wid) => transport.request('POST', `/workflows/${id(wid)}/incoming-webhook/secret` as never),
+    },
+    files: {
+      upload: (file) => {
+        const body = new FormData();
+        body.append('file', file);
+        return transport.request('POST', '/workflows/files' as never, { body });
+      },
+    },
+    secrets: {
+      create: (input) => transport.request('POST', '/workflows/secrets' as never, { body: input }),
+      replace: (secretId, input) =>
+        transport.request('PUT', `/workflows/secrets/${encodeURIComponent(secretId)}` as never, {
+          body: input,
+        }),
+      // The list already carries each definition; no other route is needed.
+      readableTokens: async () => {
+        const found: { id: string; name: string }[] = [];
+        let cursor: string | undefined;
+        do {
+          const page = await transport.request<{
+            data: { id: string; name: string; draftDefinition: WorkflowDefinition }[];
+            nextCursor: string | null;
+          }>('GET', '/workflows', { query: { limit: 50, cursor } });
+          for (const w of page.data) {
+            if (holdsReadableToken(w.draftDefinition)) found.push({ id: w.id, name: w.name });
+          }
+          cursor = page.nextCursor ?? undefined;
+        } while (cursor);
+        return found;
+      },
     },
     isModuleActive: (key) => (active ? active.includes(key) : true),
     formatDateTime: formatter(options.timeZone),

@@ -49,11 +49,18 @@ export function createTransport(options: TransportOptions): Transport {
       const extra =
         typeof options.headers === 'function' ? await options.headers() : options.headers;
       const headers = new Headers(extra);
-      if (req.body !== undefined) headers.set('Content-Type', 'application/json');
+      // A form (a file upload) goes as it is: fetch sets its own content type.
+      const form = typeof FormData !== 'undefined' && req.body instanceof FormData;
+      if (req.body !== undefined && !form) headers.set('Content-Type', 'application/json');
       const res = await (options.fetch ?? fetch)(url, {
         method,
         headers,
-        body: req.body === undefined ? undefined : JSON.stringify(req.body),
+        body:
+          req.body === undefined
+            ? undefined
+            : form
+              ? (req.body as FormData)
+              : JSON.stringify(req.body),
       });
       const text = await res.text();
       let parsed: unknown = text || undefined;

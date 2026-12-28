@@ -363,7 +363,7 @@ def test_sweep_times_out_a_question_on_the_timeout_port_and_is_idempotent(sessio
         assert rows["ask_1"].output_json["timedOut"] is True
         assert rows["gaveup"].status == NODE_SUCCESS
         # A second tick has nothing to do - never resumes the same wait twice.
-        assert waits.sweep_due_waits(db, now=_now()) == {"resumed": 0, "discarded": 0}
+        assert waits.sweep_due_waits(db, now=_now()) == {"resumed": 0, "discarded": 0, "cancelled": 0}
         assert len(_runs_for(db, wf_id)) == 1
     finally:
         db.close()
@@ -384,7 +384,7 @@ def test_sweep_discards_a_wait_whose_run_is_gone(session_factory):
             )
         )
         db.commit()
-        assert waits.sweep_due_waits(db, now=_now()) == {"resumed": 0, "discarded": 1}
+        assert waits.sweep_due_waits(db, now=_now()) == {"resumed": 0, "discarded": 1, "cancelled": 0}
         assert _wait_rows(db) == []
     finally:
         db.close()
@@ -463,7 +463,7 @@ def test_sweep_snapshots_every_row_up_front_so_a_concurrent_deletion_mid_loop_do
         # "ghost-a" is discarded normally (its run doesn't exist); "ghost-b"
         # lost its claim race to the concurrent deleter and is silently
         # skipped by THIS tick (not double-counted) - not an exception.
-        assert result == {"resumed": 0, "discarded": 1}
+        assert result == {"resumed": 0, "discarded": 1, "cancelled": 0}
         assert _wait_rows(db) == []
     finally:
         db.close()
@@ -918,5 +918,182 @@ def test_ask_question_send_failure_fails_the_run_and_drops_the_wait_row(
         assert "gaveup" not in rows or rows["gaveup"].status == NODE_SKIPPED
         # The whole point: no orphan wait row survives the failed run.
         assert _wait_rows(db) == []
+    finally:
+        db.close()
+
+
+# ── ecohub-nextjs #1432: a question never takes an older message, and no run
+# is left waiting without a wait row ─────────────────────────────────────────
+
+
+def _opened_ask_doc():
+    """conversation_opened -> ask (text answer) -> comment."""
+    config = {**ASK_CONFIG, "answerType": "text", "choices": [], "retryLimit": "0"}
+    doc = _ask_doc(config)
+    doc["nodes"][0]["type"] = "omnichannel.conversation_opened"
+    return doc
+
+
+def _received_doc():
+    return {
+        "schemaVersion": 2,
+        "nodes": [
+            {
+                "id": "trg",
+                "kind": "trigger",
+                "type": "omnichannel.message_received",
+                "config": {},
+            },
+            {
+                "id": "seen",
+                "kind": "action",
+                "type": "omnichannel.add_comment",
+                "config": {"contactId": "{{ trigger.contact.id }}", "body": "Saw it"},
+            },
+        ],
+        "edges": [{"id": "e1", "source": "trg", "target": "seen"}],
+    }
+
+
+def test_first_message_is_not_taken_by_a_question_opened_after_it_arrived(session_factory):
+    """The conversation_opened run asks BEFORE the same message reaches the
+    resume hook: that message is not the answer, and it still starts the
+    incoming-message automation."""
+    _seed_thread(session_factory, messages=[])
+    channel_id = _channel_id(session_factory)
+    db = session_factory()
+    try:
+        opened_id = _publish_doc(db, _opened_ask_doc(), name="ask on open").id
+        received_id = _publish_doc(db, _received_doc(), name="on message").id
+    finally:
+        db.close()
+
+    _inbound(session_factory, channel_id, wamid="wamid.1432-1", phone="60111999001", text="hi")
+
+    db = session_factory()
+    try:
+        run = _run_of(db, opened_id)
+        assert run.status == RUN_WAITING
+        assert db.query(WorkflowWait).filter(WorkflowWait.run_id == run.id).count() == 1
+        assert _run_of(db, received_id).status == RUN_SUCCESS
+    finally:
+        db.close()
+
+    # The customer's next message is the answer.
+    _inbound(session_factory, channel_id, wamid="wamid.1432-2", phone="60111999001", text="Basic")
+    db = session_factory()
+    try:
+        assert _run_of(db, opened_id).status == RUN_SUCCESS
+        assert db.query(WorkflowWait).count() == 0
+    finally:
+        db.close()
+
+
+def _ask_and_intervene(session_factory, monkeypatch, intervene, *, phone):
+    """Park an ask run, running ``intervene(db, contact_id)`` after the question
+    is sent and its wait row committed, but before the run is parked."""
+    real_send = workflow_actions._send_configured_message
+    seen = {}
+
+    def send_then_intervene(db, tenant_id, config, ctx, *, contact_id, **kwargs):
+        item = real_send(db, tenant_id, config, ctx, contact_id=contact_id, **kwargs)
+        seen["result"] = intervene(db, contact_id)
+        return item
+
+    monkeypatch.setattr(workflow_actions, "_send_configured_message", send_then_intervene)
+    wf_id, contact_id, channel_id = _park_via_inbound(session_factory, phone=phone)
+    monkeypatch.setattr(workflow_actions, "_send_configured_message", real_send)
+    return wf_id, contact_id, channel_id, seen["result"]
+
+
+def _reply(db, contact_id, text="Pro"):
+    from modules.omnichannel.models import Contact
+
+    contact = db.query(Contact).filter(Contact.id == contact_id).one()
+    return waits.resume_from_inbound(db, contact=contact, tenant_id=DEFAULT_TENANT_ID, text=text)
+
+
+def test_a_reply_before_the_run_is_parked_keeps_the_wait_row(session_factory, monkeypatch):
+    wf_id, _, channel_id, consumed = _ask_and_intervene(
+        session_factory, monkeypatch, _reply, phone="60111999002"
+    )
+    assert consumed is False  # it flows on as an ordinary message
+    db = session_factory()
+    try:
+        assert _run_of(db, wf_id).status == RUN_WAITING
+        assert db.query(WorkflowWait).count() == 1
+    finally:
+        db.close()
+    _inbound(session_factory, channel_id, wamid="wamid.1432-3", phone="60111999002", text="Pro")
+    db = session_factory()
+    try:
+        assert _run_of(db, wf_id).status == RUN_SUCCESS
+    finally:
+        db.close()
+
+
+def test_the_sweep_leaves_a_due_wait_whose_run_is_not_parked_yet(session_factory, monkeypatch):
+    def sweep(db, _contact_id):
+        return waits.sweep_due_waits(db, now=_now() + timedelta(days=2))
+
+    wf_id, _, _, result = _ask_and_intervene(
+        session_factory, monkeypatch, sweep, phone="60111999003"
+    )
+    assert result["resumed"] == 0 and result["discarded"] == 0
+    db = session_factory()
+    try:
+        assert _run_of(db, wf_id).status == RUN_WAITING
+        assert db.query(WorkflowWait).count() == 1
+    finally:
+        db.close()
+
+
+def test_a_failed_resume_keeps_the_wait_row(session_factory, monkeypatch):
+    wf_id, contact_id, _ = _park_via_inbound(session_factory, phone="60111999004")
+    from app.workflow_engine import executor
+
+    def boom(*args, **kwargs):
+        raise RuntimeError("resume failed")
+
+    monkeypatch.setattr(executor, "resume_run", boom)
+    db = session_factory()
+    try:
+        with pytest.raises(RuntimeError):
+            _reply(db, contact_id)
+        db.commit()  # the caller carries on with this session
+    finally:
+        db.close()
+    db = session_factory()
+    try:
+        assert _run_of(db, wf_id).status == RUN_WAITING
+        assert db.query(WorkflowWait).count() == 1
+    finally:
+        db.close()
+
+
+def test_a_wait_of_a_finished_run_takes_no_message(session_factory):
+    wf_id, contact_id, _ = _park_via_inbound(session_factory, phone="60111999005")
+    db = session_factory()
+    try:
+        _run_of(db, wf_id).status = RUN_FAILED
+        db.commit()
+        assert _reply(db, contact_id) is False
+        assert db.query(WorkflowWait).count() == 0
+    finally:
+        db.close()
+
+
+def test_the_sweep_cancels_a_waiting_run_that_lost_its_wait_row(session_factory):
+    wf_id, _, _ = _park_via_inbound(session_factory, phone="60111999006")
+    db = session_factory()
+    try:
+        db.query(WorkflowWait).delete()
+        db.commit()
+        result = waits.sweep_due_waits(db, now=_now())
+        assert result["cancelled"] == 1
+        run = _run_of(db, wf_id)
+        assert run.status == RUN_CANCELLED
+        assert run.error == waits.LOST_WAIT_REASON
+        assert waits.sweep_due_waits(db, now=_now())["cancelled"] == 0
     finally:
         db.close()

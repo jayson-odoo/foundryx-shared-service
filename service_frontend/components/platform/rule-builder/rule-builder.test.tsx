@@ -259,3 +259,24 @@ describe('RuleBuilder', () => {
     expect(screen.getByRole('combobox', { name: /fact/i })).toBeDisabled();
   });
 });
+
+describe('RuleBuilder before a step is connected (ecohub-nextjs#1433)', () => {
+  it('adds no condition while there is nothing to compare', () => {
+    render(<RuleBuilder facts={[]} value={null} onChange={vi.fn()} noFactsNote="Connect first." />);
+    expect(screen.getByRole('button', { name: /add condition/i })).toBeDisabled();
+    expect(screen.getByRole('button', { name: /add group/i })).toBeDisabled();
+    expect(screen.getByText('Connect first.')).toBeInTheDocument();
+  });
+
+  it('shows a field picker, not a warning, for a rule with no field yet', () => {
+    const tree: RuleGroup = {
+      kind: 'group',
+      combinator: 'and',
+      rules: [{ kind: 'condition', fact: '', operator: 'eq', valueKind: 'literal', value: '' }],
+    };
+    render(<RuleBuilder facts={FACTS} value={tree} onChange={vi.fn()} />);
+    expect(screen.getByRole('combobox', { name: 'Fact' })).toHaveTextContent('Choose a field');
+    expect(screen.queryByText(/no longer exist/)).toBeNull();
+    expect(screen.queryByText(/Unknown field/)).toBeNull();
+  });
+});

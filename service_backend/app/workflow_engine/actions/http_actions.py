@@ -33,21 +33,25 @@ import json as json_module
 import threading
 import time
 import zlib
-from typing import Any, Dict, List, Tuple
+from typing import Any, Dict, List, Sequence, Tuple
+from urllib.parse import quote, quote_plus, urlencode
 
 import httpx
 from sqlalchemy.orm import Session
 
 from app.services.url_guard import GuardedTransport, UrlGuardError, assert_deliverable, call_within
+from app.template_engine.merge import render_tokens
+from app.workflow_engine import secret_headers
 from app.workflow_engine.context import render_field
+from app.workflow_engine.registry import StepFailed
 
 
-class ActionError(Exception):
+class ActionError(StepFailed):
     pass
 
 
-METHODS = ("GET", "POST", "PUT", "PATCH", "DELETE")
-BODY_MODES = ("none", "json", "text")
+METHODS = ("GET", "HEAD", "POST", "PUT", "PATCH", "DELETE")
+BODY_MODES = ("none", "json", "text", "form", "xml")
 DEFAULT_TIMEOUT_SECONDS = 10
 MAX_TIMEOUT_SECONDS = 30
 MAX_RESPONSE_BYTES = 256 * 1024  # AC-WFP-57/59 response-read cap
@@ -85,7 +89,9 @@ def _timeout_seconds(config: Dict[str, Any]) -> int:
     return min(value, MAX_TIMEOUT_SECONDS)
 
 
-def _headers(config: Dict[str, Any], ctx: Dict[str, Any]) -> Dict[str, str]:
+def _headers(
+    config: Dict[str, Any], ctx: Dict[str, Any], reveal: Any = None
+) -> Tuple[Dict[str, str], List[str]]:
     """Merge-render each header VALUE (never traced - see module docstring).
     Blank keys are dropped; a later duplicate key wins (author order).
 
@@ -95,15 +101,21 @@ def _headers(config: Dict[str, Any], ctx: Dict[str, Any]) -> Dict[str, str]:
     and it means the http-client library never even SEES an illegal value."""
     rows = config.get("headers")
     out: Dict[str, str] = {}
+    secrets: List[str] = []
     if not isinstance(rows, list):
-        return out
+        return out, secrets
     for row in rows:
         if not isinstance(row, dict):
             continue
         key = str(row.get("key") or "").strip()
         if not key:
             continue
-        value = render_field(row.get("value"), ctx)
+        if row.get("secretId"):
+            # Stored apart from the definition; never merge-rendered.
+            value = reveal(str(row["secretId"]))
+            secrets.append(value)
+        else:
+            value = render_field(row.get("value"), ctx)
         if len(key) > MAX_HEADER_NAME_LENGTH or len(value) > MAX_HEADER_VALUE_LENGTH:
             raise ActionError("A header name or value is too long.")
         if any(ch in key for ch in ("\r", "\n")) or any(ch in value for ch in ("\r", "\n")):
@@ -111,7 +123,38 @@ def _headers(config: Dict[str, Any], ctx: Dict[str, Any]) -> Dict[str, str]:
         if is_forbidden_header_name(key):
             raise ActionError("A header name is not allowed on this request.")
         out[key] = value
-    return out
+    return out, secrets
+
+
+def _secret_forms(secrets: Sequence[str]) -> List[str]:
+    """Every way a server could plainly echo a secret back, longest first."""
+    forms = set()
+    for value in secrets:
+        parts = [value]
+        scheme, _, token = value.partition(" ")
+        if scheme.lower() in ("bearer", "basic", "token", "apikey") and len(token) >= 6:
+            parts.append(token)
+        for part in parts:
+            escaped = json_module.dumps(part)[1:-1]
+            forms.update(
+                {part, escaped, escaped.replace("/", "\\/"), quote(part, safe=""), quote_plus(part)}
+            )
+    return sorted((f for f in forms if f), key=len, reverse=True)
+
+
+def _masked(value: Any, forms: Sequence[str]) -> Any:
+    """``value`` with every secret form replaced, in keys and values."""
+    if not forms:
+        return value
+    if isinstance(value, str):
+        for form in forms:
+            value = value.replace(form, "***")
+        return value
+    if isinstance(value, dict):
+        return {_masked(k, forms): _masked(v, forms) for k, v in value.items()}
+    if isinstance(value, list):
+        return [_masked(v, forms) for v in value]
+    return value
 
 
 def _is_text_content_type(content_type: str) -> bool:
@@ -164,7 +207,23 @@ def _body_and_content_type(
         mode = "none"
     if mode == "none":
         return b"", ""
-    rendered = render_field(config.get("body"), ctx)
+    if mode == "form":
+        rows = config.get("formFields")
+        pairs = [
+            (str(row.get("key") or "").strip(), render_field(row.get("value"), ctx))
+            for row in (rows if isinstance(rows, list) else [])
+            if isinstance(row, dict) and str(row.get("key") or "").strip()
+        ]
+        encoded = urlencode(pairs).encode("ascii")
+        if len(encoded) > MAX_REQUEST_BODY_BYTES:
+            raise ActionError("The request body exceeds the size limit.")
+        return encoded, "application/x-www-form-urlencoded"
+    if mode == "xml":
+        # Merged values are escaped, so a contact's text stays text.
+        facts = {k: ("" if v is None else str(v)) for k, v in ctx.items()}
+        rendered = render_tokens(str(config.get("body") or ""), facts, mode="send", escape=True)
+    else:
+        rendered = render_field(config.get("body"), ctx)
     if mode == "json":
         if not rendered.strip():
             raise ActionError("The request body is not valid JSON after merging.")
@@ -175,6 +234,8 @@ def _body_and_content_type(
                 "The request body is not valid JSON after merging."
             ) from exc
         content_type = "application/json"
+    elif mode == "xml":
+        content_type = "application/xml; charset=utf-8"
     else:
         content_type = "text/plain; charset=utf-8"
     encoded = rendered.encode("utf-8")
@@ -246,9 +307,28 @@ def http_request(
     except TimeoutError as exc:
         raise ActionError("Request timed out.") from exc
 
-    headers = _headers(config, ctx)
+    def reveal(secret_id: str) -> str:
+        scope = secret_headers.scope_of(db, tenant_id, ctx.get("_workflow.workflowId"))
+        try:
+            return secret_headers.reveal(
+                db, tenant_id, scope, secret_id, secret_headers.url_host(url)
+            )
+        except secret_headers.SecretError as exc:
+            raise ActionError(str(exc)) from exc
+
+    headers, secrets = _headers(config, ctx, reveal)
     body, default_content_type = _body_and_content_type(config, ctx)
-    return perform_request(method, url, headers, body, default_content_type, timeout, started)
+    try:
+        return perform_request(
+            method, url, headers, body, default_content_type, timeout, started, secrets=secrets
+        )
+    except ActionError:
+        raise
+    except Exception as exc:
+        if not secrets:
+            raise
+        # An unexpected error's text could quote a header: keep its class only.
+        raise ActionError(f"Request failed: {type(exc).__name__}") from None
 
 
 def perform_request(
@@ -260,6 +340,7 @@ def perform_request(
     timeout: int,
     started: float,
     fail_on_status: bool = True,
+    secrets: Sequence[str] = (),
 ) -> Dict[str, Any]:
     """Send an already-built request through the guarded transport and read the
     capped response. ``started`` is the monotonic start of the whole node: the
@@ -313,7 +394,9 @@ def perform_request(
             # Take the coding out of the headers so the client hands over the
             # bytes as they came; at most ONE gzip or deflate layer is decoded
             # below, bounded by the same cap.
-            coding = _single_encoding(resp.headers.pop("content-encoding", "") or "")
+            encoding = resp.headers.pop("content-encoding", "") or ""
+            # A HEAD reply names the body's coding but has no body.
+            coding = "" if method == "HEAD" else _single_encoding(encoding)
             chunks: List[bytes] = []
             try:
                 for chunk in resp.iter_bytes():
@@ -355,6 +438,9 @@ def perform_request(
         # if that pre-check ever normalizes/truncates a value before this
         # point, this scrub would need to replace on the ORIGINAL, not the
         # checked one.
+        if secrets:
+            # The client may quote a header in a changed form: no detail at all.
+            raise ActionError(f"Request failed: {type(exc).__name__}") from None
         message = f"Request failed: {type(exc).__name__}: {exc}"
         for secret_value in headers.values():
             if secret_value:
@@ -368,6 +454,7 @@ def perform_request(
     total = len(raw)
     duration_ms = int((time.monotonic() - started) * 1000)
 
+    forms = _secret_forms(secrets)
     ok = 200 <= status_code < 300
     output: Dict[str, Any] = {
         "statusCode": status_code,
@@ -376,6 +463,10 @@ def perform_request(
     }
     if is_text:
         text_body = raw.decode("utf-8", errors="replace")
+        if truncated and forms:
+            # A cut can leave half a secret at the end, which would not match.
+            text_body = text_body[: -len(forms[0])]
+        text_body = _masked(text_body, forms)
         output["body"] = text_body + (" (truncated)" if truncated else "")
         if not truncated:
             # A truncated body is incomplete by definition - never attempt to
@@ -385,6 +476,11 @@ def perform_request(
                 parsed = json_module.loads(text_body) if text_body.strip() else None
             except (ValueError, TypeError):
                 parsed = None
+            if parsed is not None and forms:
+                # A JSON escape can spell a value many ways: keep the body as
+                # the parsed document with the secrets masked.
+                parsed = _masked(parsed, forms)
+                output["body"] = json_module.dumps(parsed, separators=(",", ":"))
             if parsed is not None:
                 output["json"] = json_module.dumps(parsed, separators=(",", ":"))
                 # Only flatten a CONTAINER root (dict/list) - a scalar root
@@ -405,9 +501,10 @@ def perform_request(
         # (plan 31 review nit).
         size_text = f"{MAX_RESPONSE_BYTES // 1024} KB+" if truncated else f"{total} bytes"
         output["body"] = f"[{content_type or 'binary'}, {size_text}]"
+    output = _masked(output, forms)
 
     if not ok and fail_on_status:
         # AC-WFP-60: a non-2xx response fails the node (with the status code
         # in the message) - the run FAILS and downstream nodes skip.
-        raise ActionError(f"Request returned status {status_code}.")
+        raise ActionError(f"Request returned status {status_code}.", output=output)
     return output
