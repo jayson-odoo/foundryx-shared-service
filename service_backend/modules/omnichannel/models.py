@@ -1093,6 +1093,26 @@ class IncomingWebhook(OmniBase):
     )
 
 
+class IncomingWebhookRequest(OmniBase):
+    """A signed request an address has accepted (#526), kept until its time
+    window has passed so that it starts at most one run. ``request_hash`` is
+    the hash of its signature and ``request_key`` the hash of its event id;
+    nothing from the body is kept."""
+
+    __tablename__ = "incoming_webhook_requests"
+
+    id = Column(String, primary_key=True, default=_uuid)
+    tenant_id = Column(String, nullable=False)
+    webhook_id = Column(String, ForeignKey("incoming_webhooks.id"), nullable=False)
+    request_hash = Column(String(64), nullable=False)
+    request_key = Column(String(64), nullable=False)
+    expires_at = Column(UTCDateTime(), nullable=False, index=True)
+
+    __table_args__ = (
+        UniqueConstraint("webhook_id", "request_hash", name="uq_incoming_webhook_requests_hash"),
+    )
+
+
 class HostEvent(OmniBase):
     """A change the host app reported (ecohub-nextjs #1480), kept so a repeat of
     its ``event_id`` does nothing. ``contact_id`` is a soft ref; a contact

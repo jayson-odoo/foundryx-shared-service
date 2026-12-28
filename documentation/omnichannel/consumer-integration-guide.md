@@ -10,9 +10,11 @@
 >
 > | Date | Change |
 > |----|----|
+> | **2026-12-28** | **A changed host address needs the secret** (section 6c). `PUT /host-connection` and `PUT /host-connection/this-key` answer `422 invalid_request` when `url` changes and `secret` is missing; send the current secret or a new one. A PUT with the same `url` still needs no secret. |
 > | **2026-12-28** | **Trigger filters and close values** (section 6c). Conversation opened and closed take `source`; Lifecycle updated takes several stages; a close gives later steps its times, message counts and assignee. Additive: a stored single stage id keeps working. |
 > | **2026-12-28** | **Run details** (section 6c). With `X-Fx-Api-Version: 4` a run has `contactId`, `contactName`, `channelId`, `channelName` and `stopReason`, and a run node has `visit`. |
 > | **2026-12-28** | **Revoking a key can switch off what was made with it** (sections 6a, 6e, 7). The partner revoke accepts an optional body `{"switchOff": true}`, which also switches off the incoming webhooks and automations made with the key. Without a body it does what it did before, and the answer is unchanged. After an incoming webhook is switched off, `secretSet` is `false` until a new secret is made. Additive. |
+> | **2026-12-28** | **Incoming webhook: how repeats are handled** (section 6a). A signed request starts at most one run: the same timestamp and body sent again answer `duplicate: true`, as a repeated event id does. The signature, headers and answers do not change. |
 > | **2026-12-28** | **Incoming webhook** (section 6a). A new trigger `omnichannel.incoming_webhook`, `GET /workflows/{id}/incoming-webhook`, `POST /workflows/{id}/incoming-webhook/secret` and the signed public route `POST /hooks/{hookId}`. Additive. |
 > | **2026-12-28** | **Shortcuts from a chat** (section 6a). `GET /workflows/shortcuts`; `POST /workflows/{id}/runs` takes `startedBy` and `requestId` and checks the form's values; version 4 runs carry `startedByName`. |
 > | **2026-12-28** | **Stop when and running automations** (section 6a). `sender.automated` on `POST /messages`, optional `actor` on conversation open/close, `GET /contacts/{identifier}/runs`, Stop, and the opt-in `automation.run` webhook. Additive. |
@@ -674,11 +676,11 @@ The other system sends, with no API key, `POST {url}` with a JSON object of at m
 |---|---|
 | `X-Fx-Timestamp` | unix seconds, at most 5 minutes from now |
 | `X-Fx-Signature` | `sha256=` + hex HMAC-SHA256, keyed with the secret, of the timestamp, a `.`, and the raw body |
-| `X-Fx-Event-Id` | 1 to 128 characters; one id starts one run |
+| `X-Fx-Event-Id` | 1 to 128 characters; one id starts one run (see "Repeats" below) |
 
 ```bash
 SECRET='whsec_...'
-BODY='{"order":{"customer":{"phone":"+60123456789"}}}'
+BODY='{"order":{"id":"1001","customer":{"phone":"+60123456789"}}}'
 TS=$(date +%s)
 SIG=$(printf '%s.%s' "$TS" "$BODY" | openssl dgst -sha256 -hmac "$SECRET" | sed 's/^.*= *//')
 curl -X POST "$URL" -H 'Content-Type: application/json' \
@@ -688,13 +690,20 @@ curl -X POST "$URL" -H 'Content-Type: application/json' \
 
 | Answer | When |
 |---|---|
-| `202 {"accepted":true,"duplicate":false}` | a run started; `duplicate: true` when this event id already started one |
+| `202 {"accepted":true,"duplicate":false}` | a run started; `duplicate: true` for a repeat, which starts nothing |
 | `404 not_found` | unknown address, automation off or unpublished, no secret, or a missing, wrong or old signature. The answers do not differ. |
 | `422 contact_not_found` | no single customer of the workspace matches; no customer is made |
 | `422 invalid_request` | the body is not a JSON object, or there is no event id |
 | `413`, `429` | over 64 KB, or over 60 requests a minute for the address |
 
-The event id is not covered by the signature, so keep requests on TLS and do not log them with their headers: a captured request can be sent again under a new id until its timestamp is 5 minutes old.
+**Repeats.** Each event starts one run, so it is safe to send a request again when you did not get an answer. A request is a repeat, and answers `202 {"accepted":true,"duplicate":true}`, when either is true:
+
+* its `X-Fx-Event-Id` already started a run of this automation, whatever the timestamp and body;
+* the same signed request, that is the same timestamp and the same body, was already accepted, whatever the event id.
+
+Two requests with a different body, or with a different timestamp, are two requests, also in the same second. Put something that identifies the event in the body, such as the order number: two events with the same body and the same timestamp count as one. A request that was refused is not remembered; correct the cause and send it again.
+
+Send requests over HTTPS, and keep the secret and the request headers out of your logs.
 
 ### Add an internal comment (note) - `POST /api/v1/omnichannel/contacts/{identifier}/comments`
 
@@ -1047,9 +1056,11 @@ The `http.request` node calls a URL you control. The rule is the one the consume
 
 The `omnichannel.host_call` node calls your own app, signed, and hands the result to later steps. Connect your app once per workspace, with the workspace key.
 
-* `PUT /api/v1/omnichannel/host-connection` body `{ "url", "secret", "actions" }`. `url` is an `https://` address (same address rule as `http.request`). `secret` is 32 to 200 characters you choose; it is stored encrypted, never returned, and may be left out on a later PUT to keep it. `actions` lists what your app declares: `{ "key", "label", "inputs": [{ "key", "label", "type", "required" }], "outputs": [{ "key", "label", "type" }] }`, with `type` one of `text`, `number`, `boolean`, up to 50 actions and 20 fields each.
+* `PUT /api/v1/omnichannel/host-connection` body `{ "url", "secret", "actions" }`. `url` is an `https://` address (same address rule as `http.request`). `secret` is 32 to 200 characters you choose; it is stored encrypted and never returned. It is required on the first PUT and when `url` changes; see "Changing the address" below. On a later PUT with the same `url` you may leave it out to keep the stored one. `actions` lists what your app declares: `{ "key", "label", "inputs": [{ "key", "label", "type", "required" }], "outputs": [{ "key", "label", "type" }] }`, with `type` one of `text`, `number`, `boolean`, up to 50 actions and 20 fields each.
 * `GET /api/v1/omnichannel/host-connection` returns `{ workspaceId, url, actions, updatedAt }` (404 until connected). `DELETE` removes it (204).
 * `GET /workflows/catalog` lists the declared actions under `options.hostActions`.
+
+**Changing the address.** A PUT whose `url` differs from the stored one must carry `secret`: the current one or a new one, which then replaces it. Without it the answer is `422 invalid_request` and nothing is saved. A PUT with the same `url` needs no `secret`, also when `actions` change. The letter case of `https` and of the host does not matter, no port is the same as `:443`, and `https://host` is the same as `https://host/`. Every other difference is a change: another host or port, and any difference in the path (its letter case and a final slash included), query, fragment or user info.
 
 A node config is `{ "action": "<key>", "inputs": [{ "key", "value" }] }`; each value may hold merge tokens. At save, validate and publish the action must be declared and every required input given, else `422 invalid_definition` (`details.field` `action` or `inputs`). At run the inputs are typed as declared; an empty required input fails the node.
 
@@ -1093,7 +1104,7 @@ In the builder package the step picks people from the staff list your frontend p
 
 ### A test server's own address - `/host-connection/this-key`
 
-`PUT /api/v1/omnichannel/host-connection/this-key` takes the same body and gives the same answer and errors as `PUT /host-connection`, but registers the address for the calling key only. `GET` (`404 not_found` when none) and `DELETE` (`204`) exist too. Give a test server its own workspace key and register it here; do not use it in production, whose key rotation would stop its automations.
+`PUT /api/v1/omnichannel/host-connection/this-key` takes the same body and gives the same answer and errors as `PUT /host-connection` (a changed `url` needs `secret` here too), but registers the address for the calling key only. `GET` (`404 not_found` when none) and `DELETE` (`204`) exist too. Give a test server its own workspace key and register it here; do not use it in production, whose key rotation would stop its automations.
 
 Host calls (`omnichannel.assign_to` and `omnichannel.host_call`) of a workflow are decided by **the key that created the workflow**, read when the step runs:
 

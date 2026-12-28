@@ -13,8 +13,9 @@ key is revoked, sends nothing anywhere.
 import re
 from datetime import datetime, timezone
 from typing import Any, Dict, List, Optional, Tuple, Union
+from urllib.parse import urlsplit
 
-from sqlalchemy.orm import Session
+from sqlalchemy.orm import Query, Session
 
 from app.api_errors import ApiError
 from app.services.url_guard import UrlGuardError, assert_deliverable
@@ -103,24 +104,26 @@ def clean_actions(raw: Any) -> List[Dict[str, Any]]:
     return out
 
 
+def _workspace_query(db: Session, tenant_id: str, workspace_id: str) -> Query:
+    return db.query(HostConnection).filter(
+        HostConnection.tenant_id == tenant_id, HostConnection.workspace_id == workspace_id
+    )
+
+
 def get_connection(db: Session, tenant_id: str, workspace_id: str) -> Optional[HostConnection]:
-    return (
-        db.query(HostConnection)
-        .filter(HostConnection.tenant_id == tenant_id, HostConnection.workspace_id == workspace_id)
-        .first()
+    return _workspace_query(db, tenant_id, workspace_id).first()
+
+
+def _key_query(db: Session, tenant_id: str, workspace_id: str, key_id: str) -> Query:
+    return db.query(HostKeyConnection).filter(
+        HostKeyConnection.tenant_id == tenant_id,
+        HostKeyConnection.workspace_id == workspace_id,
+        HostKeyConnection.api_key_id == key_id,
     )
 
 
 def _key_row(db: Session, tenant_id: str, workspace_id: str, key_id: str) -> Optional[HostKeyConnection]:
-    return (
-        db.query(HostKeyConnection)
-        .filter(
-            HostKeyConnection.tenant_id == tenant_id,
-            HostKeyConnection.workspace_id == workspace_id,
-            HostKeyConnection.api_key_id == key_id,
-        )
-        .first()
-    )
+    return _key_query(db, tenant_id, workspace_id, key_id).first()
 
 
 def get_key_connection(
@@ -181,9 +184,32 @@ def connection_secret(row: Connection) -> str:
     return decrypt_secret(row.secret_encrypted)
 
 
-def _checked(url: str, secret: Optional[str], actions: Any, *, first: bool) -> Tuple[str, List[Dict[str, Any]]]:
-    """The url and actions in their stored shape, or a 422. ``first``: there is
-    no stored secret to keep, so one must be given."""
+def _address_parts(url: str) -> Optional[Tuple[Any, ...]]:
+    """What makes two https addresses the same one: letter case counts in all
+    but the host, no port means 443, and a bare host is its root path. None
+    when the address cannot be read, such as a port above 65535."""
+    try:
+        parts = urlsplit(url)
+        port = parts.port
+    except ValueError:
+        return None
+    return (
+        parts.username,
+        parts.password,
+        (parts.hostname or "").lower(),
+        443 if port is None else port,
+        parts.path or "/",
+        parts.query,
+        parts.fragment,
+    )
+
+
+def _checked(
+    url: str, secret: Optional[str], actions: Any, *, stored_url: Optional[str]
+) -> Tuple[str, List[Dict[str, Any]]]:
+    """The url and actions in their stored shape, or a 422. The secret may be
+    left out only while the address stays ``stored_url`` (None: nothing is
+    connected yet)."""
     url = (url or "").strip()
     if not url.lower().startswith("https://") or len(url) > 2000:
         raise _bad("url must be an https address of at most 2000 characters.")
@@ -191,10 +217,15 @@ def _checked(url: str, secret: Optional[str], actions: Any, *, first: bool) -> T
         assert_deliverable(url, subject="Host URL")
     except UrlGuardError as exc:
         raise _bad(str(exc))
+    address = _address_parts(url)
+    if address is None:
+        raise _bad("Host URL is not a valid URL.")
     cleaned = clean_actions(actions)
     if secret is None:
-        if first:
+        if stored_url is None:
             raise _bad("secret is required the first time a host is connected.")
+        if address != _address_parts(stored_url):
+            raise _bad("secret is required when the url changes. Send the current secret or a new one.")
     elif not (MIN_SECRET_LENGTH <= len(secret) <= MAX_SECRET_LENGTH):
         raise _bad(f"secret must be {MIN_SECRET_LENGTH} to {MAX_SECRET_LENGTH} characters.")
     return url, cleaned
@@ -220,9 +251,11 @@ def upsert_connection(
     actions: Any,
 ) -> HostConnection:
     """Create or replace the workspace's connection. ``secret`` may be omitted
-    on a replace (the stored one stays); it is required on the first PUT."""
-    row = get_connection(db, tenant_id, workspace_id)
-    url, cleaned = _checked(url, secret, actions, first=row is None)
+    on a replace with the same address (the stored one stays); it is required
+    on the first PUT and when the address changes."""
+    # Locked, so saves at the same moment are checked one after the other.
+    row = _workspace_query(db, tenant_id, workspace_id).with_for_update().first()
+    url, cleaned = _checked(url, secret, actions, stored_url=row.url if row else None)
     if row is None:
         row = HostConnection(tenant_id=tenant_id, workspace_id=workspace_id)
         db.add(row)
@@ -241,8 +274,9 @@ def upsert_key_connection(
 ) -> HostKeyConnection:
     """``upsert_connection`` for one key's own registration; a removed one is
     brought back, with a new secret."""
-    row = _key_row(db, tenant_id, workspace_id, key_id)
-    url, cleaned = _checked(url, secret, actions, first=row is None or row.removed_at is not None)
+    row = _key_query(db, tenant_id, workspace_id, key_id).with_for_update().first()
+    # A removed registration has no address, so it counts as nothing connected.
+    url, cleaned = _checked(url, secret, actions, stored_url=row.url if row else None)
     if row is None:
         row = HostKeyConnection(tenant_id=tenant_id, workspace_id=workspace_id, api_key_id=key_id)
         db.add(row)
