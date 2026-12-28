@@ -12,6 +12,7 @@
 > |----|----|
 > | **2026-12-28** | **Trigger filters and close values** (section 6c). Conversation opened and closed take `source`; Lifecycle updated takes several stages; a close gives later steps its times, message counts and assignee. Additive: a stored single stage id keeps working. |
 > | **2026-12-28** | **Run details** (section 6c). With `X-Fx-Api-Version: 4` a run has `contactId`, `contactName`, `channelId`, `channelName` and `stopReason`, and a run node has `visit`. |
+> | **2026-12-28** | **Incoming webhook: how repeats are handled** (section 6a). A signed request starts at most one run: the same timestamp and body sent again answer `duplicate: true`, as a repeated event id does. The signature, headers and answers do not change. |
 > | **2026-12-28** | **Incoming webhook** (section 6a). A new trigger `omnichannel.incoming_webhook`, `GET /workflows/{id}/incoming-webhook`, `POST /workflows/{id}/incoming-webhook/secret` and the signed public route `POST /hooks/{hookId}`. Additive. |
 > | **2026-12-28** | **Shortcuts from a chat** (section 6a). `GET /workflows/shortcuts`; `POST /workflows/{id}/runs` takes `startedBy` and `requestId` and checks the form's values; version 4 runs carry `startedByName`. |
 > | **2026-12-28** | **Stop when and running automations** (section 6a). `sender.automated` on `POST /messages`, optional `actor` on conversation open/close, `GET /contacts/{identifier}/runs`, Stop, and the opt-in `automation.run` webhook. Additive. |
@@ -673,11 +674,11 @@ The other system sends, with no API key, `POST {url}` with a JSON object of at m
 |---|---|
 | `X-Fx-Timestamp` | unix seconds, at most 5 minutes from now |
 | `X-Fx-Signature` | `sha256=` + hex HMAC-SHA256, keyed with the secret, of the timestamp, a `.`, and the raw body |
-| `X-Fx-Event-Id` | 1 to 128 characters; one id starts one run |
+| `X-Fx-Event-Id` | 1 to 128 characters; one id starts one run (see "Repeats" below) |
 
 ```bash
 SECRET='whsec_...'
-BODY='{"order":{"customer":{"phone":"+60123456789"}}}'
+BODY='{"order":{"id":"1001","customer":{"phone":"+60123456789"}}}'
 TS=$(date +%s)
 SIG=$(printf '%s.%s' "$TS" "$BODY" | openssl dgst -sha256 -hmac "$SECRET" | sed 's/^.*= *//')
 curl -X POST "$URL" -H 'Content-Type: application/json' \
@@ -687,13 +688,20 @@ curl -X POST "$URL" -H 'Content-Type: application/json' \
 
 | Answer | When |
 |---|---|
-| `202 {"accepted":true,"duplicate":false}` | a run started; `duplicate: true` when this event id already started one |
+| `202 {"accepted":true,"duplicate":false}` | a run started; `duplicate: true` for a repeat, which starts nothing |
 | `404 not_found` | unknown address, automation off or unpublished, no secret, or a missing, wrong or old signature. The answers do not differ. |
 | `422 contact_not_found` | no single customer of the workspace matches; no customer is made |
 | `422 invalid_request` | the body is not a JSON object, or there is no event id |
 | `413`, `429` | over 64 KB, or over 60 requests a minute for the address |
 
-The event id is not covered by the signature, so keep requests on TLS and do not log them with their headers: a captured request can be sent again under a new id until its timestamp is 5 minutes old.
+**Repeats.** Each event starts one run, so it is safe to send a request again when you did not get an answer. A request is a repeat, and answers `202 {"accepted":true,"duplicate":true}`, when either is true:
+
+* its `X-Fx-Event-Id` already started a run of this automation, whatever the timestamp and body;
+* the same signed request, that is the same timestamp and the same body, was already accepted, whatever the event id.
+
+Two requests with a different body, or with a different timestamp, are two requests, also in the same second. Put something that identifies the event in the body, such as the order number: two events with the same body and the same timestamp count as one. A request that was refused is not remembered; correct the cause and send it again.
+
+Send requests over HTTPS, and keep the secret and the request headers out of your logs.
 
 ### Add an internal comment (note) - `POST /api/v1/omnichannel/contacts/{identifier}/comments`
 

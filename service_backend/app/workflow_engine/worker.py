@@ -704,6 +704,14 @@ def omnichannel_wait_sweep_task() -> dict:
         except Exception:  # noqa: BLE001 - never holds up the wait sweep
             logger.exception("workflow file sweep failed")
             db.rollback()
+        try:
+            # Incoming webhook requests whose time window has passed (#526).
+            from modules.omnichannel.services.incoming_webhooks import sweep_requests
+
+            sweep_requests(db)
+        except Exception:  # noqa: BLE001 - never holds up the wait sweep
+            logger.exception("incoming webhook request sweep failed")
+            db.rollback()
         return sweep_due_waits(db)
     except Exception:  # noqa: BLE001 - a bad tick never kills the beat loop
         logger.exception("omnichannel wait sweep tick failed")
