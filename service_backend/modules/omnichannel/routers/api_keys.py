@@ -1,7 +1,7 @@
 """Workspace API-key management (internal, session-authed).
 
 Mint / list / revoke the public-gateway keys for a workspace. Revoke can also
-pause the webhook endpoints the key owns. Gated by the
+switch off the webhooks and automations made with the key. Gated by the
 module `api_keys.read` / `api_keys.manage` permissions (and the loader's
 `require_module` gate). The full plaintext key is returned ONCE at mint.
 """
@@ -22,7 +22,7 @@ from ..schemas import (
     ApiKeyMintResponse,
     KeyMadeItemsResponse,
 )
-from ..services.api_key_service import KEY_SCHEME, ApiKeyService
+from ..services.api_key_service import KEY_SCHEME, ApiKeyService, RevokeActor, RevokeChoice
 
 router = APIRouter()
 
@@ -92,13 +92,18 @@ def revoke_api_key(
     key_id: str,
     db: Session = Depends(get_db),
     user: User = Depends(require_permission("api_keys.manage")),
+    actor_id: str = Depends(get_actor_user_id),
     body: Optional[Dict[str, object]] = Body(default=None),
 ) -> ApiKeyItem:
-    # Pauses the key's webhook endpoints unless the body says exactly `false`.
-    pause = (body or {}).get("pauseEndpoints") is not False
     service = ApiKeyService(db)
     try:
-        row = service.revoke(key_id, user.tenant_id, workspace_id, pause)
+        row = service.revoke(
+            key_id,
+            user.tenant_id,
+            workspace_id,
+            RevokeChoice.parse(body),
+            RevokeActor("staff", actor_id),
+        )
     except ValueError as exc:
         raise HTTPException(status_code=404, detail=str(exc)) from exc
     counts = service.active_endpoint_counts(user.tenant_id, workspace_id)

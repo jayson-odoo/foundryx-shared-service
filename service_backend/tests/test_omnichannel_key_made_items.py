@@ -215,6 +215,8 @@ def test_unknown_key_items_change_only_when_chosen(client, session_factory):
     b = _make(client, session_factory, ws, "B")
     _forget_key(session_factory, b["wf"])
     older = _insert(session_factory, ws=ws, created_by=None, name="Older endpoint")
+    sibling = _new_workspace(session_factory, "Sibling")
+    elsewhere = _insert(session_factory, ws=sibling, created_by=None, name="Older elsewhere")
 
     _revoke(client, ws, a["key"], {"switchOff": True})
     assert _on(session_factory, b) == ALL_ON and _state(session_factory, older)["status"] == "ACTIVE"
@@ -222,6 +224,30 @@ def test_unknown_key_items_change_only_when_chosen(client, session_factory):
     _revoke(client, ws, c, {"switchOff": True, "switchOffUnknown": True})
     assert _on(session_factory, b) == (True, False, True)
     assert _state(session_factory, older)["status"] == "DISABLED"
+    assert _state(session_factory, elsewhere)["status"] == "ACTIVE"
+
+
+def test_a_write_under_way_when_its_key_is_revoked_answers_401(client, session_factory):
+    from app.api_errors import ApiError
+    from modules.omnichannel.services.key_workflows import KeyWorkflowService
+
+    ws = _default_workspace_id(session_factory)
+    a = _make(client, session_factory, ws, "A")
+    _revoke(client, ws, a["key"], {"switchOff": True})
+    db = session_factory()
+    service, scope = KeyWorkflowService(db), (DEFAULT_TENANT_ID, ws, a["key"])
+    for write in (
+        lambda: service.new_webhook_secret(*scope, a["wf"]),
+        lambda: service.set_active(*scope, a["wf"], True),
+        lambda: service.create(*scope, name="Late", description="",
+                               definition={"schemaVersion": 1, "nodes": [], "edges": []}),
+    ):
+        with pytest.raises(ApiError) as refused:
+            write()
+        assert refused.value.status_code == 401
+    assert db.query(Workflow).filter(Workflow.name == "Late").count() == 0
+    db.close()
+    assert _on(session_factory, a) == ALL_OFF
 
 
 # ── the audit record ─────────────────────────────────────────────────────────
@@ -262,6 +288,21 @@ def test_partner_revoke_without_a_choice_does_what_it_does_today(client, session
     db = session_factory()
     assert db.get(Workflow, wf).is_active is True
     db.close()
+
+
+@pytest.mark.parametrize(
+    "sent",
+    [{"content": b"[1]"}, {"content": b"not json"}, {"data": {"reason": "rotation"}},
+     {"json": {"switchOff": "yes", "pauseEndpoints": False}}],
+)
+def test_partner_revoke_accepts_any_other_body_as_before(client, session_factory, sent):
+    hdr, ws = org(client, session_factory, ext="org-made", phone="pn-org-made")
+    key_id = mint(client, hdr, ws).json()["key"]["id"]
+    endpoint = _insert(session_factory, ws=ws, created_by=_by(key_id))
+    res = client.post(f"{P}/workspaces/{ws}/api-keys/{key_id}/revoke", headers=hdr, **sent)
+    assert res.status_code == 200, res.text
+    assert _state(session_factory, endpoint)["status"] == "DISABLED"
+    assert [r["choice"] for r in _audit(session_factory, key_id)] == ["pause_webhooks"]
 
 
 def test_partner_revoke_can_switch_everything_off(client, session_factory):
