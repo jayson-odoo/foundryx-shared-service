@@ -63,10 +63,10 @@ function specificity(selector: string): Specificity {
   return total;
 }
 
-/** The winning value of each property on `el`; `touch` adds `pointer: coarse` rules. */
-function styleOf(el: Element, touch = false): Record<string, string> {
+/** The winning value of each property on `el`; `media` adds the rules of one media feature. */
+function styleOf(el: Element, media?: 'pointer: coarse' | 'forced-colors: active'): Record<string, string> {
   const won: Record<string, { value: string; rank: Specificity; important: boolean }> = {};
-  const applies = (at: postcss.AtRule) => touch && at.name === 'media' && at.params.includes('pointer: coarse');
+  const applies = (at: postcss.AtRule) => Boolean(media) && at.name === 'media' && at.params.includes(media!);
 
   const set = (prop: string, value: string, rank: Specificity, important: boolean) => {
     const held = won[prop];
@@ -182,7 +182,7 @@ describe.each([
 
   it('stays at least 44px high with 16px text on touch', async () => {
     const { input } = await open();
-    const style = styleOf(input, true);
+    const style = styleOf(input, 'pointer: coarse');
     expect(Math.max(px(style['min-height']) || 0, px(style.height) || 0)).toBeGreaterThanOrEqual(44);
     const size = /^var\((--text-[\w-]+)\)$/.exec(style['font-size'])?.[1];
     let resolved = style['font-size'];
@@ -198,6 +198,15 @@ describe.each([
     const drawn = within(row).queryByText('Search operators…');
     expect(drawn, 'an element that draws the placeholder').not.toBeNull();
     expect(styleOf(drawn!)).toMatchObject({ overflow: 'hidden', 'text-overflow': 'ellipsis', 'white-space': 'nowrap' });
+  });
+
+  // Forced colours repaints the input's transparent placeholder, so the drawn
+  // copy has to go or the text is painted twice.
+  it('leaves only the input placeholder in forced colours', async () => {
+    const { row } = await open();
+    const drawn = within(row).getByText('Search operators…');
+    expect(styleOf(drawn).display).toBe('block');
+    expect(styleOf(drawn, 'forced-colors: active').display).toBe('none');
   });
 });
 

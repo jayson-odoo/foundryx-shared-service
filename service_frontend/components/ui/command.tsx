@@ -76,11 +76,13 @@ function CommandInput({ className, ...props }: React.ComponentProps<typeof Comma
           {...props}
         />
         {/* Chromium draws no ellipsis in a focused input, so this draws the
-            placeholder; the input keeps the attribute for screen readers. */}
+            placeholder. It is hidden from assistive technology and does not
+            name the input. Forced colours repaints the input's own transparent
+            placeholder, so this copy is hidden there. */}
         {props.placeholder && (
           <span
             aria-hidden="true"
-            className="pointer-events-none absolute inset-x-0 top-1/2 hidden -translate-y-1/2 truncate text-sm text-(--fx-ink-3,var(--muted-foreground)) peer-placeholder-shown:block peer-disabled:opacity-50 pointer-coarse:text-touch"
+            className="pointer-events-none absolute inset-x-0 top-1/2 hidden -translate-y-1/2 truncate text-sm text-(--fx-ink-3,var(--muted-foreground)) peer-placeholder-shown:block peer-disabled:opacity-50 pointer-coarse:text-touch forced-colors:hidden!"
           >
             {props.placeholder}
           </span>
