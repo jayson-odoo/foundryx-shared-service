@@ -10,7 +10,7 @@
 >
 > | Date | Change |
 > |----|----|
-> | **2026-12-28** | **The channel of a host call** (section 6c). `assign_staff`, `update_field` and `read_contact` now also carry `channelId` when the trigger names no channel (a tag, a closed conversation, a field, a lifecycle stage): the channel of the contact's latest message when the run started. A trigger that names a channel keeps it. The `host.action` event does not change. Additive. |
+> | **2026-12-28** | **The channel of a host call** (section 6c). `assign_staff`, `update_field` and `read_contact` now also carry `channelId` when the trigger names no channel (a tag, a closed conversation, a field, a lifecycle stage): the channel of the contact's latest message when the run started, or the one the run itself wrote on. A trigger that names a channel keeps it. A Call Host App action that declares an optional `channelId` input gets it too when the author left it empty. The `host.action` event does not change. Additive. |
 > | **2026-12-28** | **A changed host address needs the secret** (section 6c). `PUT /host-connection` and `PUT /host-connection/this-key` answer `422 invalid_request` when `url` changes and `secret` is missing; send the current secret or a new one. A PUT with the same `url` still needs no secret. |
 > | **2026-12-28** | **Trigger filters and close values** (section 6c). Conversation opened and closed take `source`; Lifecycle updated takes several stages; a close gives later steps its times, message counts and assignee. Additive: a stored single stage id keeps working. |
 > | **2026-12-28** | **Run details** (section 6c). With `X-Fx-Api-Version: 4` a run has `contactId`, `contactName`, `channelId`, `channelName` and `stopReason`, and a run node has `visit`. |
@@ -1108,9 +1108,15 @@ In the builder package the step picks people from the staff list your frontend p
 
 The signed calls `assign_staff`, `update_field` and `read_contact` name the conversation they mean with `channelId`:
 
-* When the trigger names a channel (message received, conversation opened), it is that channel.
-* When it names none (for example a tag, a closed conversation, a field or a lifecycle stage), it is the channel of the contact's latest message, incoming or outgoing, when the run started. A message that arrives later, also during a waiting step, does not change it: every step of the run and every repeat of a call name the same channel.
+* When the trigger names a channel (message received, conversation opened), it is that channel for the whole run, also after the run itself writes on another one.
+* When it names none (for example a tag, a field or a lifecycle stage), it is the channel of the contact's latest message when the run started, incoming or sent by your side.
+* When such a run itself writes to the contact, later calls name the channel it wrote on: that of the latest message it sent, or of the reply that ended its Ask a question step, whichever is last. A message that was refused or failed does not count, nor does one to another contact. A failure that is reported after the step counts from the next waiting step or question on.
+* Any other message that arrives during the run does not change the channel, and every repeat of a call names the same one.
 * The key is absent when the contact had no message by then, or when the channel is not in the workflow's workspace.
+
+A shortcut and a closed conversation do not say their own channel yet, so their runs follow the rule for a trigger that names none. That can be another channel than the one the shortcut was used on or the conversation was closed on.
+
+An `omnichannel.host_call` action gets the same value when it declares an optional `text` input `channelId` and the workflow's author left that input empty. It is the channel of the contact in the action's `contactId` input, when it has one, else of the contact the run is about. A value the author wrote is never replaced. An action that does not declare the input gets nothing.
 
 You may get a `channelId` whose conversation you have not received yet. Do not use another conversation of the contact in its place.
 
