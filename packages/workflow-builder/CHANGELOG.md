@@ -9,6 +9,15 @@ A pull request that changes an exported type file (`types/index.d.ts`, `src/type
 
 ## [Unreleased]
 
+## [0.6.1] - 2026-12-28
+
+Release tag: `foundryx-workflow-builder-v0.6.1`.
+
+### Fixed
+- A dropdown's search box no longer has a ring round its text; the search row shows keyboard focus with its bottom line.
+- The search row is about as tall as an option on a computer, and 44 px high with 16 px text on touch.
+- A long search placeholder ends with an ellipsis.
+
 ## [0.6.0] - 2026-12-28
 
 Release tag: `foundryx-workflow-builder-v0.6.0`.

@@ -43,6 +43,7 @@ a PR.
 | Type | `--font-sans` / `--font-heading` | Inter / Poppins, `css/foundryx-tokens.css` (brand file wins - Foundryx keeps its own type pairing, unlike Sorento's Inter-only) |
 | Type | `--text-2xs` / `--text-2sm` | `0.6875rem` / `0.8125rem`, each with a baked line-height |
 | Type | tracking | `lg`/`xl`/`2xl` tighten (`-0.01em` to `-0.02em`); `xs`/`2xs` open up (`0.01em`/`0.02em`) - large text tightens, small text opens, so a heading never needs a hand-tuned `tracking-tight` beside it |
+| Type | `--text-touch` | `16px`, `pointer-coarse:` only: the search input of a dropdown (no iOS zoom, unaffected by the Foundryx root scale) |
 | Semantic ink | `--foundryx-success/info/warning` (+ `warning-active`/`warning-accent`) | `css/foundryx-tokens.css` - re-tuned for a real 4.5:1 WCAG AA contrast against both white and `--background` (AC-DLA-07, T1 fix round 3); dark-theme values were already compliant and are unchanged |
 
 Rule (this file's own comment style, `eslint.config.mjs`): no raw `cubic-bezier(...)`, no

@@ -212,6 +212,12 @@
   --text-2xs--line-height: calc(0.825 / 0.6875);
   --text-2xs--letter-spacing: 0.02em;
 
+  /* Text typed or read in a touch field (#534). A px value on purpose: iOS
+     zooms a focused input under 16px, and the Foundryx root scale shrinks
+     every rem step. */
+  --text-touch: 16px;
+  --text-touch--line-height: 1.5;
+
   --text-2xl--letter-spacing: -0.02em;
   --text-2xl--line-height: 1.15;
 
