@@ -18,7 +18,7 @@ import {
 } from '@testing-library/react';
 import { useForm } from 'react-hook-form';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import type { ApiKeyItem } from '@/types/api-keys';
+import type { ApiKeyItem, KeyMadeItems } from '@/types/api-keys';
 import type { Workspace } from '@/types/omnichannel';
 import { FX_DEFAULT_THEME } from '@/lib/fx/cookies';
 import { FxProvider } from '@/providers/fx-provider';
@@ -103,6 +103,12 @@ const KEY: ApiKeyItem = {
   revokedAt: null,
   createdAt: '2026-11-01T02:00:00Z',
   webhookEndpointCount: 0,
+};
+const MADE: KeyMadeItems = {
+  outgoingWebhooks: [1, 2, 3].map((n) => ({ id: `e${n}`, name: `Orders ${n}`, isOn: true })),
+  incomingWebhooks: [],
+  automations: [],
+  unknownKey: { outgoingWebhooks: [], incomingWebhooks: [] },
 };
 const WS: Workspace = {
   id: 'wsp-1',
@@ -315,7 +321,7 @@ describe('revoke a key with endpoints: the same choice in both looks', () => {
     const view = render(
       <RevokeApiKeyDialog
         keyName="Order sync"
-        endpointCount={3}
+        items={MADE}
         onConfirm={onConfirm}
         onCancel={vi.fn()}
       />,
@@ -335,17 +341,17 @@ describe('revoke a key with endpoints: the same choice in both looks', () => {
     return onConfirm.mock.calls;
   }
 
-  it('pause on and off reach the same answer', async () => {
+  it('switch off and keep reach the same answer', async () => {
     expect(await choose(true, false)).toEqual(await choose(false, false));
     expect(await choose(true, true)).toEqual(await choose(false, true));
-    expect(await choose(true, true)).toEqual([[false]]);
+    expect(await choose(true, true)).toEqual([[{ switchOff: false, switchOffUnknown: false }]]);
   });
 
   it('reads as a playbook confirm with the safe button focused', async () => {
     render(
       <RevokeApiKeyDialog
         keyName="Order sync"
-        endpointCount={3}
+        items={MADE}
         onConfirm={vi.fn()}
         onCancel={vi.fn()}
       />,
@@ -354,11 +360,11 @@ describe('revoke a key with endpoints: the same choice in both looks', () => {
       },
     );
     expect(await screen.findByText('Revoke Order sync?')).toBeInTheDocument();
-    expect(screen.getByText(fxRevokeLine(3))).toBeInTheDocument();
+    expect(screen.getByText(fxRevokeLine(MADE))).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Keep key' })).toHaveFocus();
-    expect(fxRevokeLine(1)).toBe(
-      '1 webhook endpoint uses this key. It stops working at once.',
-    );
+    expect(
+      fxRevokeLine({ ...MADE, outgoingWebhooks: MADE.outgoingWebhooks.slice(1, 2) }),
+    ).toBe('1 item made with this key. It stops working at once.');
   });
 
   it('a key with no endpoints parks the same deferred revoke, named for the countdown', () => {

@@ -6,6 +6,7 @@
 import { render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { toast } from '@/lib/toast';
 import { ApiKeysTab } from './workspace-api-keys-tab';
 
 const madeItems = vi.fn();
@@ -156,5 +157,24 @@ describe('#527 items made with the key, on revoke', () => {
     await waitFor(() => expect(park).toHaveBeenCalledTimes(1));
     expect(madeItems).toHaveBeenCalledWith('wsp-001', 'key-1');
     expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+  });
+
+  it('shows items already off as Off, without a tick when none is on', async () => {
+    madeItems.mockResolvedValue({
+      ...NONE,
+      automations: [{ id: 'a1', name: 'Draft reply', isOn: false }],
+    });
+    await clickRevoke();
+    const dialog = await screen.findByRole('dialog');
+    expect(within(dialog).getByText('Draft reply')).toBeInTheDocument();
+    expect(within(dialog).getByText('Off')).toBeInTheDocument();
+    expect(within(dialog).queryByRole('checkbox')).not.toBeInTheDocument();
+  });
+
+  it('says so and does not revoke when the items cannot be loaded', async () => {
+    madeItems.mockRejectedValue(new Error('offline'));
+    await clickRevoke();
+    await waitFor(() => expect(toast.error).toHaveBeenCalledTimes(1));
+    expect(park).not.toHaveBeenCalled();
   });
 });

@@ -10,7 +10,7 @@ import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { parityHtml } from '@/components/fx/__parity__/parity-utils';
 import { SettingsProvider } from '@/providers/settings-provider';
-import type { ApiKeyItem } from '@/types/api-keys';
+import type { ApiKeyItem, KeyMadeItems } from '@/types/api-keys';
 import type { Workspace } from '@/types/omnichannel';
 import WorkspacesPage from '../page';
 import { ApiKeysTab } from '../components/workspace-api-keys-tab';
@@ -171,8 +171,15 @@ describe('parity (switch off): mint dialog', () => {
 });
 
 describe('parity (switch off): revoke dialog', () => {
+  const MADE: KeyMadeItems = {
+    outgoingWebhooks: [1, 2, 3].map((n) => ({ id: `e${n}`, name: `Orders ${n}`, isOn: true })),
+    incomingWebhooks: [],
+    automations: [],
+    unknownKey: { outgoingWebhooks: [], incomingWebhooks: [] },
+  };
+
   it('a key with endpoints', () => {
-    render(<RevokeApiKeyDialog keyName="Order sync" endpointCount={3} onConfirm={vi.fn()} onCancel={vi.fn()} />);
+    render(<RevokeApiKeyDialog keyName="Order sync" items={MADE} onConfirm={vi.fn()} onCancel={vi.fn()} />);
     expect(stable(document.body)).toMatchSnapshot();
   });
 });
