@@ -9,7 +9,7 @@ and their addresses are left out.
 from datetime import datetime, timezone
 from typing import Any, Dict, List, Optional
 
-from sqlalchemy import and_
+from sqlalchemy import and_, update
 from sqlalchemy.orm import Session
 
 from app.models.workflow import Workflow
@@ -50,13 +50,12 @@ class KeyItemsService:
         }
 
     # The three below switch off what is on, return it as ``{"kind", "id"}`` for
-    # the revoke record, and leave the commit to the caller.
+    # the revoke record, and leave the commit to the caller. A webhook that
+    # another key has taken over in the meantime stays on and is not returned.
     def switch_off_outgoing(
         self, tenant_id: str, workspace_id: str, key_id: Optional[str]
     ) -> List[Dict[str, str]]:
-        owner = f"apikey:{key_id}" if key_id else None
-        ids = _on_ids(self.outgoing(tenant_id, workspace_id, owner))
-        WebhookService(self.db).pause_for_key(tenant_id, workspace_id, key_id)
+        ids = WebhookService(self.db).pause_for_key(tenant_id, workspace_id, key_id)
         return _switched("outgoing_webhook", ids)
 
     def switch_off_incoming(
@@ -64,12 +63,19 @@ class KeyItemsService:
     ) -> List[Dict[str, str]]:
         owner = f"apikey:{key_id}" if key_id else None
         ids = _on_ids(self.incoming(tenant_id, workspace_id, owner))
-        self.db.query(IncomingWebhook).filter(
-            IncomingWebhook.tenant_id == tenant_id, IncomingWebhook.id.in_(ids)
-        ).update(
-            {IncomingWebhook.disabled_at: datetime.now(timezone.utc)}, synchronize_session=False
-        )
-        return _switched("incoming_webhook", ids)
+        switched = self.db.scalars(
+            update(IncomingWebhook)
+            .where(
+                IncomingWebhook.tenant_id == tenant_id,
+                IncomingWebhook.id.in_(ids),
+                IncomingWebhook.created_by == owner,  # None renders IS NULL
+                IncomingWebhook.disabled_at.is_(None),
+            )
+            .values(disabled_at=datetime.now(timezone.utc))
+            .returning(IncomingWebhook.id)
+            .execution_options(synchronize_session=False)
+        ).all()
+        return _switched("incoming_webhook", switched)
 
     def switch_off_automations(
         self, tenant_id: str, workspace_id: str, key_id: str

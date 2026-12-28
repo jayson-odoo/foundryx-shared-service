@@ -387,3 +387,207 @@ def test_the_migration_on_an_empty_and_an_upgraded_database(scratch_pg, monkeypa
             row = c.execute(text(
                 "SELECT created_by, disabled_at FROM app_omnichannel.incoming_webhooks WHERE id = 'h'")).one()
         assert tuple(row) == (None, None)
+
+
+# ── a revoke and a new secret at the same time, on a real Postgres ───────────
+@pytest.fixture
+def pg_address(scratch_pg):
+    """One automation with an address, a key that is revoked and a second key."""
+    from types import SimpleNamespace
+
+    from sqlalchemy.orm import sessionmaker
+
+    from app.database import Base
+    from app.module_platform.migrations import run_module_migrations
+    from modules.omnichannel.models import Workspace
+    from modules.omnichannel.services.api_key_service import ApiKeyService
+
+    core = [t for t in Base.metadata.sorted_tables if t.schema is None]
+    Base.metadata.create_all(scratch_pg, tables=core)
+    run_module_migrations(scratch_pg, "omnichannel")
+    factory = sessionmaker(bind=scratch_pg)
+    db = factory()
+    db.add(Workspace(id="w", tenant_id="t", name="W"))
+    db.add(Workflow(id="wf", tenant_id="t", name="Order form", draft_definition_json={}))
+    db.commit()
+    first, second = (ApiKeyService(db).mint("t", "w", name, None)[0].id for name in ("First", "Second"))
+    db.close()
+    yield SimpleNamespace(factory=factory, engine=scratch_pg, first=first, second=second)
+
+
+def _pg_secret(pg, db, key_id):
+    from modules.omnichannel.services import incoming_webhooks
+    from modules.omnichannel.services.webhook_service import hold_live_key
+
+    hold_live_key(db, "t", "w", key_id)
+    incoming_webhooks.new_secret(db, "t", "w", "wf", _by(key_id))
+
+
+def _pg_revoke(pg, db, unknown):
+    from modules.omnichannel.services.api_key_service import ApiKeyService, RevokeActor, RevokeChoice
+
+    choice = RevokeChoice(switch_off=True, switch_off_unknown=unknown)
+    ApiKeyService(db).revoke(pg.first, "t", "w", choice, RevokeActor("staff", "u"))
+
+
+def _in_thread(pg, work, *args):
+    """Runs ``work`` in a session of its own; ``join`` gives its error back."""
+    import threading
+
+    errors = []
+
+    def run():
+        db = pg.factory()
+        try:
+            work(pg, db, *args)
+        except Exception as exc:  # noqa: BLE001 - raised again in the test
+            errors.append(exc)
+        finally:
+            db.close()
+
+    thread = threading.Thread(target=run, daemon=True)
+    thread.start()
+
+    def join():
+        thread.join(20)
+        assert not thread.is_alive(), "the second session did not finish"
+        if errors:
+            raise errors[0]
+
+    return join
+
+
+def _wait_until_blocked(pg):
+    """Until the other session waits for a lock."""
+    import time
+
+    from sqlalchemy import text
+
+    for _ in range(200):
+        with pg.engine.connect() as c:
+            if c.execute(text(
+                "SELECT count(*) FROM pg_stat_activity"
+                " WHERE datname = current_database() AND wait_event_type = 'Lock'")).scalar():
+                return
+        time.sleep(0.05)
+    raise AssertionError("the second session never waited")
+
+
+def _before_commit(db, action):
+    """Runs ``action`` once, when the session has written and not yet committed."""
+    from sqlalchemy import event
+
+    def hook(session):
+        session.flush()
+        action()
+
+    event.listen(db, "before_commit", hook, once=True)
+
+
+def _pg_end(pg):
+    """(owner, on, the addresses the revoke recorded)."""
+    from modules.omnichannel.models import ApiKeyRevocation
+
+    db = pg.factory()
+    try:
+        hook = db.query(IncomingWebhook).one()
+        items = db.query(ApiKeyRevocation).one().switched_off_json
+        named = [i["id"] for i in items if i["kind"] == "incoming_webhook"]
+        return hook.created_by, hook.disabled_at is None, named == [hook.id]
+    finally:
+        db.close()
+
+
+needs_pg = pytest.mark.skipif(not PG_URL, reason="TEST_POSTGRES_URL unset (CI has no Postgres)")
+
+
+@pytest.fixture(params=["revoked key", "unknown key"])
+def pg_owned(request, pg_address):
+    """The address belongs to the key that is revoked, or stores no key."""
+    db = pg_address.factory()
+    _pg_secret(pg_address, db, pg_address.first)
+    if request.param == "unknown key":
+        db.query(IncomingWebhook).update({IncomingWebhook.created_by: None})
+        db.commit()
+    db.close()
+    pg_address.unknown = request.param == "unknown key"
+    return pg_address
+
+
+@needs_pg
+def test_a_new_secret_under_way_keeps_the_address_on(pg_owned):
+    """The secret is written first and commits while the revoke waits."""
+    db = pg_owned.factory()
+    joins = []
+
+    def revoke_meanwhile():
+        joins.append(_in_thread(pg_owned, _pg_revoke, pg_owned.unknown))
+        _wait_until_blocked(pg_owned)
+
+    _before_commit(db, revoke_meanwhile)
+    _pg_secret(pg_owned, db, pg_owned.second)
+    db.close()
+    joins[0]()
+    assert _pg_end(pg_owned) == (_by(pg_owned.second), True, False)
+
+
+@needs_pg
+def test_a_new_secret_after_the_revoke_read_its_list_keeps_the_address_on(pg_owned, monkeypatch):
+    """The revoke starts first; the secret commits before the switching off."""
+    from modules.omnichannel.services.key_items_service import KeyItemsService
+
+    read = KeyItemsService.incoming
+
+    def read_then_new_secret(self, *args):
+        items = read(self, *args)
+        if items:
+            _in_thread(pg_owned, _pg_secret, pg_owned.second)()
+        return items
+
+    monkeypatch.setattr(KeyItemsService, "incoming", read_then_new_secret)
+    db = pg_owned.factory()
+    _pg_revoke(pg_owned, db, pg_owned.unknown)
+    db.close()
+    assert _pg_end(pg_owned) == (_by(pg_owned.second), True, False)
+
+
+@needs_pg
+def test_a_new_secret_that_waits_for_the_revoke_switches_the_address_on_again(pg_owned):
+    """The address was switched off first, so the revoke's record names it."""
+    db = pg_owned.factory()
+    joins = []
+
+    def secret_meanwhile():
+        joins.append(_in_thread(pg_owned, _pg_secret, pg_owned.second))
+        _wait_until_blocked(pg_owned)
+
+    _before_commit(db, secret_meanwhile)
+    _pg_revoke(pg_owned, db, pg_owned.unknown)
+    db.close()
+    joins[0]()
+    assert _pg_end(pg_owned) == (_by(pg_owned.second), True, True)
+
+
+@needs_pg
+def test_an_endpoint_another_key_takes_over_is_not_in_the_revoke_record(pg_address):
+    """The revoke waits for the change and then leaves the endpoint as it is."""
+    from modules.omnichannel.models import ApiKeyRevocation
+
+    pg = pg_address
+    db = pg.factory()
+    endpoint = WebhookEndpoint(
+        id="e", tenant_id="t", workspace_id="w", name="Orders out", url="https://hooks.example.com/x",
+        secret_encrypted="x", events_json=[], status="ACTIVE", created_by=_by(pg.first),
+    )
+    db.add(endpoint)
+    db.commit()
+    endpoint.created_by = _by(pg.second)
+    db.flush()
+    join = _in_thread(pg, _pg_revoke, False)
+    _wait_until_blocked(pg)
+    db.commit()
+    join()
+    db.expire_all()
+    assert db.get(WebhookEndpoint, "e").status == "ACTIVE"
+    assert db.query(ApiKeyRevocation).one().switched_off_json == []
+    db.close()

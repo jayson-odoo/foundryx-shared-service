@@ -108,7 +108,14 @@ def new_secret(
     address stays, and is on again if it was switched off. ``created_by`` owns
     the address from now on."""
     secret = _SECRET_PREFIX + secrets.token_urlsafe(32)
-    row = _row(db, tenant_id, workflow_id)
+    # Locked and read again: a revoke may be switching this address off.
+    row = (
+        db.query(IncomingWebhook)
+        .filter(IncomingWebhook.tenant_id == tenant_id, IncomingWebhook.workflow_id == workflow_id)
+        .with_for_update()
+        .populate_existing()
+        .first()
+    )
     if row is None:
         row = IncomingWebhook(
             tenant_id=tenant_id,
