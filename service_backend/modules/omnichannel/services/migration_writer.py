@@ -1191,7 +1191,7 @@ class MigrationWriter:
     # ── S4 - quick replies (AC-MIG-44) ───────────────────────────────────────
 
     def write_quick_reply(self, shortcut: str, body: str) -> str:
-        """Find-or-create by SHORTCUT, case-insensitive, within the target
+        """Find-or-create by SHORTCUT (`QuickReply.has_shortcut`) within the target
         workspace - `migration_refs` is still the idempotency index (D-A6-3),
         keyed by the lowercased shortcut (there is no vendor id to key on; a
         CSV row IS the record, D-A6-19/AC-MIG-44). Returns "create" | "update"
@@ -1209,7 +1209,7 @@ class MigrationWriter:
             .filter(
                 QuickReply.tenant_id == self.tenant_id,
                 QuickReply.workspace_id == self.workspace_id,
-                func.lower(QuickReply.shortcut) == key,
+                QuickReply.has_shortcut(shortcut.strip()),
             )
             .first()
         )
@@ -1234,7 +1234,7 @@ class MigrationWriter:
                 .filter(
                     QuickReply.tenant_id == self.tenant_id,
                     QuickReply.workspace_id == self.workspace_id,
-                    func.lower(QuickReply.shortcut) == key,
+                    QuickReply.has_shortcut(shortcut.strip()),
                 )
                 .first()
             )

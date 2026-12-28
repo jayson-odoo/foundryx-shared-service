@@ -10,6 +10,7 @@
 >
 > | Date | Change |
 > |----|----|
+> | **2026-12-28** | **Quick replies under the workspace key** (section 6a). New `GET`/`POST /quick-replies` and `GET`/`PATCH`/`DELETE /quick-replies/{id}`, with the new code `409 shortcut_in_use`. A shortcut is now unique in its workspace with letter case and one leading `/` ignored, also for quick replies made in the Foundryx dashboard; quick replies that already shared a shortcut are kept. Additive. |
 > | **2026-12-28** | **The channel of a host call** (section 6c). `assign_staff`, `update_field` and `read_contact` now also carry `channelId` when the trigger names no channel (a tag, a closed conversation, a field, a lifecycle stage): the channel of the contact's latest message when the run started, or the one the run itself wrote on. A trigger that names a channel keeps it. A Call Host App action that declares an optional `channelId` input gets it too when the author left it empty. The `host.action` event does not change. Additive. |
 > | **2026-12-28** | **A changed host address needs the secret** (section 6c). `PUT /host-connection` and `PUT /host-connection/this-key` answer `422 invalid_request` when `url` changes and `secret` is missing; send the current secret or a new one. A PUT with the same `url` still needs no secret. |
 > | **2026-12-28** | **Trigger filters and close values** (section 6c). Conversation opened and closed take `source`; Lifecycle updated takes several stages; a close gives later steps its times, message counts and assignee. Additive: a stored single stage id keeps working. |
@@ -623,6 +624,36 @@ Both return the updated `ThreadItem`.
 * An unknown name in `add` is created; one in `remove` is ignored. A call that changes nothing sends no event and starts no automation.
 * The stage is changed with `PATCH /contacts/{identifier}` `{"lifecycle":"<key>"}`, as before.
 * A change starts the workspace's tag and lifecycle automations once, and `contact.updated` carries `contact.tags` and `contact.lifecycle`.
+
+### Quick replies
+
+The saved texts of your workspace, the same ones your staff see in the Foundryx dashboard and in the embedded conversation UI.
+
+| Call | Body or query | Success |
+|----|----|----|
+| `GET /api/v1/omnichannel/quick-replies` | `search`, `page` (0 to 1000000, default 0), `pageSize` (1 to 100, default 50) | `200 {"items":[...],"total","page","pageSize"}` |
+| `GET /api/v1/omnichannel/quick-replies/{id}` | - | `200` the quick reply |
+| `POST /api/v1/omnichannel/quick-replies` | `{"body","shortcut"?,"createdByRef"?}` | `201` the new quick reply |
+| `PATCH /api/v1/omnichannel/quick-replies/{id}` | `{"body"?,"shortcut"?}` | `200` the quick reply |
+| `DELETE /api/v1/omnichannel/quick-replies/{id}` | - | `204` |
+
+```json
+{
+  "id": "5b0c...",
+  "shortcut": "/hours",
+  "body": "We are open Monday to Friday, 9am to 6pm.",
+  "createdByRef": "staff-42",
+  "createdAt": "2026-12-28T09:00:00Z",
+  "updatedAt": "2026-12-28T09:00:00Z"
+}
+```
+
+* The list is sorted by shortcut; quick replies without one come last. `search` looks in the shortcut and the text, letter case ignored; `%` and `_` are plain characters.
+* `body` is 1 to 4096 characters and `shortcut` 1 to 100, counted after spaces at both ends are removed; otherwise `422 invalid_request`. Only the fields you send are checked, and the dashboard has no such limits, so you can read a longer one.
+* A shortcut is unique in the workspace, letter case and one leading `/` ignored, so `/hi`, `hi` and `HI` are the same one: `409 shortcut_in_use`. It is stored and returned as it was typed. Quick replies that shared a shortcut before 2026-12-28 are kept and can still be edited.
+* `PATCH` changes only the fields you send. `"shortcut": null` removes the shortcut; `body` cannot be null.
+* `createdByRef` is your own text, 1 to 100 characters, for example your staff id. It is stored as you send it, set at creation only (a `PATCH` ignores it) and null on a quick reply made elsewhere. Foundryx does not check it: your app decides who may change what.
+* A quick reply that is not in your workspace answers `404 not_found`.
 
 ### Changes your app made - `POST /api/v1/omnichannel/contacts/{identifier}/events`
 
@@ -1939,13 +1970,14 @@ All errors: `{ "error": { "code": "...", "message": "...", "details"?: ... } }`.
 | `send_rejected` | 422 | WhatsApp/Meta rejected the send (message has the reason) - also covers a message `type` the chosen channel's type doesn't carry (e.g. `template` on Messenger/Instagram). |
 | `lifecycle_move_not_allowed` | 409 | The contact PATCH's `lifecycle` value is a real stage, but there is no path there from the contact's CURRENT stage (e.g. it already won or lost) - `message` carries the reason. |
 | `unsupported_type` | 400 | Unknown `type`. |
-| `not_found` | 404 | Reaction target message not found / not in your workspace. On the `/workflows` routes: the workflow or run is not reachable by your key, for any reason (§6c). |
+| `not_found` | 404 | Reaction target message not found / not in your workspace. On the `/quick-replies` routes: the quick reply is not in your workspace (§6a). On the `/workflows` routes: the workflow or run is not reachable by your key, for any reason (§6c). |
 | `contact_not_found` | 404 | Contact not found / not in your workspace. Also on `POST /workflows/{id}/runs` (§6c); no contact is created. |
 | `message_not_found` | 404 | Message id not on that contact's thread. |
 | `node_not_allowed` | 422 | A workflow definition uses a node type a key may not use. `details` has `nodeId` and `nodeType`. On create, edit, publish, and in a validate issue (§6c). |
 | `invalid_definition` | 422 | A workflow definition is not valid: wrong `schemaVersion`, a structure problem, or an id that is not in your workspace. `details` names `nodeId` and `field` where it applies. On create, edit, publish, and in a validate issue (§6c). |
 | `workflow_not_runnable` | 409 | `POST /workflows/{id}/runs` on a workflow that cannot run now. `details.reason` is `unpublished`, `inactive` or `trigger` (not the contact shortcut). |
 | `edit_conflict` | 409 | `PATCH /workflows/{id}` with an `expectedUpdatedAt` older than the workflow. Nothing is written; fetch it again and re-apply. |
+| `shortcut_in_use` | 409 | Another quick reply of the workspace has this `shortcut`, letter case and one leading `/` ignored (§6a). Nothing is written. |
 | `idempotency_in_progress` | 409 | A duplicate `Idempotency-Key` is still processing (held at most 5 minutes). |
 | `invalid_media_url` / `media_fetch_failed` / `oversize` / `unsupported_media` | 422 | Media fetch/validation failed (see §4.2). A fetch that takes longer than 60 s in total is `media_fetch_failed`, and so is a compressed response (the fetch asks for an uncompressed body). A response declaring a size over 100 MB is `oversize`, refused before its body is read. |
 | `media_fetch_busy` | 429 | Too many media fetches are running at once: at most 4 in a server process and 2 per tenant. Nothing was sent; safe to retry shortly with the same `Idempotency-Key`. |
@@ -2324,6 +2356,11 @@ Filter by **source**, **status**, **time**, or **workspace**; search by request 
 | POST | `/api/v1/omnichannel/contacts/{identifier}/conversation/close` | Close conversation | `ThreadItem` |
 | POST | `/api/v1/omnichannel/contacts/{identifier}/comments` | Add internal note | `201` `MessageItem` |
 | POST | `/api/v1/omnichannel/contacts/{identifier}/read` | Mark read (unread to 0, WhatsApp read receipt per channel) | `{contactId, receipts[]}` |
+| GET | `/api/v1/omnichannel/quick-replies` | List quick replies (`search`, `page` from 0, `pageSize` to 100) | `{items[], total, page, pageSize}` (§6a) |
+| POST | `/api/v1/omnichannel/quick-replies` | Create one (`409 shortcut_in_use`) | `201` quick reply |
+| GET | `/api/v1/omnichannel/quick-replies/{id}` | Get one | quick reply |
+| PATCH | `/api/v1/omnichannel/quick-replies/{id}` | Change `body` / `shortcut` (`409 shortcut_in_use`) | quick reply |
+| DELETE | `/api/v1/omnichannel/quick-replies/{id}` | Remove | `204` |
 | GET | `/api/v1/omnichannel/webhooks` | List your webhook endpoints | `{data[]}` |
 | POST | `/api/v1/omnichannel/webhooks` | Register one for all channels, `channelId` null (secret shown once; `409 no_active_channel` with no active channel) | `201 {endpoint, signingSecret}` |
 | PATCH | `/api/v1/omnichannel/webhooks/{id}` | Update name/url/events | `WebhookEndpoint` |

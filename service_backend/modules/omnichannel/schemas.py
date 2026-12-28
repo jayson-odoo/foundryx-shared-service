@@ -1937,6 +1937,73 @@ class PublicTagListResponse(ApiModel):
     data: List[PublicTagItem]
 
 
+# ── Quick replies under a workspace key ─────────────────────────────────────
+QUICK_REPLY_BODY_MAX = 4096  # what a text message allows
+QUICK_REPLY_SHORTCUT_MAX = 100
+QUICK_REPLY_REF_MAX = 100
+
+
+def _storable(value: str) -> str:
+    """Refuse text Postgres cannot store: NUL, or half of a surrogate pair."""
+    if "\x00" in value or any("\ud800" <= ch <= "\udfff" for ch in value):
+        raise ValueError("The text has a character that cannot be stored.")
+    return value
+
+
+def _trimmed(value: str, limit: int) -> str:
+    value = _storable(value).strip()
+    if not value:
+        raise ValueError("The text cannot be empty.")
+    if len(value) > limit:
+        raise ValueError(f"The text can be at most {limit} characters.")
+    return value
+
+
+class PublicQuickReplyItem(ApiModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: str
+    shortcut: Optional[str] = None
+    body: str
+    createdByRef: Optional[str] = Field(default=None, validation_alias="created_by_ref")
+    createdAt: datetime = Field(validation_alias="created_at")
+    updatedAt: datetime = Field(validation_alias="updated_at")
+
+
+class PublicQuickReplyListResponse(ApiModel):
+    items: List[PublicQuickReplyItem]
+    total: int
+    page: int
+    pageSize: int
+
+
+class PublicQuickReplyUpdateRequest(BaseModel):
+    """Only the sent fields change; ``shortcut: null`` removes the shortcut."""
+
+    shortcut: Optional[str] = None
+    body: Optional[str] = None
+
+    @field_validator("shortcut")
+    @classmethod
+    def _shortcut(cls, v: Optional[str]) -> Optional[str]:
+        return None if v is None else _trimmed(v, QUICK_REPLY_SHORTCUT_MAX)
+
+    @field_validator("body")
+    @classmethod
+    def _body(cls, v: Optional[str]) -> str:
+        return _trimmed(v or "", QUICK_REPLY_BODY_MAX)
+
+
+class PublicQuickReplyCreateRequest(PublicQuickReplyUpdateRequest):
+    body: str
+    createdByRef: Optional[str] = Field(default=None, min_length=1, max_length=QUICK_REPLY_REF_MAX)
+
+    @field_validator("createdByRef")
+    @classmethod
+    def _ref(cls, v: Optional[str]) -> Optional[str]:
+        return None if v is None else _storable(v)
+
+
 class PublicStageItem(ApiModel):
     id: str
     key: str

@@ -50,6 +50,10 @@ from ..schemas import (
     PublicStageListResponse,
     PublicTagItem,
     PublicTagListResponse,
+    PublicQuickReplyCreateRequest,
+    PublicQuickReplyItem,
+    PublicQuickReplyListResponse,
+    PublicQuickReplyUpdateRequest,
     PublicCommentRequest,
     PublicContactUpdateRequest,
     PublicSendRequest,
@@ -652,6 +656,78 @@ def change_contact_tags(
         add=payload.add, remove=payload.remove, fmt=fmt,
     )
     return versioned_shape(item, fmt, version)
+
+
+# ── Quick replies ────────────────────────────────────────────────────────────
+@router.get("/quick-replies", response_model=PublicQuickReplyListResponse)
+def list_quick_replies(
+    search: Optional[str] = Query(default=None, description="Text in the shortcut or the body."),
+    page: int = Query(0, ge=0, le=1_000_000),
+    page_size: int = Query(50, ge=1, le=100, alias="pageSize"),
+    api_ws: ApiWorkspace = Depends(get_api_workspace),
+    db: Session = Depends(get_db),
+) -> PublicQuickReplyListResponse:
+    rows, total = PublicGatewayService(db).list_quick_replies(
+        api_ws.tenant_id, api_ws.workspace_id, search=search, page=page, page_size=page_size
+    )
+    return PublicQuickReplyListResponse(
+        items=[PublicQuickReplyItem.model_validate(r) for r in rows],
+        total=total, page=page, pageSize=page_size,
+    )
+
+
+@router.get("/quick-replies/{quick_reply_id}", response_model=PublicQuickReplyItem)
+def get_quick_reply(
+    quick_reply_id: str,
+    api_ws: ApiWorkspace = Depends(get_api_workspace),
+    db: Session = Depends(get_db),
+) -> PublicQuickReplyItem:
+    row = PublicGatewayService(db).get_quick_reply(
+        api_ws.tenant_id, api_ws.workspace_id, quick_reply_id
+    )
+    return PublicQuickReplyItem.model_validate(row)
+
+
+@router.post(
+    "/quick-replies", response_model=PublicQuickReplyItem, status_code=status.HTTP_201_CREATED
+)
+def create_quick_reply(
+    payload: PublicQuickReplyCreateRequest,
+    api_ws: ApiWorkspace = Depends(get_api_workspace),
+    db: Session = Depends(get_db),
+) -> PublicQuickReplyItem:
+    """`409 shortcut_in_use` when the workspace has the shortcut, letter case
+    ignored. `createdByRef` is the caller's own text, set here only."""
+    row = PublicGatewayService(db).create_quick_reply(
+        api_ws.tenant_id, api_ws.workspace_id, payload
+    )
+    return PublicQuickReplyItem.model_validate(row)
+
+
+@router.patch("/quick-replies/{quick_reply_id}", response_model=PublicQuickReplyItem)
+def update_quick_reply(
+    quick_reply_id: str,
+    payload: PublicQuickReplyUpdateRequest,
+    api_ws: ApiWorkspace = Depends(get_api_workspace),
+    db: Session = Depends(get_db),
+) -> PublicQuickReplyItem:
+    """Only the sent fields change; `shortcut: null` removes the shortcut."""
+    row = PublicGatewayService(db).update_quick_reply(
+        api_ws.tenant_id, api_ws.workspace_id, quick_reply_id, payload
+    )
+    return PublicQuickReplyItem.model_validate(row)
+
+
+@router.delete("/quick-replies/{quick_reply_id}", status_code=status.HTTP_204_NO_CONTENT)
+def delete_quick_reply(
+    quick_reply_id: str,
+    api_ws: ApiWorkspace = Depends(get_api_workspace),
+    db: Session = Depends(get_db),
+) -> Response:
+    PublicGatewayService(db).delete_quick_reply(
+        api_ws.tenant_id, api_ws.workspace_id, quick_reply_id
+    )
+    return Response(status_code=status.HTTP_204_NO_CONTENT)
 
 
 # ── Changes the host app made (assignee, its own fields) ─────────────────────
