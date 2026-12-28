@@ -66,6 +66,30 @@ def test_a_request_answered_as_a_repeat_is_remembered_too(client, session_factor
     assert _runs(session_factory, hook["wf"]) == 1
 
 
+@pytest.mark.parametrize("event_id", ["ev-1", "ev-2"])
+def test_two_workers_with_the_same_request_start_one_run(
+    client, session_factory, monkeypatch, hook, event_id
+):
+    """The second worker looks before the first one has saved its record."""
+    assert _send(client, hook, "ev-1").json() == STARTED
+    look, looked = incoming_webhooks._accepted_key, []
+
+    def too_early(*args):
+        looked.append(args)
+        return None if len(looked) == 1 else look(*args)
+
+    monkeypatch.setattr(incoming_webhooks, "_accepted_key", too_early)
+    monkeypatch.setattr(incoming_webhooks.run_stops, "requested_run", _late_run(looked))
+    assert _send(client, hook, event_id).json() == REPEAT
+    assert len(looked) == 2
+    assert _runs(session_factory, hook["wf"]) == 1
+
+
+def _late_run(looked):
+    find = incoming_webhooks.run_stops.requested_run
+    return lambda *args: find(*args) if looked else None
+
+
 def test_different_requests_in_the_same_second_each_start_a_run(client, session_factory, hook):
     assert _send(client, hook, "ev-1", body=_order(1)).json() == STARTED
     assert _send(client, hook, "ev-2", body=_order(2)).json() == STARTED
