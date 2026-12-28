@@ -53,12 +53,21 @@ function CommandInput({ className, ...props }: React.ComponentProps<typeof Comma
   // to wait for - removed. `SearchSelect`/`MultiSelect` still debounce their
   // own `value` for the actual filter/query, just without a leading-icon
   // indicator (AC-DLA-54's leading icon stays `ListSearchInput`-only).
+  // #534: the row shows keyboard focus (a 2px bottom line), never the input.
+  // `--fx-link` exists only while the Foundryx switch is on, so one class
+  // covers both looks; `!` beats the menu classes that colour the row.
   return (
-    <div className="flex items-center border-border border-b px-3" cmdk-input-wrapper="" data-slot="command-input">
+    <div
+      className="flex items-center border-border border-b px-3 has-focus-visible:border-b-(--fx-link,var(--primary))! has-focus-visible:shadow-[inset_0_-1px_0_var(--fx-link,var(--primary))]"
+      cmdk-input-wrapper=""
+      data-slot="command-input"
+    >
       <Search className="me-2 h-4 w-4 shrink-0 opacity-50" />
       <CommandPrimitive.Input
         className={cn(
-          'flex h-11 w-full rounded-md bg-transparent py-3 text-sm outline-hidden text-foreground placeholder:text-muted-foreground disabled:cursor-not-allowed disabled:opacity-50',
+          // `outline-hidden!`: the unlayered Foundryx focus rule would draw a
+          // ring round the text.
+          'flex h-11 w-full rounded-md bg-transparent py-3 text-sm outline-hidden! text-foreground placeholder:text-muted-foreground disabled:cursor-not-allowed disabled:opacity-50',
           className,
         )}
         {...props}
