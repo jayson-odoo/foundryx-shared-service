@@ -10,6 +10,7 @@
 >
 > | Date | Change |
 > |----|----|
+> | **2026-12-28** | **The channel of a host call** (section 6c). `assign_staff`, `update_field` and `read_contact` now also carry `channelId` when the trigger names no channel (a tag, a closed conversation, a field, a lifecycle stage): the channel of the contact's latest message when the run started. A trigger that names a channel keeps it. The `host.action` event does not change. Additive. |
 > | **2026-12-28** | **A changed host address needs the secret** (section 6c). `PUT /host-connection` and `PUT /host-connection/this-key` answer `422 invalid_request` when `url` changes and `secret` is missing; send the current secret or a new one. A PUT with the same `url` still needs no secret. |
 > | **2026-12-28** | **Trigger filters and close values** (section 6c). Conversation opened and closed take `source`; Lifecycle updated takes several stages; a close gives later steps its times, message counts and assignee. Additive: a stored single stage id keeps working. |
 > | **2026-12-28** | **Run details** (section 6c). With `X-Fx-Api-Version: 4` a run has `contactId`, `contactName`, `channelId`, `channelName` and `stopReason`, and a run node has `visit`. |
@@ -1088,7 +1089,7 @@ A node config is `{ "contactId", "mode", "staffId" | "staffIds" }`. Each run ste
 | `lead_owner` | nothing | Assigns the owner of the lead linked to the chat |
 | `unassign` | nothing | Clears the assignee |
 
-`input` also holds `contactId`, and `channelId` when the run has one (the channel of the message or chat that started it). The declared inputs of `assign_staff` are not checked for this step, so `staff` may stay required for your Call Host App steps.
+`input` also holds `contactId`, and `channelId` when there is one; see "The channel of a call" below. The declared inputs of `assign_staff` are not checked for this step, so `staff` may stay required for your Call Host App steps.
 
 Answer `200` with:
 
@@ -1103,6 +1104,16 @@ Later steps read `nodes.<nodeId>.staffId`, `.staffName`, `.assigned`, `.changed`
 
 In the builder package the step picks people from the staff list your frontend passes as `adapter.staff` (package 0.5.0 or later); without it the step is not offered.
 
+### The channel of a call
+
+The signed calls `assign_staff`, `update_field` and `read_contact` name the conversation they mean with `channelId`:
+
+* When the trigger names a channel (message received, conversation opened), it is that channel.
+* When it names none (for example a tag, a closed conversation, a field or a lifecycle stage), it is the channel of the contact's latest message, incoming or outgoing, when the run started. A message that arrives later, also during a waiting step, does not change it: every step of the run and every repeat of a call name the same channel.
+* The key is absent when the contact had no message by then, or when the channel is not in the workflow's workspace.
+
+You may get a `channelId` whose conversation you have not received yet. Do not use another conversation of the contact in its place.
+
 ### Updating one of your own fields - `update_field`
 
 The Update contact field step, and an Ask a question step that saves its answer, can name a field your app owns (`ecohub:...`). Declare an action `update_field` (`{ "key": "update_field", "label": "Update a field", "inputs": [], "outputs": [] }`) and register again: from the next run on, workflows already published included, a workflow made with a workspace key sends the signed `POST` described above with `action` `update_field` and this `input`:
@@ -1111,7 +1122,7 @@ The Update contact field step, and an Ask a question step that saves its answer,
 { "contactId": "<contact id>", "channelId": "<channel id>", "fieldKey": "ecohub:lead.budget", "value": "12000", "clear": false }
 ```
 
-`channelId` is there when the run has one. `value` is always text, and `null` when `clear` is true. The declared inputs and outputs are not checked for this step, and the action is not listed in `options.hostActions`.
+`channelId` is there when there is one; see "The channel of a call" above. `value` is always text, and `null` when `clear` is true. The declared inputs and outputs are not checked for this step, and the action is not listed in `options.hostActions`.
 
 Answer `200` with `{ "result": {} }` once the field is written. A non-2xx answer, `"ok": false`, no answer within 15 seconds or an answer with no `result` object fails the step; the run shows your `message`, else your `detail`. It is not retried, and the `host.action` event is not sent instead.
 
