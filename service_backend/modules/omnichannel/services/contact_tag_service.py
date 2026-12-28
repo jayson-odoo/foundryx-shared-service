@@ -90,6 +90,21 @@ class ContactTagService:
         )
         return {tag_id: count for tag_id, count in rows}
 
+    def find_by_name(self, workspace_id: str, tenant_id: str, name: str) -> Optional[ContactTag]:
+        """This workspace's tag of that name, letter case ignored."""
+        if not (name or "").strip():
+            return None
+        return self._find_by_name(workspace_id, tenant_id, name)
+
+    def tag_ids_for_contact(self, tenant_id: str, contact_id: str) -> List[str]:
+        rows = (
+            self.db.query(ContactTagLink.tag_id)
+            .filter(ContactTagLink.tenant_id == tenant_id, ContactTagLink.contact_id == contact_id)
+            .order_by(ContactTagLink.created_at, ContactTagLink.id)
+            .all()
+        )
+        return [r.tag_id for r in rows]
+
     def _find_by_name(self, workspace_id: str, tenant_id: str, name: str) -> Optional[ContactTag]:
         return (
             self.db.query(ContactTag)

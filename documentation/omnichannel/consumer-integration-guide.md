@@ -10,6 +10,16 @@
 >
 > | Date | Change |
 > |----|----|
+> | **2026-12-28** | **Trigger filters and close values** (section 6c). Conversation opened and closed take `source`; Lifecycle updated takes several stages; a close gives later steps its times, message counts and assignee. Additive: a stored single stage id keeps working. |
+> | **2026-12-28** | **Run details** (section 6c). With `X-Fx-Api-Version: 4` a run has `contactId`, `contactName`, `channelId`, `channelName` and `stopReason`, and a run node has `visit`. |
+> | **2026-12-28** | **Incoming webhook** (section 6a). A new trigger `omnichannel.incoming_webhook`, `GET /workflows/{id}/incoming-webhook`, `POST /workflows/{id}/incoming-webhook/secret` and the signed public route `POST /hooks/{hookId}`. Additive. |
+> | **2026-12-28** | **Shortcuts from a chat** (section 6a). `GET /workflows/shortcuts`; `POST /workflows/{id}/runs` takes `startedBy` and `requestId` and checks the form's values; version 4 runs carry `startedByName`. |
+> | **2026-12-28** | **Stop when and running automations** (section 6a). `sender.automated` on `POST /messages`, optional `actor` on conversation open/close, `GET /contacts/{identifier}/runs`, Stop, and the opt-in `automation.run` webhook. Additive. |
+> | **2026-12-28** | **Changes your app made** (section 6a). New `POST /contacts/{identifier}/events` for assignment and field changes: it starts Conversation assigned and Contact field updated automations. Additive. |
+> | **2026-12-28** | **Tags and lifecycle stages under the workspace key** (section 6a). New `GET`/`POST /contact-tags`, `GET /lifecycle-stages` and `POST /contacts/{identifier}/tags` (add and remove, leaving the rest). Additive. |
+> | **2026-12-27** | **Which chat was closed or opened, version 4** (sections 3b, 7). At payload version 4, `contact.updated` carries `statusChange {status, channelId, source, runId}` when a change moves the conversation into or out of closed, and a version 4 endpoint also gets a `contact.updated` when a customer message reopens a closed conversation. Versions 1 to 3 are unchanged. |
+> | **2026-12-27** | **Note event** (section 7). New opt-in webhook event `message.note`: a note saved by a workflow's Add comment step. Additive: an endpoint that does not subscribe sees no change. |
+> | **2026-12-27** | **Assign to step, and a test server's own host registration** (section 6c). New workflow step `omnichannel.assign_to`, offered once your app declares `assign_staff` with a `mode` input. New `GET` / `PUT` / `DELETE /host-connection/this-key`: the host calls of automations made with that key go to its own address. Nothing changes for an app that uses neither. |
 > | **2026-12-22** | **Ad referral, version 3** (sections 3b, 6e, 7, 9.1). When a customer starts or resumes a chat from a Meta Click to WhatsApp, Click to Messenger or Click to Instagram ad, Foundryx now keeps the ad's identifiers. At payload version 3 (`X-Fx-Api-Version: 3`, or an endpoint with `payloadVersion: 3`) `MessageItem` gains `referral` (null when the message did not come from an ad), and a new `contact.referral` event reports an ad click on an existing thread that carried no message. Versions 1 and 2 are unchanged byte for byte, and an endpoint below version 3 is never sent `contact.referral`. Past messages have no referral: Meta did not send it to us before. |
 > | **2026-12-22** | **All runs and run retention under the API key** (section 6c). New `GET /workflows/runs` (every run of every workflow your workspace owns, newest first, filters `workflow_id`, `status`, `from`, `to`) and `GET` / `PUT /workflows/settings` (`runRetentionDays`, 1 to 3650, default 30). Additive and not breaking: no existing route, field or code changes. |
 > | **2026-12-21** | **Embed assertion `exp` is enforced** (section 12.2). An embed assertion must carry `exp`, at most 15 minutes ahead (60 s clock-skew allowance); otherwise `POST /embed/session` answers `401 invalid_assertion` with "Assertion must carry an exp claim." or "Assertion exp must be at most 15 minutes ahead." The guide already documented `exp = iat + 900`, so an assertion minted as documented is unaffected. |
@@ -179,7 +189,7 @@ Every webhook body and every response shape has a **payload version**. **The def
 
 * **Responses, per request:** send `X-Fx-Api-Version: 2` on any `/api/v1/omnichannel/*` call. No header, or `1`, is version 1.
 * **Webhooks, per endpoint:** register or update the endpoint with `"payloadVersion": 2` (§7). Every delivery to that endpoint uses version 2; an endpoint without it gets version 1. Two endpoints on different versions each receive their own body for the same event, each signed over its own bytes (same event `id` and `occurredAt`).
-* An unknown version (a value that is not a supported integer, such as `4`, `0`, `abc`) answers `422 invalid_request` and nothing is done; it never falls back silently.
+* An unknown version (a value that is not a supported integer, such as `5`, `0`, `abc`) answers `422 invalid_request` and nothing is done; it never falls back silently.
 * `?format=rio` shapes (§6b) are the same at every version.
 
 | Version | Adds |
@@ -190,7 +200,8 @@ Every webhook body and every response shape has a **payload version**. **The def
 | 2 | `connectionState` on each `GET /channels` item and on the `channel.updated` event's `channel` (§5a, §7). |
 | 2 | `sender` on `MessageItem` (§9.1, also `data.message` in `message.inbound` / `message.outbound`). |
 | 3 | `referral` on `MessageItem` (§9.1, also `data.message` in `message.inbound`): the Meta ad the message came from, or null. |
-| 3 | The `contact.referral` event (§7): sent only to endpoints on version 3. |
+| 3 | The `contact.referral` event (§7): sent only to endpoints on version 3 and up. |
+| 4 | `statusChange` on the `contact.updated` event, and that event when a customer message reopens a closed conversation (§7). |
 | 2 | Window state on `ThreadItem` (§9.1, also the `contact` in webhooks): `windowOpen`, `allowedSendTypes`, `windowReason`, `windows[]`. `window` on the message history (§6). `details` on the window refusals (§10). |
 
 ## 4. Sending messages
@@ -594,6 +605,96 @@ Returns one `MessageItem` (§9.1), full fidelity. Not on this contact → `404 m
 
 Both return the updated `ThreadItem`.
 
+### Tags and lifecycle stages
+
+| Call | Body | Success |
+|----|----|----|
+| `GET /api/v1/omnichannel/contact-tags` | - | `200 {"data":[{"id","name","color","emoji"}]}`, sorted by name |
+| `POST /api/v1/omnichannel/contact-tags` | `{"name","color"?,"emoji"?}` | `201` the new tag; `200` the existing one when the name exists, letter case ignored |
+| `GET /api/v1/omnichannel/lifecycle-stages` | - | `200 {"data":[{"id","key","label","color","sortOrder"}]}` |
+| `POST /api/v1/omnichannel/contacts/{identifier}/tags` | `{"add":["VIP"],"remove":["Cold"]}` (names, 20 each at most) | `200` the contact |
+
+* Use add and remove for one-at-a-time changes. `PATCH` with `tags` replaces the whole set, so it can drop a tag an automation added a moment ago.
+* An unknown name in `add` is created; one in `remove` is ignored. A call that changes nothing sends no event and starts no automation.
+* The stage is changed with `PATCH /contacts/{identifier}` `{"lifecycle":"<key>"}`, as before.
+* A change starts the workspace's tag and lifecycle automations once, and `contact.updated` carries `contact.tags` and `contact.lifecycle`.
+
+### Changes your app made - `POST /api/v1/omnichannel/contacts/{identifier}/events`
+
+For a host app that keeps the assignee and its own contact fields itself. Send one event after a change is saved, only when the value really changed.
+
+```json
+{ "eventId": "0f9b7c1e-...", "type": "conversation.assigned", "occurredAt": "2026-12-28T03:15:09Z",
+  "source": "user", "actor": { "staffId": "user_x", "name": "Mei Tan" },
+  "assignee": { "staffId": "user_a", "name": "Daniel Lim" }, "previousAssignee": null }
+```
+
+```json
+{ "eventId": "7c2a...", "type": "contact.field_changed", "occurredAt": "2026-12-28T03:16:00Z",
+  "source": "automation", "causedBy": { "runId": "run_1" },
+  "fields": [ { "key": "ecohub:contact.city", "from": "KL", "to": "Penang" } ] }
+```
+
+* `source`: `user`, `automation` or `system`. A change an automation asked you for is `automation` with `causedBy.runId`, the `runId` of that host call: without it the same automation can start itself. A `runId` that is not one of your runs starts nothing.
+* `assignee: null` means unassigned. `fields`: 1 to 50; `from` and `to` are text or `null`.
+* `202 {"accepted":true,"duplicate":false}`. A repeated `eventId` answers `duplicate: true`. `404` for a contact outside your workspace, `422` for an incomplete body. Do not retry a `4xx`; retry `5xx`, `429` and timeouts.
+* Conversation assigned gives `trigger.assigneeStaffId`, `.assigneeStaffName`, `.previousAssigneeStaffId`, `.previousAssigneeStaffName`, and is filtered by your staff. Contact field updated gives `trigger.fieldKey`, `.fromValue`, `.toValue`.
+
+### Stop when, and automations running in a chat
+
+An automation can be set to stop its waiting runs when a colleague replies, when a colleague assigns the chat, or when the chat is closed. Tell us who acted:
+
+* `POST /messages`: a send with `sender` is a colleague's reply. Send `sender.automated: true` on every AI or automatic send. A send without `sender` is never a reply.
+* `POST /contacts/{identifier}/conversation/open` and `/close` take an optional body `{"actor":{"type":"user|automation|customer","staffId":"...","name":"..."}}`.
+* Assignment comes from your `conversation.assigned` events with `source: "user"`.
+
+`GET /contacts/{identifier}/runs` lists the chat's unfinished runs: `{"data":[{"runId","workflowId","workflowName","status","startedAt","waitingOn"}]}` (`waitingOn` = `wait`, `question` or `null`). `POST /contacts/{identifier}/runs/{runId}/stop` with `{"staffId","staffName"}` answers `{"runId","status":"cancelled"}`; a finished run answers with its own status; a run of another chat or workspace is `404`.
+
+Subscribe an endpoint to `automation.run` to follow without polling. `data.run` = `{id, workflowId, workflowName, contactId, state, waitingOn, status, reason}`; `state` is `waiting` when a run first pauses and `ended` when a paused run finishes or is stopped. The envelope `id` is `<runId>:<state>`.
+
+### Shortcuts from a chat
+
+`GET /workflows/shortcuts` lists the published, switched-on shortcuts, by name: `{"data":[{"workflowId","name","icon","description","fields":[{"key","label","type","required","options"}]}]}`. `type` is `text`, `number`, `date`, `boolean` or `list`; `icon` is a lucide name or `""`.
+
+Run one with `POST /workflows/{workflowId}/runs`: `{"contact":"id:...","inputs":{"field1":"1200"},"startedBy":{"staffId","name"},"requestId":"..."}`. Values are text (`"2026-12-31"`, `"true"`). A required value left empty or a value of the wrong kind is `422` with `details.field` = its key, and nothing runs. A repeated `requestId` for the same workflow answers the first run. With `X-Fx-Api-Version: 4` a run also has `startedByName`.
+
+### Incoming webhook: another system starts an automation
+
+An automation whose trigger is `omnichannel.incoming_webhook` has one address. The trigger names how the customer is matched (`contactBy`: `phone`, `email` or `contactId`), where that value is in the posted JSON (`contactPath`, a dot path such as `order.customer.phone` or `items.0.id`) and up to 20 named values for later steps (`inputs`: `{key, label, path}`, read as `{{ trigger.input.<key> }}`).
+
+With your key:
+
+* `GET /workflows/{id}/incoming-webhook` answers `{"url","secretSet","lastRequest":{"receivedAt","outcome","body","runId"}}`. Before a secret is made, `url` and `lastRequest` are `null`. The secret is never returned here.
+* `POST /workflows/{id}/incoming-webhook/secret` makes the address and secret, or replaces the secret: `{"url","secret":"whsec_..."}`. This is the only answer that carries the secret. The old one stops working at once; the address stays.
+
+The other system sends, with no API key, `POST {url}` with a JSON object of at most 64 KB and:
+
+| Header | Value |
+|---|---|
+| `X-Fx-Timestamp` | unix seconds, at most 5 minutes from now |
+| `X-Fx-Signature` | `sha256=` + hex HMAC-SHA256, keyed with the secret, of the timestamp, a `.`, and the raw body |
+| `X-Fx-Event-Id` | 1 to 128 characters; one id starts one run |
+
+```bash
+SECRET='whsec_...'
+BODY='{"order":{"customer":{"phone":"+60123456789"}}}'
+TS=$(date +%s)
+SIG=$(printf '%s.%s' "$TS" "$BODY" | openssl dgst -sha256 -hmac "$SECRET" | sed 's/^.*= *//')
+curl -X POST "$URL" -H 'Content-Type: application/json' \
+  -H "X-Fx-Timestamp: $TS" -H "X-Fx-Signature: sha256=$SIG" \
+  -H "X-Fx-Event-Id: order-1001" --data-raw "$BODY"
+```
+
+| Answer | When |
+|---|---|
+| `202 {"accepted":true,"duplicate":false}` | a run started; `duplicate: true` when this event id already started one |
+| `404 not_found` | unknown address, automation off or unpublished, no secret, or a missing, wrong or old signature. The answers do not differ. |
+| `422 contact_not_found` | no single customer of the workspace matches; no customer is made |
+| `422 invalid_request` | the body is not a JSON object, or there is no event id |
+| `413`, `429` | over 64 KB, or over 60 requests a minute for the address |
+
+The event id is not covered by the signature, so keep requests on TLS and do not log them with their headers: a captured request can be sent again under a new id until its timestamp is 5 minutes old.
+
 ### Add an internal comment (note) - `POST /api/v1/omnichannel/contacts/{identifier}/comments`
 
 An internal note on the thread - **never sent to the customer** (visible to your agents / in history).
@@ -735,7 +836,7 @@ Lists the node types a key may use, with the pickers for your workspace only. `w
         { "key": "channelId", "label": "Channel", "type": "omnichannelChannel", "required": false,
           "options": null, "showWhen": null, "mergeable": false }
       ],
-      "outputs": [ { "key": "trigger.message.text", "label": "Message text" } ]
+      "outputs": [ { "key": "trigger.message.text", "label": "Message text", "type": "string" } ]
     },
     {
       "type": "if", "kind": "if", "label": "Condition",
@@ -743,24 +844,71 @@ Lists the node types a key may use, with the pickers for your workspace only. `w
       "fields": [], "outputs": [],
       "conditionFormat": {
         "configKey": "conditions", "type": "group", "combinator": ["and", "or"],
-        "rule": { "kind": "condition", "field": "<merge path, e.g. trigger.message.text>", "operator": "<operator>", "value": "<value>" },
-        "example": { "kind": "group", "combinator": "and",
-          "rules": [ { "kind": "condition", "field": "trigger.message.text", "operator": "contains", "value": "hello" } ] },
+        "emptyAware": true,
+        "rule": { "kind": "condition", "fact": "<merge path, e.g. trigger.message.text>", "operator": "<operator>", "value": "<value>" },
+        "operators": ["eq", "neq", "contains", "does_not_contain", "in", "not_in", "gt", "gte", "lt", "lte", "between",
+          "before", "after", "older_than", "newer_than", "is_true", "is_false", "contains_any", "contains_all",
+          "not_contains", "exists", "not_exists"],
+        "example": { "kind": "group", "combinator": "and", "emptyAware": true,
+          "rules": [ { "kind": "condition", "fact": "trigger.message.text", "operator": "contains", "value": "hello" } ] },
         "ports": ["true", "false"]
       }
     }
   ],
   "options": {
-    "channels": [ { "id": "ch_example_1", "name": "Support line" } ],
-    "contactTags": [], "contactFields": [], "lifecycleStages": [], "closeReasons": [], "templates": []
+    "channels": [ { "id": "ch_example_1", "name": "Support line", "channelType": "WHATSAPP" } ],
+    "contactTags": [], "contactFields": [], "lifecycleStages": [], "closeReasons": [], "templates": [],
+    "conditionFacts": [ { "key": "contact.tags", "label": "Tags", "type": "list", "options": [] } ],
+    "automations": [ { "id": "wf_example_1", "name": "Send the price list" } ]
   }
 }
 ```
 
 * `kind` is `trigger`, `action` or `if`. A field's `showWhen` is `null` or `{ "field", "value" }`: show and use the field only when the named field holds that value. `mergeable: true` means the value may carry a `{{ … }}` merge token that is filled in at run time.
+* Each output has a `type` (`string`, `number`, `boolean`, `date` or `list`), which says what a condition can ask about it.
+* In a condition, `exists` and `does not exist` (`not_exists`) take no value. `older_than` and `newer_than` compare a date with a time ago: `value` is `{ "amount": 2, "unit": "minutes" | "hours" | "days" }`. With `emptyAware: true` on the root group (the builder writes it), `neq`, `not_in`, `not_contains` and `does_not_contain` are true when the value is empty; without it they are false, as every other operator is.
 * The `if` entry has no fields. Its `conditionFormat` describes the `conditions` group it reads from the node's config; its `true` and `false` ports are the edge handles.
+* `logic.branch` (**Branch**, `kind` `action`) has no fields. Its config is `{ "paths": [ { "id": "p1", "name": "VIP", "conditions": <group> } ] }`, 1 to 10 paths, each `conditions` in the same format as `if`. Paths are checked top to bottom and the first match wins. An edge leaves a path through `sourcePort` = the path's `id`, or `else` when none matched, so renaming or reordering a path keeps its edges. Publish refuses a path with no name or no rule. The step's output `path` is the name of the path taken.
+* `omnichannel.date_range` (**Date range**) takes `workspaceId`, `startAt` and `endAt` (field type `dateTime`: `YYYY-MM-DDTHH:MM`, no zone). It follows the edge with `sourcePort` `inside` from the first to the last minute, both included, else `outside`, reading the times in the Business hours time zone. Publish refuses an end before the start; a run with no time zone set fails.
+* `workflow.trigger` (**Trigger another automation**) takes `workflowId` (one of `options.automations`; field type `workflowRef`) and `values`, up to 20 `{ "key", "value" }` rows (`key`: a letter, then letters, digits or underscores; `value` may carry merge tokens, 1000 characters at most). It starts that workflow for the same contact and channel and continues at once, without waiting. The started workflow reads each value as `{{ trigger.input.<key> }}`. `contactId` and `payload` cannot be set with a key. A workflow of another workspace is refused at save, publish and run (`record_not_in_workspace`); one that is off, unpublished or archived fails the step with that reason. A chain stops after 5 hand-overs, and at 25 runs in all. The step's outputs are `runId`, `workflowId` and `workflowName`.
+* `omnichannel.automation_started` (**Started by another automation**, a trigger) takes `inputs`, the values it expects (`{ "key", "label" }` rows), and runs only when `workflow.trigger` starts it. Its outputs include `trigger.parentRunId` and `trigger.parentWorkflowName`.
+* `logic.jump` (**Jump to**, `kind` `action`) has no fields. Its config is `{ "targetNodeId": "act_1", "maxJumps": 3 }`: `maxJumps` 1 to 10, default 3; the target is an earlier step on the way to this one, never the trigger. It goes back to the target and runs from there again; once it has jumped `maxJumps` times it follows the edge with `sourcePort` `limit`. A run of an automation that holds a Jump to stops with an error at 500 steps. A run's trace then lists a step once per visit, in order, and a step that calls your app sends `X-Fx-Idempotency-Key` `{runId}:{nodeId}:{visit}` from the second visit (`{runId}:{nodeId}` on the first).
 * The `entityType` field of the `entity.shortcut` trigger has one option, `omnichannel_contact`. A member field (for example an assignee filter) lists the members of your workspace as `{value, label}` options.
-* `options` lists the ids you may put in the fields above, for **your key's workspace only**: its active channels (`{id, name}`), contact tags, contact fields, lifecycle stages, close reasons and templates.
+* `options` lists the ids you may put in the fields above, for **your key's workspace only**: its active channels (`{id, name, channelType}`, `channelType` one of `WHATSAPP`, `FACEBOOK`, `INSTAGRAM`, `WEBCHAT`), contact tags, contact fields, lifecycle stages, close reasons and templates.
+* `options.conditionFacts` lists the customer values a condition can read **when its step runs** (keys starting `contact.`): tags, lifecycle stage, open or closed, channel, the last message times, custom fields, and, when your host declares the action `read_contact`, assigned and assignee. Your own host fields are `contact.field.<your field key>`. A condition on the assignee or a host field calls `read_contact` once per step run; if your host does not answer, the run fails. `read_contact` is not listed in `hostActions`.
+* `options.automations` lists the workflows of your workspace that `workflow.trigger` can start now: published, switched on and about a contact.
+
+### A file for Send message - `POST /api/v1/omnichannel/workflows/files`
+
+`multipart/form-data` with one part, `file`. The answer is `201`:
+
+```json
+{ "fileId": "wff_example", "name": "price-list.pdf", "mimeType": "application/pdf", "sizeBytes": 48211, "kind": "DOCUMENT" }
+```
+
+* `kind` (`IMAGE`, `VIDEO`, `AUDIO`, `DOCUMENT`) is decided from the file's bytes. At most 16 MB, less when the workspace's limit for that kind is lower. A type that cannot be sent, an empty file or one over the limit answers `422 invalid_request` with `details.field` `file`; a body over 17 MB answers `413 body_too_large`.
+* Each call stores a new file. A file no automation version names is removed after 7 days.
+* The file belongs to your workspace; another workspace's `fileId` is refused at save and at run.
+
+**Send message with a file** (`omnichannel.send_message`): `mode` `file`, `file` (a `fileId`, or an `https://` link, which may come from a merge token and is fetched under the same address rules as `http.request`), optional `caption`. Any mode may name `channelId`; without it the message goes on the channel the customer is on. A named channel needs its own open window and never falls back to another channel.
+
+**Failed path:** `omnichannel.send_message`, `omnichannel.ask_question` and `http.request` have an extra edge handle, `failed`. With an edge wired to it, a step that fails takes that edge and the run goes on; later steps read `{{ nodes.<id>.error }}`. With none wired, the run fails as before.
+
+**Ask a question** (`omnichannel.ask_question`):
+
+* `answerType`: `text`, `choice`, `number` (optional `minValue`, `maxValue`), `email`, `phone`, `date` (answered as `2027-01-31`; a customer may write it day first), `link`, `rating` (1 to 5) or `location` (a shared location, `lat,lng` or a map link).
+* `timeoutUnit` also takes `seconds` (at least 30).
+* Edge handles `answer`, `invalid`, `timeout`, `failed`. The last wrong answer takes `invalid` when an edge is wired to it, otherwise `timeout`.
+* `saveFieldKey` and `saveTagId` (with `workspaceId`) save a valid answer to a contact field, or add a tag, before the next step runs. An answer the field refuses fails the step.
+
+### Secret headers - `POST /api/v1/omnichannel/workflows/secrets`
+
+`{ "value": "Bearer ...", "host": "api.example.com" }` answers `201 { "secretId": "sec_...", "host": "api.example.com" }`. `PUT /api/v1/omnichannel/workflows/secrets/{secretId}` with the same body replaces the value from the next run, no publish needed. No route returns a value.
+
+* In an `http.request` node a header row `{ "key": "Authorization", "value": "", "secretId": "sec_..." }` sends the stored value.
+* A secret belongs to your workspace and is sent only to the host it was saved for. Another workspace's `secretId`, or a URL on another host, is refused at save, publish and run.
+* The value is plain printable text on one line, at most 8000 characters; `422 invalid_request` names `details.field` `value` or `host`; an unknown `secretId` answers `404 not_found`. Do not log these request bodies.
+* `http.request` also takes method `HEAD`, and `bodyMode` `form` (rows in `formFields`) or `xml` (merged values are escaped).
 
 ### Create, list, get, edit, delete
 
@@ -835,6 +983,8 @@ A run item has `id`, `workflowId`, `status`, `triggeredBy`, `actorId` (`apikey:<
 
 A run that is refused before any node executes has status `failed`, no node results, and an `error` that starts with a code: `node_not_allowed: …` (a node type outside the list below) or `record_not_in_workspace: …` (the contact, or the event the run started from, is outside the workflow's workspace). A node that touches a record outside the workspace at run fails with an `error` starting `record_not_in_workspace`.
 
+With `X-Fx-Api-Version: 4` every run (both lists and the detail) also has `contactId`, `contactName`, `channelId`, `channelName`, `startedByName` and `stopReason`, each a string or `null`: a run about no customer, or about an erased one, has `null` contact keys, and `channelId` is set only when the trigger came from a channel. A node in the detail also has `visit` (1, 2, ...), because a step can run more than once.
+
 ### Run retention - `GET` / `PUT /api/v1/omnichannel/workflows/settings`
 
 `GET` answers `{ "runRetentionDays": 30, "isDefault": true }`. `PUT` with `{ "runRetentionDays": 14 }` keeps the runs of the workflows your workspace owns for that many days (a whole number from 1 to 3650; anything else is `422 invalid_request`) and answers `{ "runRetentionDays": 14, "isDefault": false }`. The value is your workspace's own: it never changes another workspace's runs, even in the same account. Runs older than the value are deleted by a nightly job, and a lower value deletes older runs at the next run of that job. A run that is waiting is never deleted. Until you set a value, `isDefault` is `true` and the account's window (30 days unless changed) applies.
@@ -856,9 +1006,16 @@ Starts the **published** version of an owned, active workflow whose trigger is t
 
 Only these node types. Anything else is refused with `422 node_not_allowed`, naming the node id and `nodeType`, on create, edit, validate and publish. The check also runs when a run starts, whoever published the version, so a run with a node outside this list fails before any node executes.
 
-* **Triggers:** `omnichannel.message_received`, `omnichannel.conversation_opened`, `omnichannel.conversation_closed`, `omnichannel.conversation_assigned`, `omnichannel.contact_tag_added`, `omnichannel.contact_tag_removed`, `omnichannel.contact_field_changed`, `omnichannel.lifecycle_changed`, `omnichannel.broadcast_completed`, and `entity.shortcut` with `entityType` `omnichannel_contact` only.
-* **Actions:** `omnichannel.get_contact`, `omnichannel.send_message`, `omnichannel.add_tag`, `omnichannel.remove_tag`, `omnichannel.update_field`, `omnichannel.update_lifecycle`, `omnichannel.open_conversation`, `omnichannel.close_conversation`, `omnichannel.add_comment`, `omnichannel.ask_question`, `omnichannel.wait`, `omnichannel.business_hours`, `omnichannel.host_call`, `http.request`.
-* **Branch:** `if`.
+* **Triggers:** `omnichannel.message_received`, `omnichannel.conversation_opened`, `omnichannel.conversation_closed`, `omnichannel.conversation_assigned`, `omnichannel.contact_tag_added`, `omnichannel.contact_tag_removed`, `omnichannel.contact_field_changed`, `omnichannel.lifecycle_changed`, `omnichannel.broadcast_completed`, `omnichannel.automation_started`, `omnichannel.incoming_webhook`, and `entity.shortcut` with `entityType` `omnichannel_contact` only.
+* **Actions:** `omnichannel.get_contact`, `omnichannel.send_message`, `omnichannel.add_tag`, `omnichannel.remove_tag`, `omnichannel.update_tags`, `omnichannel.update_field`, `omnichannel.update_lifecycle`, `omnichannel.open_conversation`, `omnichannel.close_conversation`, `omnichannel.add_comment`, `omnichannel.ask_question`, `omnichannel.wait`, `omnichannel.business_hours`, `omnichannel.date_range`, `omnichannel.host_call`, `omnichannel.assign_to`, `workflow.trigger`, `http.request`.
+* **Branch:** `if`, `logic.branch`, `logic.jump`.
+
+Trigger filters and values:
+
+* `omnichannel.conversation_opened` and `omnichannel.conversation_closed` take `source`: `any` (the default), `customer`, `user` (a colleague) or `automation`. An inbound message is the customer; a running automation is `automation`; your open and close calls are what `actor.type` says, and with no `actor` they match only `any`.
+* `omnichannel.lifecycle_changed` takes `fromStageId` and `toStageId` as one stage id or a list of them. `toStageId` may include `__no_stage__`, the stage being removed.
+* `omnichannel.conversation_closed` gives `trigger.source`, `.openedAt`, `.closedAt`, `.timeToCloseSeconds`, `.firstResponseSeconds` (from the customer's latest message to the first reply, as in reports), `.incomingMessages`, `.outgoingMessages`, `.assigneeId` and `.assigneeName`. They cover the chat since the close before this one; the assignee is your latest `conversation.assigned` event where you send them.
+* `omnichannel.update_tags` takes `addTagIds` and `removeTagIds` (tag ids, at least one, never the same id in both) and starts the tag automations once. `omnichannel.update_lifecycle` with `toStageId: "__no_stage__"` removes the stage. A `list` contact field in the catalog carries its `options`.
 
 A node's `position` (`{ "x": 0, "y": 0 }`, finite numbers) is optional. On create, edit and validate, a node with no valid position is given one: `x` `0`, one row of 120 per node in definition order, starting 120 below the largest `y` you gave (or at `y` `0` when none), so the dashboard editor can draw it. Positions you gave that are valid are kept. The stored draft and every published version carry the positions.
 
@@ -868,7 +1025,7 @@ A definition must have `schemaVersion` `1` (`422 invalid_definition` with `detai
 
 A workflow stays inside its owner workspace.
 
-* **At save, publish and validate:** every literal id in a node's config (channel, tag, contact field, lifecycle stage, close reason, template, contact, member) must belong to your workspace, else `422 invalid_definition` with `details.nodeId` and `details.field`. The workspace of a trigger is set by the server to your workspace.
+* **At save, publish and validate:** every literal id in a node's config (channel, tag, contact field, lifecycle stage, close reason, template, contact, member, workflow) must belong to your workspace, else `422 invalid_definition` with `details.nodeId` and `details.field`. The workspace of a trigger is set by the server to your workspace.
 * **At run:** an id that arrives through a merge token or a record is checked when the node runs. A record outside the workspace fails that node with an error starting `record_not_in_workspace`, and nothing is sent or written. A run whose trigger contact, or whose trigger event, belongs to another workspace is refused before any node executes with the run `error` `record_not_in_workspace: …`; this includes a test run started by staff with another workspace's event.
 * **Events:** an owned workflow fires only on events of its own workspace.
 
@@ -903,6 +1060,52 @@ Each run step sends one `POST` to `url` with a JSON body `{ "action", "workspace
 * `X-Fx-Idempotency-Key`: `{runId}:{nodeId}`. A retry of the same step repeats it.
 
 Answer `2xx` with `{ "result": { "<output key>": value } }` holding every declared output with its declared type. Any other status, a missing output or a wrong type fails the node. Later steps read an output as `nodes.<nodeId>.result.<key>`. A test or sandbox run does not call your app; the node succeeds with `skipped` true and no result.
+
+### Assigning a chat - `omnichannel.assign_to`
+
+The step asks your app to assign the chat. Your app owns the staff, the turn order and who may be assigned. To support it, declare an action `assign_staff` with an input `mode` (`{ "key": "mode", "label": "Mode", "type": "text", "required": false }`) and register again. Only then does the catalog list the step and publish accept it; otherwise save, validate and publish answer `422 invalid_definition` (`details.field` `mode`), and a run of an already published step fails.
+
+A node config is `{ "contactId", "mode", "staffId" | "staffIds" }`. Each run step sends the signed `POST` described above with `action` `assign_staff` and this `input`:
+
+| `mode` | Also sent | Your app |
+| --- | --- | --- |
+| `user` | `staff`: one of your staff ids | Assigns that person |
+| `round_robin` | `staffIds`: 1 to 50 ids | Assigns the next person in turn among those still eligible |
+| `least_open` | `staffIds`: 1 to 50 ids | Assigns the eligible person with the fewest open chats |
+| `lead_owner` | nothing | Assigns the owner of the lead linked to the chat |
+| `unassign` | nothing | Clears the assignee |
+
+`input` also holds `contactId`, and `channelId` when the run has one (the channel of the message or chat that started it). The declared inputs of `assign_staff` are not checked for this step, so `staff` may stay required for your Call Host App steps.
+
+Answer `200` with:
+
+```json
+{ "result": { "staffId": "user_b", "staffName": "Aisyah Rahman", "assigned": true, "changed": true,
+              "skipped": [ { "staffId": "user_a", "staffName": "Daniel Lim" } ] } }
+```
+
+`staffId` must be a string. When nobody can be assigned answer `200` with `"staffId": ""` and `"assigned": false`, and leave the chat as it was. `skipped` is optional. A non-2xx answer (put your code in `detail`), no answer within 15 seconds or an answer with no `result.staffId` fails the step; it is not retried. A repeat of one `X-Fx-Idempotency-Key` must answer what the first call answered and must not move the turn order again. Keep one turn order per `(workflowId, nodeId)`.
+
+Later steps read `nodes.<nodeId>.staffId`, `.staffName`, `.assigned`, `.changed` and `.skippedStaff` (names, comma separated). These come straight from `result`; your declared outputs do not filter them. A test or sandbox run does not call your app.
+
+In the builder package the step picks people from the staff list your frontend passes as `adapter.staff` (package 0.5.0 or later); without it the step is not offered.
+
+### A test server's own address - `/host-connection/this-key`
+
+`PUT /api/v1/omnichannel/host-connection/this-key` takes the same body and gives the same answer and errors as `PUT /host-connection`, but registers the address for the calling key only. `GET` (`404 not_found` when none) and `DELETE` (`204`) exist too. Give a test server its own workspace key and register it here; do not use it in production, whose key rotation would stop its automations.
+
+Host calls (`omnichannel.assign_to` and `omnichannel.host_call`) of a workflow are decided by **the key that created the workflow**, read when the step runs:
+
+| The creating key | Where the call goes |
+| --- | --- |
+| Never registered on `this-key` | The workspace's address |
+| Registered, and the key is live | The address it registered |
+| Registered, then revoked | Nowhere: the step fails |
+| Registered, then `DELETE`d | Nowhere: the step fails |
+
+There is never a switch to the workspace's address. Save, validate and publish of such a workflow are refused (`422 invalid_definition`) with the same reason, and the catalog of a key whose registration was deleted lists no host actions. A new `PUT` with that key (with a `secret`) brings it back. A new key does not take over workflows made with an old one.
+
+Register right after the test server gets its key: until a key has registered once it behaves like any other key. This covers host calls only; a test workflow still runs on the workspace's real chats, sends real messages and raises the same webhooks.
 
 ---
 
@@ -1120,8 +1323,9 @@ Foundryx POSTs a **signed JSON envelope** to each callback URL you registered fo
 | `message.outbound` | Foundryx sends a message on your channel (your API call, a workflow, an inbox agent or a broadcast). **Opt-in**: you receive nothing new unless you subscribe to it |
 | `message.status` | A message you sent changes state (SENT/DELIVERED/READ/FAILED). `SENT` fires when Meta accepts the send and `FAILED` fires on a synchronous send failure, as well as on the later delivery receipts |
 | `message.reaction` | A reaction is added/removed on a message |
+| `message.note` | A workflow's **Add comment** step saved an internal note. **Opt-in**: you receive nothing unless you subscribe to it. Staff notes and notes added with `POST /contacts/{identifier}/comments` are not sent |
 | `contact.erased` | A contact was erased with `DELETE /contacts/{identifier}`. **Opt-in** (§6a). `data` is `{ "contactId", "erasedAt" }` and nothing else |
-| `contact.referral` | A contact tapped a Meta ad and opened an existing thread without sending a message (Messenger or Instagram `referral`). **Opt-in, version 3 only**: an endpoint on version 1 or 2 never receives it. `data` is `{ "contact": { ThreadItem }, "referral": { … } }`, the referral shaped as in §9.1 |
+| `contact.referral` | A contact tapped a Meta ad and opened an existing thread without sending a message (Messenger or Instagram `referral`). **Opt-in, version 3 and up**: an endpoint on version 1 or 2 never receives it. `data` is `{ "contact": { ThreadItem }, "referral": { … } }`, the referral shaped as in §9.1 |
 | `host.action` | **Opt-in, a request rather than a notification.** A workflow's "Update contact field" step with a host field key (`ecohub:...`) POSTs this event, signed as every other event, to the workspace's ACTIVE all-channels endpoint that lists it, and waits up to 15 seconds for the answer. `data` is `{ "action": "update_field", "contactId", "conversationId", "fieldKey", "value", "clear", "runId" }`: `value` is the merge-rendered text (`null` when `clear` is true). Answer `200 {"ok": true}` once the field is written. Any other status, or `{"ok": false}`, fails the run; the run shows your `message` (a string in the JSON body) when you send one. There is no retry: `X-Fx-Event-Id` is `{runId}:{nodeId}`, stable for the step, so you can recognise a repeat. It is never sent for a test run |
 | `contact.updated` | A thread is assigned (to a user and/or a **team**) / status / priority changes, or its fields / tags / lifecycle stage change |
 | `channel.updated` | A channel of your workspace was connected, paused or resumed, disconnected or restored, or its token stopped or started working again (the `ERROR` status). **Opt-in**: you receive nothing new unless you subscribe to it. `data` is `{ "channel": … }`, the same object as one `GET /channels` item (§5a), including disconnected channels; register the endpoint with `payloadVersion: 2` to also get `connectionState` |
@@ -1166,6 +1370,16 @@ Foundryx POSTs a **signed JSON envelope** to each callback URL you registered fo
   Unlike an inbound message, an outbound message has a sender, so `message.senderType`, `message.senderId` and `message.senderName` can be filled on `message.outbound`. For a send made with your API key, `senderId` is an `apikey:<id>` value (the key's id, not a person); for an inbox agent it is that user's id; for an embedded-UI agent `senderId` can be `null` and `senderExternalAgentId` carries the agent; for a workflow or broadcast both can be `null`. Do not assume a user id. For a voice message `mimeType` is `audio/ogg`, the type that is actually sent, and `GET` messages reports the same.
 
   One event per new outbound message. It does **not** fire for internal notes, reactions (those stay `message.reaction`), inbound messages, migrated/imported history, or workflow test sandbox sends. An idempotent `POST /messages` replay creates no new message and so no second event. A problem enqueueing this event never fails or undoes the send.
+* `**message.note**` - `id` = `{messageId}:note` (the same on every delivery attempt: dedupe on it).
+
+  ```json
+  { "message": { /* MessageItem (§9.1), senderType SYSTEM, channelId null */ },
+    "source": "workflow",
+    "workflow": { "id": "wf_1", "name": "Site visit follow up", "runId": "run_1" } }
+  ```
+
+  There is no `contact` object on purpose: a note must not move your last message, unread count or reply window. The envelope `channelId` is the channel of the message or conversation that started the run, or `null` when the run had none (a tag or field trigger). A note is internal: never send it to the customer. Workflow test sandbox runs send nothing.
+
 * `**message.status**` - `id` = `{messageId}:{deliveryStatus}` (one per transition).
 
   ```json
@@ -1192,6 +1406,24 @@ Foundryx POSTs a **signed JSON envelope** to each callback URL you registered fo
   ```json
   { "contact": { /* ThreadItem (§9.1) */ } }
   ```
+
+  **`statusChange` (payload version 4, §3b)** says which chat was closed or opened:
+
+  ```json
+  { "contact": { /* ThreadItem (§9.1) */ },
+    "statusChange": { "status": "CLOSED", "channelId": "ch_1", "source": "workflow", "runId": "run_1" } }
+  ```
+
+  It is present only when the change moved the conversation into closed (`status` `CLOSED`) or out of closed (`status` `OPEN`, also when it was snoozed from closed). Open to snoozed, snoozed to open, the same status sent again and every other change leave it out.
+
+  | `source` | Means | `channelId` | `runId` |
+  |----|----|----|----|
+  | `workflow` | An Open or Close conversation step | The channel of the message or conversation that started the run, when it is this contact's; else `null` | The run |
+  | `api` | `POST /contacts/{identifier}/conversation/open` or `/close` | `null` | `null` |
+  | `user` | A person in the Foundryx dashboard or embedded inbox | `null` | `null` |
+  | `inbound` | A customer message reopened a closed conversation | The channel the message came in on | `null` |
+
+  Pick the chat with `statusChange.channelId`: the envelope `channelId` and `contact.channelId` stay the contact's latest channel, which can be another number. Endpoints below version 4 are sent nothing when a customer message reopens a conversation. That delivery is separate from `message.inbound` and the order is not guaranteed. After a retry, deliveries can arrive out of order: apply a `statusChange` only when its `occurredAt` is newer than the last one you applied.
 
 ### Headers on every webhook POST
 
@@ -1298,7 +1530,7 @@ curl -X POST https://YOUR-FOUNDRYX-HOST/api/v1/omnichannel/webhooks \
 
 Each endpoint reads `status` (`ACTIVE`, `DISABLED` or `AUTO_DISABLED`), `consecutiveFailures` (the current run of failed events) and `disabledReason` (why it is not `ACTIVE`, `null` otherwise).
 
-**Payload version (§3b).** `POST` and `PATCH` accept an optional `payloadVersion` (a JSON integer, `1`, `2` or `3`) that chooses the body shape of this endpoint's deliveries. Left out on `POST`, the endpoint gets version 1; left out or `null` on `PATCH`, it stays as it is. Any other value answers `422 invalid_request` and nothing changes. Endpoints registered before 2026-11-18 stay on version 1. The endpoint item shows `payloadVersion` only when you call with `X-Fx-Api-Version: 2`; a version 1 endpoint then reads `1`.
+**Payload version (§3b).** `POST` and `PATCH` accept an optional `payloadVersion` (a JSON integer, `1` to `4`) that chooses the body shape of this endpoint's deliveries. Left out on `POST`, the endpoint gets version 1; left out or `null` on `PATCH`, it stays as it is. Any other value answers `422 invalid_request` and nothing changes. Endpoints registered before 2026-11-18 stay on version 1. The endpoint item shows `payloadVersion` only when you call with `X-Fx-Api-Version: 2`; a version 1 endpoint then reads `1`.
 
 > **`signingSecret` is shown once.** Store it before you close the response - there is no endpoint that returns it again, only `/rotate`, which invalidates the old one immediately. Deploy the new secret **before** rotating or you will reject your own deliveries.
 
@@ -1422,7 +1654,7 @@ The default message shape: `GET /contacts/{identifier}/messages` (inside `data[]
     "externalId": "ecohub:user-42", "displayName": "Aisyah Lim", "avatarUrl": null,  // API: your `sender` (§4 "Who wrote it"), else null
     "userId": null              // AGENT: the staff user id (an inbox agent); embed agents show only displayName/avatarUrl
   },
-  // Payload version 3 only (§3b) - absent at versions 1 and 2:
+  // Payload version 3 and up (§3b) - absent at versions 1 and 2:
   "referral": {                 // the Meta ad this message came from; null for any other message. Every key but `platform` is null when Meta did not send it
     "platform": "whatsapp",     // whatsapp | messenger | instagram
     "sourceType": "ad",         // ad | post
@@ -2060,6 +2292,9 @@ Filter by **source**, **status**, **time**, or **workspace**; search by request 
 | PATCH | `/api/v1/omnichannel/workflows/{id}` | Edit (`expectedUpdatedAt` -> `409 edit_conflict`) | workflow |
 | DELETE | `/api/v1/omnichannel/workflows/{id}` | Archive | `204` |
 | POST | `/api/v1/omnichannel/workflows/validate` | Check a definition, saves nothing | `{valid, issues[]}` |
+| POST | `/api/v1/omnichannel/workflows/secrets` | Store a secret header value (write-only) | `201 {secretId, host}` |
+| PUT | `/api/v1/omnichannel/workflows/secrets/{secretId}` | Replace it | `{secretId, host}` |
+| POST | `/api/v1/omnichannel/workflows/files` | Store a file for a Send message step (multipart `file`) | `201 {fileId, name, mimeType, sizeBytes, kind}` |
 | POST | `/api/v1/omnichannel/workflows/{id}/publish` \| `/unpublish` | Publish the draft / take it down | workflow |
 | PUT | `/api/v1/omnichannel/workflows/{id}/active` | Turn on or off (`{isActive}`) | workflow |
 | GET | `/api/v1/omnichannel/workflows/{id}/versions` | Published versions (paged) | `{data[], nextCursor}` |

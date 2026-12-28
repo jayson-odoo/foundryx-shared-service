@@ -45,7 +45,10 @@ export function RunReplay({ run, onDebugInEditor }: RunReplayProps) {
   const [confirmOpen, setConfirmOpen] = useState(false);
 
   const cache = useMemo(
-    () => Object.fromEntries(run.nodes.map((n) => [n.nodeId, n])),
+    () =>
+      Object.fromEntries(
+        [...run.nodes].sort((a, b) => (a.visit ?? 1) - (b.visit ?? 1)).map((n) => [n.nodeId, n]),
+      ),
     [run],
   );
 
@@ -125,6 +128,24 @@ export function RunReplay({ run, onDebugInEditor }: RunReplayProps) {
         </Button>
       </div>
 
+      {(run.contactName || run.channelName || run.startedByName) && (
+        <p className="break-words text-xs text-muted-foreground" data-testid="run-subject">
+          {[
+            run.contactName,
+            run.channelName,
+            run.startedByName && `Started by ${run.startedByName}`,
+          ]
+            .filter(Boolean)
+            .join(' · ')}
+        </p>
+      )}
+
+      {run.stopReason && (
+        <p className="rounded-md bg-muted px-3 py-2 text-xs text-foreground" data-testid="run-stop-reason">
+          {run.stopReason}
+        </p>
+      )}
+
       {run.error && (
         <p className="rounded-md bg-destructive/10 px-3 py-2 text-xs text-destructive">
           {run.error}
@@ -154,6 +175,7 @@ export function RunReplay({ run, onDebugInEditor }: RunReplayProps) {
               <div className="flex items-center justify-between">
                 <span className="text-sm font-semibold text-foreground">
                   {catalogEntry(selectedNode.type)?.label ?? selectedNode.type}
+                  {(selectedData?.visit ?? 1) > 1 && ` · visit ${selectedData?.visit}`}
                 </span>
                 {selectedNodeStatus && (
                   <NodeRunStatusBadge status={selectedNodeStatus} />

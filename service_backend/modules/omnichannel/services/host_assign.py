@@ -1,0 +1,141 @@
+"""``omnichannel.assign_to`` - a workflow step that asks the host app to assign
+the chat.
+
+The host owns the staff, their turn order and who may be assigned; this step
+sends the host action ``assign_staff`` with a ``mode`` over the same signed call
+as Call Host App and reads the answer. A host that declares that action without
+a ``mode`` input does not support the step.
+"""
+import json
+from typing import Any, Dict, List, Optional
+
+from sqlalchemy.orm import Session
+
+from ..models import Channel, Contact
+from .host_call import host_for_run, send_signed
+from .workflow_actions import ActionError, _load_contact, _owner_workspace, _require_module_active
+
+ACTION_KEY = "assign_staff"
+MODES = (
+    ("user", "A named person"),
+    ("round_robin", "Take turns"),
+    ("least_open", "Fewest open chats"),
+    ("lead_owner", "Lead owner"),
+    ("unassign", "Unassign"),
+)
+LIST_MODES = ("round_robin", "least_open")
+MAX_STAFF = 50
+
+
+def supports_assign_to(actions: List[Dict[str, Any]]) -> bool:
+    """Does the host declare ``assign_staff`` with the ``mode`` input?"""
+    return any(
+        action["key"] == ACTION_KEY and any(f["key"] == "mode" for f in action["inputs"])
+        for action in actions or []
+    )
+
+
+def staff_ids(value: Any) -> List[str]:
+    """The picked staff ids, in order, without blanks or repeats."""
+    if not isinstance(value, list):
+        return []
+    return list(dict.fromkeys(v.strip() for v in value if isinstance(v, str) and v.strip()))
+
+
+def _trigger_channel(db: Session, tenant_id: str, contact: Contact, ctx: Dict[str, Any]) -> Optional[str]:
+    """The channel of the message or conversation that started the run, when
+    this contact started it and the channel is in their workspace."""
+    started_by = str(ctx.get("trigger.contact.id") or "")
+    channel_id = str(ctx.get("trigger.channel.id") or ctx.get("trigger.channelId") or "")
+    if not channel_id or started_by not in ("", contact.id):
+        return None
+    return (
+        db.query(Channel.id)
+        .filter(
+            Channel.id == channel_id,
+            Channel.tenant_id == tenant_id,
+            Channel.workspace_id == contact.workspace_id,
+        )
+        .scalar()
+    )
+
+
+def _outputs(staff_id: str, name: str, assigned: bool, changed: bool, skipped: str) -> Dict[str, Any]:
+    return {
+        "staffId": staff_id,
+        "staffName": name,
+        "assigned": assigned,
+        "changed": changed,
+        "skippedStaff": skipped,
+    }
+
+
+def _result_of(reply: Dict[str, Any]) -> Dict[str, Any]:
+    """The answer's ``result``, read directly: the outputs the host declares for
+    ``assign_staff`` do not filter it."""
+    try:
+        parsed = json.loads(reply.get("json") or "null")
+    except (TypeError, ValueError):
+        parsed = None
+    if not reply.get("ok"):
+        detail = parsed.get("detail") if isinstance(parsed, dict) else None
+        code = f": {detail[:200]}" if isinstance(detail, str) else ""
+        raise ActionError(f"The host app refused to assign (HTTP {reply.get('statusCode')}){code}.")
+    result = parsed.get("result") if isinstance(parsed, dict) else None
+    if not isinstance(result, dict):
+        raise ActionError("The host did not answer with a result object.")
+    if not isinstance(result.get("staffId"), str):
+        raise ActionError('The host result is missing "staffId".')
+    return result
+
+
+def omnichannel_assign_to(
+    db: Session, tenant_id: str, config: Dict[str, Any], ctx: Dict[str, Any]
+) -> Dict[str, Any]:
+    _require_module_active(db, tenant_id)
+    workspace_id = _owner_workspace(db, tenant_id, ctx)
+    if not workspace_id:
+        raise ActionError("This step can only run in a workflow built through a workspace key.")
+    contact = _load_contact(db, tenant_id, config, ctx)
+    mode = str(config.get("mode") or "").strip()
+    if mode not in dict(MODES):
+        raise ActionError("Choose how to assign.")
+    inputs: Dict[str, Any] = {"contactId": contact.id}
+    channel_id = _trigger_channel(db, tenant_id, contact, ctx)
+    if channel_id:
+        inputs["channelId"] = channel_id
+    inputs["mode"] = mode
+    if mode == "user":
+        staff = str(config.get("staffId") or "").strip()
+        if not staff:
+            raise ActionError("Choose the person to assign.")
+        inputs["staff"] = staff
+    elif mode in LIST_MODES:
+        picked = staff_ids(config.get("staffIds"))
+        if not 1 <= len(picked) <= MAX_STAFF:
+            raise ActionError(f"Choose 1 to {MAX_STAFF} people.")
+        inputs["staffIds"] = picked
+
+    connection = host_for_run(db, tenant_id, workspace_id, ctx)
+    if not supports_assign_to(connection.actions_json):
+        raise ActionError("The host app does not support the Assign to step.")
+    if ctx.get("_workflow.sandboxOnly") is True or ctx.get("_workflow.isTest") is True:
+        return {**_outputs("", "", False, False, ""), "ok": True, "skipped": True}
+
+    result = _result_of(
+        send_signed(connection, ACTION_KEY, workspace_id, inputs, ctx, fail_on_status=False)
+    )
+    staff_id = result["staffId"]
+    assigned = result.get("assigned")
+    skipped = result.get("skipped") if isinstance(result.get("skipped"), list) else []
+    return _outputs(
+        staff_id,
+        str(result.get("staffName") or ""),
+        assigned if isinstance(assigned, bool) else bool(staff_id),
+        result.get("changed") is True,
+        ", ".join(
+            str(person.get("staffName") or person.get("staffId") or "")
+            for person in skipped[:MAX_STAFF]
+            if isinstance(person, dict)
+        ),
+    )

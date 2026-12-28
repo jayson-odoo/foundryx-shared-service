@@ -28,7 +28,7 @@ from ..schemas import ContactReferralPayload, ReferralItem
 from ..phone import digits_only
 from ..repositories.contact_repository import ContactRepository
 from ..security import signed_media_url
-from . import event_service, messaging_policy, realtime, statuses
+from . import event_service, messaging_policy, payload_version, realtime, statuses
 from .conversation_service import ConversationService
 
 logger = logging.getLogger(__name__)
@@ -209,6 +209,10 @@ class InboundService:
         if self.repo.get_message_by_external_id(external_id, channel.tenant_id):
             return False
 
+        # Taken before the contact is resolved: that step starts the
+        # `conversation_opened` runs, and a question one of them asks is not
+        # answered by this message.
+        arrived_at = datetime.now(timezone.utc)
         contact, identity = self._resolve_contact(channel, event)
 
         # Reply context → quoted metadata (mirrors the outbound shape).
@@ -305,6 +309,7 @@ class InboundService:
         # PREVIOUS status key before overwriting; an already-OPEN thread
         # writes no event (`new_status_id == contact.status_id` below).
         open_status_id = statuses.status_id_for(self.db, channel.tenant_id, "THREAD", "OPEN")
+        reopened = False
         if open_status_id != contact.status_id:
             prev_status_id = contact.status_id
             prev_key = self.conversations.status_keys(channel.tenant_id).get(prev_status_id)
@@ -313,11 +318,12 @@ class InboundService:
                 else "unsnoozed" if prev_key == "SNOOZED"
                 else None
             )
+            reopened = event_type == "reopened"
             if event_type:
                 event_service.record(
                     self.db, contact, event_type,
                     from_value=prev_status_id, to_value=open_status_id,
-                    channel_id=channel.id,
+                    channel_id=channel.id, source="customer",
                 )
         contact.status_id = open_status_id
         # `contacts.csw_expires_at`/`last_incoming_message_at` are a WhatsApp-
@@ -360,7 +366,12 @@ class InboundService:
             from .workflow_waits import resume_from_inbound
 
             consumed_by_wait = resume_from_inbound(
-                self.db, contact=contact, tenant_id=channel.tenant_id, text=row.body
+                self.db,
+                contact=contact,
+                tenant_id=channel.tenant_id,
+                text=row.body,
+                arrived_at=arrived_at,
+                location=row.payload_json if row.message_type == "LOCATION" else None,
             )
         except Exception:  # noqa: BLE001 - a broken wait never drops a message
             logger.exception("workflow wait resume failed for inbound message %s", row.id)
@@ -432,6 +443,20 @@ class InboundService:
                 "contact": thread.model_dump(mode="json"),
             },
         )
+        if reopened:
+            # A delivery version 4 added: older endpoints keep what they got.
+            self.conversations.forward_contact_updated(
+                contact,
+                thread,
+                channel.tenant_id,
+                status_change={
+                    "status": "OPEN",
+                    "channelId": channel.id,
+                    "source": "inbound",
+                    "runId": None,
+                },
+                min_version=payload_version.V4,
+            )
         return True
 
     # ── Inbound ad-click referral on an existing thread ──────────────────────
@@ -573,7 +598,8 @@ class InboundService:
             # `opened` event (plan 27 A3, AC-IVE-03) - exactly one per new
             # thread, `to_value` = the OPEN status just assigned above.
             event_service.record(
-                self.db, contact, "opened", to_value=contact.status_id, channel_id=channel.id
+                self.db, contact, "opened", to_value=contact.status_id, channel_id=channel.id,
+                source="customer",
             )
 
         new_identity = ContactChannelIdentity(
