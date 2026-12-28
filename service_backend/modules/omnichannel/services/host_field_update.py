@@ -119,8 +119,14 @@ def _ask_host(
     if channel_id:
         inputs["channelId"] = channel_id
     inputs.update({"fieldKey": field_key, "value": None if clear else value, "clear": clear})
+    workspace_id = contact.workspace_id
+    # As for the event: no transaction stays open while the host answers, and a
+    # run whose worker dies then stays "running" instead of starting again.
+    # Taken out of the session, the connection is not read again after the commit.
+    db.expunge(connection)
+    db.commit()
     try:
-        reply = send_signed(connection, ACTION_KEY, contact.workspace_id, inputs, ctx, fail_on_status=False)
+        reply = send_signed(connection, ACTION_KEY, workspace_id, inputs, ctx, fail_on_status=False)
     except RequestError as exc:
         raise action_error(str(exc)) from exc
     try:

@@ -180,6 +180,29 @@ def test_a_declared_host_gets_the_signed_call_and_the_webhook_gets_nothing(
     assert nodes["set"][1] == {"fieldKey": KEY, "value": value}
 
 
+def test_no_transaction_is_open_while_the_host_answers(client, session_factory, world, host_stream, monkeypatch):
+    import app.workflow_engine.actions.http_actions as http_actions
+    import modules.omnichannel.services.host_field_update as hfu
+
+    ask, stream, seen = hfu._ask_host, http_actions.httpx.Client.stream, []
+
+    def spy(db, *args, **kwargs):
+        def answer(*a, **k):
+            seen.append(db.in_transaction())
+            return stream(*a, **k)
+
+        monkeypatch.setattr(http_actions.httpx.Client, "stream", answer)
+        return ask(db, *args, **kwargs)
+
+    monkeypatch.setattr(hfu, "_ask_host", spy)
+    _register(client, world["live"], UPDATE)
+    wf_id = _live(client, world["live"], _doc(world["ws"]))
+    host_stream[1]["responses"] = [_json_reply({"result": {}})]
+    _say(session_factory, world["channel"], "wamid.f1")
+    assert seen == [False]
+    assert _last_run(session_factory, wf_id)[0] == RUN_SUCCESS
+
+
 def test_a_host_that_declares_it_after_publish_is_called_on_the_next_run(
     client, session_factory, world, host_stream
 ):
