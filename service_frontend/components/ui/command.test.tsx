@@ -72,6 +72,6 @@ describe('CommandInput on a touch screen', () => {
         <CommandInput placeholder="Find" />
       </Command>,
     );
-    expect(screen.getByPlaceholderText('Find').className).toContain('pointer-coarse:text-base');
+    expect(screen.getByPlaceholderText('Find').className).toContain('pointer-coarse:text-touch');
   });
 });
