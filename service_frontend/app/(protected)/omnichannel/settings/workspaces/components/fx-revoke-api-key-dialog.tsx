@@ -59,10 +59,10 @@ export function FxRevokeApiKeyDialog({
         className="max-w-md gap-3 rounded-(--fx-r-l) border-(--fx-line) bg-(--fx-surface) p-6 text-(--fx-ink) max-sm:w-[calc(100%-32px)]"
         onOpenAutoFocus={(event) => {
           event.preventDefault();
-          keepRef.current?.focus();
+          keepRef.current?.focus({ preventScroll: true });
         }}
       >
-        <DialogTitle className="line-clamp-2 break-all text-lg font-bold text-(--fx-ink)">
+        <DialogTitle className="line-clamp-2 shrink-0 break-all text-lg font-bold text-(--fx-ink)">
           {`Revoke ${keyName ?? ''}?`}
         </DialogTitle>
         <DialogDescription className="text-sm text-(--fx-ink-2)">
