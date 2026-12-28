@@ -66,8 +66,10 @@ function CommandInput({ className, ...props }: React.ComponentProps<typeof Comma
       <CommandPrimitive.Input
         className={cn(
           // `outline-hidden!`: the unlayered Foundryx focus rule would draw a
-          // ring round the text.
-          'flex h-11 w-full rounded-md bg-transparent py-3 text-sm outline-hidden! text-foreground placeholder:text-muted-foreground disabled:cursor-not-allowed disabled:opacity-50',
+          // ring round the text. Touch sizes are fixed px, so the Foundryx
+          // root scale cannot shrink them below 44 and 16; a minimum height also
+          // holds under `CommandDialog`'s own input height.
+          'flex h-8.5 w-full rounded-md bg-transparent py-1.5 text-sm outline-hidden! text-foreground placeholder:text-muted-foreground disabled:cursor-not-allowed disabled:opacity-50 pointer-coarse:min-h-[44px] pointer-coarse:text-touch',
           className,
         )}
         {...props}

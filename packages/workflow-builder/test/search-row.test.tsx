@@ -184,7 +184,10 @@ describe.each([
     const { input } = await open();
     const style = styleOf(input, true);
     expect(Math.max(px(style['min-height']) || 0, px(style.height) || 0)).toBeGreaterThanOrEqual(44);
-    expect(style['font-size']).toBe('16px');
+    const size = /^var\((--text-[\w-]+)\)$/.exec(style['font-size'])?.[1];
+    let resolved = style['font-size'];
+    if (size) sheet.walkDecls(size, (d) => void (resolved = d.value));
+    expect(resolved).toBe('16px');
   });
 
   // Chromium draws no ellipsis in a focused input, and this one takes focus as
