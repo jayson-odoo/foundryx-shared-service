@@ -132,13 +132,18 @@ def test_the_database_keeps_one_record_for_each_request(client, session_factory,
 def test_records_are_removed_after_the_time_window(client, session_factory, monkeypatch, hook):
     from app.workflow_engine.worker import omnichannel_wait_sweep_task
 
+    # The sweep task reads the real clock, so this test signs with it too: `NOW`
+    # was taken at import, which a full run is long past. `datetime` is used
+    # because the fixture has frozen `time.time`.
+    now = int(datetime.now(timezone.utc).timestamp())
+    monkeypatch.setattr(incoming_webhooks.time, "time", lambda: float(now))
     # Signed five minutes ahead: accepted for ten minutes from now.
-    assert _send(client, hook, "ev-1", at=NOW + 300).json() == STARTED
+    assert _send(client, hook, "ev-1", at=now + 300).json() == STARTED
     db = session_factory()
-    start = datetime.fromtimestamp(NOW, timezone.utc)
+    start = datetime.fromtimestamp(now, timezone.utc)
     assert incoming_webhooks.sweep_requests(db, now=start + timedelta(seconds=600)) == 0
     db.close()
-    assert _send(client, hook, "ev-2", at=NOW + 300).json() == REPEAT
+    assert _send(client, hook, "ev-2", at=now + 300).json() == REPEAT
 
     monkeypatch.setattr("app.database.SessionLocal", session_factory)
     omnichannel_wait_sweep_task()  # the real clock is before the window's end
