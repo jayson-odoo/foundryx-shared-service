@@ -9,6 +9,11 @@ import type { KeyMadeItem, KeyMadeItems, RevokeKeyChoice } from '@/types/api-key
 /** Items made with the key are switched off unless the admin keeps them. */
 export const DEFAULT_REVOKE_CHOICE: RevokeKeyChoice = { switchOff: true, switchOffUnknown: false };
 
+/** The switch-off tick shows only when something in the lists is on. */
+export function offersSwitchOff(...lists: KeyMadeItem[][]): boolean {
+  return lists.some((items) => items.some((item) => item.isOn));
+}
+
 type Kind = [title: string, items: KeyMadeItem[]];
 
 /** "3 items made with this key" */
@@ -54,7 +59,7 @@ function Group({
           </div>
         ))}
       </div>
-      {shown.some(([, items]) => items.some((item) => item.isOn)) && (
+      {offersSwitchOff(...shown.map(([, items]) => items)) && (
         <div className="flex items-center gap-2">
           <Checkbox id={id} checked={checked} onCheckedChange={(v) => onChange(v === true)} />
           <Label htmlFor={id} className={labelClassName}>

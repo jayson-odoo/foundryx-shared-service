@@ -4,6 +4,7 @@ import { useCallback, useRef, useState } from 'react';
 import { toast } from '@/lib/toast';
 import { apiKeysService } from '@/services/api-keys-service';
 import type { ApiKeyItem, KeyMadeItems, RevokeKeyChoice } from '@/types/api-keys';
+import { offersSwitchOff } from './key-made-items';
 import type { RevokePark } from './use-api-key-list';
 
 function hasItems(items: KeyMadeItems): boolean {
@@ -47,8 +48,20 @@ export function useRevokeKey(workspaceId: string) {
   const cancel = useCallback(() => setRevoking(null), []);
 
   const confirm = (choice: RevokeKeyChoice) => {
+    if (!revoking) return;
     setRevoking(null);
-    void revoking?.park({ ...choice, pauseEndpoints: choice.switchOff });
+    const { items, park } = revoking;
+    const { unknownKey } = items;
+    // Send a choice only when its tick was shown.
+    void park({
+      ...(offersSwitchOff(items.outgoingWebhooks, items.incomingWebhooks, items.automations) && {
+        switchOff: choice.switchOff,
+        pauseEndpoints: choice.switchOff,
+      }),
+      ...(offersSwitchOff(unknownKey.outgoingWebhooks, unknownKey.incomingWebhooks) && {
+        switchOffUnknown: choice.switchOffUnknown,
+      }),
+    });
   };
 
   return { revoking, start, cancel, confirm };

@@ -251,6 +251,19 @@ def test_a_write_under_way_when_its_key_is_revoked_answers_401(client, session_f
 
 
 # ── the audit record ─────────────────────────────────────────────────────────
+@pytest.mark.parametrize("unknown", [True, False])
+def test_a_revoke_that_offered_only_the_unknown_items_records_no_switch_off_choice(
+    client, session_factory, unknown
+):
+    ws = _default_workspace_id(session_factory)
+    key_id, _ = _key(client, ws, "Unused")
+    older = _insert(session_factory, ws=ws, created_by=None, name="Older endpoint")
+    _deferred_revoke(client, session_factory, key_id, {"switchOffUnknown": unknown})
+    (row,) = _audit(session_factory, key_id)
+    assert (row["choice"], row["unknown"]) == ("pause_webhooks", unknown)
+    assert row["items"] == ([("outgoing_webhook", older)] if unknown else [])
+
+
 @pytest.mark.parametrize("route", ["direct", "deferred"])
 @pytest.mark.parametrize("switch_off", [True, False])
 def test_the_choice_is_in_the_audit_record(client, session_factory, route, switch_off):

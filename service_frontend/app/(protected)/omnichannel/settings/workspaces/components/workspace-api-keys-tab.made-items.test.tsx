@@ -134,7 +134,9 @@ describe('#527 items made with the key, on revoke', () => {
     }
     expect(within(dialog).getByLabelText(/switch them off/i)).toBeChecked();
     expect(within(dialog).queryByText(/unknown key/i)).not.toBeInTheDocument();
-    expect(await confirm(dialog)).toMatchObject({ switchOff: true, switchOffUnknown: false });
+    const sent = await confirm(dialog);
+    expect(sent).toMatchObject({ switchOff: true });
+    expect(sent).not.toHaveProperty('switchOffUnknown');
   });
 
   it('keeps them when the tick is removed', async () => {
@@ -142,7 +144,7 @@ describe('#527 items made with the key, on revoke', () => {
     await clickRevoke();
     const dialog = await screen.findByRole('dialog');
     await userEvent.click(within(dialog).getByLabelText(/switch them off/i));
-    expect(await confirm(dialog)).toMatchObject({ switchOff: false, switchOffUnknown: false });
+    expect(await confirm(dialog)).toMatchObject({ switchOff: false });
   });
 
   it('names items without a recorded key "Unknown key", not ticked', async () => {
@@ -184,6 +186,18 @@ describe('#527 items made with the key, on revoke', () => {
     expect(within(dialog).getByText('Draft reply')).toBeInTheDocument();
     expect(within(dialog).getByText('Off')).toBeInTheDocument();
     expect(within(dialog).queryByRole('checkbox')).not.toBeInTheDocument();
+    const sent = await confirm(dialog);
+    for (const name of ['switchOff', 'pauseEndpoints', 'switchOffUnknown']) {
+      expect(sent).not.toHaveProperty(name);
+    }
+  });
+
+  it('sends only the unknown key choice when only its tick was shown', async () => {
+    madeItems.mockResolvedValue({ ...NONE, unknownKey: UNKNOWN.unknownKey });
+    await clickRevoke();
+    const sent = await confirm(await screen.findByRole('dialog'));
+    expect(sent).toMatchObject({ switchOffUnknown: false });
+    expect(sent).not.toHaveProperty('switchOff');
   });
 
   it.each(['a list', 'nothing', 'an error'])(
