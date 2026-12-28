@@ -10,7 +10,7 @@
 >
 > | Date | Change |
 > |----|----|
-> | **2026-12-28** | **An MP4 that holds only sound** (section 4.2). The tracks of an MP4, M4A or 3GP file decide whether it is sound or video, not its name or brand. `voice` now accepts one that holds only sound (a browser recording) and sends it as ogg/opus. `audio` accepts it when the sound is AAC; another sound format, such as Opus, answers `422 unsupported_media`: send it as `voice`. A file without a video track is no longer accepted as `video`. |
+> | **2026-12-28** | **An MP4 that holds only sound** (section 4.2). The tracks of an MP4, M4A or 3GP file decide whether it is sound or video, not its name or brand. `voice` now accepts one that holds only sound (a browser recording) and sends it as ogg/opus. `audio` accepts it when the sound is AAC; another sound format, such as Opus, ALAC or AMR, answers `422 unsupported_media`: send it as `voice`. An M4A with a picture track (not a cover picture) counts as video. A file without a video track is no longer accepted as `video`. |
 > | **2026-12-28** | **The channel of a host call** (section 6c). `assign_staff`, `update_field` and `read_contact` now also carry `channelId` when the trigger names no channel (a tag, a closed conversation, a field, a lifecycle stage): the channel of the contact's latest message when the run started, or the one the run itself wrote on. A trigger that names a channel keeps it. A Call Host App action that declares an optional `channelId` input gets it too when the author left it empty. The `host.action` event does not change. Additive. |
 > | **2026-12-28** | **A changed host address needs the secret** (section 6c). `PUT /host-connection` and `PUT /host-connection/this-key` answer `422 invalid_request` when `url` changes and `secret` is missing; send the current secret or a new one. A PUT with the same `url` still needs no secret. |
 > | **2026-12-28** | **Trigger filters and close values** (section 6c). Conversation opened and closed take `source`; Lifecycle updated takes several stages; a close gives later steps its times, message counts and assignee. Additive: a stored single stage id keeps working. |
@@ -357,7 +357,7 @@ The URL is SSRF-guarded: **https only**, no redirects, no private/loopback/reser
 | document | 100 MB | pdf, zip, docx, xlsx, pptx, text/plain |
 | sticker | 500 KB | webp |
 
-Bad size/type → `422 oversize` / `422 unsupported_media`. The send call answers `202` once the file passes the type and size checks. Every voice note is sent to the customer as ogg/opus, whatever you uploaded. A voice note that cannot be converted fails later: the message ends with `message.status` `FAILED`, not a `422` on the send. `audio` does not take webm, or an mp4 with a sound format other than AAC (Chrome records Opus in its mp4): send those as `voice`.
+Bad size/type → `422 oversize` / `422 unsupported_media`. The send call answers `202` once the file passes the type and size checks. Every voice note is sent to the customer as ogg/opus, whatever you uploaded. A voice note that cannot be converted fails later: the message ends with `message.status` `FAILED`, not a `422` on the send. `audio` does not take webm, or an mp4, m4a or 3gp with a sound format other than AAC, such as Opus (Chrome records it in its mp4), ALAC or AMR: send those as `voice`. An m4a with a picture track counts as video, so `audio` and `voice` refuse it; a cover picture is not a track and changes nothing.
 
 ### 4.3 Media by direct upload (multipart)
 
