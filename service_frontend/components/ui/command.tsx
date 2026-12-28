@@ -53,16 +53,41 @@ function CommandInput({ className, ...props }: React.ComponentProps<typeof Comma
   // to wait for - removed. `SearchSelect`/`MultiSelect` still debounce their
   // own `value` for the actual filter/query, just without a leading-icon
   // indicator (AC-DLA-54's leading icon stays `ListSearchInput`-only).
+  // #534: the row shows keyboard focus (a 2px bottom line), never the input.
+  // `--fx-link` exists only while the Foundryx switch is on, so one class
+  // covers both looks; `!` beats the menu classes that colour the row.
   return (
-    <div className="flex items-center border-border border-b px-3" cmdk-input-wrapper="" data-slot="command-input">
+    <div
+      className="flex items-center border-border border-b px-3 has-focus-visible:border-b-(--fx-link,var(--primary))! has-focus-visible:shadow-[inset_0_-1px_0_var(--fx-link,var(--primary))]"
+      cmdk-input-wrapper=""
+      data-slot="command-input"
+    >
       <Search className="me-2 h-4 w-4 shrink-0 opacity-50" />
-      <CommandPrimitive.Input
-        className={cn(
-          'flex h-11 w-full rounded-md bg-transparent py-3 text-sm outline-hidden text-foreground placeholder:text-muted-foreground disabled:cursor-not-allowed disabled:opacity-50',
-          className,
+      <div className="relative min-w-0 flex-1">
+        <CommandPrimitive.Input
+          className={cn(
+            // `outline-hidden!`: the unlayered Foundryx focus rule would draw a
+            // ring round the text. Touch sizes are fixed px, so the Foundryx
+            // root scale cannot shrink them below 44 and 16; a minimum height also
+            // holds under `CommandDialog`'s own input height.
+            'peer flex h-8.5 w-full rounded-md bg-transparent py-1.5 text-sm outline-hidden! text-foreground placeholder:text-transparent! disabled:cursor-not-allowed disabled:opacity-50 pointer-coarse:min-h-[44px] pointer-coarse:text-touch',
+            className,
+          )}
+          {...props}
+        />
+        {/* Chromium draws no ellipsis in a focused input, so this draws the
+            placeholder. It is hidden from assistive technology and does not
+            name the input. Forced colours repaints the input's own transparent
+            placeholder, so this copy is hidden there. */}
+        {props.placeholder && (
+          <span
+            aria-hidden="true"
+            className="pointer-events-none absolute inset-x-0 top-1/2 hidden -translate-y-1/2 truncate text-sm text-(--fx-ink-3,var(--muted-foreground)) peer-placeholder-shown:block peer-disabled:opacity-50 pointer-coarse:text-touch forced-colors:hidden!"
+          >
+            {props.placeholder}
+          </span>
         )}
-        {...props}
-      />
+      </div>
     </div>
   );
 }
