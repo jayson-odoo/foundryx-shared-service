@@ -35,7 +35,7 @@ from ..repositories.connection_repository import ConnectionRepository
 from ..repositories.usage_repository import UsageRepository
 from ..spec import _Catalogue, final_lookup_round, validate_against_catalogue, validate_catalogue, validate_refusals, validate_spec
 from . import ops as ops_mod
-from ..builder_schema import build_output_schema
+from ..builder_schema import build_output_schema, new_words_not_drawn
 from .builder_prompt import SYSTEM_PROMPT
 from .errors import DashError, spec_invalid
 from .store_service import DashboardStore
@@ -193,7 +193,7 @@ class BuilderService:
             return ops_mod.Applied(draft=copy.deepcopy(body.draft), problems=[{"path": "need_names", "reason": reason}]), ""
         applied = ops_mod.apply_operations(body.draft, operations)
         if not applied.problems and applied.question is None:
-            applied.problems = self._validate(applied, body.catalogue)
+            applied.problems = self._validate(applied, body.draft, body.catalogue)
         return applied, reply[:1000]
 
     def _call_model(self, agent: AiAgent, system: str, messages: List[Dict[str, Any]], output_schema: Dict[str, Any]):
@@ -204,8 +204,8 @@ class BuilderService:
             output_schema=output_schema, actor_id=None,
         )
 
-    def _validate(self, applied: ops_mod.Applied, catalogue: Dict[str, Any]) -> List[Dict[str, str]]:
-        problems = validate_spec(applied.draft)
+    def _validate(self, applied: ops_mod.Applied, draft: Dict[str, Any], catalogue: Dict[str, Any]) -> List[Dict[str, str]]:
+        problems = validate_spec(applied.draft) or new_words_not_drawn(draft, applied.draft, catalogue)
         if problems:
             return problems
         # The catalogue is the gate for what THIS turn added or changed; a chart the turn left alone

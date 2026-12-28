@@ -10,9 +10,10 @@ from __future__ import annotations
 
 from typing import Any, Dict, List
 
-from .spec import AGGREGATES, BUCKETS, FILTER_OPS, LAYOUTS, PERIODS, PERIODS_ALL, SHOWS_NOW, final_lookup_round
+from .spec import AGGREGATES, BUCKETS, FILTER_OPS, LAYOUTS, PERIODS, PERIODS_ALL, PERIODS_TO_DATE, SHOWS_NOW, final_lookup_round
 
-DEFAULT_DRAWS = list(SHOWS_NOW)
+# A product that does not say what it draws is taken as one from before contract v5.
+DEFAULT_DRAWS = [s for s in SHOWS_NOW if s != "ranking"]
 _PATH = r"^[a-z][a-z0-9_]{0,63}(\.[a-z][a-z0-9_]{0,63}){0,2}$"
 
 
@@ -66,10 +67,32 @@ def _op(name: str, properties: Dict[str, Any], required: List[str]) -> Dict[str,
     return _obj({"op": {"const": name}, **properties}, ["op", *required])
 
 
-def build_output_schema(catalogue: Dict[str, Any]) -> Dict[str, Any]:
+def product_draws(catalogue: Dict[str, Any]) -> List[str]:
     draws = catalogue.get("draws")
-    if not (isinstance(draws, list) and draws and all(isinstance(d, str) for d in draws)):
-        draws = DEFAULT_DRAWS
+    if isinstance(draws, list) and draws and all(isinstance(d, str) for d in draws):
+        return draws
+    return DEFAULT_DRAWS
+
+
+def new_words_not_drawn(before: Dict[str, Any], after: Dict[str, Any], catalogue: Dict[str, Any]) -> List[Dict[str, str]]:
+    """Contract v5 words this turn put in for a product that does not draw ``ranking`` yet: it would refuse them.
+    The schema only guides the model, so this is the gate. What the draft held before the turn is left alone."""
+    if "ranking" in product_draws(catalogue):
+        return []
+    out: List[Dict[str, str]] = []
+    if after.get("period") in PERIODS_TO_DATE and after.get("period") != before.get("period"):
+        out.append({"path": "period", "reason": "The period must be one of: " + ", ".join(PERIODS) + "."})
+    old = {t.get("id"): t for t in before.get("tiles") or []}
+    for i, tile in enumerate(after.get("tiles") or []):
+        if tile == old.get(tile.get("id")):
+            continue
+        if tile.get("show") == "ranking" or (tile.get("display") or {}).get("layout") is not None:
+            out.append({"path": f"tiles[{i}].show", "reason": "A ranking cannot be drawn here. Use a bar sorted by its total."})
+    return out
+
+
+def build_output_schema(catalogue: Dict[str, Any]) -> Dict[str, Any]:
+    draws = product_draws(catalogue)
     tile_id = {"type": "string", "pattern": r"^t[0-9]{1,3}$"}
     # A product that does not draw `ranking` yet predates contract v5 and refuses its period names too.
     periods = PERIODS_ALL if "ranking" in draws else PERIODS
