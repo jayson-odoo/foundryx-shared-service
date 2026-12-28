@@ -185,7 +185,8 @@ def test_default_draws_follow_shows_now():
     from modules.dashboards.builder_schema import DEFAULT_DRAWS, build_output_schema
     from modules.dashboards.spec import SHOWS_NOW
 
-    assert DEFAULT_DRAWS == list(SHOWS_NOW)
+    # a product that does not say what it draws is taken as one from before contract v5
+    assert DEFAULT_DRAWS == [s for s in SHOWS_NOW if s != "ranking"]
     schema = build_output_schema({})
     add = next(b for b in schema["properties"]["operations"]["items"]["oneOf"]
                if b["properties"]["op"]["const"] == "add_tile")
@@ -373,6 +374,66 @@ def test_v5_words_are_offered_only_to_a_product_that_draws_a_ranking(op):
     assert "ranking" not in _tile_schema(old, op)["properties"]["show"]["enum"]
     assert not set(TO_DATE) & set(_named_periods(old))
     assert set(TO_DATE) <= set(_named_periods(new))
+
+
+def _ranking(**extra):
+    return {"title": "Customers", "show": "ranking", "source": {"kind": "query", "spec": {
+        "entity": "billing_document", "group_by": ["customer_name"], "aggregates": [SUM]}}, **extra}
+
+
+def _open_catalogue(ranking):
+    """No entity says which charts it takes, so only ``draws`` can stop a word."""
+    cat = _v5_catalogue(ranking)
+    for e in cat["entities"]:
+        e.pop("show", None)
+    return cat
+
+
+V5_OPS = {
+    "period": {"op": "set_period", "period": "ytd"},
+    "ranking": {"op": "add_tile", "tile": _ranking()},
+    "podium": {"op": "add_tile", "tile": _ranking(display={"layout": "podium"})},
+}
+
+
+@pytest.mark.parametrize("draws", ["v4", None, [], "x"])
+@pytest.mark.parametrize("word", list(V5_OPS))
+def test_a_product_without_ranking_is_never_sent_a_v5_word(client, dash, llm, word, draws):
+    """The tool schema only guides the model: a v5 word it answers with anyway is refused, retried once, not sent."""
+    cat = _open_catalogue(False)
+    if draws != "v4":
+        cat["draws"] = draws
+    with stub_fixtures(ops_out("ok", V5_OPS[word]), ops_out("ok", V5_OPS[word])):
+        res = turn(client, dash.sorento, OWNER, "x", catalogue_=cat, draft=empty_draft())
+    assert res.status_code == 200, res.text
+    assert len(llm.calls) == 2
+    assert res.json()["draft"] == empty_draft() and res.json()["changed_tile_ids"] == []
+
+
+@pytest.mark.parametrize("word", list(V5_OPS))
+def test_a_product_that_draws_a_ranking_gets_the_v5_words(client, dash, llm, word):
+    with stub_fixtures(ops_out("ok", V5_OPS[word])):
+        res = turn(client, dash.sorento, OWNER, "x", catalogue_=_open_catalogue(True), draft=empty_draft())
+    assert res.status_code == 200, res.text
+    assert len(llm.calls) == 1 and res.json()["draft"] != empty_draft()
+
+
+def test_a_layout_added_to_a_chart_the_product_already_has_is_refused(client, dash, llm):
+    """Only the look changes, so the chart is not among ``changed_tile_ids``."""
+    draft = {**empty_draft(), "tiles": [{**_ranking(), "id": "t1"}]}
+    op = {"op": "change_tile", "tile_id": "t1", "tile": _ranking(display={"layout": "podium"})}
+    with stub_fixtures(ops_out("ok", op), ops_out("ok", op)):
+        res = turn(client, dash.sorento, OWNER, "x", catalogue_=_open_catalogue(False), draft=draft)
+    assert res.status_code == 200, res.text
+    assert len(llm.calls) == 2 and res.json()["draft"] == draft
+
+
+def test_v5_words_already_in_the_draft_do_not_block_another_change(client, dash, llm):
+    draft = {**empty_draft(), "period": "ytd", "tiles": [{**_ranking(), "id": "t1"}]}
+    with stub_fixtures(ops_out("ok", {"op": "set_title", "title": "Renamed"})):
+        res = turn(client, dash.sorento, OWNER, "x", catalogue_=_open_catalogue(False), draft=draft)
+    assert res.status_code == 200, res.text
+    assert len(llm.calls) == 1 and res.json()["draft"]["title"] == "Renamed"
 
 
 def test_prompt_teaches_the_ranking_and_keeps_the_sideways_bar_for_an_older_product():
