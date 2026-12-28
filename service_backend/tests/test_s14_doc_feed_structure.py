@@ -114,6 +114,23 @@ def test_runs_list_is_tenant_scoped_and_filterable_by_feed(client, session_facto
     assert body["total"] >= 1
 
 
+def test_a_run_names_its_job_so_a_page_can_follow_it(client, session_factory):
+    """SHARED-SERVICE-3 F1007: Run now answers a job id; the run it became must carry it."""
+    from datetime import datetime, timezone
+
+    from modules.autocount.models import AcDocFeedRun
+
+    db = session_factory()
+    co, _ac_conn, _sorento = wired_company(db)
+    db.add(AcDocFeedRun(
+        tenant_id=co.tenant_id, company_id=co.id, feed_id="f1", feed="delivery_orders", kind="poll",
+        dry_run=False, job_id="job-1", started_at=datetime.now(timezone.utc),
+    ))
+    db.commit()
+    body = client.get(f"/autocount/doc-feeds/{co.id}/runs", headers=auth_headers(client)).json()
+    assert [r["jobId"] for r in body["data"]] == ["job-1"]
+
+
 def test_runs_list_of_a_cross_tenant_company_404s(client, session_factory):
     db = session_factory()
     tenant_b = other_tenant(db)

@@ -8,7 +8,7 @@ import type { FilterFieldDef } from '@/types/resource';
 const DASH = '-';
 
 export const HISTORY_COLUMNS: { id: Exclude<keyof HistoryEntry, 'id'>; title: string; size: number }[] = [
-  { id: 'at', title: 'When', size: 200 },
+  { id: 'at', title: 'When', size: 210 },
   { id: 'who', title: 'Who', size: 160 },
   { id: 'onBehalfOf', title: 'On behalf of', size: 150 },
   { id: 'action', title: 'Action', size: 170 },

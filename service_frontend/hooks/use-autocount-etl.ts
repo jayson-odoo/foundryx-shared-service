@@ -1,8 +1,8 @@
 'use client';
 
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState, type RefObject } from 'react';
 import { ApiError } from '@/lib/api-client';
-import { isSending, readFieldErrors, readTaskError } from '@/lib/autocount-etl';
+import { alertSettingsOf, isSending, readFieldErrors, readTaskError } from '@/lib/autocount-etl';
 import {
   defaultPreviewJobPollDelay,
   pollPreviewJob,
@@ -95,6 +95,10 @@ function runFieldsOf(task: AutocountEtlTask, shown: AutocountEtlTask): Partial<A
 export function useAutocountEtlTask(
   companyId: string,
   entityType: string,
+  /** The page's own flag: its form holds unsaved edits. */
+  editing?: RefObject<boolean>,
+  /** Read again, without a loader, each time this changes (a run showed or ended). */
+  rereadOn?: number,
 ): UseAutocountEtlTaskResult {
   const [task, setTask] = useState<AutocountEtlTask | null>(null);
   const [isLoading, setIsLoading] = useState(true);
@@ -105,6 +109,50 @@ export function useAutocountEtlTask(
   const [reloadKey, setReloadKey] = useState(0);
 
   const reload = useCallback(() => setReloadKey((k) => k + 1), []);
+  const latest = useRef<AutocountEtlTask | null>(null);
+  useEffect(() => {
+    latest.current = task;
+  }, [task]);
+
+  // Back on a page left open: what another window or a run changed shows
+  // without a loader (F1030). Unsaved edits keep the form they started from.
+  const rereadRef = useRef<() => void>(() => {});
+  const rereading = useRef(false);
+  useEffect(() => {
+    let left = false;
+    let newest = 0;
+    const reread = async () => {
+      const before = latest.current;
+      if (!before) return;
+      newest += 1;
+      const mine = newest;
+      rereading.current = true;
+      const fresh = await autocountService.getEtlTask(companyId, entityType).catch(() => null);
+      if (mine === newest) rereading.current = false;
+      // A save, a run or a later read that came meanwhile is newer than this one.
+      if (left || !fresh || mine !== newest || latest.current !== before) return;
+      setTask(
+        editing?.current
+          ? {
+              ...fresh,
+              ...alertSettingsOf(before),
+              sourceConfig: before.sourceConfig,
+              sourceImpl: before.sourceImpl,
+              deliveryMode: before.deliveryMode,
+            }
+          : fresh,
+      );
+    };
+    const onFocus = () => void reread();
+    rereadRef.current = onFocus;
+    window.addEventListener('focus', onFocus);
+    return () => {
+      left = true;
+      rereading.current = false;
+      window.removeEventListener('focus', onFocus);
+    };
+  }, [companyId, editing, entityType]);
+  useEffect(() => rereadRef.current(), [rereadOn]);
 
   useEffect(() => {
     let cancelled = false;
@@ -132,20 +180,17 @@ export function useAutocountEtlTask(
   // Quiet: no loading state, and only what changes outside the editor is taken
   // over, so an open edit is never touched. An answer that a save or an action
   // overtook is dropped.
-  const taskRef = useRef(task);
-  useEffect(() => {
-    taskRef.current = task;
-  }, [task]);
   const following = task !== null && isSending(task);
   useEffect(() => {
     if (!following) return;
     let cancelled = false;
     const timer = setInterval(() => {
-      const asked = taskRef.current;
+      const asked = latest.current;
       autocountService
         .getEtlTask(companyId, entityType)
         .then((loaded) => {
-          if (cancelled || taskRef.current !== asked) return;
+          // A full read that is open is newer than this answer.
+          if (cancelled || rereading.current || latest.current !== asked) return;
           setTask((shown) => (shown ? { ...shown, ...runFieldsOf(loaded, shown) } : shown));
         })
         .catch(() => {

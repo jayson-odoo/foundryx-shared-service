@@ -117,7 +117,7 @@ describe('PublicIdeaStatusPage - AC-90-110 the full page contract', () => {
     expect(within(hero).getByText('New')).toBeInTheDocument();
     expect(within(hero).getByText(/Jayson/)).toBeInTheDocument();
     expect(within(hero).getByText(/2026/)).toBeInTheDocument(); // submittedAt rendered
-    expect(within(hero).getByText(/7/)).toBeInTheDocument(); // upvotes
+    expect(within(hero).getByText(/^\D*7\D*$/)).toBeInTheDocument(); // upvotes
 
     // Detail sections - labelled per idea-form-fields.tsx (Problem statement /
     // Proposed solution / Impact / Department).

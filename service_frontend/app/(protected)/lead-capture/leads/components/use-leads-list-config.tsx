@@ -69,7 +69,7 @@ export function useLeadsListConfig(sourceId: string | null): ResourceListConfig<
         meta: { headerTitle: 'Received' },
         header: ({ column }) => <DataGridColumnHeader title="Received" column={column} />,
         cell: ({ row }) => <span className="text-sm">{formatDmyDateTime(row.original.receivedAt)}</span>,
-        size: 180,
+        size: 210,
         enableSorting: true,
       },
       { ...text('name', 'Name', 200), enableSorting: false },

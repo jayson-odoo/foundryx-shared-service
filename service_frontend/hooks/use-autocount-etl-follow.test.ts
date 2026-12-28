@@ -89,4 +89,17 @@ describe('useAutocountEtlTask while something waits', () => {
     await settle(30_000);
     expect(result.current.task?.etlStatus).toBe('paused');
   });
+
+  it('an older 30 second answer never displaces the read at the end of a run', async () => {
+    getEtlTask.mockResolvedValueOnce(task({ waitingToSend: 5 }));
+    const { result } = renderHook(() => useAutocountEtlTask('c1', 'customer'));
+    await settle();
+    const answers: ((t: AutocountEtlTask) => void)[] = [];
+    getEtlTask.mockImplementation(() => new Promise((resolve) => answers.push(resolve)));
+    await settle(30_000);
+    act(() => void window.dispatchEvent(new Event('focus')));
+    await act(async () => answers[0](task({ waitingToSend: 0, lastRunAt: 'old' })));
+    await act(async () => answers[1](task({ waitingToSend: 0, lastRunAt: 'new' })));
+    expect(result.current.task?.lastRunAt).toBe('new');
+  });
 });

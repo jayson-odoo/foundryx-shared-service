@@ -117,7 +117,7 @@ export function useAutocountJobsListConfig(): ResourceListConfig<AutocountSyncJo
             </span>
           );
         },
-        size: 180,
+        size: 210,
         enableSorting: false,
       },
     ];

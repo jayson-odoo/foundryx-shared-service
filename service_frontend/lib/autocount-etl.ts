@@ -331,6 +331,7 @@ export function branchContractBanner(
 ): string | null {
   const gate = task.contractGate;
   if (!gate || gate.entity !== 'branch') return null;
+  if (gate.reason === 'not_accepted') return notAcceptedYet('branches');
   const version = gate.version ?? 'unknown';
   return `Consumer contract ${version} - branches land when ${gate.requiredVersion} is deployed`;
 }
@@ -353,10 +354,16 @@ export function itemClassContractBanner(
   // Plan 60 - payment terms (contract 2.14) ride the same banner.
   const noun = CONTRACT_BANNER_NOUNS[gate.entity];
   if (!noun) return null;
+  if (gate.reason === 'not_accepted') return notAcceptedYet(noun);
   if (gate.version == null) {
     return `Consumer contract unknown - ${noun} land when ${gate.requiredVersion} is deployed`;
   }
   return `Consumer contract does not accept ${noun} yet - they land when ${gate.requiredVersion} is deployed`;
+}
+
+/** New enough, but the CRM does not list the entity: no version will change that. */
+function notAcceptedYet(noun: string): string {
+  return `The CRM does not accept ${noun} yet. Nothing is sent.`;
 }
 
 const CONTRACT_BANNER_NOUNS: Record<string, string> = {

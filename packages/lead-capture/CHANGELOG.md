@@ -23,6 +23,8 @@ Release tag: `foundryx-lead-capture-v0.3.0`. 0.2.0 is the Google Forms release.
 
 ### Fixed
 - A text too long for its column no longer breaks the page on a host without its own tooltip provider (every screen, since 0.1.0).
+- Date columns in the source and receiver lists show the whole date and time, also on a phone.
+- The "..." menu of each source stays at the right edge of the list on a narrow screen.
 
 ## [0.2.0] - 2026-12-22
 

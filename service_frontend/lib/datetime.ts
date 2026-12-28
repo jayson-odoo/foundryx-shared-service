@@ -31,20 +31,13 @@ export function browserTimeZone(): string {
   return Intl.DateTimeFormat().resolvedOptions().timeZone;
 }
 
-type FormatStyle = 'date' | 'datetime' | 'time' | 'dmy';
+type FormatStyle = 'date' | 'time' | 'dmy';
 
 const STYLE_OPTIONS: Record<FormatStyle, Intl.DateTimeFormatOptions> = {
-  // en-GB keeps the established display shape: 02 Jan 2024 13:45
-  date: { day: '2-digit', month: 'short', year: 'numeric' },
-  datetime: {
-    day: '2-digit',
-    month: 'short',
-    year: 'numeric',
-    hour: '2-digit',
-    minute: '2-digit',
-  },
-  time: { hour: '2-digit', minute: '2-digit' },
-  // 05/11/2026, 3:04 pm - the 12-hour value is built in formatDmy, never left to the ICU hour cycle
+  // en-GB: 05/11/2026
+  date: { day: '2-digit', month: '2-digit', year: 'numeric' },
+  // 3:04 pm - the 12-hour value is built by hand, never left to the ICU hour cycle
+  time: { hour: '2-digit', minute: '2-digit', hourCycle: 'h23' },
   dmy: {
     day: '2-digit',
     month: '2-digit',
@@ -87,18 +80,16 @@ function format(
   const d = parseUtc(iso);
   if (!d) return '-';
   const formatter = getFormatter(style, options?.timeZone);
-  return style === 'dmy' ? formatDmy(formatter, d) : formatter.format(d);
-}
-
-/** "05/11/2026, 3:04 pm" from 24-hour parts (0 -> 12 am, 12 -> 12 pm), whatever the locale data says. */
-function formatDmy(formatter: Intl.DateTimeFormat, d: Date): string {
-  const part = (type: string) => formatter.formatToParts(d).find((p) => p.type === type)?.value ?? '';
+  if (style === 'date') return formatter.format(d);
+  const parts = formatter.formatToParts(d);
+  const part = (type: string) => parts.find((p) => p.type === type)?.value ?? '';
+  // From 24-hour parts (0 -> 12 am, 12 -> 12 pm), whatever the locale data says.
   const hour24 = Number(part('hour')) % 24;
-  const hour12 = hour24 % 12 === 0 ? 12 : hour24 % 12;
-  return `${part('day')}/${part('month')}/${part('year')}, ${hour12}:${part('minute')} ${hour24 < 12 ? 'am' : 'pm'}`;
+  const clock = `${hour24 % 12 === 0 ? 12 : hour24 % 12}:${part('minute')} ${hour24 < 12 ? 'am' : 'pm'}`;
+  return style === 'time' ? clock : `${part('day')}/${part('month')}/${part('year')}, ${clock}`;
 }
 
-/** "02 Jan 2024" in the viewer's timezone. */
+/** "05/11/2026" (dd/mm/yyyy) in the viewer's timezone. */
 export function formatDate(
   iso: string | null | undefined,
   options?: DatetimeFormatOptions,
@@ -106,15 +97,15 @@ export function formatDate(
   return format('date', iso, options);
 }
 
-/** "02 Jan 2024, 13:45" in the viewer's timezone. */
+/** "05/11/2026, 3:04 pm" (dd/mm/yyyy, h:mm am/pm) in the viewer's timezone. */
 export function formatDateTime(
   iso: string | null | undefined,
   options?: DatetimeFormatOptions,
 ): string {
-  return format('datetime', iso, options);
+  return format('dmy', iso, options);
 }
 
-/** "05/11/2026, 3:04 pm" (dd/mm/yyyy, h:mm am/pm) in the viewer's timezone. */
+/** The same form on every look (`useDatetime().formatDateTime` follows the Foundryx look). */
 export function formatDmyDateTime(
   iso: string | null | undefined,
   options?: DatetimeFormatOptions,
@@ -122,7 +113,7 @@ export function formatDmyDateTime(
   return format('dmy', iso, options);
 }
 
-/** "13:45" in the viewer's timezone. */
+/** "3:04 pm" in the viewer's timezone. */
 export function formatTime(
   iso: string | null | undefined,
   options?: DatetimeFormatOptions,

@@ -148,7 +148,7 @@ export function useBroadcastsListConfig(workspaceId: string | null): ResourceLis
           const when = r.scheduledAt ?? r.finishedAt ?? r.startedAt;
           return <span className="text-muted-foreground">{when ? formatDateTime(when) : '-'}</span>;
         },
-        size: 170,
+        size: 210,
         enableSorting: true,
       },
       {

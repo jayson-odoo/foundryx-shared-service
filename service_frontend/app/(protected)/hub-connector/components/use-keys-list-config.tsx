@@ -10,6 +10,7 @@ import { embeddedListConfig } from '@/components/platform/resource-list/embedded
 import type { ResourceAction, ResourceListConfig } from '@/components/platform/resource-list';
 import { StatusBadge, type StatusRegistry } from '@/components/platform/status-badge';
 import { useDatetime } from '@/hooks/use-datetime';
+import { useMediaQuery } from '@/hooks/use-media-query';
 import { applyClientQuery, type ClientListSpec } from '@/lib/client-list-query';
 import { hubConnectorService } from '@/services/hub-connector-service';
 import type { ApiKey } from '@/types/hub-connector';
@@ -54,6 +55,7 @@ const stop = (e: React.MouseEvent) => e.stopPropagation();
  */
 export function useKeysListConfig(hubId: string, onCreate: () => void, refreshKey: number): ResourceListConfig<ApiKey> {
   const { formatDmyDateTime } = useDatetime();
+  const isPhone = useMediaQuery('(max-width: 639px)');
 
   return useMemo<ResourceListConfig<ApiKey>>(() => {
     const actions: ResourceAction<ApiKey>[] = [
@@ -78,7 +80,8 @@ export function useKeysListConfig(hubId: string, onCreate: () => void, refreshKe
         meta: { headerTitle: 'Name' },
         header: ({ column }) => <DataGridColumnHeader title="Name" column={column} />,
         cell: ({ row }) => <ClampedText text={row.original.name} lines={1} className="font-medium" />,
-        size: 180,
+        // The first column stays in view on a phone: leave room for a whole time beside it.
+        size: isPhone ? 120 : 180,
         enableSorting: true,
       },
       {
@@ -96,7 +99,7 @@ export function useKeysListConfig(hubId: string, onCreate: () => void, refreshKe
         meta: { headerTitle: 'Created' },
         header: ({ column }) => <DataGridColumnHeader title="Created" column={column} />,
         cell: ({ row }) => dateCell(row.original.createdAt),
-        size: 160,
+        size: 210,
         enableSorting: true,
       },
       {
@@ -105,7 +108,7 @@ export function useKeysListConfig(hubId: string, onCreate: () => void, refreshKe
         meta: { headerTitle: 'Last used' },
         header: ({ column }) => <DataGridColumnHeader title="Last used" column={column} />,
         cell: ({ row }) => dateCell(row.original.lastUsedAt),
-        size: 160,
+        size: 210,
         enableSorting: true,
       },
       {
@@ -169,5 +172,5 @@ export function useKeysListConfig(hubId: string, onCreate: () => void, refreshKe
         actions,
       }),
     };
-  }, [formatDmyDateTime, hubId, onCreate, refreshKey]);
+  }, [isPhone, formatDmyDateTime, hubId, onCreate, refreshKey]);
 }
