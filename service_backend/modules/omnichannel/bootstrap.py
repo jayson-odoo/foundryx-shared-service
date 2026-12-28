@@ -276,6 +276,24 @@ def _client_app_statements() -> list:
     ]
 
 
+def _quick_reply_statements() -> list:
+    """Module Alembic 20261228_0700's statements. Rows are marked only while
+    the index does not exist yet."""
+    table, index = f'"{OMNI_SCHEMA}".quick_replies', "uq_quick_replies_workspace_shortcut"
+    return [
+        f"ALTER TABLE {table} ADD COLUMN IF NOT EXISTS created_by_ref VARCHAR(100)",
+        f"ALTER TABLE {table} ADD COLUMN IF NOT EXISTS shortcut_duplicate BOOLEAN NOT NULL DEFAULT false",
+        f"UPDATE {table} q SET shortcut_duplicate = true FROM ("
+        "SELECT id, row_number() OVER ("
+        "PARTITION BY workspace_id, lower(shortcut) ORDER BY created_at, id) AS rn "
+        f"FROM {table} WHERE shortcut IS NOT NULL) r "
+        "WHERE r.id = q.id AND r.rn > 1 AND NOT EXISTS (SELECT 1 FROM pg_indexes "
+        f"WHERE schemaname = '{OMNI_SCHEMA}' AND indexname = '{index}')",
+        f"CREATE UNIQUE INDEX IF NOT EXISTS {index} ON {table} (workspace_id, md5(lower(shortcut))) "
+        "WHERE shortcut IS NOT NULL AND NOT shortcut_duplicate",
+    ]
+
+
 def create_schema_and_tables(engine: Engine) -> None:
     """Create the module schema (Postgres) + all module tables. Idempotent."""
     if engine.dialect.name == "postgresql":
@@ -800,6 +818,11 @@ def create_schema_and_tables(engine: Engine) -> None:
             # (the two are compared by tests/test_omnichannel_connect_sessions.py).
             # No existing table changes and nothing to backfill, so there is
             # no ALTER to mirror here.
+            #
+            # One shortcut per workspace (module Alembic 20261228_0700): a
+            # fresh install is stamped without DDL, so the index comes from here.
+            for statement in _quick_reply_statements():
+                conn.execute(text(statement))
 
 
 def install(engine: Engine, db: Session) -> None:

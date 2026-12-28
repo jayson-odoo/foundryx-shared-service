@@ -20,7 +20,7 @@ from sqlalchemy import (
     UniqueConstraint,
 )
 from sqlalchemy.types import JSON
-from sqlalchemy.sql import func, text
+from sqlalchemy.sql import false, func, text
 from app.models.utc_datetime import UTCDateTime
 
 from .db import OmniBase
@@ -1221,9 +1221,16 @@ class QuickReply(OmniBase):
     id = Column(String, primary_key=True, default=_uuid)
     tenant_id = Column(String,nullable=False, index=True)
     workspace_id = Column(String, ForeignKey("workspaces.id"), nullable=False, index=True)
+    # One per workspace, letter case ignored: the Postgres-only unique index
+    # `uq_quick_replies_workspace_shortcut` (module Alembic 20261228_0700).
     shortcut = Column(String, nullable=True)
+    # True on a row whose shortcut was already used twice when the index came:
+    # the index leaves it out until it gets another shortcut.
+    shortcut_duplicate = Column(Boolean, server_default=false(), default=False, nullable=False)
     body = Column(Text, nullable=False)
     created_by = Column(String,nullable=True)
+    # Opaque text of the host system that made the row with a workspace key.
+    created_by_ref = Column(String(100), nullable=True)
     created_at = Column(UTCDateTime(), server_default=func.now(), nullable=False)
     updated_at = Column(
         UTCDateTime(), server_default=func.now(), onupdate=func.now(), nullable=False
