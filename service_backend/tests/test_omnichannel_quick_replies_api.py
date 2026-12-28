@@ -245,6 +245,40 @@ def test_a_shortcut_in_use_is_409_and_letter_case_is_ignored(client, world):
     assert own.status_code == 200 and own.json()["shortcut"] == "/HI"
 
 
+def test_one_leading_slash_does_not_make_another_shortcut(client, world):
+    first = _create(client, world["hdr"], shortcut="/hi", body="First")
+    for taken in ("hi", "HI", "/Hi"):
+        _error(client.post(URL, json={"shortcut": taken, "body": "x"}, headers=world["hdr"]), 409, "shortcut_in_use")
+        res = client.post(
+            f"/omnichannel/workspaces/{world['ws']}/quick-replies",
+            headers=_auth(client), json={"shortcut": taken, "body": "x"},
+        )
+        assert res.status_code == 409 and res.json()["detail"] == "That shortcut is already in use."
+    _create(client, world["hdr"], shortcut="bye", body="Second")
+    _error(client.post(URL, json={"shortcut": "/bye", "body": "x"}, headers=world["hdr"]), 409, "shortcut_in_use")
+    # Only one slash is left out, and the shortcut is stored as typed.
+    assert _create(client, world["hdr"], shortcut="//hi", body="Third")["shortcut"] == "//hi"
+    own = client.patch(f"{URL}/{first['id']}", json={"shortcut": "hi"}, headers=world["hdr"])
+    assert own.status_code == 200 and own.json()["shortcut"] == "hi"
+
+
+def test_the_import_finds_the_shortcut_with_or_without_its_slash(session_factory):
+    from modules.omnichannel.models import QuickReply
+    from modules.omnichannel.services.migration_writer import MigrationWriter
+
+    ws = _default_workspace_id(session_factory)
+    db = session_factory()
+    db.add(QuickReply(tenant_id=DEFAULT_TENANT_ID, workspace_id=ws, shortcut="/hi", body="Present"))
+    db.commit()
+    writer = MigrationWriter(
+        db, tenant_id=DEFAULT_TENANT_ID, workspace_id=ws, thread_open_status_id=None,
+        initial_lifecycle_status_id=None, lifecycle_map={}, source_field_defs={},
+    )
+    assert writer.write_quick_reply("Hi", "Imported") == "update"
+    assert [(q.shortcut, q.body) for q in db.query(QuickReply).filter_by(workspace_id=ws)] == [("/hi", "Present")]
+    db.close()
+
+
 def test_the_screen_and_the_key_share_the_rule(client, world):
     _create(client, world["hdr"], shortcut="/Hi", body="From the key")
     res = client.post(
@@ -355,6 +389,7 @@ def _rows(engine):
 
 @needs_pg
 def test_the_migration_keeps_every_present_row_and_then_refuses_new_duplicates(pg):
+    from sqlalchemy import text
     from sqlalchemy.orm import sessionmaker
 
     from app.module_platform.migrations import run_module_migrations
@@ -363,7 +398,7 @@ def test_the_migration_keeps_every_present_row_and_then_refuses_new_duplicates(p
 
     _old_insert(pg, "a", "w1", "/Hi", 1)
     _old_insert(pg, "b", "w1", "/hi", 2)
-    _old_insert(pg, "c", "w1", "/HI", 3)
+    _old_insert(pg, "c", "w1", "HI", 3)
     _old_insert(pg, "d", "w2", "/hi")
     _old_insert(pg, "e", "w1", None)
     _old_insert(pg, "f", "w1", None)
@@ -374,8 +409,12 @@ def test_the_migration_keeps_every_present_row_and_then_refuses_new_duplicates(p
 
     # The version before this change still writes, and cannot add a duplicate.
     _old_insert(pg, "h", "w1", "/new")
-    with pytest.raises(IntegrityError):
-        _old_insert(pg, "i", "w1", "/NEW")
+    for taken in ("/NEW", "new"):
+        with pytest.raises(IntegrityError):
+            _old_insert(pg, "i", "w1", taken)
+    with pg.connect() as c:
+        assert [r[0] for r in c.execute(text(
+            "SELECT id FROM app_omnichannel.quick_replies WHERE shortcut_duplicate ORDER BY id"))] == ["b", "c"]
 
     db = sessionmaker(bind=pg)()
     service = MessageService(db)
@@ -413,7 +452,7 @@ def test_a_database_built_without_migrations_has_the_same_rule(pg):
         return index, marked, columns
 
     _old_insert(pg, "a", "w1", "/Hi", 1)
-    _old_insert(pg, "b", "w1", "/hi", 2)
+    _old_insert(pg, "b", "w1", "hi", 2)
     create_schema_and_tables(pg)
     built = shape()
     assert built[0] and built[1] == ["b"]
@@ -464,7 +503,7 @@ def test_two_requests_at_the_same_moment_make_one_row(pg, monkeypatch):
         finally:
             db.close()
 
-    threads = [threading.Thread(target=create, args=(s,)) for s in ("/Race", "/race")]
+    threads = [threading.Thread(target=create, args=(s,)) for s in ("/Race", "race")]
     for t in threads:
         t.start()
     for t in threads:

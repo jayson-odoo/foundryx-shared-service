@@ -1,7 +1,7 @@
 """omnichannel - one shortcut per workspace, and the host's reference (#542).
 
 Adds `quick_replies.created_by_ref` and `.shortcut_duplicate`, and a unique
-index over the shortcut, letter case ignored. Present duplicates keep their
+index over the shortcut, letter case and one leading `/` ignored. Present duplicates keep their
 text: the oldest row of a group stays as it is, the later ones are marked in
 `shortcut_duplicate` and the index leaves them out. The new columns lock the
 table until this migration commits, so no row arrives between the count and
@@ -25,6 +25,8 @@ depends_on = None
 SCHEMA = "app_omnichannel"
 TABLE = "quick_replies"
 INDEX = "uq_quick_replies_workspace_shortcut"
+# What must be unique in a workspace: "/Hi" and "hi" are one shortcut.
+KEY = "lower(CASE WHEN substr(shortcut, 1, 1) = '/' THEN substr(shortcut, 2) ELSE shortcut END)"
 
 logger = logging.getLogger("foundryx.omnichannel.migration")
 
@@ -51,20 +53,20 @@ def upgrade() -> None:
         sa.text(
             "SELECT count(*), coalesce(sum(n - 1), 0) FROM ("
             f'SELECT count(*) AS n FROM "{SCHEMA}".{TABLE} WHERE shortcut IS NOT NULL '
-            "GROUP BY workspace_id, lower(shortcut) HAVING count(*) > 1) d"
+            f"GROUP BY workspace_id, {KEY} HAVING count(*) > 1) d"
         )
     ).one()
     logger.warning("quick replies: %s shortcut(s) used more than once, %s later row(s) marked", groups, extra)
     op.execute(
         f'UPDATE "{SCHEMA}".{TABLE} q SET shortcut_duplicate = true FROM ('
         "SELECT id, row_number() OVER ("
-        "PARTITION BY workspace_id, lower(shortcut) ORDER BY created_at, id) AS rn "
+        f"PARTITION BY workspace_id, {KEY} ORDER BY created_at, id) AS rn "
         f'FROM "{SCHEMA}".{TABLE} WHERE shortcut IS NOT NULL) r '
         "WHERE r.id = q.id AND r.rn > 1"
     )
     # md5: an index entry has a size limit, a present shortcut has none.
     op.execute(
-        f'CREATE UNIQUE INDEX {INDEX} ON "{SCHEMA}".{TABLE} (workspace_id, md5(lower(shortcut))) '
+        f'CREATE UNIQUE INDEX {INDEX} ON "{SCHEMA}".{TABLE} (workspace_id, md5({KEY})) '
         "WHERE shortcut IS NOT NULL AND NOT shortcut_duplicate"
     )
 

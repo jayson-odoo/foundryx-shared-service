@@ -280,16 +280,17 @@ def _quick_reply_statements() -> list:
     """Module Alembic 20261228_0700's statements. Rows are marked only while
     the index does not exist yet."""
     table, index = f'"{OMNI_SCHEMA}".quick_replies', "uq_quick_replies_workspace_shortcut"
+    key = "lower(CASE WHEN substr(shortcut, 1, 1) = '/' THEN substr(shortcut, 2) ELSE shortcut END)"
     return [
         f"ALTER TABLE {table} ADD COLUMN IF NOT EXISTS created_by_ref VARCHAR(100)",
         f"ALTER TABLE {table} ADD COLUMN IF NOT EXISTS shortcut_duplicate BOOLEAN NOT NULL DEFAULT false",
         f"UPDATE {table} q SET shortcut_duplicate = true FROM ("
         "SELECT id, row_number() OVER ("
-        "PARTITION BY workspace_id, lower(shortcut) ORDER BY created_at, id) AS rn "
+        f"PARTITION BY workspace_id, {key} ORDER BY created_at, id) AS rn "
         f"FROM {table} WHERE shortcut IS NOT NULL) r "
         "WHERE r.id = q.id AND r.rn > 1 AND NOT EXISTS (SELECT 1 FROM pg_indexes "
         f"WHERE schemaname = '{OMNI_SCHEMA}' AND indexname = '{index}')",
-        f"CREATE UNIQUE INDEX IF NOT EXISTS {index} ON {table} (workspace_id, md5(lower(shortcut))) "
+        f"CREATE UNIQUE INDEX IF NOT EXISTS {index} ON {table} (workspace_id, md5({key})) "
         "WHERE shortcut IS NOT NULL AND NOT shortcut_duplicate",
     ]
 

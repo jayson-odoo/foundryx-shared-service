@@ -9,7 +9,7 @@ import re
 from datetime import datetime, timezone
 from typing import Any, Dict, List, Optional, Tuple
 
-from sqlalchemy import func, or_
+from sqlalchemy import or_
 from sqlalchemy import inspect as sa_inspect
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
@@ -1206,13 +1206,13 @@ class MessageService:
         *,
         exclude_id: Optional[str] = None,
     ) -> bool:
-        """Letter case ignored, duplicates from before the unique index included."""
+        """Letter case and one leading `/` ignored, duplicates from before the unique index included."""
         if not shortcut:
             return False
         q = self.db.query(QuickReply.id).filter(
             QuickReply.tenant_id == tenant_id,
             QuickReply.workspace_id == workspace_id,
-            func.lower(QuickReply.shortcut) == func.lower(shortcut),
+            QuickReply.has_shortcut(shortcut),
         )
         if exclude_id is not None:
             q = q.filter(QuickReply.id != exclude_id)
