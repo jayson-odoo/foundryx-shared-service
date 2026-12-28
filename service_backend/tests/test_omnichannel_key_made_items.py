@@ -325,7 +325,7 @@ def test_partner_revoke_can_switch_everything_off(client, session_factory):
 
 # ── the migration, on a real Postgres ────────────────────────────────────────
 PG_URL = os.environ.get("TEST_POSTGRES_URL")
-BEFORE = "20261228_0400_omni_merge"
+BEFORE = "20261228_0500_omni_hook_requests"
 
 
 @pytest.fixture

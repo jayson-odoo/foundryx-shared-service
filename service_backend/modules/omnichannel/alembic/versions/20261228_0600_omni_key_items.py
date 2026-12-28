@@ -5,14 +5,14 @@ Adds `incoming_webhooks.created_by` and `.disabled_at`, and the table
 stored, so NULL reads as "unknown key". Idempotent guards (inspector check).
 
 Revision ID: 20261228_0600_omni_key_items
-Revises: 20261228_0400_omni_merge
+Revises: 20261228_0500_omni_hook_requests
 Create Date: 2026-12-28
 """
 from alembic import op
 import sqlalchemy as sa
 
 revision = "20261228_0600_omni_key_items"
-down_revision = "20261228_0400_omni_merge"
+down_revision = "20261228_0500_omni_hook_requests"
 branch_labels = None
 depends_on = None
 
