@@ -9,6 +9,7 @@ import { ActionMenu } from '@/components/platform/resource-actions/action-menu';
 import type { ResourceAction, ResourceListConfig } from '@/components/platform/resource-list';
 import { StatusBadge } from '@/components/platform/status-badge';
 import { useDatetime } from '@/hooks/use-datetime';
+import { useMediaQuery } from '@/hooks/use-media-query';
 import { hubConnectorService } from '@/services/hub-connector-service';
 import type { Hub } from '@/types/hub-connector';
 import type { ListQuery, ListResult } from '@/types/resource';
@@ -33,6 +34,7 @@ export const HUB_DELETE_ACTION: ResourceAction<Hub> = {
  */
 export function useHubsListConfig(onCreate: () => void, refreshKey = 0): ResourceListConfig<Hub> {
   const { formatDmyDateTime } = useDatetime();
+  const isPhone = useMediaQuery('(max-width: 639px)');
 
   return useMemo<ResourceListConfig<Hub>>(() => {
     const actions = [HUB_DELETE_ACTION];
@@ -43,7 +45,8 @@ export function useHubsListConfig(onCreate: () => void, refreshKey = 0): Resourc
         meta: { headerTitle: 'Name' },
         header: ({ column }) => <DataGridColumnHeader title="Name" column={column} />,
         cell: ({ row }) => <ClampedText text={row.original.name} lines={1} className="font-medium" />,
-        size: 200,
+        // The first column stays in view on a phone: leave room for a whole time beside it.
+        size: isPhone ? 120 : 200,
         enableSorting: true,
       },
       {
@@ -165,5 +168,5 @@ export function useHubsListConfig(onCreate: () => void, refreshKey = 0): Resourc
       onCreate,
       pageTitle: 'Hubs',
     };
-  }, [formatDmyDateTime, onCreate, refreshKey]);
+  }, [isPhone, formatDmyDateTime, onCreate, refreshKey]);
 }

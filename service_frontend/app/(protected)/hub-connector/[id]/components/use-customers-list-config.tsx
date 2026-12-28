@@ -12,6 +12,7 @@ import { embeddedListConfig } from '@/components/platform/resource-list/embedded
 import type { ResourceAction, ResourceListConfig } from '@/components/platform/resource-list';
 import { StatusBadge } from '@/components/platform/status-badge';
 import { useDatetime } from '@/hooks/use-datetime';
+import { useMediaQuery } from '@/hooks/use-media-query';
 import { hubConnectorService } from '@/services/hub-connector-service';
 import type { HubCustomer, Option } from '@/types/hub-connector';
 import type { ListQuery, ListResult } from '@/types/resource';
@@ -50,6 +51,7 @@ export function useCustomersListConfig({
   refreshKey,
 }: CustomersListOptions): ResourceListConfig<HubCustomer> {
   const { formatDmyDateTime } = useDatetime();
+  const isPhone = useMediaQuery('(max-width: 639px)');
 
   return useMemo<ResourceListConfig<HubCustomer>>(() => {
     const actions: ResourceAction<HubCustomer>[] = [
@@ -90,7 +92,8 @@ export function useCustomersListConfig({
         meta: { headerTitle: 'Customer' },
         header: ({ column }) => <DataGridColumnHeader title="Customer" column={column} />,
         cell: ({ row }) => <ClampedText text={row.original.customerName} lines={1} className="font-medium" />,
-        size: 220,
+        // The first column stays in view on a phone: leave room for a whole time beside it.
+        size: isPhone ? 120 : 220,
         enableSorting: true,
       },
       {
@@ -201,5 +204,5 @@ export function useCustomersListConfig({
       onRowSelect: (row) => onEdit(row),
       onDeferredCommitted: () => undefined,
     };
-  }, [formatDmyDateTime, hubId, onCreate, onEdit, onPreview, refreshKey]);
+  }, [isPhone, formatDmyDateTime, hubId, onCreate, onEdit, onPreview, refreshKey]);
 }

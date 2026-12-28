@@ -10,6 +10,7 @@ import { ActionMenu } from '@/components/platform/resource-actions/action-menu';
 import { embeddedListConfig } from '@/components/platform/resource-list/embedded-list-config';
 import type { ResourceAction, ResourceListConfig } from '@/components/platform/resource-list';
 import { useDatetime } from '@/hooks/use-datetime';
+import { useMediaQuery } from '@/hooks/use-media-query';
 import { applyClientQuery, type ClientListSpec } from '@/lib/client-list-query';
 import type { ListQuery, ListResult } from '@/types/resource';
 
@@ -87,6 +88,7 @@ export function useScheduledTasksListConfig(
   extraActions?: ResourceAction<ScheduledTask>[],
 ): ResourceListConfig<ScheduledTask> {
   const { formatDmyDateTime } = useDatetime();
+  const isPhone = useMediaQuery('(max-width: 639px)');
 
   return useMemo<ResourceListConfig<ScheduledTask>>(() => {
     const actions = [makeRunTaskAction(source), ...(extraActions ?? [])];
@@ -105,7 +107,8 @@ export function useScheduledTasksListConfig(
       enableSorting: true,
     });
     const columns: ColumnDef<ScheduledTask>[] = [
-      col('name', 'Task', 180, ({ row }) => <ClampedText text={row.original.name} lines={1} className="font-medium" />),
+      // The first column stays in view on a phone: leave room for a whole time beside it.
+      col('name', 'Task', isPhone ? 120 : 180, ({ row }) => <ClampedText text={row.original.name} lines={1} className="font-medium" />),
       col('schedule', 'Schedule', 160, ({ row }) => (
         <ClampedText text={row.original.schedule} lines={1} className="text-sm" />
       )),
@@ -162,5 +165,5 @@ export function useScheduledTasksListConfig(
         actions,
       }),
     };
-  }, [formatDmyDateTime, source, extraActions]);
+  }, [isPhone, formatDmyDateTime, source, extraActions]);
 }
