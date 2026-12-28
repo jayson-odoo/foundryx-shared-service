@@ -206,16 +206,19 @@ def _iso_tracks(data: bytes) -> Optional[_IsoTracks]:
     return _IsoTracks(any(h in _ISO_VIDEO_HANDLERS for h in handlers), frozenset(sound))
 
 
-def mp4_audio_refusal(content: bytes) -> Optional[str]:
+def mp4_audio_refusal(content: bytes, *, voice_possible: bool = True) -> Optional[str]:
     """Why an ``audio/mp4`` file cannot go out as AUDIO, or None. WhatsApp plays
-    AAC in an MP4 and no other sound format."""
+    AAC in an MP4 and no other sound format. ``voice_possible`` is False where the
+    sender cannot choose a voice message."""
     tracks = _iso_tracks(content)
     if tracks is None or tracks.sound <= {"aac"}:
         return None
-    return (
-        "An MP4 sent as audio must hold AAC sound. "
+    advice = (
         "Send this file as a voice message, or convert it to AAC first."
+        if voice_possible
+        else "Please convert it to AAC first."
     )
+    return f"An MP4 sent as audio must hold AAC sound. {advice}"
 
 
 def detect_media_mime(content: bytes, filename: Optional[str] = None) -> Optional[str]:

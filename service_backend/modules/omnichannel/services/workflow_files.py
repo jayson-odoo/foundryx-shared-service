@@ -60,7 +60,9 @@ def kind_for(content: bytes, filename: Optional[str]) -> Tuple[str, str]:
     if not content:
         raise WorkflowFileError("The file is empty.")
     mime = detect_media_mime(content, filename)
-    refusal = mp4_audio_refusal(content) if mime == "audio/mp4" else None
+    refusal = (
+        mp4_audio_refusal(content, voice_possible=False) if mime == "audio/mp4" else None
+    )
     if refusal:
         raise WorkflowFileError(refusal)
     for kind in _KINDS:
