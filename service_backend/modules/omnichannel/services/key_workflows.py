@@ -96,7 +96,7 @@ from . import (
 )
 from .condition_contact import ACTION_KEY as READ_CONTACT, catalog_facts, declares_read_contact, reads_host
 from .host_assign import MAX_STAFF, staff_ids, supports_assign_to
-from .host_field_update import HOST_KEY_PREFIX
+from .host_field_update import ACTION_KEY as UPDATE_FIELD, HOST_KEY_PREFIX
 from .business_hours import BusinessHoursService, BusinessHoursValidationError
 from .public_gateway_service import PublicGatewayService
 from .webhook_service import WebhookKeyRevoked, hold_live_key
@@ -1286,8 +1286,9 @@ class KeyWorkflowService:
             "lifecycleStages": entry.get("lifecycleStages", []),
             "closeReasons": entry.get("closeReasons", []),
             "templates": entry.get("templates", []),
-            # `read_contact` is what a Condition asks on its own, not a step.
-            "hostActions": [a for a in host_actions if a["key"] != READ_CONTACT],
+            # `read_contact` is what a Condition asks on its own, `update_field`
+            # what Update contact field asks: neither is a Call Host App choice.
+            "hostActions": [a for a in host_actions if a["key"] not in (READ_CONTACT, UPDATE_FIELD)],
             "conditionFacts": catalog_facts(self.db, tenant_id, workspace_id, entry, host_actions),
             "automations": self.owners.startable(tenant_id, workspace_id),
         }

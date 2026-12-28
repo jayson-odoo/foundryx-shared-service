@@ -378,3 +378,10 @@ def test_an_unreachable_host_says_why_on_a_saved_answer(client, session_factory,
     monkeypatch.setattr(http_actions.httpx.Client, "stream", down)
     _process_answer(session_factory, world["channel"])
     assert "ConnectError" in _last_run(session_factory, wf_id)[2]["ask"][2]
+
+
+# -- the builder ---------------------------------------------------------------
+def test_update_field_is_not_offered_in_call_host_app(client, world):
+    _register(client, world["live"], OTHER, UPDATE)
+    options = client.get(f"{BASE}/workflows/catalog", headers=world["live"]).json()["options"]
+    assert [a["key"] for a in options["hostActions"]] == ["create_lead"]
