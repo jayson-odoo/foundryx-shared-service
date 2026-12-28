@@ -8,9 +8,7 @@ import type { RevokePark } from './use-api-key-list';
 
 function hasItems(items: KeyMadeItems): boolean {
   const { unknownKey, ...made } = items;
-  return [made.outgoingWebhooks, made.incomingWebhooks, made.automations]
-    .concat(unknownKey.outgoingWebhooks, unknownKey.incomingWebhooks)
-    .some((list) => list.length > 0);
+  return [...Object.values(made), ...Object.values(unknownKey)].some((list) => list.length > 0);
 }
 
 interface Revoking {

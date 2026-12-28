@@ -157,6 +157,15 @@ describe('#527 items made with the key, on revoke', () => {
     expect(await confirm(dialog)).toMatchObject({ switchOff: true, switchOffUnknown: true });
   });
 
+  it('a key with none still shows the "Unknown key" items', async () => {
+    madeItems.mockResolvedValue({ ...NONE, unknownKey: UNKNOWN.unknownKey });
+    await clickRevoke();
+    const dialog = await screen.findByRole('dialog');
+    expect(within(dialog).getByText('Older form')).toBeInTheDocument();
+    expect(within(dialog).getByRole('checkbox')).not.toBeChecked();
+    expect(park).not.toHaveBeenCalled();
+  });
+
   it('a key with none shows no list and parks straight away', async () => {
     madeItems.mockResolvedValue(NONE);
     await clickRevoke();
