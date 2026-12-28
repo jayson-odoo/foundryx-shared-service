@@ -419,23 +419,28 @@ class WebhookService:
         if found is None:
             raise WebhookNotFound("Workspace not found.")
 
-    def pause_for_key(self, tenant_id: str, workspace_id: str, key_id: str) -> int:
+    def pause_for_key(self, tenant_id: str, workspace_id: str, key_id: Optional[str]) -> int:
         """Pause the ACTIVE endpoints one API key owns (``created_by`` is
-        exactly ``apikey:<key_id>``). Does not commit: the caller commits it
+        exactly ``apikey:<key_id>``), or with ``None`` those that store no
+        creator. Does not commit: the caller commits it
         together with the key's own change. Returns the number paused."""
         return (
             self.db.query(WebhookEndpoint)
             .filter(
                 WebhookEndpoint.tenant_id == tenant_id,
                 WebhookEndpoint.workspace_id == workspace_id,
-                WebhookEndpoint.created_by == f"apikey:{key_id}",
+                WebhookEndpoint.created_by == (f"apikey:{key_id}" if key_id else None),
                 WebhookEndpoint.status == "ACTIVE",
             )
             .update(
                 {
                     WebhookEndpoint.status: "DISABLED",
                     WebhookEndpoint.disabled_at: datetime.now(timezone.utc),
-                    WebhookEndpoint.disabled_reason: "The API key that registered it was revoked.",
+                    WebhookEndpoint.disabled_reason: (
+                        "The API key that registered it was revoked."
+                        if key_id
+                        else "Switched off when an API key was revoked."
+                    ),
                 },
                 synchronize_session=False,
             )
