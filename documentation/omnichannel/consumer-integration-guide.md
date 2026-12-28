@@ -15,6 +15,7 @@
 > | **2026-12-28** | **Run details** (section 6c). With `X-Fx-Api-Version: 4` a run has `contactId`, `contactName`, `channelId`, `channelName` and `stopReason`, and a run node has `visit`. |
 > | **2026-12-28** | **Revoking a key can switch off what was made with it** (sections 6a, 6e, 7). The partner revoke accepts an optional body `{"switchOff": true}`, which also switches off the incoming webhooks and automations made with the key. Without a body it does what it did before, and the answer is unchanged. After an incoming webhook is switched off, `secretSet` is `false` until a new secret is made. Additive. |
 > | **2026-12-28** | **Incoming webhook: how repeats are handled** (section 6a). A signed request starts at most one run: the same timestamp and body sent again answer `duplicate: true`, as a repeated event id does. The signature, headers and answers do not change. |
+> | **2026-12-28** | **Update contact field over the host connection** (sections 6c, 7). Declare the action `update_field` and a workflow's change to one of your own fields comes as a signed host call to the address of the key that made the workflow, instead of the `host.action` event. Nothing changes until you declare it. |
 > | **2026-12-28** | **Incoming webhook** (section 6a). A new trigger `omnichannel.incoming_webhook`, `GET /workflows/{id}/incoming-webhook`, `POST /workflows/{id}/incoming-webhook/secret` and the signed public route `POST /hooks/{hookId}`. Additive. |
 > | **2026-12-28** | **Shortcuts from a chat** (section 6a). `GET /workflows/shortcuts`; `POST /workflows/{id}/runs` takes `startedBy` and `requestId` and checks the form's values; version 4 runs carry `startedByName`. |
 > | **2026-12-28** | **Stop when and running automations** (section 6a). `sender.automated` on `POST /messages`, optional `actor` on conversation open/close, `GET /contacts/{identifier}/runs`, Stop, and the opt-in `automation.run` webhook. Additive. |
@@ -885,7 +886,7 @@ Lists the node types a key may use, with the pickers for your workspace only. `w
 * `logic.jump` (**Jump to**, `kind` `action`) has no fields. Its config is `{ "targetNodeId": "act_1", "maxJumps": 3 }`: `maxJumps` 1 to 10, default 3; the target is an earlier step on the way to this one, never the trigger. It goes back to the target and runs from there again; once it has jumped `maxJumps` times it follows the edge with `sourcePort` `limit`. A run of an automation that holds a Jump to stops with an error at 500 steps. A run's trace then lists a step once per visit, in order, and a step that calls your app sends `X-Fx-Idempotency-Key` `{runId}:{nodeId}:{visit}` from the second visit (`{runId}:{nodeId}` on the first).
 * The `entityType` field of the `entity.shortcut` trigger has one option, `omnichannel_contact`. A member field (for example an assignee filter) lists the members of your workspace as `{value, label}` options.
 * `options` lists the ids you may put in the fields above, for **your key's workspace only**: its active channels (`{id, name, channelType}`, `channelType` one of `WHATSAPP`, `FACEBOOK`, `INSTAGRAM`, `WEBCHAT`), contact tags, contact fields, lifecycle stages, close reasons and templates.
-* `options.conditionFacts` lists the customer values a condition can read **when its step runs** (keys starting `contact.`): tags, lifecycle stage, open or closed, channel, the last message times, custom fields, and, when your host declares the action `read_contact`, assigned and assignee. Your own host fields are `contact.field.<your field key>`. A condition on the assignee or a host field calls `read_contact` once per step run; if your host does not answer, the run fails. `read_contact` is not listed in `hostActions`.
+* `options.conditionFacts` lists the customer values a condition can read **when its step runs** (keys starting `contact.`): tags, lifecycle stage, open or closed, channel, the last message times, custom fields, and, when your host declares the action `read_contact`, assigned and assignee. Your own host fields are `contact.field.<your field key>`. A condition on the assignee or a host field calls `read_contact` once per step run; if your host does not answer, the run fails. `read_contact` and `update_field` are not listed in `hostActions`.
 * `options.automations` lists the workflows of your workspace that `workflow.trigger` can start now: published, switched on and about a contact.
 
 ### A file for Send message - `POST /api/v1/omnichannel/workflows/files`
@@ -1102,11 +1103,25 @@ Later steps read `nodes.<nodeId>.staffId`, `.staffName`, `.assigned`, `.changed`
 
 In the builder package the step picks people from the staff list your frontend passes as `adapter.staff` (package 0.5.0 or later); without it the step is not offered.
 
+### Updating one of your own fields - `update_field`
+
+The Update contact field step, and an Ask a question step that saves its answer, can name a field your app owns (`ecohub:...`). Declare an action `update_field` (`{ "key": "update_field", "label": "Update a field", "inputs": [], "outputs": [] }`) and register again: from the next run on, workflows already published included, a workflow made with a workspace key sends the signed `POST` described above with `action` `update_field` and this `input`:
+
+```json
+{ "contactId": "<contact id>", "channelId": "<channel id>", "fieldKey": "ecohub:lead.budget", "value": "12000", "clear": false }
+```
+
+`channelId` is there when the run has one. `value` is always text, and `null` when `clear` is true. The declared inputs and outputs are not checked for this step, and the action is not listed in `options.hostActions`.
+
+Answer `200` with `{ "result": {} }` once the field is written. A non-2xx answer, `"ok": false`, no answer within 15 seconds or an answer with no `result` object fails the step; the run shows your `message`, else your `detail`. It is not retried, and the `host.action` event is not sent instead.
+
+Without the declared action, or for a workflow made in the dashboard, the step sends the `host.action` event (section 7).
+
 ### A test server's own address - `/host-connection/this-key`
 
 `PUT /api/v1/omnichannel/host-connection/this-key` takes the same body and gives the same answer and errors as `PUT /host-connection` (a changed `url` needs `secret` here too), but registers the address for the calling key only. `GET` (`404 not_found` when none) and `DELETE` (`204`) exist too. Give a test server its own workspace key and register it here; do not use it in production, whose key rotation would stop its automations.
 
-Host calls (`omnichannel.assign_to` and `omnichannel.host_call`) of a workflow are decided by **the key that created the workflow**, read when the step runs:
+Host calls (`omnichannel.assign_to`, `omnichannel.host_call` and `update_field`) of a workflow are decided by **the key that created the workflow**, read when the step runs:
 
 | The creating key | Where the call goes |
 | --- | --- |
@@ -1116,6 +1131,8 @@ Host calls (`omnichannel.assign_to` and `omnichannel.host_call`) of a workflow a
 | Registered, then `DELETE`d | Nowhere: the step fails |
 
 There is never a switch to the workspace's address. Save, validate and publish of such a workflow are refused (`422 invalid_definition`) with the same reason, and the catalog of a key whose registration was deleted lists no host actions. A new `PUT` with that key (with a `secret`) brings it back. A new key does not take over workflows made with an old one.
+
+Updating one of your own fields differs in two ways. A workflow whose registration was `DELETE`d, or whose key was revoked and never declared `update_field`, sends the `host.action` event (section 7) to the workspace's webhook endpoint. And save, validate and publish do not check it.
 
 Register right after the test server gets its key: until a key has registered once it behaves like any other key. This covers host calls only; a test workflow still runs on the workspace's real chats, sends real messages and raises the same webhooks.
 
@@ -1338,7 +1355,7 @@ Foundryx POSTs a **signed JSON envelope** to each callback URL you registered fo
 | `message.note` | A workflow's **Add comment** step saved an internal note. **Opt-in**: you receive nothing unless you subscribe to it. Staff notes and notes added with `POST /contacts/{identifier}/comments` are not sent |
 | `contact.erased` | A contact was erased with `DELETE /contacts/{identifier}`. **Opt-in** (§6a). `data` is `{ "contactId", "erasedAt" }` and nothing else |
 | `contact.referral` | A contact tapped a Meta ad and opened an existing thread without sending a message (Messenger or Instagram `referral`). **Opt-in, version 3 and up**: an endpoint on version 1 or 2 never receives it. `data` is `{ "contact": { ThreadItem }, "referral": { … } }`, the referral shaped as in §9.1 |
-| `host.action` | **Opt-in, a request rather than a notification.** A workflow's "Update contact field" step with a host field key (`ecohub:...`) POSTs this event, signed as every other event, to the workspace's ACTIVE all-channels endpoint that lists it, and waits up to 15 seconds for the answer. `data` is `{ "action": "update_field", "contactId", "conversationId", "fieldKey", "value", "clear", "runId" }`: `value` is the merge-rendered text (`null` when `clear` is true). Answer `200 {"ok": true}` once the field is written. Any other status, or `{"ok": false}`, fails the run; the run shows your `message` (a string in the JSON body) when you send one. There is no retry: `X-Fx-Event-Id` is `{runId}:{nodeId}`, stable for the step, so you can recognise a repeat. It is never sent for a test run |
+| `host.action` | **Opt-in, a request rather than a notification.** Sent only when the host connection of the workflow's key does not declare `update_field` (section 6c). A workflow's "Update contact field" step with a host field key (`ecohub:...`) POSTs this event, signed as every other event, to the workspace's ACTIVE all-channels endpoint that lists it, and waits up to 15 seconds for the answer. `data` is `{ "action": "update_field", "contactId", "conversationId", "fieldKey", "value", "clear", "runId" }`: `value` is the merge-rendered text (`null` when `clear` is true). Answer `200 {"ok": true}` once the field is written. Any other status, or `{"ok": false}`, fails the run; the run shows your `message` (a string in the JSON body) when you send one. There is no retry: `X-Fx-Event-Id` is `{runId}:{nodeId}`, stable for the step, so you can recognise a repeat. It is never sent for a test run |
 | `contact.updated` | A thread is assigned (to a user and/or a **team**) / status / priority changes, or its fields / tags / lifecycle stage change |
 | `channel.updated` | A channel of your workspace was connected, paused or resumed, disconnected or restored, or its token stopped or started working again (the `ERROR` status). **Opt-in**: you receive nothing new unless you subscribe to it. `data` is `{ "channel": … }`, the same object as one `GET /channels` item (§5a), including disconnected channels; register the endpoint with `payloadVersion: 2` to also get `connectionState` |
 
