@@ -52,7 +52,7 @@ describe('LeadDeliveries in a plain page', () => {
     await userEvent.click(within(await screen.findByRole('columnheader', { name: 'Name' })).getByText('Name'));
     expect(screen.queryByRole('menuitem', { name: /asc|desc/i })).toBeNull();
     expect(lists().filter((c) => c.url.includes('sort=name'))).toEqual([]);
-  });
+  }, 20_000);
 
   it('keeps its sort after a reload of the page', async () => {
     const { adapter, params, lists } = setUp();

@@ -9,6 +9,7 @@ import { ActionMenu } from '@/components/platform/resource-actions/action-menu';
 import type { ResourceAction, ResourceListConfig } from '@/components/platform/resource-list';
 import { StatusBadge } from '@/components/platform/status-badge';
 import { useDatetime } from '@/hooks/use-datetime';
+import { useMediaQuery } from '@/hooks/use-media-query';
 import { toast } from '@/lib/toast';
 import type { FilterFieldDef, ListQuery } from '@/types/resource';
 import { useLeadCapture } from '../context';
@@ -44,6 +45,7 @@ export function useLeadDeliveriesListConfig(): ResourceListConfig<DeliveredLead>
   const { list, sendAgain } = useDeliveredLeadCalls();
   const { data: sources } = useLeadSources();
   const { formatDmyDateTime } = useDatetime();
+  const isPhone = useMediaQuery('(max-width: 639px)');
 
   // Its own identity: the list must not read again when the source names arrive.
   // One request at a time: a newer one, or leaving the list, cancels the last.
@@ -87,9 +89,10 @@ export function useLeadDeliveriesListConfig(): ResourceListConfig<DeliveredLead>
 
     const columns: ColumnDef<DeliveredLead>[] = [
       // First = the column a phone keeps in view beside the row's menu.
+      // There it leaves room for a whole time between the two.
       // The one column that does not sort: the name is stored encrypted.
-      column('name', words.fieldTypeName, 180, (r) => r.name, { sortable: false }),
-      column('receivedAt', words.received, 200, (r) => formatDmyDateTime(r.receivedAt)),
+      column('name', words.fieldTypeName, isPhone ? 120 : 180, (r) => r.name, { sortable: false }),
+      column('receivedAt', words.received, 210, (r) => formatDmyDateTime(r.receivedAt)),
       column('deliveryStatus', words.deliveryTitle, 130, (r) => r.deliveryStatus, {
         cell: (r) => <StatusBadge status={r.deliveryStatus} registry={statuses} />,
       }),
@@ -98,7 +101,7 @@ export function useLeadDeliveriesListConfig(): ResourceListConfig<DeliveredLead>
       column('formName', words.form, 180, (r) => r.formName),
       column('email', words.fieldTypeEmail, 220, (r) => r.email),
       column('phone', words.fieldTypePhone, 160, (r) => r.phone),
-      column('lastAttemptAt', words.lastSent, 200, (r) => (r.lastAttemptAt ? formatDmyDateTime(r.lastAttemptAt) : null)),
+      column('lastAttemptAt', words.lastSent, 210, (r) => (r.lastAttemptAt ? formatDmyDateTime(r.lastAttemptAt) : null)),
       column('lastError', words.reason, 220, (r) => r.lastError),
       column('isTest', words.testLead, 110, (r) => (r.isTest ? words.yes : words.no)),
       {
@@ -126,7 +129,7 @@ export function useLeadDeliveriesListConfig(): ResourceListConfig<DeliveredLead>
     ];
 
     return { actions, columns };
-  }, [formatDmyDateTime, sendAgain, statuses, words]);
+  }, [formatDmyDateTime, isPhone, sendAgain, statuses, words]);
 
   return useMemo<ResourceListConfig<DeliveredLead>>(() => {
     const filterFields: FilterFieldDef[] = [
@@ -159,6 +162,7 @@ export function useLeadDeliveriesListConfig(): ResourceListConfig<DeliveredLead>
       viewKey: 'lead-capture.delivered-leads',
       pageTitle: words.deliveredTitle,
       columns,
+      pinRowActions: true, // wider than a 1280 px screen
       getRowId: (r) => r.id,
       rowHref: () => '#',
       fetcher,
