@@ -157,7 +157,7 @@ export function useAutocountPullListConfig({
               {row.original.createdAt ? formatDateTime(row.original.createdAt) : '-'}
             </span>
           ) : null,
-        size: 170,
+        size: 210,
         enableSorting: false,
       },
       {
@@ -171,7 +171,7 @@ export function useAutocountPullListConfig({
               {row.original.lastUsedAt ? formatDateTime(row.original.lastUsedAt) : 'Never'}
             </span>
           ) : null,
-        size: 170,
+        size: 210,
         enableSorting: false,
       },
       {
@@ -295,7 +295,7 @@ export function useAutocountPullListConfig({
               {row.original.extractedAt ? formatDateTime(row.original.extractedAt) : '-'}
             </span>
           ) : null,
-        size: 170,
+        size: 210,
         enableSorting: false,
       },
       {
@@ -309,7 +309,7 @@ export function useAutocountPullListConfig({
               {row.original.expiresAt ? formatDateTime(row.original.expiresAt) : '-'}
             </span>
           ) : null,
-        size: 170,
+        size: 210,
         enableSorting: false,
       },
       {

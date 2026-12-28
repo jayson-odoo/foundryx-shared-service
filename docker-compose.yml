@@ -30,6 +30,7 @@ x-backend-env: &backend-env
   # here: it is the tenant's Anthropic connection (Settings > Integrations, Fernet).
   PLANNER3D_RUNNER_URL: ${PLANNER3D_RUNNER_URL:-http://planner3d_runner:8012}
   PLANNER3D_CLAUDE_ENABLED: ${PLANNER3D_CLAUDE_ENABLED:-true}
+  PLANNER3D_MAX_QUEUED_JOBS: ${PLANNER3D_MAX_QUEUED_JOBS:-20}   # open 3D jobs one tenant may have
   API_HOST: 0.0.0.0
   API_PORT: 8001
   WORKERS: ${BACKEND_WORKERS:-4}

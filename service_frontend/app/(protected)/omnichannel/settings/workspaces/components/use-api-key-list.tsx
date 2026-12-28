@@ -183,7 +183,7 @@ export function useApiKeyList(
             {row.original.lastUsedAt ? formatDateTime(row.original.lastUsedAt) : 'Never'}
           </span>
         ),
-        size: 180,
+        size: 210,
         enableSorting: true,
       },
       {

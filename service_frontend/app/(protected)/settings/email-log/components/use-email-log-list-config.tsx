@@ -104,7 +104,7 @@ export function useEmailLogListConfig(): ResourceListConfig<EmailLogListItem> {
                 {formatDateTime(row.original.createdAt)}
               </span>
             ),
-          size: 160,
+          size: 210,
           enableSorting: true,
         },
         {
@@ -120,7 +120,7 @@ export function useEmailLogListConfig(): ResourceListConfig<EmailLogListItem> {
                 {row.original.sentAt ? formatDateTime(row.original.sentAt) : '-'}
               </span>
             ),
-          size: 160,
+          size: 210,
           enableSorting: true,
         },
       ],

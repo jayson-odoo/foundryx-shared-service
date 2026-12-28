@@ -154,7 +154,7 @@ describe('Settings → Meetings, Bot runs', () => {
     render(<MeetingsSettingsView />);
 
     expect(await screen.findByText('Connected')).toBeInTheDocument();
-    expect(await screen.findByText(/24 Aug 2026/)).toBeInTheDocument();
+    expect(await screen.findByText(/24\/08\/2026/)).toBeInTheDocument();
   });
 });
 

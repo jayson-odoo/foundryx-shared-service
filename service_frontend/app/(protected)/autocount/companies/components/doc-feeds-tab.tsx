@@ -5,6 +5,7 @@ import { ApiError } from '@/lib/api-client';
 import { toast } from '@/lib/toast';
 import { ResourceList } from '@/components/platform/resource-list';
 import { useAutocountDocFeeds } from '@/hooks/use-autocount-doc-feeds';
+import { readDocFeedRuns, useFollowEtlRun } from '@/hooks/use-follow-etl-run';
 import { autocountService } from '@/services/autocount-service';
 import type { DocFeedBackfillStartInput, DocFeedKey, DocFeedRun, DocFeedUpdateInput } from '@/types/autocount';
 import { DocFeedBackfillDialog } from './doc-feed-backfill-dialog';
@@ -40,6 +41,8 @@ export function DocFeedsTab({ companyId }: { companyId: string }) {
     await reload();
     setListsKey((k) => k + 1);
   }, [reload]);
+  const rereadAll = useCallback(() => void refreshAll(), [refreshAll]);
+  const followRun = useFollowEtlRun(companyId, rereadAll, readDocFeedRuns);
 
   const feeds = view?.feeds ?? [];
   const eligibleConnections = view?.eligibleConnections ?? [];
@@ -47,14 +50,15 @@ export function DocFeedsTab({ companyId }: { companyId: string }) {
   const runNow = useCallback(
     async (feed: DocFeedKey, kind: 'poll' | 'sweep') => {
       try {
-        await autocountService.runDocFeed(companyId, feed, { kind });
+        const { jobId } = await autocountService.runDocFeed(companyId, feed, { kind });
         toast.success(kind === 'sweep' ? 'Re-check started.' : 'Run started.');
         await refreshAll();
+        followRun(feed, jobId);
       } catch (error) {
         toast.error(errorMessage(error, 'That run could not be started.'));
       }
     },
-    [companyId, refreshAll],
+    [companyId, followRun, refreshAll],
   );
 
   const stopBackfill = useCallback(

@@ -74,7 +74,7 @@ export function SnapshotsGrid({ snapshots, currentDocDate }: SnapshotsGridProps)
         </Link>
       ),
     },
-    { id: 'built', header: 'Built', cell: ({ row }) => formatDateTime(row.original.createdAt) },
+    { id: 'built', header: 'Built', cell: ({ row }) => formatDateTime(row.original.createdAt), size: 210 },
     {
       id: 'range',
       header: 'Range',
@@ -82,12 +82,14 @@ export function SnapshotsGrid({ snapshots, currentDocDate }: SnapshotsGridProps)
         `${formatVendorDay(row.original.fromDay)} to ${formatVendorDay(row.original.toDay)}${
           row.original.byNumber ? ' · by number' : ''
         }`,
+      size: 330,
     },
     { id: 'docDate', header: 'DocDate then', cell: ({ row }) => formatVendorDay(row.original.docDate) },
     {
       id: 'lastModified',
       header: 'Last modified then',
       cell: ({ row }) => formatVendorDateTime(row.original.lastModified),
+      size: 210,
     },
     {
       id: 'inRange',

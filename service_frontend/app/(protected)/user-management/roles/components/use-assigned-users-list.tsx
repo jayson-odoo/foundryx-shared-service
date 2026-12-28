@@ -11,6 +11,7 @@ import type { FilterFieldDef } from '@/types/resource';
 import type { RoleUser } from '@/types/role';
 import { applyClientQuery, type ClientListSpec } from '@/lib/client-list-query';
 import { useDatetime } from '@/hooks/use-datetime';
+import { useMediaQuery } from '@/hooks/use-media-query';
 import { roleService } from '@/services/role-service';
 import { DataGridColumnHeader } from '@/components/ui/data-grid-column-header';
 import { ClampedText } from '@/components/platform/clamped-text';
@@ -82,6 +83,7 @@ export function useAssignedUsersList({
 }: UseAssignedUsersListParams): ResourceListConfig<RoleUser> {
   const router = useRouter();
   const { formatDmyDateTime } = useDatetime();
+  const isPhone = useMediaQuery('(max-width: 639px)');
 
   return useMemo<ResourceListConfig<RoleUser>>(() => {
     const actions: ResourceAction<RoleUser>[] = [
@@ -117,7 +119,8 @@ export function useAssignedUsersList({
             <ClampedText text={row.original.name ?? '-'} lines={1} />
           </Link>
         ),
-        size: 180,
+        // The first column stays in view on a phone: leave room for a whole time beside it.
+        size: isPhone ? 120 : 180,
         enableSorting: true,
       },
       {
@@ -147,7 +150,7 @@ export function useAssignedUsersList({
             className="text-sm text-muted-foreground"
           />
         ),
-        size: 180,
+        size: 210,
         enableSorting: true,
       },
       {
@@ -221,6 +224,7 @@ export function useAssignedUsersList({
       pinRowActions: true,
     };
   }, [
+    isPhone,
     roleId,
     version,
     editing,
