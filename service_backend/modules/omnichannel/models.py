@@ -1081,6 +1081,11 @@ class IncomingWebhook(OmniBase):
     last_body_json = Column(JSON(none_as_null=True), nullable=True)
     last_run_id = Column(String, nullable=True)
     last_contact_id = Column(String, nullable=True)
+    # `apikey:<id>` of the key that last made the secret; NULL = made before
+    # the key was recorded.
+    created_by = Column(String, nullable=True)
+    # Set when the address was switched off; a new secret clears it.
+    disabled_at = Column(UTCDateTime(), nullable=True)
     created_at = Column(UTCDateTime(), server_default=func.now(), nullable=False)
 
     __table_args__ = (
@@ -1424,6 +1429,39 @@ class ContactErasure(OmniBase):
         ),
         Index("ix_contact_erasures_tenant_erased", "tenant_id", "erased_at"),
         Index("ix_contact_erasures_tenant_contact", "tenant_id", "contact_id"),
+    )
+
+
+class ApiKeyRevocation(OmniBase):
+    """One row per revoked workspace API key (#527): who revoked it, what they
+    chose for the items made with it, and which items were switched off. Kinds
+    and ids only. No foreign keys: the row outlives the items it names."""
+
+    __tablename__ = "api_key_revocations"
+
+    id = Column(String, primary_key=True, default=_uuid)
+    tenant_id = Column(String, nullable=False)
+    workspace_id = Column(String, nullable=False)
+    api_key_id = Column(String, nullable=False)
+    actor_kind = Column(String, nullable=False)  # staff | partner_key
+    actor_id = Column(String, nullable=True)
+    # switch_off | keep | pause_webhooks (a request that names no choice)
+    choice = Column(String, nullable=False)
+    # True when the items without a recorded key were chosen too.
+    unknown_choice = Column(Boolean, nullable=False)
+    switched_off_json = Column(JSON, nullable=False)  # [{"kind", "id"}]
+    revoked_at = Column(UTCDateTime(), nullable=False)
+
+    __table_args__ = (
+        CheckConstraint(
+            "actor_kind IN ('staff', 'partner_key')", name="ck_api_key_revocations_actor"
+        ),
+        CheckConstraint(
+            "choice IN ('switch_off', 'keep', 'pause_webhooks')",
+            name="ck_api_key_revocations_choice",
+        ),
+        Index("ix_api_key_revocations_tenant_revoked", "tenant_id", "revoked_at"),
+        Index("ix_api_key_revocations_tenant_key", "tenant_id", "api_key_id"),
     )
 
 
