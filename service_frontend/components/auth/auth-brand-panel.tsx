@@ -1,19 +1,20 @@
 import Link from 'next/link';
 import { toAbsoluteUrl } from '@/lib/helpers';
 import { cn } from '@/lib/utils';
+import { FoundryxWordmark } from '@/components/platform/branding/brand-mark';
 
 export interface AuthBrandPanelProps {
   /** Tagline shown under the logo. Empty/null = none (branded tenants, plan 03). */
   tagline?: string | null;
   /**
-   * Wordmark logo: /public path or full/data URL. `undefined` = Foundryx default;
+   * Wordmark logo: /public path or full/data URL. `undefined` = Foundryx text wordmark;
    * `null` = no logo - the panel shows `brandName` instead (a branded tenant
    * must NEVER fall back to the Foundryx wordmark - white-label rule).
    */
   logoSrc?: string | null;
   /** Text wordmark rendered when `logoSrc` is null (the tenant's name). */
   brandName?: string | null;
-  /** Illustration path/URL. null = hidden (branded tenants without one). */
+  /** Illustration path/URL. null (the default) = hidden. */
   illustrationSrc?: string | null;
   className?: string;
 }
@@ -30,9 +31,9 @@ const resolveSrc = (src: string): string =>
  */
 export function AuthBrandPanel({
   tagline = 'One platform, every conversation.',
-  logoSrc = '/media/foundryx/foundryx-logo.png',
+  logoSrc,
   brandName,
-  illustrationSrc = '/media/foundryx/auth-illustration.svg',
+  illustrationSrc = null,
   className,
 }: AuthBrandPanelProps) {
   return (
@@ -44,7 +45,9 @@ export function AuthBrandPanel({
     >
       <div className="flex flex-col gap-5 p-10 lg:p-16">
         <Link href="/" className="inline-flex">
-          {logoSrc ? (
+          {logoSrc === undefined ? (
+            <FoundryxWordmark className="h-10 text-primary-foreground" />
+          ) : logoSrc ? (
             <img
               src={resolveSrc(logoSrc)}
               className="h-10 w-auto max-w-none"

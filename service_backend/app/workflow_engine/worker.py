@@ -800,11 +800,42 @@ def omnichannel_wait_sweep_task() -> dict:
     _ensure_module_nodes()
     db = SessionLocal()
     try:
+        try:
+            # Files no automation names any more (ecohub-nextjs #1477).
+            from modules.omnichannel.services.workflow_files import sweep_unused_files
+
+            sweep_unused_files(db)
+        except Exception:  # noqa: BLE001 - never holds up the wait sweep
+            logger.exception("workflow file sweep failed")
+            db.rollback()
+        try:
+            # Incoming webhook requests whose time window has passed (#526).
+            from modules.omnichannel.services.incoming_webhooks import sweep_requests
+
+            sweep_requests(db)
+        except Exception:  # noqa: BLE001 - never holds up the wait sweep
+            logger.exception("incoming webhook request sweep failed")
+            db.rollback()
         return sweep_due_waits(db)
     except Exception:  # noqa: BLE001 - a bad tick never kills the beat loop
         logger.exception("omnichannel wait sweep tick failed")
         db.rollback()
         return {"resumed": 0, "discarded": 0}
+    finally:
+        db.close()
+
+
+@celery_app.task(name="omnichannel.wait_deadline")
+def omnichannel_wait_deadline_task(wait_id: str, tenant_id: str) -> dict:
+    """One short wait's own timer, so it ends on time rather than at the next
+    sweep. Harmless when the wait is gone or not yet due."""
+    from app.database import SessionLocal
+    from modules.omnichannel.services.workflow_waits import sweep_due_waits
+
+    _ensure_module_nodes()
+    db = SessionLocal()
+    try:
+        return sweep_due_waits(db, only=(wait_id, tenant_id))
     finally:
         db.close()
 

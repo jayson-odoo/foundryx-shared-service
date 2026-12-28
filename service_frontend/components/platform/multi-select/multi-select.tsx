@@ -51,6 +51,9 @@ export interface MultiSelectProps {
    */
   ariaLabel?: string;
   id?: string;
+  /** Put `id` and `ariaLabel` on the trigger in the current look too. Off by default:
+   * the switch-off parity pages keep their exact markup. */
+  named?: boolean;
 }
 
 /**
@@ -74,6 +77,9 @@ function MultiSelectLegacy({
   className,
   disabled = false,
   onQueryChange,
+  ariaLabel,
+  named = false,
+  id,
 }: MultiSelectProps) {
   const [open, setOpen] = useState(false);
   const [query, setQuery] = useState('');
@@ -100,6 +106,8 @@ function MultiSelectLegacy({
           variant="outline"
           size={size === 'sm' ? 'sm' : 'md'}
           role="combobox"
+          id={named ? id : undefined}
+          aria-label={named ? ariaLabel : undefined}
           aria-expanded={open}
           disabled={disabled}
           className={cn(

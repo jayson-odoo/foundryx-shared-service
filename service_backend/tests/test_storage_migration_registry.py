@@ -242,6 +242,7 @@ NOT_STORAGE_KEYS = {
     ]},
     ("ideas", "intake_definition_key"): "identifier of an intake definition",
     ("lc_source", "source_key"): "lead-source identifier",
+    ("incoming_webhook_requests", "request_key"): "SHA-256 of a webhook event id",
     ("meetings", "dedupe_key"): "meeting de-duplication hash",
     # Written by the bot worker as a worker-host path / artefact reference
     # (LocalArtifacts.key_of), never through tenant StorageService.

@@ -17,6 +17,9 @@ Release tag: `foundryx-shared-service-client-v0.4.0`. 0.3.0 is the Google Forms 
 ### Added
 - `GET /api/v1/lead-capture/delivered-leads` and `POST /api/v1/lead-capture/delivered-leads/{lead_id}/send-again`, both with `sourceIds`.
 - `RequestOptions.signal`: cancels a call.
+- A request body that is `FormData` is sent as it is (a file upload).
+- The workflow file upload route (`POST /workflows/files`).
+- The secret header routes (`POST /workflows/secrets`, `PUT /workflows/secrets/{secret_id}`).
 
 ## [0.3.0] - 2026-12-22
 

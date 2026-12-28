@@ -25,6 +25,7 @@ from sqlalchemy.orm import Session
 
 from app.services.url_guard import UrlGuardError, call_within
 from app.workflow_engine.actions.http_actions import perform_request
+from app.workflow_engine.context import step_key
 
 from ..models import WebhookEndpoint
 from ..security import decrypt_secret
@@ -82,8 +83,7 @@ def call_host_update_field(
     if endpoint is None:
         raise action_error("No host app is registered for this workspace.")
     run_id = str(ctx.get("_workflow.runId") or "")
-    node_id = str(ctx.get("_workflow.nodeId") or "")
-    event_id = f"{run_id}:{node_id}"
+    event_id = step_key(ctx)
     envelope = build_envelope(
         EVENT_TYPE,
         workspace_id,

@@ -12,7 +12,15 @@ export { mapCatalog } from './catalog';
 export type {
   HostContactField,
   HostContactFields,
+  ContactTagCreator,
+  HostStaff,
+  HostStaffMember,
+  IncomingWebhooks,
+  IncomingWebhookSettings,
+  WorkflowFiles,
+  WorkflowSecrets,
 } from '@/components/platform/workflow-canvas/builder-adapter';
+export type { SavedWorkflowSecret, UploadedWorkflowFile } from '@/types/workflows';
 export type {
   DefinitionIssue,
   PackageWorkflow,
