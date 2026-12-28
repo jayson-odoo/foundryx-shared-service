@@ -1510,6 +1510,26 @@ class ApiKeyListResponse(ApiModel):
     data: List[ApiKeyItem]
 
 
+class KeyMadeItem(ApiModel):
+    id: str
+    name: str
+    isOn: bool
+
+
+class UnknownKeyItems(ApiModel):
+    """Items still on whose key was not recorded when they were made."""
+
+    outgoingWebhooks: List[KeyMadeItem]
+    incomingWebhooks: List[KeyMadeItem]
+
+
+class KeyMadeItemsResponse(ApiModel):
+    outgoingWebhooks: List[KeyMadeItem]
+    incomingWebhooks: List[KeyMadeItem]
+    automations: List[KeyMadeItem]
+    unknownKey: UnknownKeyItems
+
+
 class ApiKeyCreateRequest(ApiModel):
     name: str
 

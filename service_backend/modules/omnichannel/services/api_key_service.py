@@ -11,12 +11,13 @@ import hashlib
 import hmac
 import secrets
 from datetime import datetime, timezone
-from typing import Dict, Iterable, List, Optional, Tuple
+from typing import Any, Dict, Iterable, List, Optional, Tuple
 
 from sqlalchemy import func
 from sqlalchemy.orm import Session
 
 from ..models import WebhookEndpoint, WorkspaceApiKey, Workspace
+from .key_items_service import KeyItemsService
 from .webhook_service import WebhookService
 
 KEY_SCHEME = "fxw_live_"
@@ -109,6 +110,21 @@ class ApiKeyService:
             .order_by(WorkspaceApiKey.created_at.desc())
             .all()
         )
+
+    def made_items(self, tenant_id: str, workspace_id: str, key_id: str) -> Dict[str, Any]:
+        """The webhooks and automations made with a key of this workspace."""
+        found = (
+            self.db.query(WorkspaceApiKey.id)
+            .filter(
+                WorkspaceApiKey.id == key_id,
+                WorkspaceApiKey.tenant_id == tenant_id,
+                WorkspaceApiKey.workspace_id == workspace_id,
+            )
+            .first()
+        )
+        if found is None:
+            raise ValueError("API key not found.")
+        return KeyItemsService(self.db).made_items(tenant_id, workspace_id, key_id)
 
     def active_endpoint_counts(self, tenant_id: str, workspace_id: str) -> Dict[str, int]:
         """ACTIVE webhook endpoints per owning key id, one grouped query."""

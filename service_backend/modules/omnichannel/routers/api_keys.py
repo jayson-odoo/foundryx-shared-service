@@ -20,6 +20,7 @@ from ..schemas import (
     ApiKeyItem,
     ApiKeyListResponse,
     ApiKeyMintResponse,
+    KeyMadeItemsResponse,
 )
 from ..services.api_key_service import KEY_SCHEME, ApiKeyService
 
@@ -68,6 +69,21 @@ def mint_api_key(
     except ValueError as exc:
         raise HTTPException(status_code=404, detail=str(exc)) from exc
     return ApiKeyMintResponse(key=_to_item(row), fullKey=full_key)
+
+
+@router.get("/{workspace_id}/api-keys/{key_id}/made-items", response_model=KeyMadeItemsResponse)
+def list_made_items(
+    workspace_id: str,
+    key_id: str,
+    db: Session = Depends(get_db),
+    user: User = Depends(require_permission("api_keys.manage")),
+) -> KeyMadeItemsResponse:
+    """What was made with the key, by name, for the revoke dialog."""
+    try:
+        items = ApiKeyService(db).made_items(user.tenant_id, workspace_id, key_id)
+    except ValueError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    return KeyMadeItemsResponse(**items)
 
 
 @router.post("/{workspace_id}/api-keys/{key_id}/revoke", response_model=ApiKeyItem)
