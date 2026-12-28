@@ -372,6 +372,7 @@ class InboundService:
                 text=row.body,
                 arrived_at=arrived_at,
                 location=row.payload_json if row.message_type == "LOCATION" else None,
+                message_id=row.id,
             )
         except Exception:  # noqa: BLE001 - a broken wait never drops a message
             logger.exception("workflow wait resume failed for inbound message %s", row.id)

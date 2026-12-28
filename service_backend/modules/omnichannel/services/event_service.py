@@ -180,7 +180,11 @@ def _close_reason_label(db: Session, tenant_id: str, close_reason_id: Optional[s
 
 
 def _resolve_active_channel_id(
-    db: Session, contact: Contact, *, at: Optional[datetime] = None
+    db: Session,
+    contact: Contact,
+    *,
+    at: Optional[datetime] = None,
+    only: Optional[List[str]] = None,
 ) -> Optional[str]:
     """Plan 31 S3 review SF-1: `record()`'s callers (`patch_thread`'s manual
     reopen/unsnooze, `omnichannel.open_conversation`) have no `channel_id` to
@@ -190,7 +194,8 @@ def _resolve_active_channel_id(
     the `omnichannel.conversation_opened` trigger's Channel filter work off
     every "opened" path, not just inbound.
 
-    `at` answers as of that moment: later messages do not count. Two messages
+    `at` answers as of that moment: later messages do not count. `only` counts
+    just the messages with these ids. Two messages
     of one moment are ordered by id, so the answer is always the same one."""
     query = db.query(ConversationMessage.channel_id).filter(
         ConversationMessage.tenant_id == contact.tenant_id,
@@ -199,6 +204,8 @@ def _resolve_active_channel_id(
     )
     if at is not None:
         query = query.filter(ConversationMessage.created_at <= at)
+    if only is not None:
+        query = query.filter(ConversationMessage.id.in_(only))
     row = query.order_by(
         ConversationMessage.created_at.desc(), ConversationMessage.id.desc()
     ).first()

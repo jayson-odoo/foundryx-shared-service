@@ -813,6 +813,7 @@ def resume_run(
     output: Dict[str, Any],
     branch: Optional[str] = None,
     failure: Optional[str] = None,
+    context: Optional[Dict[str, Any]] = None,
 ) -> Optional[WorkflowRun]:
     """Continue a parked run from ``node_id`` with that node's final ``output``
     (plan sprint-4/31 S4, D-A5-6, AC-WFP-42).
@@ -832,6 +833,8 @@ def resume_run(
     ``failure`` says the parked step could not finish: it takes its Failed path
     when one is wired, and ends the run as a failed step does otherwise.
 
+    ``context`` is put on the parked run context, saved with the resume.
+
     Returns ``None`` (never raises) when the run is gone or is no longer parked
     at that node - a duplicate resume (two inbound messages, a sweep racing a
     reply) must be a silent no-op, not an error."""
@@ -849,7 +852,7 @@ def resume_run(
         return None
 
     state = dict(run.resume_state_json or {})
-    ctx: Dict[str, Any] = dict(state.get("ctx") or {})
+    ctx: Dict[str, Any] = {**(state.get("ctx") or {}), **(context or {})}
     active = set(state.get("active") or [])
     completed_stateful = set(state.get("completedStateful") or [])
     index = int(state.get("index") or 0)
