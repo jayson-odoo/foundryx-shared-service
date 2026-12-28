@@ -358,7 +358,7 @@ def test_migration_is_the_single_head_and_the_column_is_nullable():
     mod = importlib.import_module("modules.omnichannel.alembic.versions.0035_omni_msg_referral")
     merge = importlib.import_module("modules.omnichannel.alembic.versions.20261222_1258_omni_merge_heads")
     manifest = {**json.loads((Path(mod.__file__).parents[2] / "manifest.json").read_text()), "_dir": "omnichannel"}
-    later, files, events, runs, hooks, joined = (
+    later, files, events, runs, hooks, joined, requests = (
         importlib.import_module(f"modules.omnichannel.alembic.versions.{name}")
         for name in (
             "20261227_1400_omni_host_keys",
@@ -367,9 +367,11 @@ def test_migration_is_the_single_head_and_the_column_is_nullable():
             "20261228_0200_omni_contact_runs",
             "20261228_0300_omni_hooks_in",
             "20261228_0400_omni_merge",
+            "20261228_0500_omni_hook_requests",
         )
     )
-    assert module_code_head(manifest) == joined.revision == "20261228_0400_omni_merge"
+    assert module_code_head(manifest) == requests.revision == "20261228_0500_omni_hook_requests"
+    assert requests.down_revision == joined.revision
     assert joined.down_revision == (files.revision, hooks.revision)
     chain = (hooks.down_revision, runs.down_revision, events.down_revision, files.down_revision)
     assert chain == (runs.revision, events.revision, later.revision, later.revision)
