@@ -1160,11 +1160,13 @@ NEW_HOOK = "https://hooks.example.com/changed"
 
 
 def _revoke_on_another_session(session_factory, ws, key_id):
-    from modules.omnichannel.services.api_key_service import ApiKeyService
+    from modules.omnichannel.services.api_key_service import ApiKeyService, RevokeActor, RevokeChoice
 
     other = session_factory()
     try:
-        ApiKeyService(other).revoke(key_id, DEFAULT_TENANT_ID, ws)
+        ApiKeyService(other).revoke(
+            key_id, DEFAULT_TENANT_ID, ws, RevokeChoice(), RevokeActor("staff", "u")
+        )
     finally:
         other.close()
 

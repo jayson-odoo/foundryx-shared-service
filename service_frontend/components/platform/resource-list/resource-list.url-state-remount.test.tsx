@@ -16,7 +16,9 @@ import type { ColumnDef } from '@tanstack/react-table';
 import { act, render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { FxResourceList } from '@/components/fx/list/fx-resource-list';
 import { decodeListQuery, encodeListQuery } from '@/lib/list-context';
+import { writeListUrlState } from '@/lib/list-url-state';
 import { ResourceList } from './resource-list';
 import type { ResourceListConfig } from './types';
 
@@ -96,6 +98,49 @@ afterEach(() => {
 });
 
 describe('ResourceList URL state survives a remount', () => {
+  it.each([
+    ['the current look', ResourceList],
+    ['the new look', FxResourceList],
+  ])('%s opens clean for another source on the same page (Leads)', async (look, List) => {
+    const own = { ...config(), viewKey: `leads.${look}` };
+    const first = render(<List config={own} />);
+    await waitFor(() => expect(fetcher).toHaveBeenCalled());
+    first.unmount();
+    fetcher.mockClear();
+    // The router is already on the new source; Next changes the address bar after the render.
+    routerSearch = new URLSearchParams({ source: 'b' });
+    render(<List config={own} />);
+    await waitFor(() => expect(fetcher).toHaveBeenCalled());
+    expect(fetcher.mock.calls[0][0].search).toBe('');
+  });
+
+  it.each([
+    ['the current look', ResourceList],
+    ['the new look', FxResourceList],
+  ])('%s remembers what it wrote to the address itself (F309)', async (look, List) => {
+    const own = { ...config(), viewKey: `records.${look}` };
+    const first = render(<List config={own} />);
+    await waitFor(() => expect(fetcher).toHaveBeenCalled());
+    first.unmount();
+    fetcher.mockClear();
+    routerSearch = new URLSearchParams(); // the router never saw the list's own write
+    render(<List config={own} />);
+    await waitFor(() => expect(fetcher).toHaveBeenCalled());
+    expect(fetcher.mock.calls[0][0].search).toBe('old');
+  });
+
+  it.each([
+    ['the current look', ResourceList],
+    ['the new look', FxResourceList],
+  ])('%s opens a list mounted again with its own last state (F309)', async (_look, List) => {
+    // Document types: saving mounts the list again, and the router still knows the page-load address.
+    const now = { page: 0, pageSize: 25, search: 'new', sort: null, filter: null, statusView: 'active' as const };
+    writeListUrlState('records.list', encodeListQuery(now));
+    render(<List config={config()} />);
+    await waitFor(() => expect(fetcher).toHaveBeenCalled());
+    expect(fetcher.mock.calls[0][0].search).toBe('new');
+  });
+
   it('a list mounted again (Pull only -> Push) restores the CURRENT search, not the page-load one', async () => {
     const user = userEvent.setup();
     const first = render(<ResourceList config={config()} hideHeader restoreFromCtx />);

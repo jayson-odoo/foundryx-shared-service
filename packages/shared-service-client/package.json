@@ -1,6 +1,6 @@
 {
   "name": "@foundryx/shared-service-client",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "description": "Generated types and a small fetch transport for the Foundryx shared service public API (workflows and business hours).",
   "type": "module",
   "license": "UNLICENSED",

@@ -207,6 +207,29 @@ describe('built workflow builder against a captured catalog', () => {
     expect(within(await screen.findByRole('listbox')).getByText('Preferred colour')).toBeInTheDocument();
   });
 
+  it("picks Assign to's person from the host's staff", async () => {
+    const assign = {
+      type: 'omnichannel.assign_to',
+      kind: 'action',
+      label: 'Assign to',
+      description: 'Ask the host app to assign the chat.',
+      fields: [{ key: 'staffId', label: 'Person', type: 'hostStaff', required: true, options: null, showWhen: null, mergeable: false }],
+      outputs: [{ key: 'assigned', label: 'Was anyone assigned' }],
+    };
+    const stored = withNodes({ id: 'n2', kind: 'action', type: 'omnichannel.assign_to', config: {} });
+    const { fetch } = serviceFetch({ ...SERVED, nodes: [...SERVED.nodes, assign] }, stored);
+    const adapter = {
+      ...createKeyAdapter({ basePath: BASE, fetch }),
+      staff: { list: async () => [{ id: 'user_a', name: 'Aina' }] },
+    };
+    render(<WorkflowEditor adapter={adapter} workflowId={WORKFLOW.id} />);
+    fireEvent.click(await screen.findByTestId('workflow-node-n2'));
+    const person = await screen.findByRole('combobox', { name: 'Person' });
+    await waitFor(() => expect(person).not.toBeDisabled());
+    fireEvent.click(person);
+    expect(within(await screen.findByRole('listbox')).getByText('Aina')).toBeInTheDocument();
+  });
+
   it('offers the entity the server lists on the entity shortcut trigger', async () => {
     const stored = withNodes({
       id: 'n2',

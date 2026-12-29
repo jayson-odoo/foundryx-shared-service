@@ -8,7 +8,7 @@
  */
 import type { WizardConsumerField, WizardPage, WizardQuestion } from '../types/lead-capture-wizard';
 
-export type WizardStepKey = 'channel' | 'signin' | 'page' | 'forms' | 'fields' | 'test' | 'copy' | 'account';
+export type WizardStepKey = 'channel' | 'signin' | 'page' | 'forms' | 'fields' | 'test' | 'copy' | 'account' | 'form';
 
 export interface WizardStepDef {
   key: WizardStepKey;
@@ -48,14 +48,36 @@ export const GOOGLE_SIGNIN_STEPS: readonly WizardStepDef[] = [
   { key: 'fields', label: 'Fields', question: 'Where does each answer go?' },
 ];
 
-/** The steps of the chosen channel (Facebook until one is chosen). */
-export function stepsFor(channel: string | null | undefined, googleSignIn = false): readonly WizardStepDef[] {
-  if (channel !== 'google') return WIZARD_STEPS;
-  return googleSignIn ? GOOGLE_SIGNIN_STEPS : GOOGLE_STEPS;
+/** Google Forms: the one form is chosen in Google's own picker, read once and
+ * live at once, so there is no test lead and nothing to map before it works. */
+export const FORM_STEPS: readonly WizardStepDef[] = [
+  WIZARD_STEPS[0],
+  { key: 'signin', label: 'Sign in', question: 'Sign in to Google' },
+  { key: 'form', label: 'Form', question: 'Which Google Form?' },
+];
+
+const AFTER_FORMS: ReadonlySet<WizardStepKey> = new Set<WizardStepKey>(['fields', 'test']);
+
+/** The steps of the chosen channel (Facebook until one is chosen). With
+ * `endAtForms` the opener does the fields and the test itself. */
+export function stepsFor(
+  channel: string | null | undefined,
+  googleSignIn = false,
+  endAtForms = false,
+): readonly WizardStepDef[] {
+  let steps = WIZARD_STEPS;
+  if (channel === 'google_forms') steps = FORM_STEPS;
+  else if (channel === 'google') steps = googleSignIn ? GOOGLE_SIGNIN_STEPS : GOOGLE_STEPS;
+  return endAtForms ? steps.filter((d) => !AFTER_FORMS.has(d.key)) : steps;
 }
 
 function stepsOf(s: WizardState): readonly WizardStepDef[] {
-  return stepsFor(s.channel, s.googleSignIn);
+  return stepsFor(s.channel, s.googleSignIn, s.endAtForms);
+}
+
+/** Every step answered and nothing left to confirm: the page finishes itself. */
+export function endsByItself(s: WizardState): boolean {
+  return currentStep(s) === null && (s.endAtForms || s.channel === 'google_forms');
 }
 
 export interface GuidedSecret {
@@ -88,6 +110,10 @@ export interface WizardState {
   accountId: string | null;
   /** The chosen account's lead forms (set = the Account step is answered). */
   googleForms: WizardPage[] | null;
+  /** Google Forms: the connected form's title. */
+  connectedForm: string | null;
+  /** The opener asked the page to end once the forms are chosen. */
+  endAtForms: boolean;
 }
 
 export const INITIAL_WIZARD_STATE: WizardState = {
@@ -109,6 +135,8 @@ export const INITIAL_WIZARD_STATE: WizardState = {
   googleAccounts: null,
   accountId: null,
   googleForms: null,
+  connectedForm: null,
+  endAtForms: false,
 };
 
 /** Has this step got its answer? */
@@ -130,6 +158,8 @@ export function isAnswered(step: WizardStepKey, s: WizardState): boolean {
       return s.copyConfirmed;
     case 'account':
       return s.googleForms !== null;
+    case 'form':
+      return s.connectedForm !== null;
     default:
       return false;
   }
@@ -199,6 +229,8 @@ export function answerLabel(
             ? (extras.formNames?.[s.formIds[0]] ?? '1 form')
             : `${s.formIds.length} forms`,
       };
+    case 'form':
+      return { text: s.connectedForm ?? '' };
     case 'fields':
       return { text: 'Mapped' };
     case 'test':
@@ -250,6 +282,7 @@ export type WizardErrorScreen =
   | 'leads-access' // E3
   | 'page-in-use' // E4
   | 'reconnect' // E5
+  | 'form-refused' // Google Forms: choose again
   | 'expired'
   | 'generic';
 
@@ -263,6 +296,10 @@ export function errorScreenFor(code: string | null | undefined): WizardErrorScre
     case 'token_invalid':
     case 'LOGIN_REQUIRED':
       return 'reconnect';
+    case 'google_refused':
+    case 'invalid_form_id':
+    case 'wrong_form':
+      return 'form-refused';
     case 'SESSION_EXPIRED':
     case 'invalid_token':
       return 'expired';

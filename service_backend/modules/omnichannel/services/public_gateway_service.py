@@ -153,6 +153,13 @@ def _window_refusal(
     return err
 
 
+def _colleague(sender) -> Optional[str]:
+    """The person a send names, unless the caller says it was automatic."""
+    if sender is None or sender.automated:
+        return None
+    return sender.displayName
+
+
 def _attribution(sender) -> Optional[dict]:
     """`metadata_extra` for a send that names its consumer-side author
     (Track A S3); None leaves the send exactly as before."""
@@ -887,19 +894,98 @@ class PublicGatewayService:
             raise ApiError(409, "lifecycle_move_not_allowed", exc.message) from exc
         return self._after_patch(tenant_id, contact.id, thread, fmt=fmt)
 
-    def set_conversation_state(
-        self, tenant_id: str, workspace_id: str, identifier: str, *, open_: bool,
+    # ── tags and lifecycle stages ────────────────────────────────────────
+    def list_tags(self, tenant_id: str, workspace_id: str) -> list:
+        from .contact_tag_service import ContactTagService
+
+        return ContactTagService(self.db).list(workspace_id, tenant_id)
+
+    def create_tag(self, tenant_id: str, workspace_id: str, payload) -> tuple:
+        """``(tag, created)``. A name that exists, letter case ignored,
+        answers that tag."""
+        from .contact_tag_service import ContactTagService, TagValidationError
+
+        service = ContactTagService(self.db)
+        existing = service.find_by_name(workspace_id, tenant_id, payload.name or "")
+        if existing is not None:
+            return existing, False
+        try:
+            return service.create(workspace_id, tenant_id, payload), True
+        except TagValidationError as exc:
+            # Lost a race for the same new name: answer the winner.
+            existing = service.find_by_name(workspace_id, tenant_id, payload.name or "")
+            if existing is not None:
+                return existing, False
+            raise ApiError(422, "invalid_request", exc.message, {exc.field: exc.message}) from exc
+
+    def list_stages(self, tenant_id: str, workspace_id: str) -> list:
+        from .lifecycle_service import stages_for_workspace
+
+        return stages_for_workspace(self.db, tenant_id, workspace_id)
+
+    def change_contact_tags(
+        self,
+        tenant_id: str,
+        workspace_id: str,
+        identifier: str,
+        *,
+        add: list,
+        remove: list,
         fmt: str = FORMAT_GUIDE,
     ):
-        from .conversation_service import ConversationService, InvalidPatch
+        """Attach and detach tags by name, leaving the rest. The contact row is
+        locked while the set is read and written, so two callers adding
+        different tags both win. No change: nothing is written or sent."""
+        from .contact_tag_service import ContactTagService, TagValidationError
+        from .conversation_service import ConversationService
 
         contact = self._resolve_contact(tenant_id, workspace_id, identifier)
+        tags = ContactTagService(self.db)
+        try:
+            add_ids = tags.resolve_or_create_by_name(workspace_id, tenant_id, add)
+        except TagValidationError as exc:
+            raise ApiError(422, "invalid_request", exc.message, {exc.field: exc.message}) from exc
+        remove_ids = {
+            found.id
+            for found in (tags.find_by_name(workspace_id, tenant_id, name) for name in remove)
+            if found is not None
+        }
+        self.db.query(Contact.id).filter(
+            Contact.id == contact.id, Contact.tenant_id == tenant_id
+        ).with_for_update().first()
+        current = tags.tag_ids_for_contact(tenant_id, contact.id)
+        wanted = [i for i in dict.fromkeys([*current, *add_ids]) if i not in remove_ids]
+        service = ConversationService(self.db)
+        if set(wanted) == set(current):
+            self.db.commit()
+            return self._after_patch(tenant_id, contact.id, service.thread_item(contact), fmt=fmt)
+        thread = service.patch_thread(
+            contact.id, tenant_id, tag_ids=wanted, actor=None, assignment_source="api"
+        )
+        return self._after_patch(tenant_id, contact.id, thread, fmt=fmt)
+
+    def set_conversation_state(
+        self, tenant_id: str, workspace_id: str, identifier: str, *, open_: bool,
+        fmt: str = FORMAT_GUIDE, actor=None,
+    ):
+        from .conversation_service import ConversationService, InvalidPatch
+        from .run_stops import ACTOR_NAME, ACTOR_SOURCE
+
+        contact = self._resolve_contact(tenant_id, workspace_id, identifier)
+        if actor is not None:
+            self.db.info[ACTOR_SOURCE] = actor.type
+        if actor is not None and actor.type == "user" and actor.name:
+            self.db.info[ACTOR_NAME] = actor.name
         try:
             thread = ConversationService(self.db).patch_thread(
-                contact.id, tenant_id, status="OPEN" if open_ else "CLOSED"
+                contact.id, tenant_id, status="OPEN" if open_ else "CLOSED",
+                status_origin={"source": "api"},
             )
         except InvalidPatch as exc:
             raise ApiError(422, "invalid_request", str(exc)) from exc
+        finally:
+            self.db.info.pop(ACTOR_NAME, None)
+            self.db.info.pop(ACTOR_SOURCE, None)
         return self._after_patch(tenant_id, contact.id, thread, fmt=fmt)
 
     def _after_patch(self, tenant_id: str, contact_id: str, thread, *, fmt: str = FORMAT_GUIDE):
@@ -1156,6 +1242,7 @@ class PublicGatewayService:
                 return claimed, True  # completed → replay the stored id
 
         self.messages.stored_message_id = None
+        self.messages.colleague_reply = _colleague(req.sender)
         try:
             message_id = self._do_send(tenant_id, workspace_id, key_id, req)
         except Exception as exc:
@@ -1593,6 +1680,7 @@ class PublicGatewayService:
                     )
                 return claimed, True
         self.messages.stored_message_id = None
+        self.messages.colleague_reply = _colleague(sender)
         try:
             # After the replay check, as the JSON path does; a refusal releases the key.
             channel = self._workspace_channel(tenant_id, workspace_id, channel_id=channel_id)

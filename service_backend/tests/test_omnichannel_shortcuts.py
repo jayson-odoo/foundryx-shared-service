@@ -1,361 +1,155 @@
-"""Plan sprint-4/27 (A3) S3 - the omnichannel module's shortcut routes
-(`GET/POST /omnichannel/contacts/{id}/shortcuts...`). Covers AC-IVE-36/37/39/
-40/42 at the module/router level; the generic core trigger + service behavior
-(AC-IVE-35/38) is covered in `tests/test_workflow_shortcuts.py`.
-
-Reuses the existing conversation-test seams (`_seed_thread`, `_auth`,
-`_other_tenant_auth`) rather than duplicating fixture setup.
-"""
-from fastapi import HTTPException
+"""ecohub-nextjs #1481: a shortcut with a form, run from a chat."""
 import pytest
-from sqlalchemy.sql import func
 
-from app.models import DEFAULT_TENANT_ID, User, UserStatus
-from app.models.workflow import WorkflowVersion
-from app.security import hash_password
-from app.services.workflow_service import WorkflowService
-from modules.omnichannel.embed_auth import ConversationPrincipal
-from tests.test_omnichannel_contact_data_model import _auth, _other_tenant_auth
-from tests.test_omnichannel_conversations import _seed_thread
+from app.models.workflow import WorkflowRun
+from modules.omnichannel.models import Contact, ConversationMessage
+from tests.test_omnichannel_api_gateway import _default_workspace_id, _seed_channel
+from tests.test_omnichannel_key_workflows import _create, _key, _new_workspace
+from tests.test_omnichannel_webhooks import _process, _wa_payload
 
-ENTITY_TYPE = "omnichannel_contact"
+BASE = "/api/v1/omnichannel"
+PHONE = "60111777888"
+V4 = {"X-Fx-Api-Version": "4"}
+FORM = [
+    {"key": "field1", "label": "Amount", "type": "number", "required": True},
+    {"key": "field2", "label": "Day", "type": "date", "required": False},
+    {"key": "field3", "label": "Urgent", "type": "boolean", "required": False},
+    {"key": "field4", "label": "Branch", "type": "list", "required": False, "options": ["KL", "Penang"]},
+]
 
 
-def _actor(db, email="demo@example.com") -> User:
-    return db.query(User).filter(User.email == email).one()
+@pytest.fixture
+def world(client, session_factory):
+    ws = _default_workspace_id(session_factory)
+    channel = _seed_channel(session_factory, ws, phone_number_id="pn-short")
+    _, hdr = _key(client, ws, "production")
+    _process(session_factory, channel, _wa_payload(wamid="wamid.q0", from_=PHONE, text="hi"))
+    db = session_factory()
+    contact = db.query(Contact).filter(Contact.workspace_id == ws, Contact.phone.contains(PHONE)).one().id
+    db.close()
+    return {"ws": ws, "hdr": hdr, "contact": contact}
 
 
-def _doc(entity_type=ENTITY_TYPE, *, field="countryCode", value="my"):
-    return {
+def _shortcut(client, world, name="Send a quote", config=None, publish=True):
+    doc = {
         "schemaVersion": 1,
         "nodes": [
-            {"id": "trg_1", "kind": "trigger", "type": "entity.shortcut", "config": {"entityType": entity_type}},
-            {
-                "id": "upd_1",
-                "kind": "action",
-                "type": "entity.update",
-                "config": {
-                    "entityType": entity_type,
-                    "recordId": "{{ trigger.record.id }}",
-                    "assignments": [{"field": field, "value": value}],
-                },
-            },
+            {"id": "t", "kind": "trigger", "type": "entity.shortcut",
+             "config": {"entityType": "omnichannel_contact", "icon": "FileText",
+                        "description": "Sends the quote", "inputs": FORM, **(config or {})},
+             "position": {"x": 0, "y": 0}},
+            {"id": "note", "kind": "action", "type": "omnichannel.add_comment",
+             "config": {"contactId": world["contact"],
+                        "body": "RM {{ trigger.input.field1 }} on {{ trigger.input.field2 }}"},
+             "position": {"x": 0, "y": 160}},
         ],
-        "edges": [{"id": "e1", "source": "trg_1", "target": "upd_1", "sourcePort": "out"}],
+        "edges": [{"id": "e1", "source": "t", "target": "note"}],
     }
+    created = _create(client, world["hdr"], name=name, draftDefinition=doc)
+    assert created.status_code == 201, created.text
+    wf_id = created.json()["id"]
+    if publish:
+        res = client.post(f"{BASE}/workflows/{wf_id}/publish", headers=world["hdr"])
+        assert res.status_code == 200, res.text
+        client.put(f"{BASE}/workflows/{wf_id}/active", json={"isActive": True}, headers=world["hdr"])
+    return wf_id
 
 
-def _publish_shortcut_workflow(
-    db, *, name=None, entity_type=ENTITY_TYPE, is_active=True, tenant_id=DEFAULT_TENANT_ID, draft=None,
-):
-    admin = _actor(db)
-    service = WorkflowService(db)
-    wf = service.create(
-        tenant_id, name=name or "Shortcut WF", description="",
-        draft=draft or _doc(entity_type), actor_id=admin.id, actor=admin,
-    )
-    if is_active:
-        service.set_active(wf.id, tenant_id, True)
-    service.publish(wf.id, tenant_id, actor_id=admin.id, actor=admin)
-    db.refresh(wf)
-    return wf
+def _run(client, world, wf_id, inputs, **extra):
+    body = {"contact": f"id:{world['contact']}", "inputs": inputs,
+            "startedBy": {"staffId": "user_a", "name": "Daniel Lim"}, **extra}
+    return client.post(f"{BASE}/workflows/{wf_id}/runs", json=body, headers={**world["hdr"], **V4})
 
 
-# ── AC-IVE-36: list published entity.shortcut/omnichannel_contact workflows ─
-def test_list_shortcuts_returns_published_workflow(client, session_factory):
-    cid = _seed_thread(session_factory, name="List Shortcut Target")
-    db = session_factory()
-    wf = _publish_shortcut_workflow(db, name="Send NPS survey")
-    wf_id = wf.id
-    # A draft-only workflow (never published) must never appear.
-    admin = _actor(db)
-    WorkflowService(db).create(
-        DEFAULT_TENANT_ID, name="Draft only", description="", draft=_doc(), actor_id=admin.id, actor=admin
-    )
-    db.close()
-
-    h = _auth(client)
-    res = client.get(f"/omnichannel/contacts/{cid}/shortcuts", headers=h)
-    assert res.status_code == 200, res.text
-    assert res.json() == [{"workflowId": wf_id, "name": "Send NPS survey"}]
-
-
-def test_list_shortcuts_unknown_contact_is_404(client, session_factory):
-    h = _auth(client)
-    assert client.get("/omnichannel/contacts/nope/shortcuts", headers=h).status_code == 404
-
-
-# ── AC-IVE-37/38: run against the PUBLISHED version, validated + fanned out ─
-def test_run_shortcut_happy_path_validates_and_publishes_webhook(client, session_factory):
-    """Mirrors `test_workflow_entity_update_on_contact_validates_and_fans_out_
-    webhook` (B11) but fired through the SHORTCUT route instead of a manual
-    run - proves the shortcut path inherits the SAME `apply_update`
-    validation/normalization + realtime/webhook fan-out, not a re-implementation."""
-    from modules.omnichannel.models import Contact, WebhookDelivery
-
-    from tests.test_omnichannel_api_gateway import _seeded
-
-    hdr, cid = _seeded(client, session_factory, phone="+60177000012")
-    reg = client.post(
-        "/api/v1/omnichannel/webhooks",
-        json={"name": "w", "url": "https://hooks.example.com/w", "events": ["contact.updated"]},
-        headers=hdr,
-    )
-    assert reg.status_code == 201, reg.text
-
-    db = session_factory()
-    wf = _publish_shortcut_workflow(db, name="Normalize country")
-    wf_id = wf.id
-    db.close()
-
-    h = _auth(client)
-    res = client.post(f"/omnichannel/contacts/{cid}/shortcuts/{wf_id}", headers=h)
-    assert res.status_code == 200, res.text
-    body = res.json()
-    assert body["status"] == "success"
-    assert body["runId"]
-
-    db = session_factory()
-    contact = db.query(Contact).filter(Contact.id == cid).first()
-    assert contact.country_code == "MY"  # normalized, not the raw rendered "my"
-    delivery = (
-        db.query(WebhookDelivery)
-        .filter(WebhookDelivery.event_type == "contact.updated")
-        .order_by(WebhookDelivery.created_at.desc())
-        .first()
-    )
-    assert delivery is not None
-    db.close()
-
-
-def test_run_shortcut_unknown_contact_is_404(client, session_factory):
-    db = session_factory()
-    wf = _publish_shortcut_workflow(db)
-    wf_id = wf.id
-    db.close()
-    h = _auth(client)
-    assert client.post(f"/omnichannel/contacts/nope/shortcuts/{wf_id}", headers=h).status_code == 404
-
-
-def test_run_shortcut_rejects_workflow_of_another_entity(client, session_factory):
-    """A workflow whose `entity.shortcut` binds a DIFFERENT entity (e.g. the
-    core `user` entity) is a uniform 404, never leaked as a run (AC-IVE-38)."""
-    cid = _seed_thread(session_factory, name="Wrong entity target")
-    db = session_factory()
-    admin = _actor(db)
-    service = WorkflowService(db)
-    other_doc = {
-        "schemaVersion": 1,
-        "nodes": [{"id": "trg_1", "kind": "trigger", "type": "entity.shortcut", "config": {"entityType": "user"}}],
-        "edges": [],
+def test_the_list_has_only_published_switched_on_shortcuts_with_their_form(client, world):
+    wf = _shortcut(client, world)
+    _shortcut(client, world, name="Draft only", publish=False)
+    off = _shortcut(client, world, name="Off")
+    client.put(f"{BASE}/workflows/{off}/active", json={"isActive": False}, headers=world["hdr"])
+    data = client.get(f"{BASE}/workflows/shortcuts", headers=world["hdr"]).json()["data"]
+    assert [(d["workflowId"], d["name"], d["icon"], d["description"]) for d in data] == [
+        (wf, "Send a quote", "FileText", "Sends the quote")
+    ]
+    assert data[0]["fields"][0] == {
+        "key": "field1", "label": "Amount", "type": "number", "required": True, "options": []
     }
-    wf = service.create(DEFAULT_TENANT_ID, name="For users only", description="", draft=other_doc, actor_id=admin.id, actor=admin)
-    service.set_active(wf.id, DEFAULT_TENANT_ID, True)
-    service.publish(wf.id, DEFAULT_TENANT_ID, actor_id=admin.id, actor=admin)
-    wf_id = wf.id
+    assert data[0]["fields"][3]["options"] == ["KL", "Penang"]
+
+
+def test_a_run_uses_the_values_and_says_who_started_it(client, session_factory, world):
+    wf = _shortcut(client, world)
+    res = _run(client, world, wf, {"field1": "1200.50", "field2": "2026-12-31"}, requestId="r-1")
+    assert res.status_code == 202, res.text
+    assert res.json()["startedByName"] == "Daniel Lim"
+    again = _run(client, world, wf, {"field1": "1200.50"}, requestId="r-1")
+    assert again.status_code == 202 and again.json()["id"] == res.json()["id"]
+    db = session_factory()
+    assert db.query(WorkflowRun).filter(WorkflowRun.workflow_id == wf).count() == 1
+    bodies = [m.body for m in db.query(ConversationMessage).filter(
+        ConversationMessage.contact_id == world["contact"])]
+    db.close()
+    assert "RM 1200.50 on 2026-12-31" in bodies
+    listed = client.get(f"{BASE}/workflows/{wf}/runs", headers={**world["hdr"], **V4}).json()["data"]
+    assert listed[0]["startedByName"] == "Daniel Lim"
+    old = client.get(f"{BASE}/workflows/{wf}/runs", headers=world["hdr"]).json()["data"]
+    assert "startedByName" not in old[0]
+
+
+@pytest.mark.parametrize(
+    "inputs,field",
+    [
+        ({}, "field1"),
+        ({"field1": "  "}, "field1"),
+        ({"field1": "twelve"}, "field1"),
+        ({"field1": "1", "field2": "31/12/2026"}, "field2"),
+        ({"field1": "1", "field3": "yes"}, "field3"),
+        ({"field1": "1", "field4": "Ipoh"}, "field4"),
+    ],
+)
+def test_a_bad_value_is_refused_before_anything_runs(client, session_factory, world, inputs, field):
+    wf = _shortcut(client, world)
+    res = _run(client, world, wf, inputs)
+    assert res.status_code == 422, res.text
+    assert res.json()["error"]["details"] == {"field": field}
+    db = session_factory()
+    assert db.query(WorkflowRun).filter(WorkflowRun.workflow_id == wf).count() == 0
     db.close()
 
-    h = _auth(client)
-    res = client.post(f"/omnichannel/contacts/{cid}/shortcuts/{wf_id}", headers=h)
+
+def test_a_form_that_cannot_work_is_not_published(client, world):
+    wf = _shortcut(
+        client, world, publish=False,
+        config={"inputs": [{"key": "field1", "label": "Branch", "type": "list", "options": []}]},
+    )
+    res = client.post(f"{BASE}/workflows/{wf}/publish", headers=world["hdr"])
+    assert res.status_code == 422 and "needs at least one choice" in res.text
+
+
+def test_another_workspace_sees_and_runs_nothing(client, session_factory, world):
+    wf = _shortcut(client, world)
+    other_ws = _new_workspace(session_factory, "Other shortcuts")
+    _, other = _key(client, other_ws, "other")
+    assert client.get(f"{BASE}/workflows/shortcuts", headers=other).json()["data"] == []
+    res = client.post(f"{BASE}/workflows/{wf}/runs", json={"contact": f"id:{world['contact']}"}, headers=other)
     assert res.status_code == 404
 
 
-def test_run_shortcut_rejects_unpublished(client, session_factory):
-    cid = _seed_thread(session_factory, name="Unpublished target")
+def test_two_presses_at_once_start_one_run(client, session_factory, world, monkeypatch):
+    """The second press passes the look-up before the first has committed."""
+    from modules.omnichannel.services import run_stops
+
+    wf = _shortcut(client, world)
+    first = _run(client, world, wf, {"field1": "1"}, requestId="r-9")
+    real, calls = run_stops.requested_run, []
+
+    def late(*args):
+        calls.append(1)
+        return None if len(calls) == 1 else real(*args)
+
+    monkeypatch.setattr(run_stops, "requested_run", late)
+    second = _run(client, world, wf, {"field1": "1"}, requestId="r-9")
+    assert second.status_code == 202, second.text
+    assert second.json()["id"] == first.json()["id"] and len(calls) == 2
     db = session_factory()
-    admin = _actor(db)
-    wf = WorkflowService(db).create(
-        DEFAULT_TENANT_ID, name="Draft only", description="", draft=_doc(), actor_id=admin.id, actor=admin
-    )
-    wf_id = wf.id
+    assert db.query(WorkflowRun).filter(WorkflowRun.workflow_id == wf).count() == 1
     db.close()
-
-    h = _auth(client)
-    assert client.post(f"/omnichannel/contacts/{cid}/shortcuts/{wf_id}", headers=h).status_code == 404
-
-
-def test_run_shortcut_rejects_code_node_without_authorization(client, session_factory):
-    """A shortcut whose published version carries a Code node with NO
-    `code_authorized_by` stamp is a 409, no run created (AC-IVE-38, D-A3-10 -
-    the fail-closed gate is inherited from `create_run_for_event`, not
-    re-implemented in this module)."""
-    from app.workflow_engine.code_runner import use_code_runner_client
-    from tests.test_code_workflow_action import FakeRunner
-
-    cid = _seed_thread(session_factory, name="Code shortcut target")
-    db = session_factory()
-    admin = _actor(db)
-    doc = {
-        "schemaVersion": 2,
-        "nodes": [
-            {"id": "trg_1", "kind": "trigger", "type": "entity.shortcut", "config": {"entityType": ENTITY_TYPE}},
-            {"id": "code_1", "kind": "action", "type": "code.run", "config": {
-                "language": "python", "source": "result = {}", "inputs": [],
-                "outputs": [{"key": "ok", "type": "string", "required": True}],
-            }},
-        ],
-        "edges": [{"id": "e1", "source": "trg_1", "target": "code_1"}],
-    }
-    service = WorkflowService(db)
-    wf = service.create(DEFAULT_TENANT_ID, name="Shortcut with code", description="", draft=doc, actor_id=admin.id, actor=admin)
-    service.set_active(wf.id, DEFAULT_TENANT_ID, True)
-    with use_code_runner_client(FakeRunner(healthy=True)):
-        service.publish(wf.id, DEFAULT_TENANT_ID, actor_id=admin.id, actor=admin)
-    version = db.query(WorkflowVersion).filter(WorkflowVersion.id == wf.current_version_id).one()
-    version.code_authorized_by = None
-    db.commit()
-    wf_id = wf.id
-    db.close()
-
-    h = _auth(client)
-    res = client.post(f"/omnichannel/contacts/{cid}/shortcuts/{wf_id}", headers=h)
-    assert res.status_code == 409
-
-
-# ── pre-merge follow-up item 3: typed correlation error -> fixed 409 text ──
-def test_run_shortcut_serialized_unresolved_key_returns_fixed_message(client, session_factory):
-    """An unresolved `execution.mode="serialized"` correlation key is a 409
-    with a FIXED message - the router no longer echoes the raw exception text
-    (`str(exc)`) to the caller."""
-    cid = _seed_thread(session_factory, name="Serialized shortcut target")
-    db = session_factory()
-    doc = _doc()
-    doc["execution"] = {"mode": "serialized", "correlationKey": "{{ trigger.record.missingField }}"}
-    wf = _publish_shortcut_workflow(db, name="Serialized shortcut", draft=doc)
-    wf_id = wf.id
-    db.close()
-
-    h = _auth(client)
-    res = client.post(f"/omnichannel/contacts/{cid}/shortcuts/{wf_id}", headers=h)
-    assert res.status_code == 409
-    assert res.json()["detail"] == (
-        "This workflow is serialized and its correlation key could not be resolved."
-    )
-
-
-def test_run_shortcut_unrelated_runtime_error_is_not_mistaken_for_a_conflict(
-    client, session_factory, monkeypatch
-):
-    """A bare `RuntimeError` raised anywhere else in the shortcut path must
-    NOT be caught as a serialization conflict - the router narrows its catch
-    to the typed `ShortcutSerializationConflict`, so an unrelated bug still
-    surfaces as an unhandled error (500) rather than a misleading 409."""
-    from modules.omnichannel.services.conversation_service import ConversationService
-
-    cid = _seed_thread(session_factory, name="Unrelated crash target")
-    db = session_factory()
-    wf = _publish_shortcut_workflow(db, name="Crash shortcut")
-    wf_id = wf.id
-    db.close()
-
-    def _boom(self, contact_id, tenant_id, workflow_id, actor):
-        raise RuntimeError("unrelated bug")
-
-    monkeypatch.setattr(ConversationService, "run_shortcut", _boom)
-
-    h = _auth(client)
-    with pytest.raises(RuntimeError, match="unrelated bug"):
-        client.post(f"/omnichannel/contacts/{cid}/shortcuts/{wf_id}", headers=h)
-
-
-# ── AC-IVE-42: tenant isolation ──────────────────────────────────────────────
-def test_shortcut_routes_tenant_isolation(client, session_factory):
-    cid = _seed_thread(session_factory, name="Isolated target")
-    db = session_factory()
-    wf = _publish_shortcut_workflow(db, name="Mine only")
-    wf_id = wf.id
-    db.close()
-
-    h2 = _other_tenant_auth(client, session_factory, slug="other-ive-shortcut")
-    assert client.get(f"/omnichannel/contacts/{cid}/shortcuts", headers=h2).status_code == 404
-    assert client.post(f"/omnichannel/contacts/{cid}/shortcuts/{wf_id}", headers=h2).status_code == 404
-
-
-# ── AC-IVE-42: permission gate (403 per write key) ──────────────────────────
-def test_shortcut_routes_require_conversations_shortcut_permission(client, session_factory):
-    cid = _seed_thread(session_factory, name="No perm target")
-    db = session_factory()
-    wf = _publish_shortcut_workflow(db, name="Gated")
-    wf_id = wf.id
-    db.add(
-        User(
-            tenant_id=DEFAULT_TENANT_ID,
-            email="noshortcut@example.com",
-            password=hash_password("noperm1234"),
-            name="No Shortcut Perm",
-            status=UserStatus.ACTIVE.value,
-            email_verified_at=func.now(),
-        )
-    )
-    db.commit()
-    db.close()
-
-    h = _auth(client, email="noshortcut@example.com", password="noperm1234")
-    assert client.get(f"/omnichannel/contacts/{cid}/shortcuts", headers=h).status_code == 403
-    assert client.post(f"/omnichannel/contacts/{cid}/shortcuts/{wf_id}", headers=h).status_code == 403
-
-
-# ── AC-IVE-40: no embed cap ever grants the shortcut routes ─────────────────
-def test_require_native_refuses_any_embed_principal_regardless_of_caps():
-    embed = ConversationPrincipal(
-        tenant_id=DEFAULT_TENANT_ID, is_embed=True, caps=["reply", "assign", "close", "note", "send_template"],
-    )
-    with pytest.raises(HTTPException) as exc:
-        embed.require_native("conversations.shortcut")
-    assert exc.value.status_code == 403
-
-    native_ok = ConversationPrincipal(
-        tenant_id=DEFAULT_TENANT_ID, is_embed=False, permission_keys={"conversations.shortcut"},
-    )
-    native_ok.require_native("conversations.shortcut")  # does not raise
-
-    native_missing = ConversationPrincipal(tenant_id=DEFAULT_TENANT_ID, is_embed=False, permission_keys=set())
-    with pytest.raises(HTTPException) as exc2:
-        native_missing.require_native("conversations.shortcut")
-    assert exc2.value.status_code == 403
-
-
-# ── plan 38 gap 7, AC-38-142: an owned shortcut belongs to its owner workspace ──
-def test_ac_38_142_owned_shortcut_listed_on_own_workspace_only(client, session_factory):
-    from tests.test_omnichannel_api_gateway import _default_workspace_id
-    from tests.test_omnichannel_contacts_module import _seed_contact
-    from tests.test_omnichannel_key_workflows import _new_workspace, _owner_cls
-
-    ws1 = _default_workspace_id(session_factory)
-    ws2 = _new_workspace(session_factory, "Second")
-    mine = _seed_contact(session_factory, ws1, first="Mine", phone="+60177042001")
-    theirs = _seed_contact(session_factory, ws2, first="Theirs", phone="+60177042002")
-
-    db = session_factory()
-    try:
-        owned = _publish_shortcut_workflow(db, name="Owned by W1").id
-        unowned = _publish_shortcut_workflow(db, name="Unowned").id
-        db.add(_owner_cls()(tenant_id=DEFAULT_TENANT_ID, workflow_id=owned, workspace_id=ws1,
-                            created_by="apikey:seed"))
-        db.commit()
-    finally:
-        db.close()
-
-    h = _auth(client)
-    on_mine = client.get(f"/omnichannel/contacts/{mine}/shortcuts", headers=h)
-    on_theirs = client.get(f"/omnichannel/contacts/{theirs}/shortcuts", headers=h)
-    assert on_mine.status_code == 200, on_mine.text
-    assert on_theirs.status_code == 200, on_theirs.text
-    assert {i["workflowId"] for i in on_mine.json()} == {owned, unowned}
-    # control: the other workspace's contact is reachable and still lists the unowned shortcut
-    assert {i["workflowId"] for i in on_theirs.json()} == {unowned}
-
-    # running the owned one on the other workspace's contact: 404 like any invalid shortcut
-    from app.models.workflow import WorkflowRun
-
-    db = session_factory()
-    runs_before = db.query(WorkflowRun).count()
-    db.close()
-    res = client.post(f"/omnichannel/contacts/{theirs}/shortcuts/{owned}", headers=h)
-    assert res.status_code == 404, res.text
-    db = session_factory()
-    assert db.query(WorkflowRun).count() == runs_before
-    db.close()
-    # unowned shortcuts are unchanged: runnable on both workspaces' contacts
-    assert client.post(f"/omnichannel/contacts/{theirs}/shortcuts/{unowned}", headers=h).status_code == 200
-    assert client.post(f"/omnichannel/contacts/{mine}/shortcuts/{owned}", headers=h).status_code == 200

@@ -23,6 +23,11 @@ describe('encodeListQuery / decodeListQuery (existing contract, unchanged)', () 
     expect(decodeListQuery(encoded)).toEqual(QUERY);
   });
 
+  it('keeps a search in any script, which plain base64 refuses (F309)', () => {
+    const query = { ...QUERY, search: '\u5f20\u4f1f caf\u00e9 \ud83d\ude00' };
+    expect(decodeListQuery(encodeListQuery(query))).toEqual(query);
+  });
+
   it('decodes null/undefined/garbage to null', () => {
     expect(decodeListQuery(null)).toBeNull();
     expect(decodeListQuery(undefined)).toBeNull();

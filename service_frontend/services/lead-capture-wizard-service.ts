@@ -12,6 +12,7 @@ import type {
   WizardDone,
   WizardFormList,
   WizardGoogleConnect,
+  WizardGoogleFormsPicker,
   WizardGuidedSource,
   WizardPage,
   WizardQuestionList,
@@ -65,6 +66,15 @@ export const leadCaptureWizardService: WizardCalls = {
     ).data,
   googleConnect: (token, accountId, formIds) =>
     publicFetch<WizardGoogleConnect>(`${BASE}/wizard/google/connect`, auth(token, json('POST', { accountId, formIds }))),
+  googleFormsLogin: (token, code, redirectUri) =>
+    publicFetch<void>(
+      `${BASE}/wizard/google-forms/login`,
+      auth(token, json('POST', { code, redirectUri: redirectUri ?? null })),
+    ),
+  googleFormsPicker: (token) =>
+    publicFetch<WizardGoogleFormsPicker>(`${BASE}/wizard/google-forms/picker`, auth(token, { method: 'POST' })),
+  googleFormsConnect: (token, formId) =>
+    publicFetch<WizardSource>(`${BASE}/wizard/google-forms/connect`, auth(token, json('POST', { formId }))),
   source: (token, sourceId) =>
     publicFetch<WizardSource>(`${BASE}/wizard/sources/${encodeURIComponent(sourceId)}`, auth(token)),
   forms: (token, sourceId) =>

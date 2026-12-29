@@ -21,6 +21,8 @@ import {
   triggerCatalog,
   deniedNodePermissions,
   isNodeTypeRegistered,
+  isRetiredNodeType,
+  needsHostStaff,
   isPermissionDenied,
 } from '@/lib/workflow-catalog';
 import { cn } from '@/lib/utils';
@@ -130,7 +132,7 @@ export function NodePalette({
   const [query, setQuery] = useState('');
   // Sections collapsed by default - the catalog is long; expand on click/search.
   const [open, setOpen] = useState<Record<string, boolean>>({});
-  const { isModuleActive: isActive } = useBuilderAdapter();
+  const { isModuleActive: isActive, staff } = useBuilderAdapter();
   const denied = useMemo(
     () => deniedNodePermissions({ code: canCode, http: canHttp }),
     [canCode, canHttp],
@@ -141,8 +143,14 @@ export function NodePalette({
   // other branching/pausing primitive, not buried in the long Actions list.
   const sections: PaletteSection[] = useMemo(() => {
     const registered = <T extends NodeCatalogEntry>(entries: T[]) =>
-      entries.filter((e) => isNodeTypeRegistered(e, registeredNodeTypes));
-    const actions = registered(visibleEntries(actionCatalog(), isActive));
+      entries.filter(
+        (e) =>
+          isNodeTypeRegistered(e, registeredNodeTypes) && !isRetiredNodeType(e, registeredNodeTypes),
+      );
+    // A step that picks the host's staff is offered only by a host that lists them.
+    const actions = registered(visibleEntries(actionCatalog(), isActive)).filter(
+      (e) => staff || !needsHostStaff(e),
+    );
     return [
       {
         title: 'Triggers',
@@ -155,7 +163,7 @@ export function NodePalette({
       },
       { title: 'Actions', entries: actions.filter((e) => e.category !== 'Logic') },
     ];
-  }, [hasTrigger, isActive, registeredNodeTypes]);
+  }, [hasTrigger, isActive, registeredNodeTypes, staff]);
 
   const q = query.trim().toLowerCase();
   const searching = q.length > 0;

@@ -37,7 +37,7 @@ import {
 import { FxSecretOnce } from '@/components/fx/fields';
 import { FX_FIELD_BOX } from '@/components/fx/fields/classes';
 import { useFxUserName } from '../workspaces/components/use-fx-user-name';
-import { CopyField } from './copy-field';
+import { CopyField } from '@/components/platform/copy-field';
 import { LoadingSkeleton, SettingRow } from './embed-access-panel';
 import { OriginsEditor } from './origins-editor';
 import { SnippetCard } from './snippet-card';

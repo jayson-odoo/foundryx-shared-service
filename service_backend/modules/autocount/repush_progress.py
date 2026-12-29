@@ -14,7 +14,8 @@ The states are decided HERE and nowhere else:
 
 "Waiting" is ``StagedRecordRepository.count_pending_for_entity``, the rows the
 next pushes take. A record the consumer refused, or that could not be mapped,
-is not waiting; ``refused`` holds how many there were.
+is not waiting; ``refused`` holds how many there are, and falls when a later run
+gets them through.
 
 Every function returns a FRESH dict (SQLAlchemy misses an in-place JSON change).
 """
@@ -104,6 +105,19 @@ def is_sending(cursor: Any) -> bool:
 def started_at(cursor: Any) -> Optional[datetime]:
     record = _record(cursor)
     return _parse(record["startedAt"]) if record is not None else None
+
+
+def finished_at(cursor: Any) -> Optional[datetime]:
+    record = _record(cursor)
+    return _parse(record.get("doneAt")) if record is not None else None
+
+
+def recount(cursor: Any, *, refused: int) -> Any:
+    """A finished re-push with the refused records that are still refused."""
+    record = _record(cursor)
+    if record is None or not record.get("doneAt") or record.get("refused") == refused:
+        return cursor
+    return {**cursor, REPUSH_KEY: {**record, "refused": int(refused)}}
 
 
 def mark_done(cursor: Any, *, refused: int, now: datetime) -> Any:

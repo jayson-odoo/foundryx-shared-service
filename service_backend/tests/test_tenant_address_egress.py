@@ -64,7 +64,7 @@ def test_the_sorento_connection_test_names_the_refusal_and_sends_nothing(connect
     result = SorentoProvider().test({"baseUrl": METADATA_BASE}, {"apiKey": KEY})
 
     assert result.ok is False
-    assert result.message == "baseUrl cannot target a private or reserved IP."
+    assert result.message == "The base URL cannot target a private or reserved IP."
     assert connections == []
 
 

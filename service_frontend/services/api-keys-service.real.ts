@@ -3,7 +3,7 @@
  * the `api-keys-service.ts` barrel. Endpoints per omnichannel Slice 3.
  */
 import { apiFetch } from '@/lib/api-client';
-import type { ApiKeyItem, MintApiKeyResult } from '@/types/api-keys';
+import type { ApiKeyItem, KeyMadeItems, MintApiKeyResult } from '@/types/api-keys';
 import type { ApiKeysService } from './api-keys-service';
 
 export const realApiKeysService: ApiKeysService = {
@@ -12,6 +12,11 @@ export const realApiKeysService: ApiKeysService = {
       `/omnichannel/workspaces/${workspaceId}/api-keys`,
     );
     return res.data;
+  },
+  madeItems(workspaceId, keyId) {
+    return apiFetch<KeyMadeItems>(
+      `/omnichannel/workspaces/${workspaceId}/api-keys/${keyId}/made-items`,
+    );
   },
   mint(workspaceId, name) {
     return apiFetch<MintApiKeyResult>(`/omnichannel/workspaces/${workspaceId}/api-keys`, {

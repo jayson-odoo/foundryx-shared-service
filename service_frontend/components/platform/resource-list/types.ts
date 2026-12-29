@@ -308,7 +308,8 @@ export interface ResourceListConfig<T extends object> {
   searchPlaceholder?: string;
   /**
    * Keep the list query (page, sort, filters, search) in the address bar so a
-   * reload or a shared link reopens the same view. Opt-in; the query rides the
+   * reload or a shared link reopens the same view. A list that owns its page
+   * always does; this turns it on for an embedded one. The query rides the
    * same `ctx` parameter a restored list already reads.
    */
   urlState?: boolean;

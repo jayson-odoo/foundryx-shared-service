@@ -93,7 +93,7 @@ export function useRulesListConfig(
             {formatDateTime(row.original.updatedAt)}
           </span>
         ),
-        size: 140,
+        size: 210,
         enableSorting: true,
       },
     ];

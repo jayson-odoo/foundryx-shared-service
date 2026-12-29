@@ -16,6 +16,7 @@ from sqlalchemy.orm import Session
 
 from ..mapping import ANY_FORM, DEFAULT_FIELDS, FIELD_TYPES
 from ..models import LcConsumerField, LcSource
+from . import delivery_service, source_service
 
 MAX_FIELDS = 50
 MAX_MAP_ENTRIES = 100
@@ -68,16 +69,18 @@ def set_fields(db: Session, tenant_id: str, items: List[Dict[str, Any]]) -> List
     db.query(LcConsumerField).filter(LcConsumerField.tenant_id == tenant_id).delete()
     db.add_all(clean)
     db.flush()
-    _prune_field_maps(db, tenant_id, {k for k, _t in targets(db, tenant_id)})
+    ids = _prune_field_maps(db, tenant_id, {k for k, _t in targets(db, tenant_id)})
     db.commit()
+    delivery_service.enqueue(ids)
     return list_fields(db, tenant_id)
 
 
-def _prune_field_maps(db: Session, tenant_id: str, allowed: set) -> None:
+def _prune_field_maps(db: Session, tenant_id: str, allowed: set) -> List[str]:
     """Drop map entries whose target is no longer one of the product's fields,
     so a map never points at a removed field (the lead would silently lose that
     answer). A form left with no entry loses its map. Same transaction as the
-    field list change."""
+    field list change. Returns the delivery ids of the events it queued."""
+    ids: List[str] = []
     for source in db.query(LcSource).filter(LcSource.tenant_id == tenant_id).all():
         current = source.field_map_json or {}
         pruned = {}
@@ -87,6 +90,8 @@ def _prune_field_maps(db: Session, tenant_id: str, allowed: set) -> None:
                 pruned[form_id] = kept
         if pruned != current:
             source.field_map_json = pruned  # a fresh dict: in-place JSON edits are not tracked
+            ids += source_service.recheck_question_problem(db, source)
+    return ids
 
 
 def _source(db: Session, tenant_id: str, source_id: str) -> LcSource:
@@ -116,7 +121,7 @@ def set_field_map(
         if target not in allowed:
             raise FieldError(422, "invalid_field_map", f"{target} is not one of your lead fields.")
         clean[question] = target
-    row = _source(db, tenant_id, source_id)
+    row = source_service.locked_source(db, _source(db, tenant_id, source_id).id)
     field_map = dict(row.field_map_json or {})
     if clean:
         field_map[form_id] = clean
@@ -129,6 +134,8 @@ def set_field_map(
     else:
         notices.pop(form_id, None)
     row.needs_mapping_json = notices or None
+    ids = source_service.recheck_question_problem(db, row)
     db.commit()
+    delivery_service.enqueue(ids)
     db.refresh(row)
     return row

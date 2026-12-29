@@ -9,7 +9,7 @@
 export function presentContinuous(label: string): string {
   const [first, ...rest] = label.trim().split(/\s+/);
   if (!first) return label;
-  const verb = /e$/i.test(first) && !/ee$/i.test(first) ? `${first.slice(0, -1)}ing` : `${first}ing`;
+  const verb = /^cancel$/i.test(first) ? `${first}ling` : /e$/i.test(first) && !/ee$/i.test(first) ? `${first.slice(0, -1)}ing` : `${first}ing`;
   return [verb, ...rest].join(' ');
 }
 
@@ -24,6 +24,7 @@ export function presentContinuous(label: string): string {
 const IRREGULAR_PAST: Record<string, string> = {
   set: 'Set',
   reset: 'Reset',
+  cancel: 'Cancelled',
 };
 
 export function pastTense(label: string): string {
@@ -92,6 +93,7 @@ export const ENTITY_NOUNS: Record<string, { singular: string; plural: string }> 
   // sprint-5/10 (AC-10-38) - pull API key revoke rides the CORE
   // deferred-actions engine, never a hand-rolled confirm dialog.
   autocount_pull_api_key: { singular: 'key', plural: 'keys' },
+  planner3d_job: { singular: 'job', plural: 'jobs' },
   lead_capture_key: { singular: 'key', plural: 'keys' },
   lead_capture_receiver: { singular: 'receiver', plural: 'receivers' },
   lead_capture_fields: { singular: 'field list', plural: 'field lists' },

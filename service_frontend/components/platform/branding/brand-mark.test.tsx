@@ -1,7 +1,7 @@
 import { fireEvent, render, screen } from '@testing-library/react';
 import { describe, expect, it } from 'vitest';
 import type { PublicBranding } from '@/types/branding';
-import { BrandMark } from './brand-mark';
+import { BrandMark, FoundryxWordmark } from './brand-mark';
 
 /**
  * Review fix B1 (issue #90 code review): `/media/foundryx/foundryx-logo.png`
@@ -39,6 +39,15 @@ describe('BrandMark - unbranded wordmark does not depend on the missing PNG', ()
   // Kill-test: reverting the fix (an `<Image src="/media/foundryx/...">`)
   // would fail BOTH assertions above - confirmed by hand against the prior
   // implementation before this fix landed.
+});
+
+describe('FoundryxWordmark - colour', () => {
+  it('lets a caller replace the default primary colour', () => {
+    render(<FoundryxWordmark className="h-10 text-primary-foreground" />);
+    const mark = screen.getByRole('img', { name: 'Foundryx' });
+    expect(mark).toHaveClass('h-10', 'w-auto', 'text-primary-foreground');
+    expect(mark).not.toHaveClass('text-primary');
+  });
 });
 
 describe('BrandMark - branded consumers unaffected (regression)', () => {

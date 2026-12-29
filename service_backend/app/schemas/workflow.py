@@ -5,7 +5,13 @@ from typing import Any, Dict, List, Optional
 
 from pydantic import BaseModel, ConfigDict, Field
 
-from app.models.workflow import Workflow, WorkflowRun, WorkflowRunNode, WorkflowVersion
+from app.models.workflow import (
+    NODE_SKIPPED,
+    Workflow,
+    WorkflowRun,
+    WorkflowRunNode,
+    WorkflowVersion,
+)
 from app.schemas.base import ApiModel
 
 
@@ -131,10 +137,13 @@ class WorkflowRunNodeOut(ApiModel):
     error: Optional[str] = None
     started_at: Optional[datetime] = Field(serialization_alias="startedAt")
     finished_at: Optional[datetime] = Field(serialization_alias="finishedAt")
+    # 1, 2, ...: a step can run again after a Jump to.
+    visit: int = 1
 
     @classmethod
-    def from_row(cls, n: WorkflowRunNode) -> "WorkflowRunNodeOut":
+    def from_row(cls, n: WorkflowRunNode, visit: int = 1) -> "WorkflowRunNodeOut":
         return cls(
+            visit=visit,
             node_id=n.node_id,
             node_type=n.node_type,
             status=n.status,
@@ -144,6 +153,21 @@ class WorkflowRunNodeOut(ApiModel):
             started_at=n.started_at,
             finished_at=n.finished_at,
         )
+
+
+def visit_numbers(rows: List[WorkflowRunNode]) -> List[int]:
+    """Which visit of its step each trace row is, for rows in run order."""
+    seen: Dict[str, int] = {}
+    out: List[int] = []
+    for row in rows:
+        if row.status != NODE_SKIPPED:
+            seen[row.node_id] = seen.get(row.node_id, 0) + 1
+        out.append(max(seen.get(row.node_id, 0), 1))
+    return out
+
+
+def run_node_items(rows: List[WorkflowRunNode]) -> List[WorkflowRunNodeOut]:
+    return [WorkflowRunNodeOut.from_row(row, visit) for row, visit in zip(rows, visit_numbers(rows))]
 
 
 class WorkflowRunDetailOut(WorkflowRunItemOut):
@@ -216,3 +240,15 @@ class WorkflowDebugRequest(BaseModel):
     targetNodeId: str
     scratch: Dict[str, Dict[str, Any]] = Field(default_factory=dict)
     staleNodeIds: List[str] = Field(default_factory=list)
+
+
+class WorkflowSecretOut(BaseModel):
+    """A secret header's reference. There is no field for its value."""
+
+    secretId: str
+    host: str
+
+
+class WorkflowNameOut(BaseModel):
+    id: str
+    name: str

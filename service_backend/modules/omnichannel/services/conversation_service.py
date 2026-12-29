@@ -28,7 +28,15 @@ from ..schemas import (
     ThreadItem,
     VisitorProfile,
 )
-from . import event_service, messaging_policy, realtime, statuses, team_assignment_service, team_directory
+from . import (
+    event_service,
+    messaging_policy,
+    payload_version,
+    realtime,
+    statuses,
+    team_assignment_service,
+    team_directory,
+)
 from .contact_tag_service import ContactTagService
 from .lifecycle_service import ENTITY_TYPE as LIFECYCLE_ENTITY_TYPE
 from .lifecycle_service import fireable_moves as _lifecycle_fireable_moves
@@ -593,7 +601,13 @@ class ConversationService:
         self._publish_contact_updated(c, item, tenant_id)
         return item
 
-    def _publish_contact_updated(self, c: Contact, item: ThreadItem, tenant_id: str) -> None:
+    def _publish_contact_updated(
+        self,
+        c: Contact,
+        item: ThreadItem,
+        tenant_id: str,
+        status_change: Optional[dict] = None,
+    ) -> None:
         """ONE fan-out for every `contact.updated` producer - realtime WS/pubsub
         for the internal inbox AND the consumer-webhook event the guide (`## 6`)
         promises on "any lifecycle change". `move_lifecycle` and `patch_thread`
@@ -605,6 +619,20 @@ class ConversationService:
             c.workspace_id,
             {"type": "contact.updated", "thread": item.model_dump(mode="json")},
         )
+        self.forward_contact_updated(c, item, tenant_id, status_change=status_change)
+
+    def forward_contact_updated(
+        self,
+        c: Contact,
+        item: ThreadItem,
+        tenant_id: str,
+        *,
+        status_change: Optional[dict] = None,
+        min_version: int = payload_version.V1,
+    ) -> None:
+        """The consumer-webhook half of `_publish_contact_updated`.
+        ``status_change`` is shown from payload version 4; ``min_version`` holds
+        the whole delivery back from older endpoints."""
         try:
             from .webhook_delivery import enqueue_event, enqueue_workspace_event
 
@@ -637,13 +665,19 @@ class ConversationService:
             event_id = f"{c.id}:{int(c.updated_at.timestamp())}:{event_suffix}"
 
             def data():  # built per endpoint payload version, see `_fan_out`
-                return {"contact": item.model_dump(mode="json")}
+                body = {"contact": item.model_dump(mode="json")}
+                if status_change is not None:
+                    body["statusChange"] = status_change
+                return payload_version.strip("ContactUpdatedData", body, payload_version.current())
 
             if channel is not None:
-                enqueue_event(self.db, channel, "contact.updated", event_id, data)
+                enqueue_event(
+                    self.db, channel, "contact.updated", event_id, data, min_version=min_version
+                )
             else:
                 enqueue_workspace_event(
-                    self.db, tenant_id, c.workspace_id, "contact.updated", event_id, data
+                    self.db, tenant_id, c.workspace_id, "contact.updated", event_id, data,
+                    min_version=min_version,
                 )
         except Exception:  # noqa: BLE001 - forwarding never breaks the caller
             logger.exception("contact.updated webhook fan-out failed for %s", c.id)
@@ -705,8 +739,12 @@ class ConversationService:
         # every other caller keeps the default "agent". A future
         # `omnichannel.assign_contact` workflow action would pass "workflow".
         assignment_source: str = "agent",
+        status_origin: Optional[dict] = None,
     ) -> ThreadItem:
-        """`assigned_via_override` (plan sprint-4/31 S2) - lets a caller stamp
+        """`status_origin` says who is changing the status, for the consumer
+        event's `statusChange`: {source, channelId, runId}; a person by default.
+
+        `assigned_via_override` (plan sprint-4/31 S2) - lets a caller stamp
         the assigned/unassigned event's `assigneeKind` explicitly (workflow
         actions pass ``"workflow"`` so `event_service._emit_workflow_event`
         reports `trigger.assignedVia == "workflow"`, matching the UI's own
@@ -903,6 +941,7 @@ class ConversationService:
                             payload=payload,
                         )
 
+        status_change: Optional[dict] = None
         if status is not None:
             if status not in VALID_THREAD_STATUS:
                 raise InvalidPatch(f"Invalid thread status: {status}")
@@ -926,6 +965,16 @@ class ConversationService:
                     elif prev_key == "SNOOZED":
                         event_type = "unsnoozed"
                 c.status_id = new_status_id
+                # Consumers are told only when closed-ness changes: open and
+                # snoozed are both "not closed".
+                if (prev_key == "CLOSED") != (status == "CLOSED"):
+                    origin = status_origin or {}
+                    status_change = {
+                        "status": "CLOSED" if status == "CLOSED" else "OPEN",
+                        "channelId": origin.get("channelId"),
+                        "source": origin.get("source") or "user",
+                        "runId": origin.get("runId"),
+                    }
                 if event_type:
                     # `close_thread` (plan 27 A3, S2) reuses THIS write - it
                     # calls `patch_thread(status="CLOSED", close_reason_id=,
@@ -992,7 +1041,7 @@ class ConversationService:
         # Other agents' inboxes update live (assignment moves threads between
         # buckets; snooze/close changes the row chip) AND fan out to consumer
         # webhooks (Slice 4) - the ONE shared publisher (finding 1).
-        self._publish_contact_updated(c, item, tenant_id)
+        self._publish_contact_updated(c, item, tenant_id, status_change=status_change)
         return item
 
     # ── Close with reason (plan 27 A3, S2) ──────────────────────────────────
@@ -1006,6 +1055,7 @@ class ConversationService:
         actor: Optional[User] = None,
         actor_id: Optional[str] = None,
         actor_external_agent_id: Optional[str] = None,
+        status_origin: Optional[dict] = None,
     ) -> ThreadItem:
         """`POST /{id}/close` (AC-IVE-28/29). Validates the reason BEFORE
         touching the thread (nothing is written on a bad reason), then
@@ -1040,6 +1090,7 @@ class ConversationService:
             actor=actor,
             actor_id=actor_id,
             actor_external_agent_id=actor_external_agent_id,
+            status_origin=status_origin,
         )
 
     # ── Shortcuts (plan 27 A3, S3 - D-A3-5/D-A3-10) ────────────────────────

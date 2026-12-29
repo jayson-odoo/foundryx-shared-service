@@ -36,7 +36,7 @@ from ..schemas import (
     ThreadItem,
 )
 from ..security import decrypt_credentials
-from . import channel_addressing, event_service, messaging_policy, realtime
+from . import channel_addressing, event_service, messaging_policy, realtime, run_stops
 from .conversation_service import ConversationService, ThreadNotFound
 from .media_pipeline import MediaRejected, sniff_and_validate
 from .media_settings_service import MediaSettingsService
@@ -128,6 +128,8 @@ class MessageService:
         # Id of the last message row this service committed (see
         # `_enqueue_and_finalize`); None until a send reaches that point.
         self.stored_message_id: Optional[str] = None
+        # The colleague a key caller named for the send in hand (#1479).
+        self.colleague_reply: Optional[str] = None
         self.repo = ContactRepository(db)
         self.channels = ChannelRepository(db)
         self.conversations = ConversationService(db)
@@ -185,6 +187,13 @@ class MessageService:
         contact.last_message_at = now
         if is_agent_reply:
             contact.last_agent_message_at = now
+            run_stops.on_agent_send(
+                self.db,
+                contact,
+                named=self.colleague_reply,
+                user_id=actor_user_id,
+                external_agent_id=external_agent_id,
+            )
         if is_agent_reply and event_service.is_first_reply_pending(self.db, contact):
             payload = None
             if contact.last_incoming_message_at is not None:

@@ -31,12 +31,15 @@ from app.schemas.workflow import (
     WorkflowRunItemOut,
     WorkflowRunNodeOut,
     WorkflowVersionSummaryOut,
+    run_node_items,
 )
 from app.services.filter_translator import translate_filter
 from app.workflow_engine import (
     get_trigger,
     parse_definition,
     TriggerTestDataError,
+    WorkflowValidationError,
+    secret_headers,
     validate_definition,
 )
 from app.workflow_engine.entity_events import emit_entity_event
@@ -276,6 +279,7 @@ class WorkflowService:
     def create(self, tenant_id: str, *, name: str, description: str, draft: Dict[str, Any], actor_id: str, actor: Optional[User] = None) -> Workflow:
         parse_definition(draft)  # shape gate (422 on malformed)
         self.assert_node_permissions(actor, draft)
+        self._assert_secret_refs(actor, tenant_id, draft, None)
         wf = Workflow(
             tenant_id=tenant_id,
             name=name.strip(),
@@ -294,6 +298,7 @@ class WorkflowService:
         wf = self.get(workflow_id, tenant_id)
         parse_definition(draft)
         self.assert_node_permissions(actor, draft)
+        self._assert_secret_refs(actor, tenant_id, draft, workflow_id)
         changes: Dict[str, Any] = {}
         if wf.name != name.strip():
             changes["name"] = {"from": wf.name, "to": name.strip()}
@@ -312,6 +317,35 @@ class WorkflowService:
         emit_entity_event(self.db, "workflow", "deleted", wf, tenant_id=tenant_id)
         self.repo.delete(wf)
         self.db.commit()
+
+    def readable_token_holders(self, tenant_id: str) -> List[Tuple[str, str]]:
+        """``(id, name)`` of the tenant's automations whose draft holds a
+        header token in plain text."""
+        rows = (
+            self.db.query(Workflow.id, Workflow.name, Workflow.draft_definition_json)
+            .filter(Workflow.tenant_id == tenant_id, Workflow.is_trashed.is_(False))
+            .order_by(Workflow.name)
+            .all()
+        )
+        return [
+            (row.id, row.name)
+            for row in rows
+            if secret_headers.holds_readable_token(row.draft_definition_json)
+        ]
+
+    def _assert_secret_refs(
+        self, actor: Optional[User], tenant_id: str, definition: Any, workflow_id: Optional[str]
+    ) -> None:
+        """A dashboard save may only reference a secret this workflow can read.
+        A key save has no ``actor`` here: its own gate knows the workspace."""
+        if actor is None:
+            return
+        scope = secret_headers.scope_of(self.db, tenant_id, workflow_id)
+        issues = secret_headers.reference_issues(
+            self.db, tenant_id, scope, parse_definition(definition)
+        )
+        if issues:
+            raise WorkflowValidationError([message for _, message in issues])
 
     def duplicate(self, workflow_id: str, tenant_id: str, actor_id: str) -> Workflow:
         wf = self.get(workflow_id, tenant_id)
@@ -333,6 +367,13 @@ class WorkflowService:
         self.db.commit()
         self.db.refresh(wf)
         return wf
+
+    def switch_off(self, workflow_ids: List[str], tenant_id: str) -> None:
+        """Set several workflows inactive. Does not commit: the caller commits
+        it together with its own change."""
+        self.db.query(Workflow).filter(
+            Workflow.tenant_id == tenant_id, Workflow.id.in_(workflow_ids)
+        ).update({Workflow.is_active: False}, synchronize_session=False)
 
     def archive(self, workflow_id: str, tenant_id: str) -> Workflow:
         wf = self.get(workflow_id, tenant_id)
@@ -432,6 +473,7 @@ class WorkflowService:
         """Execute the draft manually or with registered synthetic trigger data."""
         wf = self.get(workflow_id, tenant_id)
         self.assert_node_permissions(actor, wf.draft_definition_json)
+        self._assert_secret_refs(actor, tenant_id, wf.draft_definition_json, wf.id)
         version_id = wf.current_version_id
         current = self.repo.get_version(version_id) if version_id else None
         version_number = current.version_number if current else 0
@@ -531,6 +573,7 @@ class WorkflowService:
         actor: Optional[User],
         inputs: Optional[Dict[str, Any]] = None,
         actor_id: Optional[str] = None,
+        extra_context: Optional[Dict[str, Any]] = None,
     ) -> WorkflowRun:
         """Fire a shortcut against the workflow's PUBLISHED version - NEVER the
         draft (`run()` above executes the draft by design; a shortcut must not,
@@ -596,7 +639,9 @@ class WorkflowService:
             self.db, entity_type, scoped_record, tenant_id=tenant_id, actor=actor, actor_id=actor_id
         )
         try:
-            run = create_run_for_event(self.db, wf, ev, depth=0, inputs=inputs)
+            run = create_run_for_event(
+                self.db, wf, ev, depth=0, inputs=inputs, extra_context=extra_context
+            )
         except CodeNotAuthorized as exc:
             raise ShortcutCodeNotAuthorized() from exc
         except CorrelationKeyUnresolved as exc:
@@ -632,7 +677,7 @@ class WorkflowService:
             **base.model_dump(),
             definition=run.definition_snapshot_json,
             trigger_payload=run.trigger_payload_json,
-            nodes=[WorkflowRunNodeOut.from_row(n) for n in run.nodes],
+            nodes=run_node_items(run.nodes),
         )
 
     def cancel_run(self, run_id: str, tenant_id: str) -> WorkflowRunItemOut:
@@ -836,7 +881,7 @@ class WorkflowService:
         except ImportError:
             return []
         rows = (
-            self.db.query(Channel.id, Channel.name)
+            self.db.query(Channel.id, Channel.name, Channel.channel_type)
             .filter(
                 Channel.tenant_id == tenant_id,
                 Channel.is_trashed.is_(False),
@@ -845,7 +890,7 @@ class WorkflowService:
             .order_by(Channel.name)
             .all()
         )
-        return [{"id": r.id, "name": r.name} for r in rows]
+        return [{"id": r.id, "name": r.name, "channelType": r.channel_type} for r in rows]
 
     def _workflow_ref_options(self, tenant_id: str) -> List[Dict[str, Any]]:
         """Backs `workflow.trigger`'s `workflowId` picker (plan sprint-4/31 S2,
@@ -924,7 +969,8 @@ class WorkflowService:
         fields_by_ws: Dict[str, List[Any]] = {wid: [] for wid in ws_ids}
         for row in (
             self.db.query(
-                ContactField.key, ContactField.label, ContactField.type, ContactField.workspace_id
+                ContactField.key, ContactField.label, ContactField.type, ContactField.workspace_id,
+                ContactField.options_json,
             )
             .filter(ContactField.tenant_id == tenant_id, ContactField.workspace_id.in_(ws_ids))
             .order_by(ContactField.label)
@@ -1013,7 +1059,12 @@ class WorkflowService:
                         {"id": t.id, "name": t.name} for t in tags_by_ws[ws.id]
                     ],
                     "contactFields": [
-                        {"key": f.key, "label": f.label, "type": f.type}
+                        {
+                            "key": f.key,
+                            "label": f.label,
+                            "type": f.type,
+                            **({"options": f.options_json or []} if f.type == "list" else {}),
+                        }
                         for f in fields_by_ws[ws.id]
                     ],
                     # `name` (not `label`) matches every sibling array on this
