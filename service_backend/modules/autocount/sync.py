@@ -343,6 +343,8 @@ DIFF_IGNORED_FIELDS = frozenset(
 # The row hash of a record that failed: it matches no real one, so the record is
 # read again.
 FAILED_ROW_HASH = "failed"
+# The row hash of an account AutoCount deleted, once its empty record is staged.
+GONE_ROW_HASH = "gone"
 
 
 def _light_diff(diff: Dict[str, Any]) -> Dict[str, Any]:
@@ -1693,15 +1695,24 @@ def _stage_gone_receivable_accounts(
 ) -> int:
     """SS-RECEIVABLE-FEED - an account AutoCount deleted has no row to read, so its
     last sent record goes once more with nothing on it (contract section 3).
-    One never sent is only forgotten. Does not commit."""
+    One never sent is only forgotten. Its hash stays until the next reconcile,
+    so a refusal has a row to mark and the record goes again. Does not commit."""
     staged_repo = StagedRecordRepository(db)
+    hashes_repo = RowHashRepository(db)
     entity_type = ENTITY_RECEIVABLE_ACCOUNTS
+    hashes = hashes_repo.hashes_for(tenant_id, company_id, entity_type, gone)
     staged = 0
+    done: List[str] = []
     for ref in gone:
         waiting = staged_repo.list_staged_upserts(tenant_id, company_id, entity_type, ref)
+        if hashes.get(ref) == GONE_ROW_HASH:
+            if not waiting:
+                done.append(ref)
+            continue
         last = staged_repo.last_pushed(tenant_id, company_id, entity_type, ref)
         if last is None:
             staged_repo.discard_waiting_upserts(tenant_id, company_id, entity_type, [ref])
+            done.append(ref)
             continue
         canonical = CanonicalReceivableAccount(**last.canonical_json).emptied().comparable()
         diff = _light_diff(compute_diff(last.canonical_json, canonical))
@@ -1714,7 +1725,12 @@ def _stage_gone_receivable_accounts(
         row.diff_json = diff
         row.error = None
         staged += 1
-    RowHashRepository(db).delete_many(tenant_id, company_id, entity_type, gone)
+    hashes_repo.upsert_many(
+        tenant_id, company_id, entity_type, dict.fromkeys(set(gone) - set(done), GONE_ROW_HASH),
+        seen_at=datetime.now(timezone.utc),
+    )
+    if done:
+        hashes_repo.delete_many(tenant_id, company_id, entity_type, done)
     return staged
 
 
@@ -1819,7 +1835,10 @@ def _run_fingerprint_sweep(
     last_swept = watermark_row.last_fingerprint_sweep_at
     # SS-RECEIVABLE-FEED - every run: a payment matched to an invoice moves no
     # date, and the statement must show it with the next run.
-    full_pass = entity_type == ENTITY_RECEIVABLE_ACCOUNTS or not interval or last_swept is None or (now - last_swept) >= interval
+    full_pass = (
+        entity_type == ENTITY_RECEIVABLE_ACCOUNTS
+        or not interval or last_swept is None or (now - last_swept) >= interval
+    )
     window_days = settings.autocount_fingerprint_fast_window_days
     if not full_pass and (not window_days or not _fast_window_applies(source)):
         return 0, 0, 0, 0, None
@@ -1856,8 +1875,10 @@ def _run_fingerprint_sweep(
             ref for ref in refs
             if (stored.get(ref) is not None and stored[ref] != fingerprints[ref][1])
             or (
-                entity_type == ENTITY_RECEIVABLE_ACCOUNTS
-                and known_row_hashes.get(ref) == FAILED_ROW_HASH
+                # A failed account, or one never checked: its header holds every
+                # sum, so `fetch_by_keys` drops the ones that did not change.
+                entity_type == ENTITY_RECEIVABLE_ACCOUNTS and ref in known_row_hashes
+                and (stored.get(ref) is None or known_row_hashes[ref] == FAILED_ROW_HASH)
             )
         ]
         seed_only = {

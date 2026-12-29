@@ -532,6 +532,15 @@ def test_any_change_on_the_account_sends_it_once(rig, change):
     assert rig.run()[0] == {}
 
 
+def test_a_match_made_before_the_first_check_is_not_missed(rig):
+    rig.book.doc("ARInvoice", 1, 50)
+    rig.book.doc("ARPayment", 2, 50)
+    rig.run(RUN_MODE_MANUAL)
+    rig.book.match("ARPaymentKnockOff", 1, 2, "RI", 1, 20, DiscountAmt=0)
+    assert pairs(rig.run()[0][REF]) == [("RP2", "RI1", "20.00", "0.00")]
+    assert rig.run()[0] == {}
+
+
 def test_a_task_that_compares_a_few_columns_still_sees_a_match(rig):
     rig.book.doc("ARInvoice", 1, 50)
     rig.book.doc("ARPayment", 2, 50)
@@ -575,6 +584,21 @@ def test_an_account_deleted_in_autocount_is_sent_once_more_empty(rig):
     assert list(accounts) == [REF] and len(syncs) == 1
     assert accounts[REF]["documents"] == [] and accounts[REF]["opening_balance"] == "0.00"
     assert accounts[REF]["customer_code"] == "300-X001"
+    assert rig.run(RUN_MODE_RECONCILE)[0] == {}
+
+
+def test_a_deleted_account_the_crm_refused_goes_again(rig):
+    rig.book.debtor(78, "300-X002")
+    rig.book.doc("ARInvoice", 2, 50, code="300-X002")
+    rig.book.doc("ARInvoice", 1, 50)
+    rig.load()
+    rig.book.sql("DELETE FROM Debtor WHERE AutoKey = 77")
+    rig.crm.fail = {REF}
+    assert rig.run(RUN_MODE_RECONCILE)[1] == []
+    rig.crm.fail = set()
+    assert rig.run() == ({}, [])  # the page's time stands still until it is taken
+    accounts, syncs = rig.run(RUN_MODE_RECONCILE)
+    assert list(accounts) == [REF] and len(syncs) == 1
     assert rig.run(RUN_MODE_RECONCILE)[0] == {}
 
 
