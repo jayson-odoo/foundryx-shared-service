@@ -300,7 +300,6 @@ export default function DocumentSharesPage() {
       searchPlaceholder: 'Search links…',
       searchHints: ['General access', 'Role'],
       defaultSort: { id: 'createdAt', desc: true },
-      exportFilename: 'document-shares',
       enableStatusViews: true,
       statusViewLabels: { active: 'Active', trashed: 'Revoked' },
       columns,

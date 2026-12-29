@@ -97,11 +97,29 @@ describe('My downloads: a list export (standing rule L23)', () => {
     expect(ctx.activeCount).toBe(1);
   });
 
+  it('keeps asking after one failed check, so a ready file is never shown as queued', async () => {
+    vi.useFakeTimers();
+    const list = vi.mocked(documentService.listDownloadJobs);
+    list.mockReset();
+    list.mockResolvedValueOnce([job]).mockRejectedValueOnce(new Error('503')).mockResolvedValue([{ ...job, status: 'ready' }]);
+    await act(() => ctx.requestExport(async () => job));
+    for (let i = 0; i < 4; i += 1) await act(() => vi.advanceTimersByTimeAsync(2_500));
+    expect(ctx.jobs[0].status).toBe('ready');
+    vi.useRealTimers();
+  });
+
+  it('says so when the ready file cannot be fetched', async () => {
+    vi.mocked(documentService.downloadJobUrl).mockRejectedValue(new Error('404'));
+    await act(() => ctx.download('j1'));
+    expect(toastError).toHaveBeenCalledWith('The file could not be downloaded. Please try again.');
+  });
+
   it.each([
     [new ApiError('Too many rows for one file.', 422), 'Too many rows for one file.'],
     [new ApiError('Internal Server Error', 500), 'The export could not start. Please try again.'],
   ])('says why an export did not start', async (error, words) => {
-    await act(() => ctx.requestExport(async () => Promise.reject(error)));
+    const started = await act(() => ctx.requestExport(async () => Promise.reject(error)));
+    expect(started).toBe(false);
     expect(toastError).toHaveBeenCalledWith(words);
     expect(ctx.open).toBe(false);
   });

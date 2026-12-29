@@ -6,7 +6,7 @@ const JOB = vi.hoisted(() => ({ id: 'j1', filename: 'list.csv', status: 'pending
 const apiFetch = vi.hoisted(() => vi.fn<(path: string, init?: RequestInit) => Promise<unknown>>(async () => JOB));
 const shown = vi.hoisted(() => [] as unknown[]);
 const lists = vi.hoisted(
-  () => [] as Array<{ exporter: (q: ListQuery, columns: string[], ids?: string[]) => Promise<string | void> }>,
+  () => [] as Array<{ exporter: (q: ListQuery, columns: string[], ids?: string[]) => Promise<string | boolean> }>,
 );
 vi.mock('@/lib/api-client', async (orig) => ({
   ...(await orig<typeof import('@/lib/api-client')>()),
@@ -17,7 +17,7 @@ vi.mock('next-auth/react', () => ({
   useSession: () => ({ data: { user: { timezone: 'Asia/Kuala_Lumpur' } }, status: 'authenticated' }),
 }));
 vi.mock('@/components/platform/document-drive/downloads-manager', () => ({
-  useDownloads: () => ({ requestExport: async (start: () => Promise<unknown>) => void shown.push(await start()) }),
+  useDownloads: () => ({ requestExport: async (start: () => Promise<unknown>) => shown.push(await start()) > 0 }),
 }));
 vi.mock('next/navigation', () => ({
   useRouter: () => ({ push: vi.fn() }),
@@ -52,7 +52,7 @@ beforeEach(() => {
 async function asked(page: React.ReactElement) {
   render(page);
   // No text comes back, so the list saves nothing itself: My downloads has the file.
-  expect(await lists[0].exporter(QUERY, ['name', 'x'], ['r1', 'r2'])).toBeUndefined();
+  expect(await lists[0].exporter(QUERY, ['name', 'x'], ['r1', 'r2'])).toBe(true);
   expect(shown).toEqual([JOB]);
   return JSON.parse(String(apiFetch.mock.calls[0][1]?.body));
 }

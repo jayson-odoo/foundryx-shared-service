@@ -8,7 +8,7 @@ from typing import Dict, List, Optional, Set, Tuple, Type
 from sqlalchemy import func, or_
 from sqlalchemy.orm import Query, Session
 
-from app.models.background_job import JOB_PENDING, JOB_RUNNING, BackgroundJob
+from app.models.background_job import JOB_DONE, JOB_PENDING, JOB_RUNNING, BackgroundJob
 from app.models.document import (
     AttachmentType,
     DocumentSettings,
@@ -372,11 +372,12 @@ class DocumentRepository:
         )
 
     def dead_job_ids(self, tenant_id: str, job_ids: List[str]) -> Set[str]:
-        """Those of ``job_ids`` whose background job no longer runs or waits."""
+        """Those of ``job_ids`` whose background job failed, was stopped or is gone.
+        A done one is not dead: it ended after the caller read its rows."""
         alive = self.db.query(BackgroundJob.id).filter(
             BackgroundJob.tenant_id == tenant_id,
             BackgroundJob.id.in_(job_ids),
-            BackgroundJob.status.in_((JOB_PENDING, JOB_RUNNING)),
+            BackgroundJob.status.in_((JOB_PENDING, JOB_RUNNING, JOB_DONE)),
         )
         return set(job_ids) - {row.id for row in alive}
 

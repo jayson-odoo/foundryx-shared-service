@@ -8,12 +8,13 @@ import logging
 from datetime import datetime, timedelta, timezone
 from typing import Callable, Dict, Iterator, List, Optional
 
+from celery.exceptions import SoftTimeLimitExceeded
 from sqlalchemy.orm import Query, Session
 
 from app.csv_export import csv_text, dmy, first_zone
 from app.jobs.registry import JobHandlerDef, register_job_handler
 from app.jobs.service import JobService
-from app.models.background_job import JOB_DONE, BackgroundJob
+from app.models.background_job import JOB_DONE, JOB_FAILED, BackgroundJob
 from app.models.document import (
     DOWNLOAD_FAILED,
     DOWNLOAD_KIND_CSV,
@@ -141,14 +142,28 @@ def start_export(db: Session, user: User, which: str, asked: ListExportRequest) 
     )
     DocumentRepository(db).add_job(download)
     db.commit()
-    jobs.enqueue(job.id)
+    try:
+        jobs.enqueue(job.id)
+    except Exception:
+        # The queue does not answer: no row may wait for a job nobody will run.
+        db.rollback()
+        _fail(db, download)
+        jobs.finish(job, status=JOB_FAILED, error=EXPORT_FAILED_TEXT)
+        raise
     db.refresh(download)
     return DocumentService(db).job_out(download)
+
+
+def _fail(db: Session, download: DownloadJob) -> None:
+    download.status, download.error = DOWNLOAD_FAILED, EXPORT_FAILED_TEXT
+    db.commit()
 
 
 def _beat(jobs: JobService, job_id: str) -> None:
     try:
         jobs.heartbeat(job_id)
+    except SoftTimeLimitExceeded:
+        raise
     except Exception:  # noqa: BLE001 - best effort, never fails the export
         logger.warning("export %s: heartbeat failed", job_id, exc_info=True)
 
@@ -192,8 +207,7 @@ def run_list_export(db: Session, job: BackgroundJob) -> None:
         db.rollback()
         download = DocumentRepository(db).get_job(tenant_id, job.actor_user_id, job_id)
         if download is not None:
-            download.status, download.error = DOWNLOAD_FAILED, EXPORT_FAILED_TEXT
-            db.commit()
+            _fail(db, download)
         raise
 
 

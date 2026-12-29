@@ -508,6 +508,8 @@ def download_job_content(
         )
     except JobNotReady:
         raise HTTPException(status.HTTP_409_CONFLICT, "Download is not ready.")
+    if mime == "text/csv":
+        return stream_blob(db, current_user.tenant_id, storage_key, mime, filename, "attachment")
     try:
         location, value = storage_for_tenant(db, current_user.tenant_id).resolve(storage_key)
     except Exception:  # noqa: BLE001
@@ -518,7 +520,7 @@ def download_job_content(
     }
     if location in ("presigned", "url"):
         return RedirectResponse(value, headers=headers)
-    return FileResponse(value, media_type=mime, headers=headers)
+    return FileResponse(value, media_type="application/zip", headers=headers)
 
 
 # ---- attachment types ----

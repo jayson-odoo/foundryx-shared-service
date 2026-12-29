@@ -228,7 +228,6 @@ export default function DocumentTypesPage() {
       searchPlaceholder: 'Search types…',
       searchHints: ['Name', 'Description'],
       defaultSort: { id: 'name', desc: false },
-      exportFilename: 'document-types',
       createLabel: 'New type',
       createPermission: 'documents.configure',
       onCreate: () => openEditor('new'),

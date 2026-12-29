@@ -6,17 +6,18 @@ import csv
 import io
 import subprocess
 import sys
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 
 import pytest
+from celery.exceptions import SoftTimeLimitExceeded
 from sqlalchemy import event
 
 from app.jobs.service import JobService
-from app.models.background_job import JOB_FAILED, BackgroundJob
+from app.models.background_job import JOB_FAILED, JOB_RUNNING, BackgroundJob
 from app.models.document import AttachmentType, DownloadJob, FileShare
 from app.models.tenant import Tenant
 from app.models.user import User
-from app.services import list_export_service
+from app.services import list_export_service, storage
 from tests.conftest import ACTIVE_EMAIL
 from tests.test_foss26_file_outputs import _admin
 from tests.test_job_reads import _user
@@ -207,6 +208,80 @@ def test_an_export_whose_worker_died_does_not_stay_queued(client, h, session_fac
     assert (job["status"], job["error"]) == ("failed", "The file could not be made. Please export again.")
 
 
+def test_a_worker_that_stops_beating_is_swept_and_the_export_shows_failed(client, h, session_factory, monkeypatch):
+    monkeypatch.setattr(JobService, "enqueue", lambda self, job_id: None)
+    job_id = _ask(client, h, TYPES, columns="name").json()["id"]
+    db = session_factory()
+    job, old = db.get(BackgroundJob, job_id), datetime.now(timezone.utc) - timedelta(hours=1)
+    job.status, job.started_at, job.heartbeat_at = JOB_RUNNING, old, old
+    db.commit()
+    assert JobService(db).fail_orphaned_running_jobs() == 1
+    assert client.get("/documents/download-jobs", headers=h).json()[0]["status"] == "failed"
+
+
+def test_each_batch_beats_and_the_time_limit_still_stops_it(client, h, session_factory, monkeypatch):
+    job_id = _ask(client, h, TYPES, columns="name").json()["id"]
+    assert session_factory().get(BackgroundJob, job_id).heartbeat_at is None  # no row, no batch
+    _type(client, h, "Zz one")
+    job_id = _ask(client, h, TYPES, columns="name").json()["id"]
+    assert session_factory().get(BackgroundJob, job_id).heartbeat_at is not None
+
+    def cut_off(self, job_id, **_k):
+        raise SoftTimeLimitExceeded()
+
+    monkeypatch.setattr(JobService, "heartbeat", cut_off)
+    assert _ask(client, h, TYPES, columns="name").json()["status"] == "failed"
+
+
+def test_a_job_that_finished_between_the_two_reads_is_not_called_failed(client, h, session_factory):
+    job_id = _ask(client, h, TYPES, columns="name").json()["id"]
+    db = session_factory()
+    db.get(DownloadJob, job_id).status = "processing"  # as the list read it, just before the job ended
+    db.commit()
+    assert client.get("/documents/download-jobs", headers=h).json()[0]["status"] == "processing"
+
+
+def test_a_queue_that_does_not_answer_leaves_no_waiting_row(client, h, monkeypatch):
+    def down(self, job_id):
+        raise ConnectionError("queue is down")
+
+    monkeypatch.setattr(JobService, "enqueue", down)
+    with pytest.raises(ConnectionError):
+        _ask(client, h, TYPES, columns="name")
+    assert client.get("/documents/download-jobs", headers=h).json()[0]["status"] == "failed"
+
+
+def test_a_file_in_a_bucket_is_served_by_us_and_a_lost_file_is_a_404(client, h, monkeypatch):
+    # The page fetches with its sign-in header, which a bucket refuses: never a redirect.
+    class Bucket:
+        def save(self, key, data, mime):
+            self.data = data
+            return key
+
+        def resolve(self, key):
+            return "presigned", "https://bucket.example.com/x"
+
+        def fetch(self, key):
+            if self.data is None:
+                raise FileNotFoundError(key)
+            return self.data, "text/csv"
+
+    bucket = Bucket()
+    monkeypatch.setattr(storage, "_storage", bucket)
+    monkeypatch.setattr(list_export_service, "storage_for_tenant", lambda *_a: bucket)
+    job_id = _ask(client, h, TYPES, columns="name").json()["id"]
+    res = client.get(f"/documents/download-jobs/{job_id}/content", headers=h, follow_redirects=False)
+    assert (res.status_code, res.text.strip()) == (200, "Name")
+    assert "document-types.csv" in res.headers["content-disposition"]
+    bucket.data = None
+    assert client.get(f"/documents/download-jobs/{job_id}/content", headers=h).status_code == 404
+
+
+def test_the_jobs_list_does_not_show_exports(client, h):
+    _ask(client, h, TYPES, columns="name")
+    assert "documents.list_export" not in client.get("/jobs", headers=h).text
+
+
 def test_the_file_is_only_for_the_person_who_asked(client, h, session_factory):
     job_id = _ask(client, h, TYPES, columns="name").json()["id"]
     db = session_factory()
@@ -220,7 +295,8 @@ def test_a_role_that_may_only_export_can_fetch_its_file(client, h, session_facto
     names = {"documents.configure"}
     assert _file(client, _user(client, session_factory, names, "ex"), TYPES, columns="name")[0] == ["Name"]
     other = _user(client, session_factory, {"users.read"}, "no")
-    assert _ask(client, other, TYPES).status_code == 403
+    for url in (TYPES, SHARES):
+        assert _ask(client, other, url).status_code == 403
     assert client.get("/documents/download-jobs", headers=other).status_code == 403
 
 
