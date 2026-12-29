@@ -29,6 +29,9 @@ vi.mock('@/components/platform/resource-list', () => ({
 vi.mock('@/services/document-service', () => ({
   documentService: { listTypes: vi.fn().mockResolvedValue({ data: [], total: 0, page: 0 }), getType: vi.fn(() => new Promise(() => {})) },
 }));
+vi.mock('@/components/platform/document-drive/downloads-manager', () => ({
+  useDownloads: () => ({ requestExport: vi.fn() }),
+}));
 vi.mock('next-auth/react', () => ({
   useSession: () => ({ data: { user: { permissions: [] } }, status: 'authenticated' }),
 }));

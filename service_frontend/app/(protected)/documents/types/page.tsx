@@ -30,6 +30,7 @@ import { writeListUrlState } from '@/lib/list-url-state';
 import { Container } from '@/components/common/container';
 import { RequirePermission } from '@/components/common/require-permission';
 import { ClampedText } from '@/components/platform/clamped-text';
+import { useDownloads } from '@/components/platform/document-drive/downloads-manager';
 import { ActionMenu } from '@/components/platform/resource-actions/action-menu';
 import {
   ResourceList,
@@ -50,6 +51,7 @@ export default function DocumentTypesPage() {
   // Foundryx UIUX (slice W3-DOCS): a done toast after a save. Off: today's.
   const fx = useFx();
   const byWhom = useFxActorName();
+  const { requestExport } = useDownloads();
 
   // The list stays mounted under the editor, so nothing writes its state to
   // the address again when the editor opens or closes: put it back here (F309).
@@ -221,7 +223,8 @@ export default function DocumentTypesPage() {
       getRowId: (row) => row.id,
       rowHref: (row) => `${TYPES_PATH}?edit=${row.id}`,
       fetcher: (query) => documentService.listTypes(query),
-      exporter: (query, columns, ids) => documentService.exportTypes(query, columns, ids),
+      exporter: (query, columns, ids) =>
+        requestExport(() => documentService.exportTypes(query, columns, ids)),
       searchPlaceholder: 'Search types…',
       searchHints: ['Name', 'Description'],
       defaultSort: { id: 'name', desc: false },
@@ -248,7 +251,7 @@ export default function DocumentTypesPage() {
         cardLines: [['name'], ['allowedExts', 'maxMb']],
       },
     };
-  }, [actions, openEditor]);
+  }, [actions, openEditor, requestExport]);
 
   return (
     <RequirePermission permission="documents.configure">

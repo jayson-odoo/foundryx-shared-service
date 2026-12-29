@@ -9,16 +9,17 @@ vi.mock('next-auth/react', () => ({ getSession: vi.fn(async () => null), signOut
 afterEach(() => vi.unstubAllGlobals());
 
 const QUERY: ListQuery = { page: 0, pageSize: 25, search: '', sort: null, filter: null, statusView: 'active' };
-const CSV = 'Name,Max size\r\nZzt type,10\r\n';
+const JOB = { id: 'j1', filename: 'list.csv', status: 'pending', fileCount: 1, error: null, createdAt: '2026-12-29T00:00:00Z', readyAt: null };
 
 it.each([
   ['Document types', '/documents/types/export', () => realDocumentService.exportTypes(QUERY, ['name'])],
   ['Shared links', '/documents/shares/export', () => realDocumentService.exportShares(QUERY, ['name'], 'active')],
-])('%s: Export hands back the CSV the server sent', async (_list, path, run) => {
-  const fetched = vi.fn<(url: string) => Promise<Response>>(async () => new Response(CSV, { headers: { 'Content-Type': 'text/csv' } }));
+])('%s: Export starts the job and hands it back', async (_list, path, run) => {
+  const fetched = vi.fn<(url: string, init?: RequestInit) => Promise<Response>>(async () => Response.json(JOB, { status: 202 }));
   vi.stubGlobal('fetch', fetched);
-  await expect(run()).resolves.toBe(CSV);
+  await expect(run()).resolves.toEqual(JOB);
   expect(fetched.mock.calls[0][0]).toContain(path);
+  expect(fetched.mock.calls[0][1]?.method).toBe('POST');
 });
 
 // A job start answers JSON and is typed as an object; text asked for as

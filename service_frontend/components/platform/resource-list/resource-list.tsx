@@ -480,7 +480,7 @@ function ResourceListLegacy<T extends object>({
       columnIds,
       selectedIds.length ? selectedIds : undefined,
     );
-    downloadCsv(`${config.exportFilename ?? 'export'}.csv`, csv);
+    if (csv !== undefined) downloadCsv(`${config.exportFilename ?? 'export'}.csv`, csv);
     setRowSelection({});
   }
 

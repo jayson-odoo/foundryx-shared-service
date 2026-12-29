@@ -38,6 +38,10 @@ DOWNLOAD_PROCESSING = "processing"
 DOWNLOAD_READY = "ready"
 DOWNLOAD_FAILED = "failed"
 
+# DownloadJob.kind
+DOWNLOAD_KIND_ZIP = "zip"
+DOWNLOAD_KIND_CSV = "csv"
+
 # DocumentSettings.public_sharing (slice-05 ceiling; off by default).
 SHARING_OFF = "off"
 SHARING_VIEW = "view"

@@ -2,17 +2,22 @@ import { render } from '@testing-library/react';
 import { beforeEach, expect, it, vi } from 'vitest';
 import type { ListQuery } from '@/types/resource';
 
-const apiFetchText = vi.hoisted(() => vi.fn<(path: string) => Promise<string>>(async () => ''));
+const JOB = vi.hoisted(() => ({ id: 'j1', filename: 'list.csv', status: 'pending' }));
+const apiFetch = vi.hoisted(() => vi.fn<(path: string, init?: RequestInit) => Promise<unknown>>(async () => JOB));
+const shown = vi.hoisted(() => [] as unknown[]);
 const lists = vi.hoisted(
-  () => [] as Array<{ exporter: (q: ListQuery, columns: string[], ids?: string[]) => Promise<string> }>,
+  () => [] as Array<{ exporter: (q: ListQuery, columns: string[], ids?: string[]) => Promise<string | void> }>,
 );
 vi.mock('@/lib/api-client', async (orig) => ({
   ...(await orig<typeof import('@/lib/api-client')>()),
-  apiFetchText,
+  apiFetch,
 }));
 vi.mock('next-auth/react', () => ({
   getSession: vi.fn(async () => null),
   useSession: () => ({ data: { user: { timezone: 'Asia/Kuala_Lumpur' } }, status: 'authenticated' }),
+}));
+vi.mock('@/components/platform/document-drive/downloads-manager', () => ({
+  useDownloads: () => ({ requestExport: async (start: () => Promise<unknown>) => void shown.push(await start()) }),
 }));
 vi.mock('next/navigation', () => ({
   useRouter: () => ({ push: vi.fn() }),
@@ -40,16 +45,19 @@ const QUERY: ListQuery = {
 
 beforeEach(() => {
   lists.length = 0;
-  apiFetchText.mockClear();
+  shown.length = 0;
+  apiFetch.mockClear();
 });
 
 async function asked(page: React.ReactElement) {
   render(page);
-  await lists[0].exporter(QUERY, ['name', 'x'], ['r1', 'r2']);
-  return Object.fromEntries(new URL(apiFetchText.mock.calls[0][0], 'http://t').searchParams);
+  // No text comes back, so the list saves nothing itself: My downloads has the file.
+  expect(await lists[0].exporter(QUERY, ['name', 'x'], ['r1', 'r2'])).toBeUndefined();
+  expect(shown).toEqual([JOB]);
+  return JSON.parse(String(apiFetch.mock.calls[0][1]?.body));
 }
 
-const CHOICE = { ids: 'r1,r2', columns: 'name,x', search: 'plan', sort_by: 'name', sort_dir: 'desc' };
+const CHOICE = { ids: ['r1', 'r2'], columns: ['name', 'x'], search: 'plan', sortBy: 'name', sortDir: 'desc' };
 
 it('Document types: the export asks for the ticked rows, columns and search', async () => {
   expect(await asked(<TypesPage />)).toMatchObject(CHOICE);

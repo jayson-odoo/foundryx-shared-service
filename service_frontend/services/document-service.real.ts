@@ -8,7 +8,7 @@
  * boundary export to `realDocumentService` in Phase B (one line).
  */
 import { getSession } from 'next-auth/react';
-import { ApiError, apiFetch, apiFetchBlob, apiFetchText } from '@/lib/api-client';
+import { ApiError, apiFetch, apiFetchBlob } from '@/lib/api-client';
 import type { ListQuery } from '@/types/resource';
 import type {
   AttachmentTypeRow,
@@ -56,6 +56,20 @@ function listParams(query: ListQuery): URLSearchParams {
 
 const BASE_URL =
   process.env.NEXT_PUBLIC_BACKEND_API_URL ?? 'http://localhost:8000';
+
+function exportBody(query: ListQuery, columns: string[], ids: string[] = []) {
+  return {
+    columns,
+    ids,
+    search: query.search || undefined,
+    sortBy: query.sort?.id,
+    sortDir: query.sort?.desc ? 'desc' : 'asc',
+  };
+}
+
+function startExport(path: string, body: object): Promise<DownloadJob> {
+  return apiFetch<DownloadJob>(path, { method: 'POST', body: JSON.stringify(body) });
+}
 
 export const realDocumentService: DocumentService = {
   listFolder(folderId) {
@@ -233,10 +247,7 @@ export const realDocumentService: DocumentService = {
   },
 
   exportTypes(query, columns, ids) {
-    const p = listParams(query);
-    p.set('columns', columns.join(','));
-    if (ids?.length) p.set('ids', ids.join(','));
-    return apiFetchText(`/documents/types/export?${p.toString()}`);
+    return startExport('/documents/types/export', exportBody(query, columns, ids));
   },
 
   getType(id) {
@@ -317,12 +328,11 @@ export const realDocumentService: DocumentService = {
   },
 
   exportShares(query, columns, segment, ids, timeZone) {
-    const p = listParams(query);
-    p.set('segment', segment);
-    p.set('columns', columns.join(','));
-    if (ids?.length) p.set('ids', ids.join(','));
-    if (timeZone) p.set('timezone', timeZone);
-    return apiFetchText(`/documents/shares/export?${p.toString()}`);
+    return startExport('/documents/shares/export', {
+      ...exportBody(query, columns, ids),
+      segment,
+      timezone: timeZone,
+    });
   },
 
   async resolveShareByToken(token, folderId) {

@@ -107,6 +107,7 @@ export function downloadsModule() {
       docCalls.push(['downloads.requestZip', ...args]);
       return Promise.resolve();
     },
+    requestExport: (start: () => Promise<unknown>) => start().then(() => undefined),
     download: (...args: unknown[]) => {
       docCalls.push(['downloads.download', ...args]);
       return Promise.resolve();

@@ -32,11 +32,6 @@ def dmy_time(value: datetime, zone: ZoneInfo) -> str:
     return f"{dmy(at, zone)}, {at.hour % 12 or 12}:{at:%M} {'am' if at.hour < 12 else 'pm'}"
 
 
-def split_param(value: Optional[str]) -> List[str]:
-    """A comma-separated query parameter as its items."""
-    return [part.strip() for part in (value or "").split(",") if part.strip()]
-
-
 def csv_text(
     labels: Dict[str, str],
     columns: List[str],

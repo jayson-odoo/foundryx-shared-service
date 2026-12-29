@@ -109,7 +109,8 @@ export interface DocumentService {
 
   // ── Attachment types (Resource shell) ──
   listTypes(query: ListQuery): Promise<ListResult<AttachmentTypeRow>>;
-  exportTypes(query: ListQuery, columns: string[], ids?: string[]): Promise<string>;
+  /** Starts the job that writes the file; My downloads hands it over. */
+  exportTypes(query: ListQuery, columns: string[], ids?: string[]): Promise<DownloadJob>;
   getType(id: string): Promise<AttachmentTypeRow>;
   createType(
     payload: Omit<AttachmentTypeRow, 'id' | 'fileCount' | 'createdAt' | 'updatedAt'>,
@@ -147,7 +148,7 @@ export interface DocumentService {
     segment: 'active' | 'revoked',
     ids?: string[],
     timeZone?: string,
-  ): Promise<string>;
+  ): Promise<DownloadJob>;
 
   /**
    * Resolve a share as the AUTHENTICATED caller (internal/user tiers - opened

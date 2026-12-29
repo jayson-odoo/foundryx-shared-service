@@ -4,7 +4,7 @@ inherit ``ApiModel`` so every timestamp leaves the API Z-suffixed UTC (BL-012).
 Request models declare camelCase field names directly (the frontend sends those
 verbatim)."""
 from datetime import datetime
-from typing import List, Optional
+from typing import List, Literal, Optional
 
 from pydantic import BaseModel, Field
 
@@ -125,6 +125,19 @@ class DownloadJobUrlOut(BaseModel):
 
 
 # ---- requests (camelCase in) ----
+
+
+class ListExportRequest(BaseModel):
+    """What the export dialog asks for. Ticked ``ids`` win over search and view."""
+
+    columns: List[str] = Field(default=[], max_length=50)
+    ids: List[str] = Field(default=[], max_length=50_000)
+    search: Optional[str] = None
+    sortBy: Optional[str] = None
+    sortDir: Literal["asc", "desc"] = "asc"
+    # Shared links only: the view, and the zone its days are read in.
+    segment: Literal["active", "revoked"] = "active"
+    timezone: Optional[str] = Field(default=None, max_length=64)
 
 
 class CreateFolderRequest(BaseModel):

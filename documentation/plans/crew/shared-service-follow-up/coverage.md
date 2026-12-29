@@ -27,3 +27,4 @@ One line per finding. "Red" = the named test failed on the old code.
 | F304 | n/a: fixed by #475 | |
 | F434 | n/a: fixed by #476 | |
 | F385 | n/a: fixed by #477 | |
+| BD5, L23 (the exports of #508) | done | #508. Red: `tests/test_document_list_exports.py`, `list-export-scope.test.tsx`, `list-export-text.test.ts`, `downloads-manager.test.tsx` |

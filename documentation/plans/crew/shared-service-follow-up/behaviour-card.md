@@ -14,6 +14,7 @@
 | F309 | A list forgets its sort and filters on reload | Sort by date, press reload, the sort is gone | The address keeps them; the link can be shared |
 | F305 | A role's user list scrolls sideways on a phone | 530 px on a 375 px screen | Two short lines per user |
 | F331 | A refused timed action starts with "409:" | "409: Turn off the module first." | "Turn off the module first." |
+| BD5 on #508 | Two exports write their file while the page waits | 20,000 shared links keep the page busy for minutes | A job writes it; My downloads shows it when it is ready |
 
 ## Questions
 1. F246: when does the image repository become private? (a) the owner follows DEPLOY.md "Private images" after this
