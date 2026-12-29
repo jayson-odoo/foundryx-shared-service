@@ -248,7 +248,7 @@ class Rig:
 
     def errors(self) -> str:
         return " | ".join(f"{r.error} {r.errors_json}" for r in self.db.query(AcStagedRecord)
-                          .filter(AcStagedRecord.status == "failed"))
+                          .filter(AcStagedRecord.status == "FAILED"))
 
     def close(self):
         self.db.close()
@@ -324,7 +324,7 @@ def test_an_older_crm_gets_nothing_and_the_rows_wait(make_rig):
     rig.book.debtor(77, "300-X001")
     rig.book.doc("ARInvoice", 1, 100)
     assert rig.run(RUN_MODE_MANUAL) == ({}, [])
-    assert {r.status for r in rig.db.query(AcStagedRecord)} == {"staged"}
+    assert {r.status for r in rig.db.query(AcStagedRecord)} == {"STAGED"}
 
 
 # 2. the record
@@ -452,7 +452,7 @@ def test_older_documents_carry_what_was_open_and_add_up(rig):
     book.doc("ARPayment", 5, 300)
     book.match("ARPaymentKnockOff", 2, 5, "RI", 3, 300)
     record = rig.load()[REF]
-    assert record["opening_balance"] == "350.00" and adds_up(record)
+    assert record["opening_balance"] == "150.00" and adds_up(record)
     assert docs(record) == {"RI3": "300.00", "RP2": "150.00", "RP5": "300.00"}
     assert pairs(record) == [("RP5", "RI3", "300.00", "0.00")]
 
@@ -532,6 +532,17 @@ def test_any_change_on_the_account_sends_it_once(rig, change):
     assert rig.run()[0] == {}
 
 
+def test_a_task_that_compares_a_few_columns_still_sees_a_match(rig):
+    rig.book.doc("ARInvoice", 1, 50)
+    rig.book.doc("ARPayment", 2, 50)
+    config = rig.db.query(AcEntityConfig).filter(AcEntityConfig.entity_type == RA).one()
+    config.source_config = {**config.source_config, "comparedColumns": ["CompanyName"]}
+    rig.db.commit()
+    rig.load()
+    rig.book.match("ARPaymentKnockOff", 1, 2, "RI", 1, 20, DiscountAmt=0)
+    assert pairs(rig.run()[0][REF]) == [("RP2", "RI1", "20.00", "0.00")]
+
+
 def test_a_new_account_is_sent_on_the_next_run(rig):
     rig.book.doc("ARInvoice", 1, 50)
     rig.load()
@@ -543,8 +554,11 @@ def test_a_new_account_is_sent_on_the_next_run(rig):
 @pytest.mark.parametrize("mode", [RUN_MODE_INCREMENTAL, RUN_MODE_RECONCILE])
 def test_an_account_with_nothing_left_is_sent_once_more_empty(rig, mode):
     rig.book.doc("ARInvoice", 1, 50)
+    # A second one: a book that answers nothing at all is a broken query (DELETE_GUARD).
+    rig.book.debtor(78, "300-X002")
+    rig.book.doc("ARInvoice", 2, 50, code="300-X002")
     rig.load()
-    rig.book.sql("DELETE FROM ARInvoice")
+    rig.book.sql("DELETE FROM ARInvoice WHERE DocKey = 1")
     accounts, syncs = rig.run(mode)
     assert (accounts[REF]["documents"], accounts[REF]["matches"], accounts[REF]["opening_balance"]) == ([], [], "0.00")
     assert len(syncs) == 1
@@ -620,7 +634,6 @@ def test_a_sync_record_the_crm_did_not_take_shows_on_the_run(rig):
 
 def test_a_run_cut_short_sends_no_sync_record(rig, monkeypatch):
     from app.config import settings
-    from modules.autocount.sql_source import source as sql_source
 
     monkeypatch.setattr(settings, "autocount_run_time_budget_seconds", 0)
     monkeypatch.setattr(settings, "autocount_page_size", 1, raising=False)

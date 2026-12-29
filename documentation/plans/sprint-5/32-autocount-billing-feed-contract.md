@@ -417,6 +417,49 @@ No read door and no deletions door: a cancelled document is resent, flagged. Pus
 - Scope: every document from 1 July 2024, plus the older ones still open that day; an older one already
   sent is sent again when it closes. Receipts and refunds go first.
 
+## 14e. receivable_accounts and receivable_syncs (contract 2.27)
+
+Lane SS-RECEIVABLE-FEED. The CRM copy (`CONTRACT-receivable-accounts-feed.md`) stays the contract of record. Made-up values.
+
+| Call | Body |
+| --- | --- |
+| `POST /api/v1/external/ingest/receivable_accounts` (`?dry_run=true` optional) | `{"companyCode": "ABC", "records": [...]}`, at most 50 |
+| `POST /api/v1/external/ingest/receivable_syncs` | one record `{"source_ref": "BOOK:receivables", "as_of": "...", "accounts_sent": 3}` |
+
+Pushed only when the CRM answers 2.27 or later AND lists `receivable_accounts`; otherwise the rows stay STAGED.
+
+```json
+{
+  "source_ref": "BOOK:debtor:77", "customer_code": "CUST-001", "as_of": "2026-11-12T02:00:00+00:00",
+  "start_date": "2024-07-01", "opening_balance": "0.00",
+  "header": {"name": "EXAMPLE 77", "address_lines": ["No 8"], "terms": "30 Days", "statement_type": "B", "aging_on": "I",
+             "currency_code": "MYR"},
+  "documents": [{"type": "RP", "key": "2001", "number": "OR-1", "date": "2026-11-12", "description": "Payment",
+                 "amount": "1200.00", "currency_code": "MYR", "cheque_numbers": ["000123"], "returned_cheques": [],
+                 "refund_amount": "0.00"}],
+  "matches": [{"paying_type": "RP", "paying_key": "2001", "target_type": "RI", "target_key": "1001", "amount": "1150.00",
+               "discount": "50.00", "paying_date": "2026-11-12", "target_date": "2026-11-03", "target_number": "IV-1",
+               "target_salesperson_code": "AGENT1"}]
+}
+```
+
+- The whole account each time. `opening_balance` equals the older documents listed, signed (`RI` `RD` `RF` plus).
+- Failed, cut short or still waiting accounts: no `receivable_syncs` record in that run.
+
+### Read door: `POST /api/v1/autocount/debtor-statements/read`
+
+`X-API-Key` of the pull gateway. Body `{"companyCode": "ABC", "debtorCodes": ["CUST-001"], "statementDate": "2026-11-30"}`, 1 to 20
+codes. Answer: `contractVersion`, `companyCode` (of the book read), `statementDate`, `readAt`, `debtors[]` with `debtorCode`,
+`found`, `header`, `documents`, `matches`: the same items in camelCase, without the opening balance and the two paid-document extras,
+amounts as they stand. Receipts have no upper day.
+
+| Status | Code |
+| --- | --- |
+| 422 | `VALIDATION`; `UNREADABLE_DOCUMENT` (no partial list) |
+| 409 | `NOT_CONFIGURED`: no Receivable accounts task on a database for this company |
+| 413 | `ROW_LIMIT`: over 20,000 rows |
+| 503 | `SOURCE_TIMEOUT` (20 s) or `SOURCE_UNREACHABLE` |
+
 ## REF (schema reference, summary of what the presets rely on)
 
 Header -> field: `DocNo` doc_no; `DocDate` doc_date; `Debtor.AutoKey` via `AccNo` customer_ref, `DebtorCode`,

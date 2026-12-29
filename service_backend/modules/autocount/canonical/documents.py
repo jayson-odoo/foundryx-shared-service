@@ -42,7 +42,7 @@ from __future__ import annotations
 import logging
 
 from datetime import date, datetime, timedelta, timezone
-from typing import Any, ClassVar, Dict, List, Optional, Tuple
+from typing import Any, ClassVar, Dict, List, Optional, Sequence, Tuple
 
 from decimal import ROUND_HALF_UP, Decimal
 
@@ -130,6 +130,16 @@ AR_KNOCKOFF_KINDS: Tuple[str, ...] = ("payment", "credit_note")
 # code; one without (an opening balance, a hand-keyed note) uses AutoCount's own
 # receivable code, so its key can never collide with a billing key.
 ENTITY_AR_DOCUMENTS = "ar_documents"
+# SS-RECEIVABLE-FEED (CRM contract 2.27) - one record per customer account with
+# everything on it: the CRM's Debtor statement. Replaces nothing here; the CRM
+# no longer has the `ar_documents` door.
+ENTITY_RECEIVABLE_ACCOUNTS = "receivable_accounts"
+RECEIVABLE_START_DATE = date(2024, 7, 1)
+RECEIVABLE_DEBIT_TYPES: Tuple[str, ...] = ("RI", "RD", "RF")
+RECEIVABLE_TYPES: Tuple[str, ...] = (*RECEIVABLE_DEBIT_TYPES, "RC", "RP", "CT")
+RECEIVABLE_DESCRIPTION_MAX = 500
+# One account's whole history, before the closed part is left out.
+RECEIVABLE_MAX_RAW_LINES = 100_000
 AR_DOCUMENT_REF_KINDS: Dict[str, str] = {
     "IV": "invoice", "CS": "invoice", "RI": "invoice",
     "DN": "debit_note", "RD": "debit_note",
@@ -177,7 +187,7 @@ GL_ACCOUNTS_REF_CODE = "GL"
 # the chart of accounts): sweeps on an hourly incremental + the daily
 # reconcile, never the seconds-cadence docs queue, no deletions door.
 AR_SNAPSHOT_ENTITY_TYPES: Tuple[str, ...] = (
-    ENTITY_AR_OUTSTANDING, ENTITY_AR_KNOCKOFFS, ENTITY_AR_DOCUMENTS,
+    ENTITY_AR_OUTSTANDING, ENTITY_AR_KNOCKOFFS, ENTITY_AR_DOCUMENTS, ENTITY_RECEIVABLE_ACCOUNTS,
     ENTITY_GL_JOURNAL_LINES, ENTITY_GL_ACCOUNTS,
 )
 
@@ -1891,6 +1901,223 @@ class CanonicalArDocument(CanonicalDocument):
             "as_of": self.as_of.astimezone(MYT).isoformat(),
             "payments": [line.payment_payload() for line in self._rows("payment")],
             "matches": [line.match_payload(book) for line in self._rows("match")],
+        }
+
+
+def _money_text(value: Optional[Decimal]) -> str:
+    """Two decimals as text, never "-0.00"."""
+    return f"{(value or Decimal(0)).quantize(_AR_CENT, ROUND_HALF_UP) + 0:.2f}"
+
+
+class CanonicalReceivableLine(CanonicalDocumentLine):
+    """One row of an account's line query: a document, a match or a cheque
+    (``line_type``). ``doc_type`` + ``doc_key`` name the document itself, the
+    paying one of a match, or the receipt of a cheque. The refusals name a
+    document by type and key only: no amount or customer reaches a message."""
+
+    line_type: Optional[str] = None
+    doc_type: Optional[str] = None
+    doc_key: Optional[str] = Field(None, max_length=64)
+    doc_no: Optional[str] = Field(None, max_length=100)
+    doc_date: Optional[date] = None
+    description: Optional[str] = None
+    amount: Optional[Decimal] = None
+    currency_code: Optional[str] = Field(None, max_length=10)
+    outstanding: Optional[Decimal] = None
+    refund_amount: Optional[Decimal] = None
+    target_type: Optional[str] = None
+    target_key: Optional[str] = Field(None, max_length=64)
+    target_date: Optional[date] = None
+    target_number: Optional[str] = Field(None, max_length=100)
+    target_salesperson_code: Optional[str] = Field(None, max_length=100)
+    cheque_no: Optional[str] = Field(None, max_length=100)
+    returned: Optional[bool] = None
+    returned_on: Optional[date] = None
+
+    SINK_FIELDS: ClassVar[Tuple[str, ...]] = ()
+    FALLBACK_FIELDS: ClassVar[Tuple[str, ...]] = ()
+
+    @field_validator("description")
+    @classmethod
+    def _at_most_what_the_crm_holds(cls, value: Optional[str]) -> Optional[str]:
+        return value[:RECEIVABLE_DESCRIPTION_MAX] if value else value
+
+    @model_validator(mode="after")
+    def _a_whole_row(self) -> "CanonicalReceivableLine":
+        name = f"{self.doc_type} {self.doc_key}"
+        if self.line_type not in ("document", "match", "cheque"):
+            raise ValueError(f"'{self.line_type}' is not a document, a match or a cheque")
+        if self.doc_type not in RECEIVABLE_TYPES or not self.doc_key:
+            raise ValueError(f"{name} is not a receivable document")
+        if self.amount is None:
+            raise ValueError(f"{name} has a {self.line_type} without an amount")
+        if self.line_type == "document":
+            missing = [
+                label for label, absent in (
+                    ("number", not self.doc_no),
+                    ("date", self.doc_date is None),
+                    ("outstanding", self.doc_type in ("RI", "RD") and self.outstanding is None),
+                ) if absent
+            ]
+            if missing:
+                raise ValueError(f"{name} has no {', '.join(missing)}")
+        elif self.line_type == "match" and (
+            self.target_type not in RECEIVABLE_TYPES or not self.target_key
+        ):
+            raise ValueError(f"{name} has a match that names no receivable document")
+        return self
+
+    @property
+    def document(self) -> Tuple[str, str]:
+        return self.doc_type or "", self.doc_key or ""
+
+    @property
+    def target(self) -> Tuple[str, str]:
+        return self.target_type or "", self.target_key or ""
+
+
+def receivable_documents_payload(lines: Sequence[CanonicalReceivableLine]) -> List[Dict[str, Any]]:
+    """The documents of one account, each with its cheques in the order read."""
+    cheques: Dict[Tuple[str, str], List[CanonicalReceivableLine]] = {}
+    for line in lines:
+        if line.line_type == "cheque":
+            cheques.setdefault(line.document, []).append(line)
+    out: List[Dict[str, Any]] = []
+    for line in lines:
+        if line.line_type != "document":
+            continue
+        own = cheques.get(line.document, [])
+        payload: Dict[str, Any] = {
+            "type": line.doc_type,
+            "key": line.doc_key,
+            "number": line.doc_no,
+            "date": _wire_day(line.doc_date),
+            "description": line.description,
+            "amount": _money_text(line.amount),
+            "currency_code": line.currency_code or "",
+            "cheque_numbers": [cheque.cheque_no for cheque in own if cheque.cheque_no],
+            "returned_cheques": [
+                {"returned_on": _wire_day(cheque.returned_on), "original_amount": _money_text(cheque.amount)}
+                for cheque in own if cheque.returned
+            ],
+        }
+        if line.doc_type in ("RI", "RD"):
+            payload["outstanding"] = _money_text(line.outstanding)
+        if line.doc_type in ("RP", "RC"):
+            payload["refund_amount"] = _money_text(line.refund_amount)
+        out.append(payload)
+    return out
+
+
+def receivable_matches_payload(lines: Sequence[CanonicalReceivableLine]) -> List[Dict[str, Any]]:
+    return [
+        {
+            "paying_type": line.doc_type,
+            "paying_key": line.doc_key,
+            "target_type": line.target_type,
+            "target_key": line.target_key,
+            "amount": _money_text(line.amount),
+            "discount": _money_text(line.discount),
+            "paying_date": _wire_day(line.doc_date),
+            "target_date": _wire_day(line.target_date),
+            "target_number": line.target_number,
+            "target_salesperson_code": line.target_salesperson_code,
+        }
+        for line in lines if line.line_type == "match"
+    ]
+
+
+class CanonicalReceivableAccount(CanonicalDocument):
+    """One customer account -> CRM ``receivable_accounts`` (contract 2.27)."""
+
+    entity_type: str = ENTITY_RECEIVABLE_ACCOUNTS
+
+    customer_code: Optional[str] = Field(None, max_length=64)
+    name: Optional[str] = Field(None, max_length=255)
+    address1: Optional[str] = None
+    address2: Optional[str] = None
+    address3: Optional[str] = None
+    address4: Optional[str] = None
+    terms: Optional[str] = Field(None, max_length=100)
+    statement_type: Optional[str] = Field(None, max_length=20)
+    aging_on: Optional[str] = Field(None, max_length=20)
+    currency_code: Optional[str] = Field(None, max_length=10)
+    opening_balance: Optional[Decimal] = None
+    as_of: datetime = Field(default_factory=_now_utc)
+    lines: List[CanonicalReceivableLine] = Field(default_factory=list)
+
+    CONTRACT_1_STRIPS_LINES: ClassVar[bool] = False
+    SINK_FIELDS: ClassVar[Tuple[str, ...]] = (
+        "customer_code", "name", "address1", "address2", "address3", "address4", "terms",
+        "statement_type", "aging_on", "currency_code", "opening_balance",
+    )
+
+    @model_validator(mode="after")
+    def _only_what_the_statement_needs(self) -> "CanonicalReceivableAccount":
+        """Contract section 2: a document from before the start carries what was
+        open on it the day before (its amount less the matches between two older
+        documents), and goes only when that is not zero or a match reaches it
+        from the other side of the start. The opening balance is NOT made here:
+        AutoCount sums it, so the CRM's add-up check compares two ways.
+        Building the record again from its stored copy changes nothing."""
+        if len(self.lines) > RECEIVABLE_MAX_RAW_LINES:
+            raise ValueError(f"account {self.customer_code} has more than {RECEIVABLE_MAX_RAW_LINES:,} rows")
+        settled: Dict[Tuple[str, str], Decimal] = {}
+        reached: set = set()
+        kept: List[CanonicalReceivableLine] = []
+        for line in self.lines:
+            if line.line_type != "match":
+                continue
+            if all(day is not None and day < RECEIVABLE_START_DATE for day in (line.doc_date, line.target_date)):
+                amount, discount = line.amount or Decimal(0), line.discount or Decimal(0)
+                settled[line.document] = settled.get(line.document, Decimal(0)) + amount
+                settled[line.target] = settled.get(line.target, Decimal(0)) + amount + discount
+            else:
+                reached.update((line.document, line.target))
+                kept.append(line)
+        documents: List[CanonicalReceivableLine] = []
+        for line in self.lines:
+            if line.line_type != "document":
+                continue
+            if line.doc_date is not None and line.doc_date < RECEIVABLE_START_DATE:
+                left = (line.amount or Decimal(0)) - settled.get(line.document, Decimal(0))
+                if not left and line.document not in reached:
+                    continue
+                line = line.model_copy(update={"amount": left})
+            documents.append(line)
+        listed = {line.document for line in documents}
+        cheques = [line for line in self.lines if line.line_type == "cheque" and line.document in listed]
+        self.lines = [*documents, *kept, *cheques]
+        return self
+
+    def comparable(self) -> Dict[str, Any]:
+        """Lines without their empty fields: an account can hold thousands."""
+        data = super().comparable()
+        data["lines"] = [line.model_dump(mode="json", exclude_none=True, exclude_defaults=True) for line in self.lines]
+        return data
+
+    def emptied(self) -> "CanonicalReceivableAccount":
+        """The last record of an account AutoCount no longer holds."""
+        return self.model_copy(update={"lines": [], "opening_balance": Decimal(0), "as_of": _now_utc()})
+
+    def sink_payload(self, *, contract_version: int = 1, **_: Any) -> Dict[str, Any]:
+        address = (self.address1, self.address2, self.address3, self.address4)
+        return {
+            "source_ref": self.source_ref,
+            "customer_code": self.customer_code,
+            "as_of": self.as_of.astimezone(timezone.utc).isoformat(),
+            "start_date": RECEIVABLE_START_DATE.isoformat(),
+            "opening_balance": _money_text(self.opening_balance),
+            "header": {
+                "name": self.name or "",
+                "address_lines": [line.strip() for line in address if line and line.strip()],
+                "terms": self.terms,
+                "statement_type": self.statement_type or "",
+                "aging_on": self.aging_on or "",
+                "currency_code": self.currency_code or "",
+            },
+            "documents": receivable_documents_payload(self.lines),
+            "matches": receivable_matches_payload(self.lines),
         }
 
 

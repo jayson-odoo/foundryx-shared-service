@@ -133,12 +133,14 @@ def sweep_order_key(entity_type: str) -> int:
     notes, so every billing document it names reaches the CRM first (the CRM
     skips a knock-off whose document it does not hold yet).
     AR-DOCS-FEED-SS - the receivable documents last too: the CRM stores one
-    whose paid document it does not hold, but warns."""
+    whose paid document it does not hold, but warns. SS-RECEIVABLE-FEED - the
+    accounts with them, so new customers go first."""
     from .canonical.documents import (
         ENTITY_AR_DOCUMENTS,
         ENTITY_AR_KNOCKOFFS,
         ENTITY_CREDIT_NOTE,
         ENTITY_DEBIT_NOTE,
+        ENTITY_RECEIVABLE_ACCOUNTS,
     )
     from .canonical.masters import ENTITY_ITEM_CLASS, ENTITY_PAYMENT_TERM
 
@@ -146,7 +148,7 @@ def sweep_order_key(entity_type: str) -> int:
         return -2
     if entity_type == ENTITY_PAYMENT_TERM:
         return -1
-    if entity_type in (ENTITY_AR_KNOCKOFFS, ENTITY_AR_DOCUMENTS):
+    if entity_type in (ENTITY_AR_KNOCKOFFS, ENTITY_AR_DOCUMENTS, ENTITY_RECEIVABLE_ACCOUNTS):
         return 2
     return 1 if entity_type in (ENTITY_CREDIT_NOTE, ENTITY_DEBIT_NOTE) else 0
 

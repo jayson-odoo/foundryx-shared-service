@@ -1433,6 +1433,20 @@ class RowHashRepository:
         self.db.flush()
         return updated
 
+    def any_with_hash(self, tenant_id: str, company_id: str, entity_type: str, value: str) -> bool:
+        """Whether a ref of this entity still carries this stamp as its hash."""
+        return (
+            self.db.query(AcRowHash.source_ref)
+            .filter(
+                AcRowHash.tenant_id == tenant_id,
+                AcRowHash.company_id == company_id,
+                AcRowHash.entity_type == entity_type,
+                AcRowHash.row_hash == value,
+            )
+            .first()
+            is not None
+        )
+
     def invalidate_refs(
         self,
         tenant_id: str,
