@@ -89,7 +89,7 @@ export function usePlanner3dKeyList(onCreate: () => void, refreshKey = 0): Resou
         meta: { headerTitle: 'Name' },
         header: ({ column }) => <DataGridColumnHeader title="Name" column={column} />,
         cell: ({ row }) => <ClampedText text={row.original.name} lines={1} className="font-medium" />,
-        size: 200,
+        size: 170,
         enableSorting: true,
       },
       {
@@ -109,7 +109,7 @@ export function usePlanner3dKeyList(onCreate: () => void, refreshKey = 0): Resou
         meta: { headerTitle: 'Created' },
         header: ({ column }) => <DataGridColumnHeader title="Created" column={column} />,
         cell: ({ row }) => dateCell(row.original.createdAt),
-        size: 170,
+        size: 210,
         enableSorting: true,
       },
       {
@@ -118,7 +118,7 @@ export function usePlanner3dKeyList(onCreate: () => void, refreshKey = 0): Resou
         meta: { headerTitle: 'Last used' },
         header: ({ column }) => <DataGridColumnHeader title="Last used" column={column} />,
         cell: ({ row }) => dateCell(row.original.lastUsedAt),
-        size: 170,
+        size: 210,
         enableSorting: true,
       },
       {

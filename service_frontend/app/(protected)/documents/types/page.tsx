@@ -1,6 +1,6 @@
 'use client';
 
-import { Fragment, useCallback, useEffect, useMemo, useState } from 'react';
+import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useRouter, useSearchParams } from 'next/navigation';
 import type { ColumnDef } from '@tanstack/react-table';
 import { Pencil, Trash2 } from 'lucide-react';
@@ -26,6 +26,7 @@ import {
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { Skeleton } from '@/components/ui/skeleton';
+import { writeListUrlState } from '@/lib/list-url-state';
 import { Container } from '@/components/common/container';
 import { RequirePermission } from '@/components/common/require-permission';
 import { ClampedText } from '@/components/platform/clamped-text';
@@ -37,6 +38,7 @@ import {
 import type { ResourceAction } from '@/components/platform/resource-list';
 
 const TYPES_PATH = '/documents/types';
+const VIEW_KEY = 'documents.types';
 const stop = (e: React.MouseEvent) => e.stopPropagation();
 
 export default function DocumentTypesPage() {
@@ -49,11 +51,23 @@ export default function DocumentTypesPage() {
   const fx = useFx();
   const byWhom = useFxActorName();
 
-  const openEditor = useCallback(
-    (id: string | 'new') => router.push(`${TYPES_PATH}?edit=${id}`),
+  // The list stays mounted under the editor, so nothing writes its state to
+  // the address again when the editor opens or closes: put it back here (F309).
+  const listState = useRef<string | null>(null);
+  const goTo = useCallback(
+    (href: string) => {
+      listState.current = new URLSearchParams(window.location.search).get('ctx');
+      router.push(href);
+    },
     [router],
   );
-  const closeEditor = useCallback(() => router.push(TYPES_PATH), [router]);
+  useEffect(() => {
+    if (listState.current) writeListUrlState(VIEW_KEY, listState.current);
+    listState.current = null;
+  }, [editId]);
+
+  const openEditor = useCallback((id: string | 'new') => goTo(`${TYPES_PATH}?edit=${id}`), [goTo]);
+  const closeEditor = useCallback(() => goTo(TYPES_PATH), [goTo]);
 
   const actions = useMemo<ResourceAction<AttachmentTypeRow>[]>(
     () => [
@@ -203,7 +217,7 @@ export default function DocumentTypesPage() {
     ];
 
     return {
-      viewKey: 'documents.types',
+      viewKey: VIEW_KEY,
       getRowId: (row) => row.id,
       rowHref: (row) => `${TYPES_PATH}?edit=${row.id}`,
       fetcher: (query) => documentService.listTypes(query),

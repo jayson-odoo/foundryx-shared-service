@@ -837,7 +837,7 @@ class SqlDbSource:
                 raise SqlTaskNotConfigured(
                     "This document task has no line query saved yet."
                 )
-            assert_select_only(self.line_query)
+            self.line_query = assert_select_only(self.line_query)
             #     !!  THE LINE QUERY MUST FILTER ON :doc_key.  !!
             # (S5 review BLOCKER 1.) Save-time validation already refuses a
             # lineQuery without the bind; this is the construction-time
@@ -901,7 +901,7 @@ class SqlDbSource:
                 str(config.get("fingerprintQuery") or "")
             )
             if fingerprint_query:
-                assert_select_only(fingerprint_query)
+                fingerprint_query = assert_select_only(fingerprint_query)
                 self.fingerprint_query = fingerprint_query
                 self._fingerprint_query_exec = escape_incidental_binds(
                     fingerprint_query, "from_date"
@@ -917,12 +917,12 @@ class SqlDbSource:
                 self.open_query = normalize_statement(
                     preset.open_query.replace("{database}", database_name)
                 )
-                assert_select_only(self.open_query)
+                self.open_query = assert_select_only(self.open_query)
             if preset is not None and preset.left_out_query and database_name:
                 self.left_out_query = normalize_statement(
                     preset.left_out_query.replace("{database}", database_name)
                 )
-                assert_select_only(self.left_out_query)
+                self.left_out_query = assert_select_only(self.left_out_query)
 
         # A STORED connection id, re-resolved tenant- AND provider-scoped on
         # every run (AC-22-29) - never a bare get-by-id.
@@ -963,7 +963,8 @@ class SqlDbSource:
         # The save-time guard proved what was SAVED. This proves what is about
         # to RUN - a row edited straight into the JSON column, a restored
         # backup, or a guard that got stricter since must not sail through.
-        assert_select_only(self.query)
+        # The text that RUNS is the one that was checked, comments gone.
+        self.query = assert_select_only(self.query)
 
     # ── statement building ───────────────────────────────────────────────────
 

@@ -11,11 +11,12 @@ import math
 import re
 import uuid
 from dataclasses import dataclass
-from datetime import datetime, timezone
-from typing import Any, Dict, List, Optional
+from datetime import date, datetime, timezone
+from typing import Any, Dict, List, Optional, Tuple
 
 from pydantic import ValidationError
 from sqlalchemy import event, select
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from app.api_errors import ApiError
@@ -29,6 +30,7 @@ from app.models.workflow import (
     RUN_SUCCESS,
     RUN_WAITING,
     Workflow,
+    WorkflowVersion,
 )
 from app.services.workflow_service import (
     ShortcutCodeNotAuthorized,
@@ -40,13 +42,16 @@ from app.workflow_engine.actions.http_actions import is_forbidden_header_name
 from app.workflow_engine.executor import RunRefused, register_run_guard
 from app.workflow_engine.scheduler import register_retention_scope_provider
 from app.workflow_engine.registry import (
+    NodeField,
     get_action,
     get_trigger,
     list_actions,
     list_triggers,
 )
+from app.workflow_engine.actions.branch_actions import BRANCH_TYPE, branch_paths
 from app.workflow_engine.schemas import definition_issues, parse_definition
 
+from app.workflow_engine import secret_headers
 from ..models import (
     Channel,
     CloseReason,
@@ -69,6 +74,8 @@ from ..repositories.workflow_owner_repository import (
 )
 from ..schemas import (
     PublicCatalogResponse,
+    PublicShortcutItem,
+    PublicShortcutListResponse,
     PublicValidateResponse,
     PublicWorkflowItem,
     PublicWorkflowListResponse,
@@ -80,10 +87,20 @@ from ..schemas import (
     PublicWorkflowVersionItem,
     PublicWorkflowVersionListResponse,
 )
-from . import host_connection_service, lifecycle_service
-from .host_field_update import HOST_KEY_PREFIX
+from . import (
+    host_connection_service,
+    incoming_webhooks,
+    lifecycle_service,
+    messaging_policy,
+    run_stops,
+    workflow_files,
+)
+from .condition_contact import ACTION_KEY as READ_CONTACT, catalog_facts, declares_read_contact, reads_host
+from .host_assign import MAX_STAFF, staff_ids, supports_assign_to
+from .host_field_update import ACTION_KEY as UPDATE_FIELD, HOST_KEY_PREFIX
 from .business_hours import BusinessHoursService, BusinessHoursValidationError
 from .public_gateway_service import PublicGatewayService
+from .webhook_service import WebhookKeyRevoked, hold_live_key
 
 RUN_STATUSES = frozenset({RUN_PENDING, RUN_RUNNING, RUN_WAITING, RUN_SUCCESS, RUN_FAILED, RUN_CANCELLED})
 MAX_OWNED_WORKFLOWS = 200
@@ -108,12 +125,15 @@ KEY_WORKFLOW_NODE_TYPES = frozenset(
         "omnichannel.contact_field_changed",
         "omnichannel.lifecycle_changed",
         "omnichannel.broadcast_completed",
+        "omnichannel.automation_started",
         "entity.shortcut",  # only with entityType == SHORTCUT_ENTITY
+        "omnichannel.incoming_webhook",
         # actions
         "omnichannel.get_contact",
         "omnichannel.send_message",
         "omnichannel.add_tag",
         "omnichannel.remove_tag",
+        "omnichannel.update_tags",
         "omnichannel.update_field",
         "omnichannel.update_lifecycle",
         "omnichannel.open_conversation",
@@ -122,12 +142,28 @@ KEY_WORKFLOW_NODE_TYPES = frozenset(
         "omnichannel.ask_question",
         "omnichannel.wait",
         "omnichannel.business_hours",
+        "omnichannel.date_range",
         "omnichannel.host_call",
+        "omnichannel.assign_to",
+        "workflow.trigger",  # only same-workspace targets (`hand_over.py`)
         "http.request",
-        # built-in branch node
+        # built-in branch nodes
         "if",
+        "logic.branch",
+        "logic.jump",
     }
 )
+
+
+# Fields a key neither sees nor may set.
+_NOT_FOR_KEYS = {"workflow.trigger": ("contactId", "payload")}
+_KEY_WORDING = {
+    "workflow.trigger": (
+        "Trigger another automation",
+        "Start another automation for the same contact. This one continues at once.",
+    )
+}
+_KEY_FIELD_LABELS = {("workflow.trigger", "workflowId"): "Automation"}
 
 
 def actor_id_for_key(key_id: str) -> str:
@@ -266,7 +302,7 @@ def lay_out_nodes(definition: Dict[str, Any]) -> Dict[str, Any]:
 
 
 def pinning_issues(
-    db: Session, tenant_id: str, workspace_id: str, doc: Any
+    db: Session, tenant_id: str, workspace_id: str, doc: Any, key_id: Optional[str] = None
 ) -> List[DefinitionIssue]:
     """Every literal id in a node config must belong to the key's workspace.
     Every lookup carries the tenant and the workspace."""
@@ -290,6 +326,26 @@ def pinning_issues(
         if definition is None:
             continue
         for f in definition.fields:
+            if f.type == "omnichannelLifecycleStages":
+                stages = node.config.get(f.key)
+                stages = stages if isinstance(stages, list) else [stages] if stages else []
+                offered = {option["value"] for option in f.options or []}
+                if not all(
+                    isinstance(stage, str)
+                    and (
+                        stage in offered
+                        or exists(
+                            CoreStatus,
+                            CoreStatus.id == stage,
+                            CoreStatus.tenant_id == tenant_id,
+                            CoreStatus.entity_type == lifecycle_service.ENTITY_TYPE,
+                            CoreStatus.scope_id == workspace_id,
+                        )
+                    )
+                    for stage in stages
+                ):
+                    outside(node, f.key)
+                continue
             value = _literal(node.config, f.key)
             if value is None:
                 continue
@@ -302,6 +358,11 @@ def pinning_issues(
                     Channel.id == value,
                     Channel.tenant_id == tenant_id,
                     Channel.workspace_id == workspace_id,
+                )
+            elif f.type == "omnichannelFile":
+                ok = workflow_files.is_link(value) or (
+                    workflow_files.find_file(db, tenant_id, workspace_id, value, own_only=True)
+                    is not None
                 )
             elif f.type == "omnichannelTag":
                 ok = exists(
@@ -334,6 +395,13 @@ def pinning_issues(
                     CloseReason.id == value,
                     CloseReason.tenant_id == tenant_id,
                     CloseReason.workspace_id == workspace_id,
+                )
+            elif f.type == "workflowRef":
+                ok = exists(
+                    WorkflowOwner,
+                    WorkflowOwner.workflow_id == value,
+                    WorkflowOwner.tenant_id == tenant_id,
+                    WorkflowOwner.workspace_id == workspace_id,
                 )
             elif f.type == "omnichannelMember":
                 # FOSS-30: the member must also be a user OF this tenant (a
@@ -372,23 +440,107 @@ def pinning_issues(
                 )
             if not ok:
                 outside(node, f.key)
-    out += _host_call_issues(db, tenant_id, workspace_id, doc)
+    out += _host_call_issues(db, tenant_id, workspace_id, doc, key_id)
+    for node in doc.nodes:
+        if node.type != "workflow.trigger":
+            continue
+        for key in _NOT_FOR_KEYS["workflow.trigger"]:
+            if str(node.config.get(key) or "").strip():
+                out.append(
+                    DefinitionIssue(
+                        "invalid_definition",
+                        f'Node "{node.id}": {key} cannot be set; the same contact and the named values are passed.',
+                        node_id=node.id,
+                        field=key,
+                    )
+                )
+    out += _send_file_issues(db, tenant_id, workspace_id, doc)
     return out
 
 
-def _host_call_issues(db: Session, tenant_id: str, workspace_id: str, doc: Any) -> List[DefinitionIssue]:
-    """A host-call step must name an action the workspace's host declares, and
-    give every input that action marks required and no input it does not know."""
-    nodes = [n for n in doc.nodes if n.type == "omnichannel.host_call"]
+def _send_file_issues(db: Session, tenant_id: str, workspace_id: str, doc: Any) -> List[DefinitionIssue]:
+    """A stored file whose type the step's named channel cannot carry."""
+    out: List[DefinitionIssue] = []
+    for node in doc.nodes:
+        if node.type != "omnichannel.send_message" or node.config.get("mode") != "file":
+            continue
+        file_id, channel_id = _literal(node.config, "file"), _literal(node.config, "channelId")
+        if file_id is None or channel_id is None:
+            continue
+        row = workflow_files.find_file(db, tenant_id, workspace_id, file_id, own_only=True)
+        channel_type = (
+            db.query(Channel.channel_type)
+            .filter(
+                Channel.id == channel_id,
+                Channel.tenant_id == tenant_id,
+                Channel.workspace_id == workspace_id,
+            )
+            .scalar()
+        )
+        if row is None or channel_type is None:
+            continue  # reported by the id checks above
+        try:
+            messaging_policy.assert_kind_supported(channel_type, row.kind)
+        except messaging_policy.PolicyRejected as exc:
+            out.append(
+                DefinitionIssue(
+                    "invalid_definition", f'Node "{node.id}": {exc.message}', node_id=node.id, field="file"
+                )
+            )
+    return out
+
+
+def _condition_trees(node: Any) -> List[Dict[str, Any]]:
+    """The rule trees a branching step holds."""
+    if node.kind == "if":
+        trees = [node.config.get("conditions")]
+    elif node.type == BRANCH_TYPE:
+        trees = [path.get("conditions") for path in branch_paths(node.config)]
+    else:
+        return []
+    return [tree for tree in trees if isinstance(tree, dict)]
+
+
+def _host_call_issues(
+    db: Session, tenant_id: str, workspace_id: str, doc: Any, key_id: Optional[str]
+) -> List[DefinitionIssue]:
+    """A host-call step must name an action the host declares, and give every
+    input that action marks required and no input it does not know; an Assign to
+    step needs a host that declares it. ``key_id`` is the key that made the
+    automation: its host is the one the steps will call."""
+    nodes = [
+        n
+        for n in doc.nodes
+        if n.type in ("omnichannel.host_call", "omnichannel.assign_to")
+        or any(reads_host(tree) for tree in _condition_trees(n))
+    ]
     if not nodes:
         return []
-    declared = {a["key"]: a for a in host_connection_service.declared_actions(db, tenant_id, workspace_id)}
+    connection, refused = host_connection_service.resolve_host(db, tenant_id, workspace_id, key_id)
+    actions = list(connection.actions_json or []) if connection is not None else []
+    declared = {a["key"]: a for a in actions}
     out: List[DefinitionIssue] = []
 
     def bad(node: Any, field: str, message: str) -> None:
         out.append(DefinitionIssue("invalid_definition", f'Node "{node.id}": {message}', node_id=node.id, field=field))
 
     for node in nodes:
+        if _condition_trees(node):
+            field = "paths" if node.type == BRANCH_TYPE else "conditions"
+            if refused:
+                bad(node, field, refused)
+            elif not declares_read_contact(actions):
+                bad(node, field, "the host does not offer the assignee and its fields.")
+            continue
+        if refused:
+            bad(node, "action", refused)
+            continue
+        if node.type == "omnichannel.assign_to":
+            if not supports_assign_to(actions):
+                bad(node, "mode", "the host does not support the Assign to step.")
+            elif len(staff_ids(node.config.get("staffIds"))) > MAX_STAFF:
+                bad(node, "staffIds", f"pick at most {MAX_STAFF} people.")
+            continue
         key = str(node.config.get("action") or "").strip()
         action = declared.get(key)
         if action is None:
@@ -431,6 +583,25 @@ def header_issues(doc: Any) -> List[DefinitionIssue]:
     return out
 
 
+def owner_workspace_of(db: Session, tenant_id: str, workflow_id: str) -> Optional[str]:
+    """The workspace of a key-owned workflow, ``None`` for a dashboard one."""
+    return (
+        db.query(WorkflowOwner.workspace_id)
+        .filter(WorkflowOwner.tenant_id == tenant_id, WorkflowOwner.workflow_id == workflow_id)
+        .scalar()
+    )
+
+
+def secret_issues(db: Session, tenant_id: str, workspace_id: str, doc: Any) -> List[DefinitionIssue]:
+    """A secret header must be this workspace's own, for the URL's host."""
+    return [
+        DefinitionIssue(
+            "invalid_definition", f'Node "{node_id}": {message}', node_id=node_id, field="headers"
+        )
+        for node_id, message in secret_headers.reference_issues(db, tenant_id, workspace_id, doc)
+    ]
+
+
 def _gate_issues(doc: Any, workflow_id: Optional[str] = None) -> List[DefinitionIssue]:
     return [
         DefinitionIssue("invalid_definition", message)
@@ -465,7 +636,11 @@ def _parse(definition: Dict[str, Any]) -> Any:
 
 
 def check_for_save(
-    db: Session, tenant_id: str, workspace_id: str, definition: Dict[str, Any]
+    db: Session,
+    tenant_id: str,
+    workspace_id: str,
+    definition: Dict[str, Any],
+    key_id: Optional[str] = None,
 ) -> Dict[str, Any]:
     """The save gate (create, update): shape, schemaVersion, node cap,
     allow-list, pinning. Returns the definition with the trigger workspace
@@ -481,14 +656,27 @@ def check_for_save(
         raise issues[0].to_error()
     stamped = stamp_trigger_workspace(definition, workspace_id)
     stamped_doc = _parse(stamped)
-    issues = pinning_issues(db, tenant_id, workspace_id, stamped_doc)
+    issues = pinning_issues(db, tenant_id, workspace_id, stamped_doc, key_id)
     issues += header_issues(stamped_doc)
+    issues += secret_issues(db, tenant_id, workspace_id, stamped_doc)
     if issues:
         raise issues[0].to_error()
     return stamped
 
 
-def run_item(run: Any) -> PublicWorkflowRunItem:
+def run_refs(run: Any) -> Tuple[List[str], Optional[str]]:
+    """What a run's trigger says it was about: possible contact ids, and the
+    channel id. A message run carries both under ``omnichannel``; the contact
+    triggers put theirs under ``recordId`` and ``eventData``."""
+    payload = run.trigger_payload_json or {}
+    message = payload.get("omnichannel") if isinstance(payload.get("omnichannel"), dict) else {}
+    event = payload.get("eventData") or {}
+    contacts = [str(c) for c in (message.get("contactId"), payload.get("recordId")) if c]
+    channel = message.get("channelId") or event.get("channelId")
+    return contacts, str(channel) if channel else None
+
+
+def run_item(run: Any, **details: Optional[str]) -> PublicWorkflowRunItem:
     return PublicWorkflowRunItem(
         id=run.id,
         workflowId=run.workflow_id,
@@ -498,6 +686,8 @@ def run_item(run: Any) -> PublicWorkflowRunItem:
         error=run.error,
         startedAt=run.started_at,
         finishedAt=run.finished_at,
+        startedByName=((run.trigger_payload_json or {}).get("eventData") or {}).get("startedByName"),
+        **details,
     )
 
 
@@ -522,6 +712,120 @@ def check_run_inputs(inputs: Any) -> Dict[str, str]:
     return dict(inputs)
 
 
+# ── the shortcut form (ecohub-nextjs #1481) ─────────────────────────────────
+
+SHORTCUT_FIELD_TYPES = ("text", "number", "date", "boolean", "list")
+_NUMBER_RE = re.compile(r"-?\d+(\.\d+)?")
+
+
+def _is_shortcut_trigger(node: Dict[str, Any]) -> bool:
+    return node.get("kind") == "trigger" and node.get("type") == "entity.shortcut"
+
+
+def shortcut_trigger(definition: Any) -> Dict[str, Any]:
+    """The shortcut trigger's config, else an empty dict."""
+    for node in (definition or {}).get("nodes") or []:
+        if isinstance(node, dict) and _is_shortcut_trigger(node):
+            return node.get("config") or {}
+    return {}
+
+
+def shortcut_form(definition: Any) -> List[Dict[str, Any]]:
+    """The values a shortcut asks for, as the chat renders them. Rows that
+    cannot be rendered are left out."""
+    rows = shortcut_trigger(definition).get("inputs")
+    form: List[Dict[str, Any]] = []
+    for row in rows if isinstance(rows, list) else []:
+        if not isinstance(row, dict) or not str(row.get("key") or "").strip():
+            continue
+        kind = row.get("type") if row.get("type") in SHORTCUT_FIELD_TYPES else "text"
+        options = row.get("options") if kind == "list" else []
+        form.append(
+            {
+                "key": str(row["key"]),
+                "label": str(row.get("label") or "").strip() or str(row["key"]),
+                "type": kind,
+                "required": row.get("required") is True,
+                "options": [str(o) for o in options if str(o).strip()] if isinstance(options, list) else [],
+            }
+        )
+    return form
+
+
+def shortcut_form_issues(doc: Any) -> List[DefinitionIssue]:
+    """What stops a shortcut's form from being published."""
+    out: List[DefinitionIssue] = []
+    for node in doc.nodes:
+        if node.kind != "trigger" or node.type != "entity.shortcut":
+            continue
+        rows = node.config.get("inputs") or []
+        if not isinstance(rows, list) or len(rows) > MAX_RUN_INPUTS:
+            out.append(_form_issue(node, f"A shortcut asks for at most {MAX_RUN_INPUTS} values."))
+            continue
+        seen: set = set()
+        for index, row in enumerate(rows, start=1):
+            row = row if isinstance(row, dict) else {}
+            key = str(row.get("key") or "")
+            name = str(row.get("label") or "").strip()
+            if not name:
+                out.append(_form_issue(node, f"Value {index} needs a name."))
+                continue
+            if _INPUT_KEY_RE.fullmatch(key) is None or key in seen:
+                out.append(_form_issue(node, f'"{name}" has no usable key. Remove it and add it again.'))
+            seen.add(key)
+            options = row.get("options")
+            if row.get("type") == "list" and not (
+                isinstance(options, list) and any(str(o).strip() for o in options)
+            ):
+                out.append(_form_issue(node, f'"{name}" needs at least one choice.'))
+    return out
+
+
+def webhook_trigger_issues(doc: Any) -> List[DefinitionIssue]:
+    return [
+        _form_issue(node, message)
+        for node in doc.nodes
+        if node.kind == "trigger" and node.type == incoming_webhooks.TRIGGER
+        for message in incoming_webhooks.trigger_issues(node.config, _INPUT_KEY_RE)
+    ]
+
+
+def _form_issue(node: Any, message: str) -> DefinitionIssue:
+    return DefinitionIssue(
+        "invalid_definition", message, node_id=node.id, node_type=node.type, field="inputs"
+    )
+
+
+def check_form_values(form: List[Dict[str, Any]], values: Dict[str, str]) -> None:
+    """The published form's rules, again on the server. A 422 names the key."""
+    for field in form:
+        key, label, kind = field["key"], field["label"], field["type"]
+        value = values.get(key, "").strip()
+
+        def bad(message: str) -> ApiError:
+            return ApiError(422, "invalid_request", message, {"field": key})
+
+        if not value:
+            if field["required"]:
+                raise bad(f"{label} is required.")
+            continue
+        if kind == "number" and _NUMBER_RE.fullmatch(value) is None:
+            raise bad(f"{label} must be a number.")
+        if kind == "date" and not _is_date(value):
+            raise bad(f"{label} must be a date (YYYY-MM-DD).")
+        if kind == "boolean" and value not in ("true", "false"):
+            raise bad(f"{label} must be true or false.")
+        if kind == "list" and value not in field["options"]:
+            raise bad(f"{label} must be one of the listed choices.")
+
+
+def _is_date(value: str) -> bool:
+    try:
+        return date.fromisoformat(value).isoformat() == value
+    except ValueError:
+        return False
+
+
 def _not_runnable(reason: str) -> ApiError:
     return ApiError(
         409, "workflow_not_runnable", f"This workflow cannot be run now: {reason}.", {"reason": reason}
@@ -537,12 +841,20 @@ _IF_CONDITION_FORMAT: Dict[str, Any] = {
     "configKey": "conditions",
     "type": "group",
     "combinator": ["and", "or"],
-    "rule": {"kind": "condition", "field": "<merge path, e.g. trigger.message.text>", "operator": "<operator>", "value": "<value>"},
+    # True on the root group: a negative operator is True for an empty value.
+    "emptyAware": True,
+    "rule": {"kind": "condition", "fact": "<merge path, e.g. trigger.message.text>", "operator": "<operator>", "value": "<value>"},
+    "operators": [
+        "eq", "neq", "contains", "does_not_contain", "in", "not_in", "gt", "gte", "lt", "lte",
+        "between", "before", "after", "older_than", "newer_than", "is_true", "is_false",
+        "contains_any", "contains_all", "not_contains", "exists", "not_exists",
+    ],
     "example": {
         "kind": "group",
         "combinator": "and",
+        "emptyAware": True,
         "rules": [
-            {"kind": "condition", "field": "trigger.message.text", "operator": "contains", "value": "hello"}
+            {"kind": "condition", "fact": "trigger.message.text", "operator": "contains", "value": "hello"}
         ],
     },
     "ports": ["true", "false"],
@@ -577,14 +889,83 @@ def _node_item(kind: str, d: Any, members: List[Dict[str, str]]) -> Dict[str, An
             return members
         return None
 
+    label, description = _KEY_WORDING.get(d.key, (d.label, d.description))
+    hidden = _NOT_FOR_KEYS.get(d.key, ())
     return {
         "type": d.key,
         "kind": kind,
-        "label": d.label,
-        "description": d.description,
-        "fields": [_field_item(f, options_for(f)) for f in d.fields],
-        "outputs": [{"key": o.key, "label": o.label} for o in d.outputs],
+        "label": label,
+        "description": description,
+        "fields": [
+            {**_field_item(f, options_for(f)), "label": _KEY_FIELD_LABELS.get((d.key, f.key), f.label)}
+            for f in d.fields
+            if f.key not in hidden
+        ],
+        "outputs": [{"key": o.key, "label": o.label, "type": o.type} for o in d.outputs],
     }
+
+
+_STOP_WHEN = (
+    ("stopOnReply", "Stop when a colleague replies"),
+    ("stopOnAssign", "Stop when a colleague assigns the chat"),
+    ("stopOnClose", "Stop when the chat is closed"),
+)
+
+
+def _offer_stop_when(nodes: List[Dict[str, Any]]) -> None:
+    """Every trigger that starts in one chat carries "Stop when" (#1479), on for
+    a new node. A saved definition without the keys keeps running as before."""
+    for node in nodes:
+        if node["kind"] != "trigger" or node["type"] == "omnichannel.broadcast_completed":
+            continue
+        node["fields"] = node["fields"] + [
+            {
+                **_field_item(NodeField(key=key, label=label, type="boolean")),
+                "default": True,
+            }
+            for key, label in _STOP_WHEN
+        ]
+
+
+_SHORTCUT_ICONS = (
+    "Zap", "Send", "FileText", "Calendar", "Phone", "Star", "Tag", "Gift",
+    "CreditCard", "Truck", "Wrench", "CircleHelp",
+)
+
+
+def _offer_shortcut_form(nodes: List[Dict[str, Any]]) -> None:
+    """A shortcut's icon, description and the values it asks for (#1481)."""
+    for node in nodes:
+        if node["type"] != "entity.shortcut":
+            continue
+        icons = [{"value": name, "label": name} for name in _SHORTCUT_ICONS]
+        node["fields"] = node["fields"] + [
+            _field_item(NodeField(key="icon", label="Icon", type="select"), icons),
+            _field_item(NodeField(key="description", label="Description", type="text")),
+            _field_item(NodeField(key="inputs", label="Ask before running", type="shortcutForm")),
+        ]
+
+
+def _offer_webhook_address(nodes: List[Dict[str, Any]]) -> None:
+    """The key builder also shows the address, secret and last request (#1483)."""
+    for node in nodes:
+        if node["type"] != incoming_webhooks.TRIGGER:
+            continue
+        address = _field_item(NodeField(key="address", label="Address", type="incomingWebhook"))
+        node["fields"] = [
+            {**field, "default": "phone"} if field["key"] == "contactBy" else field
+            for field in node["fields"]
+        ] + [address]
+
+
+def _filter_by_host_staff(nodes: List[Dict[str, Any]]) -> None:
+    """A host that assigns chats reports its own staff, so Conversation assigned
+    filters by them in place of our workspace members."""
+    for node in nodes:
+        if node["type"] != "omnichannel.conversation_assigned":
+            continue
+        staff = _field_item(NodeField(key="assigneeStaffId", label="Assignee", type="hostStaff"))
+        node["fields"] = [staff if f["key"] == "assigneeUserId" else f for f in node["fields"]]
 
 
 def workspace_retention_scopes(db: Session) -> List[Any]:
@@ -652,6 +1033,14 @@ class KeyWorkflowService:
         self.owners = WorkflowOwnerRepository(db)
         self.workflows = WorkflowService(db)
 
+    def _hold_key(self, tenant_id: str, workspace_id: str, key_id: str) -> None:
+        """Order this write and a revoke of its key: the write commits first and
+        the revoke sees its row, or the key no longer works."""
+        try:
+            hold_live_key(self.db, tenant_id, workspace_id, key_id)
+        except WebhookKeyRevoked as exc:
+            raise ApiError(401, "invalid_api_key", "Invalid API key.") from exc
+
     def _owned_or_404(self, tenant_id: str, workspace_id: str, workflow_id: str) -> Workflow:
         wf = self.owners.get_owned(tenant_id, workspace_id, workflow_id)
         if wf is None:
@@ -691,8 +1080,9 @@ class KeyWorkflowService:
         description: str,
         definition: Dict[str, Any],
     ) -> PublicWorkflowItem:
-        definition = check_for_save(self.db, tenant_id, workspace_id, definition)
+        definition = check_for_save(self.db, tenant_id, workspace_id, definition, key_id)
         actor_id = actor_id_for_key(key_id)
+        self._hold_key(tenant_id, workspace_id, key_id)
         # Serialise creates in this workspace so the count below stays true.
         # The lock is held until the commit inside the core create, and the
         # owner row is written in that same flush, so count and insert are one
@@ -759,7 +1149,10 @@ class KeyWorkflowService:
     ) -> PublicWorkflowItem:
         wf = self._owned_or_404(tenant_id, workspace_id, workflow_id)
         if definition is not None:
-            definition = check_for_save(self.db, tenant_id, workspace_id, definition)
+            definition = check_for_save(
+                self.db, tenant_id, workspace_id, definition,
+                host_connection_service.creator_key_id(self.db, tenant_id, wf.id),
+            )
         # Lock the row so the stamp comparison and the write are one unit.
         locked = (
             self.db.query(Workflow)
@@ -793,7 +1186,7 @@ class KeyWorkflowService:
 
     # ── validate, publish, catalog ───────────────────────────────────────────
     def validate(
-        self, tenant_id: str, workspace_id: str, definition: Dict[str, Any]
+        self, tenant_id: str, workspace_id: str, key_id: str, definition: Dict[str, Any]
     ) -> PublicValidateResponse:
         """Every problem a save or publish would raise, saving nothing."""
         if isinstance(definition, dict):
@@ -807,8 +1200,11 @@ class KeyWorkflowService:
         issues += allow_list_issues(doc)
         stamped = stamp_trigger_workspace(definition, workspace_id)
         stamped_doc = _parse(stamped)
-        issues += pinning_issues(self.db, tenant_id, workspace_id, stamped_doc)
+        issues += pinning_issues(self.db, tenant_id, workspace_id, stamped_doc, key_id)
         issues += header_issues(stamped_doc)
+        issues += shortcut_form_issues(stamped_doc)
+        issues += webhook_trigger_issues(stamped_doc)
+        issues += secret_issues(self.db, tenant_id, workspace_id, stamped_doc)
         issues += _gate_issues(stamped_doc)
         return self._validate_response(issues)
 
@@ -830,26 +1226,38 @@ class KeyWorkflowService:
         # The allow-list runs before any core call: the core publish has no
         # user here, so it would not gate node types itself.
         issues = allow_list_issues(doc)
-        issues += pinning_issues(self.db, tenant_id, workspace_id, doc)
+        issues += pinning_issues(
+            self.db, tenant_id, workspace_id, doc,
+            host_connection_service.creator_key_id(self.db, tenant_id, wf.id),
+        )
         issues += header_issues(doc)
+        issues += shortcut_form_issues(doc)
+        issues += webhook_trigger_issues(doc)
+        issues += secret_issues(self.db, tenant_id, workspace_id, doc)
         issues += _gate_issues(doc, workflow_id=wf.id)
         if issues:
             raise issues[0].to_error()
         published = self.workflows.publish(wf.id, tenant_id, actor_id_for_key(key_id), actor=None)
         return public_workflow_item(published)
 
-    def catalog(self, tenant_id: str, workspace_id: str) -> PublicCatalogResponse:
+    def catalog(self, tenant_id: str, workspace_id: str, key_id: str) -> PublicCatalogResponse:
         # The same per-workspace pickers the dashboard editor reads, built for
         # the key's own workspace only.
         entries = self.workflows._omnichannel_workspace_options(tenant_id, workspace_id=workspace_id)
         entry = entries[0] if entries else {}
         members = [{"value": m["id"], "label": m["name"]} for m in entry.get("members", [])]
+        host_actions = host_connection_service.declared_actions(
+            self.db, tenant_id, workspace_id, key_id
+        )
+        offered = set(KEY_WORKFLOW_NODE_TYPES)
+        if not supports_assign_to(host_actions):
+            offered.discard("omnichannel.assign_to")
         nodes: List[Dict[str, Any]] = []
         for t in list_triggers():
             if t.key in KEY_WORKFLOW_NODE_TYPES:
                 nodes.append(_node_item("trigger", t, members))
         for a in list_actions():
-            if a.key in KEY_WORKFLOW_NODE_TYPES:
+            if a.key in offered:
                 nodes.append(_node_item("action", a, members))
         nodes.append(
             {
@@ -862,8 +1270,13 @@ class KeyWorkflowService:
                 "conditionFormat": _IF_CONDITION_FORMAT,
             }
         )
+        if supports_assign_to(host_actions):
+            _filter_by_host_staff(nodes)
+        _offer_stop_when(nodes)
+        _offer_shortcut_form(nodes)
+        _offer_webhook_address(nodes)
         channels = (
-            self.db.query(Channel.id, Channel.name)
+            self.db.query(Channel.id, Channel.name, Channel.channel_type)
             .filter(
                 Channel.tenant_id == tenant_id,
                 Channel.workspace_id == workspace_id,
@@ -874,13 +1287,19 @@ class KeyWorkflowService:
             .all()
         )
         options = {
-            "channels": [{"id": c.id, "name": c.name} for c in channels],
+            "channels": [
+                {"id": c.id, "name": c.name, "channelType": c.channel_type} for c in channels
+            ],
             "contactTags": entry.get("contactTags", []),
             "contactFields": entry.get("contactFields", []),
             "lifecycleStages": entry.get("lifecycleStages", []),
             "closeReasons": entry.get("closeReasons", []),
             "templates": entry.get("templates", []),
-            "hostActions": host_connection_service.declared_actions(self.db, tenant_id, workspace_id),
+            # `read_contact` is what a Condition asks on its own, `update_field`
+            # what Update contact field asks: neither is a Call Host App choice.
+            "hostActions": [a for a in host_actions if a["key"] not in (READ_CONTACT, UPDATE_FIELD)],
+            "conditionFacts": catalog_facts(self.db, tenant_id, workspace_id, entry, host_actions),
+            "automations": self.owners.startable(tenant_id, workspace_id),
         }
         return PublicCatalogResponse(workspaceId=workspace_id, nodes=nodes, options=options)
 
@@ -890,8 +1309,10 @@ class KeyWorkflowService:
         return public_workflow_item(self.workflows.unpublish(wf.id, tenant_id))
 
     def set_active(
-        self, tenant_id: str, workspace_id: str, workflow_id: str, is_active: bool
+        self, tenant_id: str, workspace_id: str, key_id: str, workflow_id: str, is_active: bool
     ) -> PublicWorkflowItem:
+        if is_active:
+            self._hold_key(tenant_id, workspace_id, key_id)
         wf = self._owned_or_404(tenant_id, workspace_id, workflow_id)
         return public_workflow_item(self.workflows.set_active(wf.id, tenant_id, is_active))
 
@@ -920,6 +1341,39 @@ class KeyWorkflowService:
             nextCursor=encode_number_cursor(nxt) if nxt is not None else None,
         )
 
+    def _run_items(
+        self, tenant_id: str, workspace_id: str, runs: List[Any]
+    ) -> List[PublicWorkflowRunItem]:
+        """Runs with their contact, channel and stop reason, looked up once for
+        the page and only inside the workspace."""
+        refs = {run.id: run_refs(run) for run in runs}
+        rows = {r.run_id: r for r in self.owners.contact_runs(tenant_id, list(refs))}
+        for run_id, row in rows.items():
+            refs[run_id][0].insert(0, row.contact_id)
+        contact_ids = sorted({c for ids, _ in refs.values() for c in ids})
+        channel_ids = sorted({channel for _, channel in refs.values() if channel})
+        contacts = {c.id: c for c in self.owners.contacts_by_id(tenant_id, workspace_id, contact_ids)}
+        channels = dict(self.owners.channel_names(tenant_id, workspace_id, channel_ids))
+        items = []
+        for run in runs:
+            ids, channel_id = refs[run.id]
+            contact = next((contacts[c] for c in ids if c in contacts), None)
+            name = None
+            if contact is not None:
+                name = " ".join(filter(None, [contact.first_name, contact.last_name])) or contact.phone
+            stopped = run.id in rows and run.status == RUN_CANCELLED
+            items.append(
+                run_item(
+                    run,
+                    contactId=contact.id if contact else None,
+                    contactName=name,
+                    channelId=channel_id if channel_id in channels else None,
+                    channelName=channels.get(channel_id),
+                    stopReason=rows[run.id].stop_reason if stopped else None,
+                )
+            )
+        return items
+
     def list_runs(
         self, tenant_id: str, workspace_id: str, workflow_id: str, *, limit: int, cursor: Optional[str]
     ) -> PublicWorkflowRunListResponse:
@@ -932,7 +1386,7 @@ class KeyWorkflowService:
                 raise ApiError(422, "invalid_request", "cursor is not valid.")
         rows, nxt = self.owners.list_runs(tenant_id, wf.id, limit=limit, cursor=position)
         return PublicWorkflowRunListResponse(
-            data=[run_item(r) for r in rows],
+            data=self._run_items(tenant_id, workspace_id, rows),
             nextCursor=encode_cursor(*nxt) if nxt else None,
         )
 
@@ -979,7 +1433,7 @@ class KeyWorkflowService:
             created_to=created_to,
         )
         return PublicWorkflowRunListResponse(
-            data=[run_item(r) for r in rows],
+            data=self._run_items(tenant_id, workspace_id, rows),
             nextCursor=encode_cursor(*nxt) if nxt else None,
         )
 
@@ -1013,10 +1467,17 @@ class KeyWorkflowService:
             raise workflow_not_found()
         # Node input and output are the stored trace rows, which the executor
         # already masked when it wrote them.
+        seen: Dict[str, int] = {}
+        visits: Dict[str, int] = {}
+        # A step runs again after a Jump: number its rows in the order they ran.
+        for n in sorted(run.nodes, key=lambda n: (n.started_at is None, n.started_at or 0, n.order_index)):
+            seen[n.node_id] = visits[n.id] = seen.get(n.node_id, 0) + 1
+        item = self._run_items(tenant_id, workspace_id, [run])[0]
         return PublicWorkflowRunDetail(
-            **run_item(run).model_dump(),
+            **dict(item),
             nodes=[
                 PublicWorkflowRunNode(
+                    visit=visits[n.id],
                     nodeId=n.node_id,
                     nodeType=n.node_type,
                     status=n.status,
@@ -1028,6 +1489,44 @@ class KeyWorkflowService:
             ],
         )
 
+    def _published_definition(self, wf: Workflow) -> Dict[str, Any]:
+        version = (
+            self.db.query(WorkflowVersion)
+            .filter(WorkflowVersion.id == wf.current_version_id, WorkflowVersion.workflow_id == wf.id)
+            .first()
+        )
+        return version.definition_json if version is not None else {}
+
+    def incoming_webhook(self, tenant_id: str, workspace_id: str, workflow_id: str) -> Dict[str, Any]:
+        wf = self._owned_or_404(tenant_id, workspace_id, workflow_id)
+        return incoming_webhooks.settings_view(self.db, tenant_id, wf.id)
+
+    def new_webhook_secret(
+        self, tenant_id: str, workspace_id: str, key_id: str, workflow_id: str
+    ) -> Dict[str, str]:
+        self._hold_key(tenant_id, workspace_id, key_id)
+        wf = self._owned_or_404(tenant_id, workspace_id, workflow_id)
+        return incoming_webhooks.new_secret(
+            self.db, tenant_id, workspace_id, wf.id, actor_id_for_key(key_id)
+        )
+
+    def list_shortcuts(self, tenant_id: str, workspace_id: str) -> PublicShortcutListResponse:
+        """The workspace's published, switched-on shortcuts, by name."""
+        items = []
+        for wf in self.owners.shortcuts(tenant_id, workspace_id, SHORTCUT_ENTITY):
+            definition = self._published_definition(wf)
+            config = shortcut_trigger(definition)
+            items.append(
+                PublicShortcutItem(
+                    workflowId=wf.id,
+                    name=wf.name,
+                    icon=str(config.get("icon") or ""),
+                    description=str(config.get("description") or ""),
+                    fields=shortcut_form(definition),
+                )
+            )
+        return PublicShortcutListResponse(data=items)
+
     def run_for_contact(
         self,
         tenant_id: str,
@@ -1037,6 +1536,8 @@ class KeyWorkflowService:
         *,
         contact: str,
         inputs: Any,
+        started_by: Any = None,
+        request_id: Optional[str] = None,
     ) -> PublicWorkflowRunItem:
         """Start the published version of an owned shortcut workflow for one
         contact of the key's workspace. Order: owned, inputs, contact, runnable."""
@@ -1050,11 +1551,28 @@ class KeyWorkflowService:
             raise _not_runnable("inactive")
         if wf.trigger_type != "entity.shortcut" or wf.trigger_entity_type != SHORTCUT_ENTITY:
             raise _not_runnable("trigger")
+        first = run_stops.requested_run(self.db, tenant_id, wf.id, request_id)
+        if first is not None:
+            return self._run_items(tenant_id, workspace_id, [first])[0]
+        check_form_values(shortcut_form(self._published_definition(wf)), clean_inputs)
+        context: Dict[str, Any] = {}
+        if started_by is not None:
+            context.update(startedByName=started_by.name, startedById=started_by.staffId)
+        if request_id:
+            context["requestKey"] = request_id
         try:
             run = self.workflows.run_shortcut(
                 tenant_id, wf.id, SHORTCUT_ENTITY, found, None,
                 inputs=clean_inputs or None, actor_id=actor_id_for_key(key_id),
+                extra_context=context or None,
             )
+        except IntegrityError:
+            # Another press of the same form got there first.
+            self.db.rollback()
+            first = run_stops.requested_run(self.db, tenant_id, workflow_id, request_id)
+            if first is None:
+                raise
+            return self._run_items(tenant_id, workspace_id, [first])[0]
         except ShortcutNotFound:
             raise _not_runnable("unpublished")
         except ShortcutSerializationConflict:
@@ -1070,7 +1588,7 @@ class KeyWorkflowService:
             )
         self.db.commit()
         self.db.refresh(run)
-        return run_item(run)
+        return self._run_items(tenant_id, workspace_id, [run])[0]
 
 
 def put_business_hours(

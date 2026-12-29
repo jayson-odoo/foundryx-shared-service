@@ -126,7 +126,7 @@ export function useLeadKeyList(onCreate: () => void, refreshKey = 0): ResourceLi
         meta: { headerTitle: 'Created' },
         header: ({ column }) => <DataGridColumnHeader title="Created" column={column} />,
         cell: ({ row }) => dateCell(row.original.createdAt),
-        size: 170,
+        size: 210,
         enableSorting: true,
       },
       {
@@ -135,7 +135,7 @@ export function useLeadKeyList(onCreate: () => void, refreshKey = 0): ResourceLi
         meta: { headerTitle: 'Last used' },
         header: ({ column }) => <DataGridColumnHeader title="Last used" column={column} />,
         cell: ({ row }) => dateCell(row.original.lastUsedAt),
-        size: 170,
+        size: 210,
         enableSorting: true,
       },
       {

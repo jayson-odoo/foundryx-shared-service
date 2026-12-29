@@ -6,7 +6,7 @@ import re
 from datetime import datetime
 from typing import Annotated, Any, Dict, List, Literal, Optional, Union
 
-from pydantic import BaseModel, ConfigDict, Field, StrictBool, StrictInt, field_validator
+from pydantic import BaseModel, ConfigDict, Field, StrictBool, StrictInt, field_validator, model_validator
 
 from app.schemas.base import ApiModel
 from app.schemas.filters import FilterGroup
@@ -1510,6 +1510,26 @@ class ApiKeyListResponse(ApiModel):
     data: List[ApiKeyItem]
 
 
+class KeyMadeItem(ApiModel):
+    id: str
+    name: str
+    isOn: bool
+
+
+class UnknownKeyItems(ApiModel):
+    """Items still on whose key was not recorded when they were made."""
+
+    outgoingWebhooks: List[KeyMadeItem]
+    incomingWebhooks: List[KeyMadeItem]
+
+
+class KeyMadeItemsResponse(ApiModel):
+    outgoingWebhooks: List[KeyMadeItem]
+    incomingWebhooks: List[KeyMadeItem]
+    automations: List[KeyMadeItem]
+    unknownKey: UnknownKeyItems
+
+
 class ApiKeyCreateRequest(ApiModel):
     name: str
 
@@ -1630,6 +1650,9 @@ class PublicSenderAttribution(ApiModel):
     externalId: str
     displayName: str
     avatarUrl: Optional[str] = None
+    # True for an AI or automatic send: it is not a colleague's reply, so it
+    # does not stop automations (ecohub-nextjs #1479). Not stored.
+    automated: bool = False
 
     @field_validator("externalId")
     @classmethod
@@ -1900,6 +1923,119 @@ class PublicContactUpdateRequest(ApiModel):
 
 class PublicCommentRequest(ApiModel):
     body: str
+
+
+# ── Tags and lifecycle stages under a workspace key ─────────────────────────
+class PublicTagItem(ApiModel):
+    id: str
+    name: str
+    color: Optional[str] = None
+    emoji: Optional[str] = None
+
+
+class PublicTagListResponse(ApiModel):
+    data: List[PublicTagItem]
+
+
+class PublicStageItem(ApiModel):
+    id: str
+    key: str
+    label: str
+    color: Optional[str] = None
+    sortOrder: int
+
+
+class PublicStageListResponse(ApiModel):
+    data: List[PublicStageItem]
+
+
+class PublicHostStaffRef(BaseModel):
+    staffId: str = Field(min_length=1, max_length=128)
+    name: str = Field(default="", max_length=200)
+
+
+class PublicHostCause(BaseModel):
+    runId: str = Field(min_length=1, max_length=64)
+
+
+class PublicHostFieldChange(BaseModel):
+    model_config = ConfigDict(populate_by_name=True)
+
+    key: str = Field(min_length=1, max_length=200)
+    from_value: Optional[str] = Field(default=None, alias="from", max_length=2000)
+    to: Optional[str] = Field(default=None, max_length=2000)
+
+
+class PublicContactEventRequest(BaseModel):
+    """A change the host app made to a contact's chat."""
+
+    eventId: str = Field(min_length=1, max_length=64)
+    type: Literal["conversation.assigned", "contact.field_changed"]
+    occurredAt: datetime
+    channelId: Optional[str] = Field(default=None, max_length=64)
+    source: Literal["user", "automation", "system"]
+    actor: Optional[PublicHostStaffRef] = None
+    causedBy: Optional[PublicHostCause] = None
+    assignee: Optional[PublicHostStaffRef] = None
+    previousAssignee: Optional[PublicHostStaffRef] = None
+    fields: Optional[List[PublicHostFieldChange]] = Field(default=None, max_length=50)
+
+    @model_validator(mode="after")
+    def _complete(self):
+        if self.type == "conversation.assigned" and "assignee" not in self.model_fields_set:
+            raise ValueError("assignee is required (null when unassigned)")
+        if self.type == "contact.field_changed" and not self.fields:
+            raise ValueError("fields is required")
+        if self.source == "automation" and self.causedBy is None:
+            raise ValueError("causedBy.runId is required for an automation's change")
+        return self
+
+
+class PublicConversationActor(BaseModel):
+    type: Literal["user", "automation", "customer"]
+    staffId: Optional[str] = Field(default=None, max_length=128)
+    name: Optional[str] = Field(default=None, max_length=200)
+
+
+class PublicConversationStateRequest(BaseModel):
+    """Optional body of open and close: who did it."""
+
+    actor: Optional[PublicConversationActor] = None
+
+
+class PublicContactRunItem(ApiModel):
+    runId: str
+    workflowId: str
+    workflowName: str
+    status: str
+    startedAt: datetime
+    waitingOn: Optional[Literal["wait", "question"]] = None
+
+
+class PublicContactRunsResponse(ApiModel):
+    data: List[PublicContactRunItem]
+
+
+class PublicStopRunRequest(BaseModel):
+    staffId: str = Field(min_length=1, max_length=128)
+    staffName: str = Field(min_length=1, max_length=200)
+
+
+class PublicStopRunResponse(ApiModel):
+    runId: str
+    status: str
+
+
+class PublicContactEventResponse(ApiModel):
+    accepted: bool
+    duplicate: bool
+
+
+class PublicContactTagsRequest(BaseModel):
+    """Tag names to attach and to detach; every other tag stays."""
+
+    add: List[str] = Field(default_factory=list, max_length=20)
+    remove: List[str] = Field(default_factory=list, max_length=20)
 
 
 class ReadReceiptItem(ApiModel):
@@ -2769,7 +2905,7 @@ class PublicWorkflowVersionListResponse(ApiModel):
     nextCursor: Optional[str] = None
 
 
-class PublicWorkflowRunItem(ApiModel):
+class PublicWorkflowRunItem(VersionedPayload, ApiModel):
     id: str
     workflowId: str
     status: str
@@ -2778,9 +2914,19 @@ class PublicWorkflowRunItem(ApiModel):
     error: Optional[str] = None
     startedAt: Optional[datetime] = None
     finishedAt: Optional[datetime] = None
+    # Version 4: the colleague who started it from a chat, the chat it is
+    # about and why it was stopped.
+    startedByName: Optional[str] = None
+    contactId: Optional[str] = None
+    contactName: Optional[str] = None
+    channelId: Optional[str] = None
+    channelName: Optional[str] = None
+    stopReason: Optional[str] = None
 
 
-class PublicWorkflowRunNode(ApiModel):
+class PublicWorkflowRunNode(VersionedPayload, ApiModel):
+    # Version 4: 1, 2, ... when a step runs again.
+    visit: int = 1
     nodeId: str
     nodeType: str
     status: str
@@ -2814,6 +2960,53 @@ class PublicWorkflowActiveRequest(BaseModel):
 class PublicWorkflowRunRequest(BaseModel):
     contact: str = Field(min_length=1, max_length=200)
     inputs: Optional[Any] = None
+    startedBy: Optional["PublicHostStaffRef"] = None
+    # A repeat for the same workflow answers the first run.
+    requestId: Optional[str] = Field(default=None, min_length=1, max_length=64)
+
+
+class PublicWebhookLastRequest(ApiModel):
+    receivedAt: datetime
+    outcome: str
+    body: Optional[Dict[str, Any]] = None
+    runId: Optional[str] = None
+
+
+class PublicIncomingWebhookResponse(ApiModel):
+    url: Optional[str] = None
+    secretSet: bool
+    lastRequest: Optional[PublicWebhookLastRequest] = None
+
+
+class PublicWebhookSecretResponse(ApiModel):
+    url: str
+    # Readable only in this answer.
+    secret: str
+
+
+class PublicHookAccepted(ApiModel):
+    accepted: bool
+    duplicate: bool
+
+
+class PublicShortcutField(ApiModel):
+    key: str
+    label: str
+    type: Literal["text", "number", "date", "boolean", "list"]
+    required: bool
+    options: List[str]
+
+
+class PublicShortcutItem(ApiModel):
+    workflowId: str
+    name: str
+    icon: str
+    description: str
+    fields: List[PublicShortcutField]
+
+
+class PublicShortcutListResponse(ApiModel):
+    data: List[PublicShortcutItem]
 
 
 class PublicBusinessHoursResponse(ApiModel):
@@ -2830,3 +3023,13 @@ class ContactReferralPayload(VersionedPayload, ApiModel):
 
     contact: dict
     referral: Optional[ReferralItem] = None
+
+
+class WorkflowFileResponse(BaseModel):
+    """A stored workflow file (ecohub-nextjs #1477)."""
+
+    fileId: str
+    name: str
+    mimeType: str
+    sizeBytes: int
+    kind: str

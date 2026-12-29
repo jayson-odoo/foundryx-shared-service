@@ -117,6 +117,17 @@ describe('a refused connection save', () => {
     expect(error).not.toHaveBeenCalled();
   });
 
+  it('takes the person to an empty Name before the server is asked', async () => {
+    render(<Page id="c1" />);
+    const name = await screen.findByDisplayValue('Mine');
+    await act(async () => fireEvent.change(name, { target: { value: '' } }));
+    await act(async () => expect(await save()).toBe(false));
+    expect(name).toHaveFocus();
+    expect(name.closest('[data-slot=form-item]')!.querySelector('[data-slot=form-message]')).not.toBeEmptyDOMElement();
+    expect(setActiveTab).toHaveBeenCalledWith('configuration');
+    expect(service.update).not.toHaveBeenCalled();
+  });
+
   it.each([
     ['names no field', undefined],
     ['names a field the form does not show', { 'config.extra': 'x' }],

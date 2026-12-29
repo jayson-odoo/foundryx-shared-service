@@ -5,7 +5,7 @@ import { Card, CardContent, CardDescription, CardHeader, CardHeading, CardTitle 
 import { Label } from '@/components/ui/label';
 import { SearchSelect } from '@/components/platform/search-select/search-select';
 import type { EmbedWorkspaceOption } from '@/services/embed-config-service';
-import { CopyField } from './copy-field';
+import { CopyField } from '@/components/platform/copy-field';
 
 /**
  * `mode: 'embed'` (default) builds the iframe snippet from a workspace + a

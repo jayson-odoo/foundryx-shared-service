@@ -2,6 +2,8 @@
 
 ``detail`` stays the plain sentence every caller reads; ``fieldErrors`` sits beside it and is what the
 form puts next to the field."""
+import re
+
 import pytest
 
 from app.integrations import all_providers, get_provider
@@ -81,6 +83,8 @@ def test_a_refusal_about_no_field_carries_none(client, h):
     ("respondio", {"baseUrl": "http://localhost"}, "baseUrl"),
     ("studio_image_registry", {"username": "a b"}, "username"),
     ("sorento", {"baseUrl": "ftp://x"}, "baseUrl"),
+    ("google_forms", {"switch": "maybe"}, "switch"),
+    ("google_forms", {"switch": "on", "clientId": "x"}, "clientId"),
     ("autocount", {"baseUrl": "ftp://x"}, "baseUrl"),
     ("autocount", {"baseUrl": "https://10.0.0.1"}, "baseUrl"),
     ("autocount", {"pageSize": "x"}, "pageSize"),
@@ -109,6 +113,9 @@ def test_every_provider_rule_names_a_field_of_its_own_form(provider, config, fie
     problem = p.validate_config(config)
     assert problem and problem.field == field
     assert field in {f["key"] for f in p.fields()}
+    # SHARED-SERVICE-3 F1008: the field is named as on the form, never by its raw key.
+    raw = {f["key"] for f in p.fields() if f["key"] != f["key"].lower()}
+    assert not raw & set(re.findall(r"\w+", problem)), str(problem)
 
 
 def test_the_database_host_rule_names_the_host(monkeypatch):
@@ -137,6 +144,6 @@ def test_no_provider_with_a_save_rule_is_left_out():
     """A new provider with a save rule belongs in the table above."""
     covered = {
         "smtp", "s3", "r2", "respondio", "studio_image_registry", "sorento", "autocount", "autocount_sql_hosts",
-        "sql_database",
+        "sql_database", "google_forms",
     }
     assert {p.provider for p in all_providers() if hasattr(p, "validate_config")} == covered

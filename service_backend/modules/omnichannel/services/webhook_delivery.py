@@ -143,6 +143,7 @@ def _fan_out(
     event_id: str,
     data: Union[Dict[str, Any], Callable[[], Dict[str, Any]]],
     extra_channel_ids: Optional[List[str]] = None,
+    min_version: int = payload_version.V1,
 ) -> int:
     """Shared body of ``enqueue_event`` / ``enqueue_workspace_event``. Creates
     durable delivery rows + queues each POST. Failure-isolated: never raises.
@@ -161,7 +162,9 @@ def _fan_out(
                 if ep.id not in seen:
                     seen.add(ep.id)
                     endpoints.append(ep)
-        floor = payload_version.EVENT_MIN_VERSION.get(event_type, payload_version.V1)
+        # ``min_version`` holds back a delivery that did not exist before that
+        # version; an event type new at a version is listed in the registry.
+        floor = max(min_version, payload_version.EVENT_MIN_VERSION.get(event_type, payload_version.V1))
         endpoints = [ep for ep in endpoints if payload_version.effective(ep.payload_version) >= floor]
         if not endpoints:
             return 0
@@ -223,12 +226,14 @@ def enqueue_event(
     event_type: str,
     event_id: str,
     data: Union[Dict[str, Any], Callable[[], Dict[str, Any]]],
+    min_version: int = payload_version.V1,
 ) -> int:
     """Fan an event on ``channel`` to the subscribed endpoints that cover it
     (its own and the workspace's all-channels ones). Returns the number queued,
     never raises into the inbound pipeline."""
     return _fan_out(
-        db, channel.tenant_id, channel.workspace_id, channel.id, event_type, event_id, data
+        db, channel.tenant_id, channel.workspace_id, channel.id, event_type, event_id, data,
+        min_version=min_version,
     )
 
 
@@ -240,13 +245,14 @@ def enqueue_workspace_event(
     event_id: str,
     data: Union[Dict[str, Any], Callable[[], Dict[str, Any]]],
     also_channel_ids: Optional[List[str]] = None,
+    min_version: int = payload_version.V1,
 ) -> int:
     """Fan an event that belongs to no channel (envelope ``channelId`` is null)
     to the workspace's all-channels endpoints, plus the own endpoints of
     ``also_channel_ids`` when given (each endpoint once). Never raises."""
     return _fan_out(
         db, tenant_id, workspace_id, None, event_type, event_id, data,
-        extra_channel_ids=also_channel_ids,
+        extra_channel_ids=also_channel_ids, min_version=min_version,
     )
 
 

@@ -236,7 +236,7 @@ export default function DocumentSharesPage() {
           ) : (
             <span className="text-xs text-muted-foreground">Never</span>
           ),
-        size: 140,
+        size: 200,
         enableSorting: true,
       },
       {

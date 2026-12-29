@@ -40,6 +40,7 @@ import type {
   WorkflowRunNode,
   WorkflowTriggerableEntity,
 } from '@/types/workflows';
+import { IncomingWebhookPanel } from '@/components/platform/workflow-canvas/incoming-webhook-panel';
 import { CHANNEL_TYPES, channelCapabilities } from '@/lib/channel-capabilities';
 import { cn } from '@/lib/utils';
 import {
@@ -48,6 +49,8 @@ import {
   deniedNodePermissions,
   isNodeTypeRegistered,
   isPermissionDenied,
+  needsHostStaff,
+  REMOVE_STAGE,
   triggerCatalog,
 } from '@/lib/workflow-catalog';
 import {
@@ -60,7 +63,15 @@ import {
   useBuilderAdapter,
   type HostContactField,
   type HostContactFields,
+  type HostStaff,
+  type ContactTagCreator,
+  type HostStaffMember,
 } from './builder-adapter';
+import { BRANCH_TYPE, ownsPorts } from '@/lib/workflow-branch';
+import { JUMP_TYPE } from '@/lib/workflow-jump';
+import { BranchPaths } from './branch-paths';
+import { JumpTo } from './jump-to';
+import { ConditionRules } from './condition-rules';
 import { Button } from '@/components/ui/button';
 import {
   Dialog,
@@ -71,12 +82,15 @@ import {
 } from '@/components/ui/dialog';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
-import { RuleBuilder } from '@/components/platform/rule-builder';
+import { MultiSelect } from '@/components/platform/multi-select';
 import { SearchSelect } from '@/components/platform/search-select';
 import { TemplateContentEditor } from '@/components/platform/template-preview/template-content-editor';
 import { CodeCapabilities, CodeEditor } from './code-editor';
 import { CodeInputsEditor } from './code-inputs-editor';
 import { CronBuilder } from './cron-builder';
+import { SendFileField } from './send-file-field';
+import { ContactFieldValue, HostContactFieldValue } from './contact-field-value';
+import { HttpHeadersEditor } from './http-headers-editor';
 import {
   DynamicContentField,
   type DynamicContentGroup,
@@ -359,14 +373,19 @@ function runContextFacts(
       for (const o of entry?.outputs ?? []) {
         if (listed.has(o.key)) continue;
         listed.add(o.key);
-        push(o.key, o.label, 'string', 'trigger', label);
+        push(o.key, o.label, o.type ?? 'string', 'trigger', label);
       }
     } else if (node.kind === 'action') {
       for (const o of entry?.outputs ?? []) {
+        // An Ask a question answer has the type the step asks for.
+        const numberAnswer =
+          node.type === 'omnichannel.ask_question' &&
+          o.key === 'answer' &&
+          node.config.answerType === 'number';
         push(
           `nodes.${node.id}.${o.key}`,
           o.label,
-          'string',
+          numberAnswer ? 'number' : (o.type ?? 'string'),
           `nodes.${node.id}`,
           label,
         );
@@ -559,6 +578,161 @@ function ManualInputsEditor({
       )}
       {!inputs.length && !editing && (
         <p className="text-xs text-muted-foreground">No inputs.</p>
+      )}
+    </div>
+  );
+}
+
+const SHORTCUT_VALUE_TYPES: { value: WorkflowManualInput['type']; label: string }[] = [
+  { value: 'text', label: 'Text' },
+  { value: 'number', label: 'Number' },
+  { value: 'date', label: 'Date' },
+  { value: 'boolean', label: 'Yes or no' },
+  { value: 'list', label: 'List' },
+];
+const MAX_SHORTCUT_VALUES = 20;
+
+/** The form a shortcut shows in a chat. A row's key is fixed when it is added,
+ * so renaming it never breaks a step that already uses the value. */
+function ShortcutFormEditor({
+  inputs,
+  editing,
+  onChange,
+}: {
+  inputs: WorkflowManualInput[];
+  editing: boolean;
+  onChange: (next: WorkflowManualInput[]) => void;
+}) {
+  const update = (i: number, patch: Partial<WorkflowManualInput>) =>
+    onChange(inputs.map((row, idx) => (idx === i ? { ...row, ...patch } : row)));
+  const add = () => {
+    let n = 1;
+    while (inputs.some((row) => row.key === `field${n}`)) n += 1;
+    onChange([...inputs, { key: `field${n}`, label: '', type: 'text', required: false }]);
+  };
+  return (
+    <div className="flex flex-col gap-2" data-testid="shortcut-form-editor">
+      {inputs.map((row, i) => (
+        <div key={row.key} className="flex flex-col gap-2 rounded-md border border-border p-2">
+          <div className="flex items-center gap-1.5">
+            <Input
+              value={row.label}
+              disabled={!editing}
+              placeholder="Name"
+              aria-label={`Value ${i + 1} name`}
+              onChange={(e) => update(i, { label: e.target.value })}
+              className="flex-1"
+            />
+            {editing && (
+              <Button
+                type="button"
+                variant="ghost"
+                size="icon"
+                className="size-8 shrink-0 text-destructive"
+                aria-label={`Remove value ${i + 1}`}
+                onClick={() => onChange(inputs.filter((_, idx) => idx !== i))}
+              >
+                <Trash2 className="size-3.5" />
+              </Button>
+            )}
+          </div>
+          <SearchSelect
+            options={SHORTCUT_VALUE_TYPES}
+            value={row.type === 'string' ? 'text' : row.type}
+            onChange={(type) => update(i, { type: type as WorkflowManualInput['type'] })}
+            ariaLabel={`Value ${i + 1} type`}
+            disabled={!editing}
+          />
+          <label className="flex items-center gap-2 text-xs font-medium text-foreground">
+            <input
+              type="checkbox"
+              checked={row.required === true}
+              disabled={!editing}
+              aria-label={`Value ${i + 1} required`}
+              onChange={(e) => update(i, { required: e.target.checked })}
+            />
+            Required
+          </label>
+          {row.type === 'list' && (
+            <ChoiceListEditor
+              choices={row.options ?? []}
+              editing={editing}
+              onChange={(options) => update(i, { options })}
+            />
+          )}
+        </div>
+      ))}
+      {editing && inputs.length < MAX_SHORTCUT_VALUES && (
+        <Button type="button" variant="outline" size="sm" data-testid="add-shortcut-value" onClick={add}>
+          <Plus className="size-3.5" /> Add value
+        </Button>
+      )}
+      {!inputs.length && !editing && (
+        <p className="text-xs text-muted-foreground">No values.</p>
+      )}
+    </div>
+  );
+}
+
+/** Named values picked out of an incoming webhook's JSON. A row's key is fixed
+ * when it is added, so renaming it never breaks a step. */
+function WebhookValuesEditor({
+  inputs,
+  editing,
+  onChange,
+}: {
+  inputs: WorkflowManualInput[];
+  editing: boolean;
+  onChange: (next: WorkflowManualInput[]) => void;
+}) {
+  const update = (i: number, patch: Partial<WorkflowManualInput>) =>
+    onChange(inputs.map((row, idx) => (idx === i ? { ...row, ...patch } : row)));
+  const add = () => {
+    let n = 1;
+    while (inputs.some((row) => row.key === `field${n}`)) n += 1;
+    onChange([...inputs, { key: `field${n}`, label: '', type: 'text', path: '' }]);
+  };
+  return (
+    <div className="flex flex-col gap-2" data-testid="webhook-values-editor">
+      {inputs.map((row, i) => (
+        <div key={row.key} className="flex items-center gap-1.5">
+          <Input
+            value={row.label}
+            disabled={!editing}
+            placeholder="Name"
+            aria-label={`Value ${i + 1} name`}
+            onChange={(e) => update(i, { label: e.target.value })}
+            className="min-w-0 flex-1"
+          />
+          <Input
+            value={row.path ?? ''}
+            disabled={!editing}
+            placeholder="order.total"
+            aria-label={`Value ${i + 1} field`}
+            onChange={(e) => update(i, { path: e.target.value })}
+            className="min-w-0 flex-1 font-mono text-xs"
+          />
+          {editing && (
+            <Button
+              type="button"
+              variant="ghost"
+              size="icon"
+              className="size-8 shrink-0 text-destructive"
+              aria-label={`Remove value ${i + 1}`}
+              onClick={() => onChange(inputs.filter((_, idx) => idx !== i))}
+            >
+              <Trash2 className="size-3.5" />
+            </Button>
+          )}
+        </div>
+      ))}
+      {editing && inputs.length < MAX_SHORTCUT_VALUES && (
+        <Button type="button" variant="outline" size="sm" data-testid="add-webhook-value" onClick={add}>
+          <Plus className="size-3.5" /> Add value
+        </Button>
+      )}
+      {!inputs.length && !editing && (
+        <p className="text-xs text-muted-foreground">No values.</p>
       )}
     </div>
   );
@@ -1101,8 +1275,74 @@ export function OutputParamsEditor({
   );
 }
 
+/** A tag picker that can also make the tag typed into its search. */
+function TagSelect({
+  creator,
+  options,
+  value,
+  onChange,
+  onCreated,
+  onError,
+  ariaLabel,
+  placeholder,
+  disabled,
+}: {
+  creator: ContactTagCreator;
+  options: { value: string; label: string }[];
+  value: string | null;
+  onChange: (value: string) => void;
+  onCreated: (tag: { value: string; label: string }) => void;
+  onError: (message: string) => void;
+  ariaLabel: string;
+  placeholder: string;
+  disabled: boolean;
+}) {
+  const [creating, setCreating] = useState(false);
+  const pick = async (picked: string) => {
+    if (options.some((o) => o.value === picked)) {
+      onChange(picked);
+      return;
+    }
+    const name = picked.trim();
+    if (!name) return;
+    setCreating(true);
+    try {
+      const tag = await creator.create(name);
+      onCreated({ value: tag.id, label: tag.name });
+      onChange(tag.id);
+    } catch {
+      onError(`Could not create the tag "${name}".`);
+    } finally {
+      setCreating(false);
+    }
+  };
+  return (
+    <SearchSelect
+      options={options}
+      value={value}
+      onChange={pick}
+      ariaLabel={ariaLabel}
+      placeholder={placeholder}
+      searchPlaceholder="Search tags…"
+      emptyText="No tags match."
+      allowCustom
+      customLabel={(q) => `Create tag "${q}"`}
+      disabled={disabled || creating}
+    />
+  );
+}
+
 /** The Update contact field dropdown over the host's own field list, read
  * when the drawer opens, with New custom field when the host can make one. */
+/** The unset choice of an optional picker. */
+const NONE = '__none__';
+
+/** What leaving each of Ask a question's save pickers unset is called. */
+const ASK_NONE_LABELS: Record<string, string> = {
+  saveFieldKey: 'Do not save',
+  saveTagId: 'No tag',
+};
+
 function HostContactFieldSelect({
   host,
   value,
@@ -1110,9 +1350,12 @@ function HostContactFieldSelect({
   onError,
   ariaLabel,
   disabled,
+  noneLabel,
 }: {
   host: HostContactFields;
   value: string | null;
+  /** An optional field: the choice that leaves it unset. */
+  noneLabel?: string;
   onChange: (key: string) => void;
   onError: (message: string) => void;
   ariaLabel: string;
@@ -1150,8 +1393,13 @@ function HostContactFieldSelect({
     else groups.push({ label, options: [option] });
   }
   const create = host.onAddField;
+  if (noneLabel) groups.unshift({ label: '', options: [{ value: NONE, label: noneLabel }] });
 
   const pick = (picked: string) => {
+    if (picked === NONE) {
+      onChange('');
+      return;
+    }
     if (list.some((f) => f.key === picked)) {
       onChange(picked);
       return;
@@ -1199,14 +1447,102 @@ function HostContactFieldSelect({
   );
 }
 
+/** The Assign to pickers over the host's own staff, read when the drawer
+ * opens. A stored person the host no longer lists stays visible, so it can be
+ * taken out. */
+/** The list entry that clears an optional staff filter. */
+const ANYONE = '__anyone__';
+
+function HostStaffPicker({
+  host,
+  multiple,
+  optional = false,
+  value,
+  onChange,
+  onError,
+  ariaLabel,
+  disabled,
+}: {
+  host: HostStaff | undefined;
+  multiple: boolean;
+  optional?: boolean;
+  value: unknown;
+  onChange: (value: string | string[]) => void;
+  onError: (message: string) => void;
+  ariaLabel: string;
+  disabled: boolean;
+}) {
+  const [staff, setStaff] = useState<HostStaffMember[] | null>(null);
+  useEffect(() => {
+    let current = true;
+    (host ? host.list() : Promise.resolve([])).then(
+      (list) => {
+        if (current) setStaff(list);
+      },
+      () => {
+        if (current) {
+          setStaff([]);
+          onError('The staff list could not be loaded.');
+        }
+      },
+    );
+    return () => {
+      current = false;
+    };
+    // `onError` is a fresh function per render; the list is read once per host.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [host]);
+
+  const picked = (Array.isArray(value) ? value : [value]).filter(
+    (id): id is string => typeof id === 'string' && id !== '',
+  );
+  const options = (staff ?? []).map((s) => ({ value: s.id, label: s.name }));
+  if (staff !== null) {
+    for (const id of picked) {
+      if (!options.some((o) => o.value === id)) options.push({ value: id, label: 'No longer listed' });
+    }
+  }
+  const off = disabled || staff === null;
+
+  if (multiple) {
+    return (
+      <MultiSelect
+        named
+        options={options}
+        value={picked}
+        onChange={onChange}
+        ariaLabel={ariaLabel}
+        placeholder={staff === null ? 'Loading staff…' : 'Choose people…'}
+        searchPlaceholder="Search staff…"
+        emptyText="No staff match."
+        disabled={off}
+      />
+    );
+  }
+  return (
+    <SearchSelect
+      options={optional ? [{ value: ANYONE, label: 'Anyone' }, ...options] : options}
+      value={staff === null ? null : (picked[0] ?? null)}
+      onChange={(v) => onChange(v === ANYONE ? '' : v)}
+      ariaLabel={ariaLabel}
+      placeholder={staff === null ? 'Loading staff…' : optional ? 'Anyone' : 'Choose a person…'}
+      searchPlaceholder="Search staff…"
+      emptyText="No staff match."
+      disabled={off}
+    />
+  );
+}
+
 /** Field types whose options come from the chosen workspace (plan 31 §5.7) -
  * changing the workspace invalidates any of them already selected
  * (AC-WFP-03: never leave a stale pick from the old workspace). Module-scope
  * (plan 31 S3 review nit) - a fresh `Set` per render bought nothing. */
 const WORKSPACE_SCOPED_TYPES = new Set<NodeFieldDef['type']>([
   'omnichannelTag',
+  'omnichannelTags',
   'omnichannelContactField',
   'omnichannelLifecycleStage',
+  'omnichannelLifecycleStages',
   'omnichannelCloseReason',
   'omnichannelMember',
 ]);
@@ -1231,8 +1567,14 @@ export function NodeConfigDrawer({
   const {
     templates: templateEngineService,
     contactFields: hostContactFields,
+    staff: hostStaff,
+    tags: tagCreator,
+    files: workflowFiles,
+    secrets: workflowSecrets,
     notifyError,
   } = useBuilderAdapter();
+  // Tags made here are not in the loaded catalog yet.
+  const [createdTags, setCreatedTags] = useState<{ value: string; label: string }[]>([]);
   const [emailDialogOpen, setEmailDialogOpen] = useState(false);
   const [templatePreviewOpen, setTemplatePreviewOpen] = useState(false);
   if (!node) {
@@ -1271,7 +1613,9 @@ export function NodeConfigDrawer({
     .filter(
       (e) =>
         !isPermissionDenied(e, denied) &&
-        isNodeTypeRegistered(e, metadata.registeredNodeTypes),
+        isNodeTypeRegistered(e, metadata.registeredNodeTypes) &&
+        (e.type === node.type || Boolean(hostStaff) || !needsHostStaff(e)) &&
+        !ownsPorts(e.type),
     )
     .map((e) => ({ value: e.type, label: e.label }));
 
@@ -1288,7 +1632,7 @@ export function NodeConfigDrawer({
   const changeWorkspace = (key: string, value: string) => {
     const patch: WorkflowNodeConfig = { [key]: value };
     for (const f of entry?.fields ?? []) {
-      if (WORKSPACE_SCOPED_TYPES.has(f.type)) patch[f.key] = '';
+      if (WORKSPACE_SCOPED_TYPES.has(f.type)) patch[f.key] = f.type === 'omnichannelTags' ? [] : '';
     }
     onConfigChange(node.id, patch);
   };
@@ -1310,6 +1654,16 @@ export function NodeConfigDrawer({
     }
     return patch;
   };
+
+  /** A picker's new value. Another contact field takes another kind of value,
+   * so Update contact field's old one goes with it. */
+  const pickPatch = (key: string, picked: string): WorkflowNodeConfig =>
+    node.type === 'omnichannel.update_field' &&
+    key === 'fieldKey' &&
+    picked !== node.config.fieldKey &&
+    node.config.value
+      ? { [key]: picked, value: '' }
+      : { [key]: picked };
 
   const renderField = (field: NodeFieldDef) => {
     const value = node.config[field.key];
@@ -1336,6 +1690,32 @@ export function NodeConfigDrawer({
           editing={editing}
           onChange={(next) => onConfigChange(node.id, { [field.key]: next })}
         />,
+      );
+    }
+
+    if (field.type === 'shortcutForm') {
+      return wrap(
+        <ShortcutFormEditor
+          inputs={Array.isArray(value) ? (value as WorkflowManualInput[]) : []}
+          editing={editing}
+          onChange={(next) => onConfigChange(node.id, { [field.key]: next })}
+        />,
+      );
+    }
+
+    if (field.type === 'webhookValues') {
+      return wrap(
+        <WebhookValuesEditor
+          inputs={Array.isArray(value) ? (value as WorkflowManualInput[]) : []}
+          editing={editing}
+          onChange={(next) => onConfigChange(node.id, { [field.key]: next })}
+        />,
+      );
+    }
+
+    if (field.type === 'incomingWebhook') {
+      return wrap(
+        <IncomingWebhookPanel workflowId={currentWorkflowId} config={node.config} editing={editing} />,
       );
     }
 
@@ -1402,8 +1782,13 @@ export function NodeConfigDrawer({
     if (field.type === 'omnichannelChannel') {
       // Explicit "All channels" option first (foolproof-UI: the unset state is
       // a real, visible choice - not an empty picker).
+      // Send message picks the one channel to send on; a trigger filters.
+      const unset =
+        node.type === 'omnichannel.send_message'
+          ? 'Same channel as the customer'
+          : 'All channels';
       const channelOptions = [
-        { value: '__all__', label: 'All channels' },
+        { value: '__all__', label: unset },
         ...(metadata.omnichannelChannels ?? []).map((c) => ({
           value: c.id,
           label: c.name,
@@ -1418,9 +1803,31 @@ export function NodeConfigDrawer({
             onConfigChange(node.id, { [field.key]: v === '__all__' ? null : v })
           }
           ariaLabel={field.label}
-          placeholder="All channels"
+          placeholder={unset}
           searchPlaceholder="Search channels…"
           disabled={!editing}
+        />,
+      );
+    }
+
+    if (field.type === 'omnichannelFile') {
+      const text = (key: string) =>
+        typeof node.config[key] === 'string' ? (node.config[key] as string) : '';
+      return wrap(
+        <SendFileField
+          key={node.id}
+          files={workflowFiles}
+          value={typeof value === 'string' ? value : ''}
+          fileName={text('fileName')}
+          fileKind={text('fileKind')}
+          channelType={
+            metadata.omnichannelChannels?.find((c) => c.id === node.config.channelId)
+              ?.channelType
+          }
+          groups={groups}
+          disabled={!editing}
+          onChange={(patch) => onConfigChange(node.id, patch)}
+          onError={notifyError}
         />,
       );
     }
@@ -1729,6 +2136,34 @@ export function NodeConfigDrawer({
       );
     }
 
+    if (field.type === 'dateTime') {
+      const { startAt, endAt } = node.config;
+      const backwards =
+        field.key === 'endAt' &&
+        Boolean(startAt) &&
+        Boolean(endAt) &&
+        String(endAt) < String(startAt);
+      return wrap(
+        <>
+          <Input
+            type="datetime-local"
+            aria-label={field.label}
+            aria-invalid={backwards || undefined}
+            value={typeof value === 'string' ? value : ''}
+            disabled={!editing}
+            onChange={(e) =>
+              onConfigChange(node.id, { [field.key]: e.target.value })
+            }
+          />
+          {backwards && (
+            <p className="text-2xs text-destructive">
+              The end is before the start.
+            </p>
+          )}
+        </>,
+      );
+    }
+
     if (field.type === 'omnichannelWorkspace') {
       const options = (metadata.omnichannelWorkspaces ?? []).map((w) => ({
         value: w.id,
@@ -1747,15 +2182,120 @@ export function NodeConfigDrawer({
       );
     }
 
+    if (field.type === 'hostStaff' || field.type === 'hostStaffList') {
+      return wrap(
+        <HostStaffPicker
+          // One picker per step: a list is never shown against another step's value.
+          key={`${node.id}:${field.key}`}
+          host={hostStaff}
+          multiple={field.type === 'hostStaffList'}
+          optional={!field.required}
+          value={value}
+          onChange={(v) => onConfigChange(node.id, { [field.key]: v })}
+          onError={notifyError}
+          ariaLabel={field.label}
+          disabled={!editing}
+        />,
+      );
+    }
+
+    if (field.type === 'omnichannelTags') {
+      const workspace = workspaceFor(node, metadata);
+      const picked = Array.isArray(value) ? (value as string[]) : [];
+      const other = node.config[field.key === 'addTagIds' ? 'removeTagIds' : 'addTagIds'];
+      const taken = new Set(Array.isArray(other) ? (other as string[]) : []);
+      const options = (workspace?.contactTags ?? [])
+        .filter((t) => !taken.has(t.id))
+        .map((t) => ({ value: t.id, label: t.name }));
+      if (workspace) {
+        for (const id of picked) {
+          if (!options.some((o) => o.value === id)) {
+            options.push({
+              value: id,
+              label: workspace.contactTags.find((t) => t.id === id)?.name ?? 'No longer listed',
+            });
+          }
+        }
+      }
+      return wrap(
+        <MultiSelect
+          named
+          options={options}
+          value={picked}
+          onChange={(next) => onConfigChange(node.id, { [field.key]: next })}
+          ariaLabel={field.label}
+          placeholder={workspace ? 'Choose tags…' : 'Choose a workspace first'}
+          searchPlaceholder="Search tags…"
+          emptyText="No tags match."
+          disabled={!editing || !workspace}
+        />,
+      );
+    }
+
+    if (node.type === 'omnichannel.update_field' && field.key === 'value') {
+      const fieldKey = typeof node.config.fieldKey === 'string' ? node.config.fieldKey : '';
+      const shared = {
+        key: `${node.id}:${fieldKey}`,
+        value: typeof value === 'string' ? value : '',
+        editing,
+        groups,
+        label: field.label,
+        onChange: (next: string) => onConfigChange(node.id, { [field.key]: next }),
+      };
+      const own = workspaceFor(node, metadata)?.contactFields.find((f) => f.key === fieldKey);
+      return wrap(
+        hostContactFields ? (
+          <HostContactFieldValue {...shared} key={shared.key} host={hostContactFields} fieldKey={fieldKey} />
+        ) : (
+          <ContactFieldValue
+            {...shared}
+            key={shared.key}
+            field={
+              own && {
+                type: own.type,
+                options: own.options?.map((o) => ({ value: o, label: o })),
+              }
+            }
+          />
+        ),
+      );
+    }
+
     if (field.type === 'omnichannelContactField' && hostContactFields) {
       return wrap(
         <HostContactFieldSelect
           host={hostContactFields}
           value={typeof value === 'string' && value ? value : null}
-          onChange={(v) => onConfigChange(node.id, { [field.key]: v })}
+          noneLabel={ASK_NONE_LABELS[field.key]}
+          onChange={(v) => onConfigChange(node.id, pickPatch(field.key, v))}
           onError={notifyError}
           ariaLabel={field.label}
           disabled={!editing}
+        />,
+      );
+    }
+
+    if (field.type === 'omnichannelLifecycleStages') {
+      const workspace = workspaceFor(node, metadata);
+      // A published automation holds one stage id as text.
+      const picked = Array.isArray(value)
+        ? (value as string[])
+        : typeof value === 'string' && value
+          ? [value]
+          : [];
+      return wrap(
+        <MultiSelect
+          named
+          options={[
+            ...(field.options ?? []),
+            ...(workspace?.lifecycleStages ?? []).map((s) => ({ value: s.id, label: s.name })),
+          ]}
+          value={picked}
+          onChange={(next) => onConfigChange(node.id, { [field.key]: next })}
+          ariaLabel={field.label}
+          placeholder={workspace ? 'Any stage' : 'Choose a workspace first'}
+          searchPlaceholder="Search stages…"
+          disabled={!editing || !workspace}
         />,
       );
     }
@@ -1768,6 +2308,22 @@ export function NodeConfigDrawer({
       field.type === 'omnichannelMember'
     ) {
       const workspace = workspaceFor(node, metadata);
+      if (field.type === 'omnichannelTag' && tagCreator && workspace) {
+        const listed = (workspace.contactTags ?? []).map((t) => ({ value: t.id, label: t.name }));
+        return wrap(
+          <TagSelect
+            creator={tagCreator}
+            options={[...listed, ...createdTags.filter((c) => !listed.some((t) => t.value === c.value))]}
+            value={typeof value === 'string' && value ? value : null}
+            onChange={(v) => onConfigChange(node.id, { [field.key]: v })}
+            onCreated={(tag) => setCreatedTags((prev) => [...prev, tag])}
+            onError={notifyError}
+            ariaLabel={field.label}
+            placeholder={field.required ? 'Choose a tag…' : 'Any tag'}
+            disabled={!editing}
+          />,
+        );
+      }
       const options =
         field.type === 'omnichannelTag'
           ? (workspace?.contactTags ?? []).map((t) => ({ value: t.id, label: t.name }))
@@ -1792,11 +2348,20 @@ export function NodeConfigDrawer({
               : field.type === 'omnichannelCloseReason'
                 ? 'reason'
                 : 'member';
+      const noneLabel = ASK_NONE_LABELS[field.key];
+      const removeStage =
+        node.type === 'omnichannel.update_lifecycle' && field.key === 'toStageId' && workspace
+          ? [{ value: REMOVE_STAGE, label: 'Remove stage' }]
+          : [];
       return wrap(
         <SearchSelect
-          options={options}
+          options={
+            noneLabel && workspace
+              ? [{ value: NONE, label: noneLabel }, ...options]
+              : [...removeStage, ...options]
+          }
           value={typeof value === 'string' && value ? value : null}
-          onChange={(v) => onConfigChange(node.id, { [field.key]: v })}
+          onChange={(v) => onConfigChange(node.id, pickPatch(field.key, v === NONE ? '' : v))}
           ariaLabel={field.label}
           placeholder={
             !workspace
@@ -1825,13 +2390,35 @@ export function NodeConfigDrawer({
       );
     }
 
+    if (node.type === 'http.request' && field.key === 'headers') {
+      return wrap(
+        <HttpHeadersEditor
+          key={node.id}
+          rows={Array.isArray(value) ? (value as WorkflowKeyValue[]) : []}
+          url={typeof node.config.url === 'string' ? node.config.url : ''}
+          secrets={workflowSecrets}
+          editing={editing}
+          groups={groups}
+          currentWorkflowId={currentWorkflowId}
+          onChange={(next) => onConfigChange(node.id, { [field.key]: next })}
+          onError={notifyError}
+        />,
+      );
+    }
+
     if (field.type === 'templateParams' || field.type === 'keyValue') {
       return wrap(
         <KeyValueRowsEditor
           rows={Array.isArray(value) ? (value as WorkflowKeyValue[]) : []}
           editing={editing}
           groups={groups}
-          keyPlaceholder={field.type === 'templateParams' ? 'placeholder' : 'header'}
+          keyPlaceholder={
+            field.type === 'templateParams'
+              ? 'placeholder'
+              : field.key === 'headers'
+                ? 'header'
+                : 'name'
+          }
           onChange={(next) => onConfigChange(node.id, { [field.key]: next })}
         />,
       );
@@ -1864,8 +2451,16 @@ export function NodeConfigDrawer({
           value={typeof value === 'string' && value ? value : null}
           onChange={(v) => onConfigChange(node.id, { [field.key]: v })}
           ariaLabel={field.label}
-          placeholder="Choose a workflow…"
-          searchPlaceholder="Search workflows…"
+          placeholder={
+            field.label === 'Automation'
+              ? 'Choose an automation…'
+              : 'Choose a workflow…'
+          }
+          searchPlaceholder={
+            field.label === 'Automation'
+              ? 'Search automations…'
+              : 'Search workflows…'
+          }
           disabled={!editing}
         />,
       );
@@ -1896,7 +2491,8 @@ export function NodeConfigDrawer({
             onConfigChange(node.id, patch);
           }}
           ariaLabel={field.label}
-          placeholder="Select…"
+          // An "any" choice is what an unset filter already means.
+          placeholder={field.options?.find((o) => o.value === 'any')?.label ?? 'Select…'}
           searchPlaceholder="Search…"
           disabled={!editing}
         />,
@@ -1972,7 +2568,10 @@ export function NodeConfigDrawer({
             Another node already uses this name - names must be unique.
           </p>
         )}
-        {editing && onReplaceNode && node.kind !== 'if' && (
+        {editing &&
+          onReplaceNode &&
+          node.kind !== 'if' &&
+          !ownsPorts(node.type) && (
           <div className="mt-1 flex flex-col gap-1">
             <Label className="text-2xs font-medium uppercase tracking-wide text-muted-foreground">
               {node.kind === 'trigger' ? 'Trigger type' : 'Action type'}
@@ -2058,14 +2657,33 @@ export function NodeConfigDrawer({
         </div>
       )}
 
-      {node.kind === 'if' ? (
+      {node.type === BRANCH_TYPE ? (
+        <BranchPaths
+          key={node.id}
+          node={node}
+          doc={doc}
+          metadata={metadata}
+          runFacts={runContextFacts(doc, node.id, metadata)}
+          onChange={(paths) => onConfigChange(node.id, { paths })}
+          disabled={!editing}
+        />
+      ) : node.type === JUMP_TYPE ? (
+        <JumpTo
+          node={node}
+          doc={doc}
+          onChange={(patch) => onConfigChange(node.id, patch)}
+          disabled={!editing}
+        />
+      ) : node.kind === 'if' ? (
         <div className="flex flex-col gap-1.5" data-testid="if-conditions">
           <Label className="text-xs font-medium text-foreground">
             Conditions
           </Label>
-          <RuleBuilder
+          <ConditionRules
             key={node.id}
-            facts={runContextFacts(doc, node.id, metadata)}
+            runFacts={runContextFacts(doc, node.id, metadata)}
+            doc={doc}
+            metadata={metadata}
             value={(node.config.conditions as RuleGroup | null) ?? null}
             onChange={(group) => onConfigChange(node.id, { conditions: group })}
             disabled={!editing}

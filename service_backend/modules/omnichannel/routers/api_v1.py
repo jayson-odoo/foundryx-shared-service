@@ -9,9 +9,9 @@ JWT `require_module` gate - service-active is re-checked inside the dependency.
 import json
 import re
 from datetime import datetime
-from typing import Optional, Union
+from typing import Any, Optional, Union
 
-from fastapi import APIRouter, Depends, Header, Query, Request, Response, status
+from fastapi import APIRouter, Body, Depends, Header, Query, Request, Response, status
 from fastapi.concurrency import run_in_threadpool
 from fastapi.encoders import jsonable_encoder
 from fastapi.exceptions import RequestValidationError
@@ -22,15 +22,34 @@ from sqlalchemy.orm import Session
 
 from app.api_errors import ApiError
 from app.gateway_body_cap import is_multipart
+from app.workflow_engine import secret_headers
+from app.schemas.workflow import WorkflowSecretOut
 from app.database import get_db
 
 from ..api_auth import ApiWorkspace, get_api_workspace
 from ..schemas import (
+    WorkflowFileResponse,
     MessageItem,
     PublicContactListResponse,
     PublicMessageListResponse,
     ContactEraseResponse,
     ContactReadResponse,
+    ContactTagCreate,
+    PublicContactEventRequest,
+    PublicContactEventResponse,
+    PublicContactRunsResponse,
+    PublicConversationStateRequest,
+    PublicHookAccepted,
+    PublicIncomingWebhookResponse,
+    PublicShortcutListResponse,
+    PublicWebhookSecretResponse,
+    PublicStopRunRequest,
+    PublicStopRunResponse,
+    PublicContactTagsRequest,
+    PublicStageItem,
+    PublicStageListResponse,
+    PublicTagItem,
+    PublicTagListResponse,
     PublicCommentRequest,
     PublicContactUpdateRequest,
     PublicSendRequest,
@@ -71,7 +90,14 @@ from ..schemas import (
     WebhookEndpointUpdateRequest,
     WebhookSecretResponse,
 )
-from ..services import host_connection_service, payload_version
+from ..services import (
+    host_connection_service,
+    host_events,
+    incoming_webhooks,
+    payload_version,
+    run_stops,
+    workflow_files,
+)
 from ..services.business_hours import BusinessHoursService
 from ..services.key_workflows import KeyWorkflowService, put_business_hours
 from ..services.media_pipeline import META_CEILINGS
@@ -525,6 +551,7 @@ def get_contact_message(
 )
 def open_conversation(
     identifier: str,
+    payload: Optional[PublicConversationStateRequest] = None,
     fmt: str = Depends(wire_format),
     api_ws: ApiWorkspace = Depends(get_api_workspace),
     db: Session = Depends(get_db),
@@ -532,7 +559,8 @@ def open_conversation(
 ):
     """Reopen the conversation. Echoes the contact in the requested shape."""
     item = PublicGatewayService(db).set_conversation_state(
-        api_ws.tenant_id, api_ws.workspace_id, identifier, open_=True, fmt=fmt
+        api_ws.tenant_id, api_ws.workspace_id, identifier, open_=True, fmt=fmt,
+        actor=payload.actor if payload is not None else None,
     )
     return versioned_shape(item, fmt, version)
 
@@ -544,6 +572,7 @@ def open_conversation(
 )
 def close_conversation(
     identifier: str,
+    payload: Optional[PublicConversationStateRequest] = None,
     fmt: str = Depends(wire_format),
     api_ws: ApiWorkspace = Depends(get_api_workspace),
     db: Session = Depends(get_db),
@@ -551,9 +580,153 @@ def close_conversation(
 ):
     """Close the conversation. Echoes the contact in the requested shape."""
     item = PublicGatewayService(db).set_conversation_state(
-        api_ws.tenant_id, api_ws.workspace_id, identifier, open_=False, fmt=fmt
+        api_ws.tenant_id, api_ws.workspace_id, identifier, open_=False, fmt=fmt,
+        actor=payload.actor if payload is not None else None,
     )
     return versioned_shape(item, fmt, version)
+
+
+# ── Tags and lifecycle stages ────────────────────────────────────────────────
+def _tag_item(tag) -> PublicTagItem:
+    return PublicTagItem(id=tag.id, name=tag.name, color=tag.color, emoji=tag.emoji)
+
+
+@router.get("/contact-tags", response_model=PublicTagListResponse)
+def list_contact_tags(
+    api_ws: ApiWorkspace = Depends(get_api_workspace),
+    db: Session = Depends(get_db),
+) -> PublicTagListResponse:
+    rows = PublicGatewayService(db).list_tags(api_ws.tenant_id, api_ws.workspace_id)
+    return PublicTagListResponse(data=[_tag_item(t) for t in rows])
+
+
+@router.post("/contact-tags", response_model=PublicTagItem, status_code=status.HTTP_201_CREATED)
+def create_contact_tag(
+    payload: ContactTagCreate,
+    response: Response,
+    api_ws: ApiWorkspace = Depends(get_api_workspace),
+    db: Session = Depends(get_db),
+) -> PublicTagItem:
+    """`201` a new tag; `200` the one that already has this name."""
+    tag, created = PublicGatewayService(db).create_tag(
+        api_ws.tenant_id, api_ws.workspace_id, payload
+    )
+    if not created:
+        response.status_code = status.HTTP_200_OK
+    return _tag_item(tag)
+
+
+@router.get("/lifecycle-stages", response_model=PublicStageListResponse)
+def list_lifecycle_stages(
+    api_ws: ApiWorkspace = Depends(get_api_workspace),
+    db: Session = Depends(get_db),
+) -> PublicStageListResponse:
+    rows = PublicGatewayService(db).list_stages(api_ws.tenant_id, api_ws.workspace_id)
+    return PublicStageListResponse(
+        data=[
+            PublicStageItem(
+                id=s.id, key=s.key, label=s.label, color=s.color, sortOrder=s.sort_order
+            )
+            for s in rows
+        ]
+    )
+
+
+@router.post(
+    "/contacts/{identifier}/tags",
+    response_model=None,
+    responses={200: {"model": Union[ThreadItem, RioContactItem]}},
+)
+def change_contact_tags(
+    identifier: str,
+    payload: PublicContactTagsRequest,
+    fmt: str = Depends(wire_format),
+    api_ws: ApiWorkspace = Depends(get_api_workspace),
+    db: Session = Depends(get_db),
+    version: int = Depends(api_version),
+):
+    """Add and remove tags by name; every other tag stays. An unknown name in
+    `add` is created, one in `remove` is ignored."""
+    item = PublicGatewayService(db).change_contact_tags(
+        api_ws.tenant_id, api_ws.workspace_id, identifier,
+        add=payload.add, remove=payload.remove, fmt=fmt,
+    )
+    return versioned_shape(item, fmt, version)
+
+
+# ── Changes the host app made (assignee, its own fields) ─────────────────────
+@router.post(
+    "/contacts/{identifier}/events",
+    response_model=PublicContactEventResponse,
+    status_code=status.HTTP_202_ACCEPTED,
+)
+def add_contact_event(
+    identifier: str,
+    payload: PublicContactEventRequest,
+    api_ws: ApiWorkspace = Depends(get_api_workspace),
+    db: Session = Depends(get_db),
+) -> PublicContactEventResponse:
+    """Starts the workspace's assignment and field automations. A repeated
+    `eventId` answers `duplicate: true` and starts nothing."""
+    duplicate = host_events.accept(
+        db, api_ws.tenant_id, api_ws.workspace_id, identifier, payload
+    )
+    return PublicContactEventResponse(accepted=True, duplicate=duplicate)
+
+
+# ── Incoming webhook: another system starts an automation ───────────────────
+# No API key: the address and the signature are the authority.
+@router.post(
+    "/hooks/{hook_id}", response_model=PublicHookAccepted, status_code=status.HTTP_202_ACCEPTED
+)
+async def receive_incoming_webhook(
+    hook_id: str, request: Request, db: Session = Depends(get_db)
+) -> PublicHookAccepted:
+    raw = bytearray()
+    async for chunk in request.stream():
+        raw += chunk
+        if len(raw) > incoming_webhooks.MAX_BODY_BYTES:
+            raise ApiError(413, "payload_too_large", "The body is over 64 KB.")
+    duplicate = await run_in_threadpool(
+        incoming_webhooks.receive,
+        db,
+        hook_id[:64],
+        bytes(raw),
+        timestamp=request.headers.get("x-fx-timestamp", ""),
+        signature=request.headers.get("x-fx-signature", ""),
+        event_id=request.headers.get("x-fx-event-id", ""),
+    )
+    return PublicHookAccepted(accepted=True, duplicate=duplicate)
+
+
+# ── Automations running in a chat ────────────────────────────────────────────
+@router.get("/contacts/{identifier}/runs", response_model=PublicContactRunsResponse)
+def list_contact_runs(
+    identifier: str,
+    api_ws: ApiWorkspace = Depends(get_api_workspace),
+    db: Session = Depends(get_db),
+) -> PublicContactRunsResponse:
+    """The chat's unfinished runs, oldest first."""
+    return PublicContactRunsResponse(
+        data=run_stops.chat_runs(db, api_ws.tenant_id, api_ws.workspace_id, identifier)
+    )
+
+
+@router.post("/contacts/{identifier}/runs/{run_id}/stop", response_model=PublicStopRunResponse)
+def stop_contact_run(
+    identifier: str,
+    run_id: str,
+    payload: PublicStopRunRequest,
+    api_ws: ApiWorkspace = Depends(get_api_workspace),
+    db: Session = Depends(get_db),
+) -> PublicStopRunResponse:
+    """A colleague pressed Stop. A finished run answers with its own status."""
+    result = run_stops.stop_from_chat(
+        db, api_ws.tenant_id, api_ws.workspace_id, identifier, run_id, payload.staffName
+    )
+    if result is None:
+        raise ApiError(404, "not_found", "Run not found.")
+    return PublicStopRunResponse(runId=run_id, status=result)
 
 
 # ── Comments (internal notes - never sent to the customer) ────────────────────
@@ -954,6 +1127,53 @@ def delete_host_connection(
     return Response(status_code=status.HTTP_204_NO_CONTENT)
 
 
+# The same, for the calling key only: a test server takes over the calls of the
+# automations made with its own key and leaves the workspace's address alone.
+@router.get("/host-connection/this-key", response_model=PublicHostConnectionItem)
+def get_key_host_connection(
+    api_ws: ApiWorkspace = Depends(get_api_workspace),
+    db: Session = Depends(get_db),
+) -> PublicHostConnectionItem:
+    row = host_connection_service.get_key_connection(
+        db, api_ws.tenant_id, api_ws.workspace_id, api_ws.key_id
+    )
+    if row is None:
+        raise ApiError(404, "not_found", "No host app is connected.")
+    return _host_connection_item(row)
+
+
+@router.put("/host-connection/this-key", response_model=PublicHostConnectionItem)
+async def put_key_host_connection(
+    request: Request,
+    api_ws: ApiWorkspace = Depends(get_api_workspace),
+    db: Session = Depends(get_db),
+) -> PublicHostConnectionItem:
+    payload = _validated(PublicHostConnectionRequest, await _read_workflow_body(request))
+    row = await run_in_threadpool(
+        host_connection_service.upsert_key_connection,
+        db,
+        api_ws.tenant_id,
+        api_ws.workspace_id,
+        api_ws.key_id,
+        url=payload.url,
+        secret=payload.secret,
+        actions=payload.actions,
+    )
+    return _host_connection_item(row)
+
+
+@router.delete("/host-connection/this-key", status_code=status.HTTP_204_NO_CONTENT)
+def delete_key_host_connection(
+    api_ws: ApiWorkspace = Depends(get_api_workspace),
+    db: Session = Depends(get_db),
+) -> Response:
+    if not host_connection_service.remove_key_connection(
+        db, api_ws.tenant_id, api_ws.workspace_id, api_ws.key_id
+    ):
+        raise ApiError(404, "not_found", "No host app is connected.")
+    return Response(status_code=status.HTTP_204_NO_CONTENT)
+
+
 def _host_connection_item(row) -> PublicHostConnectionItem:
     return PublicHostConnectionItem(
         workspaceId=row.workspace_id,
@@ -963,12 +1183,92 @@ def _host_connection_item(row) -> PublicHostConnectionItem:
     )
 
 
+@router.post(
+    "/workflows/files", response_model=WorkflowFileResponse, status_code=status.HTTP_201_CREATED
+)
+async def upload_workflow_file(
+    request: Request,
+    api_ws: ApiWorkspace = Depends(get_api_workspace),
+    db: Session = Depends(get_db),
+) -> WorkflowFileResponse:
+    """Store one file (multipart part ``file``) for a Send message step of this
+    key's workspace (ecohub-nextjs #1477)."""
+    unreadable = ApiError(
+        422, "invalid_request", "A multipart body with one file part is required.", {"field": "file"}
+    )
+    if not is_multipart(request.headers.get("content-type", "")):
+        raise unreadable
+    try:
+        form = await request.form(max_files=1, max_fields=1)
+    except StarletteHTTPException:
+        raise unreadable from None
+    upload = form.get("file")
+    if upload is None or isinstance(upload, str):
+        raise unreadable
+    content = await upload.read(workflow_files.MAX_FILE_BYTES + 1)
+    try:
+        row = await run_in_threadpool(
+            workflow_files.store_upload,
+            db,
+            api_ws.tenant_id,
+            api_ws.workspace_id,
+            content=content,
+            filename=upload.filename,
+            created_by=f"apikey:{api_ws.key_id}",
+        )
+    except workflow_files.WorkflowFileError as exc:
+        raise workflow_files.upload_error(exc) from None
+    return WorkflowFileResponse(**workflow_files.upload_response(row))
+
+
+def _secret_response(call) -> WorkflowSecretOut:
+    try:
+        row = call()
+    except secret_headers.SecretError as exc:
+        raise ApiError(422, "invalid_request", str(exc), {"field": exc.field}) from None
+    if row is None:
+        raise ApiError(404, "not_found", "Secret not found.")
+    return WorkflowSecretOut(secretId=row.id, host=row.host)
+
+
+@router.post(
+    "/workflows/secrets", response_model=WorkflowSecretOut, status_code=status.HTTP_201_CREATED
+)
+def create_workflow_secret(
+    payload: Any = Body(None),  # `Any`: a validation error would echo the value
+    api_ws: ApiWorkspace = Depends(get_api_workspace),
+    db: Session = Depends(get_db),
+) -> WorkflowSecretOut:
+    """Store a secret header value of this key's workspace (ecohub-nextjs
+    #1486). No route returns it."""
+    return _secret_response(
+        lambda: secret_headers.create(
+            db, api_ws.tenant_id, api_ws.workspace_id, payload,
+            created_by=f"apikey:{api_ws.key_id}",
+        )
+    )
+
+
+@router.put("/workflows/secrets/{secret_id}", response_model=WorkflowSecretOut)
+def replace_workflow_secret(
+    secret_id: str,
+    payload: Any = Body(None),
+    api_ws: ApiWorkspace = Depends(get_api_workspace),
+    db: Session = Depends(get_db),
+) -> WorkflowSecretOut:
+    return _secret_response(
+        lambda: secret_headers.replace(
+            db, api_ws.tenant_id, api_ws.workspace_id, secret_id, payload
+        )
+    )
+
+
 @router.get("/workflows/catalog", response_model=PublicCatalogResponse)
 def workflow_catalog(
     api_ws: ApiWorkspace = Depends(get_api_workspace),
     db: Session = Depends(get_db),
 ) -> PublicCatalogResponse:
-    return KeyWorkflowService(db).catalog(api_ws.tenant_id, api_ws.workspace_id)
+    return KeyWorkflowService(db).catalog(api_ws.tenant_id, api_ws.workspace_id, api_ws.key_id)
 
 
 @router.post("/workflows/validate", response_model=PublicValidateResponse)
@@ -982,6 +1282,7 @@ async def validate_workflow(
         KeyWorkflowService(db).validate,
         api_ws.tenant_id,
         api_ws.workspace_id,
+        api_ws.key_id,
         payload.draftDefinition,
     )
 
@@ -996,16 +1297,20 @@ def list_all_workflow_runs(
     to: Optional[datetime] = Query(default=None),
     api_ws: ApiWorkspace = Depends(get_api_workspace),
     db: Session = Depends(get_db),
+    version: int = Depends(api_version),
 ) -> PublicWorkflowRunListResponse:
-    return KeyWorkflowService(db).list_all_runs(
-        api_ws.tenant_id,
-        api_ws.workspace_id,
-        limit=limit,
-        cursor=cursor,
-        workflow_id=workflow_id,
-        status=run_status,
-        created_from=from_,
-        created_to=to,
+    return versioned(
+        KeyWorkflowService(db).list_all_runs(
+            api_ws.tenant_id,
+            api_ws.workspace_id,
+            limit=limit,
+            cursor=cursor,
+            workflow_id=workflow_id,
+            status=run_status,
+            created_from=from_,
+            created_to=to,
+        ),
+        version,
     )
 
 
@@ -1032,13 +1337,56 @@ async def put_workflow_settings(
     )
 
 
+@router.get("/workflows/shortcuts", response_model=PublicShortcutListResponse)
+def list_workflow_shortcuts(
+    api_ws: ApiWorkspace = Depends(get_api_workspace),
+    db: Session = Depends(get_db),
+) -> PublicShortcutListResponse:
+    """Published, switched-on shortcuts, for a chat's Shortcuts button."""
+    return KeyWorkflowService(db).list_shortcuts(api_ws.tenant_id, api_ws.workspace_id)
+
+
+@router.get(
+    "/workflows/{workflow_id}/incoming-webhook", response_model=PublicIncomingWebhookResponse
+)
+def get_incoming_webhook(
+    workflow_id: str,
+    api_ws: ApiWorkspace = Depends(get_api_workspace),
+    db: Session = Depends(get_db),
+) -> PublicIncomingWebhookResponse:
+    """The automation's address and its last signed request. Never the secret."""
+    return PublicIncomingWebhookResponse(
+        **KeyWorkflowService(db).incoming_webhook(api_ws.tenant_id, api_ws.workspace_id, workflow_id)
+    )
+
+
+@router.post(
+    "/workflows/{workflow_id}/incoming-webhook/secret", response_model=PublicWebhookSecretResponse
+)
+def new_incoming_webhook_secret(
+    workflow_id: str,
+    api_ws: ApiWorkspace = Depends(get_api_workspace),
+    db: Session = Depends(get_db),
+) -> PublicWebhookSecretResponse:
+    """Make or replace the secret; this answer is the only time it is readable."""
+    return PublicWebhookSecretResponse(
+        **KeyWorkflowService(db).new_webhook_secret(
+            api_ws.tenant_id, api_ws.workspace_id, api_ws.key_id, workflow_id
+        )
+    )
+
+
 @router.get("/workflows/runs/{run_id}", response_model=PublicWorkflowRunDetail)
 def get_workflow_run(
     run_id: str,
     api_ws: ApiWorkspace = Depends(get_api_workspace),
     db: Session = Depends(get_db),
+    version: int = Depends(api_version),
 ) -> PublicWorkflowRunDetail:
-    return KeyWorkflowService(db).run_detail(api_ws.tenant_id, api_ws.workspace_id, run_id)
+    return versioned(
+        KeyWorkflowService(db).run_detail(api_ws.tenant_id, api_ws.workspace_id, run_id),
+        version,
+    )
 
 
 @router.get("/workflows/{workflow_id}", response_model=PublicWorkflowItem)
@@ -1102,6 +1450,7 @@ async def set_workflow_active(
         KeyWorkflowService(db).set_active,
         api_ws.tenant_id,
         api_ws.workspace_id,
+        api_ws.key_id,
         workflow_id,
         payload.isActive,
     )
@@ -1127,9 +1476,13 @@ def list_workflow_runs(
     cursor: Optional[str] = Query(default=None),
     api_ws: ApiWorkspace = Depends(get_api_workspace),
     db: Session = Depends(get_db),
+    version: int = Depends(api_version),
 ) -> PublicWorkflowRunListResponse:
-    return KeyWorkflowService(db).list_runs(
-        api_ws.tenant_id, api_ws.workspace_id, workflow_id, limit=limit, cursor=cursor
+    return versioned(
+        KeyWorkflowService(db).list_runs(
+            api_ws.tenant_id, api_ws.workspace_id, workflow_id, limit=limit, cursor=cursor
+        ),
+        version,
     )
 
 
@@ -1143,9 +1496,10 @@ async def run_workflow_for_contact(
     request: Request,
     api_ws: ApiWorkspace = Depends(get_api_workspace),
     db: Session = Depends(get_db),
+    version: int = Depends(api_version),
 ) -> PublicWorkflowRunItem:
     payload = _validated(PublicWorkflowRunRequest, await _read_workflow_body(request))
-    return await run_in_threadpool(
+    item = await run_in_threadpool(
         KeyWorkflowService(db).run_for_contact,
         api_ws.tenant_id,
         api_ws.workspace_id,
@@ -1153,7 +1507,10 @@ async def run_workflow_for_contact(
         workflow_id,
         contact=payload.contact,
         inputs=payload.inputs,
+        started_by=payload.startedBy,
+        request_id=payload.requestId,
     )
+    return versioned(item, version, status_code=status.HTTP_202_ACCEPTED)
 
 
 @router.delete("/workflows/{workflow_id}", status_code=status.HTTP_204_NO_CONTENT)

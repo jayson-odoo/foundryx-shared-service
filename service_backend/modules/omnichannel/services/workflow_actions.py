@@ -17,6 +17,8 @@ immediately (matching the UI's synchronous commit) rather than deferring to
 the run's end-of-loop commit - AC-WFP-32 documents that an already-committed
 step is never rolled back by a later node's failure.
 """
+import logging
+import math
 from datetime import datetime, timezone
 from typing import Any, Dict, List, Optional
 
@@ -24,12 +26,22 @@ from sqlalchemy.orm import Session
 
 from app.repositories.module_repository import ModuleRepository
 from app.workflow_engine.context import render_field
+from app.workflow_engine.registry import StepFailed
 
-from ..models import Channel, Contact, Status, WorkflowOwner, Workspace, WorkspaceMember
+from ..models import (
+    Channel,
+    Contact,
+    ConversationMessage,
+    Status,
+    WorkflowOwner,
+    Workspace,
+    WorkspaceMember,
+)
 from app.models.status import Status as CoreStatus
 from app.models.user import User
+from app.models.workflow import Workflow
 from ..repositories.contact_repository import ContactRepository
-from ..schemas import SendMessageRequest
+from ..schemas import MessageItem, SendMessageRequest
 from .close_reason_service import CloseReasonInactive, CloseReasonNotFound
 from .contact_field_service import ContactFieldService
 from .contact_profile_service import ContactProfileService, ProfilePatchError
@@ -41,8 +53,12 @@ from .conversation_service import (
     ThreadNotFound,
 )
 from .lifecycle_service import LifecycleStageNotFound
+from .lifecycle_service import clear as lifecycle_clear
 from .lifecycle_service import move as lifecycle_move
+from . import messaging_policy
+from .media_pipeline import MediaRejected
 from .message_service import MessageService, SendRejected
+from .send_runner import SANDBOX_ONLY_KEY, WORKFLOW_TEST_METADATA_KEY
 
 # plan 28 S3 (§5.5, AC-TEM-32) - the `mode` config value -> the exact
 # assignment shape passed to `ConversationService.patch_thread`. `round_robin`
@@ -53,8 +69,11 @@ from .message_service import MessageService, SendRejected
 ASSIGN_MODES = ("user", "team", "round_robin", "unassign")
 
 
-class ActionError(Exception):
-    """A node failed - halts the run (D14)."""
+logger = logging.getLogger(__name__)
+
+
+class ActionError(StepFailed):
+    """A node failed - halts the run (D14), unless the step has a Failed path."""
 
 
 def _require_module_active(db: Session, tenant_id: str) -> None:
@@ -63,6 +82,12 @@ def _require_module_active(db: Session, tenant_id: str) -> None:
 
 
 _OWNER_CTX_KEY = "_workflow.ownerWorkspaceId"
+
+# Run context: the ids of the messages this run sent, and of the replies that
+# answered its questions. A host call names the channel of the latest one with
+# its contact (`host_assign._trigger_channel`, #540). Kept as the context is,
+# through a wait; `workflow_waits.own_messages` then drops the failed ones.
+OWN_MESSAGES = "_omnichannel.ownMessages"
 
 
 def _owner_workspace(db: Session, tenant_id: str, ctx: Dict[str, Any]) -> str:
@@ -204,8 +229,17 @@ def _send_configured_message(
     mode = str(config.get("mode") or "text")
     sandbox_only = ctx.get("_workflow.sandboxOnly") is True
     channel_override = str(ctx.get("trigger.channel.id") or "") or None
+    named = str(config.get("channelId") or "").strip()
+    if named:
+        _check_named_channel(db, tenant_id, ctx, contact_id, named, mode)
+        channel_override = named
     try:
-        if mode == "template":
+        if mode == "file":
+            item = _send_file(
+                db, tenant_id, config, ctx, contact_id=contact_id,
+                channel_override=channel_override, sandbox_only=sandbox_only,
+            )
+        elif mode == "template":
             template_id = str(config.get("templateId") or "").strip()
             if not template_id:
                 raise ActionError("Template is not configured.")
@@ -245,7 +279,87 @@ def _send_configured_message(
         raise ActionError("Contact not found.") from exc
     except SendRejected as exc:
         raise ActionError(exc.message) from exc
+    if item.deliveryStatus != "FAILED":
+        ctx[OWN_MESSAGES] = [*(ctx.get(OWN_MESSAGES) or []), item.id]
     return item
+
+
+def _check_named_channel(
+    db: Session, tenant_id: str, ctx: Dict[str, Any], contact_id: str, channel_id: str, mode: str
+) -> None:
+    """A channel the author named: it must be a live channel of the contact's
+    own workspace, and free-form WhatsApp needs a window open ON THAT NUMBER
+    (the customer's window on another channel does not carry over)."""
+    contact = ContactRepository(db).get_by_id(contact_id, tenant_id)
+    if contact is None:
+        raise ActionError("Contact not found.")
+    _check_contact_workspace(db, tenant_id, ctx, contact)
+    channel = (
+        db.query(Channel)
+        .filter(
+            Channel.id == channel_id,
+            Channel.tenant_id == tenant_id,
+            Channel.workspace_id == contact.workspace_id,
+            Channel.is_active.is_(True),
+            Channel.is_trashed.is_(False),
+        )
+        .first()
+    )
+    if channel is None:
+        raise ActionError("Selected channel is unavailable for this contact.")
+    if mode == "template" or channel.channel_type != "WHATSAPP":
+        return  # the send path's own window rule already reads this channel
+    if channel_id == str(ctx.get("trigger.channel.id") or ""):
+        return
+    repo = ContactRepository(db)
+    identity = repo.find_identity_for_channel(contact.id, channel.id, tenant_id)
+    state = messaging_policy.window_state(identity, channel.channel_type, actor_is_human=False)
+    if not state.window_open:
+        raise ActionError(messaging_policy.closed_window_message(channel.channel_type))
+
+
+def _send_file(
+    db: Session,
+    tenant_id: str,
+    config: Dict[str, Any],
+    ctx: Dict[str, Any],
+    *,
+    contact_id: str,
+    channel_override: Optional[str],
+    sandbox_only: bool,
+) -> Any:
+    """``mode: file`` - a stored upload or an https link, sent as media."""
+    from . import workflow_files
+
+    ref = render_field(config.get("file"), ctx).strip()
+    if not ref:
+        raise ActionError("File is empty after merging.")
+    contact = ContactRepository(db).get_by_id(contact_id, tenant_id)
+    if contact is None:
+        raise ActionError("Contact not found.")
+    try:
+        kind, content, filename = workflow_files.load(
+            db, tenant_id, contact.workspace_id, ref,
+            own_only=bool(_owner_workspace(db, tenant_id, ctx)),
+        )
+        return MessageService(db).send_media(
+            contact_id,
+            tenant_id,
+            None,
+            kind=kind,
+            content=content,
+            filename=filename,
+            caption=render_field(config.get("caption"), ctx).strip() or None,
+            channel_id_override=channel_override,
+            metadata_extra=(
+                {WORKFLOW_TEST_METADATA_KEY: {SANDBOX_ONLY_KEY: True}} if sandbox_only else None
+            ),
+            actor_is_human=False,
+        )
+    except workflow_files.WorkflowFileError as exc:
+        raise ActionError(str(exc)) from exc
+    except MediaRejected as exc:
+        raise ActionError(exc.message) from exc
 
 
 def omnichannel_send_message(
@@ -392,21 +506,18 @@ def omnichannel_assign_conversation(
 # ── omnichannel.add_tag / omnichannel.remove_tag (AC-WFP-25) ────────────────
 
 
-def _tag_action(
-    db: Session, tenant_id: str, config: Dict[str, Any], ctx: Dict[str, Any], *, add: bool
+def _apply_tags(
+    db: Session, tenant_id: str, contact: Contact, add: List[str], remove: List[str]
 ) -> Dict[str, Any]:
-    _require_module_active(db, tenant_id)
-    contact = _load_contact(db, tenant_id, config, ctx)
-    tag_id = str(config.get("tagId") or "").strip()
-    if not tag_id:
-        raise ActionError("Tag is not configured.")
+    """One write for every tag change, so automations start once; a tag already
+    in (or already out of) the contact changes nothing."""
     tags_svc = ContactTagService(db)
     try:
-        tags_svc.validate_tag_ids(contact.workspace_id, tenant_id, [tag_id])
+        tags_svc.validate_tag_ids(contact.workspace_id, tenant_id, add + remove)
     except TagValidationError as exc:
         raise ActionError(exc.message) from exc
     current = set(tags_svc.ids_for_contact(contact.id, tenant_id))
-    new_ids = (current | {tag_id}) if add else (current - {tag_id})
+    new_ids = (current | set(add)) - set(remove)
     changed = new_ids != current
     if changed:
         try:
@@ -421,12 +532,41 @@ def _tag_action(
     return {"tags": sorted(new_ids), "changed": changed}
 
 
+def _tag_action(
+    db: Session, tenant_id: str, config: Dict[str, Any], ctx: Dict[str, Any], *, add: bool
+) -> Dict[str, Any]:
+    _require_module_active(db, tenant_id)
+    contact = _load_contact(db, tenant_id, config, ctx)
+    tag_id = str(config.get("tagId") or "").strip()
+    if not tag_id:
+        raise ActionError("Tag is not configured.")
+    return _apply_tags(db, tenant_id, contact, [tag_id] if add else [], [] if add else [tag_id])
+
+
 def omnichannel_add_tag(db: Session, tenant_id: str, config: Dict[str, Any], ctx: Dict[str, Any]) -> Dict[str, Any]:
     return _tag_action(db, tenant_id, config, ctx, add=True)
 
 
 def omnichannel_remove_tag(db: Session, tenant_id: str, config: Dict[str, Any], ctx: Dict[str, Any]) -> Dict[str, Any]:
     return _tag_action(db, tenant_id, config, ctx, add=False)
+
+
+def _tag_ids(value: Any) -> List[str]:
+    values = value if isinstance(value, list) else []
+    return [v.strip() for v in values if isinstance(v, str) and v.strip()]
+
+
+def omnichannel_update_tags(
+    db: Session, tenant_id: str, config: Dict[str, Any], ctx: Dict[str, Any]
+) -> Dict[str, Any]:
+    _require_module_active(db, tenant_id)
+    contact = _load_contact(db, tenant_id, config, ctx)
+    add, remove = _tag_ids(config.get("addTagIds")), _tag_ids(config.get("removeTagIds"))
+    if not add and not remove:
+        raise ActionError("No tag is configured.")
+    if set(add) & set(remove):
+        raise ActionError("The same tag cannot be both added and removed.")
+    return _apply_tags(db, tenant_id, contact, add, remove)
 
 
 # ── omnichannel.update_field (AC-WFP-26) ────────────────────────────────────
@@ -473,8 +613,7 @@ def omnichannel_update_field(
             db,
             tenant_id,
             action_error=ActionError,
-            workspace_id=contact.workspace_id,
-            contact_id=contact.id,
+            contact=contact,
             field_key=field_key,
             value=None if clear else render_field(config.get("value"), ctx),
             clear=clear,
@@ -513,6 +652,10 @@ def omnichannel_update_field(
 
 # ── omnichannel.update_lifecycle (AC-WFP-27) ────────────────────────────────
 
+# The stage picker's "Remove stage" choice (ecohub-nextjs #1487). Stage ids are
+# uuids, so it cannot name a real stage.
+REMOVE_STAGE = "__no_stage__"
+
 
 def omnichannel_update_lifecycle(
     db: Session, tenant_id: str, config: Dict[str, Any], ctx: Dict[str, Any]
@@ -522,6 +665,14 @@ def omnichannel_update_lifecycle(
     to_stage_id = str(config.get("toStageId") or "").strip()
     if not to_stage_id:
         raise ActionError("Target stage is not configured.")
+    if to_stage_id == REMOVE_STAGE:
+        from_stage_id = contact.lifecycle_status_id
+        if from_stage_id is not None:
+            lifecycle_clear(db, contact)
+            db.commit()
+            db.refresh(contact)
+            _fan_out_contact(db, contact, tenant_id)
+        return {"fromStageId": from_stage_id, "toStageId": None, "stageLabel": None}
     from app.services.status_machine import (
         TransitionConditionsNotMet,
         TransitionForbidden,
@@ -549,6 +700,36 @@ def omnichannel_update_lifecycle(
 # ── omnichannel.open_conversation / close_conversation (AC-WFP-28/29) ──────
 
 
+def _trigger_channel_id(
+    db: Session, tenant_id: str, contact: Contact, ctx: Dict[str, Any]
+) -> Optional[str]:
+    """The channel of the message or conversation that started the run, when the
+    run was started by ``contact`` and the channel is in their workspace."""
+    started_by = str(ctx.get("trigger.contact.id") or "")
+    channel_id = str(ctx.get("trigger.channel.id") or ctx.get("trigger.channelId") or "")
+    if not channel_id or (started_by and started_by != contact.id):
+        return None
+    return (
+        db.query(Channel.id)
+        .filter(
+            Channel.id == channel_id,
+            Channel.tenant_id == tenant_id,
+            Channel.workspace_id == contact.workspace_id,
+        )
+        .scalar()
+    )
+
+
+def _status_origin(
+    db: Session, tenant_id: str, contact: Contact, ctx: Dict[str, Any]
+) -> Dict[str, Optional[str]]:
+    return {
+        "source": "workflow",
+        "channelId": _trigger_channel_id(db, tenant_id, contact, ctx),
+        "runId": str(ctx.get("_workflow.runId") or "") or None,
+    }
+
+
 def omnichannel_open_conversation(
     db: Session, tenant_id: str, config: Dict[str, Any], ctx: Dict[str, Any]
 ) -> Dict[str, Any]:
@@ -558,7 +739,10 @@ def omnichannel_open_conversation(
     current_key = conv.status_keys(tenant_id).get(contact.status_id)
     if current_key == "OPEN":
         return {"status": "OPEN", "changed": False}
-    item = conv.patch_thread(contact.id, tenant_id, status="OPEN", actor=None)
+    item = conv.patch_thread(
+        contact.id, tenant_id, status="OPEN", actor=None,
+        status_origin=_status_origin(db, tenant_id, contact, ctx),
+    )
     return {"status": item.status, "changed": True}
 
 
@@ -574,6 +758,7 @@ def omnichannel_close_conversation(
     try:
         item = ConversationService(db).close_thread(
             contact.id, tenant_id, close_reason_id=close_reason_id, note=note, actor=None,
+            status_origin=_status_origin(db, tenant_id, contact, ctx),
         )
     except ThreadAlreadyClosed as exc:
         raise ActionError("This conversation is already closed.") from exc
@@ -601,7 +786,78 @@ def omnichannel_add_comment(
         raise ActionError("Contact not found.") from exc
     except SendRejected as exc:
         raise ActionError(exc.message) from exc
+    _forward_note(db, tenant_id, contact, item, ctx)
     return {"messageId": item.id}
+
+
+def _forward_note(
+    db: Session, tenant_id: str, contact: Contact, item: MessageItem, ctx: Dict[str, Any]
+) -> None:
+    """Send `message.note` to the subscribed webhook endpoints. The envelope id
+    is the note's own id, the same on every delivery attempt. No contact thread:
+    a note moves no last message, unread count or reply window. The note is
+    already saved, so nothing here fails the step."""
+    if ctx.get("_workflow.sandboxOnly") is True:
+        return
+    message_id = item.id
+    try:
+        from .webhook_delivery import (
+            consumer_message_payload,
+            enqueue_event,
+            enqueue_workspace_event,
+        )
+
+        workflow_id = str(ctx.get("_workflow.workflowId") or "") or None
+        workflow_name = (
+            db.query(Workflow.name)
+            .filter(Workflow.id == workflow_id, Workflow.tenant_id == tenant_id)
+            .scalar()
+        )
+        workflow = {
+            "id": workflow_id,
+            "name": workflow_name,
+            "runId": str(ctx.get("_workflow.runId") or "") or None,
+        }
+        # The channel of the message or conversation that started the run, when
+        # this contact started it and the channel is in their workspace.
+        channel = None
+        started_by = str(ctx.get("trigger.contact.id") or "")
+        channel_id = str(ctx.get("trigger.channel.id") or ctx.get("trigger.channelId") or "")
+        if channel_id and started_by in ("", contact.id):
+            channel = (
+                db.query(Channel)
+                .filter(
+                    Channel.id == channel_id,
+                    Channel.tenant_id == tenant_id,
+                    Channel.workspace_id == contact.workspace_id,
+                )
+                .first()
+            )
+        row = (
+            db.query(ConversationMessage)
+            .filter(
+                ConversationMessage.id == message_id, ConversationMessage.tenant_id == tenant_id
+            )
+            .one()
+        )
+
+        def data():  # built per endpoint payload version
+            return {
+                "message": consumer_message_payload(item, row),
+                "source": "workflow",
+                "workflow": workflow,
+            }
+
+        event_id = f"{message_id}:note"
+        if channel is not None:
+            enqueue_event(db, channel, "message.note", event_id, data)
+        else:
+            enqueue_workspace_event(
+                db, tenant_id, contact.workspace_id, "message.note", event_id, data
+            )
+    except Exception:  # noqa: BLE001 - forwarding never fails the step
+        db.rollback()
+        logger.exception("message.note forwarding failed for %s", message_id)
 
 
 # ── omnichannel.ask_question / omnichannel.wait (AC-WFP-43/44/50/53) ────────
@@ -652,11 +908,28 @@ def omnichannel_ask_question(
     if retry_limit < 0 or retry_limit > waits.MAX_RETRY_LIMIT:
         raise ActionError(f"Retry limit must be between 0 and {waits.MAX_RETRY_LIMIT}.")
 
+    limits: Dict[str, float] = {}
+    if answer_type == "number":
+        for key, label in (("minValue", "Lowest number"), ("maxValue", "Highest number")):
+            text = str(config.get(key) if config.get(key) is not None else "").strip()
+            if not text:
+                continue
+            try:
+                limits[key] = float(text)
+            except ValueError as exc:
+                raise ActionError(f"{label} must be a number.") from exc
+            if not math.isfinite(limits[key]):
+                raise ActionError(f"{label} must be a number.")
+        if limits.get("minValue", -math.inf) > limits.get("maxValue", math.inf):
+            raise ActionError("Lowest number is above the highest number.")
+
     # Deadline BEFORE the send: a misconfigured timeout must not leave the
     # contact holding a question nobody will ever resume.
-    deadline = datetime.now(timezone.utc) + waits.duration_to_delta(
-        config.get("timeoutValue"), config.get("timeoutUnit")
-    )
+    wait_for = waits.duration_to_delta(config.get("timeoutValue"), config.get("timeoutUnit"))
+    if wait_for.total_seconds() < waits.MIN_TIMEOUT_SECONDS:
+        if str(config.get("timeoutUnit") or "").strip().lower() == "seconds":
+            raise ActionError(f"Timeout must be at least {waits.MIN_TIMEOUT_SECONDS} seconds.")
+    deadline = datetime.now(timezone.utc) + wait_for
     # One open question per contact (D-A5-9) - checked BEFORE sending, so a
     # refused second Ask never messages the contact.
     if waits.find_open_question(db, tenant_id, contact.id, contact.workspace_id) is not None:
@@ -671,6 +944,9 @@ def omnichannel_ask_question(
         # The resume path has no run context - pin what a re-ask needs now.
         "channelId": str(ctx.get("trigger.channel.id") or "") or None,
         "sandboxOnly": ctx.get("_workflow.sandboxOnly") is True,
+        "saveFieldKey": str(config.get("saveFieldKey") or "").strip() or None,
+        "saveTagId": str(config.get("saveTagId") or "").strip() or None,
+        **limits,
     }
     sent_text = waits.question_text(spec)
 
@@ -718,6 +994,7 @@ def omnichannel_ask_question(
         )
         raise
     db.commit()
+    waits.schedule_wait_deadline(wait_row.id, tenant_id, deadline)
 
     raise WorkflowPaused(
         output={
@@ -776,16 +1053,11 @@ def omnichannel_wait(
 # ── omnichannel.business_hours (plan sprint-4/31 S5, AC-WFP-56) ─────────────
 
 
-def omnichannel_business_hours(
+def _step_workspace(
     db: Session, tenant_id: str, config: Dict[str, Any], ctx: Dict[str, Any]
-) -> Dict[str, Any]:
-    """Branch by whether "now" falls inside the workspace's configured
-    business hours (workspace row -> tenant default -> fails loudly rather
-    than guessing, AC-WFP-56). A registry-driven BRANCHING action (D-A5-14) -
-    the executor's generic `ports`/`branch` seam, no special case here."""
-    from .business_hours import MissingBusinessHours, evaluate
-
-    _require_module_active(db, tenant_id)
+) -> str:
+    """The live workspace a time step names: this tenant's, and the workflow
+    owner's when a workspace key owns the workflow."""
     workspace_id = render_field(config.get("workspaceId"), ctx).strip()
     if not workspace_id:
         raise ActionError("Workspace is empty after merging.")
@@ -803,6 +1075,20 @@ def omnichannel_business_hours(
     )
     if workspace is None:
         raise ActionError("Workspace not found.")
+    return workspace_id
+
+
+def omnichannel_business_hours(
+    db: Session, tenant_id: str, config: Dict[str, Any], ctx: Dict[str, Any]
+) -> Dict[str, Any]:
+    """Branch by whether "now" falls inside the workspace's configured
+    business hours (workspace row -> tenant default -> fails loudly rather
+    than guessing, AC-WFP-56). A registry-driven BRANCHING action (D-A5-14) -
+    the executor's generic `ports`/`branch` seam, no special case here."""
+    from .business_hours import MissingBusinessHours, evaluate
+
+    _require_module_active(db, tenant_id)
+    workspace_id = _step_workspace(db, tenant_id, config, ctx)
     try:
         is_open, tzname, checked_at = evaluate(db, tenant_id, workspace_id)
     except MissingBusinessHours as exc:

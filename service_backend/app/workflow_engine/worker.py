@@ -114,6 +114,9 @@ celery_app.conf.beat_schedule = {
     # Lead Capture backfill (plan 64 AC-64-28) - re-reads every routing
     # source's forms for leads the webhook missed. Module-absence safe.
     "lead-capture-backfill-due": {"task": "lead_capture.backfill_due", "schedule": 900.0},
+    # Lead Capture Google Forms - one task per live form, reading its new
+    # answers. A no-op while the channel is switched off. Module-absence safe.
+    "lead-capture-google-forms-due": {"task": "lead_capture.google_forms_due", "schedule": 300.0},
     # Lead Capture clean-up - for companies that turned it on, deletes the
     # personal data of delivered leads older than their number of days. Once a
     # day at a quiet hour. Module-absence safe.
@@ -474,6 +477,45 @@ def lead_capture_backfill_due() -> dict:
         db.close()
 
 
+@celery_app.task(name="lead_capture.google_forms_due")
+def lead_capture_google_forms_due() -> dict:
+    from app.database import SessionLocal
+
+    try:
+        from modules.lead_capture.services.google_forms_service import run_due
+    except ImportError:
+        return {"sources": 0}
+    db = SessionLocal()
+    try:
+        return {"sources": run_due(db)}
+    except Exception:  # noqa: BLE001 - a bad tick never kills the beat loop
+        logger.exception("lead_capture google forms tick failed")
+        db.rollback()
+        return {"sources": 0}
+    finally:
+        db.close()
+
+
+@celery_app.task(name="lead_capture.import_existing")
+def lead_capture_import_existing(source_id: str) -> dict:
+    """One pass of a Google Form's import of old answers."""
+    from app.database import SessionLocal
+
+    try:
+        from modules.lead_capture.services.google_forms_service import import_existing
+    except ImportError:
+        return {"leads": 0}
+    db = SessionLocal()
+    try:
+        return {"leads": import_existing(db, source_id)}
+    except Exception:  # noqa: BLE001 - ids only in the log
+        logger.exception("lead_capture import failed for source %s", source_id)
+        db.rollback()
+        return {"leads": 0, "error": "import failed"}
+    finally:
+        db.close()
+
+
 @celery_app.task(name="lead_capture.clean_up_due")
 def lead_capture_clean_up_due(tenant_id: Optional[str] = None) -> dict:
     """One clean-up run, of every company or of one (the rest of a Run now);
@@ -758,11 +800,42 @@ def omnichannel_wait_sweep_task() -> dict:
     _ensure_module_nodes()
     db = SessionLocal()
     try:
+        try:
+            # Files no automation names any more (ecohub-nextjs #1477).
+            from modules.omnichannel.services.workflow_files import sweep_unused_files
+
+            sweep_unused_files(db)
+        except Exception:  # noqa: BLE001 - never holds up the wait sweep
+            logger.exception("workflow file sweep failed")
+            db.rollback()
+        try:
+            # Incoming webhook requests whose time window has passed (#526).
+            from modules.omnichannel.services.incoming_webhooks import sweep_requests
+
+            sweep_requests(db)
+        except Exception:  # noqa: BLE001 - never holds up the wait sweep
+            logger.exception("incoming webhook request sweep failed")
+            db.rollback()
         return sweep_due_waits(db)
     except Exception:  # noqa: BLE001 - a bad tick never kills the beat loop
         logger.exception("omnichannel wait sweep tick failed")
         db.rollback()
         return {"resumed": 0, "discarded": 0}
+    finally:
+        db.close()
+
+
+@celery_app.task(name="omnichannel.wait_deadline")
+def omnichannel_wait_deadline_task(wait_id: str, tenant_id: str) -> dict:
+    """One short wait's own timer, so it ends on time rather than at the next
+    sweep. Harmless when the wait is gone or not yet due."""
+    from app.database import SessionLocal
+    from modules.omnichannel.services.workflow_waits import sweep_due_waits
+
+    _ensure_module_nodes()
+    db = SessionLocal()
+    try:
+        return sweep_due_waits(db, only=(wait_id, tenant_id))
     finally:
         db.close()
 

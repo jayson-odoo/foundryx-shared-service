@@ -175,8 +175,8 @@ export function useRoleForm(roleId: string | undefined, initialEditing: boolean)
         id: 'assigned',
         label: 'Assigned Users',
         icon: UsersIcon,
-        render: () => (
-          <AssignedUsersTab roleId={role?.id ?? null} creating={creating} roleName={role?.name} />
+        render: ({ editing }: { editing: boolean }) => (
+          <AssignedUsersTab roleId={role?.id ?? null} creating={creating} editing={editing} roleName={role?.name} />
         ),
       },
       {

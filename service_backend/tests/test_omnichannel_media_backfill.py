@@ -133,11 +133,12 @@ def test_media_sample_key_registered_and_drift_clean():
     from modules.omnichannel import models as _omni  # noqa: F401 - populate metadata
     from modules.omnichannel.bootstrap import register_engine_entities
     from modules.omnichannel.db import OmniBase
+    from tests.test_storage_migration_registry import NOT_STORAGE_KEYS
 
     ensure_core_locations()
     register_engine_entities()
 
     registered = registered_scalar_columns()
     assert ("whatsapp_templates", "media_sample_key") in registered
-    unregistered = all_key_columns([Base.metadata, OmniBase.metadata]) - registered
+    unregistered = all_key_columns([Base.metadata, OmniBase.metadata]) - registered - set(NOT_STORAGE_KEYS)
     assert not unregistered, f"Unregistered storage-key columns: {sorted(unregistered)}"

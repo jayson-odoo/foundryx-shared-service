@@ -538,8 +538,8 @@ describe('ActivateTab (plan 22 S2, AC-22-18/19, Appendix A6)', () => {
     expect(screen.getByTestId('activate-brand-contract-gate')).toHaveTextContent(
       'Consumer contract 2.2 - brands land when 2.3 is deployed',
     );
-    // A warning, never a block - the task still activates (falls back to
-    // logging for brand until the consumer deploys the entity).
+    // A warning, never a block - the task still activates (its brands
+    // wait until the consumer deploys the entity).
     expect(screen.getByTestId('etl-activate')).toBeEnabled();
   });
 

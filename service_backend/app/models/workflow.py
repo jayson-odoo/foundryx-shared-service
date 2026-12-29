@@ -47,6 +47,22 @@ def _uuid() -> str:
     return str(uuid.uuid4())
 
 
+class WorkflowSecret(Base):
+    """A secret header value, kept apart from every definition (ecohub-nextjs
+    #1486). ``scope_id`` is the owning workspace, NULL for the dashboard."""
+
+    __tablename__ = "workflow_secrets"
+
+    id = Column(String, primary_key=True)
+    tenant_id = Column(String, nullable=False, index=True)
+    scope_id = Column(String, nullable=True, index=True)
+    value_encrypted = Column(Text, nullable=False)
+    host = Column(String, nullable=False)
+    created_by = Column(String, nullable=True)
+    created_at = Column(UTCDateTime(), server_default=func.now(), nullable=False)
+    updated_at = Column(UTCDateTime(), server_default=func.now(), nullable=False)
+
+
 class Workflow(Base):
     __tablename__ = "workflows"
 

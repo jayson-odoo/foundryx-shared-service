@@ -29,10 +29,10 @@ describe('DocResult (AC-17-29/30)', () => {
     const { result, stored } = await redated();
     render(<DocResult result={result} stored={stored} typeLabel="Delivery order" />);
     const banner = screen.getByTestId('ac-find-redated');
-    expect(banner).toHaveTextContent('DocDate changed from 01 Oct 2026 to 05 Oct 2026');
-    expect(banner).toHaveTextContent('by AIN on 01 Oct 2026, 07:39');
-    expect(banner).toHaveTextContent('A pull for 01 Oct 2026 no longer returns this document');
-    expect(screen.getByTestId('ac-find-current-date')).toHaveTextContent('05 Oct 2026');
+    expect(banner).toHaveTextContent('DocDate changed from 01/10/2026 to 05/10/2026');
+    expect(banner).toHaveTextContent('by AIN on 01/10/2026, 7:39 am');
+    expect(banner).toHaveTextContent('A pull for 01/10/2026 no longer returns this document');
+    expect(screen.getByTestId('ac-find-current-date')).toHaveTextContent('05/10/2026');
   });
 
   it('shows the curated facts and the line total', async () => {
@@ -52,7 +52,7 @@ describe('DocResult (AC-17-29/30)', () => {
     const row = screen.getByRole('link', { name: /c41e0000/i }).closest('tr')!;
     expect(row).toHaveAttribute('class');
     expect(within(row).getByText('No')).toBeInTheDocument();
-    expect(within(row).getAllByText('01 Oct 2026').length).toBeGreaterThan(0);
+    expect(within(row).getAllByText('01/10/2026').length).toBeGreaterThan(0);
   });
 
   it('marks a cancelled document', async () => {

@@ -263,7 +263,7 @@ def test_an_internal_base_url_is_refused_at_save(client, monkeypatch, base_url):
     _production(monkeypatch)
     res = _save_connection(client, base_url)
     assert res.status_code == 422, res.text
-    assert "baseurl" in res.json()["detail"].lower()
+    assert "base url" in res.json()["detail"].lower()
 
 
 def test_a_public_https_base_url_still_saves(client, monkeypatch):
@@ -287,7 +287,7 @@ def test_the_development_carve_out_does_not_extend_to_a_metadata_ip(client, monk
     _development(monkeypatch)
     res = _save_connection(client, METADATA_BASE_URL)
     assert res.status_code == 422, res.text
-    assert "baseurl" in res.json()["detail"].lower()
+    assert "base url" in res.json()["detail"].lower()
 
 
 def _ctx(db, company, config) -> SourceContext:
@@ -338,7 +338,7 @@ def test_a_walk_against_an_internal_base_url_is_refused_before_any_request(db, m
         _walk(db, conn, calls=calls)
 
     assert calls == [], "a blocked target still reached the HTTP transport"
-    assert "baseurl" in str(excinfo.value).lower()
+    assert "base url" in str(excinfo.value).lower()
 
 
 def test_the_development_carve_out_lets_a_local_walk_through(db, monkeypatch):

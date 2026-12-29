@@ -15,7 +15,10 @@ from ..models import (
     BroadcastRecipient,
     Contact,
     ContactChannelIdentity,
+    ContactRun,
     ContactTagLink,
+    HostEvent,
+    IncomingWebhook,
     ConversationEvent,
     ContactErasure,
     ConversationMessage,
@@ -278,6 +281,28 @@ class ContactEraseRepository:
         self.db.query(ContactChannelIdentity).filter(
             ContactChannelIdentity.tenant_id == tenant_id,
             ContactChannelIdentity.contact_id == contact_id,
+        ).delete(synchronize_session=False)
+
+    def forget_webhook_requests(self, contact_id: str, tenant_id: str) -> None:
+        self.db.query(IncomingWebhook).filter(
+            IncomingWebhook.tenant_id == tenant_id, IncomingWebhook.last_contact_id == contact_id
+        ).update(
+            {
+                IncomingWebhook.last_body_json: None,
+                IncomingWebhook.last_contact_id: None,
+                IncomingWebhook.last_run_id: None,
+            },
+            synchronize_session=False,
+        )
+
+    def delete_contact_runs(self, contact_id: str, tenant_id: str) -> None:
+        self.db.query(ContactRun).filter(
+            ContactRun.tenant_id == tenant_id, ContactRun.contact_id == contact_id
+        ).delete(synchronize_session=False)
+
+    def delete_host_events(self, contact_id: str, tenant_id: str) -> None:
+        self.db.query(HostEvent).filter(
+            HostEvent.tenant_id == tenant_id, HostEvent.contact_id == contact_id
         ).delete(synchronize_session=False)
 
     def delete_tag_links(self, contact_id: str, tenant_id: str) -> None:

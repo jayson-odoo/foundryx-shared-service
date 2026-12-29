@@ -7,6 +7,7 @@ import { render, screen, within } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { useRouter, useSearchParams } from 'next/navigation';
 import type { HistoryEntry } from '@/types/record-history';
+import { PagedRecordHistory } from './paged-record-history';
 import { historyPage, RecordHistory } from './record-history';
 
 vi.mock('next/navigation', () => ({
@@ -73,6 +74,17 @@ describe('RecordHistory', () => {
     const retry = await screen.findByRole('button', { name: 'Try again' });
     retry.click();
     expect(await screen.findByText('Follower added')).toBeInTheDocument();
+  });
+});
+
+describe('PagedRecordHistory', () => {
+  it('asks the server for each page and shows its rows', async () => {
+    const fetchPage = vi.fn().mockResolvedValue({ data: rows, total: 60, page: 0 });
+    render(<PagedRecordHistory viewKey="t.paged" fetchPage={fetchPage} actions={[]} />);
+    expect(await screen.findByText('Follower added')).toBeInTheDocument();
+    expect(fetchPage.mock.lastCall![0]).toMatchObject({ page: 0, pageSize: 25 });
+    screen.getByRole('button', { name: /next page/i }).click();
+    await vi.waitFor(() => expect(fetchPage.mock.lastCall![0]).toMatchObject({ page: 1, pageSize: 25 }));
   });
 });
 

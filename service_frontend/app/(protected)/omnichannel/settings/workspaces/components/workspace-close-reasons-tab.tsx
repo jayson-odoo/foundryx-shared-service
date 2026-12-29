@@ -85,7 +85,8 @@ export function WorkspaceCloseReasonsTab({ workspaceId, creating }: { workspaceI
 
   return (
     <div className="flex flex-col gap-3">
-      <ResourceList config={config} />
+      {/* A tab of the workspace record: its address is the record's own. */}
+      <ResourceList config={config} restoreFromCtx={false} />
       <CloseReasonDialog
         open={dialogOpen}
         onOpenChange={setDialogOpen}

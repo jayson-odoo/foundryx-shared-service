@@ -574,8 +574,8 @@ def _drive_gateway_fetch(env, base):
 # ``refusal(tail)`` is the exact message today for a given guard tail.
 PATHS = {
     "workflow_action": (_drive_workflow_action, lambda tail: f"URL refused: URL {tail}", "conn_failed"),
-    "autocount_probe": (_drive_autocount_probe, lambda tail: f"baseUrl {tail}", "conn_failed"),
-    "autocount_paged_get": (_drive_autocount_paged_get, lambda tail: f"baseUrl {tail}", "conn_failed"),
+    "autocount_probe": (_drive_autocount_probe, lambda tail: f"The base URL {tail}", "conn_failed"),
+    "autocount_paged_get": (_drive_autocount_paged_get, lambda tail: f"The base URL {tail}", "conn_failed"),
     "connector": (_drive_connector, lambda tail: "blocked target", "conn_failed"),
     "messenger_attachment": (_drive_messenger, None, "none"),
     "migration_media": (

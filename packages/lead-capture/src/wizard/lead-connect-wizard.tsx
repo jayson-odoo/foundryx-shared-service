@@ -34,6 +34,7 @@ import {
   CopyStep,
   FieldsStep,
   FormsStep,
+  GoogleFormStep,
   PageStep,
   SignInStep,
   StepAction,
@@ -63,6 +64,7 @@ const BODIES: Record<WizardStepKey, (props: { wizard: UseLeadCaptureWizard }) =>
   test: TestStep,
   copy: CopyStep,
   account: AccountStep,
+  form: GoogleFormStep,
 };
 
 /** The hosted setup page. A host never mounts it: it opens in the popup
@@ -115,7 +117,7 @@ export function LeadConnectWizard({ calls }: { calls: WizardCalls }) {
               <div className="flex flex-col gap-2">
                 <Progress value={progressPercent(state)} aria-label="Setup progress" className="h-1.5" />
                 <ol className="flex justify-between gap-1 text-xs">
-                  {stepsFor(state.channel, state.googleSignIn).map((s) => (
+                  {stepsFor(state.channel, state.googleSignIn, state.endAtForms).map((s) => (
                     <li
                       key={s.key}
                       className={cn(

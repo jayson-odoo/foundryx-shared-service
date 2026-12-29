@@ -98,6 +98,11 @@ def set_run_origin(db: Session, *, run_id: str, workflow_id: str, depth: int) ->
     db.info[_ORIGIN] = {"run_id": run_id, "workflow_id": workflow_id, "depth": depth}
 
 
+def current_origin(db: Session) -> Optional[Dict[str, Any]]:
+    """The run whose work this session is doing, if any."""
+    return db.info.get(_ORIGIN)
+
+
 def clear_run_origin(db: Session) -> None:
     db.info.pop(_ORIGIN, None)
 
@@ -311,7 +316,7 @@ def _trigger_types_for(action: str) -> List[str]:
 
     types = list(_CORE_ACTION_TRIGGER_TYPES.get(action, []))
     for trig in list_triggers():
-        if trig.event_action == action and trig.key not in types:
+        if (trig.event_action == action or action in trig.also_on) and trig.key not in types:
             types.append(trig.key)
     return types
 

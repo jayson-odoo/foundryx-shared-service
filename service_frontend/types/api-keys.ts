@@ -27,6 +27,30 @@ export interface ApiKeyItem {
   webhookEndpointCount: number;
 }
 
+/** A webhook or automation made with a key. */
+export interface KeyMadeItem {
+  id: string;
+  name: string;
+  isOn: boolean;
+}
+
+/** What was made with a key (#527). `unknownKey` = still on, key not recorded. */
+export interface KeyMadeItems {
+  outgoingWebhooks: KeyMadeItem[];
+  incomingWebhooks: KeyMadeItem[];
+  automations: KeyMadeItem[];
+  unknownKey: {
+    outgoingWebhooks: KeyMadeItem[];
+    incomingWebhooks: KeyMadeItem[];
+  };
+}
+
+/** The admin's choice for those items when the key is revoked. */
+export interface RevokeKeyChoice {
+  switchOff: boolean;
+  switchOffUnknown: boolean;
+}
+
 /**
  * Mint result - carries the ONE-TIME full plaintext key alongside the stored
  * (masked) item. `fullKey` is never returned by any later read.
