@@ -14,7 +14,7 @@ SCAN_DIRS = ("app", "modules")
 
 # path -> extra helper names that return guarded cells (beyond sanitize_*).
 GUARDED_HELPERS = {
-    "app/api/v1/documents.py": set(),  # hand-built lines, cells via sanitize_row
+    "app/csv_export.py": set(),  # Shared links and Document types
     "app/import_engine/service.py": set(),
     "app/services/ai_service.py": set(),
     "app/services/catalog_service.py": set(),
