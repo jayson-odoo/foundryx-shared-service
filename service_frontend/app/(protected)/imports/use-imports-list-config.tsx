@@ -106,7 +106,7 @@ export function useImportsListConfig(): ResourceListConfig<ImportJob> {
         cell: ({ row }) => (
           <span className="text-muted-foreground text-sm">{formatDateTime(row.original.createdAt)}</span>
         ),
-        size: 190,
+        size: 210,
         enableSorting: false,
       },
     ];

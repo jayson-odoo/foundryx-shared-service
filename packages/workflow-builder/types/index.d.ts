@@ -91,6 +91,81 @@ export interface WorkflowBuilderAdapter {
    * in place of the workspace's registered fields. Omitted: the workspace's
    * fields. */
   contactFields?: HostContactFields;
+  /** The host's staff for the Assign to step. Omitted: the step is not
+   * offered. */
+  staff?: HostStaff;
+  /** Makes contact tags from the tag pickers; `createKeyAdapter` sets it. */
+  tags?: ContactTagCreator;
+  /** The Incoming webhook trigger's address and secret; `createKeyAdapter`
+   * sets it. The host forwards both calls with its key. */
+  incomingWebhook?: IncomingWebhooks;
+  /** Stores a file a Send message step sends. Omitted: the step takes a file
+   * link only. */
+  files?: WorkflowFiles;
+  /** Secret headers of the HTTP request step. Omitted: headers cannot be
+   * marked secret. */
+  secrets?: WorkflowSecrets;
+}
+
+export interface IncomingWebhookSettings {
+  url: string | null;
+  secretSet: boolean;
+  lastRequest: {
+    receivedAt: string;
+    outcome: string;
+    body: Record<string, unknown> | null;
+    runId: string | null;
+  } | null;
+}
+
+export interface IncomingWebhooks {
+  get(workflowId: string): Promise<IncomingWebhookSettings>;
+  /** Makes or replaces the secret; the only time it is readable. */
+  newSecret(workflowId: string): Promise<{ url: string; secret: string }>;
+}
+
+/** A stored secret header's reference; its value is never returned. */
+export interface SavedWorkflowSecret {
+  secretId: string;
+  host: string;
+}
+
+export interface WorkflowSecrets {
+  create(input: { value: string; host: string }): Promise<SavedWorkflowSecret>;
+  replace(secretId: string, input: { value: string; host: string }): Promise<SavedWorkflowSecret>;
+  /** The automations that still hold a token anyone can read. */
+  readableTokens(): Promise<{ id: string; name: string }[]>;
+}
+
+/** A stored workflow file, as the upload answers it. */
+export interface UploadedWorkflowFile {
+  fileId: string;
+  name: string;
+  mimeType: string;
+  sizeBytes: number;
+  kind: 'IMAGE' | 'VIDEO' | 'AUDIO' | 'DOCUMENT';
+}
+
+export interface WorkflowFiles {
+  upload(file: File): Promise<UploadedWorkflowFile>;
+}
+
+/** One person the host lets an automation assign a chat to. */
+export interface ContactTagCreator {
+  /** Makes the tag, or answers the one that already has this name. */
+  create(name: string): Promise<{ id: string; name: string }>;
+}
+
+export interface HostStaffMember {
+  /** Stored in the step's `staffId` or `staffIds`, and sent back to the host. */
+  id: string;
+  name: string;
+}
+
+export interface HostStaff {
+  /** The active staff who may be assigned. Read each time the step's drawer
+   * opens. */
+  list(): Promise<HostStaffMember[]>;
 }
 
 /** One field a host lists for the Update contact field step. */
@@ -101,6 +176,10 @@ export interface HostContactField {
   /** The heading the field is listed under, such as Contact, Lead or Custom
    * fields. */
   group?: string;
+  /** The value's kind; omitted: text. */
+  type?: 'text' | 'number' | 'date' | 'boolean' | 'list';
+  /** `list` only: the values that can be picked. */
+  options?: { value: string; label: string }[];
 }
 
 export interface HostContactFields {

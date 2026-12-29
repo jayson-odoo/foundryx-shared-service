@@ -160,3 +160,25 @@ describe('runs list config - task variant (plan 22 S2, AC-22-17)', () => {
     });
   });
 });
+
+describe('a run that sent refused records again (SHARED-SERVICE-3 F1033)', () => {
+  const nothingNew = { rowsScanned: 0, updatedCount: 0 };
+  const outcome = (over: Partial<AutocountSyncRun>) => {
+    const config = renderHook(() => useAutocountRunsListConfig('c1', { variant: 'task', entityType: 'customer' })).result
+      .current;
+    const column = config.columns.find((c) => c.id === 'outcome') as ColumnDef<AutocountSyncRun>;
+    const cell = column.cell as (ctx: { row: { original: AutocountSyncRun } }) => ReactNode;
+    render(<>{cell({ row: { original: run({ ...nothingNew, ...over }) } })}</>);
+  };
+
+  it('says how many were sent, never "No changes"', () => {
+    outcome({ pushedCount: 1 });
+    expect(screen.getByText('1 sent')).toBeInTheDocument();
+    expect(screen.queryByText('No changes')).not.toBeInTheDocument();
+  });
+
+  it('says "No changes" when nothing was sent', () => {
+    outcome({ pushedCount: 0 });
+    expect(screen.getByText('No changes')).toBeInTheDocument();
+  });
+});

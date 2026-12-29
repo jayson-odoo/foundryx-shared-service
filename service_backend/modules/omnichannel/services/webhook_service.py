@@ -25,7 +25,7 @@ import socket  # noqa: F401 - `assert_deliverable`'s DNS guard is monkeypatched 
 from datetime import datetime, timezone
 from typing import List, Optional, Tuple
 
-from sqlalchemy import and_, or_
+from sqlalchemy import and_, or_, update
 from sqlalchemy.orm import Session
 from sqlalchemy.orm.attributes import flag_modified
 
@@ -54,6 +54,10 @@ EVENT_TYPES = (
     # Meta ad click on an existing thread; only payload version 3 endpoints
     # are sent it (`payload_version.EVENT_MIN_VERSION`).
     "contact.referral",
+    # A note saved by a workflow's Add comment step (not staff or API notes).
+    "message.note",
+    # A workflow run in a chat paused, or a paused one ended (`run_stops.py`).
+    "automation.run",
     # Never fanned out: the signed call a workflow makes to the host app for a
     # host-owned field (`host_field_update.py`). Only an endpoint that lists
     # it is called.
@@ -182,6 +186,11 @@ def _validate_payload_version(version: Optional[int]) -> Optional[int]:
         return version
     known = ", ".join(str(v) for v in pv.VERSIONS)
     raise WebhookError(f"Unknown payloadVersion '{version}'. Use one of: {known}.")
+
+
+def hold_live_key(db: Session, tenant_id: str, workspace_id: str, key_id: str) -> None:
+    """``WebhookService._hold_live_key`` for the other rows a key writes."""
+    WebhookService(db)._hold_live_key(tenant_id, workspace_id, key_id)
 
 
 class WebhookService:
@@ -410,25 +419,31 @@ class WebhookService:
         if found is None:
             raise WebhookNotFound("Workspace not found.")
 
-    def pause_for_key(self, tenant_id: str, workspace_id: str, key_id: str) -> int:
+    def pause_for_key(self, tenant_id: str, workspace_id: str, key_id: Optional[str]) -> List[str]:
         """Pause the ACTIVE endpoints one API key owns (``created_by`` is
-        exactly ``apikey:<key_id>``). Does not commit: the caller commits it
-        together with the key's own change. Returns the number paused."""
-        return (
-            self.db.query(WebhookEndpoint)
-            .filter(
-                WebhookEndpoint.tenant_id == tenant_id,
-                WebhookEndpoint.workspace_id == workspace_id,
-                WebhookEndpoint.created_by == f"apikey:{key_id}",
-                WebhookEndpoint.status == "ACTIVE",
-            )
-            .update(
-                {
-                    WebhookEndpoint.status: "DISABLED",
-                    WebhookEndpoint.disabled_at: datetime.now(timezone.utc),
-                    WebhookEndpoint.disabled_reason: "The API key that registered it was revoked.",
-                },
-                synchronize_session=False,
+        exactly ``apikey:<key_id>``), or with ``None`` those that store no
+        creator. Does not commit: the caller commits it
+        together with the key's own change. Returns the ids paused."""
+        return list(
+            self.db.scalars(
+                update(WebhookEndpoint)
+                .where(
+                    WebhookEndpoint.tenant_id == tenant_id,
+                    WebhookEndpoint.workspace_id == workspace_id,
+                    WebhookEndpoint.created_by == (f"apikey:{key_id}" if key_id else None),
+                    WebhookEndpoint.status == "ACTIVE",
+                )
+                .values(
+                    status="DISABLED",
+                    disabled_at=datetime.now(timezone.utc),
+                    disabled_reason=(
+                        "The API key that registered it was revoked."
+                        if key_id
+                        else "Switched off when an API key was revoked."
+                    ),
+                )
+                .returning(WebhookEndpoint.id)
+                .execution_options(synchronize_session=False)
             )
         )
 

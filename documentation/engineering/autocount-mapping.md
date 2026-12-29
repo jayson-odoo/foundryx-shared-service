@@ -282,7 +282,8 @@ sends its own AutoCount login (no merging across books). No new query, row or mi
 release that advertises 2.24, press Repush on each SO task so every SO is re-sent once with `created_by`.
 
 `CompanyService.sink_for_company` reads the CRM's version for every entity in `CONTRACT_FIELD_ENTITIES`
-(SO, PO, SPO: open door, version-gated fields). A version that cannot be read, or an answer that names
+(SO, PO, SPO: open door, version-gated fields) and in `CONTRACT_GATED_ENTITIES` (the door itself needs a
+version). A version that cannot be read, or an answer that names
 none, holds the push: rows stay staged, the run shows the error, approve and preview answer 503. A new
 version-gated field on another entity adds that entity to the list; a test enforces it.
 

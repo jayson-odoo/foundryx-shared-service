@@ -1,46 +1,43 @@
 'use client';
 
 /**
- * The revoke choice for a key that registered webhook endpoints, with the
+ * The revoke choice for a key that made webhooks or automations, with the
  * Foundryx UIUX switch on (slice W2-WS). Same question and the same answer
- * as with the switch off (`onConfirm(pauseEndpoints)`, which parks the
+ * as with the switch off (`onConfirm(choice)`, which parks the
  * deferred revoke): the confirm words and buttons follow the playbook
  * ("Revoke Order sync?", "Keep key" focused, red "Revoke key" with the press
  * and hold from the settings). `FxConfirmDialog` has no slot for the
- * "Also pause them" choice, so its look is repeated here.
+ * list of items and its ticks, so its look is repeated here.
  */
 import { useEffect, useRef, useState } from 'react';
 import { useFxSetting } from '@/hooks/use-fx';
 import { Button } from '@/components/ui/button';
-import { Checkbox } from '@/components/ui/checkbox';
 import {
   Dialog,
   DialogContent,
   DialogDescription,
   DialogTitle,
 } from '@/components/ui/dialog';
-import { Label } from '@/components/ui/label';
 import { FxHoldButton } from '@/components/fx/actions/confirm-dialog';
 import { useHideMainAction } from '@/components/fx/actions/page-actions-context';
+import type { KeyMadeItems } from '@/types/api-keys';
+import { DEFAULT_REVOKE_CHOICE, KeyMadeItemsChoice, madeItemsLine } from './key-made-items';
 import type { RevokeApiKeyDialogProps } from './revoke-api-key-dialog';
 
-/** "3 webhook endpoints use this key. It stops working at once." */
-export function fxRevokeLine(endpointCount: number): string {
-  const what =
-    endpointCount === 1
-      ? '1 webhook endpoint uses'
-      : `${endpointCount} webhook endpoints use`;
-  return `${what} this key. It stops working at once.`;
+/** "3 items made with this key. It stops working at once." */
+export function fxRevokeLine(items: KeyMadeItems): string {
+  return `${madeItemsLine(items)}. It stops working at once.`;
 }
 
 export function FxRevokeApiKeyDialog({
+  keyId,
   keyName,
-  endpointCount,
+  items,
   onConfirm,
   onCancel,
 }: RevokeApiKeyDialogProps) {
-  const open = keyName !== null;
-  const [pause, setPause] = useState(true);
+  const open = keyId !== null;
+  const [choice, setChoice] = useState(DEFAULT_REVOKE_CHOICE);
   const [said, setSaid] = useState('');
   const keepRef = useRef<HTMLButtonElement>(null);
   const holdOn = useFxSetting('hold') !== false;
@@ -48,11 +45,11 @@ export function FxRevokeApiKeyDialog({
   useHideMainAction(open);
 
   useEffect(() => {
-    if (open) {
-      setPause(true);
+    if (keyId !== null) {
+      setChoice(DEFAULT_REVOKE_CHOICE);
       setSaid('');
     }
-  }, [open]);
+  }, [keyId]);
 
   return (
     <Dialog open={open} onOpenChange={(o) => !o && onCancel()}>
@@ -63,28 +60,23 @@ export function FxRevokeApiKeyDialog({
         className="max-w-md gap-3 rounded-(--fx-r-l) border-(--fx-line) bg-(--fx-surface) p-6 text-(--fx-ink) max-sm:w-[calc(100%-32px)]"
         onOpenAutoFocus={(event) => {
           event.preventDefault();
-          keepRef.current?.focus();
+          keepRef.current?.focus({ preventScroll: true });
         }}
       >
-        <DialogTitle className="line-clamp-2 break-all text-lg font-bold text-(--fx-ink)">
+        <DialogTitle className="line-clamp-2 shrink-0 break-all text-lg font-bold text-(--fx-ink)">
           {`Revoke ${keyName ?? ''}?`}
         </DialogTitle>
         <DialogDescription className="text-sm text-(--fx-ink-2)">
-          {fxRevokeLine(endpointCount)}
+          {items && fxRevokeLine(items)}
         </DialogDescription>
-        <div className="flex items-center gap-2">
-          <Checkbox
-            id="fx-revoke-pause-endpoints"
-            checked={pause}
-            onCheckedChange={(v) => setPause(v === true)}
+        {items && (
+          <KeyMadeItemsChoice
+            items={items}
+            choice={choice}
+            onChange={setChoice}
+            labelClassName="text-(--fx-ink)"
           />
-          <Label
-            htmlFor="fx-revoke-pause-endpoints"
-            className="text-(--fx-ink)"
-          >
-            Also pause them
-          </Label>
-        </div>
+        )}
         <div className="mt-2 flex flex-nowrap items-start justify-end gap-2">
           <Button
             ref={keepRef}
@@ -101,14 +93,14 @@ export function FxRevokeApiKeyDialog({
               holdMs={holdMs}
               destructive
               onHoldStart={() => setSaid('Hold to confirm')}
-              onConfirm={() => onConfirm(pause)}
+              onConfirm={() => onConfirm(choice)}
             />
           ) : (
             <Button
               type="button"
               variant="fx-main"
               className="h-auto min-h-11 rounded-(--fx-r-pill) px-5"
-              onClick={() => onConfirm(pause)}
+              onClick={() => onConfirm(choice)}
             >
               Revoke key
             </Button>

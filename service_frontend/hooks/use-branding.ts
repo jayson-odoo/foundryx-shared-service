@@ -1,6 +1,13 @@
 'use client';
 
-import { useCallback, useEffect, useState, useSyncExternalStore } from 'react';
+import {
+  createContext,
+  useCallback,
+  useContext,
+  useEffect,
+  useState,
+  useSyncExternalStore,
+} from 'react';
 import type {
   BrandingAssetKind,
   PublicBranding,
@@ -38,7 +45,7 @@ const UNBRANDED: PublicBranding = {
 };
 
 type PublicState = {
-  /** null until the first fetch resolves (avoids a Foundryx→tenant flash where possible). */
+  /** null until a request succeeds (a failed one writes nothing). */
   branding: PublicBranding | null;
 };
 
@@ -63,8 +70,9 @@ function fetchPublicBranding(): Promise<void> {
       publicState = { branding };
     })
     .catch(() => {
-      // Consumption surfaces degrade to Foundryx defaults - never block render.
-      publicState = { branding: publicState.branding ?? UNBRANDED };
+      // A failed request says nothing about the branding (#520): keep what is
+      // there, the last good answer or none yet. Only an answer may change it.
+      // Render is never blocked, and the next component to mount tries again.
     })
     .finally(() => {
       publicPromise = null;
@@ -95,17 +103,27 @@ const getSnapshot = (): PublicState => publicState;
 const SERVER_SNAPSHOT: PublicState = { branding: null };
 const getServerSnapshot = (): PublicState => SERVER_SNAPSHOT;
 
+/**
+ * The branding the SERVER resolved for this request: what every reader shows
+ * until the browser's own request succeeds (#520). It travels by context and
+ * must never be written into the module-level store above, which one server
+ * process shares across all requests (cross-tenant leak).
+ */
+const ServerBrandingContext = createContext<PublicBranding | null>(null);
+export const ServerBrandingProvider = ServerBrandingContext.Provider;
+
 export interface UseTenantBrandingResult {
-  /** Resolved branding - Foundryx defaults while loading / when unbranded. */
+  /** The browser's answer, else the server's, else the Foundryx defaults. */
   branding: PublicBranding;
-  /** True once the first fetch resolved (gate flash-sensitive swaps on this). */
+  /** True once a request succeeded (gate flash-sensitive swaps on this). */
   isResolved: boolean;
 }
 
 export function useTenantBranding(): UseTenantBrandingResult {
   const state = useSyncExternalStore(subscribe, getSnapshot, getServerSnapshot);
+  const serverBranding = useContext(ServerBrandingContext);
   return {
-    branding: state.branding ?? UNBRANDED,
+    branding: state.branding ?? serverBranding ?? UNBRANDED,
     isResolved: state.branding !== null,
   };
 }

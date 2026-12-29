@@ -4,20 +4,20 @@ import { useState, type CSSProperties } from 'react';
 import { Moon, Sun } from 'lucide-react';
 import type { BrandingTokens, ThemeName } from '@/types/branding';
 import { effectiveTokens } from '@/lib/branding-tokens';
-import { toAbsoluteUrl } from '@/lib/helpers';
 import { cn } from '@/lib/utils';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
+import { FoundryxWordmark } from './brand-mark';
 
 export interface BrandingPreviewProps {
   slogan: string | null;
   appName: string | null;
   logoUrl: string | null;
   illustrationUrl: string | null;
+  /** Not drawn; a tenant with only a favicon still counts as branded. */
+  faviconUrl?: string | null;
   tokens: BrandingTokens | null;
 }
-
-const FOUNDRYX_LOGO = '/media/foundryx/foundryx-logo.png';
 
 /**
  * Live preview (sprint-2/03) - renders the two surfaces a tenant brands most:
@@ -30,6 +30,7 @@ export function BrandingPreview({
   appName,
   logoUrl,
   illustrationUrl,
+  faviconUrl,
   tokens,
 }: BrandingPreviewProps) {
   const [theme, setTheme] = useState<ThemeName>('light');
@@ -50,7 +51,10 @@ export function BrandingPreview({
     ['--pv-info' as string]: t['info'],
   };
 
-  const logo = logoUrl ?? toAbsoluteUrl(FOUNDRYX_LOGO);
+  // Same rule as the backend's `_is_branded`: any of these set = branded.
+  const isBranded = Boolean(
+    slogan || appName || logoUrl || illustrationUrl || faviconUrl || tokens,
+  );
 
   return (
     <Card>
@@ -93,11 +97,18 @@ export function BrandingPreview({
               className="relative flex flex-col p-4"
               style={{ backgroundColor: 'var(--pv-primary)' }}
             >
-              <img
-                src={logo}
-                alt="Logo"
-                className="h-5 w-auto max-w-[70%] self-start object-contain"
-              />
+              {logoUrl ? (
+                <img
+                  src={logoUrl}
+                  alt="Logo"
+                  className="h-5 w-auto max-w-[70%] self-start object-contain"
+                />
+              ) : (
+                // A branded tenant never sees the Foundryx wordmark (white-label).
+                !isBranded && (
+                  <FoundryxWordmark className="h-5 self-start text-white" />
+                )
+              )}
               {slogan && (
                 <p className="mt-2 font-heading text-xs font-semibold text-white">
                   {slogan}

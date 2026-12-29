@@ -3,16 +3,24 @@
 A workspace has at most one host connection: an https endpoint, a signing
 secret (Fernet at rest, never returned) and a list of declared actions. The
 workflow step ``omnichannel.host_call`` may call only an action listed here.
+
+A test server registers its own address for one API key
+(``HostKeyConnection``). Where a step's call goes is decided by the key that
+MADE the automation (`resolve_host`): that key's registration if it ever had
+one, else the workspace's connection. A registration that was removed, or whose
+key is revoked, sends nothing anywhere.
 """
 import re
-from typing import Any, Dict, List, Optional
+from datetime import datetime, timezone
+from typing import Any, Dict, List, Optional, Tuple, Union
+from urllib.parse import urlsplit
 
-from sqlalchemy.orm import Session
+from sqlalchemy.orm import Query, Session
 
 from app.api_errors import ApiError
 from app.services.url_guard import UrlGuardError, assert_deliverable
 
-from ..models import HostConnection
+from ..models import HostConnection, HostKeyConnection, WorkflowOwner, WorkspaceApiKey
 from ..security import decrypt_secret, encrypt_secret
 
 MAX_ACTIONS = 50
@@ -21,6 +29,17 @@ MIN_SECRET_LENGTH = 32
 MAX_SECRET_LENGTH = 200
 VALUE_TYPES = ("text", "number", "boolean")
 _KEY_RE = re.compile(r"^[A-Za-z][A-Za-z0-9_]{0,39}$")
+# `WorkflowOwner.created_by` of a workflow made through an API key.
+_KEY_ACTOR_PREFIX = "apikey:"
+
+KEY_REVOKED_REASON = (
+    "The key this automation was made with is revoked, so the test server was not called."
+)
+REGISTRATION_REMOVED_REASON = (
+    "The test server's registration for this automation was removed, so nothing was called."
+)
+
+Connection = Union[HostConnection, HostKeyConnection]
 
 
 def _bad(message: str) -> ApiError:
@@ -85,21 +104,141 @@ def clean_actions(raw: Any) -> List[Dict[str, Any]]:
     return out
 
 
-def declared_actions(db: Session, tenant_id: str, workspace_id: str) -> List[Dict[str, Any]]:
-    row = get_connection(db, tenant_id, workspace_id)
-    return list(row.actions_json or []) if row is not None else []
-
-
-def get_connection(db: Session, tenant_id: str, workspace_id: str) -> Optional[HostConnection]:
-    return (
-        db.query(HostConnection)
-        .filter(HostConnection.tenant_id == tenant_id, HostConnection.workspace_id == workspace_id)
-        .first()
+def _workspace_query(db: Session, tenant_id: str, workspace_id: str) -> Query:
+    return db.query(HostConnection).filter(
+        HostConnection.tenant_id == tenant_id, HostConnection.workspace_id == workspace_id
     )
 
 
-def connection_secret(row: HostConnection) -> str:
+def get_connection(db: Session, tenant_id: str, workspace_id: str) -> Optional[HostConnection]:
+    return _workspace_query(db, tenant_id, workspace_id).first()
+
+
+def _key_query(db: Session, tenant_id: str, workspace_id: str, key_id: str) -> Query:
+    return db.query(HostKeyConnection).filter(
+        HostKeyConnection.tenant_id == tenant_id,
+        HostKeyConnection.workspace_id == workspace_id,
+        HostKeyConnection.api_key_id == key_id,
+    )
+
+
+def _key_row(db: Session, tenant_id: str, workspace_id: str, key_id: str) -> Optional[HostKeyConnection]:
+    return _key_query(db, tenant_id, workspace_id, key_id).first()
+
+
+def get_key_connection(
+    db: Session, tenant_id: str, workspace_id: str, key_id: str
+) -> Optional[HostKeyConnection]:
+    """The key's own registration, or None when it has none or removed it."""
+    row = _key_row(db, tenant_id, workspace_id, key_id)
+    return None if row is None or row.removed_at is not None else row
+
+
+def creator_key_id(db: Session, tenant_id: str, workflow_id: str) -> Optional[str]:
+    """The API key that made the workflow, or None for any other workflow."""
+    created_by = (
+        db.query(WorkflowOwner.created_by)
+        .filter(WorkflowOwner.tenant_id == tenant_id, WorkflowOwner.workflow_id == workflow_id)
+        .scalar()
+    )
+    if not created_by or not created_by.startswith(_KEY_ACTOR_PREFIX):
+        return None
+    return created_by[len(_KEY_ACTOR_PREFIX):]
+
+
+def resolve_host(
+    db: Session, tenant_id: str, workspace_id: str, key_id: Optional[str]
+) -> Tuple[Optional[Connection], Optional[str]]:
+    """``(connection, None)`` to call, ``(None, None)`` when nothing is
+    connected, ``(None, reason)`` when nothing may be called. ``key_id`` is the
+    key that made the automation."""
+    own = _key_row(db, tenant_id, workspace_id, key_id) if key_id else None
+    if own is None:
+        return get_connection(db, tenant_id, workspace_id), None
+    live = (
+        db.query(WorkspaceApiKey.id)
+        .filter(
+            WorkspaceApiKey.id == key_id,
+            WorkspaceApiKey.tenant_id == tenant_id,
+            WorkspaceApiKey.workspace_id == workspace_id,
+            WorkspaceApiKey.revoked_at.is_(None),
+        )
+        .first()
+    )
+    if live is None:
+        return None, KEY_REVOKED_REASON
+    if own.removed_at is not None:
+        return None, REGISTRATION_REMOVED_REASON
+    return own, None
+
+
+def declared_actions(
+    db: Session, tenant_id: str, workspace_id: str, key_id: Optional[str] = None
+) -> List[Dict[str, Any]]:
+    """What the host an automation of ``key_id`` calls declares."""
+    row, _ = resolve_host(db, tenant_id, workspace_id, key_id)
+    return list(row.actions_json or []) if row is not None else []
+
+
+def connection_secret(row: Connection) -> str:
     return decrypt_secret(row.secret_encrypted)
+
+
+def _address_parts(url: str) -> Optional[Tuple[Any, ...]]:
+    """What makes two https addresses the same one: letter case counts in all
+    but the host, no port means 443, and a bare host is its root path. None
+    when the address cannot be read, such as a port above 65535."""
+    try:
+        parts = urlsplit(url)
+        port = parts.port
+    except ValueError:
+        return None
+    return (
+        parts.username,
+        parts.password,
+        (parts.hostname or "").lower(),
+        443 if port is None else port,
+        parts.path or "/",
+        parts.query,
+        parts.fragment,
+    )
+
+
+def _checked(
+    url: str, secret: Optional[str], actions: Any, *, stored_url: Optional[str]
+) -> Tuple[str, List[Dict[str, Any]]]:
+    """The url and actions in their stored shape, or a 422. The secret may be
+    left out only while the address stays ``stored_url`` (None: nothing is
+    connected yet)."""
+    url = (url or "").strip()
+    if not url.lower().startswith("https://") or len(url) > 2000:
+        raise _bad("url must be an https address of at most 2000 characters.")
+    try:
+        assert_deliverable(url, subject="Host URL")
+    except UrlGuardError as exc:
+        raise _bad(str(exc))
+    address = _address_parts(url)
+    if address is None:
+        raise _bad("Host URL is not a valid URL.")
+    cleaned = clean_actions(actions)
+    if secret is None:
+        if stored_url is None:
+            raise _bad("secret is required the first time a host is connected.")
+        if address != _address_parts(stored_url):
+            raise _bad("secret is required when the url changes. Send the current secret or a new one.")
+    elif not (MIN_SECRET_LENGTH <= len(secret) <= MAX_SECRET_LENGTH):
+        raise _bad(f"secret must be {MIN_SECRET_LENGTH} to {MAX_SECRET_LENGTH} characters.")
+    return url, cleaned
+
+
+def _store(db: Session, row: Connection, url: str, secret: Optional[str], actions: List[Dict[str, Any]]):
+    row.url = url
+    row.actions_json = actions
+    if secret is not None:
+        row.secret_encrypted = encrypt_secret(secret)
+    db.commit()
+    db.refresh(row)
+    return row
 
 
 def upsert_connection(
@@ -112,31 +251,37 @@ def upsert_connection(
     actions: Any,
 ) -> HostConnection:
     """Create or replace the workspace's connection. ``secret`` may be omitted
-    on a replace (the stored one stays); it is required on the first PUT."""
-    url = (url or "").strip()
-    if not url.lower().startswith("https://") or len(url) > 2000:
-        raise _bad("url must be an https address of at most 2000 characters.")
-    try:
-        assert_deliverable(url, subject="Host URL")
-    except UrlGuardError as exc:
-        raise _bad(str(exc))
-    cleaned = clean_actions(actions)
-    row = get_connection(db, tenant_id, workspace_id)
-    if secret is None:
-        if row is None:
-            raise _bad("secret is required the first time a host is connected.")
-    elif not (MIN_SECRET_LENGTH <= len(secret) <= MAX_SECRET_LENGTH):
-        raise _bad(f"secret must be {MIN_SECRET_LENGTH} to {MAX_SECRET_LENGTH} characters.")
+    on a replace with the same address (the stored one stays); it is required
+    on the first PUT and when the address changes."""
+    # Locked, so saves at the same moment are checked one after the other.
+    row = _workspace_query(db, tenant_id, workspace_id).with_for_update().first()
+    url, cleaned = _checked(url, secret, actions, stored_url=row.url if row else None)
     if row is None:
         row = HostConnection(tenant_id=tenant_id, workspace_id=workspace_id)
         db.add(row)
-    row.url = url
-    row.actions_json = cleaned
-    if secret is not None:
-        row.secret_encrypted = encrypt_secret(secret)
-    db.commit()
-    db.refresh(row)
-    return row
+    return _store(db, row, url, secret, cleaned)
+
+
+def upsert_key_connection(
+    db: Session,
+    tenant_id: str,
+    workspace_id: str,
+    key_id: str,
+    *,
+    url: str,
+    secret: Optional[str],
+    actions: Any,
+) -> HostKeyConnection:
+    """``upsert_connection`` for one key's own registration; a removed one is
+    brought back, with a new secret."""
+    row = _key_query(db, tenant_id, workspace_id, key_id).with_for_update().first()
+    # A removed registration has no address, so it counts as nothing connected.
+    url, cleaned = _checked(url, secret, actions, stored_url=row.url if row else None)
+    if row is None:
+        row = HostKeyConnection(tenant_id=tenant_id, workspace_id=workspace_id, api_key_id=key_id)
+        db.add(row)
+    row.removed_at = None
+    return _store(db, row, url, secret, cleaned)
 
 
 def delete_connection(db: Session, tenant_id: str, workspace_id: str) -> bool:
@@ -144,5 +289,19 @@ def delete_connection(db: Session, tenant_id: str, workspace_id: str) -> bool:
     if row is None:
         return False
     db.delete(row)
+    db.commit()
+    return True
+
+
+def remove_key_connection(db: Session, tenant_id: str, workspace_id: str, key_id: str) -> bool:
+    """Wipe the key's address and secret; the row stays so its automations keep
+    calling nothing."""
+    row = get_key_connection(db, tenant_id, workspace_id, key_id)
+    if row is None:
+        return False
+    row.url = None
+    row.secret_encrypted = None
+    row.actions_json = None
+    row.removed_at = datetime.now(timezone.utc)
     db.commit()
     return True

@@ -10,14 +10,15 @@ Security invariants:
 import hashlib
 import hmac
 import secrets
+from dataclasses import dataclass
 from datetime import datetime, timezone
-from typing import Dict, Iterable, List, Optional, Tuple
+from typing import Any, Dict, Iterable, List, Optional, Tuple
 
 from sqlalchemy import func
 from sqlalchemy.orm import Session
 
-from ..models import WebhookEndpoint, WorkspaceApiKey, Workspace
-from .webhook_service import WebhookService
+from ..models import ApiKeyRevocation, WebhookEndpoint, WorkspaceApiKey, Workspace
+from .key_items_service import KeyItemsService
 
 KEY_SCHEME = "fxw_live_"
 PREFIX_LEN = 8  # chars after the scheme used for the O(1) lookup
@@ -30,6 +31,39 @@ def _hash_key(full_key: str) -> str:
 def _prefix_of(full_key: str) -> str:
     """The 8 lookup chars immediately after the ``fxw_live_`` scheme."""
     return full_key[len(KEY_SCHEME) : len(KEY_SCHEME) + PREFIX_LEN]
+
+
+@dataclass(frozen=True)
+class RevokeChoice:
+    """What happens to the items made with the key. ``switch_off`` ``None`` = the
+    request named no choice: only the outgoing webhooks pause."""
+
+    switch_off: Optional[bool] = None
+    switch_off_unknown: bool = False
+    pause_endpoints: bool = True
+
+    @classmethod
+    def parse(cls, body: Optional[Dict[str, Any]]) -> "RevokeChoice":
+        """Reads exact booleans only; any other value counts as not sent."""
+        body = body or {}
+        switch_off = body.get("switchOff")
+        return cls(
+            switch_off=switch_off if isinstance(switch_off, bool) else None,
+            switch_off_unknown=body.get("switchOffUnknown") is True,
+            pause_endpoints=body.get("pauseEndpoints") is not False,
+        )
+
+    @property
+    def name(self) -> str:
+        if self.switch_off is None:
+            return "pause_webhooks" if self.pause_endpoints else "keep"
+        return "switch_off" if self.switch_off else "keep"
+
+
+@dataclass(frozen=True)
+class RevokeActor:
+    kind: str  # staff | partner_key
+    id: Optional[str] = None
 
 
 class ApiKeyService:
@@ -70,10 +104,11 @@ class ApiKeyService:
         key_id: str,
         tenant_id: str,
         workspace_id: str,
-        pause_endpoints: bool = True,
+        choice: RevokeChoice,
+        actor: RevokeActor,
     ) -> WorkspaceApiKey:
-        """Revoke a key; with ``pause_endpoints`` also pause the webhook endpoints
-        it owns, in the same commit. Repeating it changes nothing."""
+        """Revoke a key, apply the choice for the items made with it and record
+        both, in one commit. Repeating it changes nothing."""
         row = (
             self.db.query(WorkspaceApiKey)
             .filter(
@@ -91,11 +126,38 @@ class ApiKeyService:
             raise ValueError("API key not found.")
         if row.revoked_at is None:
             row.revoked_at = datetime.now(timezone.utc)
-            if pause_endpoints:
-                WebhookService(self.db).pause_for_key(tenant_id, workspace_id, key_id)
+            self.db.add(
+                ApiKeyRevocation(
+                    tenant_id=tenant_id,
+                    workspace_id=workspace_id,
+                    api_key_id=key_id,
+                    actor_kind=actor.kind,
+                    actor_id=actor.id,
+                    choice=choice.name,
+                    unknown_choice=choice.switch_off_unknown,
+                    switched_off_json=self._apply(choice, tenant_id, workspace_id, key_id),
+                    revoked_at=row.revoked_at,
+                )
+            )
             self.db.commit()
             self.db.refresh(row)
         return row
+
+    def _apply(
+        self, choice: RevokeChoice, tenant_id: str, workspace_id: str, key_id: str
+    ) -> List[Dict[str, str]]:
+        items = KeyItemsService(self.db)
+        scope = (tenant_id, workspace_id)
+        done: List[Dict[str, str]] = []
+        if choice.name != "keep":
+            done += items.switch_off_outgoing(*scope, key_id)
+        if choice.switch_off:
+            done += items.switch_off_incoming(*scope, key_id)
+            done += items.switch_off_automations(*scope, key_id)
+        if choice.switch_off_unknown:
+            done += items.switch_off_outgoing(*scope, None)
+            done += items.switch_off_incoming(*scope, None)
+        return done
 
     def list_for_workspace(
         self, tenant_id: str, workspace_id: str
@@ -109,6 +171,21 @@ class ApiKeyService:
             .order_by(WorkspaceApiKey.created_at.desc())
             .all()
         )
+
+    def made_items(self, tenant_id: str, workspace_id: str, key_id: str) -> Dict[str, Any]:
+        """The webhooks and automations made with a key of this workspace."""
+        found = (
+            self.db.query(WorkspaceApiKey.id)
+            .filter(
+                WorkspaceApiKey.id == key_id,
+                WorkspaceApiKey.tenant_id == tenant_id,
+                WorkspaceApiKey.workspace_id == workspace_id,
+            )
+            .first()
+        )
+        if found is None:
+            raise ValueError("API key not found.")
+        return KeyItemsService(self.db).made_items(tenant_id, workspace_id, key_id)
 
     def active_endpoint_counts(self, tenant_id: str, workspace_id: str) -> Dict[str, int]:
         """ACTIVE webhook endpoints per owning key id, one grouped query."""

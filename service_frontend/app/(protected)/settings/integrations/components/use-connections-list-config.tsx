@@ -28,16 +28,8 @@ import { FxConnectionCard } from './fx-connection-card';
 
 const stop = (e: React.MouseEvent) => e.stopPropagation();
 
-const FILTER_TYPES = ['email', 'storage', 'llm', 'erp', 'image_registry'];
-
 const STATIC_FILTER_FIELDS: FilterFieldDef[] = [
   { field: 'name', label: 'Name', type: 'text' },
-  {
-    field: 'type',
-    label: 'Type',
-    type: 'enum',
-    options: FILTER_TYPES.map((value) => ({ label: connectionTypeLabel(value), value })),
-  },
   {
     field: 'status',
     label: 'Status',
@@ -86,12 +78,16 @@ export function useConnectionsListConfig({
         type: 'enum',
         options: providers.map((p) => ({ label: p.title, value: p.provider })),
       },
-      ...STATIC_FILTER_FIELDS.slice(1).map((f) =>
-        // Only the operator workspace can connect an image registry.
-        f.field === 'type' && !providers.some((p) => p.type === 'image_registry')
-          ? { ...f, options: f.options?.filter((o) => o.value !== 'image_registry') }
-          : f,
-      ),
+      {
+        field: 'type',
+        label: 'Type',
+        type: 'enum',
+        // Every type this workspace can connect.
+        options: Array.from(new Set(providers.map((p) => p.type)))
+          .map((value) => ({ label: connectionTypeLabel(value), value }))
+          .sort((a, b) => a.label.localeCompare(b.label)),
+      },
+      ...STATIC_FILTER_FIELDS.slice(1),
     ],
     [providers],
   );
@@ -180,7 +176,7 @@ export function useConnectionsListConfig({
               : 'Never'}
           </span>
         ),
-        size: 180,
+        size: 210,
         enableSorting: true,
       },
       {

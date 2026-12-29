@@ -28,6 +28,7 @@ import {
   type Planner3dJobFile,
   type Planner3dJobScope,
 } from '@/types/planner3d';
+import { cancelJobActions } from './job-actions';
 import {
   JOBS_PATH,
   PLANNER3D_JOB_STATUS,
@@ -129,7 +130,7 @@ function dims(job: Planner3dJobDetail): string {
 }
 
 /**
- * Read-only detail of one 3D Planner job (SS-PLANNER3D-JOBS-LIST): Overview
+ * Detail of one 3D Planner job (SS-PLANNER3D-JOBS-LIST): Overview
  * (timeline, caller, cost, error) + Files (input photos, result files opened
  * through a fresh signed link). Prev/next follows the list's filtered order.
  */
@@ -219,7 +220,7 @@ export function JobDetailView({ scope, jobId }: { scope: Planner3dJobScope; jobI
         },
       ],
       initialTabId: 'overview',
-      actions: [],
+      actions: cancelJobActions<Planner3dJobDetail>(scope),
       actionRows: [job],
       editable: false,
       isDirty: false,

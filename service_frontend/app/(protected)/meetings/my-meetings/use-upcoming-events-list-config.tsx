@@ -97,7 +97,7 @@ export function useUpcomingEventsListConfig(
             <ClampedText text={row.original.title ?? '-'} lines={2} />
           </span>
         ),
-        size: 150,
+        size: 130,
         enableSorting: true,
       },
       {
@@ -113,7 +113,7 @@ export function useUpcomingEventsListConfig(
             {whenRange(row.original)}
           </span>
         ),
-        size: 200,
+        size: 280,
         enableSorting: true,
       },
       {
@@ -124,7 +124,7 @@ export function useUpcomingEventsListConfig(
         cell: ({ row }) => (
           <ClampedText text={row.original.organiserEmail ?? '-'} lines={1} />
         ),
-        size: 150,
+        size: 120,
         enableSorting: true,
       },
       {

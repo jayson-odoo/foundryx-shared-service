@@ -63,7 +63,7 @@ export function serviceFetch(
   const impl = async (input: RequestInfo | URL, init?: RequestInit) => {
     const url = String(input);
     const method = init?.method ?? 'GET';
-    calls.push({ method, url, body: init?.body ? JSON.parse(String(init.body)) : undefined, headers: new Headers(init?.headers) });
+    calls.push({ method, url, body: init?.body instanceof FormData ? init.body : init?.body ? JSON.parse(String(init.body)) : undefined, headers: new Headers(init?.headers) });
     const path = url.slice(BASE.length).split('?')[0];
     if (path === '/workflows/catalog') return json(catalogBody);
     if (path === '/workflows' && method === 'POST') {
@@ -88,6 +88,8 @@ export function serviceFetch(
     }
     if (path === `/workflows/${WORKFLOW.id}/runs`) return json({ data: [{ ...RUN, nodes: undefined }], nextCursor: null });
     if (path === `/workflows/runs/${RUN.id}`) return json(RUN);
+    if (path === '/workflows/files')
+      return json({ fileId: 'wff_1', name: 'price-list.pdf', mimeType: 'application/pdf', sizeBytes: 4, kind: 'DOCUMENT' }, 201);
     if (path === '/workflows/validate') return json({ valid: false, issues: [{ code: 'invalid_definition', message: 'Node "n1": channelId is not in this workspace.', nodeId: 'n1', field: 'channelId' }] });
     if (path === '/workflows/missing') return json({ error: { code: 'not_found', message: 'Workflow not found.' } }, 404);
     return json({ error: { code: 'not_found', message: 'unexpected ' + path } }, 404);

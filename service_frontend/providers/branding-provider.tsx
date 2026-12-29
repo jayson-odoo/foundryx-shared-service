@@ -4,8 +4,11 @@ import { ReactNode, useEffect } from 'react';
 import { useTheme } from 'next-themes';
 import type { PublicBranding } from '@/types/branding';
 import { overrideVars, TOKEN_DEFS } from '@/lib/branding-tokens';
-import { useTenantBranding } from '@/hooks/use-branding';
 import { getPageTitleOverride } from '@/lib/page-title-override';
+import {
+  ServerBrandingProvider,
+  useTenantBranding,
+} from '@/hooks/use-branding';
 
 function applyFavicon(branding: PublicBranding): void {
   let link = document.querySelector<HTMLLinkElement>('link[rel="icon"]');
@@ -28,7 +31,14 @@ function applyFavicon(branding: PublicBranding): void {
  * first-paint path (backend theme.css <link> + generateMetadata by host);
  * this provider stays for instant in-session updates after edits.
  */
-export function BrandingProvider({ children }: { children: ReactNode }) {
+export function BrandingProvider({
+  children,
+  initialBranding = null,
+}: {
+  children: ReactNode;
+  /** Server-resolved branding, handed to every `useTenantBranding` reader. */
+  initialBranding?: PublicBranding | null;
+}) {
   const { branding, isResolved } = useTenantBranding();
   const { resolvedTheme } = useTheme();
 
@@ -75,5 +85,9 @@ export function BrandingProvider({ children }: { children: ReactNode }) {
     if (branding.faviconUrl || branding.logoUrl) applyFavicon(branding);
   }, [branding, isResolved]);
 
-  return <>{children}</>;
+  return (
+    <ServerBrandingProvider value={initialBranding}>
+      {children}
+    </ServerBrandingProvider>
+  );
 }

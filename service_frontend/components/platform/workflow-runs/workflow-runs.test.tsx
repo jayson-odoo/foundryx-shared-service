@@ -136,3 +136,28 @@ describe('WorkflowRuns initialRunId', () => {
     expect(getRun).not.toHaveBeenCalledWith('run-new');
   });
 });
+
+describe('WorkflowRuns - who a run is about (#1404)', () => {
+  it('lists the customer, the channel, who started it and why it stopped', async () => {
+    listRuns.mockResolvedValue({
+      data: [
+        {
+          id: 'r1',
+          status: 'cancelled',
+          startedAt: null,
+          durationMs: null,
+          contactName: 'Aina Rahman',
+          channelName: 'Showroom WhatsApp',
+          startedByName: 'Ben',
+          stopReason: 'Stopped because Ben replied',
+        },
+      ],
+      total: 1,
+    });
+    getRun.mockResolvedValue(null);
+    render(<WorkflowRuns workflowId="workflow-1" onDebugInEditor={vi.fn()} />);
+    expect(await screen.findByText('Aina Rahman · Showroom WhatsApp')).toBeInTheDocument();
+    expect(screen.getByText('Started by Ben')).toBeInTheDocument();
+    expect(screen.getByText('Stopped because Ben replied')).toBeInTheDocument();
+  });
+});

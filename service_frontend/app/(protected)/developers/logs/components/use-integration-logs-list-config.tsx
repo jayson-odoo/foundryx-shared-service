@@ -148,7 +148,7 @@ export function useIntegrationLogsListConfig(): ResourceListConfig<IntegrationLo
               {formatDateTime(row.original.createdAt)}
             </span>
           ),
-        size: 190,
+        size: 210,
         enableSorting: true,
       },
     ];
