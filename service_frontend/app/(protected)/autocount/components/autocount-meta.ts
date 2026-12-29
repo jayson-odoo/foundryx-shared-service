@@ -216,6 +216,7 @@ export const AC_SQL_DB_ENTITY_TYPES: string[] = [
   'ar_knockoffs',
   // AR-DOCS-FEED-SS - every receivable document and its matches (contract 2.26).
   'ar_documents',
+  'receivable_accounts',
   // SS-GL-JOURNALS - the per-month GL journal lines record (contract 2.19).
   'gl_journal_lines',
   // GL-ACCOUNTS-SS - one book's whole chart of accounts (contract 2.20).

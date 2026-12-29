@@ -39,5 +39,6 @@ Not confirmed on a live book yet: `CurrencyCode` on the six tables, `ARPaymentDT
    and the sweep runs in full on every incremental run (a match moves no document date).
 4. A failed account keeps the row hash `failed`: the next run reads it again, and no sync record goes while one stands.
 5. An account whose `Debtor` row is gone is sent once more, empty, from its last sent record.
+   Its row hash reads `gone` until the next reconcile, so a refusal by the CRM can be marked and sent again.
 6. Stored copies: the raw rows and the line-by-line difference are not kept for this entity, only the record itself.
 7. A history over 100,000 rows fails that account by name, like a GL month.

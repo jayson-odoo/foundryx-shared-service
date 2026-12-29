@@ -1526,6 +1526,7 @@ const DOCUMENT_PREREQUISITES: Record<string, string[]> = {
   ar_knockoffs: ['invoice', 'debit_note'],
   // AR-DOCS-FEED-SS - the customer and the billing documents it names.
   ar_documents: ['customer', 'invoice', 'cash_sale', 'credit_note', 'debit_note'],
+  receivable_accounts: ['customer'],
   // SS-GL-JOURNALS - a journal line names no master or document.
   gl_journal_lines: [],
   // GL-ACCOUNTS-SS - the chart names no master or document.
@@ -1555,6 +1556,7 @@ const DB_ENTITY_ORDER = [
   'ar_outstanding',
   'ar_knockoffs',
   'ar_documents',
+  'receivable_accounts',
   'gl_journal_lines',
   'gl_accounts',
 ];
@@ -4378,6 +4380,58 @@ const AR_DOCUMENTS_PRESET: DocumentPresetSpec = {
   ],
 };
 
+/** SS-RECEIVABLE-FEED - one customer account of the Debtor statement (contract 2.27). Mirrors the
+ *  backend's `RECEIVABLE_ACCOUNTS_PRESET`; the SQL text here is abbreviated (mock only). */
+const RECEIVABLE_ACCOUNTS_PRESET: DocumentPresetSpec = {
+  label: 'AutoCount Receivable Accounts',
+  headerQuery:
+    'SELECT c.AutoKey AS DebtorKey, c.AccNo AS DebtorCode, c.OpeningBalance AS OpeningBalance, ' +
+    'c.ScopeDate AS ScopeDate, c.LastModified AS LastModified FROM receivable_accounts AS c',
+  lineQuery:
+    'SELECT w.LineRef AS LineRef, w.LineType AS LineType, w.DocType AS DocType, w.DocKey AS DocKey, ' +
+    'w.Amount AS Amount FROM receivable_lines AS w WHERE w.DebtorKey = :doc_key',
+  keyColumns: ['DebtorKey'],
+  watermarkColumn: 'LastModified',
+  docDateColumn: 'ScopeDate',
+  fromDate: '2024-07-01',
+  filterFormula: null,
+  header: [
+    { sourcePath: 'DebtorCode', sorentoField: 'customer_code', transform: 'string', required: true },
+    { sourcePath: 'CompanyName', sorentoField: 'name', transform: 'string' },
+    { sourcePath: 'Address1', sorentoField: 'address1', transform: 'string' },
+    { sourcePath: 'Address2', sorentoField: 'address2', transform: 'string' },
+    { sourcePath: 'Address3', sorentoField: 'address3', transform: 'string' },
+    { sourcePath: 'Address4', sorentoField: 'address4', transform: 'string' },
+    { sourcePath: 'Terms', sorentoField: 'terms', transform: 'string' },
+    { sourcePath: 'StatementType', sorentoField: 'statement_type', transform: 'string' },
+    { sourcePath: 'AgingOn', sorentoField: 'aging_on', transform: 'string' },
+    { sourcePath: 'AccountCurrency', sorentoField: 'currency_code', transform: 'string' },
+    { sourcePath: 'OpeningBalance', sorentoField: 'opening_balance', transform: 'decimal', required: true },
+  ],
+  line: [
+    { sourcePath: 'LineRef', sorentoField: 'source_ref', transform: 'string', required: true },
+    { sourcePath: 'LineType', sorentoField: 'line_type', transform: 'string', required: true },
+    { sourcePath: 'DocType', sorentoField: 'doc_type', transform: 'string', required: true },
+    { sourcePath: 'DocKey', sorentoField: 'doc_key', transform: 'string', required: true },
+    { sourcePath: 'DocNo', sorentoField: 'doc_no', transform: 'string' },
+    { sourcePath: 'DocDate', sorentoField: 'doc_date', transform: 'date' },
+    { sourcePath: 'Description', sorentoField: 'description', transform: 'string' },
+    { sourcePath: 'Amount', sorentoField: 'amount', transform: 'decimal', required: true },
+    { sourcePath: 'CurrencyCode', sorentoField: 'currency_code', transform: 'string' },
+    { sourcePath: 'Outstanding', sorentoField: 'outstanding', transform: 'decimal' },
+    { sourcePath: 'RefundAmount', sorentoField: 'refund_amount', transform: 'decimal' },
+    { sourcePath: 'TargetType', sorentoField: 'target_type', transform: 'string' },
+    { sourcePath: 'TargetKey', sorentoField: 'target_key', transform: 'string' },
+    { sourcePath: 'TargetDate', sorentoField: 'target_date', transform: 'date' },
+    { sourcePath: 'TargetNumber', sorentoField: 'target_number', transform: 'string' },
+    { sourcePath: 'TargetAgent', sorentoField: 'target_salesperson_code', transform: 'string' },
+    { sourcePath: 'Discount', sorentoField: 'discount', transform: 'decimal' },
+    { sourcePath: 'ChequeNo', sorentoField: 'cheque_no', transform: 'string' },
+    { sourcePath: 'Returned', sorentoField: 'returned', transform: 'bool' },
+    { sourcePath: 'ReturnedOn', sorentoField: 'returned_on', transform: 'date' },
+  ],
+};
+
 /** SS-GL-JOURNALS - the per-month GL journal lines record (contract 2.19). Mirrors
  *  the backend's `GL_JOURNAL_LINES_PRESET`; the SQL text here is abbreviated (mock only). */
 const GL_JOURNAL_LINES_PRESET: DocumentPresetSpec = {
@@ -4453,6 +4507,7 @@ const DOCUMENT_PRESETS: Record<string, DocumentPresetSpec> = {
   ar_outstanding: AR_OUTSTANDING_PRESET,
   ar_knockoffs: AR_KNOCKOFFS_PRESET,
   ar_documents: AR_DOCUMENTS_PRESET,
+  receivable_accounts: RECEIVABLE_ACCOUNTS_PRESET,
   gl_journal_lines: GL_JOURNAL_LINES_PRESET,
   gl_accounts: GL_ACCOUNTS_PRESET,
 };
