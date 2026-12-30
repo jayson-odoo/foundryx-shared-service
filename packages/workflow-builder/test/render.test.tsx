@@ -249,12 +249,13 @@ describe('built workflow builder against a captured catalog', () => {
     const adapter = {
       ...createKeyAdapter({ basePath: BASE, fetch }),
       staff: { list: async () => [{ id: 'user_a', name: 'Aina' }] },
-      aiAgents: { list: async () => [{ id: 'agent_1', name: 'Sales helper' }] },
+      aiAgents: { help: 'Only agents that are switched on.', list: async () => [{ id: 'agent_1', name: 'Sales helper' }] },
     };
     render(<WorkflowEditor adapter={adapter} workflowId={WORKFLOW.id} />);
     fireEvent.click(await screen.findByTestId('workflow-node-n2'));
     const agent = await screen.findByRole('combobox', { name: 'AI agent' });
     await waitFor(() => expect(agent).not.toBeDisabled());
+    expect(agent).toHaveAccessibleDescription('Only agents that are switched on.');
     fireEvent.click(agent);
     expect(within(await screen.findByRole('listbox')).getByText('Sales helper')).toBeInTheDocument();
     expect(screen.getByLabelText('Also when a person has this chat')).not.toBeChecked();
