@@ -48,7 +48,6 @@ from modules.autocount.models import (
 from modules.autocount.presets import (
     SO_PRESET,
     PresetField,
-    _SO_FINGERPRINT_QUERY,
     _SO_HEADER_QUERY,
     _SO_LINE_QUERY,
     list_mapping_presets,
@@ -122,7 +121,10 @@ def test_so_header_query_selects_transferable_after_ref():  # AC-18-01
     from modules.autocount.backfill import _PRE_REMARK_SO_LINE_QUERY
 
     assert _fp(_PRE_REMARK_SO_LINE_QUERY) == _SO_LINE_QUERY_FINGERPRINT
-    assert _fp(_SO_FINGERPRINT_QUERY) == _SO_FINGERPRINT_QUERY_FINGERPRINT
+    # PO-FURTHER-DESC changed the live line check; its frozen previous text is pinned.
+    from modules.autocount.backfill import _PRE_NOTES_FINGERPRINT_QUERIES
+
+    assert _fp(_PRE_NOTES_FINGERPRINT_QUERIES[ENTITY_SALES_ORDER]) == _SO_FINGERPRINT_QUERY_FINGERPRINT
 
 
 def test_so_preset_header_carries_a_transferable_bool_field():  # AC-18-01
