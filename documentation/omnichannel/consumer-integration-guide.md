@@ -1109,7 +1109,9 @@ In the builder package the step picks people from the staff list your frontend p
 
 The step gets one more way, "An AI agent" (`mode` `ai_agent`), when your app also declares the action `assign_ai_agent` with the input `alsoFromPerson` (`boolean`). `assign_staff` with `mode` stays needed for the step itself. Without the input the catalog does not list the way, save, validate and publish answer `422 invalid_definition` (`details.field` `mode`), and a run of an already published step fails.
 
-A node config is `{ "contactId", "mode": "ai_agent", "agentId", "alsoFromPerson" }`. The signed `POST` has `action` `assign_ai_agent` and this `input`:
+Declare `alsoFromPerson`, and `triggerMessageId` below if you want it, with `"required": false`. A required input would also be asked of your Call Host App steps that name `assign_ai_agent` without it: they can no longer be saved or published, and a run of a published one fails.
+
+A node config is `{ "contactId", "mode": "ai_agent", "agentId", "alsoFromPerson" }`. `alsoFromPerson` is a JSON boolean; anything else, also the text `"true"`, is sent as `false`. The signed `POST` has `action` `assign_ai_agent` and this `input`:
 
 ```json
 { "contactId": "<contact id>", "channelId": "<channel id>", "agentId": "agent_1", "alsoFromPerson": false,
@@ -1118,7 +1120,7 @@ A node config is `{ "contactId", "mode": "ai_agent", "agentId", "alsoFromPerson"
 
 * `alsoFromPerson` is always there, `true` or `false`: may the agent take a chat that a person has.
 * `channelId` is there when there is one; see "The channel of a call" below.
-* `triggerMessageId` is sent only when you declare that input (`text`). It is the id of the message that started the run, the same as `data.message.id` of your `message.inbound` webhook. It is absent when no message started the run (a tag, a field, a stage, an opened conversation) or when the step names another contact than the one who wrote it. The call can arrive before the webhook.
+* `triggerMessageId` is sent only when you declare that input (`text`). It is the id of the message that started the run, the same as `data.message.id` of your `message.inbound` webhook. It is absent when no message started the run (a tag, a field, a stage, an opened conversation), when another automation started it, or when the step names another contact than the one who wrote it. After an Ask a question step it is still the message that started the run, not the answer. The call can arrive before the webhook.
 
 Answer `200`, also when the agent does not get the chat:
 
@@ -1129,9 +1131,11 @@ Answer `200`, also when the agent does not get the chat:
 
 `assigned` must be a boolean. A "no" does not fail the run. A non-2xx answer, no answer within 15 seconds or an answer with no `result.assigned` fails the step; it is not retried. A repeat of one `X-Fx-Idempotency-Key` must answer what the first call answered.
 
-Later steps read `.assigned`, `.agentName` and `.whyNot`: your `why`, else your `reason`, and empty when the agent got the chat. `.changed` is the same as `.assigned`; `.staffId`, `.staffName` and `.skippedStaff` are empty, because an agent is not one of your staff.
+Later steps read `.assigned`, `.agentName` and `.whyNot`: your `why`, else your `reason`, else "The host gave no reason.", and empty when the agent got the chat. `.agentName` and `.whyNot` are cut at 500 characters. `.changed` is the same as `.assigned`; `.staffId`, `.staffName` and `.skippedStaff` are empty, because an agent is not one of your staff.
 
-In the builder package (0.7.0 or later) the agents come from `adapter.aiAgents`; without it the way is not offered. Put that version live before you declare `alsoFromPerson`: an older builder shows the agent as a text field.
+In the builder package (0.7.0 or later) the agents come from `adapter.aiAgents`; without it the way is not offered. Omit it when you have no agents: an empty list still offers the way. An optional `aiAgents.help` is one line in your own words, shown under the list of agents.
+
+Order of deployment: first your frontend with that package version and `adapter.aiAgents`, and your handler for the call; last, register the action with `alsoFromPerson` and `triggerMessageId`, both with `"required": false`. An older builder shows the agent as a text field.
 
 ### The channel of a call
 
