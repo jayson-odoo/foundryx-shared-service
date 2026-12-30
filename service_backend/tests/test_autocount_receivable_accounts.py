@@ -23,6 +23,7 @@ from app.models import DEFAULT_TENANT_ID
 from app.models.background_job import JOB_DONE, JOB_NEEDS_REVIEW
 from app.models.connection import Connection
 from app.secrets import encrypt_secret
+from app.models.background_job import BackgroundJob
 from modules.autocount.canonical.documents import (
     AR_SNAPSHOT_ENTITY_TYPES,
     ENTITY_RECEIVABLE_ACCOUNTS,
@@ -76,7 +77,7 @@ _KO = "KnockOffKey bigint, DocKey bigint, KnockOffDocType varchar(10), KnockOffD
 _BILL = "SourceType varchar(10), SourceKey bigint, SalesAgent varchar(12)"
 TABLES: Dict[str, str] = {
     "Debtor": "AutoKey bigint, AccNo varchar(12), CompanyName varchar(200), Address1 varchar(60), Address2 varchar(60), "
-              "Address3 varchar(60), Address4 varchar(60), DisplayTerm varchar(30), StatementType varchar(1), "
+              "Address3 varchar(60), Address4 varchar(60), PostCode varchar(10), DisplayTerm varchar(30), StatementType varchar(1), "
               "AgingOn varchar(1), CurrencyCode varchar(5), LastModified datetime",
     "ARInvoice": f"{_HEAD}, NetTotal decimal(19, 2), Outstanding decimal(19, 2), {_BILL}",
     "ARDN": f"{_HEAD}, NetTotal decimal(19, 2), Outstanding decimal(19, 2), {_BILL}",
@@ -138,7 +139,7 @@ class Book:
     def debtor(self, key: int, code: str, **over):
         self.add("Debtor", **{**dict(
             AutoKey=key, AccNo=code, CompanyName=f"EXAMPLE {key}", Address1="No 8, Jalan Sampel 2", Address2=" ",
-            Address3="12345 Bandar Contoh", Address4=None, DisplayTerm="30 Days", StatementType="B", AgingOn="I",
+            Address3="12345 Bandar Contoh", Address4=None, PostCode="12345", DisplayTerm="30 Days", StatementType="B", AgingOn="I",
             CurrencyCode="MYR", LastModified=STAMP), **over})
 
     def doc(self, table: str, key: int, amount, *, code: str = "300-X001", day: str = NEW, **over):
@@ -499,6 +500,16 @@ def test_nothing_changed_sends_only_the_sync_record(rig):
     assert second[1][0]["accounts_sent"] == 0 and second[1][0]["as_of"] > first[1][0]["as_of"]
 
 
+@pytest.mark.parametrize("post_code, last", [
+    ("54321 ", ["54321"]), ("12345", []), ("2345", ["2345"]), (" ", []), (None, []),
+])
+def test_the_post_code_closes_the_address_unless_a_line_already_has_it(rig, post_code, last):
+    rig.book.sql("UPDATE Debtor SET PostCode = :code", code=post_code)
+    rig.book.doc("ARInvoice", 1, 50)
+    [record] = rig.run(RUN_MODE_MANUAL)[0].values()
+    assert record["header"]["address_lines"] == ["No 8, Jalan Sampel 2", "12345 Bandar Contoh", *last]
+
+
 def _changes(book: Book):
     return {
         "match made": lambda: book.match("ARPaymentKnockOff", 2, 2, "RI", 3, 5, DiscountAmt=0),
@@ -513,6 +524,7 @@ def _changes(book: Book):
         "edited": lambda: book.sql(f"UPDATE ARInvoice SET Description = 'y', LastModified = '{LATER}' WHERE DocKey = 3"),
         "older edit": lambda: book.sql("UPDATE ARInvoice SET DocNo = 'Z', LastModified = '2026-11-12 08:59:59' WHERE DocKey = 3"),
         "address": lambda: book.sql("UPDATE Debtor SET Address1 = 'No 9'"),
+        "post code": lambda: book.sql("UPDATE Debtor SET PostCode = '54321'"),
         "salesperson": lambda: book.sql(f"UPDATE IV SET SalesAgent = 'AGENT9', LastModified = '{LATER}'"),
     }
 
@@ -585,6 +597,29 @@ def test_an_account_deleted_in_autocount_is_sent_once_more_empty(rig):
     assert accounts[REF]["documents"] == [] and accounts[REF]["opening_balance"] == "0.00"
     assert accounts[REF]["customer_code"] == "300-X001"
     assert rig.run(RUN_MODE_RECONCILE)[0] == {}
+
+
+def test_deleted_accounts_take_the_same_number_of_queries_however_many(rig):
+    from modules.autocount.sync import _stage_gone_receivable_accounts
+
+    for n in range(1, 13):
+        rig.book.debtor(100 + n, f"300-Y{n:03d}")
+        rig.book.doc("ARInvoice", n, 50, code=f"300-Y{n:03d}")
+    rig.load()
+    job = rig.db.query(BackgroundJob).first()
+    app, seen = rig.db.get_bind(), []
+    sa.event.listen(app, "before_cursor_execute", lambda c, cur, sql, params, ctx, many: seen.append(sql))
+
+    def queries(keys) -> int:
+        seen.clear()
+        gone = [f"{BOOK}:debtor:{100 + n}" for n in keys]
+        args = {"tenant_id": DEFAULT_TENANT_ID, "company_id": rig.company.id}
+        rig.db.refresh(job)
+        assert _stage_gone_receivable_accounts(rig.db, job, gone, **args) == len(gone)
+        rig.db.flush()
+        return len(seen)
+
+    assert queries(range(1, 3)) == queries(range(3, 13))
 
 
 def test_a_deleted_account_the_crm_refused_goes_again(rig):

@@ -1701,25 +1701,26 @@ def _stage_gone_receivable_accounts(
     hashes_repo = RowHashRepository(db)
     entity_type = ENTITY_RECEIVABLE_ACCOUNTS
     hashes = hashes_repo.hashes_for(tenant_id, company_id, entity_type, gone)
+    waiting = staged_repo.waiting_upserts_by_ref(tenant_id, company_id, entity_type, gone)
+    pushed = staged_repo.last_pushed_by_ref(tenant_id, company_id, entity_type, gone)
     staged = 0
-    done: List[str] = []
+    never_sent = [ref for ref in gone if hashes.get(ref) != GONE_ROW_HASH and ref not in pushed]
+    done = [ref for ref in gone if hashes.get(ref) == GONE_ROW_HASH and ref not in waiting] + never_sent
+    if never_sent:
+        staged_repo.discard_waiting_upserts(tenant_id, company_id, entity_type, never_sent)
     for ref in gone:
-        waiting = staged_repo.list_staged_upserts(tenant_id, company_id, entity_type, ref)
-        if hashes.get(ref) == GONE_ROW_HASH:
-            if not waiting:
-                done.append(ref)
+        if hashes.get(ref) == GONE_ROW_HASH or ref not in pushed:
             continue
-        last = staged_repo.last_pushed(tenant_id, company_id, entity_type, ref)
-        if last is None:
-            staged_repo.discard_waiting_upserts(tenant_id, company_id, entity_type, [ref])
-            done.append(ref)
-            continue
+        last = pushed[ref]
         canonical = CanonicalReceivableAccount(**last.canonical_json).emptied().comparable()
         diff = _light_diff(compute_diff(last.canonical_json, canonical))
-        row = waiting[0] if waiting else staged_repo.add(AcStagedRecord(
-            tenant_id=tenant_id, company_id=company_id, entity_type=entity_type, job_id=job.id,
-            source_ref=ref, doc_no=last.doc_no, status=STAGED,
-        ))
+        row = waiting.get(ref)
+        if row is None:
+            row = AcStagedRecord(
+                tenant_id=tenant_id, company_id=company_id, entity_type=entity_type,
+                source_ref=ref, doc_no=last.doc_no, status=STAGED,
+            )
+            db.add(row)
         row.job_id = job.id
         row.canonical_json = canonical
         row.diff_json = diff

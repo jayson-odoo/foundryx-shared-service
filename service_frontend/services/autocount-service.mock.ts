@@ -4402,6 +4402,7 @@ const RECEIVABLE_ACCOUNTS_PRESET: DocumentPresetSpec = {
     { sourcePath: 'Address2', sorentoField: 'address2', transform: 'string' },
     { sourcePath: 'Address3', sorentoField: 'address3', transform: 'string' },
     { sourcePath: 'Address4', sorentoField: 'address4', transform: 'string' },
+    { sourcePath: 'PostCode', sorentoField: 'post_code', transform: 'string' },
     { sourcePath: 'Terms', sorentoField: 'terms', transform: 'string' },
     { sourcePath: 'StatementType', sorentoField: 'statement_type', transform: 'string' },
     { sourcePath: 'AgingOn', sorentoField: 'aging_on', transform: 'string' },

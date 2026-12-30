@@ -891,6 +891,48 @@ class StagedRecordRepository:
             .all()
         )
 
+    def waiting_upserts_by_ref(
+        self, tenant_id: str, company_id: str, entity_type: str, source_refs: Sequence[str]
+    ) -> dict[str, AcStagedRecord]:
+        """``list_staged_upserts`` for many refs, one row each."""
+        found: dict[str, AcStagedRecord] = {}
+        for start in range(0, len(source_refs), _IN_CHUNK):
+            for row in self.db.query(AcStagedRecord).filter(
+                AcStagedRecord.tenant_id == tenant_id,
+                AcStagedRecord.company_id == company_id,
+                AcStagedRecord.entity_type == entity_type,
+                AcStagedRecord.source_ref.in_(list(source_refs[start : start + _IN_CHUNK])),
+                AcStagedRecord.op != STAGED_OP_DELETE,
+                AcStagedRecord.status == STAGED,
+            ):
+                found.setdefault(row.source_ref, row)
+        return found
+
+    def last_pushed_by_ref(
+        self, tenant_id: str, company_id: str, entity_type: str, source_refs: Sequence[str]
+    ) -> dict[str, AcStagedRecord]:
+        """``last_pushed`` for many refs."""
+        from ..models import STAGED_PUSHED
+
+        found: dict[str, AcStagedRecord] = {}
+        for start in range(0, len(source_refs), _IN_CHUNK):
+            newest = func.row_number().over(
+                partition_by=AcStagedRecord.source_ref,
+                order_by=(AcStagedRecord.pushed_at.desc(), AcStagedRecord.created_at.desc()),
+            )
+            ranked = self.db.query(AcStagedRecord.id.label("id"), newest.label("place")).filter(
+                AcStagedRecord.tenant_id == tenant_id,
+                AcStagedRecord.company_id == company_id,
+                AcStagedRecord.entity_type == entity_type,
+                AcStagedRecord.source_ref.in_(list(source_refs[start : start + _IN_CHUNK])),
+                AcStagedRecord.status == STAGED_PUSHED,
+            ).subquery()
+            for row in self.db.query(AcStagedRecord).join(ranked, ranked.c.id == AcStagedRecord.id).filter(
+                ranked.c.place == 1
+            ):
+                found[row.source_ref] = row
+        return found
+
     def last_pushed(
         self, tenant_id: str, company_id: str, entity_type: str, source_ref: str
     ) -> Optional[AcStagedRecord]:

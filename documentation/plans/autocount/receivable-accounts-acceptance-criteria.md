@@ -23,6 +23,7 @@ wins. Read only on AutoCount. No new screen. All figures and codes here are made
 - AC-RA-18 `target_number` and `target_salesperson_code` are the paid document's own, never the customer's.
 - AC-RA-19 Every cheque number and every returned cheque of a receipt, in a fixed order.
 - AC-RA-20 Money is text with two decimals; lists are always sent.
+- AC-RA-21 The post code is the last address line, in the feed and the read door alike, unless a line already has it.
 
 ## When
 - AC-RA-30 First load: every account with a document since the start or an opening balance other than zero.

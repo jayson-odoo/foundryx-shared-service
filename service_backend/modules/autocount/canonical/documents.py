@@ -1976,6 +1976,16 @@ class CanonicalReceivableLine(CanonicalDocumentLine):
         return self.target_type or "", self.target_key or ""
 
 
+def receivable_address_lines(lines: Sequence[Optional[str]], post_code: Optional[str]) -> List[str]:
+    """The CRM has no field for the post code: it is the last address line,
+    unless a line already has it."""
+    kept = [line.strip() for line in lines if line and line.strip()]
+    code = (post_code or "").strip()
+    if code and not any(code in line.replace(",", " ").split() for line in kept):
+        kept.append(code)
+    return kept
+
+
 def receivable_documents_payload(lines: Sequence[CanonicalReceivableLine]) -> List[Dict[str, Any]]:
     """The documents of one account, each with its cheques in the order read."""
     cheques: Dict[Tuple[str, str], List[CanonicalReceivableLine]] = {}
@@ -2038,6 +2048,7 @@ class CanonicalReceivableAccount(CanonicalDocument):
     address2: Optional[str] = None
     address3: Optional[str] = None
     address4: Optional[str] = None
+    post_code: Optional[str] = None
     terms: Optional[str] = Field(None, max_length=100)
     statement_type: Optional[str] = Field(None, max_length=20)
     aging_on: Optional[str] = Field(None, max_length=20)
@@ -2048,7 +2059,7 @@ class CanonicalReceivableAccount(CanonicalDocument):
 
     CONTRACT_1_STRIPS_LINES: ClassVar[bool] = False
     SINK_FIELDS: ClassVar[Tuple[str, ...]] = (
-        "customer_code", "name", "address1", "address2", "address3", "address4", "terms",
+        "customer_code", "name", "address1", "address2", "address3", "address4", "post_code", "terms",
         "statement_type", "aging_on", "currency_code", "opening_balance",
     )
 
@@ -2110,7 +2121,7 @@ class CanonicalReceivableAccount(CanonicalDocument):
             "opening_balance": _money_text(self.opening_balance),
             "header": {
                 "name": self.name or "",
-                "address_lines": [line.strip() for line in address if line and line.strip()],
+                "address_lines": receivable_address_lines(address, self.post_code),
                 "terms": self.terms,
                 "statement_type": self.statement_type or "",
                 "aging_on": self.aging_on or "",

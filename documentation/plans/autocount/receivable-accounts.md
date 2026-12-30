@@ -15,7 +15,7 @@ grouping, the closing sync record and the door, because the CRM's contract has n
 | --- | --- |
 | `source_ref` | `Debtor.AutoKey` |
 | `customer_code` | `Debtor.AccNo` |
-| `header.name`, `address_lines` | `CompanyName`, `Address1` to `Address4`, blank lines left out |
+| `header.name`, `address_lines` | `CompanyName`; `Address1` to `Address4`, blank lines left out, then `PostCode` unless a line already has it |
 | `header.terms`, `statement_type`, `aging_on`, `currency_code` | `DisplayTerm`, `StatementType`, `AgingOn`, `CurrencyCode` |
 | `opening_balance` | signed totals of documents before the start, less the matches between two of them |
 | `documents` RI / RD | `ARInvoice` / `ARDN`: `NetTotal`, `Outstanding` |
@@ -28,8 +28,9 @@ grouping, the closing sync record and the door, because the CRM's contract has n
 | `target_type`, `target_key`, `target_date`, `target_number` | `KnockOffDocType`, `KnockOffDocKey`, the paid row's `DocDate`, `DocNo` |
 | `target_salesperson_code` | the billing document's `SalesAgent`, else the receivable row's; none on a receipt |
 
-Not confirmed on a live book yet: `CurrencyCode` on the six tables, `ARPaymentDTL.PaymentAmt`, and the `Debtor` columns except `AutoKey`,
-`AccNo` and `DisplayTerm`. Crew runs one column query before activating.
+Confirmed by crew on two live books (29 Dec): `CurrencyCode` on the six tables, `PaymentAmt` on `ARPayment` and `ARRefund`, and on `Debtor`
+`Address1` to `Address4` and `PostCode`. Still to confirm before activating: `ARPaymentDTL.PaymentAmt`, and on `Debtor` `CompanyName`,
+`StatementType`, `AgingOn`, `CurrencyCode`, `LastModified`.
 
 ## Decisions
 1. Gate at 2.27, not 2.26, so the two target fields always go and no later full resend is needed.

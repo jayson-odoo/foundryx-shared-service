@@ -1945,7 +1945,8 @@ def receivable_lines_query(whose: str) -> str:
 # How the account itself is read, for the record and for the read door.
 RECEIVABLE_HEADER_COLUMNS: Tuple[Tuple[str, str], ...] = (
     ("DebtorCode", "AccNo"), ("CompanyName", "CompanyName"), ("Address1", "Address1"),
-    ("Address2", "Address2"), ("Address3", "Address3"), ("Address4", "Address4"), ("Terms", "DisplayTerm"),
+    ("Address2", "Address2"), ("Address3", "Address3"), ("Address4", "Address4"), ("PostCode", "PostCode"),
+    ("Terms", "DisplayTerm"),
     ("StatementType", "StatementType"), ("AgingOn", "AgingOn"), ("AccountCurrency", "CurrencyCode"),
 )
 
@@ -2045,6 +2046,7 @@ RECEIVABLE_ACCOUNTS_PRESET = DocumentPreset(
         PresetField("Address2", "address2", "string"),
         PresetField("Address3", "address3", "string"),
         PresetField("Address4", "address4", "string"),
+        PresetField("PostCode", "post_code", "string"),
         PresetField("Terms", "terms", "string"),
         PresetField("StatementType", "statement_type", "string"),
         PresetField("AgingOn", "aging_on", "string"),

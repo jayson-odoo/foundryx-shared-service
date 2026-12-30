@@ -73,6 +73,13 @@ def test_the_exact_answer(ask):
                          "targetDate": "2026-11-03"}]}]}
 
 
+@pytest.mark.parametrize("post_code, last", [("54321", ["54321"]), ("12345", []), (None, [])])
+def test_the_post_code_reads_as_in_the_feed(ask, post_code, last):
+    ask.book.sql("UPDATE Debtor SET PostCode = :code", code=post_code)
+    [debtor] = ask()[1]["debtors"]
+    assert debtor["header"]["addressLines"] == ["No 8, Jalan Sampel 2", "12345 Bandar Contoh", *last]
+
+
 def test_only_receipts_pass_the_statement_date_and_every_match_is_sent(ask):
     for n, table in enumerate(CODES, start=1):
         ask.book.doc(table, n, 10, day=AFTER)

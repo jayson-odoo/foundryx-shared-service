@@ -444,6 +444,7 @@ Pushed only when the CRM answers 2.27 or later AND lists `receivable_accounts`; 
 ```
 
 - The whole account each time. `opening_balance` equals the older documents listed, signed (`RI` `RD` `RF` plus).
+- The customer's post code is the last of `address_lines`, unless a line already has it. No field of its own.
 - Failed, cut short or still waiting accounts: no `receivable_syncs` record in that run.
 
 ### Read door: `POST /api/v1/autocount/debtor-statements/read`

@@ -23,6 +23,7 @@ from app.secrets import decrypt_secret
 from ..canonical.documents import (
     ENTITY_RECEIVABLE_ACCOUNTS,
     CanonicalReceivableLine,
+    receivable_address_lines,
     receivable_documents_payload,
     receivable_matches_payload,
 )
@@ -104,7 +105,7 @@ def _header(row: Dict[str, Any]) -> Dict[str, Any]:
     text = {name: t_string(row.get(f"Account{name}")) for name, _column in RECEIVABLE_HEADER_COLUMNS}
     return {
         "name": text["CompanyName"] or "",
-        "addressLines": [text[f"Address{n}"] for n in range(1, 5) if text[f"Address{n}"]],
+        "addressLines": receivable_address_lines([text[f"Address{n}"] for n in range(1, 5)], text["PostCode"]),
         "terms": text["Terms"],
         "statementType": text["StatementType"] or "",
         "agingOn": text["AgingOn"] or "",
