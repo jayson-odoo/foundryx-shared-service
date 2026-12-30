@@ -16,7 +16,7 @@ from app.workflow_engine.actions.workflow_trigger_actions import register_hand_o
 from .services.hand_over import hand_over, own_customer
 from .services.date_range import date_range_issues, omnichannel_date_range
 from .services.condition_contact import PREFIX as CONTACT_FACTS_PREFIX, contact_condition_facts
-from .services.host_assign import LIST_MODES, MODES, omnichannel_assign_to
+from .services.host_assign import AI_AGENT, LIST_MODES, MODES, omnichannel_assign_to
 from .services.host_call import omnichannel_host_call
 from .services.workflow_actions import (
     REMOVE_STAGE,
@@ -1248,7 +1248,9 @@ def register_omnichannel_workflow_nodes() -> None:
         )
     )
     # The host app assigns (`services/host_assign.py`); `hostStaff` and
-    # `hostStaffList` are picked from the host's own staff in its editor.
+    # `hostStaffList` are picked from the host's own staff in its editor,
+    # `hostAiAgent` from its AI agents. What belongs to the AI agent way leaves
+    # the catalog of a host without it (`key_workflows._without_ai_agent`).
     register_action(
         ActionDef(
             key="omnichannel.assign_to",
@@ -1275,6 +1277,14 @@ def register_omnichannel_workflow_nodes() -> None:
                     key="staffIds", label="People", type="hostStaffList", required=True,
                     show_when=("mode", LIST_MODES),
                 ),
+                NodeField(
+                    key="agentId", label="AI agent", type="hostAiAgent", required=True,
+                    show_when=("mode", AI_AGENT),
+                ),
+                NodeField(
+                    key="alsoFromPerson", label="Also when a person has this chat", type="boolean",
+                    show_when=("mode", AI_AGENT),
+                ),
             ],
             outputs=[
                 NodeOutput("staffId", "Person id"),
@@ -1282,6 +1292,8 @@ def register_omnichannel_workflow_nodes() -> None:
                 NodeOutput("assigned", "Was anyone assigned", "boolean"),
                 NodeOutput("changed", "Changed", "boolean"),
                 NodeOutput("skippedStaff", "Skipped people"),
+                NodeOutput("agentName", "AI agent name"),
+                NodeOutput("whyNot", "Why not"),
             ],
         )
     )

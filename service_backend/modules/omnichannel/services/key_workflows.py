@@ -95,7 +95,7 @@ from . import (
     workflow_files,
 )
 from .condition_contact import ACTION_KEY as READ_CONTACT, catalog_facts, declares_read_contact, reads_host
-from .host_assign import MAX_STAFF, staff_ids, supports_assign_to
+from .host_assign import AI_AGENT, MAX_STAFF, staff_ids, supports_ai_agent, supports_assign_to
 from .host_field_update import ACTION_KEY as UPDATE_FIELD, HOST_KEY_PREFIX
 from .business_hours import BusinessHoursService, BusinessHoursValidationError
 from .public_gateway_service import PublicGatewayService
@@ -529,6 +529,8 @@ def _host_call_issues(
         if node.type == "omnichannel.assign_to":
             if not supports_assign_to(actions):
                 bad(node, "mode", "the host does not support the Assign to step.")
+            elif node.config.get("mode") == AI_AGENT and not supports_ai_agent(actions):
+                bad(node, "mode", "the host does not support giving a chat to an AI agent.")
             elif len(staff_ids(node.config.get("staffIds"))) > MAX_STAFF:
                 bad(node, "staffIds", f"pick at most {MAX_STAFF} people.")
             continue
@@ -959,6 +961,20 @@ def _filter_by_host_staff(nodes: List[Dict[str, Any]]) -> None:
         node["fields"] = [staff if f["key"] == "assigneeUserId" else f for f in node["fields"]]
 
 
+def _without_ai_agent(nodes: List[Dict[str, Any]]) -> None:
+    """Assign to as it is for a host that does not declare `assign_ai_agent`
+    with `alsoFromPerson` (#549)."""
+    for node in nodes:
+        if node["type"] != "omnichannel.assign_to":
+            continue
+        node["fields"] = [
+            {**f, "options": [o for o in f["options"] if o["value"] != AI_AGENT]} if f["key"] == "mode" else f
+            for f in node["fields"]
+            if f["key"] not in ("agentId", "alsoFromPerson")
+        ]
+        node["outputs"] = [o for o in node["outputs"] if o["key"] not in ("agentName", "whyNot")]
+
+
 def workspace_retention_scopes(db: Session) -> List[Any]:
     """The nightly prune's per-workspace windows: each workspace that set its
     own days is pruned by them over the workflows it owns, and those workflows
@@ -1263,6 +1279,8 @@ class KeyWorkflowService:
         )
         if supports_assign_to(host_actions):
             _filter_by_host_staff(nodes)
+        if not supports_ai_agent(host_actions):
+            _without_ai_agent(nodes)
         _offer_stop_when(nodes)
         _offer_shortcut_form(nodes)
         _offer_webhook_address(nodes)
