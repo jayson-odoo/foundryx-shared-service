@@ -45,6 +45,7 @@ import { CHANNEL_TYPES, channelCapabilities } from '@/lib/channel-capabilities';
 import { cn } from '@/lib/utils';
 import {
   actionCatalog,
+  aiAgentChoices,
   catalogEntry,
   deniedNodePermissions,
   isNodeTypeRegistered,
@@ -61,11 +62,11 @@ import {
 } from '@/lib/workflow-doc';
 import {
   useBuilderAdapter,
+  type HostAiAgents,
   type HostContactField,
   type HostContactFields,
   type HostStaff,
   type ContactTagCreator,
-  type HostStaffMember,
 } from './builder-adapter';
 import { BRANCH_TYPE, ownsPorts } from '@/lib/workflow-branch';
 import { JUMP_TYPE } from '@/lib/workflow-jump';
@@ -1447,13 +1448,34 @@ function HostContactFieldSelect({
   );
 }
 
-/** The Assign to pickers over the host's own staff, read when the drawer
- * opens. A stored person the host no longer lists stays visible, so it can be
- * taken out. */
 /** The list entry that clears an optional staff filter. */
 const ANYONE = '__anyone__';
 
-function HostStaffPicker({
+/** What the pickers over a host's own list say, per kind of list. */
+const HOST_LISTS = {
+  staff: {
+    failed: 'The staff list could not be loaded.',
+    loading: 'Loading staff…',
+    choose: 'Choose a person…',
+    search: 'Search staff…',
+    empty: 'No staff match.',
+    unnamed: 'No longer listed',
+  },
+  aiAgents: {
+    failed: 'The AI agents could not be loaded.',
+    loading: 'Loading AI agents…',
+    choose: 'Choose an AI agent…',
+    search: 'Search AI agents…',
+    empty: 'No AI agents match.',
+    unnamed: 'Name not loaded',
+  },
+};
+
+/** The Assign to pickers over the host's own staff or AI agents, read when the
+ * drawer opens. A stored one the host no longer lists stays visible, so it can
+ * be taken out. */
+function HostListPicker({
+  kind,
   host,
   multiple,
   optional = false,
@@ -1463,7 +1485,8 @@ function HostStaffPicker({
   ariaLabel,
   disabled,
 }: {
-  host: HostStaff | undefined;
+  kind: keyof typeof HOST_LISTS;
+  host: HostStaff | HostAiAgents | undefined;
   multiple: boolean;
   optional?: boolean;
   value: unknown;
@@ -1472,17 +1495,20 @@ function HostStaffPicker({
   ariaLabel: string;
   disabled: boolean;
 }) {
-  const [staff, setStaff] = useState<HostStaffMember[] | null>(null);
+  const words = HOST_LISTS[kind];
+  const [listed, setListed] = useState<{ id: string; name: string }[] | null>(null);
+  const [failed, setFailed] = useState(false);
   useEffect(() => {
     let current = true;
     (host ? host.list() : Promise.resolve([])).then(
       (list) => {
-        if (current) setStaff(list);
+        if (current) setListed(list);
       },
       () => {
         if (current) {
-          setStaff([]);
-          onError('The staff list could not be loaded.');
+          setListed([]);
+          setFailed(true);
+          onError(words.failed);
         }
       },
     );
@@ -1496,13 +1522,15 @@ function HostStaffPicker({
   const picked = (Array.isArray(value) ? value : [value]).filter(
     (id): id is string => typeof id === 'string' && id !== '',
   );
-  const options = (staff ?? []).map((s) => ({ value: s.id, label: s.name }));
-  if (staff !== null) {
+  const options = (listed ?? []).map((s) => ({ value: s.id, label: s.name }));
+  if (listed !== null) {
     for (const id of picked) {
-      if (!options.some((o) => o.value === id)) options.push({ value: id, label: 'No longer listed' });
+      if (!options.some((o) => o.value === id)) {
+        options.push({ value: id, label: failed ? words.unnamed : 'No longer listed' });
+      }
     }
   }
-  const off = disabled || staff === null;
+  const off = disabled || listed === null;
 
   if (multiple) {
     return (
@@ -1512,9 +1540,9 @@ function HostStaffPicker({
         value={picked}
         onChange={onChange}
         ariaLabel={ariaLabel}
-        placeholder={staff === null ? 'Loading staff…' : 'Choose people…'}
-        searchPlaceholder="Search staff…"
-        emptyText="No staff match."
+        placeholder={listed === null ? words.loading : 'Choose people…'}
+        searchPlaceholder={words.search}
+        emptyText={words.empty}
         disabled={off}
       />
     );
@@ -1522,12 +1550,12 @@ function HostStaffPicker({
   return (
     <SearchSelect
       options={optional ? [{ value: ANYONE, label: 'Anyone' }, ...options] : options}
-      value={staff === null ? null : (picked[0] ?? null)}
+      value={listed === null ? null : (picked[0] ?? null)}
       onChange={(v) => onChange(v === ANYONE ? '' : v)}
       ariaLabel={ariaLabel}
-      placeholder={staff === null ? 'Loading staff…' : optional ? 'Anyone' : 'Choose a person…'}
-      searchPlaceholder="Search staff…"
-      emptyText="No staff match."
+      placeholder={listed === null ? words.loading : optional ? 'Anyone' : words.choose}
+      searchPlaceholder={words.search}
+      emptyText={words.empty}
       disabled={off}
     />
   );
@@ -1568,6 +1596,7 @@ export function NodeConfigDrawer({
     templates: templateEngineService,
     contactFields: hostContactFields,
     staff: hostStaff,
+    aiAgents: hostAiAgents,
     tags: tagCreator,
     files: workflowFiles,
     secrets: workflowSecrets,
@@ -2184,12 +2213,29 @@ export function NodeConfigDrawer({
 
     if (field.type === 'hostStaff' || field.type === 'hostStaffList') {
       return wrap(
-        <HostStaffPicker
+        <HostListPicker
           // One picker per step: a list is never shown against another step's value.
           key={`${node.id}:${field.key}`}
+          kind="staff"
           host={hostStaff}
           multiple={field.type === 'hostStaffList'}
           optional={!field.required}
+          value={value}
+          onChange={(v) => onConfigChange(node.id, { [field.key]: v })}
+          onError={notifyError}
+          ariaLabel={field.label}
+          disabled={!editing}
+        />,
+      );
+    }
+
+    if (field.type === 'hostAiAgent') {
+      return wrap(
+        <HostListPicker
+          key={`${node.id}:${field.key}`}
+          kind="aiAgents"
+          host={hostAiAgents}
+          multiple={false}
           value={value}
           onChange={(v) => onConfigChange(node.id, { [field.key]: v })}
           onError={notifyError}
@@ -2467,9 +2513,13 @@ export function NodeConfigDrawer({
     }
 
     if (field.type === 'select') {
+      // A saved choice stays readable where the host gives no agents.
+      const unavailable = hostAiAgents || !entry ? [] : aiAgentChoices(entry, field.key);
       return wrap(
         <SearchSelect
-          options={field.options ?? []}
+          options={(field.options ?? []).filter(
+            (o) => o.value === value || !unavailable.includes(o.value),
+          )}
           value={typeof value === 'string' && value ? value : null}
           onChange={(v) => {
             const resolved = v ?? '';
