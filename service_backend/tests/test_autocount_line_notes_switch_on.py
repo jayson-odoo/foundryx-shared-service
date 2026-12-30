@@ -200,3 +200,26 @@ def test_a_module_update_moves_it_once(db, from_version, moved):
     update_tenant(db, DEFAULT_TENANT_ID, from_version)
     db.commit()
     assert ("NoteSum" in _state(db, company, config_id)[0]) is moved
+
+
+# ── AC-5: the switch is a saved setting of the Sorento connection ────────────
+
+
+def test_the_sorento_connection_form_offers_the_switch_and_it_starts_off():
+    from modules.autocount.sorento_provider import SorentoProvider
+
+    [field] = [f for f in SorentoProvider().fields() if f["key"] == "sendLineNotes"]
+    assert field["type"] == "select" and field["required"] is False
+    assert [o["value"] for o in field["options"]] == ["off", "on"]
+    assert field["effectiveValue"] == "off"
+
+
+def test_no_server_setting_turns_the_line_notes_on():
+    from pathlib import Path
+
+    from app.config import Settings
+
+    assert "autocount_sink_line_notes" not in Settings.model_fields
+    root = Path(__file__).resolve().parents[2]
+    for name in (".github/workflows/deploy.yml", "docker-compose.yml", "DEPLOY.md", "service_backend/.env.example"):
+        assert "AUTOCOUNT_SINK_LINE_NOTES" not in (root / name).read_text(encoding="utf-8"), name

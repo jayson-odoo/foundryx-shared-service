@@ -28,7 +28,7 @@ DEPLOY_DOC_PATH = REPO_ROOT / "DEPLOY.md"
 # Admin switches the owner turns on per environment through a GitHub
 # variable. Each must be rendered by deploy.yml AND passed by compose, with
 # the same OFF default as app/config.py.
-ADMIN_SWITCHES = ("AUTOCOUNT_PROJECT_REGISTRATION_ENABLED", "AUTOCOUNT_SINK_LINE_NOTES")
+ADMIN_SWITCHES = ("AUTOCOUNT_PROJECT_REGISTRATION_ENABLED",)
 
 
 @pytest.fixture(scope="module")

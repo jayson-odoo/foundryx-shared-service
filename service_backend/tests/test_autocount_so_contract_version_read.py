@@ -249,20 +249,26 @@ def test_every_bulk_path_sends_the_creator_and_the_branch(rig, crm, path, times)
     assert _row(db).status == STAGED_PUSHED
 
 
-def test_the_raw_line_notes_stay_off_until_the_switch_is_on(rig, crm, monkeypatch):
+def test_the_raw_line_notes_follow_the_saved_connection_setting(rig, crm):
+    """The switch is a field of the Sorento connection, read from the database for every push: no deploy."""
     db, company, _config = rig
     order = CanonicalSalesOrder(source_ref="X:1", so_number="SO-9", status="open", lines=[
         CanonicalSalesOrderLine(source_ref="X:1:1", further_description_rtf=NOTE)])
+    conn = db.get(Connection, company.sink_connection_id)
+    stored = {k: v for k, v in conn.config_json.items() if k != "sendLineNotes"}
 
-    def line():
+    def line(**saved):
+        conn.config_json = {**stored, **saved}
+        db.commit()
+        db.expire_all()
         sink = CompanyService(db).sink_for_company(DEFAULT_TENANT_ID, company, ENTITY_SALES_ORDER)
         sink.write_batch([order], request_id="t")
         return crm.sent[-1]["lines"][0]
 
-    assert settings.autocount_sink_line_notes is False
     assert "further_description_rtf" not in line()  # absent, never null
-    monkeypatch.setattr(settings, "autocount_sink_line_notes", True)
-    assert line()["further_description_rtf"] == NOTE
+    assert line(sendLineNotes="on")["further_description_rtf"] == NOTE
+    assert "further_description_rtf" not in line(sendLineNotes="off")
+    assert "further_description_rtf" not in line(sendLineNotes="yes please")
 
 
 def test_an_older_crm_still_gets_todays_payload(rig, crm):
