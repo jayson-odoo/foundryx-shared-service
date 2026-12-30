@@ -30,14 +30,9 @@ Two values per document: the total note length, and a checksum over notes up to 
 count by length only: reading them on every check would be slow. A same-length edit inside such a note is still caught
 when AutoCount stamps the header `LastModified` (a compared column by default). SPO is unchanged (it sends no notes).
 
-## Rollout (crew, after merge)
-1. Read the host nginx `client_max_body_size` for the CRM host; it must be at least 25m.
-2. Deploy SS with `AUTOCOUNT_SINK_LINE_NOTES=true`.
-3. Fill the reported PO only (below); read its 4 lines through the CRM API.
-4. Run `further_description_repull` with `max_documents` small first, then the rest. Its `cursor` metadata picks the start:
-   `{"entity": "po", "after": "<id>"}` skips the 52,203 sales orders, and with `max_documents: 1` and the id just below a
-   PO it fills that PO alone. It stores about 2.4 GB for 2026
-   POs, so check free disk and the replica first.
+## Rollout
+Exact commands and the check after each: the production runbook in PR 548. The deploy now renders
+`AUTOCOUNT_SINK_LINE_NOTES` from the repository variable of the same name (`deploy.yml`); before, it never did.
 
 Reuse ladder: rung 1 (setting) for the send; rung 4 (small change to the existing chunker and line check) because one
 document can exceed any request limit.
