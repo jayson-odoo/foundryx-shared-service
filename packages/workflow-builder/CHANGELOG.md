@@ -9,6 +9,13 @@ A pull request that changes an exported type file (`types/index.d.ts`, `src/type
 
 ## [Unreleased]
 
+## [0.7.0] - 2026-12-30
+
+Release tag: `foundryx-workflow-builder-v0.7.0`.
+
+### Added
+- Adapter option `aiAgents` (`list()`), with the `HostAiAgent` and `HostAiAgents` types: Assign to then offers "An AI agent" with a list of your agents and the switch "Also when a person has this chat", once your host declares `assign_ai_agent` with the input `alsoFromPerson`. Without the option the step stays as it was. Catalog field type `hostAiAgent`. Install this version before your host declares the input: an older builder shows the agent as a text field.
+
 ## [0.6.1] - 2026-12-28
 
 Release tag: `foundryx-workflow-builder-v0.6.1`.
