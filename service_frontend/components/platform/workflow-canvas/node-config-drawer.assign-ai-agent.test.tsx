@@ -111,6 +111,37 @@ describe('Assign to - An AI agent', () => {
     expect(screen.getByLabelText('Assign to')).toHaveTextContent('An AI agent');
   });
 
+  it('does not call a saved agent gone when the host gives no agents', async () => {
+    renderWithAdapter(<Editable start={{ mode: 'ai_agent', agentId: 'agent_1' }} />, {
+      staff: STAFF,
+    });
+    await waitFor(() =>
+      expect(screen.getByLabelText('AI agent')).toHaveTextContent('Name not loaded'),
+    );
+    expect(config().agentId).toBe('agent_1');
+  });
+
+  it("shows the host's line of help under the agents, tied to the field", async () => {
+    renderWithAdapter(<Editable start={{ mode: 'ai_agent', agentId: 'agent_1' }} />, {
+      staff: STAFF,
+      aiAgents: { ...AGENTS, help: 'Only agents that are switched on.' },
+    });
+    const field = screen.getByLabelText('AI agent');
+    await waitFor(() => expect(field).toBeEnabled());
+    expect(screen.getByText('Only agents that are switched on.')).toBeInTheDocument();
+    expect(field).toHaveAccessibleDescription('Only agents that are switched on.');
+  });
+
+  it.each([undefined, ' '])('adds no text when the host gives no help (%j)', async (help) => {
+    renderWithAdapter(<Editable start={{ mode: 'ai_agent', agentId: 'agent_1' }} />, {
+      staff: STAFF,
+      aiAgents: { ...AGENTS, help },
+    });
+    const field = screen.getByLabelText('AI agent');
+    await waitFor(() => expect(field).toBeEnabled());
+    expect(field).not.toHaveAttribute('aria-describedby');
+  });
+
   it('shows an agent the host no longer lists', async () => {
     renderWithAdapter(<Editable start={{ mode: 'ai_agent', agentId: 'agent_gone' }} />, {
       staff: STAFF,
