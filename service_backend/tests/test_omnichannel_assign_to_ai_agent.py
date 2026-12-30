@@ -167,9 +167,11 @@ def test_the_host_is_asked_and_later_steps_read_the_answer(
         ({"why": "A person has this chat."}, "A person has this chat."),
         ({}, "person_has_chat"),
         ({"why": " "}, "person_has_chat"),
-        ({"why": None, "reason": None}, ""),
+        ({"why": None, "reason": None}, "The host gave no reason."),
+        ({"why": ["x"], "reason": 7}, "The host gave no reason."),
+        ({"why": "w" * 501}, "w" * 500),
     ],
-    ids=["sentence", "no sentence", "empty sentence", "nothing"],
+    ids=["sentence", "no sentence", "empty sentence", "nothing", "not text", "too long"],
 )
 def test_a_no_does_not_fail_the_run(client, session_factory, world, host_stream, answer, why):
     _, (status, error, nodes, _) = _run_agent(client, session_factory, world, host_stream, _no(**answer))
@@ -179,6 +181,14 @@ def test_a_no_does_not_fail_the_run(client, session_factory, world, host_stream,
         "agentName": "Sales helper", "whyNot": why,
     }
     assert nodes["note"][0] == "success"
+
+
+def test_a_very_long_agent_name_is_cut(client, session_factory, world, host_stream):
+    _, (status, error, nodes, _) = _run_agent(
+        client, session_factory, world, host_stream, _yes(agentName="n" * 501)
+    )
+    assert status == RUN_SUCCESS, error
+    assert nodes["assign"][1]["agentName"] == "n" * 500
 
 
 @pytest.mark.parametrize(
