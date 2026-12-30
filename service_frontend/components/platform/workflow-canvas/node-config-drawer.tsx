@@ -10,7 +10,7 @@
  * IF nodes render a `<RuleBuilder>` over the upstream run-context facts.
  * Read-only unless the form's Edit toggle is on.
  */
-import { useEffect, useState } from 'react';
+import { useEffect, useId, useState } from 'react';
 import {
   ArrowDown,
   ArrowUp,
@@ -1483,6 +1483,7 @@ function HostListPicker({
   onChange,
   onError,
   ariaLabel,
+  help,
   disabled,
 }: {
   kind: keyof typeof HOST_LISTS;
@@ -1493,9 +1494,11 @@ function HostListPicker({
   onChange: (value: string | string[]) => void;
   onError: (message: string) => void;
   ariaLabel: string;
+  help?: string;
   disabled: boolean;
 }) {
   const words = HOST_LISTS[kind];
+  const helpId = useId();
   const [listed, setListed] = useState<{ id: string; name: string }[] | null>(null);
   const [failed, setFailed] = useState(false);
   useEffect(() => {
@@ -1547,17 +1550,27 @@ function HostListPicker({
       />
     );
   }
-  return (
+  const select = (
     <SearchSelect
       options={optional ? [{ value: ANYONE, label: 'Anyone' }, ...options] : options}
       value={listed === null ? null : (picked[0] ?? null)}
       onChange={(v) => onChange(v === ANYONE ? '' : v)}
       ariaLabel={ariaLabel}
+      ariaDescribedBy={help ? helpId : undefined}
       placeholder={listed === null ? words.loading : optional ? 'Anyone' : words.choose}
       searchPlaceholder={words.search}
       emptyText={words.empty}
       disabled={off}
     />
+  );
+  if (!help) return select;
+  return (
+    <>
+      {select}
+      <p id={helpId} className="text-2xs text-muted-foreground">
+        {help}
+      </p>
+    </>
   );
 }
 
@@ -2235,6 +2248,7 @@ export function NodeConfigDrawer({
           key={`${node.id}:${field.key}`}
           kind="aiAgents"
           host={hostAiAgents}
+          help={hostAiAgents?.help?.trim()}
           multiple={false}
           value={value}
           onChange={(v) => onConfigChange(node.id, { [field.key]: v })}
