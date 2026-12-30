@@ -13,6 +13,8 @@ export type {
   HostContactField,
   HostContactFields,
   ContactTagCreator,
+  HostAiAgent,
+  HostAiAgents,
   HostStaff,
   HostStaffMember,
   IncomingWebhooks,
