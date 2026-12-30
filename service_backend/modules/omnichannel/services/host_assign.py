@@ -41,6 +41,7 @@ MODES = (
 )
 LIST_MODES = ("round_robin", "least_open")
 MAX_STAFF = 50
+MAX_HOST_TEXT = 500
 
 
 def _declares_input(actions: List[Dict[str, Any]], action_key: str, input_key: str) -> bool:
@@ -134,7 +135,7 @@ def _result_of(reply: Dict[str, Any]) -> Dict[str, Any]:
 
 
 def _text(value: Any) -> str:
-    return value.strip() if isinstance(value, str) else ""
+    return value.strip()[:MAX_HOST_TEXT] if isinstance(value, str) else ""
 
 
 def _started_by_message(contact: Contact, ctx: Dict[str, Any]) -> str:
@@ -153,7 +154,9 @@ def _agent_outputs(result: Dict[str, Any]) -> Dict[str, Any]:
     return {
         **_outputs("", "", assigned, assigned, ""),
         "agentName": _text(result.get("agentName")),
-        "whyNot": "" if assigned else _text(result.get("why")) or _text(result.get("reason")),
+        "whyNot": ""
+        if assigned
+        else _text(result.get("why")) or _text(result.get("reason")) or "The host gave no reason.",
     }
 
 
@@ -197,8 +200,9 @@ def omnichannel_assign_to(
     if mode == AI_AGENT and not supports_ai_agent(connection.actions_json):
         raise ActionError("The host app does not support giving a chat to an AI agent.")
     if ctx.get("_workflow.sandboxOnly") is True or ctx.get("_workflow.isTest") is True:
-        nobody = _agent_outputs({"assigned": False}) if mode == AI_AGENT else _outputs("", "", False, False, "")
-        return {**nobody, "ok": True, "skipped": True}
+        # Nobody was asked, so there is no reason to give.
+        agent_outputs = {"agentName": "", "whyNot": ""} if mode == AI_AGENT else {}
+        return {**_outputs("", "", False, False, ""), **agent_outputs, "ok": True, "skipped": True}
 
     if mode == AI_AGENT:
         message_id = _started_by_message(contact, ctx)
