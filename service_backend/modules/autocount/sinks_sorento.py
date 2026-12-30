@@ -462,6 +462,35 @@ PROJECT_REGISTRATIONS_CONTRACT_VERSION = ContractVersion(2, 15)
 # document over it goes alone). Records with no RTF chunk exactly as before.
 FURTHER_DESC_RTF_CHUNK_BYTES = 8 * 1024 * 1024
 
+# PO-FURTHER-DESC - one document cannot be split over two requests, and the
+# notes of a live PO reach 153 MB. Its largest notes are left out until the rest
+# total at most this many bytes AS SENT (JSON), under the CRM's 50 MB request limit.
+FURTHER_DESC_DOC_MAX_BYTES = 20 * 1024 * 1024
+
+
+def _drop_notes_over_document_cap(body: Dict[str, Any]) -> None:
+    """Leave out ``body``'s largest line notes over ``FURTHER_DESC_DOC_MAX_BYTES``.
+
+    The key is dropped, never nulled: absent keeps the CRM's stored note."""
+    sized = [
+        (len(json.dumps(line["further_description_rtf"], ensure_ascii=False).encode("utf-8")), line)
+        for line in body.get("lines") or ()
+        if isinstance(line.get("further_description_rtf"), str)
+    ]
+    total = sum(size for size, _ in sized)
+    dropped = 0
+    for size, line in sorted(sized, key=lambda item: item[0], reverse=True):
+        if total <= FURTHER_DESC_DOC_MAX_BYTES:
+            break
+        del line["further_description_rtf"]
+        total -= size
+        dropped += 1
+    if dropped:
+        logger.warning(
+            "autocount: document %s has more than %d bytes of line notes - its %d largest were not sent",
+            body.get("source_ref") or "<unknown document>", FURTHER_DESC_DOC_MAX_BYTES, dropped,
+        )
+
 
 def _rtf_bytes(record: Any) -> int:
     total = 0
@@ -1169,6 +1198,9 @@ class SorentoSink:
             for body in out:
                 for line in body.get("lines") or ():
                     line.pop("further_description_rtf", None)
+        else:
+            for body in out:
+                _drop_notes_over_document_cap(body)
         return out
 
     # ── HTTP ────────────────────────────────────────────────────────────────
@@ -1291,14 +1323,10 @@ class SorentoSink:
         # of an INITIAL LOAD (the activation gate, AC-22-18) is routinely larger
         # than one batch, and an over-size body is a 413 - which would make the
         # gate un-passable on precisely the companies that most need it.
-        # SS-KNOCKOFFS-NULL-KEY 2a: an entity with a per-POST line cap (only
-        # ar_outstanding) is sliced by the SAME chunks as ``write_batch``
-        # (``_to_records`` is one-to-one, order kept); every other entity
-        # keeps the plain ``batch_size`` slicing.
-        if self.entity_type in _CHUNK_MAX_LINES:
-            sizes = [len(chunk) for chunk in chunk_for_entity(self.entity_type, records, self.batch_size)]
-        else:
-            sizes = [self.batch_size] * ((len(projected) + self.batch_size - 1) // self.batch_size)
+        # Sliced by the SAME chunks as ``write_batch`` (``_to_records`` is
+        # one-to-one, order kept): the open-document cap of ar_outstanding
+        # (SS-KNOCKOFFS-NULL-KEY 2a) and the line-note bytes (PO-FURTHER-DESC).
+        sizes = [len(chunk) for chunk in chunk_for_entity(self.entity_type, records, self.batch_size)]
         start = 0
         for size in sizes:
             body = self._post(projected[start : start + size], dry_run=True)

@@ -179,6 +179,10 @@ def test_a_hand_edited_check_is_left_alone_with_one_warning(db, caplog):
     assert len([r for r in caplog.records if config_id in r.getMessage()]) == 1
 
 
+def test_the_frozen_po_text_is_the_one_spo_still_uses():
+    assert _frozen(ENTITY_PURCHASE_ORDER) == SPO_PRESET.fingerprint_query
+
+
 def test_an_spo_task_is_never_touched(db):
     company, config_id = _stored(db, "AED_FP", ENTITY_SHIPPING_ORDER, SPO_PRESET.fingerprint_query)
     assert _backfill(db) == 0
