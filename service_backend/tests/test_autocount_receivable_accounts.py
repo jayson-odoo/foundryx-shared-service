@@ -611,10 +611,10 @@ def test_deleted_accounts_take_the_same_number_of_queries_however_many(rig):
     sa.event.listen(app, "before_cursor_execute", lambda c, cur, sql, params, ctx, many: seen.append(sql))
 
     def queries(keys) -> int:
-        seen.clear()
         gone = [f"{BOOK}:debtor:{100 + n}" for n in keys]
         args = {"tenant_id": DEFAULT_TENANT_ID, "company_id": rig.company.id}
         rig.db.refresh(job)
+        seen.clear()
         assert _stage_gone_receivable_accounts(rig.db, job, gone, **args) == len(gone)
         rig.db.flush()
         return len(seen)
