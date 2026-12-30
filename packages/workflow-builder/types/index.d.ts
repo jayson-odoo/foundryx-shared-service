@@ -95,7 +95,8 @@ export interface WorkflowBuilderAdapter {
    * offered. */
   staff?: HostStaff;
   /** The host's AI agents for the Assign to step. Omitted: the step does not
-   * offer "An AI agent". */
+   * offer "An AI agent". A host without agents omits it, because an empty
+   * list still offers the way. */
   aiAgents?: HostAiAgents;
   /** Makes contact tags from the tag pickers; `createKeyAdapter` sets it. */
   tags?: ContactTagCreator;
@@ -182,6 +183,9 @@ export interface HostAiAgents {
   /** The agents that may be given a chat. Read each time the step's drawer
    * opens. */
   list(): Promise<HostAiAgent[]>;
+  /** One line shown under the list of agents, in the host's own words.
+   * Omitted: nothing is shown. */
+  help?: string;
 }
 
 /** One field a host lists for the Update contact field step. */
