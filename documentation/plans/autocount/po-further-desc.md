@@ -1,6 +1,6 @@
 # PO-FURTHER-DESC - the AutoCount further description reaches the CRM lines
 
-Owner R1554 (30 Dec). Cause: `AUTOCOUNT_SINK_LINE_NOTES` is off (`app/config.py:764`), so every bulk push
+Owner R1554 (30 Dec). Cause: the server setting `AUTOCOUNT_SINK_LINE_NOTES` was off, so every bulk push
 drops `further_description_rtf`. The CRM side is ready.
 
 ## Facts (AutoCount AED_SORENTO, SELECT only, 30 Dec; documents dated from 2026-01-01)
@@ -23,7 +23,8 @@ Sizes count only the notes under the 2 MiB per-line cap, in characters (RTF is a
 - AC-3 The SO and PO line check also reads the notes, so a note-only change re-sends its document.
 - AC-4 Existing SO and PO tasks on the preset line check move to the new text and their stored checks reset (the next
   run seeds; nothing is re-sent). A hand-edited check is left alone with one warning.
-- AC-5 The switch stays off by default; turning it on is a server setting.
+- AC-5 The switch is a field of the Sorento connection ("Send line notes", Settings > Integrations), Off by default
+  and read on every push. The server setting is removed (owner rule X14: no integration switch in the environment).
 
 ## Line check cost
 Two values per document: the total note length, and a checksum over notes up to 8,000 bytes. Longer notes (pictures)
@@ -31,8 +32,7 @@ count by length only: reading them on every check would be slow. A same-length e
 when AutoCount stamps the header `LastModified` (a compared column by default). SPO is unchanged (it sends no notes).
 
 ## Rollout
-Exact commands and the check after each: the production runbook in PR 548. The deploy now renders
-`AUTOCOUNT_SINK_LINE_NOTES` from the repository variable of the same name (`deploy.yml`); before, it never did.
+Exact commands and the check after each: the production runbook in PR 548. The switch needs no deploy.
 
 Reuse ladder: rung 1 (setting) for the send; rung 4 (small change to the existing chunker and line check) because one
 document can exceed any request limit.

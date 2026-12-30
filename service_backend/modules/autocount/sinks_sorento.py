@@ -219,6 +219,13 @@ _TRANSIENT_HTTP_STATUS = frozenset({502, 503, 504})
 # operator flips this on the Sorento connection's own edit form during a
 # backlog drain, no deploy. See ``SorentoSink._resolve_concurrency``.
 SINK_CONCURRENCY_KEY = "sinkConcurrency"
+# PO-FURTHER-DESC - the connection's own switch for the raw line notes on bulk
+# sales / purchase order pushes. Only a stored "on" sends them.
+SEND_LINE_NOTES_KEY = "sendLineNotes"
+
+
+def sends_line_notes(config: Optional[Dict[str, Any]]) -> bool:
+    return (config or {}).get(SEND_LINE_NOTES_KEY) == "on"
 
 # Entities whose ``retryable`` is EXPECTED, not a defect (AC-22-23, extended
 # S5/AC-22-24): a product's ``category_code``/``uom_code`` may legitimately
@@ -1012,7 +1019,7 @@ class SorentoSink:
         self.advertised_contract_version: Optional[ContractVersion] = None
         # SS-SO-CREATED-BY - True keeps the raw line notes
         # (`further_description_rtf`) off the wire whatever the CRM accepts.
-        # Set by ``sink_for_company`` from ``settings.autocount_sink_line_notes``.
+        # Set by ``sink_for_company`` from the connection's ``sendLineNotes``.
         self.omit_line_notes = False
         # F172 - set once `_customer_contract` could not read the version, so
         # this sink does not ask again.

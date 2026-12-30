@@ -4,8 +4,8 @@
 crew test copy
 
 ## Setup
-- Shared Service test copy with a purchase order task on the AutoCount test book (db3), line note sending switched on.
-- A CRM test copy as its target.
+- Shared Service test copy with a purchase order task on the AutoCount test book (db3).
+- A CRM test copy as its target. In the Shared Service, Settings > Integrations, its Sorento connection has "Send line notes" set to On (it starts Off).
 - One test PO in db3 with two lines, the first with a further description "Colour: white".
 
 ## Steps

@@ -192,9 +192,10 @@ One document's notes total at most 20 MiB as sent (`FURTHER_DESC_DOC_MAX_BYTES`)
 left out the same way, with one warning naming the document. The CRM re-pull below fills those. A dry run is
 split like the push.
 
-**Off on bulk pushes (SS-SO-CREATED-BY).** `AUTOCOUNT_SINK_LINE_NOTES` (default false) keeps the key off
-every sync, Repush and approval, whatever the CRM advertises. Switch it on only when every proxy in front of
-the CRM takes at least 25 MB per request. A single write-back document still carries it.
+**Off on bulk pushes (SS-SO-CREATED-BY).** The Sorento connection's "Send line notes" field (`sendLineNotes`,
+Settings > Integrations, default Off, read on every push, no deploy) keeps the key off every sync, Repush and
+approval, whatever the CRM advertises. Set it to On only when every proxy in front of the CRM takes at least
+25 MB per request. A single write-back document still carries it.
 
 - SO: the preset line query already selects `FurtherDescription`. The preset adds a second row
   for it, `FurtherDescription -> further_description_rtf` (`raw_text`).
@@ -214,7 +215,7 @@ the CRM takes at least 25 MB per request. A single write-back document still car
   Each `Details[]` row carries the stored `FurtherDescription` unchanged, read through the company's
   line-notes database connection. If no connection is set, or the read fails, the rows carry no
   `FurtherDescription` key at all, never a guessed value. Repush on the task is the SS-side
-  alternative, only while `AUTOCOUNT_SINK_LINE_NOTES` is true.
+  alternative, only while "Send line notes" is On.
 
 ## 8. Customer area as `region` (SS-DEBTOR-AREA-REGION)
 

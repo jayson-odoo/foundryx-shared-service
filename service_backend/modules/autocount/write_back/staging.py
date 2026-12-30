@@ -204,7 +204,7 @@ class DocStager:
                     info = probe() if callable(probe) else None
                     sink.advertised_contract_version = getattr(info, "version", None)
                 # One document at a time has always carried its notes; the
-                # `autocount_sink_line_notes` switch is for the bulk pushes.
+                # connection's `sendLineNotes` switch is for the bulk pushes.
                 sink.omit_line_notes = False
                 results = sink.write_batch([record], request_id=request_id)
                 return bool(results) and all(getattr(r, "ok", True) is not False for r in results)
