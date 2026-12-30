@@ -50,7 +50,7 @@ def _yes(**over):
 
 
 def _no(**over):
-    return _yes(assigned=False, reason="person_has_chat", **over)
+    return _yes(**{"assigned": False, "reason": "person_has_chat", **over})
 
 
 @pytest.fixture
@@ -232,7 +232,7 @@ def test_a_timeout_fails_the_step(client, session_factory, world, host_stream, m
 
     monkeypatch.setattr(http_actions.httpx.Client, "stream", late)
     _, (status, _, nodes, _) = _run_agent(client, session_factory, world, host_stream, None)
-    assert status == RUN_FAILED and "timed out" in nodes["assign"][2]
+    assert status == RUN_FAILED and "ReadTimeout" in nodes["assign"][2]
 
 
 def test_a_second_try_sends_the_same_request(client, session_factory, world, host_stream, monkeypatch):
@@ -282,7 +282,7 @@ def _sent_input(session_factory, world, host_stream, doc, **event):
 def test_the_host_gets_the_id_its_message_webhook_carries(
     client, session_factory, world, host_stream, monkeypatch
 ):
-    from modules.omnichannel.services import inbound_service
+    from modules.omnichannel.services import webhook_delivery
 
     webhook_ids = []
 
@@ -290,7 +290,7 @@ def test_the_host_gets_the_id_its_message_webhook_carries(
         if event == "message.inbound":
             webhook_ids.append(data()["message"]["id"])
 
-    monkeypatch.setattr(inbound_service, "enqueue_event", keep)
+    monkeypatch.setattr(webhook_delivery, "enqueue_event", keep)
     _register(client, world["hdr"], *_declared(), _ai_action(message=True))
     calls, (status, error, _, _) = _run_agent(client, session_factory, world, host_stream, _yes())
     assert status == RUN_SUCCESS, error
