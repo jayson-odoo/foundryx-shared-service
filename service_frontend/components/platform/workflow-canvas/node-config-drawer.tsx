@@ -1526,7 +1526,7 @@ function HostListPicker({
   if (listed !== null) {
     for (const id of picked) {
       if (!options.some((o) => o.value === id)) {
-        options.push({ value: id, label: failed ? words.unnamed : 'No longer listed' });
+        options.push({ value: id, label: failed || !host ? words.unnamed : 'No longer listed' });
       }
     }
   }
