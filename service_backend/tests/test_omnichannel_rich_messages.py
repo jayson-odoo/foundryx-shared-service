@@ -625,6 +625,50 @@ def test_inbound_status_receipt_publishes_ws(session_factory, monkeypatch):
     assert status_evs and status_evs[-1]["deliveryStatus"] == "DELIVERED"
 
 
+def _failed_status(error: dict) -> dict:
+    from modules.omnichannel.adapters.whatsapp_cloud import WhatsAppCloudAdapter
+
+    payload = {"entry": [{"changes": [{"field": "messages", "value": {
+        "metadata": {"phone_number_id": "pn-st"},
+        "statuses": [{"id": "wamid.out-1", "status": "failed", "errors": [error]}],
+    }}]}]}
+    [event] = WhatsAppCloudAdapter().parse_inbound(payload)
+    return event
+
+
+def test_failed_status_keeps_the_reason_beside_the_title():
+    """Meta's title alone ("Media upload error") does not say what to correct."""
+    event = _failed_status({
+        "code": 131053,
+        "title": "Media upload error",
+        "message": "Media upload error",
+        "error_data": {"details": "Audio file must have one channel."},
+    })
+    assert event["error_code"] == "131053"
+    assert event["error_message"] == "Media upload error: Audio file must have one channel."
+
+
+@pytest.mark.parametrize("error_data", [None, "text", [], {}, {"details": None}, {"details": 7},
+                                        {"details": " "}, {"details": "Media upload error"}])
+def test_failed_status_without_a_reason_keeps_the_title(error_data):
+    event = _failed_status({"code": 131053, "title": "Media upload error", "error_data": error_data})
+    assert event["error_message"] == "Media upload error"
+
+
+def test_failed_status_with_a_reason_only():
+    assert _failed_status({"code": 1, "error_data": {"details": "No title."}})["error_message"] == "No title."
+
+
+@pytest.mark.parametrize("number", ["60123456789", "+60 12-345 6789", "+1 (555) 010-0199"])
+def test_failed_status_reason_holds_no_phone_number(number):
+    message = _failed_status({
+        "code": 131026,
+        "title": "Message undeliverable",
+        "error_data": {"details": f"Recipient {number} is over 512 KB of 16777216 bytes."},
+    })["error_message"]
+    assert message == "Message undeliverable: Recipient [number] is over 512 KB of 16777216 bytes."
+
+
 # ── media pipeline unit checks (sniff) ───────────────────────────────────────
 def test_sniff_rejects_executable():
     from modules.omnichannel.services.media_pipeline import detect_media_mime
