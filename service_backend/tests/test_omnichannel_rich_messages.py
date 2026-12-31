@@ -199,7 +199,7 @@ def test_voice_transcode_failure_marks_failed(client, session_factory, monkeypat
     assert res.json()["deliveryStatus"] == "FAILED"
 
 
-def _recording(tmp_path, channels: int) -> bytes:
+def _recording(tmp_path, channels: int, times: str = "anull") -> bytes:
     """One second of made-up sound, recorded as a browser does (webm/opus)."""
     import subprocess
 
@@ -208,7 +208,7 @@ def _recording(tmp_path, channels: int) -> bytes:
     out = tmp_path / f"recording-{channels}.webm"
     subprocess.run(
         [_ffmpeg_exe(), "-y", "-f", "lavfi", "-i", "sine=frequency=440:duration=1",
-         "-ac", str(channels), "-ar", "48000", "-c:a", "libopus", "-b:a", "192k", str(out)],
+         "-af", times, "-ac", str(channels), "-ar", "48000", "-c:a", "libopus", "-b:a", "192k", str(out)],
         capture_output=True,
         check=True,
     )
@@ -224,6 +224,34 @@ def test_voice_note_is_ogg_opus_with_one_channel(tmp_path, channels):
     assert out[:4] == b"OggS"
     head = out.index(b"OpusHead")
     assert out[head + 9] == 1  # RFC 7845 5.1: the channel count
+
+
+def _packet_times(ogg: bytes) -> tuple[list[int], int]:
+    """The sound that is counted at the end of every page (RFC 3533 6, RFC 7845 4), and how
+    much sound the file really holds, both in samples."""
+    said, packets, at = [], 0, 0
+    while at < len(ogg):
+        assert ogg[at : at + 4] == b"OggS"
+        lacing = ogg[at + 27 : at + 27 + ogg[at + 26]]
+        position = int.from_bytes(ogg[at + 6 : at + 14], "little", signed=True)
+        ended = sum(1 for size in lacing if size < 255)
+        if position > 0:  # the two header pages stand at 0
+            packets += ended
+            said.append(position)
+        at += 27 + len(lacing) + sum(lacing)
+    return said, packets * 960  # 20 ms at 48 kHz, as ffmpeg makes them
+
+
+def test_voice_note_has_no_holes_in_its_times(tmp_path):
+    """A recording can have gaps in its times. The note that leaves runs through: its times say
+    as much sound as the file holds."""
+    from modules.omnichannel.services.media_pipeline import transcode_voice
+
+    whole = _recording(tmp_path, 1)
+    holes = _recording(tmp_path, 1, "asetpts=if(gt(T\\,0.5)\\,PTS+0.7/TB\\,PTS+0.25/TB)")
+    for recording in (whole, holes):
+        said, there = _packet_times(transcode_voice(recording))
+        assert there - 960 <= said[-1] <= there
 
 
 # ── AC-12-12 caps clamp + reject ─────────────────────────────────────────────
