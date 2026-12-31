@@ -199,16 +199,16 @@ def test_voice_transcode_failure_marks_failed(client, session_factory, monkeypat
     assert res.json()["deliveryStatus"] == "FAILED"
 
 
-def _recording(tmp_path, channels: int) -> bytes:
-    """One second of made-up sound, recorded as a browser does (webm/opus)."""
+def _recording(tmp_path, channels: int, times: str = "anull") -> bytes:
+    """Three seconds of made-up sound, recorded as a browser does (webm/opus)."""
     import subprocess
 
     from modules.omnichannel.services.media_pipeline import _ffmpeg_exe
 
     out = tmp_path / f"recording-{channels}.webm"
     subprocess.run(
-        [_ffmpeg_exe(), "-y", "-f", "lavfi", "-i", "sine=frequency=440:duration=1",
-         "-ac", str(channels), "-ar", "48000", "-c:a", "libopus", "-b:a", "192k", str(out)],
+        [_ffmpeg_exe(), "-y", "-f", "lavfi", "-i", "sine=frequency=440:duration=3",
+         "-af", times, "-ac", str(channels), "-ar", "48000", "-c:a", "libopus", "-b:a", "192k", str(out)],
         capture_output=True,
         check=True,
     )
@@ -224,6 +224,42 @@ def test_voice_note_is_ogg_opus_with_one_channel(tmp_path, channels):
     assert out[:4] == b"OggS"
     head = out.index(b"OpusHead")
     assert out[head + 9] == 1  # RFC 7845 5.1: the channel count
+
+
+def _pages(ogg: bytes) -> list[tuple[int, int]]:
+    """For every page with sound: the samples it says have passed (RFC 3533 6) and the samples
+    the file really holds up to there."""
+    pages, held, at = [], 0, 0
+    while at < len(ogg):
+        assert ogg[at : at + 4] == b"OggS"
+        lacing = ogg[at + 27 : at + 27 + ogg[at + 26]]
+        said = int.from_bytes(ogg[at + 6 : at + 14], "little", signed=True)
+        if said > 0:  # the two header pages stand at 0
+            held += 960 * sum(1 for size in lacing if size < 255)  # 20 ms at 48 kHz
+            pages.append((said, held))
+        at += 27 + len(lacing) + sum(lacing)
+    return pages
+
+
+def _without_start_delay(webm: bytes) -> bytes:
+    """The same recording, its header says 0 for the delay at the start (CodecDelay, 56AA)."""
+    at = webm.index(b"\x56\xaa\x83") + 3
+    return webm[:at] + bytes(3) + webm[at + 3 :]
+
+
+@pytest.mark.parametrize("fault", ["none", "start", "holes"])
+def test_voice_note_says_as_much_sound_as_it_holds(tmp_path, fault):
+    """WhatsApp refuses a note whose pages say another time than the sound they hold (131053,
+    "Media file scrutiny"). The times of a recording can be off from the start or have holes."""
+    from modules.omnichannel.services.media_pipeline import transcode_voice
+
+    holes = "asetpts=if(gt(T\\,0.5)\\,PTS+0.7/TB\\,PTS+0.25/TB)"
+    recording = _recording(tmp_path, 1, holes if fault == "holes" else "anull")
+    if fault == "start":
+        recording = _without_start_delay(recording)
+    *pages, (said, held) = _pages(transcode_voice(recording))
+    assert [page for page in pages if page[0] != page[1]] == []
+    assert held - 960 <= said <= held  # the last page may cut the end (RFC 7845 4)
 
 
 # ── AC-12-12 caps clamp + reject ─────────────────────────────────────────────
@@ -1718,3 +1754,62 @@ def test_gateway_reaction_cross_workspace_404(client, session_factory):
     )
     assert res.status_code == 404
     assert _reactions_count(session_factory) == 0
+
+
+def test_voice_note_carries_no_tags_of_the_recording(tmp_path):
+    """The tags of the recording do not travel to the customer; the sound is taken at 48 kHz."""
+    import subprocess
+
+    from modules.omnichannel.services.media_pipeline import _ffmpeg_exe, transcode_voice
+
+    out = tmp_path / "tagged.webm"
+    subprocess.run(
+        [_ffmpeg_exe(), "-y", "-f", "lavfi", "-i", "sine=frequency=440:duration=1:sample_rate=24000",
+         "-metadata", "title=made-up title", "-c:a", "libopus", str(out)],
+        capture_output=True,
+        check=True,
+    )
+    note = transcode_voice(out.read_bytes())
+    assert b"made-up title" in out.read_bytes()
+    assert b"made-up title" not in note
+    head = note.index(b"OpusHead")
+    assert int.from_bytes(note[head + 12 : head + 16], "little") == 48000  # the input rate
+
+
+def _uploaded(monkeypatch, content: bytes, mime: str) -> bytes:
+    """The body of the upload that WhatsApp gets."""
+    import httpx
+
+    from app.config import settings
+    from modules.omnichannel.adapters.whatsapp_cloud import WhatsAppCloudAdapter
+
+    monkeypatch.setattr(settings, "meta_app_id", "test-app-id")
+    monkeypatch.setattr(settings, "meta_app_secret", "test-app-secret")
+    bodies = []
+
+    def answer(request):
+        bodies.append(request.read())
+        return httpx.Response(200, json={"id": "media-1"})
+
+    adapter = WhatsAppCloudAdapter(client=httpx.Client(transport=httpx.MockTransport(answer)))
+    assert adapter.upload_media({"access_token": "tok"}, "pn-1", content, mime) == "media-1"
+    return bodies[0]
+
+
+def test_a_voice_note_is_uploaded_with_its_codec_and_extension(monkeypatch, tmp_path):
+    """WhatsApp's table takes ogg with OPUS only, not base audio/ogg, and asks for a file name
+    that fits the type."""
+    from modules.omnichannel.services.media_pipeline import transcode_voice
+
+    body = _uploaded(monkeypatch, transcode_voice(_recording(tmp_path, 1)), "audio/ogg")
+    assert b'name="type"\r\n\r\naudio/ogg; codecs=opus\r\n' in body
+    assert b'filename="voice.ogg"\r\nContent-Type: audio/ogg; codecs=opus\r\n' in body
+
+
+@pytest.mark.parametrize(
+    ("content", "mime"), [(PNG, "image/png"), (b"OggS" + b"\x00" * 24 + b"\x01vorbis", "audio/ogg")]
+)
+def test_any_other_file_is_uploaded_as_before(monkeypatch, content, mime):
+    body = _uploaded(monkeypatch, content, mime)
+    assert f'name="type"\r\n\r\n{mime}\r\n'.encode() in body
+    assert f'filename="upload"\r\nContent-Type: {mime}\r\n'.encode() in body

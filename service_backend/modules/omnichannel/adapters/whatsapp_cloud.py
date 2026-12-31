@@ -49,6 +49,15 @@ logger = logging.getLogger(__name__)
 _PHONE_LIKE_RE = re.compile(r"(?<!\w)\+?\(?\d(?:[\s().\u2010-\u2013-]{0,2}\d){8,14}(?!\d)")
 
 
+def _upload_name_and_type(content: bytes, mime: str) -> tuple[str, str]:
+    """The file name and the type an upload is declared with. Meta takes ogg with "OPUS codecs
+    only; base audio/ogg not supported" and asks for an extension that fits the type (#552).
+    What is Opus is read from the file: ``OpusHead`` stands on its first page (RFC 7845)."""
+    if mime == "audio/ogg" and b"OpusHead" in content[:512]:
+        return "voice.ogg", "audio/ogg; codecs=opus"
+    return "upload", mime
+
+
 def _status_error_text(err: Dict[str, Any]) -> Optional[str]:
     """Meta's title of a failed status with its reason (``error_data.details``)
     behind it: the title alone ("Media upload error") does not say what was wrong
@@ -405,12 +414,13 @@ class WhatsAppCloudAdapter(MetaGraphMixin):
 
             return f"media.dev-{uuid.uuid4().hex[:12]}"
         token = credentials.get("access_token", "")
+        name, declared = _upload_name_and_type(content, mime)
         client = self._http()
         try:
             resp = client.post(
                 f"{self._base}/{phone_number_id}/media",
-                data={"messaging_product": "whatsapp", "type": mime},
-                files={"file": ("upload", content, mime)},
+                data={"messaging_product": "whatsapp", "type": declared},
+                files={"file": (name, content, declared)},
                 headers={"Authorization": f"Bearer {token}"},
             )
             if resp.status_code != 200:
