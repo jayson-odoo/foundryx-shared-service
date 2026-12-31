@@ -10,6 +10,7 @@
 >
 > | Date | Change |
 > |----|----|
+> | **2026-12-30** | **Assign to: an AI agent** (section 6c). The step can give a chat to one of your AI agents, once your app declares `assign_ai_agent` with the input `alsoFromPerson` and your frontend passes `adapter.aiAgents` (builder package 0.7.0). Additive: without them nothing changes, and Call Host App steps that name `assign_ai_agent` keep working. |
 > | **2026-12-28** | **The channel of a host call** (section 6c). `assign_staff`, `update_field` and `read_contact` now also carry `channelId` when the trigger names no channel (a tag, a closed conversation, a field, a lifecycle stage): the channel of the contact's latest message when the run started, or the one the run itself wrote on. A trigger that names a channel keeps it. A Call Host App action that declares an optional `channelId` input gets it too when the author left it empty. The `host.action` event does not change. Additive. |
 > | **2026-12-28** | **A changed host address needs the secret** (section 6c). `PUT /host-connection` and `PUT /host-connection/this-key` answer `422 invalid_request` when `url` changes and `secret` is missing; send the current secret or a new one. A PUT with the same `url` still needs no secret. |
 > | **2026-12-28** | **Trigger filters and close values** (section 6c). Conversation opened and closed take `source`; Lifecycle updated takes several stages; a close gives later steps its times, message counts and assignee. Additive: a stored single stage id keeps working. |
@@ -1104,9 +1105,41 @@ Later steps read `nodes.<nodeId>.staffId`, `.staffName`, `.assigned`, `.changed`
 
 In the builder package the step picks people from the staff list your frontend passes as `adapter.staff` (package 0.5.0 or later); without it the step is not offered.
 
+#### Giving the chat to an AI agent
+
+The step gets one more way, "An AI agent" (`mode` `ai_agent`), when your app also declares the action `assign_ai_agent` with the input `alsoFromPerson` (`boolean`). `assign_staff` with `mode` stays needed for the step itself. Without the input the catalog does not list the way, save, validate and publish answer `422 invalid_definition` (`details.field` `mode`), and a run of an already published step fails.
+
+Declare `alsoFromPerson`, and `triggerMessageId` below if you want it, with `"required": false`. A required input would also be asked of your Call Host App steps that name `assign_ai_agent` without it: they can no longer be saved or published, and a run of a published one fails.
+
+A node config is `{ "contactId", "mode": "ai_agent", "agentId", "alsoFromPerson" }`. `alsoFromPerson` is a JSON boolean; anything else, also the text `"true"`, is sent as `false`. The signed `POST` has `action` `assign_ai_agent` and this `input`:
+
+```json
+{ "contactId": "<contact id>", "channelId": "<channel id>", "agentId": "agent_1", "alsoFromPerson": false,
+  "triggerMessageId": "<message id>" }
+```
+
+* `alsoFromPerson` is always there, `true` or `false`: may the agent take a chat that a person has.
+* `channelId` is there when there is one; see "The channel of a call" below.
+* `triggerMessageId` is sent only when you declare that input (`text`). It is the id of the message that started the run, the same as `data.message.id` of your `message.inbound` webhook. It is absent when no message started the run (a tag, a field, a stage, an opened conversation), when another automation started it, or when the step names another contact than the one who wrote it. After an Ask a question step it is still the message that started the run, not the answer. The call can arrive before the webhook.
+
+Answer `200`, also when the agent does not get the chat:
+
+```json
+{ "result": { "assigned": false, "reason": "person_has_chat", "why": "A person has this chat.",
+              "agentId": "agent_1", "agentName": "Sales helper" } }
+```
+
+`assigned` must be a boolean. A "no" does not fail the run. A non-2xx answer, no answer within 15 seconds or an answer with no `result.assigned` fails the step; it is not retried. A repeat of one `X-Fx-Idempotency-Key` must answer what the first call answered.
+
+Later steps read `.assigned`, `.agentName` and `.whyNot`: your `why`, else your `reason`, else "The host gave no reason.", and empty when the agent got the chat. `.agentName` and `.whyNot` are cut at 500 characters. `.changed` is the same as `.assigned`; `.staffId`, `.staffName` and `.skippedStaff` are empty, because an agent is not one of your staff.
+
+In the builder package (0.7.0 or later) the agents come from `adapter.aiAgents`; without it the way is not offered. Omit it when you have no agents: an empty list still offers the way. An optional `aiAgents.help` is one line in your own words, shown under the list of agents.
+
+Order of deployment: first your frontend with that package version and `adapter.aiAgents`, and your handler for the call; last, register the action with `alsoFromPerson` and `triggerMessageId`, both with `"required": false`. An older builder shows the agent as a text field.
+
 ### The channel of a call
 
-The signed calls `assign_staff`, `update_field` and `read_contact` name the conversation they mean with `channelId`:
+The signed calls `assign_staff`, `assign_ai_agent` (from the Assign to step), `update_field` and `read_contact` name the conversation they mean with `channelId`:
 
 * When the trigger names a channel (message received, conversation opened), it is that channel for the whole run, also after the run itself writes on another one.
 * When it names none (for example a tag, a field or a lifecycle stage), it is the channel of the contact's latest message when the run started, incoming or sent by your side.

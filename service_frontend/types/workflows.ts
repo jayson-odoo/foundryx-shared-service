@@ -163,6 +163,8 @@ export interface NodeFieldDef {
     // One / several of the host app's own staff (`BuilderAdapter.staff`).
     | 'hostStaff'
     | 'hostStaffList'
+    // One of the host app's own AI agents (`BuilderAdapter.aiAgents`).
+    | 'hostAiAgent'
     // A stored upload or an https link (`BuilderAdapter.files`).
     | 'omnichannelFile'
     | 'aiAgent'
