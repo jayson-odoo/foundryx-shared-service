@@ -47,6 +47,9 @@ case "$args" in
     [ -z "$FAKE_STUDIO_BREAKS" ] || touch "$FAKE_LOG.studio_died"
     [ -n "$FAKE_STUDIO_CRASHES$FAKE_STUDIO_BREAKS" ] || touch "$FAKE_LOG.studio_up"
     exit 0 ;;
+  *"compose"*" pull "*)
+    [ -z "$FAKE_PULL_REFUSED" ] || { echo "Error response from daemon: pull access denied, repository does not exist or may require 'docker login'" >&2; exit 1; }
+    exit 0 ;;
   *"inspect --format={{.State.Status}} foundryx_ss_studio")
     [ -n "$FAKE_STUDIO_WAS_UP" ] && [ ! -e "$FAKE_LOG.studio_died" ] || [ -e "$FAKE_LOG.studio_up" ] || { echo "Error: No such object" >&2; exit 1; }
     echo running; exit 0 ;;
@@ -231,6 +234,17 @@ def test_a_worker_that_never_logs_ready_fails_the_deploy_after_the_swap(tmp_path
     assert "DEPLOY FAILED AFTER SWAP (worker_workflow did not prove startup" in out
     # old colour left running for rollback: step 7 never reached
     assert "stop backend_blue" not in calls
+
+
+def test_a_refused_image_download_aborts_with_a_named_reason_and_touches_nothing(tmp_path):
+    """F246: once the image repository is private, a server that is not signed in must say so."""
+    result, calls, active = _run(tmp_path, FAKE_PULL_REFUSED="1")
+    out = result.stdout + result.stderr
+    assert result.returncode != 0
+    assert "DEPLOY ABORTED (the app images could not be downloaded" in out
+    assert "blue keeps serving" in out and "DEPLOY.md 'Private images'" in out
+    assert " up -d" not in calls and "sudo" not in calls
+    assert active is None
 
 
 def test_skip_migrations_is_announced(tmp_path):

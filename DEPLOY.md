@@ -336,6 +336,10 @@ Variable in GitHub and re-run the workflow - never SSH in to hand-edit `.env`.
    validate` / `caddy reload` / `install`. Each swap the script writes:
    ```caddyfile
    icp-demo.foundryx.my {
+       @via_cloudflare remote_ip <Cloudflare's ranges>
+       @not_via_cloudflare not remote_ip <Cloudflare's ranges>
+       vars @via_cloudflare visitor_ip {http.request.header.CF-Connecting-IP}
+       vars @not_via_cloudflare visitor_ip {remote_host}
        @connector_wellknown path /.well-known/oauth-authorization-server/be/* /.well-known/oauth-protected-resource/be/*
        handle @connector_wellknown { reverse_proxy 127.0.0.1:8001 { header_up Host {host} … } }
        handle_path /be/* { reverse_proxy 127.0.0.1:8001 { header_up Host {host} … } }
@@ -345,6 +349,10 @@ Variable in GitHub and re-run the workflow - never SSH in to hand-edit `.env`.
        tls you@foundryx.my
    }
    ```
+   Each `…` also holds `header_up X-Forwarded-For {vars.visitor_ip}`: the visitor's own
+   address, taken from Cloudflare's header only when the connection comes from Cloudflare
+   (F348). The per-address limits and address allowlists read it. The sign-in page's server
+   passes it on to `/auth/login`.
    The `@connector_wellknown` route is for the Claude connector: its MCP resource
    and OAuth issuer are `https://<host>/be/mcp/<product>`, and an MCP client
    discovers OAuth metadata by inserting the well-known segment at the host ROOT
@@ -359,6 +367,24 @@ Variable in GitHub and re-run the workflow - never SSH in to hand-edit `.env`.
    stack, writes the fragment, reloads Caddy; later releases flip to green and back.
    (Manual first run: `IMAGE_TAG=<sha> APP_DOMAIN=icp-demo.foundryx.my
    TLS_EMAIL=you@foundryx.my ./scripts/blue_green_deploy.sh`.)
+
+## Private images
+
+`deploy.yml` pushes the backend, frontend and planner3d-runner images to one Docker Hub
+repository (`IMAGE_REPO`). While that repository is public, anyone can download them (F246).
+To make it private, in this order, so no deploy fails:
+
+1. Docker Hub > Account settings > Personal access tokens: create a token with **Read-only**
+   access. Not the CI token: that one can also write.
+2. On the server, as the deploy user (`SSH_USER`): `docker login -u <Docker Hub user>` and paste
+   the token when it asks. Docker keeps it in that user's `~/.docker/config.json`; nothing goes
+   into `.env`, compose or this repository.
+3. Docker Hub > the repository > Settings: make it private. CI keeps pushing with its own token.
+4. Check: `docker logout` on another machine, then `docker pull <IMAGE_REPO>:backend-<sha>` is
+   refused there, and still works on the server.
+
+A server that is not signed in stops the next deploy at the image download with a named error;
+the running version keeps serving. An image someone downloaded before step 3 stays with them.
 
 ## GitHub secrets / variables
 

@@ -147,3 +147,25 @@ describe('jwt callback update trigger (plan 04 session refresh)', () => {
     expect(token.permissions).toEqual(['users.read']);
   });
 });
+
+describe('authorize() names the visitor to the backend (F348)', () => {
+  beforeEach(() => {
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue(new Response('{}', { status: 401 })));
+  });
+  afterEach(() => {
+    vi.unstubAllGlobals();
+  });
+
+  const sentHeaders = () => new Headers(vi.mocked(fetch).mock.calls[0][1]?.headers);
+
+  it('passes on the address the proxy gave, so the wrong-password limit is per visitor', async () => {
+    const headers = { ...req.headers, 'x-forwarded-for': '203.0.113.9' };
+    await authorize(credentials, { ...req, headers }).catch(() => null);
+    expect(sentHeaders().get('x-forwarded-for')).toBe('203.0.113.9');
+  });
+
+  it('sends no address when the proxy gave none', async () => {
+    await authorize(credentials, req).catch(() => null);
+    expect(sentHeaders().has('x-forwarded-for')).toBe(false);
+  });
+});
