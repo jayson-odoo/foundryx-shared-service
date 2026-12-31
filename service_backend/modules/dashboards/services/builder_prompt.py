@@ -41,12 +41,21 @@ EXAMPLES = "\n".join((
     'date grouping across, one total: {"show": "pivot", "source": {"kind": "query", "spec": {"entity": '
     '"billing_document", "group_by": ["agent", {"field": "doc_date", "bucket": "month"}], "aggregates": '
     '[{"fn": "sum", "field": "signed_amount"}]}}}',
-    '- "top 5 salesmen" -> a ranking is a bar with one grouping, sorted by its total, biggest first, with a limit, '
+    '- "rank the salesmen by sales" -> when catalogue.draws has ranking, a ranking: one grouping without a date step, '
+    'one to four totals, the first being the ranked figure; add a limit only when the user names a number: {"show": '
+    '"ranking", "source": {"kind": "query", "spec": {"entity": "billing_document", "group_by": ["agent"], '
+    '"aggregates": [{"fn": "sum", "field": "signed_amount"}], "sort": [{"field": "sum_signed_amount", "dir": '
+    '"desc"}]}}}. display.layout podium draws the top three on a podium; leave it out for the usual lanes.',
+    '- "top 5 salesmen" -> when catalogue.draws has no ranking, it is a bar with one grouping, sorted by its total, biggest first, with a limit, '
     'drawn sideways so the names stay readable: {"show": "bar", "display": {"horizontal": true}, "source": {"kind": '
     '"query", "spec": {"entity": "billing_document", "group_by": ["agent"], "aggregates": [{"fn": "sum", "field": '
     '"signed_amount"}], "sort": [{"field": "sum_signed_amount", "dir": "desc"}], "limit": 5}}}',
     "Bars (bar and stacked_bar only) are drawn sideways with display.horizontal true when the ask reads as a "
-    "ranking or the user asks for sideways bars; otherwise leave display out and the bars stand upright.",
+    "ranking and catalogue.draws has no ranking, or the user asks for sideways bars; otherwise leave display out and "
+    "the bars stand upright.",
+    "A ranking is full width by itself. To make any other chart full width, use set_layout with size w 4.",
+    "Periods named mtd, qtd, ytd and last_1m to last_12m end today; this_month, this_quarter and this_year are the "
+    "whole period. Use one only when set_period offers it.",
     '- "share of sales by brand" -> a pie: one grouping without a date step, one total: {"show": "pie", "source": '
     '{"kind": "query", "spec": {"entity": "billing_document", "group_by": ["brand"], "aggregates": [{"fn": "sum", '
     '"field": "signed_amount"}]}}}',
