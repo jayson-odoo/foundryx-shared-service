@@ -199,6 +199,33 @@ def test_voice_transcode_failure_marks_failed(client, session_factory, monkeypat
     assert res.json()["deliveryStatus"] == "FAILED"
 
 
+def _recording(tmp_path, channels: int) -> bytes:
+    """One second of made-up sound, recorded as a browser does (webm/opus)."""
+    import subprocess
+
+    from modules.omnichannel.services.media_pipeline import _ffmpeg_exe
+
+    out = tmp_path / f"recording-{channels}.webm"
+    subprocess.run(
+        [_ffmpeg_exe(), "-y", "-f", "lavfi", "-i", "sine=frequency=440:duration=1",
+         "-ac", str(channels), "-ar", "48000", "-c:a", "libopus", "-b:a", "192k", str(out)],
+        capture_output=True,
+        check=True,
+    )
+    return out.read_bytes()
+
+
+@pytest.mark.parametrize("channels", [1, 2])
+def test_voice_note_is_ogg_opus_with_one_channel(tmp_path, channels):
+    """WhatsApp takes ogg/opus with one channel only; a phone can record two."""
+    from modules.omnichannel.services.media_pipeline import transcode_voice
+
+    out = transcode_voice(_recording(tmp_path, channels))
+    assert out[:4] == b"OggS"
+    head = out.index(b"OpusHead")
+    assert out[head + 9] == 1  # RFC 7845 5.1: the channel count
+
+
 # ── AC-12-12 caps clamp + reject ─────────────────────────────────────────────
 def test_oversize_rejected(client, session_factory):
     ws = _default_workspace_id(session_factory)
