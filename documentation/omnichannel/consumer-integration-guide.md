@@ -10,6 +10,7 @@
 >
 > | Date | Change |
 > |----|----|
+> | **2026-12-31** | **Voice notes and refused files on WhatsApp** (sections 4.2, 7). Every voice note leaves with one channel, also when the recording is stereo. When WhatsApp fails a message, `errorMessage` carries Meta's reason behind the title when Meta gives one, for example `Media upload error: ...`; phone numbers in it read `[number]`. `errorCode` does not change: decide on the code, not on the text. Additive. |
 > | **2026-12-30** | **Assign to: an AI agent** (section 6c). The step can give a chat to one of your AI agents, once your app declares `assign_ai_agent` with the input `alsoFromPerson` and your frontend passes `adapter.aiAgents` (builder package 0.7.0). Additive: without them nothing changes, and Call Host App steps that name `assign_ai_agent` keep working. |
 > | **2026-12-28** | **The channel of a host call** (section 6c). `assign_staff`, `update_field` and `read_contact` now also carry `channelId` when the trigger names no channel (a tag, a closed conversation, a field, a lifecycle stage): the channel of the contact's latest message when the run started, or the one the run itself wrote on. A trigger that names a channel keeps it. A Call Host App action that declares an optional `channelId` input gets it too when the author left it empty. The `host.action` event does not change. Additive. |
 > | **2026-12-28** | **A changed host address needs the secret** (section 6c). `PUT /host-connection` and `PUT /host-connection/this-key` answer `422 invalid_request` when `url` changes and `secret` is missing; send the current secret or a new one. A PUT with the same `url` still needs no secret. |
@@ -357,7 +358,7 @@ The URL is SSRF-guarded: **https only**, no redirects, no private/loopback/reser
 | document | 100 MB | pdf, zip, docx, xlsx, pptx, text/plain |
 | sticker | 500 KB | webp |
 
-Bad size/type → `422 oversize` / `422 unsupported_media`. The send call answers `202` once the file passes the type and size checks. Every voice note is sent to the customer as ogg/opus, whatever you uploaded. A voice note that cannot be converted fails later: the message ends with `message.status` `FAILED`, not a `422` on the send. `audio` does not take webm.
+Bad size/type → `422 oversize` / `422 unsupported_media`. The send call answers `202` once the file passes the type and size checks. Every voice note is sent to the customer as ogg/opus with one channel, whatever you uploaded. A voice note that cannot be converted fails later: the message ends with `message.status` `FAILED`, not a `422` on the send. `audio` does not take webm.
 
 ### 4.3 Media by direct upload (multipart)
 
