@@ -4,8 +4,9 @@
 # IMAGE_TAG = git SHA pushed by CI; the deploy script exports it before pull/up.
 # Public ports are owned by the HOST nginx; every container binds 127.0.0.1 only.
 #
-# Infra (db/redis/pgbackups) + the Celery workers/beat are NOT blue/green -
+# Infra (db/redis) + the Celery workers/beat are NOT blue/green -
 # they are recreated in place each deploy. Only the API + frontend swap colors.
+# Database backups: host cron to Google Drive, scripts/ops/backup-db.sh (no container).
 #
 # Secrets (JWT_SECRET, FERNET_KEY, OMNICHANNEL_FERNET_KEY, POSTGRES_PASSWORD,
 # REDIS_PASSWORD, NEXTAUTH_SECRET, META_*, SMTP_*) come from a server-side .env
@@ -210,26 +211,6 @@ services:
       - "127.0.0.1:6379:6379"
     volumes:
       - foundryx_ss_redis:/data
-    restart: unless-stopped
-    networks:
-      - foundryx_ss_network
-
-  pgbackups:
-    image: prodrigestivill/postgres-backup-local
-    container_name: foundryx_ss_pgbackups
-    environment:
-      POSTGRES_HOST: db
-      POSTGRES_DB: ${POSTGRES_DB:-foundryx_service}
-      POSTGRES_USER: ${POSTGRES_USER:-foundryx}
-      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set in .env}
-      SCHEDULE: "@daily"
-      BACKUP_KEEP_DAYS: 7
-    mem_limit: 512m
-    volumes:
-      - ./backups:/backups
-    depends_on:
-      db:
-        condition: service_healthy
     restart: unless-stopped
     networks:
       - foundryx_ss_network

@@ -57,7 +57,7 @@ def test_ac_40_02_frontend_is_read_only_with_two_sized_tmpfs(compose, name):
 
 @pytest.mark.parametrize(
     "name",
-    ["backend_blue", "backend_green", "worker_workflow", "worker_jobs", "worker_omni", "beat", "db", "redis", "pgbackups"],
+    ["backend_blue", "backend_green", "worker_workflow", "worker_jobs", "worker_omni", "beat", "db", "redis"],
 )
 def test_ac_40_02_scope_control_other_services_not_hardened_here(compose, name):
     svc = compose["services"][name]
