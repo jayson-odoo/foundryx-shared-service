@@ -193,8 +193,8 @@ def transcode_voice(content: bytes) -> bytes:
             fh.write(content)
         try:
             subprocess.run(
-                [_ffmpeg_exe(), "-y", "-i", src, "-vn", "-af", "asetpts=N/SR/TB", "-ac", "1",
-                 "-c:a", "libopus", "-b:a", "32k", dst],
+                [_ffmpeg_exe(), "-y", "-i", src, "-map_metadata", "-1", "-vn",
+                 "-af", "asetpts=N/SR/TB", "-ac", "1", "-ar", "48000", "-c:a", "libopus", "-b:a", "32k", dst],
                 capture_output=True,
                 check=True,
             )
