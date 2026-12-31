@@ -22,6 +22,7 @@ import pytest
 from app.models import DEFAULT_TENANT_ID
 from app.models.connection import Connection
 from app.secrets import encrypt_secret
+from modules.autocount.backfill import _PRE_CREATED_BY_CONSIGNMENT_HEADER_QUERY
 from modules.autocount.canonical.documents import (
     ENTITY_CANCEL_SALES_ORDER,
     ENTITY_CONSIGNMENT,
@@ -317,7 +318,7 @@ def test_backfill_rewrites_a_122_preset_task_and_seeds_the_line_row(db):
     db.expire_all()
     after = db.get(AcEntityConfig, config_id)
     sc = after.source_config
-    assert sc["query"] == CONSIGNMENT_PRESET.header_query.replace("{database}", "AED_CG_OLD")
+    assert sc["query"] == _PRE_CREATED_BY_CONSIGNMENT_HEADER_QUERY.replace("{database}", "AED_CG_OLD")
     assert sc["lineQuery"] == CONSIGNMENT_PRESET.line_query.replace("{database}", "AED_CG_OLD")
     assert sc["fingerprintQuery"] == CONSIGNMENT_PRESET.fingerprint_query.replace(
         "{database}", "AED_CG_OLD"
@@ -387,7 +388,7 @@ def test_a_customised_line_query_is_never_advertised_as_selecting_the_column(db)
     backfill_consignment_transferred_qty(db, schema=None)
     db.expire_all()
     after = db.get(AcEntityConfig, config_id)
-    assert after.source_config["query"] == CONSIGNMENT_PRESET.header_query.replace(
+    assert after.source_config["query"] == _PRE_CREATED_BY_CONSIGNMENT_HEADER_QUERY.replace(
         "{database}", "AED_CG_LINECUSTOM"
     )
     assert after.source_config["lineQuery"] == texts["line_query"]

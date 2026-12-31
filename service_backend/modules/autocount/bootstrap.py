@@ -255,6 +255,7 @@ def update_tenant(db: Session, tenant_id: str, from_version: str) -> None:
         backfill_ar_knockoffs_null_key_line_query,
         backfill_billing_package_lines,
         backfill_billing_preset_fix,
+        backfill_consignment_created_by,
         backfill_consignment_transferred_qty,
         backfill_customer_area_region,
         backfill_customer_debtor_type,
@@ -501,6 +502,12 @@ def update_tenant(db: Session, tenant_id: str, from_version: str) -> None:
     # Update never does, so rows an operator switched off since stay off.
     if parse_version(from_version) < (0, 38, 0):
         backfill_customer_limits(db, schema=schema, tenant_id=tenant_id, reenable=False)
+    # 0.38.0 -> 0.39.0 (R594): every `consignment` task still on the preset
+    # header query also selects `CreatedUserID` and sends its documents once
+    # more; a customised query is left alone with one WARNING. Module Alembic
+    # 0068 runs it on deploy.
+    if parse_version(from_version) < (0, 39, 0):
+        backfill_consignment_created_by(db, schema=schema, tenant_id=tenant_id)
 
     service = CompanyService(db)
     page = 0

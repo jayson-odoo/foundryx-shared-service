@@ -1018,6 +1018,11 @@ LINKED_CONTRACT_GATED_LINE_COLUMNS = frozenset({"TransferedQty"})
 CONSIGNMENT_TRANSFERRED_QTY_CONTRACT_VERSION = 2.9
 LINKED_LINE_INTERNAL_COLUMNS = frozenset({"ItemAutoKey", "LocationAutoKey"})
 
+# R594 - the same rule for a HEADER column: AutoCount `CreatedUserID` (the CRM
+# passes it on as `created_by`) goes only to a CRM advertising this contract.
+LINKED_CONTRACT_GATED_HEADER_COLUMNS = frozenset({"CreatedUserID"})
+CONSIGNMENT_CREATED_BY_MIN_CONTRACT: Tuple[int, int] = (2, 27)
+
 # The cap on any one free-text cell of a linked document on the wire.
 NOTE_MAX_CHARS = 4000
 
@@ -1124,6 +1129,8 @@ class CanonicalLinkedDocument(CanonicalDocument):
     # Per-entity: contract-gated line column -> the first CRM contract version
     # that accepts it on this door (see `LINKED_CONTRACT_GATED_LINE_COLUMNS`).
     CONTRACT_GATED_LINE_COLUMNS: ClassVar[Dict[str, float]] = {}
+    # The same per header column (`LINKED_CONTRACT_GATED_HEADER_COLUMNS`).
+    CONTRACT_GATED_HEADER_COLUMNS: ClassVar[Dict[str, Tuple[int, int]]] = {}
 
     def sink_payload(
         self, *, contract_version: int = 1, advertised_contract: Optional[float] = None,
@@ -1133,14 +1140,19 @@ class CanonicalLinkedDocument(CanonicalDocument):
         (``[]`` for a header with no lines) - it is structure, not data.
 
         ``advertised_contract`` is the consumer's LIVE ``/contract`` version
-        (``None`` = unknown). It only decides the contract-gated line columns
-        (AC-CONSIGN-PULL); ``contract_version`` (the connection's own integer
+        (``None`` = unknown). It only decides the contract-gated header and line
+        columns (R594, AC-CONSIGN-PULL); ``contract_version`` (the connection's own integer
         setting) does not apply to these doc-feed-shaped records at all."""
         raw = dict(self.source_record or {})
         lines = raw.pop(SQL_DOC_LINES_KEY, None) or []
+        withheld = LINKED_HEADER_INTERNAL_COLUMNS | {
+            column for column in LINKED_CONTRACT_GATED_HEADER_COLUMNS
+            if column not in self.CONTRACT_GATED_HEADER_COLUMNS
+            or not advertises_at_least(advertised_contract, self.CONTRACT_GATED_HEADER_COLUMNS[column])
+        }
         payload = {
             key: value for key, value in raw.items()
-            if key not in LINKED_HEADER_INTERNAL_COLUMNS and not key.startswith("_")
+            if key not in withheld and not key.startswith("_")
         }
         dropped = set(LINKED_LINE_INTERNAL_COLUMNS) | {
             column for column in LINKED_CONTRACT_GATED_LINE_COLUMNS
@@ -1200,6 +1212,9 @@ class CanonicalConsignment(_CustomerSideDocument):
 
     CONTRACT_GATED_LINE_COLUMNS: ClassVar[Dict[str, float]] = {
         "TransferedQty": CONSIGNMENT_TRANSFERRED_QTY_CONTRACT_VERSION,
+    }
+    CONTRACT_GATED_HEADER_COLUMNS: ClassVar[Dict[str, Tuple[int, int]]] = {
+        "CreatedUserID": CONSIGNMENT_CREATED_BY_MIN_CONTRACT,
     }
 
 

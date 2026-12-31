@@ -32,6 +32,7 @@ import sqlalchemy as sa
 
 from .canonical.documents import (
     ENTITY_AR_KNOCKOFFS,
+    ENTITY_CONSIGNMENT,
     ENTITY_GL_JOURNAL_LINES,
     ENTITY_PURCHASE_ORDER,
     ENTITY_SALES_ORDER,
@@ -2837,6 +2838,24 @@ _OLD_CONSIGNMENT_FINGERPRINT_QUERY = (
     "GROUP BY d.DocKey"
 )
 
+# The header text that pass writes, FROZEN: the preset has moved on since (R594),
+# and a task taken straight to today's text would never list the newer column.
+_PRE_CREATED_BY_CONSIGNMENT_HEADER_QUERY = _OLD_CONSIGNMENT_HEADER_QUERY.replace(
+    "l.FromDocKeySum AS FromDocKeySum ",
+    "l.FromDocKeySum AS FromDocKeySum, l.TransferedSum AS TransferedSum ", 1,
+).replace(
+    "SUM(d.FromDocDtlKey) AS FromDocKeySum ",
+    "SUM(d.FromDocDtlKey) AS FromDocKeySum, SUM(d.TransferedQty) AS TransferedSum ", 1,
+)
+_CREATED_BY_CONSIGNMENT_HEADER_QUERY = _PRE_CREATED_BY_CONSIGNMENT_HEADER_QUERY.replace(
+    "h.LastModified AS LastModified, ",
+    # NULL when the book does not have the column (`presets.CREATED_BY_OPTIONAL_COLUMN`).
+    "h.LastModified AS LastModified, "
+    "(SELECT (SELECT CreatedUserID FROM {database}.dbo.Consignment AS e "
+    "WHERE e.DocKey = h.DocKey) "
+    "FROM (SELECT CAST(NULL AS nvarchar(50)) AS CreatedUserID) AS ed) AS CreatedUserID, ", 1,
+)
+
 _CONSIGNMENT_BACKFILL_ENTITY_CONFIG_COLUMNS = {
     "id", "tenant_id", "company_id", "entity_type", "source_config",
     "result_columns", "line_result_columns",
@@ -2896,7 +2915,6 @@ def backfill_consignment_transferred_qty(
         if have is None or not columns <= have:
             return 0
 
-    from .canonical.documents import ENTITY_CONSIGNMENT
     from .presets import CONSIGNMENT_PRESET
 
     entity_config = sa.table(
@@ -2962,14 +2980,15 @@ def backfill_consignment_transferred_qty(
         line_columns_list = [str(c) for c in (line_columns or [])]
         stored_header = source_config.get("query")
         old_header = _OLD_CONSIGNMENT_HEADER_QUERY.replace("{database}", database_name)
-        new_header = CONSIGNMENT_PRESET.header_query.replace("{database}", database_name)
+        new_header = _PRE_CREATED_BY_CONSIGNMENT_HEADER_QUERY.replace("{database}", database_name)
+        later_header = _CREATED_BY_CONSIGNMENT_HEADER_QUERY.replace("{database}", database_name)
         if stored_header == old_header:
             for key, preset_attr, old_template in _CONSIGNMENT_QUERY_KEYS:
                 old_text = old_template.replace("{database}", database_name)
                 if source_config.get(key) == old_text:
-                    source_config[key] = getattr(CONSIGNMENT_PRESET, preset_attr).replace(
-                        "{database}", database_name
-                    )
+                    source_config[key] = new_header if key == "query" else getattr(
+                        CONSIGNMENT_PRESET, preset_attr
+                    ).replace("{database}", database_name)
             columns_list = [str(c) for c in (result_columns or [])]
             if "TransferedSum" not in columns_list:
                 # The header query was just rewritten, so it now selects it.
@@ -2992,7 +3011,7 @@ def backfill_consignment_transferred_qty(
                 )
             )
             touched += 1
-        elif stored_header != new_header:
+        elif stored_header not in (new_header, later_header):
             logger.warning(
                 "Consignment task %s has a header query the TransferedQty "
                 "backfill does not recognise as the AutoCount Consignment "
@@ -3713,6 +3732,7 @@ def _backfill_billing_line_columns(
     (``customised_warning % (config_id, entity_type)``). Returns the number
     of changes; 0 on a schema that predates the columns this touches. Frozen
     ``sa.table`` only, company resolved WITH the config's own ``tenant_id``.
+    A field with an empty canonical name gets no mapping row (a raw-record wire).
     Does not commit.
     """
     needed = {
@@ -3804,6 +3824,12 @@ def _backfill_billing_line_columns(
         for source_path, canonical_field, transform in fields:
             if line_list is not None and source_path not in line_list:
                 line_list.append(source_path)
+            if not canonical_field:
+                # Compared by hand-picked columns, the new one would never change a hash.
+                picked = fresh.get("comparedColumns")
+                if picked and source_path not in picked:
+                    fresh["comparedColumns"] = [*picked, source_path]
+                continue
             # Any row on the target (uq_ac_field_mapping is on canonical_field):
             # one pointed at another column is the operator's and stays.
             has_row = connectable.execute(
@@ -5486,3 +5512,30 @@ def backfill_gl_journal_agents(
             )
             touched += 1
     return touched
+
+
+# ── R594 - the consignment header selects `CreatedUserID` ────────────────────
+
+
+def backfill_consignment_created_by(
+    bind: Any, *, schema: Optional[str] = AUTOCOUNT_SCHEMA, tenant_id: Optional[str] = None,
+) -> int:
+    """R594 - move every existing ``consignment`` task still on the stock header
+    query onto the one that also selects ``CreatedUserID``. The column joins the
+    compared ones, so every document's hash changes and the next full read sends
+    each once more: the old ones fill too, also when a run was in progress. A customised query is left
+    alone with one WARNING. No mapping row: the wire is the raw record. Returns
+    the number of tasks moved. Does not commit.
+    """
+    return _backfill_billing_line_columns(
+        bind, schema=schema, tenant_id=tenant_id,
+        before={ENTITY_CONSIGNMENT: _PRE_CREATED_BY_CONSIGNMENT_HEADER_QUERY},
+        after={ENTITY_CONSIGNMENT: _CREATED_BY_CONSIGNMENT_HEADER_QUERY},
+        fields=(("CreatedUserID", "", ""),), scope=SCOPE_HEADER,
+        customised_warning=(
+            "Task %s (%s) has a header query the created-by backfill does not "
+            "recognise as the AutoCount preset - left untouched. Add "
+            "h.CreatedUserID AS CreatedUserID to it, if the book has that column, "
+            "and press Re-push so the CRM learns who created the documents."
+        ),
+    )

@@ -650,6 +650,18 @@ _CREDITOR_PARTY = (
 _LINKED_LINE_CUT = "d.ItemCode IS NOT NULL AND d.Qty IS NOT NULL"
 
 
+# R594 - the consignment's creator, read null-safe: a book whose table does not
+# have the column reads NULL instead of failing its whole query ("Invalid column
+# name", which `COL_LENGTH` cannot prevent: every named column is resolved before
+# the query runs). Same name-scope rule as `_einvoice_apply`: the unqualified
+# name binds to `e` when the column is there, else to the NULL default row `ed`.
+CREATED_BY_OPTIONAL_COLUMN = (
+    "(SELECT (SELECT CreatedUserID FROM {database}.dbo.Consignment AS e "
+    "WHERE e.DocKey = h.DocKey) "
+    "FROM (SELECT CAST(NULL AS nvarchar(50)) AS CreatedUserID) AS ed)"
+)
+
+
 def _linked_header_query(
     header_table: str, line_table: str, party: Tuple[str, str], *, transferred: bool = False,
 ) -> str:
@@ -657,6 +669,8 @@ def _linked_header_query(
     ``TransferedSum`` aggregate - a transfer out of a consignment may not
     bump the header ``LastModified``, so the header hash must move on it."""
     party_columns, party_join = party
+    # R594 - who created the consignment; the other three doors do not take it.
+    created_by = f"{CREATED_BY_OPTIONAL_COLUMN} AS CreatedUserID, " if transferred else ""
     transferred_out = ", l.TransferedSum AS TransferedSum" if transferred else ""
     transferred_in = ", SUM(d.TransferedQty) AS TransferedSum" if transferred else ""
     return (
@@ -664,7 +678,7 @@ def _linked_header_query(
         f"{party_columns}, h.Ref AS Ref, h.Description AS Description, "
         "h.RefDocNo AS RefDocNo, h.CurrencyCode AS CurrencyCode, "
         "h.Note AS Note, h.Cancelled AS Cancelled, "
-        "h.LastModified AS LastModified, "
+        f"h.LastModified AS LastModified, {created_by}"
         "l.LineCount AS LineCount, l.QtySum AS QtySum, "
         "l.SubTotalSum AS SubTotalSum, l.MaxDtlKey AS MaxDtlKey, "
         "l.LinkedLineCount AS LinkedLineCount, l.FromDocKeySum AS FromDocKeySum"
