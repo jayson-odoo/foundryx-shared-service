@@ -46,21 +46,22 @@ logger = logging.getLogger(__name__)
 
 
 # Nine to fifteen digits, with the usual separators: a phone number, not a file size.
-_PHONE_LIKE_RE = re.compile(r"(?<!\w)\+?\(?\d(?:[ ().-]{0,2}\d){8,14}(?!\d)")
+_PHONE_LIKE_RE = re.compile(r"(?<!\w)\+?\(?\d(?:[\s().\u2010-\u2013-]{0,2}\d){8,14}(?!\d)")
 
 
 def _status_error_text(err: Dict[str, Any]) -> Optional[str]:
     """Meta's title of a failed status with its reason (``error_data.details``)
     behind it: the title alone ("Media upload error") does not say what was wrong
-    (#552). Phone numbers are taken out of the reason; links, long tokens and the
-    length are handled where the text is stored (``provider_error_text``)."""
+    (#552). Links and long tokens go first, then phone numbers: a number
+    replaced inside a key would leave its rest. The length is capped where the text
+    is stored (``provider_error_text``)."""
     title = err.get("title") or err.get("message")
     data = err.get("error_data")
     details = data.get("details") if isinstance(data, dict) else None
     if not isinstance(details, str) or not details.strip() or details.strip() == title:
         return title
-    reason = _PHONE_LIKE_RE.sub("[number]", details.strip())
-    return f"{title}: {reason}" if title else reason
+    reason = _PHONE_LIKE_RE.sub("[number]", provider_error_text(details, limit=len(details)))
+    return ": ".join(part for part in (title, reason) if part) or None
 
 
 def _scrub_credential(text: str, token: str) -> str:

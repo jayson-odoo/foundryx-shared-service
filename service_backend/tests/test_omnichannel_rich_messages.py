@@ -659,7 +659,8 @@ def test_failed_status_with_a_reason_only():
     assert _failed_status({"code": 1, "error_data": {"details": "No title."}})["error_message"] == "No title."
 
 
-@pytest.mark.parametrize("number", ["60123456789", "+60 12-345 6789", "+1 (555) 010-0199"])
+@pytest.mark.parametrize("number", ["60123456789", "+60 12-345 6789", "+1 (555) 010-0199",
+                                    "+60\u201112\u20113456789", "+60\u00a012\u00a03456789"])
 def test_failed_status_reason_holds_no_phone_number(number):
     message = _failed_status({
         "code": 131026,
@@ -667,6 +668,16 @@ def test_failed_status_reason_holds_no_phone_number(number):
         "error_data": {"details": f"Recipient {number} is over 512 KB of 16777216 bytes."},
     })["error_message"]
     assert message == "Message undeliverable: Recipient [number] is over 512 KB of 16777216 bytes."
+
+
+def test_failed_status_reason_loses_a_key_whole():
+    """The number inside a key must not be replaced first: its rest would stay readable."""
+    message = _failed_status({
+        "code": 1,
+        "title": "Failed",
+        "error_data": {"details": "key made-up-1234567890-abcdefghijklmnop end"},
+    })["error_message"]
+    assert message == "Failed: key end"
 
 
 # ── media pipeline unit checks (sniff) ───────────────────────────────────────
