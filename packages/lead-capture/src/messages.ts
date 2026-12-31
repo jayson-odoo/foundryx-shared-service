@@ -112,6 +112,23 @@ export const DEFAULT_MESSAGES = {
   eventSourceUpdated: 'Source updated',
   leadsAddress: 'Leads address',
   copyLeadsAddress: 'Copy leads address',
+
+  deliveredTitle: 'Delivered leads',
+  searchLeads: 'Search leads',
+  received: 'Received',
+  lastSent: 'Last sent',
+  reason: 'Reason',
+  testLead: 'Test lead',
+  yes: 'Yes',
+  no: 'No',
+  deliverySending: 'Sending',
+  deliveryRetrying: 'Retrying',
+  deliveryDelivered: 'Delivered',
+  deliveryFailed: 'Failed',
+  deliveryNotSent: 'Not sent',
+  sendAgain: 'Send again',
+  leadSentAgain: 'Lead sent again.',
+  sendAgainFailed: 'Could not send the lead again.',
 };
 
 export type LeadCaptureMessages = Record<keyof typeof DEFAULT_MESSAGES, string>;

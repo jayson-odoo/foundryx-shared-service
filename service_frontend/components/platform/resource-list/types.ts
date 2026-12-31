@@ -314,6 +314,12 @@ export interface ResourceListConfig<T extends object> {
    */
   urlState?: boolean;
   /**
+   * `false` keeps the search text out of the address (the rest of the list state
+   * stays): for a list people search by email or phone, whose address ends up in
+   * server logs and shared links. Default: kept.
+   */
+  searchInAddress?: boolean;
+  /**
    * Human labels for the fields the general search matches (e.g. ['Name',
    * 'Email']). Shown in a friendly "what can I search?" hint beside the box.
    */

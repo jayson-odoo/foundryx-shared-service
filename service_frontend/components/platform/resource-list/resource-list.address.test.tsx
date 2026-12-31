@@ -57,6 +57,14 @@ describe('a list keeps its state in the address (F309)', () => {
     expect(await screen.findByPlaceholderText('Search records')).toHaveValue('alp');
   });
 
+  it('a list of personal data keeps its search text out of the address, and only that', async () => {
+    render(<ResourceList config={{ ...config, searchInAddress: false }} />);
+    await userEvent.type(await screen.findByPlaceholderText('Search records'), 'alp');
+    await waitFor(() => expect(vi.mocked(config.fetcher).mock.lastCall?.[0].search).toBe('alp'));
+    expect(inAddress()).toMatchObject({ page: 0 });
+    expect(inAddress()?.search).toBeUndefined();
+  });
+
   it("a list inside a record's tab leaves the record's address alone", async () => {
     render(<ResourceList config={config} hideHeader />);
     await userEvent.type(await screen.findByPlaceholderText('Search records'), 'alp');

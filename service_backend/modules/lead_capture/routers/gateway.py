@@ -7,9 +7,9 @@ without a guide change fails review (AC-64-66).
 """
 from __future__ import annotations
 
-from typing import List, Optional
+from typing import List, Literal, Optional
 
-from fastapi import APIRouter, Depends, Query, Response
+from fastapi import APIRouter, Depends, Query, Request, Response
 from sqlalchemy.orm import Session
 
 from app.api_errors import ApiError
@@ -21,6 +21,7 @@ from ..services import (
     backfill_service,
     connect_service,
     connect_session_service,
+    delivered_lead_service,
     delivery_service,
     field_service,
     form_service,
@@ -52,6 +53,12 @@ def _key_admin_budget(db: Session, key: LeadGatewayKey) -> None:
         raise ApiError(429, "rate_limited", "Too many key changes. Try again later.").with_retry_after(
             exc.retry_after_seconds
         ) from None
+
+
+def _no_nul(request: Request) -> None:
+    """PostgreSQL refuses a NUL in any text: a bad request, not a 500."""
+    if "\x00" in request.scope["path"] or b"%00" in request.scope["query_string"]:
+        raise ApiError(400, "invalid_characters", "The request holds a character that is not allowed.")
 
 
 def _actor(key: LeadGatewayKey) -> source_service.Actor:
@@ -241,6 +248,63 @@ def redeliver(
     except delivery_service.DeliveryError as exc:
         raise _api(exc)
     return read_service.delivery_item(row)
+
+
+@router.get("/delivered-leads", response_model=schemas.DeliveredLeadPage, dependencies=[Depends(_no_nul)])
+def delivered_leads(
+    search: Optional[str] = Query(default=None, max_length=200),
+    sourceIds: Optional[List[str]] = Query(default=None),
+    platform: Optional[List[str]] = Query(default=None),
+    status: Optional[List[Literal["NONE", "PENDING", "RETRYING", "SUCCESS", "FAILED"]]] = Query(default=None),
+    isTest: Optional[bool] = Query(default=None),
+    receivedFrom: Optional[str] = Query(default=None, max_length=40),
+    receivedTo: Optional[str] = Query(default=None, max_length=40),
+    sort: Literal[
+        "receivedAt", "sourceName", "platform", "formName", "email", "phone", "isTest", "deliveryStatus",
+        "lastAttemptAt", "lastError",
+    ] = Query(default="receivedAt"),
+    order: Literal["asc", "desc"] = Query(default="desc"),
+    page: int = Query(default=0, ge=0, le=100_000),
+    pageSize: int = Query(default=25, ge=1, le=200),
+    key: LeadGatewayKey = Depends(get_lead_gateway_key),
+    db: Session = Depends(get_db),
+) -> schemas.DeliveredLeadPage:
+    try:
+        return delivered_lead_service.list_page(
+            db,
+            key.tenant_id,
+            search=search,
+            sources=delivered_lead_service.parse_sources(sourceIds),
+            platforms=platform,
+            statuses=status,
+            is_test=isTest,
+            received_from=receivedFrom,
+            received_to=receivedTo,
+            sort=sort,
+            order=order,
+            page=page,
+            page_size=pageSize,
+        )
+    except read_service.ReadError as exc:
+        raise _api(exc)
+
+
+@router.post(
+    "/delivered-leads/{lead_id}/send-again",
+    response_model=schemas.DeliveredLeadItem,
+    dependencies=[Depends(_no_nul)],
+)
+def send_lead_again(
+    lead_id: str,
+    sourceIds: Optional[List[str]] = Query(default=None),
+    key: LeadGatewayKey = Depends(get_lead_gateway_key),
+    db: Session = Depends(get_db),
+) -> schemas.DeliveredLeadItem:
+    try:
+        sources = delivered_lead_service.parse_sources(sourceIds)
+        return delivered_lead_service.send_again(db, key.tenant_id, lead_id, _actor(key), sources)
+    except (delivery_service.DeliveryError, read_service.ReadError) as exc:
+        raise _api(exc)
 
 
 @router.get("/fields", response_model=schemas.ConsumerFieldList)

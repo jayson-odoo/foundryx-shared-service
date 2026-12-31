@@ -186,10 +186,10 @@ def queue_event(db: Session, tenant_id: str, event: str, data: Dict[str, Any], l
     """One PENDING delivery per active endpoint subscribed to ``event``. Flushes,
     never commits. Returns the new delivery ids."""
     endpoints = [e for e in list_endpoints(db, tenant_id) if event in (e.events_json or [])]
-    return _queue_to(db, tenant_id, endpoints, event, data, lead_id)
+    return queue_to(db, tenant_id, endpoints, event, data, lead_id)
 
 
-def _queue_to(
+def queue_to(
     db: Session,
     tenant_id: str,
     endpoints: List[LcWebhookEndpoint],
@@ -272,7 +272,7 @@ def send_test_push(db: Session, tenant_id: str, endpoint_id: str) -> LcDelivery:
         answers=[],
         attribution={},
     )
-    [delivery_id] = _queue_to(db, tenant_id, [endpoint], event, data, None)
+    [delivery_id] = queue_to(db, tenant_id, [endpoint], event, data, None)
     db.commit()
     enqueue([delivery_id])
     row = db.query(LcDelivery).filter(LcDelivery.id == delivery_id, LcDelivery.tenant_id == tenant_id).first()
@@ -316,6 +316,18 @@ def _post(url: str, *, content: bytes, headers: Dict[str, str], timeout: float) 
         ),
         timeout,
     )
+
+
+# How far ahead a claim parks the next try: past the attempt's own deadline.
+CLAIM = timedelta(seconds=DELIVERY_DEADLINE_SECONDS + CLAIM_MARGIN_SECONDS)
+
+
+def in_flight(status: str, next_at: Optional[datetime], last_attempt_at: Optional[datetime], now: datetime) -> bool:
+    """An attempt is being sent now: ``dispatch`` claimed it and has not written
+    how it went (every outcome moves ``next_at`` off the claim)."""
+    if status != DELIVERY_PENDING or next_at is None or last_attempt_at is None:
+        return False
+    return next_at > now and next_at - last_attempt_at == CLAIM
 
 
 def dispatch(db: Session, delivery_id: str) -> str:
@@ -373,7 +385,7 @@ def dispatch(db: Session, delivery_id: str) -> str:
             {
                 "attempt": LcDelivery.attempt + 1,
                 "last_attempt_at": now,
-                "next_at": now + timedelta(seconds=DELIVERY_DEADLINE_SECONDS + CLAIM_MARGIN_SECONDS),
+                "next_at": now + CLAIM,
             },
             synchronize_session=False,
         )
@@ -421,6 +433,12 @@ def dispatch(db: Session, delivery_id: str) -> str:
     return "dead"
 
 
+def requeue(row: LcDelivery) -> None:
+    """Back to the start of the retry ladder. No commit."""
+    row.status, row.attempt, row.next_at = DELIVERY_PENDING, 0, datetime.now(timezone.utc)
+    row.last_error = None
+
+
 def redeliver(db: Session, tenant_id: str, delivery_id: str) -> LcDelivery:
     """Resend the SAME body (a new signature at send time), ladder restarted."""
     row = (
@@ -441,8 +459,7 @@ def redeliver(db: Session, tenant_id: str, delivery_id: str) -> LcDelivery:
         )
         if purged is not None:
             raise DeliveryError(409, "lead_purged", "This lead's personal data was deleted; it cannot be resent.")
-    row.status, row.attempt, row.next_at = DELIVERY_PENDING, 0, datetime.now(timezone.utc)
-    row.last_error = None
+    requeue(row)
     db.commit()
     enqueue([row.id])
     db.refresh(row)

@@ -74,13 +74,16 @@ Every gateway error has one shape:
 | 422 | `invalid_code` | Facebook login: `code` is empty or too long |
 | 503 | `subscribe_failed` | Connect: Meta could not be reached, or refused the Page's lead subscription; try again |
 | 404 | `delivery_not_found` | Delivery id not found for this tenant |
+| 404 | `lead_not_found` | Send again of a lead id not found for this tenant |
 | 404 | `key_not_found` | Key id not found for this tenant |
 | 400 | `token_invalid` | Meta no longer accepts the source's Page token (or it has none): reconnect the Page |
 | 400 | `meta_refused` | Meta refused the form, form-list or test-lead call; `message` is Meta's reason, cleaned |
 | 409 | `endpoint_limit` | Already 5 webhook endpoints |
 | 409 | `source_not_connected` | Test lead or backfill for a source that is not receiving leads (`NEEDS_RECONNECT`, `DISCONNECTED`, `DRAFT`): reconnect first |
 | 409 | `test_lead_exists` | Meta still holds the form's previous test lead after clearing it; delete it in Meta's Lead Ads Testing Tool, then retry |
-| 409 | `lead_purged` | Redeliver of a lead whose personal data was deleted |
+| 409 | `lead_purged` | Redeliver or send again of a lead whose personal data was deleted |
+| 409 | `never_sent` | Send again of a lead that was never sent (`deliveryStatus: "NONE"`) |
+| 409 | `no_receiver` | Send again while no webhook endpoint asks for `lead.created` |
 | 409 | `key_in_use` | Revoke of the key the request itself uses: revoke it with another key |
 | 422 | `invalid_request` | Body or query fails validation (e.g. `limit=500`, no `url`); `details` lists the fields |
 | 422 | `invalid_url` | The receiver URL is not public `https://` (message names it "The URL") |
@@ -91,6 +94,9 @@ Every gateway error has one shape:
 | 422 | `invalid_forms_mode` | `formsMode` is not `"all"` or `"pick"` (connect takes `"all"` only; choose forms afterwards with `PUT /sources/{id}/forms`) |
 | 422 | `forms_required` | `formsMode: "pick"` with no form id |
 | 422 | `invalid_cursor` | `cursor` is not one this API returned |
+| 400 | `invalid_source_time` | `sourceIds`: the time after `~` is not an ISO-8601 time with its zone. It is never ignored |
+| 400 | `too_many_sources` | `sourceIds` holds more than 100 ids |
+| 422 | `invalid_date` | `receivedFrom` / `receivedTo` is not a day or an ISO-8601 time |
 | 422 | `invalid_since` | `since` is not an ISO-8601 time |
 | 429 | `rate_limited` | Throttled; see `Retry-After` |
 | 429 | `test_lead_cooldown` | A test lead was asked for the same source and form less than 60 seconds ago, or 10 forms of the source already had one in the last hour; see `Retry-After` |
@@ -136,6 +142,8 @@ Every gateway error has one shape:
 | DELETE | `/keys/{id}` | - | `204` (revoked at once; `409 key_in_use` for the calling key) |
 | GET | `/leads` | `since`, `cursor`, `source`, `limit` (1-100, default 50) | `{"data": [Lead], "nextCursor", "hasMore"}` |
 | POST | `/deliveries/{id}/redeliver` | - | `Delivery` |
+| GET | `/delivered-leads` | see "Delivered leads" | `{"data": [DeliveredLead], "total"}` |
+| POST | `/delivered-leads/{lead_id}/send-again` | `sourceIds` (query) | `DeliveredLead` |
 
 ### Source
 
@@ -291,13 +299,14 @@ Connecting the Page again revives the same source (see Source).
 ]}
 ```
 
-- `action`: `connected`, `reconnected`, `forms_changed`, `needs_reconnect`, `disconnected`.
+- `action`: `connected`, `reconnected`, `forms_changed`, `needs_reconnect`, `disconnected`, `lead_sent_again`.
 - `actor.type`: `user` (signed in to the Shared Service; `name` is the person's name, never an email:
   `"Team member"` when the user has no name, `"Removed user"` when the user is gone), `key` (a gateway key;
   `name` is the key's name) or `system` (Lead Capture itself, e.g. `needs_reconnect`; `name` is `"System"`).
   `onBehalfOf` is the user's name when an admin acted while viewing as that user, else `null`.
 - `from` / `to`: the status before and after, or for `forms_changed` the forms choice before and after
-  (`"All forms"`, `"Only <form name or id>, ..."`). `from` is `null` on `connected`.
+  (`"All forms"`, `"Only <form name or id>, ..."`). `from` is `null` on `connected`. For `lead_sent_again`: the
+  `deliveryStatus` before (`FAILED`, `RETRYING` or `SUCCESS`) and the lead's id.
 
 ### Form questions
 
@@ -385,6 +394,55 @@ key with the new one (a key cannot revoke itself). Every key call is audited wit
 {"id": "7b0d...", "leadId": "e3a1...", "event": "lead.created", "status": "PENDING", "attempt": 0,
  "nextAttemptAt": "2026-11-15T05:20:00Z", "lastStatusCode": null, "lastError": null}
 ```
+
+### Delivered leads
+
+Added 26 Dec 2026. For a screen where a person sees which leads were sent to you and sends one again. To read leads
+into your CRM use `GET /leads` (section 6).
+
+`GET /delivered-leads`, one page at a time:
+
+| Query | Meaning |
+|---|---|
+| `platform`, `status` | Channel key, delivery status. Repeat one to match any of its values |
+| `sourceIds` | At most 100 source ids, repeated or with commas; see "Sources and time" |
+| `isTest` | `true` or `false` |
+| `receivedFrom`, `receivedTo` | A day (`2026-11-15`, UTC, the last day included) or an ISO-8601 time (`receivedTo` itself excluded) |
+| `search` | Email, phone, form or source name (at most 200 characters). Not kept in our request log; keep it out of yours |
+| `sort`, `order` | `receivedAt` (default), `sourceName`, `platform`, `formName`, `email`, `phone`, `isTest`, `deliveryStatus`, `lastAttemptAt`, `lastError`; `asc` or `desc` (default). With the last two, a lead that has none comes last both ways. `name` cannot be sorted: it is stored encrypted |
+| `page`, `pageSize` | `page` starts at 0; `pageSize` 1-200, default 25 |
+
+```json
+{"data": [
+  {"id": "e3a1...", "sourceId": "9c1f...", "sourceName": "Example Page", "platform": "facebook",
+   "formId": "200", "formName": "Brochure", "name": "Example Person", "email": "lead@example.com",
+   "phone": "+15550100001", "isTest": false, "duplicateOf": null, "receivedAt": "2026-11-15T05:12:00Z",
+   "deliveryStatus": "FAILED", "lastAttemptAt": "2026-11-16T13:48:00Z", "lastError": "Consumer returned 500.",
+   "canResend": true}
+], "total": 1}
+```
+
+- `deliveryStatus`: the worst of your endpoints in use, `FAILED`, then `RETRYING` (a try failed; the next one waits),
+  then `PENDING` (on its way), then `SUCCESS`; `NONE` when the lead was never sent, for example while you only pull. A removed endpoint
+  counts only while no endpoint in use has the lead.
+- `lastAttemptAt`: the latest try of any of those endpoints, so it can be later than the failed one. `lastError`:
+  the reason of an endpoint in the shown status. `null` when there is none.
+- `canResend`: whether send again would send something now. Only ever `true` for `SUCCESS`, `RETRYING` and `FAILED`.
+
+`POST /delivered-leads/{lead_id}/send-again` sends the lead to every endpoint in use that misses it: the failed ones,
+those retrying (tried at once), and an endpoint added since. When all of them have it, it goes to all again. It answers
+the lead as above. Asking again while the lead is on its way, or within a minute of its arrival, sends nothing and
+answers `200` with the current state; a lead never sent answers `409 never_sent`. A `%00` anywhere in either address
+answers `400 invalid_characters`. The body and the delivery id stay the same, only the signature is new, so create
+on `data.id` as in section 5. It is written to the source's history with the key's name; your own server knows which
+person asked, so record that there.
+
+**Sources and time.** Both routes take `sourceIds`. An id alone means all leads of that source; `<id>~<time>`
+(`9c1f...~2026-12-26T02:15:00Z`) means only its leads with `receivedAt` at or after that time, for a source that moved
+between companies on your side. It applies to `data`, to `total` and to send again, where any other lead answers the same
+`404 lead_not_found` as an unknown one. Percent-encode a `+` in an offset, or use `Z`. An empty `sourceIds` matches no
+lead; without the parameter every source of your key counts, also when its name is misspelled. Repeated values add up
+(`A` and `A~<time>` together mean all of `A`), so set it on your server and replace what the browser sent, never add to it.
 
 ## 4. The lead
 
@@ -506,7 +564,8 @@ def verify(secret: str, header: str, raw_body: bytes) -> bool:
 - Answer any `2xx` once the lead is committed in your CRM. Anything else, or no answer within 10 seconds, is a
   failed attempt.
 - Retries: 1 minute, 5 minutes, 30 minutes, 2 hours, 6 hours, 24 hours after the previous attempt; then the delivery
-  is `FAILED`. `POST /deliveries/{id}/redeliver` sends the same body again with a new signature.
+  is `FAILED`. `POST /deliveries/{id}/redeliver` sends the same body again with a new signature;
+  `POST /delivered-leads/{lead_id}/send-again` does it by lead, for every endpoint that misses it.
 - A delivery can arrive more than once (a retry after your commit but before your answer reached us): create
   idempotently on `data.id`.
 - Redirects are not followed.

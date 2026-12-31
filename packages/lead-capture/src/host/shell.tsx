@@ -1,6 +1,7 @@
 import { useEffect, useLayoutEffect, useMemo, useState } from 'react';
 import { PortalContainerProvider } from '@/components/ui/portal-container';
 import { Toaster } from '@/components/ui/sonner';
+import { TooltipProvider } from '@/components/ui/tooltip';
 import { cn } from '@/lib/utils';
 import type { ShellProps } from '../shell';
 import { HostContext } from './host-context';
@@ -41,7 +42,10 @@ export function Shell({ adapter, access, language, timeZone, className, children
     <div ref={setContainer} className={cn(ROOT_CLASS, 'text-foreground', className)}>
       <PortalContainerProvider value={container}>
         <HostContext.Provider value={host}>
-          {children}
+          {/* A text that does not fit shows itself in a tooltip, which throws without this. */}
+          <TooltipProvider delayDuration={700} skipDelayDuration={300}>
+            {children}
+          </TooltipProvider>
           {ownsToaster ? <Toaster /> : null}
         </HostContext.Provider>
       </PortalContainerProvider>

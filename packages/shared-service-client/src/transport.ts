@@ -20,6 +20,8 @@ export interface TransportOptions {
 export interface RequestOptions {
   query?: Record<string, string | number | boolean | undefined>;
   body?: unknown;
+  /** Cancels the call. */
+  signal?: AbortSignal;
 }
 
 export class SharedServiceError extends Error {
@@ -61,6 +63,7 @@ export function createTransport(options: TransportOptions): Transport {
             : form
               ? (req.body as FormData)
               : JSON.stringify(req.body),
+        ...(req.signal ? { signal: req.signal } : {}),
       });
       const text = await res.text();
       let parsed: unknown = text || undefined;
