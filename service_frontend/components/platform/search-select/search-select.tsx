@@ -46,6 +46,8 @@ export interface SearchSelectProps {
   className?: string;
   /** Accessible name for the combobox trigger. */
   ariaLabel?: string;
+  /** The id of a text that describes the trigger. */
+  ariaDescribedBy?: string;
   /**
    * Foundryx UIUX switch only (ignored with the switch off): the trigger's
    * id, for a visible `<label htmlFor>` that names it. Inside a labelled
@@ -100,6 +102,7 @@ function SearchSelectLegacy({
   disabled = false,
   className,
   ariaLabel,
+  ariaDescribedBy,
   allowCustom = false,
   customLabel,
   onQueryChange,
@@ -147,6 +150,7 @@ function SearchSelectLegacy({
           role="combobox"
           aria-expanded={open}
           aria-label={ariaLabel}
+          aria-describedby={ariaDescribedBy}
           disabled={disabled}
           className={cn('w-full justify-between font-normal', className)}
         >

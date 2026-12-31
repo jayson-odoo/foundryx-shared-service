@@ -893,6 +893,7 @@ export const ACTION_CATALOG: ActionCatalogEntry[] = [
           { value: 'least_open', label: 'Fewest open chats' },
           { value: 'lead_owner', label: 'Lead owner' },
           { value: 'unassign', label: 'Unassign' },
+          { value: 'ai_agent', label: 'An AI agent' },
         ],
       },
       {
@@ -909,6 +910,19 @@ export const ACTION_CATALOG: ActionCatalogEntry[] = [
         required: true,
         showWhen: { field: 'mode', value: ['round_robin', 'least_open'] },
       },
+      {
+        key: 'agentId',
+        label: 'AI agent',
+        type: 'hostAiAgent',
+        required: true,
+        showWhen: { field: 'mode', value: 'ai_agent' },
+      },
+      {
+        key: 'alsoFromPerson',
+        label: 'Also when a person has this chat',
+        type: 'boolean',
+        showWhen: { field: 'mode', value: 'ai_agent' },
+      },
     ],
     outputs: [
       { key: 'staffId', label: 'Person id' },
@@ -916,6 +930,8 @@ export const ACTION_CATALOG: ActionCatalogEntry[] = [
       { key: 'assigned', label: 'Was anyone assigned', type: 'boolean' },
       { key: 'changed', label: 'Changed', type: 'boolean' },
       { key: 'skippedStaff', label: 'Skipped people' },
+      { key: 'agentName', label: 'AI agent name' },
+      { key: 'whyNot', label: 'Why not' },
     ],
   },
   {
@@ -1543,6 +1559,14 @@ export function needsHostStaff(entry: NodeCatalogEntry): boolean {
   // An optional staff filter (a trigger's "Assignee") does not make the node need one.
   return entry.fields.some(
     (f) => f.required && (f.type === 'hostStaff' || f.type === 'hostStaffList'),
+  );
+}
+
+/** The choices of a select that ask for one of the host's AI agents: they need
+ * a host that lists them. */
+export function aiAgentChoices(entry: NodeCatalogEntry, selectKey: string): string[] {
+  return entry.fields.flatMap((f) =>
+    f.type === 'hostAiAgent' && f.showWhen?.field === selectKey ? f.showWhen.value : [],
   );
 }
 
