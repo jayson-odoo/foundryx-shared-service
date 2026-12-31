@@ -254,7 +254,7 @@ describe('useIdeasListConfig - status from API (AC-94-56)', () => {
 
   it('the CSV export writes the label, not the raw key', async () => {
     const cfg = config([anIdea({ statusLabel: 'Discussed' })]);
-    const csv = await cfg.exporter!({ page: 0, pageSize: 10, search: '', statusView: 'active' } as never, []);
+    const csv = String(await cfg.exporter!({ page: 0, pageSize: 10, search: '', statusView: 'active' } as never, []));
     expect(csv).toContain('Discussed');
   });
 });
@@ -409,7 +409,7 @@ describe('useIdeasListConfig - plan 15 list shape', () => {
 
   it('the CSV header row includes Submitted (AC-15-11)', async () => {
     const cfg = config([anIdea()]);
-    const csv = await cfg.exporter!({ page: 0, pageSize: 10, search: '', statusView: 'active' } as never, []);
+    const csv = String(await cfg.exporter!({ page: 0, pageSize: 10, search: '', statusView: 'active' } as never, []));
     expect(csv.split('\n')[0]).toContain('Submitted');
   });
 
@@ -472,7 +472,7 @@ describe('useIdeasListConfig - upvote-only Votes (AC-19-17)', () => {
 
   it('the CSV has ONE Votes column (upvotes) and no Up / Down columns', async () => {
     const cfg = config([anIdea({ upvotes: 7, downvotes: 3 })]);
-    const csv = await cfg.exporter!({ page: 0, pageSize: 10, search: '', statusView: 'active' } as never, []);
+    const csv = String(await cfg.exporter!({ page: 0, pageSize: 10, search: '', statusView: 'active' } as never, []));
     const [header, row] = csv.split('\n');
     const cols = header.split(',').map((c) => c.replace(/"/g, ''));
     expect(cols).toContain('Votes');

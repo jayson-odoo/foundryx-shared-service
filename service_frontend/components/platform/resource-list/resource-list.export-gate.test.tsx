@@ -8,9 +8,10 @@
  * `exporter` supplied).
  */
 import type { ColumnDef } from '@tanstack/react-table';
-import { render, screen } from '@testing-library/react';
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { describe, expect, it, vi, beforeEach } from 'vitest';
 import { useRouter, useSearchParams } from 'next/navigation';
+import { DataGridTableRowSelect } from '@/components/ui/data-grid-table';
 import { ResourceList } from './resource-list';
 import type { ResourceListConfig } from './types';
 
@@ -85,6 +86,28 @@ describe('T7 fix round 1 item 6b - Export button gated on exportColumns', () => 
     render(<ResourceList config={baseConfig({ exporter: async () => '' })} />);
     await screen.findByRole('table');
     expect(screen.queryByRole('button', { name: /export/i })).not.toBeInTheDocument();
+  });
+
+  it.each([
+    [false, true],
+    [true, false],
+  ])('a job export that answers %s keeps the ticks: %s, and saves nothing itself', async (started, kept) => {
+    URL.createObjectURL = vi.fn(() => 'blob:x');
+    const exporter = vi.fn(async () => started);
+    const columns: ColumnDef<Row>[] = [
+      { id: 'select', cell: ({ row }) => <DataGridTableRowSelect row={row} /> },
+      { id: 'name', header: 'Name', cell: ({ row }) => row.original.name },
+    ];
+    render(<ResourceList config={baseConfig({ exportColumns: [{ id: 'name', label: 'Name' }], exporter, columns })} />);
+    await screen.findByText('Alpha');
+    const tick = () => screen.getAllByRole('checkbox', { name: 'Select row' })[0];
+    fireEvent.click(tick());
+    fireEvent.click(screen.getByRole('button', { name: /Export/ }));
+    fireEvent.click(within(await screen.findByRole('dialog')).getByRole('button', { name: /Export/ }));
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+    expect(exporter).toHaveBeenCalledTimes(1);
+    expect(tick().getAttribute('aria-checked')).toBe(String(kept));
+    expect(URL.createObjectURL).not.toHaveBeenCalled();
   });
 
   it('Export button renders when exportColumns is non-empty and an exporter is supplied', async () => {

@@ -24,6 +24,7 @@ import {
 import { Container } from '@/components/common/container';
 import { RequirePermission } from '@/components/common/require-permission';
 import { ClampedText } from '@/components/platform/clamped-text';
+import { useDownloads } from '@/components/platform/document-drive/downloads-manager';
 import { shareLastMoment } from '@/components/platform/document-drive/share-expiry';
 import { ActionMenu } from '@/components/platform/resource-actions/action-menu';
 import {
@@ -40,7 +41,8 @@ const ACCESS_LABEL: Record<ShareRow['generalAccess'], string> = {
 };
 
 export default function DocumentSharesPage() {
-  const { formatDate } = useDatetime();
+  const { formatDate, timeZone } = useDatetime();
+  const { requestExport } = useDownloads();
   // Foundryx UIUX (slice W3-DOCS): the playbook's words for the same actions.
   // With the switch off every value below is today's.
   const fx = useFx();
@@ -285,16 +287,19 @@ export default function DocumentSharesPage() {
           query,
           query.statusView === 'trashed' ? 'revoked' : 'active',
         ),
-      exporter: (query, columns) =>
-        documentService.exportShares(
-          query,
-          columns,
-          query.statusView === 'trashed' ? 'revoked' : 'active',
+      exporter: (query, columns, ids) =>
+        requestExport(() =>
+          documentService.exportShares(
+            query,
+            columns,
+            query.statusView === 'trashed' ? 'revoked' : 'active',
+            ids,
+            timeZone,
+          ),
         ),
       searchPlaceholder: 'Search links…',
       searchHints: ['General access', 'Role'],
       defaultSort: { id: 'createdAt', desc: true },
-      exportFilename: 'document-shares',
       enableStatusViews: true,
       statusViewLabels: { active: 'Active', trashed: 'Revoked' },
       columns,
@@ -314,7 +319,7 @@ export default function DocumentSharesPage() {
         cardLines: [['target'], ['access', 'expiry']],
       },
     };
-  }, [actions, formatDate]);
+  }, [actions, formatDate, requestExport, timeZone]);
 
   return (
     <RequirePermission permission="documents.share">

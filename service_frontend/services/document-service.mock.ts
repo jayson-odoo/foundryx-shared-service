@@ -342,6 +342,20 @@ function applyTypeQuery(query: ListQuery): ListResult<AttachmentTypeRow> {
 
 // ── Service ─────────────────────────────────────────────────────────────────
 
+function mockExport(filename: string): Promise<DownloadJob> {
+  const job: DownloadJob = {
+    id: nid('job'),
+    filename,
+    status: 'ready',
+    fileCount: 1,
+    error: null,
+    createdAt: NOW,
+    readyAt: NOW,
+  };
+  downloadJobs.unshift(job);
+  return delay(clone(job));
+}
+
 export const mockDocumentService: DocumentService = {
   async listFolder(folderId) {
     const listing: FolderListing = {
@@ -654,15 +668,8 @@ export const mockDocumentService: DocumentService = {
     return delay(applyTypeQuery(query));
   },
 
-  async exportTypes(query) {
-    const { data } = applyTypeQuery({ ...query, page: 0, pageSize: 10000 });
-    const header = 'Name,Description,Allowed extensions,Max MB,Files';
-    const lines = data.map((t) =>
-      [t.name, t.description ?? '', t.allowedExts.join(' '), t.maxMb ?? '', t.fileCount]
-        .map((v) => `"${String(v).replace(/"/g, '""')}"`)
-        .join(','),
-    );
-    return delay([header, ...lines].join('\n'));
+  async exportTypes() {
+    return mockExport('document-types.csv');
   },
 
   async getType(id) {
@@ -779,7 +786,7 @@ export const mockDocumentService: DocumentService = {
     return delay({ data: rows.map(clone), total: rows.length, page: query.page });
   },
   async exportShares() {
-    return delay('Target,Kind,Tier,Capability\n');
+    return mockExport('document-shares.csv');
   },
   async resolveShareByToken() {
     return delay(null);

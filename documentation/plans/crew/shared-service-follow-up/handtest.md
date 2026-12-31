@@ -17,6 +17,7 @@ crew test copy
 6. At 375 px: open Roles, a role, Assigned Users.
 7. Open the shared link in a private window.
 8. [mac-only] After a deploy: type a wrong password from two networks and read the counts per address in `auth_throttle`.
+9. Open Documents, Shared links, tick one link, press Export, untick a column, press Export. Do the same on Document types.
 
 ## Expected
 1. The cell shows `=1+1` as text, with an apostrophe in front.
@@ -27,3 +28,4 @@ crew test copy
 6. No sideways scroll; name, date, status and the remove button show.
 7. The folder opens.
 8. Two addresses, neither of them Cloudflare's.
+9. My downloads opens with `document-shares.csv` (`document-types.csv`) as Ready. Its Download saves a file with only the ticked row and columns.

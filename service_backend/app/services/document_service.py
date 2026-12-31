@@ -25,6 +25,7 @@ from sqlalchemy.orm import Session
 from app.db_errors import db_error_text, is_db_error
 from app.models.document import (
     DOWNLOAD_FAILED,
+    DOWNLOAD_KIND_CSV,
     DOWNLOAD_PENDING,
     DOWNLOAD_READY,
     SHARING_VALUES,
@@ -53,6 +54,8 @@ from app.uploads import detect_document_mime
 from app.workflow_engine.entity_events import emit_entity_event
 
 logger = logging.getLogger(__name__)
+
+EXPORT_FAILED_TEXT = "The file could not be made. Please export again."
 
 # FOSS-26: a ZIP entry name comes from a stored, user-typed file name. Written
 # raw, ``../../x``, ``/etc/x`` or ``C:\\x`` extract outside the target folder.
@@ -567,7 +570,7 @@ class DocumentService:
         # Dev/test run inline (eager); prod offloads to Celery (same builder).
         self._build_zip(tenant_id, job.id, [f.id for f in files])
         self.db.refresh(job)
-        return self._job_out(job)
+        return self.job_out(job)
 
     def _collect_zip_files(
         self,
@@ -639,18 +642,30 @@ class DocumentService:
             return None
 
     def list_jobs(self, tenant_id: str, user_id: str) -> List[DownloadJobOut]:
-        return [self._job_out(j) for j in self.repo.list_jobs(tenant_id, user_id)]
+        rows = self.repo.list_jobs(tenant_id, user_id)
+        out = [self.job_out(j) for j in rows]
+        # An export whose worker died never reports back: its own job tells.
+        waiting = [
+            j.id for j in rows
+            if j.kind == DOWNLOAD_KIND_CSV and j.status not in (DOWNLOAD_READY, DOWNLOAD_FAILED)
+        ]
+        dead = self.repo.dead_job_ids(tenant_id, waiting) if waiting else set()
+        for job in out:
+            if job.id in dead:
+                job.status, job.error = DOWNLOAD_FAILED, EXPORT_FAILED_TEXT
+        return out
 
-    def job_zip(
+    def job_file(
         self, tenant_id: str, user_id: str, job_id: str
-    ) -> Tuple[str, str]:
-        """(storage_key, filename) for a READY job - for the authed serve route."""
+    ) -> Tuple[str, str, str]:
+        """(storage_key, filename, mime) for a READY job - for the authed serve route."""
         job = self.repo.get_job(tenant_id, user_id, job_id)
         if job is None or job.zip_storage_key is None or job.status != DOWNLOAD_READY:
             raise JobNotReady()
-        return job.zip_storage_key, job.filename
+        mime = "text/csv" if job.kind == DOWNLOAD_KIND_CSV else "application/zip"
+        return job.zip_storage_key, job.filename, mime
 
-    def _job_out(self, job: DownloadJob) -> DownloadJobOut:
+    def job_out(self, job: DownloadJob) -> DownloadJobOut:
         return DownloadJobOut(
             id=job.id,
             filename=job.filename,

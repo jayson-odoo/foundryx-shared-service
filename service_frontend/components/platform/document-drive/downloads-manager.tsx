@@ -11,6 +11,7 @@ import {
   type ReactNode,
 } from 'react';
 import { documentService } from '@/services/document-service';
+import { ApiError } from '@/lib/api-client';
 import { toast } from '@/lib/toast';
 import type { DownloadJob, ZipRequest } from '@/types/documents';
 
@@ -32,6 +33,8 @@ interface DownloadsValue {
   open: boolean;
   setOpen: (open: boolean) => void;
   requestZip: (req: ZipRequest) => Promise<void>;
+  /** Start a list export and show its file in My downloads; false when it did not start. */
+  requestExport: (start: () => Promise<DownloadJob>) => Promise<boolean>;
   /** Add one ready file to My downloads and open it there. */
   requestFile: (req: FileDownloadRequest) => void;
   download: (jobId: string) => Promise<void>;
@@ -67,7 +70,8 @@ export function DownloadsProvider({ children }: { children: ReactNode }) {
     try {
       setJobs(await documentService.listDownloadJobs());
     } catch {
-      /* non-critical */
+      // Same rows, new list: the poll below goes on after one failed check.
+      setJobs((prev) => [...prev]);
     }
   }, []);
 
@@ -88,13 +92,32 @@ export function DownloadsProvider({ children }: { children: ReactNode }) {
     if (open) void refresh();
   }, [open, refresh]);
 
+  const showJob = useCallback((job: DownloadJob) => {
+    setJobs((prev) => [job, ...prev.filter((j) => j.id !== job.id)]);
+    setOpen(true);
+  }, []);
+
   const requestZip = useCallback(
-    async (req: ZipRequest) => {
-      const job = await documentService.requestZip(req);
-      setJobs((prev) => [job, ...prev.filter((j) => j.id !== job.id)]);
-      setOpen(true);
+    async (req: ZipRequest) => showJob(await documentService.requestZip(req)),
+    [showJob],
+  );
+
+  const requestExport = useCallback(
+    async (start: () => Promise<DownloadJob>) => {
+      try {
+        showJob(await start());
+        return true;
+      } catch (e) {
+        // A 422 names the reason (too many rows); anything else is a retry.
+        toast.error(
+          e instanceof ApiError && e.status === 422
+            ? e.message
+            : 'The export could not start. Please try again.',
+        );
+        return false;
+      }
     },
-    [],
+    [showJob],
   );
 
   const requestFile = useCallback((req: FileDownloadRequest) => {
@@ -117,30 +140,23 @@ export function DownloadsProvider({ children }: { children: ReactNode }) {
   const download = useCallback(
     async (jobId: string) => {
       const resolve = resolvers.current.get(jobId);
-      if (resolve) {
-        const name = jobs.find((j) => j.id === jobId)?.filename ?? 'download';
-        try {
-          // A signed link is served as an attachment and a blob URL carries the
-          // download name: either way the browser saves the file and the page
-          // stays where it is. A blob URL is freed once the save has started.
-          const url = await resolve();
-          saveLink(url, name);
-          if (url.startsWith('blob:')) setTimeout(() => URL.revokeObjectURL(url), 30_000);
-        } catch {
-          toast.error('The file could not be downloaded. Please try again.');
+      try {
+        // A signed link is served as an attachment and a blob URL carries the
+        // download name: either way the browser saves the file and the page
+        // stays where it is.
+        const served = resolve
+          ? { url: await resolve(), filename: 'download' }
+          : await documentService.downloadJobUrl(jobId);
+        // Prefer the filename we already hold from the job list (authoritative);
+        // the service's object-URL path can't always recover it from headers.
+        saveLink(served.url, jobs.find((j) => j.id === jobId)?.filename ?? served.filename);
+        // Free the object URL (a ZIP blob can be large) once the save has
+        // started, so a download never leaks its file for the page lifetime.
+        if (served.url.startsWith('blob:')) {
+          setTimeout(() => URL.revokeObjectURL(served.url), 30_000);
         }
-        return;
-      }
-      const { url, filename } = await documentService.downloadJobUrl(jobId);
-      // Prefer the filename we already hold from the job list (authoritative);
-      // the service's object-URL path can't always recover it from headers.
-      const name = jobs.find((j) => j.id === jobId)?.filename ?? filename;
-      if (typeof document !== 'undefined') {
-        saveLink(url, name);
-        // Free the object URL (the ZIP blob can be large) once the download has
-        // started - without this every download leaks the archive for the page
-        // lifetime. Delay so the browser has read the blob.
-        if (url.startsWith('blob:')) setTimeout(() => URL.revokeObjectURL(url), 30_000);
+      } catch {
+        toast.error('The file could not be downloaded. Please try again.');
       }
     },
     [jobs],
@@ -153,10 +169,11 @@ export function DownloadsProvider({ children }: { children: ReactNode }) {
       open,
       setOpen,
       requestZip,
+      requestExport,
       requestFile,
       download,
     }),
-    [jobs, open, requestZip, requestFile, download],
+    [jobs, open, requestZip, requestExport, requestFile, download],
   );
 
   return <DownloadsContext.Provider value={value}>{children}</DownloadsContext.Provider>;

@@ -25,7 +25,7 @@ from fastapi import (
     UploadFile,
     status,
 )
-from fastapi.responses import FileResponse, PlainTextResponse, RedirectResponse
+from fastapi.responses import FileResponse, RedirectResponse
 from sqlalchemy.orm import Session
 
 from app.dependencies import (
@@ -34,7 +34,6 @@ from app.dependencies import (
     get_db,
     require_permission,
 )
-from app.import_engine.sanitize import sanitize_row
 from app.models.user import User
 from app.services.throttle import (
     ThrottleService,
@@ -57,6 +56,7 @@ from app.schemas.document import (
     FolderListingOut,
     FolderOut,
     IdsRequest,
+    ListExportRequest,
     MoveRequest,
     PublicShareView,
     PublicUnlockRequest,
@@ -80,6 +80,7 @@ from app.services.document_service import (
     UploadConflict,
     UploadRejected,
 )
+from app.services.list_export_service import LIST_SHARES, LIST_TYPES, TooManyRows, start_export
 from app.services.share_service import (
     ShareCapExceeded,
     ShareForbidden,
@@ -449,6 +450,16 @@ def list_trash(
     return DocumentService(db).list_trash(current_user.tenant_id)
 
 
+# ---- list exports (a job writes the file, My downloads hands it over) ----
+
+
+def _start_export(db: Session, user: User, which: str, body: ListExportRequest) -> DownloadJobOut:
+    try:
+        return start_export(db, user, which, body)
+    except TooManyRows as exc:
+        raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY, str(exc))
+
+
 # ---- download jobs ----
 
 
@@ -463,9 +474,20 @@ def create_download_job(
     )
 
 
+# My downloads holds the reader's own files only: ZIPs, and the exported lists of
+# those who may export one.
+_DOWNLOAD_KEYS = {"documents.read", "documents.share", "documents.configure"}
+
+
+def _own_downloads(current_user: User = Depends(get_current_user)) -> User:
+    if _DOWNLOAD_KEYS.isdisjoint(effective_permission_keys(current_user)):
+        raise HTTPException(status.HTTP_403_FORBIDDEN, "Missing permission: documents.read")
+    return current_user
+
+
 @router.get("/download-jobs", response_model=List[DownloadJobOut])
 def list_download_jobs(
-    current_user: User = Depends(require_permission("documents.read")),
+    current_user: User = Depends(_own_downloads),
     db: Session = Depends(get_db),
 ) -> List[DownloadJobOut]:
     return DocumentService(db).list_jobs(current_user.tenant_id, current_user.id)
@@ -474,18 +496,20 @@ def list_download_jobs(
 @router.get("/download-jobs/{job_id}/content")
 def download_job_content(
     job_id: str,
-    current_user: User = Depends(require_permission("documents.read")),
+    current_user: User = Depends(_own_downloads),
     db: Session = Depends(get_db),
 ):
-    """Stream a READY ZIP job's bytes (authed, own jobs only)."""
+    """Stream a READY job's file, a ZIP or an exported list (authed, own jobs only)."""
     from app.services.storage import storage_for_tenant
 
     try:
-        storage_key, filename = DocumentService(db).job_zip(
+        storage_key, filename, mime = DocumentService(db).job_file(
             current_user.tenant_id, current_user.id, job_id
         )
     except JobNotReady:
         raise HTTPException(status.HTTP_409_CONFLICT, "Download is not ready.")
+    if mime == "text/csv":
+        return stream_blob(db, current_user.tenant_id, storage_key, mime, filename, "attachment")
     try:
         location, value = storage_for_tenant(db, current_user.tenant_id).resolve(storage_key)
     except Exception:  # noqa: BLE001
@@ -520,23 +544,13 @@ def list_types(
     return AttachmentTypeListResponse(data=rows, total=total, page=page)
 
 
-@router.get("/types/export", response_class=PlainTextResponse)
+@router.post("/types/export", response_model=DownloadJobOut, status_code=status.HTTP_202_ACCEPTED)
 def export_types(
+    body: ListExportRequest,
     current_user: User = Depends(require_permission("documents.configure")),
     db: Session = Depends(get_db),
-) -> str:
-    rows, _ = DocumentService(db).list_types(
-        current_user.tenant_id, page=0, page_size=10000, search=None,
-        sort_by="name", sort_dir="asc",
-    )
-    lines = ["Name,Description,Allowed types,Max MB,Files"]
-    for t in rows:
-        cells = [
-            t.name, t.description or "", " ".join(t.allowed_exts),
-            str(t.max_mb or ""), str(t.file_count),
-        ]
-        lines.append(",".join(f'"{c.replace(chr(34), chr(34) * 2)}"' for c in sanitize_row(cells)))
-    return "\n".join(lines)
+) -> DownloadJobOut:
+    return _start_export(db, current_user, LIST_TYPES, body)
 
 
 @router.get("/types/{type_id}", response_model=AttachmentTypeOut)
@@ -705,25 +719,13 @@ def list_shares(
     return ShareListResponse(data=rows, total=total, page=page)
 
 
-@router.get("/shares/export", response_class=PlainTextResponse)
+@router.post("/shares/export", response_model=DownloadJobOut, status_code=status.HTTP_202_ACCEPTED)
 def export_shares(
-    segment: str = Query("active"),
+    body: ListExportRequest,
     current_user: User = Depends(require_permission("documents.share")),
     db: Session = Depends(get_db),
-) -> str:
-    rows, _ = ShareService(db).list_shares(
-        current_user.tenant_id, page=0, page_size=10000, search=None,
-        sort_by="createdAt", sort_dir="desc", disabled=(segment == "revoked"),
-    )
-    lines = ["Target,Kind,Access,Capability,Creator,Expiry,Created"]
-    for s in rows:
-        cells = [
-            s.target_name or "", s.target_kind, s.general_access, s.capability,
-            s.created_by_name or "", s.expires_at.isoformat() if s.expires_at else "",
-            s.created_at.isoformat(),
-        ]
-        lines.append(",".join(f'"{c.replace(chr(34), chr(34) * 2)}"' for c in sanitize_row(cells)))
-    return "\n".join(lines)
+) -> DownloadJobOut:
+    return _start_export(db, current_user, LIST_SHARES, body)
 
 
 @router.post("/shares/revoke", status_code=status.HTTP_204_NO_CONTENT)

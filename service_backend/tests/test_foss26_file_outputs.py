@@ -157,7 +157,9 @@ def test_drive_type_and_share_exports_are_formula_safe(client):
         headers=h,
     )
     assert res.status_code == 201, res.text
-    res = client.get("/documents/types/export", headers=h)
+    job = client.post("/documents/types/export", json={}, headers=h)
+    assert job.status_code == 202, job.text
+    res = client.get(f"/documents/download-jobs/{job.json()['id']}/content", headers=h)
     assert res.status_code == 200, res.text
     cells = [c for row in _rows(res.text) for c in row]
     _assert_no_formula(cells)
@@ -174,7 +176,9 @@ def test_drive_type_and_share_exports_are_formula_safe(client):
         "/documents/shares/ensure", json={"targetKind": "file", "targetId": up["id"]}, headers=h
     )
     assert share.status_code == 200, share.text
-    res = client.get("/documents/shares/export", headers=h)
+    job = client.post("/documents/shares/export", json={}, headers=h)
+    assert job.status_code == 202, job.text
+    res = client.get(f"/documents/download-jobs/{job.json()['id']}/content", headers=h)
     assert res.status_code == 200, res.text
     cells = [c for row in _rows(res.text) for c in row]
     _assert_no_formula(cells)

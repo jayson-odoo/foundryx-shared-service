@@ -11,3 +11,4 @@
 - AC-8 (F74) An embedded page sends no request for saved settings.
 - AC-9 (F309) Sort, filters, search and page of a list that owns its page are in the address and survive a reload, in both looks. A list inside a record's tab does not touch the address.
 - AC-10 (F331) A refused timed action shows its sentence without a status number.
+- AC-11 (BD5, L23) Export on Shared links and Document types starts a job and opens My downloads, which hands over the file. The request writes no file; the queries per batch do not grow with the rows; a list over 50,000 rows is refused with the reason; a job that dies shows as failed.

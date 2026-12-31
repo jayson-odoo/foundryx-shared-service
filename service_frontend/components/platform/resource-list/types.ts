@@ -281,13 +281,15 @@ export interface ResourceListConfig<T extends object> {
    * Omit (rather than a no-op returning `''`) when the list has nothing to
    * export - the shell hides the Export button entirely when `exportColumns`
    * is empty (T7 fix round 1: a no-op exporter still rendered an Export
-   * button that produced an empty file).
+   * button that produced an empty file). Resolve to a boolean when a job
+   * writes the file (`useDownloads().requestExport`): false = it did not start,
+   * so the ticked rows stay.
    */
   exporter?: (
     query: ListQuery,
     columns: string[],
     ids?: string[],
-  ) => Promise<string>;
+  ) => Promise<string | boolean>;
   filterFields: FilterFieldDef[];
   exportColumns: ExportColumn[];
   actions: ResourceAction<T>[];

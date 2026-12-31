@@ -57,6 +57,20 @@ function listParams(query: ListQuery): URLSearchParams {
 const BASE_URL =
   process.env.NEXT_PUBLIC_BACKEND_API_URL ?? 'http://localhost:8000';
 
+function exportBody(query: ListQuery, columns: string[], ids: string[] = []) {
+  return {
+    columns,
+    ids,
+    search: query.search || undefined,
+    sortBy: query.sort?.id,
+    sortDir: query.sort?.desc ? 'desc' : 'asc',
+  };
+}
+
+function startExport(path: string, body: object): Promise<DownloadJob> {
+  return apiFetch<DownloadJob>(path, { method: 'POST', body: JSON.stringify(body) });
+}
+
 export const realDocumentService: DocumentService = {
   listFolder(folderId) {
     const q = folderId ? `?folder_id=${encodeURIComponent(folderId)}` : '';
@@ -233,10 +247,7 @@ export const realDocumentService: DocumentService = {
   },
 
   exportTypes(query, columns, ids) {
-    const p = listParams(query);
-    p.set('columns', columns.join(','));
-    if (ids?.length) p.set('ids', ids.join(','));
-    return apiFetch<string>(`/documents/types/export?${p.toString()}`);
+    return startExport('/documents/types/export', exportBody(query, columns, ids));
   },
 
   getType(id) {
@@ -316,11 +327,12 @@ export const realDocumentService: DocumentService = {
     return apiFetch(`/documents/shares?${p.toString()}`);
   },
 
-  exportShares(query, columns, segment) {
-    const p = listParams(query);
-    p.set('segment', segment);
-    p.set('columns', columns.join(','));
-    return apiFetch<string>(`/documents/shares/export?${p.toString()}`);
+  exportShares(query, columns, segment, ids, timeZone) {
+    return startExport('/documents/shares/export', {
+      ...exportBody(query, columns, ids),
+      segment,
+      timezone: timeZone,
+    });
   },
 
   async resolveShareByToken(token, folderId) {

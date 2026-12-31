@@ -3,11 +3,12 @@ Every query filters ``tenant_id`` from the authed context, never client input
 (multi-tenancy invariant). Repository flushes but does NOT commit - the service
 owns the transaction (so it can ``emit_entity_event`` before the commit that
 drives the after-commit workflow drain)."""
-from typing import List, Optional, Set, Tuple
+from typing import Dict, List, Optional, Set, Tuple, Type
 
 from sqlalchemy import func, or_
-from sqlalchemy.orm import Session
+from sqlalchemy.orm import Query, Session
 
+from app.models.background_job import JOB_DONE, JOB_PENDING, JOB_RUNNING, BackgroundJob
 from app.models.document import (
     AttachmentType,
     DocumentSettings,
@@ -227,16 +228,14 @@ class DocumentRepository:
 
     # ---- attachment types ----
 
-    def paginate_types(
+    def _listed_types(
         self,
         tenant_id: str,
         *,
-        page: int = 0,
-        page_size: int = 25,
         search: Optional[str] = None,
         sort_by: Optional[str] = None,
         sort_dir: str = "asc",
-    ) -> Tuple[List[AttachmentType], int]:
+    ) -> Query:
         query = self.db.query(AttachmentType).filter(
             AttachmentType.tenant_id == tenant_id
         )
@@ -248,16 +247,71 @@ class DocumentRepository:
                     AttachmentType.description.ilike(like),
                 )
             )
-        total = query.count()
         sort_map = {
             "name": AttachmentType.name,
             "maxMb": AttachmentType.max_mb,
             "createdAt": AttachmentType.created_at,
         }
         col = sort_map.get(sort_by or "name", AttachmentType.name)
-        query = query.order_by(col.desc() if sort_dir == "desc" else col.asc())
-        rows = query.offset(page * page_size).limit(page_size).all()
-        return rows, total
+        return query.order_by(
+            col.desc() if sort_dir == "desc" else col.asc(), AttachmentType.id
+        )
+
+    def paginate_types(
+        self,
+        tenant_id: str,
+        *,
+        page: int = 0,
+        page_size: int = 25,
+        search: Optional[str] = None,
+        sort_by: Optional[str] = None,
+        sort_dir: str = "asc",
+    ) -> Tuple[List[AttachmentType], int]:
+        query = self._listed_types(tenant_id, search=search, sort_by=sort_by, sort_dir=sort_dir)
+        return query.offset(page * page_size).limit(page_size).all(), query.count()
+
+    def listed_type_ids(
+        self,
+        tenant_id: str,
+        *,
+        ids: List[str],
+        search: Optional[str],
+        sort_by: Optional[str],
+        sort_dir: str,
+    ) -> Query:
+        """The ids of an export, in list order. Ticked rows go in whatever the
+        search says now: the screen keeps the ticks."""
+        query = self._listed_types(
+            tenant_id, search=None if ids else search, sort_by=sort_by, sort_dir=sort_dir
+        )
+        if ids:
+            query = query.filter(AttachmentType.id.in_(ids))
+        return query.with_entities(AttachmentType.id)
+
+    def types_by_ids(self, tenant_id: str, ids: List[str]) -> List[AttachmentType]:
+        return (
+            self.db.query(AttachmentType)
+            .filter(AttachmentType.tenant_id == tenant_id, AttachmentType.id.in_(ids))
+            .all()
+        )
+
+    def type_file_counts(self, tenant_id: str, type_ids: List[str]) -> Dict[str, int]:
+        rows = (
+            self.db.query(File.attachment_type_id, func.count(File.id))
+            .filter(
+                File.tenant_id == tenant_id,
+                File.attachment_type_id.in_(type_ids),
+                File.is_deleted.is_(False),
+            )
+            .group_by(File.attachment_type_id)
+        )
+        return {type_id: count for type_id, count in rows}
+
+    def names(self, model: Type, tenant_id: str, ids: List[str]) -> Dict[str, str]:
+        rows = self.db.query(model.id, model.name).filter(
+            model.tenant_id == tenant_id, model.id.in_(ids)
+        )
+        return {r.id: r.name for r in rows}
 
     def get_type(self, tenant_id: str, type_id: str) -> Optional[AttachmentType]:
         return (
@@ -316,6 +370,16 @@ class DocumentRepository:
             )
             .first()
         )
+
+    def dead_job_ids(self, tenant_id: str, job_ids: List[str]) -> Set[str]:
+        """Those of ``job_ids`` whose background job failed, was stopped or is gone.
+        A done one is not dead: it ended after the caller read its rows."""
+        alive = self.db.query(BackgroundJob.id).filter(
+            BackgroundJob.tenant_id == tenant_id,
+            BackgroundJob.id.in_(job_ids),
+            BackgroundJob.status.in_((JOB_PENDING, JOB_RUNNING, JOB_DONE)),
+        )
+        return set(job_ids) - {row.id for row in alive}
 
     def list_jobs(self, tenant_id: str, user_id: str, limit: int = 50) -> List[DownloadJob]:
         return (

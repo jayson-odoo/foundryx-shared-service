@@ -496,7 +496,8 @@ export function FxResourceList<T extends object>({
     if (!config.exporter) return;
     const ids = !allMatching && selectedIds.length ? selectedIds : undefined;
     const csv = await config.exporter(list.serverQuery, columnIds, ids);
-    downloadCsv(`${config.exportFilename ?? 'export'}.csv`, csv);
+    if (csv === false) return;
+    if (typeof csv === 'string') downloadCsv(`${config.exportFilename ?? 'export'}.csv`, csv);
     setRowSelection({});
     setAllMatching(false);
   }

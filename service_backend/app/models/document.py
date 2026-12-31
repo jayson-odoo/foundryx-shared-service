@@ -38,6 +38,10 @@ DOWNLOAD_PROCESSING = "processing"
 DOWNLOAD_READY = "ready"
 DOWNLOAD_FAILED = "failed"
 
+# DownloadJob.kind
+DOWNLOAD_KIND_ZIP = "zip"
+DOWNLOAD_KIND_CSV = "csv"
+
 # DocumentSettings.public_sharing (slice-05 ceiling; off by default).
 SHARING_OFF = "off"
 SHARING_VIEW = "view"
@@ -249,7 +253,7 @@ class DownloadJob(Base):
     id = Column(String, primary_key=True, default=_uuid)
     tenant_id = Column(String, nullable=False, index=True)
     user_id = Column(String, nullable=False, index=True)
-    kind = Column(String, nullable=False, default="zip")
+    kind = Column(String, nullable=False, default=DOWNLOAD_KIND_ZIP)
     status = Column(String, nullable=False, default=DOWNLOAD_PENDING)
     filename = Column(String, nullable=False)
     zip_storage_key = Column(String, nullable=True)
