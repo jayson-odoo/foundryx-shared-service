@@ -1748,6 +1748,26 @@ def test_gateway_reaction_cross_workspace_404(client, session_factory):
     assert _reactions_count(session_factory) == 0
 
 
+def test_voice_note_carries_no_tags_of_the_recording(tmp_path):
+    """The tags of the recording do not travel to the customer; the sound is taken at 48 kHz."""
+    import subprocess
+
+    from modules.omnichannel.services.media_pipeline import _ffmpeg_exe, transcode_voice
+
+    out = tmp_path / "tagged.webm"
+    subprocess.run(
+        [_ffmpeg_exe(), "-y", "-f", "lavfi", "-i", "sine=frequency=440:duration=1:sample_rate=24000",
+         "-metadata", "title=made-up title", "-c:a", "libopus", str(out)],
+        capture_output=True,
+        check=True,
+    )
+    note = transcode_voice(out.read_bytes())
+    assert b"made-up title" in out.read_bytes()
+    assert b"made-up title" not in note
+    head = note.index(b"OpusHead")
+    assert int.from_bytes(note[head + 12 : head + 16], "little") == 48000  # the input rate
+
+
 def _uploaded(monkeypatch, content: bytes, mime: str) -> bytes:
     """The body of the upload that WhatsApp gets."""
     import httpx
