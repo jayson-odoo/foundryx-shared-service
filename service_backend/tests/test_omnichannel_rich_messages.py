@@ -1746,3 +1746,42 @@ def test_gateway_reaction_cross_workspace_404(client, session_factory):
     )
     assert res.status_code == 404
     assert _reactions_count(session_factory) == 0
+
+
+def _uploaded(monkeypatch, content: bytes, mime: str) -> bytes:
+    """The body of the upload that WhatsApp gets."""
+    import httpx
+
+    from app.config import settings
+    from modules.omnichannel.adapters.whatsapp_cloud import WhatsAppCloudAdapter
+
+    monkeypatch.setattr(settings, "meta_app_id", "test-app-id")
+    monkeypatch.setattr(settings, "meta_app_secret", "test-app-secret")
+    bodies = []
+
+    def answer(request):
+        bodies.append(request.read())
+        return httpx.Response(200, json={"id": "media-1"})
+
+    adapter = WhatsAppCloudAdapter(client=httpx.Client(transport=httpx.MockTransport(answer)))
+    assert adapter.upload_media({"access_token": "tok"}, "pn-1", content, mime) == "media-1"
+    return bodies[0]
+
+
+def test_a_voice_note_is_uploaded_with_its_codec_and_extension(monkeypatch, tmp_path):
+    """WhatsApp's table takes ogg with OPUS only, not base audio/ogg, and asks for a file name
+    that fits the type."""
+    from modules.omnichannel.services.media_pipeline import transcode_voice
+
+    body = _uploaded(monkeypatch, transcode_voice(_recording(tmp_path, 1)), "audio/ogg")
+    assert b'name="type"\r\n\r\naudio/ogg; codecs=opus\r\n' in body
+    assert b'filename="voice.ogg"\r\nContent-Type: audio/ogg; codecs=opus\r\n' in body
+
+
+@pytest.mark.parametrize(
+    ("content", "mime"), [(PNG, "image/png"), (b"OggS" + b"\x00" * 24 + b"\x01vorbis", "audio/ogg")]
+)
+def test_any_other_file_is_uploaded_as_before(monkeypatch, content, mime):
+    body = _uploaded(monkeypatch, content, mime)
+    assert f'name="type"\r\n\r\n{mime}\r\n'.encode() in body
+    assert f'filename="upload"\r\nContent-Type: {mime}\r\n'.encode() in body
