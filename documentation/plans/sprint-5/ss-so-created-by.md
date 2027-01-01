@@ -7,7 +7,7 @@ A sales order's `created_by` goes on the wire only when the CRM accepts contract
 - `CONTRACT_FIELD_ENTITIES` (`modules/autocount/sinks_sorento.py`) lists the entities whose door is open but whose fields are gated. `sink_for_company` reads the version for them, with the same retry count and waits as a push.
 - A version that cannot be read is a failed run: nothing is pushed or marked pushed, and the rows go out on the next run that can read it. A single write-back document is held the same way; the write itself still answers.
 - A guard test fails when an entity with a version-gated field is in neither list.
-- `AUTOCOUNT_SINK_LINE_NOTES` (default false) keeps the raw line notes (`further_description_rtf`) off bulk pushes. The key is left out, never null, so the CRM keeps what it has. Single write-back documents carry their notes as before.
+- The Sorento connection's "Send line notes" (default Off; a server setting before PO-FURTHER-DESC) keeps the raw line notes (`further_description_rtf`) off bulk pushes. The key is left out, never null, so the CRM keeps what it has. Single write-back documents carry their notes as before.
 
 ## Gated fields that were never read on a bulk push
 | Field | Entity | From contract | Now |

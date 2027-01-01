@@ -147,6 +147,7 @@ from ..sinks_sorento import (
     PAYMENT_TERMS_CONTRACT_VERSION,
     PRODUCT_CODE_WINS_CONTRACT_VERSION,
     STOCK_BALANCES_CONTRACT_VERSION,
+    sends_line_notes,
     sorento_sink_from_connection,
     sorento_supports_entity,
 )
@@ -1035,7 +1036,7 @@ class CompanyService:
                     # gated entity (``sync_service._contract_gate_refusal``, F1326).
                     return sink_for(SINK_IMPL_LOGGING)
             elif entity_type in CONTRACT_FIELD_ENTITIES:
-                sink.omit_line_notes = not settings.autocount_sink_line_notes
+                sink.omit_line_notes = not sends_line_notes(conn.config_json)
             if entity_type in LINKED_DOCUMENT_ENTITY_TYPES and not getattr(sink, "book", None):
                 raise AutocountServiceError(LINKED_DOCUMENT_NO_BOOK_MESSAGE)
             return sink

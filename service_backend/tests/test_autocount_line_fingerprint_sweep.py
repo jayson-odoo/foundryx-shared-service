@@ -98,7 +98,11 @@ HELPER_NAME = "backfill_document_fingerprint_queries"
 
 SO_FINGERPRINT_QUERY = (
     "SELECT d.DocKey AS DocKey, COUNT(*) AS LineCount, SUM(d.Qty) AS QtySum, "
-    "SUM(d.TransferedQty) AS TransferedSum, MAX(d.DtlKey) AS MaxDtlKey "
+    "SUM(d.TransferedQty) AS TransferedSum, MAX(d.DtlKey) AS MaxDtlKey, "
+    # PO-FURTHER-DESC: the line notes.
+    "SUM(CAST(DATALENGTH(d.FurtherDescription) AS bigint)) AS NoteBytes, "
+    "CHECKSUM_AGG(CASE WHEN DATALENGTH(d.FurtherDescription) <= 8000 THEN "
+    "BINARY_CHECKSUM(d.DtlKey, CAST(d.FurtherDescription AS varbinary(8000))) END) AS NoteSum "
     "FROM {database}.dbo.SODTL AS d JOIN {database}.dbo.SO AS h ON h.DocKey = d.DocKey "
     "WHERE h.DocDate >= :from_date AND d.ItemCode IS NOT NULL AND d.Qty IS NOT NULL "
     "GROUP BY d.DocKey"

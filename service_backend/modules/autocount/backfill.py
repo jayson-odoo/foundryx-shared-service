@@ -1716,6 +1716,111 @@ def backfill_document_fingerprint_queries(
     return touched
 
 
+# PO-FURTHER-DESC - the SO / PO line checks before they read the notes, FROZEN.
+_PRE_NOTES_FINGERPRINT_QUERIES: Dict[str, str] = {
+    ENTITY_SALES_ORDER: (
+        "SELECT d.DocKey AS DocKey, COUNT(*) AS LineCount, SUM(d.Qty) AS QtySum, "
+        "SUM(d.TransferedQty) AS TransferedSum, MAX(d.DtlKey) AS MaxDtlKey "
+        "FROM {database}.dbo.SODTL AS d JOIN {database}.dbo.SO AS h ON h.DocKey = d.DocKey "
+        "WHERE h.DocDate >= :from_date AND d.ItemCode IS NOT NULL AND d.Qty IS NOT NULL "
+        "GROUP BY d.DocKey"
+    ),
+    ENTITY_PURCHASE_ORDER: (
+        "SELECT d.DocKey AS DocKey, COUNT(*) AS LineCount, SUM(d.Qty) AS QtySum, "
+        "SUM(d.TransferedQty) AS TransferedSum, MAX(d.DtlKey) AS MaxDtlKey, "
+        "SUM(CASE WHEN d.FromSODtlKey IS NOT NULL THEN 1 ELSE 0 END) AS LinkedSOCount, "
+        "SUM(d.FromSODtlKey) AS FromSOKeySum, "
+        "SUM(CASE WHEN d.FromDocType = 'PO' AND d.FromDocDtlKey IS NOT NULL THEN 1 ELSE 0 END) AS LinkedPOCount, "
+        "SUM(CASE WHEN d.FromDocType = 'PO' THEN d.FromDocDtlKey END) AS FromPOKeySum "
+        "FROM {database}.dbo.PODTL AS d JOIN {database}.dbo.PO AS h ON h.DocKey = d.DocKey "
+        "WHERE h.DocDate >= :from_date AND d.ItemCode IS NOT NULL AND d.Qty IS NOT NULL "
+        "GROUP BY d.DocKey"
+    ),
+}
+
+
+def backfill_line_notes_fingerprint(
+    bind: Any, *, schema: Optional[str] = AUTOCOUNT_SCHEMA, tenant_id: Optional[str] = None,
+) -> int:
+    """Move SO and PO tasks still on the frozen preset line check to today's
+    text, which also reads the line notes. Returns the number of tasks changed.
+
+    A moved task's stored checks are deleted: every one would differ from the new
+    text at once and re-send the whole table. The next run seeds them instead.
+    A hand-edited check is left alone with one WARNING; an empty one belongs to
+    ``backfill_document_fingerprint_queries``. ``tenant_id`` scopes the pass.
+    Module Alembic 0068 runs it once; ``update_tenant`` from below 0.39.0 repeats
+    it. Frozen ``sa.table`` only; does not commit.
+    """
+    needed = {
+        "ac_entity_config": _FINGERPRINT_BACKFILL_ENTITY_CONFIG_COLUMNS,
+        "ac_company": _FINGERPRINT_BACKFILL_COMPANY_COLUMNS,
+        "ac_doc_fingerprint": {"tenant_id", "company_id", "entity_type"},
+    }
+    for table, columns in needed.items():
+        have = existing_columns(bind, table, schema=schema)
+        if have is None or not columns <= have:
+            return 0
+
+    from .presets import DOCUMENT_PRESETS
+
+    task = sa.table(
+        "ac_entity_config",
+        sa.column("id", sa.String), sa.column("tenant_id", sa.String),
+        sa.column("company_id", sa.String), sa.column("entity_type", sa.String),
+        sa.column("source_config", sa.JSON(none_as_null=True)), schema=schema,
+    )
+    company = sa.table(
+        "ac_company",
+        sa.column("id", sa.String), sa.column("tenant_id", sa.String),
+        sa.column("database_name", sa.String), schema=schema,
+    )
+    stored_check = sa.table(
+        "ac_doc_fingerprint",
+        sa.column("tenant_id", sa.String), sa.column("company_id", sa.String),
+        sa.column("entity_type", sa.String), schema=schema,
+    )
+    # Row-locked, so a Save between this read and the UPDATE is never overwritten.
+    select = (
+        sa.select(
+            task.c.id, task.c.tenant_id, task.c.company_id, task.c.entity_type,
+            task.c.source_config, company.c.database_name,
+        )
+        .join_from(task, company, sa.and_(
+            company.c.id == task.c.company_id, company.c.tenant_id == task.c.tenant_id,
+        ))
+        .where(task.c.entity_type.in_(list(_PRE_NOTES_FINGERPRINT_QUERIES)))
+    )
+    if tenant_id is not None:
+        select = select.where(task.c.tenant_id == tenant_id)
+    connectable = bind.connection() if hasattr(bind, "get_bind") else bind
+    touched = 0
+    for row in connectable.execute(select.with_for_update(of=task)).fetchall():
+        config = dict(row.source_config or {})
+        current = str(config.get("fingerprintQuery") or "").strip()
+        if not current or not row.database_name:
+            continue
+        target = DOCUMENT_PRESETS[row.entity_type].fingerprint_query.replace("{database}", row.database_name)
+        if current == target:
+            continue
+        if current != _PRE_NOTES_FINGERPRINT_QUERIES[row.entity_type].replace("{database}", row.database_name):
+            logger.warning(
+                "Task %s (%s) has its own line check - left untouched. A change to a line note "
+                "alone is not re-sent until it also reads FurtherDescription.",
+                row.id, row.entity_type,
+            )
+            continue
+        config["fingerprintQuery"] = target
+        connectable.execute(sa.update(task).where(task.c.id == row.id).values(source_config=config))
+        connectable.execute(sa.delete(stored_check).where(
+            stored_check.c.tenant_id == row.tenant_id,
+            stored_check.c.company_id == row.company_id,
+            stored_check.c.entity_type == row.entity_type,
+        ))
+        touched += 1
+    return touched
+
+
 def refill_empty_fingerprint_queries(
     db: Any, *, config_ids: Optional[Sequence[str]] = None
 ) -> int:

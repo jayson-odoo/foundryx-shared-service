@@ -251,10 +251,21 @@ _SO_LINE_QUERY = (
 # fingerprint already makes (so a pseudo-line/display-line can never move
 # this fingerprint either, the same live findings the header cuts closed),
 # run once per sweep interval to CATCH what the header hash cannot.
+#
+# PO-FURTHER-DESC - the last two columns read the line notes, so a note-only edit
+# re-sends its document. A note over 8,000 bytes (pictures) counts by length only:
+# reading it on every check is slow, and a normal AutoCount save also moves the
+# header's `LastModified`.
+_LINE_NOTE_AGGREGATES = (
+    ", SUM(CAST(DATALENGTH(d.FurtherDescription) AS bigint)) AS NoteBytes, "
+    "CHECKSUM_AGG(CASE WHEN DATALENGTH(d.FurtherDescription) <= 8000 THEN "
+    "BINARY_CHECKSUM(d.DtlKey, CAST(d.FurtherDescription AS varbinary(8000))) END) AS NoteSum"
+)
 _SO_FINGERPRINT_QUERY = (
     "SELECT d.DocKey AS DocKey, COUNT(*) AS LineCount, SUM(d.Qty) AS QtySum, "
-    "SUM(d.TransferedQty) AS TransferedSum, MAX(d.DtlKey) AS MaxDtlKey "
-    "FROM {database}.dbo.SODTL AS d JOIN {database}.dbo.SO AS h ON h.DocKey = d.DocKey "
+    "SUM(d.TransferedQty) AS TransferedSum, MAX(d.DtlKey) AS MaxDtlKey"
+    + _LINE_NOTE_AGGREGATES +
+    " FROM {database}.dbo.SODTL AS d JOIN {database}.dbo.SO AS h ON h.DocKey = d.DocKey "
     "WHERE h.DocDate >= :from_date AND d.ItemCode IS NOT NULL AND d.Qty IS NOT NULL "
     "GROUP BY d.DocKey"
 )
@@ -434,6 +445,12 @@ _PO_FINGERPRINT_QUERY = (
     "GROUP BY d.DocKey"
 )
 
+# PO-FURTHER-DESC - the PO task's own line check also reads the notes it sends;
+# SPO sends none and keeps the shared text.
+_PO_ONLY_FINGERPRINT_QUERY = _PO_FINGERPRINT_QUERY.replace(
+    " FROM {database}.dbo.PODTL AS d", _LINE_NOTE_AGGREGATES + " FROM {database}.dbo.PODTL AS d", 1,
+)
+
 # addendum §3/§9 - a PO task filters OUT the SPO-numbered documents its
 # sibling SPO task owns (and vice versa, once ENTITY_SHIPPING_ORDER exists in
 # slice S3). Seeded now so a PO task created in this slice already carries
@@ -498,7 +515,7 @@ PO_PRESET = DocumentPreset(
         # unchanged), same field as the SO line's (contract 2.16).
         PresetField("FurtherDescription", "further_description_rtf", "raw_text"),
     ),
-    fingerprint_query=_PO_FINGERPRINT_QUERY,
+    fingerprint_query=_PO_ONLY_FINGERPRINT_QUERY,
 )
 
 # ── Shipping Order ────────────────────────────────────────────────────────────

@@ -2665,6 +2665,8 @@ class EtlService:
             previous_source_config is not None
             and previous_source_config.get("fingerprintQuery") != clean.get("fingerprintQuery")
         ):
+            # Held to the commit: a running check waits, then sees the new text.
+            self._lock_watermark(tenant_id, company_id, entity_type)
             DocFingerprintRepository(self.db).clear_all(tenant_id, company_id, entity_type)
         # sprint-5/08 review round 1 (B2) - captured BEFORE the branch below
         # may create a fresh row (whose ``source_impl`` starts at

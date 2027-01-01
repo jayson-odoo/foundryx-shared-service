@@ -260,6 +260,7 @@ def update_tenant(db: Session, tenant_id: str, from_version: str) -> None:
         backfill_customer_debtor_type,
         backfill_customer_display_term,
         backfill_customer_limits,
+        backfill_line_notes_fingerprint,
         backfill_further_desc_fields,
         backfill_product_reorder,
         backfill_customer_sales_agent,
@@ -501,6 +502,11 @@ def update_tenant(db: Session, tenant_id: str, from_version: str) -> None:
     # Update never does, so rows an operator switched off since stay off.
     if parse_version(from_version) < (0, 38, 0):
         backfill_customer_limits(db, schema=schema, tenant_id=tenant_id, reenable=False)
+    # 0.38.0 -> 0.39.0 (PO-FURTHER-DESC): SO and PO tasks on the preset line check
+    # also read the line notes, so a note-only edit is re-sent. A hand-edited check
+    # is left alone with one WARNING. Module Alembic 0068.
+    if parse_version(from_version) < (0, 39, 0):
+        backfill_line_notes_fingerprint(db, schema=schema, tenant_id=tenant_id)
 
     service = CompanyService(db)
     page = 0

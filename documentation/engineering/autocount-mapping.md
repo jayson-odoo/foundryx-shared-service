@@ -188,10 +188,14 @@ SPO) and is sent only when the CRM advertises contract 2.16 or later (sorento-cr
 version the key is left out. `line_remark` is unchanged. A value over 2 MiB (UTF-8) is not sent: the key
 is left out (so the CRM keeps its stored copy) and one warning names the line. It is never cut, because
 cut RTF is broken RTF. An ingest POST also closes early once its documents' RTF reaches 8 MiB.
+One document's notes total at most 20 MiB as sent (`FURTHER_DESC_DOC_MAX_BYTES`): over it the largest are
+left out the same way, with one warning naming the document. The CRM re-pull below fills those. A dry run is
+split like the push.
 
-**Off on bulk pushes (SS-SO-CREATED-BY).** `AUTOCOUNT_SINK_LINE_NOTES` (default false) keeps the key off
-every sync, Repush and approval, whatever the CRM advertises, until the CRM's request size limit is
-confirmed. A single write-back document still carries it.
+**Off on bulk pushes (SS-SO-CREATED-BY).** The Sorento connection's "Send line notes" field (`sendLineNotes`,
+Settings > Integrations, default Off, read on every push, no deploy) keeps the key off every sync, Repush and
+approval, whatever the CRM advertises. Set it to On only when every proxy in front of the CRM takes at least
+25 MB per request. A single write-back document still carries it.
 
 - SO: the preset line query already selects `FurtherDescription`. The preset adds a second row
   for it, `FurtherDescription -> further_description_rtf` (`raw_text`).
@@ -202,12 +206,16 @@ confirmed. A single write-back document still carries it.
   Otherwise it is seeded DISABLED with one warning naming the config id. Manual step for such a
   task: add `d.FurtherDescription AS FurtherDescription` to the line query, run the query test,
   and enable the row.
+- The SO and PO line check (`fingerprintQuery`) also reads the notes (total length, plus a checksum of notes up to
+  8,000 bytes), so a note-only edit re-sends its document. Module migration `0068_autocount_line_notes_check` moves
+  tasks on the old preset text; add the same two columns by hand to a customised check. The first check after the
+  move only records a baseline.
 - Line columns are not part of the row hash, so existing documents are not re-sent by themselves.
   The CRM re-pull reads each document through `GET /documents/{sales-orders|purchase-orders}/{docKey}`.
   Each `Details[]` row carries the stored `FurtherDescription` unchanged, read through the company's
   line-notes database connection. If no connection is set, or the read fails, the rows carry no
   `FurtherDescription` key at all, never a guessed value. Repush on the task is the SS-side
-  alternative, only while `AUTOCOUNT_SINK_LINE_NOTES` is true.
+  alternative, only while "Send line notes" is On.
 
 ## 8. Customer area as `region` (SS-DEBTOR-AREA-REGION)
 

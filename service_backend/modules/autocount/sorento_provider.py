@@ -46,7 +46,7 @@ from app.integrations.base import FieldProblem, TestResult
 from app.services.url_guard import UrlGuardError
 
 from .http_client import OpenProbeError, assert_autocount_base_url_deliverable, guarded_client_for
-from .sinks_sorento import DEFAULT_CONTRACT_VERSION, SINK_CONCURRENCY_KEY, contract_major
+from .sinks_sorento import DEFAULT_CONTRACT_VERSION, SEND_LINE_NOTES_KEY, SINK_CONCURRENCY_KEY, contract_major
 
 SORENTO_PROVIDER_KEY = "sorento"
 # Connection category. Distinct from AutoCount's ``erp`` (which points AT
@@ -82,12 +82,13 @@ class SorentoProvider:
     test_target = None
 
     def fields(self) -> List[Dict[str, Any]]:
-        """Config schema driving the integrations form. Four fields: the base
+        """Config schema driving the integrations form. Five fields: the base
         URL (displayable config), the contract version (select, displayable
         config - same shape as the SMTP provider's ``security`` select, which
         the generic integrations form already renders and prefills from the
         stored config on edit), the push concurrency (select,
-        feat/sink-concurrency-ui) and the API key (write-only secret)."""
+        feat/sink-concurrency-ui), the line notes switch and the API key
+        (write-only secret)."""
         return [
             {
                 "key": "baseUrl",
@@ -133,6 +134,17 @@ class SorentoProvider:
                 # REQUEST time - the read-mode / edit prefill for an unset
                 # connection (`storedOrEffective` on the frontend).
                 "effectiveValue": str(settings.autocount_sink_concurrency),
+            },
+            {
+                "key": SEND_LINE_NOTES_KEY,
+                "label": "Send line notes (every company on this connection)",
+                "type": "select",
+                "required": False,
+                "options": [
+                    {"value": "off", "label": "Off"},
+                    {"value": "on", "label": "On"},
+                ],
+                "effectiveValue": "off",
             },
         ]
 

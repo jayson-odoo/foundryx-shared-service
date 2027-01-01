@@ -222,6 +222,13 @@ _TRANSIENT_HTTP_STATUS = frozenset({502, 503, 504})
 # operator flips this on the Sorento connection's own edit form during a
 # backlog drain, no deploy. See ``SorentoSink._resolve_concurrency``.
 SINK_CONCURRENCY_KEY = "sinkConcurrency"
+# PO-FURTHER-DESC - the connection's own switch for the raw line notes on bulk
+# sales / purchase order pushes. Only a stored "on" sends them.
+SEND_LINE_NOTES_KEY = "sendLineNotes"
+
+
+def sends_line_notes(config: Optional[Dict[str, Any]]) -> bool:
+    return (config or {}).get(SEND_LINE_NOTES_KEY) == "on"
 
 # Entities whose ``retryable`` is EXPECTED, not a defect (AC-22-23, extended
 # S5/AC-22-24): a product's ``category_code``/``uom_code`` may legitimately
@@ -468,6 +475,35 @@ PROJECT_REGISTRATIONS_CONTRACT_VERSION = ContractVersion(2, 15)
 # documents' `further_description_rtf` reach this many UTF-8 bytes (a single
 # document over it goes alone). Records with no RTF chunk exactly as before.
 FURTHER_DESC_RTF_CHUNK_BYTES = 8 * 1024 * 1024
+
+# PO-FURTHER-DESC - one document cannot be split over two requests, and the
+# notes of a live PO reach 153 MB. Its largest notes are left out until the rest
+# total at most this many bytes AS SENT (JSON), under the CRM's 50 MB request limit.
+FURTHER_DESC_DOC_MAX_BYTES = 20 * 1024 * 1024
+
+
+def _drop_notes_over_document_cap(body: Dict[str, Any]) -> None:
+    """Leave out ``body``'s largest line notes over ``FURTHER_DESC_DOC_MAX_BYTES``.
+
+    The key is dropped, never nulled: absent keeps the CRM's stored note."""
+    sized = [
+        (len(json.dumps(line["further_description_rtf"], ensure_ascii=False).encode("utf-8")), line)
+        for line in body.get("lines") or ()
+        if isinstance(line.get("further_description_rtf"), str)
+    ]
+    total = sum(size for size, _ in sized)
+    dropped = 0
+    for size, line in sorted(sized, key=lambda item: item[0], reverse=True):
+        if total <= FURTHER_DESC_DOC_MAX_BYTES:
+            break
+        del line["further_description_rtf"]
+        total -= size
+        dropped += 1
+    if dropped:
+        logger.warning(
+            "autocount: document %s has more than %d bytes of line notes - its %d largest were not sent",
+            body.get("source_ref") or "<unknown document>", FURTHER_DESC_DOC_MAX_BYTES, dropped,
+        )
 
 
 def _rtf_bytes(record: Any) -> int:
@@ -1002,7 +1038,7 @@ class SorentoSink:
         self.advertised_contract_version: Optional[ContractVersion] = None
         # SS-SO-CREATED-BY - True keeps the raw line notes
         # (`further_description_rtf`) off the wire whatever the CRM accepts.
-        # Set by ``sink_for_company`` from ``settings.autocount_sink_line_notes``.
+        # Set by ``sink_for_company`` from the connection's ``sendLineNotes``.
         self.omit_line_notes = False
         # F172 - set once `_customer_contract` could not read the version, so
         # this sink does not ask again.
@@ -1188,6 +1224,9 @@ class SorentoSink:
             for body in out:
                 for line in body.get("lines") or ():
                     line.pop("further_description_rtf", None)
+        else:
+            for body in out:
+                _drop_notes_over_document_cap(body)
         return out
 
     # ── HTTP ────────────────────────────────────────────────────────────────
@@ -1310,14 +1349,10 @@ class SorentoSink:
         # of an INITIAL LOAD (the activation gate, AC-22-18) is routinely larger
         # than one batch, and an over-size body is a 413 - which would make the
         # gate un-passable on precisely the companies that most need it.
-        # SS-KNOCKOFFS-NULL-KEY 2a: an entity with a per-POST line cap (only
-        # ar_outstanding) is sliced by the SAME chunks as ``write_batch``
-        # (``_to_records`` is one-to-one, order kept); every other entity
-        # keeps the plain ``batch_size`` slicing.
-        if self.entity_type in _CHUNK_MAX_LINES:
-            sizes = [len(chunk) for chunk in chunk_for_entity(self.entity_type, records, self.batch_size)]
-        else:
-            sizes = [self.batch_size] * ((len(projected) + self.batch_size - 1) // self.batch_size)
+        # Sliced by the SAME chunks as ``write_batch`` (``_to_records`` is
+        # one-to-one, order kept): the open-document cap of ar_outstanding
+        # (SS-KNOCKOFFS-NULL-KEY 2a) and the line-note bytes (PO-FURTHER-DESC).
+        sizes = [len(chunk) for chunk in chunk_for_entity(self.entity_type, records, self.batch_size)]
         start = 0
         for size in sizes:
             body = self._post(projected[start : start + size], dry_run=True)

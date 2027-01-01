@@ -62,7 +62,6 @@ from modules.autocount.presets import (
     SPO_PRESET,
     PresetField,
     _PO_HEADER_QUERY,
-    _SO_FINGERPRINT_QUERY,
     _SO_HEADER_QUERY,
     _SO_LINE_QUERY,
     list_mapping_presets,
@@ -138,8 +137,9 @@ _SO_FINGERPRINT_QUERY_FINGERPRINT = (
 # here, so only the repr moved (without `, open_query=''` both hash as before).
 # Re-pinned by AR-DOCS-FEED-SS: the same for `left_out_query`, empty here (without
 # `, left_out_query=''` both hash as before).
+# Re-pinned by PO-FURTHER-DESC: the PO line check also reads the line notes.
 _PO_PRESET_FINGERPRINT = (
-    "3b58639a29b5de2893f0817c9e696d989e52da72b96d808571fdbbb2a41a2458"
+    "a5b1b92ab04a535131a88998d1972f1e6b6245b7bc24d790058e90f1debfdfed"
 )
 # Re-baselined by SS-SPO-CONTAINER-SHIPINFO: the SPO header's Ref column now
 # falls back to the container number in PO.ShipInfo (deliberate edit).
@@ -195,14 +195,15 @@ def test_po_spo_and_so_line_fingerprint_queries_are_byte_unchanged():
     assert _fp(_PO_HEADER_QUERY) == _PO_HEADER_QUERY_FINGERPRINT, (
         "_PO_HEADER_QUERY changed - this lane touches SO only"
     )
-    from modules.autocount.backfill import _PRE_REMARK_SO_LINE_QUERY
+    from modules.autocount.backfill import _PRE_NOTES_FINGERPRINT_QUERIES, _PRE_REMARK_SO_LINE_QUERY
 
     # FULFIL-SO-REMARK changed the live SO line query; the frozen previous
     # text is what this pin now guards.
     assert _fp(_PRE_REMARK_SO_LINE_QUERY) == _SO_LINE_QUERY_FINGERPRINT, (
         "_SO_LINE_QUERY changed - this lane touches the SO HEADER query only"
     )
-    assert _fp(_SO_FINGERPRINT_QUERY) == _SO_FINGERPRINT_QUERY_FINGERPRINT, (
+    # PO-FURTHER-DESC changed the live line check; its frozen previous text is pinned.
+    assert _fp(_PRE_NOTES_FINGERPRINT_QUERIES[ENTITY_SALES_ORDER]) == _SO_FINGERPRINT_QUERY_FINGERPRINT, (
         "_SO_FINGERPRINT_QUERY changed - this lane touches the SO HEADER query only"
     )
     assert _fp(PO_PRESET) == _PO_PRESET_FINGERPRINT, "PO_PRESET changed"
