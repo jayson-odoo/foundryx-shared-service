@@ -55,6 +55,7 @@ export function FxSearchSelect({
   disabled = false,
   className,
   ariaLabel,
+  ariaDescribedBy,
   id,
   allowCustom = false,
   customLabel,
@@ -67,7 +68,7 @@ export function FxSearchSelect({
   const [query, setQuery] = useState('');
   // Named by its own ariaLabel, else the labelled FxField around it, else a
   // label pointing at its id, and only last by what it asks for.
-  const naming = useFxControlName({ id, ariaLabel, placeholder });
+  const naming = useFxControlName({ id, ariaLabel, ariaDescribedBy, placeholder });
   const sendQuery = usePausedQuery(onQueryChange);
   const typedRef = useRef('');
   const sendRef = useRef(sendQuery);

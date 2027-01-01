@@ -40,9 +40,11 @@ from sqlalchemy.orm import Session
 
 from app.database import get_db
 
+from ..canonical.documents import ENTITY_RECEIVABLE_ACCOUNTS
 from ..doc_feed.clock import myt_date
 from ..models import AcPullApiKey
 from ..pull_auth import PullGatewayError, resolve_pull_key
+from ..services.debtor_statement_service import DebtorStatementService, parse_request
 from ..services.pull_key_service import SCOPE_PULL, SCOPE_WRITE_BACK
 from ..write_back import payloads, simulate
 from ..write_back.call_log import (
@@ -271,6 +273,46 @@ def _internal_error_response(
         "entity": entity,
     }
     return _json_response(500, body)
+
+
+# ── POST /debtor-statements/read (SS-RECEIVABLE-FEED) ────────────────────
+
+
+@router.post("/debtor-statements/read")
+def read_debtor_statements(
+    request: Request,
+    db: Session = Depends(get_db),
+    raw_body: bytes = Depends(_read_request_body_bytes),
+) -> JSONResponse:
+    """A POST only so that customer codes stay out of URLs and access logs; it
+    writes nothing in AutoCount. Plain ``def`` for the reason ``build_snapshot``
+    gives: the read blocks for up to 20 s."""
+    ctx = _CallContext(entity_type=ENTITY_RECEIVABLE_ACCOUNTS)
+    action = "statement_read"
+    company_code: Optional[str] = None
+    try:
+        raw = _parse_json_body(raw_body)
+        company_code = _safe_echo(raw.get("companyCode")) if isinstance(raw, dict) else None
+        ctx.key_row = resolve_pull_key(request, db)
+        _require_scope(ctx.key_row, SCOPE_PULL)
+        codes, statement_date = parse_request(raw)
+        if not (company_code or "").strip():
+            raise PullGatewayError(422, "VALIDATION", "companyCode is required.")
+        company = PullGatewayService(db).resolve_company(ctx.key_row, company_code)
+        ctx.company_id = company.id
+        body = DebtorStatementService(db).read(company, codes, statement_date)
+        ctx.record_count = sum(len(d["documents"]) + len(d["matches"]) for d in body["debtors"])
+        _finalize(db, ctx, action, 200)
+        return _json_response(200, body)
+    except PullGatewayError as exc:
+        _merge_error_context(ctx, exc)
+        exc.with_context(company_code=company_code, entity=ENTITY_RECEIVABLE_ACCOUNTS)
+        _finalize_quietly(db, ctx, action, exc.status_code)
+        return exc.to_response()
+    except Exception:  # noqa: BLE001 - the last-resort net, as on every route here
+        return _internal_error_response(
+            db, ctx, action, company_code=company_code, entity=ENTITY_RECEIVABLE_ACCOUNTS
+        )
 
 
 # ── POST /snapshots (AC-10-29/30/31) ─────────────────────────────────────

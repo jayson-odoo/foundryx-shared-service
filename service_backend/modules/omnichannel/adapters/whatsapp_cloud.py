@@ -8,6 +8,7 @@ yet) the adapter returns stub credentials so the flow runs end-to-end without a
 real Meta app. Tests inject a fake ``client`` to assert behaviour deterministically.
 """
 import logging
+import re
 from datetime import datetime, timezone
 from typing import Any, Dict, Optional
 
@@ -42,6 +43,34 @@ from .meta_graph import (  # noqa: F401
 )
 
 logger = logging.getLogger(__name__)
+
+
+# Nine to fifteen digits, with the usual separators: a phone number, not a file size.
+_PHONE_LIKE_RE = re.compile(r"(?<!\w)\+?\(?\d(?:[\s().\u2010-\u2013-]{0,2}\d){8,14}(?!\d)")
+
+
+def _upload_name_and_type(content: bytes, mime: str) -> tuple[str, str]:
+    """The file name and the type an upload is declared with. Meta takes ogg with "OPUS codecs
+    only; base audio/ogg not supported" and asks for an extension that fits the type (#552).
+    What is Opus is read from the file: ``OpusHead`` stands on its first page (RFC 7845)."""
+    if mime == "audio/ogg" and b"OpusHead" in content[:512]:
+        return "voice.ogg", "audio/ogg; codecs=opus"
+    return "upload", mime
+
+
+def _status_error_text(err: Dict[str, Any]) -> Optional[str]:
+    """Meta's title of a failed status with its reason (``error_data.details``)
+    behind it: the title alone ("Media upload error") does not say what was wrong
+    (#552). Links and long tokens go first, then phone numbers: a number
+    replaced inside a key would leave its rest. The length is capped where the text
+    is stored (``provider_error_text``)."""
+    title = err.get("title") or err.get("message")
+    data = err.get("error_data")
+    details = data.get("details") if isinstance(data, dict) else None
+    if not isinstance(details, str) or not details.strip() or details.strip() == title:
+        return title
+    reason = _PHONE_LIKE_RE.sub("[number]", provider_error_text(details, limit=len(details)))
+    return ": ".join(part for part in (title, reason) if part) or None
 
 
 def _scrub_credential(text: str, token: str) -> str:
@@ -391,12 +420,13 @@ class WhatsAppCloudAdapter(MetaGraphMixin):
 
             return f"media.dev-{uuid.uuid4().hex[:12]}"
         token = credentials.get("access_token", "")
+        name, declared = _upload_name_and_type(content, mime)
         client = self._http()
         try:
             resp = client.post(
                 f"{self._base}/{phone_number_id}/media",
-                data={"messaging_product": "whatsapp", "type": mime},
-                files={"file": ("upload", content, mime)},
+                data={"messaging_product": "whatsapp", "type": declared},
+                files={"file": (name, content, declared)},
                 headers={"Authorization": f"Bearer {token}"},
             )
             if resp.status_code != 200:
@@ -1064,7 +1094,7 @@ class WhatsAppCloudAdapter(MetaGraphMixin):
                             "external_message_id": s.get("id"),
                             "status": (s.get("status") or "").upper(),
                             "error_code": str(err.get("code")) if err.get("code") else None,
-                            "error_message": err.get("title") or err.get("message"),
+                            "error_message": _status_error_text(err),
                             "pricing": normalise_pricing(s.get("pricing")),
                         }
                     )

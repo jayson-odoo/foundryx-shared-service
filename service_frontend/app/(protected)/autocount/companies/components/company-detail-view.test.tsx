@@ -162,7 +162,7 @@ describe('AutocountCompanyDetailView - Add entity per kind (AC-01-17, AC-08-18)'
     // GL-ACCOUNTS-SS: + GL accounts (twenty-seven).
     // AR-DOCS-FEED-SS: + AR documents (twenty-eight).
     // AUTOCOUNT-USERS-SS: + AutoCount user (twenty-nine).
-    expect(names).toHaveLength(29);
+    expect(names).toHaveLength(30);
     expect(names).toEqual(
       expect.arrayContaining([
         'Customer', 'Supplier', 'Brand', 'Stock balance', 'Branch', 'Item class', 'Payment term', 'AR knock-offs', 'AR documents',

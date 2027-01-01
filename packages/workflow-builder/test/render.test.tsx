@@ -230,6 +230,37 @@ describe('built workflow builder against a captured catalog', () => {
     expect(within(await screen.findByRole('listbox')).getByText('Aina')).toBeInTheDocument();
   });
 
+  it("picks Assign to's AI agent from the host's agents", async () => {
+    const shown = { field: 'mode', value: 'ai_agent' };
+    const assign = {
+      type: 'omnichannel.assign_to',
+      kind: 'action',
+      label: 'Assign to',
+      description: 'Ask the host app to assign the chat.',
+      fields: [
+        { key: 'mode', label: 'Assign to', type: 'select', required: true, options: [{ value: 'user', label: 'A named person' }, { value: 'ai_agent', label: 'An AI agent' }], showWhen: null, mergeable: false },
+        { key: 'agentId', label: 'AI agent', type: 'hostAiAgent', required: true, options: null, showWhen: shown, mergeable: false },
+        { key: 'alsoFromPerson', label: 'Also when a person has this chat', type: 'boolean', required: false, options: null, showWhen: shown, mergeable: false },
+      ],
+      outputs: [{ key: 'whyNot', label: 'Why not' }],
+    };
+    const stored = withNodes({ id: 'n2', kind: 'action', type: 'omnichannel.assign_to', config: { mode: 'ai_agent' } });
+    const { fetch } = serviceFetch({ ...SERVED, nodes: [...SERVED.nodes, assign] }, stored);
+    const adapter = {
+      ...createKeyAdapter({ basePath: BASE, fetch }),
+      staff: { list: async () => [{ id: 'user_a', name: 'Aina' }] },
+      aiAgents: { help: 'Only agents that are switched on.', list: async () => [{ id: 'agent_1', name: 'Sales helper' }] },
+    };
+    render(<WorkflowEditor adapter={adapter} workflowId={WORKFLOW.id} />);
+    fireEvent.click(await screen.findByTestId('workflow-node-n2'));
+    const agent = await screen.findByRole('combobox', { name: 'AI agent' });
+    await waitFor(() => expect(agent).not.toBeDisabled());
+    expect(agent).toHaveAccessibleDescription('Only agents that are switched on.');
+    fireEvent.click(agent);
+    expect(within(await screen.findByRole('listbox')).getByText('Sales helper')).toBeInTheDocument();
+    expect(screen.getByLabelText('Also when a person has this chat')).not.toBeChecked();
+  });
+
   it('offers the entity the server lists on the entity shortcut trigger', async () => {
     const stored = withNodes({
       id: 'n2',

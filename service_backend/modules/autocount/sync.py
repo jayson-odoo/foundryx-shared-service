@@ -54,7 +54,12 @@ from .activity import (
     record_client_calls,
     trace_id_for_job,
 )
-from .canonical.documents import ENTITY_AR_DOCUMENTS
+from .canonical.documents import (
+    ENTITY_AR_DOCUMENTS,
+    ENTITY_RECEIVABLE_ACCOUNTS,
+    SQL_DOC_LINES_KEY,
+    CanonicalReceivableAccount,
+)
 from .canonical.grn import (
     ENTITY_GOODS_RECEIVED_NOTE,
     VENDOR_DETAIL_KEY,
@@ -333,6 +338,22 @@ DIFF_IGNORED_FIELDS = frozenset(
         "einvoice_keys",
     }
 )
+
+
+# The row hash of a record that failed: it matches no real one, so the record is
+# read again.
+FAILED_ROW_HASH = "failed"
+# The row hash of an account AutoCount deleted, once its empty record is staged.
+GONE_ROW_HASH = "gone"
+
+
+def _light_diff(diff: Dict[str, Any]) -> Dict[str, Any]:
+    """SS-RECEIVABLE-FEED - how many lines before and after, not both copies: an
+    account can hold thousands, and one invoice sends it whole."""
+    lines = diff.get("lines")
+    if not lines:
+        return diff
+    return {**diff, "lines": {side: len(lines[side] or []) for side in ("from", "to")}}
 
 
 def compute_diff(
@@ -1454,7 +1475,10 @@ def _stage_documents(
         # which a plain JSON column cannot serialize; this module's own
         # PUBLIC, recursive ``json_safe_row`` (review round 2 NIT fix -
         # never combine.py's private, single-level ``_json_safe_row``).
-        raw_json = json_safe_row(source_record.raw)
+        raw = source_record.raw
+        if entity_type == ENTITY_RECEIVABLE_ACCOUNTS:
+            raw = {key: value for key, value in raw.items() if key != SQL_DOC_LINES_KEY}
+        raw_json = json_safe_row(raw)
 
         if not mapped.ok:
             # D13: NO canonical payload is stored for a failed transaction -
@@ -1502,6 +1526,8 @@ def _stage_documents(
         diff = compute_diff(
             previous.canonical_json if previous is not None else None, canonical
         )
+        if entity_type == ENTITY_RECEIVABLE_ACCOUNTS:
+            diff = _light_diff(diff)
         # S4 (review round 2) - mirrors ``pending_delete_refs``'s dedup for
         # deletes: a document already STAGED and unresolved from a prior run
         # (most commonly ``retryable``, never pushed) that changes at source
@@ -1589,13 +1615,21 @@ def _forget_failed_hashes(
 
     AR-DOCS-FEED-SS - a receivable document sent before keeps a hash that never
     matches instead: with none, an older one that then closes and leaves the
-    scope would no longer count as sent, and its last change would be lost."""
+    scope would no longer count as sent, and its last change would be lost.
+
+    SS-RECEIVABLE-FEED - an account always keeps one, sent before or not: its
+    change date does not move again, so the line check has to find it by this."""
+    if entity_type == ENTITY_RECEIVABLE_ACCOUNTS:
+        hashes_repo.upsert_many(
+            tenant_id, company_id, entity_type, dict.fromkeys(failed_refs, FAILED_ROW_HASH), seen_at=seen_at
+        )
+        return
     sent: Dict[str, str] = {}
     if entity_type == ENTITY_AR_DOCUMENTS:
         sent = hashes_repo.hashes_for(tenant_id, company_id, entity_type, failed_refs)
         if sent:
             hashes_repo.upsert_many(
-                tenant_id, company_id, entity_type, dict.fromkeys(sent, "failed"), seen_at=seen_at
+                tenant_id, company_id, entity_type, dict.fromkeys(sent, FAILED_ROW_HASH), seen_at=seen_at
             )
     hashes_repo.delete_many(
         tenant_id, company_id, entity_type, [ref for ref in failed_refs if ref not in sent]
@@ -1612,6 +1646,7 @@ def _stage_closed_ar_documents(
     *,
     tenant_id: str,
     company_id: str,
+    entity_type: str,
     still_ours: Callable[[], bool],
 ) -> Tuple[int, int, int]:
     """AR-DOCS-FEED-SS - ``(staged, failed, updated)`` of a reconcile's older
@@ -1625,29 +1660,79 @@ def _stage_closed_ar_documents(
     again instead of forgetting it.
 
     ``still_ours`` is asked as for a page: a re-push pressed meanwhile has to
-    find these documents unseen, and its newer copies stay."""
+    find these documents unseen, and its newer copies stay.
+
+    SS-RECEIVABLE-FEED - the same for an account with nothing left on it."""
     hashes_repo = RowHashRepository(db)
-    sent = hashes_repo.hashes_for(tenant_id, company_id, ENTITY_AR_DOCUMENTS, list(kept))
+    sent = hashes_repo.hashes_for(tenant_id, company_id, entity_type, list(kept))
     changed = [ref for ref, value in kept.items() if sent.get(ref) != value]
     if not changed:
         return 0, 0, 0
-    page = source.fetch_by_keys([ref.split(":", 1)[1] for ref in changed])
+    page = source.fetch_by_keys([
+        ref.rsplit(":", 1)[1] if entity_type == ENTITY_RECEIVABLE_ACCOUNTS else ref.split(":", 1)[1]
+        for ref in changed
+    ])
     superseded = not still_ours()
     db.commit()
     if superseded:
         return 0, 0, 0
     staged, failed, failed_refs, _unchanged = _stage_documents(
         db, service, job, page.records, engine=engine,
-        tenant_id=tenant_id, company_id=company_id, entity_type=ENTITY_AR_DOCUMENTS,
+        tenant_id=tenant_id, company_id=company_id, entity_type=entity_type,
         ref_fn=source.source_ref, check_abort=False,
     )
     written = {ref: value for ref, value in page.hashes.items() if ref not in set(failed_refs)}
     if still_ours() and written:
         hashes_repo.upsert_many(
-            tenant_id, company_id, ENTITY_AR_DOCUMENTS, written, seen_at=datetime.now(timezone.utc)
+            tenant_id, company_id, entity_type, written, seen_at=datetime.now(timezone.utc)
         )
     db.commit()
     return staged, failed, page.updated
+
+
+def _stage_gone_receivable_accounts(
+    db: Session, job: BackgroundJob, gone: List[str], *, tenant_id: str, company_id: str
+) -> int:
+    """SS-RECEIVABLE-FEED - an account AutoCount deleted has no row to read, so its
+    last sent record goes once more with nothing on it (contract section 3).
+    One never sent is only forgotten. Its hash stays until the next reconcile,
+    so a refusal has a row to mark and the record goes again. Does not commit."""
+    staged_repo = StagedRecordRepository(db)
+    hashes_repo = RowHashRepository(db)
+    entity_type = ENTITY_RECEIVABLE_ACCOUNTS
+    hashes = hashes_repo.hashes_for(tenant_id, company_id, entity_type, gone)
+    waiting = staged_repo.waiting_upserts_by_ref(tenant_id, company_id, entity_type, gone)
+    pushed = staged_repo.last_pushed_by_ref(tenant_id, company_id, entity_type, gone)
+    staged = 0
+    never_sent = [ref for ref in gone if hashes.get(ref) != GONE_ROW_HASH and ref not in pushed]
+    done = [ref for ref in gone if hashes.get(ref) == GONE_ROW_HASH and ref not in waiting] + never_sent
+    if never_sent:
+        staged_repo.discard_waiting_upserts(tenant_id, company_id, entity_type, never_sent)
+    for ref in gone:
+        if hashes.get(ref) == GONE_ROW_HASH or ref not in pushed:
+            continue
+        last = pushed[ref]
+        canonical = CanonicalReceivableAccount(**last.canonical_json).emptied().comparable()
+        diff = _light_diff(compute_diff(last.canonical_json, canonical))
+        row = waiting.get(ref)
+        if row is None:
+            row = AcStagedRecord(
+                tenant_id=tenant_id, company_id=company_id, entity_type=entity_type,
+                source_ref=ref, doc_no=last.doc_no, status=STAGED,
+            )
+            db.add(row)
+        row.job_id = job.id
+        row.canonical_json = canonical
+        row.diff_json = diff
+        row.error = None
+        staged += 1
+    hashes_repo.upsert_many(
+        tenant_id, company_id, entity_type, dict.fromkeys(set(gone) - set(done), GONE_ROW_HASH),
+        seen_at=datetime.now(timezone.utc),
+    )
+    if done:
+        hashes_repo.delete_many(tenant_id, company_id, entity_type, done)
+    return staged
 
 
 def _count_left_out(db: Session, source: Any) -> Tuple[Optional[int], Optional[str]]:
@@ -1749,7 +1834,12 @@ def _run_fingerprint_sweep(
     now = datetime.now(timezone.utc)
     interval = timedelta(minutes=settings.autocount_fingerprint_sweep_minutes)
     last_swept = watermark_row.last_fingerprint_sweep_at
-    full_pass = not interval or last_swept is None or (now - last_swept) >= interval
+    # SS-RECEIVABLE-FEED - every run: a payment matched to an invoice moves no
+    # date, and the statement must show it with the next run.
+    full_pass = (
+        entity_type == ENTITY_RECEIVABLE_ACCOUNTS
+        or not interval or last_swept is None or (now - last_swept) >= interval
+    )
     window_days = settings.autocount_fingerprint_fast_window_days
     if not full_pass and (not window_days or not _fast_window_applies(source)):
         return 0, 0, 0, 0, None
@@ -1784,12 +1874,18 @@ def _run_fingerprint_sweep(
 
         changed_refs = [
             ref for ref in refs
-            if stored.get(ref) is not None and stored[ref] != fingerprints[ref][1]
+            if (stored.get(ref) is not None and stored[ref] != fingerprints[ref][1])
+            or (
+                # A failed account, or one never checked: its header holds every
+                # sum, so `fetch_by_keys` drops the ones that did not change.
+                entity_type == ENTITY_RECEIVABLE_ACCOUNTS and ref in known_row_hashes
+                and (stored.get(ref) is None or known_row_hashes[ref] == FAILED_ROW_HASH)
+            )
         ]
         seed_only = {
             ref: fingerprints[ref][1]
             for ref in refs
-            if stored.get(ref) is None and ref in known_row_hashes
+            if stored.get(ref) is None and ref in known_row_hashes and ref not in changed_refs
         }
 
         staged = failed = added = updated = 0
@@ -2489,11 +2585,11 @@ def _run_paged_sql_db(
                 return
             # After the guard: a run it stops discards its staging but keeps its
             # hashes, which would lose the closing for good.
-            if entity_type == ENTITY_AR_DOCUMENTS and kept:
+            if entity_type in (ENTITY_AR_DOCUMENTS, ENTITY_RECEIVABLE_ACCOUNTS) and kept:
                 try:
                     closed = _stage_closed_ar_documents(
                         db, service, job, source, engine, kept,
-                        tenant_id=tenant_id, company_id=company_id,
+                        tenant_id=tenant_id, company_id=company_id, entity_type=entity_type,
                         still_ours=lambda: _same_repush(db, watermark_row, repush_token),
                     )
                 except SqlSourceError as exc:
@@ -2507,6 +2603,10 @@ def _run_paged_sql_db(
                 total_staged += closed[0]
                 total_failed += closed[1]
                 total_updated += closed[2]
+            if entity_type == ENTITY_RECEIVABLE_ACCOUNTS and stale:
+                total_staged += _stage_gone_receivable_accounts(
+                    db, job, stale, tenant_id=tenant_id, company_id=company_id
+                )
             delete_staged = _stage_deletes(
                 db, job, stale, tenant_id=tenant_id, company_id=company_id,
                 entity_type=entity_type, current_refs=current_refs,
@@ -2659,6 +2759,19 @@ def _run_paged_sql_db(
                 "nothing further written", job.id,
             )
             return
+        if (
+            entity_type == ENTITY_RECEIVABLE_ACCOUNTS
+            and page is not None and page.complete
+            and not (total_failed or sweep_error or push_summary.get("error"))
+            and not push_summary.get("requestsFailed")
+        ):
+            ours = _same_repush(db, watermark_row, repush_token)
+            db.commit()
+            if ours:
+                push_summary["error"] = SyncService(db).finish_receivable_run(
+                    tenant_id, company_id, as_of=pass_started_at,
+                    accounts_sent=int(push_summary.get("pushed") or 0),
+                )
         left_out, left_out_error = _count_left_out(db, source)
         # Before the task's own row is written: a press locks the two in this
         # order as well.

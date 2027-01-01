@@ -5,6 +5,10 @@ The host owns the staff, their turn order and who may be assigned; this step
 sends the host action ``assign_staff`` with a ``mode`` over the same signed call
 as Call Host App and reads the answer. A host that declares that action without
 a ``mode`` input does not support the step.
+
+One way asks for an AI agent of the host instead (#549): the host action
+``assign_ai_agent``, for a host that declares it with the input
+``alsoFromPerson``. The host decides, so "no" is a normal answer.
 """
 import json
 from typing import Any, Dict, List, Optional
@@ -25,23 +29,36 @@ from .workflow_actions import (
 )
 
 ACTION_KEY = "assign_staff"
+AI_AGENT = "ai_agent"
+AI_AGENT_ACTION_KEY = "assign_ai_agent"
 MODES = (
     ("user", "A named person"),
     ("round_robin", "Take turns"),
     ("least_open", "Fewest open chats"),
     ("lead_owner", "Lead owner"),
     ("unassign", "Unassign"),
+    (AI_AGENT, "An AI agent"),
 )
 LIST_MODES = ("round_robin", "least_open")
 MAX_STAFF = 50
+MAX_HOST_TEXT = 500
+
+
+def _declares_input(actions: List[Dict[str, Any]], action_key: str, input_key: str) -> bool:
+    return any(
+        action["key"] == action_key and any(f["key"] == input_key for f in action["inputs"])
+        for action in actions or []
+    )
 
 
 def supports_assign_to(actions: List[Dict[str, Any]]) -> bool:
     """Does the host declare ``assign_staff`` with the ``mode`` input?"""
-    return any(
-        action["key"] == ACTION_KEY and any(f["key"] == "mode" for f in action["inputs"])
-        for action in actions or []
-    )
+    return _declares_input(actions, ACTION_KEY, "mode")
+
+
+def supports_ai_agent(actions: List[Dict[str, Any]]) -> bool:
+    """Does the host declare ``assign_ai_agent`` with the ``alsoFromPerson`` input?"""
+    return _declares_input(actions, AI_AGENT_ACTION_KEY, "alsoFromPerson")
 
 
 def staff_ids(value: Any) -> List[str]:
@@ -102,7 +119,7 @@ def _outputs(staff_id: str, name: str, assigned: bool, changed: bool, skipped: s
 
 def _result_of(reply: Dict[str, Any]) -> Dict[str, Any]:
     """The answer's ``result``, read directly: the outputs the host declares for
-    ``assign_staff`` do not filter it."""
+    the action do not filter it."""
     try:
         parsed = json.loads(reply.get("json") or "null")
     except (TypeError, ValueError):
@@ -114,9 +131,33 @@ def _result_of(reply: Dict[str, Any]) -> Dict[str, Any]:
     result = parsed.get("result") if isinstance(parsed, dict) else None
     if not isinstance(result, dict):
         raise ActionError("The host did not answer with a result object.")
-    if not isinstance(result.get("staffId"), str):
-        raise ActionError('The host result is missing "staffId".')
     return result
+
+
+def _text(value: Any) -> str:
+    return value.strip()[:MAX_HOST_TEXT] if isinstance(value, str) else ""
+
+
+def _started_by_message(contact: Contact, ctx: Dict[str, Any]) -> str:
+    """The id of the message that started the run, when this contact wrote it."""
+    if str(ctx.get("trigger.contact.id") or "") != contact.id:
+        return ""
+    return str(ctx.get("trigger.message.id") or "")
+
+
+def _agent_outputs(result: Dict[str, Any]) -> Dict[str, Any]:
+    """An agent is nobody of the staff, so the person outputs stay empty. The
+    host does not report a change apart from ``assigned``."""
+    assigned = result.get("assigned")
+    if not isinstance(assigned, bool):
+        raise ActionError('The host result is missing "assigned".')
+    return {
+        **_outputs("", "", assigned, assigned, ""),
+        "agentName": _text(result.get("agentName")),
+        "whyNot": ""
+        if assigned
+        else _text(result.get("why")) or _text(result.get("reason")) or "The host gave no reason.",
+    }
 
 
 def omnichannel_assign_to(
@@ -134,7 +175,14 @@ def omnichannel_assign_to(
     channel_id = _trigger_channel(db, tenant_id, contact, ctx)
     if channel_id:
         inputs["channelId"] = channel_id
-    inputs["mode"] = mode
+    if mode == AI_AGENT:
+        agent = str(config.get("agentId") or "").strip()
+        if not agent:
+            raise ActionError("Choose the AI agent.")
+        inputs["agentId"] = agent
+        inputs["alsoFromPerson"] = config.get("alsoFromPerson") is True
+    else:
+        inputs["mode"] = mode
     if mode == "user":
         staff = str(config.get("staffId") or "").strip()
         if not staff:
@@ -149,13 +197,31 @@ def omnichannel_assign_to(
     connection = host_for_run(db, tenant_id, workspace_id, ctx)
     if not supports_assign_to(connection.actions_json):
         raise ActionError("The host app does not support the Assign to step.")
+    if mode == AI_AGENT and not supports_ai_agent(connection.actions_json):
+        raise ActionError("The host app does not support giving a chat to an AI agent.")
     if ctx.get("_workflow.sandboxOnly") is True or ctx.get("_workflow.isTest") is True:
-        return {**_outputs("", "", False, False, ""), "ok": True, "skipped": True}
+        # Nobody was asked, so there is no reason to give.
+        agent_outputs = {"agentName": "", "whyNot": ""} if mode == AI_AGENT else {}
+        return {**_outputs("", "", False, False, ""), **agent_outputs, "ok": True, "skipped": True}
+
+    if mode == AI_AGENT:
+        message_id = _started_by_message(contact, ctx)
+        if message_id and _declares_input(connection.actions_json, AI_AGENT_ACTION_KEY, "triggerMessageId"):
+            inputs["triggerMessageId"] = message_id
+        return _agent_outputs(
+            _result_of(
+                send_signed(
+                    connection, AI_AGENT_ACTION_KEY, workspace_id, inputs, ctx, fail_on_status=False
+                )
+            )
+        )
 
     result = _result_of(
         send_signed(connection, ACTION_KEY, workspace_id, inputs, ctx, fail_on_status=False)
     )
-    staff_id = result["staffId"]
+    staff_id = result.get("staffId")
+    if not isinstance(staff_id, str):
+        raise ActionError('The host result is missing "staffId".')
     assigned = result.get("assigned")
     skipped = result.get("skipped") if isinstance(result.get("skipped"), list) else []
     return _outputs(

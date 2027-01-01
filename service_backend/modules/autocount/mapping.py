@@ -97,6 +97,9 @@ from .canonical.documents import (
     CanonicalArOutstandingDocument,
     AR_KNOCKOFF_REF_CODES,
     ENTITY_AR_DOCUMENTS,
+    ENTITY_RECEIVABLE_ACCOUNTS,
+    CanonicalReceivableAccount,
+    CanonicalReceivableLine,
     ENTITY_AR_KNOCKOFFS,
     CanonicalArDocument,
     CanonicalArDocumentLine,
@@ -855,10 +858,10 @@ def flat_source_ref(
         if len(parts) != 1:
             raise IdentityError("a billing document is keyed on DocKey alone")
         return billing_document_ref(entity_type, company, parts[0])
-    if entity_type == ENTITY_AR_OUTSTANDING:
+    if entity_type in (ENTITY_AR_OUTSTANDING, ENTITY_RECEIVABLE_ACCOUNTS):
         # Plan 32 - contract 14.2: `{database}:debtor:{Debtor.AutoKey}`.
         if len(parts) != 1:
-            raise IdentityError("an AR outstanding record is keyed on the debtor alone")
+            raise IdentityError(f"an {entity_type} record is keyed on the debtor alone")
         return f"{company}:{AR_OUTSTANDING_REF_MARKER}:{parts[0]}"
     if entity_type == ENTITY_AR_KNOCKOFFS:
         # SS-AR-KNOCKOFFS - the key column carries `{IV|DN}:{DocKey}` of the
@@ -1452,6 +1455,20 @@ AR_KNOCKOFFS_PROFILE = EntityProfile(
     line_ordered_field="amount",
 )
 
+# SS-RECEIVABLE-FEED - one customer account per record; its documents, matches
+# and cheques are the lines.
+RECEIVABLE_ACCOUNTS_PROFILE = EntityProfile(
+    entity_type=ENTITY_RECEIVABLE_ACCOUNTS,
+    record_model=CanonicalReceivableAccount,
+    identity=doc_key_identity,
+    display_path="DebtorCode",
+    line_model=CanonicalReceivableLine,
+    detail_key=SQL_DOC_LINES_KEY,
+    identity_path="DebtorKey",
+    line_ref_prefix=True,
+    line_ordered_field="amount",
+)
+
 # AR-DOCS-FEED-SS - one receivable document per record; its payment lines and its
 # matches are the lines (`{record ref}:{P|M}:{key}`, identity only).
 AR_DOCUMENTS_PROFILE = EntityProfile(
@@ -1521,6 +1538,7 @@ ENTITY_PROFILES: Dict[str, EntityProfile] = {
     AR_OUTSTANDING_PROFILE.entity_type: AR_OUTSTANDING_PROFILE,
     AR_KNOCKOFFS_PROFILE.entity_type: AR_KNOCKOFFS_PROFILE,
     AR_DOCUMENTS_PROFILE.entity_type: AR_DOCUMENTS_PROFILE,
+    RECEIVABLE_ACCOUNTS_PROFILE.entity_type: RECEIVABLE_ACCOUNTS_PROFILE,
     GL_JOURNAL_LINES_PROFILE.entity_type: GL_JOURNAL_LINES_PROFILE,
     GL_ACCOUNTS_PROFILE.entity_type: GL_ACCOUNTS_PROFILE,
 }

@@ -40,6 +40,7 @@ import json
 import re
 import logging
 import time
+from datetime import datetime
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
 from decimal import Decimal
@@ -74,6 +75,7 @@ from .canonical.documents import (
     BILLING_DOCUMENT_ENTITY_TYPES,
     ENTITY_AR_OUTSTANDING,
     ENTITY_AR_DOCUMENTS,
+    ENTITY_RECEIVABLE_ACCOUNTS,
     ENTITY_AR_KNOCKOFFS,
     ENTITY_GL_ACCOUNTS,
     ENTITY_GL_JOURNAL_LINES,
@@ -184,6 +186,7 @@ _ENTITY_PATH: Dict[str, str] = {
     # SS-AR-KNOCKOFFS (contract 2.17) - its own door, no deletions door.
     ENTITY_AR_KNOCKOFFS: "ar_knockoffs",
     ENTITY_AR_DOCUMENTS: "ar_documents",
+    ENTITY_RECEIVABLE_ACCOUNTS: "receivable_accounts",
     # SS-GL-JOURNALS (contract 2.19) - its own door, no deletions door.
     ENTITY_GL_JOURNAL_LINES: "gl_journal_lines",
     # GL-ACCOUNTS-SS (contract 2.20) - one record per book, no deletions door.
@@ -399,6 +402,10 @@ AR_KNOCKOFFS_CONTRACT_VERSION = ContractVersion(2, 17)
 # AR-DOCS-FEED-SS - the receivable documents door (sorento-crm
 # `CONTRACT-ar-documents-feed.md`, contract 2.26).
 AR_DOCUMENTS_CONTRACT_VERSION = ContractVersion(2, 26)
+# SS-RECEIVABLE-FEED - the CRM's `CONTRACT-receivable-accounts-feed.md`. 2.27, not
+# 2.26: every match carries the paid document's number and salesperson from the
+# first load, so nothing has to be sent again for them later.
+RECEIVABLE_ACCOUNTS_CONTRACT_VERSION = ContractVersion(2, 27)
 # SS-GL-JOURNALS - the GL journal lines door (sorento-crm
 # `CONTRACT-gl-journal-lines-feed.md`, contract 2.19).
 GL_JOURNAL_LINES_CONTRACT_VERSION = ContractVersion(2, 19)
@@ -545,12 +552,22 @@ def chunk_by_rtf_bytes(
 # reach this many; a single debtor over it goes alone.
 AR_OUTSTANDING_CHUNK_DOCUMENTS = 1500
 
-_CHUNK_MAX_LINES: Dict[str, int] = {ENTITY_AR_OUTSTANDING: AR_OUTSTANDING_CHUNK_DOCUMENTS}
+# SS-RECEIVABLE-FEED - the CRM refuses a push over 50 accounts whole, and its web
+# server a body over 50 MB; 5,000 documents and matches are about 2 MB.
+RECEIVABLE_ACCOUNTS_MAX_BATCH = 50
+RECEIVABLE_ACCOUNTS_CHUNK_LINES = 5000
+
+_CHUNK_MAX_LINES: Dict[str, int] = {
+    ENTITY_AR_OUTSTANDING: AR_OUTSTANDING_CHUNK_DOCUMENTS,
+    ENTITY_RECEIVABLE_ACCOUNTS: RECEIVABLE_ACCOUNTS_CHUNK_LINES,
+}
 
 
 def chunk_for_entity(entity_type: str, records: List[Any], batch_size: int) -> List[List[Any]]:
     """The ingest chunks for ``entity_type``: ``chunk_by_rtf_bytes`` plus the
-    entity's per-POST line cap where it has one (only ar_outstanding)."""
+    entity's per-POST line cap where it has one (`_CHUNK_MAX_LINES`)."""
+    if entity_type == ENTITY_RECEIVABLE_ACCOUNTS:
+        batch_size = min(batch_size, RECEIVABLE_ACCOUNTS_MAX_BATCH)
     return chunk_by_rtf_bytes(records, batch_size, _CHUNK_MAX_LINES.get(entity_type))
 
 
@@ -604,6 +621,8 @@ CONTRACT_GATED_ENTITIES: Dict[str, Tuple[float, str]] = {
     ENTITY_AR_KNOCKOFFS: (AR_KNOCKOFFS_CONTRACT_VERSION, "ar_knockoffs"),
     # AR-DOCS-FEED-SS - the consumer must advertise `ar_documents`.
     ENTITY_AR_DOCUMENTS: (AR_DOCUMENTS_CONTRACT_VERSION, "ar_documents"),
+    # SS-RECEIVABLE-FEED - the consumer must advertise `receivable_accounts`.
+    ENTITY_RECEIVABLE_ACCOUNTS: (RECEIVABLE_ACCOUNTS_CONTRACT_VERSION, "receivable_accounts"),
     # SS-GL-JOURNALS - the consumer must advertise `gl_journal_lines`.
     ENTITY_GL_JOURNAL_LINES: (GL_JOURNAL_LINES_CONTRACT_VERSION, "gl_journal_lines"),
     # GL-ACCOUNTS-SS - the consumer must advertise `gl_accounts`.
@@ -1980,6 +1999,19 @@ class SorentoSink:
                     raise
 
         return results
+
+    def finish_receivable_run(self, *, source_ref: str, as_of: datetime, accounts_sent: int) -> None:
+        """SS-RECEIVABLE-FEED - the one record that ends a finished run (contract
+        section 3): the statement page's "Updated" time. Raises
+        ``SorentoSinkError`` when the CRM did not take it."""
+        record = {"source_ref": source_ref, "as_of": as_of.isoformat(), "accounts_sent": accounts_sent}
+        body, error = self._post_with_retry("ingest/receivable_syncs", {"records": [record]}, dry_run=False)
+        if error is not None:
+            raise error
+        verdicts = (body or {}).get("records") or [{}]
+        outcome = str(verdicts[0].get("outcome") or "no answer")
+        if outcome not in ("created", "updated", "unchanged"):
+            raise SorentoSinkError(f"Sorento did not take the end-of-run record: {outcome}")
 
     def _result_for(self, ref: str, verdict: Optional[Dict[str, Any]]) -> WriteResult:
         if verdict is None:
