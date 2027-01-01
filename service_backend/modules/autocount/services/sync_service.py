@@ -48,11 +48,13 @@ from ..canonical.documents import (
     BILLING_DOCUMENT_MODELS,
     AR_MONEY_KINDS,
     ENTITY_AR_DOCUMENTS,
+    ENTITY_RECEIVABLE_ACCOUNTS,
     ENTITY_AR_KNOCKOFFS,
     ENTITY_GL_ACCOUNTS,
     ENTITY_GL_JOURNAL_LINES,
     ENTITY_AR_OUTSTANDING,
     CanonicalArDocument,
+    CanonicalReceivableAccount,
     CanonicalArKnockoffs,
     CanonicalGlAccounts,
     CanonicalGlJournalLines,
@@ -122,7 +124,7 @@ from ..sinks_sorento import (
     sorento_supports_entity,
     describe_consumer_failure,
 )
-from ..sync import AUTOCOUNT_SYNC
+from ..sync import AUTOCOUNT_SYNC, FAILED_ROW_HASH
 from .company_service import AutocountServiceError, CompanyService, ContractVersionUnreadable
 
 logger = logging.getLogger("foundryx.autocount")
@@ -163,6 +165,7 @@ CANONICAL_MODELS = {
     # SS-AR-KNOCKOFFS - the knock-off record (contract 2.17).
     ENTITY_AR_KNOCKOFFS: CanonicalArKnockoffs,
     ENTITY_AR_DOCUMENTS: CanonicalArDocument,
+    ENTITY_RECEIVABLE_ACCOUNTS: CanonicalReceivableAccount,
     # SS-GL-JOURNALS - the GL journal month record (contract 2.19).
     ENTITY_GL_JOURNAL_LINES: CanonicalGlJournalLines,
     # GL-ACCOUNTS-SS - one book's whole chart of accounts (contract 2.20).
@@ -773,6 +776,36 @@ class SyncService:
         self.db.commit()
         return summary
 
+    def finish_receivable_run(
+        self, tenant_id: str, company_id: str, *, as_of: datetime, accounts_sent: int
+    ) -> Optional[str]:
+        """SS-RECEIVABLE-FEED - tell the CRM the run is finished, unless an account
+        failed or still waits (contract section 3: "Updated" stands still until
+        the cause is mended). Returns what went wrong, or ``None``."""
+        entity_type = ENTITY_RECEIVABLE_ACCOUNTS
+        if RowHashRepository(self.db).any_with_hash(
+            tenant_id, company_id, entity_type, FAILED_ROW_HASH
+        ) or self.staged.count_pending_for_entity(
+            tenant_id, company_id, entity_type, job_type=AUTOCOUNT_SYNC
+        ):
+            return None
+        sink: Optional[EntitySink] = None
+        try:
+            company = self.companies.get(tenant_id, company_id)
+            sink = self.companies.sink_for_company(tenant_id, company, entity_type)
+            if not hasattr(sink, "finish_receivable_run"):
+                return None
+            sink.finish_receivable_run(
+                source_ref=f"{company.database_name}:receivables", as_of=as_of, accounts_sent=accounts_sent,
+            )
+        except AutocountServiceError as exc:
+            return exc.message
+        except Exception as exc:  # noqa: BLE001 - a run must never die on delivery
+            logger.exception("autocount: the end-of-run record was not delivered")
+            line, _status, _detail = describe_consumer_failure(exc, sink=sink)
+            return f"The end-of-run record was not taken: {line}"
+        return None
+
     def _account_failure(
         self, summary: Dict[str, Any], exc: BaseException, *, sink: EntitySink
     ) -> None:
@@ -865,10 +898,18 @@ class SyncService:
         """A refused or discarded record of a database task without a change
         column goes again with the next run. After a re-push or a new push target
         its content is what was accepted before, so only its row hash can say so.
+        SS-RECEIVABLE-FEED - an account always: the stamp makes the next line
+        check read it again, and holds back the run's end record.
         Does not commit."""
         if not not_accepted:
             return
         row = not_accepted[0]
+        if row.entity_type == ENTITY_RECEIVABLE_ACCOUNTS:
+            RowHashRepository(self.db).invalidate_refs(
+                row.tenant_id, row.company_id, row.entity_type,
+                [r.source_ref for r in not_accepted], stamp=FAILED_ROW_HASH,
+            )
+            return
         config = self.configs.get(row.tenant_id, row.company_id, row.entity_type)
         if config is not None and config.reads_whole_table:
             RowHashRepository(self.db).invalidate_refs(

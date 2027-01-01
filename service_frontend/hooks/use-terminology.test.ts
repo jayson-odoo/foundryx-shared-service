@@ -62,6 +62,8 @@ describe('useTerminology resolver', () => {
 
     expect(result.current.label('mystery_thing')).toBe('Mystery Thing');
     expect(result.current.labelPlural('mystery_thing')).toBe('Mystery Things');
+    // A key that is already plural gets no second s.
+    expect(result.current.labelPlural('receivable_accounts')).toBe('Receivable Accounts');
   });
 });
 

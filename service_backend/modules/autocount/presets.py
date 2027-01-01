@@ -37,6 +37,7 @@ from .canonical.documents import (
     ENTITY_SHIPPING_ORDER,
     ENTITY_AR_OUTSTANDING,
     ENTITY_AR_DOCUMENTS,
+    ENTITY_RECEIVABLE_ACCOUNTS,
     ENTITY_AR_KNOCKOFFS,
     ENTITY_GL_ACCOUNTS,
     ENTITY_GL_JOURNAL_LINES,
@@ -1804,6 +1805,279 @@ AR_DOCUMENTS_PRESET = DocumentPreset(
     left_out_query=_AD_LEFT_OUT_QUERY,
 )
 
+# ── SS-RECEIVABLE-FEED - whole accounts for the Debtor statement (CRM 2.27) ──
+#
+# One record per customer account: its documents of six types, the matches they
+# make and the cheques of its receipts. Read-only. The CRM read door
+# (`debtor_statement_service`) runs the same three reads for the codes asked.
+# * Cancelled and draft documents are left out, and so is a match with one on
+#   either side. A cash sale's invoice is left out but a match to it stays: the
+#   CRM then sees that a document is missing. So does a match whose paid row is
+#   gone (every LEFT JOIN null -> a null date).
+# * A match belongs to the account of the document that PAYS.
+# * The line query reads the whole history; the record leaves out what was closed
+#   before the start. The opening balance is summed here, in the header, from
+#   the ledger itself, so the CRM's add-up check compares two ways.
+# * The header carries counts, sums and change stamps of everything on the
+#   account, because a match made or removed moves no document's date. It is the
+#   row hash, and under other names the fingerprint. A sum weighted by the key
+#   tells two equal matches apart that trade places.
+# * `ScopeDate` puts an account in the first load when it has a document since
+#   the start or an opening balance. The fingerprint has no such floor: an
+#   account that empties must be sent once more.
+_RA_START = f"CAST('{AR_DOCUMENTS_FROM_DATE}' AS datetime)"
+_RA_NONE_MONEY = "CAST(NULL AS decimal(19, 2))"
+_RA_NONE_TEXT = "CAST(NULL AS nvarchar(100))"
+_RA_NONE_DATE = "CAST(NULL AS datetime)"
+
+
+def _ra_money(expression: str) -> str:
+    return f"CAST({expression} AS decimal(19, 2))"
+
+
+def _ra_live(alias: str) -> str:
+    return f"COALESCE({alias}.Cancelled, 'F') <> 'T' AND COALESCE({alias}.DocStatus, '') <> 'D'"
+
+
+def _ra_documents(whose: str) -> str:
+    """Every live document; `whose` limits `p.DebtorCode`."""
+    def one(code: str, table: str, amount: str, open_: str = "", refund: str = "", also: str = "") -> str:
+        return (
+            f"SELECT '{code}' AS DocType, p.DocKey AS DocKey, p.DocNo AS DocNo, p.DocDate AS DocDate, "
+            "p.DebtorCode AS DebtorCode, p.Description AS Description, "
+            f"{_ra_money('p.' + amount)} AS Amount, p.CurrencyCode AS CurrencyCode, "
+            f"{_ra_money(open_) if open_ else _RA_NONE_MONEY} AS Outstanding, "
+            f"{_ra_money(refund) if refund else _RA_NONE_MONEY} AS RefundAmount, "
+            f"p.LastModified AS LastModified FROM {{database}}.dbo.{table} AS p "
+            f"WHERE {_ra_live('p')} AND {whose}{also}"
+        )
+
+    return " UNION ALL ".join((
+        one("RI", "ARInvoice", "NetTotal", open_="p.Outstanding", also=" AND COALESCE(p.SourceType, '') <> 'CS'"),
+        one("RD", "ARDN", "NetTotal", open_="p.Outstanding"),
+        one("RF", "ARRefund", "PaymentAmt"),
+        one("RC", "ARCN", "NetTotal", refund="COALESCE(p.RefundAmt, 0)"),
+        one("RP", "ARPayment", "PaymentAmt", refund="COALESCE(p.RefundAmt, 0)"),
+        one("CT", "ARAPContra", "NetTotal"),
+    ))
+
+
+def _ra_matches(whose: str) -> str:
+    """Every match a live document of the account makes, with the paid
+    document's day, number, account and salesperson."""
+    def one(code: str, table: str, payer: str, discount: str = "0") -> str:
+        return (
+            f"SELECT '{code}' AS DocType, k.DocKey AS DocKey, k.KnockOffKey AS MatchKey, p.DocDate AS DocDate, "
+            "p.DebtorCode AS DebtorCode, k.KnockOffDocType AS TargetType, k.KnockOffDocKey AS TargetKey, "
+            f"{_ra_money('COALESCE(k.Amount, 0)')} AS Amount, {_ra_money(discount)} AS Discount "
+            f"FROM {{database}}.dbo.{payer} AS p JOIN {{database}}.dbo.{table} AS k ON k.DocKey = p.DocKey "
+            f"WHERE {_ra_live('p')} AND {whose}"
+        )
+
+    made = " UNION ALL ".join((
+        one("RP", "ARPaymentKnockOff", "ARPayment", "COALESCE(k.DiscountAmt, 0)"),
+        one("RC", "ARCNKnockOff", "ARCN"),
+        one("CT", "ARContraKnockOff", "ARAPContra"),
+        one("RF", "ARRefundKnockOff", "ARRefund"),
+    ))
+    return (
+        "SELECT m.DocType AS DocType, m.DocKey AS DocKey, m.MatchKey AS MatchKey, m.DocDate AS DocDate, "
+        "m.DebtorCode AS DebtorCode, m.TargetType AS TargetType, m.TargetKey AS TargetKey, "
+        "m.Amount AS Amount, m.Discount AS Discount, "
+        "COALESCE(ri.DocDate, rd.DocDate, rc.DocDate, rp.DocDate) AS TargetDate, "
+        "COALESCE(ri.DocNo, rd.DocNo, rc.DocNo, rp.DocNo) AS TargetNumber, "
+        f"CASE m.TargetType WHEN 'RI' THEN {_AD_RI_AGENT} WHEN 'RD' THEN {_ad_agent('rd.SalesAgent')} "
+        f"WHEN 'RC' THEN {_ad_agent('cn.SalesAgent')} END AS TargetAgent, "
+        # Listed on the same account's statement: +1 / -1 by its side, else 0.
+        "CASE WHEN ri.DebtorCode = m.DebtorCode AND COALESCE(ri.SourceType, '') <> 'CS' THEN 1 "
+        "WHEN rd.DebtorCode = m.DebtorCode THEN 1 "
+        "WHEN rc.DebtorCode = m.DebtorCode OR rp.DebtorCode = m.DebtorCode THEN -1 ELSE 0 END AS TargetSide, "
+        "COALESCE(ri.LastModified, rd.LastModified, rc.LastModified, rp.LastModified) AS TargetModified, "
+        "COALESCE(iv.LastModified, cs.LastModified, cn.LastModified) AS BillModified "
+        f"FROM ({made}) AS m "
+        "LEFT JOIN {database}.dbo.ARInvoice AS ri ON m.TargetType = 'RI' AND ri.DocKey = m.TargetKey "
+        f"{_AD_RI_BILLS}"
+        "LEFT JOIN {database}.dbo.ARDN AS rd ON m.TargetType = 'RD' AND rd.DocKey = m.TargetKey "
+        "LEFT JOIN {database}.dbo.ARCN AS rc ON m.TargetType = 'RC' AND rc.DocKey = m.TargetKey "
+        f"{_AD_RC_BILL}"
+        "LEFT JOIN {database}.dbo.ARPayment AS rp ON m.TargetType = 'RP' AND rp.DocKey = m.TargetKey "
+        "WHERE COALESCE(ri.Cancelled, rd.Cancelled, rc.Cancelled, rp.Cancelled, 'F') <> 'T' "
+        "AND COALESCE(ri.DocStatus, rd.DocStatus, rc.DocStatus, rp.DocStatus, '') <> 'D'"
+    )
+
+
+def _ra_cheques(whose: str) -> str:
+    """The payment lines with a cheque number, or returned. The line keeps the
+    cheque's own amount; the receipt's is reduced when one comes back."""
+    return (
+        "SELECT p.DocKey AS DocKey, l.DtlKey AS LineKey, p.DebtorCode AS DebtorCode, l.ChequeNo AS ChequeNo, "
+        "COALESCE(l.IsRCHQ, 'F') AS Returned, l.RCHQDate AS ReturnedOn, "
+        f"{_ra_money('COALESCE(l.PaymentAmt, 0)')} AS Amount "
+        "FROM {database}.dbo.ARPayment AS p JOIN {database}.dbo.ARPaymentDTL AS l ON l.DocKey = p.DocKey "
+        f"WHERE {_ra_live('p')} AND {whose} "
+        "AND (LTRIM(RTRIM(COALESCE(l.ChequeNo, ''))) <> '' OR l.IsRCHQ = 'T')"
+    )
+
+
+def receivable_lines_query(whose: str) -> str:
+    """Documents, matches and cheques as rows of one shape, unordered."""
+    return (
+        "SELECT x.DebtorCode AS DebtorCode, 'document' AS LineType, "
+        "CONCAT('D:', x.DocType, ':', x.DocKey) AS LineRef, x.DocKey AS SortKey, x.DocType AS DocType, "
+        "x.DocKey AS DocKey, x.DocNo AS DocNo, x.DocDate AS DocDate, x.Description AS Description, "
+        "x.Amount AS Amount, x.CurrencyCode AS CurrencyCode, x.Outstanding AS Outstanding, "
+        f"x.RefundAmount AS RefundAmount, {_RA_NONE_TEXT} AS TargetType, CAST(NULL AS bigint) AS TargetKey, "
+        f"{_RA_NONE_DATE} AS TargetDate, {_RA_NONE_TEXT} AS TargetNumber, {_RA_NONE_TEXT} AS TargetAgent, "
+        f"{_RA_NONE_MONEY} AS Discount, {_RA_NONE_TEXT} AS ChequeNo, {_RA_NONE_TEXT} AS Returned, "
+        f"{_RA_NONE_DATE} AS ReturnedOn FROM ({_ra_documents(whose)}) AS x "
+        "UNION ALL SELECT y.DebtorCode, 'match', CONCAT('M:', y.DocType, ':', y.MatchKey), y.MatchKey, y.DocType, "
+        f"y.DocKey, {_RA_NONE_TEXT}, y.DocDate, {_RA_NONE_TEXT}, y.Amount, {_RA_NONE_TEXT}, {_RA_NONE_MONEY}, "
+        f"{_RA_NONE_MONEY}, y.TargetType, y.TargetKey, y.TargetDate, y.TargetNumber, y.TargetAgent, y.Discount, "
+        f"{_RA_NONE_TEXT}, {_RA_NONE_TEXT}, {_RA_NONE_DATE} FROM ({_ra_matches(whose)}) AS y "
+        "UNION ALL SELECT z.DebtorCode, 'cheque', CONCAT('C:RP:', z.LineKey), z.LineKey, 'RP', z.DocKey, "
+        f"{_RA_NONE_TEXT}, {_RA_NONE_DATE}, {_RA_NONE_TEXT}, z.Amount, {_RA_NONE_TEXT}, {_RA_NONE_MONEY}, "
+        f"{_RA_NONE_MONEY}, {_RA_NONE_TEXT}, CAST(NULL AS bigint), {_RA_NONE_DATE}, {_RA_NONE_TEXT}, "
+        f"{_RA_NONE_TEXT}, {_RA_NONE_MONEY}, z.ChequeNo, z.Returned, z.ReturnedOn "
+        f"FROM ({_ra_cheques(whose)}) AS z"
+    )
+
+
+# How the account itself is read, for the record and for the read door.
+RECEIVABLE_HEADER_COLUMNS: Tuple[Tuple[str, str], ...] = (
+    ("DebtorCode", "AccNo"), ("CompanyName", "CompanyName"), ("Address1", "Address1"),
+    ("Address2", "Address2"), ("Address3", "Address3"), ("Address4", "Address4"), ("PostCode", "PostCode"),
+    ("Terms", "DisplayTerm"),
+    ("StatementType", "StatementType"), ("AgingOn", "AgingOn"), ("AccountCurrency", "CurrencyCode"),
+)
+
+_RA_LINE_QUERY = (
+    "SELECT w.* FROM ("
+    + receivable_lines_query(
+        "p.DebtorCode = (SELECT c.AccNo FROM {database}.dbo.Debtor AS c WHERE c.AutoKey = :doc_key)"
+    )
+    + ") AS w ORDER BY w.LineType, w.DocType, w.SortKey"
+)
+
+
+def _ra_seconds(column: str) -> str:
+    return f"SUM(CAST(COALESCE(DATEDIFF(second, '2000-01-01', {column}), 0) AS bigint))"
+
+
+def _ra_weight(key: str) -> str:
+    return f"CAST({key} % 99991 AS decimal(5, 0))"
+
+
+_RA_DOCUMENT_SUMS = (
+    "SELECT d.DebtorCode AS DebtorCode, COUNT(*) AS DocCount, "
+    f"SUM(CASE WHEN d.DocDate >= {_RA_START} THEN 1 ELSE 0 END) AS NewCount, "
+    f"SUM(CASE WHEN d.DocDate < {_RA_START} THEN "
+    "CASE WHEN d.DocType IN ('RI', 'RD', 'RF') THEN d.Amount ELSE -d.Amount END ELSE 0 END) AS OlderTotal, "
+    "SUM(d.Amount) AS DocAmount, SUM(COALESCE(d.Outstanding, 0)) AS DocOutstanding, "
+    f"SUM({_ra_weight('d.DocKey')} * COALESCE(d.Outstanding, 0)) AS OutstandingMix, "
+    "SUM(COALESCE(d.RefundAmount, 0)) AS DocRefund, SUM(CAST(d.DocKey AS decimal(38, 0))) AS DocKeys, "
+    f"{_ra_seconds('d.LastModified')} AS DocStamps, MAX(d.LastModified) AS DocModified "
+    f"FROM ({_ra_documents('1 = 1')}) AS d GROUP BY d.DebtorCode"
+)
+_RA_MATCH_SUMS = (
+    "SELECT a.DebtorCode AS DebtorCode, COUNT(*) AS MatchCount, SUM(a.Amount) AS MatchAmount, "
+    "SUM(a.Discount) AS MatchDiscount, SUM(CAST(a.MatchKey AS decimal(38, 0))) AS MatchKeys, "
+    f"SUM({_ra_weight('a.MatchKey')} * a.Amount) AS MatchMix, "
+    f"SUM({_ra_weight('a.MatchKey')} * (CAST(a.TargetKey AS decimal(20, 0)) * 2 "
+    "+ CASE WHEN a.TargetType IN ('RD', 'RP') THEN 1 ELSE 0 END)) AS TargetMix, "
+    f"{_ra_seconds('a.TargetModified')} AS TargetStamps, {_ra_seconds('a.BillModified')} AS BillStamps, "
+    # Between two older documents: what it took off either side's open amount.
+    f"SUM(CASE WHEN a.DocDate < {_RA_START} AND a.TargetDate < {_RA_START} THEN "
+    "CASE WHEN a.DocType = 'RF' THEN a.Amount ELSE -a.Amount END "
+    "+ a.TargetSide * (a.Amount + a.Discount) ELSE 0 END) AS OlderMatched "
+    f"FROM ({_ra_matches('1 = 1')}) AS a GROUP BY a.DebtorCode"
+)
+_RA_CHEQUE_SUMS = (
+    "SELECT q.DebtorCode AS DebtorCode, COUNT(*) AS ChequeCount, SUM(q.Amount) AS ChequeAmount, "
+    "SUM(CASE WHEN q.Returned = 'T' THEN CAST(q.LineKey AS decimal(38, 0)) ELSE 0 END) AS ReturnedKeys, "
+    f"SUM({_ra_weight('q.LineKey')} * COALESCE(DATEDIFF(day, '2000-01-01', q.ReturnedOn), 0)) AS ReturnedMix "
+    f"FROM ({_ra_cheques('1 = 1')}) AS q GROUP BY q.DebtorCode"
+)
+_RA_WATCHED: Tuple[Tuple[str, str], ...] = tuple(
+    (name, f"COALESCE({alias}.{name}, 0)")
+    for alias, names in (
+        ("d", ("DocCount", "NewCount", "DocAmount", "DocOutstanding", "OutstandingMix", "DocRefund", "DocKeys", "DocStamps")),
+        ("m", ("MatchCount", "MatchAmount", "MatchDiscount", "MatchKeys", "MatchMix", "TargetMix", "TargetStamps", "BillStamps")),
+        ("q", ("ChequeCount", "ChequeAmount", "ReturnedKeys", "ReturnedMix")),
+    )
+    for name in names
+)
+_RA_ACCOUNTS = (
+    "SELECT c.AutoKey AS DebtorKey, "
+    + ", ".join(f"c.{column} AS {name}" for name, column in RECEIVABLE_HEADER_COLUMNS)
+    + f", {_ra_money('COALESCE(d.OlderTotal, 0) - COALESCE(m.OlderMatched, 0)')} AS OpeningBalance, "
+    + ", ".join(f"{expression} AS {name}" for name, expression in _RA_WATCHED)
+    + ", CASE WHEN d.DocModified > COALESCE(c.LastModified, "
+    f"{_AR_NO_MODIFIED}) THEN d.DocModified ELSE COALESCE(c.LastModified, {_AR_NO_MODIFIED}) END AS LastModified "
+    "FROM {database}.dbo.Debtor AS c "
+    f"LEFT JOIN ({_RA_DOCUMENT_SUMS}) AS d ON d.DebtorCode = c.AccNo "
+    f"LEFT JOIN ({_RA_MATCH_SUMS}) AS m ON m.DebtorCode = c.AccNo "
+    f"LEFT JOIN ({_RA_CHEQUE_SUMS}) AS q ON q.DebtorCode = c.AccNo"
+)
+_RA_COMPARED = (
+    *(name for name, _ in RECEIVABLE_HEADER_COLUMNS), "OpeningBalance", *(name for name, _ in _RA_WATCHED), "LastModified",
+)
+_RA_HEADER_QUERY = (
+    f"SELECT x.DebtorKey AS DebtorKey, {', '.join(f'x.{c} AS {c}' for c in _RA_COMPARED)}, "
+    f"CASE WHEN x.NewCount > 0 OR x.OpeningBalance <> 0 THEN {_RA_START} ELSE {_AR_NO_MODIFIED} END AS ScopeDate "
+    f"FROM ({_RA_ACCOUNTS}) AS x"
+)
+# First column aliased `DocKey` (`SqlDbSource.fetch_fingerprints` reads that name).
+_RA_FINGERPRINT_QUERY = (
+    f"SELECT x.DebtorKey AS DocKey, {', '.join(f'x.{c} AS Fp{c}' for c in _RA_COMPARED)} FROM ({_RA_ACCOUNTS}) AS x"
+)
+RECEIVABLE_ACCOUNTS_PRESET = DocumentPreset(
+    label="AutoCount Receivable Accounts",
+    header_query=_RA_HEADER_QUERY,
+    line_query=_RA_LINE_QUERY,
+    key_columns=("DebtorKey",),
+    watermark_column="LastModified",
+    doc_date_column="ScopeDate",
+    from_date=AR_DOCUMENTS_FROM_DATE,
+    filter_formula=None,
+    header=(
+        PresetField("DebtorCode", "customer_code", "string", required=True),
+        PresetField("CompanyName", "name", "string"),
+        PresetField("Address1", "address1", "string"),
+        PresetField("Address2", "address2", "string"),
+        PresetField("Address3", "address3", "string"),
+        PresetField("Address4", "address4", "string"),
+        PresetField("PostCode", "post_code", "string"),
+        PresetField("Terms", "terms", "string"),
+        PresetField("StatementType", "statement_type", "string"),
+        PresetField("AgingOn", "aging_on", "string"),
+        PresetField("AccountCurrency", "currency_code", "string"),
+        PresetField("OpeningBalance", "opening_balance", "decimal", required=True),
+    ),
+    line=(
+        PresetField("LineRef", "source_ref", "string", required=True),
+        PresetField("LineType", "line_type", "string", required=True),
+        PresetField("DocType", "doc_type", "string", required=True),
+        PresetField("DocKey", "doc_key", "string", required=True),
+        PresetField("DocNo", "doc_no", "string"),
+        PresetField("DocDate", "doc_date", "date"),
+        PresetField("Description", "description", "string"),
+        PresetField("Amount", "amount", "decimal", required=True),
+        PresetField("CurrencyCode", "currency_code", "string"),
+        PresetField("Outstanding", "outstanding", "decimal"),
+        PresetField("RefundAmount", "refund_amount", "decimal"),
+        PresetField("TargetType", "target_type", "string"),
+        PresetField("TargetKey", "target_key", "string"),
+        PresetField("TargetDate", "target_date", "date"),
+        PresetField("TargetNumber", "target_number", "string"),
+        PresetField("TargetAgent", "target_salesperson_code", "string"),
+        PresetField("Discount", "discount", "decimal"),
+        PresetField("ChequeNo", "cheque_no", "string"),
+        PresetField("Returned", "returned", "bool"),
+        PresetField("ReturnedOn", "returned_on", "date"),
+    ),
+    fingerprint_query=_RA_FINGERPRINT_QUERY,
+)
+
 # ── SS-GL-JOURNALS - GL journal lines feed (CRM contract 2.19) ──────────────
 #
 # FETCH ONLY (owner 6 Dec): every `GLDTL` row with `SourceType` `JE`, one
@@ -2051,6 +2325,7 @@ DOCUMENT_PRESETS: Dict[str, DocumentPreset] = {
     ENTITY_AR_OUTSTANDING: AR_OUTSTANDING_PRESET,
     ENTITY_AR_KNOCKOFFS: AR_KNOCKOFFS_PRESET,
     ENTITY_AR_DOCUMENTS: AR_DOCUMENTS_PRESET,
+    ENTITY_RECEIVABLE_ACCOUNTS: RECEIVABLE_ACCOUNTS_PRESET,
     ENTITY_GL_JOURNAL_LINES: GL_JOURNAL_LINES_PRESET,
     ENTITY_GL_ACCOUNTS: GL_ACCOUNTS_PRESET,
 }

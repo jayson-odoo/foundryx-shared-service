@@ -775,7 +775,7 @@ MASTER_ENTITIES: List[str] = [
 # account missing from a later chart record.
 # AUTOCOUNT-USERS-SS - `external_user` neither: a person may be mapped to it.
 NO_DELETION_ENTITY_TYPES = frozenset({
-    ENTITY_BRANCH, "ar_outstanding", "ar_knockoffs", "ar_documents", "gl_journal_lines", "gl_accounts",
+    ENTITY_BRANCH, "ar_outstanding", "ar_knockoffs", "ar_documents", "receivable_accounts", "gl_journal_lines", "gl_accounts",
     ENTITY_USER,
 })
 

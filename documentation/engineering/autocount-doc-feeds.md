@@ -529,7 +529,7 @@ matching CRM change is a review finding.
     Outstanding 0; some documents settle outside the knock-off tables). A cancelled AR document is sent,
     flagged. Both are in the fingerprint, so a contra settlement that bumps no `LastModified` still re-sends.
     The fingerprint counts raw knock-off rows on purpose, not the grouped lines.
-  - `AR_SNAPSHOT_ENTITY_TYPES` (`ar_outstanding`, `ar_knockoffs`, `ar_documents`) is the one list every "not an edit
+  - `AR_SNAPSHOT_ENTITY_TYPES` (`ar_outstanding`, `ar_knockoffs`, `ar_documents`, `receivable_accounts`, the GL two) is the one list every "not an edit
     stream" check reads: hourly default cadence, no seconds cadence, not on the docs queue, not a fast
     document. `ar_knockoffs` is in `NO_DELETION_ENTITY_TYPES`, and
     `sweep_order_key` puts it after the credit and debit notes (2).
@@ -560,6 +560,23 @@ matching CRM change is a review finding.
   - Each run counts the book's cash sales not cancelled since the task's `fromDate` (`DocumentPreset.left_out_query`)
     and names the count in the sync result (`cashSales`) and the job log; that money is in no receivable table. A count
     that cannot be read is `cashSalesError`, never the run's error (it would raise an integration alert).
+- **Receivable accounts (`receivable_accounts`, contract 2.27, lane SS-RECEIVABLE-FEED).** Contract summary: plan 32 section
+  14e; AC list and mapping `plans/autocount/receivable-accounts*.md`. One record per customer account for the Debtor
+  statement: its documents, the matches they make, its cheques, its opening balance.
+  - One SQL text (`presets.receivable_lines_query`) serves the feed (one account by key) and the read door
+    `POST /api/v1/autocount/debtor-statements/read` (`services/debtor_statement_service.py`, codes bound, 20 s, 20,000 rows).
+  - The line query reads the WHOLE history. `CanonicalReceivableAccount` works out what each older document had open and
+    drops what was closed; `OpeningBalance` is summed in the header query from the ledger. The CRM's add-up check
+    therefore compares two calculations: never derive one from the other.
+  - The fingerprint is counts, sums, key-weighted sums and `LastModified` sums of everything on the account. The whole
+    book is fingerprinted on EVERY incremental run, not hourly: a new match moves no document date.
+  - A failed account's row hash is `failed` (`FAILED_ROW_HASH`), whoever refused it: the sweep reads it again, and it holds back
+    the end record.
+  - An account emptied or deleted in AutoCount is sent once more with nothing on it (`_stage_closed_ar_documents`,
+    `_stage_gone_receivable_accounts`).
+  - `SyncService.finish_receivable_run` posts `receivable_syncs` after a complete run with nothing failed or waiting.
+    That is the page's "Updated" time, so it must stand still otherwise.
+  - Stored lean: `raw_json` has no lines and `diff_json` has line counts only.
 - **GL journal lines (`gl_journal_lines`, contract 2.19, lane SS-GL-JOURNALS).** Contract summary: plan 32
   section 14b; CRM copy of record `CONTRACT-gl-journal-lines-feed.md`. Fetch only: raw `GLDTL` `JE` lines on
   the accounts named by the `account_prefixes` row (default 500 / 510), one record per month; the CRM decides what counts.

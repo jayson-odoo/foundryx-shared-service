@@ -58,7 +58,13 @@ from ..canonical.documents import (
     SQL_DOC_LINES_KEY,
     is_document_entity,
 )
-from ..canonical.documents import ENTITY_GL_JOURNAL_LINES, GL_JOURNAL_MAX_RAW_LINES
+from ..canonical.documents import (
+    AR_OUTSTANDING_REF_MARKER,
+    ENTITY_GL_JOURNAL_LINES,
+    ENTITY_RECEIVABLE_ACCOUNTS,
+    GL_JOURNAL_MAX_RAW_LINES,
+    RECEIVABLE_MAX_RAW_LINES,
+)
 from ..canonical.masters import ENTITY_USER, NO_DELETION_ENTITY_TYPES
 from ..client import CallRecord
 from ..formula import FormulaError, evaluate_row_filter
@@ -1812,6 +1818,8 @@ class SqlDbSource:
         if not refs or not self.is_document:
             return {}
         prefix = f"{self._identity_scope()}:"
+        if self.entity_type == ENTITY_RECEIVABLE_ACCOUNTS:
+            prefix += f"{AR_OUTSTANDING_REF_MARKER}:"  # the key alone: it is a number
         keys = [ref[len(prefix):] for ref in refs if ref.startswith(prefix)]
         if not keys:
             return {}
@@ -1936,6 +1944,18 @@ class SqlDbSource:
                 # for every document whose header truly never changes -
                 # every candidate this method is given is unconditionally
                 # staged; ``known`` only decides added vs. updated below.
+                # SS-RECEIVABLE-FEED - except an account: its header holds every
+                # sum its fingerprint is made of, so the same header is an
+                # account the page before this check has just read and sent.
+                # Not when the task compares only some of the columns.
+                if (
+                    self.entity_type == ENTITY_RECEIVABLE_ACCOUNTS
+                    and known.get(ref) == value_hash
+                    and self.compared_columns
+                    and set(self.result_columns) <= {*self.compared_columns, *self.key_columns}
+                ):
+                    unchanged_refs.add(ref)
+                    continue
                 if ref in known:
                     updated += 1
                 else:
@@ -2088,14 +2108,20 @@ class SqlDbSource:
             result = conn.execute(
                 sa.text(self._line_query_exec), {"doc_key": doc_key_value}
             )
-            if getattr(self, "entity_type", None) == ENTITY_GL_JOURNAL_LINES:
+            entity_type = getattr(self, "entity_type", None)
+            if entity_type in (ENTITY_GL_JOURNAL_LINES, ENTITY_RECEIVABLE_ACCOUNTS):
                 # SS-GL-JOURNALS-FEED (contract 2.19) - a GL month is read
                 # bounded (cap + 1) and returned before the run-failing
                 # per-document cap below: the canonical refuses that one
                 # month by name and the rest of the run continues. The
                 # unread rows are discarded so the next line query on this
-                # connection is not refused as busy.
-                fetched = result.fetchmany(GL_JOURNAL_MAX_RAW_LINES + 1)
+                # connection is not refused as busy. SS-RECEIVABLE-FEED - an
+                # account's whole history the same way.
+                bound = (
+                    GL_JOURNAL_MAX_RAW_LINES if entity_type == ENTITY_GL_JOURNAL_LINES
+                    else RECEIVABLE_MAX_RAW_LINES
+                )
+                fetched = result.fetchmany(bound + 1)
                 result.close()
                 return [dict(row._mapping) for row in fetched]
             rows = [dict(row._mapping) for row in result.fetchall()]

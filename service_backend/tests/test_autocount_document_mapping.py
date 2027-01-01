@@ -845,7 +845,8 @@ def test_shipping_order_entity():
     # twenty-one. SS-GL-JOURNALS: + gl_journal_lines - twenty-two. AR-DOCS-FEED-SS:
     # + ar_documents - twenty-four (with gl_accounts).
     # AUTOCOUNT-USERS-SS: + external_user - twenty-five.
-    assert len(set(ENTITY_PROFILES) - {"goods_received_note", "stock_balance", "branch", "item_class", "payment_term"}) == 25
+    # SS-RECEIVABLE-FEED: + receivable_accounts - twenty-six.
+    assert len(set(ENTITY_PROFILES) - {"goods_received_note", "stock_balance", "branch", "item_class", "payment_term"}) == 26
 
 
 def test_filter_formula_skips_headers(session_factory):

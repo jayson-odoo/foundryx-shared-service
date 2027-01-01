@@ -80,6 +80,8 @@ from .canonical.documents import (
     ENTITY_AR_OUTSTANDING,
     CanonicalArOutstanding,
     ENTITY_AR_DOCUMENTS,
+    ENTITY_RECEIVABLE_ACCOUNTS,
+    CanonicalReceivableAccount,
     ENTITY_AR_KNOCKOFFS,
     ENTITY_GL_ACCOUNTS,
     ENTITY_GL_JOURNAL_LINES,
@@ -398,6 +400,18 @@ SORENTO_FIELDS[ENTITY_AR_KNOCKOFFS] = _accepted(
 SORENTO_LINE_FIELDS[ENTITY_AR_KNOCKOFFS] = _accepted_line(
     ("source_ref", "kind", "doc_no", "doc_date", "amount"),
     frozenset({"kind", "doc_no", "doc_date", "amount"}),
+)
+
+# SS-RECEIVABLE-FEED - `source_ref` is minted from the debtor's key. A line is a
+# document, a match or a cheque (`line_type`).
+SORENTO_FIELDS[ENTITY_RECEIVABLE_ACCOUNTS] = _accepted(
+    CanonicalReceivableAccount.SINK_FIELDS, frozenset({"customer_code", "opening_balance"}),
+)
+SORENTO_LINE_FIELDS[ENTITY_RECEIVABLE_ACCOUNTS] = _accepted_line(
+    ("source_ref", "line_type", "doc_type", "doc_key", "doc_no", "doc_date", "description", "amount",
+     "currency_code", "outstanding", "refund_amount", "target_type", "target_key", "target_date",
+     "target_number", "target_salesperson_code", "discount", "cheque_no", "returned", "returned_on"),
+    frozenset({"source_ref", "line_type", "doc_type", "doc_key", "amount"}),
 )
 
 # AR-DOCS-FEED-SS - `source_ref` is minted from the `DocRef` key and `as_of` is

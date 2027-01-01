@@ -92,7 +92,7 @@ export function useTerminology(): UseTerminologyResult {
     [map],
   );
   const labelPlural = useCallback(
-    (key: string) => map?.[key]?.plural ?? `${humanize(key)}s`,
+    (key: string) => map?.[key]?.plural ?? humanize(key).replace(/s?$/, 's'),
     [map],
   );
   const t = useCallback(
