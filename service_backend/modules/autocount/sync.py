@@ -152,6 +152,7 @@ from .sql_source.errors import (
 # services, the Celery worker through its explicit import. A process that had
 # the handler but not the factory would fail every DB run with "no source
 # implementation registered", which reads like a config fault and is not one.
+from .sql_source.guard import assert_select_only, normalize_statement
 from .sql_source.source import (
     CURSOR_COLUMN,
     CURSOR_KEY_COLUMNS,
@@ -1827,6 +1828,9 @@ def _run_fingerprint_sweep(
     aggregates into the same ``ac_doc_fingerprint`` rows, so a change the
     fast pass staged is not staged again by the next full pass. A document
     older than the window waits for the full pass (at most the interval).
+
+    A check whose query text changed while the run was going compares and
+    stores nothing (``_line_check_unchanged``); the next run takes it.
     """
     if not getattr(source, "fingerprint_query", None):
         return 0, 0, 0, 0, None
@@ -1871,6 +1875,10 @@ def _run_fingerprint_sweep(
         refs = list(fingerprints)
         stored = fp_repo.hashes_for(tenant_id, company_id, entity_type, refs)
         known_row_hashes = hashes_repo.hashes_for(tenant_id, company_id, entity_type, refs)
+        # Asked AFTER ``stored``: another run may already have seeded it under a
+        # new text, and every document would then read as changed.
+        if not _line_check_unchanged(db, watermark_row, source):
+            return 0, 0, 0, 0, None
 
         changed_refs = [
             ref for ref in refs
@@ -1889,6 +1897,7 @@ def _run_fingerprint_sweep(
         }
 
         staged = failed = added = updated = 0
+        failed_ref_set: set[str] = set()
         if changed_refs:
             key_values = [fingerprints[ref][0] for ref in changed_refs]
             page = source.fetch_by_keys(key_values)
@@ -1940,18 +1949,19 @@ def _run_fingerprint_sweep(
                 _forget_failed_hashes(
                     hashes_repo, tenant_id, company_id, entity_type, failed_refs, seen_at=now
                 )
-            fp_writes = {
-                ref: fingerprints[ref][1] for ref in changed_refs if ref not in failed_ref_set
-            }
+
+        # Locked until the commit, so the text cannot change under the writes.
+        # Changed: no baseline, and no stamp, so the next run looks again.
+        if _line_check_unchanged(db, watermark_row, source, lock=True):
+            fp_writes = dict(seed_only)
+            fp_writes.update(
+                (ref, fingerprints[ref][1]) for ref in changed_refs if ref not in failed_ref_set
+            )
             if fp_writes:
                 fp_repo.upsert_many(tenant_id, company_id, entity_type, fp_writes, seen_at=now)
-
-        if seed_only:
-            fp_repo.upsert_many(tenant_id, company_id, entity_type, seed_only, seen_at=now)
-
-        if full_pass:
-            watermark_row.last_fingerprint_sweep_at = now
-        watermark_row.last_fast_line_check_at = now
+            if full_pass:
+                watermark_row.last_fingerprint_sweep_at = now
+            watermark_row.last_fast_line_check_at = now
         db.commit()
         return staged, failed, added, updated, None
     except Exception as exc:  # noqa: BLE001 - a broken sweep must never fail the run
@@ -1961,6 +1971,24 @@ def _run_fingerprint_sweep(
             job.id, entity_type, company_id, exc,
         )
         return 0, 0, 0, 0, f"{SWEEP_NOTE_PREFIX}{failure_text('Sweep error', exc, allow_message=False)}"
+
+
+def _line_check_unchanged(db: Session, watermark_row, source, *, lock: bool = False) -> bool:
+    """Whether the task's stored check query is still the one ``source`` runs
+    (module Alembic 0068 or a Save may change it during a run). ``lock`` holds
+    that answer until the caller's commit: the watermark row against a Save,
+    the config row against a backfill, in that order (``WatermarkRepository.lock``)."""
+    if lock:
+        WatermarkRepository(db).lock(watermark_row)
+    query = db.query(AcEntityConfig.source_config).filter(
+        AcEntityConfig.tenant_id == watermark_row.tenant_id,
+        AcEntityConfig.company_id == watermark_row.company_id,
+        AcEntityConfig.entity_type == watermark_row.entity_type,
+    )
+    if lock:
+        query = query.with_for_update()
+    text = normalize_statement(str((query.scalar() or {}).get("fingerprintQuery") or ""))
+    return bool(text) and assert_select_only(text) == source.fingerprint_query
 
 
 # The watermark's ``cursor_json`` key caching the FAST pass's window bound -

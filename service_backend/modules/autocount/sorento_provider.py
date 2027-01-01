@@ -137,7 +137,7 @@ class SorentoProvider:
             },
             {
                 "key": SEND_LINE_NOTES_KEY,
-                "label": "Send line notes",
+                "label": "Send line notes (every company on this connection)",
                 "type": "select",
                 "required": False,
                 "options": [
